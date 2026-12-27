@@ -13,7 +13,8 @@
       "@vite-hub/ui/markdown/core": ["./.generated/motion-types/src/markdown-core.d.ts"],
       "@vite-hub/ui/markdown/string-core": ["./.generated/motion-types/src/markdown-string-core.d.ts"],
       "@vite-hub/ui/message-parts": ["./.generated/motion-types/src/message-parts.d.ts"],
-      "@vite-hub/ui/motion": ["./.generated/motion-types/src/motion.d.ts"]
+      "@vite-hub/ui/motion": ["./.generated/motion-types/src/motion.d.ts"],
+      "@vite-hub/ui/motion/core": ["./.generated/motion-types/src/motion-core.d.ts"]
     }
   },
   "include": [".generated/react"]

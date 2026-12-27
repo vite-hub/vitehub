@@ -18,9 +18,9 @@
  * the ids of each other. On SQLite, `put()` makes a new entry with `seen` 0. That is safe, because its new `row` is higher
  * than the last `row` at the start of each running rebuild.
  */
-import { and, desc, eq, gt, inArray, is, lt, lte, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gt, inArray, is, lt, lte, sql } from "drizzle-orm"
 import { bigint, customType, integer as pgInteger, PgAsyncDatabase, pgTable, text as pgText } from "drizzle-orm/pg-core"
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
+import { integer, sqliteTable, text, unionAll } from "drizzle-orm/sqlite-core"
 
 import { MATCH_END, MATCH_START, postgresDocument, postgresQuery, sqliteMatchExpression } from "./text.ts"
 
@@ -90,6 +90,12 @@ export interface SearchTestRow {
   snippet: string
 }
 
+/** One stale row returned by `unseen()` with its `(seen, row)` keyset position. */
+export interface UnseenRow {
+  row: number
+  seen: number
+}
+
 /** The statements of one dialect. Each `BatchItem` runs in the app's `db.batch()` or transaction. */
 export interface SearchStatements {
   put: (index: string, entry: SearchEntry) => BatchItem[]
@@ -113,15 +119,35 @@ export interface SearchStatements {
   lastRow: () => Promise<number>
   /** A number higher than each `seen` of the index, for a new rebuild. */
   nextMark: (index: string) => Promise<number>
-  /** The `row` of the entries of the index with `seen < mark` and `after < row <= upTo`, in `row` order. */
-  unseen: (index: string, mark: number, after: number, upTo: number, limit: number) => Promise<number[]>
+  /** The `(seen, row)` entries of the index with `seen < mark` and `row <= upTo` after `after`, in `(seen, row)` order. */
+  unseen: (index: string, mark: number, after: UnseenRow | undefined, upTo: number, limit: number) => Promise<UnseenRow[]>
 }
 
 const chunkSize = 90
+const sqliteInsertRowsChunkSize = 30
+const sqliteInsertEntriesMaxBytes = 256_000
 
-function chunks<T>(values: readonly T[]): T[][] {
+function chunks<T>(values: readonly T[], size = chunkSize): T[][] {
   const parts: T[][] = []
-  for (let start = 0; start < values.length; start += chunkSize) parts.push(values.slice(start, start + chunkSize))
+  for (let start = 0; start < values.length; start += size) parts.push(values.slice(start, start + size))
+  return parts
+}
+
+function entryChunks(values: readonly SearchEntry[]): SearchEntry[][] {
+  const parts: SearchEntry[][] = []
+  let current: SearchEntry[] = []
+  let bytes = 0
+  for (const entry of values) {
+    const size = entry.id.length + entry.fields.reduce((total, value) => total + value.length, 0) + 16
+    if (current.length && (current.length >= chunkSize || bytes + size > sqliteInsertEntriesMaxBytes)) {
+      parts.push(current)
+      current = []
+      bytes = 0
+    }
+    current.push(entry)
+    bytes += size
+  }
+  if (current.length) parts.push(current)
   return parts
 }
 
@@ -159,31 +185,48 @@ function sqliteStatements(db: SqliteDatabase): SearchStatements {
   const rows = sqliteRows
   const key = (index: string, id: string) => and(eq(rows.idx, index), eq(rows.id, id))
   const rowOf = (index: string, id: string) => db.select({ row: rows.row }).from(rows).where(key(index, id))
-  const insertText = (index: string, entry: SearchEntry, onlyAbsent: boolean) => db.insert(entries).select(db.select({
+  const insertText = (index: string, entry: SearchEntry) => db.insert(entries).select(db.select({
     rowid: rows.row,
     idx: rows.idx,
     f0: sql<string>`${field(entry, 0)}`.as("f0"),
     f1: sql<string>`${field(entry, 1)}`.as("f1"),
     f2: sql<string>`${field(entry, 2)}`.as("f2"),
     f3: sql<string>`${field(entry, 3)}`.as("f3"),
-  }).from(rows).where(onlyAbsent
-    ? and(key(index, entry.id), sql`not exists (select 1 from ${entries} where ${entries.rowid} = ${rows.row})`)
-    : key(index, entry.id)))
+  }).from(rows).where(key(index, entry.id)))
   return {
     put: (index, entry) => [
       db.delete(entries).where(sql`${entries.rowid} = (${rowOf(index, entry.id)})`),
       db.delete(rows).where(key(index, entry.id)),
       db.insert(rows).values({ idx: index, id: entry.id }),
-      insertText(index, entry, false),
+      insertText(index, entry),
     ],
     remove: (index, ids) => chunks(ids).flatMap(part => [
       db.delete(entries).where(sql`${entries.rowid} in (${db.select({ row: rows.row }).from(rows).where(and(eq(rows.idx, index), inArray(rows.id, part)))})`),
       db.delete(rows).where(and(eq(rows.idx, index), inArray(rows.id, part))),
     ]),
-    addAbsent: (index, list) => list.flatMap(entry => [
-      db.insert(rows).values({ idx: index, id: entry.id }).onConflictDoNothing(),
-      insertText(index, entry, true),
-    ]),
+    addAbsent: (index, list) => {
+      if (!list.length) return []
+      const statements: BatchItem[] = chunks(list, sqliteInsertRowsChunkSize).map(part =>
+        db.insert(rows).values(part.map(entry => ({ idx: index, id: entry.id }))).onConflictDoNothing(),
+      )
+      for (const part of entryChunks(list)) {
+        const payload = JSON.stringify(part.map(entry => [entry.id, field(entry, 0), field(entry, 1), field(entry, 2), field(entry, 3)]))
+        statements.push(db.insert(entries).select(
+          db.select({
+            rowid: rows.row,
+            idx: rows.idx,
+            f0: sql<string>`json_extract(entry.value, '$[1]')`.as("f0"),
+            f1: sql<string>`json_extract(entry.value, '$[2]')`.as("f1"),
+            f2: sql<string>`json_extract(entry.value, '$[3]')`.as("f2"),
+            f3: sql<string>`json_extract(entry.value, '$[4]')`.as("f3"),
+          })
+            .from(sql`json_each(${payload}) as entry`)
+            .innerJoin(rows, and(eq(rows.idx, index), sql`${rows.id} = json_extract(entry.value, '$[0]')`))
+            .where(sql`not exists (select 1 from ${entries} where ${entries.rowid} = ${rows.row})`),
+        ))
+      }
+      return statements
+    },
     replace: (stored, entry) => [
       db.update(entries).set({ f0: field(entry, 0), f1: field(entry, 1), f2: field(entry, 2), f3: field(entry, 3) }).where(and(eq(entries.rowid, stored.row), ...[entries.f0, entries.f1, entries.f2, entries.f3].map((column, position) => eq(column, stored.fields[position] ?? "")))),
       db.select({ row: rows.row }).from(rows).where(and(eq(rows.row, stored.row), sql`changes() > 0`)),
@@ -215,8 +258,24 @@ function sqliteStatements(db: SqliteDatabase): SearchStatements {
       return Number(row?.seen ?? 0) + 1
     },
     async unseen(index, mark, after, upTo, limit) {
-      const found = await db.select({ row: rows.row }).from(rows).where(and(eq(rows.idx, index), lt(rows.seen, mark), gt(rows.row, after), lte(rows.row, upTo))).orderBy(rows.row).limit(limit)
-      return found.map(entry => entry.row)
+      if (!after) {
+        return await db.select({ row: rows.row, seen: rows.seen })
+          .from(rows)
+          .where(and(eq(rows.idx, index), lt(rows.seen, mark), lte(rows.row, upTo)))
+          .orderBy(asc(rows.seen), asc(rows.row))
+          .limit(limit)
+      }
+      if (after.seen >= mark) return []
+      return await unionAll(
+        db.select({ row: rows.row, seen: rows.seen })
+          .from(rows)
+          .where(and(eq(rows.idx, index), eq(rows.seen, after.seen), gt(rows.row, after.row), lte(rows.row, upTo))),
+        db.select({ row: rows.row, seen: rows.seen })
+          .from(rows)
+          .where(and(eq(rows.idx, index), gt(rows.seen, after.seen), lt(rows.seen, mark), lte(rows.row, upTo))),
+      )
+        .orderBy(asc(sql.identifier("seen")), asc(sql.identifier("row")))
+        .limit(limit)
     },
   }
 }
@@ -267,8 +326,29 @@ function postgresStatements(db: PostgresDatabase): SearchStatements {
       return found.map(entry => ({ id: entry.id, row: entry.row, fields: [entry.f0, entry.f1, entry.f2, entry.f3] }))
     },
     async best(index, words, limit) {
-      const match = postgresMatch(db, index, words, "best")
-      return await db.select({ id: match.id, score: match.score, snippet: match.snippet }).from(match).orderBy(desc(match.score)).limit(limit)
+      if (!words.length) return []
+      const query = sql`${postgresQuery(words)}::tsquery`
+      const rank = sql<number>`ts_rank(${table.doc}, ${query})`
+      const ranked = db.$with("ranked").as(
+        db.select({
+          row: table.row,
+          id: table.id,
+          score: sql<number>`ts_rank(${table.doc}, ${query})`.mapWith(Number).as("score"),
+        })
+          .from(table)
+          .where(and(eq(table.idx, index), sql`${table.doc} @@ ${query}`))
+          .orderBy(desc(rank))
+          .limit(limit),
+      )
+      return await db.with(ranked)
+        .select({
+          id: ranked.id,
+          score: ranked.score,
+          snippet: sql<string>`vitehub_search_snippet(${table.f0}, ${table.f1}, ${table.f2}, ${table.f3}, ${query})`.as("snippet"),
+        })
+        .from(ranked)
+        .innerJoin(table, eq(table.row, ranked.row))
+        .orderBy(desc(ranked.score))
     },
     async lastRow() {
       const [row] = await db.select({ row: sql<number | null>`max(${table.row})` }).from(table)
@@ -279,8 +359,16 @@ function postgresStatements(db: PostgresDatabase): SearchStatements {
       return Number(row?.seen ?? 0) + 1
     },
     async unseen(index, mark, after, upTo, limit) {
-      const found = await db.select({ row: table.row }).from(table).where(and(eq(table.idx, index), lt(table.seen, mark), gt(table.row, after), lte(table.row, upTo))).orderBy(table.row).limit(limit)
-      return found.map(entry => entry.row)
+      return await db.select({ row: table.row, seen: table.seen })
+        .from(table)
+        .where(and(
+          eq(table.idx, index),
+          lt(table.seen, mark),
+          after ? sql`(${table.seen}, ${table.row}) > (${after.seen}, ${after.row})` : undefined,
+          lte(table.row, upTo),
+        ))
+        .orderBy(asc(table.seen), asc(table.row))
+        .limit(limit)
     },
   }
 }

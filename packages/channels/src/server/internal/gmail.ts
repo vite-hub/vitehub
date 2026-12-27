@@ -1,0 +1,30 @@
+export { getGmailChannelConfig, readGmailSettings } from "../../adapters/gmail.ts"
+export type { GmailChannelConfig } from "../../adapters/gmail.ts"
+export {
+  createGmailChannelSyncProvider,
+  createGmailConnectionClient,
+  getGmailInboxMessage,
+  getGmailMessage,
+  getGmailMessageLabelsSettled,
+  getGmailMessages,
+  getGmailMessagesSettled,
+  getGmailThread,
+  gmailClientFromSettings,
+  gmailDefaultBodyLimit,
+  gmailErrorStatus,
+  gmailMailboxAddress,
+  gmailMailboxHistoryId,
+  gmailMailboxProfile,
+  gmailMessageSchema,
+  gmailSettings,
+  isGmailConnectionError,
+  listGmailHistory,
+  listGmailMessageIds,
+  modifyGmailMessage,
+  readGmailPush,
+  splitAddresses,
+  startGmailWatch,
+  trashGmailMessage,
+  verifyGoogleOidcToken,
+} from "../../adapters/gmail-client.ts"
+export type { GmailPushResult, GmailSyncProviderOptions, GoogleOidcExpectation } from "../../adapters/gmail-client.ts"

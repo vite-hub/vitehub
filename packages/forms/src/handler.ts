@@ -1,4 +1,5 @@
 import { isRecord } from "@vite-hub/internal/object"
+import { isResponse } from "@vite-hub/runtime/internal/response"
 import { back, fail, guardRequest, json } from "./guard.ts"
 
 import { formsDiagnostics, isFormsDiagnostic } from "./errors.ts"
@@ -77,19 +78,23 @@ export async function handleFormRequest<TSchema extends StandardSchemaV1>(name: 
     ...(options.honeypot !== undefined && options.honeypot !== true ? { honeypot: options.honeypot } : {}),
     ...(options.maxBytes ? { maxBytes: options.maxBytes } : {}),
     ...(options.rateLimit !== undefined && options.rateLimit !== true ? { rateLimit: options.rateLimit } : {}),
-    check: async (incoming) => {
-      const identity = services.identify ? await services.identify(incoming) : null
-      if (identity instanceof Response) return identity
-      caller.identity = identity
-      const { authorize } = options
-      if (!authorize) return undefined
-      const allowed = authorize === true
-        ? identity !== null
-        : await authorize({ request: incoming, user: identity?.user ?? null, session: identity?.session ?? null })
-      if (allowed instanceof Response) return allowed
-      if (allowed === true) return undefined
-      return identity ? { status: 403, message: "You may not send this form." } : { status: 401, message: "Sign in to send this form." }
-    },
+    ...(services.identify || options.authorize
+      ? {
+          check: async (incoming) => {
+            const identity = services.identify ? await services.identify(incoming) : null
+            if (isResponse(identity)) return identity
+            caller.identity = identity
+            const { authorize } = options
+            if (!authorize) return undefined
+            const allowed = authorize === true
+              ? identity !== null
+              : await authorize({ request: incoming, user: identity?.user ?? null, session: identity?.session ?? null })
+            if (isResponse(allowed)) return allowed
+            if (allowed === true) return undefined
+            return identity ? { status: 403, message: "You may not send this form." } : { status: 401, message: "Sign in to send this form." }
+          },
+        }
+      : {}),
   }, services)
   if (stopped) return stopped
   const { body: fields, page, anchor, html } = guarded

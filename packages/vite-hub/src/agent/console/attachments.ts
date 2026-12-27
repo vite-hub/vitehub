@@ -2,7 +2,8 @@ import * as v from "valibot"
 import { createMessage } from "@vite-hub/agent"
 import { getConsoleBlob } from "../../console/runtime/server/blob.ts"
 import { consoleHttpError } from "../../console/runtime/server/http-error.ts"
-import { isConsoleAttachmentPendingCleanup, consoleAttachmentPrefix as prefix, retryConsoleAttachmentCleanup, rollbackConsoleAttachments } from "./attachment-cleanup.ts"
+import { loadConsoleRuntimePart } from "../../console/runtime/server/runtime.ts"
+import { findPendingConsoleAttachmentCleanup, consoleAttachmentPrefix as prefix, retryConsoleAttachmentCleanup, rollbackConsoleAttachments } from "./attachment-cleanup.ts"
 import type { ImagePart } from "@vite-hub/agent"
 
 const uploadSchema = v.object({ files: v.pipe(v.array(v.object({ url: v.string(), filename: v.optional(v.string(), "image") })), v.minLength(1), v.maxLength(10)) })
@@ -39,6 +40,7 @@ async function withStoredConsoleAttachments<T>(body: unknown, consume: (attachme
     if (!bytes.length || totalBytes > maximumBytes) throw error(413, "Images must be non-empty and total at most 10 MiB.")
     return { bytes, mediaType: match[1]!, name: file.filename.slice(0, 255) }
   })
+  await loadConsoleRuntimePart("blob")
   let storage: ReturnType<typeof getConsoleBlob>["storage"]
   try { storage = getConsoleBlob().storage }
   catch { throw error(503, "Configure ViteHub Blob storage to send and retain Console attachments.") }
@@ -73,12 +75,25 @@ export async function consoleInputMessage(prompt: string, attachments: unknown):
 async function inputMessage(prompt: string, attachments: unknown, fresh = new Set<string | undefined>()): Promise<ReturnType<typeof createMessage>> {
   const parsed = v.safeParse(attachmentIdsSchema, attachments)
   if (!parsed.success) throw error(400, "Invalid attachment ID.")
+  const unique = [...new Map(parsed.output.map(part => [part.id, part])).values()]
+  await loadConsoleRuntimePart("blob")
+  if (!unique.length) return createMessage({ role: "user", parts: prompt ? [{ type: "text" as const, text: prompt }] : [] })
+  const storage = getConsoleBlob().storage
+  const reusedIds: string[] = []
+  for (const { id } of unique) {
+    if (!fresh.has(id)) reusedIds.push(id)
+  }
+  if (reusedIds.length && await findPendingConsoleAttachmentCleanup(storage, reusedIds)) {
+    throw error(404, "The stored image is pending deletion.")
+  }
+  const headOutcomes = await Promise.allSettled(unique.map(({ id }) => storage.head(`${prefix}${id}`)))
   let totalBytes = 0
   const parts: ImagePart[] = []
-  for (const { id, name } of new Map(parsed.output.map(part => [part.id, part])).values()) {
-    const storage = getConsoleBlob().storage
-    if (!fresh.has(id) && await isConsoleAttachmentPendingCleanup(storage, id)) throw error(404, "The stored image is pending deletion.")
-    const [headError, metadata] = await storage.head(`${prefix}${id}`)
+  for (let index = 0; index < unique.length; index++) {
+    const { id, name } = unique[index]!
+    const headOutcome = headOutcomes[index]!
+    if (headOutcome.status === "rejected") throw headOutcome.reason
+    const [headError, metadata] = headOutcome.value
     if (headError) throw headError
     if (!metadata || !metadata.contentType || !imageTypes.has(metadata.contentType)) throw error(404, "The stored image is unavailable.")
     totalBytes += metadata.size ?? maximumBytes + 1

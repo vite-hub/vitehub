@@ -39,7 +39,20 @@ describe("D1 Agent Invocation store", () => {
       modules: true,
       script: "export default { fetch() { return new Response('test') } }",
     })
-    database = await miniflare.getD1Database("DB")
+    const d1: AgentInvocationD1Database = await miniflare.getD1Database("DB")
+    const inFlightStatementProxies = new Set<AgentInvocationD1Statement[]>()
+    database = {
+      prepare: query => d1.prepare(query),
+      async batch<T>(statements: AgentInvocationD1Statement[]) {
+        inFlightStatementProxies.add(statements)
+        try {
+          return await d1.batch<T>(statements)
+        }
+        finally {
+          inFlightStatementProxies.delete(statements)
+        }
+      },
+    }
   })
   beforeEach(async () => {
     tablePrefix = `test_${++sequence}_`

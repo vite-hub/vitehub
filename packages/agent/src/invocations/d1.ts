@@ -1,6 +1,8 @@
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
-import { applyAgentInvocationStoreUpdate, byteBoundedObservations, invocationCapabilityIds, isAppendedObservation, MAX_CAPABILITY_IDS, observationLimits } from "../invocations.ts"
+import { utf8ByteLength } from "../internal/invocation-observation-bytes.ts"
+import { schemaIdentity } from "../internal/schema-identity.ts"
+import { applyAgentInvocationStoreUpdateWithBudget, byteBoundedObservations, invocationCapabilityIds, isAppendedObservation, markAtomicTerminalReleaseStore, markBatchObservationUpdatesStore, MAX_CAPABILITY_IDS, observationLimits, serializedObservationsByteLength, terminalStatus } from "../invocations.ts"
 import { summaryUsageFields } from "../usage.ts"
 import { fetchByIds } from "./batch-ids.ts"
 import { countRetentionDue } from "./retention.ts"
@@ -11,7 +13,7 @@ import { sqlTrimWhitespace } from "./sql-whitespace.ts"
 import { parseStoredAgentInvocationRecord, parseStoredAgentInvocationSummary, serializeStoredAgentInvocation } from "./stored-record.ts"
 
 import type { AgentRetentionPolicy } from "../retention.ts"
-import type { AgentInvocationRecord, AgentInvocationStore, AgentInvocationStoreCreateInput, AgentInvocationSummary } from "../invocations.ts"
+import type { AgentInvocationObservationBudgetState, AgentInvocationRecord, AgentInvocationStore, AgentInvocationStoreCreateInput, AgentInvocationSummary } from "../invocations.ts"
 
 /** The D1 operations used by the journal. A Cloudflare D1Database satisfies this contract. */
 export interface AgentInvocationD1Database {
@@ -47,7 +49,35 @@ export interface D1AgentInvocationStoreOptions extends AgentRetentionPolicy {
 
 const maximumObservationBytes = 1_000_000
 const maximumRowBytes = 1_900_000
-const encoder = new TextEncoder()
+const maxCachedInvocations = 64
+const maxCachedBytes = 16 * 1024 * 1024
+const agePruneIntervalMs = 60_000
+
+interface CachedD1Invocation {
+  bytes: number
+  observationBytes?: number
+  record: AgentInvocationRecord
+  revision: number
+  sequence: number
+}
+
+function isolatedUpdateResult(record: AgentInvocationRecord): AgentInvocationRecord {
+  let observations: AgentInvocationRecord["observations"] | undefined
+  return {
+    ...record,
+    ...(record.workflow ? { workflow: { ...record.workflow } } : {}),
+    ...(record.annotations ? { annotations: { ...record.annotations } } : {}),
+    ...(record.capabilityIds ? { capabilityIds: [...record.capabilityIds] } : {}),
+    ...(record.observationLimits ? { observationLimits: { ...record.observationLimits } } : {}),
+    ...(record.error ? { error: structuredClone(record.error) } : {}),
+    get observations() {
+      return observations ??= structuredClone(record.observations)
+    },
+    set observations(value) {
+      observations = value
+    },
+  }
+}
 
 const terminal = "'completed', 'failed', 'cancelled'"
 const clock = "(CAST(strftime('%s', 'now') AS INTEGER) * 1000 + CAST(substr(strftime('%f', 'now'), 4) AS INTEGER))"
@@ -84,6 +114,9 @@ export function d1AgentInvocationSchema(options: Pick<D1AgentInvocationStoreOpti
     `CREATE INDEX IF NOT EXISTS ${table}_status_updated_at ON ${table} (status, updated_at)`,
     `CREATE INDEX IF NOT EXISTS ${table}_agent_name_sequence ON ${table} (agent_name, sequence DESC)`,
     `CREATE INDEX IF NOT EXISTS ${table}_agent_name_status_sequence ON ${table} (agent_name, status, sequence DESC)`,
+    `CREATE INDEX IF NOT EXISTS ${table}_conversation_sequence ON ${table} (json_extract(summary, '$.origin'), json_extract(summary, '$.threadId'), sequence DESC) WHERE json_extract(summary, '$.origin') IS NOT NULL AND json_extract(summary, '$.threadId') IS NOT NULL`,
+    `CREATE INDEX IF NOT EXISTS ${table}_auth_user_id ON ${table} (json_extract(summary, '$.authUserId')) WHERE json_extract(summary, '$.authUserId') IS NOT NULL`,
+    `CREATE INDEX IF NOT EXISTS ${table}_conversation ON ${table} (json_extract(summary, '$.origin'), json_extract(summary, '$.threadId'), agent_name, sequence DESC) WHERE json_extract(summary, '$.threadId') IS NOT NULL`,
     `CREATE INDEX IF NOT EXISTS ${table}_triggered_by_agent_name ON ${table} (json_extract(summary, '$.annotations.triggeredBy'), agent_name) WHERE json_type(summary, '$.annotations.triggeredBy') = 'text'`,
     `CREATE INDEX IF NOT EXISTS ${table}_capability_fallback ON ${table} (agent_name) WHERE ${needsCapabilityFallback}`,
     `CREATE INDEX IF NOT EXISTS ${table}_agent_name_capability_ids ON ${table} (agent_name, json_extract(summary, '$.capabilityIds')) WHERE json_extract(summary, '$.capabilityIds') IS NOT NULL`,
@@ -137,6 +170,16 @@ function summary(row: { sequence: number, summary: string }): AgentInvocationSum
   return parseStoredAgentInvocationSummary(row.summary, row.sequence, "D1")
 }
 
+function serializeInvocation(input: Omit<AgentInvocationSummary, "cursor">): string {
+  if (input.error !== undefined) return serializeStoredAgentInvocation(input)
+  try {
+    return JSON.stringify(input)
+  }
+  catch {
+    return serializeStoredAgentInvocation(input)
+  }
+}
+
 function columns(input: AgentInvocationStoreCreateInput) {
   const { observations: _observations, ...metadata } = input
   const capabilityIds = invocationCapabilityIds(input)
@@ -145,13 +188,19 @@ function columns(input: AgentInvocationStoreCreateInput) {
     ...(capabilityIds.length ? { capabilityIds } : {}),
     ...summaryUsageFields(input),
   }
-  return [input.status, input.agentName || "", searchableAgentInvocationText(input), serializeStoredAgentInvocation(summaryMetadata), input.updatedAt, serializeStoredAgentInvocation(input)]
+  return [input.status, input.agentName || "", searchableAgentInvocationText(input), serializeInvocation(summaryMetadata), input.updatedAt, serializeInvocation(input)]
 }
 
-function fitRecord(input: AgentInvocationStoreCreateInput, append = false) {
+function fitRecord(
+  input: AgentInvocationStoreCreateInput,
+  append = false,
+  budgetState?: AgentInvocationObservationBudgetState,
+) {
   const limits = observationLimits(input.observationLimits)
   limits.maxBytes = Math.min(limits.maxBytes, maximumObservationBytes)
-  const retained = byteBoundedObservations(input.observations, limits)
+  const retained = budgetState?.bytes !== undefined && budgetState.bytes <= limits.maxBytes
+    ? { observations: input.observations, truncated: false }
+    : byteBoundedObservations(input.observations, limits)
   if (append && retained.truncated) throw agentDiagnostics.AGENT_R0912({ message: "[vitehub] D1 Agent Invocation byte capacity reached; evidence was not appended." })
   let stored = {
     ...input,
@@ -160,16 +209,23 @@ function fitRecord(input: AgentInvocationStoreCreateInput, append = false) {
     ...(retained.truncated ? { observationsTruncated: true } : {}),
   }
   let values = columns(stored)
-  const rowBytes = () => [stored.id, ...values].reduce((bytes, value) => bytes + encoder.encode(value).byteLength, 0)
+  let recordBytes = utf8ByteLength(values[5]!)
+  const rowBytes = () => utf8ByteLength(stored.id) + utf8ByteLength(values[0]!) + utf8ByteLength(values[1]!) + utf8ByteLength(values[2]!) + utf8ByteLength(values[3]!) + utf8ByteLength(values[4]!) + recordBytes
+  let rowTrimmed = false
   if (rowBytes() > maximumRowBytes) {
     if (append) throw agentDiagnostics.AGENT_R0913({ message: "[vitehub] D1 Agent Invocation row byte capacity reached; evidence was not appended." })
     stored = { ...stored, observations: stored.observations.filter(isAppendedObservation), observationsTruncated: true }
     values = columns(stored)
+    recordBytes = utf8ByteLength(values[5]!)
+    rowTrimmed = true
   }
   if (rowBytes() > maximumRowBytes) {
     throw agentDiagnostics.AGENT_R0914({ message: "[vitehub] D1 Agent Invocation metadata exceeds the row byte limit while preserving appended evidence. Reduce metadata before storing this record." })
   }
-  return { stored, values }
+  const observationBytes = rowTrimmed || retained.truncated
+    ? serializedObservationsByteLength(stored.observations)
+    : budgetState?.bytes
+  return { observationBytes, recordBytes, stored, values }
 }
 
 /** D1 journal with atomic batches and optimistic updates across Worker isolates. Creates its table on first use unless `migrate` is false. */
@@ -177,12 +233,54 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
   const table = tableName(options.tablePrefix)
   const schema = d1AgentInvocationSchema(options)
   const { maxAgeMs, maxRecords } = d1AgentInvocationRetention(options)
-  const migrated = new WeakSet<AgentInvocationD1Database>()
+  const migrated = new WeakSet<object>()
+  const caches = new WeakMap<object, Map<string, CachedD1Invocation>>()
+  const cacheBytes = new WeakMap<object, number>()
+  const lastAgePrunedAt = new WeakMap<object, number>()
+  const activeCache = (key: object) => {
+    let map = caches.get(key)
+    if (!map) caches.set(key, map = new Map())
+    return map
+  }
+  const cachedInvocation = (db: AgentInvocationD1Database, id: string) => caches.get(schemaIdentity(db))?.get(id)
+  const forget = (db: AgentInvocationD1Database, id: string) => {
+    const key = schemaIdentity(db)
+    const map = caches.get(key)
+    const previous = map?.get(id)
+    if (!previous || !map) return
+    map.delete(id)
+    cacheBytes.set(key, Math.max(0, (cacheBytes.get(key) ?? 0) - previous.bytes))
+  }
+  const remember = (db: AgentInvocationD1Database, id: string, entry: CachedD1Invocation) => {
+    forget(db, id)
+    if (entry.bytes > maxCachedBytes) return
+    const key = schemaIdentity(db)
+    const map = activeCache(key)
+    let total = (cacheBytes.get(key) ?? 0) + entry.bytes
+    map.set(id, entry)
+    while (map.size > maxCachedInvocations || total > maxCachedBytes) {
+      const oldestKey = map.keys().next().value
+      if (oldestKey === undefined) break
+      const oldest = map.get(oldestKey)!
+      map.delete(oldestKey)
+      total = Math.max(0, total - oldest.bytes)
+    }
+    cacheBytes.set(key, total)
+  }
+  const ageRetentionDue = (db: AgentInvocationD1Database, now: number) => {
+    if (maxAgeMs === false) return false
+    const last = lastAgePrunedAt.get(schemaIdentity(db))
+    return last === undefined || now - last >= agePruneIntervalMs
+  }
+  const markAgePruned = (db: AgentInvocationD1Database, now: number) => {
+    lastAgePrunedAt.set(schemaIdentity(db), now)
+  }
   const database = async () => {
     const db = typeof options.database === "function" ? await options.database() : options.database
-    if (options.migrate !== false && !migrated.has(db)) {
+    const key = schemaIdentity(db)
+    if (options.migrate !== false && !migrated.has(key)) {
       await db.batch(schema.map(statement => db.prepare(statement)))
-      migrated.add(db)
+      migrated.add(key)
     }
     return db
   }
@@ -194,33 +292,50 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
       UNION ALL SELECT sequence FROM ${table} WHERE status = 'cancelled'
       ORDER BY sequence DESC LIMIT 1 OFFSET ?)`,
   })
-  const pruneSelections = (count: boolean, updatedBefore?: string) => {
+  const pruneSelections = (count: boolean, updatedBefore?: string, age = true) => {
     if (updatedBefore !== undefined) return [ageSelection(updatedBefore)]
     return [
       ...(count && maxRecords !== false ? [countSelection(maxRecords)] : []),
-      ...(maxAgeMs !== false ? [ageSelection(new Date(Date.now() - maxAgeMs).toISOString())] : []),
+      ...(age && maxAgeMs !== false ? [ageSelection(new Date(Date.now() - maxAgeMs).toISOString())] : []),
     ]
   }
-  const prune = (db: AgentInvocationD1Database, count: boolean) =>
-    pruneSelections(count).map(selection => db.prepare(`DELETE FROM ${table} WHERE ${selection.where}`).bind(...selection.values))
-  return {
+  const prune = (db: AgentInvocationD1Database, count: boolean, age = true) =>
+    pruneSelections(count, undefined, age).map(selection => db.prepare(`DELETE FROM ${table} WHERE ${selection.where}`).bind(...selection.values))
+  const store: Required<Omit<AgentInvocationStore, "open">> = {
     async create(input) {
       const { stored, values } = fitRecord(input)
       const db = await database()
+      const now = Date.now()
       const count = countRetentionDue(maxRecords)
-      const before = prune(db, count)
+      const age = ageRetentionDue(db, now)
+      const before = prune(db, count, age)
+      const ended = terminalStatus(input.status)
       const results = await db.batch<RecordRow>([
         ...before,
         db.prepare(`INSERT OR IGNORE INTO ${table} (id, status, agent_name, search, summary, updated_at, record) VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(stored.id, ...values),
-        ...(input.status === "completed" || input.status === "failed" || input.status === "cancelled" ? prune(db, count) : []),
+        ...(ended ? prune(db, count, age) : []),
         db.prepare(`SELECT sequence, record, revision FROM ${table} WHERE id = ?`).bind(input.id),
       ])
+      if (age) markAgePruned(db, now)
       const row = results.at(-1)?.results[0]
       if (!row) throw agentDiagnostics.AGENT_R0915({ message: `[vitehub] D1 Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
-      return { created: results[before.length]!.meta.changes > 0, record: record(row) }
+      const parsed = record(row)
+      if (terminalStatus(parsed.status)) {
+        forget(db, input.id)
+        return { created: results[before.length]!.meta.changes > 0, record: parsed }
+      }
+      remember(db, input.id, {
+        bytes: utf8ByteLength(row.record),
+        observationBytes: serializedObservationsByteLength(parsed.observations),
+        record: parsed,
+        revision: row.revision,
+        sequence: row.sequence,
+      })
+      return { created: results[before.length]!.meta.changes > 0, record: isolatedUpdateResult(parsed) }
     },
     async delete(id) {
       const db = await database()
+      forget(db, id)
       const results = await db.batch<{ id: string }>([
         db.prepare(`DELETE FROM ${table} WHERE id = ? AND status IN (${terminal})`).bind(id),
         db.prepare(`SELECT id FROM ${table} WHERE id = ?`).bind(id),
@@ -231,7 +346,9 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
     async deleteUser(userId) {
       const db = await database()
       const result = await db.prepare(`DELETE FROM ${table} WHERE json_extract(summary, '$.authUserId') = ? RETURNING id`).bind(userId).all<{ id: string }>()
-      return result.results.map(row => row.id)
+      const ids = result.results.map(row => row.id)
+      for (const id of ids) forget(db, id)
+      return ids
     },
     async prune(pruneOptions) {
       const dryRun = pruneOptions.dryRun === true
@@ -244,7 +361,9 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
         return { dryRun, ids: result.results.map(row => row.id) }
       }
       const results = await db.batch<{ id: string }>(selections.map(selection => db.prepare(`DELETE FROM ${table} WHERE ${selection.where} RETURNING id`).bind(...selection.values)))
-      return { dryRun, ids: results.flatMap(result => result.results.map(row => row.id)) }
+      const ids = results.flatMap(result => result.results.map(row => row.id))
+      for (const id of ids) forget(db, id)
+      return { dryRun, ids }
     },
     async get(id, options) {
       const db = await database()
@@ -274,7 +393,7 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
     },
     async claim(id, claimId, leaseMs, claimOptions) {
       if (!Number.isSafeInteger(leaseMs) || leaseMs < 1) throw agentDiagnostics.AGENT_R0916({ message: "[vitehub] D1 Agent Invocation leaseMs must be a positive safe integer." })
-      if (encoder.encode(claimId).byteLength > 512) throw agentDiagnostics.AGENT_R0917({ message: "[vitehub] D1 Agent Invocation claimId must be at most 512 UTF-8 bytes." })
+      if (utf8ByteLength(claimId) > 512) throw agentDiagnostics.AGENT_R0917({ message: "[vitehub] D1 Agent Invocation claimId must be at most 512 UTF-8 bytes." })
       const db = await database()
       const expectedClaimIds = claimOptions?.expectedClaimIds === undefined ? null : JSON.stringify(claimOptions.expectedClaimIds)
       const expectedTraceId = claimOptions?.expectedTraceId ?? null
@@ -283,9 +402,19 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
         WHERE id = ? AND (? IS NULL OR sequence = ?) AND (? IS NULL OR json_extract(record, '$.traceId') = ?)
           AND NOT EXISTS (SELECT 1 FROM ${table}_superseded_claims WHERE id = ? AND claim_id = ?) AND (claim_id IS NULL
           OR (? IS NOT NULL AND claim_id IN (SELECT value FROM json_each(?)))
-          OR (? IS NULL AND (? = 1 OR claim_id = ? OR claim_expires_at <= ${clock} OR (? IS NOT NULL AND claim_token = ?))))`)
-        .bind(claimId, crypto.randomUUID(), leaseMs, id, expectedCursor, expectedCursor, expectedTraceId, expectedTraceId, id, claimId, expectedClaimIds, expectedClaimIds, expectedClaimIds, claimOptions?.replaceExisting ? 1 : 0, claimId, claimOptions?.replaceClaimToken ?? null, claimOptions?.replaceClaimToken ?? null).all()
-      return result.meta.changes > 0
+          OR (? IS NULL AND (? = 1 OR claim_id = ? OR claim_expires_at <= ${clock} OR (? IS NOT NULL AND claim_token = ?))))
+        RETURNING sequence, revision`)
+        .bind(claimId, crypto.randomUUID(), leaseMs, id, expectedCursor, expectedCursor, expectedTraceId, expectedTraceId, id, claimId, expectedClaimIds, expectedClaimIds, expectedClaimIds, claimOptions?.replaceExisting ? 1 : 0, claimId, claimOptions?.replaceClaimToken ?? null, claimOptions?.replaceClaimToken ?? null).all<{ sequence: number, revision: number }>()
+      const claimed = result.meta.changes > 0 || result.results.length > 0
+      if (claimed) {
+        const row = result.results[0]
+        const cached = cachedInvocation(db, id)
+        if (row && cached && cached.sequence === row.sequence && cached.revision + 1 === row.revision) {
+          cached.revision = row.revision
+        }
+        else forget(db, id)
+      }
+      return claimed
     },
     async getClaimToken(id) {
       const db = await database()
@@ -294,37 +423,89 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
     },
     async release(id, claimId) {
       const db = await database()
+      forget(db, id)
       await db.prepare(`UPDATE ${table} SET revision = revision + 1, claim_id = NULL, claim_token = NULL, claim_expires_at = NULL WHERE id = ? AND claim_id = ?`).bind(id, claimId).all()
     },
     async update(id, input, claimId) {
       const db = await database()
       const claimFilter = claimId === undefined ? "" : " AND claim_id = ?"
       const identity = claimId === undefined ? [id] : [id, claimId]
-      let sequence: number | undefined
       const count = countRetentionDue(maxRecords)
+      const writeRow = async (
+        row: { sequence: number, revision: number },
+        current: AgentInvocationRecord,
+        optimistic: boolean,
+        cachedObservationBytes?: number,
+      ): Promise<{ record: AgentInvocationRecord } | undefined> => {
+        const budgetState: AgentInvocationObservationBudgetState = {
+          bytes: cachedObservationBytes ?? serializedObservationsByteLength(current.observations),
+        }
+        const updated = applyAgentInvocationStoreUpdateWithBudget(current, input, budgetState)
+        if (updated === current) {
+          if (optimistic) return undefined
+          return { record: isolatedUpdateResult(current) }
+        }
+        const { cursor: _cursor, ...inputRecord } = updated
+        let fitted: ReturnType<typeof fitRecord>
+        try {
+          fitted = fitRecord(inputRecord, input.appendObservation !== undefined || input.appendObservations !== undefined, budgetState)
+        }
+        catch (error) {
+          if (input.appendObservations && agentDiagnostics.is(error) && error.code === "AGENT_R0913") {
+            if (optimistic) return undefined
+            return { record: isolatedUpdateResult(current) }
+          }
+          throw error
+        }
+        const ended = terminalStatus(updated.status)
+        const releaseSql = input.releaseClaim && claimId !== undefined && ended
+          ? ", claim_id = NULL, claim_token = NULL, claim_expires_at = NULL"
+          : ""
+        const now = Date.now()
+        const age = ended && ageRetentionDue(db, now)
+        const result = await db.batch<{ sequence: number, revision: number }>([
+          db.prepare(`UPDATE ${table} SET status = ?, agent_name = ?, search = ?, summary = ?, updated_at = ?, record = ?, revision = revision + 1${releaseSql}
+            WHERE id = ?${claimFilter} AND sequence = ? AND revision = ? RETURNING sequence, revision`).bind(...fitted.values, ...identity, row.sequence, row.revision),
+          ...(ended ? prune(db, count, age) : []),
+        ])
+        const nextRow = result[0]?.results[0]
+        if (!nextRow) {
+          forget(db, id)
+          return undefined
+        }
+        if (age) markAgePruned(db, now)
+        const nextRecord: AgentInvocationRecord = { ...fitted.stored, cursor: String(nextRow.sequence) }
+        if (ended) {
+          forget(db, id)
+          return { record: isolatedUpdateResult(nextRecord) }
+        }
+        remember(db, id, {
+          bytes: fitted.recordBytes,
+          observationBytes: fitted.observationBytes,
+          record: nextRecord,
+          revision: nextRow.revision,
+          sequence: nextRow.sequence,
+        })
+        return { record: isolatedUpdateResult(nextRecord) }
+      }
+      const cached = cachedInvocation(db, id)
+      if (cached) {
+        const fast = await writeRow({ sequence: cached.sequence, revision: cached.revision }, cached.record, true, cached.observationBytes)
+        if (fast) return fast.record
+        forget(db, id)
+      }
+      let sequence: number | undefined
       for (let attempt = 0; attempt < 32; attempt++) {
         const selected = await db.prepare(`SELECT sequence, record, revision FROM ${table} WHERE id = ?${claimFilter}`).bind(...identity).all<RecordRow>()
         const row = selected.results[0]
-        if (!row || (sequence !== undefined && sequence !== row.sequence)) return undefined
+        if (!row || (sequence !== undefined && sequence !== row.sequence)) {
+          forget(db, id)
+          return undefined
+        }
         sequence = row.sequence
         const current = record(row)
-        const updated = applyAgentInvocationStoreUpdate(current, input)
-        if (updated === current) return current
-        const { cursor: _cursor, ...inputRecord } = updated
-        let values: string[]
-        try {
-          values = fitRecord(inputRecord, input.appendObservation !== undefined || input.appendObservations !== undefined).values
-        }
-        catch (error) {
-          if (input.appendObservations && agentDiagnostics.is(error) && error.code === "AGENT_R0913") return current
-          throw error
-        }
-        const result = await db.batch<RecordRow>([
-          db.prepare(`UPDATE ${table} SET status = ?, agent_name = ?, search = ?, summary = ?, updated_at = ?, record = ?, revision = revision + 1
-            WHERE id = ?${claimFilter} AND sequence = ? AND revision = ? RETURNING sequence, record, revision`).bind(...values, ...identity, row.sequence, row.revision),
-          ...(updated.status === "completed" || updated.status === "failed" || updated.status === "cancelled" ? prune(db, count) : []),
-        ])
-        if (result[0]?.results[0]) return record(result[0].results[0])
+        const written = await writeRow(row, current, false)
+        if (written) return written.record
       }
       throw agentDiagnostics.AGENT_R0918({ message: `[vitehub] D1 Agent Invocation ${JSON.stringify(id)} update exceeded 32 concurrent write retries.` })
     },
@@ -367,6 +548,10 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
       if (listOptions.agentName?.trim()) {
         filters.push("agent_name = ?")
         values.push(listOptions.agentName.trim())
+      }
+      if (listOptions.conversation) {
+        filters.push("json_extract(summary, '$.threadId') = ? AND json_extract(summary, '$.origin') = ?")
+        values.push(listOptions.conversation.threadId, listOptions.conversation.origin)
       }
       if (listOptions.capabilityId?.trim()) {
         filters.push(`(EXISTS (SELECT 1 FROM json_each(json_extract(summary, '$.capabilityIds')) WHERE value = ?)
@@ -425,4 +610,5 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
       return result.results.map(row => row.triggered_by)
     },
   }
+  return markAtomicTerminalReleaseStore(markBatchObservationUpdatesStore(store))
 }

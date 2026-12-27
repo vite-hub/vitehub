@@ -325,6 +325,7 @@ async function stubNetlifyAgentRuntime(root: string) {
     "export const withDiscoveredAgentName = agent => agent",
     "export const withDeclaredAgentWorkspace = agent => agent",
     "export const resetPublicUrlAgentNames = () => {}",
+    "export const clearAgentWorkspaceDefinitions = () => {}",
     "export const workspaceAgentOwnsWorkspaceDefinition = () => false",
     "export const workspaceDefinitionFromOptions = () => undefined",
     "export const setAgentWorkspaceDefinitions = () => {}",
@@ -11593,11 +11594,11 @@ describe("server helpers", () => {
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-inline-chat-restart-"))
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
     const persistenceGate = deferred<void>()
-    const originalMutate = state.mutateWithLock.bind(state)
+    const originalRelease = state.releaseLockWith.bind(state)
     let delayedWrite = false
     let expireMutation = false
     let observeMutation: (() => void) | undefined
-    const setSpy = vi.spyOn(state, "mutateWithLock").mockImplementation(async (lock, mutations) => {
+    const setSpy = vi.spyOn(state, "releaseLockWith").mockImplementation(async (lock, mutations, keys) => {
       if (scenario === "slow persistence" && mutations.some(mutation => mutation.key.endsWith("vitehub:interrupted-chat")) && !delayedWrite) {
         delayedWrite = true
         await persistenceGate.promise
@@ -11606,9 +11607,9 @@ describe("server helpers", () => {
         expireMutation = false
         await state.forceReleaseLock(lock.threadId)
       }
-      const committed = await originalMutate(lock, mutations)
+      const result = await originalRelease(lock, mutations, keys)
       observeMutation?.()
-      return committed
+      return result
     })
     const fallbackStarted = deferred<void>()
     const releaseFallback = deferred<void>()
@@ -11738,17 +11739,16 @@ describe("server helpers", () => {
       const replayGate = deferred<void>()
       const dispatch = vi.spyOn(Chat.prototype, "processMessage").mockImplementation(() => replayGate.promise)
       const initialize = vi.spyOn(Chat.prototype, "initialize")
-      const acquire = state.acquireLock.bind(state)
+      const acquire = state.acquireLockWith.bind(state)
       let replacement: unknown
-      const acquireSpy = vi.spyOn(state, "acquireLock").mockImplementation(async (key, ttl) => {
-        if (scenario === "index contention" && key === `${indexKey}:lock`) return null
-        const lock = await acquire(key, ttl)
-        if (lock && scenario === "replacement recovery owner" && key === `${indexKey}:lock` && dispatch.mock.calls.length) {
+      const acquireSpy = vi.spyOn(state, "acquireLockWith").mockImplementation(async (key, ...args) => {
+        if (scenario === "index contention" && key === `${indexKey}:lock`) return { lock: null, values: [] }
+        if (scenario === "replacement recovery owner" && key === `${indexKey}:lock` && dispatch.mock.calls.length) {
           const current = await state.get<Record<string, Record<string, unknown>>>(indexKey)
           replacement = Object.fromEntries(Object.entries(current ?? {}).map(([id, record]) => [id, { ...record, recoveryToken: "replacement" }]))
           await state.set(indexKey, replacement)
         }
-        return lock
+        return acquire(key, ...args)
       })
       const stops: (() => Promise<void>)[] = []
       try {
@@ -13909,7 +13909,7 @@ describe("server helpers", () => {
     10_000,
   )
 
-  it("keeps failed-start steer ownership until pending acknowledgement recovers", async () => {
+  it.each([false, true])("keeps failed-start steer ownership until pending acknowledgement recovers (retry unavailable: %s)", async (retryUnavailable) => {
     const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const replaceQueueHead = state.queueReplaceHead.bind(state)
     let remainingPendingAcknowledgementFailures = 2
@@ -13925,7 +13925,7 @@ describe("server helpers", () => {
     const workflowPayloads: Array<{ input?: AgentRunInput }> = []
     const createBatch = vi.fn(async ([{ id, params }]: Array<{ id: string; params: { input?: AgentRunInput } }>) => {
       workflowPayloads.push(params)
-      if ([1, 2, 4, 5].includes(createBatch.mock.calls.length)) {
+      if (retryUnavailable || [1, 2, 4, 5].includes(createBatch.mock.calls.length)) {
         throw Object.assign(new Error("Workflow provider unavailable"), { status: 503 })
       }
       return [{ id, status: async () => ({ status: "queued" }) }]
@@ -13943,6 +13943,12 @@ describe("server helpers", () => {
     })
     await state.connect()
     const runtime = caloriesRuntime(env)
+    if (retryUnavailable) {
+      await expect(handler(chatWebhookRequest(91_164), "telegram", runtime)).rejects.toThrow("settlement retry could not start")
+      expect(errorFallbackText).not.toHaveBeenCalled()
+      expect(adapter.postMessage).not.toHaveBeenCalled()
+      return
+    }
     await expect(handler(chatWebhookRequest(91_164), "telegram", runtime)).resolves.toMatchObject({ status: 200 })
     expect(remainingPendingAcknowledgementFailures).toBe(1)
     expect(createBatch).toHaveBeenCalledTimes(3)
@@ -14946,6 +14952,48 @@ describe("server helpers", () => {
     await expect(
       Promise.race([Promise.all(waitUntilTasks).then(() => "settled"), new Promise((resolve) => setTimeout(() => resolve("blocked"), 100))]),
     ).resolves.toBe("settled")
+  })
+
+  it("stops typing refresh for a queued durable steer message without stopping the first invocation's typing", async () => {
+    fakeTimers()
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
+    const adapter = createTestChatAdapter()
+    const firstWaitUntil: Array<Promise<unknown>> = []
+    const secondWaitUntil: Array<Promise<unknown>> = []
+    const createBatch = vi.fn(async ([{ id }]: Array<{ id: string }>) => [{ id, status: async () => ({ status: "queued" }) }])
+    const agent = telegramAgent(adapter, () => "unused", { concurrency: "steer", delivery: "manual", durable: true, state, timeout: 20_000 })
+    const handler = createChannelWebhookRouteHandler(agent as never)
+    setWorkflowRuntimeConfig({ driver: "cloudflare" })
+
+    onTestFinished(() => resetWorkflowRuntime())
+    await state.connect()
+    const firstResponse = await handler(chatWebhookRequest(91_109), "telegram", {
+      ...caloriesRuntime(caloriesEnv(createBatch)),
+      waitUntil: (task) => firstWaitUntil.push(task),
+    })
+    expect(firstResponse.status).toBe(200)
+    expect(createBatch).toHaveBeenCalledOnce()
+
+    const secondResponse = await handler(chatWebhookRequest(91_110), "telegram", {
+      ...caloriesRuntime(caloriesEnv(createBatch)),
+      waitUntil: (task) => secondWaitUntil.push(task),
+    })
+    expect(secondResponse.status).toBe(200)
+    expect(createBatch).toHaveBeenCalledOnce()
+
+    await expect(Promise.all(secondWaitUntil)).resolves.toBeDefined()
+
+    const callsAfterQueue = adapter.startTyping.mock.calls.length
+    expect(adapter.startTyping).toHaveBeenCalledWith("telegram:456", undefined, { initiatorUserId: "123", messageId: "91109" })
+    expect(adapter.startTyping).toHaveBeenCalledWith("telegram:456", undefined, { initiatorUserId: "123", messageId: "91110" })
+
+    await vi.advanceTimersByTimeAsync(4_000)
+    const refreshCalls = adapter.startTyping.mock.calls.slice(callsAfterQueue)
+    expect(refreshCalls.length).toBeGreaterThan(0)
+    expect(refreshCalls.every(([, , metadata]) => (metadata as { messageId?: string } | undefined)?.messageId === "91109")).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(20_000)
+    await expect(Promise.all(firstWaitUntil)).resolves.toBeDefined()
   })
 
   it("keeps auto manual delivery inline when an explicit Agent Workflow is unavailable", async () => {
@@ -18339,7 +18387,7 @@ describe("server helpers", () => {
     expect(runs).toEqual([["remember BROWSER-HISTORY"], ["what marker did I ask you to remember?"]])
   })
 
-  it.each(["local bytes", "local buffer", "foreign bytes", "foreign buffer", "foreign subarray", "foreign prototype blob", "spoofed blob", "shadowed local bytes", "shadowed foreign bytes", "tagged local bytes", "tagged foreign bytes", "prototype-tagged foreign bytes", "throwing-tag foreign bytes"])("exports Channel history attachment %s", async (kind) => {
+  it.each(["base64", "wrapped base64 URL", "invalid padding", "local bytes", "local buffer", "foreign bytes", "foreign buffer", "foreign subarray", "foreign prototype blob", "spoofed blob", "shadowed local bytes", "shadowed foreign bytes", "tagged local bytes", "tagged foreign bytes", "prototype-tagged foreign bytes", "throwing-tag foreign bytes"])("exports Channel history attachment %s", async (kind) => {
     let data: unknown = kind === "local bytes"
       ? new Uint8Array([1, 2, 3])
       : kind === "local buffer"
@@ -18364,6 +18412,9 @@ describe("server helpers", () => {
               : kind === "foreign subarray"
                 ? "new Uint8Array([9, 1, 2, 3, 9]).subarray(1, 4)"
                 : "new Uint8Array([1, 2, 3]).buffer")
+    if (kind === "base64") data = "AQID"
+    if (kind === "wrapped base64 URL") data = "data:application/octet-stream;base64,AQ\nID"
+    if (kind === "invalid padding") data = "AQID=="
     if (kind.startsWith("shadowed")) {
       data = kind === "shadowed local bytes"
         ? new Uint8Array([9, 1, 2, 3, 9]).subarray(1, 4)
@@ -18423,7 +18474,7 @@ describe("server helpers", () => {
     }), "telegram")
     expect(response.status).toBe(200)
     expect(tagReads).toBe(0)
-    if (kind === "spoofed blob") {
+    if (kind === "spoofed blob" || kind === "invalid padding") {
       const history = await response.json()
       expect(history).toMatchObject({ messages: [{ attachments: [{ name: "bytes.bin", unavailable: true }] }] })
       expect(history).toMatchObject({ messages: [{ attachments: [expect.not.objectContaining({ data: expect.anything() })] }] })

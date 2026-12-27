@@ -73,6 +73,18 @@ export default quiet([
     },
   },
   {
+    name: "opening a thread and going back keeps an unsent page draft",
+    run: async (page) => {
+      await page.locator(panelField).fill("Keep this draft.")
+      await page.locator(`${items}[data-thread-id="thread-1"]`).click()
+      await page.waitForSelector(`${panel}[data-view="thread"] [data-slot="comment-thread"]`)
+      await page.getByRole("button", { name: "Back to comments" }).click()
+      await page.waitForSelector(panelField)
+      assert.equal(await page.locator(panelField).inputValue(), "Keep this draft.")
+      await page.locator(panelField).fill("")
+    },
+  },
+  {
     name: "the card composer opens at its anchor, Escape closes it",
     run: async (page) => {
       await page.getByRole("button", { name: "New comment", exact: true }).click()

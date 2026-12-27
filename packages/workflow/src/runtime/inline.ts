@@ -48,9 +48,10 @@ interface InlineRun {
 
 const runs = new Map<string, InlineRun>()
 let nextOrder = 0
+let endedCount = 0
 
 function runKey(name: string, id: string): string {
-  return JSON.stringify([name, id])
+  return `${name.length}:${name}:${id}`
 }
 
 function pruneRuns(): void {
@@ -67,6 +68,18 @@ function pruneRuns(): void {
     runs.delete(key)
     ended--
   }
+  endedCount = ended
+}
+
+function markEnded(run: InlineRun): void {
+  const wasEnded = run.expiresAt !== undefined
+  run.completedAt = new Date()
+  run.expiresAt = Date.now() + finishedRunTtl
+  run.waiters = []
+  if (!wasEnded) {
+    endedCount++
+    if (endedCount > finishedRunLimit) pruneRuns()
+  }
 }
 
 /** @internal Forgets every inline run and stops the ones that run. Tests call it between cases. */
@@ -76,11 +89,19 @@ export function resetInlineWorkflowRuns(): void {
     run.controller.abort(new Error("The Workflow runtime was reset."))
   }
   runs.clear()
+  endedCount = 0
 }
 
 function findRun(name: string, id: string): InlineRun | undefined {
-  pruneRuns()
-  return runs.get(runKey(name, id))
+  const key = runKey(name, id)
+  const run = runs.get(key)
+  if (!run) return undefined
+  if (run.expiresAt !== undefined && run.expiresAt <= Date.now()) {
+    runs.delete(key)
+    endedCount--
+    return undefined
+  }
+  return run
 }
 
 function listRuns(driver: WorkflowDriver, name: string, { cursor, limit, status }: WorkflowDriverListOptions): WorkflowRunList {
@@ -268,9 +289,7 @@ function execute(run: InlineRun, driver: WorkflowDriver): void {
     await emitWorkflowFailed(run.name, run.id, error, run.definition)
   }).finally(() => {
     if (!live()) return
-    run.completedAt = new Date()
-    run.expiresAt = Date.now() + finishedRunTtl
-    run.waiters = []
+    markEnded(run)
   })
   resolveWaitUntil(run.runtimeEvent)?.(promise)
 }
@@ -362,9 +381,7 @@ export function createInlineWorkflowDriver(driverName: WorkflowDriver): Workflow
       run.paused = false
       wake(run)
       run.status = "cancelled"
-      run.completedAt = new Date()
-      run.expiresAt = Date.now() + finishedRunTtl
-      run.waiters = []
+      markEnded(run)
       return toRun(run, driverName)
     },
     async pause(target) {
@@ -389,6 +406,7 @@ export function createInlineWorkflowDriver(driverName: WorkflowDriver): Workflow
       run.waiters = []
       run.createdAt = new Date()
       run.order = nextOrder++
+      if (run.expiresAt !== undefined) endedCount--
       for (const key of ["completedAt", "error", "expiresAt", "result", "startAt", "startedAt"] as const) delete run[key]
       run.status = "queued"
       execute(run, driverName)

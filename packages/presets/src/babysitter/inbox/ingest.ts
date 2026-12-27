@@ -13,7 +13,7 @@ import { isBabysitterCheckRun } from '../check-run.ts'
 import { matchesBabysitterPullRequestFilter } from '../pull-request-filter.ts'
 import { checksStillRunning } from '../wait.ts'
 import type { ProgressGrant } from './budgets.ts'
-import type { PullRequestInboxExecutor, PullRequestInboxRow } from './storage.ts'
+import { readSnapshotRows, snapshotBatchSize, type PullRequestInboxExecutor, type PullRequestInboxRow } from './storage.ts'
 import type { GitHubInboxDeliveryResult, Snapshot } from './store.ts'
 import type { GitHubDelivery, GitHubEvidence, GitHubPullRequestRecord } from './types.ts'
 
@@ -53,7 +53,7 @@ export interface IngestBatchContext {
   cleanReviewComments(snapshot: Snapshot): void
   readSnapshotRow(tx: PullRequestInboxExecutor, repository: string, number: number): Promise<PullRequestInboxRow | undefined>
   decodeSnapshot(row: PullRequestInboxRow): Snapshot
-  put(tx: PullRequestInboxExecutor, snapshot: Snapshot): Promise<void>
+  put(tx: PullRequestInboxExecutor, snapshot: Snapshot, prior: PullRequestInboxRow | null): Promise<void>
   empty(repository: string, number: number): Snapshot
   filterContext(repository: string, pr: GitHubPullRequestRecord | null): ReturnType<typeof import('./store.ts').pullRequestFilterContext>
   updatePr(snapshot: Snapshot, pr: GitHubPullRequestRecord, ownChanges?: GitHubDelivery['changes']): boolean
@@ -89,6 +89,7 @@ export async function executeIngestBatch(batch: IngestDelivery[], context: Inges
   }
   const snapshotKey = (repository: string, number: number) => `${repository}\0${number}`
   const snapshots = new Map<string, Snapshot | undefined>()
+  const prior = new Map<string, PullRequestInboxRow | null>()
   const invalidKeys = new Set<string>()
   const dirtyKeys = new Set<string>()
   const modifiedKeys = new Set<string>()
@@ -124,8 +125,12 @@ export async function executeIngestBatch(batch: IngestDelivery[], context: Inges
     const cacheKey = `${repository}\0${sha}`
     let rows = pendingMatches.get(cacheKey)
     if (!rows) {
-      const found = await tx.execute(`SELECT number FROM ${t.pullRequests} WHERE scope=? AND repository=? AND state='open' AND (lease IS NOT NULL OR waiting=1)
-        AND (wait_head=? OR (lease IS NOT NULL AND lease_heads IS NOT NULL AND lease_until>? AND EXISTS (SELECT 1 FROM json_each(lease_heads) WHERE value=?)))`, [scope, repository, sha, now, sha])
+      const found = await tx.execute(`SELECT number FROM ${t.pullRequests} INDEXED BY ${t.pullRequests}_wait_head
+        WHERE scope=? AND repository=? AND state='open' AND wait_head IS NOT NULL AND wait_head=? AND (waiting=1 OR lease IS NOT NULL)
+        UNION ALL
+        SELECT number FROM ${t.pullRequests} INDEXED BY ${t.pullRequests}_lease
+        WHERE scope=? AND lease IS NOT NULL AND lease_until>? AND repository=? AND state='open' AND lease_heads IS NOT NULL
+          AND EXISTS (SELECT 1 FROM json_each(lease_heads) WHERE value=?)`, [scope, repository, sha, scope, now, repository, sha])
       rows = found.map(row => Number(row.number))
       pendingMatches.set(cacheKey, rows)
     }
@@ -202,11 +207,27 @@ export async function executeIngestBatch(batch: IngestDelivery[], context: Inges
         }
       }
     }
-    for (const number of numbers) {
+    const ordered = [...numbers]
+    let rows: Map<number, PullRequestInboxRow> | undefined
+    for (const [index, number] of ordered.entries()) {
+      if (ordered.length > 1 && index % snapshotBatchSize === 0) {
+        const missing = ordered.slice(index, index + snapshotBatchSize).filter(n => {
+          const key = snapshotKey(repository, n)
+          return !snapshots.has(key) && !invalidKeys.has(key)
+        })
+        rows = undefined
+        if (missing.length > 1) {
+          try { rows = await readSnapshotRows(tx, t.pullRequests, scope, repository, missing) }
+          catch (error) {
+            if (!(error instanceof Error && /(?:response|result).*too large/i.test(error.message))) throw error
+          }
+        }
+      }
       const key = snapshotKey(repository, number)
       if (invalidKeys.has(key)) continue
       if (!snapshots.has(key)) {
-        const row = await context.readSnapshotRow(tx, repository, number)
+        const row = rows ? rows.get(number) : await context.readSnapshotRow(tx, repository, number)
+        if (context.activityAuthors.size) prior.set(key, row ? { status: row.status, generation: row.generation } : null)
         try { snapshots.set(key, row && context.decodeSnapshot(row)) }
         catch (error) {
           invalidKeys.add(key)
@@ -339,7 +360,8 @@ export async function executeIngestBatch(batch: IngestDelivery[], context: Inges
       snapshots.set(key, s)
       modifiedKeys.add(key)
       if (s.status === 'terminal' || wasTerminal) {
-        await context.put(tx, s)
+        await context.put(tx, s, prior.get(key) ?? null)
+        if (context.activityAuthors.size) prior.set(key, { status: s.status, generation: s.generation })
         dirtyKeys.delete(key)
       } else {
         dirtyKeys.add(key)
@@ -351,7 +373,7 @@ export async function executeIngestBatch(batch: IngestDelivery[], context: Inges
   }
   const persistStarted = performance.now()
   for (const marks of pendingMarks) marks.persist = persistStarted
-  for (const key of dirtyKeys) await context.put(tx, snapshots.get(key)!)
+  for (const key of dirtyKeys) await context.put(tx, snapshots.get(key)!, prior.get(key) ?? null)
   if (pendingDeliveries.length) {
     const placeholders = pendingDeliveries.map(() => '(?,?,?,?,?,?)').join(',')
     await tx.execute(`INSERT INTO ${t.deliveries} (scope, id, event, received, payload, result) VALUES ${placeholders}`, pendingDeliveries.flat())

@@ -1,4 +1,5 @@
 import { registerWorkspace, setWorkspaceRuntimeDefinitions } from "@vite-hub/workspace/runtime"
+import { installAgentWorkspaceReset } from "./workspace-reset.ts"
 
 import {
   markWorkspaceAgentDefinitionRegistered,
@@ -15,6 +16,7 @@ export { registerWorkspace, setWorkspaceRuntimeRegistry } from "@vite-hub/worksp
 
 export function setAgentWorkspaceDefinitions(definitions: Record<string, WorkspaceDefinitionInput>): void {
   setWorkspaceRuntimeDefinitions("vitehub.agent", definitions)
+  installAgentWorkspaceReset(() => setWorkspaceRuntimeDefinitions("vitehub.agent", {}))
 }
 
 export interface RegisterWorkspaceAgentOptions<Name extends WorkspaceName = WorkspaceName> {

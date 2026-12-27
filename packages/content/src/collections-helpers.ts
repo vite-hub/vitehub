@@ -3,10 +3,88 @@
  * route normalization, Markdown formatting for publish pull requests, and in-flight
  * promise coalescing. Holds no mutable runtime state.
  */
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { WorkspaceRevision, WorkspaceWriteInput } from "@vite-hub/workspace"
-import type { ContentDerivedFrom } from "./collections-runtime.ts"
+import type { JsonSchema } from "comark-content"
+import type { AnyContentCollection, ContentDerivedFrom, ContentDocumentSummary, ContentHistorySource, ContentPublishMismatch, ContentReadOptions, ContentRef } from "./collections-runtime.ts"
+import type { OpenedRevision } from "./overlay.ts"
+import { contentConflict } from "./collections-errors.ts"
+import type { ViteHubError } from "@vite-hub/runtime"
+
+const referenceDocumentReaders = new WeakMap<
+  AnyContentCollection,
+  (options: ContentReadOptions) => Promise<ContentDocumentSummary[]>
+>()
+
+export function registerReferenceDocumentReader(
+  collection: AnyContentCollection,
+  reader: (options: ContentReadOptions) => Promise<ContentDocumentSummary[]>,
+): void {
+  referenceDocumentReaders.set(collection, reader)
+}
+
+export async function readUndatedCollectionDocuments(
+  collection: AnyContentCollection,
+  options: ContentReadOptions,
+): Promise<ContentDocumentSummary[] | undefined> {
+  const reader = referenceDocumentReaders.get(collection)
+  return reader ? await reader(options) : undefined
+}
+
+export function createComarkHistorySource(input: {
+  assertRef: (ref: unknown, fallback: ContentRef) => ContentRef
+  comarkSchema: JsonSchema
+  idFor: (path: string) => string
+  match: (path: string) => boolean
+  name: string
+  preload: (opened: OpenedRevision, paths: readonly string[]) => Promise<void>
+  readText: (opened: OpenedRevision, path: string) => Promise<string>
+  ref: ContentRef
+  refState: (ref: ContentRef) => Promise<{ opened?: OpenedRevision }>
+}): ContentHistorySource {
+  let current: { revision: string | null, opened?: OpenedRevision, files: Map<string, string>, preloaded?: Promise<void> } | undefined
+  async function load() {
+    const state = await input.refState(input.ref)
+    const files = new Map<string, string>()
+    for (const [path, digest] of state.opened?.files ?? []) {
+      if (input.match(path)) files.set(path, digest)
+    }
+    current = { revision: state.opened?.key ?? null, opened: state.opened, files }
+    return current
+  }
+  async function read(key: string): Promise<string> {
+    const state = current ?? await load()
+    if (!state.opened || !state.files.has(key)) {
+      throw contentErrorDiagnostics.CONTENT_R0004({ message: `[vitehub] Content collection ${JSON.stringify(input.name)} has no ${JSON.stringify(key)} on ${input.ref}.` })
+    }
+    const opened = state.opened
+    if (!state.preloaded) {
+      const promise = input.preload(opened, [...state.files.keys()]).catch((error: unknown) => {
+        if (state.preloaded === promise) state.preloaded = undefined
+        throw error
+      })
+      state.preloaded = promise
+    }
+    await state.preloaded
+    return await input.readText(opened, key)
+  }
+  return {
+    schema: input.comarkSchema,
+    keys: async () => [...(await load()).files.keys()],
+    getItem: read,
+    getItemRaw: read,
+    withRef: next => createComarkHistorySource({ ...input, ref: input.assertRef(next, "published") }),
+    get loadedRevision() {
+      return current?.revision
+    },
+    get loadedFiles() {
+      return current?.files
+    },
+    idFor: input.idFor,
+  }
+}
 
 export function draftBases(revision: WorkspaceRevision | null | undefined): Record<string, string | null> | undefined {
   const content: unknown = revision?.metadata?.content
@@ -113,4 +191,71 @@ export function derivedFromOf(fields: Record<string, unknown>): ContentDerivedFr
   const path: unknown = Reflect.get(Object(value), "path")
   const digest: unknown = Reflect.get(Object(value), "digest")
   return String(path) === path && path && String(digest) === digest && digest ? { path, digest } : undefined
+}
+
+export function translationLineagePaths(
+  files: ReadonlyMap<string, string>,
+  ids: readonly string[],
+  sourceLocale: string | undefined,
+  otherLocales: readonly string[],
+  pathFor: (id: string, locale?: string) => string,
+): string[] {
+  const paths: string[] = []
+  for (const documentId of ids) {
+    let hasTranslation = false
+    for (const other of otherLocales) {
+      const translationPath = pathFor(documentId, other)
+      if (files.has(translationPath)) {
+        paths.push(translationPath)
+        hasTranslation = true
+      }
+    }
+    if (hasTranslation) {
+      const sourcePath = pathFor(documentId, sourceLocale)
+      if (files.has(sourcePath)) paths.push(sourcePath)
+    }
+  }
+  return paths
+}
+
+export async function preloadUncachedPaths(
+  opened: OpenedRevision,
+  paths: readonly string[],
+  hasCached: (path: string, digest: string) => boolean,
+): Promise<void> {
+  if (!opened.view.preload) return
+  const missing = [...new Set(paths)].filter((path) => {
+    const digest = opened.files.get(path)
+    return digest !== undefined && !hasCached(path, digest)
+  })
+  if (missing.length) await opened.view.preload(missing)
+}
+
+export async function readPublishEntries<TTarget extends { path: string }, TParsed>(
+  draft: OpenedRevision,
+  draftFiles: ReadonlyMap<string, string>,
+  targets: readonly TTarget[],
+  parse: (target: TTarget, bytes: Uint8Array, digest: string) => Promise<TParsed>,
+): Promise<Map<string, { bytes: Uint8Array, parsed: TParsed | undefined }>> {
+  const readable = targets.filter(({ path }) => draftFiles.get(path) !== undefined)
+  if (readable.length && draft.view.preload) {
+    await draft.view.preload([...new Set(readable.map(({ path }) => path))])
+  }
+  const results = await mapWithLimit(readable, 8, async (target) => {
+    const digest = draftFiles.get(target.path)!
+    const bytes = await draft.view.readFile(target.path, { encoding: "binary" })
+    const parsed = draft.hidden?.has(target.path) ? undefined : await parse(target, bytes, digest)
+    return [target.path, { bytes, parsed }] as const
+  })
+  return new Map(results)
+}
+
+export function publishMismatchError(method: string, mismatches: ContentPublishMismatch[]): ViteHubError {
+  const lines = mismatches.map(({ collection, id, locale, actual }) =>
+    `- ${collection}/${id}${locale === undefined ? "" : ` (${locale})`}: ${actual === null ? "deleted on the draft" : `draft is now ${actual.slice(0, 12)}`}`)
+  const outcome = method === "schedule" ? "schedule() scheduled nothing" : "publish() published nothing"
+  return contentConflict(`[vitehub] Content changed on the draft after it was reviewed, so ${outcome}:\n${lines.join("\n")}`, {
+    ref: "draft",
+    documents: mismatches.map(mismatch => ({ ...mismatch })),
+  })
 }

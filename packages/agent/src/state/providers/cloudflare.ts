@@ -1,5 +1,6 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { invariant } from "@vite-hub/internal/invariant"
-import { acquireLockWithSeparateCalls, releaseLockWithSeparateCalls, type AgentStateCacheMutation, type AtomicAgentStateLockAdapter } from "../../internal/state-lock.ts"
+import { acquireLockWithSeparateCalls, releaseLockWithSeparateCalls, type AcquireLockWithResult, type AgentStateCacheMutation, type AtomicAgentStateLockAdapter } from "../../internal/state-lock.ts"
 import type { Lock, QueueEntry, StateAdapter } from "chat"
 
 import { parseAgentStateQueueEntry } from "../../internal/state-queue.ts"
@@ -7,7 +8,13 @@ import { stateDiagnostics } from "../../state-diagnostics.ts"
 
 export interface ViteHubAgentStateDurableObjectStub {
   acquireLock(threadId: string, ttlMs: number): Promise<Lock | null> | Lock | null
-  acquireLockWith?(threadId: string, ttlMs: number, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]): Promise<{ lock: Lock | null, values: Array<string | null> }> | { lock: Lock | null, values: Array<string | null> }
+  acquireLockWith?(
+    threadId: string,
+    ttlMs: number,
+    mutations: readonly AgentStateCacheMutation[],
+    keys: readonly string[],
+    onContentionMutations?: readonly AgentStateCacheMutation[],
+  ): Promise<{ contentionApplied?: boolean, lock: Lock | null, values: Array<string | null> }> | { contentionApplied?: boolean, lock: Lock | null, values: Array<string | null> }
   cacheMutateWithLock(threadId: string, token: string, mutations: readonly AgentStateCacheMutation[]): Promise<boolean> | boolean
   cacheDelete(key: string): Promise<void> | void
   cacheGet(key: string): Promise<string | null> | string | null
@@ -21,6 +28,7 @@ export interface ViteHubAgentStateDurableObjectStub {
   isSubscribed(threadId: string): Promise<boolean> | boolean
   listAppend(key: string, value: string, maxLength?: number, ttlMs?: number): Promise<void> | void
   listGet(key: string): Promise<string[]> | string[]
+  listGetMany?(keys: readonly string[]): Promise<string[][]> | string[][]
   queuePeek(threadId: string): Promise<string | null> | string | null
   queueReplaceHead(threadId: string, expected: string | null, replacement: string[], maxSize: number): Promise<boolean> | boolean
   queueDepth(threadId: string): Promise<number> | number
@@ -76,10 +84,25 @@ export class ViteHubAgentStateAdapter implements StateAdapter {
     return await this.stub(threadId).acquireLock(threadId, ttlMs)
   }
 
-  async acquireLockWith(threadId: string, ttlMs: number, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]): Promise<{ lock: Lock | null, values: unknown[] }> {
+  async acquireLockWith(
+    threadId: string,
+    ttlMs: number,
+    mutations: readonly AgentStateCacheMutation[],
+    keys: readonly string[],
+    onContentionMutations?: readonly AgentStateCacheMutation[],
+  ): Promise<AcquireLockWithResult> {
     this.assertCacheLockShard(threadId)
-    const result = await optionalBatchRpc("acquireLockWith", () => this.stub().acquireLockWith?.(threadId, ttlMs, mutations, keys))
-    if (result) return { lock: result.lock, values: result.values.map(parseCacheValue) }
+    const result = await optionalBatchRpc("acquireLockWith", () =>
+      onContentionMutations?.length
+        ? this.stub().acquireLockWith?.(threadId, ttlMs, mutations, keys, onContentionMutations)
+        : this.stub().acquireLockWith?.(threadId, ttlMs, mutations, keys))
+    if (result) {
+      return {
+        ...(result.contentionApplied ? { contentionApplied: true } : {}),
+        lock: result.lock,
+        values: result.values.map(parseCacheValue),
+      }
+    }
     return await acquireLockWithSeparateCalls(this, threadId, ttlMs, mutations, keys)
   }
 
@@ -153,7 +176,7 @@ export class ViteHubAgentStateAdapter implements StateAdapter {
   async getMany(keys: readonly string[]): Promise<unknown[]> {
     const result = await optionalBatchRpc("cacheGetMany", () => this.stub().cacheGetMany?.(keys))
     if (result) return result.map(parseCacheValue)
-    return await Promise.all(keys.map(key => this.get(key)))
+    return await mapWithLimit(keys, 8, key => this.get(key))
   }
 
   async getList<T = unknown>(
@@ -167,6 +190,15 @@ export class ViteHubAgentStateAdapter implements StateAdapter {
       const value: unknown = JSON.parse(serialized)
       return parse(value)
     })
+  }
+
+  async getLists(keys: readonly string[]): Promise<unknown[][]> {
+    if (!keys.length) return []
+    const result = await optionalBatchRpc("listGetMany", () => this.stub().listGetMany?.(keys))
+    if (result) {
+      return result.map(list => list.map((serialized): unknown => JSON.parse(serialized)))
+    }
+    return await mapWithLimit(keys, 8, key => this.getList(key))
   }
 
   async isSubscribed(threadId: string): Promise<boolean> {
@@ -215,7 +247,7 @@ export class ViteHubAgentStateAdapter implements StateAdapter {
   }
 }
 
-async function optionalBatchRpc<T>(method: "acquireLockWith" | "cacheGetMany" | "releaseLockWith", call: () => T | Promise<T> | undefined): Promise<T | undefined> {
+async function optionalBatchRpc<T>(method: "acquireLockWith" | "cacheGetMany" | "listGetMany" | "releaseLockWith", call: () => T | Promise<T> | undefined): Promise<T | undefined> {
   try {
     return await call()
   }

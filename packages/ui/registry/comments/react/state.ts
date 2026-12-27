@@ -19,7 +19,7 @@ import {
   shownCommentIds,
 } from "@vite-hub/ui/comments/core";
 import type { CommentCan, CommentDraft, CommentFilterState, CommentListQuery, CommentScope, CommentSelection, CommentsCoreView, CommentVisibility } from "@vite-hub/ui/comments/core";
-import { createContext, createElement, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { createContext, createElement, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useModel } from "../../core/react/props.ts";
 
@@ -73,9 +73,28 @@ export function useTask() {
   return task;
 }
 
+function sameValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) return false;
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index++) {
+      if (!sameValue(left[index], right[index])) return false;
+    }
+    return true;
+  }
+  if (Array.isArray(right)) return false;
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length) return false;
+  for (const key of keys) {
+    if (!Object.hasOwn(right, key) || !sameValue(Reflect.get(left, key), Reflect.get(right, key))) return false;
+  }
+  return true;
+}
+
 export function useStable<Value>(value: Value): Value {
   const previous = useRef(value);
-  if (JSON.stringify(previous.current) !== JSON.stringify(value)) previous.current = value;
+  if (!sameValue(previous.current, value)) previous.current = value;
   return previous.current;
 }
 
@@ -188,10 +207,16 @@ export function useComments(options: UseCommentsOptions): CommentsState {
   const latest = useRef(options);
   const [visibility, setVisibility] = useModel(options.visibility, "all", options.onVisibilityChange);
   const shownVisibility = useRef(visibility);
+  const viewVersion = useRef(0);
+  const seenVersion = useRef(0);
   latest.current = options;
   shownVisibility.current = visibility;
   const [client] = useState(() => options.client ?? createCommentsClient());
   const [machine] = useState(() => {
+    const notifyView = () => {
+      viewVersion.current++;
+      rerender();
+    };
     const view = observe<CommentsCoreView>({
       active: false,
       scope: "page",
@@ -209,21 +234,161 @@ export function useComments(options: UseCommentsOptions): CommentsState {
       serverUser: undefined,
       savedGuest: options.client ? undefined : readCommentsGuest(),
       pageCan: undefined,
-    }, rerender);
+    }, notifyView);
     const keys = keysOf();
     let selection: CommentSelection = { id: null, thread: undefined };
     const keyOf = (id: string) => keys(view.threads).get(id) ?? id;
-    const derive = () => {
-      const settings = latest.current;
-      const threads = view.threads;
-      const user = settings.user ?? client.user ?? commentsSessionUser(view.serverUser, view.savedGuest);
-      const query: CommentListQuery = { filters: view.filters, scope: view.scope, subject: settings.subject, userId: user?.id };
-      const pageThreads = pageComments(threads, query);
-      selection = selectComment(threads, view.openId, selection);
-      const marks = { keyOf, seen: core.seen, retained: new Set(view.retained.values()), visibility: shownVisibility.current };
-      const marked = markedCommentIds(threads, { subject: settings.subject, pageThreads, opened: selection.thread }, marks);
-      return { listed: listedComments(threads, query), marked, marks, opened: selection.thread, pageThreads, query, tally: countComments(threads, query), user };
+
+    let cachedUser: {
+      optionUser: CommentUser | undefined;
+      clientUser: CommentUser | undefined;
+      serverUser: CommentUser | undefined;
+      savedGuest: CommentsCoreView["savedGuest"];
+      value: CommentUser | undefined;
+    } | undefined;
+    const getUser = () => {
+      const optionUser = latest.current.user;
+      const clientUser = client.user;
+      const serverUser = view.serverUser;
+      const savedGuest = view.savedGuest;
+      if (
+        cachedUser &&
+        cachedUser.optionUser === optionUser &&
+        cachedUser.clientUser === clientUser &&
+        cachedUser.serverUser === serverUser &&
+        cachedUser.savedGuest === savedGuest
+      ) {
+        return cachedUser.value;
+      }
+      const value = optionUser ?? clientUser ?? commentsSessionUser(serverUser, savedGuest);
+      cachedUser = { optionUser, clientUser, serverUser, savedGuest, value };
+      return value;
     };
+
+    let cachedList: {
+      threads: readonly CommentThread[];
+      subjectKind: CommentSubject["kind"];
+      subjectId: string;
+      scope: CommentScope;
+      open: boolean;
+      resolved: boolean;
+      mine: boolean;
+      userId: string | undefined;
+      pageThreads: CommentThread[];
+      listed: CommentThread[];
+      tally: ReturnType<typeof countComments>;
+    } | undefined;
+    const getList = () => {
+      const threads = view.threads;
+      const subject = latest.current.subject;
+      const scope = view.scope;
+      const { open, resolved, mine } = view.filters;
+      const userId = getUser()?.id;
+      if (
+        cachedList &&
+        cachedList.threads === threads &&
+        cachedList.subjectKind === subject.kind &&
+        cachedList.subjectId === subject.id &&
+        cachedList.scope === scope &&
+        cachedList.open === open &&
+        cachedList.resolved === resolved &&
+        cachedList.mine === mine &&
+        cachedList.userId === userId
+      ) {
+        return cachedList;
+      }
+      const query: CommentListQuery = { filters: { open, resolved, mine }, scope, subject, userId };
+      cachedList = {
+        threads,
+        subjectKind: subject.kind,
+        subjectId: subject.id,
+        scope,
+        open,
+        resolved,
+        mine,
+        userId,
+        pageThreads: pageComments(threads, query),
+        listed: listedComments(threads, query),
+        tally: countComments(threads, query),
+      };
+      return cachedList;
+    };
+
+    let cachedSelection: {
+      threads: readonly CommentThread[];
+      openId: string | null;
+      value: CommentThread | undefined;
+    } | undefined;
+    const getOpened = () => {
+      const threads = view.threads;
+      const openId = view.openId;
+      if (cachedSelection && cachedSelection.threads === threads && cachedSelection.openId === openId) {
+        return cachedSelection.value;
+      }
+      selection = selectComment(threads, openId, selection);
+      cachedSelection = { threads, openId, value: selection.thread };
+      return selection.thread;
+    };
+
+    let cachedRetained: { map: CommentsCoreView["retained"]; set: ReadonlySet<string> } | undefined;
+    const getRetainedSet = () => {
+      const map = view.retained;
+      if (cachedRetained && cachedRetained.map === map) return cachedRetained.set;
+      const set = new Set(map.values());
+      cachedRetained = { map, set };
+      return set;
+    };
+
+    let cachedMarked: {
+      threads: readonly CommentThread[];
+      subjectKind: CommentSubject["kind"];
+      subjectId: string;
+      pageThreads: CommentThread[];
+      opened: CommentThread | undefined;
+      retained: ReadonlySet<string>;
+      visibility: CommentVisibility;
+      seenTick: number;
+      marked: ReadonlySet<string>;
+      marks: { keyOf: (id: string) => string; seen: Core["seen"]; retained: ReadonlySet<string>; visibility: CommentVisibility };
+    } | undefined;
+    const getMarkedState = () => {
+      const threads = view.threads;
+      const subject = latest.current.subject;
+      const pageThreads = getList().pageThreads;
+      const opened = getOpened();
+      const retained = getRetainedSet();
+      const currentVisibility = shownVisibility.current;
+      const seenTick = currentVisibility === "hidden" ? seenVersion.current : -1;
+      if (
+        cachedMarked &&
+        cachedMarked.threads === threads &&
+        cachedMarked.subjectKind === subject.kind &&
+        cachedMarked.subjectId === subject.id &&
+        cachedMarked.pageThreads === pageThreads &&
+        cachedMarked.opened === opened &&
+        cachedMarked.retained === retained &&
+        cachedMarked.visibility === currentVisibility &&
+        cachedMarked.seenTick === seenTick
+      ) {
+        return cachedMarked;
+      }
+      const marks = { keyOf, seen: core.seen, retained, visibility: currentVisibility };
+      const marked = markedCommentIds(threads, { subject, pageThreads, opened }, marks);
+      cachedMarked = {
+        threads,
+        subjectKind: subject.kind,
+        subjectId: subject.id,
+        pageThreads,
+        opened,
+        retained,
+        visibility: currentVisibility,
+        seenTick,
+        marked,
+        marks,
+      };
+      return cachedMarked;
+    };
+
     const core = createCommentsCore({
       client,
       session: !options.client,
@@ -239,28 +404,51 @@ export function useComments(options: UseCommentsOptions): CommentsState {
       },
       visibility,
       subject: () => latest.current.subject,
-      user: () => derive().user,
-      marked: () => derive().marked,
+      user: getUser,
+      marked: () => getMarkedState().marked,
       keyOf,
       root: () => latest.current.root,
       uiRoot: () => latest.current.uiRoot,
       plain,
     });
-    return { core, derive, keyOf, view };
+    return { core, getList, getMarkedState, getOpened, getUser, keyOf, view };
   });
-  const { core, derive, keyOf, view } = machine;
+  const { core, getList, getMarkedState, getOpened, getUser, keyOf, view } = machine;
   const [listOpen, setListOpen] = useState(false);
   const [running, setRunning] = useState(options.autoStart !== false);
 
-  const derived = derive();
-  const { marked, marks, opened, tally, user } = derived;
-  const shown = shownCommentIds(() => marked, marks);
-  const leaving = leavingCommentIds(() => marked, marks);
+  const user = getUser();
+  const { pageThreads, listed, tally } = getList();
+  const opened = getOpened();
+  const { marked, marks } = getMarkedState();
+  const seenTick = seenVersion.current;
+  const shown = useMemo(() => shownCommentIds(() => marked, marks), [marked, marks, seenTick]);
+  const leaving = useMemo(() => leavingCommentIds(() => marked, marks), [marked, marks, seenTick]);
+  const peopleOption = options.people ?? none;
+  const people = useMemo(
+    () => commentPeople({ found: view.found.values(), people: peopleOption, threads: view.threads, user }),
+    [view.found, peopleOption, view.threads, user],
+  );
+  const filters = useMemo(
+    () => ({ open: view.filters.open, resolved: view.filters.resolved, mine: view.filters.mine }),
+    [view.filters.open, view.filters.resolved, view.filters.mine],
+  );
+  const outbox = useMemo<CommentsOutboxState>(
+    () => ({
+      ...core.outbox,
+      queued: queuedOutboxEntries(view.outboxEntries),
+      failures: failedOutboxEntries(view.outboxEntries),
+    }),
+    [core.outbox, view.outboxEntries],
+  );
+  const markedKey = useMemo(() => [...marked].join("\u0000"), [marked]);
   const subject = options.subject;
-  const markedKey = [...marked].join("\u0000");
   const draftAnchor = view.draft?.anchor;
 
-  useEffect(() => core.seen.subscribe(rerender), [core, rerender]);
+  useEffect(() => core.seen.subscribe(() => {
+    seenVersion.current++;
+    rerender();
+  }), [core, rerender]);
   useChange([visibility], () => core.seen.set(visibility));
   useChange([view.openId], () => core.seen.open(view.openId === null ? null : keyOf(view.openId)));
   useChange([view.hoverId], () => core.seen.hover(view.hoverId === null ? null : keyOf(view.hoverId)));
@@ -286,28 +474,32 @@ export function useComments(options: UseCommentsOptions): CommentsState {
     if (running) core.sync.query();
   });
 
-  const start = () => {
+  const setFilters = useCallback((next: Partial<CommentFilterState>) => {
+    Object.assign(view.filters, next);
+  }, [view]);
+  const setHoverId = useCallback((id: string | null) => {
+    view.hoverId = id;
+  }, [view]);
+  const start = useCallback(() => {
     setRunning(true);
     return () => setRunning(false);
-  };
+  }, []);
+  const isShown = useCallback((id: string) => shown.has(id), [shown]);
 
-  return {
+  const currentViewVersion = viewVersion.current;
+  return useMemo<CommentsState>(() => ({
     client,
     subject,
     user,
-    people: commentPeople({ found: view.found.values(), people: options.people ?? none, threads: view.threads, user }),
+    people,
     active: view.active,
     scope: view.scope,
-    filters: { ...view.filters },
+    filters,
     status: view.status,
     threads: view.threads,
-    outbox: {
-      ...core.outbox,
-      queued: queuedOutboxEntries(view.outboxEntries),
-      failures: failedOutboxEntries(view.outboxEntries),
-    },
-    pageThreads: derived.pageThreads,
-    listed: derived.listed,
+    outbox,
+    pageThreads,
+    listed,
     openThreads: tally.openThreads,
     counts: tally.counts,
     positions: view.positions,
@@ -321,14 +513,34 @@ export function useComments(options: UseCommentsOptions): CommentsState {
     shown,
     leaving,
     setScope: core.setScope,
-    setFilters: (filters) => Object.assign(view.filters, filters),
-    setHoverId: (id) => {
-      view.hoverId = id;
-    },
+    setFilters,
+    setHoverId,
     setListOpen,
     setVisibility,
-    isShown: (id) => shown.has(id),
+    isShown,
     ...core.actions,
     start,
-  };
+  }), [
+    client,
+    subject,
+    user,
+    people,
+    filters,
+    outbox,
+    pageThreads,
+    listed,
+    tally,
+    opened,
+    listOpen,
+    visibility,
+    shown,
+    leaving,
+    core,
+    setFilters,
+    setHoverId,
+    setVisibility,
+    isShown,
+    start,
+    currentViewVersion,
+  ]);
 }

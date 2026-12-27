@@ -1,4 +1,4 @@
-import { getGmailMessages, gmailErrorStatus, listGmailMessageIds } from "@vite-hub/channels/server/internal"
+import { getGmailMessages, gmailErrorStatus, listGmailMessageIds } from "@vite-hub/channels/server/internal/gmail"
 import type { GmailClient, GmailMessage } from "@vite-hub/channels/adapters"
 import * as v from "valibot"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"

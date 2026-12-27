@@ -2,7 +2,7 @@ import { parseDuration } from "@vite-hub/runtime"
 import { and, count, countDistinct, desc, eq, gte, inArray, is, isNotNull, isNull, lt, min, or, sql } from "drizzle-orm"
 import { PgAsyncDatabase } from "drizzle-orm/pg-core"
 
-import { compareGroups, intervalMs, sessionGap, weekOffset } from "../aggregate.ts"
+import { compareGroups, intervalMs, orderGroupedRows, sessionGap, weekOffset } from "../aggregate.ts"
 import { analyticsEvents, analyticsEventsPostgres, analyticsSalts, analyticsSaltsPostgres } from "../database.ts"
 import { analyticsErrors } from "../errors.ts"
 
@@ -21,6 +21,8 @@ export interface DatabaseAnalyticsOptions {
   /** How long to keep events. Default `"365d"`. */
   retention?: Duration
 }
+
+const retentionDeleteLimit = 1_000
 
 function isMissingTable(error: unknown): boolean {
   for (let current = error, depth = 0; current instanceof Error && depth < 5; current = current.cause, depth++) {
@@ -53,7 +55,15 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
     }
   }
 
-  const inRange = (range: AnalyticsRange) => and(gte(events().time, range.since), lt(events().time, range.until))
+  const inRange = (range: AnalyticsRange) => {
+    const table = salts()
+    const latest = sql`(select max(${table.day}) from ${table})`
+    const midnight = postgres()
+      ? sql`(extract(epoch from ${latest}::date::timestamp) * 1000)::bigint`
+      : sql`unixepoch(${latest}) * 1000`
+    const cutoff = sql`coalesce(${midnight} - ${retention}, ${range.since})`
+    return and(gte(events().time, range.since), gte(events().time, cutoff), lt(events().time, range.until))
+  }
 
   const field = (name: AnalyticsField): SQL<string | null> => {
     const table = events()
@@ -115,16 +125,34 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
     }))
   }
 
+  let pendingRetentionCutoff: number | undefined
+
+  const pruneExpired = async (cutoff: number): Promise<void> => {
+    const table = events()
+    const deleted = postgres()
+      ? await db().delete(table).where(sql`ctid = any(array(select ctid from ${table} where ${lt(table.time, cutoff)} limit ${retentionDeleteLimit}))`).returning({ id: table.id })
+      : await db().delete(table).where(inArray(sql`rowid`, db().select({ rowId: sql`rowid` }).from(table).where(lt(table.time, cutoff)).limit(retentionDeleteLimit))).returning({ id: table.id })
+    if (deleted.length === retentionDeleteLimit) return
+    if (postgres()) {
+      const [expired] = await db().select({ id: table.id }).from(table).where(lt(table.time, cutoff)).limit(1)
+      if (expired) return
+    }
+    if (pendingRetentionCutoff === cutoff) pendingRetentionCutoff = undefined
+  }
+
   return {
     name: "database",
     write: added => guarded(async () => {
+      if (pendingRetentionCutoff !== undefined) await pruneExpired(pendingRetentionCutoff)
       await db().insert(events()).values(added.map(event => ({ ...event, props: JSON.stringify(event.props) }))).onConflictDoNothing()
     }),
     salt: day => guarded(async () => {
       const created = await db().insert(salts()).values({ day, salt: crypto.randomUUID() }).onConflictDoNothing().returning({ salt: salts().salt })
+      const cutoff = Date.parse(day) - retention
+      if (pendingRetentionCutoff === undefined || cutoff > pendingRetentionCutoff) pendingRetentionCutoff = cutoff
       if (created[0]) {
         await db().delete(salts()).where(lt(salts().day, day))
-        await db().delete(events()).where(lt(events().time, Date.parse(day) - retention))
+        await pruneExpired(cutoff)
         return created[0].salt
       }
       const [row] = await db().select({ salt: salts().salt }).from(salts()).where(eq(salts().day, day))
@@ -136,7 +164,7 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
       if (!top.length) return []
       const names = top.map(row => row.group ?? null)
       const rows = await read(query, names)
-      return names.flatMap(name => rows.filter(row => row.group === name))
+      return orderGroupedRows(names, rows, row => row.group)
     }),
     funnel: query => guarded(async () => {
       const table = events()
@@ -145,18 +173,32 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
       const visitor = sql<string>`${table.visitor}`.as("visitor")
       const reached = min(table.time).as("reached")
       const alias = (index: number): string => `step${index}`
-      const chain = [db().select({ visitor, reached }).from(table).where(reach(first)).groupBy(table.visitor).as(alias(0))]
+      const ctes = [
+        db().$with(alias(0)).as(db().select({ visitor, reached }).from(table).where(reach(first)).groupBy(table.visitor)),
+      ]
       for (const [index, name] of rest.entries()) {
-        const previous = chain[index]!
-        chain.push(db().select({ visitor, reached }).from(table).innerJoin(previous, and(eq(previous.visitor, table.visitor), gte(table.time, previous.reached))).where(reach(name)).groupBy(table.visitor).as(alias(index + 1)))
+        const previous = ctes[index]!
+        ctes.push(
+          db().$with(alias(index + 1)).as(
+            db().select({ visitor, reached }).from(table)
+              .innerJoin(previous, and(eq(previous.visitor, table.visitor), gte(table.time, previous.reached)))
+              .where(reach(name))
+              .groupBy(table.visitor),
+          ),
+        )
       }
-      return await Promise.all(chain.map(async (from, index) => {
-        const [row] = await db().select({ visitors: count() }).from(from)
-        return { event: query.steps[index]!, visitors: Number(row?.visitors ?? 0) }
-      }))
+      const fields = Object.fromEntries(
+        ctes.map((_, index) => [
+          `s${index}`,
+          index === 0 ? count().as("s0") : sql<number>`(select count(*) from ${sql.identifier(alias(index))})`.as(`s${index}`),
+        ]),
+      )
+      const [row] = await db().with(...ctes).select(fields).from(ctes[0]!)
+      return query.steps.map((event, index) => ({ event, visitors: Number(row?.[`s${index}`] ?? 0) }))
     }),
     deleteUser: user => guarded(async () => {
-      await db().update(events()).set({ user: null }).where(eq(events().user, user))
+      const table = events()
+      await db().update(table).set({ user: null }).where(and(eq(table.user, user), isNotNull(table.user)))
     }),
   }
 }

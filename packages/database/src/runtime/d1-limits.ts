@@ -123,29 +123,55 @@ function assertLibsqlStatement(statement: LibsqlStatement, args?: readonly unkno
   assertD1Statement(statement.sql, statement.args)
 }
 
+function bindClientMembers<TClient extends object>(target: TClient, wrapper: Record<PropertyKey, unknown>): void {
+  const seen = new Set<PropertyKey>(Reflect.ownKeys(wrapper))
+  seen.add("constructor")
+  for (let current: object | null = target; current && current !== Object.prototype && current !== Function.prototype; current = Object.getPrototypeOf(current)) {
+    for (const key of Reflect.ownKeys(current)) {
+      if (seen.has(key)) continue
+      seen.add(key)
+      const descriptor = Object.getOwnPropertyDescriptor(current, key)
+      if (!descriptor) continue
+      if (typeof descriptor.get === "function" || typeof descriptor.set === "function") {
+        Object.defineProperty(wrapper, key, {
+          configurable: true,
+          enumerable: descriptor.enumerable,
+          ...(descriptor.get ? { get: () => descriptor.get!.call(target) } : {}),
+          ...(descriptor.set ? { set: value => descriptor.set!.call(target, value) } : {}),
+        })
+      }
+      else if (typeof descriptor.value === "function") {
+        Reflect.set(wrapper, key, descriptor.value.bind(target))
+      }
+    }
+  }
+}
+
 /**
  * A libSQL client that rejects what Cloudflare D1 rejects. The dev server uses it when local SQLite stands in for a D1
  * binding, so a query that fails on D1 fails in development with the same code.
  */
 export function checkLibsqlD1Limits<TClient extends object>(client: TClient): TClient {
-  return new Proxy(client, {
-    get(target, property) {
-      const value: unknown = Reflect.get(target, property, target)
-      if (typeof value !== "function") return value
-      if (property === "execute") {
-        return async (statement: LibsqlStatement, args?: readonly unknown[] | Record<string, unknown>) => {
-          assertLibsqlStatement(statement, args)
-          return Reflect.apply(value, target, args === undefined ? [statement] : [statement, args])
-        }
-      }
-      if (property === "batch") {
-        return async (statements: LibsqlStatement[], ...rest: unknown[]) => {
-          for (const statement of statements) assertLibsqlStatement(statement)
-          return Reflect.apply(value, target, [statements, ...rest])
-        }
-      }
-      if (property === "transaction") return async (...args: unknown[]) => checkLibsqlD1Limits(Object(await Reflect.apply(value, target, args)))
-      return value.bind(target)
-    },
-  })
+  const wrapper: Record<PropertyKey, unknown> = Object.create(client)
+  const rawExecute: unknown = Reflect.get(client, "execute", client)
+  if (typeof rawExecute === "function") {
+    Reflect.set(wrapper, "execute", async (statement: LibsqlStatement, args?: readonly unknown[] | Record<string, unknown>) => {
+      assertLibsqlStatement(statement, args)
+      return Reflect.apply(rawExecute, client, args === undefined ? [statement] : [statement, args])
+    })
+  }
+  const rawBatch: unknown = Reflect.get(client, "batch", client)
+  if (typeof rawBatch === "function") {
+    Reflect.set(wrapper, "batch", async (statements: LibsqlStatement[], ...rest: unknown[]) => {
+      for (let index = 0; index < statements.length; index++) assertLibsqlStatement(statements[index]!)
+      return Reflect.apply(rawBatch, client, [statements, ...rest])
+    })
+  }
+  const rawTransaction: unknown = Reflect.get(client, "transaction", client)
+  if (typeof rawTransaction === "function") {
+    Reflect.set(wrapper, "transaction", async (...args: unknown[]) => checkLibsqlD1Limits(Object(await Reflect.apply(rawTransaction, client, args))))
+  }
+  bindClientMembers(client, wrapper)
+  // SAFETY: `wrapper` inherits from `client` and overrides only `execute`, `batch`, and `transaction` with limit checks.
+  return wrapper as TClient
 }

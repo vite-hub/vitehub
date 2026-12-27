@@ -186,7 +186,7 @@ export type AgentRuntimeModule =
 export function agentRuntimeModule(entry: AgentRuntimeModule): string {
   return ownModule(import.meta.url, entry)
 }
-export type ChannelsRuntimeModule = "server" | "server/internal"
+export type ChannelsRuntimeModule = "server" | "server/internal" | "server/install"
 
 /** Resolve generated imports from Agent's own Channels dependency, with a source fallback for unbuilt workspaces. */
 export function channelsRuntimeModule(entry: ChannelsRuntimeModule): string {
@@ -1903,6 +1903,7 @@ async function generateAgentDeploymentCatalog(
   }))
   const hostedWorkspaceRuntime = generatedHostedWorkspaceRuntimeSetup(definitions, typescript)
   const workspaceEntries = entries.flatMap(entry => entry.workspaceEntry ? [entry.workspaceEntry] : []).join(",\n  ")
+  const resetWorkspaces = options.workspaceRegistry !== false && !workspaceEntries
   const agentEntries = entries.map(entry => entry.agentEntry).join(",\n  ")
   const registeredAgentWorkspaceEntries = definitions.flatMap(definition => options.workspaceRegistry !== false && definition.workspace
     ? [`markDiscoveredWorkspaceAgentDefinitionRegistered(agents[${JSON.stringify(definition.name)}], ${JSON.stringify({ name: definition.name, workspace: definition.workspace })})`]
@@ -1913,6 +1914,7 @@ async function generateAgentDeploymentCatalog(
     "inheritAgentLayerOptions",
     "markDiscoveredAgentName",
     "resetPublicUrlAgentNames",
+    resetWorkspaces ? "clearAgentWorkspaceDefinitions" : undefined,
     "workspaceAgentOwnsWorkspaceDefinition",
     "workspaceDefinitionFromOptions",
     options.inspection ? "resolveAgentInspectionMetadata" : undefined,
@@ -1927,7 +1929,7 @@ async function generateAgentDeploymentCatalog(
       ...(options.inspection && typescript ? [`import type { ResolvedAgentRuntimeContext } from ${JSON.stringify(agentRuntimeModule("index"))}`] : []),
       `import { ${serverInternalImports} } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
       ...(channelHandlers || options.inspection ? [`import { createWebhookRequest } from ${JSON.stringify(channelsRuntimeModule("server/internal"))}`] : []),
-      ...(options.workspaceRegistry !== false
+      ...(options.workspaceRegistry !== false && workspaceEntries
         ? [`import { setAgentWorkspaceDefinitions } from ${JSON.stringify(agentRuntimeModule("server/workspace"))}`]
         : []),
       ...hostedWorkspaceRuntime.imports,
@@ -1969,9 +1971,10 @@ async function generateAgentDeploymentCatalog(
         ? [`withDeclaredAgentWorkspace(resolveAgentModule(agent${index}), ${JSON.stringify(definition.name)})`]
         : []),
       ...hostedWorkspaceRuntime.setup,
-      ...(options.workspaceRegistry !== false
+      ...(resetWorkspaces ? ["clearAgentWorkspaceDefinitions()"] : []),
+      ...(options.workspaceRegistry !== false && workspaceEntries
         ? [
-            `setAgentWorkspaceDefinitions(Object.fromEntries([${workspaceEntries ? `\n  ${workspaceEntries}\n` : ""}].flatMap(entry => entry ? [entry] : [])))`,
+            `setAgentWorkspaceDefinitions(Object.fromEntries([\n  ${workspaceEntries}\n].flatMap(entry => entry ? [entry] : [])))`,
             "",
           ]
         : []),
@@ -3070,14 +3073,14 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           module: moduleImportSpecifier(join(generatedRoot, generatedAgentRegistryDevPlugin), join(generatedRoot, generatedAgentRegistry)),
         },
         {
-          from: channelsRuntimeModule("server/internal"),
+          from: channelsRuntimeModule("server/install"),
           install: "installChannelKV",
           module: config.plugins?.some(plugin => plugin.name === "@vite-hub/kv/vite")
             ? getInternalAgentOptions(agent)?.kvImport ?? frameworkOptions?.kvImport ?? "@vite-hub/kv"
             : undefined,
         },
         {
-          from: channelsRuntimeModule("server/internal"),
+          from: channelsRuntimeModule("server/install"),
           install: "installChannelServerEnv",
           module: config.plugins?.some(plugin => plugin.name === "@vite-hub/env/vite") ? "#vitehub/env/server" : undefined,
         },

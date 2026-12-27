@@ -41,7 +41,7 @@ const vercel = vi.hoisted(() => {
         const pathname = toPathname(url)
         const object = objects.get(pathname)
         if (!object) throw missing()
-        const uncached = object.access === "private" ? options.useCache === false : new URL(url).searchParams.has("vitehubCacheBust")
+        const uncached = object.access === "private" ? options.useCache === false : url.startsWith("https://") && new URL(url).searchParams.has("vitehubCacheBust")
         const bytes = (uncached ? undefined : staleReads.get(pathname)) ?? object.body
         return { blob: describe(pathname), stream: new Blob([bytes]).stream() }
       },
@@ -92,6 +92,23 @@ describe("media on Vercel Blob", () => {
     vercel.resetVersion()
   })
 
+  it.each(["private", "public"] as const)("updates fresh hash memberships on a %s store", async (access) => {
+    const storage = createBlobStorage(createBundledVercelBlobDriver({ access, driver: "vercel", token: "token" }), "default", { images: false })
+    ok(await storage.media.put("a.txt", "old"))
+    const recordPath = "_vitehub/media/records/a.txt.json"
+    const staleRecord = new Uint8Array(vercel.objects.get(recordPath)!.body)
+    const first = ok(await storage.media.put("a.txt", "same"))
+    vercel.staleReads.set(recordPath, staleRecord)
+    const path = `_vitehub/media/hashes/${first.hash}.json`
+    vercel.staleReads.set(path, new Uint8Array(vercel.objects.get(path)!.body))
+    ok(await storage.media.put("b.txt", "same"))
+    ok(await storage.media.put("c.txt", "same"))
+    ok(await storage.media.move("c.txt", "d.txt"))
+    ok(await storage.media.remove("a.txt"))
+    const entry = JSON.parse(new TextDecoder().decode(vercel.objects.get(path)!.body))
+    expect(entry.pathnames).toEqual(["b.txt", "d.txt"])
+  })
+
   it.each(["private", "public"] as const)("deduplicates on a %s store even when the cached hash pointer is stale", async (access) => {
     const storage = createBlobStorage(createBundledVercelBlobDriver({ access, driver: "vercel", token: "token" }), "default", { images: false })
     const first = ok(await storage.media.put("first.txt", "same bytes", { dedupe: true }))
@@ -128,7 +145,7 @@ describe("media on Vercel Blob", () => {
     expect(listed.items.map(item => item.pathname)).toEqual(["a/one.jpg"])
     const moved = ok(await storage.media.move("a/one.jpg", "b/one.jpg"))
     expect(moved).toMatchObject({ etag: expect.any(String), pathname: "b/one.jpg", width: 20 })
-    expect([...vercel.objects.keys()].sort()).toEqual(["_vitehub/media/hashes/" + moved.hash + ".json", "_vitehub/media/records/b/one.jpg.json", "a/empty/.keep", "b/one.jpg"])
+    expect([...vercel.objects.keys()].sort()).toEqual(["_vitehub/media/hashes/" + moved.hash + ".json", "_vitehub/media/hashes/initialized.json", "_vitehub/media/records/b/one.jpg.json", "a/empty/.keep", "b/one.jpg"])
   })
 })
 
@@ -141,8 +158,8 @@ function createMemoryBucket() {
   }
   return {
     objects,
-    async delete(key: string) {
-      objects.delete(key)
+    async delete(keys: string | string[]) {
+      for (const key of Array.isArray(keys) ? keys : [keys]) objects.delete(key)
     },
     async get(key: string) {
       const object = objects.get(key)

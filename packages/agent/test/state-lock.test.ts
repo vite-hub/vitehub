@@ -1,10 +1,11 @@
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { acquireLockWith, releaseLockWith, requireAtomicAgentStateLock } from "../src/internal/state-lock.ts"
+import { acquireLockWith, acquireLockWithSeparateCalls, getManyCacheValues, releaseLockWith, requireAtomicAgentStateLock } from "../src/internal/state-lock.ts"
 import { updateInterruptedChatIndex } from "../src/server/interrupted-chat.ts"
 import { createCloudflareAgentState } from "../src/state/providers/cloudflare.ts"
-import { createLibsqlAgentState } from "../src/state/sqlite.ts"
+import { createLibsqlAgentState, type LibsqlAgentStateClient } from "../src/state/sqlite.ts"
+import { createClient } from "@libsql/client"
 import { createFakeCloudflareStateNamespace } from "./support/cloudflare-state-namespace.ts"
 
 vi.mock("cloudflare:workers", () => ({ DurableObject: class {
@@ -52,9 +53,132 @@ describe("atomic State cache lease mutations", () => {
     try {
       const error = new Error("Temporary State error")
       vi.spyOn(state, method).mockRejectedValueOnce(error)
-      await expect(acquireLockWith(state, "mail", 60_000, [{ key: "pending", type: "delete" }], ["cursor"])).rejects.toBe(error)
+      await expect(acquireLockWithSeparateCalls(state, "mail", 60_000, [{ key: "pending", type: "delete" }], ["cursor"])).rejects.toBe(error)
       await expect(state.acquireLock("mail", 60_000)).resolves.toMatchObject({ threadId: "mail" })
     } finally { await state.disconnect() }
+  })
+
+  it("releases the lease when a batched mutation cannot be serialized", async () => {
+    const state = createLibsqlAgentState({ url: ":memory:" })
+    await state.connect()
+    try {
+      const lock = await state.acquireLock("mail", 60_000)
+      await expect(state.releaseLockWith(lock!, [{ key: "cursor", type: "set", value: 1n }], [])).rejects.toThrow(TypeError)
+      await expect(state.acquireLock("mail", 60_000)).resolves.toMatchObject({ threadId: "mail" })
+    } finally { await state.disconnect() }
+  })
+
+  it("executes libSQL acquireLockWith, releaseLockWith, getMany, and single writes in one round trip each", async () => {
+    const inner = createClient({ url: ":memory:" })
+    const calls = { batch: 0, execute: 0, transaction: 0 }
+    const reset = () => {
+      calls.batch = 0
+      calls.execute = 0
+      calls.transaction = 0
+    }
+    const client: LibsqlAgentStateClient = {
+      async batch(statements, mode) {
+        calls.batch++
+        return await inner.batch(statements as never, mode)
+      },
+      close: () => inner.close(),
+      async execute(statement) {
+        calls.execute++
+        return await inner.execute(statement as never)
+      },
+      async transaction(mode) {
+        calls.transaction++
+        const tx = await inner.transaction(mode)
+        return {
+          close: () => tx.close(),
+          commit: () => tx.commit(),
+          execute: statement => tx.execute(statement as never),
+          rollback: () => tx.rollback(),
+        }
+      },
+    }
+    const state = createLibsqlAgentState({ client, durable: true })
+    try {
+      await state.connect()
+      expect(calls).toEqual({ batch: 2, execute: 1, transaction: 0 })
+
+      const warm = createLibsqlAgentState({ client, durable: true })
+      reset()
+      await warm.connect()
+      expect(calls).toEqual({ batch: 1, execute: 1, transaction: 0 })
+      await warm.disconnect()
+
+      reset()
+      await state.set("cursor", "100")
+      await state.set("pending", true)
+      await state.set("skipped", ["m1"])
+      expect(calls).toEqual({ batch: 0, execute: 3, transaction: 0 })
+
+      const atomic = requireAtomicAgentStateLock(state)
+      reset()
+      const acquired = await acquireLockWith(atomic, "mail", 60_000, [{ key: "pending", type: "delete" }], ["cursor", "pending", "missing"])
+      expect(calls).toEqual({ batch: 1, execute: 0, transaction: 0 })
+      expect(acquired.lock).toMatchObject({ threadId: "mail" })
+      expect(acquired.values).toEqual(["100", null, null])
+
+      reset()
+      const contended = await acquireLockWith(atomic, "mail", 60_000, [{ key: "cursor", type: "set", value: "999" }], ["cursor"])
+      expect(calls).toEqual({ batch: 1, execute: 0, transaction: 0 })
+      expect(contended).toEqual({ lock: null, values: [] })
+      await expect(state.get("cursor")).resolves.toBe("100")
+
+      reset()
+      const contendedWithPending = await acquireLockWith(
+        atomic,
+        "mail",
+        60_000,
+        [{ key: "cursor", type: "set", value: "999" }],
+        ["cursor"],
+        [{ key: "pending", type: "set", value: true }],
+      )
+      expect(calls).toEqual({ batch: 1, execute: 0, transaction: 0 })
+      expect(contendedWithPending).toEqual({ contentionApplied: true, lock: null, values: [] })
+      await expect(state.get("cursor")).resolves.toBe("100")
+      await expect(state.get("pending")).resolves.toBe(true)
+      await state.delete("pending")
+
+      reset()
+      const released = await releaseLockWith(atomic, acquired.lock!, [{ key: "cursor", type: "set", value: "105" }], ["cursor", "pending"])
+      expect(calls).toEqual({ batch: 1, execute: 0, transaction: 0 })
+      expect(released).toEqual({ committed: true, values: ["105", null] })
+
+      reset()
+      await expect(getManyCacheValues(atomic, ["cursor", "skipped", "cursor", "missing"])).resolves.toEqual(["105", ["m1"], "105", null])
+      expect(calls).toEqual({ batch: 0, execute: 1, transaction: 0 })
+
+      reset()
+      const lock = (await state.acquireLock("single", 60_000))!
+      await expect(state.extendLock(lock, 60_000)).resolves.toBe(true)
+      await state.releaseLock(lock)
+      await state.forceReleaseLock("single")
+      await state.setIfNotExists("once", 1, 60_000)
+      await state.subscribe("single")
+      await state.unsubscribe("single")
+      expect(calls).toEqual({ batch: 0, execute: 7, transaction: 0 })
+
+      const shortLock = (await state.acquireLock("expire", 15))!
+      await new Promise(resolve => setTimeout(resolve, 35))
+      const takeover = await acquireLockWith(atomic, "expire", 60_000, [{ key: "owner", type: "set", value: "second" }], ["owner"])
+      expect(takeover.lock).toMatchObject({ threadId: "expire" })
+      expect(takeover.values).toEqual(["second"])
+
+      const staleRelease = await releaseLockWith(atomic, shortLock, [{ key: "owner", type: "set", value: "stale" }], ["owner"])
+      expect(staleRelease).toEqual({ committed: false, values: ["second"] })
+      await expect(state.extendLock(takeover.lock!, 60_000)).resolves.toBe(true)
+      await state.releaseLock(takeover.lock!)
+
+      await inner.execute("UPDATE vitehub_agent_state_cache SET value = '{' WHERE key = 'owner'")
+      await expect(acquireLockWith(atomic, "decode", 60_000, [], ["owner"])).rejects.toBeInstanceOf(SyntaxError)
+      await expect(state.acquireLock("decode", 60_000)).resolves.toMatchObject({ threadId: "decode" })
+    } finally {
+      await state.disconnect()
+      inner.close()
+    }
   })
 
   it("reads and commits the interrupted chat index in two Cloudflare requests", async () => {
@@ -157,5 +281,20 @@ describe("atomic State cache lease mutations", () => {
     expect(new Set(names)).toEqual(new Set(["existing-cache"]))
     await state.acquireLock("ordinary-thread", 60_000)
     expect(names.at(-1)).toBe("thread:ordinary-thread")
+  })
+
+  it("applies onContentionMutations atomically on Cloudflare DO and reports contentionApplied", async () => {
+    const { actor } = await durableState()
+    const namespace = { idFromName: (name: string) => name, get: () => actor }
+    const state = requireAtomicAgentStateLock(createCloudflareAgentState({ namespace }))
+    await state.connect()
+    const first = await acquireLockWith(state, "mail", 60_000, [], [], [{ key: "pending", type: "set", value: true }])
+    expect(first.lock).not.toBeNull()
+    expect(first.contentionApplied).toBeUndefined()
+    await expect(state.get("pending")).resolves.toBeNull()
+
+    const contended = await acquireLockWith(state, "mail", 60_000, [], [], [{ key: "pending", type: "set", value: true }])
+    expect(contended).toEqual({ contentionApplied: true, lock: null, values: [] })
+    await expect(state.get("pending")).resolves.toBe(true)
   })
 })

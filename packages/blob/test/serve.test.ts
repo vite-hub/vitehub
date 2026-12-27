@@ -3,10 +3,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { H3 } from "h3"
+import sharp from "sharp"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createDriver as createR2Driver } from "../src/drivers/cloudflare.ts"
 import { createDriver } from "../src/drivers/fs.ts"
+import { parseImageVariant } from "../src/media/variant.ts"
 import { sidecarFolder } from "./fs-sidecars.ts"
 import { clearActiveCloudflareEnv, setActiveCloudflareEnv } from "../src/runtime/state.ts"
 import { createBlobStorage } from "../src/storage.ts"
@@ -284,7 +286,7 @@ describe("Blob response transforms", () => {
     expect(await derivedCacheCount()).toBe(1)
   })
 
-  it.each(["x".repeat(8192), "€".repeat(3000)])("reuses and inspects cached transforms with long keys (%#)", async (key) => {
+  it.each(["x".repeat(8192), "€".repeat(3000), "€".repeat(22_000)])("reuses and inspects cached transforms with long keys (%#)", async (key) => {
     const settings = { transform: { key, run } }
     const app = new H3().all("/photo", event => storage.serve(event.req, "private/original", settings))
     for (let count = 0; count < 2; count++) {
@@ -630,12 +632,12 @@ describe("Blob response transforms", () => {
   })
 
   it("serves a fresh derivative when reading the cache fails", async () => {
-    const get = driver.get.bind(driver)
+    const getStream = driver.getStream!.bind(driver)
     const failure = new Error("Cache read unavailable")
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
-    vi.spyOn(driver, "get").mockImplementation(async pathname => {
+    vi.spyOn(driver, "getStream").mockImplementation(async (pathname, streamOptions) => {
       if (pathname.startsWith("_vitehub/derived/")) throw failure
-      return get(pathname)
+      return getStream(pathname, streamOptions)
     })
 
     const response = await storage.serve(request(), "private/original", options)
@@ -644,6 +646,118 @@ describe("Blob response transforms", () => {
     expect(run).toHaveBeenCalledTimes(1)
     expect(response.headers.get("cache-control")).toBe(options.cacheControl)
     expect(log).toHaveBeenCalledWith("[vitehub/blob] Transform cache read failed", failure)
+  })
+
+  it("streams derived cache hits via getStream without buffering through driver.get", async () => {
+    await serveAndDrain("private/original", options)
+    const get = vi.spyOn(driver, "get")
+    const getStream = vi.spyOn(driver, "getStream")
+
+    const response = await storage.serve(request(), "private/original", options)
+    expect(response.status).toBe(200)
+    expect(response.headers.get("content-length")).toBe("6")
+    expect(response.headers.get("content-type")).toBe("text/plain")
+    expect(await response.text()).toBe("public")
+    expect(get).not.toHaveBeenCalled()
+    expect(getStream).toHaveBeenCalledOnce()
+
+    const head = await storage.serve(request(undefined, "HEAD"), "private/original", options)
+    expect(head.status).toBe(200)
+    expect(head.body).toBeNull()
+    expect(head.headers.get("content-length")).toBe("6")
+    expect(head.headers.get("content-type")).toBe("text/plain")
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it("peels split-chunk and multibyte UTF-8 derived headers while streaming the body", async () => {
+    const key = "€".repeat(32)
+    const settings = { transform: { key, run } }
+    await serveAndDrain("private/original", settings)
+    const getStream = driver.getStream!.bind(driver)
+    vi.spyOn(driver, "getStream").mockImplementation(async (pathname, streamOptions) => {
+      const read = await getStream(pathname, streamOptions)
+      if (!read || !pathname.startsWith("_vitehub/derived/")) return read
+      const raw = new Uint8Array(await new Response(read.body).arrayBuffer())
+      let offset = 0
+      return {
+        ...read,
+        body: new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (offset >= raw.byteLength) {
+              controller.close()
+              return
+            }
+            const next = Math.min(offset + 2, raw.byteLength)
+            controller.enqueue(raw.subarray(offset, next))
+            offset = next
+          },
+        }),
+      }
+    })
+
+    const response = await storage.serve(request(), "private/original", settings)
+    expect(response.status).toBe(200)
+    expect(response.headers.get("content-length")).toBe("6")
+    expect(response.headers.get("content-type")).toBe("text/plain")
+    expect(await response.text()).toBe("public")
+    expect(run).toHaveBeenCalledOnce()
+  })
+
+  it("cancels the cached stream immediately on fingerprint mismatch or oversized header", async () => {
+    await serveAndDrain("private/original", options)
+    const cancel = vi.fn()
+    let pulls = 0
+
+    vi.spyOn(driver, "getStream").mockImplementationOnce(async (pathname) => {
+      const header = new TextEncoder().encode(`${JSON.stringify({ fingerprint: '"stale"', key: "public-v1", type: "text/plain" })}\n`)
+      return {
+        body: new ReadableStream<Uint8Array>({
+          cancel,
+          pull(controller) {
+            pulls++
+            if (pulls === 1) controller.enqueue(header)
+            else controller.enqueue(new Uint8Array(4096))
+          },
+        }, { highWaterMark: 0 }),
+        object: { contentType: "application/octet-stream", etag: '"c1"', metadata: {}, pathname, size: header.byteLength + 4096, uploadedAt: new Date(0) },
+      }
+    })
+    const refreshed = await storage.serve(request(), "private/original", options)
+    expect(await refreshed.text()).toBe("public")
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(pulls).toBe(1)
+    expect(run).toHaveBeenCalledTimes(2)
+
+    const cancelOversized = vi.fn()
+    let oversizedPulls = 0
+    vi.spyOn(driver, "getStream").mockImplementationOnce(async (pathname) => ({
+      body: new ReadableStream<Uint8Array>({
+        cancel: cancelOversized,
+        pull(controller) {
+          oversizedPulls++
+          controller.enqueue(new Uint8Array(16 * 1024).fill(0x78))
+        },
+      }, { highWaterMark: 0 }),
+      object: { contentType: "application/octet-stream", etag: '"c2"', metadata: {}, pathname, size: 1024 * 1024, uploadedAt: new Date(0) },
+    }))
+    const recovered = await storage.serve(request(), "private/original", options)
+    expect(await recovered.text()).toBe("public")
+    expect(cancelOversized).toHaveBeenCalledOnce()
+    expect(oversizedPulls).toBeLessThanOrEqual(5)
+    expect(run).toHaveBeenCalledTimes(3)
+  })
+
+  it("falls back to driver.get for derived cache reads on drivers without getStream", async () => {
+    await serveAndDrain("private/original", options)
+    const nonStreamingDriver = { ...driver, getStream: undefined }
+    const nonStreamingStorage = createBlobStorage(nonStreamingDriver)
+    const get = vi.spyOn(nonStreamingDriver, "get")
+
+    const response = await nonStreamingStorage.serve(request(), "private/original", options)
+    expect(response.status).toBe(200)
+    expect(await response.text()).toBe("public")
+    expect(get).toHaveBeenCalledOnce()
+    expect(run).toHaveBeenCalledOnce()
   })
 
   it("serves the fresh derivative even when caching fails", async () => {
@@ -1064,5 +1178,148 @@ describe("Blob streams on an R2 binding", () => {
     expect(text).toBe("0123456789abcdefghij")
     expect(response.headers.get("content-type")).toBe("video/webm")
     expect(calls).toHaveLength(4)
+  })
+})
+
+describe("Cloudflare edgeCache for image variants", () => {
+  function mockCloudflareCaches() {
+    const entries = new Map<string, { body: Uint8Array<ArrayBuffer>, headers: [string, string][], status: number }>()
+    const cache = {
+      async match(req: Request) {
+        const entry = entries.get(req.url)
+        if (!entry) return undefined
+        const range = req.headers.get("range")
+        if (range) {
+          const match = /^bytes=(\d+)-(\d+)$/.exec(range)
+          if (match) {
+            const start = Number(match[1])
+            const end = Number(match[2])
+            const slice = entry.body.subarray(start, end + 1)
+            const headers = new Headers(entry.headers)
+            headers.set("content-range", `bytes ${start}-${end}/${entry.body.byteLength}`)
+            headers.set("content-length", String(slice.byteLength))
+            return new Response(slice, { headers, status: 206 })
+          }
+        }
+        return new Response(entry.body, { headers: new Headers(entry.headers), status: entry.status })
+      },
+      async put(key: string, response: Response) {
+        const body = new Uint8Array(await response.arrayBuffer())
+        entries.set(key, { body, headers: [...response.headers.entries()], status: response.status })
+      },
+    }
+    return { entries, global: { default: cache, async open() { return cache } } }
+  }
+
+  function cfRequest(path: string, init?: RequestInit) {
+    const pending: Promise<unknown>[] = []
+    const req = Object.assign(new Request(`https://app.example${path}`, init), {
+      waitUntil: (promise: Promise<unknown>) => void pending.push(promise),
+    })
+    return { req, settled: () => Promise.all(pending) }
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it("caches image variants across canonicalized query orders, honors 304/HEAD/Range safety, and keeps variants isolated", async () => {
+    const cf = mockCloudflareCaches()
+    vi.stubGlobal("caches", cf.global)
+    const dir = await mkdtemp(join(tmpdir(), "vitehub-blob-edge-variant-"))
+    try {
+      const driver = createDriver({ base: dir, driver: "fs" })
+      const storage = createBlobStorage(driver, "default", { images: { transformer: "sharp" } })
+      const jpeg = await sharp({ create: { background: { alpha: 1, b: 60, g: 120, r: 220 }, channels: 3, height: 600, width: 900 } }).jpeg().toBuffer()
+      await storage.media.put("photos/hero.jpg", new Uint8Array(jpeg))
+
+      const headSpy = vi.spyOn(driver, "head")
+      const getSpy = vi.spyOn(driver, "get")
+      const streamSpy = vi.spyOn(driver, "getStream")
+
+      const first = cfRequest("/photos/hero.jpg?w=384&fmt=jpeg")
+      const firstRes = await storage.serve(first.req, "photos/hero.jpg", {
+        edgeCache: { maxAge: 3600 },
+        variant: parseImageVariant(new URL(first.req.url).searchParams),
+      })
+      const firstBytes = new Uint8Array(await firstRes.arrayBuffer())
+      await first.settled()
+      expect(firstRes.status).toBe(200)
+      expect(firstRes.headers.get("content-type")).toBe("image/jpeg")
+      expect(firstRes.headers.has("accept-ranges")).toBe(false)
+      expect(await sharp(firstBytes).metadata()).toMatchObject({ format: "jpeg", width: 384 })
+
+      headSpy.mockClear()
+      getSpy.mockClear()
+      streamSpy.mockClear()
+
+      for (const path of ["/photos/hero.jpg?fmt=jpeg&w=384", "/photos/hero.jpg?w=300&fmt=jpeg&q=75"]) {
+        const next = cfRequest(path)
+        const hit = await storage.serve(next.req, "photos/hero.jpg", {
+          edgeCache: { maxAge: 3600 },
+          variant: parseImageVariant(new URL(next.req.url).searchParams),
+        })
+        expect(hit.status).toBe(200)
+        expect(hit.headers.get("content-type")).toBe("image/jpeg")
+        expect(hit.headers.has("accept-ranges")).toBe(false)
+        expect(new Uint8Array(await hit.arrayBuffer())).toEqual(firstBytes)
+      }
+      expect(headSpy).not.toHaveBeenCalled()
+      expect(getSpy).not.toHaveBeenCalled()
+      expect(streamSpy).not.toHaveBeenCalled()
+
+      const ranged = cfRequest("/photos/hero.jpg?w=384&fmt=jpeg", { headers: { range: "bytes=0-15" } })
+      const rangedRes = await storage.serve(ranged.req, "photos/hero.jpg", {
+        edgeCache: { maxAge: 3600 },
+        variant: { format: "jpeg", width: 384 },
+      })
+      expect(rangedRes.status).toBe(200)
+      expect(new Uint8Array(await rangedRes.arrayBuffer())).toEqual(firstBytes)
+      expect(headSpy).not.toHaveBeenCalled()
+
+      const etag = firstRes.headers.get("etag")!
+      const notMod = await storage.serve(
+        cfRequest("/photos/hero.jpg?w=384&fmt=jpeg", { headers: { "if-none-match": etag } }).req,
+        "photos/hero.jpg",
+        { edgeCache: { maxAge: 3600 }, variant: { format: "jpeg", width: 384 } },
+      )
+      expect(notMod.status).toBe(304)
+      expect(headSpy).not.toHaveBeenCalled()
+      expect(getSpy).not.toHaveBeenCalled()
+
+      const webpAvifBrowser = cfRequest("/photos/hero.jpg?w=384", { headers: { accept: "image/avif,image/webp,*/*" } })
+      const webp1 = await storage.serve(webpAvifBrowser.req, "photos/hero.jpg", {
+        edgeCache: { maxAge: 3600 },
+        variant: { width: 384 },
+      })
+      const webpBytes = new Uint8Array(await webp1.arrayBuffer())
+      await webpAvifBrowser.settled()
+      expect(webp1.headers.get("content-type")).toBe("image/webp")
+
+      headSpy.mockClear()
+      getSpy.mockClear()
+      streamSpy.mockClear()
+
+      const webpOtherBrowser = cfRequest("/photos/hero.jpg?w=384", { headers: { accept: "image/jpeg,*/*" } })
+      const webp2 = await storage.serve(webpOtherBrowser.req, "photos/hero.jpg", {
+        edgeCache: { maxAge: 3600 },
+        variant: { width: 384 },
+      })
+      expect(webp2.headers.get("content-type")).toBe("image/webp")
+      expect(new Uint8Array(await webp2.arrayBuffer())).toEqual(webpBytes)
+      expect(headSpy).not.toHaveBeenCalled()
+      expect(getSpy).not.toHaveBeenCalled()
+      expect(streamSpy).not.toHaveBeenCalled()
+
+      const headRes = await storage.serve(cfRequest("/photos/hero.jpg?w=384", { method: "HEAD" }).req, "photos/hero.jpg", {
+        edgeCache: { maxAge: 3600 },
+        variant: { width: 384 },
+      })
+      expect(headRes.status).toBe(200)
+      expect(headSpy).toHaveBeenCalled()
+    }
+    finally {
+      await rm(dir, { force: true, recursive: true })
+    }
   })
 })

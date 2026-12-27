@@ -5,14 +5,14 @@ import { ownModule } from "@vite-hub/internal/build/paths"
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 
 import { bundleCliContributor } from "./cli.ts"
-import { collectEnvironmentReport } from "./collect.ts"
+import { collectEnvironmentReportAsync } from "./collect.ts"
 import { writeBundleReportRoot, writeEnvironmentReport } from "./files.ts"
 
 import type { ViteHubCliPluginMetadata } from "@vite-hub/internal/cli"
 import type { OperationContributionEntry } from "@vite-hub/internal/operations"
 import type { Plugin } from "vite"
 import type { ModuleInfoLike } from "./collect.ts"
-import type { PageRoute } from "./routes.ts"
+import type { PageRoute } from "./nuxt-routes.ts"
 import type { BundleRouteOptions, BundleStartupRule } from "./types.ts"
 
 interface BundlerConfig { plugins?: unknown }
@@ -74,14 +74,14 @@ async function serverFacts(nitro: NitroLike | undefined): Promise<ServerFacts> {
   return { ...(nitro.options.preset ? { host: nitro.options.preset } : {}), rules }
 }
 
-function writeReport(context: OutputContext, bundle: Record<string, unknown>, options: { build: string, configRoot?: string, environment: string, outDir: string, root: string, routes?: PageRoute[], routeOptions?: BundleRouteOptions, side: "client" | "server" }, facts?: ServerFacts): void {
+async function writeReport(context: OutputContext, bundle: Record<string, unknown>, options: { build: string, configRoot?: string, environment: string, outDir: string, root: string, routes?: PageRoute[], routeOptions?: BundleRouteOptions, side: "client" | "server" }, facts?: ServerFacts): Promise<void> {
   const root = resolve(options.root)
   const outDir = resolve(options.outDir)
   const outputs = writtenOutputs()
   const written = outputs.get(bundle) ?? new Set<string>()
   const key = `${root}\0${options.build}\0${options.environment}\0${outDir}`
   if (written.has(key)) return
-  const { chunks, ...report } = collectEnvironmentReport(bundle, {
+  const { chunks, ...report } = await collectEnvironmentReportAsync(bundle, {
     ...options,
     getModuleInfo: id => context.getModuleInfo(id),
     outDir,
@@ -110,7 +110,7 @@ function bundleNitroModule(buildId: () => string | undefined, onSetup: (nitro: N
         bundler.plugins = [...plugins, {
           name: "@vite-hub/bundle/nitro-report",
           async writeBundle(this: OutputContext, output: { dir?: string }, bundle: Record<string, unknown>) {
-            writeReport(this, bundle, { build: buildId() ?? build, environment: "nitro", outDir: output.dir ?? root, root, side: "server" }, await serverFacts(nitro))
+            await writeReport(this, bundle, { build: buildId() ?? build, environment: "nitro", outDir: output.dir ?? root, root, side: "server" }, await serverFacts(nitro))
           },
         }]
       })
@@ -146,7 +146,7 @@ export function hubBundle(options: BundleViteOptions = {}): BundleVitePlugin {
       const environment = this.environment
       const config = environment.config
       const side = config.consumer === "server" ? "server" : "client"
-      writeReport(this, bundle as Record<string, unknown>, {
+      await writeReport(this, bundle, {
         build: coordinatedBuild ?? builds.get(environment)!,
         ...(config.configFile ? { configRoot: dirname(config.configFile) } : {}),
         environment: environment.name,
@@ -175,5 +175,5 @@ export function hubBundle(options: BundleViteOptions = {}): BundleVitePlugin {
   }
 }
 
-export { nuxtPageRoutes } from "./routes.ts"
-export type { NuxtPageLike, PageRoute } from "./routes.ts"
+export { nuxtPageRoutes } from "./nuxt-routes.ts"
+export type { NuxtPageLike, PageRoute } from "./nuxt-routes.ts"

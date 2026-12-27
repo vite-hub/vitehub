@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm"
 import { bigint, boolean, index, integer, json, jsonb, pgTable, primaryKey, text } from "drizzle-orm/pg-core"
 
 import type { HistoryManifestFile } from "./history-schema.ts"
@@ -39,7 +40,11 @@ const objects = pgTable("workspace_history_objects", {
   workspace: text("workspace").notNull(),
   digest: text("digest").notNull(),
   size: bigint("size", { mode: "number" }).notNull(),
-}, table => [primaryKey({ columns: [table.workspace, table.digest] })])
+}, table => [
+  primaryKey({ columns: [table.workspace, table.digest] }),
+  index("workspace_history_objects_live_digest").on(table.workspace, sql`left(${table.digest}, 64)`).where(sql`${table.size} >= 0`),
+  index("workspace_history_objects_marked").on(table.workspace, table.digest).where(sql`${table.size} < 0`),
+])
 
 const metadata = pgTable("workspace_history_metadata", {
   workspace: text("workspace").notNull(),

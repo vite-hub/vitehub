@@ -5,6 +5,7 @@ import {
   clearActiveCloudflareEnv,
   getActiveCloudflareBinding,
   getActiveCloudflareEnv,
+  getActiveCloudflareRequestScope,
   getCloudflareEnv,
   installCloudflareRequestEnv,
   resolveWaitUntil,
@@ -205,6 +206,43 @@ describe("Cloudflare environment context", () => {
     expect(getActiveCloudflareEnv()).toBe(fallback)
   })
 
+  it("short-circuits getCloudflareEnv and resolveWaitUntil on the first matching carrier", () => {
+    let contextReads = 0
+    let reqReads = 0
+    const directEnv = { DB: "direct" }
+    const directWaitUntil = () => {}
+    const directEvent = {
+      env: directEnv,
+      waitUntil: directWaitUntil,
+      get context() {
+        contextReads += 1
+        return undefined
+      },
+      get req() {
+        reqReads += 1
+        return undefined
+      },
+    }
+
+    expect(getCloudflareEnv(directEvent, { fallback: false })).toBe(directEnv)
+    expect(resolveWaitUntil(directEvent)).toBeTypeOf("function")
+    expect(contextReads).toBe(0)
+    expect(reqReads).toBe(0)
+
+    const contextEnv = { DB: "context" }
+    const contextWaitUntil = () => {}
+    const h3Event = {
+      context: { cloudflare: { env: contextEnv, context: { waitUntil: contextWaitUntil } } },
+      get req() {
+        reqReads += 1
+        return undefined
+      },
+    }
+    expect(getCloudflareEnv(h3Event, { fallback: false })).toBe(contextEnv)
+    expect(resolveWaitUntil(h3Event, { preferHost: true })).toBeTypeOf("function")
+    expect(reqReads).toBe(0)
+  })
+
   it("caches unsupported AsyncLocalStorage.enterWith after the first failure", async () => {
     const enterWith = vi.spyOn(AsyncLocalStorage.prototype, "enterWith").mockImplementation(() => {
       throw new Error("AsyncLocalStorage.enterWith is not implemented")
@@ -218,6 +256,54 @@ describe("Cloudflare environment context", () => {
       expect(workerCopy.getActiveCloudflareBinding("KV")).toBe("worker-kv")
       workerCopy.clearActiveCloudflareEnv()
       expect(enterWith).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      enterWith.mockRestore()
+    }
+  })
+
+  it("preserves request scope identity across nested runWithActiveCloudflareEnv calls with the same env", () => {
+    const env = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }
+    const otherEnv = { HYPERDRIVE: { connectionString: "postgres://other/app" } }
+    setActiveCloudflareEnv(env)
+
+    const first = runWithActiveCloudflareEnv(env, () => {
+      const outer = getActiveCloudflareRequestScope()
+      const nested = runWithActiveCloudflareEnv(env, () => {
+        const inner = getActiveCloudflareRequestScope()
+        const deeper = runWithActiveCloudflareEnv(env, () => getActiveCloudflareRequestScope())
+        expect(deeper).toBe(outer)
+        return inner
+      })
+      expect(nested).toBe(outer)
+
+      runWithActiveCloudflareEnv(env, clearActiveCloudflareEnv)
+      expect(getActiveCloudflareEnv()).toBe(env)
+      expect(getActiveCloudflareRequestScope()).toBe(outer)
+      const different = runWithActiveCloudflareEnv(otherEnv, () => getActiveCloudflareRequestScope())
+      expect(different).not.toBe(outer)
+      expect(getActiveCloudflareRequestScope()).toBe(outer)
+      return outer
+    })
+
+    const second = runWithActiveCloudflareEnv(env, () => getActiveCloudflareRequestScope())
+    expect(first).toBeDefined()
+    expect(second).toBeDefined()
+    expect(second).not.toBe(first)
+  })
+
+  it("keeps the active request scope and skips enterWith when setActiveCloudflareEnv receives the same scoped env", async () => {
+    const env = { KV: "worker-kv" }
+    const enterWith = vi.spyOn(AsyncLocalStorage.prototype, "enterWith")
+    try {
+      const workerCopy = await import("../src/runtime/cloudflare-env.ts?copy=enter-with-same-scoped")
+      workerCopy.runWithActiveCloudflareEnv(env, () => {
+        const scopeBefore = workerCopy.getActiveCloudflareRequestScope()
+        enterWith.mockClear()
+        workerCopy.setActiveCloudflareEnv(env)
+        expect(enterWith).not.toHaveBeenCalled()
+        expect(workerCopy.getActiveCloudflareRequestScope()).toBe(scopeBefore)
+      })
     }
     finally {
       enterWith.mockRestore()

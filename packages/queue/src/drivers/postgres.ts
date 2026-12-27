@@ -201,6 +201,10 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   const t = raw(`"${table}"`)
   /** The keys that `dedupeFor` holds after a job has run. A row stays until its `until` has passed. */
   const dedupeName = `"${table}_dedupe"`
+  const dedupeUntilIndexName = `"${table}_dedupe_until"`
+  const deadIndexName = `"${table}_dead"`
+  const deadKeyIndexName = `"${table}_dead_key"`
+  const dedupePruneBatchSize = 500
   const d = raw(dedupeName)
   let sweptAt = 0
   const times = sql`to_json(run_at) #>> '{}' as run_at, to_json(created_at) #>> '{}' as created_at, to_json(failed_at) #>> '{}' as failed_at, to_json(updated_at) #>> '{}' as updated_at, to_json(locked_until) #>> '{}' as locked_until`
@@ -226,7 +230,10 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   async function existingTables(query: PostgresQueueQuery) {
     const { rows: [row] } = await run(sql`select
       to_regclass(${`"${table}"`}) is not null as jobs,
-      to_regclass(${dedupeName}) is not null as dedupe`, query)
+      to_regclass(${dedupeName}) is not null as dedupe,
+      to_regclass(${dedupeUntilIndexName}) is not null as dedupe_until,
+      to_regclass(${deadIndexName}) is not null as dead_idx,
+      to_regclass(${deadKeyIndexName}) is not null as dead_key_idx`, query)
     return row
   }
 
@@ -234,7 +241,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     ready ??= (async () => {
       const control = await ownConnection()
       const existing = await existingTables(control.query)
-      if (existing?.jobs && existing.dedupe) return
+      if (existing?.jobs && existing.dedupe && existing.dedupe_until && existing.dead_idx && existing.dead_key_idx) return
       await control.begin(async (tx) => {
         await run(sql`select pg_advisory_xact_lock(hashtext(${`vitehub:queue:${table}`}))`, tx)
         const existing = await existingTables(tx)
@@ -245,7 +252,22 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
           until timestamptz not null,
           primary key (queue, idempotency_key)
         )`, tx)
-        if (existing?.jobs) return
+        if (!existing?.dedupe_until) {
+          const canIndex = !existing?.dedupe || (await run(sql`select pg_has_role(relowner, 'USAGE') as allowed
+            from pg_class where oid = to_regclass(${dedupeName})`, tx)).rows[0]?.allowed
+          if (canIndex) await run(sql`create index if not exists ${raw(dedupeUntilIndexName)} on ${d} (until)`, tx)
+        }
+        if (existing?.jobs) {
+          if (!existing.dead_idx || !existing.dead_key_idx) {
+            const canIndex = (await run(sql`select pg_has_role(relowner, 'USAGE') as allowed
+              from pg_class where oid = to_regclass(${`"${table}"`})`, tx)).rows[0]?.allowed
+            if (canIndex) {
+              if (!existing.dead_idx) await run(sql`create index if not exists ${raw(deadIndexName)} on ${t} (queue, id) where status = 'dead'`, tx)
+              if (!existing.dead_key_idx) await run(sql`create index if not exists ${raw(deadKeyIndexName)} on ${t} (queue, idempotency_key, failed_at desc, id desc) where status = 'dead' and idempotency_key is not null`, tx)
+            }
+          }
+          return
+        }
         await run(sql`create table if not exists ${t} (
           id uuid primary key,
           message_id text not null,
@@ -266,6 +288,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         await run(sql`create index if not exists ${raw(`"${table}_due"`)} on ${t} (queue, run_at) where status <> 'dead'`, tx)
         await run(sql`create index if not exists ${raw(`"${table}_message"`)} on ${t} (message_id)`, tx)
         await run(sql`create index if not exists ${raw(`"${table}_listing"`)} on ${t} (created_at desc, id desc)`, tx)
+        await run(sql`create index if not exists ${raw(deadIndexName)} on ${t} (queue, id) where status = 'dead'`, tx)
+        await run(sql`create index if not exists ${raw(deadKeyIndexName)} on ${t} (queue, idempotency_key, failed_at desc, id desc) where status = 'dead' and idempotency_key is not null`, tx)
       })
     })().catch((error: unknown) => {
       ready = undefined
@@ -608,6 +632,21 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   }
 
   const identityQuery = `select current_database() as database, extract(epoch from pg_postmaster_start_time())::text as started, to_regclass('${table}')::oid::text as relation`
+  let ownIdentity: Promise<Record<string, unknown> | undefined> | undefined
+
+  function readOwnIdentity(): Promise<Record<string, unknown> | undefined> {
+    if (ownIdentity) return ownIdentity
+    const clearIfCurrent = () => { if (ownIdentity === pending) ownIdentity = undefined }
+    const pending: Promise<Record<string, unknown> | undefined> = ownConnection()
+      .then(conn => conn.query(identityQuery))
+      .then(({ rows: [row] }) => row?.relation ? row : (clearIfCurrent(), undefined))
+      .catch((error: unknown) => { clearIfCurrent(); throw error })
+    ownIdentity = pending
+    return pending
+  }
+
+  const identitiesMatch = (ours: Record<string, unknown> | undefined, theirs: Record<string, unknown> | undefined) =>
+    Boolean(ours?.relation && theirs && !["database", "started", "relation"].some(key => theirs[key] !== ours[key]))
 
   function transactionQuery(transaction: QueueTransaction) {
     const query = transaction.$query
@@ -630,10 +669,13 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   async function enqueueInTransaction(queue: string, prepared: readonly PreparedJob[], transaction: QueueTransaction) {
     const query = transactionQuery(transaction)
     await ensureTable()
-    const { rows: [ours] } = await (await ownConnection()).query(identityQuery)
-    const [theirs] = await query(identityQuery, [])
-    if (!ours?.relation || !theirs || ["database", "started", "relation"].some(key => theirs[key] !== ours[key])) {
-      throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "database" })
+    const cachedOurs = ownIdentity !== undefined
+    const [ours, [theirs]] = await Promise.all([readOwnIdentity(), query(identityQuery, [])])
+    if (!identitiesMatch(ours, theirs)) {
+      if (cachedOurs) ownIdentity = undefined
+      if (!cachedOurs || !identitiesMatch(await readOwnIdentity(), theirs)) {
+        throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "database" })
+      }
     }
     return await insertJobs(queue, prepared, query)
   }
@@ -677,7 +719,10 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       }
       if (windows.size > 0 && Date.now() - sweptAt > 60_000) {
         sweptAt = Date.now()
-        await query(`delete from ${dedupeName} where until <= statement_timestamp()`, [])
+        const deleted = await query(`delete from ${dedupeName} as held
+          using (select tableoid, ctid from ${dedupeName} where until <= statement_timestamp() limit ${dedupePruneBatchSize}) as expired
+          where held.tableoid = expired.tableoid and held.ctid = expired.ctid returning 1`, [])
+        if (deleted.length === dedupePruneBatchSize) sweptAt = 0
       }
     }
     const jobs = prepared.filter(({ entry }) => entry.idempotencyKey === undefined || (firstOfKey.get(entry.idempotencyKey) === entry.id && !accepted.has(entry.idempotencyKey)))
@@ -712,9 +757,10 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     return isRecord(error) && error.code === "23505"
   }
 
-  const keyHeld = sql`job.idempotency_key is not null and exists (
-    select 1 from ${t} as other where other.queue = job.queue and other.idempotency_key = job.idempotency_key and other.id <> job.id
-      and (other.status <> 'dead' or (coalesce(other.failed_at, '-infinity'), other.id) > (coalesce(job.failed_at, '-infinity'), job.id)))`
+  const keyHeld = sql`job.idempotency_key is not null and (
+    exists (select 1 from ${t} as other where other.queue = job.queue and other.idempotency_key = job.idempotency_key and other.idempotency_key is not null and other.status <> 'dead' and other.id <> job.id)
+    or exists (select 1 from ${t} as other where other.queue = job.queue and other.idempotency_key = job.idempotency_key and other.idempotency_key is not null and other.status = 'dead' and other.id <> job.id
+      and (coalesce(other.failed_at, '-infinity'), other.id) > (coalesce(job.failed_at, '-infinity'), job.id)))`
 
   async function reviveDead(ids: readonly string[]): Promise<string[]> {
     const { rows: revived } = await run(sql`update ${t} as job set status = 'pending', attempts = 0, last_error = null, failed_at = null,
@@ -738,6 +784,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     async close() {
       if (closed) return
       closed = true
+      ownIdentity = undefined
       listenLive = false
       clearTimer()
       await started

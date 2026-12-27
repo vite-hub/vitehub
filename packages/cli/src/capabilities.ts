@@ -24,8 +24,15 @@ function toReport(capabilities: unknown): CapabilityReport {
   return report
 }
 
+const projectRequires = new Map<string, ReturnType<typeof createRequire>>()
+
 async function importFromProject(rootDir: string, specifier: string): Promise<Record<string, unknown>> {
-  const require = createRequire(join(rootDir, "package.json"))
+  let require = projectRequires.get(rootDir)
+  if (!require) {
+    if (projectRequires.size >= 64) projectRequires.clear()
+    require = createRequire(join(rootDir, "package.json"))
+    projectRequires.set(rootDir, require)
+  }
   let path: string
   try {
     path = require.resolve(specifier)

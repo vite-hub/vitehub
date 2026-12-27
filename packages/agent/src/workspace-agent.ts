@@ -1171,6 +1171,7 @@ export async function resolveWorkspaceInstructionBindings(
   const bindings = definition?.bindings
   if (!bindings) return
   const resolved: Record<string, unknown> = {}
+  const reads: Array<[string, string]> = []
   for (const [key, binding] of Object.entries(bindings)) {
     if (key === "sources") {
       throw agentDiagnostics.AGENT_R0885({ message: "[vitehub] Workspace instruction binding \"sources\" is reserved. Cover Sources with ::source blocks in Agent Driver Instructions." })
@@ -1184,10 +1185,17 @@ export async function resolveWorkspaceInstructionBindings(
     }
     if (binding && typeof binding === "object" && typeof binding.path === "string") {
       if (!workspace) throw agentDiagnostics.AGENT_R0887({ message: `[vitehub] Workspace instruction binding "${key}" requires Workspace access.` })
-      resolved[key] = await workspace.fs.readFile(binding.path as never)
+      resolved[key] = undefined
+      reads.push([key, binding.path])
       continue
     }
     throw agentDiagnostics.AGENT_R0888({ message: `[vitehub] Workspace instruction binding "${key}" must be a scalar value or { path }.` })
+  }
+  if (reads.length) {
+    const contents = await Promise.all(reads.map(([, path]) => workspace!.fs.readFile(path)))
+    for (let index = 0; index < reads.length; index++) {
+      resolved[reads[index]![0]] = contents[index]
+    }
   }
   return Object.keys(resolved).length ? resolved : undefined
 }
@@ -1220,32 +1228,39 @@ function sourceMountPaths<
   return normalizedSourcesFromOptions(options).map(source => sourceMountPath(source))
 }
 
-function addFileTreePath(root: AgentInspectionFileTreeItem, entry: WorkspaceEntry) {
+function addFileTreePath(
+  root: AgentInspectionFileTreeItem,
+  byPath: Map<string, AgentInspectionFileTreeItem>,
+  entry: WorkspaceEntry,
+) {
   const path = entry.path === "instructions/AGENTS.md" ? "AGENTS.md" : entry.path
   if (path === "instructions") return
   const kind = entry.type
   const parts = path.split("/").filter(Boolean)
   let current = root
-  for (const [index, part] of parts.entries()) {
-    const childPath = [root.path, ...parts.slice(0, index + 1)].filter(Boolean).join("/")
+  for (let index = 0; index < parts.length; index++) {
+    const part = parts[index]!
+    const childPath = current.path ? `${current.path}/${part}` : part
     const childKind = index === parts.length - 1 ? kind : "directory"
     current.children ||= []
-    let child = current.children.find(item => item.path === childPath)
+    let child = byPath.get(childPath)
     if (!child) {
       child = {
         kind: childKind,
         label: part,
         path: childPath,
       }
+      byPath.set(childPath, child)
       current.children.push(child)
     }
     else if (child.kind !== childKind && childKind === "directory") {
       child.kind = "directory"
     }
     if (index === parts.length - 1) {
-      child.updatedAt = entry.mtime ? new Date(entry.mtime).toISOString() : child.updatedAt
+      const timestamp = entry.mtime ? new Date(entry.mtime).toISOString() : undefined
+      child.updatedAt = timestamp ?? child.updatedAt
       child.materialized = entry.mtime !== undefined || entry.size !== undefined ? true : child.materialized
-      child.materializedAt = entry.mtime ? new Date(entry.mtime).toISOString() : child.materializedAt
+      child.materializedAt = timestamp ?? child.materializedAt
     }
     current = child
   }
@@ -1272,11 +1287,15 @@ function markSourceTreeMetadata<
     const mountPath = sourceMountPath(source)
     const materialize = sourceMaterialize(source)
     const mountedRoot = [root.path, mountPath].filter(Boolean).join("/")
+    const mountedPrefix = `${mountedRoot}/`
+    const snapshot = sourceSnapshots.get(source.key)
     const pending = [...(root.children || [])]
-    while (pending.length) {
-      const item = pending.shift()!
-      if (item.path === mountedRoot) {
-        const snapshot = sourceSnapshots.get(source.key)
+    let head = 0
+    while (head < pending.length) {
+      const item = pending[head++]!
+      const isRoot = item.path === mountedRoot
+      const isInside = !isRoot && item.path.startsWith(mountedPrefix)
+      if (isRoot) {
         item.materialize = materialize
         item.materialized = materialize === "startup" && snapshot
           ? snapshot.status === "ready"
@@ -1287,17 +1306,19 @@ function markSourceTreeMetadata<
           ? snapshot.status
           : item.materialized ? "ready" : isPendingMaterialization(materialize) ? "lazy" : "ready"
       }
-      else if (item.path.startsWith(`${mountedRoot}/`)) {
-        if (item.source) {
-          pending.push(...(item.children || []))
-          continue
+      else if (isInside) {
+        if (!item.source) {
+          item.materialize = materialize
+          item.materialized = item.materialized || materialize === "build" || (materialize === "startup" && snapshot?.status === "ready")
+          item.source = source.key
         }
-        const snapshot = sourceSnapshots.get(source.key)
-        item.materialize = materialize
-        item.materialized = item.materialized || materialize === "build" || (materialize === "startup" && snapshot?.status === "ready")
-        item.source = source.key
       }
-      pending.push(...(item.children || []))
+      else if (!mountedRoot.startsWith(`${item.path}/`)) {
+        continue
+      }
+      if (item.children?.length) {
+        for (const child of item.children) pending.push(child)
+      }
     }
   }
 }
@@ -1332,18 +1353,21 @@ async function resolveWorkspaceMetadataFiles<
     label: "",
     path: "",
   }
-  const entries = await listMaterializedWorkspaceEntries(workspace) ?? await workspace.fs.list("", { recursive: true })
+  const uniqueSources = [...new Map(sources.map(source => [source.key, source])).values()]
+  const [entries, snapshots] = await Promise.all([
+    listMaterializedWorkspaceEntries(workspace).then(items => items ?? workspace.fs.list("", { recursive: true })),
+    Promise.all(uniqueSources.map(async source => [source.key, await readWorkspaceSourceMaterializationStatus(workspace, source)] as const)),
+  ])
+  for (const [key, snapshot] of snapshots) {
+    if (snapshot) sourceSnapshots.set(key, snapshot)
+  }
+  const byPath = new Map<string, AgentInspectionFileTreeItem>()
   for (const entry of entries) {
-    addFileTreePath(root, entry)
+    addFileTreePath(root, byPath, entry)
   }
   for (const source of sources) {
     const mountPath = sourceMountPath(source)
-    if (mountPath) addFileTreePath(root, { path: mountPath, type: "directory" })
-  }
-  for (const source of sources) {
-    if (sourceSnapshots.has(source.key)) continue
-    const snapshot = await readWorkspaceSourceMaterializationStatus(workspace, source)
-    if (snapshot) sourceSnapshots.set(source.key, snapshot)
+    if (mountPath) addFileTreePath(root, byPath, { path: mountPath, type: "directory" })
   }
   markSourceTreeMetadata(root, options, sourceSnapshots)
   propagateMaterializedDirectories(root)
@@ -1356,8 +1380,9 @@ async function resolveWorkspaceMetadataFiles<
       label: "",
       path: "",
     }
+    const sourceByPath = new Map<string, AgentInspectionFileTreeItem>()
     for (const entry of await listMaterializedWorkspaceSourceEntries(workspace, rootSource) || []) {
-      addFileTreePath(sourceRoot, entry)
+      addFileTreePath(sourceRoot, sourceByPath, entry)
     }
     sourceRoot.label = rootSource.key
     sourceRoot.materialize = sourceMaterialize(rootSource)

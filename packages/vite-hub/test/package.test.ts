@@ -177,12 +177,14 @@ const generatedRuntimeOwnerExports = new Set([
   "@vite-hub/mcp/runtime",
   "@vite-hub/runtime/internal/shutdown",
   "@vite-hub/agent/invocations/app",
+  "@vite-hub/agent/invocations/install",
   "@vite-hub/agent/internal/default-invocations",
   "@vite-hub/agent/internal/default-invocations-core",
   "@vite-hub/agent/internal/default-invocations-libsql",
   "@vite-hub/auth/runtime/console",
   "@vite-hub/auth/runtime/console",
   "@vite-hub/blob/runtime/state",
+  "@vite-hub/channels/server/install",
   "@vite-hub/comments/runtime/connect",
   "@vite-hub/comments/runtime/connect/node",
   "@vite-hub/comments/realtime",
@@ -728,7 +730,9 @@ describe("framework package contract", () => {
     );
     expect(consoleSearch).not.toContain("prefix: debouncedSearchTerm.value");
     expect(consoleSearch).not.toContain("watch(debouncedSearchTerm");
-    const onOpen = consoleSearch.slice(consoleSearch.indexOf("watch(open,"), consoleSearch.indexOf("void loadSearch()"));
+    const onOpen = consoleSearch.slice(consoleSearch.indexOf("function clearSearchState"), consoleSearch.indexOf("void loadSearch(false)"));
+    expect(onOpen).toContain("if (!fresh) void loadSearch(true)");
+    expect(onOpen).toContain("return\n  }\n  clearSearchState()");
     expect(onOpen).toContain("discoveredAgentNames.value = []");
     expect(onOpen).toContain("definitionItems.value = []");
     expect(onOpen).toContain("kvItems.value = []");

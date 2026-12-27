@@ -166,3 +166,34 @@ it("streams a change of 50 stores on D1, where one batch of 200 statements pulls
   }
   controller.abort()
 }, 30_000)
+
+it("pulls tables whose column names collide with vitehub_sync_changes columns cleanly on D1 batch()", async () => {
+  await d1.prepare("CREATE TABLE `events` (`id` text PRIMARY KEY NOT NULL, `team_id` text NOT NULL, `seq` integer NOT NULL, `key` text NOT NULL, `op` text NOT NULL, `row` text, `vitehub_sync_seq` integer NOT NULL)").run()
+  const eventsTable = sqliteTable("events", {
+    id: text("id").primaryKey(),
+    teamId: text("team_id").notNull(),
+    seq: integer("seq").notNull(),
+    key: text("key").notNull(),
+    op: text("op").notNull(),
+    row: text("row"),
+    vitehubSyncSeq: integer("vitehub_sync_seq").notNull(),
+  })
+  const definition = defineSync({ table: eventsTable, where: ({ user }) => user ? { teamId: teamsOf(user) } : false })
+  const server = processOf(definition, "events", { events: definition })
+  const start = await server.pull(alice)
+
+  await drizzle(d1).insert(eventsTable).values([
+    { id: "e1", teamId: "a", seq: 42, key: "k-user", op: "delete", row: "user-row", vitehubSyncSeq: 900 },
+    { id: "e2", teamId: "b", seq: 99, key: "k-other", op: "put", row: null, vitehubSyncSeq: 901 },
+  ])
+  const added = await server.pull(alice, held(start))
+  expect(added).toMatchObject({
+    reset: false,
+    deleted: [],
+    rows: [{ id: "e1", teamId: "a", seq: 42, key: "k-user", op: "delete", row: "user-row", vitehubSyncSeq: 900 }],
+  })
+
+  await drizzle(d1).delete(eventsTable).where(eq(eventsTable.id, "e1"))
+  const removed = await server.pull(alice, held(added))
+  expect(removed).toMatchObject({ reset: false, rows: [], deleted: ["e1"] })
+}, 30_000)

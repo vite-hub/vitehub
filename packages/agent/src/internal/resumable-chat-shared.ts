@@ -2,8 +2,10 @@ import { invariant } from "@vite-hub/internal/invariant"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { bytesToBase64 } from "@vite-hub/internal/base64"
+import { fromBase64 } from "./base64.ts"
 import { chatStreamSqlSource } from "./chat-stream-sql.ts"
 import { agentChatSubmissionIdHeader } from "./routes.ts"
+import { schemaIdentity } from "./schema-identity.ts"
 
 import type { ChatStreamSql, ChatStreamSqlValue } from "./chat-stream-sql.ts"
 import type { ResumableChatClaim, ResumableChatClaimResult, ResumableChatSession } from "./resumable-chat.ts"
@@ -52,7 +54,8 @@ interface StreamRow {
   statusText: string
 }
 
-const schemas = new WeakMap<ChatStreamSql, Promise<void>>()
+const readySchemas = new WeakSet<object>()
+const openingSchemas = new WeakMap<ChatStreamSql, Promise<void>>()
 
 function createQuery(sql: ChatStreamSql): Query {
   return async (text, params) => await sql.query(text.replaceAll("{now}", now[sql.dialect]), params)
@@ -66,13 +69,18 @@ async function checkPostgresTables(query: Query): Promise<void> {
 
 async function openStreams(sql: ChatStreamSql): Promise<Query> {
   const query = createQuery(sql)
-  let ready = schemas.get(sql)
+  const key = schemaIdentity(sql)
+  if (readySchemas.has(key)) return query
+  let ready = openingSchemas.get(sql)
   if (!ready) {
-    ready = sql.dialect === "postgres" ? checkPostgresTables(query) : (async () => {
+    ready = (sql.dialect === "postgres" ? checkPostgresTables(query) : (async () => {
       for (const statement of sqliteSchema) await query(statement)
-    })()
-    schemas.set(sql, ready)
-    ready.catch(() => schemas.delete(sql))
+    })()).then(() => {
+      readySchemas.add(key)
+    }).finally(() => {
+      if (openingSchemas.get(sql) === ready) openingSchemas.delete(sql)
+    })
+    openingSchemas.set(sql, ready)
   }
   await ready
   return query
@@ -94,13 +102,6 @@ function streamRow(row: Record<string, unknown>): StreamRow {
     status: Number(row.status),
     statusText: text(row.status_text),
   }
-}
-
-function fromBase64(value: string): Uint8Array {
-  const binary = atob(value)
-  const bytes = new Uint8Array(binary.length)
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
-  return bytes
 }
 
 function concat(parts: readonly Uint8Array[]): Uint8Array {
@@ -199,6 +200,7 @@ export function createSharedChatStreams(options: SharedChatStreamsOptions): { se
     const abort = new AbortController()
     let position = 0
     let pending: Uint8Array[] = []
+    let pendingIndex = 0
     let flushing: Promise<void> | undefined
     let upstream: ReadableStreamDefaultReader<Uint8Array> | undefined
     let local: ReadableStreamDefaultController<Uint8Array> | undefined
@@ -250,10 +252,17 @@ export function createSharedChatStreams(options: SharedChatStreamsOptions): { se
     async function flushOnce(): Promise<void> {
       const batch: Uint8Array[] = []
       let size = 0
-      while (pending.length && size + pending[0]!.length <= chunkRowBytes) {
-        const part = pending.shift()!
+      while (pendingIndex < pending.length && size + pending[pendingIndex]!.length <= chunkRowBytes) {
+        const part = pending[pendingIndex++]!
         batch.push(part)
         size += part.length
+      }
+      if (pendingIndex >= pending.length) {
+        pending = []
+        pendingIndex = 0
+      } else if (pendingIndex > 64 && pendingIndex * 2 >= pending.length) {
+        pending = pending.slice(pendingIndex)
+        pendingIndex = 0
       }
       position++
       const rows = await query(`INSERT INTO ${chunks} (stream, position, data) SELECT sequence, ?, ? FROM ${streams} WHERE sequence = ? AND state = 'open'${dialect === "postgres" ? " FOR UPDATE" : ""} RETURNING position`, [position, bytesToBase64(concat(batch)), sequence])
@@ -261,7 +270,7 @@ export function createSharedChatStreams(options: SharedChatStreamsOptions): { se
     }
 
     function schedule(): void {
-      if (flushing || !pending.length || stopped || persistenceFailure) return
+      if (flushing || pendingIndex >= pending.length || stopped || persistenceFailure) return
       flushing = flushOnce().then(() => {
         flushing = undefined
         schedule()
@@ -269,6 +278,7 @@ export function createSharedChatStreams(options: SharedChatStreamsOptions): { se
         flushing = undefined
         persistenceFailure = new Error("[vitehub] The web chat stream could not be stored.", { cause: error })
         pending = []
+        pendingIndex = 0
       })
     }
 

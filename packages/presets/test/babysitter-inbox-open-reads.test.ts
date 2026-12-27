@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import { hasFailedActions } from '../src/babysitter/ci-recovery.ts'
 import { babysitterQueueHealth } from '../src/babysitter/queue-health.ts'
 import { budgetParks, PullRequestInbox, type Snapshot } from '../src/babysitter/inbox/store.ts'
 import { tempDir } from './support/git.ts'
@@ -121,17 +122,30 @@ it('reads open pull requests through the queue and lease indexes, whatever the c
   expect(await plans()).toEqual(indexed)
 }, 30_000)
 
-it('adds the lease index to a database that an earlier version created', async () => {
+it('adds the lease and wait-head indexes to a database that an earlier version created', async () => {
   const { path, storage, inbox } = await recorded(() => 1_000_000)
   await mixed(inbox)
   const db = openSqlite(path)
-  db.exec(`DROP INDEX vitehub_agent_state_babysitter_pull_requests_lease; DELETE FROM vitehub_agent_state_babysitter_schema_version WHERE version=4`)
+  db.exec(`DROP INDEX vitehub_agent_state_babysitter_pull_requests_lease; DROP INDEX vitehub_agent_state_babysitter_pull_requests_wait_head; DELETE FROM vitehub_agent_state_babysitter_schema_version WHERE version>=4`)
 
   const upgraded = new PullRequestInbox({ storage, repositories: [first, second], clock: () => 1_000_000 + 3 * 60 * 60_000 })
   await upgraded.recoverLeases()
   expect((await upgraded.all()).filter(s => s.lease)).toEqual([])
   expect(db.prepare(`SELECT sql FROM sqlite_master WHERE name='vitehub_agent_state_babysitter_pull_requests_lease'`).get()?.sql).toMatch(/WHERE lease IS NOT NULL/)
-  expect(db.prepare('SELECT MAX(version) AS version FROM vitehub_agent_state_babysitter_schema_version').get()?.version).toBe(4)
+  expect(db.prepare(`SELECT sql FROM sqlite_master WHERE name='vitehub_agent_state_babysitter_pull_requests_wait_head'`).get()?.sql).toMatch(/WHERE state = 'open' AND wait_head IS NOT NULL/)
+  expect(db.prepare('SELECT MAX(version) AS version FROM vitehub_agent_state_babysitter_schema_version').get()?.version).toBe(5)
+}, 30_000)
+
+it('adds the wait-head index when upgrading from schema v4 to v5', async () => {
+  const { path, storage, inbox } = await recorded(() => 1_000_000)
+  await mixed(inbox)
+  const db = openSqlite(path)
+  db.exec(`DROP INDEX vitehub_agent_state_babysitter_pull_requests_wait_head; DELETE FROM vitehub_agent_state_babysitter_schema_version WHERE version=5`)
+
+  const upgraded = new PullRequestInbox({ storage, repositories: [first, second], clock: () => 1_000_000 })
+  await upgraded.get(first, 1)
+  expect(db.prepare(`SELECT sql FROM sqlite_master WHERE name='vitehub_agent_state_babysitter_pull_requests_wait_head'`).get()?.sql).toMatch(/WHERE state = 'open' AND wait_head IS NOT NULL/)
+  expect(db.prepare('SELECT MAX(version) AS version FROM vitehub_agent_state_babysitter_schema_version').get()?.version).toBe(5)
 }, 30_000)
 
 it('loads only changed, due and independently probed waits on a scheduler tick', async () => {
@@ -159,6 +173,35 @@ it('loads only changed, due and independently probed waits on a scheduler tick',
   expect(await inbox.acknowledgeWait(retry!, undefined, undefined, { retryAt: now + 90_000 })).toBe(true)
   expect(await due(now + 60_000)).toEqual([3, 4, 5])
   expect(await due(now + 90_000)).toEqual([2, 3, 4, 5])
+})
+
+it('skips healthy idle waits during CI recovery and reads uncertain summaries in full', async () => {
+  const now = 1_000_000
+  const { inbox, execute } = await recorded(() => now)
+  const conclusions = ['success', 'failure', 'cancelled', 'stale', 'failure', 'failure', 'failure', 'failure', 'failure']
+  for (let number = 1; number <= conclusions.length; number++) await inbox.seed(first, pr(number))
+  for (const claim of await inbox.claim(conclusions.length)) {
+    const number = claim.snapshot.number
+    expect(await inbox.hydrate(claim, { checks: { build: {
+      id: number, name: 'build', head_sha: `head-${number}`, status: 'completed', conclusion: conclusions[number - 1],
+      html_url: 'https://github.com/acme/app/actions/runs/1/job/11',
+    } } })).toBe(true)
+    expect(await inbox.finish(claim, { text: 'waiting', wait: {
+      ...wait,
+      ...(number === 2 ? { retryAt: now + 60_000 } : {}),
+      ...(number === 9 ? { wake: { kind: 'pull-request' as const, repository: first, number: 42 } } : {}),
+    } })).toBe(true)
+  }
+  await execute(`UPDATE vitehub_agent_state_babysitter_pull_requests SET summary=CASE number
+    WHEN 5 THEN json_remove(summary, '$.failedChecks')
+    WHEN 6 THEN '{'
+    WHEN 7 THEN json_set(summary, '$.failedChecks', 0)
+    WHEN 8 THEN json_set(summary, '$.failedChecks', 'false') END WHERE number BETWEEN 5 AND 8`)
+  const all = await inbox.waitsToEvaluate(false, true)
+  const candidates = await inbox.ciRecoveryCandidates()
+  expect(all.map(s => s.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+  expect(candidates.map(s => s.number)).toEqual([2, 3, 4, 5, 6, 7, 8])
+  expect(all.filter(hasFailedActions)).toEqual(candidates)
 })
 
 it('reads only the due wait across status recovery and wait evaluation on a normal tick', async () => {

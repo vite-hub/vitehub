@@ -291,3 +291,117 @@ it('rolls back a cancelled bootstrap group without retrying it', async () => {
   expect(probe.transactions()).toBe(1)
   expect((await inbox.all()).map(row => row.number)).toEqual([1])
 })
+
+it('reads each shared head in bounded groups and preserves delivery order across missing and malformed rows', async () => {
+  const probe = tracked()
+  const invalid: number[] = []
+  const inbox = openInbox({ storage: probe.storage, repositories: [repository], activityAuthors: ['bot[bot]'], invalidRow: row => invalid.push(row.number) })
+  const numbers = Array.from({ length: 66 }, (_, i) => 66 - i)
+  await inbox.seedMany(repository, numbers.slice(1).map(number => pr(number, { head: { sha: 'shared' } })))
+  await probe.base.execute(`UPDATE ${probe.base.tablePrefix}pull_requests SET value='{' WHERE number=42`)
+  probe.reset()
+  const results = await Promise.all([1, 2].map(id => inbox.ingest(`shared-${id}`, 'check_run', checkRunEvent(repository, {
+    id, head_sha: 'shared', conclusion: 'success', pull_requests: numbers.map(number => ({ number })),
+  }))))
+  for (const result of results) expect(result.updated).toEqual(numbers.filter(n => n !== 42))
+  expect(invalid).toEqual([42])
+  const reads = probe.statements.filter(entry => /^SELECT .* FROM \w*pull_requests /.test(entry.sql))
+  expect(reads).toHaveLength(5)
+  expect(reads.slice(2).map(entry => entry.args.length - 2)).toEqual([32, 32, 2])
+  expect(Object.keys((await inbox.get(repository, 66))!.checks)).toHaveLength(2)
+})
+
+it('reads oversized results individually and rolls back a disconnected base push', async () => {
+  const probe = tracked()
+  const inbox = openInbox({ storage: probe.storage, repositories: [repository] })
+  await inbox.seedMany(repository, [pr(1), pr(2)])
+  const transaction = probe.storage.transaction
+  let failure = 'connection lost'
+  probe.storage.transaction = run => transaction(tx => run({
+    async execute(sql, args) {
+      if (sql.startsWith('SELECT number, value, summary')) throw new Error(failure)
+      return await tx.execute(sql, args)
+    },
+  }))
+  const push = () => inbox.ingest('base', 'push', { repository: { full_name: repository }, ref: 'refs/heads/main', after: 'new' })
+  await expect(push()).rejects.toThrow('connection lost')
+  failure = 'response too large'
+  expect((await push()).updated).toEqual([1, 2])
+  expect((await push()).duplicate).toBe(true)
+})
+
+it('uses wait_head and lease partial indexes in lookupPending with exact edge-case parity', async () => {
+  const dir = await tempDir('babysitter-lookup-pending-')
+  const dbPath = join(dir, 'inbox.sqlite')
+  let now = 1_000_000
+  const probe = tracked(dbPath)
+  const otherRepo = 'vite-hub/other'
+  const inbox = openInbox({ storage: probe.storage, scope: 'main-scope', repositories: [repository, otherRepo], clock: () => now })
+  const otherScope = openInbox({ storage: probe.storage, scope: 'other-scope', repositories: [repository], clock: () => now })
+  const sha = 'pending-sha-1'
+
+  await inbox.seed(repository, pr(1, { head: { sha: 'head-1', ref: 'fix-1' } }))
+  const [claim1] = await inbox.claim(1)
+  expect(claim1?.snapshot.number).toBe(1)
+  await inbox.finish(claim1!, { text: 'waiting', wait: { kind: 'checks', reason: 'pending', evidenceKey: 'k1', headSha: sha } })
+
+  await inbox.seed(repository, pr(2, { head: { sha: 'head-2', ref: 'fix-2' } }))
+  const [claim2] = await inbox.claim(1)
+  expect(claim2?.snapshot.number).toBe(2)
+  await inbox.ingest('push-2', 'push', { repository: { full_name: repository }, ref: 'refs/heads/fix-2', after: sha })
+
+  await inbox.seed(repository, pr(3, { head: { sha: 'head-3', ref: 'fix-3' } }))
+  const [claim3] = await inbox.claim(1)
+  expect(claim3?.snapshot.number).toBe(3)
+  await inbox.finish(claim3!, { text: 'waiting', wait: { kind: 'checks', reason: 'pending', evidenceKey: 'k3', headSha: sha } })
+  await probe.base.execute(
+    `UPDATE ${probe.base.tablePrefix}pull_requests SET lease='dual-lease', lease_until=?, lease_heads=? WHERE scope='main-scope' AND repository=? AND number=3`,
+    [now + 600_000, JSON.stringify([sha]), repository],
+  )
+
+  await inbox.seed(repository, pr(4, { head: { sha: 'head-4', ref: 'fix-4' } }))
+  const [claim4] = await inbox.claim(1)
+  expect(claim4?.snapshot.number).toBe(4)
+  await inbox.ingest('push-4', 'push', { repository: { full_name: repository }, ref: 'refs/heads/fix-4', after: sha })
+
+  await inbox.seed(repository, pr(5, { state: 'closed', head: { sha: 'head-5', ref: 'fix-5' } }))
+  await probe.base.execute(
+    `UPDATE ${probe.base.tablePrefix}pull_requests SET wait_head=?, waiting=1 WHERE scope='main-scope' AND repository=? AND number=5`,
+    [sha, repository],
+  )
+
+  await inbox.seed(otherRepo, pr(6, { head: { sha: 'head-6', ref: 'fix-6' } }))
+  const [claim6] = await inbox.claim(1)
+  expect(claim6?.snapshot.number).toBe(6)
+  await inbox.finish(claim6!, { text: 'waiting', wait: { kind: 'checks', reason: 'pending', evidenceKey: 'k6', headSha: sha } })
+
+  await otherScope.seed(repository, pr(7, { head: { sha: 'head-7', ref: 'fix-7' } }))
+  const [claim7] = await otherScope.claim(1)
+  expect(claim7?.snapshot.number).toBe(7)
+  await otherScope.finish(claim7!, { text: 'waiting', wait: { kind: 'checks', reason: 'pending', evidenceKey: 'k7', headSha: sha } })
+
+  await probe.base.execute(
+    `UPDATE ${probe.base.tablePrefix}pull_requests SET lease_until=?, value=json_set(value, '$.leaseUntil', ?) WHERE scope='main-scope' AND repository=? AND number=4`,
+    [now - 1, now - 1, repository],
+  )
+
+  probe.reset()
+  const delivered = await inbox.ingest('check-pending', 'check_run', checkRunEvent(repository, {
+    id: 7001, name: 'ci', head_sha: sha, status: 'completed', conclusion: 'success',
+  }))
+  expect(delivered.updated.slice().sort((a, b) => a - b)).toEqual([1, 2, 3])
+
+  const pendingQuery = probe.statements.find(entry => entry.sql.includes('_wait_head') && entry.sql.includes('UNION ALL'))
+  expect(pendingQuery).toBeDefined()
+  const db = openSqlite(dbPath)
+  const checkPlan = () => db.prepare(`EXPLAIN QUERY PLAN ${pendingQuery!.sql}`)
+    .all(...(pendingQuery!.args as (string | number | null)[]))
+    .map(row => String(row.detail))
+  for (const analyze of [false, true]) {
+    if (analyze) db.exec('ANALYZE')
+    const plan = checkPlan()
+    expect(plan.some(line => line.includes('_wait_head (scope=? AND repository=? AND wait_head=?)'))).toBe(true)
+    expect(plan.some(line => line.includes('_lease (scope=? AND lease_until>?)'))).toBe(true)
+    expect(plan.some(line => /SCAN \w*pull_requests/.test(line))).toBe(false)
+  }
+})

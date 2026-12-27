@@ -2,11 +2,12 @@ import { gatewayDiagnostics } from "./diagnostics.ts"
 
 import type { AskAnswers, AskChoiceCriteria, AskChoiceQuestion, AskEntry, AskQuestion, AskQuestions } from "./ask.ts"
 import type { AiGatewayAskError, AiGatewayAskResult, AiGatewayUsage } from "./types.ts"
-import type { IfQuestion, Question as JevQuestion, Questions as JevQuestions, SwitchQuestion } from "advocaat"
 import { isObject } from "@vite-hub/internal/object"
 
 type Advocaat = typeof import("advocaat")
-type AdvocaatQuestion = JevQuestion | IfQuestion | SwitchQuestion
+type JevQuestion = import("advocaat").Question
+type JevQuestions = import("advocaat").Questions
+type AdvocaatQuestion = JevQuestion | import("advocaat").IfQuestion | import("advocaat").SwitchQuestion
 type AdvocaatEntry = Parameters<Advocaat["ask"]>[0]
 
 /** One trace event of a Jev request. ViteHub Agents record these in the Invocation trace. */
@@ -364,13 +365,13 @@ function toAdvocaatQuestion(name: string, question: AskQuestion): AdvocaatQuesti
       return { criteria: question.criteria ? Object.fromEntries(Object.entries(question.criteria).map(([key, value]) => [key, toEntry(value)])) : undefined, instructions, type: "noul" }
     case "choice":
     case "switch":
-      return { ...question, instructions, criteria: Object.fromEntries(Object.entries(question.criteria).map(([key, value]) => [key, toEntry(value)])) }
+      return { type: question.type, instructions, criteria: Object.fromEntries(Object.entries(question.criteria).map(([key, value]) => [key, toEntry(value)])) }
     case "score": {
       const [first, second, ...rest] = question.criteria
-      return { ...question, instructions, criteria: [toEntry(first), toEntry(second), ...rest.map(toEntry)] }
+      return { type: question.type, instructions, criteria: [toEntry(first), toEntry(second), ...rest.map(toEntry)] }
     }
     case "if":
-      return question
+      return { instructions: question.instructions, threshold: question.threshold, type: "if" }
   }
   throw invalidQuestion(name)
 }
@@ -380,11 +381,11 @@ function jevInputSize(value: unknown): number {
 }
 
 interface PreparedQuestion {
-  advocaat: AdvocaatQuestion
-  name: string
-  original: AskQuestion
-  size: number
-  wire: JevQuestion
+  readonly advocaat: AdvocaatQuestion
+  readonly name: string
+  readonly original: AskQuestion
+  readonly size: number
+  readonly wire: JevQuestion
 }
 
 interface JevBatch {
@@ -393,20 +394,193 @@ interface JevBatch {
   wire: JevQuestions
 }
 
-function prepareJevQuestions(questions: AskQuestions): readonly PreparedQuestion[] {
+interface CachedQuestionSnapshot {
+  readonly criteriaEntries?: readonly (readonly [string, unknown])[]
+  readonly criteriaIsArray?: boolean
+  readonly criteriaRef?: unknown
+  readonly instructions: unknown
+  readonly name: string
+  readonly question: AskQuestion
+  readonly threshold?: number
+  readonly type: AskQuestion["type"]
+}
+
+interface CachedPreparedQuestions {
+  readonly frozen: boolean
+  readonly prepared: readonly PreparedQuestion[]
+  readonly snapshots: readonly CachedQuestionSnapshot[]
+}
+
+const preparedQuestionsCache = new WeakMap<AskQuestions, CachedPreparedQuestions>()
+
+function hasOnlyDataProperties(value: object): boolean {
+  const prototype = Object.getPrototypeOf(value)
+  if (prototype !== null && prototype !== Object.prototype && prototype !== Array.prototype) return false
+  return Object.values(Object.getOwnPropertyDescriptors(value)).every(descriptor => "value" in descriptor)
+}
+
+function isImmutableValue(value: unknown, depth = 0): boolean {
+  if (typeof value !== "object" || value === null) return true
+  if (depth > 8 || !Object.isFrozen(value) || !hasOnlyDataProperties(value)) return false
+  if (Array.isArray(value)) return value.every(item => isImmutableValue(item, depth + 1))
+  for (const key in value) {
+    if (Object.hasOwn(value, key) && !isImmutableValue(Reflect.get(value, key), depth + 1)) return false
+  }
+  return true
+}
+
+function freezeDeep<T>(value: T): T {
+  if (typeof value !== "object" || value === null || Object.isFrozen(value)) return value
+  Object.freeze(value)
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index++) freezeDeep(value[index])
+  }
+  else {
+    for (const key in value) {
+      if (Object.hasOwn(value, key)) freezeDeep(Reflect.get(value, key))
+    }
+  }
+  return value
+}
+
+function snapshotQuestion(name: string, question: AskQuestion): { cacheable: boolean, frozen: boolean, snapshot: CachedQuestionSnapshot } {
+  const instructionsImmutable = isImmutableValue(question.instructions)
+  if (!instructionsImmutable) {
+    return {
+      cacheable: false,
+      frozen: false,
+      snapshot: { instructions: question.instructions, name, question, type: question.type },
+    }
+  }
+  if (question.type === "if") {
+    return {
+      cacheable: true,
+      frozen: Object.isFrozen(question),
+      snapshot: { instructions: question.instructions, name, question, threshold: question.threshold, type: "if" },
+    }
+  }
+  const criteria = question.criteria
+  if (criteria === undefined || criteria === null) {
+    return {
+      cacheable: true,
+      frozen: Object.isFrozen(question),
+      snapshot: { criteriaRef: criteria, instructions: question.instructions, name, question, type: question.type },
+    }
+  }
+  const criteriaIsArray = Array.isArray(criteria)
+  const criteriaEntries: [string, unknown][] = []
+  if (criteriaIsArray) {
+    for (let index = 0; index < criteria.length; index++) {
+      const value = criteria[index]
+      if (!isImmutableValue(value)) {
+        return {
+          cacheable: false,
+          frozen: false,
+          snapshot: { instructions: question.instructions, name, question, type: question.type },
+        }
+      }
+      criteriaEntries.push([String(index), value])
+    }
+  }
+  else {
+    for (const [key, value] of Object.entries(criteria)) {
+      if (!isImmutableValue(value)) {
+        return {
+          cacheable: false,
+          frozen: false,
+          snapshot: { instructions: question.instructions, name, question, type: question.type },
+        }
+      }
+      criteriaEntries.push([key, value])
+    }
+  }
+  return {
+    cacheable: true,
+    frozen: Object.isFrozen(question) && Object.isFrozen(criteria),
+    snapshot: {
+      criteriaEntries,
+      criteriaIsArray,
+      criteriaRef: criteria,
+      instructions: question.instructions,
+      name,
+      question,
+      type: question.type,
+    },
+  }
+}
+
+function matchesPreparedCache(questions: AskQuestions, cached: CachedPreparedQuestions): boolean {
+  if (cached.frozen) return true
+  const { snapshots } = cached
+  const names = Object.keys(questions)
+  if (names.length !== snapshots.length) return false
+  for (let index = 0; index < snapshots.length; index++) {
+    const snap = snapshots[index]!
+    if (names[index] !== snap.name) return false
+    const question = questions[snap.name]
+    if (question !== snap.question) return false
+    if (question.type !== snap.type || !Object.is(question.instructions, snap.instructions)) return false
+    if (question.type === "if") {
+      if (!Object.is(question.threshold, snap.threshold)) return false
+      continue
+    }
+    const criteria = question.criteria
+    if (criteria !== snap.criteriaRef) return false
+    const entries = snap.criteriaEntries
+    if (!entries) continue
+    if (snap.criteriaIsArray) {
+      if (!Array.isArray(criteria) || criteria.length !== entries.length) return false
+      for (let entryIndex = 0; entryIndex < entries.length; entryIndex++) {
+        if (!Object.is(criteria[entryIndex], entries[entryIndex]![1])) return false
+      }
+    }
+    else {
+      if (!isObject(criteria) || Array.isArray(criteria)) return false
+      const keys = Object.keys(criteria)
+      if (keys.length !== entries.length) return false
+      for (let entryIndex = 0; entryIndex < entries.length; entryIndex++) {
+        const [key, value] = entries[entryIndex]!
+        if (keys[entryIndex] !== key || !Object.is(Reflect.get(criteria, key), value)) return false
+      }
+    }
+  }
+  return true
+}
+
+export function prepareJevQuestions(questions: AskQuestions): readonly PreparedQuestion[] {
+  const cached = preparedQuestionsCache.get(questions)
+  if (cached && matchesPreparedCache(questions, cached)) return cached.prepared
   const prepared: PreparedQuestion[] = []
+  const snapshots: CachedQuestionSnapshot[] = []
+  let cacheable = hasOnlyDataProperties(questions)
+  let frozen = Object.isFrozen(questions)
   for (const [name, question] of Object.entries(questions)) {
     if (!isObject(question)) throw invalidQuestion(name)
-    const advocaat = toAdvocaatQuestion(name, question)
-    prepared.push({
+    const advocaat = freezeDeep(toAdvocaatQuestion(name, question))
+    const wire = freezeDeep(toJevQuestion(advocaat))
+    prepared.push(Object.freeze({
       advocaat,
       name,
       original: question,
       size: jevInputSize({ [name]: advocaat }) + 128,
-      wire: toJevQuestion(advocaat),
-    })
+      wire,
+    }))
+    if (cacheable) {
+      const inspected = snapshotQuestion(name, question)
+      cacheable = inspected.cacheable && hasOnlyDataProperties(question)
+        && (question.type === "if" || !question.criteria || hasOnlyDataProperties(question.criteria))
+      frozen &&= inspected.frozen
+      if (cacheable) snapshots.push(inspected.snapshot)
+    }
   }
-  return prepared
+  const frozenPrepared = Object.freeze(prepared)
+  if (cacheable) {
+    preparedQuestionsCache.set(questions, { frozen, prepared: frozenPrepared, snapshots })
+  }
+  else {
+    preparedQuestionsCache.delete(questions)
+  }
+  return frozenPrepared
 }
 
 function jevQuestionBatches(state: AdvocaatEntry, prepared: readonly PreparedQuestion[]): JevBatch[] {

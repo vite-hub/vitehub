@@ -73,32 +73,25 @@ function createFakeDurableObjectState() {
         lists.push({ expires_at: expiresAt as number | null, id: ++nextId, key: String(key), value: String(value) })
         return sqlCursor()
       }
-      if (normalized.startsWith("UPDATE lists SET expires_at = ? WHERE key = ?")) {
-        const [expiresAt, key] = bindings
-        for (const row of lists) {
-          if (row.key === key) row.expires_at = expiresAt as number | null
+      if (normalized.startsWith("DELETE FROM lists WHERE key = ? AND (SELECT expires_at FROM lists WHERE key = ? ORDER BY id DESC LIMIT 1) <= ?")) {
+        const [key, , now] = bindings
+        const matching = lists.filter(row => row.key === key).sort((a, b) => b.id - a.id)
+        const newestExpiry = matching[0]?.expires_at
+        if (typeof newestExpiry === "number" && newestExpiry <= Number(now)) {
+          for (let index = lists.length - 1; index >= 0; index--) {
+            if (lists[index]!.key === key) lists.splice(index, 1)
+          }
         }
         return sqlCursor()
       }
-      if (normalized.startsWith("DELETE FROM lists WHERE key = ? AND expires_at IS NOT NULL AND expires_at <= ?")) {
-        const [key, now] = bindings
-        for (let index = lists.length - 1; index >= 0; index--) {
-          const expiresAt = lists[index]!.expires_at
-          if (lists[index]!.key === key && expiresAt !== null && expiresAt <= Number(now)) lists.splice(index, 1)
-        }
-        return sqlCursor()
-      }
-      if (normalized.startsWith("DELETE FROM lists WHERE key = ? AND id NOT IN")) {
-        const [key, , maxLength] = bindings
-        const keepIds = new Set(
-          lists
-            .filter((row) => row.key === key)
-            .sort((a, b) => b.id - a.id)
-            .slice(0, Number(maxLength))
-            .map((row) => row.id),
-        )
-        for (let index = lists.length - 1; index >= 0; index--) {
-          if (lists[index]!.key === key && !keepIds.has(lists[index]!.id)) lists.splice(index, 1)
+      if (normalized.startsWith("DELETE FROM lists WHERE key = ? AND id < ( SELECT id FROM lists WHERE key = ? ORDER BY id DESC LIMIT 1 OFFSET ? )")) {
+        const [key, , offset] = bindings
+        const matching = lists.filter(row => row.key === key).sort((a, b) => b.id - a.id)
+        const cutoff = matching[Number(offset)]?.id
+        if (cutoff !== undefined) {
+          for (let index = lists.length - 1; index >= 0; index--) {
+            if (lists[index]!.key === key && lists[index]!.id < cutoff) lists.splice(index, 1)
+          }
         }
         return sqlCursor()
       }
@@ -320,10 +313,20 @@ describe("Cloudflare Agent State Provider", () => {
     expect(state.acquireLockWith("sync", 60_000, [{ key: "pending", type: "delete" }], ["record"])).toEqual({ lock: null, values: [] })
     expect(state.cacheGet("pending")).toBe("true")
 
+    state.cacheDelete("pending")
+    expect(state.acquireLockWith("sync", 60_000, [{ key: "record", type: "delete" }], ["record"], [{ key: "pending", type: "set", value: true }]))
+      .toEqual({ contentionApplied: true, lock: null, values: [] })
+    expect(state.cacheGet("pending")).toBe("true")
+    expect(state.cacheGet("record")).toBe(JSON.stringify({ cursor: 1 }))
+
     expect(state.releaseLockWith("sync", "stale", [{ key: "record", type: "set", value: { cursor: 3 } }], [])).toEqual({ committed: false, values: [] })
     expect(state.releaseLockWith("sync", first.lock!.token, [{ key: "record", type: "set", value: { cursor: 2 } }], ["pending", "record"]))
       .toEqual({ committed: true, values: ["true", JSON.stringify({ cursor: 2 })] })
-    expect(state.acquireLock("sync", 60_000)).toMatchObject({ threadId: "sync" })
+    const reacquired = state.acquireLockWith("sync", 60_000, [{ key: "pending", type: "delete" }], ["pending"], [{ key: "should-not-run", type: "set", value: true }])
+    expect(reacquired.lock).toMatchObject({ threadId: "sync" })
+    expect(reacquired.contentionApplied).toBeUndefined()
+    expect(reacquired.values).toEqual([null])
+    expect(state.cacheGet("should-not-run")).toBeNull()
   })
 
   it("atomically replaces a durable queue head", async () => {
@@ -430,5 +433,149 @@ describe("Cloudflare Agent State Provider", () => {
     vi.setSystemTime(second.lock!.expiresAt)
     await state.alarm()
     expect(setAlarm).toHaveBeenCalledTimes(3)
+  })
+
+  it("uses index seeks in nextExpiry, O(1) newest-row list expiry semantics, and batched cacheGetMany chunks", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-08-04T09:00:00.000Z"))
+    const { ViteHubAgentStateDO } = await import("../src/cloudflare/state.ts")
+    const { DatabaseSync } = await import("node:sqlite")
+    const database = new DatabaseSync(":memory:")
+    let cacheQueries = 0
+    let listBatchQueries = 0
+    let lastNextExpiryQuery = ""
+    const sql = {
+      exec(query: string, ...bindings: Array<string | number | null>) {
+        if (query.includes("FROM cache WHERE key IN")) cacheQueries += 1
+        if (query.includes("FROM lists WHERE key IN")) listBatchQueries += 1
+        if (query.includes("next_expiry")) lastNextExpiryQuery = query
+        if (!bindings.length && !/^\s*(?:SELECT|WITH)\b/i.test(query)) {
+          database.exec(query)
+          return sqlCursor()
+        }
+        const statement = database.prepare(query)
+        const rows = /^\s*(?:SELECT|WITH)\b/i.test(query) ? statement.all(...bindings) as Array<Record<string, unknown>> : (statement.run(...bindings), [])
+        return sqlCursor(rows)
+      },
+    }
+    const setAlarm = vi.fn(async () => {})
+    const ctx = {
+      blockConcurrencyWhile: (callback: () => Promise<void>) => void callback(),
+      storage: {
+        setAlarm,
+        sql,
+        transactionSync: <T>(callback: () => T): T => {
+          database.exec("BEGIN")
+          try {
+            const result = callback()
+            database.exec("COMMIT")
+            return result
+          }
+          catch (error) {
+            database.exec("ROLLBACK")
+            throw error
+          }
+        },
+      },
+    }
+    const state = new ViteHubAgentStateDO(ctx as never, {})
+
+    const startChanges = Number((database.prepare("SELECT total_changes() AS c").get() as { c: number }).c)
+    for (let index = 0; index < 40; index++) {
+      state.listAppend("capped", JSON.stringify(index), 20, 10_000)
+    }
+    const endChanges = Number((database.prepare("SELECT total_changes() AS c").get() as { c: number }).c)
+    expect(endChanges - startChanges).toBe(60)
+    expect(state.listGet("capped").map(v => JSON.parse(v))).toEqual(Array.from({ length: 20 }, (_, i) => i + 20))
+
+    state.listAppend("extended", "one", undefined, 1_000)
+    vi.setSystemTime(Date.now() + 500)
+    state.listAppend("extended", "two", undefined, 5_000)
+    vi.setSystemTime(Date.now() + 600)
+    await state.alarm()
+    expect(state.listGet("extended")).toEqual(["one", "two"])
+    vi.setSystemTime(Date.now() + 5_000)
+    await state.alarm()
+    expect(state.listGet("extended")).toEqual([])
+
+    state.listAppend("shortened", "first", undefined, 10_000)
+    state.listAppend("shortened", "second", undefined, 1_000)
+    vi.setSystemTime(Date.now() + 1_500)
+    await state.alarm()
+    expect(state.listGet("shortened")).toEqual([])
+
+    state.listAppend("resurrect", "stale", undefined, 1_000)
+    vi.setSystemTime(Date.now() + 2_000)
+    state.listAppend("resurrect", "fresh", undefined, 5_000)
+    expect(state.listGet("resurrect")).toEqual(["fresh"])
+
+    for (let index = 0; index < 120; index++) {
+      state.cacheSet(`k:${index}`, JSON.stringify(index), index === 5 ? 100 : 60_000)
+    }
+    vi.setSystemTime(Date.now() + 200)
+    cacheQueries = 0
+    const requested = [...Array.from({ length: 120 }, (_, i) => `k:${i}`), "k:0", "missing"]
+    const values = state.cacheGetMany(requested)
+    expect(cacheQueries).toBe(2)
+    expect(values[0]).toBe("0")
+    expect(values[5]).toBeNull()
+    expect(values[119]).toBe("119")
+    expect(values[120]).toBe("0")
+    expect(values[121]).toBeNull()
+
+    for (let index = 0; index < 120; index++) {
+      state.listAppend(`l:${index}`, JSON.stringify(index), undefined, index === 7 ? 100 : 60_000)
+    }
+    vi.setSystemTime(Date.now() + 200)
+    listBatchQueries = 0
+    const listKeys = [...Array.from({ length: 120 }, (_, i) => `l:${i}`), "l:0", "missing-list"]
+    const listValues = state.listGetMany(listKeys)
+    expect(listBatchQueries).toBe(2)
+    expect(listValues[0]).toEqual(["0"])
+    expect(listValues[7]).toEqual([])
+    expect(listValues[119]).toEqual(["119"])
+    expect(listValues[120]).toEqual(["0"])
+    expect(listValues[120]).not.toBe(listValues[0])
+    expect(listValues[121]).toEqual([])
+
+    await state.alarm()
+    const now = Date.now()
+    const plan = database.prepare(`EXPLAIN QUERY PLAN ${lastNextExpiryQuery}`).all(now, now, now, now) as Array<{ detail: string }>
+    expect(plan.some(row => /SCAN\s+(locks|cache|queue|lists)\b/i.test(row.detail))).toBe(false)
+    expect(plan.filter(row => /SEARCH\s+(locks|cache|queue|lists)\b/i.test(row.detail))).toHaveLength(4)
+  })
+
+  it("batches getLists over listGetMany RPC and falls back to listGet on older Durable Objects", async () => {
+    const namespace = createFakeCloudflareStateNamespace()
+    const state = createCloudflareAgentState({ namespace }) as ReturnType<typeof createCloudflareAgentState> & {
+      getLists(keys: readonly string[]): Promise<unknown[][]>
+    }
+    await state.connect()
+    await state.appendToList("a", { n: 1 })
+    await state.appendToList("a", { n: 2 })
+    await state.appendToList("b", { n: 3 })
+    const stub = namespace.get(namespace.idFromName("default"))
+    const listGetManySpy = vi.spyOn(stub, "listGetMany")
+    const listGetSpy = vi.spyOn(stub, "listGet")
+
+    await expect(state.getLists(["a", "missing", "b"])).resolves.toEqual([[{ n: 1 }, { n: 2 }], [], [{ n: 3 }]])
+    expect(listGetManySpy).toHaveBeenCalledOnce()
+    expect(listGetSpy).not.toHaveBeenCalled()
+
+    listGetManySpy.mockImplementation(() => {
+      throw new Error('The RPC receiver does not implement the method "listGetMany".')
+    })
+    await expect(state.getLists(["a", "b"])).resolves.toEqual([[{ n: 1 }, { n: 2 }], [{ n: 3 }]])
+    expect(listGetSpy).toHaveBeenCalledTimes(2)
+    let active = 0
+    let peak = 0
+    listGetSpy.mockImplementation(async () => {
+      peak = Math.max(peak, ++active)
+      await Promise.resolve()
+      active--
+      return []
+    })
+    await state.getLists(Array.from({ length: 100 }, (_, index) => String(index)))
+    expect(peak).toBe(8)
   })
 })
