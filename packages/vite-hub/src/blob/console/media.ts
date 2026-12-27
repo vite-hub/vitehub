@@ -374,12 +374,13 @@ function bulkFailure(pathname: string, error: unknown): BulkFailure {
   return { message: error instanceof Error ? error.message : "The change failed.", pathname }
 }
 
-function areMovesDisjoint(moves: readonly { from: string, to: string }[]): boolean {
+function arePathsDisjoint(paths: readonly string[]): boolean {
   const seen = new Set<string>()
-  for (const { from, to } of moves) {
-    if (from.includes("%") || to.includes("%") || seen.has(from) || seen.has(to)) return false
-    seen.add(from)
-    seen.add(to)
+  for (const path of paths) {
+    if (path.includes("%")) return false
+    const key = path.normalize().toLowerCase().toUpperCase()
+    if (seen.has(key)) return false
+    seen.add(key)
   }
   return true
 }
@@ -396,7 +397,7 @@ async function move(context: MediaContext, input: Record<string, unknown>): Prom
     const to = joinPath(folderPath(parentFolder(target)), fileName(target))
     return { from, to: mediaPath(to, "to") }
   })
-  const limit = areMovesDisjoint(moves) ? bulkConcurrency : 1
+  const limit = arePathsDisjoint(moves.flatMap(({ from, to }) => [from, to])) ? bulkConcurrency : 1
   const outcomes = await mapWithLimit(moves, limit, async ({ from, to }) => {
     try {
       return { file: mediaFile(await blobCall(() => context.storage.media.move(from, to))), ok: true as const }
@@ -417,7 +418,7 @@ async function move(context: MediaContext, input: Record<string, unknown>): Prom
 async function remove(context: MediaContext, input: Record<string, unknown>): Promise<{ failed: BulkFailure[], removed: string[] }> {
   requireAccess(context, "manage")
   const pathnames = textList(input.pathnames, "pathnames").map(raw => mediaPath(raw, "pathname"))
-  const limit = !pathnames.some(path => path.includes("%")) && new Set(pathnames).size === pathnames.length ? bulkConcurrency : 1
+  const limit = arePathsDisjoint(pathnames) ? bulkConcurrency : 1
   const outcomes = await mapWithLimit(pathnames, limit, async (pathname) => {
     try {
       await blobCall(() => context.storage.media.remove(pathname))

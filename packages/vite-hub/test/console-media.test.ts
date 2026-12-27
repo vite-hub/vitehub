@@ -589,6 +589,10 @@ describe("Console media library", () => {
       },
       status: 200,
     })
+
+    maxInFlight = 0
+    await media("remove", { pathnames: ["Gallery/file.txt", "gallery/file.txt"] })
+    expect(maxInFlight).toBe(1)
   })
 
   it("runs disjoint moves in bounded parallel and falls back to sequential for chained or overlapping moves", async () => {
@@ -625,6 +629,15 @@ describe("Console media library", () => {
     const disjointValue = disjointResponse.body.value as { failed: { pathname: string }[], moved: { pathname: string }[] }
     expect(disjointValue.moved.map(item => item.pathname)).toEqual(disjointMoves.map(entry => entry.to))
     expect(disjointValue.failed).toMatchObject([{ pathname: "src/missing-mid.txt" }])
+
+    maxInFlight = 0
+    await media("move", {
+      moves: [
+        { from: "dst/item-0.txt", to: "Gallery/shared.txt" },
+        { from: "dst/item-1.txt", to: "gallery/shared.txt" },
+      ],
+    })
+    expect(maxInFlight).toBe(1)
 
     await storage.put("chain/a.txt", "payload-a")
     await storage.put("chain/b.txt", "payload-b")
