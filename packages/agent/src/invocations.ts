@@ -4,6 +4,7 @@ import { boxedPrimitive } from "./internal/boxed-primitive.ts"
 import { regExpFlags, regExpLastIndex } from "./internal/regexp-value.ts"
 import { chatStreamSqlSource, registerChatStreamSql } from "./internal/chat-stream-sql.ts"
 import { registerAgentInvocationsStore } from "./internal/invocation-store.ts"
+import { collectTriggerLabels } from "./invocations/trigger-labels.ts"
 import { maxAgentInvocationListLimit as MAX_LIST_LIMIT, normalizeAgentInvocationListOptions } from "./invocations/list-options.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { arrayBufferByteLength, isAggregateErrorValue, isArray, isArrayBufferView, isDateValue, isInstance, isRegExpValue, reflectedMapEntries, reflectedSetValues } from "./internal/intrinsic-values.ts"
@@ -1855,13 +1856,8 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
         .sort()
     },
     listTriggeredBy(agentName) {
-      const selectedAgent = agentName?.trim()
       const labels = new Set<string>()
-      for (const record of records.values()) {
-        if (selectedAgent && record.agentName !== selectedAgent) continue
-        const label = record.annotations?.triggeredBy
-        if (typeof label === "string" && label.trim()) labels.add(label.trim())
-      }
+      collectTriggerLabels(labels, records.values(), agentName?.trim())
       return [...labels].sort()
     },
     listCapabilityIds(agentName) {
@@ -3311,10 +3307,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         const page = await publicStore(() => store.list({ ...(selectedAgent ? { agentName: selectedAgent } : {}), cursor, limit: MAX_LIST_LIMIT }))
         if (page.cursor && seenCursors.has(page.cursor)) throw invocationDiagnostics.AGENT_INVOCATION_CURSOR_REPEATED()
         if (page.cursor) seenCursors.add(page.cursor)
-        for (const invocation of page.invocations) {
-          const label = invocation.annotations?.triggeredBy
-          if (typeof label === "string" && label.trim()) triggeredBy.add(label.trim())
-        }
+        collectTriggerLabels(triggeredBy, page.invocations)
         cursor = page.cursor
       } while (cursor)
       return [...triggeredBy].sort()
