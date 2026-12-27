@@ -176,6 +176,7 @@ interface WebhookQueueOwnerOptions<Options, TState extends WebhookStateAdapter =
 
 interface TrackedQueueState<Options> {
   options: Options
+  prefixMode?: boolean
   scopePrefix?: string
   scopes?: Map<string, string>
 }
@@ -206,7 +207,7 @@ export function webhookQueueStopGraceMs(): number {
 
 /** Resolve once every webhook queue that is currently stopping has settled. */
 export async function webhookQueueShutdown(): Promise<void> {
-  while (stoppingWebhookQueues.size) await Promise.allSettled([...stoppingWebhookQueues])
+  while (stoppingWebhookQueues.size) await Promise.allSettled(stoppingWebhookQueues)
 }
 
 export function createWebhookQueue<Options, TState extends WebhookStateAdapter = WebhookStateAdapter>(
@@ -223,7 +224,36 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
   const active = new Map<Promise<number | undefined>, { controller: AbortController; queueId: string }>()
   const drains = new Set<Promise<void>>()
   const discoveries = new Set<Promise<void>>()
+  const concurrencyGroupScopes = new Map<string, Set<string>>()
+  const scopeConcurrencyGroups = new Map<string, Set<string>>()
+  let resuming = false
   let stopped = false
+
+  const recordScopeGroup = (id: string, group: string) => {
+    let peers = concurrencyGroupScopes.get(group)
+    if (!peers) {
+      peers = new Set()
+      concurrencyGroupScopes.set(group, peers)
+    }
+    peers.add(id)
+    let groups = scopeConcurrencyGroups.get(id)
+    if (!groups) {
+      groups = new Set()
+      scopeConcurrencyGroups.set(id, groups)
+    }
+    groups.add(group)
+  }
+
+  const clearScopeGroups = (id: string) => {
+    const groups = scopeConcurrencyGroups.get(id)
+    if (!groups) return
+    for (const group of groups) {
+      const peers = concurrencyGroupScopes.get(group)
+      peers?.delete(id)
+      if (peers?.size === 0) concurrencyGroupScopes.delete(group)
+    }
+    scopeConcurrencyGroups.delete(id)
+  }
 
   const queueId = (registration: WebhookQueueRegistration<Options, TState>) => `${registration.backendId}:${registration.scope}`
   const ownedByOtherQueue = (id: string) => {
@@ -231,7 +261,7 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
     return named !== undefined && named !== owner
   }
 
-  let drain: (id: string) => Promise<void>
+  let drain: (id: string, knownPending?: boolean) => Promise<void>
   const schedule = (id: string, at: number, waitUntil?: (task: Promise<void>) => void) => {
     if (stopped) return
     const existing = scheduled.get(id)
@@ -253,7 +283,7 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
     waitUntil?.(task)
   }
 
-  const drainOnce = async (id: string) => {
+  const drainOnce = async (id: string, knownPending: boolean) => {
     const registration = registrations.get(id)
     if (stopped || !registration) return
     const firstDrainAt = discovered.get(id)
@@ -261,6 +291,7 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
       if (ownedByOtherQueue(id)) {
         registrations.delete(id)
         discovered.delete(id)
+        clearScopeGroups(id)
         return
       }
       if (Date.now() < firstDrainAt) {
@@ -279,6 +310,7 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
         if (discovered.has(id) && ownedByOtherQueue(id)) {
           discovered.delete(id)
           registrations.delete(id)
+          clearScopeGroups(id)
           break
         }
         try {
@@ -290,15 +322,32 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
         }
         const delivery = await registration.state.claimWebhookDelivery(registration.scope)
         if (!delivery) {
-          if (![...active.values()].some(item => item.queueId === id)) schedule(id, Date.now() + retryMs)
+          if ((knownPending || !resuming) && ![...active.values()].some(item => item.queueId === id)) {
+            const remaining = await registration.state.webhookDeliveries(registration.scope)
+            if (remaining.length > 0) {
+              const now = Date.now()
+              let earliestAvailableAt: number | undefined
+              for (const item of remaining) {
+                recordScopeGroup(id, item.concurrencyGroup)
+                const availableAt = item.availableAt ?? item.enqueuedAt
+                if (availableAt > now && (earliestAvailableAt === undefined || availableAt < earliestAvailableAt)) {
+                  earliestAvailableAt = availableAt
+                }
+              }
+              if (!resuming) schedule(id, Math.min(earliestAvailableAt ?? now + retryMs, now + retryMs), waitUntil)
+              else if (earliestAvailableAt !== undefined && earliestAvailableAt < now + retryMs) schedule(id, earliestAvailableAt, waitUntil)
+            }
+          }
           break
         }
+        recordScopeGroup(id, delivery.concurrencyGroup)
         if (discovered.has(id) && ownedByOtherQueue(id)) {
           await registration.state
             .retryWebhookDelivery(registration.scope, delivery.deliveryId, delivery.leaseToken, Date.now(), { incrementAttempts: false })
             .catch(() => undefined)
           discovered.delete(id)
           registrations.delete(id)
+          clearScopeGroups(id)
           break
         }
         if (stopped) {
@@ -313,8 +362,11 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
         waitUntil?.(task.then(() => undefined))
         void task
           .then((retryAt) => {
-            for (const registeredId of registrations.keys()) {
-              if (registeredId !== id) void drain(registeredId)
+            const peers = concurrencyGroupScopes.get(delivery.concurrencyGroup)
+            if (peers) {
+              for (const peerId of peers) {
+                if (peerId !== id && registrations.has(peerId)) void drain(peerId)
+              }
             }
             if (retryAt === undefined || retryAt <= Date.now()) void drain(id)
             else schedule(id, retryAt, waitUntil)
@@ -336,8 +388,8 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
     }
   }
 
-  drain = (id) => {
-    const task = drainOnce(id)
+  drain = (id, knownPending = false) => {
+    const task = drainOnce(id, knownPending)
     drains.add(task)
     void task.finally(() => drains.delete(task))
     return task
@@ -357,11 +409,17 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
     }
     namedScopeOwners.set(id, owner)
     const tracked = trackedStates.get(registration.state)
-    if (tracked?.scopes) tracked.scopes.set(registration.scope, registration.backendId)
-    else if (!tracked) trackedStates.set(registration.state, {
-      options: registration.options,
-      scopes: new Map([[registration.scope, registration.backendId]]),
-    })
+    if (tracked) {
+      tracked.scopes ??= new Map()
+      tracked.scopes.set(registration.scope, registration.backendId)
+    }
+    else {
+      trackedStates.set(registration.state, {
+        options: registration.options,
+        prefixMode: false,
+        scopes: new Map([[registration.scope, registration.backendId]]),
+      })
+    }
     registrations.set(id, registration)
     const task = drain(id)
     const waitUntil = await ownerOptions.resolveWaitUntil(registration.options)
@@ -372,23 +430,44 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
 
   const track = (state: TState, options: Options, scopePrefix?: string) => {
     if (!hasWebhookQueue(state)) return
-    trackedStates.set(state, { options, scopePrefix })
+    const existing = trackedStates.get(state)
+    trackedStates.set(state, {
+      options,
+      prefixMode: true,
+      scopePrefix,
+      ...(existing?.scopes ? { scopes: existing.scopes } : {}),
+    })
   }
 
   const discoverTrackedScopes = async (defaultScopePrefix?: string) => {
     for (const [state, tracked] of trackedStates) {
       const persisted = new Set(await state.webhookDeliveryScopes())
+      if (!persisted.size) continue
+      const drainedScopes = new Set<string>()
       if (tracked.scopes) {
         for (const [scope, backendId] of tracked.scopes) {
-          if (persisted.has(scope)) await register({ backendId, options: tracked.options, scope, state })
+          if (!persisted.has(scope)) continue
+          drainedScopes.add(scope)
+          const id = `${backendId}:${scope}`
+          if (registrations.has(id)) void drain(id, true)
+          else await register({ backendId, options: tracked.options, scope, state })
         }
-        continue
       }
-      if (!ownerOptions.resolveBackendId) continue
+      if (!tracked.prefixMode || !ownerOptions.resolveBackendId) continue
       const backendId = await ownerOptions.resolveBackendId(state)
       const scopePrefix = tracked.scopePrefix ?? defaultScopePrefix
       for (const scope of persisted) {
-        if (!scopePrefix || scope.startsWith(scopePrefix)) await add({ backendId, options: tracked.options, scope, state }, true)
+        if (drainedScopes.has(scope)) continue
+        if (scopePrefix && !scope.startsWith(scopePrefix)) continue
+        const id = `${backendId}:${scope}`
+        if (ownedByOtherQueue(id)) {
+          discovered.delete(id)
+          registrations.delete(id)
+          clearScopeGroups(id)
+          continue
+        }
+        if (registrations.has(id)) void drain(id, true)
+        else await add({ backendId, options: tracked.options, scope, state }, true)
       }
     }
   }
@@ -401,6 +480,7 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
 
   const stop = async () => {
     stopped = true
+    resuming = false
     for (const [id, named] of namedScopeOwners) {
       if (named === owner) namedScopeOwners.delete(id)
     }
@@ -415,7 +495,7 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
       if (graceMs > 0 && active.size) {
         let timer: ReturnType<typeof setTimeout> | undefined
         await Promise.race([
-          Promise.allSettled([...active.keys()]),
+          Promise.allSettled(active.keys()),
           new Promise<void>((resolve) => { timer = setTimeout(resolve, graceMs) }),
         ])
         clearTimeout(timer)
@@ -436,13 +516,19 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
   return {
     async admit(registration, delivery, enqueue) {
       const admitted = enqueue ? await enqueue(delivery) : await registration.state.enqueueWebhookDelivery(delivery)
+      const id = queueId(registration)
+      recordScopeGroup(id, delivery.concurrencyGroup)
       await register(registration)
+      if (admitted && delivery.availableAt !== undefined && delivery.availableAt > Date.now()) {
+        schedule(id, delivery.availableAt, await ownerOptions.resolveWaitUntil(registration.options))
+      }
       return admitted
     },
     idle,
     register,
     resume(discover, resumeOptions = {}) {
       stopped = false
+      resuming = true
       let discovery: Promise<void> | undefined
       let discovered = false
       const runDiscovery = async () => {
@@ -466,7 +552,6 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
       const timer = setInterval(() => {
         if (stopped) return
         void runDiscovery()
-        for (const id of registrations.keys()) void drain(id)
       }, retryMs)
       timer.unref?.()
       return async () => {

@@ -503,6 +503,47 @@ describe("replayChannel()", () => {
     expect(result.failed).toBe(0)
     expect(result.items.map(item => [item.key, item.output])).toEqual(batchEmails.map(email => [email.id, `done:${email.id}`]))
   })
+
+  it("batches invocation summary lookups per page via getSummaries and falls back when a store omits getSummaries", async () => {
+    const backing = createMemoryAgentInvocationStore()
+    const getSummary = vi.fn(backing.getSummary.bind(backing))
+    const getSummaries = vi.fn(backing.getSummaries!.bind(backing))
+    const invocations = defineAgentInvocations({ store: { ...backing, getSummaries, getSummary } })
+    const { agent } = labeller({ invocations, maxLimit: 10 })
+
+    await replayChannel(agent, "mailbox", { limit: 10, query: { folder: "inbox" } })
+    getSummary.mockClear()
+    getSummaries.mockClear()
+
+    const skipped = await replayChannel(agent, "mailbox", { limit: 10, query: { folder: "inbox" } })
+    expect(skipped).toMatchObject({ failed: 0, processed: 0, skipped: 4 })
+    expect(getSummaries).toHaveBeenCalledTimes(1)
+    expect(getSummary).not.toHaveBeenCalled()
+
+    const runtime = { memo: vi.fn(), runtime: "unknown" as const, waitUntil: () => {} }
+    getSummaries.mockClear()
+    const dispatched = await dispatchChannelItems(
+      agent,
+      runtime,
+      "mailbox",
+      emails.filter(e => e.folder === "inbox").map(email => ({ input: email, key: email.id })),
+      { trigger: "received" },
+    )
+    expect(dispatched).toMatchObject({ failed: 0, processed: 0, skipped: 4 })
+    expect(getSummaries).toHaveBeenCalledTimes(1)
+    expect(getSummary).not.toHaveBeenCalled()
+
+    const fallbackBacking = createMemoryAgentInvocationStore()
+    const { getSummaries: _omitted, ...storeWithoutBatch } = fallbackBacking
+    const fallbackGetSummary = vi.fn(storeWithoutBatch.getSummary.bind(storeWithoutBatch))
+    const fallbackInvocations = defineAgentInvocations({ store: { ...storeWithoutBatch, getSummary: fallbackGetSummary } })
+    const fallbackLabeller = labeller({ invocations: fallbackInvocations, maxLimit: 10 })
+    await replayChannel(fallbackLabeller.agent, "mailbox", { query: { folder: "inbox" } })
+    fallbackGetSummary.mockClear()
+    const fallbackSkipped = await replayChannel(fallbackLabeller.agent, "mailbox", { query: { folder: "inbox" } })
+    expect(fallbackSkipped).toMatchObject({ failed: 0, processed: 0, skipped: 4 })
+    expect(fallbackGetSummary).toHaveBeenCalledTimes(4)
+  })
 })
 
 describe("channelAdapter({ history })", () => {
