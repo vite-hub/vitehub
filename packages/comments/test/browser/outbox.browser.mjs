@@ -83,13 +83,19 @@ test("a waiting comment keeps its picture in IndexedDB across a reload", { timeo
   })
 })
 
-test("replay reads the queue for selection and removal and checks each claim by key", async (t) => {
+async function outboxContext(t) {
   const browser = await chromium.launch()
   t.after(() => browser.close())
-  const page = await browser.newPage()
-  await page.route(`${origin}/**`, route => route.fulfill(route.request().url().endsWith("/client.js")
+  const context = await browser.newContext()
+  await context.route(`${origin}/**`, route => route.fulfill(route.request().url().endsWith("/client.js")
     ? { contentType: "text/javascript", body: client }
     : { contentType: "text/html", body: "" }))
+  return context
+}
+
+test("replay reads the queue for selection and removal and checks each claim by key", async (t) => {
+  const context = await outboxContext(t)
+  const page = await context.newPage()
   await page.goto(origin)
   const result = await page.evaluate(async () => {
     const { createCommentsClient, createIndexedDBOutboxStore } = await import("/client.js")
@@ -151,5 +157,89 @@ test("replay reads the queue for selection and removal and checks each claim by 
   })
   assert.deepEqual(result.sent, ["d", "c", "b", "a"])
   assert.equal(result.retries, 4)
-  assert.ok(result.replay <= 2 * result.sent.length + 2)
+  const startupRefreshAndFinalCheck = 3
+  assert.ok(result.replay <= 2 * result.sent.length + startupRefreshAndFinalCheck)
+})
+
+test("a peer edit during reload survives a pending retry and a claim handoff", async (t) => {
+  const context = await outboxContext(t)
+  const first = await context.newPage()
+  const peer = await context.newPage()
+  for (const page of [first, peer]) {
+    await page.goto(origin)
+    await page.evaluate(async () => {
+      const { createCommentsClient, createIndexedDBOutboxStore } = await import("/client.js")
+      window.store = createIndexedDBOutboxStore()
+      window.sent = []
+      window.mount = () => {
+        window.comments = createCommentsClient({
+          user: { id: "ana" },
+          outbox: { account: "ana", store: window.store },
+          transport: {
+            list: async () => [],
+            async create({ requestId, body, subject, anchor }) {
+              window.sent.push([requestId, body])
+              return { id: requestId, requestId, subject, anchor, author: { id: "ana" }, messages: [], status: "open", createdAt: 1, updatedAt: 1 }
+            },
+          },
+        })
+        window.stopClient = window.comments.start()
+      }
+    })
+  }
+  await first.evaluate(async () => {
+    await window.store.update("ana", drafts => {
+      for (const [order, id] of ["first", "second"].entries()) {
+        const input = { subject: { kind: "page", id: "/" }, anchor: { kind: "page" }, body: id }
+        drafts.set(id, { id, account: "ana", requestId: id, order, createdAt: 1, files: [], status: "failed", kind: "create", input })
+      }
+    })
+    Object.defineProperty(navigator, "onLine", { value: false, configurable: true })
+    const list = window.store.list
+    const gate = Promise.withResolvers()
+    window.store.list = async account => {
+      const rows = await list(account)
+      window.store.list = list
+      await gate.promise
+      return rows
+    }
+    window.resume = gate.resolve
+    window.mount()
+    window.retry = window.comments.outbox.retry("first")
+  })
+  await peer.waitForFunction(async () => (await window.store.list("ana"))[0]?.status === "pending")
+  await peer.evaluate(() => window.store.update("ana", drafts => {
+    const second = drafts.get("second")
+    drafts.set(second.id, { ...second, status: "pending", input: { ...second.input, body: "edited" } })
+  }))
+  const bodies = await first.evaluate(async () => {
+    window.resume()
+    await window.retry
+    return window.comments.outbox.entries.map(entry => entry.input.body)
+  })
+  assert.deepEqual(bodies, ["first", "edited"])
+  await first.evaluate(() => {
+    Object.defineProperty(navigator, "onLine", { value: true })
+    const update = window.store.update
+    window.store.update = async (account, change) => {
+      const result = await update(account, change)
+      if ((await window.store.list(account))[0]?.status === "sending") {
+        window.stopClient()
+        await new Promise(resolve => window.resumeClaim = resolve)
+      }
+      return result
+    }
+    dispatchEvent(new Event("online"))
+  })
+  await first.waitForFunction(() => window.resumeClaim)
+  await peer.evaluate(() => window.store.update("ana", drafts => {
+    const entry = drafts.get("first")
+    drafts.set(entry.id, { ...entry, claim: "peer" })
+  }))
+  await first.evaluate(() => window.resumeClaim())
+  await peer.evaluate(() => window.mount())
+  await peer.waitForFunction(() => window.sent.length === 2 && !window.comments.outbox.entries.length)
+  assert.deepEqual(await first.evaluate(() => window.sent), [])
+  assert.deepEqual(await peer.evaluate(() => window.sent), [["first", "first"], ["second", "edited"]])
+  assert.deepEqual(await peer.evaluate(() => window.store.list("ana")), [])
 })

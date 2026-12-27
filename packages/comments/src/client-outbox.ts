@@ -343,9 +343,9 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
   const quotaEntry = (entry: CommentsOutboxEntry): CommentsOutboxEntry =>
     options.quotaScope === "entry" && entry.held && entry.error?.status === 402 ? { ...entry, status: "failed", held: false } : entry
   const post = (message: CommentsOutboxMessage): void => environment.post(message)
-  const reload = (snapshot?: CommentsOutboxEntry[]): Promise<void> => loading = loading.catch(() => undefined).then(async () => {
+  const reload = (snapshot?: { previous: CommentsOutboxEntry[], entries: CommentsOutboxEntry[] }): Promise<void> => loading = loading.catch(() => undefined).then(async () => {
     const landed = [...unsaved].flatMap(([id, local]) => local.saved ? [id] : [])
-    const pending = snapshot && !unsaved.size ? snapshot : await store.list(storeKey)
+    const pending = snapshot?.previous === stored && !unsaved.size ? snapshot.entries : await store.list(storeKey)
     const ids = new Map<string, string>()
     if (globalThis.crypto?.subtle) {
       await Promise.all(pending.map(async (entry) => {
@@ -474,12 +474,12 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
   const readClaim = claimReaders.get(store)
   const updateView = async <T>(change: (drafts: Map<string, CommentsOutboxEntry>) => T) => {
     if (!readClaim) return { result: await update(change), refresh: reload }
-    const previous = loading
-    const { result, snapshot } = await update((drafts) => {
+    const previous = stored
+    const { result, entries } = await update((drafts) => {
       const result = change(drafts)
-      return { result, snapshot: [...drafts.values()] }
+      return { result, entries: [...drafts.values()] }
     })
-    return { result, refresh: () => reload(previous === loading ? snapshot : undefined) }
+    return { result, refresh: () => reload({ previous, entries }) }
   }
   const send = async (entry: CommentsOutboxEntry): Promise<void> => {
     const withClaim = <T>(change: (current: CommentsOutboxEntry, drafts: Map<string, CommentsOutboxEntry>) => T) => update((drafts) => {
