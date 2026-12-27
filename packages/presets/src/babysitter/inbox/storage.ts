@@ -13,7 +13,7 @@ export interface PullRequestInboxTables { pullRequests: string; deliveries: stri
 
 export const snapshotBatchSize = 32
 
-export async function readSnapshotRow(tx: PullRequestInboxExecutor, table: string, scope: string, repository: string, number: number, mode: 'full' | 'unlessLeased' = 'full') {
+export async function readSnapshotRow(tx: PullRequestInboxExecutor, table: string, scope: string, repository: string, number: number, mode: 'full' | 'unlessLeased' = 'full'): Promise<PullRequestInboxRow | undefined> {
   const columns = mode === 'full'
     ? 'value, summary, status, generation'
     : `CASE WHEN lease IS NULL THEN value END AS value,
