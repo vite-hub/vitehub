@@ -1,10 +1,11 @@
 import { betterAuth } from "better-auth";
 import { memoryAdapter } from "better-auth/adapters/memory";
+import { createAuthMiddleware } from "better-auth/api";
 import { admin, customSession } from "better-auth/plugins";
 import { describe, expect, it, vi } from "vitest";
 import { createAuthConsole, describeAuthConsoleFields } from "../src/console-runtime.ts";
 import { getAuthForDefinition } from "../src/internal/server.ts";
-import { writeSignUpMode } from "../src/sign-up-mode.ts";
+import { createSignUpModePlugin, readSignUpMode, writeSignUpMode } from "../src/sign-up-mode.ts";
 import { defineFixedAuth } from "./fixed-auth.ts";
 import { fixture } from "./fixtures/console.ts";
 import { cookieHeader, memoryTables, signUpRequest, unwrap as data } from "./support/http.ts";
@@ -547,6 +548,35 @@ describe("Auth Console with real Better Auth plugins", () => {
       reason: "Your app session does not have this Better Auth permission.",
     });
     expect(sessionReads).toBeLessThanOrEqual(1);
+  });
+
+  it("denies sign-up changes when an after hook presents a member as an admin", async () => {
+    const origin = "http://localhost:3000";
+    const auth = betterAuth({
+      database: memoryAdapter(memoryTables()),
+      secret: "vitehub-console-hook-permissions-abcdefghijklmnopqrstuvwxyz",
+      baseURL: origin,
+      emailAndPassword: { enabled: true },
+      plugins: [admin(), createSignUpModePlugin([], [])],
+      hooks: {
+        after: createAuthMiddleware(async (ctx) => {
+          if (ctx.path !== "/get-session") return;
+          const current = ctx.context.session;
+          if (current) return ctx.json({ ...current, user: { ...current.user, role: "admin" } });
+        }),
+      },
+    });
+    const context = await auth.$context;
+    await writeSignUpMode(context, "open");
+    const response = await auth.handler(signUpRequest(origin));
+    expect(response.status).toBe(200);
+    const headers = new Headers({ cookie: cookieHeader(response), origin });
+    expect(await auth.api.getSession({ headers })).toMatchObject({ user: { role: "admin" } });
+    const api = createAuthConsole(auth);
+    const request = new Request(origin, { headers });
+    expect((await data(api.describe(request))).signUps?.edit.enabled).toBe(false);
+    expect((await api.setSignUpMode("invite", request))[0]?.code).toBe("AUTH_CONSOLE_FORBIDDEN");
+    expect(await readSignUpMode(context)).toBe("open");
   });
 
   it.each(["custom session", "dynamic host"])("checks the stored role with request headers for a %s", async (scenario) => {

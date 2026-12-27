@@ -1,5 +1,6 @@
 import type { AuthContext, BetterAuthOptions, User, Where } from "better-auth";
 import type { Result } from "@vite-hub/runtime";
+import { signedSessionToken } from "./console-session-token.ts";
 import { authConsoleError, isAuthConsoleRequestError, result, type AuthConsoleErrorCode } from "./console-errors.ts";
 import {
   chunks,
@@ -396,11 +397,18 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     const value = record(await getSession({ headers: request.headers, query: { disableCookieCache: true, disableRefresh: true } }));
     return value.session && value.user ? { session: record(value.session), user: record(value.user) } : null;
   }
+  const sessionPreservingPlugins = new Set(["admin", "vitehub-request-log", adminsPluginId, firstAdminPluginId, signUpModePluginId, accessPolicyPluginId]);
   async function evaluatePermission(ctx: AuthContext<Options>, request: Request, session: AppSession | null, required: Record<string, string[]>): Promise<PermissionCheck> {
     const run = endpoint("userHasPermission");
     if (!run) return { ok: false };
     try {
-      const needsHeaders = typeof ctx.options.baseURL === "object" || ctx.options.plugins?.some((plugin) => plugin.endpoints?.getSession);
+      const needsHeaders =
+        typeof ctx.options.baseURL === "object" ||
+        ctx.options.hooks?.before ||
+        ctx.options.hooks?.after ||
+        ctx.options.plugins?.some((plugin) =>
+          plugin.endpoints?.getSession || (plugin.hooks && !sessionPreservingPlugins.has(plugin.id)),
+        );
       if (session && !needsHeaders) {
         const admin = adminPlugin(ctx.options);
         const role = string(session.user.role);
@@ -1166,35 +1174,4 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     stopImpersonating: (request) => result(() => stopImpersonating(request)),
     session: (request) => result(() => sessionUser(request)),
   };
-}
-
-type SigningKeyPromise = ReturnType<typeof crypto.subtle.importKey>;
-const tokenEncoder = new TextEncoder();
-const maxCachedSigningKeys = 32;
-const signingKeyCache = new Map<string, SigningKeyPromise>();
-
-function signingKey(secret: string): SigningKeyPromise {
-  const cached = signingKeyCache.get(secret);
-  if (cached) {
-    signingKeyCache.delete(secret);
-    signingKeyCache.set(secret, cached);
-    return cached;
-  }
-  const pending = crypto.subtle
-    .importKey("raw", tokenEncoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
-    .catch((error) => {
-      if (signingKeyCache.get(secret) === pending) signingKeyCache.delete(secret);
-      throw error;
-    });
-  if (signingKeyCache.size >= maxCachedSigningKeys) {
-    const oldest = signingKeyCache.keys().next().value;
-    if (oldest !== undefined) signingKeyCache.delete(oldest);
-  }
-  signingKeyCache.set(secret, pending);
-  return pending;
-}
-
-async function signedSessionToken(secret: string, token: string): Promise<string> {
-  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", await signingKey(secret), tokenEncoder.encode(token)));
-  return encodeURIComponent(`${token}.${btoa(String.fromCharCode(...signature))}`);
 }
