@@ -1,3 +1,5 @@
+import { isPlainArray, isPlainRecord } from "@vite-hub/internal/object"
+
 const valueIds = new WeakMap<object, number>()
 let nextValueId = 0
 
@@ -8,9 +10,7 @@ function identityKey(value: object): string {
 }
 
 export function isPlainData(value: unknown): boolean {
-  if (value === null || typeof value !== "object") return false
-  const prototype: unknown = Object.getPrototypeOf(value)
-  return Array.isArray(value) ? prototype === Array.prototype : prototype === Object.prototype || prototype === null
+  return isPlainArray(value) || isPlainRecord(value)
 }
 
 function writeKey(value: unknown, parts: string[], parents: Set<object>): boolean {

@@ -109,23 +109,16 @@ export function createAccessPolicyPlugin({ policy, members }: { policy?: AuthAcc
   const ask = async (context: AuthContext, user: PolicyUser): Promise<boolean> =>
     (!members || await members.allows(context, user)) && await askPolicy(context, user)
 
-  const allowsHashed = async (user: PolicyUser, cacheKey: string, context = auth): Promise<boolean> => {
+  const allowsHashed = async (user: PolicyUser, cacheKey: string | undefined, context = auth): Promise<boolean> => {
     invariant(context, "Better Auth runs `init` of the access policy plugin before a request or token check reaches it")
-    if (isAllowed(cacheKey)) return true
+    if (cacheKey !== undefined && isAllowed(cacheKey)) return true
     const allowed = await ask(context, user)
-    if (allowed) remember(cacheKey)
+    if (allowed && cacheKey !== undefined) remember(cacheKey)
     return allowed
   }
 
-  const allows = async (user: PolicyUser, key: string, context = auth): Promise<boolean> => {
-    invariant(context, "Better Auth runs `init` of the access policy plugin before a request or token check reaches it")
-    if (recheck <= 0) return await ask(context, user)
-    const cacheKey = digestAllowsKey(user.id, key)
-    if (isAllowed(cacheKey)) return true
-    const allowed = await ask(context, user)
-    if (allowed) remember(cacheKey)
-    return allowed
-  }
+  const allows = (user: PolicyUser, key: string, context = auth): Promise<boolean> =>
+    allowsHashed(user, recheck > 0 ? digestAllowsKey(user.id, key) : undefined, context)
 
   const readToken = createAuthMiddleware(async ctx =>
     ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret))
