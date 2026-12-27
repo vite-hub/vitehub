@@ -301,6 +301,40 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
       .map((row: { value?: unknown }) => (typeof row.value === "string" ? row.value : JSON.stringify(row.value)))
   }
 
+  listGetMany(keys: readonly string[]): string[][] {
+    if (!keys.length) return []
+    const now = Date.now()
+    const unique = [...new Set(keys)]
+    const lists = new Map<string, string[]>()
+    for (let start = 0; start < unique.length; start += ViteHubAgentStateDO.cacheGetChunkSize) {
+      const chunk = unique.slice(start, start + ViteHubAgentStateDO.cacheGetChunkSize)
+      const placeholders = chunk.map(() => "?").join(", ")
+      const rows = this.sql
+        .exec(
+          `WITH matched AS (
+            SELECT id, key, value, expires_at FROM lists WHERE key IN (${placeholders})
+          )
+          SELECT m.key, m.value
+          FROM matched AS m
+          JOIN (SELECT key, MAX(id) AS max_id FROM matched GROUP BY key) AS latest ON latest.key = m.key
+          JOIN matched AS tail ON tail.id = latest.max_id
+          WHERE tail.expires_at IS NULL OR tail.expires_at > ?
+          ORDER BY m.id ASC`,
+          ...chunk,
+          now,
+        )
+        .toArray()
+      for (const row of rows) {
+        if (typeof row.key !== "string") continue
+        const serialized = typeof row.value === "string" ? row.value : JSON.stringify(row.value)
+        const list = lists.get(row.key)
+        if (list) list.push(serialized)
+        else lists.set(row.key, [serialized])
+      }
+    }
+    return keys.map(key => [...(lists.get(key) ?? [])])
+  }
+
   queueDepth(threadId: string): number {
     return Number(this.sql.exec("SELECT COUNT(*) as cnt FROM queue WHERE thread_id = ? AND expires_at > ?", threadId, Date.now()).one().cnt)
   }

@@ -37,6 +37,8 @@ export interface AtomicAgentStateLockAdapter extends StateAdapter {
   releaseLockWith?(lock: Lock, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]): Promise<{ committed: boolean, values: unknown[] }>
   /** Reads `keys` in one request. Missing keys read as `null`. Optional, like `acquireLockWith`. */
   getMany?(keys: readonly string[]): Promise<unknown[]>
+  /** Reads multiple lists in one request. Missing or expired lists read as `[]`. Optional, like `getMany`. */
+  getLists?(keys: readonly string[]): Promise<unknown[][]>
   /** Colocate cache and locks without changing existing cache keys or storage identity. */
   forCacheLocks?(): AtomicAgentStateLockAdapter
 }
