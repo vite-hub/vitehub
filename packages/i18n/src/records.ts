@@ -33,6 +33,7 @@ export interface RecordProblem {
 const shardRe = /^[\da-f]{2}$/
 const fileRe = /^([\da-f]{16})\.json$/
 const readRecordConcurrency = 32
+let pendingRead = Promise.resolve()
 
 async function names(folder: string): Promise<string[]> {
   return readdir(folder).then(entries => entries.sort(), (error: NodeJS.ErrnoException) => {
@@ -75,9 +76,23 @@ async function readRecordFile({ file, hash, shard }: { file: string, hash: strin
 
 /**
  * Read the records of one locale from `<locale>/segments/<hh>/<hash>.json`, by message ID. Files that are not
- * records, or whose source does not match their hash, are problems.
+ * records, or whose source does not match their hash, are problems. Concurrent callers share the file limit
+ * by reading one locale at a time.
  */
 export async function readRecords(root: string, locale: string): Promise<{ records: TranslationRecords, problems: RecordProblem[] }> {
+  const previous = pendingRead
+  const { promise, resolve } = Promise.withResolvers<void>()
+  pendingRead = promise
+  await previous
+  try {
+    return await readLocaleRecords(root, locale)
+  }
+  finally {
+    resolve()
+  }
+}
+
+async function readLocaleRecords(root: string, locale: string) {
   const folder = join(root, locale, "segments")
   const shards = (await names(folder)).filter(shard => shardRe.test(shard))
   const shardFiles = await mapWithLimit(shards, readRecordConcurrency, async (shard) => {
