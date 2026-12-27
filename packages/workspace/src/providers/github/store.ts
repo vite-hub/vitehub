@@ -25,9 +25,11 @@ import {
   gitFileMode,
   joinGitPath,
   preloadGitHubFiles,
+  readCurrentHead,
   readGitHubArchive,
   readGitHubBranchState,
   readGitHubFile,
+  readGitHubTree,
   requireGitHubOption,
   resolveGitHubBranchOption,
   resolveGitHubRefsOption,
@@ -271,6 +273,8 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     await this.#mutate(async () => {
       this.#dirty = false;
       this.#ready = undefined;
+      this.#baseline = undefined;
+      this.#baselineRefSha = undefined;
     });
   }
 
@@ -768,11 +772,28 @@ class GitHubWorkspaceStore implements WorkspaceStore {
 
   async #load(): Promise<void> {
     const previousFiles = this.#files;
-    const remote = await readGitHubBranchState({
-      branch: this.#branch,
-      repository: this.#client,
-      root: this.#root,
-    });
+    let remote: GitHubBranchState;
+    if (this.#baselineRefSha && this.#baseline) {
+      const currentHead = await readCurrentHead(this.#client, this.#branch);
+      if (currentHead === this.#baselineRefSha) {
+        this.#loadedAt = Date.now();
+        return;
+      }
+      remote = currentHead
+        ? { branchExists: true, files: await readGitHubTree(this.#client, currentHead, this.#root), refSha: currentHead }
+        : await readGitHubBranchState({
+          branch: this.#branch,
+          repository: this.#client,
+          root: this.#root,
+        });
+    }
+    else {
+      remote = await readGitHubBranchState({
+        branch: this.#branch,
+        repository: this.#client,
+        root: this.#root,
+      });
+    }
     this.#baselineRefSha = remote.refSha;
     this.#loadedAt = Date.now();
     const remoteFiles = new Map([...remote.files].filter(([path]) => !isFileMetadataPath(path)));

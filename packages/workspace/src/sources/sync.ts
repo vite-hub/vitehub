@@ -1,3 +1,5 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
+
 import { workspaceError } from "../core/errors.ts"
 import { sha256 } from "../core/path.ts"
 import { createSourceContext, normalizeWorkspaceSources, sourceMountContainsPath, type ResolvedWorkspaceSource } from "./config.ts"
@@ -39,6 +41,7 @@ interface SourceSyncPlan {
 
 const sourceSyncLocks = new Map<string, Promise<WorkspaceSourceSyncResult>>()
 const sourceSyncGrants = createWorkspaceSourceMountAuthority("Source Sync")
+const sourceSyncConcurrency = 16
 
 function zeroCounts(): WorkspaceSourceSyncCounts {
   return {
@@ -103,7 +106,7 @@ function selectedSyncSources(definition: WorkspaceDefinition, options: Workspace
 async function getSourceItems(source: ResolvedWorkspaceSource, ctx: ReturnType<typeof createSourceContext>) {
   await prepareWorkspaceSource(source.source, ctx)
   if (source.source.getItems) return await source.source.getItems(ctx)
-  return await Promise.all((await source.source.getKeys(ctx)).map(async key => await source.source.getItem(key, ctx)))
+  return await mapWithLimit(await source.source.getKeys(ctx), sourceSyncConcurrency, async key => await source.source.getItem(key, ctx))
 }
 
 async function shouldRemoveStalePath(store: WorkspaceStore, path: string, metadata: WorkspaceSourceSyncState["paths"][string]) {
@@ -128,50 +131,75 @@ async function planSourceSync(
   const files: WorkspaceFile[] = []
   const nextPaths: WorkspaceSourceSyncState["paths"] = {}
 
+  const normalizedItems: Array<{ item: (typeof items)[number], path: string, sourcePath: string }> = []
+  const seenPaths = new Set<string>()
   for (const item of items) {
     const { path, sourcePath } = normalizeSourceItemPath(source, item, { operation: "Source Sync" })
-    if (nextPaths[path]) {
+    if (seenPaths.has(path)) {
       throw workspaceError(`[vitehub] Workspace Source Sync produced duplicate path: ${path}.`)
     }
-    const content = await readSourceItemContent(item)
-    const digest = await sha256(content)
+    seenPaths.add(path)
+    normalizedItems.push({ item, path, sourcePath })
+  }
+
+  const planned = await mapWithLimit(normalizedItems, sourceSyncConcurrency, async ({ item, path, sourcePath }) => {
+    const [content, existing] = await Promise.all([
+      readSourceItemContent(item),
+      store.readFile(path),
+    ])
+    const [digest, existingDigest] = await Promise.all([
+      sha256(content),
+      existing ? sha256(existing.content) : Promise.resolve(undefined),
+    ])
     const metadata = normalizeSourceFileMetadata({
       ...normalizeSourceFileMetadata(item.metadata || {}),
       source: source.key,
       sourcePath,
     })
-    const existing = await store.readFile(path)
-    const existingDigest = existing ? await sha256(existing.content) : undefined
     const unchanged = existingDigest === digest
       && existing?.mediaType === item.mediaType
       && JSON.stringify(normalizeMetadataValue(existing?.metadata)) === JSON.stringify(normalizeMetadataValue(metadata))
     const status: WorkspaceSourceSyncPathResult["status"] = existing ? unchanged ? "unchanged" : "updated" : "added"
-    countPath(counts, status)
-    paths.push({ path, sourcePath, status })
-    nextPaths[path] = {
-      digest,
-      mediaType: item.mediaType,
-      mountPath: source.mountPath,
-      sourcePath,
-    }
-    files.push({
+    return {
+      file: status !== "unchanged" ? { path, content, mediaType: item.mediaType, metadata } : undefined,
+      nextPath: {
+        digest,
+        mediaType: item.mediaType,
+        mountPath: source.mountPath,
+        sourcePath,
+      },
       path,
-      content,
-      mediaType: item.mediaType,
-      metadata,
-    })
+      sourcePath,
+      status,
+    }
+  })
+
+  for (const entry of planned) {
+    countPath(counts, entry.status)
+    paths.push({ path: entry.path, sourcePath: entry.sourcePath, status: entry.status })
+    nextPaths[entry.path] = entry.nextPath
+    if (entry.file) files.push(entry.file)
   }
 
   const removals: WorkspaceSourceSyncPathResult[] = []
   if (source.sync && source.sync.stale === "remove" && previousState) {
+    const staleCandidates: Array<{ metadata: WorkspaceSourceSyncState["paths"][string], path: string }> = []
     for (const path of Object.keys(previousState.paths)) {
       if (nextPaths[path]) continue
       const claims = sourceSyncPathClaims(previousState, path)
       const metadata = claims.find(claim => claim.mountPath === source.mountPath)
       if (!metadata || claims.length > 1) continue
       if (!sourceMountOwnsPath(source, path)) continue
-      if (!await shouldRemoveStalePath(store, path, metadata)) continue
-      const removal = { path, sourcePath: metadata.sourcePath, status: "removed" as const }
+      staleCandidates.push({ metadata, path })
+    }
+    const staleChecks = await mapWithLimit(staleCandidates, sourceSyncConcurrency, async ({ metadata, path }) => ({
+      metadata,
+      path,
+      remove: await shouldRemoveStalePath(store, path, metadata),
+    }))
+    for (const check of staleChecks) {
+      if (!check.remove) continue
+      const removal = { path: check.path, sourcePath: check.metadata.sourcePath, status: "removed" as const }
       removals.push(removal)
       paths.push(removal)
       countPath(counts, "removed")
@@ -200,12 +228,12 @@ async function applySourceSyncPlan(store: WorkspaceStore, plan: SourceSyncPlan) 
   const sourceStore = sourceSyncGrants.store(sourceSyncGrants.grant(plan.source), store)
   const current = await store.getMeta?.(sourceSyncMetaKey(plan.source.key, plan.definitionName)).then(readWorkspaceSourceSyncState)
   if (plan.source.mountPath) await sourceStore.mkdir(plan.source.mountPath, { recursive: true })
-  for (const file of plan.files) {
+  await mapWithLimit(plan.files, sourceSyncConcurrency, async (file) => {
     await sourceStore.writeFile(file.path, file)
-  }
-  for (const removal of plan.removals) {
+  })
+  await mapWithLimit(plan.removals, sourceSyncConcurrency, async (removal) => {
     await sourceStore.rm(removal.path, { force: true })
-  }
+  })
   await pruneEmptySourceDirectories(sourceStore, plan.source, plan.removals)
   const paths: WorkspaceSourceSyncState["paths"] = {}
   const claims: NonNullable<WorkspaceSourceSyncState["claims"]> = {}
