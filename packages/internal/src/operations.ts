@@ -223,9 +223,13 @@ export function operationAccessAllows(access: OperationAccess, section: string |
   if (section === undefined) return false
   if (section === false || access.sections === "all") return true
   const { sections } = access
+  return grantsAllow(section, call, grant => sections.includes(grant))
+}
+
+function grantsAllow(section: string, call: OperationCallKind | undefined, has: (grant: string) => boolean): boolean {
   const grants = grantsFor(section)
-  if (grants.some(grant => sections.includes(grant))) return true
-  if (!grants.some(grant => sections.includes(`${grant}${readOnlySectionSuffix}`))) return false
+  if (grants.some(has)) return true
+  if (!grants.some(grant => has(`${grant}${readOnlySectionSuffix}`))) return false
   return call === undefined || call.kind === "read" || call.readOnly === true
 }
 
@@ -238,10 +242,16 @@ export function operationListed(access: OperationAccess, operation: Pick<AnyOper
   const { section } = operation
   if (section instanceof Function || operationAccessAllows(access, section, call)) return true
   if (section === false || !operation.scope || access.sections === "all") return false
-  return access.sections.some((grant) => {
+  const { sections } = access
+  let index: Set<string> | undefined
+  const has = (name: string) => index ? index.has(name) : sections.includes(name)
+  return sections.some((grant) => {
     if (!grant.startsWith(`${section}:`)) return false
     const scoped = grant.endsWith(readOnlySectionSuffix) ? grant.slice(0, -readOnlySectionSuffix.length) : grant
-    return scoped !== section && operationAccessAllows(access, scoped, call)
+    if (scoped === section) return false
+    if (grantsAllow(scoped, call, has)) return true
+    index ??= new Set(sections)
+    return false
   })
 }
 
