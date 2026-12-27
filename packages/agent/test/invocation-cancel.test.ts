@@ -1302,7 +1302,7 @@ describe("Agent Invocation cancel", () => {
     expect(await invocations.cancel("missing")).toEqual({ id: "missing", outcome: "not-found" })
   })
 
-  it("releases a claim completed by another worker before capacity setup", async () => {
+  it.each([false, true])("releases an already completed claim before setup, capacity=%s", async capacity => {
     const backing = createMemoryAgentInvocationStore()
     const release = vi.fn(backing.release.bind(backing))
     const invocations = defineAgentInvocations({ store: {
@@ -1314,7 +1314,7 @@ describe("Agent Invocation cancel", () => {
       },
     } })
     const prepare = vi.fn()
-    const agent = defineAgent({ invocations, driver: { capacity: { concurrency: 1 }, run: () => "unexpected" }, capabilities: [defineCapability({ id: "setup", prepare })] })
+    const agent = defineAgent({ invocations, driver: { capacity: capacity ? { concurrency: 1 } : undefined, run: () => "unexpected" }, capabilities: [defineCapability({ id: "setup", prepare })] })
     await expect(runAgentWithContext(agent, runtime("completed-before-claim"), {})).rejects.toBeDefined()
     expect(prepare).not.toHaveBeenCalled()
     expect(release).toHaveBeenCalled()

@@ -2836,7 +2836,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         async finish(status, error) {
           if (finished) {
             stopWatchingCancellation()
-            return
+            return releaseClaim()
           }
           if (finishing) return
           finishing = true
