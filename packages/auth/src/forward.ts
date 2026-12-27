@@ -148,11 +148,21 @@ export function forwardAuth(options: ForwardAuthOptions): BetterAuthPlugin {
             return stored && new Date(stored.session.expiresAt).getTime() > Date.now() ? stored : null
           }
 
+          const matchesStoredToken = async (stored: string, forwarded: string) => {
+            if (!ctx.context.options.account?.encryptOAuthTokens) return stored === forwarded
+            if (stored === forwarded) return false
+            try {
+              return await decryptOAuthToken(stored, ctx.context) === forwarded
+            }
+            catch {
+              return false
+            }
+          }
           const refreshToken = async (userId: string, existingAccount?: Awaited<ReturnType<typeof findAccount>>) => {
             if (!identity.accessToken || ctx.context.options.account?.updateAccountOnSignIn === false) return
             const account = existingAccount ?? await findAccount(userId)
             if (!account) return
-            if (account.accessToken && await decryptOAuthToken(account.accessToken, ctx.context) === identity.accessToken) return
+            if (account.accessToken && await matchesStoredToken(account.accessToken, identity.accessToken)) return
             await internalAdapter.updateAccount(account.id, { accessToken: await setTokenUtil(identity.accessToken, ctx.context) })
           }
 

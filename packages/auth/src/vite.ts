@@ -126,6 +126,7 @@ function renderAuthSchemaModule(file: string, schema: AuthSchemaOptions, snapsho
   const options = JSON.stringify(schema)
   const relations = renderAuthRelations(schema)
   const isPostgres = publicEntry ? dialect === "sqlite" : dialect === "postgresql"
+  const typePrefix = isPostgres ? "AuthPostgres" : "AuthSqlite"
   const pure = publicEntry ? "/* @__PURE__ */ " : ""
   const moduleName = isPostgres ? "schema-postgres" : "schema-sqlite"
   const factoryName = isPostgres ? "createAuthPostgresSchema" : "createAuthSqliteSchema"
@@ -139,7 +140,11 @@ function renderAuthSchemaModule(file: string, schema: AuthSchemaOptions, snapsho
     "import { defineRelationsPart } from \"drizzle-orm\"",
     `import { ${factoryName} } from ${packageModule}`,
     "",
-    ...(publicEntry ? ['export * from "./schema.ts"', `export { ${factoryName} }`] : [`export * from ${packageModule}`]),
+    ...(publicEntry ? [
+      'export * from "./schema.ts"',
+      `export { ${factoryName} }`,
+      `export type { ${typePrefix}CoreTable, ${typePrefix}Schema, ${typePrefix}SchemaFor, ${typePrefix}Table, ${typePrefix}TableOf } from ${packageModule}`,
+    ] : [`export * from ${packageModule}`]),
     `export const ${schemaExport} = ${pure}${factoryName}(${options}${snapshotArgs})`,
     `export const ${relationsExport} = ${pure}defineRelationsPart(${schemaExport}, ${relations})`,
     "",

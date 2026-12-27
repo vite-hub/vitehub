@@ -868,6 +868,7 @@ describe("Auth tables in the app Database", () => {
     const sqlitePublicSource = await readGenerated(root, "auth", "public-schema.ts")
     expect(sqlitePublicSource).toContain('export * from "./schema.ts"')
     expect(sqlitePublicSource).toContain("export { createAuthPostgresSchema }")
+    expect(sqlitePublicSource).toContain("AuthPostgresSchemaFor, AuthPostgresTable, AuthPostgresTableOf } from")
     expect(sqlitePublicSource).toContain("export const authPostgresSchema = /* @__PURE__ */ createAuthPostgresSchema(")
     expect(source).toContain("\"plugins\":[\"apiKey\",\"stripe\",\"twoFactor\"]")
     expect(source).toContain("\"login\":{\"type\":\"string\"}")
@@ -888,6 +889,7 @@ describe("Auth tables in the app Database", () => {
     const publicSource = await readGenerated(root, "auth", "public-schema.ts")
     expect(publicSource).toContain('export * from "./schema.ts"')
     expect(publicSource).toContain("export { createAuthSqliteSchema }")
+    expect(publicSource).toContain("AuthSqliteSchemaFor, AuthSqliteTable, AuthSqliteTableOf } from")
     expect(publicSource).toContain("export const authSqliteSchema = /* @__PURE__ */ createAuthSqliteSchema(")
 
     await writeAuthDatabase(root, "authDatabase()")

@@ -302,6 +302,12 @@ describe("forwardAuth()", () => {
     expect(refreshed).not.toBe("second")
     await getSession(definition, { [header]: "second", cookie })
     expect(db.account![0]!.accessToken).toBe(refreshed)
+    for (const stale of ["second", "$ba$invalid"]) {
+      db.account![0]!.accessToken = stale
+      expect((await getSession(definition, { [header]: "second", cookie })).status).toBe(200)
+      expect(db.account![0]!.accessToken).not.toBe(stale)
+      expect(db.account![0]!.accessToken).not.toBe("second")
+    }
   })
 
   it("skips redundant account DB writes when the forwarded accessToken is unchanged, and writes when it rotates", async () => {
