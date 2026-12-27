@@ -64,6 +64,9 @@ export const CommentLayer = defineComponent({
       user: () => props.user,
     });
     provideComments(state);
+    watch(() => props.readOnly, (readOnly, _, cleanup) => {
+      if (readOnly) cleanup(state.suspendCommenting());
+    }, { immediate: true });
     const draftFiles = ref<File[]>([]);
     const uploadingDraft = shallowRef<CommentDraft | null>(null);
     watch(() => state.draft.value, (next, previous) => {
@@ -192,6 +195,7 @@ export const CommentLayer = defineComponent({
           }
         },
         "onUpdate:files": (value: File[]) => {
+          if (given) given.files = value;
           if (given || !value.length) draftFiles.value = value;
           else pageDraft(value);
         },
@@ -289,6 +293,7 @@ export const CommentLayer = defineComponent({
         onReopen: () => state.reopen(thread.id),
         onReply: async (body: string, mentions: string[], list: File[]) => {
           const { attachments, files } = await prepare(list);
+          if (props.readOnly) throw new DOMException("Comments are read-only.", "AbortError");
           return state.reply(thread.id, body, mentions, attachments, files);
         },
         onResolve: async () => {

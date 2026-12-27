@@ -109,16 +109,24 @@ const pinComposer = (wrapper: Page) => wrapper.find("[data-slot=comment-card][da
 
 describe("comment mode", () => {
   it("hides pin placement and an existing pin composer while read-only", async () => {
-    const { wrapper } = await layer([], { canComment: false });
+    const { wrapper } = await layer([thread(1)], { canComment: false });
     await drop(wrapper);
     expect(pinComposer(wrapper).exists()).toBe(true);
+    await textarea(wrapper).setValue("Keep this draft");
     await wrapper.setProps({ readOnly: true });
     expect(pinComposer(wrapper).exists()).toBe(false);
-    press("Escape");
-    press("c");
+    expect(press("c", {}, target)).toBe(true);
+    expect(press("Enter", {}, target)).toBe(true);
+    await wrapper.get("[data-slot=comment-toolbar-mode]").trigger("click");
+    expect(press("Enter", {}, target)).toBe(true);
     await flushPromises();
     expect(wrapper.find("[data-slot=comment-layer-overlay]").exists()).toBe(false);
     expect(wrapper.find("textarea").exists()).toBe(false);
+    await wrapper.get("[data-slot=comment-pin]").trigger("click");
+    expect(wrapper.find("[data-slot=comment-thread]").exists()).toBe(true);
+    await wrapper.setProps({ readOnly: false });
+    await flushPromises();
+    expect((textarea(wrapper).element as HTMLTextAreaElement).value).toBe("Keep this draft");
   });
 
   it("enters with C and returns focus on Escape from the composer", async () => {

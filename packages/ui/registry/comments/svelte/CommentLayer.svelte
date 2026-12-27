@@ -56,6 +56,7 @@
   });
   const page = $derived(view.page);
   const drawing = $derived(view.drawing);
+  $effect(() => props.readOnly ? untrack(() => comments.suspendCommenting()) : undefined);
   $effect(() => untrack(layer.connect));
   $effect(() => {
     const current = view;

@@ -46,6 +46,7 @@ function Layer(props: LayerProps & { state: CommentsState }) {
   }));
   const view = layer.view();
   const { page, drawing, draft, point, opened } = view;
+  useLayoutEffect(() => props.readOnly ? state.suspendCommenting() : undefined, [props.readOnly, state.suspendCommenting]);
   useLayoutEffect(layer.connect, [layer]);
   useLayoutEffect(() => layer.sync(view));
 

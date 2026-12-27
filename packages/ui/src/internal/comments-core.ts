@@ -413,8 +413,26 @@ export function createCommentsCore(host: CommentsCoreHost) {
     view.scope = value;
   }
 
+  let readers = 0;
+  let suspended: { draft: CommentDraft; subject: CommentSubject } | null = null;
+  function suspendCommenting(): () => void {
+    if (++readers === 1) {
+      suspended = view.draft ? { draft: view.draft, subject: host.subject() } : null;
+      view.draft = null;
+      view.active = false;
+    }
+    return () => {
+      if (--readers || !suspended) return;
+      const { draft, subject } = suspended;
+      suspended = null;
+      if (!sameCommentSubject(subject, host.subject())) return;
+      view.openId = null;
+      view.draft = draft;
+    };
+  }
+
   function enter(): void {
-    if (view.active || !close()) return;
+    if (readers || view.active || !close()) return;
     view.active = true;
     const selection = typeof window === "undefined" ? undefined : window.getSelection();
     if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
@@ -455,6 +473,7 @@ export function createCommentsCore(host: CommentsCoreHost) {
   }
 
   function startDraft(target: AnchorTarget, { files, ...anchorOptions }: CreateAnchorOptions & { files?: File[] } = {}): void {
+    if (readers) return;
     if (hasText()) return block();
     close();
     const anchor = createAnchor(target, { root: root(), ignore, ...anchorOptions });
@@ -498,7 +517,8 @@ export function createCommentsCore(host: CommentsCoreHost) {
         return thread;
       } catch (error) {
         current.error = error instanceof Error ? error.message : sendFailed;
-        if (!view.draft) view.draft = current;
+        if (readers && !suspended && sameCommentSubject(input.subject, host.subject())) suspended = { draft: current, subject: input.subject };
+        else if (!readers && !view.draft) view.draft = current;
         return undefined;
       }
     }
@@ -507,6 +527,7 @@ export function createCommentsCore(host: CommentsCoreHost) {
       const thread = await client.create(input);
       current.busy = false;
       flash(thread.id);
+      if (suspended?.draft === current) suspended = null;
       if (view.draft === current && current.body === submittedBody && current.mentions.length === mentions.length && current.mentions.every((id, index) => id === mentions[index])) view.draft = null;
       return thread;
     } catch (error) {
@@ -583,7 +604,7 @@ export function createCommentsCore(host: CommentsCoreHost) {
       if (view.active || view.draft || view.openId) exit(true);
       return;
     }
-    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || isEditable(path)) return;
+    if (readers || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || isEditable(path)) return;
     if (event.key === "Enter" && view.active && origin && !path.some(ignore) && origin !== document.body && origin !== document.documentElement) {
       event.preventDefault();
       try {
@@ -703,6 +724,7 @@ export function createCommentsCore(host: CommentsCoreHost) {
     query() {
       if (!live) return;
       client.query = pageQuery();
+      if (suspended && !sameCommentSubject(suspended.subject, host.subject())) suspended = null;
       cancelDraft();
       view.openId = null;
       view.hoverId = null;
@@ -742,6 +764,7 @@ export function createCommentsCore(host: CommentsCoreHost) {
     can,
     retainMark,
     flash,
+    suspendCommenting,
     enter,
     exit,
     toggle,

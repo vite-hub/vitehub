@@ -136,6 +136,7 @@ export function createLayerView(host: {
       onReopen: () => state().reopen(id),
       onReply: async (body, mentions, list) => {
         const { attachments, files } = await uploads.prepare(list);
+        if (props().readOnly) throw new DOMException("Comments are read-only.", "AbortError");
         return state().reply(id, body, mentions, attachments, files);
       },
       onResolve: async () => { await state().resolve(id); state().close(); },
