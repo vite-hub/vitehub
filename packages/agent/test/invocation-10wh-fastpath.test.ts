@@ -191,6 +191,17 @@ describe("createAndClaim() conflicts and store capabilities", () => {
       expect(wrappedClaim).toHaveBeenCalledTimes(1)
       await bound?.releaseClaim()
 
+      const proxiedClaim = vi.fn(memoryStore.claim)
+      const proxiedStore = {
+        ...Object.fromEntries(Object.entries(memoryStore).map(([key, value]) => [key, typeof value === "function" ? (...args: unknown[]) => Reflect.apply(value, memoryStore, args) : value])) as typeof memoryStore,
+        claim: proxiedClaim,
+      }
+      const proxiedInvocations = defineAgentInvocations({ store: proxiedStore })
+      const proxiedBound = await bindAgentInvocations(proxiedInvocations, { ...runtime(), run: { runId: "proxied-claim-run" } })
+      expect(proxiedBound?.claimStatus).toBe("owned")
+      expect(proxiedClaim).toHaveBeenCalledTimes(1)
+      await proxiedBound?.releaseClaim()
+
       const lazyFallback = lazyAgentInvocationStore(async () => {
         const { createAndClaim: _omitted, ...withoutCac } = d1Store
         return withoutCac
