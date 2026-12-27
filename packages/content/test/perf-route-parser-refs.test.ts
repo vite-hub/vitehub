@@ -149,6 +149,46 @@ describe("cached route index with github() head moves", { timeout: 30_000 }, () 
 })
 
 describe("reused parseMarkdown parser", { timeout: 30_000 }, () => {
+  it("isolates plugin state between tenants and the base", async () => {
+    const plugin: ContentPlugin = {
+      name: "first-title",
+      setup(instance) {
+        let first: string | undefined
+        instance.hooks.hook("file:parsed", ({ file }) => {
+          if (!file || file.meta.partial) return
+          first ??= String(file.data.title)
+          file.nodes.push(["p", {}, first])
+        })
+      },
+    }
+    const content = createContent({
+      workspace: await createHistoryWorkspace(),
+      tenants: true,
+      collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+      plugins: [plugin],
+    })
+    for (const title of ["base", "a", "b"]) {
+      const scope = title === "base" ? content.base : content.tenant(title)
+      const posts = scope.collection("posts")
+      await posts.save("one", { data: { title }, body: "Body" })
+      await scope.publish()
+      expect((await posts.get("one"))?.nodes).toContainEqual(["p", {}, title])
+    }
+  })
+
+  it("rejects cached and cold Markdown reads after disposal", async () => {
+    const content = defineContent({
+      workspace: await createHistoryWorkspace(),
+      collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+    })
+    const posts = content.collection("posts")
+    for (const id of ["warm", "cold"]) await posts.save(id, { data: { title: id }, body: "Body" })
+    await content.publish()
+    await posts.get("warm")
+    await content.dispose()
+    for (const id of ["warm", "cold"]) await expect(posts.get(id)).rejects.toMatchObject({ code: "CONTENT_PARSER_DISPOSED" })
+  })
+
   it("reuses direct parser safely across cold documents and strips unsafe tags", async () => {
     const workspace = await createHistoryWorkspace()
     const content = createContent({

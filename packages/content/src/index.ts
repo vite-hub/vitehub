@@ -784,6 +784,7 @@ export function defineContent<
     const active = refScope.getStore()
     return active && active.tenant === tenantRequests.current() ? active : undefined
   }
+  let disposed = false
   const documentMarkdownParser = createContentMarkdownParser(sharedOptions, contentBlockMarks)
   const createCollections = collectionEntries[0] && documentsRuntimeOf(collectionEntries[0][1])
   const collectionsOptions: ContentCollectionsOptions = {
@@ -793,6 +794,9 @@ export function defineContent<
     ...(defaultStore ? { defaultStore: true } : {}),
     ...(defaultStore?.publish ? { publish: defaultStore.publish } : {}),
     ...(invalidate ? { invalidate } : {}),
+    assertMarkdownOpen() {
+      if (disposed) throw contentErrorDiagnostics.CONTENT_PARSER_DISPOSED()
+    },
     isParsingMarkdown: documentMarkdownParser.isParsing,
     parseMarkdown: (name, path, text, schema, marked) => documentMarkdownParser.parse(name, path, text, schema, marked),
   }
@@ -1013,7 +1017,20 @@ export function defineContent<
   const tenantRuntimes = createContentTenants(() => requireDocuments().partitions, (tenant) => {
     if (tenants === undefined) throw contentErrorDiagnostics.CONTENT_TENANTS_UNDEFINED()
     if (!createCollections) throw contentErrorDiagnostics.CONTENT_COLLECTIONS_UNDEFINED({})
-    const runtime = createCollections({ ...collectionsOptions, tenant, base: requireDocuments().base, defaultRef: () => previewing(tenant) && preview.active() ? "draft" : "published", previewFrame: () => previewing(tenant) ? preview.frame() : undefined })
+    const parser = createContentMarkdownParser(sharedOptions, contentBlockMarks)
+    let closed = false
+    function activeParser(): typeof parser {
+      return closed ? tenantRuntimes.tenant(tenant).parser : parser
+    }
+    const runtime = createCollections({
+      ...collectionsOptions,
+      isParsingMarkdown: () => activeParser().isParsing(),
+      parseMarkdown: (...args) => activeParser().parse(...args),
+      tenant,
+      base: requireDocuments().base,
+      defaultRef: () => previewing(tenant) && preview.active() ? "draft" : "published",
+      previewFrame: () => previewing(tenant) ? preview.frame() : undefined,
+    })
     let tenantHubs: CollectionHubs | undefined
     const api = contentDocumentOperations(() => runtime, tenant, policy, authorizeDraftRender)
     let bound: ContentDocumentOperations | undefined
@@ -1028,7 +1045,11 @@ export function defineContent<
         return bound
       },
       hubs: () => tenantHubs ??= createCollectionHubs(sourceInstances, runtime, (name, source) => openCollection(name, source, tenant), hubOptions, refreshed(tenant)),
-      close: async () => await tenantHubs?.dispose(),
+      parser,
+      async close() {
+        closed = true
+        await Promise.all([parser.dispose(), tenantHubs?.dispose()])
+      },
     }
   }, async opened => await opened.close())
   // SAFETY: collection() returns the runtime built from TCollections[TName], whose fields type its documents.
@@ -1362,6 +1383,7 @@ export function defineContent<
     query: ((name: string) => previewHub().query(name)) as ContentRuntime["query"],
     from: ((name: string) => previewHub().from(name)) as ContentRuntime["from"],
     async dispose() {
+      disposed = true
       documentsRuntime?.dispose()
       await Promise.all([documentMarkdownParser.dispose(), heads.dispose(), ...sourceInstances.map(instance => instance.dispose()), baseHubs.dispose(), ...[...tenantRuntimes.opened()].map((opened) => {
         opened.documents.dispose()

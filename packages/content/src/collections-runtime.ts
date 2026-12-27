@@ -596,10 +596,10 @@ export interface ContentCollectionsOptions {
   /** The base content that a tenant runtime reads in collections with `tenants: "override"`. */
   base?: ContentBaseReader
   /**
-   * Parses a Markdown file with the app's Comark options, so `get()` returns `nodes`. With `marked`, each block of
-   * the nodes has its source path.
+   * Parses a Markdown file with the app's Comark options, so `get()` returns `nodes`. Marked blocks include their source path.
    */
   parseMarkdown?: (collection: string, path: string, text: string, schema: JsonSchema, marked: boolean) => Promise<MarkdownDocument["nodes"]>
+  assertMarkdownOpen?: () => void
   isParsingMarkdown?: () => boolean
 }
 
@@ -1567,6 +1567,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
 
     async function addNodes(document: IndexedDocument, text: () => string | Promise<string>, marked = false): Promise<IndexedDocument> {
       if (!parseMarkdown || format !== "markdown") return document
+      options.assertMarkdownOpen?.()
       const { path, digest } = document
       const parse = async () => await parseMarkdown(name, path, await text(), comarkSchema, marked)
       const key = `${digest}:${path}${marked ? ":marked" : ""}`
