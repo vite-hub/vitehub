@@ -182,3 +182,31 @@ it("skips getComputedStyle on chat markdown list items inside role=region while 
   await mutations();
   expect(toastItem.style.translate).not.toBe("");
 });
+
+it("does not enter untouched siblings when a batch includes a move", async () => {
+  const parent = document.createElement("div");
+  const existing = document.createElement("span");
+  parent.append(existing);
+  document.body.append(parent);
+  startMotion();
+  const enter = vi.fn();
+  onTestFinished(defineMotionEffect({ name: "batch", selector: "span", enter }));
+  const first = document.createElement("span");
+  parent.append(first, document.createElement("span"), document.createElement("span"));
+  parent.append(first);
+  await mutations();
+  expect(enter.mock.calls.map(call => call[0])).not.toContain(existing);
+  expect(enter).toHaveBeenCalledTimes(3);
+});
+
+it("respects a replacement tooltip selector for state changes", async () => {
+  const wrapper = document.createElement("div");
+  wrapper.innerHTML = '<span role="tooltip"></span>';
+  document.body.append(wrapper);
+  startMotion();
+  const state = vi.fn();
+  onTestFinished(defineMotionEffect({ name: "tooltip", selector: ".custom-tip", state }));
+  wrapper.setAttribute("data-state", "open");
+  await mutations();
+  expect(state).not.toHaveBeenCalled();
+});

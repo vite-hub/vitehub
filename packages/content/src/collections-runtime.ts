@@ -25,7 +25,7 @@ import {
   validateFields,
   warnUntypedFields,
 } from "./documents.ts"
-import { coalesce, defaultRoute, defaultTitleField, derivedFromOf, draftBases, draftSynced, markdownCode, markdownFence, normalizeRoute, pullRequestTitle, singleFlight, textOf, writeMetadata } from "./collections-helpers.ts"
+import { coalesce, defaultRoute, defaultTitleField, derivedFromOf, draftBases, draftSynced, markdownCode, markdownFence, normalizeRoute, preloadUncachedPaths, publishMismatchError as mismatchError, pullRequestTitle, readPublishEntries, singleFlight, textOf, translationLineagePaths, writeMetadata } from "./collections-helpers.ts"
 import { assertRef, conflictRef, contentConflict, contentNotFound } from "./collections-errors.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { fieldsJsonSchema } from "./fields-schema.ts"
@@ -790,12 +790,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
    * commit instead of a request per document.
    */
   async function preload(opened: OpenedRevision, paths: readonly string[]): Promise<void> {
-    if (!opened.view.preload) return
-    const missing = paths.filter((path) => {
-      const digest = opened.files.get(path)
-      return digest !== undefined && texts.get(digest) === undefined
-    })
-    if (missing.length) await opened.view.preload(missing)
+    await preloadUncachedPaths(opened, paths, (_path, digest) => texts.get(digest) !== undefined)
   }
 
   async function readText(opened: OpenedRevision, path: string): Promise<string> {
@@ -1388,6 +1383,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
 
     async function parseEntry(opened: OpenedRevision, entry: CollectionEntry): Promise<ParsedText> {
       return await memoize(parsedTexts, entry.digest, async () => await parseText(await readText(opened, entry.path)))
+    }
+
+    async function parseBytes(bytes: Uint8Array, digest: string): Promise<ParsedText> {
+      return await memoize(parsedTexts, digest, async () => await parseText(new TextDecoder().decode(bytes)))
     }
 
     /** Parse many entries, after one preload of the files that no parse has read yet. */
@@ -2003,9 +2002,11 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (locales && locale === sourceLocale && draft.opened) {
         const opened = draft.opened
         const ids = id === undefined ? [...draftEntries.keys()] : draftEntries.has(id) ? [id] : []
+        const otherLocales = locales.slice(1)
+        await preloadUncachedPaths(opened, translationLineagePaths(opened.files, ids, sourceLocale, otherLocales, pathFor), (path, digest) => lineages.get(`${path}\0${digest}`) !== undefined)
         await mapWithLimit(ids, 8, async (documentId) => {
           const states: Record<string, ContentTranslationState> = {}
-          for (const other of locales.slice(1)) states[other] = await translationState(opened, documentId, other)
+          for (const other of otherLocales) states[other] = await translationState(opened, documentId, other)
           translations.set(documentId, states)
         })
       }
@@ -2138,12 +2139,17 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         const merged = new Map([...source, ...own])
         return [...merged].map(([id, entry]) => ({ id, entry, locale }))
       })
-      const documents = url === undefined || contentUrlNeedsOnlyId(url, locales !== undefined)
-        ? found.map(({ id, locale }) => ({ id, data: {}, ...localeKey(locale) }))
-        : (await mapWithLimit(found, 8, async ({ id, entry, locale }) => {
-            const parsed = await parseEntry(opened, entry)
-            return listable(opened, parsed) ? { id, data: parsed.data, ...localeKey(locale) } : undefined
-          })).filter(document => document !== undefined)
+      let documents: Array<{ id: string, data: Record<string, unknown>, locale?: string }>
+      if (url === undefined || contentUrlNeedsOnlyId(url, locales !== undefined)) {
+        documents = found.map(({ id, locale }) => ({ id, data: {}, ...localeKey(locale) }))
+      }
+      else {
+        await parseEntries(opened, found.map(({ entry }) => entry))
+        documents = (await mapWithLimit(found, 8, async ({ id, entry, locale }) => {
+          const parsed = await parseEntry(opened, entry)
+          return listable(opened, parsed) ? { id, data: parsed.data, ...localeKey(locale) } : undefined
+        })).filter(document => document !== undefined)
+      }
       const result: Array<[path: string, id: string, locale: string | undefined]> = []
       for (const document of documents) {
         try {
@@ -2174,7 +2180,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       }
     }
 
-    return { name, single, compiled, comarkSchema, collection, entries, idFor, index, locales, localeOf, parseEntry, parseText, pathFor, readShared, resolveFrame, routes: single ? undefined : routes, sessionCollection, overridable }
+    return { name, single, compiled, comarkSchema, collection, entries, idFor, index, locales, localeOf, parseBytes, parseEntry, parseText, pathFor, readShared, resolveFrame, routes: single ? undefined : routes, sessionCollection, overridable }
   }
 
   for (const [name, definition] of Object.entries(options.collections)) {
@@ -2238,16 +2244,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (seen.has(path)) throw invalidExpectation(`${method}({ expect }) lists ${JSON.stringify(`${collection.name}/${documentId}`)} more than once.`)
       seen.add(path)
       return { collection, id: documentId, ...(locale === undefined ? {} : { locale }), path, digest }
-    })
-  }
-
-  function mismatchError(method: string, mismatches: ContentPublishMismatch[]): ViteHubError {
-    const lines = mismatches.map(({ collection, id, locale, actual }) =>
-      `- ${collection}/${id}${locale === undefined ? "" : ` (${locale})`}: ${actual === null ? "deleted on the draft" : `draft is now ${actual.slice(0, 12)}`}`)
-    const outcome = method === "schedule" ? "schedule() scheduled nothing" : "publish() published nothing"
-    return contentConflict(`[vitehub] Content changed on the draft after it was reviewed, so ${outcome}:\n${lines.join("\n")}`, {
-      ref: "draft",
-      documents: mismatches.map(mismatch => ({ ...mismatch })),
     })
   }
 
@@ -2320,22 +2316,29 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const invalid: ContentInvalidDocument[] = []
       const moved: ContentPublishMismatch[] = []
       const bases = (await retained.forksFrom?.("draft")) === undefined ? undefined : await trackedDraftBases(draftHead, published)
-      for (const { collection, id, locale, path } of targets) {
+      const changedTargets = targets.filter(({ path }) => storedDocumentChanged(draft, published, path) && (!bases || Object.hasOwn(bases, path)))
+      const conflicts = bases
+        ? await mapWithLimit(changedTargets, 8, async ({ collection, id, locale, path }) => {
+            const publishedDigest = publishedFiles.get(path)
+            return (publishedDigest ?? null) !== bases[path] && !await draftHeld(path, publishedDigest, draftHead)
+              ? { collection: collection.name, id, ...(locale === undefined ? {} : { locale }), expected: bases[path] ?? null, actual: publishedDigest ?? null }
+              : undefined
+          })
+        : []
+      for (const conflict of conflicts) if (conflict) moved.push(conflict)
+      if (moved.length) {
+        const lines = moved.map(({ collection, id, actual }) => `- ${collection}/${id}: ${actual === null ? "deleted on" : "changed on"} the published branch`)
+        throw contentConflict(`[vitehub] These documents changed on the published branch after the draft changed them, so publish() published nothing:\n${lines.join("\n")}\nOpen each document to see the published version with get(id, { ref: 'published' }), reapply your edit, and save with ifPublishedDigest set to that version's digest (null if deleted). Keep ifDigest set to the current draft digest, then publish again.`, {
+          ref: "published",
+          documents: moved.map(entry => ({ ...entry })),
+        })
+      }
+      const readByPath = await readPublishEntries(draft, draftFiles, changedTargets, ({ collection }, bytes, digest) => collection.parseBytes(bytes, digest))
+      for (const { collection, id, locale, path } of changedTargets) {
         const localized = locale === undefined ? {} : { locale }
-        const draftDigest = draftFiles.get(path)
-        const publishedDigest = publishedFiles.get(path)
-        if (!storedDocumentChanged(draft, published, path)) continue
-        if (bases) {
-          if (!Object.hasOwn(bases, path)) continue
-          if ((publishedDigest ?? null) !== bases[path] && !await draftHeld(path, publishedDigest, draftHead)) {
-            moved.push({ collection: collection.name, id, ...localized, expected: bases[path] ?? null, actual: publishedDigest ?? null })
-            continue
-          }
-        }
-        if (draftDigest === undefined) remove.push(path)
+        if (draftFiles.get(path) === undefined) remove.push(path)
         else {
-          const bytes = await draft.view.readFile(path, { encoding: "binary" })
-          const parsed = draft.hidden?.has(path) ? undefined : await collection.parseText(new TextDecoder().decode(bytes))
+          const { bytes, parsed } = readByPath.get(path)!
           if (parsed?.issues) {
             invalid.push({ collection: collection.name, id, path, issues: parsed.issues })
             continue
@@ -2344,13 +2347,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           put[path] = metadata ? { content: bytes, metadata } : bytes
         }
         documents.push({ collection: collection.name, id, ...localized, change: visibleDigest(published, path) === null ? "add" : visibleDigest(draft, path) === null ? "delete" : "update" })
-      }
-      if (moved.length) {
-        const lines = moved.map(({ collection, id, actual }) => `- ${collection}/${id}: ${actual === null ? "deleted on" : "changed on"} the published branch`)
-        throw contentConflict(`[vitehub] These documents changed on the published branch after the draft changed them, so publish() published nothing:\n${lines.join("\n")}\nOpen each document to see the published version with get(id, { ref: 'published' }), reapply your edit, and save with ifPublishedDigest set to that version's digest (null if deleted). Keep ifDigest set to the current draft digest, then publish again.`, {
-          ref: "published",
-          documents: moved.map(entry => ({ ...entry })),
-        })
       }
       if (invalid.length) throw contentInvalidDocuments("publish", invalid)
       if (!documents.length) return { revision: null, documents: [] }

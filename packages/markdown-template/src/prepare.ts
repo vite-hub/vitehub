@@ -3,7 +3,10 @@ import type { Node } from "comark"
 import { markdownTemplateErrorDiagnostics as diagnostics } from "./error-diagnostics.ts"
 import { htmlPlugins, literalHtmlTags, templatePlugins } from "./parser.ts"
 
-const identity = (rendered: string) => rendered
+const directiveLinePattern = /^([\t ]*)(:[^\r\n]*)$/gm
+const hasDirectiveLinePattern = /^[\t ]*:/m
+const literalIndicatorPattern = /```|~~~|\t| {4}|<(?:code|pre|script|style|textarea|kbd|samp|var)(?:[\s/>]|$)|:{1,2}(?:code|pre|script|style|textarea|kbd|samp|var)(?:[\s[{]|$)/i
+const backtickSyntaxPattern = /(?:[\\<]|\]\(|(?<!\{)\{(?!\{))/
 
 let prepareParser: ReturnType<typeof createMarkdownParser> | undefined
 
@@ -12,17 +15,54 @@ function getPrepareParser() {
   return prepareParser
 }
 
+const identity = (rendered: string) => rendered
+
+function hasBalancedLineBackticks(line: string): boolean {
+  let cursor = 0
+  while (cursor < line.length) {
+    const start = line.indexOf("`", cursor)
+    if (start === -1) return true
+    let end = start + 1
+    while (end < line.length && line.charCodeAt(end) === 96) end++
+    const runLength = end - start
+    let search = end
+    let matched = false
+    while (search < line.length) {
+      const next = line.indexOf("`", search)
+      if (next === -1) break
+      let nextEnd = next + 1
+      while (nextEnd < line.length && line.charCodeAt(nextEnd) === 96) nextEnd++
+      if (nextEnd - next === runLength) {
+        cursor = nextEnd
+        matched = true
+        break
+      }
+      search = nextEnd
+    }
+    if (!matched) return false
+  }
+  return true
+}
+
+export function mayContainLiteralContext(source: string): boolean {
+  if (literalIndicatorPattern.test(source)) return true
+  if (!source.includes("`")) return false
+  for (const line of source.split(/\r\n|[\r\n\u2028\u2029]/)) {
+    if (!line.includes("`")) continue
+    if (backtickSyntaxPattern.test(line) || !hasBalancedLineBackticks(line)) return true
+  }
+  return false
+}
+
 export async function prepareTemplate(source: string) {
-  const lines: string[] = []
-  let prefix = ""
-  const masked = source.replace(/^([\t ]*)(:[^\r\n]*)$/gm, (_match, indent: string, line: string) => {
-    if (!prefix) prefix = `VITEHUBCODE${crypto.randomUUID().replaceAll("-", "")}`
-    return `${indent}${prefix}${lines.push(line) - 1}END`
-  })
-  if (!lines.length) {
+  if (!hasDirectiveLinePattern.test(source) || !mayContainLiteralContext(source)) {
     if (source.includes("::")) validateBranches(source)
     return { template: source, restore: identity }
   }
+  const prefix = `VITEHUBCODE${crypto.randomUUID().replaceAll("-", "")}`
+  const lines: string[] = []
+  const masked = source.replace(directiveLinePattern, (_match, indent: string, line: string) =>
+    `${indent}${prefix}${lines.push(line) - 1}END`)
   const pattern = new RegExp(`${prefix}(\\d+)END`, "g")
   const inCode = new Set<number>()
   const visit = (nodes: Node[], literal = false) => {
@@ -35,16 +75,13 @@ export async function prepareTemplate(source: string) {
     }
   }
   visit((await getPrepareParser()(masked)).nodes)
-  const template = inCode.size
-    ? masked.replace(pattern, (token, index: string) => inCode.has(Number(index)) ? token : lines[Number(index)]!)
-    : source
-  validateBranches(template)
-  return {
-    template,
-    restore: inCode.size
-      ? (rendered: string) => rendered.replace(pattern, (_token, index: string) => lines[Number(index)]!)
-      : identity,
+  if (!inCode.size) {
+    if (source.includes("::")) validateBranches(source)
+    return { template: source, restore: identity }
   }
+  const template = masked.replace(pattern, (token, index: string) => inCode.has(Number(index)) ? token : lines[Number(index)]!)
+  validateBranches(template)
+  return { template, restore: (rendered: string) => rendered.replace(pattern, (_token, index: string) => lines[Number(index)]!) }
 }
 
 function validateBranches(template: string): void {

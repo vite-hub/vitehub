@@ -1,7 +1,7 @@
 import { isMotionOff } from "../layer.ts";
 import { onReducedMotionChange, prefersReducedMotion } from "../reduced-motion.ts";
 import type { MotionEffect } from "../registry.ts";
-import { writeMotionStyle } from "../registry.ts";
+import { tooltipWrapper, writeMotionStyle } from "../registry.ts";
 import { createSpring } from "../spring.ts";
 import type { Spring } from "../spring.ts";
 import { after, createGhost, pinGhost } from "./ghost.ts";
@@ -568,11 +568,11 @@ const appearHooks: Pick<MotionEffect, "enter" | "state"> = {
  * Floating UI or Reka still places the tooltip. The effect only adds `translate`, `scale`, `clip-path`, `opacity`, and
  * `filter` to that.
  */
-export const tooltip: MotionEffect = {
+export const tooltip: MotionEffect = Object.assign({
   name: "tooltip",
   selector: "[role=tooltip]",
   ...appearHooks,
-};
+}, { [tooltipWrapper]: true });
 
 /**
  * An element with `data-motion-appear` that is not a tooltip, such as a comment's draft bubble or a tab that comes out

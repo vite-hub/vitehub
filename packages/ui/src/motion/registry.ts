@@ -157,6 +157,7 @@ export function onMotionEffectsChange(listener: () => void): () => void {
 
 export const panelAttribute = "data-motion-panel";
 export const panelSync = Symbol.for("vite-hub.motion.panel-sync");
+export const tooltipWrapper = Symbol.for("vite-hub.motion.tooltip-wrapper");
 
 /**
  * The CSS properties that the motion layer may write. `clip-path` hides the part of a tooltip that is still behind its

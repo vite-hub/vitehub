@@ -1,4 +1,5 @@
 import { createMarkdownParser, parseMarkdown } from "comark/core"
+import type { MarkdownDocument } from "comark/core"
 import { renderMarkdown } from "comark/render"
 import type { ComarkPlugin, ElementNode, Node } from "comark"
 import type { NodeHandler, NodeRenderData, State } from "comark/render"
@@ -56,26 +57,43 @@ const rejectSplitEachTable: ComarkPlugin = {
   },
 }
 
-const maxParsedTemplates = 128
+const MAX_COMPILED_TEMPLATE_CACHE_SIZE = 64
 const maxCachedTemplateLength = 256 * 1024
 
-type PreparedTemplate = Awaited<ReturnType<typeof prepareTemplate>>
-type ParsedTemplate = { prepared: PreparedTemplate, tree: Awaited<ReturnType<typeof parseMarkdown>> }
-
-const defaultParseOptions = templateParserOptions([rejectSplitEachTable])
-const parsedTemplates = new Map<string, ParsedTemplate>()
-
-let defaultTemplateParser: ReturnType<typeof createMarkdownParser> | undefined
-let defaultFragmentParser: ReturnType<typeof createMarkdownParser> | undefined
-
-function getDefaultTemplateParser() {
-  defaultTemplateParser ??= createMarkdownParser(defaultParseOptions)
-  return defaultTemplateParser
+export interface CompiledTemplate {
+  prepared: {
+    template: string
+    restore: (rendered: string) => string
+  }
+  tree: MarkdownDocument
 }
 
-function getDefaultFragmentParser() {
-  defaultFragmentParser ??= createMarkdownParser({ ...defaultParseOptions, plugins: templatePlugins(...htmlPlugins) })
-  return defaultFragmentParser
+const defaultParseOptions = templateParserOptions([rejectSplitEachTable])
+const defaultTemplateParser = createMarkdownParser(defaultParseOptions)
+const defaultInsertParser = createMarkdownParser({ ...defaultParseOptions, plugins: templatePlugins(...htmlPlugins) })
+export const compiledTemplateCache: Map<string, CompiledTemplate> = new Map()
+const cachedHtmlMarkdownChildren = new WeakMap<ElementNode, Node[]>()
+
+async function compileDefaultTemplate(template: string): Promise<CompiledTemplate> {
+  const cached = compiledTemplateCache.get(template)
+  if (cached !== undefined) {
+    compiledTemplateCache.delete(template)
+    compiledTemplateCache.set(template, cached)
+    return cached
+  }
+  const prepared = await prepareTemplate(template)
+  const tree = await defaultTemplateParser(prepared.template)
+  const compiled: CompiledTemplate = { prepared, tree }
+  if (template.length > maxCachedTemplateLength) return compiled
+  if (compiledTemplateCache.has(template)) {
+    compiledTemplateCache.delete(template)
+  }
+  else if (compiledTemplateCache.size >= MAX_COMPILED_TEMPLATE_CACHE_SIZE) {
+    const oldestKey = compiledTemplateCache.keys().next().value
+    if (oldestKey !== undefined) compiledTemplateCache.delete(oldestKey)
+  }
+  compiledTemplateCache.set(template, compiled)
+  return compiled
 }
 
 export async function renderMarkdownTemplate(template: string, options: RenderMarkdownTemplateOptions = {}): Promise<string> {
@@ -86,36 +104,12 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
   if (typeof template !== "string") {
     throw diagnostics.MARKDOWN_TEMPLATE_R0014({ message: "[vitehub] Markdown template must be a string." })
   }
-  const hasCustomPlugins = Boolean(options.plugins?.length)
-  const parseOptions = hasCustomPlugins
-    ? templateParserOptions([...options.plugins!, rejectSplitEachTable])
-    : defaultParseOptions
-  let prepared: PreparedTemplate
-  let tree: ParsedTemplate["tree"]
-  if (!hasCustomPlugins) {
-    const cached = parsedTemplates.get(template)
-    if (cached) {
-      parsedTemplates.delete(template)
-      parsedTemplates.set(template, cached)
-      prepared = cached.prepared
-      tree = cached.tree
-    }
-    else {
-      prepared = await prepareTemplate(template)
-      tree = await getDefaultTemplateParser()(prepared.template)
-      if (template.length <= maxCachedTemplateLength) {
-        if (parsedTemplates.size >= maxParsedTemplates) {
-          const oldest = parsedTemplates.keys().next().value
-          if (oldest !== undefined) parsedTemplates.delete(oldest)
-        }
-        parsedTemplates.set(template, { prepared, tree })
-      }
-    }
-  }
-  else {
-    prepared = await prepareTemplate(template)
-    tree = await parseMarkdown(prepared.template, parseOptions)
-  }
+  const customPlugins = options.plugins
+  const hasCustomPlugins = Boolean(customPlugins?.length)
+  const parseOptions = hasCustomPlugins ? templateParserOptions([...(customPlugins ?? []), rejectSplitEachTable]) : undefined
+  const compiled = hasCustomPlugins ? undefined : await compileDefaultTemplate(template)
+  const prepared = compiled ? compiled.prepared : await prepareTemplate(template)
+  const tree = compiled ? compiled.tree : await parseMarkdown(prepared.template, parseOptions)
   const bindingPositions = new WeakMap<ElementNode, Map<ElementNode, number>>()
   const data = snapshotTemplateData(options.data ?? {})
   const renderData = (state: State): NodeRenderData => ({ ...state.renderData, data })
@@ -125,11 +119,28 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
     const sanitized = await sanitizeUrlAttributes(tag, props, attrs, state.context.svg === true)
     const escaped = Object.fromEntries(Object.entries(sanitized).map(([key, value]) =>
       [key, typeof value === "string" ? value.replaceAll("&", "&amp;") : value]))
-    const content = childPolicy === "markdown" && hasMarkdownHtmlChildren(node)
-      ? (hasCustomPlugins ? await parseMarkdown(children.join(""), parseOptions) : await getDefaultTemplateParser()(children.join(""))).nodes
-      : rawBlockTags.has(tag) && attrs.$?.block === 1 && typeof children[0] === "string"
-        ? [children[0].replace(/^\r?\n/, ""), ...children.slice(1)]
-        : children
+    let content: Node[]
+    if (childPolicy === "markdown" && hasMarkdownHtmlChildren(node)) {
+      if (hasCustomPlugins) {
+        content = (await parseMarkdown(children.join(""), parseOptions)).nodes
+      }
+      else {
+        const cachedChildren = cachedHtmlMarkdownChildren.get(node)
+        if (cachedChildren !== undefined) {
+          content = cachedChildren
+        }
+        else {
+          content = (await defaultTemplateParser(children.join(""))).nodes
+          cachedHtmlMarkdownChildren.set(node, content)
+        }
+      }
+    }
+    else if (rawBlockTags.has(tag) && attrs.$?.block === 1 && typeof children[0] === "string") {
+      content = [children[0].replace(/^\r?\n/, ""), ...children.slice(1)]
+    }
+    else {
+      content = children
+    }
     const revert = state.applyContext({ svg: tag.toLowerCase() === "svg" || state.context.svg === true && tag.toLowerCase() !== "foreignobject" })
     try {
       return await state.handlers.html!([tag, { ...escaped, $: attrs.$ }, ...content], state, parent)
@@ -205,8 +216,8 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
           throw diagnostics.MARKDOWN_TEMPLATE_R0020({ message: `[vitehub] Markdown template Insert markdown prop "${String(path ?? "markdown")}" must resolve to a string.` })
         }
         const fragment = hasCustomPlugins
-          ? await parseMarkdown(value, { ...parseOptions, plugins: templatePlugins(...htmlPlugins, ...options.plugins!) })
-          : await getDefaultFragmentParser()(value)
+          ? await parseMarkdown(value, { ...parseOptions, plugins: templatePlugins(...htmlPlugins, ...(customPlugins ?? [])) })
+          : await defaultInsertParser(value)
         if (parent && (parent[0] === "p" || state.context.inline)) {
           if (!fragment.nodes.length) return ""
           if (fragment.nodes.length !== 1 || !Array.isArray(fragment.nodes[0]) || fragment.nodes[0][0] !== "p") {

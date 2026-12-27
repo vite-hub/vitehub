@@ -100,6 +100,26 @@ describe("Nuxt production Node Database runtime", () => {
     }
     expect((await readFile(join(root, "data", `${name}.sqlite`))).subarray(0, 15).toString()).toBe("SQLite format 3")
   })
+
+  it("disables libSQL and omits definition-local for a pure-Postgres Node production build", async () => {
+    const root = await tempDir(".vitest-nuxt-node-pg-", packageRoot)
+    await writeFile(join(root, "package.json"), '{"private":true,"type":"module"}')
+    await writeProjectFile(join(root, "server/databases/default.ts"), [
+      'import { defineDatabase } from "@vite-hub/database"',
+      'export default defineDatabase({ dialect: "postgresql", connection: { url: process.env.DATABASE_URL }, schema: {} })',
+    ])
+    const nuxt = await setupNuxtDatabase(
+      { buildDir: join(root, ".nuxt"), dev: false, nitro: { preset: "node-server" }, rootDir: root, vite: {} },
+    )
+    const config = await nuxt.runNitroConfig({ alias: {} as Record<string, string>, exportConditions: ["node"] })
+    expect(config.alias["#vitehub/database/libsql"]).toMatch(/runtime\/libsql-disabled\.(?:js|ts)$/)
+    const runtime = config.alias["@vite-hub/database/runtime/registry"]
+    expect(runtime).toBeDefined()
+    const source = await readFile(runtime ?? "", "utf8")
+    expect(source).not.toContain("definition-local")
+    expect(source).not.toContain("definition-hosted")
+    expect(source).not.toContain("createDefinitionRuntime")
+  })
 })
 
 it("shares the Databases with the Node-loaded registry at Nitro dev startup", async () => {

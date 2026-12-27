@@ -14,14 +14,13 @@ function pathValue(value: unknown, parts: string[]): { value: unknown } | undefi
   return undefined
 }
 
+const jsonLiteralStartPattern = /^\s*(?:["[{\d-]|(?:true|false|null)(?:\s|$))/
+
 export function isJsonLiteral(value: string): boolean {
-  const trimmed = value.trim()
-  if (!trimmed.length) return false
-  if (trimmed === "true" || trimmed === "false" || trimmed === "null") return true
-  const first = trimmed.charCodeAt(0)
-  if (first !== 34 && first !== 45 && first !== 91 && first !== 123 && (first < 48 || first > 57)) return false
+  if (value === "true" || value === "false" || value === "null") return true
+  if (!jsonLiteralStartPattern.test(value)) return false
   try {
-    JSON.parse(trimmed)
+    JSON.parse(value)
     return true
   }
   catch {
@@ -53,42 +52,49 @@ export function resolveTemplateAttributes(
   attributes: Record<string, unknown>,
   renderData: NodeRenderData,
 ): Record<string, unknown> {
-  const values: Record<string, unknown> = Object.create(null)
-  const rewritten = { ...attributes }
+  const rewritten: Record<string, unknown> = {}
+  const inScope = renderDataScope(renderData)
   for (const [key, value] of Object.entries(attributes)) {
-    if (!key.startsWith(":") || typeof value !== "string") continue
-    if (isJsonLiteral(value)) continue
-    assertBindingRoot(value, renderDataScope(renderData))
-    const alias = `binding${Object.keys(values).length}`
-    values[alias] = pathValue(renderData, value.split("."))?.value
-    rewritten[key] = `props.${alias}`
+    if (!key.startsWith(":") || typeof value !== "string") {
+      rewritten[key] = value
+      continue
+    }
+    if (isJsonLiteral(value)) {
+      rewritten[key] = value
+      continue
+    }
+    assertBindingRoot(value, inScope)
+    const resolved = pathValue(renderData, value.split("."))?.value
+    rewritten[key] = typeof resolved === "string" ? JSON.stringify(resolved) : resolved
   }
-  return resolveAttributes(rewritten, { ...renderData, props: values }, { parseJson: true })
+  return resolveAttributes(rewritten, renderData, { parseJson: true })
 }
 
 export function resolveTemplateBinding(attributes: Record<string, unknown>, renderData: NodeRenderData, prop = "value"): unknown {
   const boundKey = `:${prop}`
-  let resolved: unknown
-  if (Object.hasOwn(attributes, boundKey)) {
-    const raw = attributes[boundKey]
-    if (typeof raw === "string") {
-      if (isJsonLiteral(raw)) resolved = JSON.parse(raw)
-      else {
-        assertBindingRoot(raw, renderDataScope(renderData))
-        resolved = pathValue(renderData, raw.split("."))?.value
+  const raw = attributes[boundKey]
+  if ((prop === "value" || prop === "markdown") && typeof raw === "string" && !isJsonLiteral(raw)) {
+    let hasOtherBinding = false
+    for (const key in attributes) {
+      if (key !== boundKey && key.charCodeAt(0) === 58) {
+        hasOtherBinding = true
+        break
       }
     }
-    else {
-      resolved = resolveTemplateAttributes(attributes, renderData)[prop]
+    if (!hasOtherBinding) {
+      assertBindingRoot(raw, renderDataScope(renderData))
+      const resolved = pathValue(renderData, raw.split("."))?.value
+      if (resolved === undefined || resolved === null) {
+        throw diagnostics.MARKDOWN_TEMPLATE_R0017({ message: `[vitehub] Markdown template binding "${raw}" is not defined.` })
+      }
+      if (typeof resolved !== "object" && typeof resolved !== "function") return resolved
     }
   }
-  else {
-    resolved = resolveTemplateAttributes(attributes, renderData)[prop]
-  }
-  if (resolved === undefined || resolved === null) {
+  const props = resolveTemplateAttributes(attributes, renderData)
+  if (props[prop] === undefined || props[prop] === null) {
     throw diagnostics.MARKDOWN_TEMPLATE_R0017({ message: `[vitehub] Markdown template binding "${String(attributes[boundKey] ?? prop)}" is not defined.` })
   }
-  return resolved
+  return props[prop]
 }
 
 export function resolveScalarTemplateBinding(attributes: Record<string, unknown>, renderData: NodeRenderData, prop = "value"): string {

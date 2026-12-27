@@ -1,7 +1,7 @@
 import { rekaDragAttribute, rekaHandleSelector } from "./effects/divider.ts";
 import { isMotionOff, optOut } from "./opt-out.ts";
 import { onReducedMotionChange, prefersReducedMotion } from "./reduced-motion.ts";
-import { claimMotionLayer, defineOwnEffect, handOffMotionEffects, listMotionEffects, motionEffectRegistrations, motionStateAttributes, onMotionEffectsChange, otherMotionLayer, panelAttribute, panelSync } from "./registry.ts";
+import { claimMotionLayer, defineOwnEffect, handOffMotionEffects, listMotionEffects, motionEffectRegistrations, motionStateAttributes, onMotionEffectsChange, otherMotionLayer, panelAttribute, panelSync, tooltipWrapper } from "./registry.ts";
 import type { MotionEffect, MotionPress, MotionRoot, MotionStateAttribute } from "./registry.ts";
 
 export type { MotionRoot } from "./registry.ts";
@@ -293,11 +293,11 @@ function queryEnterBatch(target: HTMLElement, added: readonly HTMLElement[], ent
     found = target.querySelectorAll<HTMLElement>(enterSelector);
   }
   if (!found.length) return { effects: enterEffects, selector: enterSelector };
-  if (added.length === target.childElementCount) {
+  const addedSet = new Set<Element>(added);
+  if (addedSet.size === target.childElementCount && added.every(node => node.parentElement === target)) {
     dispatchEnterFound(found, enterEffects);
     return { effects: enterEffects, selector: enterSelector };
   }
-  const addedSet = new Set<Element>(added);
   const matched: HTMLElement[] = [];
   for (const element of found) {
     for (let current: Element | null = element; current && current !== target; current = current.parentElement) {
@@ -344,7 +344,7 @@ function onMutations(batch: MutationRecord[]): void {
       oldValues.add(record.oldValue);
       for (const effect of effects) {
         if (!effect.state) continue;
-        const matched = matches(element, effect.selector) || (effect.name === "tooltip" && hasDirectTooltipChild(element));
+        const matched = matches(element, effect.selector) || (tooltipWrapper in effect && hasDirectTooltipChild(element));
         if (matched && !isMotionOff(element)) {
           effect.state(element, { attribute, oldValue: record.oldValue, value });
         }
