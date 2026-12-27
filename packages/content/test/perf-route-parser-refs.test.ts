@@ -5,7 +5,10 @@ import { github } from "@vite-hub/source"
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 
 import type { ContentPlugin } from "comark-content"
+import { collectionProbeOf } from "../src/collection-probe.ts"
 import { documents, optional, reference, singleton } from "../src/collections.ts"
+import { createContentCollections } from "../src/collections-runtime.ts"
+import { contentUsedIn } from "../src/reference.ts"
 import { contentSource, defineContent } from "../src/index.ts"
 import { createContentCli } from "./support/cli.ts"
 import { useGitHubSourceTest } from "./support/github.ts"
@@ -423,6 +426,39 @@ describe("single-document reference parity without full collection scans", { tim
     await posts.save("one", { data: { title: "Alpha", related: "target" } })
     await posts.save("two", { data: { title: "Beta", related: "target" } })
     expect((await content.usedIn("posts", "target", { ref: "draft" })).map(entry => entry.id)).toEqual(["two", "one"])
+  })
+
+  it("sorts incoming references with the posted preview title", async () => {
+    const runtime = createContentCollections({
+      workspace: await createHistoryWorkspace(),
+      defaultRef: () => "draft",
+      previewFrame: () => ({ collection: "posts", id: "two", document: { data: { title: "Zulu", related: "target" } } }),
+      collections: {
+        posts: documents({
+          path: "posts/*.md",
+          fields: { title: z.string(), related: optional(reference("posts")) },
+          sort: { field: "title", direction: "desc" },
+        }),
+      },
+    })
+    try {
+      const posts = runtime.collection("posts")
+      await posts.save("one", { data: { title: "Beta", related: "target" } })
+      await posts.save("two", { data: { title: "Alpha", related: "target" } })
+      expect((await contentUsedIn([posts], "posts", "target")).map(entry => entry.id)).toEqual(["two", "one"])
+    }
+    finally {
+      runtime.dispose()
+    }
+  })
+
+  it("probes every target when one post references more than 20 IDs", async () => {
+    const { content, posts } = await setupRefs({})
+    const related = Array.from({ length: 21 }, (_, index) => `post-${index}`)
+    await posts.save("one", { data: { title: "One", author: "ada", config: "settings", related } })
+    const exists = vi.spyOn(collectionProbeOf(posts)!, "exists")
+    await content.references("posts", "one", { ref: "draft" })
+    expect(exists).toHaveBeenCalledTimes(related.length)
   })
 
   it("avoids list() calls on single-doc references, status, and show, and handles invalid/malformed/singleton targets", async () => {

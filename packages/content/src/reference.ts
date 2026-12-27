@@ -238,7 +238,7 @@ async function documentsForId(collection: AnyContentCollection, id: string, ref:
   return items
 }
 
-async function existingIds(collections: readonly AnyContentCollection[], targets: ReadonlyArray<{ collection: string, id: string }>, ref: ContentReferenceRead | undefined): Promise<Map<string, Set<string>>> {
+async function existingIds(collections: readonly AnyContentCollection[], targets: ReadonlyArray<{ collection: string, id: string }>, ref: ContentReferenceRead | undefined, bulk = false): Promise<Map<string, Set<string>>> {
   const idsByCollection = new Map<string, Set<string>>()
   for (const target of targets) {
     let ids = idsByCollection.get(target.collection)
@@ -254,11 +254,14 @@ async function existingIds(collections: readonly AnyContentCollection[], targets
     const ids = idsByCollection.get(collection.name)
     if (!ids) continue
     lookups.push((async () => {
-      if (ids.size <= directTargetCheckLimit) {
+      if (!bulk || ids.size <= directTargetCheckLimit) {
         const existing = new Set<string>()
-        await Promise.all([...ids].map(async (id) => {
-          if (await targetExists(collection, id, ref)) existing.add(id)
-        }))
+        const targetIds = [...ids]
+        for (let start = 0; start < targetIds.length; start += directTargetCheckLimit) {
+          await Promise.all(targetIds.slice(start, start + directTargetCheckLimit).map(async (id) => {
+            if (await targetExists(collection, id, ref)) existing.add(id)
+          }))
+        }
         found.set(collection.name, existing)
         return
       }
@@ -352,6 +355,6 @@ export async function contentMissingReferences(collections: readonly AnyContentC
   }))).flat()
   const sources = await readableEntries(named, entry => entry, canRead)
   const visible = await readableEntries(sources, entry => entry.target, canRead)
-  const existing = await existingIds(collections, visible.map(entry => entry.target), ref)
+  const existing = await existingIds(collections, visible.map(entry => entry.target), ref, true)
   return visible.filter(entry => !existing.get(entry.target.collection)?.has(entry.target.id))
 }

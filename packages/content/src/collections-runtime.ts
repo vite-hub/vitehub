@@ -44,7 +44,7 @@ import { contentLeaseHeld, contentLeasesHeld, createContentSessions } from "./se
 import { publishBranchPrefix } from "./source-access.ts"
 import { markPublishedRenames } from "./renames.ts"
 import { createCollectionRevisions } from "./collection-revisions.ts"
-import { createCollectionListing } from "./collection-listing.ts"
+import { createCollectionListing, referenceSummary } from "./collection-listing.ts"
 import { createCollectionProbe, registerCollectionProbe } from "./collection-probe.ts"
 
 import type { ArrayCollectionQuery, Collection, CollectionFacets } from "@vite-hub/source"
@@ -1509,7 +1509,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       return withNodes ? await addNodes(opened, document, () => readText(opened, entry.path), true) : document
     }
 
-    const { listing, referenceIndex } = createCollectionListing({ definition, fieldPath, index, searchFields, withUpdatedAt })
+    const { listing, referenceIndex, frameIndex } = createCollectionListing({ definition, fieldPath, index, searchFields, withUpdatedAt })
 
     async function list(options: ContentListOptions = {}): Promise<ContentPage> {
       const locale = localeOf(options.locale)
@@ -2133,16 +2133,12 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     registerReferenceDocumentReader(collection, async (readOptions) => {
       const opened = await openFor("list", readOptions)
       const items: ContentDocumentSummary[] = []
+      const target = framed(readOptions)
       for (const locale of locales ?? [undefined]) {
-        let stored = opened ? await index(opened, locale) : []
-        if (locale === sourceLocale) {
-          const target = framed(readOptions)
-          if (target) {
-            const draftItem = await frameDraft(target)
-            stored = [...stored.filter(item => item.id !== target.id), ...draftItem ? [draftItem] : []].sort((left, right) => left.id.localeCompare(right.id))
-          }
-        }
-        for (const { body: _body, ...summary } of stored) items.push(summary)
+        const stored = target && locale === sourceLocale
+          ? await frameIndex(opened, locale, target.id, await frameDraft(target))
+          : opened ? target ? await referenceIndex(opened, locale) : await index(opened, locale) : []
+        for (const item of stored) items.push(referenceSummary(item))
       }
       return items
     })

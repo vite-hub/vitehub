@@ -16,11 +16,17 @@ interface ListingOptions {
   fieldPath(field: string): string
   index(opened: OpenedRevision, locale?: string): Promise<IndexedDocument[]>
   searchFields: string[]
-  withUpdatedAt(opened: OpenedRevision, items: IndexedDocument[]): Promise<IndexedDocument[]>
+  withUpdatedAt(opened: OpenedRevision, items: IndexedDocument[], framedItem?: { id: string }): Promise<IndexedDocument[]>
 }
 
 const listDefaultLimit = 50
 const listMaxLimit = 1_000
+
+export function referenceSummary(item: ContentDocumentSummary): ContentDocumentSummary {
+  if (!("body" in item)) return item
+  const { body: _body, ...summary } = item
+  return summary
+}
 
 export function createCollectionListing({ definition, fieldPath, index, searchFields, withUpdatedAt }: ListingOptions) {
   const locales = definition.kind === "documents" ? definition.locales : undefined
@@ -54,5 +60,17 @@ export function createCollectionListing({ definition, fieldPath, index, searchFi
     })
   }
 
-  return { listing, referenceIndex }
+  async function frameIndex(opened: OpenedRevision | undefined, locale: string | undefined, id: string, draft: IndexedDocument | null) {
+    const stored = opened ? await index(opened, locale) : []
+    let items = stored.filter(item => item.id !== id)
+    if (draft) items.push(draft)
+    items.sort((left, right) => left.id.localeCompare(right.id))
+    const sort = definition.kind === "documents" ? definition.sort : undefined
+    if (!sort || items.length < 2) return items
+    if (sort.field === "updatedAt" && opened) items = await withUpdatedAt(opened, items, draft ?? undefined)
+    const listed = listing(items, draft?.digest ?? "frame", sort, Math.max(listMaxLimit, items.length))
+    return (await listed.page({ limit: items.length, query: {} })).items
+  }
+
+  return { listing, referenceIndex, frameIndex }
 }
