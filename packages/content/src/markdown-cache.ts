@@ -54,3 +54,16 @@ export function createMarkdownCache() {
     }
   }
 }
+
+export function createPreviewKey(digest: (text: string) => Promise<string>, state: (ref: "draft" | "published") => Promise<{ opened?: { key: string } | undefined }>) {
+  const identities = new WeakMap<object, Promise<string>>()
+  return async (frame: object) => {
+    let identity = identities.get(frame)
+    if (!identity) {
+      identity = digest(JSON.stringify(frame))
+      identities.set(frame, identity)
+    }
+    const [id, draft, published] = await Promise.all([identity, state("draft"), state("published")])
+    return [id, draft.opened?.key, published.opened?.key]
+  }
+}

@@ -510,7 +510,7 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect(response.headers.get("set-cookie")).toBe("locale=en; Path=/")
     expect(render).toHaveBeenCalledOnce()
   })
-  it("refreshes dependent Markdown when the stored draft changes in the same frame", async () => {
+  it.each(["draft", "published"])("refreshes dependent Markdown when the %s head changes in the same frame", async (ref) => {
     vi.stubEnv("VITEHUB_CONTENT_KEY", key)
     let title: (() => Promise<string>) | undefined
     const content = createContent({
@@ -528,15 +528,17 @@ describe("content preview", { timeout: 30_000 }, () => {
     const app = new H3().get("/page", async () => ({ nodes: (await posts.get("b"))?.nodes }))
     const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
     defineContentPreviewPlugin(content)(nitroApp)
-    const { token } = await content.preview.sign({ collection: "posts", id: "a" })
-    for (const draft of ["First", "Second"]) {
-      await posts.save("a", { data: { title: draft }, body: "A" })
+    const { token } = await content.preview.sign({ collection: "posts", id: ref === "draft" ? "a" : "b" })
+    await posts.save("a", { data: { title: "First" }, body: "A" })
+    for (const expected of ref === "draft" ? ["First", "Second"] : ["Published", "First"]) {
+      if (expected === "Second") await posts.save("a", { data: { title: "Second" }, body: "A" })
+      if (ref === "published" && expected === "First") await content.publish()
       const response = await nitroApp.fetch(new Request(`https://site.test/page?${contentPreviewFrameParameter}`, {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin", origin: "https://site.test" },
         body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token }) }),
       }))
-      expect(await response.json()).toMatchObject({ nodes: expect.arrayContaining([["p", {}, draft]]) })
+      expect(await response.json()).toMatchObject({ nodes: expect.arrayContaining([["p", {}, expected]]) })
     }
   })
 

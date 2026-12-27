@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
-import { createMarkdownCache } from "./markdown-cache.ts"
+import { createMarkdownCache, createPreviewKey } from "./markdown-cache.ts"
 import { randomUUID } from "node:crypto"
 import { titleCase } from "./title-case.ts"
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
@@ -667,6 +667,7 @@ function isolated<T>(value: T): T {
 export function createContentCollections(options: ContentCollectionsOptions): ContentCollectionsRuntime {
   const workspaceName = options.workspace
   const defaultRef = options.defaultRef ?? (() => "published" as const)
+  const previewKey = createPreviewKey(sha256, refState)
   const previewFrame = options.previewFrame ?? (() => undefined)
   const parseMarkdown = options.parseMarkdown
   const texts = new BoundedCache<string>(32 * 1024 * 1024, text => text.length * 2)
@@ -1571,8 +1572,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const { path, digest } = document
       const parse = async () => await parseMarkdown(name, path, await text(), comarkSchema, marked)
       const frame = previewFrame()
-      const draftKey = frame ? (await refState("draft")).opened?.key : undefined
-      const key = JSON.stringify([opened.key, ref, defaultRef(), frame, draftKey, path, digest, marked])
+      const frameKey = frame ? await previewKey(frame) : undefined
+      const key = JSON.stringify([opened.key, ref, defaultRef(), frameKey, path, digest, marked])
       document.nodes = await parsedNodes(key, path, parse)
       return document
     }
