@@ -392,6 +392,29 @@ function startHandoff(send: (request: Request) => Promise<unknown>, request: Req
   return pending
 }
 
+const etagEncoder = new TextEncoder()
+const etagCache = new Map<string, { etag: string, opaque: string }>()
+const maxEtagCacheEntries = 512
+
+async function deriveBootstrapEtag(upstream: string, tag: string): Promise<{ etag: string, opaque: string }> {
+  const key = `${upstream}\0${tag}`
+  const cached = etagCache.get(key)
+  if (cached) {
+    etagCache.delete(key)
+    etagCache.set(key, cached)
+    return cached
+  }
+  const digest = await crypto.subtle.digest("SHA-256", etagEncoder.encode(JSON.stringify([upstream, tag])))
+  const opaque = `"vh-${Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")}"`
+  const derived = { etag: `W/${opaque}`, opaque }
+  if (etagCache.size >= maxEtagCacheEntries) {
+    const oldest = etagCache.keys().next().value
+    if (oldest !== undefined) etagCache.delete(oldest)
+  }
+  etagCache.set(key, derived)
+  return derived
+}
+
 async function injectPageToolsBootstrap(response: Response, request: Request, base: string, ifNoneMatch: string | null): Promise<Response> {
   if (!rewritablePage(response)) return response
   const tag = viteHubPageToolsInlineScript(base, scriptNonce(response.headers))
@@ -401,9 +424,7 @@ async function injectPageToolsBootstrap(response: Response, request: Request, ba
     || response.headers.has("set-cookie") || /(?:^|,)\s*(?:private|no-store)\s*(?:[=,]|$)/i.test(control) || !upstream) {
     return transformPage(response, () => tag, false)
   }
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([upstream, tag])))
-  const opaque = `"vh-${Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")}"`
-  const etag = `W/${opaque}`
+  const { etag, opaque } = await deriveBootstrapEtag(upstream, tag)
   const candidate = ifNoneMatch?.trim()
   if (candidate === "*" || candidate?.match(/(?:W\/)?"[^"]*"/g)?.some(value => value === opaque || value === etag)) {
     const headers = transformedPageHeaders(response, false, etag)

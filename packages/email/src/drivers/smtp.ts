@@ -12,7 +12,7 @@ import {
 } from "./shared.ts"
 
 import type { SMTPPoolSentMessageInfo, Transporter } from "nodemailer"
-import type { EmailDriver, EmailMessage, EmailProviderError, EmailProviderErrorCode } from "../types.ts"
+import type { EmailDriver, EmailDriverBatchResult, EmailDriverResult, EmailMessage, EmailProviderError, EmailProviderErrorCode } from "../types.ts"
 
 export interface SmtpEmailDriverOptions {
   host: string
@@ -175,6 +175,25 @@ function mailOptions(message: EmailMessage) {
   }
 }
 
+function prepareMail(message: EmailMessage): [EmailProviderError, undefined] | [undefined, ReturnType<typeof mailOptions>] {
+  try {
+    validateAttachments("smtp", message)
+    validateAddresses("smtp", message)
+    const unsupported = unsupportedFields.find(([field]) => message[field] !== undefined)
+    if (unsupported) {
+      return [emailProviderError("smtp", "UNSUPPORTED", `The smtp driver does not support ${unsupported[1]}.`), undefined]
+    }
+    return [undefined, mailOptions(applyUnsubscribe(message, "smtp"))]
+  }
+  catch (error) {
+    return [sendFailure(error), undefined]
+  }
+}
+
+function cancelledResult(): EmailDriverResult {
+  return [emailProviderError("smtp", "CANCELLED", "SMTP send was cancelled.", { retryable: false }), undefined]
+}
+
 export { smtpCapabilities as capabilities } from "../capabilities.ts"
 
 export default function smtpEmailDriver(options: SmtpEmailDriverOptions): EmailDriver {
@@ -264,6 +283,47 @@ export default function smtpEmailDriver(options: SmtpEmailDriverOptions): EmailD
     }
   }
 
+  async function sendPrepared(
+    mail: ReturnType<typeof mailOptions>,
+    signal?: AbortSignal,
+  ): Promise<EmailDriverResult> {
+    try {
+      const entry = active ??= createEntry()
+      clearIdleTimer()
+      if (entry.inFlight === 0) setPoolSocketsRef(entry.transport, true)
+      if (!await reserve(entry, signal)) return cancelledResult()
+      try {
+        entry.transport = await entry.ready
+        if (signal?.aborted) return cancelledResult()
+        const { accepted, rejected, messageId } = await entry.transport.sendMail({ ...mail, signal })
+        if (rejected?.length) {
+          return [emailProviderError("smtp", "PROVIDER", "The SMTP server accepted the message for only some recipients. Do not retry the entire message.", {
+            cause: { accepted, rejected, messageId },
+            retryable: false,
+          }), undefined]
+        }
+        return [undefined, { at: new Date(), driver: "smtp", id: messageId }]
+      }
+      catch (error) {
+        if (!entry.transport) {
+          retireEntry(entry)
+          throw error
+        }
+        if (readProperty(error, "code") === "EABORT") return cancelledResult()
+        const failure = sendFailure(error)
+        if (shouldResetTransport(failure)) retireEntry(entry)
+        return [failure, undefined]
+      }
+      finally {
+        release(entry)
+      }
+    }
+    catch (error) {
+      if (emailErrorDiagnostics.EMAIL_SMTP_NODEMAILER_MISSING.is(error)) throw error
+      return [sendFailure(error), undefined]
+    }
+  }
+
   return {
     capabilities: smtpCapabilities,
     name: "smtp",
@@ -274,57 +334,52 @@ export default function smtpEmailDriver(options: SmtpEmailDriverOptions): EmailD
       await loadNodemailer()
     },
     async send(message, context) {
-      try {
-        validateAttachments("smtp", message)
-        validateAddresses("smtp", message)
-        const unsupported = unsupportedFields.find(([field]) => message[field] !== undefined)
-        if (unsupported) {
-          return [emailProviderError("smtp", "UNSUPPORTED", `The smtp driver does not support ${unsupported[1]}.`), undefined]
-        }
+      const [invalid, mail] = prepareMail(message)
+      if (invalid) return [invalid, undefined]
+      if (context.signal?.aborted) return cancelledResult()
+      return await sendPrepared(mail, context.signal)
+    },
+    async sendBatch(messages, context) {
+      const result: EmailDriverBatchResult = { created: [], errors: [] }
+      if (!messages.length) return result
+      const settled = Array.from<EmailDriverResult | undefined>({ length: messages.length })
+      const record = (index: number, outcome: EmailDriverResult) => {
+        settled[index] = outcome
+        context.onSettled?.(index, outcome)
+      }
+      const prepared: Array<{ index: number, mail: ReturnType<typeof mailOptions> }> = []
+      for (const [index, message] of messages.entries()) {
+        const [invalid, mail] = prepareMail(message)
+        if (invalid) record(index, [invalid, undefined])
+        else prepared.push({ index, mail })
+      }
+      if (prepared.length) {
         if (context.signal?.aborted) {
-          return [emailProviderError("smtp", "CANCELLED", "SMTP send was cancelled.", { retryable: false }), undefined]
+          for (const item of prepared) record(item.index, cancelledResult())
         }
-        const mail = mailOptions(applyUnsubscribe(message, "smtp"))
-        const entry = active ??= createEntry()
-        clearIdleTimer()
-        if (entry.inFlight === 0) setPoolSocketsRef(entry.transport, true)
-        if (!await reserve(entry, context.signal)) {
-          return [emailProviderError("smtp", "CANCELLED", "SMTP send was cancelled.", { retryable: false }), undefined]
-        }
-        try {
-          entry.transport = await entry.ready
-          if (context.signal?.aborted) {
-            return [emailProviderError("smtp", "CANCELLED", "SMTP send was cancelled.", { retryable: false }), undefined]
+        else {
+          let next = 0
+          const worker = async () => {
+            while (next < prepared.length) {
+              const item = prepared[next++]!
+              if (context.signal?.aborted) {
+                record(item.index, cancelledResult())
+                continue
+              }
+              const outcome = await sendPrepared(item.mail, context.signal)
+              record(item.index, context.signal?.aborted && outcome[0] ? cancelledResult() : outcome)
+            }
           }
-          const { accepted, rejected, messageId } = await entry.transport.sendMail({ ...mail, signal: context.signal })
-          if (rejected?.length) {
-            return [emailProviderError("smtp", "PROVIDER", "The SMTP server accepted the message for only some recipients. Do not retry the entire message.", {
-              cause: { accepted, rejected, messageId },
-              retryable: false,
-            }), undefined]
-          }
-          return [undefined, { at: new Date(), driver: "smtp", id: messageId }]
-        }
-        catch (error) {
-          if (!entry.transport) {
-            retireEntry(entry)
-            throw error
-          }
-          if (readProperty(error, "code") === "EABORT") {
-            return [emailProviderError("smtp", "CANCELLED", "SMTP send was cancelled.", { retryable: false }), undefined]
-          }
-          const failure = sendFailure(error)
-          if (shouldResetTransport(failure)) retireEntry(entry)
-          return [failure, undefined]
-        }
-        finally {
-          release(entry)
+          await Promise.all(Array.from({ length: Math.min(DEFAULT_MAX_CONNECTIONS, prepared.length) }, worker))
         }
       }
-      catch (error) {
-        if (emailErrorDiagnostics.EMAIL_SMTP_NODEMAILER_MISSING.is(error)) throw error
-        return [sendFailure(error), undefined]
+      for (let index = 0; index < settled.length; index += 1) {
+        const outcome = settled[index]
+        if (!outcome) continue
+        if (outcome[0]) result.errors.push({ error: outcome[0], index })
+        else result.created.push({ index, result: outcome[1] })
       }
+      return result
     },
   }
 }

@@ -1,13 +1,14 @@
 import { invariant, invariantError } from '@vite-hub/internal/invariant'
 import { parseProviderBudget, parseProgressBudget, parseReviewPushBudget, nextReviewPushBudget, parseDailyPassBudget, nextDailyPassBudget, validateBudgets, requireEvidence, progressCooldownMs, type InboxBudgets, type ProgressBudget, type ProgressGrant, type ProgressOutcome, type ProviderBudget, type ProviderAttempt, type ProviderAttemptOutcome, type ReviewPushBudget, type DailyPassBudget, nextMinorReviewRound, type AutomatedReviewClass } from './budgets.ts'
 
-import { parseSummary } from './summary.ts'
+import { failed } from './ci-evidence.ts'
+import { ciRecoveryFilter, dueWaitFilter, parseSummary, workerBlockerFilter } from './summary.ts'
 import { parseWait, type PullRequestWait } from './wait-state.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import * as v from 'valibot'
 import { isRuntimeNumber, isRuntimeString } from '../../internal/runtime-type.ts'
 import { isRuntimeRecord } from '../../internal/runtime-type.ts'
-import { createNodeSqliteInboxStorage, initPullRequestInboxSchema, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage, type PullRequestInboxTables } from './storage.ts'
+import { createNodeSqliteInboxStorage, initPullRequestInboxSchema, readSnapshotRows, snapshotBatchSize, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage, type PullRequestInboxTables } from './storage.ts'
 import type { AgentRunActivity } from '@vite-hub/agent'
 import { nonDefaultBase } from '../stack.ts'
 import { isBabysitterCheckRun } from '../check-run.ts'
@@ -379,7 +380,7 @@ export class PullRequestInbox {
     return row && this.decodeSnapshot(row)
   }
   private async readSnapshotRow(tx: PullRequestInboxExecutor, repository: string, number: number) {
-    const [row] = await tx.execute(`SELECT value, summary FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
+    const [row] = await tx.execute(`SELECT value, summary, status, generation FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
     return row
   }
   private decodeSnapshot(row: PullRequestInboxRow): Snapshot {
@@ -446,7 +447,8 @@ export class PullRequestInbox {
     this.compactTerminal(s)
     const head = s.pr?.head?.sha
     const waitUntil = s.wait && !s.wait.wake && !(s.pr && nonDefaultBase(s.pr)) ? s.wait.retryAt ?? Number.MAX_SAFE_INTEGER : undefined
-    const value = JSON.stringify(s), summary = JSON.stringify({ ...summaryOf(s), waitUntil })
+    const failedChecks = s.wait && !s.wait.wake && s.generation === s.handled ? Object.values(s.checks).some(failed) : undefined
+    const value = JSON.stringify(s), summary = JSON.stringify({ ...summaryOf(s), waitUntil, failedChecks })
     const stored = this.stored.get(s)
     if (stored?.value !== value || stored.summary !== summary) {
       const leaseHeads = s.lease ? [...new Set([...s.sourcePushHeads ?? [], ...s.prospectivePush?.token === s.lease ? s.prospectivePush.heads : []])] : undefined
@@ -527,6 +529,7 @@ export class PullRequestInbox {
     await this.transaction(async tx => { await tx.execute(`DELETE FROM ${this.tables.meta} WHERE scope=? AND key=?`, [this.scope, key]) }, signal)
   }
   async setMeta(key: string, value: unknown, signal?: AbortSignal): Promise<void> { await this.transaction(tx => this.setMetaIn(tx, key, value), signal) }
+  async setMetaMany(entries: readonly (readonly [string, unknown])[], signal?: AbortSignal): Promise<void> { if (entries.length) await this.transaction(async tx => { for (const [key, value] of entries) await this.setMetaIn(tx, key, value) }, signal) }
   private async enqueueStatusResult(tx: PullRequestInboxExecutor, snapshot: Snapshot, claim?: Claim, resultHead?: string): Promise<void> {
     if (!this.activityAuthors.size || !snapshot.lastResult?.trim()) return
     const head = resultHead ?? snapshot.pr?.head?.sha
@@ -1033,34 +1036,30 @@ export class PullRequestInbox {
     }
     await this.put(tx, s, prior)
   }
-  async seedMany(repository: string, values: readonly unknown[], signal?: AbortSignal): Promise<void> {
+  async seedMany(repository: string, values: readonly unknown[], signal?: AbortSignal): Promise<Snapshot[]> {
     repository = repository.toLowerCase()
-    const batchSize = 32
-    for (let i = 0; i < values.length; i += batchSize) {
-      signal?.throwIfAborted()
-      this.assertSeedRepository(repository)
-      const batch = values.slice(i, i + batchSize)
+    const seeded: Snapshot[] = []
+    for (let i = 0; i < values.length; i += snapshotBatchSize) {
+      signal?.throwIfAborted(); this.assertSeedRepository(repository)
+      const batch = values.slice(i, i + snapshotBatchSize)
       try {
-        const prs = batch.map(normalizePullRequest)
-        const numbers = prs.map(pr => pr.number)
+        const prs = batch.map(normalizePullRequest), numbers = prs.map(pr => pr.number)
         if (new Set(numbers).size === numbers.length) {
-          await this.transaction(async tx => {
-            const rows = await tx.execute(`SELECT number, value, summary, status, generation FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number IN (${numbers.map(() => '?').join(',')})`, [this.scope, repository, ...numbers])
-            const byNumber = new Map(rows.map(row => [Number(row.number), row]))
+          seeded.push(...await this.transaction(async tx => {
+            const byNumber = await readSnapshotRows(tx, this.tables.pullRequests, this.scope, repository, numbers), results: Snapshot[] = []
             for (const pr of prs) {
               signal?.throwIfAborted()
-              const row = byNumber.get(pr.number)
-              const s = row ? this.decodeSnapshot(row) : this.empty(repository, pr.number)
-              await this.seedIn(tx, s, pr, row ?? null)
+              const row = byNumber.get(pr.number), s = row ? this.decodeSnapshot(row) : this.empty(repository, pr.number)
+              await this.seedIn(tx, s, pr, row ?? null); results.push(s)
             }
-          }, signal)
+            return results
+          }, signal))
           continue
         }
-      } catch {
-        signal?.throwIfAborted()
-      }
-      for (const value of batch) await this.seed(repository, value, signal)
+      } catch { signal?.throwIfAborted() }
+      for (const value of batch) seeded.push(await this.seed(repository, value, signal))
     }
+    return seeded
   }
   async ingest(id: string, event: string, value: unknown, signal?: AbortSignal, marks?: IngestMarks): Promise<GitHubInboxDeliveryResult> {
     signal?.throwIfAborted()
@@ -1154,7 +1153,7 @@ export class PullRequestInbox {
         cleanReviewComments: snapshot => this.cleanReviewComments(snapshot),
         readSnapshotRow: (executor, repository, number) => this.readSnapshotRow(executor, repository, number),
         decodeSnapshot: row => this.decodeSnapshot(row),
-        put: (executor, snapshot) => this.put(executor, snapshot),
+        put: (executor, snapshot, prior) => this.put(executor, snapshot, prior),
         empty: (repository, number) => this.empty(repository, number),
         filterContext: pullRequestFilterContext,
         updatePr: (snapshot, pr, ownChanges) => this.updatePr(snapshot, pr, ownChanges),
@@ -1525,18 +1524,17 @@ export class PullRequestInbox {
     const waits = await this.waitingSnapshots(includeExternal || includeIdle ? '' : 'AND generation>handled')
     return waits.filter(snapshot => snapshot.generation > snapshot.handled || includeExternal && (snapshot.wait?.wake || snapshot.wait?.retryAt !== undefined) || includeIdle && !snapshot.wait?.wake)
   }
+  /** Older summaries lack the hint. Only an explicit false rules out a failed Actions run. */
+  async ciRecoveryCandidates(): Promise<Snapshot[]> {
+    const waits = await this.waitingSnapshots(ciRecoveryFilter)
+    return waits.filter(snapshot => !snapshot.wait?.wake)
+  }
   /** Skip unchanged waits until their retry time. Stacks, external probes and older summaries have no waitUntil. */
   async dueWaits(now: number): Promise<Snapshot[]> {
-    return await this.waitingSnapshots(`AND (generation>handled OR COALESCE(
-      CASE WHEN json_valid(summary) THEN json_extract(summary, '$.waitUntil') END <= ?, 1))`, [now])
+    return await this.waitingSnapshots(dueWaitFilter, [now])
   }
   async workerBlockerCandidates(): Promise<Snapshot[]> {
-    return await this.waitingSnapshots(`AND CASE
-      WHEN NOT json_valid(summary) THEN 1
-      WHEN json_type(summary, '$.wait') IS NOT 'object' THEN 1
-      ELSE json_extract(summary, '$.wait.kind')='external'
-        AND json_extract(summary, '$.wait.wake') IS NULL
-        AND json_extract(summary, '$.wait.retryAt') IS NULL END`)
+    return await this.waitingSnapshots(workerBlockerFilter)
   }
   private async waitingSnapshots(condition: string, args: number[] = []): Promise<Snapshot[]> {
     if (!this.repositories.length) return []
@@ -1625,12 +1623,12 @@ export class PullRequestInbox {
       signal?.throwIfAborted()
     })
   }
-  /** The status of each PR that is not terminal, by repository and number. */
-  async openStatuses(): Promise<Map<string, Map<number, string>>> {
+  /** The status of each PR that is not terminal (or all PRs when `includeTerminal` is true), by repository and number. */
+  async openStatuses(includeTerminal = false): Promise<Map<string, Map<number, string>>> {
     const tracked = new Map<string, Map<number, string>>()
     if (!this.repositories.length) return tracked
     const repositories = this.repositoryFilter()
-    const rows = await this.read(`SELECT repository, number, status FROM ${this.openRows()} WHERE scope=? AND status IN ${notTerminal} AND ${repositories.sql} ORDER BY repository, number`, [this.scope, ...repositories.args])
+    const rows = await this.read(`SELECT repository, number, status FROM ${includeTerminal ? this.tables.pullRequests : this.openRows()} WHERE scope=? AND ${includeTerminal ? '' : `status IN ${notTerminal} AND `}${repositories.sql} ORDER BY repository, number`, [this.scope, ...repositories.args])
     for (const row of rows) {
       const repository = stringValue(row.repository)
       const statuses = tracked.get(repository) ?? new Map<number, string>()

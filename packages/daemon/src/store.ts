@@ -23,8 +23,7 @@ export interface DaemonRecord {
   restartRequestedAt?: number
 }
 
-const daemonRecordSchema = object({
-  state: optional(string()),
+const daemonMetadataSchema = object({
   holder: optional(string()),
   status: union([literal("running"), literal("restarting"), literal("stopped")]),
   startedAt: optional(number()),
@@ -33,6 +32,15 @@ const daemonRecordSchema = object({
   lastError: optional(object({ message: string(), at: number() })),
   restartRequestedAt: optional(number()),
 })
+
+const daemonRecordSchema = object({
+  ...daemonMetadataSchema.entries,
+  state: optional(string()),
+})
+
+export function parseDaemonMetadata(value: unknown): Omit<DaemonRecord, "state"> | undefined {
+  return value === undefined ? undefined : parse(daemonMetadataSchema, value)
+}
 
 export function parseDaemonRecord(value: unknown): DaemonRecord | undefined {
   return value === undefined ? undefined : parse(daemonRecordSchema, value)
@@ -56,6 +64,20 @@ export interface DaemonStore {
   heartbeat?(name: string, heartbeatAt: number, lease: LeaseRecord): Promise<{ written: boolean, restartRequestedAt?: number }>
   /** The store that writes in `tx`, a transaction of the Database of this store. Only a Database store has it. */
   inTransaction?(tx: unknown): DaemonStore
+}
+
+export function applyDaemonMetadataPatch(
+  record: Omit<DaemonRecord, "state"> | undefined,
+  patch: Omit<DaemonRecordPatch, "state">,
+): Omit<DaemonRecord, "state"> {
+  const next: Record<string, unknown> = { status: "stopped", restarts: 0, ...record }
+  for (const [key, value] of Object.entries(patch)) {
+    if (key === "state") continue
+    if (value === null) delete next[key]
+    else if (value !== undefined) next[key] = value
+  }
+  // SAFETY: `next` starts from daemon metadata and each patch key matches its metadata field type.
+  return next as unknown as Omit<DaemonRecord, "state">
 }
 
 export function applyDaemonPatch(record: DaemonRecord | undefined, patch: DaemonRecordPatch): DaemonRecord {

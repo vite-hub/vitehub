@@ -224,9 +224,9 @@ function resolveDriverImport(driver: string): string {
   return ownEmailFile(`./drivers/${driver}`)
 }
 
-function renderEmailTemplateModule(source: string): string {
+function renderEmailTemplateModule(source: string, markdownImport = ownEmailFile("./markdown")): string {
   return [
-    `import { renderEmailMarkdown } from ${JSON.stringify(ownEmailFile("./markdown"))}`,
+    `import { renderEmailMarkdown } from ${JSON.stringify(markdownImport)}`,
     `const template = ${JSON.stringify(source)}`,
     "export default (data) => renderEmailMarkdown(template, { data })",
     "",
@@ -510,16 +510,14 @@ async function materializeEmailTemplates(templates: EmailTemplate[], outputRoot:
   await mkdir(stagingRoot, { recursive: true })
   const vueTemplates = templates.filter(isVueEmailTemplate)
   const vueSources = await compileEmailVueTemplates(vueTemplates, stagingRoot, rootDir, vue)
-  for (const { file, name } of templates.filter(template => !isVueEmailTemplate(template))) {
-    const target = resolve(stagingRoot, `${emailTemplateFileName(name)}.mjs`)
-    const entry = `${target}.entry.mjs`
-    await writeFileIfChanged(entry, renderEmailTemplateModule(await readFile(file, "utf8")))
-    try {
-      await bundleEsmEntry(entry, target, { format: "esm", platform: "node", rootDir, tsconfig: false })
-    }
-    finally {
-      await rm(entry, { force: true })
-    }
+  const markdownTemplates = templates.filter(template => !isVueEmailTemplate(template))
+  if (markdownTemplates.length) {
+    const markdownChunk = resolve(stagingRoot, "_markdown.mjs")
+    await bundleEsmEntry(ownEmailFile("./markdown"), markdownChunk, { format: "esm", platform: "node", rootDir, tsconfig: false })
+    await Promise.all(markdownTemplates.map(async ({ file, name }) => {
+      const target = resolve(stagingRoot, `${emailTemplateFileName(name)}.mjs`)
+      await writeFileIfChanged(target, renderEmailTemplateModule(await readFile(file, "utf8"), "./_markdown.mjs"))
+    }))
   }
   let replaced = false
   try {

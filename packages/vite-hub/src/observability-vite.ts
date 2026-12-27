@@ -108,7 +108,9 @@ function renderObservabilityNitroPlugin(options: ObservabilityTelemetryOptions):
       : []),
     ...(papercuts ? [`import { loadConsoleInvocations } from "vite-hub/console/server"`] : []),
     "",
-    "export default async function viteHubObservabilityPlugin(nitroApp) {",
+    posthog
+      ? "export default async function viteHubObservabilityPlugin(nitroApp) {"
+      : "export default function viteHubObservabilityPlugin(nitroApp) {",
     ...(posthog
       ? [
           "  const serverEnv = await loadServerEnv()",

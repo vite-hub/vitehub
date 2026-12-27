@@ -577,9 +577,13 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   async #removeUnusedObjects(workspace: string) {
     const index = await this.#index()
     const marked = await index.markedObjects(workspace)
-    for (let offset = 0; offset < marked.length; offset += 8) {
-      const batch = marked.slice(offset, offset + 8)
-      await Promise.all(batch.map(key => this.#removeObject(`${workspace}/sha256/${key}`)))
+    if (!marked.length) return
+    const blob = await this.#blob()
+    const batchSize = 100
+    for (let offset = 0; offset < marked.length; offset += batchSize) {
+      const batch = marked.slice(offset, offset + batchSize)
+      const [error] = await blob.delete(batch.map(key => `${workspace}/sha256/${key}`))
+      if (error && error.code !== "BLOB_NOT_FOUND") throw error
       await index.dropMarkedObjects(workspace, batch)
     }
   }

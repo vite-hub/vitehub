@@ -42,23 +42,40 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
     return this.acquireLockWith(threadId, ttlMs, [], []).lock
   }
 
-  /** Takes the lock and, only when it gets it, applies `mutations` and reads `keys`, in one request and one transaction. */
-  acquireLockWith(threadId: string, ttlMs: number, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]): { lock: Lock | null, values: Array<string | null> } {
+  /**
+   * Takes the lock and, only when it gets it, applies `mutations` and reads `keys`, in one request and one transaction.
+   * When the lock is already held and `onContentionMutations` is provided, applies those mutations in the same transaction.
+   */
+  acquireLockWith(
+    threadId: string,
+    ttlMs: number,
+    mutations: readonly AgentStateCacheMutation[],
+    keys: readonly string[],
+    onContentionMutations?: readonly AgentStateCacheMutation[],
+  ): { contentionApplied?: boolean, lock: Lock | null, values: Array<string | null> } {
     const result = this.ctx.storage.transactionSync(() => {
       const now = Date.now()
       this.sql.exec("DELETE FROM locks WHERE thread_id = ? AND expires_at <= ?", threadId, now)
       const existing = this.sql.exec("SELECT 1 FROM locks WHERE thread_id = ? LIMIT 1", threadId).toArray()
-      if (existing.length > 0) return { earliestExpiresAt: null, lock: null, values: [] }
+      if (existing.length > 0) {
+        const contentionApplied = Boolean(onContentionMutations?.length)
+        const earliestExpiresAt = contentionApplied ? this.applyCacheMutations(onContentionMutations!) : null
+        return { contentionApplied, earliestExpiresAt, lock: null, values: [] }
+      }
 
       const token = crypto.randomUUID()
       const expiresAt = now + ttlMs
       this.sql.exec("INSERT INTO locks (thread_id, token, expires_at) VALUES (?, ?, ?)", threadId, token, expiresAt)
       const mutationExpiry = this.applyCacheMutations(mutations)
       const earliestExpiresAt = mutationExpiry !== null && mutationExpiry < expiresAt ? mutationExpiry : expiresAt
-      return { earliestExpiresAt, lock: { expiresAt, threadId, token }, values: keys.map(key => this.cacheGet(key)) }
+      return { contentionApplied: false, earliestExpiresAt, lock: { expiresAt, threadId, token }, values: this.cacheGetMany(keys) }
     })
-    if (result.lock && result.earliestExpiresAt !== null) this.scheduleCleanupIfNeeded(result.earliestExpiresAt)
-    return { lock: result.lock, values: result.values }
+    if (result.earliestExpiresAt !== null) this.scheduleCleanupIfNeeded(result.earliestExpiresAt)
+    return {
+      ...(result.contentionApplied ? { contentionApplied: true } : {}),
+      lock: result.lock,
+      values: result.values,
+    }
   }
 
   alarm(): Promise<void> {
@@ -80,7 +97,7 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
       const committed = this.holdsLock(threadId, token)
       const earliestExpiresAt = committed ? this.applyCacheMutations(mutations) : null
       this.releaseLock(threadId, token)
-      return { committed, earliestExpiresAt, values: keys.map(key => this.cacheGet(key)) }
+      return { committed, earliestExpiresAt, values: this.cacheGetMany(keys) }
     })
     if (result.committed && result.earliestExpiresAt !== null) this.scheduleCleanupIfNeeded(result.earliestExpiresAt)
     return { committed: result.committed, values: result.values }
@@ -115,12 +132,24 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
     return typeof rows[0]?.value === "string" ? rows[0].value : null
   }
 
+  private static readonly cacheGetChunkSize = 90
+
   cacheGetMany(keys: readonly string[]): Array<string | null> {
+    if (!keys.length) return []
     const now = Date.now()
-    return keys.map((key) => {
-      const rows = this.sql.exec("SELECT value FROM cache WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)", key, now).toArray()
-      return typeof rows[0]?.value === "string" ? rows[0].value : null
-    })
+    const unique = [...new Set(keys)]
+    const values = new Map<string, string>()
+    for (let start = 0; start < unique.length; start += ViteHubAgentStateDO.cacheGetChunkSize) {
+      const chunk = unique.slice(start, start + ViteHubAgentStateDO.cacheGetChunkSize)
+      const placeholders = chunk.map(() => "?").join(", ")
+      const rows = this.sql
+        .exec(`SELECT key, value FROM cache WHERE key IN (${placeholders}) AND (expires_at IS NULL OR expires_at > ?)`, ...chunk, now)
+        .toArray()
+      for (const row of rows) {
+        if (typeof row.key === "string" && typeof row.value === "string") values.set(row.key, row.value)
+      }
+    }
+    return keys.map(key => values.get(key) ?? null)
   }
 
   cacheSet(key: string, value: string, ttlMs?: number): void {
@@ -234,18 +263,24 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
   }
 
   listAppend(key: string, value: string, maxLength?: number, ttlMs?: number): void {
-    const expiresAt = ttlMs ? Date.now() + ttlMs : null
+    const now = Date.now()
+    const expiresAt = ttlMs ? now + ttlMs : null
     this.ctx.storage.transactionSync(() => {
+      this.sql.exec(
+        "DELETE FROM lists WHERE key = ? AND (SELECT expires_at FROM lists WHERE key = ? ORDER BY id DESC LIMIT 1) <= ?",
+        key,
+        key,
+        now,
+      )
       this.sql.exec("INSERT INTO lists (key, value, expires_at) VALUES (?, ?, ?)", key, value, expiresAt)
-      this.sql.exec("UPDATE lists SET expires_at = ? WHERE key = ?", expiresAt, key)
       if (maxLength != null && maxLength > 0) {
         this.sql.exec(
-          `DELETE FROM lists WHERE key = ? AND id NOT IN (
-            SELECT id FROM lists WHERE key = ? ORDER BY id DESC LIMIT ?
+          `DELETE FROM lists WHERE key = ? AND id < (
+            SELECT id FROM lists WHERE key = ? ORDER BY id DESC LIMIT 1 OFFSET ?
           )`,
           key,
           key,
-          maxLength,
+          maxLength - 1,
         )
       }
     })
@@ -254,7 +289,12 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
 
   listGet(key: string): string[] {
     const now = Date.now()
-    this.sql.exec("DELETE FROM lists WHERE key = ? AND expires_at IS NOT NULL AND expires_at <= ?", key, now)
+    this.sql.exec(
+      "DELETE FROM lists WHERE key = ? AND (SELECT expires_at FROM lists WHERE key = ? ORDER BY id DESC LIMIT 1) <= ?",
+      key,
+      key,
+      now,
+    )
     return this.sql
       .exec("SELECT value FROM lists WHERE key = ? ORDER BY id ASC", key)
       .toArray()
@@ -284,7 +324,14 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
       this.sql.exec("DELETE FROM locks WHERE expires_at <= ?", now)
       this.sql.exec("DELETE FROM cache WHERE expires_at IS NOT NULL AND expires_at <= ?", now)
       this.sql.exec("DELETE FROM queue WHERE expires_at <= ?", now)
-      this.sql.exec("DELETE FROM lists WHERE expires_at IS NOT NULL AND expires_at <= ?", now)
+      this.sql.exec(
+        `DELETE FROM lists WHERE key IN (
+          SELECT expired.key FROM lists AS expired
+          WHERE expired.expires_at IS NOT NULL AND expired.expires_at <= ?
+            AND expired.id = (SELECT MAX(id) FROM lists WHERE key = expired.key)
+        )`,
+        now,
+      )
       const next = this.nextExpiry()
       if (next !== null) {
         this.scheduledAlarmAt = next
@@ -357,13 +404,13 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
     const row = this.sql
       .exec(
         `SELECT MIN(expires_at) as next_expiry FROM (
-        SELECT expires_at FROM locks WHERE expires_at > ?
+        SELECT MIN(expires_at) AS expires_at FROM locks WHERE expires_at > ?
         UNION ALL
-        SELECT expires_at FROM cache WHERE expires_at IS NOT NULL AND expires_at > ?
+        SELECT MIN(expires_at) AS expires_at FROM cache WHERE expires_at IS NOT NULL AND expires_at > ?
         UNION ALL
-        SELECT expires_at FROM queue WHERE expires_at > ?
+        SELECT MIN(expires_at) AS expires_at FROM queue WHERE expires_at > ?
         UNION ALL
-        SELECT expires_at FROM lists WHERE expires_at IS NOT NULL AND expires_at > ?
+        SELECT MIN(expires_at) AS expires_at FROM lists WHERE expires_at IS NOT NULL AND expires_at > ?
       )`,
         now,
         now,

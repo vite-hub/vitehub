@@ -4,7 +4,7 @@ import { defineGrant, type Grant } from "@vite-hub/runtime/internal/grant"
 import { agentHttpError, type AgentHttpError } from "../http-error.ts"
 
 import type { UIMessageLike } from "../chat-message-input.ts"
-import { requireAtomicAgentStateLock, type AgentStateCacheMutation } from "./state-lock.ts"
+import { acquireLockWith, releaseLockWith, requireAtomicAgentStateLock, type AgentStateCacheMutation } from "./state-lock.ts"
 import type { StateAdapter } from "chat"
 
 interface AgentChatPendingApproval {
@@ -45,6 +45,7 @@ const defaultAgentChatApprovalTtlMs = 24 * 60 * 60 * 1000
 const agentChatApprovalLockTtlMs = 10_000
 const agentChatApprovedResultMissing = "The person approved this tool call, but its result did not reach the chat. The tool may have run."
 const agentChatApprovalSupersededReason = "The person sent a new message instead of answering this approval."
+const sseFrameDelimiterPattern = /\r?\n\r?\n/
 
 function firstString(...values: unknown[]): string | undefined {
   return values.find((value): value is string => typeof value === "string" && value.length > 0)
@@ -56,6 +57,15 @@ function isUiMessageStreamResponse(response: Response): boolean {
 
 function approvalError(statusCode: number, message: string): AgentHttpError {
   return agentHttpError(statusCode, message)
+}
+
+function isAgentChatPendingApproval(value: unknown): value is AgentChatPendingApproval {
+  return (
+    isRuntimeRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.name === "string" &&
+    typeof value.toolCallId === "string"
+  )
 }
 
 function isAgentChatConsumedApproval(value: unknown): value is AgentChatConsumedApproval {
@@ -146,23 +156,35 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
     return createAgentChatApprovalGrant({ invokerId, sessionId, tools: new Set(tools) })
   }
 
-  async function withApprovalLock<T>(callback: (writes: AgentStateCacheMutation[]) => Promise<T>): Promise<T> {
+  async function withApprovalLock<T>(
+    keys: readonly string[],
+    callback: (writes: AgentStateCacheMutation[], values: readonly unknown[]) => Promise<T>,
+  ): Promise<T> {
     const atomic = requireAtomicAgentStateLock(state)
     const owner = atomic.forCacheLocks?.() ?? atomic
-    const lock = await owner.acquireLock(
+    const acquired = await acquireLockWith(
+      owner,
       `${agentChatApprovalKey(invokerId, sessionId)}:lock`,
       agentChatApprovalLockTtlMs,
+      [],
+      keys,
     )
-    if (!lock)
+    if (!acquired.lock)
       throw approvalError(409, "Agent chat session is already handling an approval response.")
+    const lock = acquired.lock
+    let lockReleased = false
     try {
       const writes: AgentStateCacheMutation[] = []
-      const result = await callback(writes)
-      if (writes.length && !await owner.mutateWithLock(lock, writes))
-        throw approvalError(409, "Agent chat approval lock expired.")
+      const result = await callback(writes, acquired.values)
+      if (writes.length) {
+        lockReleased = true
+        const released = await releaseLockWith(owner, lock, writes, [])
+        if (!released.committed)
+          throw approvalError(409, "Agent chat approval lock expired.")
+      }
       return result
     } finally {
-      await owner.releaseLock(lock)
+      if (!lockReleased) await owner.releaseLock(lock)
     }
   }
 
@@ -187,36 +209,23 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
     }
     if (!submitted.length) return { grant: grantFor(await approvedTools()), messages }
 
-    return await withApprovalLock(async (writes) => {
-      const pending = new Map(
-        await Promise.all(
-          submitted
-            .map((part) => part.approval.id)
-            .filter((id, index, ids) => ids.indexOf(id) === index)
-            .map(
-              async (id) =>
-                [
-                  id,
-                  await state.get<AgentChatPendingApproval>(
-                    agentChatApprovalKey(invokerId, sessionId, id),
-                  ),
-                ] as const,
-            ),
-        ),
-      )
-      const historical = new Map(
-        await Promise.all(
-          submitted
-            .map((part) => part.approval.id)
-            .filter((id, index, ids) => ids.indexOf(id) === index)
-            .map(async (id) => {
-              const value = await state.get<AgentChatConsumedApproval>(
-                agentChatConsumedApprovalKey(invokerId, sessionId, id),
-              )
-              return [id, isAgentChatConsumedApproval(value) ? value : undefined] as const
-            }),
-        ),
-      )
+    const uniqueIds = [...new Set(submitted.map((part) => part.approval.id))]
+    const readKeys = [
+      ...uniqueIds.map((id) => agentChatApprovalKey(invokerId, sessionId, id)),
+      ...uniqueIds.map((id) => agentChatConsumedApprovalKey(invokerId, sessionId, id)),
+      ...(authenticated ? [agentChatApprovedToolsKey(invokerId, sessionId)] : []),
+    ]
+
+    return await withApprovalLock(readKeys, async (writes, values) => {
+      const pending = new Map<string, AgentChatPendingApproval | null>()
+      const historical = new Map<string, AgentChatConsumedApproval | undefined>()
+      for (let index = 0; index < uniqueIds.length; index++) {
+        const id = uniqueIds[index]!
+        const pendingValue = values[index]
+        pending.set(id, isAgentChatPendingApproval(pendingValue) ? pendingValue : null)
+        const consumedValue = values[uniqueIds.length + index]
+        historical.set(id, isAgentChatConsumedApproval(consumedValue) ? consumedValue : undefined)
+      }
       for (const [id, decision] of historical) {
         if (decision) pending.delete(id)
       }
@@ -347,7 +356,10 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
           ? [request.name]
           : []
       })
-      let persistedApprovedTools = await approvedTools()
+      const rawApprovedTools = authenticated ? values[uniqueIds.length * 2] : undefined
+      let persistedApprovedTools = Array.isArray(rawApprovedTools)
+        ? rawApprovedTools.filter((tool): tool is string => typeof tool === "string")
+        : []
       if (authenticated && newlyApproved.length) {
         persistedApprovedTools = [...new Set([...persistedApprovedTools, ...newlyApproved])]
         writes.push({ type: "set", key: agentChatApprovedToolsKey(invokerId, sessionId), value: persistedApprovedTools, ttlMs })
@@ -409,19 +421,31 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
             if (decoder) {
               // SAFETY: UI message stream Responses carry encoded SSE bytes.
               pending += decoder.decode(chunk.value as Uint8Array, { stream: true })
-              const events = pending.split(/\r?\n\r?\n/)
-              pending = events.pop() || ""
-              for (const event of events) {
-                const data = event
-                  .split(/\r?\n/)
-                  .filter((line) => line.startsWith("data:"))
-                  .map((line) => line.slice(5).trimStart())
-                  .join("\n")
-                if (data && data !== "[DONE]") {
-                  try {
-                    await observeChunk(JSON.parse(data))
-                  } catch (error) {
-                    if (!(error instanceof SyntaxError)) throw error
+              const hasCr = pending.includes("\r")
+              if (pending.includes("\n\n") || (hasCr && sseFrameDelimiterPattern.test(pending))) {
+                if (!pending.includes('"tool-')) {
+                  if (!hasCr && pending.endsWith("\n\n")) pending = ""
+                  else if (!hasCr) pending = pending.slice(pending.lastIndexOf("\n\n") + 2)
+                  else pending = pending.split(sseFrameDelimiterPattern).pop() || ""
+                } else {
+                  const events = pending.split(sseFrameDelimiterPattern)
+                  pending = events.pop() || ""
+                  for (const event of events) {
+                    if (!event.includes('"tool-')) continue
+                    const data = !event.includes("\n") && event.startsWith("data:")
+                      ? event.slice(5).trimStart()
+                      : event
+                          .split(/\r?\n/)
+                          .filter((line) => line.startsWith("data:"))
+                          .map((line) => line.slice(5).trimStart())
+                          .join("\n")
+                    if (data && data !== "[DONE]" && data.includes('"tool-')) {
+                      try {
+                        await observeChunk(JSON.parse(data))
+                      } catch (error) {
+                        if (!(error instanceof SyntaxError)) throw error
+                      }
+                    }
                   }
                 }
               }

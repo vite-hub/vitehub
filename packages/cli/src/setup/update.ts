@@ -8,12 +8,12 @@ import semver from "semver"
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { setupDiff } from "./add.ts"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
-import { detectPackageManager, resolveDependencySpecifier, setupLockfiles } from "./project.ts"
+import { createPnpmCatalogResolver, detectPackageManager, resolveDependencySpecifier, setupLockfiles } from "./project.ts"
 import { crossesRelease, updateImpact } from "./update-impact.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { SetupChange } from "./add.ts"
-import type { SetupPackageManager } from "./project.ts"
+import type { PnpmCatalogResolver, SetupPackageManager } from "./project.ts"
 import type { AffectedPackages, UpdateImpact } from "./update-impact.ts"
 
 const usage = "vitehub update [--preview <commit>] [--dry-run] [--no-install] [--json]"
@@ -368,16 +368,20 @@ export async function planSetupUpdate(rootDir: string, args: Pick<SetupUpdateArg
   const root = await workspaceRoot(rootDir)
   const rootManifestFile = join(root, "package.json")
   if (!existsSync(rootManifestFile)) throw cliErrorDiagnostics.SETUP_NOT_A_PROJECT({ root })
-  const rootManifest = await readJson(rootManifestFile)
+  const rootManifestText = await readFile(rootManifestFile, "utf8")
+  const parsedRoot: unknown = JSON.parse(rootManifestText)
+  const rootManifest: JsonObject = isRecord(parsedRoot) ? parsedRoot : {}
   const { packageManager } = detectPackageManager(root, rootManifest, context.env)
   const yamlFile = join(root, "pnpm-workspace.yaml")
   const yamlBefore = existsSync(yamlFile) ? await readFile(yamlFile, "utf8") : undefined
   const folders = [".", ...(await workspaceFolders(root, workspacePatterns(yamlBefore, rootManifest))).filter(folder => folder !== ".")]
 
   const manifests = await Promise.all(folders.map(async (folder) => {
+    if (folder === ".") return { before: rootManifestText, path: rootManifestFile, value: structuredClone(rootManifest) }
     const path = join(root, folder, "package.json")
     const before = await readFile(path, "utf8")
-    return { before, path, value: await readJson(path) }
+    const parsed: unknown = JSON.parse(before)
+    return { before, path, value: isRecord(parsed) ? parsed : {} }
   }))
   const places = new Map<string, Set<Place>>()
   const note = (name: string, place: Place) => places.set(name, (places.get(name) ?? new Set()).add(place))
@@ -405,6 +409,9 @@ export async function planSetupUpdate(rootDir: string, args: Pick<SetupUpdateArg
   }
   const files: WorkspaceFile[] = []
   const affected: AffectedPackages = new Map()
+  let catalogResolver: PnpmCatalogResolver | undefined
+  const getCatalogResolver = () => yamlBefore === undefined ? undefined : (catalogResolver ??= createPnpmCatalogResolver(yamlBefore))
+  const installedVersions = new Map<string, string | null>()
   for (const manifest of manifests) {
     const directory = dirname(manifest.path)
     const direct = new Map<string, string>()
@@ -418,9 +425,11 @@ export async function planSetupUpdate(rootDir: string, args: Pick<SetupUpdateArg
         if (!args.preview) {
           const current = packageManager === "bun"
             ? bunCatalogSpecifier(rootManifest, name, value)
-            : await resolveDependencySpecifier(directory, name, value)
+            : value.startsWith("catalog:") && yamlBefore !== undefined
+              ? getCatalogResolver()!(name, value)
+              : await resolveDependencySpecifier(directory, name, value)
           const target = resolved.versions.get(name)
-          crossings.set(name, await crossesRelease(directory, name, current, target))
+          crossings.set(name, await crossesRelease(directory, name, current, target, installedVersions))
         }
         if (missing.includes(name)) continue
         if (isReplaceable(value)) direct.set(name, nextSpecifier(name, value, "dependency", resolved))

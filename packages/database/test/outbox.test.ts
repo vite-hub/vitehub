@@ -1,3 +1,4 @@
+import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { PGlite } from "@electric-sql/pglite"
 import { createClient } from "@libsql/client"
 import { sql } from "drizzle-orm"
@@ -12,6 +13,7 @@ import { afterCommit, joinTransaction } from "../src/runtime/after-commit.ts"
 import { createDrizzleSqliteAdapter } from "../src/runtime/drizzle-adapter.ts"
 import { createLibsqlDrizzle } from "../src/runtime/libsql-drizzle.ts"
 import { createOutbox, defaultOutboxMaxAttempts } from "../src/runtime/outbox.ts"
+import { createDriverPostgresDatabase } from "../src/runtime/postgres-database.ts"
 import { trackPostgresTransactionScopes } from "../src/runtime/postgres-transaction.ts"
 
 import type { RuntimeDrizzleDatabaseConfig } from "../src/types.ts"
@@ -281,6 +283,43 @@ describe.each(databases)("outbox on %s", (_, open) => {
     expect(await outbox.list()).toMatchObject([{ options: options.at(-1), state: "sent" }])
   })
 
+  it("prunes expired held rows in batched DELETE statements instead of one query per row", async () => {
+    const { db, stage } = await openOutbox(open)
+    const now = Date.now()
+    const run = (query: ReturnType<typeof sql>) => db.execute ? db.execute(query) : db.all?.(query)
+    await stage({ payload: 1, topic: "init" })
+    const expiredOptions = JSON.stringify({ dedupeUntil: now - 10_000 })
+    const activeOptions = JSON.stringify({ dedupeUntil: now + 60_000 })
+    const values = Array.from({ length: 150 }, (_, index) =>
+      sql`(${`held-${index}`}, 'jobs', ${`k-${index}`}, '{}', ${expiredOptions}, 'sent', 1, ${now - 60_000}, ${now - 60_000}, ${now - 60_000})`)
+    values.push(sql`('kept', 'jobs', 'k-kept', '{}', ${activeOptions}, 'sent', 1, ${now - 60_000}, ${now - 60_000}, ${now - 60_000})`)
+    await run(sql`INSERT INTO vitehub_outbox (id, topic, idempotency_key, payload, options, state, attempts, next_attempt_at, created_at, sent_at) VALUES ${sql.join(values, sql`, `)}`)
+
+    let calls = 0
+    const execute = db.execute?.bind(db)
+    const all = db.all?.bind(db)
+    const tracked = execute
+      ? {
+          execute: (statement: ReturnType<typeof sql>) => {
+            calls++
+            return execute(statement)
+          },
+        }
+      : {
+          all: (statement: ReturnType<typeof sql>) => {
+            calls++
+            return all ? all(statement) : Promise.resolve([])
+          },
+        }
+    const trackedOutbox = createOutbox(tracked)
+    await trackedOutbox.list({ limit: 1 })
+    calls = 0
+
+    expect(await trackedOutbox.prune(now)).toBe(150)
+    expect(calls).toBeLessThanOrEqual(db.execute ? 4 : 5)
+    expect(await trackedOutbox.list({ topic: "jobs" })).toMatchObject([{ id: "kept", state: "sent" }])
+  })
+
   it("claims a message once, retries with backoff, and stops at the attempt cap", async () => {
     const { outbox, stage } = await openOutbox(open)
     const { id } = await stage({ payload: "x", topic: "jobs" })
@@ -401,6 +440,71 @@ describe("outbox batch statement", () => {
     expect(await outbox.prune(now)).toBe(105)
     expect(roundTrips).toBe(3)
     expect(await outbox.list()).toMatchObject([{ idempotencyKey: "still-held", state: "sent" }])
+
+    const sentPlan = await baseClient.execute({
+      sql: "EXPLAIN QUERY PLAN SELECT id FROM vitehub_outbox WHERE state = 'sent' AND sent_at < ? AND topic >= ? AND topic < ?",
+      args: [now, "events:", "events;"],
+    })
+    expect(sentPlan.rows.map(row => String(row.detail)).join(" ")).toContain("vitehub_outbox_state_sent_at")
+    const failedPlan = await baseClient.execute({
+      sql: "EXPLAIN QUERY PLAN SELECT id FROM vitehub_outbox WHERE state = 'failed' AND created_at < ? AND topic >= ? AND topic < ?",
+      args: [now, "events:", "events;"],
+    })
+    expect(failedPlan.rows.map(row => String(row.detail)).join(" ")).toContain("vitehub_outbox_created_at")
     baseClient.close()
+  })
+
+  it("reuses outbox schema readiness across Cloudflare Postgres requests on the same connection", async () => {
+    const primaryBackend = new PGlite()
+    const secondaryBackend = new PGlite()
+    try {
+      const counts = { advisory: 0, ddl: 0 }
+      const wrapBackend = (backend: PGlite) => {
+        const origTransaction = backend.transaction.bind(backend)
+        backend.transaction = (async (callback: Parameters<PGlite["transaction"]>[0]) =>
+          await origTransaction(async (tx) => {
+            const origTxQuery = tx.query.bind(tx)
+            tx.query = (async (query: string, params?: unknown[], options?: unknown) => {
+              if (query.includes("pg_advisory_xact_lock")) counts.advisory++
+              if (/^\s*CREATE\s+(?:TABLE|UNIQUE\s+INDEX|INDEX)/i.test(query)) counts.ddl++
+              return await origTxQuery(query, params, options as never)
+            }) as typeof tx.query
+            return await callback(tx)
+          })) as typeof backend.transaction
+      }
+      wrapBackend(primaryBackend)
+      wrapBackend(secondaryBackend)
+
+      const db = createDriverPostgresDatabase(
+        ({ url }) => ({
+          db: drizzlePglite({ client: url === "postgres://hyperdrive/secondary" ? secondaryBackend : primaryBackend }) as never,
+          end: async () => {},
+        }),
+        { dialect: "postgresql", name: "default", relations: {} as never, schema: {} },
+        { binding: "HYPERDRIVE" },
+      )
+      const outbox = createOutbox(db as never)
+      const primaryEnv = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/primary" } }
+      const secondaryEnv = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/secondary" } }
+
+      for (let index = 0; index < 10; index++) {
+        await runWithActiveCloudflareEnv(primaryEnv, async () => {
+          await db.transaction(tx => outbox.stage(tx, { payload: { index }, topic: "jobs" }, () => {}))
+        })
+      }
+      expect(counts).toEqual({ advisory: 1, ddl: 5 })
+      await runWithActiveCloudflareEnv(primaryEnv, async () => {
+        expect(await outbox.list()).toHaveLength(10)
+      })
+
+      await runWithActiveCloudflareEnv(secondaryEnv, async () => {
+        await db.transaction(tx => outbox.stage(tx, { payload: { secondary: true }, topic: "jobs" }, () => {}))
+      })
+      expect(counts).toEqual({ advisory: 2, ddl: 10 })
+    }
+    finally {
+      await primaryBackend.close()
+      await secondaryBackend.close()
+    }
   })
 })

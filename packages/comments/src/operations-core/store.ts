@@ -275,13 +275,15 @@ export interface CommentsStore {
   /** Newest first: by `updatedAt`, then `id`. `before` continues after the last thread of an earlier page. */
   list: (query: StoreListQuery) => Promise<CommentThread[]>
   getById: (id: string) => Promise<CommentThread | null>
+  /** The threads with these ids, in no particular order. Missing ids are omitted. */
+  getByIds: (ids: readonly string[]) => Promise<CommentThread[]>
   getByNumber: (scope: string, n: number) => Promise<CommentThread | null>
   /** The thread that a `createThread` with this `requestId` stored in the scope. */
   getByRequestId: (scope: string, requestId: string) => Promise<CommentThread | null>
   /** The thread that holds a message. */
   getByMessage: (messageId: string) => Promise<CommentThread | null>
   /** Threads listing `key` in a page of matching messages. `cursor` continues after those candidates. */
-  getByAttachment: (key: string, cursor?: string) => Promise<{ threads: CommentThread[], cursor?: string }>
+  getByAttachment: (key: string, cursor?: string, scope?: string) => Promise<{ threads: CommentThread[], cursor?: string }>
   /**
    * Inserts the thread and its first message together, with the next number of its scope. Several creators at once each
    * get their own number, and a number is never handed out twice. With `requestId`, a thread of the scope that already
@@ -311,8 +313,8 @@ export interface CommentsStore {
    * The people that wrote in a thread, for a store without an Auth adapter. Only authors of threads that `canRead`
    * accepts count, and a message without a thread never shows.
    */
-  knownUsers: (query: string, limit: number, canRead: (thread: CommentThread) => Promise<boolean>) => Promise<CommentUser[]>
-  knownUsersByIds: (ids: readonly string[], canRead: (thread: CommentThread) => Promise<boolean>) => Promise<CommentUser[]>
+  knownUsers: (query: string, limit: number, canRead: (thread: CommentThread) => Promise<boolean>, scope?: string) => Promise<CommentUser[]>
+  knownUsersByIds: (ids: readonly string[], canRead: (thread: CommentThread) => Promise<boolean>, scope?: string) => Promise<CommentUser[]>
 }
 
 /**
@@ -393,6 +395,16 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
 
   async function find(id: string): Promise<CommentThread | null> {
     return (await read(eq(threads.id, id), 1))[0] ?? null
+  }
+
+  async function findMany(ids: readonly string[]): Promise<CommentThread[]> {
+    const unique = [...new Set(ids)]
+    if (!unique.length) return []
+    const found: CommentThread[] = []
+    for (const part of chunks(unique)) {
+      found.push(...await read(inArray(threads.id, part), part.length))
+    }
+    return found
   }
 
   async function one(id: string): Promise<CommentThread> {
@@ -480,11 +492,11 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
     return Number(claimed.next) - 1
   }
 
-  function candidateAuthors(where: SQL) {
+  function candidateAuthors(where: SQL, scope?: string) {
     return db.select({ createdAt: messages.createdAt, messageId: messages.id, id: messages.authorId, image: messages.authorImage, name: messages.authorName, threadId: messages.threadId })
       .from(messages)
       .innerJoin(threads, eq(threads.id, messages.threadId))
-      .where(and(where, sql`${messages.authorId} not like ${`${guestIdPrefix}%`}`))
+      .where(and(where, scope === undefined ? undefined : eq(threads.scope, scope), sql`${messages.authorId} not like ${`${guestIdPrefix}%`}`))
       .orderBy(desc(messages.createdAt), desc(messages.id))
   }
 
@@ -568,6 +580,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       return read(where.length ? and(...where) : undefined, limit)
     },
     getById: find,
+    getByIds: findMany,
     async getByNumber(scope, n) {
       return (await read(and(eq(threads.scope, scope), eq(threads.n, n)), 1))[0] ?? null
     },
@@ -578,14 +591,22 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       const [row] = await db.select({ threadId: messages.threadId }).from(messages).where(eq(messages.id, messageId)).limit(1)
       return row ? find(row.threadId) : null
     },
-    async getByAttachment(key, cursor) {
-      const rows = await db.select({ id: messages.id, threadId: messages.threadId, attachments: messages.attachments }).from(messages)
-        .where(and(containsQuotedString(messages.attachments, key), cursor === undefined ? undefined : gt(messages.id, cursor)))
+    async getByAttachment(key, cursor, scope) {
+      const selection = { id: messages.id, threadId: messages.threadId, attachments: messages.attachments }
+      const base = scope === undefined
+        ? db.select(selection).from(messages)
+        : db.select(selection).from(messages).innerJoin(threads, eq(threads.id, messages.threadId))
+      const rows = await base
+        .where(and(
+          containsQuotedString(messages.attachments, key),
+          cursor === undefined ? undefined : gt(messages.id, cursor),
+          scope === undefined ? undefined : eq(threads.scope, scope),
+        ))
         .orderBy(asc(messages.id)).limit(candidateLimit)
       const ids = [...new Set(rows.filter(row => parseJson<string[]>(row.attachments, stringArraySchema, []).includes(key)).map(row => row.threadId))]
-      const found = await Promise.all(ids.map(id => find(id)))
+      const byId = new Map((await findMany(ids)).map(thread => [thread.id, thread]))
       return {
-        threads: found.filter(thread => thread !== null),
+        threads: ids.map(id => byId.get(id)).filter(thread => thread !== undefined),
         ...(rows.length === candidateLimit ? { cursor: rows.at(-1)!.id } : {}),
       }
     },
@@ -731,15 +752,15 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       ])
       return touched
     },
-    async knownUsersByIds(ids, canRead) {
+    async knownUsersByIds(ids, canRead, scope) {
       const seen = new Map<string, CommentUser>()
       const readable = candidateThreadAccess(canRead)
       for (const part of chunks([...new Set(ids)])) {
-        await collectKnownUsers(await candidateAuthors(inArray(messages.authorId, part)), seen, readable)
+        await collectKnownUsers(await candidateAuthors(inArray(messages.authorId, part), scope), seen, readable)
       }
       return [...seen.values()]
     },
-    async knownUsers(query, limit, canRead) {
+    async knownUsers(query, limit, canRead, scope) {
       const name = sql`lower(coalesce(${messages.authorName}, ${messages.authorId}))`
       const matching = or(...nameSearchTerms(query.toLowerCase()).map(term => contains(name, term)))
       const seen = new Map<string, CommentUser>()
@@ -748,7 +769,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       while (seen.size < limit) {
         const rows = await candidateAuthors(and(matching, before
           ? or(lt(messages.createdAt, before.createdAt), and(eq(messages.createdAt, before.createdAt), lt(messages.id, before.messageId)))
-          : undefined)!).limit(candidateLimit)
+          : undefined)!, scope).limit(candidateLimit)
         await collectKnownUsers(rows, seen, readable, limit)
         if (rows.length < candidateLimit) break
         before = rows.at(-1)!

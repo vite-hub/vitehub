@@ -66,7 +66,10 @@ export async function generateVapidKeys() {
 /** Gives the `Authorization` header that proves this server sent the push: a 12-hour ES256 JWT for the endpoint's origin. */
 export type VapidSigner = (endpoint: string) => Promise<string>
 
-/** Imports the key once and signs one JWT for each push service. Make a new signer for each send. */
+const jwtLifetimeSeconds = 12 * 3600
+const jwtCacheMs = 3_600_000
+
+/** Imports the key once and caches each push service's JWT for an hour, well inside its 12-hour expiry. */
 export async function createVapidSigner({ privateKey, publicKey, subject }: VapidKeys): Promise<VapidSigner> {
   const raw = fromBase64Url(publicKey)
   const key = await crypto.subtle.importKey(
@@ -77,17 +80,26 @@ export async function createVapidSigner({ privateKey, publicKey, subject }: Vapi
     ["sign"],
   )
   const part = (value: object) => toBase64Url(enc.encode(JSON.stringify(value)))
-  const sign = async (origin: string) => {
-    const unsigned = `${part({ typ: "JWT", alg: "ES256" })}.${part({ aud: origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: subject })}`
+  const header = part({ typ: "JWT", alg: "ES256" })
+  const sign = async (origin: string, now: number) => {
+    const unsigned = `${header}.${part({ aud: origin, exp: Math.floor(now / 1000) + jwtLifetimeSeconds, sub: subject })}`
     const signature = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, enc.encode(unsigned)))
     return `vapid t=${unsigned}.${toBase64Url(signature)}, k=${publicKey}`
   }
-  const signed = new Map<string, Promise<string>>()
+  const signed = new Map<string, { createdAt: number, expiresAt: number, value: Promise<string> }>()
   return (endpoint) => {
     const { origin } = new URL(endpoint)
-    const authorization = signed.get(origin) ?? sign(origin)
-    signed.set(origin, authorization)
-    return authorization
+    const now = Date.now()
+    const cached = signed.get(origin)
+    if (cached && now >= cached.createdAt && now < cached.expiresAt) return cached.value
+    if (signed.size >= 64) signed.clear()
+    const value = sign(origin, now)
+    const entry = { createdAt: now, expiresAt: now + jwtCacheMs, value }
+    signed.set(origin, entry)
+    value.catch(() => {
+      if (signed.get(origin) === entry) signed.delete(origin)
+    })
+    return value
   }
 }
 

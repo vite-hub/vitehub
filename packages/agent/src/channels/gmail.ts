@@ -53,7 +53,7 @@ import type {
   AgentRuntimeConfig,
   AgentRuntimeContext,
 } from "../types.ts"
-import { agentInvocationId, pendingAgentInvocationAnnotation } from "../invocations.ts"
+import { agentInvocationId, pendingAgentInvocationAnnotation, type AgentInvocationSummary } from "../invocations.ts"
 import { readAgentChannelInvocations } from "../trigger-runtime.ts"
 import { channelAdapter, defineChannelTrigger } from "./channel-adapter.ts"
 
@@ -117,6 +117,7 @@ export function agentGmailChannel(value: unknown): GmailChannel | undefined {
 
 function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelConfig): GmailChannel<AgentRuntimeConfig> {
   let verifiedMailbox: { address: string, key: string, verifiedAt: number } | undefined
+  let writeCount = 0
   const cursors = new Map<string, string>()
   const verifiedPushes = new WeakMap<Request, {
     audience?: string
@@ -167,26 +168,53 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
     if (connection) return await gmailConnectionClient(connection, resolveClient, context)
     return gmailClientFromSettings(settings, options.fetch)
   }
-  const modify = async (context: AgentCallbackContext<AgentRuntimeConfig>, id: string, input: GmailModifyInput) =>
+  const modify = async (context: AgentCallbackContext<AgentRuntimeConfig>, id: string, input: GmailModifyInput) => {
     await modifyGmailMessage(await resolveClient(context), id, input, labels)
+    writeCount += 1
+  }
+  const createWriteTracker = () => {
+    let lastWriteCount = writeCount
+    return () => {
+      const wrote = writeCount !== lastWriteCount
+      lastWriteCount = writeCount
+      return wrote
+    }
+  }
   const dispatchReceived = (context: Pick<AgentChannelTriggerContext<AgentRuntimeConfig>, "dispatch">) => async (messages: GmailMessage[]) =>
     await context.dispatch(
       messages.map(message => ({ input: message, key: message.id })),
       { trigger: "received", ...(options.dryRun ? { dryRun: true } : {}) },
     )
-  const isMessageHandled = (context: AgentChannelTriggerContext<AgentRuntimeConfig>) => {
+  const isSummaryHandled = (existing: AgentInvocationSummary | undefined): boolean => {
+    if (!existing || existing.status === "failed") return false
+    return !((existing.status === "pending" || existing.status === "running") && existing.annotations?.[pendingAgentInvocationAnnotation] === true)
+  }
+  const areMessagesHandled = (context: AgentChannelTriggerContext<AgentRuntimeConfig>) => {
     const bound = readAgentChannelInvocations(context)
     if (!bound) return undefined
     const channelId = context.trigger.channelId
-    return async (id: string): Promise<boolean> => {
+    return async (ids: readonly string[]): Promise<ReadonlySet<string>> => {
+      if (!ids.length) return new Set()
       try {
-        const stableId = channelMessageRunId(channelId, id, options.dryRun ? { dryRun: true } : undefined)
-        const existing = await bound.invocations.getSummary(await agentInvocationId(stableId, bound.agentName))
-        if (!existing || existing.status === "failed") return false
-        return !((existing.status === "pending" || existing.status === "running") && existing.annotations?.[pendingAgentInvocationAnnotation] === true)
+        const pairs = await Promise.all(ids.map(async (id) => {
+          const stableId = channelMessageRunId(channelId, id, options.dryRun ? { dryRun: true } : undefined)
+          return { id, invocationId: await agentInvocationId(stableId, bound.agentName) }
+        }))
+        const uniqueInvocationIds = [...new Set(pairs.map(pair => pair.invocationId))]
+        const batch = typeof bound.invocations.getSummaries === "function"
+          ? await Promise.resolve().then(() => bound.invocations.getSummaries(uniqueInvocationIds)).catch(() => undefined)
+          : undefined
+        const summaries = batch ?? (await Promise.allSettled(uniqueInvocationIds.map(async id => await bound.invocations.getSummary(id))))
+          .flatMap(result => result.status === "fulfilled" && result.value ? [result.value] : [])
+        const byInvocationId = new Map(summaries.map(summary => [summary.id, summary]))
+        const handled = new Set<string>()
+        for (const pair of pairs) {
+          if (isSummaryHandled(byInvocationId.get(pair.invocationId))) handled.add(pair.id)
+        }
+        return handled
       }
       catch {
-        return false
+        return new Set()
       }
     }
   }
@@ -212,7 +240,10 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
         modify: async (context, input: GmailModifyInput) => await modify(context, context.message.id, input),
         star: async context => await modify(context, context.message.id, { addLabels: ["STARRED"] }),
         thread: { read: true, handler: async context => await getGmailThread(await resolveClient(context), context.message.threadId, bodyLimit) },
-        trash: async context => await trashGmailMessage(await resolveClient(context), context.message.id),
+        trash: async context => {
+          await trashGmailMessage(await resolveClient(context), context.message.id)
+          writeCount += 1
+        },
       },
     },
     messages: false,
@@ -263,8 +294,9 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
               client,
               cursors,
               deadlineMs: gmailPushSyncBudgetMs,
+              didWrite: createWriteTracker(),
               dispatch: dispatchReceived(context),
-              isHandled: isMessageHandled(context),
+              areHandled: areMessagesHandled(context),
               mailbox,
               ...(options.maxAttempts ? { maxAttempts: options.maxAttempts } : {}),
               notificationHistoryId: push.historyId,
@@ -297,8 +329,9 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
             bodyLimit,
             client,
             cursors,
+            didWrite: createWriteTracker(),
             dispatch: dispatchReceived(context),
-            isHandled: isMessageHandled(context),
+            areHandled: areMessagesHandled(context),
             mailbox: profile.address.trim().toLowerCase(),
             ...(options.maxAttempts ? { maxAttempts: options.maxAttempts } : {}),
             notificationHistoryId: async () => profile.historyId ?? await gmailMailboxHistoryId(client),
@@ -410,7 +443,8 @@ async function gmailConnectionClient(connection: string, resolveClient: unknown,
 }
 
 async function gmailConnectionGrant(connection: string, resolveClient: unknown, context: AgentCallbackContext & { [agentEnvIdentity]?: AgentHostIdentity }): Promise<string | undefined> {
-  const grant = await agentConnectionsRuntime(await gmailConnectionContext(connection, resolveClient, context), connection, "gmail").inspect?.(connection)
+  const runtime = agentConnectionsRuntime(await gmailConnectionContext(connection, resolveClient, context), connection, "gmail")
+  const grant = await (runtime.status ? runtime.status(connection) : runtime.inspect?.(connection))
   return grant?.status === "connected" && grant.connectedAt ? JSON.stringify([connection, grant.connectedAt.getTime()]) : undefined
 }
 

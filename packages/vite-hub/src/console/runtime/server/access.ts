@@ -13,7 +13,7 @@ import { checkConsoleSignature, consoleKeysMissing } from "./console-signature.t
 import { isConsoleDevelopmentBuild } from "./development.ts"
 import { consoleRequestError, isConsoleDevelopmentRuntime, type ConsoleRequestEvent } from "./request.ts"
 import { isConsoleLoopbackRequest } from "./loopback.ts"
-import { loadConsoleRuntime } from "./runtime.ts"
+import { loadConsoleRuntime, loadConsoleRuntimeParts, type ConsoleRuntimePart } from "./runtime.ts"
 
 import type { AnyOperation, OperationApp, OperationRunContext } from "@vite-hub/internal/operations"
 import type { ConsoleAuthorize, ConsoleUser } from "../../auth-types.ts"
@@ -80,8 +80,8 @@ export type ConsoleOperationContext = Omit<OperationRunContext, "app"> & { app: 
  * - `write: true`: the route changes state, so a read-only grant (`"<section>:read"`) is refused.
  */
 export type ConsoleRouteScope =
-  | { section: ConsoleSectionId | ((event: ConsoleRequestEvent) => ConsoleSectionId | undefined), write?: boolean }
-  | { anySection: true }
+  | { section: ConsoleSectionId | ((event: ConsoleRequestEvent) => ConsoleSectionId | undefined), write?: boolean, runtime?: "none" | readonly ConsoleRuntimePart[] }
+  | { anySection: true, runtime?: "none" | readonly ConsoleRuntimePart[] }
 
 /** A Console server handler that runs only after `withConsoleAccess()` accepts the request. */
 export type ConsoleGuardedHandler<TEvent, TResult> = (event: TEvent, access: ConsoleAccess) => TResult | Promise<TResult>
@@ -375,7 +375,11 @@ export function withConsoleAccess<TEvent extends ConsoleRequestEvent, TResult>(
       if (section === undefined || !consoleAccessAllows(access, section)) return rejection(403, "CONSOLE_ACCESS_DENIED")
       if (declared.write === true && !consoleAccessWrites(access, section)) return rejection(403, "CONSOLE_ACCESS_DENIED")
     }
-    await loadConsoleRuntime()
+    if (declared.runtime === "none") {
+      return handler(event, access)
+    }
+    if (declared.runtime) await loadConsoleRuntimeParts(declared.runtime)
+    else await loadConsoleRuntime()
     return handler(event, access)
   }
   routeScopes.set(route, declared)

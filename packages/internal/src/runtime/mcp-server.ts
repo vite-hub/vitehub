@@ -269,6 +269,8 @@ export interface McpServer {
   serverInfo: McpServerInfo
   instructions: string
   tools: readonly McpTool[] | McpToolsResolver
+  /** Select request-specific handlers after origin validation and bounded JSON parsing. */
+  resolveCatalog?: (rpc: { method: string, params: Record<string, unknown> }) => Pick<McpServer, "tools" | "prompts" | "resources">
   /** With prompts, `initialize` advertises the `prompts` capability. */
   prompts?: readonly McpPrompt[]
   /** With resources, `initialize` advertises the `resources` capability. */
@@ -793,6 +795,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
     }
     return new Response(null, { headers, status: 202 })
   }
+  if (server.resolveCatalog) server = { ...server, ...server.resolveCatalog({ method, params }) }
   let tools: readonly McpTool[] = []
   if (typeof server.tools !== "function") tools = server.tools
   else if (method === "tools/list" || method === "tools/call") {

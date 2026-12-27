@@ -270,7 +270,7 @@ If `UMAMI_API_KEY` is not set, Analytics still records events, and `query()` ret
 
 `retention` accepts a duration string such as `'30d'`, `'90d'`, or `'365d'`.
 
-- **`database`** (default `'365d'`): On the first event of a new UTC day, the driver creates that day's salt, deletes previous days' salts, and deletes events with timestamps earlier than the start of that UTC day minus `retention`.
+- **`database`** (default `'365d'`): On the first event of a new UTC day, the driver creates that day's salt, deletes previous days' salts, and excludes events older than the start of that UTC day minus `retention` from queries and funnels. It deletes up to 1,000 expired events at a time. Each write continues cleanup until no expired events remain. If writes stop, expired rows can stay in storage until writes resume.
 - **`kv`** (default `'90d'`): Each event key and compacted day key is written with an expiration time (`expiresAt`) set to the end of its UTC day plus `retention`. Daily salt keys expire after 2 days.
 - **`cloudflare`, `plausible`, `posthog`, `umami`, and custom drivers**: `retention` is ignored. Cloudflare Analytics Engine keeps events for 3 months. Plausible, PostHog, and Umami manage retention in their own settings.
 

@@ -287,13 +287,14 @@ describe("vitehub deploy checks Server Env", () => {
 
     expect(pushed.exitCode, pushed.stderr).toBe(0)
     const calls = await replaced.calls()
-    expect(calls.map(call => [...call.argv.slice(0, 3), call.stdin])).toEqual([
-      ["env", "ls", "--environment", ""],
+    const summary = calls.map(call => [...call.argv.slice(0, 3), call.stdin])
+    expect(summary[0]).toEqual(["env", "ls", "--environment", ""])
+    expect(summary.slice(1, -1).sort((a, b) => String(a[2]).localeCompare(String(b[2])))).toEqual([
       ["env", "add", "API_KEY", canary],
       ["env", "add", "SENTRY_DSN", "https://sentry.example"],
-      ["deploy", "--prebuilt", "--yes", ""],
     ])
-    expect(calls[1]!.argv).toContain("--sensitive")
+    expect(summary.at(-1)).toEqual(["deploy", "--prebuilt", "--yes", ""])
+    expect(calls.find(call => call.argv[2] === "API_KEY")!.argv).toContain("--sensitive")
     expect(pushed.json.env).toMatchObject({ pushed: ["API_KEY", "SENTRY_DSN"], stage: "production" })
     expect(pushed.stderr).toContain("Setting API_KEY on vercel from .env.production, replaced.")
     expectNoLeak(calls, pushed.stdout + pushed.stderr, [...tokens, canary])

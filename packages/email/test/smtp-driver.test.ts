@@ -436,6 +436,84 @@ describe("SMTP Email driver", () => {
     expect(close).not.toHaveBeenCalled()
     await driver.close?.()
   })
+
+  it("sends batches over the shared pooled transport and keeps it warm across calls", async () => {
+    sendMail
+      .mockResolvedValueOnce({ messageId: "<b1@example.com>" })
+      .mockRejectedValueOnce(Object.assign(new Error("Mailbox full"), { code: "EENVELOPE", responseCode: 452 }))
+      .mockResolvedValueOnce({ accepted: ["ada@example.com"], rejected: ["bad@example.com"], messageId: "<b3@example.com>" })
+      .mockResolvedValueOnce({ messageId: "<b4@example.com>" })
+      .mockResolvedValueOnce({ messageId: "<b5@example.com>" })
+    const driver = smtp({ host: "smtp.example.com", pass: "secret", port: 587, user: "mailer" })
+    const settled: number[] = []
+    const batch = await driver.sendBatch!([
+      { ...message, subject: "One" },
+      { ...message, subject: "Unsupported", tags: [{ name: "a", value: "b" }] },
+      { ...message, subject: "Rate limited" },
+      { ...message, subject: "Partial" },
+      { ...message, subject: "Four" },
+    ], { ...context, onSettled: index => settled.push(index) })
+
+    expect(createTransport).toHaveBeenCalledOnce()
+    expect(createTransport).toHaveBeenCalledWith({
+      ...poolDefaults,
+      auth: { pass: "secret", user: "mailer" },
+      host: "smtp.example.com",
+      port: 587,
+      requireTLS: true,
+      secure: false,
+    })
+    expect(batch.created.map(item => [item.index, item.result.id])).toEqual([
+      [0, "<b1@example.com>"],
+      [4, "<b4@example.com>"],
+    ])
+    expect(batch.errors.map(item => [item.index, item.error.code])).toEqual([
+      [1, "UNSUPPORTED"],
+      [2, "RATE_LIMIT"],
+      [3, "PROVIDER"],
+    ])
+    expect(settled.toSorted((a, b) => a - b)).toEqual([0, 1, 2, 3, 4])
+    expect(close).not.toHaveBeenCalled()
+
+    await expect(driver.send(message, context)).resolves.toMatchObject([undefined, { id: "<b5@example.com>" }])
+    expect(createTransport).toHaveBeenCalledOnce()
+    await driver.close?.()
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it("does not open a pooled transport when a batch is empty, invalid, or already cancelled", async () => {
+    const driver = smtp({ host: "smtp.example.com" })
+
+    await expect(driver.sendBatch!([], context)).resolves.toEqual({ created: [], errors: [] })
+    const invalid = await driver.sendBatch!([{ ...message, idempotencyKey: "k1" }], context)
+    expect(invalid.errors).toMatchObject([{ index: 0, error: { code: "UNSUPPORTED" } }])
+    const cancelled = await driver.sendBatch!([message], { ...context, signal: AbortSignal.abort() })
+    expect(cancelled.errors).toMatchObject([{ index: 0, error: { code: "CANCELLED" } }])
+    expect(createTransport).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it("cancels in-flight and remaining messages when aborted mid-batch without closing the shared pool", async () => {
+    const controller = new AbortController()
+    sendMail.mockImplementation(({ signal }: { signal?: AbortSignal }) => new Promise((_resolve, reject) => {
+      const abort = () => reject(Object.assign(new Error("Aborted"), { code: "EABORT" }))
+      if (signal?.aborted) {
+        abort()
+        return
+      }
+      signal?.addEventListener("abort", abort, { once: true })
+      controller.abort()
+    }))
+    const driver = smtp({ host: "smtp.example.com" })
+    const result = await driver.sendBatch!([message, message, message], { ...context, signal: controller.signal })
+
+    expect(result.created).toEqual([])
+    expect(result.errors).toHaveLength(3)
+    expect(result.errors.every(entry => entry.error.code === "CANCELLED")).toBe(true)
+    expect(close).not.toHaveBeenCalled()
+    await driver.close?.()
+    expect(close).toHaveBeenCalledOnce()
+  })
 })
 
 describe("SMTP Email driver without nodemailer", () => {

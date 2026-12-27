@@ -1,5 +1,7 @@
 import { posix } from "node:path"
 
+import { loadJustBashBrowser } from "../internal/just-bash.ts"
+import type { JustBashInstance } from "../internal/just-bash.ts"
 import { createJustBashDriver } from "../providers/just-bash.ts"
 import { normalizeLimit, ShellSessionCore } from "../runtime/session.ts"
 import { analyzeWorkspaceInspectionCommand } from "./command-analysis.ts"
@@ -175,10 +177,39 @@ function preflightPipedSearchWithoutPath(segments: WorkspaceInspectionCommandSeg
   }
 }
 
-async function usesWorkspaceNetworkGrant(command: string) {
+let networkGrantAstParserPromise: Promise<JustBashInstance> | undefined
+
+function loadNetworkGrantAstParser(): Promise<JustBashInstance> {
+  networkGrantAstParserPromise ??= loadJustBashBrowser()
+    .then(({ Bash }) => new Bash({ commands: [] }))
+    .catch((error: unknown) => {
+      networkGrantAstParserPromise = undefined
+      throw error
+    })
+  return networkGrantAstParserPromise
+}
+
+function mayContainAnsiCQuoting(command: string): boolean {
+  const dollar = command.indexOf("$")
+  return dollar !== -1 && command.indexOf("'", dollar + 1) !== -1
+}
+
+function mayContainCurlCommand(command: string): boolean {
+  if (mayContainAnsiCQuoting(command)) return true
+  const c = command.indexOf("c")
+  if (c === -1) return false
+  const u = command.indexOf("u", c + 1)
+  if (u === -1) return false
+  const r = command.indexOf("r", u + 1)
+  if (r === -1) return false
+  return command.indexOf("l", r + 1) !== -1
+}
+
+export async function usesWorkspaceNetworkGrant(command: string): Promise<boolean> {
+  if (!mayContainCurlCommand(command)) return false
   try {
-    const { Bash } = await import("just-bash/browser")
-    return containsCurlCommand(new Bash({ commands: [] }).transform(command).ast)
+    const parser = await loadNetworkGrantAstParser()
+    return containsCurlCommand(parser.transform(command).ast)
   }
   catch {
     return false

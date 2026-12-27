@@ -1,3 +1,4 @@
+import { isPlainArray, isPlainRecord } from "@vite-hub/internal/object"
 import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { isAgentTypeDiagnostic } from "./agent-type-diagnostic.ts"
 
@@ -30,60 +31,286 @@ type ComarkComment = [null, ComarkElementAttributes, string]
 type ComarkNode = ComarkComment | ComarkElement | string
 
 const contextConditionPathPattern = /^context(?:\.[A-Za-z_$][\w$-]*)+$/
+const customSlotPattern = /\{\{\{\s*context\.customInstructions\s*\}\}\}/g
+const indentedBlockPattern = /^(?:(?: {4}|\t)[^\n]*(?:\n|$))+/gm
+const indentedCustomLiteralPattern = /\{\{[\s\S]*?data\.context\.customInstructions[\s\S]*?\}\}|:insert\{[^\n]*data\.context\.customInstructions[^\n]*\}/g
+const rawHtmlCodeBlockPattern = /<(?:code|pre)\b[^>]*>[\s\S]*?<\/(?:code|pre)\s*>/gi
+const dynamicTemplateSyntaxPattern = /\{\{|:[A-Za-z]|<(?:insert|if|else|each)\b/i
+const simpleDirectiveNoAttrsPattern = /^ {0,3}:{2,}(?:capability|skill|source)\s*$/
+const simpleDirectiveAttrPattern = /^ {0,3}:{2,}(?:capability|skill|source)\{\s*(key|path)\s*=\s*(?:"([^"\\{}\r\n]*)"|'([^'\\{}\r\n]*)'|([A-Za-z0-9._/-]+))\s*\}\s*$/
+
+const maxPreparedCacheEntries = 64
+const maxRenderedCacheEntries = 128
+const maxCacheableContentLength = 256 * 1024
+const maxCacheableStateKeyLength = 32 * 1024
+
+interface PreparedInstructionDocument {
+  coverageMarker: InstructionCoverageMarker
+  customCount: number
+  customInCode: ReadonlySet<number>
+  customMatches: readonly string[]
+  customPlaceholderPattern?: RegExp
+  hasExecutableCustomRef: boolean
+  indentedCustomLiterals: readonly string[]
+  indentedCustomPlaceholderPattern?: RegExp
+  isStatic: boolean
+  marked: string
+  rawHtmlBlocks: readonly string[]
+  rawHtmlPlaceholderPattern?: RegExp
+  sourceRawHtmlBlocks: readonly string[]
+}
+
+interface CachedRenderedInstruction {
+  customPlaceholderPattern: RegExp | undefined
+  capabilities: readonly string[]
+  skills: readonly string[]
+  sources: readonly string[]
+  stripped: string
+}
+
+const preparedDocumentCache = new Map<string, PreparedInstructionDocument>()
+const staticRenderCache = new Map<string, CachedRenderedInstruction>()
+const dynamicRenderCache = new Map<string, CachedRenderedInstruction>()
+
+function lruGet<T>(cache: Map<string, T>, key: string): T | undefined {
+  const entry = cache.get(key)
+  if (entry === undefined) return undefined
+  cache.delete(key)
+  cache.set(key, entry)
+  return entry
+}
+
+function lruSet<T>(cache: Map<string, T>, key: string, value: T, limit: number): void {
+  if (cache.has(key)) cache.delete(key)
+  cache.set(key, value)
+  while (cache.size > limit) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) break
+    cache.delete(oldest)
+  }
+}
+
+function serializeCacheValue(value: unknown, seen: Set<object>, budget: { remaining: number }): string | undefined {
+  budget.remaining -= 1
+  if (budget.remaining < 0) return undefined
+  if (value === undefined) return "u"
+  if (value === null) return "n"
+  const type = typeof value
+  if (type === "boolean") return value ? "t" : "f"
+  if (type === "number") {
+    if (!Number.isFinite(value)) return undefined
+    const encoded = Object.is(value, -0) ? "d-0" : `d${String(value)}`
+    budget.remaining -= encoded.length - 1
+    return budget.remaining >= 0 ? encoded : undefined
+  }
+  if (type === "string") {
+    const encoded = `s${JSON.stringify(value)}`
+    budget.remaining -= encoded.length - 1
+    return budget.remaining >= 0 ? encoded : undefined
+  }
+  if (type !== "object") return undefined
+  if (seen.has(value)) return undefined
+  seen.add(value)
+  budget.remaining -= 2
+  if (budget.remaining < 0) return undefined
+  if (isPlainArray(value)) {
+    budget.remaining -= Math.max(0, value.length - 1)
+    if (budget.remaining < value.length) return undefined
+    if (Object.keys(value).length !== value.length) return undefined
+    const parts: string[] = []
+    for (let index = 0; index < value.length; index++) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, index)
+      if (!descriptor || descriptor.get || descriptor.set) return undefined
+      const part = serializeCacheValue(descriptor.value, seen, budget)
+      if (part === undefined) return undefined
+      parts.push(part)
+    }
+    return `a[${parts.join(",")}]`
+  }
+  if (!isPlainRecord(value)) return undefined
+  const keys = Object.keys(value).sort()
+  const entries: string[] = []
+  for (const key of keys) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (!descriptor || descriptor.get || descriptor.set) return undefined
+    const keyPart = JSON.stringify(key)
+    budget.remaining -= keyPart.length + (entries.length ? 2 : 1)
+    if (budget.remaining < 0) return undefined
+    const valPart = serializeCacheValue(descriptor.value, seen, budget)
+    if (valPart === undefined) return undefined
+    entries.push(`${keyPart}:${valPart}`)
+  }
+  return `o{${entries.join(",")}}`
+}
+
+function serializeRenderStateKey(context: Record<string, unknown>, workspace: Record<string, unknown>): string | undefined {
+  const budget = { remaining: maxCacheableStateKeyLength - 1 }
+  const seen = new Set<object>()
+  const contextKey = serializeCacheValue(context, seen, budget)
+  if (contextKey === undefined) return undefined
+  const workspaceKey = serializeCacheValue(workspace, seen, budget)
+  if (workspaceKey === undefined) return undefined
+  return `${contextKey}|${workspaceKey}`
+}
+
+async function prepareInstructionDocument(content: string): Promise<PreparedInstructionDocument> {
+  if (content.length <= maxCacheableContentLength) {
+    const cached = lruGet(preparedDocumentCache, content)
+    if (cached) return cached
+  }
+  const customMatches = content.includes("customInstructions")
+    ? [...content.matchAll(customSlotPattern)].map(match => match[0])
+    : []
+  const customCount = customMatches.length
+  let customPrefix = ""
+  let customMasked = content
+  if (customCount > 0) {
+    customPrefix = `VITEHUBCUSTOMINSTRUCTIONS${crypto.randomUUID().replaceAll("-", "")}`
+    let index = 0
+    customMasked = content.replace(customSlotPattern, () => `${customPrefix}${index++}END`)
+  }
+  const indentedCustomLiterals: string[] = []
+  let indentedCustomPrefix = ""
+  if (customMasked.includes("customInstructions")) {
+    indentedCustomPrefix = `vitehub-indented-custom-${crypto.randomUUID().replaceAll("-", "")}-`
+    customMasked = customMasked.replace(indentedBlockPattern, block => block.replace(indentedCustomLiteralPattern, (match) => {
+      indentedCustomLiterals.push(match)
+      return `${indentedCustomPrefix}${indentedCustomLiterals.length - 1}END`
+    }))
+  }
+  const rawHtmlBlocks: string[] = []
+  let rawHtmlPrefix = ""
+  const sourceRawHtmlBlocks: string[] = []
+  if (content.includes("<")) {
+    rawHtmlPrefix = `vitehub-raw-custom-code-${crypto.randomUUID().replaceAll("-", "")}-`
+    customMasked = customMasked.replace(rawHtmlCodeBlockPattern, (block) => {
+      rawHtmlBlocks.push(block)
+      return `${rawHtmlPrefix}${rawHtmlBlocks.length - 1}END`
+    })
+    for (const blockMatch of content.matchAll(rawHtmlCodeBlockPattern)) {
+      sourceRawHtmlBlocks.push(blockMatch[0])
+    }
+  }
+  const customInCode = new Set<number>()
+  if (customCount > 0) {
+    const customTree = await parseInstructionTemplate(customMasked)
+    for (const index of instructionTokensInCode(customTree.nodes, customPrefix)) customInCode.add(index)
+    for (const index of rawHtmlCodeSlotIndexes(content, customSlotPattern)) customInCode.add(index)
+  }
+  const hasExecutableCustomRef = content.includes("customInstructions") && hasExecutableCustomInstructionReference(content)
+  const coverageMarker = createInstructionCoverageMarker()
+  const marked = await markInstructionCoverage(customMasked, coverageMarker)
+  const prepared: PreparedInstructionDocument = {
+    coverageMarker,
+    customCount,
+    customInCode,
+    customMatches,
+    ...(customCount > 0 ? { customPlaceholderPattern: new RegExp(`${customPrefix}(\\d+)END`, "g") } : {}),
+    hasExecutableCustomRef,
+    indentedCustomLiterals,
+    ...(indentedCustomLiterals.length > 0 ? { indentedCustomPlaceholderPattern: new RegExp(`${indentedCustomPrefix}(\\d+)END`, "g") } : {}),
+    isStatic: !dynamicTemplateSyntaxPattern.test(marked),
+    marked,
+    rawHtmlBlocks,
+    ...(rawHtmlBlocks.length > 0 ? { rawHtmlPlaceholderPattern: new RegExp(`${rawHtmlPrefix}(\\d+)END`, "g") } : {}),
+    sourceRawHtmlBlocks,
+  }
+  if (content.length <= maxCacheableContentLength) {
+    lruSet(preparedDocumentCache, content, prepared, maxPreparedCacheEntries)
+  }
+  return prepared
+}
+
+function applyCoverageSnapshot(target: InstructionCoverage | undefined, snapshot: CachedRenderedInstruction): void {
+  if (!target) return
+  for (const item of snapshot.capabilities) target.capabilities.add(item)
+  for (const item of snapshot.skills) target.skills.add(item)
+  for (const item of snapshot.sources) target.sources.add(item)
+}
+
+function finalizeInstructionDocument(
+  prepared: PreparedInstructionDocument,
+  { customPlaceholderPattern, stripped }: CachedRenderedInstruction,
+  customInstructions: string | undefined,
+  literal: string | undefined,
+): string {
+  const composed = customPlaceholderPattern
+    ? stripped.replace(customPlaceholderPattern, (_match, index: string) =>
+        prepared.customInCode.has(Number(index)) ? prepared.customMatches[Number(index)]! : customInstructions || "")
+    : stripped
+  return literal ? [composed, literal].filter(Boolean).join("\n\n") : composed
+}
 
 export async function composeInstructionDocument(content: string, options: ComposeInstructionDocumentOptions = {}): Promise<string> {
   const context = options.context || {}
   const { customInstructions, ...renderContext } = context
-  const state = { context: renderContext, workspace: options.workspace || {} }
-  const customPattern = /\{\{\{\s*context\.customInstructions\s*\}\}\}/g
-  const customPrefix = `VITEHUBCUSTOMINSTRUCTIONS${crypto.randomUUID().replaceAll("-", "")}`
-  const customMatches = [...content.matchAll(customPattern)]
-  let customCount = 0
-  let customMasked = content.replace(customPattern, () => `${customPrefix}${customCount++}END`)
-  const indentedCustomPrefix = `vitehub-indented-custom-${crypto.randomUUID().replaceAll("-", "")}-`
-  const indentedCustomLiterals: string[] = []
-  customMasked = customMasked.replace(/^(?:(?: {4}|\t)[^\n]*(?:\n|$))+/gm, block => block.replace(/\{\{[\s\S]*?data\.context\.customInstructions[\s\S]*?\}\}|:insert\{[^\n]*data\.context\.customInstructions[^\n]*\}/g, match => {
-    indentedCustomLiterals.push(match)
-    return `${indentedCustomPrefix}${indentedCustomLiterals.length - 1}END`
-  }))
-  const rawHtmlPrefix = `vitehub-raw-custom-code-${crypto.randomUUID().replaceAll("-", "")}-`
-  const rawHtmlBlocks: string[] = []
-  customMasked = customMasked.replace(/<(?:code|pre)\b[^>]*>[\s\S]*?<\/(?:code|pre)\s*>/gi, block => {
-    rawHtmlBlocks.push(block)
-    return `${rawHtmlPrefix}${rawHtmlBlocks.length - 1}END`
-  })
-  const customTree = await parseInstructionTemplate(customMasked)
-  const customInCode = instructionTokensInCode(customTree.nodes, customPrefix)
-  for (const index of rawHtmlCodeSlotIndexes(content, customPattern)) customInCode.add(index)
   if (customInstructions !== undefined && typeof customInstructions !== "string") {
     throw agentDiagnostics.AGENT_CUSTOM_INSTRUCTIONS_NOT_STRING()
   }
-  if (hasExecutableCustomInstructionReference(content)) {
+  const prepared = await prepareInstructionDocument(content)
+  if (prepared.hasExecutableCustomRef) {
     throw agentDiagnostics.AGENT_CUSTOM_INSTRUCTIONS_REFERENCE_INVALID()
   }
-  if (customInstructions && customCount === customInCode.size) {
+  if (customInstructions && prepared.customCount === prepared.customInCode.size) {
     throw agentDiagnostics.AGENT_CUSTOM_INSTRUCTIONS_SLOT_MISSING()
   }
-  const coverageMarker = createInstructionCoverageMarker()
-  const marked = await markInstructionCoverage(customMasked, coverageMarker)
 
+  const workspace = options.workspace || {}
+  const cacheableContent = content.length <= maxCacheableContentLength
+  let dynamicCacheKey: string | undefined
+  if (cacheableContent) {
+    if (prepared.isStatic) {
+      const hit = lruGet(staticRenderCache, content)
+      if (hit) {
+        applyCoverageSnapshot(options.coverage, hit)
+        return finalizeInstructionDocument(prepared, hit, customInstructions, options.literal)
+      }
+    }
+    else {
+      const stateKey = serializeRenderStateKey(renderContext, workspace)
+      if (stateKey !== undefined) {
+        dynamicCacheKey = `${content.length}:${content}\0${stateKey}`
+        const hit = lruGet(dynamicRenderCache, dynamicCacheKey)
+        if (hit) {
+          applyCoverageSnapshot(options.coverage, hit)
+          return finalizeInstructionDocument(prepared, hit, customInstructions, options.literal)
+        }
+      }
+    }
+  }
+
+  const state = { context: renderContext, workspace }
   try {
-    const rendered = await (await instructionMarkdown()).renderMarkdownTemplateInternal(marked, {
+    const rendered = await (await instructionMarkdown()).renderMarkdownTemplateInternal(prepared.marked, {
       data: state,
       validateFragmentPath: path => path.startsWith("context.") || path.startsWith("workspace."),
       validateConditionPath: path => contextConditionPathPattern.test(path),
     })
-    let stripped = await stripMarkedInstructionCoverage(rendered, coverageMarker, options.coverage)
-    stripped = stripped.replace(new RegExp(`${rawHtmlPrefix}(\\d+)END`, "g"), (_match, index: string) => rawHtmlBlocks[Number(index)]!)
-    for (const blockMatch of content.matchAll(/<(?:code|pre)\b[^>]*>[\s\S]*?<\/(?:code|pre)\s*>/gi)) {
-      const block = blockMatch[0]
+    const recorded = createInstructionCoverage()
+    let stripped = await stripMarkedInstructionCoverage(rendered, prepared.coverageMarker, recorded)
+    if (prepared.rawHtmlPlaceholderPattern) {
+      stripped = stripped.replace(prepared.rawHtmlPlaceholderPattern, (_match, index: string) => prepared.rawHtmlBlocks[Number(index)]!)
+    }
+    for (const block of prepared.sourceRawHtmlBlocks) {
       if (stripped.includes(block)) continue
       stripped = stripped.replace(/<(code|pre)([^>]*)>[\s\S]*?<\/\1>/i, block)
     }
-    stripped = stripped.replace(new RegExp(`${indentedCustomPrefix}(\\d+)END`, "g"), (_match, index: string) => indentedCustomLiterals[Number(index)]!)
-    const composed = stripped.replace(new RegExp(`${customPrefix}(\\d+)END`, "g"), (_match, index: string) =>
-      customInCode.has(Number(index)) ? customMatches[Number(index)]![0] : customInstructions || "")
-    return options.literal ? [composed, options.literal].filter(Boolean).join("\n\n") : composed
+    if (prepared.indentedCustomPlaceholderPattern) {
+      stripped = stripped.replace(prepared.indentedCustomPlaceholderPattern, (_match, index: string) => prepared.indentedCustomLiterals[Number(index)]!)
+    }
+    const snapshot: CachedRenderedInstruction = {
+      capabilities: [...recorded.capabilities],
+      customPlaceholderPattern: prepared.customPlaceholderPattern,
+      skills: [...recorded.skills],
+      sources: [...recorded.sources],
+      stripped,
+    }
+    if (cacheableContent) {
+      if (prepared.isStatic) lruSet(staticRenderCache, content, snapshot, maxRenderedCacheEntries)
+      else if (dynamicCacheKey !== undefined) lruSet(dynamicRenderCache, dynamicCacheKey, snapshot, maxRenderedCacheEntries)
+    }
+    applyCoverageSnapshot(options.coverage, snapshot)
+    return finalizeInstructionDocument(prepared, snapshot, customInstructions, options.literal)
   }
   catch (error) {
     rethrowInstructionCompositionError(error)
@@ -190,6 +417,9 @@ export async function fillInstructionSlot(template: string, content: string): Pr
   const prefix = `VITEHUBINSTRUCTIONSLOT${crypto.randomUUID().replaceAll("-", "")}`
   let count = 0
   const masked = template.replace(pattern, () => `${prefix}${count++}END`)
+  if (count === 0) {
+    throw agentDiagnostics.AGENT_INSTRUCTION_SLOT_INVALID()
+  }
   const tree = await parseInstructionTemplate(masked)
   const inCode = instructionTokensInCode(tree.nodes, prefix)
   if (count - inCode.size !== 1) {
@@ -221,6 +451,9 @@ async function instructionDirectiveAttributes(
   fence: string,
   tag: "capability" | "skill" | "source",
 ): Promise<Record<string, unknown>> {
+  if (simpleDirectiveNoAttrsPattern.test(line)) return {}
+  const simple = simpleDirectiveAttrPattern.exec(line)
+  if (simple) return { [simple[1]!]: simple[2] ?? simple[3] ?? simple[4]! }
   const tree = await parseInstructionMarkdown(`${line}\nvalue\n${fence}`)
   const node = tree.nodes.find(node => isElement(node) && node[0] === tag)
   return node && isElement(node) ? node[1] : {}

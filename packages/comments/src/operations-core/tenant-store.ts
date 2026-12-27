@@ -34,6 +34,9 @@ export function tenantCommentsStore(store: CommentsStore, options: TenantComment
     async getById(id) {
       return visible(await store.getById(id))
     },
+    async getByIds(ids) {
+      return (await store.getByIds(ids)).filter(owned).map(shown)
+    },
     async getByNumber(scope, n) {
       return scope === tenantScope ? visible(await store.getByNumber(tenant, n)) : null
     },
@@ -43,8 +46,9 @@ export function tenantCommentsStore(store: CommentsStore, options: TenantComment
     async getByMessage(messageId) {
       return visible(await store.getByMessage(messageId))
     },
-    async getByAttachment(key, cursor) {
-      const found = await store.getByAttachment(key, cursor)
+    async getByAttachment(key, cursor, scope) {
+      if (scope !== undefined && scope !== tenantScope) return { threads: [] }
+      const found = await store.getByAttachment(key, cursor, tenant)
       return { ...found, threads: found.threads.filter(owned).map(shown) }
     },
     async createThread(input) {
@@ -79,11 +83,13 @@ export function tenantCommentsStore(store: CommentsStore, options: TenantComment
     async deleteUser() {
       throw commentsErrorDiagnostics.COMMENTS_TENANT_DELETE_USER()
     },
-    async knownUsers(query, limit, canRead) {
-      return store.knownUsers(query, limit, canReadOwned(canRead))
+    async knownUsers(query, limit, canRead, scope) {
+      if (scope !== undefined && scope !== tenantScope) return []
+      return store.knownUsers(query, limit, canReadOwned(canRead), tenant)
     },
-    async knownUsersByIds(ids, canRead) {
-      return store.knownUsersByIds(ids, canReadOwned(canRead))
+    async knownUsersByIds(ids, canRead, scope) {
+      if (scope !== undefined && scope !== tenantScope) return []
+      return store.knownUsersByIds(ids, canReadOwned(canRead), tenant)
     },
   }
 }
