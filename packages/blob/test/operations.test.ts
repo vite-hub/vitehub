@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { operationRpcStatus } from "../../internal/test-utils/operation-rpc.ts"
 import { blob } from "../src/index.ts"
-import { blobOperations } from "../src/operations.ts"
+import { blobOperations, createStandaloneOperationHandler } from "../src/operations.ts"
 import { blobDevMaximumUploadBytes } from "../src/results.ts"
 import { listBlobDevStores } from "../src/runtime/operations.ts"
 import { setBlobRuntimeConfig, setBlobRuntimeStorage } from "../src/runtime/state.ts"
@@ -299,6 +299,18 @@ describe("blob operations", () => {
     setBlobRuntimeConfig(false)
     await expect(run({ operation: "list" })).resolves.toMatchObject({ body: { error: { code: "BLOB_DISABLED", fix: expect.stringContaining("`vitehub()`") } }, status: 409 })
     await expect(run({ operation: "delete", pathnames: ["a.txt"] })).resolves.toMatchObject({ body: { error: { code: "BLOB_DISABLED" } }, status: 409 })
+  })
+
+  it("accepts 100 long pathnames over HTTP beyond the default 64 KiB limit", async () => {
+    const handler = createStandaloneOperationHandler([{ operations: blobOperations, plugin: "blob" }], "/project")
+    const pathnames = Array.from({ length: 100 }, (_, index) => `${"directory/".repeat(70)}${index}.txt`)
+    const request = Object.assign(new Request("http://localhost/_vitehub/rpc/blob.delete", {
+      body: JSON.stringify({ pathnames }),
+      headers: { "content-type": "application/json", "x-vitehub-console": "1" },
+      method: "POST",
+    }), { ip: "127.0.0.1" })
+    const response = await handler.fetch(request)
+    expect(await response.json()).toMatchObject({ ok: true, output: { processed: 100, pathnames } })
   })
 
   it("deletes multiple blobs in one batch and validates input, reserved paths, and store scope", async () => {

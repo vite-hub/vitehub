@@ -87,6 +87,7 @@ const deleteInput = v.pipe(
 const deleteBlob = defineBlobOperation<{ pathname?: string, pathnames?: string[], store?: string }, BlobDevDeleteResult | BlobDevBatchDeleteResult>({
   cli: { positional: ["pathname"] },
   description: "Delete one blob, or up to 100 blobs with `pathnames`.",
+  http: { maxBytes: 1_024 * 1_024 },
   input: deleteInput,
   kind: "destructive",
   mcp: { catalog: true },
