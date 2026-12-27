@@ -238,15 +238,38 @@ export function realtimeStatusFingerprint(document: Y.Doc): string {
 
 /** Whether `document` already contains every insertion and deletion in `state`. */
 export function containsRealtimeState(document: Y.Doc, state: Uint8Array): boolean {
-  const candidate = new Y.Doc({ gc: false })
-  try {
-    Y.applyUpdate(candidate, Y.encodeStateAsUpdate(document))
-    const before = Y.snapshot(candidate)
-    Y.applyUpdate(candidate, state)
-    if (candidate.store.pendingStructs || candidate.store.pendingDs) return false
-    return Y.equalSnapshots(before, Y.snapshot(candidate))
+  const { store } = document
+  if (store.pendingStructs || store.pendingDs) {
+    const candidate = new Y.Doc({ gc: false })
+    try {
+      Y.applyUpdate(candidate, Y.encodeStateAsUpdate(document))
+      const before = Y.snapshot(candidate)
+      Y.applyUpdate(candidate, state)
+      if (candidate.store.pendingStructs || candidate.store.pendingDs) return false
+      return Y.equalSnapshots(before, Y.snapshot(candidate))
+    }
+    finally {
+      candidate.destroy()
+    }
   }
-  finally {
-    candidate.destroy()
+  const { structs, ds } = Y.decodeUpdate(state)
+  for (const struct of structs) {
+    if (struct instanceof Y.Skip) continue
+    if (struct.id.clock + struct.length > Y.getState(store, struct.id.client)) return false
   }
+  for (const [client, list] of ds.clients) {
+    const known = Y.getState(store, client)
+    const clientStructs = store.clients.get(client)
+    for (const { clock, len } of list) {
+      if (len === 0) continue
+      if (clock + len > known || !clientStructs) return false
+      const stop = clock + len
+      for (let index = Y.findIndexSS(clientStructs, clock); index < clientStructs.length; index++) {
+        const current = clientStructs[index]!
+        if (current.id.clock >= stop) break
+        if (!current.deleted) return false
+      }
+    }
+  }
+  return true
 }

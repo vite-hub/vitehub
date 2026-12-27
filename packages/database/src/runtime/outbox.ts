@@ -13,7 +13,7 @@
  */
 import { sql } from "drizzle-orm"
 
-import { afterBatchCommit, afterCommit, openTransactionRoot, schemaDatabaseKey, transactionDatabase } from "./after-commit.ts"
+import { afterBatchCommit, afterCommit, openTransactionRoot, schemaDatabase, transactionDatabase } from "./after-commit.ts"
 import { chunkParameters } from "./chunk-parameters.ts"
 import { queryRows } from "./idempotency.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
@@ -152,12 +152,6 @@ export const defaultOutboxMaxAttempts = 10
 
 const ready = new WeakSet<object>()
 
-function schemaDatabase(db: IdempotencyDatabase): object {
-  const instance = transactionDatabase(db)
-  const binding: unknown = Reflect.get(instance, schemaDatabaseKey)
-  return typeof binding === "object" && binding !== null ? binding : instance
-}
-
 function isPostgres(db: IdempotencyDatabase): db is { execute(query: SQL): PromiseLike<unknown> } {
   return typeof db.execute === "function"
 }
@@ -168,6 +162,7 @@ function createStatements(db: IdempotencyDatabase): SQL[] {
     sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, topic TEXT NOT NULL, idempotency_key TEXT NOT NULL, payload TEXT NOT NULL, options TEXT, state TEXT NOT NULL, attempts INTEGER NOT NULL, next_attempt_at ${time} NOT NULL, claimed_until ${time}, last_error TEXT, created_at ${time} NOT NULL, sent_at ${time})`,
     sql`CREATE UNIQUE INDEX IF NOT EXISTS vitehub_outbox_topic_key ON ${table} (topic, idempotency_key)`,
     sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_due ON ${table} (state, next_attempt_at)`,
+    sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_state_sent_at ON ${table} (state, sent_at)`,
   ]
 }
 
@@ -190,11 +185,12 @@ async function createTable(db: IdempotencyDatabase): Promise<void> {
   ready.add(identity)
 }
 
-async function createTableInTransaction(tx: IdempotencyDatabase, root: object): Promise<void> {
-  if (ready.has(root)) return
+async function createTableInTransaction(tx: IdempotencyDatabase, db: IdempotencyDatabase): Promise<void> {
+  const identity = schemaDatabase(db)
+  if (ready.has(identity)) return
   if (isPostgres(tx)) await queryRows(tx, sql`SELECT pg_advisory_xact_lock(hashtext(${outboxTable}))`)
   for (const statement of createStatements(tx)) await queryRows(tx, statement)
-  afterCommit(tx, () => ready.add(root))
+  afterCommit(tx, () => ready.add(identity))
 }
 
 function toNumber(value: unknown): number {
@@ -297,7 +293,7 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       const root = openTransactionRoot(tx)
       if (root !== transactionDatabase(db)) throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_WRONG_DATABASE()
       const executor = asDatabase(tx)
-      await createTableInTransaction(executor, root)
+      await createTableInTransaction(executor, db)
       const insert = async () => (await queryRows(executor, sql`${insertStatement(id, message, createdAt, requires)} RETURNING id`)).length > 0
       if (!await insert()) {
         const [existing] = await queryRows(executor, sql`SELECT id, options, state FROM ${table} WHERE topic = ${message.topic} AND idempotency_key = ${message.idempotencyKey ?? id}`)
@@ -430,7 +426,7 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
         expiredIds.push(String(row.id))
       }
       let pruned = plain.length
-      for (const chunk of chunkParameters(expiredIds)) {
+      for (const chunk of chunkParameters(expiredIds, { limit: isPostgres(db) ? 1000 : 100 })) {
         const placeholders = sql.join(chunk.map(id => sql`${id}`), sql`, `)
         pruned += (await query(sql`DELETE FROM ${table} WHERE id IN (${placeholders}) AND state = 'sent' RETURNING id`)).length
       }

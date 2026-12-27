@@ -744,4 +744,73 @@ describe("Cloudflare Sandbox Durable Object", () => {
     expect(parseDuration("250ms")).toBe(250);
     expect(() => parseDuration("soon")).toThrow("Invalid Cloudflare sleepAfter");
   });
+
+  it("evicts old finished processes by count, retained bytes, and retention ttl", async () => {
+    vi.useFakeTimers();
+    const { objects, runtime } = setup();
+    await openSession({ runtime });
+    const object = objects.get("Task-1")!;
+
+    const ids: string[] = [];
+    for (let index = 0; index < 24; index++) {
+      const command = await object.startProcess(`short-${index}`);
+      await command.waitForExit();
+      ids.push(command.id);
+    }
+    await vi.advanceTimersByTimeAsync(0);
+
+    await expect(object.streamProcessLogs(ids[0]!)).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_PROCESS_NOT_FOUND" });
+    await expect(object.streamProcessLogs(ids[7]!)).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_PROCESS_NOT_FOUND" });
+    const newest = await object.streamProcessLogs(ids.at(-1)!);
+    await expect(new Response(newest).text()).resolves.toContain("short-23");
+    await expect(object.streamProcessLogs(ids.at(-1)!)).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_PROCESS_NOT_FOUND" });
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect(object.streamProcessLogs(ids.at(-2)!)).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_PROCESS_NOT_FOUND" });
+  });
+
+  it("evicts finished processes when buffered output exceeds the 16 MiB retention budget", async () => {
+    const encoder = new TextEncoder();
+    const payload = encoder.encode("x".repeat(4 * 1024 * 1024));
+    const { container, objects, runtime } = setup();
+    await openSession({ runtime });
+    const object = objects.get("Task-1")!;
+    container.exec = async () => ({
+      exitCode: Promise.resolve(0),
+      stderr: new ReadableStream({ start(controller) { controller.close(); } }),
+      stdin: null,
+      stdout: new ReadableStream({
+        start(controller) {
+          controller.enqueue(payload);
+          controller.close();
+        },
+      }),
+      kill() {},
+      async output() {
+        return { exitCode: 0, stderr: new ArrayBuffer(0), stdout: new ArrayBuffer(0) };
+      },
+    });
+
+    const ids: string[] = [];
+    for (let index = 0; index < 5; index++) {
+      const command = await object.startProcess(`big-${index}`);
+      await command.waitForExit();
+      ids.push(command.id);
+    }
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    let retained = 0;
+    for (const id of ids) {
+      const outcome = await object.streamProcessLogs(id).then(
+        async (stream) => {
+          await stream.cancel();
+          return "retained";
+        },
+        (error: unknown) => (error && typeof error === "object" && "code" in error ? String(error.code) : String(error)),
+      );
+      if (outcome === "retained") retained++;
+      else expect(outcome).toBe("SANDBOX_CLOUDFLARE_PROCESS_NOT_FOUND");
+    }
+    expect(retained).toBeLessThanOrEqual(2);
+  });
 });

@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, lt, max, ne, sql } from "drizzle-orm"
+import { and, asc, eq, gt, lt, max, sql } from "drizzle-orm"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { standardIssuePath } from "@vite-hub/internal/standard-schema"
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
@@ -312,6 +312,12 @@ function pullPart(scoped: Scoped, held: Held): Part<SyncPullResponse | undefined
   if (held.paged && held.after !== undefined) return snapshotPagePart(scoped, cursor, held.after)
   const keyColumn = column(scoped.table, key)
   const where = scopeSql(scoped.table, scope.values)
+  const window = db.select({ seq: syncChanges.seq, key: syncChanges.key, op: syncChanges.op })
+    .from(syncChanges)
+    .where(and(eq(syncChanges.tableName, name), gt(syncChanges.seq, cursor)))
+    .orderBy(asc(syncChanges.seq))
+    .limit(pageSize)
+    .as("vitehub_sync_page")
   return part([
     floorQuery(db, name),
     headQuery(db, name),
@@ -321,12 +327,11 @@ function pullPart(scoped: Scoped, held: Held): Part<SyncPullResponse | undefined
       .where(and(eq(syncChanges.tableName, name), gt(syncChanges.seq, cursor)))
       .orderBy(asc(syncChanges.seq))
       .limit(pageSize + 1),
-    db.select({ row: rowColumns(scoped.table), seq: sql<number>`${syncChanges.seq}`.as("vitehub_sync_seq") })
-      .from(table)
-      .innerJoin(syncChanges, and(eq(syncChanges.tableName, name), eq(syncChanges.key, keyColumn)))
-      .where(and(gt(syncChanges.seq, cursor), eq(syncChanges.op, "put"), where))
-      .orderBy(asc(syncChanges.seq))
-      .limit(pageSize),
+    db.select({ row: rowColumns(scoped.table), seq: sql<number>`${window.seq}`.as("vitehub_sync_seq") })
+      .from(window)
+      .innerJoin(table, eq(keyColumn, window.key))
+      .where(and(eq(window.op, "put"), where))
+      .orderBy(asc(window.seq)),
   ], ([state, last, page, puts]) => {
     const lowest = state[0]?.floor ?? 0
     const highest = Math.max(last[0]?.seq ?? 0, lowest)
@@ -799,7 +804,7 @@ async function compact(scoped: Scoped): Promise<void> {
   const { db, name, now } = scoped
   spend(scoped)
   const table = scoped.table.name
-  const removable = and(eq(syncChanges.tableName, table), ne(syncChanges.op, "put"), lt(syncChanges.createdAt, now - exitRetention))
+  const removable = and(eq(syncChanges.tableName, table), sql`${syncChanges.op} <> 'put'`, lt(syncChanges.createdAt, now - exitRetention))
   await db.batch([
     db.delete(syncMutations).where(and(eq(syncMutations.name, name), lt(syncMutations.createdAt, now - mutationRetention))),
     db.run(sql`INSERT INTO ${syncState} (${sql.identifier("table_name")}, ${sql.identifier("floor")}) SELECT ${table}, max(${syncChanges.seq}) FROM ${syncChanges} WHERE ${removable} GROUP BY ${syncChanges.tableName} ON CONFLICT (${sql.identifier("table_name")}) DO UPDATE SET ${sql.identifier("floor")} = max(${sql.identifier("floor")}, excluded.${sql.identifier("floor")})`),

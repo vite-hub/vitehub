@@ -218,6 +218,7 @@ function journalSchema(table: string) {
       `CREATE INDEX IF NOT EXISTS ${table}_status_sequence ON ${table} (status, sequence DESC)`,
       `CREATE INDEX IF NOT EXISTS ${table}_status_updated_at ON ${table} (status, updated_at)`,
       `CREATE INDEX IF NOT EXISTS ${table}_agent_name_sequence ON ${table} (agent_name, sequence DESC)`,
+      `CREATE INDEX IF NOT EXISTS ${table}_conversation ON ${table} (json_extract(summary, '$.origin'), json_extract(summary, '$.threadId'), agent_name, sequence DESC) WHERE json_extract(summary, '$.threadId') IS NOT NULL`,
       `CREATE INDEX IF NOT EXISTS ${table}_stale_search_v${searchVersion}
         ON ${table} (sequence) WHERE search IS NULL OR search_version < ${searchVersion}`,
       `CREATE INDEX IF NOT EXISTS ${table}_agent_name_capability_ids

@@ -38,5 +38,5 @@ export function localConsolePage(path: string): ConsoleRoute | undefined {
     return new Response(head ? null : html.replaceAll("/_vitehub/console/assets/", base + "assets/"), {
       headers: sitePageHeaders,
     })
-  }, { anySection: true }))
+  }, { anySection: true, runtime: "none" }))
 }

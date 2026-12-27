@@ -134,6 +134,13 @@ function toError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause));
 }
 
+async function finishBatch(operations: Promise<unknown>[]): Promise<void> {
+  const results = await Promise.allSettled(operations);
+  for (const result of results) {
+    if (result.status === "rejected") throw result.reason;
+  }
+}
+
 function parentDirectory(path: string): string | undefined {
   const index = path.lastIndexOf("/");
   return index > 0 ? path.slice(0, index) : undefined;
@@ -214,7 +221,7 @@ export function useWebContainer(options: UseWebContainerOptions): UseWebContaine
     }, 32);
   }
 
-  let written: WebContainerFiles = {};
+  let written = new Map<string, string>();
   let writes: Promise<void> = Promise.resolve();
   let booting: Promise<void> | undefined;
   let devRun: WebContainerRun | undefined;
@@ -228,26 +235,55 @@ export function useWebContainer(options: UseWebContainerOptions): UseWebContaine
       const target = fs.value;
       if (!target) return;
       const current = files.value;
+      const currentPaths = new Set(Object.keys(current));
+      const toRemove: string[] = [];
       const conflictingDirectories = new Set<string>();
-      for (const path of Object.keys(written)) {
-        if (Object.hasOwn(current, path)) continue;
-        await target.rm(path, { force: true });
-        delete written[path];
-        let directory = parentDirectory(path);
-        while (directory) {
-          if (Object.keys(current).some(file => directory === file || directory?.startsWith(`${file}/`))) conflictingDirectories.add(directory);
-          directory = parentDirectory(directory);
+      for (const path of written.keys()) {
+        if (currentPaths.has(path)) continue;
+        toRemove.push(path);
+        let conflicts = false;
+        for (const directory of ancestorPaths(path)) {
+          if (currentPaths.has(directory)) conflicts = true;
+          if (conflicts) conflictingDirectories.add(directory);
         }
       }
-      for (const directory of [...conflictingDirectories].sort((a, b) => b.length - a.length)) {
-        await target.rm(directory, { force: true });
+      if (toRemove.length) {
+        await finishBatch(toRemove.map(async (path) => {
+          await target.rm(path, { force: true });
+          written.delete(path);
+        }));
       }
+      if (conflictingDirectories.size) {
+        const byDepth = new Map<number, string[]>();
+        for (const directory of conflictingDirectories) {
+          const depth = directory.split("/").length;
+          let level = byDepth.get(depth);
+          if (!level) {
+            level = [];
+            byDepth.set(depth, level);
+          }
+          level.push(directory);
+        }
+        for (const depth of [...byDepth.keys()].sort((a, b) => b - a)) {
+          await finishBatch(byDepth.get(depth)!.map(directory => target.rm(directory, { force: true })));
+        }
+      }
+      const toWrite: Array<[string, string]> = [];
+      const directories = new Set<string>();
       for (const [path, contents] of Object.entries(current)) {
-        if (written[path] === contents) continue;
+        if (written.get(path) === contents) continue;
+        toWrite.push([path, contents]);
         const directory = parentDirectory(path);
-        if (directory) await target.mkdir(directory, { recursive: true });
-        await target.writeFile(path, contents);
-        written[path] = contents;
+        if (directory) directories.add(directory);
+      }
+      if (directories.size) {
+        await finishBatch([...directories].map(directory => target.mkdir(directory, { recursive: true })));
+      }
+      if (toWrite.length) {
+        await finishBatch(toWrite.map(async ([path, contents]) => {
+          await target.writeFile(path, contents);
+          written.set(path, contents);
+        }));
       }
     }).catch((cause: unknown) => {
       appendLog(`\r\nCould not write the files: ${toError(cause).message}\r\n`);
@@ -343,10 +379,11 @@ export function useWebContainer(options: UseWebContainerOptions): UseWebContaine
     failure.value = undefined;
     steps.value = [];
     booting = (async () => {
-      written = { ...files.value };
+      const initialFiles = { ...files.value };
+      written = new Map(Object.entries(initialFiles));
       try {
         const target = await bootWebContainer({
-          files: { ...options.assets, ...written },
+          files: { ...options.assets, ...initialFiles },
           snapshot: typeof options.snapshot === "function" ? options.snapshot() : options.snapshot,
           port: options.port,
           previewScript: options.previewScript,

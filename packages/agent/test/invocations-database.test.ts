@@ -2,8 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { SQLiteDialect } from "drizzle-orm/sqlite-core"
 import { Miniflare } from "miniflare"
 
-import { d1AgentInvocationSchema } from "../src/invocations/d1.ts"
-
 const useDatabase = vi.fn()
 vi.mock("@vite-hub/database", () => ({ useDatabase }))
 
@@ -70,9 +68,10 @@ describe("createDatabaseAgentInvocationStore", () => {
     const { createDatabaseAgentInvocationStore } = await import("../src/invocations/database.ts")
     const store = createDatabaseAgentInvocationStore({ database: "journal", maxAge: false, maxRecords: false })
 
-    const schema = d1AgentInvocationSchema()
     await expect(store.create(input)).resolves.toMatchObject({ created: true, record: { id: input.id, cursor: "1" } })
     expect(useDatabase).toHaveBeenCalledWith("journal")
+    const { d1AgentInvocationSchema } = await import("../src/invocations/d1.ts")
+    const schema = d1AgentInvocationSchema()
     expect(queries).toHaveLength(schema.length + 3)
     expect(queries[0]).toBe(probe)
     expect(queries.slice(1, 1 + schema.length)).toEqual(schema)

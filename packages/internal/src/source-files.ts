@@ -21,6 +21,14 @@ interface SourceFileEntry {
   readonly path: string
 }
 
+interface DirEntry {
+  readonly files: readonly SourceFileEntry[] | undefined
+  readonly hasGit: boolean | undefined
+  readonly signature: string
+  readonly subdirs: readonly string[]
+  readonly trusted: boolean
+}
+
 interface TreeEntry {
   readonly directories: ReadonlyMap<string, string>
   readonly files: readonly SourceFileEntry[]
@@ -39,22 +47,23 @@ interface DerivedEntry {
 
 interface SourceFilesStore {
   readonly derived: Map<string, readonly DerivedEntry[]>
+  readonly dirs: Map<string, DirEntry>
   readonly texts: Map<string, TextEntry>
   readonly trees: Map<string, TreeEntry>
 }
 
-const storeKey = Symbol.for("vite-hub.source-files.v1")
+const storeKey = Symbol.for("vite-hub.source-files.v2")
 
 function store(): SourceFilesStore {
   const existing: unknown = Reflect.get(globalThis, storeKey)
   if (isStore(existing)) return existing
-  const created: SourceFilesStore = { derived: new Map(), texts: new Map(), trees: new Map() }
+  const created: SourceFilesStore = { derived: new Map(), dirs: new Map(), texts: new Map(), trees: new Map() }
   Reflect.set(globalThis, storeKey, created)
   return created
 }
 
 function isStore(value: unknown): value is SourceFilesStore {
-  return typeof value === "object" && value !== null && "texts" in value && "trees" in value && "derived" in value
+  return typeof value === "object" && value !== null && "texts" in value && "trees" in value && "dirs" in value && "derived" in value
 }
 
 export function fileErrorCode(error: unknown): unknown {
@@ -91,21 +100,77 @@ function readDirEntries(root: string): Dirent[] {
   }
 }
 
-function walkTree(root: string, directories: Map<string, string>, files: SourceFileEntry[], nested = false): boolean {
+function walkTree(
+  root: string,
+  dirs: Map<string, DirEntry>,
+  directories: Map<string, string>,
+  files: SourceFileEntry[],
+  nested = false,
+): boolean {
   const before = statOrMissing(root)
-  let trusted = before !== undefined && isSettled(before)
-  if (before) directories.set(root, signature(before))
-  if (nested && existsSync(resolve(root, ".git"))) return trusted
+  if (!before) {
+    dirs.delete(root)
+    return false
+  }
+  const currentSignature = signature(before)
+  directories.set(root, currentSignature)
+  const cached = dirs.get(root)
+  if (
+    cached
+    && cached.trusted
+    && cached.signature === currentSignature
+    && (!nested || cached.hasGit !== undefined)
+    && (nested || cached.files !== undefined)
+  ) {
+    if (nested && cached.hasGit) return true
+    if (cached.files) for (const file of cached.files) files.push(file)
+    let allTrusted = true
+    for (const subdir of cached.subdirs) {
+      if (!walkTree(subdir, dirs, directories, files, true)) allTrusted = false
+    }
+    return allTrusted
+  }
+
+  const dirTrusted = isSettled(before)
+  const hasGit = nested ? existsSync(resolve(root, ".git")) : undefined
+  if (hasGit) {
+    if (dirTrusted) dirs.set(root, { files: undefined, hasGit: true, signature: currentSignature, subdirs: [], trusted: true })
+    else if (cached) dirs.delete(root)
+    return dirTrusted
+  }
+
+  if (dirTrusted) {
+    const subdirs: string[] = []
+    const dirFiles: SourceFileEntry[] = []
+    for (const entry of readDirEntries(root)) {
+      const path = resolve(root, entry.name)
+      if (entry.isDirectory() && !entry.isSymbolicLink()) {
+        if (entry.name.startsWith(".") || ignoredDirs.has(entry.name)) continue
+        subdirs.push(path)
+        continue
+      }
+      if (entry.isFile()) dirFiles.push({ hidden: entry.name.startsWith("."), name: entry.name, path })
+    }
+    dirs.set(root, { files: dirFiles, hasGit, signature: currentSignature, subdirs, trusted: true })
+    for (const file of dirFiles) files.push(file)
+    let allTrusted = true
+    for (const subdir of subdirs) {
+      if (!walkTree(subdir, dirs, directories, files, true)) allTrusted = false
+    }
+    return allTrusted
+  }
+
+  if (cached) dirs.delete(root)
   for (const entry of readDirEntries(root)) {
     const path = resolve(root, entry.name)
     if (entry.isDirectory() && !entry.isSymbolicLink()) {
       if (entry.name.startsWith(".") || ignoredDirs.has(entry.name)) continue
-      if (!walkTree(path, directories, files, true)) trusted = false
+      walkTree(path, dirs, directories, files, true)
       continue
     }
     if (entry.isFile()) files.push({ hidden: entry.name.startsWith("."), name: entry.name, path })
   }
-  return trusted
+  return false
 }
 
 function isCurrent(tree: TreeEntry): boolean {
@@ -117,12 +182,12 @@ function isCurrent(tree: TreeEntry): boolean {
 }
 
 function sourceTree(root: string): TreeEntry {
-  const trees = store().trees
+  const { dirs, trees } = store()
   const cached = trees.get(root)
   if (cached && isCurrent(cached)) return cached
   const directories = new Map<string, string>()
   const files: SourceFileEntry[] = []
-  const trusted = walkTree(root, directories, files)
+  const trusted = walkTree(root, dirs, directories, files)
   files.sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0)
   const tree = { directories, files }
   if (trusted) trees.set(root, tree)

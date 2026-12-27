@@ -219,6 +219,46 @@ describe("history.deleteRef() on the Blob + Database Store", () => {
     expect(await store().history.deleteRef!({ ref: "old" })).toBe(false)
     expect(await objectCount(blob)).toBe(0)
   })
+
+  it("batches unused object deletes in chunks of 100 without per-object head probes", async () => {
+    const { blob, database } = await historyDatabase()
+    const store = createBlobDatabaseWorkspaceStore({ blob, database, workspace: "batch-gc" })
+    const files: Record<string, { path: string, content: string }> = {}
+    for (let index = 0; index < 205; index++) {
+      files[`item-${index}.txt`] = { path: `item-${index}.txt`, content: `payload-${index}` }
+    }
+    await store.history.commit({ ref: "run-batch", ifHead: null, files })
+
+    const headSpy = vi.spyOn(blob, "head")
+    const deleteSpy = vi.spyOn(blob, "delete")
+
+    expect(await store.history.deleteRef!({ ref: "run-batch" })).toBe(true)
+    expect(headSpy).not.toHaveBeenCalled()
+    expect(deleteSpy).toHaveBeenCalledTimes(3)
+    expect(deleteSpy.mock.calls.map(([keys]) => Array.isArray(keys) ? keys.length : 1)).toEqual([100, 100, 5])
+    expect(await objectCount(blob)).toBe(0)
+  })
+
+  it("drops marked objects when batched blob.delete returns BLOB_NOT_FOUND", async () => {
+    const { blob, database } = await historyDatabase()
+    const store = createBlobDatabaseWorkspaceStore({ blob, database, workspace: "batch-missing" })
+    await store.history.commit({
+      ref: "run-missing",
+      ifHead: null,
+      files: {
+        "a.txt": { path: "a.txt", content: "alpha" },
+        "b.txt": { path: "b.txt", content: "beta" },
+      },
+    })
+    const deleteSpy = vi.spyOn(blob, "delete").mockResolvedValueOnce([blobError("BLOB_NOT_FOUND", "delete", "gone"), undefined])
+
+    expect(await store.history.deleteRef!({ ref: "run-missing" })).toBe(true)
+    expect(deleteSpy).toHaveBeenCalledTimes(1)
+    deleteSpy.mockRestore()
+    const retryDeleteSpy = vi.spyOn(blob, "delete")
+    expect(await store.history.deleteRef!({ ref: "run-missing" })).toBe(false)
+    expect(retryDeleteSpy).not.toHaveBeenCalled()
+  })
 })
 
 describe("history.deleteRef() on the GitHub Store", () => {

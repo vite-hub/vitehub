@@ -69,11 +69,13 @@ interface AppResource {
 }
 
 const discovered = new Map<string, { at: number, resource: AppResource | undefined }>()
+const discovering = new Map<string, Promise<AppResource | undefined>>()
 const connectionRuntimes = new Map<string, ConnectionRuntime>()
 const completingAuthorizations = new Set<string>()
 
 const pendingLifetimeMs = 10 * 60_000
 const discoveryLifetimeMs = 60_000
+const maximumDiscoveredOrigins = 256
 const requestTimeoutMs = 30_000
 const callTimeoutMs = 120_000
 const maximumConnections = 20
@@ -491,9 +493,7 @@ async function withConnection<T>(scope: ConsoleMcpScope, id: string, change: (co
   })
 }
 
-async function discoverAppResource(origin: string, scope: ConsoleMcpScope): Promise<AppResource | undefined> {
-  const cached = discovered.get(origin)
-  if (cached && Date.now() - cached.at < discoveryLifetimeMs) return cached.resource
+async function probeAppResource(origin: string, scope: ConsoleMcpScope): Promise<AppResource | undefined> {
   let resource: AppResource | undefined
   const response = await withTimeout(5_000, scope)(`${origin}/.well-known/oauth-protected-resource`, { headers: { accept: "application/json" } }).catch(() => undefined)
   const metadata: unknown = response?.ok ? await response.json().catch(() => undefined) : undefined
@@ -507,8 +507,34 @@ async function discoverAppResource(origin: string, scope: ConsoleMcpScope): Prom
       resource = { url: url.href, ...(authorizationServer ? { authorizationServer } : {}), ...(name ? { name } : {}) }
     }
   }
-  discovered.set(origin, { at: Date.now(), resource })
   return resource
+}
+
+async function discoverAppResource(origin: string, scope: ConsoleMcpScope): Promise<AppResource | undefined> {
+  const cached = discovered.get(origin)
+  if (cached && Date.now() - cached.at < discoveryLifetimeMs) {
+    discovered.delete(origin)
+    discovered.set(origin, cached)
+    return cached.resource
+  }
+  const inflightKey = `${scope.allowPrivate ? "1" : "0"}\0${origin}`
+  const inflight = discovering.get(inflightKey)
+  if (inflight) return inflight
+  const probe = probeAppResource(origin, scope).then((resource) => {
+    if (discovering.get(inflightKey) === probe) {
+      discovered.delete(origin)
+      if (discovered.size >= maximumDiscoveredOrigins) {
+        const oldest = discovered.keys().next().value
+        if (oldest !== undefined) discovered.delete(oldest)
+      }
+      discovered.set(origin, { at: Date.now(), resource })
+    }
+    return resource
+  }).finally(() => {
+    if (discovering.get(inflightKey) === probe) discovering.delete(inflightKey)
+  })
+  discovering.set(inflightKey, probe)
+  return probe
 }
 
 function candidateOf(app: ConsoleMcpApp, resource: AppResource): ConsoleMcpCandidate {
@@ -537,9 +563,12 @@ async function discoverOriginServer(scope: ConsoleMcpScope, origin: string): Pro
  * only the server of the app on that origin, and the connections to it: the project page of that app reads this.
  */
 export async function listConsoleMcp(scope: ConsoleMcpScope, input: { origin?: string | undefined } = {}): Promise<ConsoleMcpOverview> {
-  const connections = (await owned(scope)).map(describe)
-  if (input.origin === undefined) return { connections, servers: await discoverAppServers(scope) }
-  const servers = await discoverOriginServer(scope, input.origin)
+  const [ownedConnections, servers] = await Promise.all([
+    owned(scope),
+    input.origin === undefined ? discoverAppServers(scope) : discoverOriginServer(scope, input.origin),
+  ])
+  const connections = ownedConnections.map(describe)
+  if (input.origin === undefined) return { connections, servers }
   return { connections: connections.filter(connection => servers.some(server => server.url === connection.url)), servers }
 }
 
@@ -821,4 +850,5 @@ export function resetConsoleMcp(): void {
   connectionRuntimes.clear()
   completingAuthorizations.clear()
   discovered.clear()
+  discovering.clear()
 }
