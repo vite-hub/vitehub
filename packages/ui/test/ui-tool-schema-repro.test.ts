@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { h } from "vue";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { readSchema } from "../registry/tool-list/schema.ts";
 import { ToolList, type ToolListSlots } from "../src/components/tool-list.ts";
 import type { AgentInspectionValue } from "../src/types.ts";
 import { mountTest, renderSSR } from "./support/dom.ts";
@@ -57,5 +58,35 @@ describe("ToolList schema display", () => {
     const html = await renderSSR(() => h(ToolList, { tools: [{ name: "tool", inputSchema: cyclic }] }));
     expect(html).toContain("[Circular]");
     expect(html).toContain("Input schema");
+  });
+
+  it("extracts schema fields without JSON round-trip and memoizes by object identity", () => {
+    const parseSpy = vi.spyOn(JSON, "parse");
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+    try {
+      const schema = {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Search query" },
+          limit: { type: ["number", "null"] },
+        },
+        required: ["query"],
+      };
+      const first = readSchema(schema);
+      const second = readSchema(schema);
+      expect(second).toBe(first);
+      expect(first.fields).toEqual([
+        { name: "query", required: true, type: "string", description: "Search query" },
+        { name: "limit", required: false, type: "number | null", description: "—" },
+      ]);
+      expect(parseSpy).not.toHaveBeenCalled();
+      expect(stringifySpy).not.toHaveBeenCalled();
+      expect(first.text).toBe(JSON.stringify(schema, null, 2));
+      expect(parseSpy).not.toHaveBeenCalled();
+    }
+    finally {
+      parseSpy.mockRestore();
+      stringifySpy.mockRestore();
+    }
   });
 });

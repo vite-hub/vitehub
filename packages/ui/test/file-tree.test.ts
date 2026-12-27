@@ -201,4 +201,18 @@ describe("FileTree", () => {
     await wrapper.setProps({ paths: ["deleted.ts", "README.md"] });
     expect(model.getSelectedPaths()).toEqual(["deleted.ts"]);
   });
+
+  it("short-circuits redundant model.render calls when inputs are unchanged", async () => {
+    const paths = ["src/a.ts", "src/b.ts"];
+    const options = { initialExpansion: "open" as const };
+    const wrapper = mountTest(FileTree, { props: { options, paths } });
+    const model: FileTreeModel = wrapper.vm.$.exposed?.getModel();
+    const renderSpy = vi.spyOn(model, "render");
+
+    for (let i = 0; i < 10; i++) {
+      wrapper.vm.$forceUpdate();
+      await wrapper.vm.$nextTick();
+    }
+    expect(renderSpy).not.toHaveBeenCalled();
+  });
 });

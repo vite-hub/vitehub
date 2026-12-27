@@ -7,30 +7,62 @@ export interface SchemaField {
   description: string;
 }
 
-function record(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : undefined;
+export interface ParsedSchema {
+  readonly text: string;
+  readonly fields: SchemaField[];
 }
 
-export function readSchema(schema: unknown): { text: string; fields: SchemaField[] } {
-  const text = typeof schema === "string" ? JSON.stringify(schema) : payloadText(schema);
-  let normalized: unknown;
+const schemaCache = new WeakMap<object, ParsedSchema>();
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readFields(schema: unknown): SchemaField[] {
+  if (!isRecord(schema)) return [];
   try {
-    normalized = JSON.parse(text);
+    let source: unknown = schema;
+    const toJson = Reflect.get(schema, "toJSON");
+    if (typeof toJson === "function") source = Reflect.apply(toJson, schema, []);
+    if (!isRecord(source)) return [];
+    const properties = Reflect.get(source, "properties");
+    if (!isRecord(properties)) return [];
+    const rawRequired = Reflect.get(source, "required");
+    const required = Array.isArray(rawRequired) && rawRequired.length > 0 ? new Set<unknown>(rawRequired) : undefined;
+    const fields: SchemaField[] = [];
+    for (const name of Object.keys(properties)) {
+      const value = Reflect.get(properties, name);
+      const field = isRecord(value) ? value : undefined;
+      const rawType = field ? Reflect.get(field, "type") : undefined;
+      const ref = field ? Reflect.get(field, "$ref") : undefined;
+      const description = field ? Reflect.get(field, "description") : undefined;
+      fields.push({
+        name,
+        required: required ? required.has(name) : false,
+        type: Array.isArray(rawType) ? rawType.join(" | ") : String(rawType || (ref ? "Reference" : "See schema")),
+        description: typeof description === "string" ? description : "—",
+      });
+    }
+    return fields;
   }
   catch {
-    normalized = undefined;
+    return [];
   }
-  const object = record(normalized);
-  const properties = record(object?.properties);
-  const required = Array.isArray(object?.required) ? object.required : [];
-  const fields = Object.entries(properties ?? {}).map(([name, value]) => {
-    const field = record(value) ?? {};
-    return {
-      name,
-      required: required.includes(name),
-      type: Array.isArray(field.type) ? field.type.join(" | ") : String(field.type || (field.$ref ? "Reference" : "See schema")),
-      description: typeof field.description === "string" ? field.description : "—",
-    };
-  });
-  return { text, fields };
+}
+
+export function readSchema(schema: unknown): ParsedSchema {
+  if (typeof schema === "object" && schema !== null) {
+    const cached = schemaCache.get(schema);
+    if (cached) return cached;
+  }
+  const fields = readFields(schema);
+  let formatted: string | undefined;
+  const parsed: ParsedSchema = {
+    fields,
+    get text() {
+      return (formatted ??= typeof schema === "string" ? JSON.stringify(schema) : payloadText(schema));
+    },
+  };
+  if (typeof schema === "object" && schema !== null) schemaCache.set(schema, parsed);
+  return parsed;
 }

@@ -3,7 +3,7 @@ import { criticCss, typesetCss } from "comark-ui";
 import { shareTypeset } from "comark-ui/framework";
 import { components as lazyComarkComponents } from "comark-ui/vue/lazy";
 import { computed, defineAsyncComponent, defineComponent, h, onMounted, onUnmounted, shallowRef, type PropType } from "vue";
-import { useViteHubUIMotionEnabled } from "../config.ts";
+import { useViteHubUIMotionEnabled } from "./config-base.ts";
 import { rejectHtmlPlugin, resolveMarkdownComponents } from "./markdown-core.ts";
 
 export type MarkdownValue = string | NonNullable<MarkdownDocumentProps["value"]>;

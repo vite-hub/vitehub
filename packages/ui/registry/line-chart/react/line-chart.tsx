@@ -2,32 +2,69 @@
 
 import "../../core/vitehub.css";
 import "../line-chart.css";
-import { useId, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CSSProperties, HTMLAttributes, PointerEvent } from "react";
 import type { NoEmits } from "../../core/contract.ts";
 import { renderSlot } from "../../core/react/props.ts";
 import type { ReactProps } from "../../core/react/props.ts";
-import { chartColor, chartCurrent, chartLeft, chartLines, chartPointed, chartRest, chartSteps, chartTop, chartXs } from "../core.ts";
+import { chartColor, chartCurrent, chartLeft, chartLines, chartPointed, chartRest, chartSteps, chartTop, chartValuesByX, chartXs, formatChartNumber } from "../core.ts";
 import type { LineChartProps as LineChartContract, LineChartSeries, LineChartSlots } from "../types.ts";
 
 export type LineChartProps = ReactProps<LineChartContract, NoEmits, LineChartSlots> & Omit<HTMLAttributes<HTMLDivElement>, "children">;
 
 const vars = (values: Record<string, string | undefined>): CSSProperties => values;
-const formatNumber = (value: number) => value.toLocaleString("en");
 
-export function LineChart({ label, description, series, max, ticks = [], bands = [], markers = [], legend, format = formatNumber, formatX = formatNumber, tooltip, ...rest }: LineChartProps) {
+export function LineChart({ label, description, series, max, ticks = [], bands = [], markers = [], legend, format = formatChartNumber, formatX = formatChartNumber, tooltip, ...rest }: LineChartProps) {
   const id = useId();
   const [active, setActive] = useState<number>();
-  const xs = chartXs(series);
-  const steps = chartSteps(series, max);
+  const { xs, steps, lines, resting, valuesByX } = useMemo(() => {
+    const nextXs = chartXs(series);
+    const nextSteps = chartSteps(series, max);
+    return {
+      xs: nextXs,
+      steps: nextSteps,
+      lines: chartLines(series, nextXs, nextSteps),
+      resting: chartRest(series, nextXs),
+      valuesByX: chartValuesByX(series),
+    };
+  }, [series, max]);
   const left = (x: number) => chartLeft(xs, x);
   const top = (y: number) => chartTop(steps, y);
   const color = (item: LineChartSeries) => chartColor(series, item);
-  const lines = chartLines(series, xs, steps);
-  const resting = chartRest(series, xs);
   const index = Math.min(active ?? resting, xs.length - 1);
-  const current = chartCurrent(series, xs, index, format, formatX);
-  const point = (event: PointerEvent<HTMLDivElement>) => setActive(chartPointed(xs, event.clientX, event.currentTarget.getBoundingClientRect()));
+  const current = useMemo(() => chartCurrent(series, xs, index, format, formatX, valuesByX), [series, xs, index, format, formatX, valuesByX]);
+
+  const xsRef = useRef(xs);
+  xsRef.current = xs;
+  const moveRef = useRef<{ frame: number; clientX: number; target: HTMLElement | undefined }>({ frame: 0, clientX: 0, target: undefined });
+  const cancelMove = useCallback(() => {
+    if (moveRef.current.frame) {
+      cancelAnimationFrame(moveRef.current.frame);
+      moveRef.current.frame = 0;
+    }
+    moveRef.current.target = undefined;
+  }, []);
+  useEffect(() => cancelMove, [cancelMove]);
+
+  const point = (event: PointerEvent<HTMLDivElement>) => {
+    cancelMove();
+    setActive(chartPointed(xsRef.current, event.clientX, event.currentTarget.getBoundingClientRect()));
+  };
+  const move = (event: PointerEvent<HTMLDivElement>) => {
+    moveRef.current.clientX = event.clientX;
+    moveRef.current.target = event.currentTarget;
+    if (moveRef.current.frame) return;
+    moveRef.current.frame = requestAnimationFrame(() => {
+      moveRef.current.frame = 0;
+      const target = moveRef.current.target;
+      moveRef.current.target = undefined;
+      if (target) setActive(chartPointed(xsRef.current, moveRef.current.clientX, target.getBoundingClientRect()));
+    });
+  };
+  const leave = () => {
+    cancelMove();
+    setActive(undefined);
+  };
   return (
     <div {...rest} data-slot="line-chart" role="group" aria-label={label}>
       {legend && (
@@ -45,7 +82,7 @@ export function LineChart({ label, description, series, max, ticks = [], bands =
       <div data-slot="line-chart-values" aria-hidden="true">
         {steps.map((value) => <span key={value}>{format(value)}</span>)}
       </div>
-      <div data-slot="line-chart-plot" onPointerDown={point} onPointerMove={point} onPointerLeave={() => setActive(undefined)}>
+      <div data-slot="line-chart-plot" onPointerDown={point} onPointerMove={move} onPointerLeave={leave}>
         {bands.map((band, position) => <span key={`band-${position}`} data-slot="line-chart-band" data-tone={band.tone} style={vars({ "--line-chart-x": `${left(band.from)}%`, "--line-chart-end": `${left(band.to)}%` })} />)}
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           {steps.map((value) => <line key={value} data-slot="line-chart-grid" x1="0" x2="100" y1={top(value)} y2={top(value)} />)}

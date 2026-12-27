@@ -18,7 +18,7 @@ import {
   toggledCommentSources,
 } from "@vite-hub/ui/comments/core";
 import type { CommentComposerSubmit, CommentPanelDraft, CommentSelection } from "@vite-hub/ui/comments/core";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, ReactNode, SVGProps } from "react";
 import { renderSlot, useModel } from "../../core/react/props.ts";
 import type { ReactProps } from "../../core/react/props.ts";
@@ -67,6 +67,86 @@ function useAfterRender() {
   return (run: () => void) => queue.current.push(run);
 }
 
+interface PanelComposerProps {
+  accept?: string;
+  allowEmpty: boolean;
+  attachments: ReturnType<typeof createCommentAttachments>;
+  attachmentsOn: boolean;
+  extra?: CommentPanelProps["extra"];
+  "mention-empty"?: CommentPanelProps["mention-empty"];
+  "mention-item"?: CommentPanelProps["mention-item"];
+  people: CommentUser[];
+  state: CommentsState;
+}
+
+function PanelComposer(props: PanelComposerProps) {
+  const { accept, allowEmpty, attachments, attachmentsOn, extra, people, state } = props;
+  const [draft, setDraftValue] = useState<CommentPanelDraft>({ body: "", files: none, mentions: none });
+  const [busy, setBusyValue] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  const latest = useRef({ attachments, busy, draft, state });
+  latest.current = { attachments, busy, draft, state };
+  const [sender] = useState(() => createCommentPanelSend({
+    attachments: {
+      prepare: (files) => latest.current.attachments.prepare(files),
+      queued: (files) => latest.current.attachments.queued(files),
+    },
+    busy: () => latest.current.busy,
+    create: (input) => latest.current.state.create(input),
+    draft: () => latest.current.draft,
+    setBusy: (value) => {
+      latest.current.busy = value;
+      setBusyValue(value);
+    },
+    setDraft: (value) => {
+      latest.current.draft = value;
+      setDraftValue(value);
+    },
+    setFailure,
+  }));
+
+  const subjectKey = `${state.subject.kind}\u0000${state.subject.id}`;
+  const shownSubject = useRef(subjectKey);
+  useEffect(() => {
+    if (shownSubject.current === subjectKey) return;
+    shownSubject.current = subjectKey;
+    sender.reset();
+  }, [sender, subjectKey]);
+
+  function setDraft(value: CommentPanelDraft) {
+    latest.current.draft = value;
+    setDraftValue(value);
+  }
+
+  return (
+    <div data-slot="comment-panel-composer">
+      <CommentComposer
+        accept={accept}
+        allowEmpty={allowEmpty}
+        attachments={attachmentsOn}
+        autofocus={false}
+        busy={busy}
+        error={failure}
+        files={draft.files}
+        guard={false}
+        layout="row"
+        mentions={draft.mentions}
+        value={draft.body}
+        onSubmit={(submit: CommentComposerSubmit) => void sender.send(submit)}
+        onFilesChange={(files) => setDraft({ ...latest.current.draft, files })}
+        onMentionsChange={(mentions) => setDraft({ ...latest.current.draft, mentions })}
+        onValueChange={(body) => setDraft({ ...latest.current.draft, body })}
+        people={people}
+        placeholder="Comment on this page"
+        user={state.user}
+        extra={extra}
+        mention-item={props["mention-item"]}
+        mention-empty={props["mention-empty"]}
+      />
+    </div>
+  );
+}
+
 function PanelView(props: CommentPanelProps & { state: CommentsState }) {
   const {
     state, variant = "docked", title = "Comments", heading = true, composer = true, readOnly = false, accept, attachmentUrl, allowEmpty = false, people = none, can, group, inline = false,
@@ -82,48 +162,22 @@ function PanelView(props: CommentPanelProps & { state: CommentsState }) {
   selection.current = selectComment(state.threads, threadId, selection.current);
   const opened = selection.current.thread;
   const pinned = inline ? opened : undefined;
-  const rows = commentPanelRows(state.threads, { pinned: pinned?.id, scope: state.scope, status, subject: state.subject });
+  const pinnedId = pinned?.id;
+  const rows = useMemo(
+    () => commentPanelRows(state.threads, { pinned: pinnedId, scope: state.scope, status, subject: state.subject }),
+    [state.threads, pinnedId, state.scope, status, state.subject],
+  );
+  const groups = useMemo(() => commentPanelGroups(rows, group), [rows, group]);
   const single = inline ? undefined : opened;
 
-  const [draft, setDraftValue] = useState<CommentPanelDraft>({ body: "", files: none, mentions: none });
-  const [busy, setBusyValue] = useState(false);
-  const [failure, setFailure] = useState<string>();
-  const latest = useRef({ props, state, draft, busy, threadId });
-  latest.current = { props, state, draft, busy, threadId };
-  const [machine] = useState(() => {
-    const now = () => latest.current;
-    const attachments = createCommentAttachments({
-      outboxEnabled: () => now().state.outbox.enabled,
-      queueFiles: () => now().props.queueFiles ?? false,
-      supportsAttachments: () => now().state.client.transport.supportsAttachments,
-      upload: () => now().props.upload,
-    });
-    const sender = createCommentPanelSend({
-      attachments,
-      busy: () => now().busy,
-      create: (input) => now().state.create(input),
-      draft: () => now().draft,
-      setBusy: (value) => {
-        now().busy = value;
-        setBusyValue(value);
-      },
-      setDraft: (value) => {
-        now().draft = value;
-        setDraftValue(value);
-      },
-      setFailure,
-    });
-    return { attachments, sender };
-  });
-  const { attachments, sender } = machine;
-
-  const subjectKey = `${state.subject.kind}\u0000${state.subject.id}`;
-  const shownSubject = useRef(subjectKey);
-  useEffect(() => {
-    if (shownSubject.current === subjectKey) return;
-    shownSubject.current = subjectKey;
-    sender.reset();
-  }, [sender, subjectKey]);
+  const latest = useRef({ props, state, threadId });
+  latest.current = { props, state, threadId };
+  const [attachments] = useState(() => createCommentAttachments({
+    outboxEnabled: () => latest.current.state.outbox.enabled,
+    queueFiles: () => latest.current.props.queueFiles ?? false,
+    supportsAttachments: () => latest.current.state.client.transport.supportsAttachments,
+    upload: () => latest.current.props.upload,
+  }));
 
   const openedId = opened?.id;
   useEffect(() => (openedId ? latest.current.state.retainMark(openedId) : undefined), [openedId]);
@@ -285,7 +339,6 @@ function PanelView(props: CommentPanelProps & { state: CommentsState }) {
         {`${label} `}<RollNumber value={count} />
       </Button>
     );
-    const groups = commentPanelGroups(rows, group);
     const empty = commentPanelEmpty({ failed: state.status === "error", loading: state.status === "loading" && state.threads.length === 0, status });
     return (
       <>
@@ -333,40 +386,21 @@ function PanelView(props: CommentPanelProps & { state: CommentsState }) {
           </div>
         ) : items(rows, title)}
         {readOnly || !composer ? null : (
-          <div data-slot="comment-panel-composer">
-            <CommentComposer
-              accept={accept}
-              allowEmpty={allowEmpty}
-              attachments={attachmentsOn}
-              autofocus={false}
-              busy={busy}
-              error={failure}
-              files={draft.files}
-              guard={false}
-              layout="row"
-              mentions={draft.mentions}
-              value={draft.body}
-              onSubmit={(submit: CommentComposerSubmit) => void sender.send(submit)}
-              onFilesChange={(files) => setDraft({ ...latest.current.draft, files })}
-              onMentionsChange={(mentions) => setDraft({ ...latest.current.draft, mentions })}
-              onValueChange={(body) => setDraft({ ...latest.current.draft, body })}
-              people={people}
-              placeholder="Comment on this page"
-              user={state.user}
-              extra={props.extra}
-              mention-item={props["mention-item"]}
-              mention-empty={props["mention-empty"]}
-            />
-          </div>
+          <PanelComposer
+            accept={accept}
+            allowEmpty={allowEmpty}
+            attachments={attachments}
+            attachmentsOn={attachmentsOn}
+            extra={props.extra}
+            mention-empty={props["mention-empty"]}
+            mention-item={props["mention-item"]}
+            people={people}
+            state={state}
+          />
         )}
       </>
     );
   };
-
-  function setDraft(value: CommentPanelDraft) {
-    latest.current.draft = value;
-    setDraftValue(value);
-  }
 
   return (
     <CommentsProvider value={state}>

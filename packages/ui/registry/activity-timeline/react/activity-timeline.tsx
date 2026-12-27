@@ -3,14 +3,14 @@
 import "../../core/vitehub.css";
 import "../activity-timeline.css";
 import { Activity, CircleCheck, GitPullRequest, MessageSquare, Ticket } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ComponentType, HTMLAttributes, MouseEvent } from "react";
 import { renderSlot } from "../../core/react/props.ts";
 import type { ReactProps } from "../../core/react/props.ts";
 import { Empty } from "../../empty/react/index.ts";
 import { RelativeTime } from "../../relative-time/react/index.ts";
 import { Skeleton } from "../../skeleton/react/index.ts";
-import { groupActivityByDay, mergeActivity } from "../merge.ts";
+import { activityDayFormatter, groupActivityByDay, mergeActivity } from "../merge.ts";
 import type { ActivityTimelineEmits, ActivityTimelineEvent, ActivityTimelineProps as ActivityTimelineContract, ActivityTimelineSlots } from "../types.ts";
 
 export type ActivityTimelineProps = ReactProps<ActivityTimelineContract, ActivityTimelineEmits, ActivityTimelineSlots> & Omit<HTMLAttributes<HTMLElement>, "children" | "onSelect">;
@@ -20,8 +20,9 @@ const icons: Record<string, ComponentType> = { pull_request: GitPullRequest, tic
 export function ActivityTimeline({ events, order = "oldest", timeZone, locale = "en", loading, label = "Activity", emptyLabel = "No activity yet", onSelect, icon, empty, ...rest }: ActivityTimelineProps) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
-  const days = groupActivityByDay(mergeActivity([events], order), timeZone ?? (mounted ? undefined : "UTC"));
-  const dayLabel = new Intl.DateTimeFormat(locale, { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
+  const zone = timeZone ?? (mounted ? undefined : "UTC");
+  const days = useMemo(() => groupActivityByDay(mergeActivity([events], order), zone), [events, order, zone]);
+  const dayLabel = useMemo(() => activityDayFormatter(locale), [locale]);
 
   function content(event: ActivityTimelineEvent) {
     return (
