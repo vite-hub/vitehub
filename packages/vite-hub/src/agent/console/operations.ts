@@ -119,10 +119,12 @@ const invocationsGet = defineConsoleOperation({
   section: "agents",
 })
 
+const traceStatus = v.picklist(["pending", "running", "completed", "failed", "cancelled"])
+
 const invocationsList = defineConsoleOperation({
   description: "List Agent Invocations, newest first.",
   exclude: { cli: "Run `vitehub agent invocations list`, which calls it." },
-  input: v.strictObject({ agent: optionalText, capability: optionalText, cursor: optionalText, id: v.optional(v.array(text)), limit: optionalCount, triggeredBy: optionalText }),
+  input: v.strictObject({ agent: optionalText, capability: optionalText, cursor: optionalText, id: v.optional(v.array(text)), limit: optionalCount, status: v.optional(v.pipe(v.array(traceStatus), v.minLength(1), v.maxLength(5))), triggeredBy: optionalText }),
   kind: "read",
   mcp: { catalog: true },
   name: "invocations.list",
@@ -195,7 +197,6 @@ const invocationsUsage = defineConsoleOperation({
   section: "usage",
 })
 
-const traceStatus = v.picklist(["pending", "running", "completed", "failed", "cancelled"])
 const traceContent = v.optional(v.boolean())
 const traceId = v.pipe(text, v.minLength(1))
 
