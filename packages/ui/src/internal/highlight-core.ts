@@ -11,7 +11,6 @@ export type HighlightedLine = readonly HighlightedToken[];
 
 const HIGHLIGHT_CACHE_LIMIT = 256;
 const HIGHLIGHT_CACHE_MAX_LENGTH = 32_768;
-const ansiStyle: Record<string, string> = Object.freeze({ "--shiki-dark": "#e6edf3", "--shiki-light": "#1f2328" });
 
 const highlightCache = new Map<string, HighlightedLine[]>();
 const loadingLanguages = new Map<string, Promise<void>>();
@@ -54,13 +53,19 @@ const aliases = new Map(Object.entries({ js: "javascript", md: "markdown", sh: "
 
 let highlighter: Promise<HighlighterCore> | undefined;
 
+function loadThemes() {
+  return Promise.all([
+    import("shiki/themes/github-light-default.mjs"),
+    import("shiki/themes/github-dark-default.mjs"),
+  ]);
+}
+
 function loadHighlighter(): Promise<HighlighterCore> {
   highlighter ??= Promise.all([
     import("@shikijs/core"),
     import("shiki/engine/javascript"),
-    import("shiki/themes/github-light-default.mjs"),
-    import("shiki/themes/github-dark-default.mjs"),
-  ]).then(([{ createHighlighterCore }, { createJavaScriptRegexEngine }, light, dark]) =>
+    loadThemes(),
+  ]).then(([{ createHighlighterCore }, { createJavaScriptRegexEngine }, [light, dark]]) =>
     createHighlighterCore({ engine: createJavaScriptRegexEngine(), langs: [], themes: [light.default, dark.default] }),
   ).catch((error: unknown) => {
     highlighter = undefined;
@@ -82,7 +87,12 @@ export function plainCodeLines(code: string, language: string): HighlightedLine[
   return text.replace(/\n$/, "").split("\n").map((line) => [{ content: line }]);
 }
 
-function ansiCodeLines(source: string): HighlightedLine[] {
+async function ansiCodeLines(source: string): Promise<HighlightedLine[]> {
+  const [light, dark] = await loadThemes();
+  const ansiStyle = Object.freeze({
+    "--shiki-dark": dark.default.colors?.["editor.foreground"] ?? "currentColor",
+    "--shiki-light": light.default.colors?.["editor.foreground"] ?? "currentColor",
+  });
   return source.replace(/\n$/, "").split(/\r?\n/).map((line) => (line.length > 0 ? [{ content: line, style: ansiStyle }] : []));
 }
 
@@ -96,7 +106,7 @@ export async function highlightCode(code: string, language: string): Promise<Hig
     const cacheKey = `ansi\0${source}`;
     const cached = readHighlightCache(cacheKey);
     if (cached !== undefined) return cached;
-    const lines = ansiCodeLines(source);
+    const lines = await ansiCodeLines(source);
     writeHighlightCache(cacheKey, lines);
     return lines;
   }
