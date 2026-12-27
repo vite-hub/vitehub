@@ -1,4 +1,5 @@
 import childProcess from "node:child_process"
+import { existsSync } from "node:fs"
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { homedir, hostname } from "node:os"
 import { dirname, join } from "node:path"
@@ -10,7 +11,6 @@ import { consoleTeamHeader } from "@vite-hub/internal/operations"
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { interactiveTerminal } from "../interactive.ts"
 import { setupExitCodes, writeSetupError, writeSetupJson } from "./envelope.ts"
-import { readSetupProject } from "./project.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 
@@ -90,7 +90,31 @@ export function consoleOrigin(value: string): string {
 
 type ConsoleContext = Pick<ViteHubCliContext, "cwd" | "env">
 
+const consoleConfigExtensions = ["ts", "mts", "js", "mjs", "cts", "cjs"]
+const consoleConfigPrefixes = ["nuxt.config", "vite.config", "vitehub.config"]
+
+async function mayConfigureConsole(cwd: string): Promise<boolean> {
+  const files: string[] = []
+  for (const prefix of consoleConfigPrefixes) {
+    for (const extension of consoleConfigExtensions) {
+      const file = join(cwd, `${prefix}.${extension}`)
+      if (existsSync(file)) {
+        files.push(file)
+        break
+      }
+    }
+  }
+  if (!files.length) return false
+  for (const file of files) {
+    const source = await readFile(file, "utf8").catch(() => "")
+    if (/\b(?:console|root|rootDir)\b/u.test(source)) return true
+  }
+  return false
+}
+
 async function appConsole(context: ConsoleContext): Promise<string | undefined> {
+  if (!await mayConfigureConsole(context.cwd)) return undefined
+  const { readSetupProject } = await import("./project.ts")
   const project = await readSetupProject(context.cwd, context.env).catch(() => undefined)
   return project?.config?.ok ? project.config.site.consoleUrl : undefined
 }

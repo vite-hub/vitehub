@@ -529,6 +529,7 @@ export class PullRequestInbox {
     await this.transaction(async tx => { await tx.execute(`DELETE FROM ${this.tables.meta} WHERE scope=? AND key=?`, [this.scope, key]) }, signal)
   }
   async setMeta(key: string, value: unknown, signal?: AbortSignal): Promise<void> { await this.transaction(tx => this.setMetaIn(tx, key, value), signal) }
+  async setMetaMany(entries: readonly (readonly [string, unknown])[], signal?: AbortSignal): Promise<void> { if (entries.length) await this.transaction(async tx => { for (const [key, value] of entries) await this.setMetaIn(tx, key, value) }, signal) }
   private async enqueueStatusResult(tx: PullRequestInboxExecutor, snapshot: Snapshot, claim?: Claim, resultHead?: string): Promise<void> {
     if (!this.activityAuthors.size || !snapshot.lastResult?.trim()) return
     const head = resultHead ?? snapshot.pr?.head?.sha
@@ -1035,32 +1036,30 @@ export class PullRequestInbox {
     }
     await this.put(tx, s, prior)
   }
-  async seedMany(repository: string, values: readonly unknown[], signal?: AbortSignal): Promise<void> {
+  async seedMany(repository: string, values: readonly unknown[], signal?: AbortSignal): Promise<Snapshot[]> {
     repository = repository.toLowerCase()
+    const seeded: Snapshot[] = []
     for (let i = 0; i < values.length; i += snapshotBatchSize) {
-      signal?.throwIfAborted()
-      this.assertSeedRepository(repository)
+      signal?.throwIfAborted(); this.assertSeedRepository(repository)
       const batch = values.slice(i, i + snapshotBatchSize)
       try {
-        const prs = batch.map(normalizePullRequest)
-        const numbers = prs.map(pr => pr.number)
+        const prs = batch.map(normalizePullRequest), numbers = prs.map(pr => pr.number)
         if (new Set(numbers).size === numbers.length) {
-          await this.transaction(async tx => {
-            const byNumber = await readSnapshotRows(tx, this.tables.pullRequests, this.scope, repository, numbers)
+          seeded.push(...await this.transaction(async tx => {
+            const byNumber = await readSnapshotRows(tx, this.tables.pullRequests, this.scope, repository, numbers), results: Snapshot[] = []
             for (const pr of prs) {
               signal?.throwIfAborted()
-              const row = byNumber.get(pr.number)
-              const s = row ? this.decodeSnapshot(row) : this.empty(repository, pr.number)
-              await this.seedIn(tx, s, pr, row ?? null)
+              const row = byNumber.get(pr.number), s = row ? this.decodeSnapshot(row) : this.empty(repository, pr.number)
+              await this.seedIn(tx, s, pr, row ?? null); results.push(s)
             }
-          }, signal)
+            return results
+          }, signal))
           continue
         }
-      } catch {
-        signal?.throwIfAborted()
-      }
-      for (const value of batch) await this.seed(repository, value, signal)
+      } catch { signal?.throwIfAborted() }
+      for (const value of batch) seeded.push(await this.seed(repository, value, signal))
     }
+    return seeded
   }
   async ingest(id: string, event: string, value: unknown, signal?: AbortSignal, marks?: IngestMarks): Promise<GitHubInboxDeliveryResult> {
     signal?.throwIfAborted()
@@ -1624,12 +1623,12 @@ export class PullRequestInbox {
       signal?.throwIfAborted()
     })
   }
-  /** The status of each PR that is not terminal, by repository and number. */
-  async openStatuses(): Promise<Map<string, Map<number, string>>> {
+  /** The status of each PR that is not terminal (or all PRs when `includeTerminal` is true), by repository and number. */
+  async openStatuses(includeTerminal = false): Promise<Map<string, Map<number, string>>> {
     const tracked = new Map<string, Map<number, string>>()
     if (!this.repositories.length) return tracked
     const repositories = this.repositoryFilter()
-    const rows = await this.read(`SELECT repository, number, status FROM ${this.openRows()} WHERE scope=? AND status IN ${notTerminal} AND ${repositories.sql} ORDER BY repository, number`, [this.scope, ...repositories.args])
+    const rows = await this.read(`SELECT repository, number, status FROM ${includeTerminal ? this.tables.pullRequests : this.openRows()} WHERE scope=? AND ${includeTerminal ? '' : `status IN ${notTerminal} AND `}${repositories.sql} ORDER BY repository, number`, [this.scope, ...repositories.args])
     for (const row of rows) {
       const repository = stringValue(row.repository)
       const statuses = tracked.get(repository) ?? new Map<number, string>()
