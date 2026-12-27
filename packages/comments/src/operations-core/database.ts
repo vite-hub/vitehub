@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm"
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core"
 
@@ -66,6 +67,7 @@ export function commentsSqliteTables(options: CommentsSqliteTablesOptions) {
   }, table => [
     index(`${prefix}_messages_thread`).on(table.threadId, table.createdAt),
     index(`${prefix}_messages_author_created`).on(table.authorId, table.createdAt, table.id),
+    index(`${prefix}_messages_attachments`).on(table.id, table.threadId, table.attachments).where(sql`attachments <> '[]'`),
   ])
   const commentCounters = sqliteTable(`${prefix}_counters`, {
     scope: (scope ? scopeColumn() : text("scope")).primaryKey(),

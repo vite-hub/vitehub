@@ -1,4 +1,3 @@
-import { byteRangeBounds } from "../internal/byte-range.ts"
 import { getFilesSdkPeerInstall } from "../internal/files-sdk-peers.ts"
 import { importOptionalPeer } from "../internal/optional-peer.ts"
 import { createDriver as createNativeDriver, getOptionalBucket } from "./cloudflare-native.ts"
@@ -6,13 +5,16 @@ import { r2AccountId, r2BucketName, r2Credential, r2S3Endpoint, r2SignContext } 
 import { createFilesSdkDriver } from "./files-sdk.ts"
 import { signS3Request } from "./s3-sign.ts"
 
+import type { Adapter } from "files-sdk"
 import type { BlobDriverAdapter, BlobSignedRequest, BlobDriverSignOptions, ResolvedCloudflareR2BlobStoreConfig } from "../types.ts"
 import { cloudflareHttpCapabilities } from "../internal/capability-variants.ts"
 import { blobErrorDiagnostics } from "../error-diagnostics.ts"
 
 const s3PeerInstall = getFilesSdkPeerInstall("cloudflare")
 
-function createHttpDriver(options: ResolvedCloudflareR2BlobStoreConfig): BlobDriverAdapter<ResolvedCloudflareR2BlobStoreConfig> {
+type R2AdapterFactory = (resolved: ResolvedCloudflareR2BlobStoreConfig) => Adapter | Promise<Adapter>
+
+function createHttpDriver(options: ResolvedCloudflareR2BlobStoreConfig, createAdapter?: R2AdapterFactory): BlobDriverAdapter<ResolvedCloudflareR2BlobStoreConfig> {
   const bucketName = r2BucketName(options)
   if (!bucketName) {
     throw blobErrorDiagnostics.BLOB_R2_BUCKET_NAME_MISSING({ message: "Missing runtime environment variable `BLOB_BUCKET_NAME`, `CLOUDFLARE_R2_BUCKET_NAME`, or `R2_BUCKET_NAME` for Cloudflare R2 Blob." })
@@ -23,7 +25,7 @@ function createHttpDriver(options: ResolvedCloudflareR2BlobStoreConfig): BlobDri
     accessKeyId: r2Credential(options, "accessKeyId"),
     bucketName,
     secretAccessKey: r2Credential(options, "secretAccessKey"),
-  }, async resolved => (await importOptionalPeer(() => import("files-sdk/r2"), "files-sdk/r2", resolved.driver, s3PeerInstall)).r2({
+  }, createAdapter ?? (async resolved => (await importOptionalPeer(() => import("files-sdk/r2"), "files-sdk/r2", resolved.driver, s3PeerInstall)).r2({
     accountId: resolved.accountId,
     accessKeyId: resolved.accessKeyId,
     bucket: resolved.bucketName,
@@ -31,7 +33,7 @@ function createHttpDriver(options: ResolvedCloudflareR2BlobStoreConfig): BlobDri
     ...(resolved.jurisdiction && resolved.accountId ? { endpoint: r2S3Endpoint(resolved.accountId, resolved.jurisdiction) } : {}),
     publicBaseUrl: resolved.publicBaseUrl,
     secretAccessKey: resolved.secretAccessKey,
-  }))
+  })))
 }
 
 async function signRequest(options: ResolvedCloudflareR2BlobStoreConfig, pathname: string, signOptions: BlobDriverSignOptions): Promise<BlobSignedRequest> {
@@ -43,9 +45,10 @@ async function signRequest(options: ResolvedCloudflareR2BlobStoreConfig, pathnam
   }, pathname, signOptions)
 }
 
-export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): BlobDriverAdapter<ResolvedCloudflareR2BlobStoreConfig> {
+export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig, createHttpAdapter?: R2AdapterFactory): BlobDriverAdapter<ResolvedCloudflareR2BlobStoreConfig> {
   const nativeDriver = createNativeDriver(options)
-  const activeDriver = () => getOptionalBucket(options) ? nativeDriver : createHttpDriver(options)
+  let httpDriver: BlobDriverAdapter<ResolvedCloudflareR2BlobStoreConfig> | undefined
+  const activeDriver = () => getOptionalBucket(options) ? nativeDriver : (httpDriver ??= createHttpDriver(options, createHttpAdapter))
 
   return {
     name: "cloudflare",
@@ -59,21 +62,7 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
     get: pathname => activeDriver().get(pathname),
     getArrayBuffer: pathname => activeDriver().getArrayBuffer(pathname),
     getBounded: (pathname, maxBytes) => activeDriver().getBounded!(pathname, maxBytes),
-    async getStream(pathname, streamOptions = {}) {
-      if (getOptionalBucket(options)) return nativeDriver.getStream!(pathname, streamOptions)
-      const driver = activeDriver()
-      const object = await driver.head(pathname)
-      if (!object) return null
-      if (streamOptions.etag && object.etag !== streamOptions.etag) return false
-      const body = await driver.get(pathname)
-      if (!body) return null
-      const after = await driver.head(pathname)
-      if (!after) return null
-      if (after.etag !== object.etag || after.contentType !== object.contentType) return false
-      const { range } = streamOptions
-      const bounds = range ? byteRangeBounds(range, body.size) : { start: 0, end: body.size - 1 }
-      return { body: (bounds ? body.slice(bounds.start, bounds.end + 1) : new Blob([])).stream(), object: { ...object, size: body.size } }
-    },
+    getStream: (pathname, streamOptions) => activeDriver().getStream!(pathname, streamOptions),
     head: pathname => activeDriver().head(pathname),
     list: options => activeDriver().list(options),
     put: (pathname, body, options) => activeDriver().put(pathname, body, options),

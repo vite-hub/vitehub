@@ -57,6 +57,7 @@ const rebuildCursor = v.object({
   mark: v.pipe(v.number(), v.integer(), v.minValue(1)),
   after: v.optional(v.string()),
   removedTo: v.optional(count),
+  removedSeen: v.optional(count),
   added: count,
   updated: count,
   removed: count,

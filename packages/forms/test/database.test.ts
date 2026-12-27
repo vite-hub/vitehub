@@ -480,6 +480,9 @@ it("uses composite indexes without temporary sorting for SQLite inbox list queri
     const agedReservationPlan = plan("SELECT * FROM vitehub_form_submissions WHERE status = 'pending' AND form = ? AND created_at <= ? ORDER BY created_at ASC, id ASC LIMIT 100", "contact", "1000")
     expect(agedReservationPlan.join(" | ")).toContain("vitehub_form_submissions_form_status")
     expect(agedReservationPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+    const deleteUserPlan = plan("DELETE FROM vitehub_form_submissions WHERE user IS NOT NULL AND json_extract(user, '$.id') = ?", "u1")
+    expect(deleteUserPlan.join(" | ")).toContain("vitehub_form_submissions_user_id")
   }
   finally {
     sqlite.close()
@@ -510,6 +513,12 @@ it("uses the (form, status, created_at, id) composite index for Postgres inbox a
     )
     expect(reservationPlan).toContain("vitehub_form_submissions_form_status")
     expect(reservationPlan).not.toContain("Sort")
+
+    const deleteUserPlan = await explain(
+      "DELETE FROM vitehub_form_submissions WHERE \"user\" IS NOT NULL AND ((\"user\")::jsonb ->> 'id') = $1",
+      ["u1"],
+    )
+    expect(deleteUserPlan).toContain("vitehub_form_submissions_user_id")
   }
   finally {
     await client.close()

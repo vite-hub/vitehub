@@ -423,9 +423,16 @@ it("uses composite indexes without temporary sorting on hot SQLite list, user, a
   expect(scopedAuthorsPlan.join(" | ")).not.toContain("SCAN vitehub_comment_messages")
   expect(scopedAuthorsPlan.join(" | ")).toContain("vitehub_comment_messages_thread")
 
-  const scopedAttachmentPlan = plan("SELECT m.id, m.thread_id, m.attachments FROM vitehub_comment_messages m INNER JOIN vitehub_comment_threads t ON t.id = m.thread_id WHERE instr(m.attachments, ?) > 0 AND t.scope = ? ORDER BY m.id ASC LIMIT 200", '"att/shot.png"', "tenant-a")
+  const scopedAttachmentPlan = plan("SELECT m.id, m.thread_id, m.attachments FROM vitehub_comment_messages m INNER JOIN vitehub_comment_threads t ON t.id = m.thread_id WHERE m.attachments <> '[]' AND instr(m.attachments, ?) > 0 AND t.scope = ? ORDER BY m.id ASC LIMIT 200", '"att/shot.png"', "tenant-a")
   expect(scopedAttachmentPlan.join(" | ")).not.toContain("SCAN vitehub_comment_messages")
-  expect(scopedAttachmentPlan.join(" | ")).toContain("vitehub_comment_messages_thread")
+
+  const unscopedAttachmentPlan = plan("SELECT id, thread_id, attachments FROM vitehub_comment_messages WHERE attachments <> '[]' AND instr(attachments, ?) > 0 ORDER BY id ASC LIMIT 200", '"att/shot.png"')
+  expect(unscopedAttachmentPlan.join(" | ")).toContain("COVERING INDEX vitehub_comment_messages_attachments")
+  expect(unscopedAttachmentPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+  const unscopedAttachmentCursorPlan = plan("SELECT id, thread_id, attachments FROM vitehub_comment_messages WHERE attachments <> '[]' AND instr(attachments, ?) > 0 AND id > ? ORDER BY id ASC LIMIT 200", '"att/shot.png"', "m-10")
+  expect(unscopedAttachmentCursorPlan.join(" | ")).toContain("COVERING INDEX vitehub_comment_messages_attachments")
+  expect(unscopedAttachmentCursorPlan.join(" | ")).not.toContain("TEMP B-TREE")
 
   const minePlan = plan("SELECT * FROM vitehub_comment_threads WHERE author_id IN (?) ORDER BY updated_at DESC, id DESC LIMIT 50", "ada")
   expect(minePlan.join(" | ")).toContain("vitehub_comment_threads_author_updated")

@@ -475,4 +475,36 @@ describe("push", () => {
       expect(plan).toContain("vitehub_sync_changes_exits")
     }
   })
+
+  it("batches contiguous plain mutations into one DB batch and falls back cleanly on a mid-batch constraint error", async () => {
+    const app = await setup()
+    const alice = await app.start("alice")
+    const beforeCalls = app.calls()
+    const bulk = Array.from({ length: 80 }, (_, index) => insert(`bulk-${index}`, { id: `b-${index}`, title: `Task ${index}` }))
+    const { body: bulkBody } = await app.push("alice", { ...as(alice), cursor: alice.cursor, mutations: bulk })
+    expect(bulkBody.results).toHaveLength(80)
+    expect(bulkBody.results.every(result => result.status === "applied")).toBe(true)
+    expect(app.calls() - beforeCalls).toBeLessThanOrEqual(5)
+
+    await app.client.execute("CREATE TRIGGER reject_bad_title BEFORE INSERT ON todos WHEN NEW.title = 'FORBIDDEN_DB' BEGIN SELECT RAISE(ABORT, 'CHECK constraint failed: title'); END")
+    const { body: partialBody } = await app.push("alice", {
+      ...as(alice),
+      cursor: bulkBody.pull.cursor,
+      mutations: [
+        insert("p-1", { id: "ok-1", title: "Good 1" }),
+        insert("p-2", { id: "bad-2", title: "FORBIDDEN_DB" }),
+        insert("p-3", { id: "ok-3", title: "Good 3" }),
+        insert("p-3", { id: "ok-dup", title: "Duplicate id in same push" }),
+      ],
+    })
+    expect(partialBody.results[0]).toEqual({ id: "p-1", status: "applied" })
+    expect(partialBody.results[1]).toMatchObject({ id: "p-2", status: "rejected", error: { code: "SYNC_INVALID" } })
+    expect(partialBody.results[2]).toEqual({ id: "p-3", status: "applied" })
+    expect(partialBody.results[3]).toEqual({ id: "p-3", status: "duplicate" })
+    const ids = new Set((await app.rows()).map(row => row.id))
+    expect(ids.has("ok-1")).toBe(true)
+    expect(ids.has("bad-2")).toBe(false)
+    expect(ids.has("ok-3")).toBe(true)
+    expect(ids.has("ok-dup")).toBe(false)
+  })
 })

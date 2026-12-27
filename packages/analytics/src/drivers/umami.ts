@@ -1,3 +1,5 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
+
 import { compareGroups, stepStart } from "../aggregate.ts"
 import { optionalEnv, postJson, refused, request, requiredEnv, rowsOf, serverUserAgent, unsupported } from "./http.ts"
 
@@ -165,7 +167,7 @@ export function createUmamiAnalyticsDriver(options: UmamiAnalyticsOptions): Anal
   return {
     name: "umami",
     async write(events, client) {
-      for (const event of events) await send(event, client)
+      await mapWithLimit(events, 10, event => send(event, client))
     },
     salt: async date => `${websiteId}:${apiKey}:${date}`,
     ...apiKey ? reads : {},

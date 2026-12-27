@@ -845,49 +845,83 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       for await (const object of listObjects(`${target}/`)) {
         if (baseName(object.pathname) !== mediaFolderMarker) throw blobError("BLOB_CONFLICT", "media", store, { detail: `Folder ${target}/ in store ${store} is not empty.` })
       }
-      let moved = 0
-      for (const pathname of paths) {
-        const destination = `${target}/${pathname.slice(source.length + 1)}`
-        if (baseName(pathname) === mediaFolderMarker) {
-          await copyObject(pathname, destination)
-          unwrap(await context.storage.delete(pathname))
-          continue
-        }
-        await moveMedia(pathname, destination, false)
-        moved++
-      }
-      return { moved }
+      const content = paths.filter(pathname => baseName(pathname) !== mediaFolderMarker)
+      const markers = paths.filter(pathname => baseName(pathname) === mediaFolderMarker)
+      await mapWithLimit(content, 8, pathname => moveMedia(pathname, `${target}/${pathname.slice(source.length + 1)}`, false))
+      await mapWithLimit(markers, 8, pathname => copyObject(pathname, `${target}/${pathname.slice(source.length + 1)}`))
+      if (markers.length) unwrap(await context.storage.delete(markers))
+      return { moved: content.length }
     }),
     variants: pathname => run(async () => {
       const target = normalizeTarget(pathname)
       const record = await readRecord(target)
       const sources = [target, ...Object.values(record?.crops ?? {}).flatMap(crop => crop.replacement ? [crop.replacement.pathname] : [])]
-      const entries: MediaVariantEntry[] = []
+      const candidates: Array<{ object: BlobObject, source: string }> = []
       for (const source of sources) {
         const prefix = await context.derivedPrefix(canonical(source))
-        for await (const object of listObjects(prefix)) {
-          const entry: MediaVariantEntry = { cachePathname: object.pathname, size: object.size ?? 0, source }
-          const body = await driver.get(object.pathname)
-          if (body) {
-            const header = await readDerivedHeader(body)
-            try {
-              if (header) {
-                const metadata: unknown = JSON.parse(header.text)
-                if (isRecord(metadata)) {
-                  if (isString(metadata.key)) entry.key = metadata.key
-                  if (isString(metadata.type)) entry.contentType = metadata.type
-                }
-                entry.size = body.size - header.bodyOffset
+        for await (const object of listObjects(prefix)) candidates.push({ object, source })
+      }
+      const headerReadBytes = 4096
+      const readVariantHeader = async (objectPathname: string): Promise<{ header: { text: string, bodyOffset: number } | undefined, size: number } | undefined> => {
+        if (driver.getStream) {
+          const streamed = await driver.getStream(objectPathname, { range: { offset: 0, length: headerReadBytes } })
+          if (!streamed) return undefined
+          const reader = streamed.body.getReader()
+          const chunks: Uint8Array<ArrayBuffer>[] = []
+          let bytesRead = 0
+          let hasNewline = false
+          try {
+            while (bytesRead < headerReadBytes) {
+              const { done, value } = await reader.read()
+              if (done) break
+              const chunk = ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : undefined
+              if (!chunk || chunk.byteLength === 0) continue
+              const remaining = headerReadBytes - bytesRead
+              const slice = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk
+              const copy = new Uint8Array(slice.byteLength)
+              copy.set(slice)
+              chunks.push(copy)
+              bytesRead += copy.byteLength
+              if (copy.includes(10)) {
+                hasNewline = true
+                break
               }
             }
-            catch {
-              // A damaged cache entry still lists with its stored size.
-            }
           }
-          entries.push(entry)
+          finally {
+            try {
+              await reader.cancel()
+            }
+            catch {
+              // Cleanup errors do not matter after reading the header slice.
+            }
+            reader.releaseLock()
+          }
+          if (hasNewline) return { header: await readDerivedHeader(new Blob(chunks)), size: streamed.object.size }
+          if (streamed.object.size <= bytesRead) return { header: undefined, size: streamed.object.size }
         }
+        const body = await driver.get(objectPathname)
+        if (!body) return undefined
+        return { header: await readDerivedHeader(body), size: body.size }
       }
-      return entries
+      return await mapWithLimit(candidates, 8, async ({ object, source }) => {
+        const entry: MediaVariantEntry = { cachePathname: object.pathname, size: object.size ?? 0, source }
+        const read = await readVariantHeader(object.pathname)
+        if (read?.header) {
+          try {
+            const metadata: unknown = JSON.parse(read.header.text)
+            if (isRecord(metadata)) {
+              if (isString(metadata.key)) entry.key = metadata.key
+              if (isString(metadata.type)) entry.contentType = metadata.type
+            }
+            entry.size = read.size - read.header.bodyOffset
+          }
+          catch {
+            // A damaged cache entry still lists with its stored size.
+          }
+        }
+        return entry
+      })
     }),
     async planVariant(pathname, variant) {
       if (!images && !variant.crop) return undefined

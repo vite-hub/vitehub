@@ -156,18 +156,42 @@ function sliceByteStream(stream: ReadableStream<Uint8Array>, start: number, end:
   }, { highWaterMark: 0 })
 }
 
+type HmacKey = Awaited<ReturnType<typeof globalThis.crypto.subtle.importKey>>
+
 const vercelBlobApiVersion = "12"
+const maxCachedHmacKeys = 64
+const vercelTextEncoder = new TextEncoder()
+const vercelHmacKeys = new Map<string, Promise<HmacKey>>()
+
+function getVercelHmacKey(readWriteToken: string): Promise<HmacKey> {
+  const existing = vercelHmacKeys.get(readWriteToken)
+  if (existing) {
+    vercelHmacKeys.delete(readWriteToken)
+    vercelHmacKeys.set(readWriteToken, existing)
+    return existing
+  }
+  const keyPromise = globalThis.crypto.subtle.importKey("raw", vercelTextEncoder.encode(readWriteToken), { hash: "SHA-256", name: "HMAC" }, false, ["sign"])
+    .catch((error: unknown) => {
+      if (vercelHmacKeys.get(readWriteToken) === keyPromise) vercelHmacKeys.delete(readWriteToken)
+      throw error
+    })
+  if (vercelHmacKeys.size >= maxCachedHmacKeys) {
+    const oldest = vercelHmacKeys.keys().next().value
+    if (oldest !== undefined) vercelHmacKeys.delete(oldest)
+  }
+  vercelHmacKeys.set(readWriteToken, keyPromise)
+  return keyPromise
+}
 
 async function vercelClientToken(readWriteToken: string, payload: Record<string, unknown>): Promise<string> {
   const storeId = readWriteToken.split("_")[3]
   if (!storeId) {
     throw unsupportedOperation("BLOB", vercelCapabilities, "signPut", "The read-write token has no store ID. Use the BLOB_READ_WRITE_TOKEN of the store.")
   }
-  const encoder = new TextEncoder()
-  const body = base64(encoder.encode(JSON.stringify(payload)))
-  const key = await globalThis.crypto.subtle.importKey("raw", encoder.encode(readWriteToken), { hash: "SHA-256", name: "HMAC" }, false, ["sign"])
-  const signature = Array.from(new Uint8Array(await globalThis.crypto.subtle.sign("HMAC", key, encoder.encode(body))), byte => byte.toString(16).padStart(2, "0")).join("")
-  return `vercel_blob_client_${storeId}_${base64(encoder.encode(`${signature}.${body}`))}`
+  const body = base64(vercelTextEncoder.encode(JSON.stringify(payload)))
+  const key = await getVercelHmacKey(readWriteToken)
+  const signature = Array.from(new Uint8Array(await globalThis.crypto.subtle.sign("HMAC", key, vercelTextEncoder.encode(body))), byte => byte.toString(16).padStart(2, "0")).join("")
+  return `vercel_blob_client_${storeId}_${base64(vercelTextEncoder.encode(`${signature}.${body}`))}`
 }
 
 async function signVercelUpload(options: ResolvedVercelBlobStoreConfig, pathname: string, signOptions: BlobDriverSignOptions): Promise<BlobSignedRequest> {
