@@ -100,7 +100,7 @@ describe("vitehub agent invocations with a deployed Console", () => {
 
     expect(result.exitCode).toBe(0)
     expect(JSON.parse(result.stdout).invocations.map((record: { id: string }) => record.id)).toEqual(["b", "c"])
-    expect(host.calls.map(call => call.input)).toEqual([{ limit: 100 }, { cursor: "page-2", limit: 100 }])
+    expect(host.calls.map(call => call.input)).toEqual([{ limit: 100, status: ["running"] }, { cursor: "page-2", limit: 100, status: ["running"] }])
   })
 
   it("rejects an unknown status for the Console", async () => {

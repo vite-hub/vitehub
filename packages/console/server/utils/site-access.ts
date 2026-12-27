@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm"
+import { and, eq, inArray, sql } from "drizzle-orm"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 import { withAnonymousAuthorization } from "vite-hub/auth/server"
 import { useDatabase } from "vite-hub/database"
@@ -48,6 +48,8 @@ import {
 import { allowPrivateProjects, callProjectOperation, canManageProjects, consoleCallerUser, consoleJson, consoleProblem, projectNotFound, useConsoleProjects } from "./console.ts"
 
 import type { SiteAccessPolicy, SiteCommentsAgent, SiteTokenTarget } from "@vite-hub/internal/site-token"
+import type { MemberAppRow } from "../../src/member-apps.ts"
+import type { ConsoleDatabase } from "../../src/projects.ts"
 import type { ConsoleSiteGrantRow, ConsoleSiteIntent, ConsoleSitePerson } from "../../src/site-access.ts"
 import type { ConsoleCallOptions, ConsoleProjectTarget, ConsoleTeamCaller } from "./console.ts"
 
@@ -66,6 +68,26 @@ function readCookie(request: Request, name: string): string | undefined {
     if (separator !== -1 && part.slice(0, separator).trim() === name) return part.slice(separator + 1).trim()
   }
   return undefined
+}
+
+function readPassCookies(request: Request, secure: boolean): Map<string, string> {
+  const prefix = sitePassCookie("", secure)
+  const seen = new Set<string>()
+  const passes = new Map<string, string>()
+  const header = request.headers.get("cookie")
+  if (!header) return passes
+  for (const part of header.split(";")) {
+    const separator = part.indexOf("=")
+    if (separator === -1) continue
+    const name = part.slice(0, separator).trim()
+    if (!name.startsWith(prefix)) continue
+    const projectId = name.slice(prefix.length)
+    if (!projectId || seen.has(projectId)) continue
+    seen.add(projectId)
+    const value = part.slice(separator + 1).trim()
+    if (value) passes.set(projectId, value)
+  }
+  return passes
 }
 
 function seeOther(location: string, headers = new Headers()): Response {
@@ -110,22 +132,21 @@ async function signedLocation(input: Parameters<typeof siteTokenLocation>[0]): P
   }
 }
 
-async function siteMemberCaller(project: { id: string, teamId: string }, userId: string): Promise<{ caller: ConsoleTeamCaller, person: ConsoleSitePerson } | undefined> {
-  const { db } = useDatabase("default")
-  const [row] = await db.select({
-    email: authUser.email,
-    emailVerified: authUser.emailVerified,
-    image: authUser.image,
-    name: authUser.name,
-    role: authMember.role,
-    ...memberAppColumns,
-  }).from(authMember)
-    .innerJoin(authUser, eq(authUser.id, authMember.userId))
-    .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, authMember.id))
-    .where(and(eq(authMember.organizationId, project.teamId), eq(authMember.userId, userId), teamNotInTrash(authMember.organizationId), memberReaches(project.id)))
-    .limit(1)
-  if (!row) return undefined
-  const projects = useConsoleProjects(project.teamId)
+const siteMemberColumns = {
+  email: authUser.email,
+  emailVerified: authUser.emailVerified,
+  image: authUser.image,
+  name: authUser.name,
+  role: authMember.role,
+  ...memberAppColumns,
+}
+
+type SiteMemberRow = Pick<typeof authUser.$inferSelect, "email" | "emailVerified" | "image" | "name">
+  & Pick<typeof authMember.$inferSelect, "role">
+  & MemberAppRow
+
+function siteMemberCallerFromRow(teamId: string, userId: string, row: SiteMemberRow): { caller: ConsoleTeamCaller, person: ConsoleSitePerson } | undefined {
+  const projects = useConsoleProjects(teamId)
   if (projects instanceof Response) return undefined
   const roles = String(row.role).split(",").map(role => role.trim())
   const { projectIds: memberProjectIds, projectSections, readOnly } = memberPolicyFor(roles, row)
@@ -137,10 +158,39 @@ async function siteMemberCaller(project: { id: string, teamId: string }, userId:
     projects: scopeConsoleProjectStore(projects, memberProjectIds),
     readOnly,
     roles,
-    teamId: project.teamId,
+    teamId,
     user: consoleCallerUser({ email: row.email, emailVerified: row.emailVerified, id: userId, name: person.name }),
   }
   return { caller, person }
+}
+
+async function reachableUrlProjects(db: ConsoleDatabase, app: string, userId: string, only: string | null) {
+  return await db.select({
+    id: consoleProjects.id,
+    teamId: consoleProjects.teamId,
+    ...siteMemberColumns,
+  }).from(consoleProjects)
+    .innerJoin(authMember, and(eq(authMember.organizationId, consoleProjects.teamId), eq(authMember.userId, userId)))
+    .innerJoin(authUser, eq(authUser.id, authMember.userId))
+    .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, authMember.id))
+    .where(and(
+      eq(consoleProjects.url, app),
+      projectNotInTrash,
+      only ? eq(consoleProjects.id, only) : undefined,
+      teamNotInTrash(authMember.organizationId),
+      memberReaches(consoleProjects.id),
+    ))
+    .orderBy(consoleProjects.createdAt, consoleProjects.id)
+}
+
+async function siteMemberCaller(project: { id: string, teamId: string }, userId: string): Promise<{ caller: ConsoleTeamCaller, person: ConsoleSitePerson } | undefined> {
+  const { db } = useDatabase("default")
+  const [row] = await db.select(siteMemberColumns).from(authMember)
+    .innerJoin(authUser, eq(authUser.id, authMember.userId))
+    .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, authMember.id))
+    .where(and(eq(authMember.organizationId, project.teamId), eq(authMember.userId, userId), teamNotInTrash(authMember.organizationId), memberReaches(project.id)))
+    .limit(1)
+  return row ? siteMemberCallerFromRow(project.teamId, userId, row) : undefined
 }
 
 async function memberPolicy(project: { id: string, teamId: string }, userId: string, purpose: "visit" | "manage", target?: ConsoleProjectTarget) {
@@ -151,19 +201,19 @@ async function memberPolicy(project: { id: string, teamId: string }, userId: str
   return policy instanceof Response ? undefined : { ...resolved, policy, target: resolvedTarget }
 }
 
-async function memberAccess(project: { id: string, teamId: string }, userId: string) {
-  const resolved = await siteMemberCaller(project, userId)
-  if (!resolved) return undefined
-  const target = await resolved.caller.projects.target(project.id)
+async function memberAccess(project: { id: string, teamId: string }, userId: string, resolved?: { caller: ConsoleTeamCaller, person: ConsoleSitePerson }) {
+  const member = resolved ?? await siteMemberCaller(project, userId)
+  if (!member) return undefined
+  const target = await member.caller.projects.target(project.id)
   if (!target) {
-    const policy = await sitePolicy(resolved.caller, project.id, "visit", undefined, target)
-    return policy instanceof Response ? undefined : { caller: resolved.caller, person: resolved.person, roles: siteMemberRoles(policy), target }
+    const policy = await sitePolicy(member.caller, project.id, "visit", undefined, target)
+    return policy instanceof Response ? undefined : { caller: member.caller, person: member.person, roles: siteMemberRoles(policy), target }
   }
   const [policy, commentsAgent] = await Promise.all([
-    sitePolicy(resolved.caller, project.id, "visit", undefined, target),
-    memberCommentsAgent(resolved.caller, target.project, target),
+    sitePolicy(member.caller, project.id, "visit", undefined, target),
+    memberCommentsAgent(member.caller, target.project, target),
   ])
-  return policy instanceof Response ? undefined : { caller: resolved.caller, commentsAgent, person: resolved.person, roles: siteMemberRoles(policy), target }
+  return policy instanceof Response ? undefined : { caller: member.caller, commentsAgent, person: member.person, roles: siteMemberRoles(policy), target }
 }
 
 async function memberCommentsAgent(caller: ConsoleTeamCaller, project: { id: string, label: string | null }, target?: ConsoleProjectTarget): Promise<SiteCommentsAgent | undefined> {
@@ -279,12 +329,10 @@ function previewConsolePath(target: SiteTokenTarget): string {
 async function previewVisit(user: { id: string, name?: unknown, email?: unknown, emailVerified?: unknown } | null, visit: { app: string, state: string, only: string | null, id: string, target: SiteTokenTarget }): Promise<Response> {
   if (!user) return seeOther(`/open?${new URLSearchParams({ project: visit.app, path: previewConsolePath(visit.target), ...(visit.only ? { app: visit.only } : {}) })}`)
   const db = useDatabase("default").db
-  const projects = await db.select({ id: consoleProjects.id, teamId: consoleProjects.teamId }).from(consoleProjects)
-    .where(and(eq(consoleProjects.url, visit.app), projectNotInTrash, visit.only ? eq(consoleProjects.id, visit.only) : undefined))
-    .orderBy(consoleProjects.createdAt, consoleProjects.id)
+  const projects = await reachableUrlProjects(db, visit.app, user.id, visit.only)
   let unavailable: Response | undefined
   for (const project of projects) {
-    const resolved = await siteMemberCaller(project, user.id)
+    const resolved = siteMemberCallerFromRow(project.teamId, user.id, project)
     if (!resolved) continue
     const { response, retryProject } = await signedActionVisit(resolved.caller, project, resolved.person, { kind: "preview", target: visit.target }, visit)
     if (visit.only || !retryProject) return response
@@ -308,29 +356,43 @@ export const siteVisitRoute = withAnonymousAuthorization(() => true, async (requ
   if (intent !== null && preview) return previewVisit(authorization.user, { app, state, only, id: intent, target: preview })
   if (intent !== null) return intentVisit(request, authorization.user, { app, state, only, id: intent })
   const db = useDatabase("default").db
-  const projects = await db.select({ id: consoleProjects.id, teamId: consoleProjects.teamId }).from(consoleProjects)
-    .where(and(eq(consoleProjects.url, app), projectNotInTrash, only ? eq(consoleProjects.id, only) : undefined))
   const secure = isSecure(request)
-  for (const project of projects) {
-    const pass = readCookie(request, sitePassCookie(project.id, secure))
-    const grant = pass ? await createConsoleSiteStore(db, project.id).pass(pass) : undefined
-    if (!grant || !pass) continue
-    const access = grant.kind === "guest" ? await guestAccess(project, grant) : grant.userId ? await memberAccess(project, grant.userId) : undefined
-    if (!access) continue
-    const visited = await visitLocation(project, access, state, path, new Headers({ "set-cookie": sitePassSetCookie(project.id, pass, secure) }))
-    if (visited?.status === 303) await createConsoleSiteStore(db, project.id).issued(grant.id, access.roles)
-    if (visited) return visited
+  const passes = readPassCookies(request, secure)
+  const passFilter = only
+    ? (passes.has(only) ? eq(consoleProjects.id, only) : undefined)
+    : passes.size === 1
+      ? eq(consoleProjects.id, passes.keys().next().value!)
+      : passes.size > 1
+        ? inArray(consoleProjects.id, sql`(select value from json_each(${JSON.stringify([...passes.keys()])}))`)
+        : undefined
+  if (passFilter) {
+    const passProjects = await db.select({ id: consoleProjects.id, teamId: consoleProjects.teamId }).from(consoleProjects)
+      .where(and(eq(consoleProjects.url, app), projectNotInTrash, passFilter))
+      .orderBy(consoleProjects.createdAt, consoleProjects.id)
+    for (const project of passProjects) {
+      const pass = passes.get(project.id)
+      const grant = pass ? await createConsoleSiteStore(db, project.id).pass(pass) : undefined
+      if (!grant || !pass) continue
+      const access = grant.kind === "guest" ? await guestAccess(project, grant) : grant.userId ? await memberAccess(project, grant.userId) : undefined
+      if (!access) continue
+      const visited = await visitLocation(project, access, state, path, new Headers({ "set-cookie": sitePassSetCookie(project.id, pass, secure) }))
+      if (visited?.status === 303) await createConsoleSiteStore(db, project.id).issued(grant.id, access.roles)
+      if (visited) return visited
+    }
   }
   const userId = authorization.user?.id
-  for (const project of projects) {
-    const access = userId ? await memberAccess(project, userId) : undefined
-    const visited = access ? await visitLocation(project, access, state, path) : undefined
-    if (visited && access) {
-      if (visited.status === 303) {
-        const pass = await createConsoleSiteStore(db, project.id).rememberMember(access.person, access.roles, request.headers.get("user-agent") ?? "")
-        visited.headers.append("set-cookie", sitePassSetCookie(project.id, pass, secure))
+  if (userId) {
+    for (const project of await reachableUrlProjects(db, app, userId, only)) {
+      const resolved = siteMemberCallerFromRow(project.teamId, userId, project)
+      const access = resolved ? await memberAccess(project, userId, resolved) : undefined
+      const visited = access ? await visitLocation(project, access, state, path) : undefined
+      if (visited && access) {
+        if (visited.status === 303) {
+          const pass = await createConsoleSiteStore(db, project.id).rememberMember(access.person, access.roles, request.headers.get("user-agent") ?? "")
+          visited.headers.append("set-cookie", sitePassSetCookie(project.id, pass, secure))
+        }
+        return visited
       }
-      return visited
     }
   }
   return seeOther(`/open?${new URLSearchParams({ project: app, site: path, visit: state, ...(only ? { app: only } : {}) })}`)

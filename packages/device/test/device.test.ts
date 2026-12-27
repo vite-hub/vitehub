@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { utf8ByteLength } from "../src/device.ts"
+import { openIndexedDB } from "../src/indexeddb.ts"
 import { createFakeBrowser, createFakeDisk, openPage } from "./support.ts"
 
 import type { Device, DeviceEvent } from "../src/device.ts"
@@ -734,5 +736,281 @@ describe("input checks", () => {
     await expect(page.setAccount("")).rejects.toMatchObject({ code: "DEVICE_INVALID_ACCOUNT" })
     // @ts-expect-error A number is not an account id.
     await expect(page.setAccount(42)).rejects.toMatchObject({ code: "DEVICE_INVALID_ACCOUNT", why: expect.stringContaining("got 42") })
+  })
+})
+
+describe("utf8ByteLength", () => {
+  it("matches TextEncoder across ASCII, multi-byte, emoji surrogate pairs, and lone surrogates", () => {
+    const encoder = new TextEncoder()
+    const samples = [
+      "",
+      "plain ascii json {\"a\":123}",
+      "café naïve über ß",
+      "日本語 €100 — 中文",
+      "🚀✨👨‍👩‍👧‍👦𝄞",
+      "mix ascii + é + 中 + 🚀 end",
+      "\uD800",
+      "\uDC00",
+      "a\uD800b",
+      "\uD800\uD83D\uDE80",
+      "tail\uDBFF",
+    ]
+    for (const sample of samples) {
+      expect(utf8ByteLength(sample)).toBe(encoder.encode(sample).byteLength)
+    }
+  })
+})
+
+describe("indexedDB stats and age-sorted reads", () => {
+  function createMockIDB() {
+    const stores = new Map<string, { keyPath?: string, data: Map<unknown, unknown>, indexes: Map<string, string | string[]> }>()
+    let version = 0
+    let openKeyCursorCalls = 0
+    let continueHops = 0
+
+    function compareKey(a: unknown, b: unknown): number {
+      if (Array.isArray(a) && Array.isArray(b)) {
+        for (let i = 0; i < Math.min(a.length, b.length); i++) {
+          const d = compareKey(a[i], b[i])
+          if (d !== 0) return d
+        }
+        return a.length - b.length
+      }
+      return (a as number | string) < (b as number | string) ? -1 : (a as number | string) > (b as number | string) ? 1 : 0
+    }
+
+    function makeDb() {
+      return {
+        get objectStoreNames() {
+          return [...stores.keys()]
+        },
+        deleteObjectStore(name: string) {
+          stores.delete(name)
+        },
+        createObjectStore(name: string, opts: { keyPath?: string } = {}) {
+          const store = { keyPath: opts.keyPath, data: new Map<unknown, unknown>(), indexes: new Map<string, string | string[]>() }
+          stores.set(name, store)
+          return {
+            createIndex(idxName: string, idxKeyPath: string | string[]) {
+              store.indexes.set(idxName, idxKeyPath)
+            },
+          }
+        },
+        transaction() {
+          let pending = 0
+          let doneScheduled = false
+          const tx = {
+            oncomplete: null as (() => void) | null,
+            onabort: null as (() => void) | null,
+            onerror: null as (() => void) | null,
+            error: null as DOMException | null,
+            _scheduleDone() {
+              if (pending === 0 && !doneScheduled) {
+                doneScheduled = true
+                queueMicrotask(() => {
+                  if (pending === 0) tx.oncomplete?.()
+                  else doneScheduled = false
+                })
+              }
+            },
+            _enqueue<T>(fn: () => T) {
+              const req = { result: undefined as T, onsuccess: null as (() => void) | null, onerror: null as (() => void) | null }
+              pending++
+              queueMicrotask(() => {
+                try {
+                  req.result = fn()
+                  req.onsuccess?.()
+                }
+                finally {
+                  pending--
+                  tx._scheduleDone()
+                }
+              })
+              return req
+            },
+            objectStore(name: string) {
+              const store = stores.get(name)!
+              return {
+                get: (key: unknown) => tx._enqueue(() => structuredClone(store.data.get(key))),
+                getAll: () => tx._enqueue(() => [...store.data.values()].map(v => structuredClone(v))),
+                put: (value: Record<string, unknown>, key?: unknown) => tx._enqueue(() => {
+                  const k = store.keyPath ? value[store.keyPath] : key
+                  store.data.set(k, structuredClone(value))
+                  return k
+                }),
+                delete: (key: unknown) => tx._enqueue(() => {
+                  store.data.delete(key)
+                }),
+                clear: () => tx._enqueue(() => {
+                  store.data.clear()
+                }),
+                index(idxName: string) {
+                  const keyPaths = store.indexes.get(idxName)!
+                  const sorted = () => [...store.data.entries()]
+                    .map(([pk, val]) => {
+                      const record = val as Record<string, unknown>
+                      const key = Array.isArray(keyPaths) ? keyPaths.map(p => record[p]) : record[keyPaths]
+                      return { pk, val, key }
+                    })
+                    .sort((a, b) => compareKey(a.key, b.key) || compareKey(a.pk, b.pk))
+                  return {
+                    getAll: () => tx._enqueue(() => sorted().map(e => structuredClone(e.val))),
+                    openKeyCursor() {
+                      openKeyCursorCalls++
+                      const req = { result: null as unknown, onsuccess: null as (() => void) | null, onerror: null as (() => void) | null }
+                      let list: ReturnType<typeof sorted> | null = null
+                      let idx = 0
+                      const step = () => {
+                        pending++
+                        queueMicrotask(() => {
+                          try {
+                            list ??= sorted()
+                            if (idx < list.length) {
+                              const cur = list[idx]!
+                              req.result = {
+                                key: cur.key,
+                                primaryKey: cur.pk,
+                                continue() {
+                                  continueHops++
+                                  idx++
+                                  step()
+                                },
+                              }
+                            }
+                            else {
+                              req.result = null
+                            }
+                            req.onsuccess?.()
+                          }
+                          finally {
+                            pending--
+                            tx._scheduleDone()
+                          }
+                        })
+                      }
+                      step()
+                      return req
+                    },
+                  }
+                },
+              }
+            },
+          }
+          return tx
+        },
+        close() {},
+      }
+    }
+
+    return {
+      simulateLegacyWriter() {
+        version = 3
+      },
+      stores,
+      counters: () => ({ openKeyCursorCalls, continueHops }),
+      resetCounters: () => {
+        openKeyCursorCalls = 0
+        continueHops = 0
+      },
+      factory: {
+        open(_name: string, requested: number) {
+          const db = makeDb()
+          const req = { transaction: db.transaction(), result: null as unknown, onupgradeneeded: null as ((event: { oldVersion: number }) => void) | null, onsuccess: null as (() => void) | null, onerror: null as (() => void) | null, error: null }
+          queueMicrotask(() => {
+            req.result = db
+            if (requested > version) {
+              req.onupgradeneeded?.({ oldVersion: version })
+              version = requested
+            }
+            req.onsuccess?.()
+          })
+          return req
+        },
+      },
+    }
+  }
+
+  it("upgrades format 3 and counts copies written without updating stats", async () => {
+    const mock = createMockIDB()
+    vi.stubGlobal("indexedDB", mock.factory)
+    try {
+      const meta = { account: "ada", version: "1", generation: "g1" }
+      const initial = await openIndexedDB()
+      await initial.reset(meta, undefined)
+      mock.simulateLegacyWriter()
+      const entry = { key: "old", json: '"a"', storedAt: 10, expiresAt: 1000, bytes: 3 }
+      mock.stores.get("entries")!.data.set(entry.key, entry)
+
+      const storage = await openIndexedDB()
+      expect((await storage.read()).entries).toEqual([entry])
+      await storage.write(meta, {
+        puts: [{ ...entry, key: "new", storedAt: 20 }],
+        deletes: [],
+        maxBytes: 5,
+        now: 30,
+      })
+      expect((await storage.read()).entries.map(e => e.key)).toEqual(["new"])
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("lazily seeds missing stats once, skips openKeyCursor on steady writes, trims expired/oldest entries, and returns age-sorted reads", async () => {
+    const mock = createMockIDB()
+    vi.stubGlobal("indexedDB", mock.factory)
+    try {
+      const storage = await openIndexedDB()
+      const meta = { account: "ada", version: "1", generation: "g1" }
+      mock.stores.get("meta")!.data.set("device", structuredClone(meta))
+      mock.stores.get("entries")!.data.set("newer", { key: "newer", json: "\"new\"", storedAt: 20, expiresAt: 1000, bytes: 5 })
+      mock.stores.get("entries")!.data.set("older", { key: "older", json: "\"old\"", storedAt: 10, expiresAt: 1000, bytes: 5 })
+      mock.stores.get("entries")!.data.set("stale", { key: "stale", json: "\"exp\"", storedAt: 5, expiresAt: 50, bytes: 5 })
+
+      const loaded = await storage.read()
+      expect(loaded.entries.map(e => e.key)).toEqual(["stale", "older", "newer"])
+
+      await storage.write(meta, {
+        puts: [{ key: "fresh", json: "\"ok\"", storedAt: 30, expiresAt: 1000, bytes: 4 }],
+        deletes: [],
+        maxBytes: 100,
+        now: 100,
+      })
+      expect(mock.counters().openKeyCursorCalls).toBe(1)
+      expect((await storage.read()).entries.map(e => e.key)).toEqual(["older", "newer", "fresh"])
+
+      mock.resetCounters()
+      await storage.write(meta, {
+        puts: [{ key: "fresh", json: "\"ok2\"", storedAt: 40, expiresAt: 1000, bytes: 5 }],
+        deletes: [],
+        maxBytes: 100,
+        now: 200,
+      })
+      expect(mock.counters()).toEqual({ openKeyCursorCalls: 0, continueHops: 0 })
+
+      await storage.write(meta, {
+        puts: [{ key: "big", json: "\"123456\"", storedAt: 50, expiresAt: 1000, bytes: 8 }],
+        deletes: [],
+        maxBytes: 15,
+        now: 200,
+      })
+      expect(mock.counters()).toEqual({ openKeyCursorCalls: 0, continueHops: 0 })
+      expect((await storage.read()).entries.map(e => e.key)).toEqual(["fresh", "big"])
+
+      await storage.clear("g2")
+      const meta2 = { ...meta, generation: "g2" }
+      await storage.write(meta2, {
+        puts: [{ key: "after-clear", json: "\"a\"", storedAt: 60, expiresAt: 1000, bytes: 3 }],
+        deletes: [],
+        maxBytes: 15,
+        now: 200,
+      })
+      expect(mock.counters()).toEqual({ openKeyCursorCalls: 0, continueHops: 0 })
+      expect((await storage.read()).entries.map(e => e.key)).toEqual(["after-clear"])
+      storage.close()
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

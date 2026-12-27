@@ -68,4 +68,22 @@ describe("withClientAddress api wrapper", () => {
     expect(result.headers.has(clientAddressHeader)).toBe(false)
     expect(result.headers.get("cookie")).toBe("session=abc")
   })
+
+  it("lazily wraps endpoints via Proxy while preserving Object.keys, Object.values, in, and metadata", async () => {
+    const { withSessionMarker } = await import("../src/session-marker.ts")
+    const getSession = Object.assign((input?: { headers?: Headers }) => input, { path: "/get-session", options: { method: "GET" } })
+    const signOut = Object.assign((input?: { headers?: Headers }) => input, { path: "/sign-out", options: { method: "POST" } })
+    const auth = {
+      handler: async () => new Response("ok"),
+      api: { getSession, signOut },
+    }
+    const wrapped = withSessionMarker(withClientAddress(auth as never)) as unknown as typeof auth
+
+    expect("getSession" in wrapped.api).toBe(true)
+    expect("missing" in wrapped.api).toBe(false)
+    expect(Object.keys(wrapped.api)).toEqual(["getSession", "signOut"])
+    expect(Object.getOwnPropertyDescriptor(wrapped.api, "getSession")?.value).toBe(wrapped.api.getSession)
+    expect(Object.values(wrapped.api).map(endpoint => endpoint.path)).toEqual(["/get-session", "/sign-out"])
+    expect(wrapped.api.signOut.options.method).toBe("POST")
+  })
 })

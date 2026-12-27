@@ -1090,6 +1090,87 @@ describe("pageToolsHtmlTransform streaming batching and chunk-boundary parity", 
     expect(new Set([etagA, etagB, etagC]).size).toBe(3)
     expect(etagA2).toBe(etagA)
   })
+
+  it("rewrites If-None-Match to upstream via reverse map for non-nonce bootstrap 304s and avoids stale 304 on bad conditions", async () => {
+    let upstreamEtag = '"page-v1"'
+    let ssrRenders = 0
+    let respondWithNonce: string | undefined
+    let respondPrivate = false
+    const app = {
+      fetch(request: Request): Response {
+        const inm = request.headers.get("if-none-match")
+        if (inm === upstreamEtag) {
+          const headers = new Headers({
+            "etag": upstreamEtag,
+            "cache-control": respondPrivate ? "private, no-store" : "public, max-age=60",
+          })
+          if (respondWithNonce) headers.set("content-security-policy", `script-src 'nonce-${respondWithNonce}'`)
+          return new Response(null, { status: 304, headers })
+        }
+        ssrRenders++
+        const headers = new Headers({
+          "content-type": "text/html; charset=utf-8",
+          "etag": upstreamEtag,
+          "cache-control": respondPrivate ? "private, no-store" : "public, max-age=60",
+        })
+        if (respondWithNonce) headers.set("content-security-policy", `script-src 'nonce-${respondWithNonce}'`)
+        return new Response(`<html><body>Version ${upstreamEtag}</body></html>`, { headers })
+      },
+    }
+    registerViteHubPageTool(app, comments)
+    installViteHubPageTools(app)
+
+    const first = await app.fetch(new Request("http://site.test/guide", { headers: { accept: "text/html" } }))
+    expect(first.status).toBe(200)
+    const derivedV1 = first.headers.get("etag")!
+    expect(derivedV1).toMatch(/^W\/"vh-/)
+    expect(ssrRenders).toBe(1)
+
+    for (let index = 0; index < 10; index++) {
+      const hit = await app.fetch(new Request("http://site.test/guide", {
+        headers: { accept: "text/html", "if-none-match": derivedV1 },
+      }))
+      expect(hit.status).toBe(304)
+      expect(hit.headers.get("etag")).toBe(derivedV1)
+    }
+    expect(ssrRenders).toBe(1)
+
+    upstreamEtag = '"page-v2"'
+    const updated = await app.fetch(new Request("http://site.test/guide", {
+      headers: { accept: "text/html", "if-none-match": derivedV1 },
+    }))
+    expect(updated.status).toBe(200)
+    expect(await updated.text()).toContain('Version "page-v2"')
+    const derivedV2 = updated.headers.get("etag")!
+    expect(derivedV2).not.toBe(derivedV1)
+    expect(ssrRenders).toBe(2)
+
+    respondWithNonce = "fresh-nonce"
+    const withNonce = await app.fetch(new Request("http://site.test/guide", {
+      headers: { accept: "text/html", "if-none-match": derivedV2 },
+    }))
+    expect(withNonce.status).toBe(200)
+    expect(await withNonce.text()).toContain('nonce="fresh-nonce"')
+    expect(ssrRenders).toBe(3)
+
+    respondWithNonce = undefined
+    respondPrivate = true
+    const becamePrivate = await app.fetch(new Request("http://site.test/guide", {
+      headers: { accept: "text/html", "if-none-match": derivedV2 },
+    }))
+    expect(becamePrivate.status).toBe(200)
+    expect(becamePrivate.headers.has("etag")).toBe(false)
+    expect(ssrRenders).toBe(4)
+
+    respondPrivate = false
+    installViteHubPageTools(app, { base: "/docs" })
+    const changedBase = await app.fetch(new Request("http://site.test/docs/guide", {
+      headers: { accept: "text/html", "if-none-match": derivedV2 },
+    }))
+    expect(changedBase.status).toBe(200)
+    expect(changedBase.headers.get("etag")).not.toBe(derivedV2)
+    expect(ssrRenders).toBe(5)
+  })
 })
 
 describe("injectViteHubPageScript ETag derivation and 304 revalidation", () => {

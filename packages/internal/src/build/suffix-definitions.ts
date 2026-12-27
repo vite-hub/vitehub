@@ -11,7 +11,7 @@ import {
   createSuffixDefinitionSource,
   discoverDefinitions,
 } from "../definition-catalog.ts"
-import { exportNames, scanSourceFile } from "./scan-module.ts"
+import { scanSourceFile } from "./scan-module.ts"
 
 import type { DiscoveredDefinition, SuffixDefinitionCatalogSource } from "../definition-catalog.ts"
 import type { FeatureDiscovery } from "../features.ts"
@@ -19,8 +19,15 @@ import type { FeatureDiscovery } from "../features.ts"
 function hasNamedExportsOnly(file: string): boolean {
   const module = scanSourceFile(file)
   if (module.errors.length > 0) return false
-  const names = exportNames(module.source, file)
-  return names.length > 0 && !names.includes("default")
+  let hasNamed = false
+  for (const statement of module.staticExports) {
+    for (const entry of statement.entries) {
+      if (entry.isType) continue
+      if (entry.exportName.kind === "Default" || entry.exportName.name === "default") return false
+      if (entry.exportName.name !== null) hasNamed = true
+    }
+  }
+  return hasNamed
 }
 
 /** A suffix source that skips modules with named exports only. `normalizeName` runs first and can skip a file itself. */

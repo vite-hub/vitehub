@@ -49,9 +49,11 @@ export async function openAgentInvocationJournalFile(path: string, tablePrefix =
     db.exec("PRAGMA busy_timeout = 5000")
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(row => row.name))
     if (!tables.has(table)) throw agentDiagnostics.AGENT_INVOCATIONS_JOURNAL_TABLE_MISSING({ table, location: path })
-    const list = db.prepare(`SELECT sequence, summary FROM ${table}
-      WHERE (:before IS NULL OR sequence < :before) AND (:status IS NULL OR status = :status)
-      ORDER BY sequence DESC LIMIT :limit`)
+    const list = (where: string) => db.prepare(`SELECT sequence, summary FROM ${table} ${where} ORDER BY sequence DESC LIMIT ?`)
+    const newest = list("")
+    const older = list("WHERE sequence < ?")
+    const newestByStatus = list("WHERE status = ?")
+    const olderByStatus = list("WHERE status = ? AND sequence < ?")
     const record = db.prepare(`SELECT sequence, record FROM ${table} WHERE id = ?`)
     const appended = db.prepare(`SELECT observation FROM ${table}_observations WHERE invocation_sequence = ? ORDER BY position`)
     return {
@@ -79,8 +81,10 @@ export async function openAgentInvocationJournalFile(path: string, tablePrefix =
         }
       },
       list({ cursor, limit, status }) {
-        const before = cursor === undefined ? null : Number(cursor)
-        const rows = list.all({ before: Number.isSafeInteger(before) ? before : null, limit: limit + 1, status: status ?? null })
+        const before = Number(cursor)
+        const rows = status === undefined
+          ? Number.isSafeInteger(before) ? older.all(before, limit + 1) : newest.all(limit + 1)
+          : Number.isSafeInteger(before) ? olderByStatus.all(status, before, limit + 1) : newestByStatus.all(status, limit + 1)
         const invocations = rows.flatMap((row) => {
           const value = parseJson(row.summary)
           return isRuntimeRecord(value) ? [{ ...value, cursor: String(row.sequence) }] : []

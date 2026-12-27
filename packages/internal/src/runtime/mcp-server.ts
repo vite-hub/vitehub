@@ -374,7 +374,7 @@ async function compressPayload(raw: Uint8Array<ArrayBuffer>, encoding: McpCompre
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
-async function readText(body: ReadableStream<Uint8Array>, limit: number): Promise<string | typeof tooLargeBody> {
+async function readText(body: ReadableStream<Uint8Array>, limit: number): Promise<{ bytes: number, text: string } | typeof tooLargeBody> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
   let text = ""
@@ -382,7 +382,7 @@ async function readText(body: ReadableStream<Uint8Array>, limit: number): Promis
   try {
     while (true) {
       const chunk = await reader.read()
-      if (chunk.done) return text + decoder.decode()
+      if (chunk.done) return { bytes, text: text + decoder.decode() }
       bytes += chunk.value.byteLength
       if (bytes > limit) {
         await reader.cancel().catch(() => undefined)
@@ -556,7 +556,7 @@ function sessionBinding(request: Request, server: McpServer): string {
 }
 
 function sessionData(binding: string, nonce: string): Uint8Array<ArrayBuffer> {
-  return new TextEncoder().encode(`${binding}\n${nonce}`)
+  return textEncoder.encode(`${binding}\n${nonce}`)
 }
 
 async function issueElicitationSession(binding: string): Promise<string> {
@@ -661,7 +661,6 @@ async function callTool(request: Request, server: McpServer, tool: McpTool, inpu
     if (closeStream) stream?.close()
   }
   const openStream = () => {
-    const encoder = new TextEncoder()
     let controller: ReadableStreamDefaultController<Uint8Array> | undefined
     const body = new ReadableStream<Uint8Array>({
       start(value) {
@@ -675,7 +674,7 @@ async function callTool(request: Request, server: McpServer, tool: McpTool, inpu
     return {
       body,
       send(message: string) {
-        controller?.enqueue(encoder.encode(`event: message\ndata: ${message}\n\n`))
+        controller?.enqueue(textEncoder.encode(`event: message\ndata: ${message}\n\n`))
       },
       close() {
         controller?.close()
@@ -758,10 +757,10 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
   let message: Record<string, unknown> | undefined
   let bytes = 0
   try {
-    const text = request.body ? await readText(request.body, readLimit) : ""
-    if (text === tooLargeBody) return tooLarge(readLimit)
-    bytes = new TextEncoder().encode(text).byteLength
-    message = record(JSON.parse(text))
+    const body = request.body ? await readText(request.body, readLimit) : { bytes: 0, text: "" }
+    if (body === tooLargeBody) return tooLarge(readLimit)
+    bytes = body.bytes
+    message = record(JSON.parse(body.text))
   }
   catch {
     return rpcError(null, -32700, "The body is not one JSON-RPC message.", 400)
@@ -929,7 +928,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
     case "ping":
       return await out.result({})
     case "tools/list": {
-      const visible = tools.filter(tool => !missingScopes(server, tool).length)
+      const visible = server.scopes ? tools.filter(tool => !missingScopes(server, tool).length) : tools
       if (stateless && visible.length) return dispatch(visible)
       if (stateless && params.cursor !== undefined) return out.error(-32602, "Invalid cursor.")
       return await out.result({

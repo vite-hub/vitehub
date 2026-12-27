@@ -47,6 +47,13 @@ describe("source files", () => {
       join(root, "active/a.ts"),
       join(root, "settled/keep.ts"),
     ])
+
+    await writeText(join(root, "active/sub/c.ts"), "export default 4\n")
+    expect(listSourceTreeFiles(root, isTs)).toEqual([
+      join(root, "active/a.ts"),
+      join(root, "active/sub/c.ts"),
+      join(root, "settled/keep.ts"),
+    ])
   })
 
   it("skips build output, hidden folders, and nested Git repositories", async () => {
