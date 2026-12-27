@@ -261,13 +261,6 @@
   {
     "framework": "svelte",
     "field": "resources",
-    "match": "media query listeners: 0",
-    "example": "comments-layer",
-    "reason": "Svelte first reads the motion preference when the page island opens. Vue reads it earlier when a pin opens. Both keep one listener for the life of the page."
-  },
-  {
-    "framework": "svelte",
-    "field": "resources",
     "match": "resize observers: 1",
     "example": "comments",
     "reason": "The Svelte MotionList observes the comment list until it unmounts."

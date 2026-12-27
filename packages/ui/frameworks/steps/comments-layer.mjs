@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { quiet } from "./quiet.mjs"
 
 export async function ready(page) {
+  await page.evaluate(() => import("/steps/thread-motion.mjs"))
   await page.evaluate(() => {
     let ids = 0
     crypto.randomUUID = () => `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`
@@ -108,7 +109,7 @@ export default quiet([
       await page.locator('[data-slot="comment-page-island-trigger"]').click()
       await page.locator('[data-slot="comment-page-island-item"]').getByText("Whole page.").click()
       await page.mouse.move(15, 15)
-      await page.locator(`${island} [data-slot="comment-thread"]`).waitFor()
+      await page.locator(`${island} [data-slot="comment-thread"]`).getByText("Whole page.", { exact: true }).first().waitFor()
       await page.keyboard.press("Escape")
       await closed(page, `${island} [data-slot="comment-thread"]`)
     },
