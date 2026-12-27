@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import { createBabysitterStatusRecovery } from '../src/babysitter/status-recovery.ts'
 import { hasFailedActions } from '../src/babysitter/ci-recovery.ts'
 import { babysitterQueueHealth } from '../src/babysitter/queue-health.ts'
 import { budgetParks, PullRequestInbox, type Snapshot } from '../src/babysitter/inbox/store.ts'
@@ -165,6 +166,7 @@ it('loads only changed, due and independently probed waits on a scheduler tick',
   }
   await execute(`UPDATE vitehub_agent_state_babysitter_pull_requests SET summary=json_remove(summary, '$.waitUntil') WHERE number=5`)
   const due = async (time: number) => (await inbox.dueWaits(time)).map(s => s.number)
+  expect(await inbox.workerBlockerCandidates('current')).toEqual([])
   expect((await inbox.waitsToEvaluate(true, true)).map(s => s.number)).toEqual([1, 2, 3, 4, 5])
   expect(await due(now)).toEqual([3, 4, 5])
   expect(await due(now + 60_000)).toEqual([2, 3, 4, 5])
@@ -202,6 +204,39 @@ it('skips healthy idle waits during CI recovery and reads uncertain summaries in
   expect(all.map(s => s.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
   expect(candidates.map(s => s.number)).toEqual([2, 3, 4, 5, 6, 7, 8])
   expect(all.filter(hasFailedActions)).toEqual(candidates)
+})
+
+it('loads only possible worker blockers and rechecks the release and head when waking', async () => {
+  const { inbox, execute, statements } = await recorded(() => 1_000_000)
+  for (let number = 1; number <= 8; number++) await inbox.seed(first, pr(number))
+  for (const claim of await inbox.claim(8)) {
+    const number = claim.snapshot.number
+    if (number === 1) await inbox.recordWorkerBlocker(claim.snapshot, 'current')
+    if (number === 2) await inbox.recordWorkerBlocker(claim.snapshot, 'older')
+    if (number === 3) await inbox.setMeta(`worker-blocker:v1:${first}#3`, { revision: 'current', head: 'old-head' })
+    await inbox.finish(claim, { text: number === 4 ? 'Waiting for a maintainer' : 'MCP tool call requires approval',
+      wait: { ...wait, kind: 'external', headSha: `head-${number}` } })
+  }
+  await execute(`UPDATE vitehub_agent_state_babysitter_pull_requests SET summary=CASE number
+    WHEN 5 THEN json_remove(summary, '$.workerBlockedV1', '$.lastResult')
+    WHEN 6 THEN '{'
+    WHEN 7 THEN json_remove(summary, '$.wait.kind') END WHERE number BETWEEN 5 AND 7`)
+  await execute(`INSERT INTO vitehub_agent_state_babysitter_meta (scope, key, value) VALUES ('', ?, '{')`, [`worker-blocker:v1:${first}#8`])
+  statements.length = 0
+  const candidates = await inbox.workerBlockerCandidates('current')
+  expect(candidates.map(s => s.number)).toEqual([2, 3, 5, 6, 7, 8])
+  const [sql, args] = statements.find(([sql]) => sql.includes('NOT EXISTS') && sql.includes('m.scope=p.scope'))!
+  const plan = await execute(`EXPLAIN QUERY PLAN ${sql}`, args)
+  expect(plan.some(row => String(row.detail).includes('(scope=? AND key=?)'))).toBe(true)
+  await inbox.recordWorkerBlocker(candidates[0]!, 'current')
+  expect(await inbox.wakeForWorkerRelease(candidates[0]!, 'current', 'retry')).toBe(false)
+  const recovery = createBabysitterStatusRecovery({ inbox, revision: 'current' })
+  await expect(recovery.recover(AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
+  await recovery.recover()
+  expect((await inbox.all()).filter(s => s.status === 'ready').map(s => s.number)).toEqual([3, 5, 6, 7, 8])
+  statements.length = 0
+  await recovery.recover()
+  expect(statements).toHaveLength(1)
 })
 
 it('reads only the due wait across status recovery and wait evaluation on a normal tick', async () => {

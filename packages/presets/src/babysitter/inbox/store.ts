@@ -2,7 +2,7 @@ import { invariant, invariantError } from '@vite-hub/internal/invariant'
 import { parseProviderBudget, parseProgressBudget, parseReviewPushBudget, nextReviewPushBudget, parseDailyPassBudget, nextDailyPassBudget, validateBudgets, requireEvidence, progressCooldownMs, type InboxBudgets, type ProgressBudget, type ProgressGrant, type ProgressOutcome, type ProviderBudget, type ProviderAttempt, type ProviderAttemptOutcome, type ReviewPushBudget, type DailyPassBudget, nextMinorReviewRound, type AutomatedReviewClass } from './budgets.ts'
 
 import { failed } from './ci-evidence.ts'
-import { ciRecoveryFilter, dueWaitFilter, parseSummary, workerBlockerFilter } from './summary.ts'
+import { ciRecoveryFilter, dueWaitFilter, parseSummary, isWorkerBlocker, workerBlockerKey, workerBlockerFilter } from './summary.ts'
 import { parseWait, type PullRequestWait } from './wait-state.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import * as v from 'valibot'
@@ -448,7 +448,8 @@ export class PullRequestInbox {
     const head = s.pr?.head?.sha
     const waitUntil = s.wait && !s.wait.wake && !(s.pr && nonDefaultBase(s.pr)) ? s.wait.retryAt ?? Number.MAX_SAFE_INTEGER : undefined
     const failedChecks = s.wait && !s.wait.wake && s.generation === s.handled ? Object.values(s.checks).some(failed) : undefined
-    const value = JSON.stringify(s), summary = JSON.stringify({ ...summaryOf(s), waitUntil, failedChecks })
+    const workerBlocked = s.wait ? isWorkerBlocker(s) : undefined
+    const value = JSON.stringify(s), summary = JSON.stringify({ ...summaryOf(s), waitUntil, failedChecks, [workerBlockerKey]: workerBlocked })
     const stored = this.stored.get(s)
     if (stored?.value !== value || stored.summary !== summary) {
       const leaseHeads = s.lease ? [...new Set([...s.sourcePushHeads ?? [], ...s.prospectivePush?.token === s.lease ? s.prospectivePush.heads : []])] : undefined
@@ -781,7 +782,8 @@ export class PullRequestInbox {
       if (!s?.wait || s.lease || s.status === 'terminal' || s.generation !== observed.generation
         || (s.revision ?? 0) !== (observed.revision ?? 0) || s.pr?.head?.sha !== observed.pr?.head?.sha) return false
       const key = `${workerBlockerPrefix}${statusTargetKey(s)}`
-      const marker = await this.metaIn(tx, key)
+      const [row] = await tx.execute(`SELECT value FROM ${this.tables.meta} WHERE scope=? AND key=? AND json_valid(value)`, [this.scope, key])
+      const marker: unknown = row && JSON.parse(stringValue(row.value))
       if (isRuntimeRecord(marker) && marker.revision === revision && marker.head === s.pr?.head?.sha) return false
       parseWait({ ...s.wait, evidenceKey })
       if (s.wait.evidenceKey === evidenceKey) return false
@@ -1533,13 +1535,13 @@ export class PullRequestInbox {
   async dueWaits(now: number): Promise<Snapshot[]> {
     return await this.waitingSnapshots(dueWaitFilter, [now])
   }
-  async workerBlockerCandidates(): Promise<Snapshot[]> {
-    return await this.waitingSnapshots(workerBlockerFilter)
+  async workerBlockerCandidates(revision: string): Promise<Snapshot[]> {
+    return await this.waitingSnapshots(workerBlockerFilter(this.tables.meta), [workerBlockerPrefix, revision])
   }
-  private async waitingSnapshots(condition: string, args: number[] = []): Promise<Snapshot[]> {
+  private async waitingSnapshots(condition: string, args: (string | number)[] = []): Promise<Snapshot[]> {
     if (!this.repositories.length) return []
     const repositories = this.repositoryFilter()
-    const rows = await this.read(`SELECT repository, number, value FROM ${this.openRows()} WHERE scope=? AND status IN ${notTerminal} AND ${repositories.sql}
+    const rows = await this.read(`SELECT repository, number, value FROM ${this.openRows('p')} WHERE scope=? AND status IN ${notTerminal} AND ${repositories.sql}
       AND waiting=1 AND lease IS NULL ${condition} ORDER BY dirty_at, number, repository`, [this.scope, ...repositories.args, ...args])
     return rows.flatMap(row => this.parseRow(row, value => this.cleanSnapshot(parseSnapshot(value))) ?? [])
   }
