@@ -5,7 +5,10 @@ import * as v from "valibot"
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { seal, unseal } from "../src/index.ts"
+import { createSealUses, takeSealUse } from "../src/seal-uses.ts"
 import { openTestDb } from "./support/database.ts"
+
+import type { SealUseCount } from "../src/seal-uses.ts"
 import { flipBase64UrlByte as flip, stubEnv, tempDir, useFakeTimers } from "./support/env.ts"
 
 const root = "seal-test-root-secret-at-least-32-characters"
@@ -153,6 +156,84 @@ describe("seal with uses", () => {
     expect(queries).toHaveLength(2)
     expect(queries[1]).toMatch(/^DELETE FROM vitehub_env_seal_uses/)
     expect((await client.execute("SELECT * FROM vitehub_env_seal_uses")).rows).toEqual([])
+  })
+
+  it("creates a partial expires_at index, throttles sweeps to 60s, and bounds each sweep to 500 rows", async () => {
+    useFakeTimers({ toFake: ["Date"] })
+    const { client, db } = (await sharedDatabase())()
+    const queries: string[] = []
+    const recordingDb = {
+      all: async (query: string) => {
+        queries.push(query)
+        return await db.all(query)
+      },
+    }
+
+    await seal("app:share", "init", { uses: 1, ttl: "10m", db: recordingDb })
+    const indexRows = (await client.execute("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'vitehub_env_seal_uses'")).rows
+    expect(indexRows).toContainEqual(expect.objectContaining({
+      name: "vitehub_env_seal_uses_expires",
+      sql: expect.stringMatching(/WHERE expires_at IS NOT NULL/i),
+    }))
+
+    queries.length = 0
+    for (let i = 0; i < 5; i++) {
+      await seal("app:share", `v-${i}`, { uses: 1, ttl: "10m", db: recordingDb })
+    }
+    expect(queries.filter(q => /^DELETE\b/i.test(q))).toHaveLength(0)
+    expect(queries.filter(q => /^INSERT\b/i.test(q))).toHaveLength(5)
+
+    const expiredAt = Date.now() - 1_000
+    const batch = Array.from({ length: 600 }, (_, i) => ({
+      sql: "INSERT INTO vitehub_env_seal_uses (id, uses, expires_at) VALUES (?, 1, ?)",
+      args: [i.toString(16).padStart(32, "0"), expiredAt],
+    }))
+    await client.batch(batch, "write")
+
+    vi.setSystemTime(Date.now() + 60_000)
+    queries.length = 0
+    await seal("app:share", "after-window", { uses: 1, ttl: "10m", db: recordingDb })
+    expect(queries.filter(q => /^DELETE\b/i.test(q))).toHaveLength(1)
+    const remainingExpired = Number((await client.execute(`SELECT COUNT(*) AS count FROM vitehub_env_seal_uses WHERE expires_at = ${expiredAt}`)).rows[0]!.count)
+    expect(remainingExpired).toBe(100)
+
+    await seal("app:share", "still-throttled", { uses: 1, ttl: "10m", db: recordingDb })
+    expect(Number((await client.execute(`SELECT COUNT(*) AS count FROM vitehub_env_seal_uses WHERE expires_at = ${expiredAt}`)).rows[0]!.count)).toBe(100)
+
+    vi.setSystemTime(Date.now() + 60_000)
+    await seal("app:share", "second-sweep", { uses: 1, ttl: "10m", db: recordingDb })
+    expect(Number((await client.execute(`SELECT COUNT(*) AS count FROM vitehub_env_seal_uses WHERE expires_at = ${expiredAt}`)).rows[0]!.count)).toBe(0)
+  })
+
+  it("refuses to take a use from an expired row even before a sweep deletes it", async () => {
+    useFakeTimers({ toFake: ["Date"] })
+    const { db } = (await sharedDatabase())()
+    const id = "a".repeat(32)
+    await createSealUses(db, id, 2 as SealUseCount, Date.now() + 1_000)
+
+    expect(await takeSealUse(db, id)).toBe(true)
+    vi.setSystemTime(Date.now() + 2_000)
+    expect(await takeSealUse(db, id)).toBe(false)
+  })
+
+  it("uses a bounded ctid sweep with SKIP LOCKED on Postgres databases and throttles repeated writes", async () => {
+    useFakeTimers({ toFake: ["Date"] })
+    const queries: string[] = []
+    const postgresDb = {
+      execute: async (query: string) => {
+        queries.push(query)
+        return { rows: [] }
+      },
+    }
+
+    await createSealUses(postgresDb, "1".repeat(32), 1 as SealUseCount, Date.now() + 60_000)
+    await createSealUses(postgresDb, "2".repeat(32), 1 as SealUseCount, Date.now() + 60_000)
+
+    expect(queries.some(q => q.includes("CREATE INDEX IF NOT EXISTS vitehub_env_seal_uses_expires") && q.includes("WHERE expires_at IS NOT NULL"))).toBe(true)
+    const deletes = queries.filter(q => /^DELETE\b/i.test(q))
+    expect(deletes).toHaveLength(1)
+    expect(deletes[0]).toContain("ctid = ANY(ARRAY(SELECT ctid FROM vitehub_env_seal_uses")
+    expect(deletes[0]).toContain("LIMIT 500 FOR UPDATE SKIP LOCKED")
   })
 })
 

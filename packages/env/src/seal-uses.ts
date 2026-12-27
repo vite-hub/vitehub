@@ -19,8 +19,12 @@ export function isSealUseCount(value: unknown): value is SealUseCount {
 }
 
 const table = "vitehub_env_seal_uses"
+const sweepIntervalMs = 60_000
+const sweepBatchSize = 500
 type Query = (query: string) => Promise<unknown[]>
 const ready = new WeakMap<SealUsesDatabase, Promise<Query>>()
+const sweptAt = new WeakMap<SealUsesDatabase, number>()
+const sweeping = new WeakSet<SealUsesDatabase>()
 
 function checkId(id: string): string {
   invariant(/^[\da-f]{32}$/.test(id), "a seal id must be 32 lowercase hex characters")
@@ -48,7 +52,7 @@ function initialize(db: SealUsesDatabase): Promise<Query> {
         await query(statement).catch(async () => await query(statement))
       }
       await define(`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY, uses BIGINT NOT NULL, expires_at BIGINT)`)
-      await define(`CREATE INDEX IF NOT EXISTS ${table}_expires_at ON ${table} (expires_at)`)
+      await define(`CREATE INDEX IF NOT EXISTS ${table}_expires ON ${table} (expires_at) WHERE expires_at IS NOT NULL`)
       return query
     })()
     promise.catch(() => ready.delete(db))
@@ -57,10 +61,34 @@ function initialize(db: SealUsesDatabase): Promise<Query> {
   return promise
 }
 
+async function sweepExpired(db: SealUsesDatabase, query: Query, now: number): Promise<void> {
+  if (sweeping.has(db)) return
+  const last = sweptAt.get(db)
+  if (last !== undefined && now >= last && now - last < sweepIntervalMs) return
+  sweeping.add(db)
+  sweptAt.set(db, now)
+  try {
+    const statement = "execute" in db
+      ? `DELETE FROM ${table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${now} ORDER BY expires_at LIMIT ${sweepBatchSize} FOR UPDATE SKIP LOCKED))`
+      : `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${now} ORDER BY expires_at LIMIT ${sweepBatchSize})`
+    await query(statement)
+  }
+  catch (error) {
+    if (sweptAt.get(db) === now) {
+      if (last === undefined) sweptAt.delete(db)
+      else sweptAt.set(db, last)
+    }
+    throw error
+  }
+  finally {
+    sweeping.delete(db)
+  }
+}
+
 /** Keeps `uses` for a new id. The row holds no part of the value. */
 export async function createSealUses(db: SealUsesDatabase, id: string, uses: SealUseCount, expiresAt: number | undefined): Promise<void> {
   const query = await initialize(db)
-  await query(`DELETE FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${Date.now()}`)
+  await sweepExpired(db, query, Date.now())
   await query(`INSERT INTO ${table} (id, uses, expires_at) VALUES ('${checkId(id)}', ${uses}, ${expiresAt === undefined ? "NULL" : Math.ceil(expiresAt)})`)
 }
 
@@ -68,7 +96,7 @@ export async function createSealUses(db: SealUsesDatabase, id: string, uses: Sea
 export async function takeSealUse(db: SealUsesDatabase, id: string): Promise<boolean> {
   const query = await initialize(db)
   const key = checkId(id)
-  const rows = await query(`UPDATE ${table} SET uses = uses - 1 WHERE id = '${key}' AND uses > 0 RETURNING uses`)
+  const rows = await query(`UPDATE ${table} SET uses = uses - 1 WHERE id = '${key}' AND uses > 0 AND (expires_at IS NULL OR expires_at > ${Date.now()}) RETURNING uses`)
   if (!rows.length) return false
   const remaining: unknown = typeof rows[0] === "object" && rows[0] !== null ? Reflect.get(rows[0], "uses") : undefined
   const hasUsesLeft = typeof remaining === "bigint"

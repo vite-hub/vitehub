@@ -78,6 +78,7 @@ interface LeaseBackend {
 }
 
 const sweepIntervalMs = 60_000
+const sweepBatchSize = 500
 
 function readTtl(ttl: Duration): Result<number, "RUNTIME_DURATION_INVALID" | "RUNTIME_LEASE_INVALID_TTL"> {
   try {
@@ -239,6 +240,9 @@ export function createSqlLeaseStore(client: LeaseSqlClient): LeaseStore {
   const create = client.dialect === "postgresql"
     ? [`do $$ begin perform pg_advisory_xact_lock(hashtext('${table}')); create table if not exists ${table} ${columns}; ${index}; end $$`]
     : [`create table if not exists ${table} ${columns}`, index]
+  const sweepQuery = client.dialect === "postgresql"
+    ? `delete from ${table} where ctid = any(array(select ctid from ${table} where expires_at <= (select ${now}) order by expires_at limit ${sweepBatchSize} for update skip locked))`
+    : `delete from ${table} where rowid in (select rowid from ${table} where expires_at <= ${now} order by expires_at limit ${sweepBatchSize})`
 
   let ready: Promise<void> | undefined
   let sweptAt = 0
@@ -271,9 +275,17 @@ export function createSqlLeaseStore(client: LeaseSqlClient): LeaseStore {
 
   return createLeaseStore({
     async acquire(key, id, owner, ttlMs) {
-      if (Date.now() - sweptAt >= sweepIntervalMs) {
-        sweptAt = Date.now()
-        await run(() => query(`delete from ${table} where expires_at <= ${now}`, []))
+      const sweepNow = Date.now()
+      if (sweepNow - sweptAt >= sweepIntervalMs || sweepNow < sweptAt) {
+        const previous = sweptAt
+        sweptAt = sweepNow
+        try {
+          await run(() => query(sweepQuery, []))
+        }
+        catch (error) {
+          if (sweptAt === sweepNow) sweptAt = previous
+          throw error
+        }
       }
       const [row] = await run(() => query(
         `insert into ${table} ("key", id, owner, expires_at) values (?, ?, ?, ${now} + cast(? as bigint))
