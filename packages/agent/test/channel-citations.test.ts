@@ -99,6 +99,46 @@ describe("Chat SDK citation delivery", () => {
     expect(returns).toBe(1);
   });
 
+  it.each(["return", "throw"] as const)("cancels every concurrent stalled read on %s", async (method) => {
+    const failure = new Error("cancelled");
+    const calls: unknown[] = [];
+    let reads = 0;
+    const stalled = new Promise<IteratorResult<string>>(() => {});
+    const stream = {
+      [Symbol.asyncIterator]: () => ({
+        next: async () => ++reads === 3 ? { done: false as const, value: "ready" } : stalled,
+        return: () => {
+          calls.push("return");
+          return stalled;
+        },
+        throw: (error: unknown) => {
+          calls.push(error);
+          return stalled;
+        },
+      }),
+    };
+    const iterator = formatChannelCitationStream(stream)[Symbol.asyncIterator]();
+    const pending = [iterator.next(), iterator.next()];
+    await expect(iterator.next()).resolves.toEqual({ done: false, value: "ready" });
+    if (method === "throw") await expect(iterator.throw?.(failure)).rejects.toBe(failure);
+    else await expect(iterator.return?.()).resolves.toMatchObject({ done: true });
+    await expect(Promise.all(pending)).resolves.toMatchObject([{ done: true }, { done: true }]);
+    await expect(iterator.next()).resolves.toMatchObject({ done: true });
+    expect(calls).toEqual([method === "throw" ? failure : "return"]);
+  });
+
+  it("preserves the read failure when cleanup also fails", async () => {
+    const stream = {
+      [Symbol.asyncIterator]: () => ({
+        next: async () => { throw new Error("read failed"); },
+        return: async () => { throw new Error("cleanup failed"); },
+      }),
+    };
+    const iterator = formatChannelCitationStream(stream)[Symbol.asyncIterator]();
+    await expect(iterator.next()).rejects.toThrow("read failed");
+    await expect(iterator.return?.()).resolves.toMatchObject({ done: true });
+  });
+
   it("cancels a pending read from a real async generator and requests its cleanup", async () => {
     let release: ((text: string) => void) | undefined;
     const chunk = new Promise<string>((resolve) => {
