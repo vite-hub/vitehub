@@ -47,6 +47,7 @@ test("a waiting comment keeps its picture in IndexedDB across a reload", { timeo
     return { id: thread.id, persisted: window.comments.outbox.persisted }
   })
   assert.equal(saved.persisted, true)
+  await page.waitForFunction(() => window.comments.outbox.entries.some(entry => entry.status === "sending"))
 
   await page.reload()
   await page.waitForFunction(() => window.ready)
@@ -80,4 +81,75 @@ test("a waiting comment keeps its picture in IndexedDB across a reload", { timeo
     bytes: [137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3],
     threads: [{ id: "t1", waiting: false }],
   })
+})
+
+test("replay reads the queue for selection and removal and checks each claim by key", async (t) => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  await page.route(`${origin}/**`, route => route.fulfill(route.request().url().endsWith("/client.js")
+    ? { contentType: "text/javascript", body: client }
+    : { contentType: "text/html", body: "" }))
+  await page.goto(origin)
+  const result = await page.evaluate(async () => {
+    const { createCommentsClient, createIndexedDBOutboxStore } = await import("/client.js")
+    const store = createIndexedDBOutboxStore()
+    const account = "ana"
+    const input = { subject: { kind: "page", id: "/" }, anchor: { kind: "page" }, body: "Draft" }
+    const ids = ["d", "c", "b", "a"]
+    await store.update(account, drafts => ids.forEach((id, order) => {
+      drafts.set(id, { id, account, requestId: id, order, createdAt: 1, files: [], status: "failed", kind: "create", input })
+    }))
+    let scans = 0
+    const getAll = IDBIndex.prototype.getAll
+    IDBIndex.prototype.getAll = function (...args) {
+      scans++
+      return getAll.apply(this, args)
+    }
+    const sent = []
+    const comments = createCommentsClient({
+      user: { id: account },
+      outbox: { account, store },
+      transport: {
+        list: async () => [],
+        async create({ requestId }) {
+          sent.push(requestId)
+          return { ...input, id: requestId, requestId, author: { id: account }, messages: [], status: "open", createdAt: 1, updatedAt: 1 }
+        },
+      },
+    })
+    Object.defineProperty(navigator, "onLine", { value: false, configurable: true })
+    const until = async (ready) => {
+      const start = Date.now()
+      while (!ready()) {
+        if (Date.now() - start > 10000) throw new Error("The outbox did not settle.")
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+    }
+    await until(() => comments.outbox.failures.length === ids.length)
+    scans = 0
+    for (const id of ids) await comments.outbox.retry(id)
+    const retries = scans
+    scans = 0
+    Object.defineProperty(navigator, "onLine", { value: true })
+    const stop = comments.start()
+    await until(() => !comments.outbox.entries.length)
+    const replay = scans
+    const peer = createIndexedDBOutboxStore()
+    await peer.list(account)
+    let cleared
+    comments.onChange(() => {
+      if (!cleared && comments.outbox.entries.some(entry => entry.status === "sending")) {
+        cleared = peer.update(account, drafts => drafts.clear())
+      }
+    })
+    await comments.create({ ...input, requestId: "cleared" })
+    await until(() => cleared && !comments.outbox.entries.length)
+    await cleared
+    stop()
+    return { sent, retries, replay }
+  })
+  assert.deepEqual(result.sent, ["d", "c", "b", "a"])
+  assert.equal(result.retries, 4)
+  assert.ok(result.replay <= 2 * result.sent.length + 2)
 })
