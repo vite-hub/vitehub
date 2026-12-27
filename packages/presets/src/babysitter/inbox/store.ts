@@ -6,8 +6,7 @@ import { ciRecoveryFilter, dueWaitFilter, parseSummary, isWorkerBlocker, workerB
 import { parseWait, type PullRequestWait } from './wait-state.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import * as v from 'valibot'
-import { isRuntimeNumber, isRuntimeString } from '../../internal/runtime-type.ts'
-import { isRuntimeRecord } from '../../internal/runtime-type.ts'
+import { isRuntimeNumber, isRuntimeRecord, isRuntimeString } from '../../internal/runtime-type.ts'
 import { createNodeSqliteInboxStorage, initPullRequestInboxSchema, readSnapshotRows, snapshotBatchSize, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage, type PullRequestInboxTables } from './storage.ts'
 import type { AgentRunActivity } from '@vite-hub/agent'
 import { nonDefaultBase } from '../stack.ts'
@@ -1625,6 +1624,11 @@ export class PullRequestInbox {
       signal?.throwIfAborted()
     })
   }
+  async trackedNumbers(repository: string, numbers: number[]): Promise<Set<number>> {
+    if (!this.repositories.includes(repository)) return new Set()
+    const rows = await this.read(`SELECT number FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number IN (SELECT value FROM json_each(?))`, [this.scope, repository, JSON.stringify(numbers)])
+    return new Set(rows.map(row => Number(row.number)))
+  }
   /** The status of each PR that is not terminal (or all PRs when `includeTerminal` is true), by repository and number. */
   async openStatuses(includeTerminal = false): Promise<Map<string, Map<number, string>>> {
     const tracked = new Map<string, Map<number, string>>()
@@ -1632,8 +1636,7 @@ export class PullRequestInbox {
     const repositories = this.repositoryFilter()
     const rows = await this.read(`SELECT repository, number, status FROM ${includeTerminal ? this.tables.pullRequests : this.openRows()} WHERE scope=? AND ${includeTerminal ? '' : `status IN ${notTerminal} AND `}${repositories.sql} ORDER BY repository, number`, [this.scope, ...repositories.args])
     for (const row of rows) {
-      const repository = stringValue(row.repository)
-      const statuses = tracked.get(repository) ?? new Map<number, string>()
+      const repository = stringValue(row.repository), statuses = tracked.get(repository) ?? new Map<number, string>()
       statuses.set(Number(row.number), stringValue(row.status))
       tracked.set(repository, statuses)
     }
