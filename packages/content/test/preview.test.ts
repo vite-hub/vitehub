@@ -11,6 +11,7 @@ import { contentDraftTag } from "../src/client.ts"
 import { documents } from "../src/collections.ts"
 import { sqlite } from "../src/sqlite.ts"
 import { contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter, defineContentChangesHandler, defineContentHandler, defineContentPreviewPlugin } from "../src/index.ts"
+import { contentPreviewDraftTag } from "../src/preview.ts"
 import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
 const key = Buffer.alloc(32, 7).toString("base64")
@@ -510,6 +511,23 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect(response.headers.get("set-cookie")).toBe("locale=en; Path=/")
     expect(render).toHaveBeenCalledOnce()
   })
+  it("isolates custom Markdown plugin output and skips collection-only validators with Sources", async () => {
+    let sourceTitle = "Private"
+    const content = createContent({
+      workspace: await createHistoryWorkspace(),
+      sources: { docs: { items: async () => [{ key: "index.md", content: "# Home" }] } },
+      collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+      markdown: { plugins: [{ name: "source-title", post({ tree }) { tree.nodes.push(["p", {}, sourceTitle]) } }] },
+    })
+    const posts = content.collection("posts")
+    await posts.save("one", { data: { title: "One" }, body: "Body" })
+    await content.publish()
+    expect((await posts.get("one"))?.nodes).toContainEqual(["p", {}, "Private"])
+    sourceTitle = "Public"
+    expect((await posts.get("one"))?.nodes).toContainEqual(["p", {}, "Public"])
+    expect(await contentPreviewDraftTag(content.preview, "posts", "one")).toBeUndefined()
+  })
+
   it.each(["draft", "published"])("refreshes dependent Markdown when the %s head changes in the same frame", async (ref) => {
     vi.stubEnv("VITEHUB_CONTENT_KEY", key)
     let title: (() => Promise<string>) | undefined

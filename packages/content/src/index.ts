@@ -770,10 +770,13 @@ export function defineContent<
   })
   /** Whether the request previews the content of `tenant`. A read that binds another tenant gets published content. */
   const previewing = (tenant: string | null) => contentPreviewTenant(preview) === tenant
+  const markdownDependencies = customPlugins.some(Boolean) || sharedOptions.plugins?.some(Boolean) || (sharedOptions.hooks && Object.values(sharedOptions.hooks).some(Boolean))
+    ? sourceInstances.length ? "sources" : "collections"
+    : false
   const preview = createContentPreview({
     tenant: tenantRequests.require,
     enabled: collectionEntries.length > 0,
-    draftDigest: async (collection, id) => await scoped().documents?.draftDigest(collection, id) ?? null,
+    ...markdownDependencies === "sources" ? {} : { draftDigest: async (collection: string, id: string) => await scoped().documents?.draftDigest(collection, id) ?? null },
   })
   /**
    * The ref of a preview request, its commit view, held open for the whole request, and the query that internal links
@@ -794,9 +797,7 @@ export function defineContent<
     ...(defaultStore ? { defaultStore: true } : {}),
     ...(defaultStore?.publish ? { publish: defaultStore.publish } : {}),
     ...(invalidate ? { invalidate } : {}),
-    markdownDependencies: sharedOptions.plugins?.some(Boolean) || (sharedOptions.hooks && Object.values(sharedOptions.hooks).some(Boolean))
-      ? Object.keys(inputs).length ? "sources" : "collections"
-      : false,
+    markdownDependencies,
     assertMarkdownOpen() {
       if (disposed) throw contentErrorDiagnostics.CONTENT_PARSER_DISPOSED()
     },
