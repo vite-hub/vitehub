@@ -4,8 +4,10 @@ import type { SQL } from "drizzle-orm";
 import { envBridgeError } from "./bridge-error.ts";
 import type { EnvAccessStore, EnvActivity, EnvGrant, EnvSecretMetadata, EnvSecretStore } from "./bridge.ts";
 import {
+  isLazySqlQuery,
   registerBatchedAuditRead,
   registerBatchedMultiRead,
+  registerSecretJoinRead,
   type BatchedSecretOutcome,
 } from "./internal/bridge-fast-path.ts";
 import { ViteHubError } from "@vite-hub/runtime";
@@ -52,15 +54,6 @@ export interface EnvSqlRunner {
    * retries each once.
    */
   define(...queries: SQL[]): Promise<void>;
-}
-function isLazyQuery(statement: unknown): boolean {
-  return (
-    typeof statement === "object" &&
-    statement !== null &&
-    "then" in statement &&
-    (typeof Reflect.get(statement, "_prepare") === "function" ||
-      typeof Reflect.get(statement, "getSQL") === "function")
-  );
 }
 /** Wraps a Drizzle SQLite or Postgres database in one `run` and `all` pair. */
 export function envSqlRunner(db: EnvStoreDatabase): EnvSqlRunner {
@@ -127,7 +120,7 @@ function resolveSqlRunner(db: EnvStoreDatabase): EnvSqlRunner {
       for (let index = 0; index < statements.length; index++) {
         const step = statements[index]!;
         const statement = step.kind === "all" ? db.all(step.query) : db.run(step.query);
-        if (!isLazyQuery(statement)) {
+        if (!isLazySqlQuery(statement)) {
           const results: unknown[][] = [];
           for (let previous = 0; previous < index; previous++) {
             const prevResult: unknown = await prepared[previous];
@@ -343,6 +336,9 @@ const POSTGRES_MAX_ACTIVITY_ROWS = 250;
 const CACHED_SECRET_PREFIX_LENGTH = 44;
 const CACHED_SECRET_SUFFIX_LENGTH = 16;
 const CACHED_SECRET_PARAMS_PER_KEY = 7;
+const ROTATE_CRYPTO_CONCURRENCY = 16;
+const ROTATE_BATCH_MAX_STATEMENTS = 50;
+const ROTATE_BATCH_MAX_BYTES = 512 * 1024;
 
 interface CachedSecret {
   readonly revision: string;
@@ -664,6 +660,18 @@ export function createDatabaseEnvStore(options: {
       );
     },
   };
+  registerSecretJoinRead(secrets.read, {
+    prepareJoinRead(key) {
+      const cached = secretCache.get(key);
+      const payloadExpr = cached
+        ? sql`CASE WHEN e.revision = ${cached.revision} AND length(e.payload) = ${cached.length} AND substr(e.payload, 1, 44) = ${cached.prefix} AND substr(e.payload, ${cached.length - 15}, 16) = ${cached.suffix} THEN NULL ELSE e.payload END`
+        : sql`e.payload`;
+      return {
+        payloadExpr,
+        decode: (stored) => readSecretFromRow(key, stored, cached),
+      };
+    },
+  });
   registerBatchedAuditRead(secrets.read, access.append, async (event, key) => {
     const driver = options.db;
     if (isPostgresDatabase(driver)) return undefined;
@@ -674,12 +682,12 @@ export function createDatabaseEnvStore(options: {
     const insert = driver.run(
       sql`INSERT INTO vitehub_env_activity (namespace, key, id, payload) VALUES (${namespace}, ${event.key}, ${event.id}, ${JSON.stringify(event)})`,
     );
-    if (!isLazyQuery(insert)) {
+    if (!isLazySqlQuery(insert)) {
       await insert;
       return () => secrets.read(key);
     }
     const select = driver.all(buildSingleSecretSelect(key, cached));
-    if (!isLazyQuery(select)) {
+    if (!isLazySqlQuery(select)) {
       const result = await Promise.allSettled([insert, select]);
       if (result[0].status === "rejected") throw result[0].reason;
       return async () => {
@@ -743,7 +751,7 @@ export function createDatabaseEnvStore(options: {
           let insertsLazy = true;
           for (let index = 0; index < insertQueries.length; index++) {
             const stmt = driver.run(insertQueries[index]!);
-            if (!isLazyQuery(stmt)) {
+            if (!isLazySqlQuery(stmt)) {
               insertsLazy = false;
               for (let prev = 0; prev < index; prev++) await preparedInserts[prev];
               await stmt;
@@ -758,7 +766,7 @@ export function createDatabaseEnvStore(options: {
             const preparedSelects: unknown[] = [];
             for (let index = 0; index < selectQueries.length; index++) {
               const stmt = driver.all(selectQueries[index]!);
-              if (!isLazyQuery(stmt)) {
+              if (!isLazySqlQuery(stmt)) {
                 const insertSettled = await Promise.allSettled(preparedInserts);
                 const selectSettled = await Promise.allSettled([...preparedSelects, stmt]);
                 for (const settled of insertSettled) {
@@ -824,19 +832,59 @@ export function createDatabaseEnvStore(options: {
       );
       let rotated = 0;
       let skipped = 0;
+      const pending: v.InferOutput<typeof rotationRow>[] = [];
       for (const row of rows) {
         const stored = v.parse(rotationRow, row);
         if (stored.payload.startsWith(`v2:${current!.id}:`)) {
           skipped++;
-          continue;
+        } else {
+          pending.push(stored);
         }
-        const value = await unseal(stored.key, stored.revision, stored.payload);
-        const payload = await seal(stored.key, stored.revision, value);
-        const written = await db.all(
-          sql`UPDATE vitehub_env_secrets SET payload = ${payload} WHERE namespace = ${namespace} AND key = ${stored.key} AND revision = ${stored.revision} AND payload = ${stored.payload} RETURNING key`,
+      }
+      if (pending.length > 0) {
+        const reencrypted = Array.from<{ stored: v.InferOutput<typeof rotationRow>; payload: string }>({
+          length: pending.length,
+        });
+        let nextIndex = 0;
+        const workerCount = Math.min(ROTATE_CRYPTO_CONCURRENCY, pending.length);
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (nextIndex < pending.length) {
+              const index = nextIndex++;
+              const stored = pending[index]!;
+              const value = await unseal(stored.key, stored.revision, stored.payload);
+              const payload = await seal(stored.key, stored.revision, value);
+              reencrypted[index] = { stored, payload };
+            }
+          }),
         );
-        if (written.length) rotated++;
-        else skipped++;
+        let batchStatements: EnvSqlBatchStatement[] = [];
+        let batchBytes = 0;
+        const flushBatch = async () => {
+          if (!batchStatements.length) return;
+          const results = await db.batch(batchStatements);
+          for (const written of results) {
+            if (written.length) rotated++;
+            else skipped++;
+          }
+          batchStatements = [];
+          batchBytes = 0;
+        };
+        for (const item of reencrypted) {
+          const itemBytes = item.payload.length + item.stored.payload.length;
+          if (
+            batchStatements.length >= ROTATE_BATCH_MAX_STATEMENTS ||
+            (batchStatements.length > 0 && batchBytes + itemBytes > ROTATE_BATCH_MAX_BYTES)
+          ) {
+            await flushBatch();
+          }
+          batchStatements.push({
+            kind: "all",
+            query: sql`UPDATE vitehub_env_secrets SET payload = ${item.payload} WHERE namespace = ${namespace} AND key = ${item.stored.key} AND revision = ${item.stored.revision} AND payload = ${item.stored.payload} RETURNING key`,
+          });
+          batchBytes += itemBytes;
+        }
+        await flushBatch();
       }
       secretCache.clear();
       return { rotated, skipped };

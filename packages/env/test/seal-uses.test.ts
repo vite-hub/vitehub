@@ -175,4 +175,74 @@ describe("seal with uses on D1", () => {
     expect(results.filter(([error]) => !error)).toHaveLength(2)
     expect(results.filter(([error]) => error?.code === "ENV_SEAL_USED_UP")).toHaveLength(2)
   }, 30_000)
+
+  it("batches DDL, createSealUses, and takeSealUse into 1 D1 RTT each", async () => {
+    const worker = new Miniflare({
+      compatibilityDate: "2026-07-30",
+      d1Databases: ["DB"],
+      modules: true,
+      script: "export default { fetch: () => new Response() }",
+    })
+    onTestFinished(() => worker.dispose())
+    const d1 = await worker.getD1Database("DB")
+    const rawDb = drizzleD1(d1)
+    let rtts = 0
+    const rawTargets = new WeakMap<object, unknown>()
+    const wrapLazy = <T extends PromiseLike<unknown>>(stmt: T): T => {
+      const proxy = new Proxy(stmt as object, {
+        get(target, prop, receiver) {
+          if (prop === "then") {
+            return (onFulfilled?: (v: unknown) => unknown, onRejected?: (e: unknown) => unknown) => {
+              rtts++
+              return Promise.resolve(target).then(onFulfilled, onRejected)
+            }
+          }
+          const value: unknown = Reflect.get(target, prop, receiver)
+          return typeof value === "function" ? value.bind(target) : value
+        },
+      }) as T
+      rawTargets.set(proxy as object, stmt)
+      return proxy
+    }
+    const rawBatch = (rawDb as unknown as { batch: (items: unknown[]) => Promise<unknown[]> }).batch.bind(rawDb)
+    const meteredDb = {
+      all: (query: string) => wrapLazy(rawDb.all(query)),
+      async batch(items: unknown[]) {
+        rtts++
+        return await rawBatch(items.map(item => (item && typeof item === "object" ? (rawTargets.get(item) ?? item) : item)))
+      },
+    }
+
+    const cold = await seal("app:share", "hello", { uses: 1, db: meteredDb })
+    expect(rtts).toBe(2)
+
+    rtts = 0
+    expect(await unseal("app:share", cold, { db: meteredDb })).toEqual([undefined, "hello"])
+    expect(rtts).toBe(1)
+
+    rtts = 0
+    const warm = await seal("app:share", "world", { uses: 1, db: meteredDb })
+    expect(rtts).toBe(1)
+    expect(await unseal("app:share", warm, { db: meteredDb })).toEqual([undefined, "world"])
+    expect(rtts).toBe(2)
+    expect((await d1.prepare("SELECT * FROM vitehub_env_seal_uses").all()).results).toEqual([])
+  }, 30_000)
+
+  it("uses single-statement CTEs on Postgres databases", async () => {
+    const executed: string[] = []
+    const pgDb = {
+      async execute(query: string) {
+        executed.push(query)
+        if (query.startsWith("WITH locked AS")) return { rows: [{ id: "ok" }] }
+        return { rows: [] }
+      },
+    }
+    const link = await seal("app:share", "hello", { uses: 1, db: pgDb })
+    const afterSeal = executed.length
+    expect(executed[afterSeal - 1]).toMatch(/^WITH expired AS \(DELETE FROM vitehub_env_seal_uses/)
+
+    expect(await unseal("app:share", link, { db: pgDb })).toEqual([undefined, "hello"])
+    expect(executed).toHaveLength(afterSeal + 1)
+    expect(executed.at(-1)).toMatch(/^WITH locked AS \(SELECT id, uses FROM vitehub_env_seal_uses/)
+  })
 })

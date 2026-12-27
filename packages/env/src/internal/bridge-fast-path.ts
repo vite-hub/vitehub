@@ -3,6 +3,7 @@
  * Entries are keyed by the original method closures so custom wrappers, mocks, and spies fall back
  * to the standard unbatched public methods without adding properties to public objects.
  */
+import type { SQL } from "drizzle-orm";
 import type {
   EnvAccessContext,
   EnvAccessStore,
@@ -13,6 +14,25 @@ import type {
   EnvSecretMetadata,
   EnvSecretStore,
 } from "../bridge.ts";
+
+export interface SecretJoinReadHelper {
+  readonly prepareJoinRead: (key: string) => {
+    readonly payloadExpr: SQL;
+    readonly decode: (
+      stored: { readonly revision: unknown; readonly payload: unknown } | undefined,
+    ) => Promise<{ value: string; revision: string } | undefined>;
+  };
+}
+
+export function isLazySqlQuery(statement: unknown): boolean {
+  return (
+    typeof statement === "object" &&
+    statement !== null &&
+    "then" in statement &&
+    (typeof Reflect.get(statement, "_prepare") === "function" ||
+      typeof Reflect.get(statement, "getSQL") === "function")
+  );
+}
 
 export type BatchedAuditRead = (
   event: EnvActivity,
@@ -39,8 +59,9 @@ export type InspectWithPermissions = (
 
 const auditReads = new WeakMap<
   EnvSecretStore["read"],
-  { append: EnvAccessStore["append"]; run: BatchedAuditRead }
+  WeakMap<EnvAccessStore["append"], BatchedAuditRead>
 >();
+const secretJoinReads = new WeakMap<EnvSecretStore["read"], SecretJoinReadHelper>();
 const multiReads = new WeakMap<
   EnvSecretStore["read"],
   {
@@ -58,20 +79,37 @@ const inspectFastPaths = new WeakMap<
   }
 >();
 
+export function registerSecretJoinRead(
+  read: EnvSecretStore["read"],
+  helper: SecretJoinReadHelper,
+): void {
+  secretJoinReads.set(read, helper);
+}
+
+export function lookupSecretJoinRead(
+  read: EnvSecretStore["read"],
+): SecretJoinReadHelper | undefined {
+  return secretJoinReads.get(read);
+}
+
 export function registerBatchedAuditRead(
   read: EnvSecretStore["read"],
   append: EnvAccessStore["append"],
   run: BatchedAuditRead,
 ): void {
-  auditReads.set(read, { append, run });
+  let byAppend = auditReads.get(read);
+  if (!byAppend) {
+    byAppend = new WeakMap();
+    auditReads.set(read, byAppend);
+  }
+  byAppend.set(append, run);
 }
 
 export function lookupBatchedAuditRead(
   read: EnvSecretStore["read"],
   append: EnvAccessStore["append"],
 ): BatchedAuditRead | undefined {
-  const entry = auditReads.get(read);
-  return entry && entry.append === append ? entry.run : undefined;
+  return auditReads.get(read)?.get(append);
 }
 
 export function registerBatchedMultiRead(
