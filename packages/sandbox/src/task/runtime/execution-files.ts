@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { dirname } from 'pathe'
 
 import type { SandboxTaskDefinitionBundle } from '../module-types'
@@ -53,30 +54,6 @@ function normalizeSandboxTaskBundlePath(path: string) {
 const fileStagingConcurrency = 16
 const chmodBatchSize = 256
 
-async function mapWithLimit<TItem>(
-  items: readonly TItem[],
-  limit: number,
-  run: (item: TItem) => Promise<void>,
-  signal?: AbortSignal,
-) {
-  let next = 0
-  let firstFailure: { error: unknown } | undefined
-  async function worker() {
-    try {
-      while (!firstFailure && next < items.length) {
-        signal?.throwIfAborted()
-        const index = next++
-        await run(items[index]!)
-      }
-    }
-    catch (error) {
-      firstFailure ??= { error }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
-  if (firstFailure) throw firstFailure.error
-}
-
 export async function writeSandboxTaskDefinitionBundle(sandbox: TaskSandbox, baseDir: string, bundle: SandboxTaskDefinitionBundle, signal?: AbortSignal) {
   const files = Object.entries({
     ...(bundle.project
@@ -94,12 +71,14 @@ export async function writeSandboxTaskDefinitionBundle(sandbox: TaskSandbox, bas
   await sandbox.fs.mkdir(baseDir, { recursive: true, signal })
   const parents = [...new Set(files.map(({ path }) => dirname(path)).filter(parent => parent !== '.'))]
   await mapWithLimit(parents, fileStagingConcurrency, async (parent) => {
+    signal?.throwIfAborted()
     await sandbox.fs.mkdir(`${baseDir}/${parent}`, { recursive: true, signal })
-  }, signal)
+  })
   const encoder = new TextEncoder()
   await mapWithLimit(files, fileStagingConcurrency, async ({ path, source }) => {
+    signal?.throwIfAborted()
     await sandbox.fs.writeFile(`${baseDir}/${path}`, typeof source === 'string' ? encoder.encode(source) : source, { signal })
-  }, signal)
+  })
   const modeGroups = new Map<string, string[]>()
   for (const { mode, path } of modes) {
     const octal = mode.toString(8)
@@ -120,9 +99,10 @@ export async function writeSandboxTaskDefinitionBundle(sandbox: TaskSandbox, bas
     }
   }
   await mapWithLimit(chmodBatches, fileStagingConcurrency, async ({ args }) => {
+    signal?.throwIfAborted()
     if (signal)
       await sandbox.exec('chmod', args, { signal })
     else
       await sandbox.exec('chmod', args)
-  }, signal)
+  })
 }

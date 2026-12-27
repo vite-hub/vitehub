@@ -7,6 +7,7 @@ import { promisify } from "node:util"
 import { describe, expect, it } from "vitest"
 
 import { decodeBase64, encodeBase64, fileChunkSize, readFileStream } from "../src/internal/file-stream.ts"
+import { deferred } from "./support/fs.ts"
 import { tempRoot } from "./support/temp-root.ts"
 
 import type { SandboxExecResult, SandboxProcess } from "../src/index.ts"
@@ -118,8 +119,8 @@ describe("readFileStream", () => {
   })
 
   it("cleans up exactly once when cancelled during spawn", async () => {
-    const started = Promise.withResolvers<void>()
-    const pending = Promise.withResolvers<SandboxProcess>()
+    const started = deferred()
+    const pending = deferred<SandboxProcess>()
     const spawn = () => {
       started.resolve()
       return pending.promise
