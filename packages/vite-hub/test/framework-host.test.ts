@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 
 import { createBuilder, type Plugin } from "vite"
 import { describe, expect, it } from "vitest"
@@ -103,7 +104,8 @@ describe("the build half of the framework host", () => {
       })
       await phaseOne.build(phaseOne.environments.ssr!)
       expect(JSON.parse(process.env.VITEHUB_PRERENDER_BLOB ?? "null")).toMatchObject({ store: { driver: "fs" } })
-      expect(await readFile(join(root, "framework-out/entry.js"), "utf8")).not.toContain("#vitehub/blob/config")
+      const entry = await import(pathToFileURL(join(root, "framework-out/entry.js")).href)
+      expect(entry.blob).toMatchObject({ store: { driver: expect.any(String) } })
     }
     finally {
       delete process.env.VITEHUB_PRERENDER
