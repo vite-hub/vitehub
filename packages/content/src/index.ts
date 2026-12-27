@@ -776,7 +776,7 @@ export function defineContent<
   const preview = createContentPreview({
     tenant: tenantRequests.require,
     enabled: collectionEntries.length > 0,
-    ...markdownDependencies === "sources" ? {} : { draftDigest: async (collection: string, id: string) => await scoped().documents?.draftDigest(collection, id) ?? null },
+    draftDigest: async (collection, id) => await scoped().documents?.draftDigest(collection, id, markdownDependencies === "sources" ? await routeIndex.sourceStamp(activeRef()?.target) : undefined) ?? null,
   })
   /**
    * The ref of a preview request, its commit view, held open for the whole request, and the query that internal links

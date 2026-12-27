@@ -4,6 +4,7 @@ import { BoundedCache, memoize } from "./bounded-cache.ts"
 import { contentPageKey, contentPagePath } from "./mcp.ts"
 import { contentRoutedPages } from "./sitemap.ts"
 
+import type { ContentSourceRef } from "./source-refs.ts"
 import type { ContentCollectionsRuntime } from "./collections-types.ts"
 import type { ContentSourceCommits } from "./content-source.ts"
 import type { ContentRoutedPage, ContentSitemapSource } from "./sitemap.ts"
@@ -19,6 +20,7 @@ export interface ContentRouteIndexOptions {
 
 export interface ContentRouteIndex {
   attach(instance: ComarkContent): void
+  sourceStamp(ref?: ContentSourceRef): Promise<string>
   bump(name?: string): void
   sourceMarkdownPage(key: string, site: string | undefined): Promise<ContentRoutedPage | undefined>
   collectionMarkdownPages(documents: ContentCollectionsRuntime, site: string): Promise<{ byKey: ReadonlyMap<string, ContentRoutedPage>, locs: ReadonlySet<string> }>
@@ -115,5 +117,5 @@ export function createContentRouteIndex(options: ContentRouteIndexOptions): Cont
     return index.get(normalize(path)) ?? null
   }
 
-  return { attach, bump, sourceMarkdownPage, collectionMarkdownPages, historySourcePage }
+  return { attach, bump, sourceStamp: async ref => JSON.stringify([await sourceStateStamp(options.sourceNames), ref]), sourceMarkdownPage, collectionMarkdownPages, historySourcePage }
 }

@@ -511,7 +511,8 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect(response.headers.get("set-cookie")).toBe("locale=en; Path=/")
     expect(render).toHaveBeenCalledOnce()
   })
-  it("isolates custom Markdown plugin output and skips collection-only validators with Sources", async () => {
+  it("isolates custom Markdown plugin output and tracks Source refreshes and saved drafts in Console validators", async () => {
+    vi.stubEnv("VITEHUB_CONTENT_KEY", key)
     let sourceTitle = "Private"
     const content = createContent({
       workspace: await createHistoryWorkspace(),
@@ -525,7 +526,28 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect((await posts.get("one"))?.nodes).toContainEqual(["p", {}, "Private"])
     sourceTitle = "Public"
     expect((await posts.get("one"))?.nodes).toContainEqual(["p", {}, "Public"])
-    expect(await contentPreviewDraftTag(content.preview, "posts", "one")).toBeUndefined()
+    const tag = () => contentPreviewDraftTag(content.preview, "posts", "one")
+    const app = new H3().get("/page", async () => ({ nodes: (await posts.get("one"))?.nodes }))
+    const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
+    defineContentPreviewPlugin(content)(nitroApp)
+    const { token } = await content.preview.sign({ collection: "posts", id: "one" })
+    const check = (etag: string) => nitroApp.fetch(new Request(`https://site.test/page?${contentPreviewFrameParameter}`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin", origin: "https://site.test", "if-none-match": etag },
+      body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token }) }),
+    }))
+    const initial = await tag()
+    expect(initial).toBeTruthy()
+    expect((await check(initial!)).status).toBe(304)
+    await content.cache.refresh("docs")
+    const refreshed = await tag()
+    expect(refreshed).toBeTruthy()
+    expect(refreshed).not.toBe(initial)
+    await posts.save("one", { data: { title: "Edited" }, body: "New body" })
+    const changed = await check(refreshed!)
+    expect(changed.status).toBe(204)
+    expect(changed.headers.get("etag")).toBe(await tag())
+    expect(changed.headers.get("etag")).not.toBe(refreshed)
   })
 
   it.each(["draft", "published"])("refreshes dependent Markdown when the %s head changes in the same frame", async (ref) => {

@@ -607,7 +607,7 @@ export interface ContentCollectionsOptions {
 export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime, "documentSchedules"> {
   readonly collections: ReadonlyMap<string, AnyContentCollection>
   collection(name: string): AnyContentCollection
-  draftDigest(collection: string, id: string): Promise<string | null>
+  draftDigest(collection: string, id: string, sourceState?: string): Promise<string | null>
   documentDraftDigest(collection: string, id: string): Promise<string | null>
   indexedDocuments(collection: string, ref: ContentRef): Promise<{ revision: string | null, items: readonly IndexedDocument[] }>
   publish(options?: ContentPublishOptions): Promise<ContentPublishResult>
@@ -2635,10 +2635,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     },
     collections: new Map([...collections].map(([name, runtime]) => [name, runtime.collection])),
     collection: name => requireCollection(name).collection,
-    async draftDigest(name, id) {
+    async draftDigest(name, id, sourceState) {
       const collection = requireCollection(name)
       const paths = (collection.locales ?? [undefined]).map(locale => collection.pathFor(id, locale))
-      if (options.markdownDependencies) return await sha256(JSON.stringify([name, id, await previewKey()]))
+      if (options.markdownDependencies) return await sha256(JSON.stringify([name, id, await previewKey(), sourceState]))
       const digests = await draftDigests(paths)
       return digests.some(digest => digest !== null) ? digests.map(digest => digest ?? "none").join(".") : null
     },
