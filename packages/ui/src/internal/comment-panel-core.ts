@@ -7,6 +7,13 @@
 import type { CommentStatus, CommentSubject, CommentThread } from "@vite-hub/comments/client";
 import type { CommentComposerSubmit } from "./comment-composer-core.ts";
 import type { CommentAttachments } from "./comment-attachments-core.ts";
+import { uiErrorDiagnostics } from "../error-diagnostics.ts";
+
+export function missingCommentPanelState() {
+  return uiErrorDiagnostics.UI_R0002({
+    message: "CommentPanel needs a comments state: put it inside CommentLayer, pass `comments`, or pass a `subject`.",
+  });
+}
 
 export interface CommentPanelGroup {
   label: string | undefined;

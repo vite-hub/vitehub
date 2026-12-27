@@ -40,6 +40,8 @@
     "example": [
       "relative-time",
       "activity-timeline",
+      "comments",
+      "comments-layer",
       "comments-thread",
       "comments-panel",
       "comments-list"
@@ -53,6 +55,8 @@
     "example": [
       "relative-time",
       "activity-timeline",
+      "comments",
+      "comments-layer",
       "comments-thread",
       "comments-panel",
       "comments-list"
@@ -66,6 +70,8 @@
     "example": [
       "relative-time",
       "activity-timeline",
+      "comments",
+      "comments-layer",
       "comments-thread",
       "comments-panel",
       "comments-list"
@@ -85,6 +91,8 @@
       "chat-session",
       "chat-session-states",
       "code-block",
+      "comments",
+      "comments-layer",
       "comments-panel",
       "copy-button",
       "drop-field",
@@ -115,6 +123,8 @@
       "chat-session",
       "chat-session-states",
       "code-block",
+      "comments",
+      "comments-layer",
       "comments-panel",
       "copy-button",
       "drop-field",
@@ -145,6 +155,8 @@
       "chat-session",
       "chat-session-states",
       "code-block",
+      "comments",
+      "comments-layer",
       "copy-button",
       "drop-field",
       "editor-preview-states",
@@ -231,6 +243,27 @@
     "match": "resize observers: 1",
     "example": "motion",
     "reason": "The Svelte MotionList watches its children with a ResizeObserver to find their size changes, because Svelte has no child list to compare. The Vue MotionList does not use one. The observer is removed when the list unmounts."
+  },
+  {
+    "framework": "svelte",
+    "field": "resources",
+    "match": "media query listeners: 2",
+    "example": "comments-layer",
+    "reason": "When the page thread loads before Escape, comark-motion and ViteHub each keep one reduced-motion listener for the life of the page."
+  },
+  {
+    "framework": "svelte",
+    "field": "unmount",
+    "match": "media query listeners: 2",
+    "example": "comments-layer",
+    "reason": "When the page thread loads before Escape, comark-motion and ViteHub each keep one reduced-motion listener for the life of the page."
+  },
+  {
+    "framework": "svelte",
+    "field": "resources",
+    "match": "resize observers: 1",
+    "example": "comments",
+    "reason": "The Svelte MotionList observes the comment list until it unmounts."
   },
   {
     "framework": "svelte",

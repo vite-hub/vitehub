@@ -168,6 +168,8 @@ export interface CommentsState {
   isShown: (id: string) => boolean;
   /** Shows the thread for `flashMs` while comments are hidden. `send()`, `create()`, and `reply()` call it. */
   flash: (id: string) => void;
+  /** Pause comment creation while a read-only layer is mounted. Release to restore its draft. */
+  suspendCommenting: () => () => void;
   enter: () => void;
   exit: () => void;
   toggle: () => void;

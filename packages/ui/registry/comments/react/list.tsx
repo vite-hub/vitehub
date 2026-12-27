@@ -35,9 +35,9 @@ import { CommentIcon } from "./parts.tsx";
 import { useCommentsContext } from "./state.ts";
 import type { CommentsState } from "./state.ts";
 
-export type CommentPinProps = ReactProps<CommentPinContract, CommentPinEmits>;
+export type CommentPinProps = ReactProps<CommentPinContract, CommentPinEmits> & { "data-thread-id"?: string; "data-shape"?: string; "data-pending"?: string; "data-failed"?: string };
 
-export function CommentPin({ number, author, status = "open", excerpt, active = false, draft = false, onSelect, onHover, onLeave }: CommentPinProps) {
+export function CommentPin({ number, author, status = "open", excerpt, active = false, draft = false, onSelect, onHover, onLeave, ...attributes }: CommentPinProps) {
   const label = commentPinLabel({ author, draft, excerpt, number, status });
   const latest = useRef({ onHover, onLeave });
   latest.current = { onHover, onLeave };
@@ -49,6 +49,7 @@ export function CommentPin({ number, author, status = "open", excerpt, active = 
       data-active={active ? "true" : undefined}
       data-draft={draft ? "true" : undefined}
       data-slot="comment-pin"
+      {...attributes}
       data-status={status}
       onBlur={hover.blur}
       onClick={() => onSelect?.()}
