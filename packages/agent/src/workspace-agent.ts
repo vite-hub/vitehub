@@ -1220,23 +1220,28 @@ function sourceMountPaths<
   return normalizedSourcesFromOptions(options).map(source => sourceMountPath(source))
 }
 
-function addFileTreePath(root: AgentInspectionFileTreeItem, entry: WorkspaceEntry) {
+function addFileTreePath(
+  root: AgentInspectionFileTreeItem,
+  byPath: Map<string, AgentInspectionFileTreeItem>,
+  entry: WorkspaceEntry,
+) {
   const path = entry.path === "instructions/AGENTS.md" ? "AGENTS.md" : entry.path
   if (path === "instructions") return
   const kind = entry.type
   const parts = path.split("/").filter(Boolean)
   let current = root
   for (const [index, part] of parts.entries()) {
-    const childPath = [root.path, ...parts.slice(0, index + 1)].filter(Boolean).join("/")
+    const childPath = current.path ? `${current.path}/${part}` : part
     const childKind = index === parts.length - 1 ? kind : "directory"
     current.children ||= []
-    let child = current.children.find(item => item.path === childPath)
+    let child = byPath.get(childPath)
     if (!child) {
       child = {
         kind: childKind,
         label: part,
         path: childPath,
       }
+      byPath.set(childPath, child)
       current.children.push(child)
     }
     else if (child.kind !== childKind && childKind === "directory") {
@@ -1333,12 +1338,13 @@ async function resolveWorkspaceMetadataFiles<
     path: "",
   }
   const entries = await listMaterializedWorkspaceEntries(workspace) ?? await workspace.fs.list("", { recursive: true })
+  const byPath = new Map<string, AgentInspectionFileTreeItem>()
   for (const entry of entries) {
-    addFileTreePath(root, entry)
+    addFileTreePath(root, byPath, entry)
   }
   for (const source of sources) {
     const mountPath = sourceMountPath(source)
-    if (mountPath) addFileTreePath(root, { path: mountPath, type: "directory" })
+    if (mountPath) addFileTreePath(root, byPath, { path: mountPath, type: "directory" })
   }
   for (const source of sources) {
     if (sourceSnapshots.has(source.key)) continue
@@ -1356,8 +1362,9 @@ async function resolveWorkspaceMetadataFiles<
       label: "",
       path: "",
     }
+    const sourceByPath = new Map<string, AgentInspectionFileTreeItem>()
     for (const entry of await listMaterializedWorkspaceSourceEntries(workspace, rootSource) || []) {
-      addFileTreePath(sourceRoot, entry)
+      addFileTreePath(sourceRoot, sourceByPath, entry)
     }
     sourceRoot.label = rootSource.key
     sourceRoot.materialize = sourceMaterialize(rootSource)

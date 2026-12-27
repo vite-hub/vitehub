@@ -383,4 +383,32 @@ describe("files and CLI", () => {
     expect(run(dir, ["why"])).toMatchObject({ code: 1 })
     expect(readFileSync(join(dir, ".vitehub/bundle/nitro.json"), "utf8")).toContain("\"environment\":\"nitro\"")
   })
+
+  it("cleans stale build reports with or without a .build marker while preserving non-report json", () => {
+    const dir = mkdtempSync(join(tmpdir(), "vitehub-bundle-stale-"))
+    try {
+      const bundleDir = join(dir, ".vitehub/bundle")
+      mkdirSync(bundleDir, { recursive: true })
+      const [staleClient] = nuxtBuild("build-0")
+      writeFileSync(join(bundleDir, "stale.json"), `${JSON.stringify(staleClient)}\n`)
+      writeFileSync(join(bundleDir, "note.json"), '{"keep":true}\n')
+
+      const [client1, nitro1] = nuxtBuild("build-1")
+      writeEnvironmentReport(dir, client1!)
+      writeEnvironmentReport(dir, nitro1!)
+      expect(readEnvironmentReports(dir).map(report => report.environment).sort()).toEqual(["client", "nitro"])
+      expect(readFileSync(join(bundleDir, "note.json"), "utf8")).toBe('{"keep":true}\n')
+
+      writeFileSync(join(dir, "package.json"), "{}")
+      writeFileSync(join(bundleDir, ".build"), "build-1\n../../package.json\nnote.json\n")
+      const [client2] = nuxtBuild("build-2")
+      writeEnvironmentReport(dir, client2!)
+      expect(readFileSync(join(dir, "package.json"), "utf8")).toBe("{}")
+      expect(readEnvironmentReports(dir).map(report => `${report.build}:${report.environment}`)).toEqual(["build-2:client"])
+      expect(readFileSync(join(bundleDir, "note.json"), "utf8")).toBe('{"keep":true}\n')
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

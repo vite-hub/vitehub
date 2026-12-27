@@ -49,10 +49,18 @@ export function sourcePathOfText(doc: ProseMirrorNode, text: string): string | u
 export function sourceElement(root: ParentNode, path: string, text?: string): HTMLElement | undefined {
   const exact = root.querySelector<HTMLElement>(`[data-source-path="${path}"]`);
   if (exact) return exact;
-  if (text && normalize(text)) {
-    const same = Array.from(root.querySelectorAll<HTMLElement>("[data-source-text]"))
-      .filter(element => normalize(element.getAttribute("data-source-text") || element.textContent) === normalize(text));
-    if (same.length === 1) return same[0];
+  const wanted = text ? normalize(text) : "";
+  if (wanted) {
+    let matched: HTMLElement | undefined;
+    for (const element of root.querySelectorAll<HTMLElement>("[data-source-text]")) {
+      if (normalize(element.getAttribute("data-source-text") || element.textContent) !== wanted) continue;
+      if (matched) {
+        matched = undefined;
+        break;
+      }
+      matched = element;
+    }
+    if (matched) return matched;
   }
   const parent = path.slice(0, Math.max(0, path.lastIndexOf(".")));
   return parent ? sourceElement(root, parent) : undefined;
@@ -148,14 +156,61 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
   let editPath: string | undefined;
   let leaving: ReturnType<typeof setTimeout> | undefined;
   let revealed: ReturnType<typeof setTimeout> | undefined;
+  let refreshFrame = 0;
+  let marksFrame = 0;
+  let revealFrame = 0;
+  const marked: Record<"active" | "hovered" | "revealed", HTMLElement | undefined> = { active: undefined, hovered: undefined, revealed: undefined };
   const instrumented = new Map<HTMLElement, () => void>();
 
   const editButton = () => host.previewPane()?.querySelector<HTMLElement>("[data-slot=\"editor-preview-edit\"]") ?? undefined;
-  const frameRoots = () => Array.from(host.previewPane()?.querySelectorAll("iframe") ?? []).flatMap(item => item.contentDocument?.documentElement ?? []);
+  const frameRoots = (): HTMLElement[] => {
+    const pane = host.previewPane();
+    if (!pane) return [];
+    const frames = pane.getElementsByTagName("iframe");
+    if (!frames.length) return [];
+    const list: HTMLElement[] = [];
+    for (const frame of frames) {
+      const root = frame.contentDocument?.documentElement;
+      if (root) list.push(root);
+    }
+    return list;
+  };
   const roots = () => {
     const pane = host.previewPane();
-    return pane ? [pane, ...frameRoots()] : [];
+    if (!pane) return [];
+    const frames = frameRoots();
+    return frames.length ? [pane, ...frames] : [pane];
   };
+
+  function cancelFrame(handle: number): 0 {
+    if (handle) cancelAnimationFrame(handle);
+    return 0;
+  }
+
+  function scheduleRefresh() {
+    if (refreshFrame) return;
+    marksFrame = cancelFrame(marksFrame);
+    refreshFrame = requestAnimationFrame(() => {
+      refreshFrame = 0;
+      refresh();
+    });
+  }
+
+  function scheduleApplyMarks() {
+    if (marksFrame || refreshFrame) return;
+    marksFrame = requestAnimationFrame(() => {
+      marksFrame = 0;
+      applyMarks();
+    });
+  }
+
+  function schedulePlaceReveal() {
+    if (revealFrame) return;
+    revealFrame = requestAnimationFrame(() => {
+      revealFrame = 0;
+      placeReveal();
+    });
+  }
 
   function markEditor() {
     const editor = host.editor();
@@ -186,13 +241,14 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
   }
 
   function mark(name: "active" | "hovered" | "revealed", element: HTMLElement | undefined) {
-    for (const root of roots()) {
-      for (const old of root.querySelectorAll(`[data-source-${name}]`)) if (old !== element) old.removeAttribute(`data-source-${name}`);
-    }
-    element?.setAttribute(`data-source-${name}`, "");
+    const previous = marked[name];
+    if (previous && previous !== element) previous.removeAttribute(`data-source-${name}`);
+    marked[name] = element;
+    if (element && !element.hasAttribute(`data-source-${name}`)) element.setAttribute(`data-source-${name}`, "");
   }
 
   function applyMarks() {
+    marksFrame = cancelFrame(marksFrame);
     const pane = host.previewPane();
     const frames = frameRoots();
     const color = pane && frames.length ? getComputedStyle(pane).getPropertyValue("--vh-source-link") : "";
@@ -290,10 +346,20 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
 
   const observed = { childList: true, subtree: true, characterData: true, attributeFilter: ["data-source-path", "data-source-text"] };
 
+  function isContentMutation(record: MutationRecord): boolean {
+    if (record.type !== "childList") return true;
+    for (const node of record.addedNodes) {
+      if (!(node instanceof HTMLElement && node.dataset.slot === "editor-preview-edit")) return true;
+    }
+    for (const node of record.removedNodes) {
+      if (!(node instanceof HTMLElement && node.dataset.slot === "editor-preview-edit")) return true;
+    }
+    return false;
+  }
+
   function onPreviewMutation(records: MutationRecord[]) {
-    const contentChanged = records.some(record => record.type !== "childList" || [...record.addedNodes, ...record.removedNodes].some(node => !(node instanceof HTMLElement && node.dataset.slot === "editor-preview-edit")));
-    if (contentChanged) activeTarget = undefined;
-    refresh();
+    if (records.some(isContentMutation)) activeTarget = undefined;
+    scheduleRefresh();
   }
 
   function instrumentFrames() {
@@ -320,6 +386,7 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
   }
 
   function refresh() {
+    refreshFrame = cancelFrame(refreshFrame);
     instrumentFrames();
     const element = editTarget;
     if (element && (!roots().some(root => root.contains(element)) || !element.matches("[data-source-path], [data-source-text]"))) {
@@ -373,10 +440,16 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
       refresh();
     }
     return () => {
+      refreshFrame = cancelFrame(refreshFrame);
+      marksFrame = cancelFrame(marksFrame);
+      revealFrame = cancelFrame(revealFrame);
       observer?.disconnect();
       for (const remove of removals) remove();
       for (const remove of instrumented.values()) remove();
       instrumented.clear();
+      marked.active = undefined;
+      marked.hovered = undefined;
+      marked.revealed = undefined;
       activeTarget = undefined;
       activeTargetPath = undefined;
       clearTimeout(leaving);
@@ -402,11 +475,11 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
         const path = sourcePathAt(editor.state.doc, editor.state.selection.from);
         if (path !== host.activePath()) host.setActivePath(path);
       }
-      if (host.activePath()) placeReveal();
-      if (editTarget?.hasAttribute("data-source-text")) refresh();
-      else if (host.activePath() || host.hoveredPath()) applyMarks();
+      if (host.activePath()) schedulePlaceReveal();
+      if (editTarget?.hasAttribute("data-source-text")) scheduleRefresh();
+      else if (host.activePath() || host.hoveredPath()) scheduleApplyMarks();
     };
-    const layout = new ResizeObserver(placeReveal);
+    const layout = new ResizeObserver(schedulePlaceReveal);
     layout.observe(editor.view.dom);
     editor.registerPlugin(sourceLinkPlugin());
     editor.on("destroy", onDestroy);
@@ -414,6 +487,7 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
     if (editTarget?.hasAttribute("data-source-text")) refresh();
     markEditor();
     return () => {
+      revealFrame = cancelFrame(revealFrame);
       layout.disconnect();
       editor.off("destroy", onDestroy);
       editor.off("transaction", onTransaction);
@@ -432,6 +506,7 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
   }
 
   function placeReveal() {
+    revealFrame = cancelFrame(revealFrame);
     const path = host.activePath();
     const editor = host.editor();
     const block = editor && path ? sourceBlock(editor.state.doc, path) : undefined;

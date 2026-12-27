@@ -14,10 +14,11 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest"
 import { toMigrationSql } from "../../database/src/internal/contributed-migrations.ts"
 import { createCloudflareD1HttpDb } from "../../database/src/runtime/d1-http.ts"
 import { withPostgresBatch } from "../../database/src/runtime/postgres-batch.ts"
+import { searchStatements } from "../src/database.ts"
 import { defineSearch, searchErrors, snippetParts, useSearch } from "../src/index.ts"
 import { searchOperations } from "../src/operations.ts"
 import { installSearch, listSearchIndexes, rebuildSearch, testSearch } from "../src/runtime.ts"
-import { postgresFoldTable } from "../src/text.ts"
+import { MATCH_END, MATCH_START, postgresFoldTable, storedText, textWords } from "../src/text.ts"
 
 import type { SearchPage, SearchRebuildResult, SearchRow } from "../src/index.ts"
 
@@ -536,4 +537,104 @@ it("folds the same accents in the Postgres snippet function as in the text", () 
   expect(file).toContain(`accented text := '${from}';`)
   expect(file).toContain(`plain_letters text := '${to}';`)
   expect([...from].length).toBe([...to].length)
+})
+
+it("uses the composite rebuild index for nextMark and unseen on SQLite and Postgres", async () => {
+  const sqlite = createClient({ url: ":memory:" })
+  for (const statement of migration("sqlite")) await sqlite.execute(statement)
+  const sqliteNextMark = (await sqlite.execute({ sql: "EXPLAIN QUERY PLAN SELECT max(seen) FROM vitehub_search_rows WHERE idx = ?", args: ["drops"] })).rows.map(row => String(row.detail)).join("\n")
+  const sqliteUnseen = (await sqlite.execute({ sql: "EXPLAIN QUERY PLAN SELECT row FROM vitehub_search_rows WHERE idx = ? AND seen < ? AND row > ? AND row <= ? ORDER BY row LIMIT ?", args: ["drops", 2, 0, 100, 500] })).rows.map(row => String(row.detail)).join("\n")
+  expect(sqliteNextMark).toContain("vitehub_search_rows_idx_seen_row")
+  expect(sqliteUnseen).toContain("vitehub_search_rows_idx_seen_row")
+
+  const pg = new PGlite()
+  for (const statement of migration("postgresql")) await pg.exec(statement)
+  await pg.exec("SET enable_seqscan = off")
+  const pgNextMark = (await pg.query<{ "QUERY PLAN": string }>("EXPLAIN SELECT max(seen) FROM vitehub_search WHERE idx = $1", ["drops"])).rows.map(row => row["QUERY PLAN"]).join("\n")
+  const pgUnseen = (await pg.query<{ "QUERY PLAN": string }>("EXPLAIN SELECT row FROM vitehub_search WHERE idx = $1 AND seen < $2 AND row > $3 AND row <= $4 ORDER BY row LIMIT $5", ["drops", 2, 0, 100, 500])).rows.map(row => row["QUERY PLAN"]).join("\n")
+  await pg.exec("RESET enable_seqscan")
+  expect(pgNextMark).toContain("vitehub_search_idx_seen_row")
+  expect(pgUnseen).toContain("vitehub_search_idx_seen_row")
+})
+
+it("batches SQLite addAbsent within the D1 parameter limit without overwriting existing rows", async () => {
+  const client = createClient({ url: ":memory:" })
+  for (const statement of migration("sqlite")) await client.execute(statement)
+  const db = drizzle({ client })
+  const statements = searchStatements(db)
+  await db.batch(statements.put("drops", { id: "row-0", fields: ["Existing title", "Keep me"] }) as [never])
+
+  const entries = Array.from({ length: 200 }, (_, position) => ({
+    id: `row-${position}`,
+    fields: position === 0 ? ["Should not overwrite", ""] : [`Title "${position}"`, `{"json": ${position}} café`, "", ""],
+  }))
+  const batch = statements.addAbsent("drops", entries)
+  expect(batch.length).toBeLessThanOrEqual(10)
+  for (const statement of batch) {
+    const compiled = (statement as unknown as { toSQL: () => { params: unknown[] } }).toSQL()
+    expect(compiled.params.length).toBeLessThanOrEqual(100)
+  }
+  await db.batch(batch as [never])
+
+  expect(await statements.count("drops")).toBe(200)
+  const existing = await statements.stored("drops", ["row-0", "row-1", "row-199"])
+  expect(existing.find(entry => entry.id === "row-0")?.fields).toEqual(["Existing title", "Keep me", "", ""])
+  expect(existing.find(entry => entry.id === "row-1")?.fields).toEqual(["Title \"1\"", "{\"json\": 1} café", "", ""])
+  expect(existing.find(entry => entry.id === "row-199")?.fields).toEqual(["Title \"199\"", "{\"json\": 199} café", "", ""])
+})
+
+it("matches reference tokenization across ASCII, Unicode, emoji, markers, and length limits", () => {
+  const markers = new RegExp(`[${MATCH_START}${MATCH_END}]`, "g")
+  const wordChar = /[\p{L}\p{N}\p{Co}\p{M}]/u
+  const markChar = /\p{M}/u
+  const removedMarks = new Set([0x300, 0x301, 0x302, 0x303, 0x304, 0x306, 0x307, 0x308, 0x309, 0x30A, 0x30B, 0x30C, 0x30F, 0x311, 0x31B, 0x323, 0x324, 0x325, 0x326, 0x327, 0x328, 0x32D, 0x32E, 0x330, 0x331])
+  const reference = (input: string) => {
+    const out: Array<{ text: string, folded: string }> = []
+    let raw = ""
+    let folded = ""
+    for (const ch of `${input.replace(markers, " ").normalize("NFC")} `) {
+      if (wordChar.test(ch)) {
+        raw += ch
+        const code = ch.codePointAt(0)!
+        if (!removedMarks.has(code)) {
+          const lower = ch.toLowerCase()
+          let next = [...lower].length === 1 ? lower : ch
+          if (next === "ς") next = "σ"
+          const nextCode = next.codePointAt(0)!
+          if ((nextCode >= 0xC0 && nextCode <= 0x24F) || (nextCode >= 0x1E00 && nextCode <= 0x1EFF)) {
+            const [base = next, ...marks] = next.normalize("NFD")
+            if (marks.length && marks.every(mark => markChar.test(mark))) next = base.toLowerCase()
+          }
+          folded += next
+        }
+        continue
+      }
+      if (folded && folded.length <= 500) out.push({ text: raw, folded })
+      raw = ""
+      folded = ""
+    }
+    return out
+  }
+
+  const allAscii = Array.from({ length: 128 }, (_, code) => String.fromCharCode(code)).join("")
+  const samples = [
+    "",
+    "   ",
+    allAscii,
+    "Hello_World-42 foo@bar.com C++ #99",
+    "a".repeat(500),
+    "a".repeat(501),
+    "MixedCaseWord trailing",
+    `before${MATCH_START}match${MATCH_END}after`,
+    "e\u0301 cafe\u0301",
+    "\u0301",
+    "La edición del bloque es rápida. Café naïve résumé",
+    "йод Ёлка мой ガイド ブログ हिन्दी ελληνικά λόγος العَرَبِيَّة tiếng Việt Łódź 한국어 ไทยที่ İstanbul",
+    "hello🧑world 🚀 test",
+    "ascii prefix " + "word ".repeat(50) + "é",
+  ]
+  for (const sample of samples) {
+    expect(textWords(sample), JSON.stringify(sample)).toEqual(reference(sample))
+    expect(storedText(sample)).toBe(sample.normalize("NFC").replace(markers, ""))
+  }
 })

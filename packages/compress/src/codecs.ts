@@ -7,15 +7,21 @@
  */
 import type { Encoding } from "./types.ts"
 
-/** Options controlling how a codec transforms a stream. */
+/** Internal symbol attaching a runtime-native weak ETag hasher to a `CodecRegistry`. */
+export const BODY_TAG: unique symbol = Symbol("vitehub.compress.bodyTag")
+
+/** Computes a weak ETag for settled identity bytes. */
+export type BodyTagger = (bytes: Uint8Array<ArrayBuffer>) => string | Promise<string>
+
+/** Per-stream options for `Codec.stream`. */
 export interface CodecStreamOptions {
-  /** Whether to flush each written chunk immediately for live streaming bodies. Defaults to `true`. */
+  /** Whether to flush buffered encoder bytes when the source pauses. Defaults to `true`. */
   flush?: boolean
 }
 
 /** Writes one content encoding, either in one shot or as a transform stream. */
 export interface Codec {
-  /** Whether `stream()` flushes each written chunk immediately for live streaming bodies. */
+  /** Whether `stream()` flushes chunks for live streaming bodies. */
   readonly canFlush: boolean
   encode(bytes: Uint8Array<ArrayBuffer>, level?: number): Promise<Uint8Array<ArrayBuffer>>
   stream(level?: number, options?: CodecStreamOptions): {
@@ -25,7 +31,9 @@ export interface Codec {
 }
 
 /** Codecs available in the current runtime. Unsupported encodings are omitted. */
-export type CodecRegistry = Partial<Record<Encoding, Codec>>
+export type CodecRegistry = Partial<Record<Encoding, Codec>> & {
+  [BODY_TAG]?: BodyTagger
+}
 
 type Format = ConstructorParameters<typeof CompressionStream>[0]
 

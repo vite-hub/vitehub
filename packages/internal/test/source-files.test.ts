@@ -25,6 +25,30 @@ describe("source files", () => {
     expect(listSourceTreeFiles(root, isTs)).toEqual([join(root, "jobs/b.ts")])
   })
 
+  it("detects rapid file add and remove inside the racy window while settled sibling folders stay cached", async () => {
+    const root = await tempProject("vitehub-source-files-", {
+      "settled/keep.ts": "export default 1\n",
+      "active/a.ts": "export default 2\n",
+    })
+    const settledNow = Date.now() + 10_000
+    const spy = vi.spyOn(Date, "now").mockReturnValue(settledNow)
+    expect(listSourceTreeFiles(root, isTs)).toEqual([join(root, "active/a.ts"), join(root, "settled/keep.ts")])
+    spy.mockRestore()
+
+    await writeText(join(root, "active/b.ts"), "export default 3\n")
+    expect(listSourceTreeFiles(root, isTs)).toEqual([
+      join(root, "active/a.ts"),
+      join(root, "active/b.ts"),
+      join(root, "settled/keep.ts"),
+    ])
+
+    await unlink(join(root, "active/b.ts"))
+    expect(listSourceTreeFiles(root, isTs)).toEqual([
+      join(root, "active/a.ts"),
+      join(root, "settled/keep.ts"),
+    ])
+  })
+
   it("skips build output, hidden folders, and nested Git repositories", async () => {
     const root = await tempProject("vitehub-source-files-", {
       "node_modules/pkg/a.ts": "",

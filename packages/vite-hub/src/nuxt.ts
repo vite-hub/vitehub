@@ -245,27 +245,30 @@ function nitroViteHubH3(generatedRoots: string[]) {
   const owners = new Map<string, boolean>()
   return {
     name: "vite-hub/nitro-h3",
-    resolveId(id: string, importer?: string) {
-      if (!/^h3(?:\/|$)/.test(id) || !importer) return
-      const path = importer.split("?", 1)[0]!.replaceAll("\\", "/")
-      if (!roots.some(root => path.startsWith(root))) {
-        const directory = dirname(path)
-        let owned = owners.get(directory)
-        if (owned === undefined) {
-          try {
-            const manifest = findPackageJSON(pathToFileURL(path), import.meta.url)
-            const pkg: unknown = manifest ? JSON.parse(readFileSync(manifest, "utf8")) : undefined
-            const hostH3 = isRecord(pkg) && isRecord(pkg.devDependencies) && "h3" in pkg.devDependencies && !(isRecord(pkg.dependencies) && "h3" in pkg.dependencies)
-            owned = isRecord(pkg) && !hostH3 && (pkg.name === "vite-hub" || (typeof pkg.name === "string" && pkg.name.startsWith("@vite-hub/"))
-              || (pkg.name === "nitro" && typeof pkg.version === "string" && pkg.version.startsWith("3."))
-              || (pkg.name === "h3" && typeof pkg.version === "string" && pkg.version.startsWith("2.")))
+    resolveId: {
+      filter: { id: /^h3(?:\/|$)/ },
+      handler(id: string, importer?: string) {
+        if (!/^h3(?:\/|$)/.test(id) || !importer) return
+        const path = importer.split("?", 1)[0]!.replaceAll("\\", "/")
+        if (!roots.some(root => path.startsWith(root))) {
+          const directory = dirname(path)
+          let owned = owners.get(directory)
+          if (owned === undefined) {
+            try {
+              const manifest = findPackageJSON(pathToFileURL(path), import.meta.url)
+              const pkg: unknown = manifest ? JSON.parse(readFileSync(manifest, "utf8")) : undefined
+              const hostH3 = isRecord(pkg) && isRecord(pkg.devDependencies) && "h3" in pkg.devDependencies && !(isRecord(pkg.dependencies) && "h3" in pkg.dependencies)
+              owned = isRecord(pkg) && !hostH3 && (pkg.name === "vite-hub" || (typeof pkg.name === "string" && pkg.name.startsWith("@vite-hub/"))
+                || (pkg.name === "nitro" && typeof pkg.version === "string" && pkg.version.startsWith("3."))
+                || (pkg.name === "h3" && typeof pkg.version === "string" && pkg.version.startsWith("2.")))
+            }
+            catch { owned = false }
+            owners.set(directory, owned)
           }
-          catch { owned = false }
-          owners.set(directory, owned)
+          if (!owned) return
         }
-        if (!owned) return
-      }
-      return fileURLToPath(import.meta.resolve(id))
+        return fileURLToPath(import.meta.resolve(id))
+      },
     },
   }
 }

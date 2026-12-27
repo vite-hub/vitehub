@@ -235,10 +235,98 @@ describe("media records on the fs driver", () => {
     ok(await storage.media.put("c.txt", "same"))
     const pages = countSingleItemPages("_vitehub/media/records/")
 
+    ok(await storage.media.remove("c.txt"))
     ok(await storage.media.remove("original.txt"))
 
     expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
     expect(pages()).toBe(0)
+  })
+
+  it("shares legacy discovery across distinct deduplicated uploads", async () => {
+    const pages = countSingleItemPages("_vitehub/media/records/")
+    for (const name of ["first", "second", "third"]) {
+      ok(await storage.media.put(`${name}.txt`, name, { dedupe: true }))
+    }
+    expect(pages()).toBe(1)
+  })
+
+  it("recovers an unindexed pre-upgrade record after removing a newer owner", async () => {
+    ok(await storage.put("older.txt", "same"))
+    const older = ok(await storage.media.get("older.txt"))!
+    await driver.delete([`_vitehub/media/hashes/${older.hash}.json`, "_vitehub/media/hashes/initialized.json"])
+    const upgraded = createBlobStorage(driver, "default", { images: false })
+    ok(await upgraded.media.put("newer.txt", "same"))
+    ok(await upgraded.media.remove("newer.txt"))
+    expect(ok(await upgraded.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("older.txt")
+  })
+
+  it("indexes a plain upload when media analysis saves its record", async () => {
+    ok(await storage.media.put("a.txt", "same"))
+    ok(await storage.put("b.txt", "same"))
+    ok(await storage.media.get("b.txt"))
+    ok(await storage.media.remove("a.txt"))
+    expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
+  })
+
+  it.each(["move", "add", "overwrite", "replace"])("keeps legacy duplicates discoverable after %s and removal", async (operation) => {
+    const original = ok(await storage.media.put("a.txt", "same"))
+    ok(await storage.media.put("b.txt", "same"))
+    await driver.put(`_vitehub/media/hashes/${original.hash}.json`, JSON.stringify({ pathname: "a.txt" }), { contentType: "application/json" })
+
+    if (operation === "move") ok(await storage.media.move("a.txt", "c.txt"))
+    else if (operation === "overwrite") {
+      ok(await storage.media.put("other.txt", "other"))
+      ok(await storage.media.move("other.txt", "a.txt", { overwrite: true }))
+    }
+    else if (operation === "replace") ok(await storage.media.put("a.txt", "other"))
+    else {
+      ok(await storage.media.put("c.txt", "same"))
+      ok(await storage.media.remove("a.txt"))
+    }
+    if (operation === "move" || operation === "add") ok(await storage.media.remove("c.txt"))
+
+    expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
+  })
+
+  it("rebuilds all owners from record pages for legacy hash entries", async () => {
+    const original = ok(await storage.media.put("original.txt", "same"))
+    ok(await storage.media.put("a.txt", "other"))
+    ok(await storage.media.put("b.txt", "same"))
+    ok(await storage.media.put("c.txt", "same"))
+    await driver.put(`_vitehub/media/hashes/${original.hash}.json`, JSON.stringify({ pathname: "original.txt" }), { contentType: "application/json" })
+    const pages = countSingleItemPages("_vitehub/media/records/")
+
+    ok(await storage.media.remove("original.txt"))
+
+    expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
+    expect(pages()).toBe(3)
+  })
+
+  it("removes owner-scoped crop replacements without scanning other records", async () => {
+    ok(await storage.media.put("hero.jpg", await photo(100, 100)))
+    const withCrop = ok(await storage.media.replaceCrop("hero.jpg", "mobile", await photo(80, 100)))
+    ok(await storage.media.put("other.jpg", await photo(50, 50)))
+    const pages = countSingleItemPages("_vitehub/media/records/")
+
+    ok(await storage.media.remove("hero.jpg"))
+
+    expect(pages()).toBe(0)
+    expect(ok(await storage.head(withCrop.crops!.mobile!.replacement!.pathname))).toBeNull()
+  })
+
+  it("removes a folder containing shared-hash duplicates cleanly with bounded concurrency", async () => {
+    for (let index = 0; index < 16; index++) {
+      ok(await storage.media.put(`batch/file-${index}.txt`, index % 2 === 0 ? "shared-content" : `unique-${index}`))
+    }
+    ok(await storage.media.put("keep.txt", "shared-content"))
+
+    expect(ok(await storage.media.removeFolder("batch", { force: true }))).toEqual({ removed: 16 })
+    expect(ok(await storage.list({ prefix: "batch/" })).items).toEqual([])
+    expect(ok(await storage.list({ prefix: "_vitehub/media/records/batch/" })).items).toEqual([])
+    expect(ok(await storage.media.put("deduped.txt", "shared-content", { dedupe: true })).pathname).toBe("keep.txt")
+
+    ok(await storage.media.remove("keep.txt"))
+    expect(ok(await storage.list({ prefix: "_vitehub/media/hashes/" })).items.map(item => item.pathname)).toEqual(["_vitehub/media/hashes/initialized.json"])
   })
 
   it("stops at the first non-marker page in an occupied move destination", async () => {

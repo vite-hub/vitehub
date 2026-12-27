@@ -7,13 +7,12 @@ import type { NumberDuration, RenamedOption } from "@vite-hub/internal/renames"
 import MagicString from "magic-string"
 
 import { findOption, importedFunction, importedNamedFunction, propertyKey } from "./syntax.ts"
+import type { File } from "@babel/types"
 import type { Planned } from "./syntax.ts"
 
-function wildcardRows(): { renamed: RenamedOption[], durations: NumberDuration[] } {
-  return {
-    renamed: renames.filter((row): row is RenamedOption => row.kind === "renamed-option" && row.module === "blob/vite" && row.from.includes("*")),
-    durations: renames.filter((row): row is NumberDuration => row.kind === "number-duration" && row.module === "blob/vite" && row.option?.includes("*") === true),
-  }
+const cachedWildcardRows: { renamed: RenamedOption[], durations: NumberDuration[] } = {
+  renamed: renames.filter((row): row is RenamedOption => row.kind === "renamed-option" && row.module === "blob/vite" && row.from.includes("*")),
+  durations: renames.filter((row): row is NumberDuration => row.kind === "number-duration" && row.module === "blob/vite" && row.option?.includes("*") === true),
 }
 
 function propertiesAt(node: Node | undefined, path: string): { property: Node, owner: Node }[] {
@@ -40,13 +39,13 @@ function blobOptionObjects(path: NodePath, node: Node): Node[] {
   return []
 }
 
-export function planBlobStores(file: string, code: string): Planned | undefined {
+export function planBlobStores(file: string, code: string, parse?: () => File): Planned | undefined {
   if (!code.includes("downloadTimeout")) return undefined
-  const program = parseProgram(code, { jsx: file.endsWith("x"), typescript: /\.[cm]?tsx?$/.test(file) })
+  const program = parse ? parse() : parseProgram(code, { jsx: file.endsWith("x"), typescript: /\.[cm]?tsx?$/.test(file) })
   const style = detectStyle(code, program)
   const output = new MagicString(code)
   const followUps: Planned["followUps"] = []
-  const rows = wildcardRows()
+  const rows = cachedWildcardRows
   let changed = false
 
   function plan(path: NodePath, node: Node) {

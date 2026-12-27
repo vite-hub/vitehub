@@ -507,7 +507,8 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   }
 
   function installNitroRequestStats() {
-    if (!nitroOptions || !runtimeConfig) return
+    const database = resolvedOptions()
+    if (!nitroOptions || !runtimeConfig || (database && "nuxtHostResource" in database)) return
     if (getHostingProvider(nitroOptions.preset) === "cloudflare") {
       const wrangler = (nitroOptions.cloudflare ??= {}).wrangler ??= {}
       const flags = Array.isArray(wrangler.compatibility_flags) ? [...wrangler.compatibility_flags] : []

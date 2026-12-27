@@ -5758,13 +5758,14 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   it("keeps H3 2 for ViteHub modules while leaving application H3 imports to Nuxt", async () => {
     const fixture = await setUpNuxt({ host: "node" }, false)
     const config = await fixture.resolveNitroConfig()
-    const plugins = (config.rollupConfig as { plugins: Array<{ name: string, resolveId?: (id: string, importer: string) => string | undefined }> }).plugins
+    const plugins = (config.rollupConfig as { plugins: Array<{ name: string, resolveId?: ((id: string, importer: string) => string | undefined) | { handler: (id: string, importer: string) => string | undefined } }> }).plugins
     const resolver = plugins.find(plugin => plugin.name === "vite-hub/nitro-h3")!
+    const resolveId = typeof resolver.resolveId === "function" ? resolver.resolveId : resolver.resolveId?.handler
     for (const importer of [fileURLToPath(import.meta.resolve("@vite-hub/auth")), `${tmp}/vitehub-nuxt/.vitehub/nitro/workspace/plugin.ts`, `${tmp}/vitehub-nuxt/.nuxt/vitehub/runtime.mjs`, fileURLToPath(new URL("../src/nuxt.ts", import.meta.url))]) {
-      expect(resolver.resolveId?.("h3", importer)).toBe(fileURLToPath(import.meta.resolve("h3")))
+      expect(resolveId?.("h3", importer)).toBe(fileURLToPath(import.meta.resolve("h3")))
     }
-    expect(resolver.resolveId?.("h3", "/app/server/api/example.ts")).toBeUndefined()
-    expect(resolver.resolveId?.("other", "/app/node_modules/vite-hub/dist/nuxt.js")).toBeUndefined()
+    expect(resolveId?.("h3", "/app/server/api/example.ts")).toBeUndefined()
+    expect(resolveId?.("other", "/app/node_modules/vite-hub/dist/nuxt.js")).toBeUndefined()
   })
 
   it("leaves H3 to the host for a ViteHub Nuxt module whose handlers use the host's Nitro", async () => {
@@ -5775,9 +5776,10 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await writeSource(importer, "")
     const fixture = await setUpNuxt({ host: "node" }, false)
     const config = await fixture.resolveNitroConfig()
-    const plugins = (config.rollupConfig as { plugins: Array<{ name: string, resolveId?: (id: string, importer: string) => string | undefined }> }).plugins
+    const plugins = (config.rollupConfig as { plugins: Array<{ name: string, resolveId?: ((id: string, importer: string) => string | undefined) | { handler: (id: string, importer: string) => string | undefined } }> }).plugins
     const resolver = plugins.find(plugin => plugin.name === "vite-hub/nitro-h3")!
-    expect(resolver.resolveId?.("h3", importer)).toBeUndefined()
+    const resolveId = typeof resolver.resolveId === "function" ? resolver.resolveId : resolver.resolveId?.handler
+    expect(resolveId?.("h3", importer)).toBeUndefined()
   })
 
   it.each([
@@ -5802,10 +5804,11 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await writeSource(importer, "")
     const fixture = await setUpNuxt({ host: "node" }, false)
     const config = await fixture.resolveNitroConfig()
-    const plugins = (config.rollupConfig as { plugins: Array<{ name: string, resolveId?: (id: string, importer: string) => string | undefined }> }).plugins
+    const plugins = (config.rollupConfig as { plugins: Array<{ name: string, resolveId?: ((id: string, importer: string) => string | undefined) | { handler: (id: string, importer: string) => string | undefined } }> }).plugins
     const resolver = plugins.find(plugin => plugin.name === "vite-hub/nitro-h3")!
+    const resolveId = typeof resolver.resolveId === "function" ? resolver.resolveId : resolver.resolveId?.handler
     for (const path of [importer, importer.replaceAll("/", "\\")]) {
-      expect(resolver.resolveId?.("h3", path)).toBe(owned ? fileURLToPath(import.meta.resolve("h3")) : undefined)
+      expect(resolveId?.("h3", path)).toBe(owned ? fileURLToPath(import.meta.resolve("h3")) : undefined)
     }
   })
 

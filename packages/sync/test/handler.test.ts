@@ -428,4 +428,51 @@ describe("push", () => {
     expect((await app.pull("alice", { cursor: old, ...as(alice) })).body).toMatchObject({ reset: true, rows: [{ id: "a2", done: true }] })
     expect((await app.pull("alice", { cursor: current, ...as(alice) })).body).toMatchObject({ reset: false, rows: [{ id: "a2", done: true }] })
   })
+
+  it("uses the partial exits index for compaction and bounds multi-tenant pull queries to the page window", async () => {
+    const app = await setup()
+    const alice = await app.start("alice")
+    await app.db.insert(todos).values(Array.from({ length: 1200 }, (_, index) => ({
+      id: `m-${String(index).padStart(4, "0")}`,
+      ownerId: index % 250 === 0 ? "alice" : "bob",
+      title: `Item ${index}`,
+    })))
+    await app.db.delete(todos).where(eq(todos.id, "m-0000"))
+
+    app.sqls.length = 0
+    const received = new Map<string, Record<string, unknown>>()
+    const deleted: string[] = []
+    let cursor = alice.cursor
+    let pages = 0
+    for (;;) {
+      const { body } = await app.pull("alice", { cursor, ...as(alice) })
+      pages++
+      for (const row of body.rows) received.set(String(row.id), row)
+      deleted.push(...body.deleted)
+      cursor = body.cursor
+      if (!body.more) break
+    }
+    expect(pages).toBe(3)
+    expect([...received.keys()].sort()).toEqual(["m-0250", "m-0500", "m-0750", "m-1000"])
+    expect(deleted).toEqual(["m-0000"])
+
+    const pullPutSql = app.sqls.find(sql => sql.includes("vitehub_sync_page"))
+    expect(pullPutSql).toBeDefined()
+    const pullPlan = (await app.client.execute({
+      sql: `EXPLAIN QUERY PLAN ${pullPutSql!}`,
+      args: ["todos", 0, 500, "put", "alice"],
+    })).rows.map(row => String(row.detail)).join("\n")
+    expect(pullPlan).toContain("vitehub_sync_page")
+
+    app.sqls.length = 0
+    app.clock.now += 31 * day
+    await app.push("alice", { ...as(alice), mutations: [insert("m-compact", { id: "a-compact", title: "Compact" })] })
+    const compactSqls = app.sqls.filter(sql => sql.includes("created_at") && sql.includes("vitehub_sync_changes"))
+    expect(compactSqls).toHaveLength(2)
+    for (const statement of compactSqls) {
+      const args = statement.startsWith("INSERT") ? ["todos", "todos", app.clock.now] : ["todos", app.clock.now]
+      const plan = (await app.client.execute({ sql: `EXPLAIN QUERY PLAN ${statement}`, args })).rows.map(row => String(row.detail)).join("\n")
+      expect(plan).toContain("vitehub_sync_changes_exits")
+    }
+  })
 })
