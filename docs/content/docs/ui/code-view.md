@@ -13,6 +13,13 @@ icon: i-lucide-code
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="code-view"}
+::
+
+### Vue package
+
 Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the components. In Vue with Vite, import them (and helpers or types such as `getSingularPatch`, `CodeViewItem`, and `FileContents`) from `vite-hub/ui`:
 
 ```ts

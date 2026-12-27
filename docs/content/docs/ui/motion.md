@@ -13,6 +13,13 @@ Most motion in `@vite-hub/ui` runs automatically by element and role: pointer pr
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="motion"}
+::
+
+### Vue package
+
 Install `@vite-hub/ui` as described in [Installation](/docs/ui/installation). The Nuxt module auto-imports the parts. In Vue with Vite, import them from `vite-hub/ui`:
 
 ```ts
