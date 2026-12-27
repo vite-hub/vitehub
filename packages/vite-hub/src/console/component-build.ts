@@ -21,8 +21,12 @@ interface FileStamp {
 
 interface CachedViewerEntry {
   bundle: ConsoleViewerBundle
+  depFiles: ReadonlySet<string>
   deps: readonly FileStamp[]
+  entry: string
   primary?: FileStamp
+  root: string
+  section: string
 }
 
 const viewerRacyWindowMs = 2_000
@@ -81,14 +85,38 @@ async function getCachedViewer(key: string): Promise<ConsoleViewerBundle | undef
 
 function collectLocalModulePaths(moduleIds: readonly string[], input: string, primaryFile?: string): string[] {
   const paths = new Set<string>()
+  const resolvedInput = resolve(input)
   for (const rawId of moduleIds) {
     if (!rawId || rawId.startsWith("\0")) continue
     const clean = rawId.split("?", 1)[0]!
-    if (!isAbsolute(clean) || clean === input || clean === primaryFile) continue
-    if (clean.includes("/node_modules/") || clean.includes("\\node_modules\\")) continue
-    paths.add(clean)
+    if (!isAbsolute(clean)) continue
+    const resolved = resolve(clean)
+    if (resolved === resolvedInput || resolved === primaryFile) continue
+    if (resolved.includes("/node_modules/") || resolved.includes("\\node_modules\\")) continue
+    paths.add(resolved)
   }
   return [...paths]
+}
+
+/** Whether `file` is a local dependency of any active Console viewer for `projectRoot`. */
+export function isConsoleViewerDependency(projectRoot: string, file: string): boolean {
+  const resolvedRoot = resolve(projectRoot)
+  const resolvedFile = resolve(file)
+  for (const cached of viewerCache.values()) {
+    if (cached.root === resolvedRoot && cached.depFiles.has(resolvedFile)) return true
+  }
+  return false
+}
+
+/** Drops cached Console viewers for `projectRoot` that are no longer part of the active catalog. */
+export function pruneConsoleViewers(projectRoot: string, active: readonly Pick<ConsoleViewerBundle, "entry" | "section">[]): void {
+  const resolvedRoot = resolve(projectRoot)
+  const activeIds = new Set(active.map(viewer => `${viewer.section}\0${viewer.entry}`))
+  for (const [key, cached] of viewerCache) {
+    if (cached.root === resolvedRoot && !activeIds.has(`${cached.section}\0${cached.entry}`)) {
+      viewerCache.delete(key)
+    }
+  }
 }
 
 async function hostVuePlugin(root: string, page: string): Promise<Plugin> {
@@ -148,7 +176,19 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
   const depPaths = collectLocalModulePaths(script.moduleIds ?? [], input, primaryFile)
   const deps = (await Promise.all(depPaths.map(createStamp))).filter((stamp): stamp is FileStamp => stamp !== undefined)
   if (primaryStamp || deps.length > 0) {
-    setCachedViewer(cacheKey, { bundle, deps, ...(primaryStamp ? { primary: primaryStamp } : {}) })
+    const depFiles = new Set(depPaths)
+    if (primaryFile && !primaryFile.includes("/node_modules/") && !primaryFile.includes("\\node_modules\\")) {
+      depFiles.add(resolve(primaryFile))
+    }
+    setCachedViewer(cacheKey, {
+      bundle,
+      depFiles,
+      deps,
+      entry,
+      root: resolve(root),
+      section,
+      ...(primaryStamp ? { primary: primaryStamp } : {}),
+    })
   }
   return { ...bundle }
 }

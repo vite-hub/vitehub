@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events"
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { resolveConfig } from "vite"
@@ -5,6 +6,7 @@ import { expect, it, onTestFinished, vi } from "vitest"
 
 import { vitehub } from "../src/index.ts"
 import viteHubNuxt from "../src/nuxt.ts"
+import { consoleVitePlugin } from "../src/console/vite.ts"
 import { createNuxt, nuxtFixture } from "./support/nuxt-nitro-build.ts"
 import { buildConsoleApps } from "../src/console/local-apps.ts"
 import { discoverConsoleBuildCatalog } from "../src/console/build.ts"
@@ -114,4 +116,71 @@ it.each([undefined, true] as const)("includes the local Vue page and server oper
   expect(await readFile(join(app, ".vitehub/nitro/console/app-dev.mjs"), "utf8")).toContain("Updated orders")
   expect(moduleGraph.invalidateModule).toHaveBeenCalledOnce()
   expect(send).toHaveBeenCalledWith({ type: "full-reload", triggeredBy: expect.stringMatching(/console\/app-dev\.mjs$/) })
+})
+
+it("refreshes the generated Console viewer on both Nuxt and Vite hosts when a helper imported from outside console/ changes", async () => {
+  const { app, root } = await nuxtFixture()
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const { nitroConfig, nuxt } = createNuxt(app, true)
+  const hooks = vi.spyOn(nuxt, "hook")
+  await mkdir(join(root, "node_modules/@vitejs"), { recursive: true })
+  await symlink(join(import.meta.dirname, "../node_modules/@vitejs/plugin-vue"), join(root, "node_modules/@vitejs/plugin-vue"), "dir")
+  await writeFiles(app, {
+    "shared/format.ts": 'export const formatOrder = () => "v1-formatted-order"\n',
+    "app/components/Button.vue": "<template><button>Click</button></template>\n",
+    "console/orders.vue": '<script setup lang="ts">\nimport { formatOrder } from "../shared/format.ts"\nconst label = formatOrder()\n</script><template><p>{{ label }}</p></template>\n',
+  })
+  await viteHubNuxt({ console: true, env: false, host: "node" }, nuxt)
+  await nitroConfig()
+  const generatedPath = join(app, ".vitehub/nitro/console/app-dev.mjs")
+  expect(await readFile(generatedPath, "utf8")).toContain("v1-formatted-order")
+
+  const send = vi.fn()
+  const moduleGraph = { getModulesByFile: () => new Set([{}]), invalidateModule: vi.fn() }
+  const nitro = { config: { consumer: "server" }, moduleGraph, hot: { send } }
+  async function trigger(name: string, ...args: unknown[]) {
+    for (const [hook, callback] of hooks.mock.calls) if (hook === name) await Reflect.apply(callback, nuxt, args)
+  }
+  await trigger("vite:serverCreated", { environments: { nitro } })
+
+  await writeFile(join(app, "app/components/Button.vue"), "<template><button>Changed</button></template>\n")
+  await trigger("builder:watch", "change", "app/components/Button.vue")
+  expect(send).not.toHaveBeenCalled()
+
+  await writeFile(join(app, "shared/format.ts"), 'export const formatOrder = () => "v2-formatted-order"\n')
+  await trigger("builder:watch", "change", "shared/format.ts")
+  const updatedNuxt = await readFile(generatedPath, "utf8")
+  expect(updatedNuxt).toContain("v2-formatted-order")
+  expect(updatedNuxt).not.toContain("v1-formatted-order")
+  expect(send).toHaveBeenCalledTimes(1)
+
+  const vitePlugin = consoleVitePlugin({ console: { auth: false }, sections: [] })
+  const viteConfig = { root: app, base: "/", nitro: { handlers: [], plugins: [] }, logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() } }
+  const configHook = typeof vitePlugin.config === "function" ? vitePlugin.config : vitePlugin.config?.handler
+  const resolvedHook = typeof vitePlugin.configResolved === "function" ? vitePlugin.configResolved : vitePlugin.configResolved?.handler
+  const configureHook = typeof vitePlugin.configureServer === "function" ? vitePlugin.configureServer : vitePlugin.configureServer?.handler
+  await configHook?.call({} as never, viteConfig as never, { command: "serve", mode: "development" })
+  await resolvedHook?.call({} as never, viteConfig as never)
+
+  const watcher = new EventEmitter()
+  const viteSend = vi.fn()
+  const viteServer = {
+    config: viteConfig,
+    environments: { nitro: { config: { consumer: "server" }, moduleGraph: { getModulesByFile: () => new Set([{}]), invalidateModule: vi.fn() }, hot: { send: viteSend } } },
+    watcher,
+  }
+  await configureHook?.call({} as never, viteServer as never)
+
+  watcher.emit("change", join(app, "app/components/Button.vue"))
+  await new Promise(resolve => setTimeout(resolve, 25))
+  expect(viteSend).not.toHaveBeenCalled()
+
+  await writeFile(join(app, "shared/format.ts"), 'export const formatOrder = () => "v3-formatted-order"\n')
+  watcher.emit("change", join(app, "shared/format.ts"))
+  await vi.waitFor(async () => {
+    const updatedVite = await readFile(generatedPath, "utf8")
+    expect(updatedVite).toContain("v3-formatted-order")
+    expect(updatedVite).not.toContain("v2-formatted-order")
+  })
+  expect(viteSend).toHaveBeenCalledTimes(1)
 })

@@ -1,5 +1,7 @@
 import { basename, isAbsolute, relative, resolve } from "node:path"
 
+import { isConsoleViewerDependency } from "./component-build.ts"
+
 const ignoredWatchDirs = new Set([".vitehub", ".nuxt", ".output", ".nitro", ".vercel", ".git", "node_modules", "dist"])
 const rootConfigPattern = /^(?:package\.json|(?:vitehub|nuxt|vite)\.config\.[cm]?[jt]s)$/i
 const suffixDefinitionPattern = /\.(?:agent|browser|channel|connection|daemon|database|queue|sandbox-task|schedule|workflow|workspace)\.[cm]?[jt]s$/i
@@ -53,6 +55,7 @@ export function shouldRefreshConsoleForPath(filePath: string | undefined, contex
 
   for (const root of primaryRoots) {
     if (isInsideDir(file, resolve(root, "console"))) return true
+    if (isConsoleViewerDependency(root, file)) return true
     const rel = normalizeSlashes(relative(root, file))
     if (!rel.includes("/") && rootConfigPattern.test(rel)) return true
   }
