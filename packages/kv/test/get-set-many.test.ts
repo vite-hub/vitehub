@@ -264,6 +264,52 @@ describe("database", () => {
     await expect(storage.getMany(keys)).resolves.toEqual([...entries.map(entry => entry.value), null])
     expect(query.mock.calls.filter(([sql]) => isBulkRead(sql))).toHaveLength(3)
   })
+
+  it("exposes removeItems on storage when the driver supports it and batches deletes", async () => {
+    const rows = new Map<string, string>()
+    const isBulkDelete = (sql: string) => sql.startsWith("delete from") && sql.includes("\"key\" in (")
+    const query = vi.fn(async (sql: string, params: (string | number | null)[]): Promise<Record<string, unknown>[]> => {
+      if (sql.startsWith("select metadata from")) return []
+      if (sql.startsWith("insert")) {
+        for (let index = 0; index < params.length; index += 4) rows.set(String(params[index + 1]), String(params[index + 2]))
+        return []
+      }
+      if (isBulkDelete(sql)) {
+        for (const key of params.slice(1)) rows.delete(String(key))
+        return []
+      }
+      return []
+    })
+    const storage = createKVStorage(createDatabaseKVDriver({ driver: "database", database: "default", namespace: "test" }, async () => ({ dialect: "sqlite", query })))
+    expect(typeof storage.removeItems).toBe("function")
+
+    const entries = Array.from({ length: 450 }, (_, index) => ({ key: `ns:k${index}`, value: `v${index}` }))
+    await storage.setMany(entries)
+    expect(rows.size).toBe(450)
+
+    await storage.removeItems!([])
+    expect(query.mock.calls.filter(([sql]) => isBulkDelete(sql))).toHaveLength(0)
+
+    await expect(storage.removeItems!(["a", "k".repeat(513)])).rejects.toMatchObject({ code: "KV_KEY_TOO_LONG" })
+    expect(query.mock.calls.filter(([sql]) => isBulkDelete(sql))).toHaveLength(0)
+
+    await storage.removeItems!(entries.map(entry => entry.key.replace(":", "/")))
+    expect(query.mock.calls.filter(([sql]) => isBulkDelete(sql))).toHaveLength(3)
+    expect(rows.size).toBe(0)
+  })
+
+  it("omits removeItems when the underlying driver does not implement it", () => {
+    const storage = createKVStorage({
+      name: "no-remove-items",
+      hasItem: async () => false,
+      getItem: async () => null,
+      setItem: async () => {},
+      removeItem: async () => {},
+      getKeys: async () => [],
+    })
+    expect(storage.removeItems).toBeUndefined()
+    expect("removeItems" in storage).toBe(false)
+  })
 })
 
 describe("Cloudflare KV", () => {

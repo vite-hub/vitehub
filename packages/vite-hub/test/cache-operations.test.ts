@@ -179,4 +179,72 @@ describe("cache operations", () => {
     expect((await call("cache.delete", { key: "nitrohandlers.Rk2Tn0:posts:posts.S8IZ.json" })).status).toBe(403)
     expect(await mount.storage!.hasItem("nitrohandlers.Rk2Tn0:posts:posts.S8IZ.json")).toBe(true)
   })
+
+  it("batches cache.list with getItems while preserving sorted key order and handling errors", async () => {
+    const items = new Map<string, unknown>([
+      ["group:fn:a.json", { mtime: now, value: 1 }],
+      ["group:fn:b.json", { mtime: now, value: 2 }],
+      ["group:fn:c.json", { mtime: now, value: 3 }],
+    ])
+    const getItem = vi.fn(async (key: string) => items.get(key) ?? null)
+    const getItems = vi.fn(async (keys: string[]) =>
+      [...keys].reverse().filter(key => key !== "group:fn:b.json").map(key => ({ key: key.replaceAll(":", "/"), value: items.get(key) ?? null })),
+    )
+    mount.storage = {
+      getItem,
+      getItems,
+      getKeys: async () => [...items.keys()],
+      hasItem: async key => items.has(key),
+      removeItem: async (key) => { items.delete(key) },
+    }
+    const listed = await call("cache.list", { limit: 3, prefix: "group:fn:" })
+    expect(listed.status).toBe(200)
+    expect(getItems).toHaveBeenCalledTimes(1)
+    expect(getItems).toHaveBeenCalledWith(["group:fn:a.json", "group:fn:b.json", "group:fn:c.json"])
+    expect(getItem).not.toHaveBeenCalled()
+    expect(listed.body).toMatchObject({
+      ok: true,
+      value: {
+        entries: [
+          { key: "group:fn:a.json" },
+          { key: "group:fn:b.json", size: 4 },
+          { key: "group:fn:c.json" },
+        ],
+      },
+    })
+
+    getItems.mockClear()
+    const empty = await call("cache.list", { prefix: "missing:" })
+    expect(empty.body).toMatchObject({ ok: true, value: { entries: [] } })
+    expect(getItems).not.toHaveBeenCalled()
+
+    mount.storage = { ...mount.storage, getItems: () => Promise.reject(new Error("batch read failed")) }
+    expect((await call("cache.list", { prefix: "group:fn:" })).body).toMatchObject({ code: "CACHE_STORAGE_FAILED", ok: false, status: 502 })
+  })
+
+  it("batches cache.delete with removeItems when supported and wraps failures", async () => {
+    const items = new Set(Array.from({ length: 50 }, (_, index) => `group:page:${String(index).padStart(2, "0")}.json`))
+    const removeItem = vi.fn(async (key: string) => { items.delete(key) })
+    const removeItems = vi.fn(async (keys: readonly string[]) => {
+      for (const key of keys) items.delete(key)
+    })
+    mount.storage = {
+      ...cacheMount(),
+      getKeys: async () => [...items],
+      removeItem,
+      removeItems,
+    }
+    expect((await call("cache.delete", { prefix: "missing:" })).body).toMatchObject({ ok: true, value: { deleted: 0 } })
+    expect(removeItems).not.toHaveBeenCalled()
+
+    expect((await call("cache.delete", { prefix: "group:page:" })).body).toMatchObject({ ok: true, value: { deleted: 50 } })
+    expect(removeItems).toHaveBeenCalledTimes(1)
+    expect(removeItems.mock.calls[0]?.[0]).toHaveLength(50)
+    expect(removeItem).not.toHaveBeenCalled()
+    expect(items.size).toBe(0)
+
+    items.add("group:page:00.json")
+    mount.storage = { ...mount.storage, removeItems: () => Promise.reject(new Error("batch delete failed")) }
+    expect((await call("cache.delete", { prefix: "group:page:" })).body).toMatchObject({ code: "CACHE_STORAGE_FAILED", ok: false, status: 502 })
+  })
 })
