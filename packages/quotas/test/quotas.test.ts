@@ -9,7 +9,7 @@ import { Miniflare } from "miniflare"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { afterBatchCommit, runBatchWithCommitHooks } from "../../database/src/runtime/after-commit.ts"
-import { createCloudflareD1HttpResolver } from "../../database/src/runtime/d1-http.ts"
+import { createDrizzleSqliteAdapter } from "../../database/src/runtime/drizzle-adapter.ts"
 import { withPostgresBatch } from "../../database/src/runtime/postgres-batch.ts"
 
 import { quotasPostgresTables, quotasTables } from "../src/database.ts"
@@ -625,12 +625,14 @@ describe("quotas query plan and dialect writes", () => {
     expect(query.sql.split("UNION ALL").length).toBeLessThanOrEqual(5)
 
     const url = "https://d1.example.com/query"
-    const request = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: RequestInit) => Response.json({
+    const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({
       success: true,
       result: [{ success: true, results: { columns: [], rows: [] } }],
     }))
-    const resolve = createCloudflareD1HttpResolver({ name: "quotas" }, defineRelations({}), request)
-    const remote = resolve({ url, queryUrl: url, target: "quotas", token: "test" })
+    const remote = createDrizzleSqliteAdapter({
+      name: "quotas",
+      cloudflare: { databaseId: "quotas", http: { url, authToken: "test" } },
+    }, defineRelations({}), { missingConnection: "a URL", requireRemoteUrl: true })
     expect(await createQuotas(sixMeters, { db: remote }).list()).toEqual([undefined, []])
     expect(String(request.mock.calls[0]![1]?.body).split("UNION ALL").length).toBeLessThanOrEqual(5)
   })
