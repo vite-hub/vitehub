@@ -11,6 +11,7 @@ import {
   normalizeSafeWorkspacePath,
   normalizeSafeWorkspacePattern,
   normalizeWorkspacePath,
+  pathInWorkspaceRoots,
 } from "../../core/path.ts";
 import { createSnapshotFromEntries, diffSnapshots } from "../../storage/utils.ts";
 import { workspaceStoreDiscard } from "../../storage/discard.ts";
@@ -302,9 +303,11 @@ class GitHubWorkspaceStore implements WorkspaceStore {
       );
       const revision = this.#baselineRefSha!;
       const paths = options?.paths;
-      const files = [...this.#remoteFiles.keys()].filter(path =>
-        !isReservedWorkspacePath(path) && (!paths || paths.some(root => path === root || path.startsWith(`${root}/`))),
-      ).length;
+      const roots = paths && new Set(paths);
+      let files = 0;
+      for (const path of this.#remoteFiles.keys()) {
+        if (!isReservedWorkspacePath(path) && (!roots || pathInWorkspaceRoots(path, roots))) files++;
+      }
       const archive = !this.#dirty && paths === undefined
         ? await waitForGitHubOperation(this.#readSessionArchive(revision), options?.abortSignal)
         : undefined;
