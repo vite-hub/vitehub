@@ -2,6 +2,7 @@ import { existsSync } from "node:fs"
 import { readdir, readFile, rm, rmdir } from "node:fs/promises"
 
 import { keyName, parseProgram } from "@vite-hub/internal/ast"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isDefinitionSourceFile, listMatchingFiles } from "@vite-hub/internal/definition-catalog"
 import { featureIds, features, featureSupport } from "@vite-hub/internal/features"
 import { dirname, join, relative } from "pathe"
@@ -106,13 +107,47 @@ function runtimeModule(id: FeatureId): string {
   return `vite-hub/${id === "sandbox" ? "sandbox/task" : id.replace(/[A-Z]/gu, char => `-${char.toLowerCase()}`)}`
 }
 
+const runtimeModuleBySpecifier = new Map<string, FeatureId>(featureIds.map(id => [runtimeModule(id), id]))
+const removeScanConcurrency = 32
+
 function packageName(specifier: string): string {
-  const parts = specifier.split("/")
-  return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]!
+  const first = specifier.indexOf("/")
+  if (first === -1) return specifier
+  if (specifier.charCodeAt(0) !== 64) return specifier.slice(0, first)
+  const second = specifier.indexOf("/", first + 1)
+  return second === -1 ? specifier : specifier.slice(0, second)
 }
 
 function importsModule(specifier: string, module: string): boolean {
   return specifier === module || specifier.startsWith(`${module}/`)
+}
+
+function addRuntimePackagesForSpecifier(specifier: string, imported: Set<string>): void {
+  if (!specifier.startsWith("vite-hub/")) return
+  if (importsModule(specifier, "vite-hub/sandbox")) {
+    for (const name of features.sandbox.packages) imported.add(name)
+  }
+  const secondSlash = specifier.indexOf("/", 9)
+  const twoSegment = secondSlash === -1 ? specifier : specifier.slice(0, secondSlash)
+  const direct = runtimeModuleBySpecifier.get(twoSegment)
+  if (direct) {
+    for (const name of features[direct].packages) imported.add(name)
+  }
+  if (secondSlash !== -1) {
+    const thirdSlash = specifier.indexOf("/", secondSlash + 1)
+    const threeSegment = thirdSlash === -1 ? specifier : specifier.slice(0, thirdSlash)
+    const nested = runtimeModuleBySpecifier.get(threeSegment)
+    if (nested) {
+      for (const name of features[nested].packages) imported.add(name)
+    }
+  }
+}
+
+function mayContainRelevantImport(content: string, needles: readonly string[]): boolean {
+  for (let index = 0; index < needles.length; index++) {
+    if (content.includes(needles[index]!)) return true
+  }
+  return false
 }
 
 const specifierPattern = /(?:\b(?:from|import|require|declare\s+module)(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*)*(?:\((?:\s|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*)*)?|\/\/\/\s*<reference\s+types\s*=\s*)(?:(["'])([^"'\r\n]+)\1|`((?:[^`$\r\n]|\$(?!\{))+)`)/gu
@@ -276,6 +311,18 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   }
   const assumedNeeded = new Set(remaining.flatMap(id => packagesOf(id, afterKeys, remaining)))
 
+  async function readSource(file: string, path: string) {
+    try {
+      return await readFile(file, "utf8")
+    }
+    catch {
+      if (!args.force) {
+        throw setupFailure(cliErrorDiagnostics.CLI_SETUP_FAILED({ message: `Cannot check imports in ${path}. Restore read access or pass --force to skip this file.` }), setupExitCodes.conflict)
+      }
+      return undefined
+    }
+  }
+
   const starters = new Map<string, string>()
   const edited: string[] = []
   for (const id of candidates) {
@@ -296,8 +343,8 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
         : listMatchingFiles(folder, () => true)
       for (const file of found) {
         const path = relative(project.root, file)
-        const content = await readFile(file, "utf8")
-        if (isStarter(starter, join("server", relative(directory, file)), content)) {
+        const content = await readSource(file, path)
+        if (content !== undefined && isStarter(starter, join("server", relative(directory, file)), content)) {
           starters.set(path, content)
         }
         else {
@@ -308,10 +355,21 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     }
   }
 
+  const editedSet = new Set(edited)
   const modules = new Map<string, FeatureId>()
   for (const id of candidates) {
     modules.set(runtimeModule(id), id)
     for (const name of packagesOf(id, project.config)) if (!assumedNeeded.has(name) && !modules.has(name)) modules.set(name, id)
+  }
+  const modulesByPackage = new Map<string, Array<[string, FeatureId]>>()
+  for (const [module, id] of modules) {
+    const pkg = packageName(module)
+    let list = modulesByPackage.get(pkg)
+    if (!list) {
+      list = []
+      modulesByPackage.set(pkg, list)
+    }
+    list.push([module, id])
   }
   const imported = new Set<string>(args.features.includes("sandbox") && withoutTasks("sandbox") !== false ? features.sandbox.packages : [])
   const retainForge = (file: string) => {
@@ -324,24 +382,57 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     const workspace = valueOf(afterKeys, "workspace")
     if (isRecord(workspace) && isRecord(workspace.store) && workspace.store.driver === "github" && project.configFile) retainForge(project.vitehubConfig?.file ?? project.configFile)
   }
+  const relevantNeedles = new Set<string>(["vite-hub/"])
+  for (const pkg of modulesByPackage.keys()) relevantNeedles.add(pkg)
+  for (const id of unkeyed) {
+    const owner = features[id].packages[0]
+    if (owner) relevantNeedles.add(owner)
+  }
+  for (const id of wasEnabled) {
+    if (enabled(status, id).enabled !== "on") continue
+    for (const name of packagesOf(id, project.config)) relevantNeedles.add(name)
+  }
+  const needles = [...relevantNeedles]
+  const filesToScan: Array<{ file: string, path: string, skipBlocking: boolean }> = []
   for (const file of listMatchingFiles(project.root, name => sourceFile.test(name))) {
     const path = relative(project.root, file)
     if (starters.has(path) && !args.keepFiles) continue
-    const content = await readFile(file, "utf8")
+    filesToScan.push({ file, path, skipBlocking: starters.has(path) || editedSet.has(path) })
+  }
+  const scanned = await mapWithLimit(filesToScan, removeScanConcurrency, async ({ file, path, skipBlocking }) => {
+    const content = await readSource(file, path)
+    if (content === undefined) return undefined
     const workspaceDefinition = workspaceFolders.some(folder => file.startsWith(folder)) && isDefinitionSourceFile(file)
-    if (checkForge && usesForgePeer(file, content, workspaceDefinition)) retainForge(path)
-    for (const match of content.matchAll(specifierPattern)) {
-      const specifier = (match[2] ?? match[3])!
-      imported.add(packageName(specifier))
-      if (importsModule(specifier, "vite-hub/sandbox")) for (const name of features.sandbox.packages) imported.add(name)
-      for (const id of featureIds) {
-        if (importsModule(specifier, runtimeModule(id))) for (const name of features[id].packages) imported.add(name)
-      }
-      if (starters.has(path) || edited.includes(path)) continue
-      for (const [module, id] of modules) {
-        if (importsModule(specifier, module)) blocking.push({ feature: id, file: path, line: lineAt(content, match.index), module: specifier })
+    const forgePeer = checkForge && usesForgePeer(file, content, workspaceDefinition)
+    const fileImported = new Set<string>()
+    const fileBlocking: SetupReference[] = []
+    if (mayContainRelevantImport(content, needles)) {
+      for (const match of content.matchAll(specifierPattern)) {
+        const specifier = (match[2] ?? match[3])!
+        const firstCode = specifier.charCodeAt(0)
+        if (firstCode === 46 || firstCode === 47) continue
+        const pkg = packageName(specifier)
+        fileImported.add(pkg)
+        if (pkg === "vite-hub") addRuntimePackagesForSpecifier(specifier, fileImported)
+        if (skipBlocking) continue
+        const candidateEntries = modulesByPackage.get(pkg)
+        if (!candidateEntries) continue
+        for (let index = 0; index < candidateEntries.length; index++) {
+          const [module, id] = candidateEntries[index]!
+          if (importsModule(specifier, module)) {
+            fileBlocking.push({ feature: id, file: path, line: lineAt(content, match.index), module: specifier })
+          }
+        }
       }
     }
+    return { fileBlocking, fileImported, forgePeer, path }
+  })
+  for (let index = 0; index < scanned.length; index++) {
+    const result = scanned[index]
+    if (!result) continue
+    if (result.forgePeer) retainForge(result.path)
+    for (const name of result.fileImported) imported.add(name)
+    for (let refIndex = 0; refIndex < result.fileBlocking.length; refIndex++) blocking.push(result.fileBlocking[refIndex]!)
   }
   if (blocking.length && !args.force) {
     const list = blocking.map(item => `  ${item.file}${item.line ? `:${item.line}` : ""}${item.module ? ` imports ${item.module}` : ""}`).join("\n")
