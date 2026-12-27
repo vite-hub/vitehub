@@ -15,8 +15,13 @@ function pathValue(value: unknown, parts: string[]): { value: unknown } | undefi
 }
 
 export function isJsonLiteral(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed.length) return false
+  if (trimmed === "true" || trimmed === "false" || trimmed === "null") return true
+  const first = trimmed.charCodeAt(0)
+  if (first !== 34 && first !== 45 && first !== 91 && first !== 123 && (first < 48 || first > 57)) return false
   try {
-    JSON.parse(value)
+    JSON.parse(trimmed)
     return true
   }
   catch {
@@ -62,11 +67,28 @@ export function resolveTemplateAttributes(
 }
 
 export function resolveTemplateBinding(attributes: Record<string, unknown>, renderData: NodeRenderData, prop = "value"): unknown {
-  const props = resolveTemplateAttributes(attributes, renderData)
-  if (props[prop] === undefined || props[prop] === null) {
-    throw diagnostics.MARKDOWN_TEMPLATE_R0017({ message: `[vitehub] Markdown template binding "${String(attributes[`:${prop}`] ?? prop)}" is not defined.` })
+  const boundKey = `:${prop}`
+  let resolved: unknown
+  if (Object.hasOwn(attributes, boundKey)) {
+    const raw = attributes[boundKey]
+    if (typeof raw === "string") {
+      if (isJsonLiteral(raw)) resolved = JSON.parse(raw)
+      else {
+        assertBindingRoot(raw, renderDataScope(renderData))
+        resolved = pathValue(renderData, raw.split("."))?.value
+      }
+    }
+    else {
+      resolved = resolveTemplateAttributes(attributes, renderData)[prop]
+    }
   }
-  return props[prop]
+  else {
+    resolved = resolveTemplateAttributes(attributes, renderData)[prop]
+  }
+  if (resolved === undefined || resolved === null) {
+    throw diagnostics.MARKDOWN_TEMPLATE_R0017({ message: `[vitehub] Markdown template binding "${String(attributes[boundKey] ?? prop)}" is not defined.` })
+  }
+  return resolved
 }
 
 export function resolveScalarTemplateBinding(attributes: Record<string, unknown>, renderData: NodeRenderData, prop = "value"): string {
@@ -92,24 +114,78 @@ export function resolveScalarTemplateAttributes(attributes: Record<string, unkno
 
 export function snapshotTemplateData<T>(value: T, seen = new WeakMap<object, object>()): T {
   if (!value || (typeof value !== "object" && typeof value !== "function")) return value
-  // SAFETY: `value` is an object tracked in this map, so the stored clone has type T.
   // SAFETY: every value inserted into `seen` is the clone of the corresponding input object.
   if (seen.has(value)) return seen.get(value) as T
-  const copy = Object.setPrototypeOf(Array.isArray(value) ? [] : {}, null)
-  if (Array.isArray(value)) copy.length = value.length
+  if (Array.isArray(value)) {
+    const copy: unknown[] = []
+    copy.length = value.length
+    seen.set(value, copy)
+    for (const key of Object.keys(value)) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key)
+      if (descriptor && "value" in descriptor) {
+        const entry = descriptor.value
+        const snapshot = !entry || (typeof entry !== "object" && typeof entry !== "function")
+          ? entry
+          : snapshotTemplateData(entry, seen)
+        if (key === "__proto__") Object.defineProperty(copy, key, { configurable: true, enumerable: true, value: snapshot, writable: true })
+        else Reflect.set(copy, key, snapshot)
+        continue
+      }
+      let resolved: unknown
+      let loaded = false
+      Object.defineProperty(copy, key, {
+        configurable: true,
+        enumerable: true,
+        get() {
+          if (!loaded) {
+            resolved = snapshotTemplateData(Reflect.get(value, key), seen)
+            loaded = true
+          }
+          return resolved
+        },
+      })
+    }
+    // SAFETY: `copy` mirrors the input array's own enumerable elements and length and is returned as T.
+    return copy as T
+  }
+  const copy: Record<PropertyKey, unknown> = Object.create(null)
   seen.set(value, copy)
   for (const key of Object.keys(value)) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (descriptor && "value" in descriptor) {
+      const entry = descriptor.value
+      if (!entry || (typeof entry !== "object" && typeof entry !== "function")) {
+        copy[key] = entry
+        continue
+      }
+      let resolved: unknown
+      let loaded = false
+      Object.defineProperty(copy, key, {
+        configurable: true,
+        enumerable: true,
+        get() {
+          if (!loaded) {
+            resolved = snapshotTemplateData(entry, seen)
+            loaded = true
+          }
+          return resolved
+        },
+      })
+      continue
+    }
     let resolved: unknown
     let loaded = false
-    const read = () => {
-      if (!loaded) {
-        resolved = snapshotTemplateData(descriptor && "value" in descriptor ? descriptor.value : Reflect.get(value, key), seen)
-        loaded = true
-      }
-      return resolved
-    }
-    Object.defineProperty(copy, key, { enumerable: true, configurable: true, get: read })
+    Object.defineProperty(copy, key, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        if (!loaded) {
+          resolved = snapshotTemplateData(Reflect.get(value, key), seen)
+          loaded = true
+        }
+        return resolved
+      },
+    })
   }
   // SAFETY: `copy` mirrors the input's enumerable data shape and is returned as the same generic type.
   return copy as T

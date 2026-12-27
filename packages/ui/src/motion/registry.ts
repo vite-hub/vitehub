@@ -155,6 +155,9 @@ export function onMotionEffectsChange(listener: () => void): () => void {
   return () => changeListeners.delete(listener);
 }
 
+export const panelAttribute = "data-motion-panel";
+export const panelSync = Symbol.for("vite-hub.motion.panel-sync");
+
 /**
  * The CSS properties that the motion layer may write. `clip-path` hides the part of a tooltip that is still behind its
  * trigger. `width` is only for a panel that opens beside the page, as a sidebar does.

@@ -1,13 +1,28 @@
-import { parseMarkdown } from "comark/core"
+import { createMarkdownParser } from "comark/core"
 import type { Node } from "comark"
 import { markdownTemplateErrorDiagnostics as diagnostics } from "./error-diagnostics.ts"
 import { htmlPlugins, literalHtmlTags, templatePlugins } from "./parser.ts"
 
+const identity = (rendered: string) => rendered
+
+let prepareParser: ReturnType<typeof createMarkdownParser> | undefined
+
+function getPrepareParser() {
+  prepareParser ??= createMarkdownParser({ autoUnwrap: false, plugins: templatePlugins(...htmlPlugins) })
+  return prepareParser
+}
+
 export async function prepareTemplate(source: string) {
-  const prefix = `VITEHUBCODE${crypto.randomUUID().replaceAll("-", "")}`
   const lines: string[] = []
-  const masked = source.replace(/^([\t ]*)(:[^\r\n]*)$/gm, (_match, indent: string, line: string) =>
-    `${indent}${prefix}${lines.push(line) - 1}END`)
+  let prefix = ""
+  const masked = source.replace(/^([\t ]*)(:[^\r\n]*)$/gm, (_match, indent: string, line: string) => {
+    if (!prefix) prefix = `VITEHUBCODE${crypto.randomUUID().replaceAll("-", "")}`
+    return `${indent}${prefix}${lines.push(line) - 1}END`
+  })
+  if (!lines.length) {
+    if (source.includes("::")) validateBranches(source)
+    return { template: source, restore: identity }
+  }
   const pattern = new RegExp(`${prefix}(\\d+)END`, "g")
   const inCode = new Set<number>()
   const visit = (nodes: Node[], literal = false) => {
@@ -19,10 +34,17 @@ export async function prepareTemplate(source: string) {
       else visit(node.slice(2) as Node[], literal || (node[0] !== null && literalHtmlTags.has(node[0])))
     }
   }
-  if (lines.length) visit((await parseMarkdown(masked, { autoUnwrap: false, plugins: templatePlugins(...htmlPlugins) })).nodes)
-  const template = masked.replace(pattern, (token, index: string) => inCode.has(Number(index)) ? token : lines[Number(index)]!)
+  visit((await getPrepareParser()(masked)).nodes)
+  const template = inCode.size
+    ? masked.replace(pattern, (token, index: string) => inCode.has(Number(index)) ? token : lines[Number(index)]!)
+    : source
   validateBranches(template)
-  return { template, restore: (rendered: string) => rendered.replace(pattern, (_token, index: string) => lines[Number(index)]!) }
+  return {
+    template,
+    restore: inCode.size
+      ? (rendered: string) => rendered.replace(pattern, (_token, index: string) => lines[Number(index)]!)
+      : identity,
+  }
 }
 
 function validateBranches(template: string): void {

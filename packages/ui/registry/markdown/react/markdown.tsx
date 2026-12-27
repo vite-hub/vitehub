@@ -8,7 +8,7 @@ import type { MarkdownNodeTransform, MarkdownOptions, MarkdownPlugin, MarkdownVa
 import { criticCss, typesetCss } from "comark-ui";
 import { shareTypeset } from "comark-ui/framework";
 import { components as lazyComponents } from "comark-ui/react/lazy";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import type { ComponentType, HTMLAttributes } from "react";
 
 export type MarkdownProps = Omit<HTMLAttributes<HTMLDivElement>, "children"> & {
@@ -38,11 +38,15 @@ function lazyPart(Part: ComponentType<any>): ComponentType<any> {
 const parts = { pre: lazyPart(CodeBlock), img: lazyPart(Image) };
 // SAFETY: comark-ui/react/lazy maps tag names to React components, and the one added entry is a component too.
 const base = { ...lazyComponents, "typeset-styles": DocumentStyles } as Record<string, ComponentType<any>>;
+const defaultResolved = resolveMarkdownComponents(base, parts);
 
 export function Markdown({ value = "", components, plugins, options, streaming = false, className, ...rest }: MarkdownProps) {
   const classes = className ? `${className} vh-typeset vh-typeset-chat` : "vh-typeset vh-typeset-chat";
   const live = streaming ? `${classes} comark-stream` : classes;
-  const resolved = resolveMarkdownComponents(base, { ...parts, ...components });
+  const resolved = useMemo(
+    () => (components ? resolveMarkdownComponents(base, { ...parts, ...components }) : defaultResolved),
+    [components],
+  );
   if (typeof value !== "string") return <MarkdownDocument {...rest} data-slot="markdown" className={live} value={value} components={resolved} streaming={streaming} />;
   rejectHtmlPlugin(plugins);
   return (

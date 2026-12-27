@@ -62,16 +62,23 @@ function visuallyHidden(element: Element): boolean {
   return style.clipPath === "inset(50%)" || style.clip === "rect(0px, 0px, 0px, 0px)";
 }
 
+function directTooltipChild(element: Element): HTMLElement | null {
+  for (let child = element.firstElementChild; child; child = child.nextElementSibling) {
+    if (child instanceof HTMLElement && child.getAttribute("role") === "tooltip") return child;
+  }
+  return null;
+}
+
 function roleElement(box: HTMLElement): HTMLElement | null {
-  return box.matches("[role=tooltip]") ? box : box.querySelector<HTMLElement>(":scope > [role=tooltip]");
+  return box.getAttribute("role") === "tooltip" ? box : directTooltipChild(box);
 }
 
 const appearSelector = "[data-motion-appear]";
 
 function visualBox(element: HTMLElement): HTMLElement | null {
-  if (element.matches(appearSelector)) return element;
-  if (element.matches("[role=tooltip]")) return visuallyHidden(element) ? element.parentElement : element;
-  const inner = element.querySelector<HTMLElement>(":scope > [role=tooltip]");
+  if (element.hasAttribute("data-motion-appear")) return element;
+  if (element.getAttribute("role") === "tooltip") return visuallyHidden(element) ? element.parentElement : element;
+  const inner = directTooltipChild(element);
   return inner && visuallyHidden(inner) ? element : null;
 }
 
@@ -540,8 +547,9 @@ function stopWatchingMoves(): void {
 
 const appearHooks: Pick<MotionEffect, "enter" | "state"> = {
   enter(element) {
-    if (visualBox(element) !== element || !isOpen(element)) return;
-    open(element);
+    const box = visualBox(element);
+    if (!box || isMotionOff(box) || !isOpen(box)) return;
+    open(box);
   },
   state(element) {
     if (visualBox(element) !== element) return;
@@ -562,7 +570,7 @@ const appearHooks: Pick<MotionEffect, "enter" | "state"> = {
  */
 export const tooltip: MotionEffect = {
   name: "tooltip",
-  selector: "[role=tooltip], :has(> [role=tooltip])",
+  selector: "[role=tooltip]",
   ...appearHooks,
 };
 

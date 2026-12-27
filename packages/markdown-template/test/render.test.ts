@@ -796,4 +796,69 @@ Unavailable
     await expect(renderMarkdownTemplate("{{ data.secret }}", { data: inherited })).rejects.toThrow("is not defined")
     await expect(renderMarkdownTemplate("{{ data.visible }}", { data: inherited })).resolves.toBe("shown")
   })
+
+  it("rejects encoded, mixed-case, and vbscript unsafe link destinations", async () => {
+    for (const url of [
+      "vbscript:msgbox(1)",
+      "JaVaScRiPt:alert(1)",
+      "javascript%3Aalert(1)",
+      "javascript%3aalert(1)",
+      "j&#x61;vascript:alert(1)",
+      "data:text/html;base64,PHNjcmlwdD4=",
+    ]) {
+      await expect(renderMarkdownTemplate('[Open](){:href="data.url"}', { data: { url } }))
+        .rejects.toThrow("must resolve to a safe destination")
+    }
+  })
+
+  it("keeps cached template AST immutable across consecutive renders with different data", async () => {
+    const template = [
+      "# {{ data.title }}",
+      "",
+      '::if{:condition="data.show"}',
+      '[Visit](){:href="data.url"}',
+      "::else",
+      "Hidden",
+      "::",
+      "::",
+      "",
+      '::each{:items="data.items" as="item"}',
+      '- {{ item.name }} ([link](){:href="item.href"})',
+      "::",
+      "",
+      '<a :href="data.url">{{ data.title }}</a>',
+    ].join("\n")
+
+    const first = await renderMarkdownTemplate(template, {
+      data: {
+        items: [{ href: "https://example.com/1", name: "One" }, { href: "/two", name: "Two" }],
+        show: true,
+        title: "First",
+        url: "https://example.com/first",
+      },
+    })
+    const second = await renderMarkdownTemplate(template, {
+      data: {
+        items: [{ href: "https://example.com/3", name: "Three" }],
+        show: false,
+        title: "Second",
+        url: "https://example.com/second",
+      },
+    })
+    const third = await renderMarkdownTemplate(template, {
+      data: {
+        items: [{ href: "https://example.com/1", name: "One" }, { href: "/two", name: "Two" }],
+        show: true,
+        title: "First",
+        url: "https://example.com/first",
+      },
+    })
+    expect(first).toBe(third)
+    expect(first).toContain("[Visit](https://example.com/first)")
+    expect(first).toContain("- One ([link](https://example.com/1))")
+    expect(second).toContain("Hidden")
+    expect(second).not.toContain("First")
+    expect(second).toContain("- Three ([link](https://example.com/3))")
+    expect(second).toContain("[Second](https://example.com/second)")
+  })
 })

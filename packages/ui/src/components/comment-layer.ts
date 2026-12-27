@@ -1,5 +1,5 @@
 import type { AnchorPoint, CommentsClient, ResolvedAnchor, CommentSubject, CommentThread as CommentThreadModel, CommentUser } from "@vite-hub/comments/client";
-import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, onUpdated, type PropType, reactive, ref, shallowRef, watch } from "vue";
+import { computed, defineComponent, h, nextTick, onBeforeUnmount, onBeforeUpdate, onMounted, onUpdated, type PropType, reactive, ref, shallowRef, watch } from "vue";
 import { type CommentCan, draftPositionKey, provideComments, useComments, type CommentDraft, type CommentsState } from "../headless/comments.ts";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { useCommentAttachments } from "../internal/comment-attachments.ts";
@@ -210,17 +210,6 @@ export const CommentLayer = defineComponent({
           ?? { left: x, top: y, right: x, bottom: y };
       },
     });
-    let marginList: MotionList | undefined;
-    const moveMargin = () => {
-      const element = layer.value;
-      if (!element) return;
-      if (marginList) marginList.play();
-      else marginList = createMotionList(element, { items: (root) => [...root.querySelectorAll<HTMLElement>("[data-margin-key]")], movesOnly: true });
-      marginList.measure();
-    };
-    onMounted(moveMargin);
-    onUpdated(moveMargin);
-    onBeforeUnmount(() => marginList?.destroy());
 
     const pageDraft = (files?: File[]): CommentDraft | null => {
       const current = state.draft.value;
@@ -304,6 +293,32 @@ export const CommentLayer = defineComponent({
     });
     onBeforeUnmount(() => window.removeEventListener("resize", onResize));
     const inMargin = computed(() => props.placement === "margin" && screenWidth.value >= marginMinWidth);
+    let marginList: MotionList | undefined;
+    const measureMargin = () => {
+      const element = layer.value;
+      if (!inMargin.value || !element) return;
+      marginList ??= createMotionList(element, { items: (root) => [...root.querySelectorAll<HTMLElement>("[data-margin-key]")], movesOnly: true });
+      marginList.measure();
+    };
+    const playMargin = () => {
+      const element = layer.value;
+      if (!inMargin.value || !element) {
+        if (marginList) {
+          marginList.destroy();
+          marginList = undefined;
+        }
+        return;
+      }
+      if (marginList) marginList.play();
+      else {
+        marginList = createMotionList(element, { items: (root) => [...root.querySelectorAll<HTMLElement>("[data-margin-key]")], movesOnly: true });
+        marginList.measure();
+      }
+    };
+    onMounted(measureMargin);
+    onBeforeUpdate(measureMargin);
+    onUpdated(playMargin);
+    onBeforeUnmount(() => marginList?.destroy());
     const cardHeights = reactive(new Map<string, number>());
     const cards = new Map<string, Element>();
     const measure = typeof ResizeObserver === "function"
