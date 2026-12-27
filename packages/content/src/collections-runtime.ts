@@ -43,6 +43,7 @@ import { contentLeaseHeld, contentLeasesHeld, createContentSessions } from "./se
 import { publishBranchPrefix } from "./source-access.ts"
 import { markPublishedRenames } from "./renames.ts"
 import { createCollectionRevisions } from "./collection-revisions.ts"
+import { createCollectionProbe, registerCollectionProbe } from "./collection-probe.ts"
 
 import type { ArrayCollectionQuery, Collection, CollectionFacets } from "@vite-hub/source"
 import type { WorkspaceRetainedHistory, WorkspaceRevision, WorkspaceRevisionView, WorkspaceWriteCommit, WorkspaceWriteInput } from "@vite-hub/workspace/internal/files"
@@ -2180,6 +2181,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       }
     }
 
+    registerCollectionProbe(collection, createCollectionProbe({ kind: definition.kind, locales, localeOf, pathFor, framed, frameDraft, openFor, parseEntry, listable, documentOf }))
     return { name, single, compiled, comarkSchema, collection, entries, idFor, index, locales, localeOf, parseBytes, parseEntry, parseText, pathFor, readShared, resolveFrame, routes: single ? undefined : routes, sessionCollection, overridable }
   }
 

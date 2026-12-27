@@ -1,6 +1,5 @@
 import { isPlainRecord } from "@vite-hub/internal/object"
 import { readConsoleContentAccess } from "@vite-hub/internal/console"
-import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
 import { warnDiagnostic } from "./diagnostic-log.ts"
 import { dropTags, publishedTags } from "./tags.ts"
@@ -25,7 +24,8 @@ import type { ContentHub } from "./content-hub.ts"
 import { checkContentDocuments, contentCheckResult, parseContentFiles } from "./check.ts"
 import { checkContentCollections } from "./check-collections.ts"
 import type { ContentCheckFinding, ContentCheckInput, ContentCheckOptions, ContentCheckResult } from "./check.ts"
-import { contentSource, contentSourceKeys, contentSourceKind, contentSourceNeedsExposureChoice, contentSourceRoute, contentSourceUrl, createContentInstance, tenantContentCache } from "./content-source.ts"
+import { contentSource, contentSourceKeys, contentSourceKind, contentSourceNeedsExposureChoice, contentSourceRoute, contentSourceUrl, createContentInstance, createContentMarkdownParser, tenantContentCache } from "./content-source.ts"
+import { createContentRouteIndex } from "./route-index.ts"
 import { withSourcePathRules } from "./source-paths.ts"
 import { contentBlockMarks } from "./block-marks.ts"
 import { setContentSnapshotTargets, takeContentSnapshots } from "./snapshots.ts"
@@ -64,22 +64,11 @@ import type {
   AnyContentCollection,
   ContentCollection,
   ContentPublishPreview,
-  ContentDocumentState,
-  ContentDocumentStatus,
-  ContentDocumentSummary,
-  ContentListOptions,
-  ContentPage,
-  ContentPublishExpectation,
-  ContentPublishMismatch,
   ContentPublishOptions,
   ContentResolved,
   ContentResolveOptions,
   ContentPublishResult,
   ContentInvalidate,
-  ContentPublishCache,
-  ContentPullRequest,
-  ContentRawDocument,
-  ContentReadOptions,
   ContentRef,
   ContentRevisionsOptions,
   ContentRevisionsResult,
@@ -795,6 +784,7 @@ export function defineContent<
     const active = refScope.getStore()
     return active && active.tenant === tenantRequests.current() ? active : undefined
   }
+  const documentMarkdownParser = createContentMarkdownParser(sharedOptions, contentBlockMarks)
   const createCollections = collectionEntries[0] && documentsRuntimeOf(collectionEntries[0][1])
   const collectionsOptions: ContentCollectionsOptions = {
     workspace: workspace!,
@@ -803,17 +793,7 @@ export function defineContent<
     ...(defaultStore ? { defaultStore: true } : {}),
     ...(defaultStore?.publish ? { publish: defaultStore.publish } : {}),
     ...(invalidate ? { invalidate } : {}),
-    async parseMarkdown(name, path, text, schema, marked) {
-      const source: ComarkContentSource = { schema, keys: () => [path], getItem: () => text, getItemRaw: () => text }
-      const markdown = marked ? { ...sharedOptions.markdown, plugins: [contentBlockMarks, ...sharedOptions.markdown?.plugins ?? []] } : sharedOptions.markdown
-      const instance = createContentInstance(name, source, { ...sharedOptions, markdown, cache: false, basePath: "/api/content" })
-      try {
-        return (await instance.get(`${name}/${path}`))?.nodes ?? []
-      }
-      finally {
-        await instance.dispose()
-      }
-    },
+    parseMarkdown: (name, path, text, schema, marked) => documentMarkdownParser.parse(name, path, text, schema, marked),
   }
   const documentsRuntime: ContentCollectionsRuntime | undefined = createCollections?.({ ...collectionsOptions, seed, defaultRef: () => previewing(null) && preview.active() ? "draft" : "published", previewFrame: () => previewing(null) ? preview.frame() : undefined })
   function openCollection(name: string, historySource: ContentHistorySource, tenant: string | null = null) {
@@ -979,12 +959,21 @@ export function defineContent<
     const documents = scoped().documents
     return (await contentRoutedPages(documents ? [...documents.collections.values()] : [], site, routedSources, { all })).filter(page => page.markdown)
   }
+  const sourceNames = Object.keys(inputs)
+  const routeIndex = createContentRouteIndex({
+    from,
+    sourceCommits,
+    routedSources,
+    sourceNames,
+    listSources: names => ambient.list(names),
+    tenant: tenantRequests.require,
+  })
+  for (const instance of sourceInstances) routeIndex.attach(instance)
   /** The Source page whose Markdown copy is at `path`, such as `/docs/kv.md`, or with the `seo.markdown` prefix. */
   async function sourceCopyPage(path: string, site: string | undefined): Promise<ContentRoutedPage | undefined> {
     const page = contentMarkdownCopyPage(path, markdownPrefix(seo))
     if (page === undefined || !routedSources.length) return
-    const key = contentPageKey(page)
-    return (await contentRoutedPages([], site, routedSources, { all: true })).find(candidate => candidate.markdown && contentPageKey(contentPagePath(candidate.loc, site)) === key)
+    return await routeIndex.sourceMarkdownPage(contentPageKey(page), site)
   }
   const llmsFull = createLlmsFullCache()
   /**
@@ -1008,7 +997,10 @@ export function defineContent<
     const pages = await contentRoutedPages([], undefined, source)
     await historyApi.refresh(name, pages.flatMap(page => page.key === undefined ? [] : [page.key]))
   }
-  heads.onMove(warmDates)
+  heads.onMove(async (name) => {
+    routeIndex.bump(name)
+    await warmDates(name)
+  })
   const configuredSite = seo?.site === undefined ? undefined : siteOrigin(seo.site)
   const siteFor = (sitemapOptions: ContentSitemapOptions = {}) => sitemapOptions.site === undefined ? configuredSite : siteOrigin(sitemapOptions.site)
   const base: ContentDocumentOperations = {
@@ -1069,7 +1061,22 @@ export function defineContent<
       if (String(path) !== path) throw contentErrorDiagnostics.CONTENT_R0070({ message: "[vitehub] content.page() takes a page path such as /blog/hello." })
       const site = siteFor(pageOptions) ?? "http://localhost"
       const key = contentPageKey(path, site)
-      const page = (await markdownPages(site, true)).find(candidate => contentPageKey(contentPagePath(candidate.loc, site)) === key)
+      const documents = scoped().documents
+      let page: ContentRoutedPage | undefined
+      let collectionLocs: ReadonlySet<string> | undefined
+      if (documents) {
+        const indexed = await routeIndex.collectionMarkdownPages(documents, site)
+        page = indexed.byKey.get(key)
+        collectionLocs = indexed.locs
+      }
+      if (!page && routedSources.length) {
+        const candidate = await routeIndex.sourceMarkdownPage(key, site)
+        if (candidate) {
+          page = collectionLocs?.has(candidate.loc)
+            ? (await markdownPages(site, true)).find(entry => contentPageKey(contentPagePath(entry.loc, site)) === key)
+            : candidate
+        }
+      }
       if (!page) return null
       let markdown = await pageMarkdown(page, site)
       if (markdown === null) return null
@@ -1122,7 +1129,6 @@ export function defineContent<
     ...tenants === undefined ? {} : { publishDue: contentPublishDueSweep(base, id => tenantRuntimes.tenant(id).bound(), () => requireDocuments().partitions) },
     tenants: tenantRuntimes.tenants,
   } as unknown as ContentDocumentsRuntime<TCollections>
-  const sourceNames = Object.keys(inputs)
   /**
    * The published document that readers get at an app path: a routed collection document, or a singleton with a `url`.
    * A locale without a translation serves the source locale version, so its history is the history of that version.
@@ -1150,6 +1156,7 @@ export function defineContent<
     revisions: (collection, id, revisionOptions) => (scoped().documents ?? requireDocuments()).revisions(collection, id, revisionOptions),
     page: async (path) => {
       if (!sourceNames.length) return null
+      if (!activeRef()) return await routeIndex.historySourcePage(path, pagePath)
       const target = pagePath(path)
       const found = (await ambient.list(sourceNames)).find(file => pagePath(file.path) === target)
       if (!found) return null
@@ -1355,7 +1362,7 @@ export function defineContent<
     from: ((name: string) => previewHub().from(name)) as ContentRuntime["from"],
     async dispose() {
       documentsRuntime?.dispose()
-      await Promise.all([heads.dispose(), ...sourceInstances.map(instance => instance.dispose()), baseHubs.dispose(), ...[...tenantRuntimes.opened()].map((opened) => {
+      await Promise.all([documentMarkdownParser.dispose(), heads.dispose(), ...sourceInstances.map(instance => instance.dispose()), baseHubs.dispose(), ...[...tenantRuntimes.opened()].map((opened) => {
         opened.documents.dispose()
         return opened.close()
       })])
@@ -1366,22 +1373,37 @@ export function defineContent<
     },
     cache: {
       get: <T = ContentFile>(key: string) => cacheForKey(key).get<T>(key),
-      set: <T = ContentFile>(key: string, value: T) => cacheForKey(key).set(key, value),
-      invalidate: (key: string) => cacheForKey(key).invalidate(key),
-      expire: (key: string) => cacheForKey(key).expire(key),
+      async set<T = ContentFile>(key: string, value: T) {
+        await cacheForKey(key).set(key, value)
+        routeIndex.bump(key.slice(0, key.indexOf(":")))
+      },
+      async invalidate(key: string) {
+        await cacheForKey(key).invalidate(key)
+        routeIndex.bump(key.slice(0, key.indexOf(":")))
+      },
+      async expire(key: string) {
+        await cacheForKey(key).expire(key)
+        routeIndex.bump(key.slice(0, key.indexOf(":")))
+      },
       async clear(name?: string) {
         const current = hubs().hub.instances
         await Promise.all((name ? [from(name, current)] : current).map(instance => instance.cache.clear()))
+        routeIndex.bump(name)
       },
       async keys(name?: string) {
         const current = hubs().hub.instances
         const selected = name ? [from(name, current)] : current
         return (await Promise.all(selected.map(instance => instance.cache.keys()))).flat()
       },
-      refresh: async (name: string) => await from(name, hubs().hub.instances).refresh(),
+      async refresh(name: string) {
+        const items = await from(name, hubs().hub.instances).refresh()
+        routeIndex.bump(name)
+        return items
+      },
       async snapshot(name: string, opts?: CacheArtifactOptions) {
         const instance = from(name, hubs().hub.instances)
         const items = await instance.refresh()
+        routeIndex.bump(name)
         return buildArtifact(name, JSON.stringify({ items, time: Date.now() }), opts)
       },
     },

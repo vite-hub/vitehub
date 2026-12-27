@@ -1,8 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
+import { createMarkdownParser } from "comark"
+import type { ComarkPlugin, MarkdownDocument } from "comark"
 import { parseFrontmatter } from "comark/plugins/frontmatter"
+import security from "comark/plugins/security"
 import { comarkContent, memory } from "comark-content"
-import type { CacheDriver, ContentGetOptions, ContentOptions, ContentPlugin, JsonSchema, ParsedSource, Source as ComarkContentSource } from "comark-content"
+import type { CacheDriver, ComarkContent, ContentGetOptions, ContentOptions, ContentPlugin, JsonSchema, ParsedSource, Source as ComarkContentSource } from "comark-content"
 import { useSource } from "@vite-hub/source"
 import type { Source, SourceItem, SourceName, SourceResult, SourceRevision } from "@vite-hub/source"
 
@@ -443,6 +446,25 @@ export function contentSource(input: ContentSourceInput, options: ContentSourceO
 }
 
 const markdownExtensions = new Set([".md", ".markdown"])
+const unsafeMarkdownTags = ["script", "style", "iframe", "frame", "frameset", "object", "embed", "base", "meta"]
+
+function withMarkdownSecurity(options: ContentOptions["markdown"] = {}): NonNullable<ContentOptions["markdown"]> {
+  const plugins = options.plugins ?? []
+  if (options.registerDefaultPlugins === false || plugins.some(plugin => plugin.name === "security")) return options
+  return { ...options, plugins: [...plugins, security({ blockedTags: unsafeMarkdownTags })] }
+}
+
+function validateMarkdownFrontmatter(filepath: string, text: string): string {
+  try {
+    parseFrontmatter(text)
+  }
+  catch (error) {
+    const reason = String(error instanceof Error ? error.message : error).split("\n")[0]!.trim().replace(/\.$/, "")
+    throw contentErrorDiagnostics.CONTENT_R0060({ message: `[vitehub] ${filepath} does not parse: ${reason}.`, cause: error })
+  }
+  return withComarkFrontmatter(text)
+}
+
 const markdownFrontmatter: ContentPlugin = {
   name: "vitehub:markdown-frontmatter",
   setup(context) {
@@ -450,18 +472,133 @@ const markdownFrontmatter: ContentPlugin = {
     context.addParser = (extensions, parse) => addParser(extensions, extensions.some(extension => markdownExtensions.has(extension))
       ? ctx => parse({ ...ctx, async read() {
           const text = await ctx.read()
-          if (typeof text !== "string") return text
-          try {
-            parseFrontmatter(text)
-          }
-          catch (error) {
-            const reason = String(error instanceof Error ? error.message : error).split("\n")[0]!.trim().replace(/\.$/, "")
-            throw contentErrorDiagnostics.CONTENT_R0060({ message: `[vitehub] ${ctx.filepath} does not parse: ${reason}.`, cause: error })
-          }
-          return withComarkFrontmatter(text)
+          return typeof text === "string" ? validateMarkdownFrontmatter(ctx.filepath, text) : text
         } })
       : parse)
   },
+}
+
+export interface ContentMarkdownDocumentParser {
+  parse(name: string, path: string, text: string, schema: JsonSchema, marked: boolean): Promise<MarkdownDocument["nodes"]>
+  dispose(): Promise<void>
+}
+
+const maxReusedParserDocuments = 512
+
+/**
+ * Reusable Markdown AST parser for collection `get()` reads. Without custom Comark Content plugins or hooks, parses
+ * directly with a lazily initialized `createMarkdownParser` per `marked` flag; with plugins or hooks, reuses a
+ * serialized single-document `ComarkContent` instance per `(name, marked)` so plugin and `file:parsed` hooks behave
+ * identically while avoiding per-document parser bootstrap.
+ */
+export function createContentMarkdownParser(sharedOptions: ContentOptions, markedPlugin: ComarkPlugin): ContentMarkdownDocumentParser {
+  const hasPlugins = Boolean(sharedOptions.plugins?.some(Boolean))
+  const hasHooks = Boolean(sharedOptions.hooks && Object.values(sharedOptions.hooks).some(Boolean))
+  let disposed = false
+
+  if (!hasPlugins && !hasHooks) {
+    const parsers = new Map<boolean, { parse: ReturnType<typeof createMarkdownParser>, parsesFrontmatter: boolean }>()
+    return {
+      async parse(_name, path, text, _schema, marked) {
+        if (disposed) throw new Error("comarkContent: parser has been disposed.")
+        const dot = path.lastIndexOf(".")
+        const extension = dot === -1 ? "" : path.slice(dot).toLowerCase()
+        if (!markdownExtensions.has(extension) || !text) return []
+        let entry = parsers.get(marked)
+        if (!entry) {
+          const markdown = marked
+            ? { ...sharedOptions.markdown, plugins: [markedPlugin, ...sharedOptions.markdown?.plugins ?? []] }
+            : sharedOptions.markdown
+          const parsesFrontmatter = markdown?.registerDefaultPlugins !== false || Boolean(markdown.plugins?.some(plugin => plugin.name === "frontmatter"))
+          entry = {
+            parse: createMarkdownParser({ autoClose: false, ...withMarkdownSecurity(markdown) }),
+            parsesFrontmatter,
+          }
+          parsers.set(marked, entry)
+        }
+        const body = entry.parsesFrontmatter ? validateMarkdownFrontmatter(path, text) : text
+        return (await entry.parse(body)).nodes ?? []
+      },
+      async dispose() {
+        disposed = true
+        parsers.clear()
+      },
+    }
+  }
+
+  interface ParserSlot {
+    queue: Promise<unknown>
+    instance?: ComarkContent
+    parsedCount: number
+    current: { path: string, text: string, schema: JsonSchema | undefined }
+  }
+  const slots = new Map<string, ParserSlot>()
+
+  async function resetSlot(slot: ParserSlot): Promise<void> {
+    const stale = slot.instance
+    if (!stale) return
+    slot.instance = undefined
+    slot.parsedCount = 0
+    await stale.dispose()
+  }
+
+  return {
+    async parse(name, path, text, schema, marked) {
+      const key = `${name}:${marked ? "1" : "0"}`
+      let slot = slots.get(key)
+      if (!slot) {
+        slot = { queue: Promise.resolve(), parsedCount: 0, current: { path: "", text: "", schema: undefined } }
+        slots.set(key, slot)
+      }
+      const run = async (): Promise<MarkdownDocument["nodes"]> => {
+        if (disposed) throw new Error(`comarkContent: "${name}" has been disposed.`)
+        slot.current.path = path
+        slot.current.text = text
+        slot.current.schema = schema
+        if (!slot.instance) {
+          const source: ComarkContentSource = {
+            get schema() { return slot.current.schema },
+            keys: () => [slot.current.path],
+            getItem: () => slot.current.text,
+            getItemRaw: () => slot.current.text,
+          }
+          const markdown = marked
+            ? { ...sharedOptions.markdown, plugins: [markedPlugin, ...sharedOptions.markdown?.plugins ?? []] }
+            : sharedOptions.markdown
+          slot.instance = createContentInstance(name, source, { ...sharedOptions, markdown, cache: false, basePath: "/api/content" })
+          slot.parsedCount = 0
+        }
+        try {
+          const file = await slot.instance.get(`${name}/${path}`, { fresh: true })
+          slot.parsedCount++
+          if (slot.instance.status === "created") {
+            const manifest: unknown = Reflect.get(slot.instance, "__manifest__")
+            const items: unknown = manifest && typeof manifest === "object" ? Reflect.get(manifest, "items") : undefined
+            if (items && typeof items === "object") {
+              for (const itemPath of Object.keys(items)) Reflect.deleteProperty(items, itemPath)
+            }
+          }
+          return file?.nodes ?? []
+        }
+        finally {
+          if (slot.instance && (slot.instance.status !== "created" || slot.parsedCount >= maxReusedParserDocuments)) {
+            await resetSlot(slot)
+          }
+        }
+      }
+      const next = slot.queue.then(run, run)
+      slot.queue = next.catch(() => undefined)
+      return await next
+    },
+    async dispose() {
+      disposed = true
+      await Promise.all([...slots.values()].map(async (slot) => {
+        await slot.queue.catch(() => undefined)
+        await resetSlot(slot)
+      }))
+      slots.clear()
+    },
+  }
 }
 
 /**
