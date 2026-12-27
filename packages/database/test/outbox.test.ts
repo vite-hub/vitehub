@@ -1,3 +1,4 @@
+import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { PGlite } from "@electric-sql/pglite"
 import { createClient } from "@libsql/client"
 import { sql } from "drizzle-orm"
@@ -12,6 +13,7 @@ import { afterCommit, joinTransaction } from "../src/runtime/after-commit.ts"
 import { createDrizzleSqliteAdapter } from "../src/runtime/drizzle-adapter.ts"
 import { createLibsqlDrizzle } from "../src/runtime/libsql-drizzle.ts"
 import { createOutbox, defaultOutboxMaxAttempts } from "../src/runtime/outbox.ts"
+import { createDriverPostgresDatabase } from "../src/runtime/postgres-database.ts"
 import { trackPostgresTransactionScopes } from "../src/runtime/postgres-transaction.ts"
 
 import type { RuntimeDrizzleDatabaseConfig } from "../src/types.ts"
@@ -450,5 +452,59 @@ describe("outbox batch statement", () => {
     })
     expect(failedPlan.rows.map(row => String(row.detail)).join(" ")).toContain("vitehub_outbox_created_at")
     baseClient.close()
+  })
+
+  it("reuses outbox schema readiness across Cloudflare Postgres requests on the same connection", async () => {
+    const primaryBackend = new PGlite()
+    const secondaryBackend = new PGlite()
+    try {
+      const counts = { advisory: 0, ddl: 0 }
+      const wrapBackend = (backend: PGlite) => {
+        const origTransaction = backend.transaction.bind(backend)
+        backend.transaction = (async (callback: Parameters<PGlite["transaction"]>[0]) =>
+          await origTransaction(async (tx) => {
+            const origTxQuery = tx.query.bind(tx)
+            tx.query = (async (query: string, params?: unknown[], options?: unknown) => {
+              if (query.includes("pg_advisory_xact_lock")) counts.advisory++
+              if (/^\s*CREATE\s+(?:TABLE|UNIQUE\s+INDEX|INDEX)/i.test(query)) counts.ddl++
+              return await origTxQuery(query, params, options as never)
+            }) as typeof tx.query
+            return await callback(tx)
+          })) as typeof backend.transaction
+      }
+      wrapBackend(primaryBackend)
+      wrapBackend(secondaryBackend)
+
+      const db = createDriverPostgresDatabase(
+        ({ url }) => ({
+          db: drizzlePglite({ client: url === "postgres://hyperdrive/secondary" ? secondaryBackend : primaryBackend }) as never,
+          end: async () => {},
+        }),
+        { dialect: "postgresql", name: "default", relations: {} as never, schema: {} },
+        { binding: "HYPERDRIVE" },
+      )
+      const outbox = createOutbox(db as never)
+      const primaryEnv = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/primary" } }
+      const secondaryEnv = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/secondary" } }
+
+      for (let index = 0; index < 10; index++) {
+        await runWithActiveCloudflareEnv(primaryEnv, async () => {
+          await db.transaction(tx => outbox.stage(tx, { payload: { index }, topic: "jobs" }, () => {}))
+        })
+      }
+      expect(counts).toEqual({ advisory: 1, ddl: 4 })
+      await runWithActiveCloudflareEnv(primaryEnv, async () => {
+        expect(await outbox.list()).toHaveLength(10)
+      })
+
+      await runWithActiveCloudflareEnv(secondaryEnv, async () => {
+        await db.transaction(tx => outbox.stage(tx, { payload: { secondary: true }, topic: "jobs" }, () => {}))
+      })
+      expect(counts).toEqual({ advisory: 2, ddl: 8 })
+    }
+    finally {
+      await primaryBackend.close()
+      await secondaryBackend.close()
+    }
   })
 })

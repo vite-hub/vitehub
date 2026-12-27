@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, not, or, sql } from "drizzle-orm"
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
+import { index, integer, sqliteTable, text, unionAll, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 import { webhooksErrors } from "./errors.ts"
 
@@ -39,8 +39,10 @@ export const webhookDeliveries = sqliteTable("vitehub_webhook_deliveries", {
   index("vitehub_webhook_deliveries_webhook_created").on(table.webhook, table.createdAt, table.id),
   index("vitehub_webhook_deliveries_webhook").on(table.webhook, table.createdAt),
   index("vitehub_webhook_deliveries_webhook_state_created").on(table.webhook, table.state, table.createdAt),
+  index("vitehub_webhook_deliveries_webhook_key").on(table.webhook, table.key, desc(table.createdAt)).where(sql`key IS NOT NULL`),
   index("vitehub_webhook_deliveries_state").on(table.state, table.dueAt),
-  index("vitehub_webhook_deliveries_state_updated").on(table.state, table.updatedAt).where(sql`body <> ''`),
+  index("vitehub_webhook_deliveries_state_updated").on(table.state, table.updatedAt),
+  index("vitehub_webhook_deliveries_live_state").on(table.state, table.updatedAt, table.dueAt).where(sql`body <> ''`),
   index("vitehub_webhook_deliveries_owner").on(table.owner, table.createdAt, table.id).where(sql`owner IS NOT NULL`),
 ])
 
@@ -113,8 +115,10 @@ export const webhooksTables: readonly string[] = [
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_webhook_created` ON `vitehub_webhook_deliveries` (`webhook`,`created_at`,`id`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_webhook` ON `vitehub_webhook_deliveries` (`webhook`,`created_at`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_webhook_state_created` ON `vitehub_webhook_deliveries` (`webhook`,`state`,`created_at`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_webhook_key` ON `vitehub_webhook_deliveries` (`webhook`,`key`,`created_at` DESC) WHERE key IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_state` ON `vitehub_webhook_deliveries` (`state`,`due_at`)",
-  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_state_updated` ON `vitehub_webhook_deliveries` (`state`,`updated_at`) WHERE body <> ''",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_state_updated` ON `vitehub_webhook_deliveries` (`state`,`updated_at`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_live_state` ON `vitehub_webhook_deliveries` (`state`,`updated_at`,`due_at`) WHERE body <> ''",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_owner` ON `vitehub_webhook_deliveries` (`owner`,`created_at`,`id`) WHERE owner IS NOT NULL",
   "CREATE TABLE IF NOT EXISTS `vitehub_webhook_endpoints` (`id` text PRIMARY KEY NOT NULL, `owner` text NOT NULL, `owner_name` text, `owner_email` text, `name` text NOT NULL, `address` text DEFAULT '' NOT NULL, `kind` text NOT NULL, `agent` text, `host` text, `sealed` text, `disabled_at` integer, `disabled_by` text, `created_at` integer NOT NULL, `updated_at` integer NOT NULL)",
   "CREATE UNIQUE INDEX IF NOT EXISTS `vitehub_webhook_endpoints_owner` ON `vitehub_webhook_endpoints` (`owner`,`address`)",
@@ -444,35 +448,36 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
         connection.select({ id: t.id }).from(t).where(and(sent, live, keepResult)).limit(limit),
       )).returning({ id: t.id })
       if (retained.length === limit) return limit
-      const finished = or(
-        sent && and(sent, live, not(keepResult)),
-        sentBefore === null ? undefined : and(eq(t.state, "cancelled"), lt(t.updatedAt, sentBefore), live),
-        dead && and(dead, live),
-      )
-      const old = connection.select({ id: t.id }).from(t).where(finished).limit(limit - retained.length)
+      const remaining = limit - retained.length
+      const old = sent && sentBefore !== null
+        ? unionAll(
+            connection.select({ id: t.id }).from(t).where(and(sent, live, not(keepResult))),
+            connection.select({ id: t.id }).from(t).where(and(eq(t.state, "cancelled"), lt(t.updatedAt, sentBefore), live)),
+            ...dead ? [connection.select({ id: t.id }).from(t).where(and(dead, live))] : [],
+          ).limit(remaining)
+        : connection.select({ id: t.id }).from(t).where(and(dead, live)).limit(remaining)
       const rows = await connection.delete(t).where(inArray(t.id, old)).returning({ id: t.id })
       return retained.length + rows.length
     }),
     memberResults: webhooks => guarded("read the member deliveries", async () => {
       if (!webhooks.length) return new Map()
       const rows = await db().all<{ webhook: string, state: WebhookDeliveryState, status: number | null, error: string | null, at: number, failures: number }>(sql`
-        WITH ranked AS (
-          SELECT webhook, state, last_status, last_error, updated_at,
-            ROW_NUMBER() OVER (PARTITION BY webhook ORDER BY created_at DESC, id DESC) AS rn
-          FROM vitehub_webhook_deliveries
-          WHERE webhook IN (SELECT value FROM json_each(${JSON.stringify(webhooks)}))
+        WITH latest(id) AS (
+          SELECT (
+            SELECT n.id FROM vitehub_webhook_deliveries AS n
+            WHERE n.webhook = w.value
+            ORDER BY n.created_at DESC, n.id DESC
+            LIMIT 1
+          )
+          FROM (SELECT DISTINCT value FROM json_each(${JSON.stringify(webhooks)})) AS w
         )
         SELECT d.webhook AS webhook, d.state AS state, d.last_status AS status, d.last_error AS error, d.updated_at AS at,
-          CASE WHEN d.state = 'dead' THEN (
-            SELECT count(*) FROM vitehub_webhook_deliveries AS f
-            WHERE f.webhook = d.webhook AND f.state = 'dead'
-              AND f.created_at > coalesce((
-                SELECT max(s.created_at) FROM vitehub_webhook_deliveries AS s
-                WHERE s.webhook = d.webhook AND s.state <> 'dead'
-              ), -1)
-          ) ELSE 0 END AS failures
-        FROM ranked AS d
-        WHERE d.rn = 1`)
+          CASE WHEN d.state = 'dead' THEN
+            (SELECT count(*) FROM vitehub_webhook_deliveries AS f WHERE f.webhook = d.webhook AND f.state = 'dead'
+              AND f.created_at > coalesce((SELECT s.created_at FROM vitehub_webhook_deliveries AS s WHERE s.webhook = d.webhook AND s.state <> 'dead' ORDER BY s.created_at DESC LIMIT 1), -1))
+          ELSE 0 END AS failures
+        FROM latest
+        JOIN vitehub_webhook_deliveries AS d ON d.id = latest.id`)
       return new Map(rows.map(({ webhook, ...result }) => [webhook, { ...result, failures: Number(result.failures) }]))
     }),
   }

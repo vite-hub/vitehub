@@ -21,7 +21,7 @@ import { getQueueRuntimeOutbox } from "../internal/runtime/state.ts"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { QueueCapabilities } from "../internal/capabilities.ts"
-import type { QueueClient, QueueDriver, QueueEnqueueOptions, QueueErrorCode, QueueOutboxEntry, QueueOutboxMessage, QueueOutboxStore, QueueOutboxSweepResult, QueueSendResult, VercelQueueClient } from "../types.ts"
+import type { LocalQueueClient, PostgresQueueClient, QueueClient, QueueDriver, QueueEnqueueOptions, QueueErrorCode, QueueOutboxEntry, QueueOutboxMessage, QueueOutboxStore, QueueOutboxSweepResult, QueueSendResult, VercelQueueClient } from "../types.ts"
 
 /** The driver clients, capabilities, and host rules the outbox uses. */
 export interface QueueOutboxSender {
@@ -30,7 +30,7 @@ export interface QueueOutboxSender {
   context: () => { driver: QueueDriver, rules: QueueDriver }
 }
 const sweepConcurrency = 10
-const vercelBatchLimit = 100
+const outboxBatchLimit = 100
 const sweepIntervalMs = 60_000
 const sentRetentionMs = 7 * 24 * 60 * 60 * 1000
 let lastSweep = 0
@@ -126,13 +126,52 @@ async function settleEntry(store: QueueOutboxStore, entry: QueueOutboxEntry, err
   return await store.settle(entry, error === undefined ? {} : { error })
 }
 
-async function sendEntry(
+async function settleOutcomes(
   store: QueueOutboxStore,
+  outcomes: ReadonlyArray<{ entry: QueueOutboxEntry, error: string | undefined }>,
+  concurrency: number,
+  onFailure?: (cause: unknown) => void,
+): Promise<Array<QueueOutboxEntry["state"] | undefined>> {
+  if (!outcomes.length) return []
+  for (const { entry, error } of outcomes) {
+    if (error !== undefined) logSendFailure(entry, error)
+  }
+  if (typeof store.settleMany === "function") {
+    try {
+      return await store.settleMany(outcomes.map(({ entry, error }) => ({
+        entry,
+        ...(error === undefined ? {} : { options: { error } }),
+      })))
+    }
+    catch (cause) {
+      if (onFailure) {
+        onFailure(cause)
+        return []
+      }
+      throw cause
+    }
+  }
+  let localFailure: { cause: unknown } | undefined
+  const states = await mapWithLimit(outcomes, concurrency, async ({ entry, error }) => {
+    try {
+      return await store.settle(entry, error === undefined ? {} : { error })
+    }
+    catch (cause) {
+      if (onFailure) onFailure(cause)
+      else localFailure ??= { cause }
+      return undefined
+    }
+  })
+  if (localFailure) throw localFailure.cause
+  return states
+}
+
+async function sendEntryOnly(
   sender: QueueOutboxSender,
   entry: QueueOutboxEntry,
   loadClient: (topic: string) => Promise<QueueClient> = sender.client,
   capabilities: QueueCapabilities = sender.capabilities(),
-): Promise<QueueOutboxEntry["state"] | undefined> {
+): Promise<{ entry: QueueOutboxEntry, error: string | undefined }> {
   let error: string | undefined
   try {
     const [sendError] = await (await loadClient(entry.topic)).send(entry.payload, sendOptions(entry, capabilities, Date.now()))
@@ -141,17 +180,57 @@ async function sendEntry(
   catch (cause) {
     error = cause instanceof Error ? cause.message : String(cause)
   }
-  return await settleEntry(store, entry, error)
+  return { entry, error }
 }
+
+async function sendEntry(
+  store: QueueOutboxStore,
+  sender: QueueOutboxSender,
+  entry: QueueOutboxEntry,
+  loadClient: (topic: string) => Promise<QueueClient> = sender.client,
+  capabilities: QueueCapabilities = sender.capabilities(),
+): Promise<QueueOutboxEntry["state"] | undefined> {
+  const outcome = await sendEntryOnly(sender, entry, loadClient, capabilities)
+  return await settleEntry(store, outcome.entry, outcome.error)
+}
+
+type BatchableQueueClient = LocalQueueClient | PostgresQueueClient | VercelQueueClient
 
 function supportsVercelBatch(client: QueueClient): client is VercelQueueClient {
   return client.driver === "vercel" && isRecord(client.native) && typeof client.native.sendBatch === "function"
 }
 
-function isBatchableOptions(options: QueueEnqueueOptions): boolean {
-  const safeHeaderValue = options.idempotencyKey === undefined || /^[ -~]*$/.test(options.idempotencyKey)
-  return options.contentType === undefined && options.dedupeFor === undefined && options.region === undefined
-    && safeHeaderValue
+function supportsOutboxBatch(client: QueueClient): client is BatchableQueueClient {
+  return supportsVercelBatch(client) || client.driver === "local" || client.driver === "postgres"
+}
+
+function isBatchableOptions(client: BatchableQueueClient, options: QueueEnqueueOptions, rules: QueueDriver): boolean {
+  if (options.contentType !== undefined || options.dedupeFor !== undefined || options.region !== undefined) return false
+  if (client.driver === "vercel") {
+    return options.idempotencyKey === undefined || /^[ -~]*$/.test(options.idempotencyKey)
+  }
+  if (options.retention !== undefined) return false
+  if (client.driver === "local" && rules === "cloudflare" && options.idempotencyKey !== undefined) return false
+  return true
+}
+
+async function sendLocalOrPostgresBatch(
+  client: LocalQueueClient | PostgresQueueClient,
+  entries: readonly { entry: QueueOutboxEntry, options: QueueEnqueueOptions }[],
+): Promise<Array<{ entry: QueueOutboxEntry, error: string | undefined }>> {
+  let batchError: string | undefined
+  try {
+    const [sendError] = await client.sendBatch(entries.map(({ entry, options }) => ({
+      ...(options.delay === undefined ? {} : { delay: options.delay }),
+      ...(options.idempotencyKey === undefined ? {} : { idempotencyKey: options.idempotencyKey }),
+      payload: entry.payload,
+    })))
+    batchError = sendError?.why
+  }
+  catch (cause) {
+    batchError = cause instanceof Error ? cause.message : String(cause)
+  }
+  return entries.map(({ entry }) => ({ entry, error: batchError }))
 }
 
 async function sendVercelBatch(
@@ -185,6 +264,15 @@ async function sendVercelBatch(
   })
 }
 
+async function sendBatch(
+  client: BatchableQueueClient,
+  entries: readonly { entry: QueueOutboxEntry, options: QueueEnqueueOptions }[],
+): Promise<Array<{ entry: QueueOutboxEntry, error: string | undefined }>> {
+  return client.driver === "vercel"
+    ? await sendVercelBatch(client, entries)
+    : await sendLocalOrPostgresBatch(client, entries)
+}
+
 async function sendAfterCommit(store: QueueOutboxStore, sender: QueueOutboxSender, id: string): Promise<void> {
   for (const entry of await store.claim({ id })) await sendEntry(store, sender, entry)
   if (Date.now() - lastSweep >= sweepIntervalMs) await sweepQueueOutbox(store, sender)
@@ -197,6 +285,7 @@ export async function sweepQueueOutbox(store: QueueOutboxStore, sender: QueueOut
   const claimed = await store.claim({ limit })
   if (claimed.length > 0) {
     const capabilities = sender.capabilities()
+    const rules = sender.context().rules
     const clients = new Map<string, Promise<QueueClient>>()
     const loadClient = (topic: string) => {
       let pending = clients.get(topic)
@@ -215,7 +304,7 @@ export async function sweepQueueOutbox(store: QueueOutboxStore, sender: QueueOut
       }
       list.push(entry)
     }
-    const batches: Array<{ client: VercelQueueClient, entries: Array<{ entry: QueueOutboxEntry, options: QueueEnqueueOptions }> }> = []
+    const batches: Array<{ client: BatchableQueueClient, entries: Array<{ entry: QueueOutboxEntry, options: QueueEnqueueOptions }> }> = []
     const singles: QueueOutboxEntry[] = []
     for (const [topic, entries] of byTopic) {
       if (entries.length < 2) {
@@ -230,7 +319,7 @@ export async function sweepQueueOutbox(store: QueueOutboxStore, sender: QueueOut
         singles.push(...entries)
         continue
       }
-      if (!supportsVercelBatch(client)) {
+      if (!supportsOutboxBatch(client)) {
         singles.push(...entries)
         continue
       }
@@ -238,40 +327,38 @@ export async function sweepQueueOutbox(store: QueueOutboxStore, sender: QueueOut
       const batchable: Array<{ entry: QueueOutboxEntry, options: QueueEnqueueOptions }> = []
       for (const entry of entries) {
         const options = sendOptions(entry, capabilities, now)
-        if (isBatchableOptions(options)) batchable.push({ entry, options })
+        if (isBatchableOptions(client, options, rules)) batchable.push({ entry, options })
         else singles.push(entry)
       }
       if (batchable.length < 2) {
         if (batchable.length === 1) singles.push(batchable[0]!.entry)
         continue
       }
-      for (let offset = 0; offset < batchable.length; offset += vercelBatchLimit) {
-        batches.push({ client, entries: batchable.slice(offset, offset + vercelBatchLimit) })
+      for (let offset = 0; offset < batchable.length; offset += outboxBatchLimit) {
+        batches.push({ client, entries: batchable.slice(offset, offset + outboxBatchLimit) })
       }
     }
     let failure: { cause: unknown } | undefined
     const settlementLimit = Math.max(1, Math.floor(sweepConcurrency / Math.max(1, batches.length)))
     const batchStates = await mapWithLimit(batches, sweepConcurrency, async ({ client, entries }) => {
       if (failure) return []
-      const outcomes = await sendVercelBatch(client, entries)
-      return await mapWithLimit(outcomes, settlementLimit, async ({ entry, error }) => {
-        try {
-          return await settleEntry(store, entry, error)
-        }
-        catch (cause) {
-          failure ??= { cause }
-          return undefined
-        }
+      const outcomes = await sendBatch(client, entries)
+      return await settleOutcomes(store, outcomes, settlementLimit, (cause) => {
+        failure ??= { cause }
       })
     })
     if (failure) throw failure.cause
-    const states = [
-      ...batchStates.flat(),
-      ...(singles.length > 0
-        ? await mapWithLimit(singles, sweepConcurrency, entry => sendEntry(store, sender, entry, loadClient, capabilities))
-        : []),
-    ]
-    for (const state of states) if (state) result[state]++
+    let singleStates: Array<QueueOutboxEntry["state"] | undefined> = []
+    if (singles.length > 0) {
+      if (typeof store.settleMany === "function") {
+        const outcomes = await mapWithLimit(singles, sweepConcurrency, entry => sendEntryOnly(sender, entry, loadClient, capabilities))
+        singleStates = await settleOutcomes(store, outcomes, sweepConcurrency)
+      }
+      else {
+        singleStates = await mapWithLimit(singles, sweepConcurrency, entry => sendEntry(store, sender, entry, loadClient, capabilities))
+      }
+    }
+    for (const state of [...batchStates.flat(), ...singleStates]) if (state) result[state]++
   }
   result.pruned = await store.prune(Date.now() - sentRetentionMs)
   return result

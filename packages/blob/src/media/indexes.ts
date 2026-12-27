@@ -5,6 +5,7 @@
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 
+import { createMediaIndexLock } from "./hash-index.ts"
 import type { BlobDriverReadOptions, BlobListResult, BlobObject } from "../types.ts"
 import type { MediaCropReplacement, MediaRecord } from "./types.ts"
 
@@ -40,6 +41,8 @@ function isString(value: unknown): value is string {
 
 export function createMediaIndexes(deps: MediaIndexDeps) {
   const { canonical, clearDerived, deleteObjects, hashPath, listRecordPages, loadRecord, readJson, recordPath, sanitizeRecord, sha256, writeJson } = deps
+
+  const withIndexLock = createMediaIndexLock()
 
   async function cropRefPath(pathname: string): Promise<string> {
     const digest = await sha256(new TextEncoder().encode(canonical(pathname)))
@@ -295,14 +298,14 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
   }
 
   return {
-    addHashReference,
-    addReplacementReference,
+    addHashReference: (...args: Parameters<typeof addHashReference>) => withIndexLock(args[0], () => addHashReference(...args)),
+    addReplacementReference: (...args: Parameters<typeof addReplacementReference>) => withIndexLock(canonical(args[0]), () => addReplacementReference(...args)),
     findByHash,
     hasReplacement,
     recordReplacements,
-    removeHashReference,
-    removeReplacement,
-    replaceHashReference,
+    removeHashReference: (...args: Parameters<typeof removeHashReference>) => withIndexLock(args[0], () => removeHashReference(...args)),
+    removeReplacement: (...args: Parameters<typeof removeReplacement>) => withIndexLock(canonical(args[0].pathname), () => removeReplacement(...args)),
+    replaceHashReference: (...args: Parameters<typeof replaceHashReference>) => withIndexLock(args[0], () => replaceHashReference(...args)),
     resetBackfillAfterDelete,
     uniqueReplacements,
   }

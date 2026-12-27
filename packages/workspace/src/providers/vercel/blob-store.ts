@@ -346,8 +346,11 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
         type: "file",
       }
     }
-    const children = await this.list(normalized, { recursive: false })
-    return children.length ? { path: normalized, type: "directory" } : undefined
+    const directoryPrefix = `${this.#fileKey(normalized)}/`
+    const result = await (await this.#client()).list({ limit: 1, prefix: directoryPrefix })
+    return result.items.some(blob => Boolean(normalizeWorkspacePath(blob.key.slice(directoryPrefix.length))))
+      ? { path: normalized, type: "directory" }
+      : undefined
   }
 
   async mkdir(path: string, _options: MkdirOptions = {}): Promise<void> {

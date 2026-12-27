@@ -30,6 +30,7 @@ const activeCounter = (runtimeGlobal[activeKey] ||= { count: 0 }) as { count: nu
  * Work that continues after the response, such as `waitUntil()`, is not counted.
  */
 export function runWithDatabaseRequestStats(event: unknown, next: () => unknown): unknown {
+  if (storage.getStore()) return next()
   const log = requestLog(event)
   if (!log) return next()
   const state: RequestStatsState = { stats: { calls: 0, ms: 0, maxConcurrent: 0 }, inFlight: 0, since: 0 }

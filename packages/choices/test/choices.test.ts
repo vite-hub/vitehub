@@ -483,6 +483,32 @@ describe("defineChoices().inspect()", () => {
     expect(plan?.state.groups.map(group => group.label)).toEqual(["Chart", "Supplier"])
     expect(Object.keys(plan?.questions ?? {})).toContain("supported")
   })
+
+  it("reports loader errors in original group declaration order even when a later loader rejects first", async () => {
+    const { gateway } = spiedGateway()
+    const choices = defineChoices({
+      gateway,
+      groups: {
+        first: {
+          label: "First",
+          options: async () => {
+            await new Promise(resolve => setTimeout(resolve, 30))
+            throw new Error("first boom")
+          },
+        },
+        second: {
+          label: "Second",
+          options: async () => {
+            await new Promise(resolve => setTimeout(resolve, 5))
+            throw new Error("second boom")
+          },
+        },
+      },
+    })
+    const [error] = await choices.inspect("test")
+    expect(error?.code).toBe("DECISIONS_R0002")
+    expect(error?.message).toContain('group "first"')
+  })
 })
 
 describe("toOptions()", () => {

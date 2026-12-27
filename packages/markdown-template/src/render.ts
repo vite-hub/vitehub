@@ -58,6 +58,7 @@ const rejectSplitEachTable: ComarkPlugin = {
 }
 
 const MAX_COMPILED_TEMPLATE_CACHE_SIZE = 64
+const maxCachedTemplateLength = 256 * 1024
 
 export interface CompiledTemplate {
   prepared: {
@@ -83,6 +84,7 @@ async function compileDefaultTemplate(template: string): Promise<CompiledTemplat
   const prepared = await prepareTemplate(template)
   const tree = await defaultTemplateParser(prepared.template)
   const compiled: CompiledTemplate = { prepared, tree }
+  if (template.length > maxCachedTemplateLength) return compiled
   if (compiledTemplateCache.has(template)) {
     compiledTemplateCache.delete(template)
   }

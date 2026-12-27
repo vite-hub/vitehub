@@ -172,7 +172,7 @@ async function loadNuxtViteConfig(rootDir: string, command: "build" | "serve", m
     }
     const config = await resolveConfig(inlineConfig, command, mode ?? (command === "build" ? "production" : "development"))
     return {
-      inputs: [...nuxt.options._layers.map(layer => layer.config.rootDir), ...importConfig?.files ?? []],
+      inputs: [...nuxt.options._layers.map(layer => layer.config.rootDir), ...(nuxt.options.serverDir ? [resolve(nuxt.options.rootDir || rootDir, nuxt.options.serverDir)] : []), ...importConfig?.files ?? []],
       nitro: { handlers: [
         ...resolveRouteHandlers({
           ...Object(Reflect.get(config, "nitro")),
@@ -407,11 +407,12 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   const cwd = options.cwd || process.cwd()
   const wantsRootHelp = !args.length || isRootHelp(args)
   let rootHelpCache: typeof import("./help-cache.ts") | undefined
+  let rootHelpLookup: import("./help-cache.ts").HelpCacheLookup | undefined
   if (options.helpCache && wantsRootHelp) {
     rootHelpCache = await import("./help-cache.ts")
-    const cachedRoot = rootHelpCache.readHelpCache(cwd, env)
-    if (cachedRoot) {
-      writeRootHelp(cachedRoot.namespaces, cachedRoot.commands, await getFastStdout(options.stdout))
+    rootHelpLookup = rootHelpCache.readHelpCacheLookup(cwd, env)
+    if (rootHelpLookup.help) {
+      writeRootHelp(rootHelpLookup.help.namespaces, rootHelpLookup.help.commands, await getFastStdout(options.stdout))
       return 0
     }
   }
@@ -521,7 +522,8 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   const helpCache = options.helpCache && !stage && (wantsRootHelp || (args.length === 2 && isHelpFlag(args[1])))
     ? (rootHelpCache ?? await import("./help-cache.ts"))
     : undefined
-  const cached = helpCache?.readHelpCache(cwd, env)
+  const helpLookup = helpCache ? (rootHelpLookup ?? helpCache.readHelpCacheLookup(cwd, env)) : undefined
+  const cached = helpLookup?.help
   if (cached && args.length < 2) {
     writeRootHelp(cached.namespaces, cached.commands, stdout)
     return 0
@@ -531,7 +533,7 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
     writeNamespaceHelp(cachedNamespace, stdout)
     return 0
   }
-  const helpRecording = cached ? undefined : helpCache?.recordHelpCache(cwd, env)
+  const helpRecording = cached ? undefined : helpCache?.recordHelpCache(cwd, env, helpLookup?.snapshot)
 
   const command = args[0] === "inspect" && (args[1] === "output" || args[1] === "resources" || args[1] === "routes") ? "build" : "serve"
   const runtimeNamespaces = (options.runtimeNamespaces ?? []).filter(namespace => !builtinNames.has(namespace.name))

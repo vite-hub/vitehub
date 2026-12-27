@@ -118,10 +118,30 @@ export interface SearchStatements {
 }
 
 const chunkSize = 90
+const sqliteInsertRowsChunkSize = 30
+const sqliteInsertEntriesMaxBytes = 256_000
 
-function chunks<T>(values: readonly T[]): T[][] {
+function chunks<T>(values: readonly T[], size = chunkSize): T[][] {
   const parts: T[][] = []
-  for (let start = 0; start < values.length; start += chunkSize) parts.push(values.slice(start, start + chunkSize))
+  for (let start = 0; start < values.length; start += size) parts.push(values.slice(start, start + size))
+  return parts
+}
+
+function entryChunks(values: readonly SearchEntry[]): SearchEntry[][] {
+  const parts: SearchEntry[][] = []
+  let current: SearchEntry[] = []
+  let bytes = 0
+  for (const entry of values) {
+    const size = entry.id.length + entry.fields.reduce((total, value) => total + value.length, 0) + 16
+    if (current.length && (current.length >= chunkSize || bytes + size > sqliteInsertEntriesMaxBytes)) {
+      parts.push(current)
+      current = []
+      bytes = 0
+    }
+    current.push(entry)
+    bytes += size
+  }
+  if (current.length) parts.push(current)
   return parts
 }
 
@@ -159,31 +179,48 @@ function sqliteStatements(db: SqliteDatabase): SearchStatements {
   const rows = sqliteRows
   const key = (index: string, id: string) => and(eq(rows.idx, index), eq(rows.id, id))
   const rowOf = (index: string, id: string) => db.select({ row: rows.row }).from(rows).where(key(index, id))
-  const insertText = (index: string, entry: SearchEntry, onlyAbsent: boolean) => db.insert(entries).select(db.select({
+  const insertText = (index: string, entry: SearchEntry) => db.insert(entries).select(db.select({
     rowid: rows.row,
     idx: rows.idx,
     f0: sql<string>`${field(entry, 0)}`.as("f0"),
     f1: sql<string>`${field(entry, 1)}`.as("f1"),
     f2: sql<string>`${field(entry, 2)}`.as("f2"),
     f3: sql<string>`${field(entry, 3)}`.as("f3"),
-  }).from(rows).where(onlyAbsent
-    ? and(key(index, entry.id), sql`not exists (select 1 from ${entries} where ${entries.rowid} = ${rows.row})`)
-    : key(index, entry.id)))
+  }).from(rows).where(key(index, entry.id)))
   return {
     put: (index, entry) => [
       db.delete(entries).where(sql`${entries.rowid} = (${rowOf(index, entry.id)})`),
       db.delete(rows).where(key(index, entry.id)),
       db.insert(rows).values({ idx: index, id: entry.id }),
-      insertText(index, entry, false),
+      insertText(index, entry),
     ],
     remove: (index, ids) => chunks(ids).flatMap(part => [
       db.delete(entries).where(sql`${entries.rowid} in (${db.select({ row: rows.row }).from(rows).where(and(eq(rows.idx, index), inArray(rows.id, part)))})`),
       db.delete(rows).where(and(eq(rows.idx, index), inArray(rows.id, part))),
     ]),
-    addAbsent: (index, list) => list.flatMap(entry => [
-      db.insert(rows).values({ idx: index, id: entry.id }).onConflictDoNothing(),
-      insertText(index, entry, true),
-    ]),
+    addAbsent: (index, list) => {
+      if (!list.length) return []
+      const statements: BatchItem[] = chunks(list, sqliteInsertRowsChunkSize).map(part =>
+        db.insert(rows).values(part.map(entry => ({ idx: index, id: entry.id }))).onConflictDoNothing(),
+      )
+      for (const part of entryChunks(list)) {
+        const payload = JSON.stringify(part.map(entry => [entry.id, field(entry, 0), field(entry, 1), field(entry, 2), field(entry, 3)]))
+        statements.push(db.insert(entries).select(
+          db.select({
+            rowid: rows.row,
+            idx: rows.idx,
+            f0: sql<string>`json_extract(entry.value, '$[1]')`.as("f0"),
+            f1: sql<string>`json_extract(entry.value, '$[2]')`.as("f1"),
+            f2: sql<string>`json_extract(entry.value, '$[3]')`.as("f2"),
+            f3: sql<string>`json_extract(entry.value, '$[4]')`.as("f3"),
+          })
+            .from(sql`json_each(${payload}) as entry`)
+            .innerJoin(rows, and(eq(rows.idx, index), sql`${rows.id} = json_extract(entry.value, '$[0]')`))
+            .where(sql`not exists (select 1 from ${entries} where ${entries.rowid} = ${rows.row})`),
+        ))
+      }
+      return statements
+    },
     replace: (stored, entry) => [
       db.update(entries).set({ f0: field(entry, 0), f1: field(entry, 1), f2: field(entry, 2), f3: field(entry, 3) }).where(and(eq(entries.rowid, stored.row), ...[entries.f0, entries.f1, entries.f2, entries.f3].map((column, position) => eq(column, stored.fields[position] ?? "")))),
       db.select({ row: rows.row }).from(rows).where(and(eq(rows.row, stored.row), sql`changes() > 0`)),
