@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { createHmac } from "node:crypto"
 
-import { decodeViteHubBase64Key, deriveViteHubSecret, githubHmacSignatureFormat, isViteHubBearerSecretEqual, isViteHubSecretEqual, readViteHubSecret, verifyViteHubHmacSignature } from "../src/secret.ts"
+import { decodeViteHubBase64Key, deriveViteHubSecret, githubHmacSignatureFormat, isViteHubBearerSecretEqual, isViteHubSecretEqual, readViteHubSecret, verifyViteHubHmacSignature, verifyViteHubStripeSignature, viteHubHmacSha256 } from "../src/secret.ts"
 
 describe("request secret comparison", () => {
   it("compares secrets in full and rejects missing values", () => {
@@ -80,5 +80,29 @@ describe("webhook HMAC signatures", () => {
     await expect(verifyViteHubHmacSignature("not base64!", header, body, { encoding: "base64", prefix: "v1=", secretEncoding: "base64" })).resolves.toBe(false)
     expect(decodeViteHubBase64Key(key)).toEqual(new Uint8Array(Buffer.from("binary-key")))
     expect(decodeViteHubBase64Key("")).toBeUndefined()
+  })
+
+  it("evicts cached HMAC keys past the 64-entry LRU bound without corrupting digests", async () => {
+    for (let index = 0; index < 80; index += 1) {
+      const secret = `lru-secret-${index}`
+      const digest = await viteHubHmacSha256(secret, body)
+      expect(Buffer.from(digest).toString("hex")).toBe(createHmac("sha256", secret).update(body).digest("hex"))
+      const bytesKey = new Uint8Array(new TextEncoder().encode(`bytes-secret-${index}`))
+      const bytesDigest = await viteHubHmacSha256(bytesKey, body)
+      expect(Buffer.from(bytesDigest).toString("hex")).toBe(createHmac("sha256", bytesKey).update(body).digest("hex"))
+    }
+    const repeated = await viteHubHmacSha256("lru-secret-0", body)
+    expect(Buffer.from(repeated).toString("hex")).toBe(createHmac("sha256", "lru-secret-0").update(body).digest("hex"))
+  })
+
+  it("verifies Stripe signatures using the hex table and rejects oversized v1 lists", async () => {
+    const now = 1_700_000_000_000
+    const timestamp = String(Math.floor(now / 1000))
+    const secret = "whsec_hex_table"
+    const payload = new TextEncoder().encode(body)
+    const expected = createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex")
+    await expect(verifyViteHubStripeSignature(secret, `t=${timestamp},v1=${expected}`, payload, { receivedAt: now })).resolves.toBe(true)
+    const tooMany = [`t=${timestamp}`, ...Array.from({ length: 33 }, () => `v1=${expected}`)].join(",")
+    await expect(verifyViteHubStripeSignature(secret, tooMany, payload, { receivedAt: now })).resolves.toBe(false)
   })
 })

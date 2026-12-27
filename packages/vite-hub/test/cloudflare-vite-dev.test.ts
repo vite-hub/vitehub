@@ -109,16 +109,16 @@ it("uses the effective runner for both Cloudflare modules and only applies in de
   const plugin = cloudflareNodeDevPlugin() as unknown as {
     apply: string
     nitro: { setup: (nitro: { options: { devServer: { runner: string } } }) => void }
-    resolveId: (id: string) => string | undefined
+    resolveId: { handler: (id: string) => string | undefined }
   }
   expect(plugin.apply).toBe("serve")
   const nitro = { options: { devServer: { runner: "miniflare" } } }
   plugin.nitro.setup(nitro)
-  expect(plugin.resolveId("cloudflare:workers")).toBeUndefined()
-  expect(plugin.resolveId("cloudflare:email")).toBeUndefined()
+  expect(plugin.resolveId.handler("cloudflare:workers")).toBeUndefined()
+  expect(plugin.resolveId.handler("cloudflare:email")).toBeUndefined()
   nitro.options.devServer.runner = "node-worker"
-  expect(plugin.resolveId("cloudflare:workers")).toBe("\0vitehub-dev:cloudflare-workers")
-  expect(plugin.resolveId("cloudflare:email")).toBe("\0vitehub-dev:cloudflare-email")
+  expect(plugin.resolveId.handler("cloudflare:workers")).toBe("\0vitehub-dev:cloudflare-workers")
+  expect(plugin.resolveId.handler("cloudflare:email")).toBe("\0vitehub-dev:cloudflare-email")
 })
 
 it.each(["default", "explicit", "shell"] as const)("passes VITEHUB_* shell variables to the miniflare dev runner (%s environment)", async (selection) => {

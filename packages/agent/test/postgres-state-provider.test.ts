@@ -120,6 +120,113 @@ describe("Postgres Agent State on PGlite", () => {
     }
   })
 
+  it("scopes advisory locks per key/thread/webhook and sets read committed on each transaction", async () => {
+    const recorded: Array<{ params?: Parameters, sql: string }> = []
+    const recordQuery = (target: RowsQuery): RowsQuery => ({
+      query: (text, values) => {
+        recorded.push({ params: values, sql: text })
+        return target.query(text, values)
+      },
+    })
+    const trackedClient: Pglite = {
+      close: () => pglite.close(),
+      exec: text => pglite.exec(text),
+      ...recordQuery(pglite),
+      transaction: <T>(run: (tx: RowsQuery) => Promise<T>) => pglite.transaction(tx => run(recordQuery(tx))),
+    }
+    const state = createPostgresAgentState({ client: trackedClient, durable: false, tablePrefix: "scoped_" })
+    await state.connect()
+
+    const runAndCapture = async <T>(fn: () => Promise<T>): Promise<{ lock: { params?: Parameters, sql: string } | undefined, result: T, setIsolation: boolean }> => {
+      recorded.length = 0
+      const result = await fn()
+      return {
+        lock: recorded.find(entry => entry.sql.includes("pg_advisory_xact_lock")),
+        result,
+        setIsolation: recorded.some(entry => /SET TRANSACTION ISOLATION/i.test(entry.sql)),
+      }
+    }
+
+    const lockA = await runAndCapture(() => state.acquireLock("thread-a", 30_000))
+    const lockB = await runAndCapture(() => state.acquireLock("thread-b", 30_000))
+    const setA = await runAndCapture(() => state.set("key-a", { a: 1 }))
+    const setB = await runAndCapture(() => state.set("key-b", { b: 2 }))
+    const listA = await runAndCapture(() => state.appendToList("key-a", "item"))
+    const delA = await runAndCapture(() => state.delete("key-a"))
+    const subA = await runAndCapture(() => state.subscribe("thread-a"))
+    const enqWebhook = await runAndCapture(() => state.enqueueWebhookDelivery(webhookDelivery("scoped-d1", "ck-1")))
+    const claimWebhook = await runAndCapture(() => state.claimWebhookDelivery("webhook:review:github:"))
+    const commitMulti = await runAndCapture(() => state.commitWebhookState({ locks: [lockA.result!], mutations: [{ key: "k", type: "set", value: 1 }] }))
+    const cleanupGlobal = await runAndCapture(() => state.cleanupExpiredState())
+    const extGlobal = await runAndCapture(() => state.extension("ext").transaction(async () => "ok"))
+
+    for (const op of [lockA, lockB, setA, setB, listA, delA, subA, enqWebhook, claimWebhook, commitMulti, cleanupGlobal, extGlobal]) {
+      expect(op.setIsolation).toBe(true)
+    }
+
+    expect(lockA.lock?.sql).toContain("pg_advisory_xact_lock_shared(hashtext($1)), pg_advisory_xact_lock(hashtext($1), hashtext($2))")
+    expect(lockA.lock?.params).toEqual(["vitehub_agent_state:scoped_", "vitehub_agent_state:scoped_:lock:thread-a"])
+    expect(lockB.lock?.params).toEqual(["vitehub_agent_state:scoped_", "vitehub_agent_state:scoped_:lock:thread-b"])
+    expect(setA.lock?.params).toEqual(["vitehub_agent_state:scoped_", "vitehub_agent_state:scoped_:key:key-a"])
+    expect(setB.lock?.params).toEqual(["vitehub_agent_state:scoped_", "vitehub_agent_state:scoped_:key:key-b"])
+    expect(listA.lock?.params).toEqual(["vitehub_agent_state:scoped_", "vitehub_agent_state:scoped_:key:key-a"])
+    expect(delA.lock?.params).toEqual(["vitehub_agent_state:scoped_", "vitehub_agent_state:scoped_:key:key-a"])
+    expect(subA.lock?.params).toEqual(["vitehub_agent_state:scoped_", "vitehub_agent_state:scoped_:sub:thread-a"])
+    expect(enqWebhook.lock?.params).toEqual(["vitehub_agent_state:scoped_", "vitehub_agent_state:scoped_:webhook"])
+    expect(claimWebhook.lock?.params).toEqual(["vitehub_agent_state:scoped_", "vitehub_agent_state:scoped_:webhook"])
+
+    for (const globalOp of [commitMulti, cleanupGlobal, extGlobal]) {
+      expect(globalOp.lock?.sql).toBe("SELECT pg_advisory_xact_lock(hashtext($1))")
+      expect(globalOp.lock?.params).toEqual(["vitehub_agent_state:scoped_"])
+    }
+
+    await pglite.exec("SET default_transaction_isolation = 'repeatable read'")
+    try {
+      const rrWrite = await runAndCapture(() => state.set("rr-key", "ok"))
+      expect(rrWrite.setIsolation).toBe(true)
+    }
+    finally {
+      await pglite.exec("RESET default_transaction_isolation")
+    }
+  })
+
+  it("allows concurrent scoped Postgres transactions on distinct keys without in-process serialization", async () => {
+    const startedA = deferred()
+    const releaseA = deferred()
+    const seenScopes: string[] = []
+    const client = Object.assign(() => undefined, {
+      begin: async <T>(run: (sql: { unsafe: (text: string, values?: Parameters) => Promise<SqliteAgentStateRow[]> }) => Promise<T>): Promise<T> => {
+        return await run({
+          unsafe: async (text, values) => {
+            if (text.includes("to_regclass")) return [{ present: true }]
+            if (text.includes("COALESCE(MAX(version)")) return [{ version: 6 }]
+            if (text.includes("pg_advisory_xact_lock")) {
+              const scope = String(values?.[1] ?? values?.[0] ?? "")
+              seenScopes.push(scope)
+              if (scope.endsWith(":key:a")) {
+                startedA.resolve()
+                await releaseA.promise
+              }
+            }
+            return []
+          },
+        })
+      },
+      unsafe: async () => [],
+    })
+    const state = createPostgresAgentState({ client, durable: false, tablePrefix: "conc_" })
+    await state.connect()
+    seenScopes.length = 0
+
+    const writeA = state.set("a", 1)
+    await startedA.promise
+    await state.set("b", 2)
+    releaseA.resolve()
+    await writeA
+
+    expect(seenScopes).toEqual(["vitehub_agent_state:conc_:key:a", "vitehub_agent_state:conc_:key:b"])
+  })
+
   describeAgentStateBehavior({
     name: "PGlite",
     explain: "EXPLAIN",

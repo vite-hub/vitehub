@@ -20,8 +20,15 @@ function followFakeClockTransaction(transaction: Transaction): Transaction {
 export function followFakeClockClient(create: typeof createClient): typeof createClient {
   return (config) => {
     const client: Client = create(config)
+    const batch = client.batch.bind(client)
     const execute = client.execute.bind(client)
     const transaction = client.transaction.bind(client)
+    client.batch = (statements, mode) => batch(
+      statements.map(statement => Array.isArray(statement)
+        ? [String(followFakeClock(statement[0])), statement[1]]
+        : followFakeClock(statement)),
+      mode,
+    )
     client.execute = (statement: InStatement, args?: InArgs) => {
       const followed = followFakeClock(statement)
       return typeof followed === "string" ? execute(followed, args) : execute(followed)

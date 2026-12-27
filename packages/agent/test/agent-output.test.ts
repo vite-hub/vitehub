@@ -1122,6 +1122,48 @@ describe("agent output helpers", () => {
     expect(await Promise.all(replies)).toEqual([["answer"]])
   })
 
+  it("preserves every unphased chunk when the chat reader starts after completion", async () => {
+    const { streamAgentOutputToChatReplies } = await import("../src/server/chat-delivery.ts")
+    const chunks = Array.from({ length: 4097 }, (_, index) => `Δ${index}`)
+    async function* output() {
+      for (const text of chunks) yield { type: "text-delta", text }
+    }
+    const replies: (AsyncIterable<string> & { getText(): string })[] = []
+    await streamAgentOutputToChatReplies(Promise.resolve({ fullStream: output() }), {
+      commentary: "hidden",
+      onCommentary: () => {},
+      onFinal: stream => replies.push(stream),
+    }).completion
+    const received = []
+    expect(replies[0]!.getText()).toBe(chunks.join(""))
+    for await (const chunk of replies[0]!) received.push(chunk)
+    expect(received).toEqual(chunks)
+  })
+
+  it("drops unread commentary when the reader disconnects without losing the final reply", async () => {
+    const { streamAgentOutputToChatReplies } = await import("../src/server/chat-delivery.ts")
+    async function* output() {
+      yield { type: "text-delta", phase: "commentary", text: "first" }
+      yield { type: "text-delta", phase: "commentary", text: "second" }
+      yield { type: "text-delta", phase: "final", text: "done" }
+    }
+    const received: string[] = []
+    const readers: Promise<void>[] = []
+    async function read(stream: AsyncIterable<string>, discard?: () => void) {
+      for await (const chunk of stream) {
+        received.push(chunk)
+        discard?.()
+      }
+    }
+    await streamAgentOutputToChatReplies(Promise.resolve({ fullStream: output() }), {
+      commentary: "message",
+      onCommentary: (stream, discard) => readers.push(read(stream, discard)),
+      onFinal: stream => readers.push(read(stream)),
+    }).completion
+    await Promise.all(readers)
+    expect(received).toEqual(["first", "done"])
+  })
+
   it("does not fall back to textStream after explicitly hidden phased text", async () => {
     const output = {
       fullStream: (async function* () {

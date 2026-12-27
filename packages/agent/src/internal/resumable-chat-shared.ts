@@ -242,13 +242,14 @@ export function createSharedChatStreams(options: SharedChatStreamsOptions): { se
     }
 
     async function flushOnce(): Promise<void> {
-      const batch: Uint8Array[] = []
+      let count = 0
       let size = 0
-      while (pending.length && size + pending[0]!.length <= chunkRowBytes) {
-        const part = pending.shift()!
-        batch.push(part)
+      for (const part of pending) {
+        if (size + part.length > chunkRowBytes) break
         size += part.length
+        count++
       }
+      const batch = pending.splice(0, count)
       position++
       const rows = await query(`INSERT INTO ${chunks} (stream, position, data) SELECT sequence, ?, ? FROM ${streams} WHERE sequence = ? AND state = 'open'${dialect === "postgres" ? " FOR UPDATE" : ""} RETURNING position`, [position, bytesToBase64(concat(batch)), sequence])
       if (!rows.length) await checkOwnership()

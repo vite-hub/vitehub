@@ -380,9 +380,22 @@ export function createCommentsCore(host: CommentsCoreHost) {
   const flash = (id: string): void => seen.flash(host.keyOf(id));
 
   function measure(): void {
+    if (view.threads.length === 0 && !view.draft) {
+      if (view.positions.size > 0) view.positions = new Map();
+      return;
+    }
     const marked = host.marked();
-    const anchors = view.threads.filter(thread => marked.has(thread.id)).map(thread => [thread.id, thread.anchor] as const);
+    const anchors: Array<readonly [string, CommentAnchor]> = [];
+    if (marked.size > 0) {
+      for (const thread of view.threads) {
+        if (marked.has(thread.id)) anchors.push([thread.id, thread.anchor]);
+      }
+    }
     if (view.draft) anchors.push([draftPositionKey, view.draft.anchor]);
+    if (anchors.length === 0) {
+      if (view.positions.size > 0) view.positions = new Map();
+      return;
+    }
     const next = resolveAnchors(anchors, root());
     const previous = view.positions;
     const same = next.size === previous.size && [...next].every(([key, position]) => samePosition(position, previous.get(key)));
@@ -624,7 +637,7 @@ export function createCommentsCore(host: CommentsCoreHost) {
 
     let frame = 0;
     const schedule = (): void => {
-      if (frame) return;
+      if (frame || (view.threads.length === 0 && !view.draft && view.positions.size === 0)) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
         measure();
@@ -636,7 +649,10 @@ export function createCommentsCore(host: CommentsCoreHost) {
     document.fonts?.addEventListener("loadingdone", schedule, { signal });
     window.addEventListener("popstate", locationChanged, { signal });
     const observer = new MutationObserver(records => {
-      if (records.every(record => record.target instanceof Element && defaultIgnore(record.target))) return;
+      if (records.every(record => {
+        const element = record.target instanceof Element ? record.target : record.target.parentElement;
+        return element !== null && defaultIgnore(element);
+      })) return;
       schedule();
     });
     const resizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(schedule);

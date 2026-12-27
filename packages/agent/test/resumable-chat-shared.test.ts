@@ -13,7 +13,7 @@ import { createNodePostgresDatabase } from "../../database/src/runtime/node-post
 import { defineChatCapability } from "../src/chat-trigger.ts"
 import { defineAgent } from "../src/index.ts"
 import { createDefaultAgentInvocations } from "../src/invocations/default-core.ts"
-import { libsqlChatStreamSql, registerChatStreamSql } from "../src/internal/chat-stream-sql.ts"
+import { libsqlChatStreamSql, postgresChatStreamSql, registerChatStreamSql } from "../src/internal/chat-stream-sql.ts"
 import { chatStreamTables, createSharedChatStreams } from "../src/internal/resumable-chat-shared.ts"
 import { createResumableChatCustody } from "../src/internal/resumable-chat.ts"
 import { installAgentInvocations, resolveAgentInvocationsSetting } from "../src/invocations/app.ts"
@@ -279,9 +279,16 @@ it("keeps the original response open until the final shared chunk is committed",
     const session = await createSharedChatStreams({ journal: () => journal, ttlMs: 60_000 }).session("chat")
     const claim = await session.claim("message")
     if (claim.kind !== "claimed") throw new Error("Expected a new claim")
-    const response = await claim.complete(new Response("hello"), { waitUntil() {} })
+    const stream = controlledStream()
+    const response = await claim.complete(new Response(stream.body), { waitUntil() {} })
     const reader = response.body!.getReader()
-    await expect(reader.read()).resolves.toEqual({ done: false, value: encoder.encode("hello") })
+    const parts = ["hello", "a".repeat(128 * 1024), "b".repeat(128 * 1024), "tail"]
+    for (const part of parts) {
+      stream.controller.enqueue(encoder.encode(part))
+      const chunk = await reader.read()
+      expect(new TextDecoder().decode(chunk.value)).toBe(part)
+    }
+    stream.controller.close()
     const eof = reader.read()
     await writing
     try {
@@ -290,7 +297,7 @@ it("keeps the original response open until the final shared chunk is committed",
       openGate()
       await eof
     }
-    await expect((await session.latest())!.text()).resolves.toBe("hello")
+    await expect((await session.latest())!.text()).resolves.toBe(parts.join(""))
   } finally {
     client.close()
   }
@@ -386,5 +393,35 @@ describe.skipIf(!url)("shared resumable chat on a Postgres server", () => {
     } finally {
       process.env.VITEHUB_TEST_SHARED_CHAT_DATABASE_URL = scopedUrl(schema)
     }
+  })
+})
+
+describe("postgresChatStreamSql caching", () => {
+  it("reuses one ChatStreamSql wrapper per Postgres client so catalog checks run once", async () => {
+    let catalogChecks = 0
+    const clientA = {
+      unsafe: async (query: string) => {
+        if (query.includes("to_regclass")) {
+          catalogChecks++
+          return [{ chunks: true, streams: true }]
+        }
+        return []
+      },
+    }
+    const clientB = { unsafe: async () => [] }
+
+    const first = postgresChatStreamSql(clientA)
+    const second = postgresChatStreamSql(clientA)
+    const other = postgresChatStreamSql(clientB)
+    expect(second).toBe(first)
+    expect(other).not.toBe(first)
+
+    const journal = {}
+    registerChatStreamSql(journal, async () => postgresChatStreamSql(clientA))
+    const shared = createSharedChatStreams({ journal: () => journal, ttlMs: 30_000 })
+    for (let i = 0; i < 5; i++) {
+      await shared.session(`latest-${i}`)
+    }
+    expect(catalogChecks).toBe(1)
   })
 })

@@ -757,9 +757,11 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
 
   async function assertNoSourceClaims(path: string, workspacePath: string, claims: Set<string>) {
     if (!allSources.length) return
-    const fileOwner = (file: WorkspaceFile | null | undefined) => allSources.find(source => source.key === file?.metadata?.source)
+    const metadataOwner = (metadata: Record<string, unknown> | undefined) => allSources.find(source => source.key === metadata?.source)
     const current = await store.stat(workspacePath)
-    const owner = current?.type === "file" ? fileOwner(await store.readFile(workspacePath)) : undefined
+    const owner = current?.type === "file"
+      ? metadataOwner(current.metadata !== undefined ? current.metadata : (await store.readFile(workspacePath))?.metadata)
+      : undefined
     if (owner) throw workspaceSourceReadOnlyError(path, owner.key)
     if (claims.size > 1) throw workspaceSourceReadOnlyError(path)
 
@@ -776,11 +778,33 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     }
 
     if (current?.type === "directory") {
+      const fallbackPaths: string[] = []
       for (const entry of await store.list(workspacePath, { recursive: true })) {
         if (entry.type !== "file") continue
-        const childOwner = fileOwner(await store.readFile(entry.path))
-        if (childOwner) claims.add(childOwner.key)
-        if (claims.size > 1) break
+        if (entry.metadata !== undefined) {
+          const childOwner = metadataOwner(entry.metadata)
+          if (childOwner) claims.add(childOwner.key)
+          if (claims.size > 1) break
+        }
+        else {
+          fallbackPaths.push(entry.path)
+        }
+      }
+      if (claims.size <= 1 && fallbackPaths.length) {
+        let next = 0
+        let firstFailure: { error: unknown } | undefined
+        await Promise.all(Array.from({ length: Math.min(16, fallbackPaths.length) }, async () => {
+          try {
+            while (claims.size <= 1 && !firstFailure && next < fallbackPaths.length) {
+              const childOwner = metadataOwner((await store.readFile(fallbackPaths[next++]!))?.metadata)
+              if (childOwner) claims.add(childOwner.key)
+            }
+          }
+          catch (error) {
+            firstFailure ??= { error }
+          }
+        }))
+        if (firstFailure) throw firstFailure.error
       }
     }
     if (claims.size) throw workspaceSourceReadOnlyError(path, claims.size === 1 ? [...claims][0] : undefined)

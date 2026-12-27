@@ -158,7 +158,7 @@ function runtimeDatabase(name: string): RuntimeDatabase {
 export function databaseChatStreamSql(name = "default"): ChatStreamSql {
   const database = runtimeDatabase(name)
   const postgres = postgresClient(database, name)
-  if (postgres) return cachedChatStreamSql(postgres, () => postgresChatStreamSql(postgres))
+  if (postgres) return postgresChatStreamSql(postgres)
   const client = database.$client
   const all = database.all.bind(database)
   return cachedChatStreamSql(isRuntimeRecord(client) ? client : database, () => ({

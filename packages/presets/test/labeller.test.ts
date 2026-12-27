@@ -254,16 +254,16 @@ describe("labeller preset", () => {
 
     const cleanup = { receipts: { label: "Receipts", olderThan: 30 } }
     const preview = await cleanupLabeller(configured({ cleanup, client, dryRun: true }), { apply: true })
-    expect(preview).toEqual({ applied: false, rules: [{ messageIds: ["m1"], query: 'label:"Receipts" older_than:30d -is:starred -in:trash', rule: "receipts" }] })
+    expect(preview).toEqual({ applied: false, rules: [{ messageIds: ["m1"], query: 'label:"Receipts" older_than:30d -is:starred -in:trash', rule: "receipts", trashedIds: [] }] })
     await cleanupLabeller(configured({ cleanup, client, dryRun: false }))
     expect(requests).toEqual(["GET messages", "GET messages"])
 
     const trashOff = defineAgent({ extends: labeller, options: { labels: { Receipts: {} }, cleanup, client, dryRun: false } })
-    await expect(cleanupLabeller(trashOff, { apply: true })).resolves.toMatchObject({ applied: false })
+    await expect(cleanupLabeller(trashOff, { apply: true })).resolves.toMatchObject({ applied: false, rules: [{ messageIds: ["m1"], trashedIds: [] }] })
     expect(requests.slice(2)).toEqual(["GET messages"])
 
     const live = defineAgent({ extends: labeller, options: { labels: { Receipts: {} }, cleanup, client, dryRun: false, trashEnabled: true } })
-    await expect(cleanupLabeller(live, { apply: true })).resolves.toMatchObject({ applied: true })
+    await expect(cleanupLabeller(live, { apply: true })).resolves.toMatchObject({ applied: true, rules: [{ messageIds: ["m1"], trashedIds: ["m1"] }] })
     expect(requests.slice(3)).toEqual(["GET messages", "POST messages/m1/trash"])
   })
 
@@ -278,6 +278,8 @@ describe("labeller preset", () => {
     const cleanup = { receipts: { label: "Receipts", olderThan: 30 }, work: { label: "Work", olderThan: 7 } }
     const result = await cleanupLabeller(configured({ cleanup, client, dryRun: false, trashEnabled: true }), { apply: true })
     expect(result.rules.map(rule => rule.messageIds.length)).toEqual([500, 0])
+    expect(result.rules.map(rule => rule.trashedIds.length)).toEqual([500, 0])
+    expect(result.rules[0]?.trashedIds).toEqual(matches.Receipts)
     expect(writes).toEqual([["messages/batchModify", { ids: matches.Receipts, addLabelIds: ["TRASH"], removeLabelIds: ["INBOX"] }]])
   })
 
@@ -320,8 +322,20 @@ describe("labeller preset", () => {
       return request.path === "messages" ? { messages: [{ id: "m1" }, { id: "m2" }] } : {}
     }
     const cleanup = { receipts: { label: "Receipts", olderThan: 30 } }
-    await cleanupLabeller(configured({ cleanup, client, dryRun: false, trashEnabled: true }), { apply: true })
+    const result = await cleanupLabeller(configured({ cleanup, client, dryRun: false, trashEnabled: true }), { apply: true })
+    expect(result.rules[0]?.trashedIds).toEqual(["m1", "m2"])
     expect(requests).toEqual(["GET messages", "POST messages/m1/trash", "POST messages/m2/trash"])
+  })
+
+  it("excludes 404 messages from trashedIds during individual trash without a batch", async () => {
+    const client = async (request: { method: string, path: string }) => {
+      if (request.path === "messages") return { messages: [{ id: "m1" }, { id: "missing" }] }
+      if (request.path === "messages/missing/trash") throw Object.assign(new Error("Not Found"), { status: 404 })
+      return {}
+    }
+    const cleanup = { receipts: { label: "Receipts", olderThan: 30 } }
+    const result = await cleanupLabeller(configured({ cleanup, client, dryRun: false, trashEnabled: true }), { apply: true })
+    expect(result.rules[0]).toMatchObject({ messageIds: ["m1", "missing"], trashedIds: ["m1"] })
   })
 
   it.each([400, 404])("searches Spam too and moves the messages one by one when Gmail answers %i to the batch", async (status) => {
@@ -341,7 +355,7 @@ describe("labeller preset", () => {
     const agent = configured({ labels: { "Shop/Deals": {} }, cleanup: { promotions: { label: "Shop/Deals", olderThan: 14 } }, client, dryRun: false, trashEnabled: true })
     await expect(cleanupLabeller(agent, { apply: true })).resolves.toEqual({
       applied: true,
-      rules: [{ messageIds: ["m1", "gone", "spam"], query, rule: "promotions" }],
+      rules: [{ messageIds: ["m1", "gone", "spam"], query, rule: "promotions", trashedIds: ["m1", "spam"] }],
     })
     expect(queries).toEqual([{ fields: "messages(id)", includeSpamTrash: true, maxResults: 500, q: query }])
     expect(requests).toEqual(["GET messages", "POST messages/batchModify", "POST messages/m1/trash", "POST messages/gone/trash", "POST messages/spam/trash"])

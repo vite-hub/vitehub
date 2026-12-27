@@ -77,6 +77,18 @@ describe("room.request()", () => {
     await expect(pending).resolves.toEqual([undefined, "joined"])
   })
 
+  it("wakes an event waiter immediately when a crowded room drops to one browser", async () => {
+    const server = createTestServer(pages)
+    const first = await server.connect("crowded-wait")
+    const second = await server.connect("crowded-wait")
+    await settle()
+    const pending = useRealtime("docs").room("crowded-wait").request({ op: "ping" }, { wait: "2000ms" })
+    second.close()
+    await expect.poll(() => first.requests.length).toBe(1)
+    answer(first, { ok: true, body: "sole" })
+    await expect(pending).resolves.toEqual([undefined, "sole"])
+  })
+
   it("takes the answer only from the browser it asked", async () => {
     const server = createTestServer(pages)
     const page = await server.connect("page-1")

@@ -96,6 +96,7 @@ export function renderEnvStartCheck(registry: EnvRuntimeRegistry | undefined, ho
 export function envStartCheckVitePlugin(host: ViteHubHost, registry: () => EnvRuntimeRegistry | undefined): Plugin {
   return {
     ...generatedNitroPlugin("vite-hub/env-start-check", envStartCheckPluginFile, () => startCheckPlugin),
+    name: "vite-hub/env-start-check",
     apply: "build",
     enforce: "pre",
     nitro: {
@@ -106,11 +107,17 @@ export function envStartCheckVitePlugin(host: ViteHubHost, registry: () => EnvRu
         })
       },
     },
-    resolveId(id) {
-      if (id === envStartCheckId) return resolvedEnvStartCheckId
+    resolveId: {
+      filter: { id: /^#vitehub\/env\/start-check$/ },
+      handler(id) {
+        if (id === envStartCheckId) return resolvedEnvStartCheckId
+      },
     },
-    load(id) {
-      if (id === resolvedEnvStartCheckId) return renderEnvStartCheck(registry(), host)
+    load: {
+      filter: { id: /^\0#vitehub\/env\/start-check$/ },
+      handler(id) {
+        if (id === resolvedEnvStartCheckId) return renderEnvStartCheck(registry(), host)
+      },
     },
   }
 }

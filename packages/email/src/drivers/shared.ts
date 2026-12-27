@@ -124,8 +124,10 @@ function hasListUnsubscribeTarget(value: string, target: string): boolean {
   return value.match(/<[^<>]*>/g)?.includes(`<${target}>`) === true;
 }
 
+const unsubscribeApplied = new WeakSet<EmailMessage>();
+
 export function applyUnsubscribe(message: EmailMessage, driver = "email"): EmailMessage {
-  if (!message.unsubscribe) return message;
+  if (!message.unsubscribe || unsubscribeApplied.has(message)) return message;
   const headers = { ...message.headers };
   const { oneClick } = message.unsubscribe;
   const mailto = message.unsubscribe.mailto?.trim();
@@ -206,5 +208,7 @@ export function applyUnsubscribe(message: EmailMessage, driver = "email"): Email
       );
     }
   }
-  return { ...message, ...(Object.keys(headers).length > 0 ? { headers } : {}) };
+  const applied = { ...message, ...(Object.keys(headers).length > 0 ? { headers } : {}) };
+  unsubscribeApplied.add(applied);
+  return applied;
 }

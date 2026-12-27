@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { createClient } from "@libsql/client"
 import type { Client, InStatement, Transaction, TransactionMode } from "@libsql/client"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
+import { d1AgentInvocationSchema } from "../src/invocations/d1.ts"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 import { tempDir } from "./support/temp-dir-g.ts"
 
@@ -107,6 +109,8 @@ describe("SQLite Agent Invocation schema setup", () => {
       agentName: "review", createdAt: timestamp, id: "done", observations: [], status: "completed", traceId: "trace", updatedAt: timestamp,
     })
     await client.execute("DROP TABLE vitehub_agent_invocations_schema")
+    await client.execute("DROP INDEX vitehub_agent_invocations_conversation_sequence")
+    await client.execute("DROP INDEX vitehub_agent_invocations_auth_user_id")
     if (missingIndex) await client.execute("DROP INDEX vitehub_agent_invocations_status_sequence")
     await client.execute("PRAGMA query_only = ON")
 
@@ -176,5 +180,62 @@ describe("SQLite Agent Invocation schema setup", () => {
     await client.execute("UPDATE vitehub_agent_invocations_schema SET fingerprint = 'older'")
     expect(await open()).toBeGreaterThan(1)
     expect(await open()).toBe(1)
+  })
+
+  it("uses partial expression indexes for conversation list and deleteUser on SQLite and D1", async () => {
+    const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
+    await store.open()
+    await client.execute(`
+      WITH RECURSIVE cnt(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM cnt WHERE i < 500)
+      INSERT INTO vitehub_agent_invocations (id, status, agent_name, search, search_version, summary, updated_at, record)
+      SELECT 'inv-' || i, 'completed', 'support', 'msg ' || i, 3,
+        json_object('id', 'inv-' || i, 'status', 'completed', 'agentName', 'support', 'traceId', 't-' || i,
+          'origin', 'web', 'threadId', 'th-' || (i % 100), 'authUserId', 'u-' || (i % 100),
+          'createdAt', '${timestamp}', 'updatedAt', '${timestamp}'),
+        '${timestamp}',
+        json_object('id', 'inv-' || i, 'status', 'completed', 'agentName', 'support', 'traceId', 't-' || i,
+          'origin', 'web', 'threadId', 'th-' || (i % 100), 'authUserId', 'u-' || (i % 100),
+          'createdAt', '${timestamp}', 'updatedAt', '${timestamp}', 'observations', json('[]'))
+      FROM cnt
+    `)
+
+    const inspector = createClient({ url })
+    try {
+      const listPlan = (await inspector.execute({
+        args: ["th-7", "web", 21],
+        sql: "EXPLAIN QUERY PLAN SELECT sequence, summary FROM vitehub_agent_invocations WHERE json_extract(summary, '$.threadId') = ? AND json_extract(summary, '$.origin') = ? ORDER BY sequence DESC LIMIT ?",
+      })).rows.map(row => String(row.detail)).join("\n")
+      expect(listPlan).toContain("USING INDEX vitehub_agent_invocations_conversation_sequence")
+      expect(listPlan).not.toContain("TEMP B-TREE")
+
+      const deletePlan = (await inspector.execute({
+        args: ["u-7"],
+        sql: "EXPLAIN QUERY PLAN DELETE FROM vitehub_agent_invocations WHERE json_extract(summary, '$.authUserId') = ? RETURNING id",
+      })).rows.map(row => String(row.detail)).join("\n")
+      expect(deletePlan).toContain("USING INDEX vitehub_agent_invocations_auth_user_id")
+    }
+    finally {
+      inspector.close()
+    }
+    expect(await store.list({ conversation: { origin: "web", threadId: "th-7" } })).toMatchObject({ invocations: expect.any(Array) })
+    expect(await store.deleteUser("u-7")).toHaveLength(5)
+
+    const d1Sqlite = new DatabaseSync(":memory:")
+    try {
+      for (const ddl of d1AgentInvocationSchema({ tablePrefix: "d1_" })) d1Sqlite.exec(ddl)
+      const d1ListPlan = d1Sqlite.prepare(
+        "EXPLAIN QUERY PLAN SELECT sequence, summary FROM d1_invocations WHERE json_extract(summary, '$.threadId') = ? AND json_extract(summary, '$.origin') = ? ORDER BY sequence DESC LIMIT ?",
+      ).all("th-7", "web", 21).map(row => String(Reflect.get(row, "detail"))).join("\n")
+      expect(d1ListPlan).toContain("USING INDEX d1_invocations_conversation_sequence")
+      expect(d1ListPlan).not.toContain("TEMP B-TREE")
+
+      const d1DeletePlan = d1Sqlite.prepare(
+        "EXPLAIN QUERY PLAN DELETE FROM d1_invocations WHERE json_extract(summary, '$.authUserId') = ? RETURNING id",
+      ).all("u-7").map(row => String(Reflect.get(row, "detail"))).join("\n")
+      expect(d1DeletePlan).toContain("USING INDEX d1_invocations_auth_user_id")
+    }
+    finally {
+      d1Sqlite.close()
+    }
   })
 })

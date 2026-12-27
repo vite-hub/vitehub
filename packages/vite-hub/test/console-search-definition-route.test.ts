@@ -13,6 +13,7 @@ import { memoryRouter, mountHeadless } from "./support/console-harness.ts"
 
 interface SearchState {
   open: boolean
+  navigationLoading: boolean
   searchTerm: string
   paletteError?: { error: unknown }
   retrySearch: () => void
@@ -55,7 +56,10 @@ describe("Console definition search navigation", () => {
     mocks.request.mockClear()
     state.retrySearch()
     expect(state.definitionSearchItems).toHaveLength(2)
-    await vi.waitFor(() => expect(state.paletteError).toBeUndefined())
+    await vi.waitFor(() => {
+      expect(state.navigationLoading).toBe(false)
+      expect(state.paletteError).toBeUndefined()
+    })
     expect(kvAttempts).toBe(2)
     expect(mocks.request.mock.calls.map(([url]) => url)).toEqual(["/kv"])
     expect(state.searchTerm).toBe("analytics")
@@ -67,5 +71,13 @@ describe("Console definition search navigation", () => {
     await state.definitionSearchItems.find(item => item.label === "emails")!.onSelect()
     expect(router.currentRoute.value.name).toBe(`vitehub-console-queues${suffix}`)
     expect(router.currentRoute.value.query).toEqual({ definition: "emails" })
+
+    mocks.request.mockClear()
+    state.open = false
+    await nextTick()
+    state.open = true
+    await nextTick()
+    expect(state.definitionSearchItems).toHaveLength(2)
+    expect(mocks.request).not.toHaveBeenCalled()
   })
 })

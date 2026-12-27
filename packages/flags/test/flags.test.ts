@@ -12,7 +12,7 @@ import { splitSqlStatements } from "../../database/src/internal/migration-sql.ts
 
 import { flagsConsoleSection } from "../src/console.ts"
 import { createDrizzleFlagsStore, flagsPostgresTables, flagsTableNames, flagsTables } from "../src/database.ts"
-import { percentBucket } from "../src/evaluate.ts"
+import { parseCachedFlagRuleJson, percentBucket } from "../src/evaluate.ts"
 import { defineFlags, setFlagChoice, useFlags } from "../src/index.ts"
 import { flagsOperations } from "../src/operations.ts"
 import { clearFlagRule, explainFlag, handleFlagsRequest, installFlags, listFlags, readPublicFlags, setFlagRule } from "../src/runtime.ts"
@@ -169,6 +169,31 @@ describe.each([["SQLite", sqliteStore], ["D1", d1Store], ["Postgres", postgresSt
     await useFlags(request)
     await useFlags(request)
     expect(store.reads).toBe(1)
+  })
+
+  it("invalidates request flag cache on setFlagChoice and reflects live kill-switch toggles immediately", async () => {
+    const store = await install({ ada })
+    const request = new Request("https://app.test/", { headers: { "x-user": "ada" } })
+    expect((await useFlags(request)).newEditor).toBe(false)
+    expect((await setFlagChoice(request, "newEditor", true))[0]).toBeUndefined()
+    expect((await useFlags(request)).newEditor).toBe(true)
+    expect(store.reads).toBe(2)
+
+    await setFlagRule("newEditor", { value: false })
+    expect((await useFlags(new Request("https://app.test/", { headers: { "x-user": "ada" } }))).newEditor).toBe(false)
+    await setFlagRule("newEditor", { value: true })
+    expect((await useFlags(new Request("https://app.test/", { headers: { "x-user": "ada" } }))).newEditor).toBe(true)
+    await clearFlagRule("newEditor")
+    expect((await useFlags(new Request("https://app.test/", { headers: { "x-user": "ada" } }))).newEditor).toBe(true)
+  })
+
+  it("evaluates large allowlists and multi-role rules accurately", async () => {
+    await install()
+    const allowlist = Array.from({ length: 500 }, (_, index) => `member_${index}`)
+    await setFlagRule("listLayout", { value: "grid", users: allowlist, roles: ["ops", "admin"] })
+    expect((await useFlags({ user: { id: "member_499" } })).listLayout).toBe("grid")
+    expect((await useFlags({ user: { id: "outsider", role: "viewer, ops" } })).listLayout).toBe("grid")
+    expect((await useFlags({ user: { id: "outsider", role: "viewer" } })).listLayout).toBe("list")
   })
 
   it("keeps one stored rule and one choice when writes to the same flag overlap", async () => {
@@ -571,5 +596,30 @@ describe("percent", () => {
     for (const user of ten) expect(twenty.has(user)).toBe(true)
     expect(ten.size / users.length).toBeGreaterThan(0.07)
     expect(ten.size / users.length).toBeLessThan(0.13)
+  })
+})
+
+describe("cached flag rules", () => {
+  it("isolates explanations from subsequent evaluations", async () => {
+    installFlags({ definition, store: await sqliteStore() })
+    const rule = { value: true, users: [ada.id], roles: ["admin"] }
+    await setFlagRule("newEditor", rule)
+    const [, explanation] = await explainFlag("newEditor", ada)
+    if (!explanation?.rule) throw new Error("Missing rule")
+    explanation.rule.value = false
+    Object.assign(explanation.rule.users!, ["other"])
+    Object.assign(explanation.rule.roles!, ["other"])
+    expect((await useFlags({ user: ada })).newEditor).toBe(true)
+    expect((await explainFlag("newEditor", ada))[1]?.rule).toEqual(rule)
+  })
+
+  it("evicts the oldest entry after 256 other distinct rules", () => {
+    const read = (index: number) => parseCachedFlagRuleJson(JSON.stringify({ value: true, users: [`lru_user_${index}`] }))
+    const first = read(0)
+    expect(read(0)).toBe(first)
+    for (let index = 1; index <= 256; index += 1) read(index)
+    const revisited = read(0)
+    expect(revisited).not.toBe(first)
+    expect(revisited.rule).toEqual(first.rule)
   })
 })
