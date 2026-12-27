@@ -2,7 +2,8 @@ import { H3 } from "h3"
 import { admin } from "better-auth/plugins"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { defineAuth } from "../src/index.ts"
+import { defineAuth, extendAuth } from "../src/index.ts"
+import { applyAuthExtensions } from "../src/extension.ts"
 import { authForRequest } from "../src/auth-instance.ts"
 import { createAuthAccessHandler, handleAuthRequest, requireAuth, resetAuth, setAuthRuntimeEnvResolver, useAuth, withAnonymousAuthorization, withAuth, withAuthorization } from "../src/internal/server.ts"
 import { requestEvent } from "./request-event.ts"
@@ -140,6 +141,26 @@ describe("Auth request instances", () => {
     finally {
       setAuthRuntimeEnvResolver(undefined, definition)
     }
+  })
+
+  it("preserves cacheByInput across applyAuthExtensions so extended definitions reuse one provider", async () => {
+    const resolver = vi.fn(({ requestOrigin }: { requestOrigin: string }) => ({
+      appName: "ViteHub",
+      baseURL: requestOrigin,
+      plugins: [admin()],
+    }))
+    const extended = applyAuthExtensions(
+      defineAuth(resolver, { cacheByInput: true }),
+      "server/auth.ts",
+      [{ file: "server/auth.extend.ts", extension: extendAuth({ plugins: [] }) }],
+    )
+    const first = authForRequest(request("https://app.example/one"), undefined, extended)
+    await first.$context
+    for (let i = 0; i < 10; i++) {
+      expect(authForRequest(request("https://app.example/two"), undefined, extended)).toBe(first)
+    }
+    expect(resolver).toHaveBeenCalledOnce()
+    expect(provider.betterAuth).toHaveBeenCalledOnce()
   })
 
   it("runs a cacheByInput callback once for the guards and the Auth route of equal inputs", async () => {

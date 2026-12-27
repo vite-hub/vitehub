@@ -4,7 +4,7 @@ import { createWorkspaceGlobMatcher } from "../core/glob.ts"
 import { decodeFile, normalizeSafeWorkspacePath, readStoredFile } from "../core/path.ts"
 import { searchText } from "../core/search.ts"
 import { createMemoryWorkspaceStore } from "../storage/memory.ts"
-import { assertDiffInsideSessionPaths, assertPathInSessionScope, filterSessionDiff, filterSessionEntries, scopedSearchQuery } from "./scope.ts"
+import { assertDiffInsideSessionPaths, assertPathInSessionScope, createSessionScope, filterSessionDiff, filterSessionEntries, pathInSessionScope, scopedSearchQuery } from "./scope.ts"
 
 import type { ExecOptions, ExecResult, MkdirOptions, ReadFileOptions, ReadFileResult, Workspace, WorkspaceSearchHit, WorkspaceSession, WorkspaceSessionOptions } from "../core/types.ts"
 
@@ -25,7 +25,7 @@ function normalizeSessionPath(path = "", options: { allowEmpty?: boolean } = {})
 
 export async function createBasicWorkspaceSession(workspace: Workspace, options?: WorkspaceSessionOptions): Promise<WorkspaceSession> {
   const writeBackDisabled = options?.writeBack === false
-  const sessionPaths = normalizeSessionPaths(options)
+  const sessionPaths = createSessionScope(normalizeSessionPaths(options))
   const overlay = createMemoryWorkspaceStore()
   const initialEntries = filterSessionEntries(await workspace.list("", { recursive: true }), sessionPaths)
   for (const entry of initialEntries.filter(entry => entry.type === "directory"))
@@ -76,11 +76,11 @@ export async function createBasicWorkspaceSession(workspace: Workspace, options?
     async search(query) {
       const scoped = scopedSearchQuery(query, sessionPaths, path => normalizeSessionPath(path, { allowEmpty: true }))
       if (!scoped) return []
-      const roots = (scoped.paths?.length ? scoped.paths : [scoped.cwd || ""]).map(path => normalizeSessionPath(path, { allowEmpty: true }))
+      const roots = createSessionScope((scoped.paths?.length ? scoped.paths : [scoped.cwd || ""]).map(path => normalizeSessionPath(path, { allowEmpty: true })))
       const hits: WorkspaceSearchHit[] = []
       const limit = scoped.limit ?? 100
       for (const entry of filterSessionEntries(await overlay.list("", { recursive: true }), sessionPaths).filter(entry => entry.type === "file")) {
-        if (!roots.some(root => !root || entry.path === root || entry.path.startsWith(`${root}/`))) continue
+        if (!pathInSessionScope(entry.path, roots)) continue
         const file = await overlay.readFile(entry.path)
         if (!file) continue
         hits.push(...searchText(entry.path, decodeFile(file.content), { ...scoped, limit: limit - hits.length }))

@@ -3426,6 +3426,7 @@ async function startProviderDriver<
     cwd: state.providerCwd,
     privateHome: privateHome !== undefined,
     provider: options.provider,
+    signal: effectiveSignal,
     sources: sourceSkillMounts(context.workspaceDefinition?.sources),
     workspaceRoot: root,
   })

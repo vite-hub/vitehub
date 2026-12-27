@@ -9,7 +9,7 @@ import { ownerModules } from "../internal/owner-modules.ts"
 import { builtinConsoleOperationStubs } from "./builtin-operations-manifest.ts"
 import { consoleContributedSections, consoleDocumentEditorSectionIds, discoverConsoleEntrySections } from "./contributions.ts"
 import { buildConsoleApps } from "./local-apps.ts"
-import { buildConsoleViewer } from "./component-build.ts"
+import { buildConsoleViewer, pruneConsoleViewers } from "./component-build.ts"
 import { isReservedConsoleSectionId } from "./plugin-sections.ts"
 import { insertConsoleSection } from "./runtime/sections.ts"
 import { servedSkillsConsoleSection } from "../skills/console.ts"
@@ -277,6 +277,7 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
     entries.push(section.id)
   }
   viewers.push(...apps.viewers)
+  pruneConsoleViewers(projectRoot, viewers)
   const operations = contributed.flatMap((contribution, index) => {
     if (contribution.runtime === false) return []
     const namespaces = namespacesByIndex?.get(index)

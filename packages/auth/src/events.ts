@@ -94,6 +94,8 @@ const metadata = v.object({
 })
 const eventSchema = v.object({ id: text, type: v.picklist(authEventTypes), time: timestamp, actor, userId: v.nullable(text), metadata })
 const rowSchema = v.object({ payload: v.string() })
+const aggregateCountSchema = v.object({ day: v.nullable(v.string()), signUps: v.nullable(v.number()), signIns: v.nullable(v.number()), activeUsers: v.number() })
+const aggregateMethodSchema = v.object({ day: v.string(), method: v.nullable(v.string()), count: v.number() })
 const cursorSchema = v.tuple([queryTimestamp, text])
 const listSchema = v.object({
   type: v.optional(v.union([v.picklist(authEventTypes), v.pipe(v.array(v.picklist(authEventTypes)), v.minLength(1), v.maxLength(authEventTypes.length))])), userId: v.optional(text), actor: v.optional(actor),
@@ -276,15 +278,14 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
       const days = new Map<string, AuthEventCounts>()
       for (let time = Date.parse(`${from.slice(0, 10)}T00:00:00.000Z`); time < Date.parse(to); time += 86400_000) days.set(new Date(time).toISOString().slice(0, 10), empty())
       let totals = empty()
-      const countSchema = v.object({ day: v.nullable(v.string()), signUps: v.nullable(v.number()), signIns: v.nullable(v.number()), activeUsers: v.number() })
       for (const row of rows.filter(row => (row as { count: unknown }).count === null)) {
-        const item = v.parse(countSchema, row)
+        const item = v.parse(aggregateCountSchema, row)
         const value = { signUps: item.signUps ?? 0, signIns: item.signIns ?? 0, activeUsers: item.activeUsers, methods: {} }
         if (item.day) days.set(item.day, value)
         else totals = value
       }
       for (const row of methods) {
-        const item = v.parse(v.object({ day: v.string(), method: v.nullable(v.string()), count: v.number() }), row)
+        const item = v.parse(aggregateMethodSchema, row)
         const method = item.method ?? "unknown"
         const day = days.get(item.day)
         if (day) Object.defineProperty(day.methods, method, { value: item.count, enumerable: true, configurable: true })
