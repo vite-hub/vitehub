@@ -88,11 +88,22 @@ it("keeps both sides of Markdown docs where both only added lines, base text fir
 
 it.each([
   ["near-duplicate sentences", "> [!NOTE]\n> The live editor was removed. The hosted Console edits with the edit lease.\n", "> [!NOTE]\n> The live editor was removed. The Console edits with the edit lease.\n"],
+  ["80% overlap with Unicode case changes", "Å É 東京 Αθήνα München six seven eight nine ten\n", "å é 東京 Αθήνα München six seven eight\n"],
   ["the same heading", "## Seed\n\nRun the PR seed.\n", "## Seed\n\nRun the base seed.\n"],
 ])("leaves Markdown additions that compete as %s for the model", async (_, pr, main) => {
   const doc = "# Guide\n\nIntro.\n";
   const { root, expectedHead, base } = await conflict({ "docs/guide.md": doc }, { "docs/guide.md": `${doc}\n${pr}` }, { "docs/guide.md": `${doc}\n${main}` });
   expect((await prepareGitHubRepairBase(root, { expectedHead, base, conflicts: noLockfile }))?.remaining).toEqual(["docs/guide.md"]);
+});
+
+it("keeps identical prose and short lines in otherwise distinct Markdown additions", async () => {
+  const doc = "# Guide\n";
+  const pr = "One two three four\nThis sentence has five words.\nEnd of PR.\n";
+  const main = "ONE TWO THREE FOUR\nThis sentence has five words.\nEnd of main.\n";
+  const { root, expectedHead, base } = await conflict({ "docs/guide.md": doc }, { "docs/guide.md": doc + pr }, { "docs/guide.md": doc + main });
+  const result = await prepareGitHubRepairBase(root, { expectedHead, base, conflicts: noLockfile });
+  expect(result?.remaining).toEqual([]);
+  expect(await readFile(join(root, "docs/guide.md"), "utf8")).toBe(doc + main + pr);
 });
 
 it.each([

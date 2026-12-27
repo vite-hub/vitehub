@@ -1,3 +1,4 @@
+import { rewriteMatcher } from "./rewrite-matcher.ts";
 import { blobBatchSize, readBlobBatch } from "./blob-batch.ts";
 import type { GitHubConflictGit } from "./conflicts.ts";
 
@@ -106,10 +107,6 @@ async function changedPaths(git: GitHubConflictGit, ...refs: string[]) {
 /**
  * Compare one file's merge base, base, PR head and merge result. Pass the PR head as `base` and the
  * base as `head` to find what the result undoes of the PR.
- *
- * A similar rewrite must share at least 60% of the original line's distinct words. If it can miss
- * at most k words, it must contain one of the k + 1 rarest. Check those candidates with the exact
- * similarity test, scanning all rewrites instead when their word lists would cost more.
  */
 export function revertedLines(origin: string, base: string, head: string, result: string): Omit<GitHubBaseRevert, "path"> {
   const [o, b, p, r] = [origin, base, head, result].map(lineCounts);
@@ -122,7 +119,7 @@ export function revertedLines(origin: string, base: string, head: string, result
     const byHead = (p.get(line) ?? 0) - before;
     const kept = r.get(line) ?? 0;
     if (byBase > 0 && kept < before + byBase + Math.min(0, byHead)) {
-      matchesRewrite ??= rewriteMatcher(r.keys(), line => !o.has(line) && !b.has(line) && !p.has(line));
+      matchesRewrite ??= rewriteMatcher(r.keys(), words, 0.6, line => !o.has(line) && !b.has(line) && !p.has(line));
       if (!matchesRewrite(line)) dropped.push(line);
     }
     if (byBase < 0 && kept > before + byBase + Math.max(0, byHead)) restored.push(line);
@@ -131,38 +128,6 @@ export function revertedLines(origin: string, base: string, head: string, result
 }
 
 const words = (line: string) => new Set(line.match(/[\p{L}\p{N}_]+/gu));
-const minimumSimilarity = 0.6;
-function rewriteMatcher(lines: Iterable<string>, isNew: (line: string) => boolean) {
-  const rewrites: Set<string>[] = [];
-  const byWord = new Map<string, Set<string>[]>();
-  for (const line of lines) {
-    if (!isNew(line)) continue;
-    const rewrite = words(line);
-    rewrites.push(rewrite);
-    for (const word of rewrite) {
-      const bucket = byWord.get(word);
-      if (bucket) bucket.push(rewrite);
-      else byWord.set(word, [rewrite]);
-    }
-  }
-  if (!rewrites.length) return () => false;
-  return (line: string) => {
-    const tokens = words(line);
-    const required = Math.ceil(tokens.size * minimumSimilarity);
-    const buckets = [...tokens].map(word => byWord.get(word) ?? []).sort((a, b) => a.length - b.length);
-    const rarest = buckets.slice(0, tokens.size - required + 1);
-    const matches = (rewrite: Set<string>) => similar(tokens, rewrite);
-    if (rarest.reduce((total, bucket) => total + bucket.length, 0) >= rewrites.length) return rewrites.some(matches);
-    return rarest.some(bucket => bucket.some(matches));
-  };
-}
-
-function similar(a: Set<string>, b: Set<string>) {
-  let shared = 0;
-  for (const word of a) if (b.has(word)) shared++;
-  return shared / (a.size + b.size - shared) >= minimumSimilarity;
-}
-
 function lineCounts(text: string) {
   const counts = new Map<string, number>();
   for (const raw of text.split("\n")) {
