@@ -309,7 +309,8 @@ export function startChatTypingRefresh(thread: Thread, context: ViteAgentRouteRu
 }
 
 function createChatTextStream(): ChatTextStreamController {
-  const chunks: string[] = []
+  let chunks: string[] = []
+  let next = 0
   let collected = ""
   let discarded = false
   let failure: unknown
@@ -323,8 +324,17 @@ function createChatTextStream(): ChatTextStreamController {
     async *[Symbol.asyncIterator]() {
       try {
         for (;;) {
-          if (chunks.length) {
-            yield chunks.shift()!
+          if (next < chunks.length) {
+            const chunk = chunks[next]!
+            chunks[next++] = ""
+            if (next === chunks.length) {
+              chunks.length = 0
+              next = 0
+            } else if (next >= 1024 && next * 2 >= chunks.length) {
+              chunks = chunks.slice(next)
+              next = 0
+            }
+            yield chunk
             continue
           }
           if (failure !== undefined) throw failure
