@@ -223,6 +223,7 @@ it('loads only possible worker blockers and rechecks the release and head when w
     WHEN 7 THEN json_remove(summary, '$.wait.kind') END WHERE number BETWEEN 5 AND 7`)
   await execute(`INSERT INTO vitehub_agent_state_babysitter_meta (scope, key, value) VALUES ('', ?, '{')`, [`worker-blocker:v1:${first}#8`])
   statements.length = 0
+  expect((await inbox.workerBlockerCandidates()).map(s => s.number)).toEqual([1, 2, 3, 4, 5, 6, 8])
   const candidates = await inbox.workerBlockerCandidates('current')
   expect(candidates.map(s => s.number)).toEqual([2, 3, 5, 6, 7, 8])
   const [sql, args] = statements.find(([sql]) => sql.includes('NOT EXISTS') && sql.includes('m.scope=p.scope'))!

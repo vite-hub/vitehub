@@ -37,6 +37,13 @@ export function isWorkerBlocker(snapshot: Pick<GitHubInboxSummary, 'wait' | 'las
     || /host (?:commitRepair|commit gate)[^\n]{0,80}rejects dependency state[^\n]{0,80}(?:successful|refreshDependencies)/i.test(text)
 }
 
+export const externalWaitFilter = `AND CASE
+  WHEN NOT json_valid(summary) THEN 1
+  WHEN json_type(summary, '$.wait') IS NOT 'object' THEN 1
+  ELSE json_extract(summary, '$.wait.kind')='external'
+    AND json_extract(summary, '$.wait.wake') IS NULL
+    AND json_extract(summary, '$.wait.retryAt') IS NULL END`
+
 export function workerBlockerFilter(meta: string): string {
   return `AND CASE
     WHEN NOT json_valid(summary) THEN 1

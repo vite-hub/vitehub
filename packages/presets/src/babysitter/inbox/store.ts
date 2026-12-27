@@ -1,8 +1,7 @@
 import { invariant, invariantError } from '@vite-hub/internal/invariant'
 import { parseProviderBudget, parseProgressBudget, parseReviewPushBudget, nextReviewPushBudget, parseDailyPassBudget, nextDailyPassBudget, validateBudgets, requireEvidence, progressCooldownMs, type InboxBudgets, type ProgressBudget, type ProgressGrant, type ProgressOutcome, type ProviderBudget, type ProviderAttempt, type ProviderAttemptOutcome, type ReviewPushBudget, type DailyPassBudget, nextMinorReviewRound, type AutomatedReviewClass } from './budgets.ts'
-
 import { failed } from './ci-evidence.ts'
-import { ciRecoveryFilter, dueWaitFilter, parseSummary, isWorkerBlocker, workerBlockerKey, workerBlockerFilter } from './summary.ts'
+import { ciRecoveryFilter, dueWaitFilter, parseSummary, isWorkerBlocker, workerBlockerKey, externalWaitFilter, workerBlockerFilter } from './summary.ts'
 import { parseWait, type PullRequestWait } from './wait-state.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import * as v from 'valibot'
@@ -1535,7 +1534,8 @@ export class PullRequestInbox {
   async dueWaits(now: number): Promise<Snapshot[]> {
     return await this.waitingSnapshots(dueWaitFilter, [now])
   }
-  async workerBlockerCandidates(revision: string): Promise<Snapshot[]> {
+  async workerBlockerCandidates(revision?: string): Promise<Snapshot[]> {
+    if (revision === undefined) return await this.waitingSnapshots(externalWaitFilter)
     return await this.waitingSnapshots(workerBlockerFilter(this.tables.meta), [workerBlockerPrefix, revision])
   }
   private async waitingSnapshots(condition: string, args: (string | number)[] = []): Promise<Snapshot[]> {
