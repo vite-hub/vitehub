@@ -166,6 +166,32 @@ function getBoundMethod<TInstance extends object>(instance: TInstance, prop: Pro
   return bound
 }
 
+function createSessionDispatchingD1(bindingName: string, binding: D1DatabaseLike): D1DatabaseLike {
+  const active = (): D1DatabaseLike => useD1Session(bindingName, binding) ?? binding
+  const wrapper: object = Object.create(binding)
+  Reflect.set(wrapper, "prepare", (query: string) => active().prepare(query))
+  Reflect.set(wrapper, "batch", (statements: unknown[]) => active().batch(statements))
+  const rawExec: unknown = Reflect.get(binding, "exec", binding)
+  if (typeof rawExec === "function") {
+    Reflect.set(wrapper, "exec", (query: string) => {
+      const current = active()
+      const exec: unknown = Reflect.get(current, "exec", current)
+      return typeof exec === "function" ? Reflect.apply(exec, current, [query]) : Reflect.apply(rawExec, binding, [query])
+    })
+  }
+  for (const name of ["dump", "withSession"]) {
+    const value: unknown = Reflect.get(binding, name, binding)
+    if (typeof value === "function") Reflect.set(wrapper, name, value.bind(binding))
+  }
+  Reflect.set(wrapper, "getBookmark", () => {
+    const current = active()
+    const fn: unknown = Reflect.get(current, "getBookmark", current)
+    return typeof fn === "function" ? Reflect.apply(fn, current, []) : null
+  })
+  // SAFETY: `wrapper` inherits from `binding` and dispatches D1 methods to the active request session when present.
+  return wrapper as D1DatabaseLike
+}
+
 /** `relations` holds every table of the schema, so `db.query.<table>` reads each one. */
 export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknown>, TRelations extends AnyRelations = SchemaRelations<TSchema>>(
   config: RuntimeDrizzleDatabaseConfig,
@@ -228,16 +254,25 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
       : undefined
 
     if (d1Binding) {
-      const client = (config.cloudflare?.readReplication && bindingName ? useD1Session(bindingName, d1Binding) : undefined) ?? d1Binding
-      const cached = d1Instances.get(client)
-      if (cached) {
-        return cached
-      }
+      const cached = d1Instances.get(d1Binding)
+      if (cached) return cached
 
+      const replicated = Boolean(config.cloudflare?.readReplication && bindingName)
+      const target = replicated && bindingName ? createSessionDispatchingD1(bindingName, d1Binding) : d1Binding
       // SAFETY: Drizzle's D1 database with `$query()` is the runtime type of a D1 Database; D1 rejects `transaction()` before it runs.
-      const instance = keepOwnClient(withSqliteQuery(drizzleD1(checkD1Limits(trackD1Database(client)), { relations })), client) as unknown as RuntimeDrizzleDatabase<TSchema, TRelations>
+      const instance = withSqliteQuery(drizzleD1(checkD1Limits(trackD1Database(target)), { relations })) as unknown as RuntimeDrizzleDatabase<TSchema, TRelations>
+      if (replicated && bindingName) {
+        Object.defineProperty(instance, "$client", {
+          configurable: true,
+          enumerable: true,
+          get: () => useD1Session(bindingName, d1Binding) ?? d1Binding,
+        })
+      }
+      else {
+        keepOwnClient(instance, d1Binding)
+      }
       Object.defineProperty(instance, schemaDatabaseKey, { value: d1Binding })
-      d1Instances.set(client, instance)
+      d1Instances.set(d1Binding, instance)
       return instance
     }
 

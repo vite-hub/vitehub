@@ -1,7 +1,9 @@
 import { isLocalHostname, isLoopbackHostname } from "../loopback.ts"
 
-function firstHeaderValue(headers: Headers, name: string): string | undefined {
-  return headers.get(name)?.split(",", 1)[0]?.trim() || undefined
+function firstValue(raw: string): string | undefined {
+  const comma = raw.indexOf(",")
+  const trimmed = (comma === -1 ? raw : raw.slice(0, comma)).trim()
+  return trimmed || undefined
 }
 
 const applicationOriginKey = Symbol.for("vitehub.request.application-origin")
@@ -17,23 +19,39 @@ export function applicationRequestOrigin(request: Pick<Request, "headers" | "url
 }
 
 /**
+ * The URL carrying the origin that the client used for `request`, reusing `parsedUrl` when already parsed and
+ * fast-pathing absent or matching `X-Forwarded-Proto` and `X-Forwarded-Host` headers.
+ */
+export function forwardedRequestOriginUrl(request: Pick<Request, "headers" | "url">, parsedUrl?: URL): URL {
+  const url = parsedUrl ?? new URL(request.url)
+  const rawProtocol = request.headers.get("x-forwarded-proto")
+  const rawHost = request.headers.get("x-forwarded-host")
+  if (rawProtocol === null && rawHost === null) return url
+  const forwardedProtocol = rawProtocol ? firstValue(rawProtocol)?.toLowerCase() : undefined
+  const forwardedHost = rawHost ? firstValue(rawHost) : undefined
+  const hasProtocol = forwardedProtocol === "http" || forwardedProtocol === "https"
+  if (!hasProtocol && !forwardedHost) return url
+  const currentProtocol = url.protocol.slice(0, -1)
+  const protocol = hasProtocol ? forwardedProtocol : currentProtocol
+  const host = forwardedHost ?? url.host
+  if (protocol === currentProtocol && host === url.host) return url
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001F\s/\\?#@]/.test(host)) return url
+  try {
+    return new URL(`${protocol}://${host}`)
+  }
+  catch {
+    return url
+  }
+}
+
+/**
  * The origin that the client used for `request`. A TLS-terminating proxy sends the client scheme in
  * `X-Forwarded-Proto` and the client host in `X-Forwarded-Host`. Each proxy appends its value, so the first value wins.
  * Without these headers, or with values that are not valid, the result is the origin of `request.url`.
  */
-export function forwardedRequestOrigin(request: Pick<Request, "headers" | "url">): string {
-  const url = new URL(request.url)
-  const forwardedProtocol = firstHeaderValue(request.headers, "x-forwarded-proto")?.toLowerCase()
-  const protocol = forwardedProtocol === "http" || forwardedProtocol === "https" ? forwardedProtocol : url.protocol.slice(0, -1)
-  const host = firstHeaderValue(request.headers, "x-forwarded-host") ?? url.host
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001F\s/\\?#@]/.test(host)) return url.origin
-  try {
-    return new URL(`${protocol}://${host}`).origin
-  }
-  catch {
-    return url.origin
-  }
+export function forwardedRequestOrigin(request: Pick<Request, "headers" | "url">, parsedUrl?: URL): string {
+  return forwardedRequestOriginUrl(request, parsedUrl).origin
 }
 
 /**
@@ -44,7 +62,7 @@ export function forwardedRequestOrigin(request: Pick<Request, "headers" | "url">
  */
 export function matchesPublicOrigin(request: Pick<Request, "headers" | "url">, origins: readonly string[]): boolean {
   if (origins.length === 0) return true
-  const { host, hostname } = new URL(forwardedRequestOrigin(request))
+  const { host, hostname } = forwardedRequestOriginUrl(request)
   return isLoopbackHostname(hostname) || origins.some(origin => new URL(origin).host === host)
 }
 
