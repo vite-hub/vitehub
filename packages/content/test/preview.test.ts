@@ -531,7 +531,7 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect((await posts.get("one"))?.nodes).toContainEqual(["p", {}, "Public"])
     const tag = () => contentPreviewDraftTag(content.preview, "posts", "one")
     const app = new H3().get("/page", async () => {
-      await content.from("docs").get("docs/index.md")
+      await content.get("docs/index.md")
       return { nodes: (await posts.get("one"))?.nodes }
     })
     const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
