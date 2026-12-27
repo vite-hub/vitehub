@@ -135,8 +135,8 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
   return {
     name: "database",
     write: added => guarded(async () => {
-      await db().insert(events()).values(added.map(event => ({ ...event, props: JSON.stringify(event.props) }))).onConflictDoNothing()
       if (pendingRetentionCutoff !== undefined) await pruneExpired(pendingRetentionCutoff)
+      await db().insert(events()).values(added.map(event => ({ ...event, props: JSON.stringify(event.props) }))).onConflictDoNothing()
     }),
     salt: day => guarded(async () => {
       const created = await db().insert(salts()).values({ day, salt: crypto.randomUUID() }).onConflictDoNothing().returning({ salt: salts().salt })
@@ -146,6 +146,8 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
         return created[0].salt
       }
       const [row] = await db().select({ salt: salts().salt }).from(salts()).where(eq(salts().day, day))
+      const cutoff = Date.parse(day) - retention
+      if (row && (pendingRetentionCutoff === undefined || cutoff > pendingRetentionCutoff)) pendingRetentionCutoff = cutoff
       return row?.salt ?? crypto.randomUUID()
     }),
     query: query => guarded(async () => {

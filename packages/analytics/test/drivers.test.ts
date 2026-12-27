@@ -244,6 +244,29 @@ describe("database indexes and bounded retention", () => {
     }
   })
 
+  it("resumes retention on a new driver and retries failed cleanup before storing the event", async () => {
+    const client = createClient({ url: ":memory:" })
+    try {
+      await client.executeMultiple(analyticsTables.join(";\n"))
+      const create = () => createDatabaseAnalyticsDriver(drizzle({ client }), { retention: "30d" })
+      const first = create()
+      for (let batch = 0; batch < 5; batch++) await first.write(Array.from({ length: 250 }, () => event({ time: 1 })))
+      const salt = await first.salt("2026-12-22")
+      const next = create()
+      expect(await next.salt("2026-12-22")).toBe(salt)
+      await client.execute("CREATE TRIGGER fail_cleanup BEFORE DELETE ON vitehub_analytics_events BEGIN SELECT RAISE(ABORT, 'cleanup failed'); END")
+      await expect(next.write([event({ time: now })])).rejects.toThrow()
+      const count = async () => Number((await client.execute("SELECT count(*) AS total FROM vitehub_analytics_events")).rows[0]?.total)
+      expect(await count()).toBe(250)
+      await client.execute("DROP TRIGGER fail_cleanup")
+      await next.write([event({ time: now })])
+      expect(await count()).toBe(1)
+    }
+    finally {
+      client.close()
+    }
+  })
+
   it("bounds daily retention deletes to 1,000 rows per batch and drains across writes and consecutive days on SQLite", async () => {
     const client = createClient({ url: ":memory:" })
     try {
