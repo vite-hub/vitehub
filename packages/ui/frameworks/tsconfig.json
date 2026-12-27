@@ -18,7 +18,8 @@
       "@vite-hub/ui/markdown/core": ["../src/markdown-core.ts"],
       "@vite-hub/ui/markdown/string-core": ["../src/markdown-string-core.ts"],
       "@vite-hub/ui/message-parts": ["../src/message-parts.ts"],
-      "@vite-hub/ui/motion": ["../src/motion.ts"]
+      "@vite-hub/ui/motion": ["../src/motion.ts"],
+      "@vite-hub/ui/motion/core": ["../src/motion-core.ts"]
     },
     "skipLibCheck": true,
     "strict": true,

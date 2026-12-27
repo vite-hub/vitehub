@@ -14,6 +14,10 @@
   let { run, defaultOpen = false, title, step, ...rest }: SvelteProps<TraceRunProps<Run>, NoEmits, TraceRunSlots<Run>> & Omit<HTMLAttributes<HTMLDivElement>, "children" | "title"> = $props();
 
   const steps = $derived(run.steps.map((item) => ({ item, attributes: attributesOf(item) })));
+  let openedSteps = $state<Record<string, boolean>>({});
+  function markStepOpen(id: string, open: boolean) {
+    if (open && !openedSteps[id]) openedSteps[id] = true;
+  }
 </script>
 
 {#snippet statusLine(item: { status: string; durationMs?: number }, name?: string)}
@@ -32,10 +36,12 @@
             {#if step}
               <div aria-label={item.name} data-trace-step={item.status} role="group">{@render step({ step: item })}</div>
             {:else if attributes}
-              <TraceCollapsible aria-label={item.name} data-trace-step={item.status} role="group">
+              <TraceCollapsible aria-label={item.name} data-trace-step={item.status} onOpenChange={(open) => markStepOpen(item.id, open)} role="group">
                 <TraceCollapsibleTrigger>{@render statusLine(item, item.name)}</TraceCollapsibleTrigger>
                 <TraceCollapsibleContent>
-                  <CodeBlock size="sm"><CodeBlockContent wrap>{payloadText(attributes)}</CodeBlockContent></CodeBlock>
+                  {#if openedSteps[item.id]}
+                    <CodeBlock size="sm"><CodeBlockContent wrap>{payloadText(attributes)}</CodeBlockContent></CodeBlock>
+                  {/if}
                 </TraceCollapsibleContent>
               </TraceCollapsible>
             {:else}

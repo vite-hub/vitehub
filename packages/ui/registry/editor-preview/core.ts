@@ -2,7 +2,7 @@ import type { Editor, EditorEvents } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, Selection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import { prefersReducedMotion } from "@vite-hub/ui/motion";
+import { prefersReducedMotion } from "@vite-hub/ui/motion/core";
 
 export interface SourceBlock {
   node: ProseMirrorNode;
