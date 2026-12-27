@@ -55,7 +55,6 @@ export function sameActionFailure(own: FailedActionOutput | undefined, base: Fai
   return own.step === base.step && [...own.lines].every(line => base.lines.has(line));
 }
 
-// Pair each rule with a required fragment for finding candidate lines in the raw log.
 const infrastructureFailurePatterns = [
   [/received a shutdown/, /The runner has received a shutdown signal/],
   [/communication with/, /lost communication with the server/i],
@@ -72,7 +71,6 @@ const infrastructureFailurePatterns = [
   [/Unexpected HTTP response/, /^##\[error\]Error: Unexpected HTTP response: 5\d\d$/],
 ] as const;
 
-// Controls can interrupt any fragment. Check those lines and all Actions markers too.
 const candidateFragments = new Set(infrastructureFailurePatterns.map(([fragment]) => fragment.source));
 const candidatePattern = [String.raw`\x1b|\x9b`, ...candidateFragments, String.raw`##\[`].join("|");
 
