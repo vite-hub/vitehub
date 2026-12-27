@@ -117,3 +117,38 @@ describe.each([
     expect(await countExpired()).toBe(0)
   })
 })
+
+it("indexes expires_at and batches table setup and due sweeps on SQLite/D1", async () => {
+  const client = createClient({ url: ":memory:" })
+  let batchCalls = 0
+  const proxy = new Proxy(client, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop, target)
+      if (prop === "batch" && typeof value === "function") {
+        return (...args: unknown[]) => {
+          batchCalls++
+          return Reflect.apply(value, target, args)
+        }
+      }
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  })
+  const db = drizzleLibsql({ client: proxy })
+  const check = createDatabaseRateLimit(db)
+
+  expect((await check(request, "forms", { key: "a", ...policy }))[0]).toBeUndefined()
+  expect(batchCalls).toBe(2)
+
+  const plan = await db.all(sql`EXPLAIN QUERY PLAN DELETE FROM vitehub_rate_limit WHERE expires_at <= ${Date.now()}`)
+  expect(plan).toContainEqual(expect.objectContaining({ detail: expect.stringContaining("vitehub_rate_limit_expires_at") }))
+  client.close()
+})
+
+it("reports a missing batch count without repeating the upsert", async () => {
+  const all = vi.fn(async () => [])
+  const db = { all, batch: async () => [[], []], run: async () => [] }
+  const check = createDatabaseRateLimit(db)
+  const [error] = await check(request, "forms", { key: "a", ...policy })
+  expect(error).toMatchObject({ code: "DATABASE_D1_INVALID_RESPONSE" })
+  expect(all).toHaveBeenCalledTimes(2)
+})

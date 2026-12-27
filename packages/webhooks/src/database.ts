@@ -35,7 +35,10 @@ export const webhookDeliveries = sqliteTable("vitehub_webhook_deliveries", {
   sentAt: integer("sent_at"),
 }, table => [
   uniqueIndex("vitehub_webhook_deliveries_pending").on(table.webhook, table.key).where(sql`state = 'pending'`),
+  index("vitehub_webhook_deliveries_created").on(table.createdAt, table.id),
+  index("vitehub_webhook_deliveries_webhook_created").on(table.webhook, table.createdAt, table.id),
   index("vitehub_webhook_deliveries_webhook").on(table.webhook, table.createdAt),
+  index("vitehub_webhook_deliveries_webhook_state_created").on(table.webhook, table.state, table.createdAt),
   index("vitehub_webhook_deliveries_webhook_key").on(table.webhook, table.key, desc(table.createdAt)).where(sql`key IS NOT NULL`),
   index("vitehub_webhook_deliveries_state").on(table.state, table.dueAt),
   index("vitehub_webhook_deliveries_state_updated").on(table.state, table.updatedAt),
@@ -70,6 +73,7 @@ export const webhookEndpoints = sqliteTable("vitehub_webhook_endpoints", {
 }, table => [
   uniqueIndex("vitehub_webhook_endpoints_owner").on(table.owner, table.address),
   index("vitehub_webhook_endpoints_created").on(table.createdAt, table.id),
+  index("vitehub_webhook_endpoints_agent_disabled_created").on(table.agent, table.disabledAt, table.createdAt, table.id),
 ])
 
 /** The table of Webhooks, for `defineDatabase({ schema })` or a Database contribution. */
@@ -107,7 +111,10 @@ export { webhookEndpointsTableNames, webhooksTableNames } from "./table-names.ts
 export const webhooksTables: readonly string[] = [
   "CREATE TABLE IF NOT EXISTS `vitehub_webhook_deliveries` (`id` text PRIMARY KEY NOT NULL, `webhook` text NOT NULL, `owner` text, `key` text, `event` text NOT NULL, `body` text NOT NULL, `revision` integer NOT NULL, `count` integer NOT NULL, `state` text NOT NULL, `attempts` integer NOT NULL, `last_status` integer, `last_error` text, `due_at` integer NOT NULL, `created_at` integer NOT NULL, `updated_at` integer NOT NULL, `sent_at` integer)",
   "CREATE UNIQUE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_pending` ON `vitehub_webhook_deliveries` (`webhook`,`key`) WHERE state = 'pending'",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_created` ON `vitehub_webhook_deliveries` (`created_at`,`id`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_webhook_created` ON `vitehub_webhook_deliveries` (`webhook`,`created_at`,`id`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_webhook` ON `vitehub_webhook_deliveries` (`webhook`,`created_at`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_webhook_state_created` ON `vitehub_webhook_deliveries` (`webhook`,`state`,`created_at`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_webhook_key` ON `vitehub_webhook_deliveries` (`webhook`,`key`,`created_at` DESC) WHERE key IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_state` ON `vitehub_webhook_deliveries` (`state`,`due_at`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_state_updated` ON `vitehub_webhook_deliveries` (`state`,`updated_at`)",
@@ -116,6 +123,7 @@ export const webhooksTables: readonly string[] = [
   "CREATE TABLE IF NOT EXISTS `vitehub_webhook_endpoints` (`id` text PRIMARY KEY NOT NULL, `owner` text NOT NULL, `owner_name` text, `owner_email` text, `name` text NOT NULL, `address` text DEFAULT '' NOT NULL, `kind` text NOT NULL, `agent` text, `host` text, `sealed` text, `disabled_at` integer, `disabled_by` text, `created_at` integer NOT NULL, `updated_at` integer NOT NULL)",
   "CREATE UNIQUE INDEX IF NOT EXISTS `vitehub_webhook_endpoints_owner` ON `vitehub_webhook_endpoints` (`owner`,`address`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_endpoints_created` ON `vitehub_webhook_endpoints` (`created_at`,`id`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_endpoints_agent_disabled_created` ON `vitehub_webhook_endpoints` (`agent`,`disabled_at`,`created_at`,`id`)",
   "CREATE TABLE IF NOT EXISTS `vitehub_webhook_pairings` (`id` text PRIMARY KEY NOT NULL, `owner` text NOT NULL, `state` text NOT NULL, `agent` text, `host` text, `address` text, `sealed` text NOT NULL, `expires_at` integer NOT NULL, `created_at` integer NOT NULL)",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_pairings_owner` ON `vitehub_webhook_pairings` (`owner`)",
 ]
@@ -242,7 +250,7 @@ export interface WebhookDeliveryStore {
    * the delivery from history. Sent and cancelled deliveries expire at `sentBefore`, dead ones at `deadBefore`, and
    * `null` keeps that kind. Returns how many deliveries it pruned.
    */
-  prune: (options: { sentBefore: number | null, deadBefore: number | null, limit: number }) => Promise<number>
+  prune: (options: { sentBefore: number | null, deadBefore: number | null, limit: number, memberEndpoints?: boolean }) => Promise<number>
   /** The newest delivery of each member endpoint, by its `webhook` value `@<endpoint id>`. */
   memberResults: (webhooks: readonly string[]) => Promise<Map<string, MemberLastDelivery>>
 }
@@ -282,6 +290,7 @@ async function guarded<T>(action: string, run: () => Promise<T>): Promise<T> {
 export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => WebhooksDatabase)): WebhookDeliveryStore {
   const db = typeof database === "function" ? database : () => database
   const t = webhookDeliveries
+  let noLiveMemberRows = false
   const claimedWhere = (claim: WebhookDelivery) => and(eq(t.id, claim.id), eq(t.revision, claim.revision), eq(t.state, "sending"), eq(t.attempts, claim.attempts))
   const updatePending = (id: string, action: string, set: Partial<typeof t.$inferInsert>) => guarded(action, async () => {
     const [row] = await db().update(t).set(set).where(and(eq(t.id, id), eq(t.state, "pending"))).returning()
@@ -412,15 +421,30 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
     }),
     due: (id, now) => updatePending(id, "flush a delivery", { dueAt: now, updatedAt: now }),
     cancel: (id, now) => updatePending(id, "cancel a delivery", { state: "cancelled", updatedAt: now }),
-    prune: ({ sentBefore, deadBefore, limit }) => guarded("prune old deliveries", async () => {
+    prune: ({ sentBefore, deadBefore, limit, memberEndpoints = true }) => guarded("prune old deliveries", async () => {
       const claimedBefore = (state: "sent" | "dead", before: number | null) => before === null ? undefined : and(eq(t.state, state), lt(t.dueAt, before), lt(t.updatedAt, before))
       const sent = claimedBefore("sent", sentBefore)
       const dead = claimedBefore("dead", deadBefore)
       if (!sent && !dead) return 0
       const connection = db()
-      const keepResult = sql`${t.key} IS NOT NULL AND ${t.webhook} LIKE '@%'`
+      const memberWebhook = sql`${t.webhook} >= '@' AND ${t.webhook} < 'A'`
+      const keepResult = sql`${t.key} IS NOT NULL AND ${memberWebhook}`
       const live = sql`${t.body} <> ''`
-      const retained = sentBefore === null ? [] : await connection.update(t).set({ body: expiredBody }).where(inArray(t.id,
+      if (memberEndpoints) noLiveMemberRows = false
+      let runMemberRedact = sentBefore !== null
+      if (runMemberRedact && !memberEndpoints) {
+        if (noLiveMemberRows) {
+          runMemberRedact = false
+        }
+        else {
+          const existing = await connection.select({ id: t.id }).from(t).where(and(memberWebhook, live)).limit(1)
+          if (existing.length === 0) {
+            noLiveMemberRows = true
+            runMemberRedact = false
+          }
+        }
+      }
+      const retained = !runMemberRedact ? [] : await connection.update(t).set({ body: expiredBody }).where(inArray(t.id,
         connection.select({ id: t.id }).from(t).where(and(sent, live, keepResult)).limit(limit),
       )).returning({ id: t.id })
       if (retained.length === limit) return limit
@@ -498,6 +522,8 @@ export interface ListMemberEndpointsOptions {
   owner?: string
   /** Only the endpoints of this agent. */
   agent?: string
+  /** Only enabled endpoints (`disabled_at IS NULL`). */
+  enabledOnly?: boolean
   limit?: number
   after?: { createdAt: number, id: string }
 }
@@ -590,7 +616,12 @@ export function createDrizzleWebhookEndpointStore(database: WebhooksDatabase | (
     list: (options = {}) => guarded("list the member endpoints", async () => {
       const { after } = options
       const afterRow = after && or(gt(t.createdAt, after.createdAt), and(eq(t.createdAt, after.createdAt), gt(t.id, after.id)))
-      const where = and(afterRow, options.owner === undefined ? undefined : eq(t.owner, options.owner), options.agent === undefined ? undefined : eq(t.agent, options.agent))
+      const where = and(
+        afterRow,
+        options.owner === undefined ? undefined : eq(t.owner, options.owner),
+        options.agent === undefined ? undefined : eq(t.agent, options.agent),
+        options.enabledOnly ? isNull(t.disabledAt) : undefined,
+      )
       return await db().select().from(t).where(where).orderBy(asc(t.createdAt), asc(t.id)).limit(clampLimit(options.limit, 500))
     }),
     disable: (id, now, by) => guarded("disable a member endpoint", async () => {

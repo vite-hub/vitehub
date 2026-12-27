@@ -3,7 +3,7 @@
   "dialect": "sqlite",
   "id": "02826157-bcd2-4d4a-8beb-dd50625a25a7",
   "prevIds": [
-    "fc53cc85-980f-4820-a0c7-75e8ecf345ae"
+    "a47dc7ca-eb0c-41df-89c2-46a5db9e25e8"
   ],
   "ddl": [
     {
@@ -3856,6 +3856,36 @@
     },
     {
       "table": "console_comment_threads",
+      "name": "console_comment_threads_scope_subject_updated",
+      "columns": [
+        {
+          "value": "scope",
+          "isExpression": false
+        },
+        {
+          "value": "subject_kind",
+          "isExpression": false
+        },
+        {
+          "value": "subject_id",
+          "isExpression": false
+        },
+        {
+          "value": "updated_at",
+          "isExpression": false
+        },
+        {
+          "value": "id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "console_comment_threads",
       "name": "console_comment_threads_author_updated",
       "columns": [
         {
@@ -4618,6 +4648,36 @@
       "table": "vitehub_comment_threads",
       "name": "vitehub_comment_threads_subject_updated",
       "columns": [
+        {
+          "value": "subject_kind",
+          "isExpression": false
+        },
+        {
+          "value": "subject_id",
+          "isExpression": false
+        },
+        {
+          "value": "updated_at",
+          "isExpression": false
+        },
+        {
+          "value": "id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "entityType": "indexes"
+    },
+    {
+      "table": "vitehub_comment_threads",
+      "name": "vitehub_comment_threads_scope_subject_updated",
+      "columns": [
+        {
+          "value": "scope",
+          "isExpression": false
+        },
         {
           "value": "subject_kind",
           "isExpression": false

@@ -415,6 +415,18 @@ it("uses composite indexes without temporary sorting on hot SQLite list, user, a
   expect(subjectPlan.join(" | ")).toContain("vitehub_comment_threads_subject_updated")
   expect(subjectPlan.join(" | ")).not.toContain("TEMP B-TREE")
 
+  const scopeSubjectPlan = plan("SELECT * FROM vitehub_comment_threads WHERE scope = ? AND subject_kind = ? AND subject_id = ? ORDER BY updated_at DESC, id DESC LIMIT 50", "tenant-a", "page", "/")
+  expect(scopeSubjectPlan.join(" | ")).toContain("vitehub_comment_threads_scope_subject_updated")
+  expect(scopeSubjectPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+  const scopedAuthorsPlan = plan("SELECT m.created_at, m.id, m.author_id, m.thread_id FROM vitehub_comment_messages m INNER JOIN vitehub_comment_threads t ON t.id = m.thread_id WHERE instr(lower(coalesce(m.author_name, m.author_id)), ?) > 0 AND t.scope = ? AND m.author_id NOT LIKE 'guest:%' ORDER BY m.created_at DESC, m.id DESC LIMIT 200", "ada", "tenant-a")
+  expect(scopedAuthorsPlan.join(" | ")).not.toContain("SCAN vitehub_comment_messages")
+  expect(scopedAuthorsPlan.join(" | ")).toContain("vitehub_comment_messages_thread")
+
+  const scopedAttachmentPlan = plan("SELECT m.id, m.thread_id, m.attachments FROM vitehub_comment_messages m INNER JOIN vitehub_comment_threads t ON t.id = m.thread_id WHERE instr(m.attachments, ?) > 0 AND t.scope = ? ORDER BY m.id ASC LIMIT 200", '"att/shot.png"', "tenant-a")
+  expect(scopedAttachmentPlan.join(" | ")).not.toContain("SCAN vitehub_comment_messages")
+  expect(scopedAttachmentPlan.join(" | ")).toContain("vitehub_comment_messages_thread")
+
   const minePlan = plan("SELECT * FROM vitehub_comment_threads WHERE author_id IN (?) ORDER BY updated_at DESC, id DESC LIMIT 50", "ada")
   expect(minePlan.join(" | ")).toContain("vitehub_comment_threads_author_updated")
   expect(minePlan.join(" | ")).not.toContain("TEMP B-TREE")
@@ -428,4 +440,62 @@ it("uses composite indexes without temporary sorting on hot SQLite list, user, a
 
   const deleteThreadsPlan = plan("SELECT id FROM vitehub_comment_threads WHERE author_id = ? AND (author_name IS NOT NULL OR author_image IS NOT NULL)", "ada")
   expect(deleteThreadsPlan.join(" | ")).toContain("vitehub_comment_threads_author_updated")
+})
+
+it("pushes tenant scope into SQL for knownUsers, knownUsersByIds, and getByAttachment without hydrating other tenants", async () => {
+  const { calls, store } = await countedStore()
+  const key = "comments/shared/diagram.png"
+  const ownedThread = await store.createThread({
+    ...thread("Owned note"),
+    id: "m-zzz-owned",
+    scope: "tenant-a",
+    author: { id: "ada", name: "Ada Tenant A" },
+    attachments: [key],
+  })
+  await store.addMessage(ownedThread.id, { ...message("Reply from Grace", { id: "grace", name: "Grace Tenant A" }), id: "m-zzz-reply" })
+
+  for (let index = 0; index < 205; index++) {
+    await store.createThread({
+      ...thread(`Other ${index}`),
+      id: `m-aaa-${String(index).padStart(3, "0")}`,
+      scope: "tenant-b",
+      author: { id: index === 0 ? "ada" : `other-${index}`, name: `Ada Other ${index}` },
+      attachments: [key],
+    })
+  }
+
+  const tenantA = tenantCommentsStore(store, { tenant: "tenant-a", scope: "site" })
+
+  const checkedUsers: string[] = []
+  calls.count = 0
+  const foundUsers = await tenantA.knownUsers("ada", 5, async (found) => {
+    checkedUsers.push(found.id)
+    return true
+  })
+  expect(foundUsers).toEqual([{ id: "ada", name: "Ada Tenant A" }])
+  expect(checkedUsers).toEqual([ownedThread.id])
+  expect(calls.count).toBe(2)
+
+  checkedUsers.length = 0
+  calls.count = 0
+  const foundByIds = await tenantA.knownUsersByIds(["ada", "grace", "other-1"], async (found) => {
+    checkedUsers.push(found.id)
+    return true
+  })
+  expect(foundByIds).toEqual([{ id: "grace", name: "Grace Tenant A" }, { id: "ada", name: "Ada Tenant A" }])
+  expect(checkedUsers).toEqual([ownedThread.id])
+  expect(calls.count).toBe(2)
+
+  calls.count = 0
+  const attachmentPage = await tenantA.getByAttachment(key)
+  expect(attachmentPage.threads.map(entry => ({ id: entry.id, scope: entry.scope }))).toEqual([{ id: ownedThread.id, scope: "site" }])
+  expect(attachmentPage.cursor).toBeUndefined()
+  expect(calls.count).toBe(2)
+
+  expect(await store.knownUsers("ada", 5, async () => true, "tenant-a")).toEqual([{ id: "ada", name: "Ada Tenant A" }])
+  expect(await store.knownUsersByIds(["ada", "other-1"], async () => true, "tenant-a")).toEqual([{ id: "ada", name: "Ada Tenant A" }])
+  expect((await store.getByAttachment(key, undefined, "tenant-a")).threads.map(entry => entry.id)).toEqual([ownedThread.id])
+  expect(await tenantA.knownUsers("ada", 5, async () => true, "other-scope")).toEqual([])
+  expect(await tenantA.knownUsersByIds(["ada"], async () => true, "other-scope")).toEqual([])
+  expect(await tenantA.getByAttachment(key, undefined, "other-scope")).toEqual({ threads: [] })
 })

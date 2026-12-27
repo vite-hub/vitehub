@@ -579,6 +579,32 @@ describe("hubEmail", () => {
     expect(bundler).toHaveBeenCalledTimes(2)
   })
 
+  it("bundles the shared Markdown runtime once across materialized Markdown templates", async () => {
+    const root = await emailProject({
+      "server/emails/welcome.md": "---\nsubject: Welcome {{ data.name }}\n---\n\nHello **{{ data.name }}**",
+      "server/emails/invoice.md": "---\nsubject: Invoice {{ data.id }}\n---\n\nAmount: {{ data.amount }}",
+      "server/emails/nested/receipt.md": "Receipt for {{ data.item }}",
+    })
+    const bundler = vi.spyOn(rolldown, "bundleEsmEntry")
+    onTestFinished(() => bundler.mockRestore())
+
+    const paths = await hubEmail({ driver: "log" }).api.prepareTypes({ materialize: true, projectRoot: root })
+
+    expect(bundler).toHaveBeenCalledTimes(1)
+    expect(await readText(root, ".vitehub", "email", "templates", "welcome.mjs")).toContain("./_markdown.mjs")
+    expect(await readText(root, ".vitehub", "email", "templates", "invoice.mjs")).toContain("./_markdown.mjs")
+    expect(await readText(root, ".vitehub", "email", "templates", "nested~2Freceipt.mjs")).toContain("./_markdown.mjs")
+    await expect(stat(join(root, ".vitehub", "email", "templates", "_markdown.mjs"))).resolves.toMatchObject({ size: expect.any(Number) })
+
+    const welcome = await import(pathToFileURL(paths.welcome!).href) as { default: (data: { name: string }) => Promise<{ subject?: string, html: string, text: string }> }
+    const invoice = await import(pathToFileURL(paths.invoice!).href) as { default: (data: { id: string, amount: string }) => Promise<{ subject?: string, html: string, text: string }> }
+    const receipt = await import(pathToFileURL(paths["nested/receipt"]!).href) as { default: (data: { item: string }) => Promise<{ subject?: string, html: string, text: string }> }
+
+    await expect(welcome.default({ name: "Ada" })).resolves.toEqual({ subject: "Welcome Ada", html: "<p>Hello <strong>Ada</strong></p>", text: "Hello **Ada**" })
+    await expect(invoice.default({ id: "42", amount: "$10" })).resolves.toEqual({ subject: "Invoice 42", html: "<p>Amount: $10</p>", text: "Amount: $10" })
+    await expect(receipt.default({ item: "Book" })).resolves.toEqual({ html: "<p>Receipt for Book</p>", text: "Receipt for Book" })
+  })
+
   it("discovers every configured Email server directory", async () => {
     const root = await emailProject({
       "layers/first/server/emails/first.md": "First",
