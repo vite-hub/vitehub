@@ -72,7 +72,7 @@ function metadataValue(value: unknown, seen: WeakSet<object>): unknown {
 
 function metadataAttributeValue(key: string, value: unknown, seen: WeakSet<object>): unknown {
   if (!errorMessageKeys.has(key) || typeof value !== "string") return metadataValue(value, seen)
-  const prefix = value.length > errorMessageLimit ? structuredClone(value.slice(0, errorMessageLimit + 1)) : value
+  const prefix = value.length > errorMessageLimit ? structuredClone({ text: value.slice(0, errorMessageLimit + 1) }).text : value
   for (let newline = prefix.indexOf("\n"); newline >= 0; newline = prefix.indexOf("\n", newline + 1)) {
     let start = newline + 1
     while (value[start] === " " || value[start] === "\t") start++

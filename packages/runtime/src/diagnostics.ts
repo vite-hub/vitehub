@@ -117,7 +117,7 @@ function boundedString(value: unknown, state: ErrorNormalizationState): string |
   const suffix = `… [${value.length - maximum} chars omitted]`
   const bounded = maximum > suffix.length ? `${value.slice(0, maximum - suffix.length)}${suffix}` : value.slice(0, maximum)
   state.remainingStringLength -= bounded.length
-  return structuredClone(bounded)
+  return structuredClone({ text: bounded }).text
 }
 
 function safeString(value: unknown): string {
