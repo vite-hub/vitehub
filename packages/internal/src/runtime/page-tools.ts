@@ -579,7 +579,12 @@ function transformedPageHeaders(response: Response, personal: boolean, etag?: st
   const headers = new Headers(response.headers)
   for (const name of pageBodyHeaders) headers.delete(name)
   if (personal) headers.set("cache-control", "private, no-store")
-  if (etag) headers.set("etag", etag)
+  if (etag) {
+    headers.set("etag", etag)
+    const vary = headers.get("vary")
+    if (!vary) headers.set("vary", "Accept-Encoding")
+    else if (!/(?:^|,)\s*(?:\*|accept-encoding)\s*(?:,|$)/i.test(vary)) headers.append("vary", "Accept-Encoding")
+  }
   return headers
 }
 

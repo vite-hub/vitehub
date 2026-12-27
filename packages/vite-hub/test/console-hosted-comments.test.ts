@@ -348,7 +348,7 @@ describe("the Hosted Comments pill of an app without Comments", () => {
   it("short-circuits 304 before @vite-hub/compress with zero compression or HTML transform work", async () => {
     const largePage = `<!doctype html><html><body>${"<p>Alioli</p>".repeat(500)}</body></html>`
     const h3 = new H3()
-    h3.get("/", () => html(largePage, { "etag": '"large-v1"', "cache-control": "public, max-age=60", "vary": "Accept-Encoding" }))
+    h3.get("/", () => html(largePage, { "etag": '"large-v1"', "cache-control": "public, max-age=60" }))
     const nitroApp = { h3, fetch: (request: Request) => h3.fetch(request) }
     viteHubConsoleHostedComments(nitroApp)
     const compressor = createCompressor()
@@ -358,6 +358,7 @@ describe("the Hosted Comments pill of an app without Comments", () => {
     const etag = cold.response.headers.get("etag")
     expect(cold.response.status).toBe(200)
     expect(cold.decision).toBe("br")
+    expect(cold.response.headers.get("vary")).toBe("Accept-Encoding")
     expect(etag).toMatch(/^W\/"vh-/)
 
     const pipeSpy = vi.spyOn(ReadableStream.prototype, "pipeThrough")
