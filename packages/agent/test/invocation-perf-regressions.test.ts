@@ -126,6 +126,17 @@ describe("batch observation updates, atomic terminal release, and deferredDataba
       expect(await store.getClaimToken("non-term")).toBeDefined()
       await store.update("non-term", { releaseClaim: true, status: "completed", timestamp: ts }, "owner-1")
       expect(await store.getClaimToken("non-term")).toBeUndefined()
+
+      await store.create(makeInvocation("retry"))
+      expect(await store.claim("retry", "owner-2", 60_000)).toBe(true)
+      const [failed, reopened] = await Promise.all([
+        store.update("retry", { releaseClaim: true, status: "failed", timestamp: ts }, "owner-2"),
+        store.update("retry", { reopen: true, timestamp: ts }, "owner-2"),
+      ])
+      expect(failed?.status).toBe("failed")
+      expect(reopened).toBeUndefined()
+      expect((await store.get("retry"))?.status).toBe("failed")
+      expect(await store.getClaimToken("retry")).toBeUndefined()
     }
     finally {
       raw.close()

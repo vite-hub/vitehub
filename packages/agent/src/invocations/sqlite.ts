@@ -386,18 +386,20 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
           serialized: serializedAdded,
         }
         let updated = record
+        let releaseClaim = false
         const results = inputs.map((input) => {
+          if (releaseClaim) return undefined
           try {
             updated = applyAgentInvocationStoreUpdateWithBudget(updated, input, budgetState)
+            releaseClaim = claimId !== undefined && input.releaseClaim === true && terminalStatus(updated.status)
             return updated
           }
           catch (error) {
             return error instanceof Error ? error : new Error(String(error))
           }
         })
-        const releaseClaim = claimId !== undefined && results.some((result, index) => !(result instanceof Error) && inputs[index]!.releaseClaim && terminalStatus(result.status))
         if (updated === record) {
-          if (releaseClaim) {
+          if (releaseClaim && claimId !== undefined) {
             await transaction.execute({
               args: [id, claimId],
               sql: `DELETE FROM ${table}_claims WHERE id = ? AND claim_id = ?`,
@@ -444,7 +446,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
             }
           }
         }
-        if (terminal && releaseClaim) {
+        if (releaseClaim && claimId !== undefined) {
           await transaction.execute({
             args: [id, claimId],
             sql: `DELETE FROM ${table}_claims WHERE id = ? AND claim_id = ?`,
