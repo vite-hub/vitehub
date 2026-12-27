@@ -1,8 +1,9 @@
 /*
  * Runs Daemons on Cloudflare. One SQLite Durable Object `ViteHubDaemon` holds one Daemon and runs it with the Node
- * host and a Lease in memory, because the object is the only holder. The record and the state stay in Durable Object
- * storage. The Worker calls `ensure()` once per isolate, and an alarm starts `run()` again after a deploy or an
- * eviction. Cloudflare stops an object with no warning, so `onStop()` runs only on `restart()`.
+ * host and a Lease in memory, because the object is the only holder. Metadata (`meta`) and the JSON state (`state`)
+ * are stored separately and cached in Durable Object memory so heartbeats never read or rewrite the state blob.
+ * The Worker calls `ensure()` once per isolate, and an alarm starts `run()` again after a deploy or an eviction.
+ * Cloudflare stops an object with no warning, so `onStop()` runs only on `restart()`.
  */
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { isRecord } from "@vite-hub/internal/object"
@@ -10,7 +11,7 @@ import { createMemoryLeaseStore } from "@vite-hub/runtime"
 
 import { daemonErrors } from "./errors.ts"
 import { daemonTiming, installDaemonHost, startDaemonHost } from "./runtime.ts"
-import { applyDaemonPatch, parseDaemonRecord } from "./store.ts"
+import { applyDaemonMetadataPatch, parseDaemonRecord } from "./store.ts"
 
 import type { DaemonDefinition } from "./index.ts"
 import type { DaemonHost, DaemonTiming } from "./runtime.ts"
@@ -31,6 +32,7 @@ export interface DaemonObjectState {
   storage: {
     get(key: string): Promise<unknown>
     put(key: string, value: unknown): Promise<void>
+    delete?(key: string): Promise<boolean>
     getAlarm(): Promise<number | null>
     setAlarm(time: number): Promise<void>
   }
@@ -45,6 +47,7 @@ export interface DaemonObject {
   /** Aborts `signal`, runs the `onStop()` callbacks, and starts `run()` again. */
   restart(name: string): Promise<"now" | "requested">
   read(): Promise<DaemonRecord | undefined>
+  readMetadata?(): Promise<Omit<DaemonRecord, "state"> | undefined>
 }
 
 export interface DaemonObjectOptions {
@@ -54,16 +57,111 @@ export interface DaemonObjectOptions {
   alarmMs?: number
 }
 
+function hasMetadataFields(patch: Record<string, unknown>): boolean {
+  for (const [key, value] of Object.entries(patch)) {
+    if (key !== "state" && value !== undefined) return true
+  }
+  return false
+}
+
 function createObjectStore(storage: DaemonObjectState["storage"]): DaemonStore {
   let queue: Promise<void> = Promise.resolve()
-  const read = async () => parseDaemonRecord(await storage.get("record"))
+  let metaLoaded = false
+  let cachedMeta: Omit<DaemonRecord, "state"> | undefined
+  let stateLoaded = false
+  let cachedState: string | undefined
+
+  async function loadMeta(): Promise<Omit<DaemonRecord, "state"> | undefined> {
+    if (metaLoaded) return cachedMeta
+    const rawMeta = await storage.get("meta")
+    if (rawMeta !== undefined) {
+      const parsed = parseDaemonRecord(rawMeta)
+      if (parsed) {
+        const { state, ...meta } = parsed
+        cachedMeta = meta
+        if (state !== undefined) {
+          cachedState = state
+          stateLoaded = true
+        }
+      }
+      metaLoaded = true
+      return cachedMeta
+    }
+    const rawLegacy = await storage.get("record")
+    if (rawLegacy !== undefined) {
+      const parsed = parseDaemonRecord(rawLegacy)
+      if (parsed) {
+        const { state, ...meta } = parsed
+        cachedMeta = meta
+        cachedState = state
+        stateLoaded = true
+      }
+    }
+    metaLoaded = true
+    return cachedMeta
+  }
+
+  async function loadState(): Promise<string | undefined> {
+    if (stateLoaded) return cachedState
+    if (!metaLoaded) await loadMeta()
+    if (stateLoaded) return cachedState
+    const raw = await storage.get("state")
+    cachedState = typeof raw === "string" ? raw : undefined
+    stateLoaded = true
+    return cachedState
+  }
+
+  async function readMetadata(): Promise<Omit<DaemonRecord, "state"> | undefined> {
+    const meta = await loadMeta()
+    return meta ? { ...meta } : undefined
+  }
+
+  async function read(): Promise<DaemonRecord | undefined> {
+    const meta = await loadMeta()
+    if (!meta) return undefined
+    const state = await loadState()
+    return state === undefined ? { ...meta } : { ...meta, state }
+  }
+
   return {
     read,
+    readMetadata,
     write(_name, patch) {
       queue = queue.catch(() => undefined).then(async () => {
-        await storage.put("record", applyDaemonPatch(await read(), patch))
+        const meta = await loadMeta()
+        const writesMeta = hasMetadataFields(patch) || meta === undefined
+        const writesState = patch.state !== undefined
+        if (writesState) {
+          if (patch.state === null) {
+            cachedState = undefined
+            stateLoaded = true
+            if (storage.delete) await storage.delete("state")
+            else await storage.put("state", null)
+          }
+          else {
+            cachedState = patch.state
+            stateLoaded = true
+            await storage.put("state", patch.state)
+          }
+        }
+        if (writesMeta) {
+          const nextMeta = applyDaemonMetadataPatch(meta, patch)
+          cachedMeta = nextMeta
+          await storage.put("meta", nextMeta)
+        }
       })
       return queue
+    },
+    heartbeat(_name, heartbeatAt) {
+      const result = queue.catch(() => undefined).then(async () => {
+        const meta = await loadMeta()
+        const nextMeta = applyDaemonMetadataPatch(meta, { heartbeatAt })
+        cachedMeta = nextMeta
+        await storage.put("meta", nextMeta)
+        return { written: true, restartRequestedAt: nextMeta.restartRequestedAt }
+      })
+      queue = result.then(() => undefined, () => undefined)
+      return result
     },
   }
 }
@@ -76,6 +174,7 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
   const alarmMs = options.alarmMs ?? daemonAlarmMs
   const store = createObjectStore(state.storage)
   let host: DaemonHost | undefined
+  let cachedName: string | undefined
 
   function findDefinition(name: string) {
     return Object.hasOwn(options.daemons, name) ? options.daemons[name] : undefined
@@ -89,7 +188,10 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
     if (host) return host
     const definition = findDefinition(name)
     if (!definition) throw daemonErrors.DAEMON_NOT_FOUND({ name })
-    await state.storage.put("name", name)
+    if (cachedName !== name) {
+      await state.storage.put("name", name)
+      cachedName = name
+    }
     host = runWithActiveCloudflareEnv(env, () => startDaemonHost({ name, definition, store, leases: createMemoryLeaseStore(), owner: state.id.toString(), timing: options.timing }))
     return host
   }
@@ -101,8 +203,9 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
       if (await state.storage.getAlarm() === null) await state.storage.setAlarm(Date.now() + alarmMs)
     },
     async alarm() {
-      const name = await state.storage.get("name")
+      const name = cachedName ?? await state.storage.get("name")
       if (typeof name !== "string") return
+      cachedName = name
       const definition = findDefinition(name)
       if (!definition || !await runs(definition)) return
       await start(name)
@@ -113,6 +216,7 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
       return await runWithActiveCloudflareEnv(env, () => current.restart())
     },
     read: () => store.read(""),
+    readMetadata: () => store.readMetadata!(""),
   }
 }
 
@@ -146,6 +250,10 @@ export function createDaemonObjectClass(Base: DurableObjectBase, options: Daemon
 
     read() {
       return this.#daemon.read()
+    }
+
+    readMetadata() {
+      return this.#daemon.readMetadata!()
     }
   }
 }
@@ -185,6 +293,11 @@ export function startCloudflareDaemons(options: StartCloudflareDaemonsOptions): 
       read: async () => {
         await checks.get(name)
         return await stub(name).read()
+      },
+      readMetadata: async () => {
+        await checks.get(name)
+        const current = stub(name)
+        return current.readMetadata ? await current.readMetadata() : await current.read()
       },
       heartbeatMs: daemonTiming.heartbeatMs,
       gracefulStop: false,

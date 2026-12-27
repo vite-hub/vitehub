@@ -395,6 +395,7 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
       await transaction`select pg_advisory_xact_lock(${postgresSetupLock})`
       await transaction`create table if not exists vitehub_realtime_rooms (namespace text not null, room_key text not null, epoch text not null, digest text, state bytea not null, pending boolean not null default false, updated_at timestamptz not null default now(), primary key (namespace, room_key))`
       await transaction`create table if not exists vitehub_realtime_messages (id bigserial primary key, payload bytea not null, created_at timestamptz not null default now())`
+      await transaction`create index if not exists vitehub_realtime_messages_created_at_idx on vitehub_realtime_messages (created_at)`
     })
   }
   catch (error) {
@@ -404,6 +405,8 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
   }
   const base = createBusBase()
   let published = 0
+  let cleaning: Promise<unknown> | undefined
+  let closed = false
   let listening: { unlisten(): Promise<void> } | undefined
   const send = createSendQueue()
   const locked = createLimit(postgresLockedSaves)
@@ -435,14 +438,20 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
       }
       const [row] = await sql`insert into vitehub_realtime_messages (payload) values (${payload}) returning id`
       await sql`select pg_notify(${channel}, ${`r${String(row?.id)}`})`
-      if (++published % 100 === 1) {
-        await sql`delete from vitehub_realtime_messages where created_at < now() - make_interval(secs => ${postgresMessageRetentionSeconds})`
+      if (++published % 100 === 1 && !cleaning && !closed) {
+        cleaning = sql`delete from vitehub_realtime_messages where created_at < now() - make_interval(secs => ${postgresMessageRetentionSeconds})`
+          .catch(() => undefined)
+          .finally(() => { cleaning = undefined })
       }
     }),
     subscribe: (listener, resubscribed) => delivery.subscribe(listener, resubscribed),
     async readRoom(room) {
       const [row] = await sql`select epoch, digest, state, pending from vitehub_realtime_rooms where namespace = ${namespace} and room_key = ${room}`
       return toRecord(row)
+    },
+    async readRoomEpoch(room) {
+      const [row] = await sql`select epoch from vitehub_realtime_rooms where namespace = ${namespace} and room_key = ${room}`
+      return typeof row?.epoch === "string" ? row.epoch : undefined
     },
     async writeRoom(room, record, ifEpoch) {
       const state = Buffer.from(record.state)
@@ -459,8 +468,10 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
       return result.value
     }),
     close: () => base.close(async () => {
+      closed = true
       delivery.stop()
       await listening?.unlisten().catch(() => {})
+      await cleaning
       await end()
     }),
   }
@@ -514,7 +525,6 @@ export async function createRedisRealtimeBus(url: string, options: { namespace?:
     throw error
   }
   const base = createBusBase()
-  const send = createSendQueue()
   const delivery = createDelivery(base.instance, async raw => typeof raw === "string" ? undefined : raw, async (resubscribed) => {
     subscriber.on("messageBuffer", (_channel: Buffer, message: Buffer) => delivery.push(Uint8Array.from(message)))
     await subscriber.subscribe(redisChannel)
@@ -525,9 +535,9 @@ export async function createRedisRealtimeBus(url: string, options: { namespace?:
     authority: "redis",
     instance: base.instance,
     onClose: base.onClose,
-    publish: message => send(async () => {
+    async publish(message) {
       await client.publish(redisChannel, Buffer.from(encodeRealtimeBusMessage({ ...message, instance: base.instance })))
-    }),
+    },
     subscribe: (listener, resubscribed) => delivery.subscribe(listener, resubscribed),
     async readRoom(room) {
       const fields = await client.hgetallBuffer(`${redisRoomPrefix}${room}`)
@@ -538,6 +548,10 @@ export async function createRedisRealtimeBus(url: string, options: { namespace?:
         state: Uint8Array.from(fields.state),
         pending: fields.pending?.toString() === "1",
       }
+    },
+    async readRoomEpoch(room) {
+      const epoch = await client.hget(`${redisRoomPrefix}${room}`, "epoch")
+      return epoch ?? undefined
     },
     async writeRoom(room, record, ifEpoch) {
       const written = await client.eval(
