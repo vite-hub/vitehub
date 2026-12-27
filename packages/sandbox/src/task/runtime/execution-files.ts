@@ -1,4 +1,5 @@
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
+import { shellQuote } from "@vite-hub/internal/shell-quote"
 import { dirname } from 'pathe'
 
 import type { SandboxTaskDefinitionBundle } from '../module-types'
@@ -53,6 +54,7 @@ function normalizeSandboxTaskBundlePath(path: string) {
 
 const fileStagingConcurrency = 16
 const chmodBatchSize = 256
+const maxQuotedChmodPathBytes = 64 * 1024
 
 export async function writeSandboxTaskDefinitionBundle(sandbox: TaskSandbox, baseDir: string, bundle: SandboxTaskDefinitionBundle, signal?: AbortSignal) {
   const files = Object.entries({
@@ -91,8 +93,18 @@ export async function writeSandboxTaskDefinitionBundle(sandbox: TaskSandbox, bas
   }
   const chmodBatches: Array<{ args: string[] }> = []
   for (const [octal, paths] of modeGroups) {
-    for (let offset = 0; offset < paths.length; offset += chmodBatchSize) {
-      const batch = paths.slice(offset, offset + chmodBatchSize)
+    let offset = 0
+    while (offset < paths.length) {
+      const batch: string[] = []
+      let bytes = 0
+      while (offset < paths.length && batch.length < chmodBatchSize) {
+        const path = paths[offset]!
+        const size = Buffer.byteLength(shellQuote(path)) + 1
+        if (batch.length && bytes + size > maxQuotedChmodPathBytes) break
+        batch.push(path)
+        bytes += size
+        offset++
+      }
       chmodBatches.push({
         args: batch.length === 1 && !batch[0]!.startsWith('-') ? [octal, batch[0]!] : [octal, '--', ...batch],
       })

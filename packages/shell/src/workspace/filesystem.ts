@@ -317,6 +317,9 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     if (!from || to.startsWith(`${from}/`)) {
       throw shellErrorDiagnostics.SHELL_R0022({ message: `[vitehub] Cannot move Workspace path "${src}" into itself, "${dest}".` })
     }
+    if (!to || from.startsWith(`${to}/`)) {
+      throw shellErrorDiagnostics.SHELL_R0022({ message: `[vitehub] Cannot move Workspace path "${src}" onto its ancestor "${dest}".` })
+    }
     let copied: string[]
     try {
       copied = await copyWorkspacePath(workspace, from, to, this.#missingDirectory(dest))

@@ -1,3 +1,4 @@
+import { shellQuote } from '@vite-hub/internal/shell-quote'
 import { describe, expect, it } from 'vitest'
 
 import { resolveSandboxTaskModulePath, writeSandboxTaskDefinitionBundle } from '../../src/task/runtime/execution-files.ts'
@@ -107,5 +108,30 @@ describe('sandbox task execution file paths', () => {
     expect(chmods.find(args => args[0] === '755')?.[1]).toBe('--')
     expect(chmods.find(args => args[0] === '644')).toHaveLength(27)
     expect(chmods.find(args => args[0] === '644')?.[1]).toBe('--')
+  })
+
+  it('splits chmod commands by quoted byte length', async () => {
+    const { sandbox } = createSandbox()
+    const paths = Array.from({ length: 200 }, (_, i) => `${"é'".repeat(75)}/${"ø".repeat(100)}/file-${i}`)
+    const batches: string[][] = []
+    await writeSandboxTaskDefinitionBundle({
+      ...sandbox,
+      exec: async (_command, args = []) => {
+        batches.push([...args])
+        return { code: 0, ok: true, stderr: '', stdout: '' }
+      },
+    }, '/tmp/bundle', {
+      entry: paths[0]!,
+      modules: {},
+      project: {
+        digest: 'long-paths',
+        files: Object.fromEntries(paths.map(path => [path, { contents: '', encoding: 'base64', mode: 0o755 }])),
+        install: { args: ['install'], command: 'npm', cwd: '.' },
+        packagePath: '.',
+      },
+    })
+    for (const args of batches)
+      expect(Buffer.byteLength(args.map(shellQuote).join(' '))).toBeLessThan(128 * 1024)
+    expect(batches.flat().filter(arg => arg.startsWith('/'))).toEqual(paths.map(path => `/tmp/bundle/${path}`))
   })
 })

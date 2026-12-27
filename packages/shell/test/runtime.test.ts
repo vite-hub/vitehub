@@ -995,7 +995,10 @@ describe("@vite-hub/shell just-bash runtime", () => {
     await fs.cp("/workspace/nested", "/workspace/copied-tree", { recursive: true })
     await fs.mv("/workspace/copied-tree", "/workspace/moved-tree")
     await fs.rm("/workspace/nested", { recursive: true })
-    await fs.mv("/workspace/ancestor/b", "/workspace/ancestor")
+    await expect(fs.mv("/workspace/ancestor/b", "/workspace/ancestor")).rejects.toThrow("ancestor")
+    expect(await fs.readFile("/workspace/ancestor/b/b/file.txt")).toBe("overlap")
+    expect(fs.getAllPaths()).toContain("/workspace/ancestor/b/b/file.txt")
+    expect(fs.getAllPaths()).not.toContain("/workspace/ancestor/b/file.txt")
     const fullScans = listSpy.mock.calls.filter(([path, options]) => path === "" && options?.recursive === true)
     expect(fullScans).toHaveLength(0)
 
