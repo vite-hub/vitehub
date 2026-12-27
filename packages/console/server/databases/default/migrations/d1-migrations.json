@@ -17,5 +17,6 @@
   "20261216124616_member_write_every_app": "0015_member_write_every_app.sql",
   "20261218065819_trash": "0016_trash.sql",
   "20261227041500_site_grants_and_comment_indexes": "0017_site_grants_and_comment_indexes.sql",
-  "20261227052000_console_indexes": "0018_console_indexes.sql"
+  "20261227052000_console_indexes": "0018_console_indexes.sql",
+  "20261227084500_console_auth_and_site_access_indexes": "0019_console_auth_and_site_access_indexes.sql"
 }

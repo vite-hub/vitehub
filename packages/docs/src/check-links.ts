@@ -7,6 +7,13 @@ import { ELEMENT_NODE, parse, walkSync } from "ultrahtml";
 import { docsErrorDiagnostics } from "./error-diagnostics.ts";
 import type { Diagnostic } from "nostics";
 
+/** Pre-parsed ids, links, and base href of one built HTML document. */
+export interface DocsLinkDocument {
+  ids: Set<string>;
+  links: string[];
+  base: string | undefined;
+}
+
 export interface DocsLinkCheckOptions {
   dir: string;
   siteUrl: string;
@@ -20,6 +27,8 @@ export interface DocsLinkCheckOptions {
   isRuntimePath?: (pathname: string) => boolean;
   /** Application redirects that the route rules cannot describe, such as legacy host redirects. */
   redirect?: (url: URL) => string | undefined;
+  /** Pre-parsed HTML documents keyed by absolute output file path, reused from prerender auditing. */
+  parsed?: ReadonlyMap<string, DocsLinkDocument | undefined>;
 }
 
 /** `DOCS_LINKS_BROKEN`, with the list of problems in `problems`. */
@@ -84,7 +93,12 @@ export function checkDocsLinks(options: DocsLinkCheckOptions): { pages: number }
   const excludedLink = docsLinkExclusion(options.excludeLinks);
   const ignoredFragment = matcher(options.ignoreFragments);
   const idsCache = new Map<string, Set<string>>();
-  const parseDocument = (file: string, includeLinks: boolean) => {
+  const parseDocument = (file: string, includeLinks: boolean): DocsLinkDocument => {
+    const pre = options.parsed?.get(file);
+    if (pre) {
+      idsCache.set(file, pre.ids);
+      return pre;
+    }
     const ids = new Set<string>();
     const links: string[] = [];
     let base: string | undefined;
@@ -106,7 +120,7 @@ export function checkDocsLinks(options: DocsLinkCheckOptions): { pages: number }
     idsCache.set(file, ids);
     return { ids, links, base };
   };
-  const idsOf = (file: string) => idsCache.get(file) ?? parseDocument(file, false).ids;
+  const idsOf = (file: string) => idsCache.get(file) ?? options.parsed?.get(file)?.ids ?? parseDocument(file, false).ids;
   const outputFile = docsOutputFile(root, appBase);
   const targets = new Map<string, string | null>();
   function fileOf(path: string) {

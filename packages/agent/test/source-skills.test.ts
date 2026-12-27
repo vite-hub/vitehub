@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { github } from "@vite-hub/workspace"
@@ -254,6 +254,39 @@ describe("Source Skills", () => {
       workspaceRoot: root,
     })
     expect(skills.get("review")).toEqual({ directory: join(root, mount) })
+  })
+
+  it("keeps the first real mount across concurrent scans and skips linked and missing Sources", async () => {
+    const root = await tempRoot()
+    await writeFiles(root, {
+      "outside/.agents/skills/hidden/SKILL.md": "# Hidden",
+      "first/.claude/skills/shared/SKILL.md": "# First",
+      "second/.agents/skills/shared/SKILL.md": "# Second",
+      "last/.agents/skills/shared/SKILL.md": "# Last",
+      "last/.agents/skills/extra/SKILL.md": "# Extra",
+    })
+    await symlink(join(root, "outside"), join(root, "linked"), "junction")
+    const sources = ["linked", "first", "second", ...Array.from({ length: 40 }, (_, i) => `missing-${i}`), "last"]
+    const skills = await selectProviderSkills({ colocated: undefined, cwd: root, provider: "codex", sources, workspaceRoot: root })
+    expect([...skills]).toEqual([
+      ["shared", { directory: join(root, "first/.claude/skills/shared") }],
+      ["extra", { directory: join(root, "last/.agents/skills/extra") }],
+    ])
+  })
+
+  it("stops mounted Skill discovery when the provider launch is cancelled", async () => {
+    const root = await tempRoot()
+    const controller = new AbortController()
+    const selection = selectProviderSkills({
+      colocated: undefined,
+      cwd: root,
+      provider: "codex",
+      signal: controller.signal,
+      sources: ["portal"],
+      workspaceRoot: root,
+    })
+    controller.abort()
+    await expect(selection).rejects.toBe(controller.signal.reason)
   })
 
   it("gives the provider Source Skills after Agent Skills, in Source declaration order", async () => {

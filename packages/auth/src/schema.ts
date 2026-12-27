@@ -5,7 +5,7 @@ import type { AuthPostgresSchema } from "./schema-postgres.ts"
 import type { AuthSqliteSchema } from "./schema-sqlite.ts"
 
 export { authPluginSchemas, authTableSpecs, resolveAuthTableSpecs } from "./table-specs.ts"
-export type { AuthCoreModel, AuthCoreTableSpecs, AuthPluginSchemas, AuthSchemaOptions, AuthSchemaPlugin, AuthTableField, AuthTableName, AuthTableSpec } from "./table-specs.ts"
+export type { AuthCoreModel, AuthCoreTableSpecs, AuthPluginSchemas, AuthSchemaOptions, AuthSchemaPlugin, AuthTableField, AuthTableIndex, AuthTableIndexColumn, AuthTableName, AuthTableSpec } from "./table-specs.ts"
 export { createAuthSqliteSchema } from "./schema-sqlite.ts"
 export type { AuthSqliteCoreTable, AuthSqliteSchema, AuthSqliteSchemaFor, AuthSqliteTable, AuthSqliteTableOf } from "./schema-sqlite.ts"
 export { createAuthPostgresSchema } from "./schema-postgres.ts"

@@ -1,8 +1,9 @@
+import { sql } from "drizzle-orm"
 import { authSqlName } from "./table-specs.ts"
 
-import type { HasDefault, NotNull } from "drizzle-orm"
-import type { AuthExistingTables } from "./existing-tables.ts"
-import type { AuthCoreTableSpecs, AuthPluginSchemas, AuthSchemaPlugin, AuthTableField, AuthTableName, AuthTableSpec } from "./table-specs.ts"
+import type { HasDefault, NotNull, SQL } from "drizzle-orm"
+import type { AuthExistingIndexColumn, AuthExistingTables } from "./existing-tables.ts"
+import type { AuthCoreTableSpecs, AuthPluginSchemas, AuthSchemaPlugin, AuthTableField, AuthTableIndexColumn, AuthTableName, AuthTableSpec } from "./table-specs.ts"
 
 export interface ColumnChain<TColumn> {
   notNull(): ColumnChain<TColumn>
@@ -21,12 +22,25 @@ export interface Dialect<TColumn, TTable, TExtra = unknown> {
   raw(sqlText: string): unknown
   literalDefault?(value: NonNullable<AuthTableField["defaultValue"]>, field: AuthTableField): unknown
   table(name: string, columns: Record<string, ColumnChain<TColumn>>, extras: (table: Record<string, TColumn>) => TExtra[]): TTable
-  index(name: string, unique: boolean, columns: [TColumn, ...TColumn[]], where?: string): TExtra
+  index(name: string, unique: boolean, columns: [TColumn | SQL, ...(TColumn | SQL)[]], where?: string): TExtra
   unique(name: string | undefined, columns: [TColumn, ...TColumn[]]): TExtra
   foreignKey(name: string, columns: [TColumn, ...TColumn[]], foreignColumns: [TColumn, ...TColumn[]], actions: { onDelete: ForeignKeyAction, onUpdate: ForeignKeyAction }): TExtra
 }
 
 const sameColumns = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every((column, index) => column === right[index])
+
+const normalizeSql = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase()
+
+const sameIndexColumn = (left: AuthExistingIndexColumn, right: AuthExistingIndexColumn) =>
+  typeof left === "string"
+    ? typeof right === "string" && left === right
+    : typeof right !== "string" && normalizeSql(left.expression) === normalizeSql(right.expression)
+
+const sameIndexColumns = (left: readonly AuthExistingIndexColumn[], right: readonly AuthExistingIndexColumn[]) =>
+  left.length === right.length && left.every((column, index) => sameIndexColumn(column, right[index]!))
+
+const sameWhere = (left: string | undefined, right: string | undefined) =>
+  left === undefined ? right === undefined : right !== undefined && normalizeSql(left) === normalizeSql(right)
 
 const foreignKeyActions: Readonly<Record<string, ForeignKeyAction>> = {
   cascade: "cascade",
@@ -61,10 +75,11 @@ export function buildTables<TColumn, TTable, TExtra>(dialect: Dialect<TColumn, T
   for (const [model, spec] of Object.entries(specs)) {
     const current = existing && Object.hasOwn(existing, authSqlName(model)) ? existing[authSqlName(model)] : undefined
     const columns: Record<string, ColumnChain<TColumn>> = {}
-    const indexed: { name: string, unique: boolean, fields: readonly string[], where?: string }[] = []
+    const indexed: { name: string, unique: boolean, columns: readonly AuthTableIndexColumn[], where?: string }[] = []
     const foreignKeys: { name: string, fields: readonly string[], model: string, foreignFields: readonly string[], onDelete: ForeignKeyAction, onUpdate: ForeignKeyAction }[] = []
-    const indexName = (fields: readonly string[], unique: boolean, name: string) => {
-      const match = current?.indexes.find(entry => !entry.where && entry.unique === unique && sameColumns(entry.columns, fields.map(authSqlName)))
+    const indexName = (fields: readonly AuthTableIndexColumn[], unique: boolean, name: string, where?: string) => {
+      const sqlColumns = fields.map(column => typeof column === "string" ? authSqlName(column) : column)
+      const match = current?.indexes.find(entry => sameWhere(entry.where, where) && entry.unique === unique && sameIndexColumns(entry.columns, sqlColumns))
       if (match) return match.name
       while (usedNames.has(sqliteNameKey(name))) name += "_full"
       usedNames.add(sqliteNameKey(name))
@@ -87,7 +102,7 @@ export function buildTables<TColumn, TTable, TExtra>(dialect: Dialect<TColumn, T
       if (column ? column.notNull : field.required && (!current || field.defaultValue !== undefined)) builder = builder.notNull()
       if (field.unique) {
         if (!current) builder = builder.unique()
-        else if (!field.index && !current.uniques.some(entry => sameColumns(entry.columns, [name]))) indexed.push({ name: indexName([key], true, `${model}_${key}_uidx`), unique: true, fields: [key] })
+        else if (!field.index && !current.uniques.some(entry => sameColumns(entry.columns, [name]))) indexed.push({ name: indexName([key], true, `${model}_${key}_uidx`), unique: true, columns: [key] })
       }
       const reference = field.references
       if (reference) {
@@ -103,16 +118,16 @@ export function buildTables<TColumn, TTable, TExtra>(dialect: Dialect<TColumn, T
           builder = builder.references(() => tableColumns(reference.model)[reference.field]!, { onDelete: foreignKeyAction(foreignKey.onDelete), onUpdate: foreignKeyAction(foreignKey.onUpdate) })
         }
       }
-      if (field.index) indexed.push({ name: indexName([key], Boolean(field.unique), `${model}_${key}_${field.unique ? "uidx" : "idx"}`), unique: Boolean(field.unique), fields: [key] })
+      if (field.index) indexed.push({ name: indexName([key], Boolean(field.unique), `${model}_${key}_${field.unique ? "uidx" : "idx"}`), unique: Boolean(field.unique), columns: [key] })
       columns[key] = builder
     }
-    for (const fields of spec.unique ?? []) indexed.unshift({ name: indexName(fields, true, `${model}_${fields.join("_")}_uidx`), unique: true, fields })
-    for (const fields of spec.indexes ?? []) indexed.push({ name: indexName(fields, false, `${model}_${fields.join("_")}_idx`), unique: false, fields })
+    for (const fields of spec.unique ?? []) indexed.unshift({ name: indexName(fields, true, `${model}_${fields.join("_")}_uidx`), unique: true, columns: fields })
+    for (const extra of spec.indexes ?? []) indexed.push({ name: indexName(extra.columns, false, extra.name, extra.where), unique: false, columns: extra.columns, where: extra.where })
     const fieldOf = (column: string) => column === "id" ? "id" : Object.keys(spec.fields).find(key => authSqlName(key) === column)
     for (const index of current?.indexes ?? []) {
-      const fields = index.columns.map(fieldOf)
-      if (indexed.some(entry => entry.name === index.name) || !fields.every(field => field !== undefined)) continue
-      indexed.push({ name: index.name, unique: index.unique, fields, where: index.where })
+      const indexColumns = index.columns.map(column => typeof column === "string" ? fieldOf(column) : column)
+      if (indexed.some(entry => entry.name === index.name) || !indexColumns.every(column => column !== undefined)) continue
+      indexed.push({ name: index.name, unique: index.unique, columns: indexColumns, where: index.where })
     }
     for (const foreignKey of current?.foreignKeys ?? []) {
       const fields = foreignKey.columns.map(fieldOf)
@@ -125,7 +140,7 @@ export function buildTables<TColumn, TTable, TExtra>(dialect: Dialect<TColumn, T
     }
     tables[model] = dialect.table(authSqlName(model), columns, table => [
       ...indexed.flatMap((entry) => {
-        const cols = nonEmptyTuple(entry.fields.map(field => table[field]!))
+        const cols = nonEmptyTuple(entry.columns.map(column => typeof column === "string" ? table[column]! : sql.raw(column.expression)))
         return cols ? [dialect.index(entry.name, entry.unique, cols, entry.where)] : []
       }),
       ...(current?.uniques ?? []).flatMap((entry) => {

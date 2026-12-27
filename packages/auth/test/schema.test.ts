@@ -63,14 +63,43 @@ describe("Auth tables", () => {
     expectedPasskey.fields = { ...expectedPasskey.fields, counter: { ...expectedPasskey.fields.counter!, bigint: true } }
     expected.user!.fields = { ...expected.user!.fields, createdAt: { ...expected.user!.fields.createdAt!, index: true } }
     expected.session!.fields = { ...expected.session!.fields, expiresAt: { ...expected.session!.fields.expiresAt!, index: true } }
-    expected.account!.indexes = [["providerId", "accountId"]]
     expected.verification!.fields = { ...expected.verification!.fields, expiresAt: { ...expected.verification!.fields.expiresAt!, index: true } }
     expected.oauthClient!.fields = { ...expected.oauthClient!.fields, createdAt: { ...expected.oauthClient!.fields.createdAt!, index: true } }
-    expected.oauthConsent!.indexes = [["userId", "clientId"]]
-    expected.member!.indexes = [["userId", "organizationId"]]
+    expected.oauthConsent!.indexes = [{ name: "oauthConsent_userId_clientId_idx", columns: ["userId", "clientId"] }]
+    expected.member!.indexes = [{ name: "member_userId_organizationId_idx", columns: ["userId", "organizationId"] }]
     expected.invitation!.fields = { ...expected.invitation!.fields, inviterId: { ...expected.invitation!.fields.inviterId!, index: true } }
-    expected.invitation!.indexes = [["email", "status"]]
+    expected.session!.indexes = [
+      { name: "session_active_organization_idx", columns: ["activeOrganizationId"], where: "active_organization_id IS NOT NULL" },
+    ]
+    expected.account!.indexes = [
+      { name: "account_provider_account_idx", columns: ["providerId", "accountId"] },
+    ]
+    expected.invitation!.indexes = [
+      { name: "invitation_email_status_idx", columns: ["email", "status"] },
+      { name: "invitation_lower_email_status_expires_idx", columns: [{ expression: "lower(email)" }, "status", "expiresAt"] },
+      { name: "invitation_org_status_expires_idx", columns: ["organizationId", "status", "expiresAt"] },
+    ]
     expect(normalized(authTableSpecs)).toEqual(normalized(expected))
+  })
+
+  it("includes composite, partial, and expression lookup indexes on session, account, and invitation in both dialects", () => {
+    const sqliteNames = (table: typeof authSqliteSchema[keyof typeof authSqliteSchema]) =>
+      getSqliteTableConfig(table).indexes.map(index => index.config.name)
+    const postgresNames = (table: typeof authPostgresSchema[keyof typeof authPostgresSchema]) =>
+      getPostgresTableConfig(table).indexes.map(index => index.config.name)
+
+    expect(sqliteNames(authSqliteSchema.session)).toContain("session_active_organization_idx")
+    expect(postgresNames(authPostgresSchema.session)).toContain("session_active_organization_idx")
+    expect(sqliteNames(authSqliteSchema.account)).toContain("account_provider_account_idx")
+    expect(postgresNames(authPostgresSchema.account)).toContain("account_provider_account_idx")
+    expect(sqliteNames(authSqliteSchema.invitation)).toEqual(expect.arrayContaining([
+      "invitation_lower_email_status_expires_idx",
+      "invitation_org_status_expires_idx",
+    ]))
+    expect(postgresNames(authPostgresSchema.invitation)).toEqual(expect.arrayContaining([
+      "invitation_lower_email_status_expires_idx",
+      "invitation_org_status_expires_idx",
+    ]))
   })
 
   it("names SQLite and Postgres columns as the Better Auth CLI does", () => {
@@ -285,7 +314,7 @@ it("emits all additive hot-path and sweep non-unique indexes in both dialects", 
   const sqlite = createAuthSqliteSchema({ plugins: ["stripe"] })
   const postgres = createAuthPostgresSchema({ plugins: ["stripe"] })
   const expected: Array<[keyof typeof sqlite & keyof typeof postgres, string, string[]]> = [
-    ["account", "account_providerId_accountId_idx", ["provider_id", "account_id"]],
+    ["account", "account_provider_account_idx", ["provider_id", "account_id"]],
     ["session", "session_expiresAt_idx", ["expires_at"]],
     ["verification", "verification_expiresAt_idx", ["expires_at"]],
     ["oauthClient", "oauthClient_createdAt_idx", ["created_at"]],

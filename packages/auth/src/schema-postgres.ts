@@ -10,7 +10,7 @@ import type { ColumnChain, Dialect, FieldData, PluginTableFields, PluginTables, 
 import type { AuthCoreTableSpecs, AuthSchemaOptions, AuthTableField, AuthTableName } from "./table-specs.ts"
 
 export { authPluginSchemas, authTableSpecs, resolveAuthTableSpecs } from "./table-specs.ts"
-export type { AuthCoreModel, AuthCoreTableSpecs, AuthPluginSchemas, AuthSchemaOptions, AuthSchemaPlugin, AuthTableField, AuthTableName, AuthTableSpec } from "./table-specs.ts"
+export type { AuthCoreModel, AuthCoreTableSpecs, AuthPluginSchemas, AuthSchemaOptions, AuthSchemaPlugin, AuthTableField, AuthTableIndex, AuthTableIndexColumn, AuthTableName, AuthTableSpec } from "./table-specs.ts"
 
 /** A Better Auth table in a Postgres Database, with untyped columns. */
 export type AuthPostgresTable = PgTableWithColumns<{ name: string, schema: undefined, columns: Record<string, PgColumn>, dialect: "pg", isAlias: false }>
@@ -69,7 +69,10 @@ const postgresDialect = (uuidIds: boolean): Dialect<PgColumn, AuthPostgresTable,
     // SAFETY: Every Drizzle Postgres column builder implements the chain methods of ColumnChain.
     return builder as unknown as ColumnChain<PgColumn>
   },
-  index: (name, unique, columns) => (unique ? pgUniqueIndex(name) : pgIndex(name)).on(...columns),
+  index(name, unique, columns, where) {
+    const builder = (unique ? pgUniqueIndex(name) : pgIndex(name)).on(...columns)
+    return where ? builder.where(sql.raw(where)) : builder
+  },
   unique: (name, [first, ...rest]) => pgUnique(name).on(first, ...rest),
   foreignKey: (name, columns, foreignColumns, actions) => pgForeignKey({ name, columns, foreignColumns }).onDelete(actions.onDelete).onUpdate(actions.onUpdate),
   now: sql`now()`,

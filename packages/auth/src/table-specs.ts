@@ -39,12 +39,20 @@ export interface AuthTableField {
   references?: { model: string, field: string, onDelete?: "cascade" | "set null" }
 }
 
+export type AuthTableIndexColumn = string | { readonly expression: string }
+
+export interface AuthTableIndex {
+  name: string
+  columns: readonly AuthTableIndexColumn[]
+  where?: string
+}
+
 export interface AuthTableSpec {
   fields: Readonly<Record<string, AuthTableField>>
   /** Unique indexes on more than one field. */
   unique?: readonly (readonly string[])[]
-  /** Non-unique indexes on more than one field. */
-  indexes?: readonly (readonly string[])[]
+  /** Additional non-unique indexes for common query patterns. */
+  indexes?: readonly AuthTableIndex[]
 }
 
 const coreTableSpecs = {
@@ -69,6 +77,9 @@ const coreTableSpecs = {
       userId: { type: "string", required: true, index: true, references: { model: "user", field: "id", onDelete: "cascade" } },
       activeOrganizationId: { type: "string" },
     },
+    indexes: [
+      { name: "session_active_organization_idx", columns: ["activeOrganizationId"], where: "active_organization_id IS NOT NULL" },
+    ],
   },
   account: {
     fields: {
@@ -85,7 +96,9 @@ const coreTableSpecs = {
       createdAt: { type: "date", required: true, defaultValue: "now" },
       updatedAt: { type: "date", required: true, onUpdate: true },
     },
-    indexes: [["providerId", "accountId"]],
+    indexes: [
+      { name: "account_provider_account_idx", columns: ["providerId", "accountId"] },
+    ],
   },
   verification: {
     fields: {
@@ -222,7 +235,7 @@ const coreTableSpecs = {
       createdAt: { type: "date" },
       updatedAt: { type: "date" },
     },
-    indexes: [["userId", "clientId"]],
+    indexes: [{ name: "oauthConsent_userId_clientId_idx", columns: ["userId", "clientId"] }],
   },
   oauthClientAssertion: {
     fields: {
@@ -252,7 +265,7 @@ const coreTableSpecs = {
       role: { type: "string", required: true, defaultValue: "member" },
       createdAt: { type: "date", required: true },
     },
-    indexes: [["userId", "organizationId"]],
+    indexes: [{ name: "member_userId_organizationId_idx", columns: ["userId", "organizationId"] }],
   },
   invitation: {
     fields: {
@@ -264,7 +277,11 @@ const coreTableSpecs = {
       createdAt: { type: "date", required: true, defaultValue: "now" },
       inviterId: { type: "string", required: true, index: true, references: { model: "user", field: "id", onDelete: "cascade" } },
     },
-    indexes: [["email", "status"]],
+    indexes: [
+      { name: "invitation_email_status_idx", columns: ["email", "status"] },
+      { name: "invitation_lower_email_status_expires_idx", columns: [{ expression: "lower(email)" }, "status", "expiresAt"] },
+      { name: "invitation_org_status_expires_idx", columns: ["organizationId", "status", "expiresAt"] },
+    ],
   },
   passkey: {
     fields: {
