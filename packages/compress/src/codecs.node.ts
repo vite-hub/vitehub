@@ -85,7 +85,7 @@ function codec(
       let flushing = false
       let flushAgain = false
       let flushTimer: ReturnType<typeof setTimeout> | undefined
-      let pending: Uint8Array[] = []
+      let pending: Uint8Array | undefined
       let pendingBytes = 0
 
       const clearFlushTimer = () => {
@@ -96,10 +96,9 @@ function codec(
       }
 
       const drainPending = (): boolean => {
-        if (pendingBytes === 0) return true
-        const [first] = pending
-        const batch = pending.length === 1 && first ? first : Buffer.concat(pending, pendingBytes)
-        pending = []
+        if (!pending) return true
+        const batch = pending.subarray(0, pendingBytes)
+        pending = undefined
         pendingBytes = 0
         return compressor.write(batch)
       }
@@ -171,7 +170,7 @@ function codec(
           compressor.on("error", (error: Error) => {
             streamError = error
             ended = true
-            pending = []
+            pending = undefined
             pendingBytes = 0
             clearFlushTimer()
             controller.error(error)
@@ -180,18 +179,22 @@ function codec(
         transform(chunk) {
           if (streamError) throw streamError
           if (chunk.byteLength === 0) return
-          let ok = true
-          if (pendingBytes === 0 && chunk.byteLength >= STREAM_BATCH_BYTES) {
-            ok = compressor.write(chunk)
-          }
-          else {
-            pending.push(chunk)
-            pendingBytes += chunk.byteLength
-            if (pendingBytes >= STREAM_BATCH_BYTES) {
-              ok = drainPending()
-            }
-          }
           if (shouldFlush) scheduleFlush()
+          if (chunk.byteLength >= STREAM_BATCH_BYTES) {
+            drainPending()
+            return wait(done => compressor.write(chunk, done))
+          }
+          pending ??= new Uint8Array(STREAM_BATCH_BYTES)
+          const count = Math.min(chunk.byteLength, STREAM_BATCH_BYTES - pendingBytes)
+          pending.set(chunk.subarray(0, count), pendingBytes)
+          pendingBytes += count
+          if (pendingBytes < STREAM_BATCH_BYTES) return
+          const ok = drainPending()
+          if (count < chunk.byteLength) {
+            pending = new Uint8Array(STREAM_BATCH_BYTES)
+            pending.set(chunk.subarray(count))
+            pendingBytes = chunk.byteLength - count
+          }
           if (ok) return
           return wait(done => compressor.once("drain", done))
         },
@@ -207,7 +210,7 @@ function codec(
         },
         cancel() {
           ended = true
-          pending = []
+          pending = undefined
           pendingBytes = 0
           clearFlushTimer()
           compressor.destroy()

@@ -92,6 +92,22 @@ describe("node:zlib codecs", () => {
       expect(decode[encoding](encoded).byteLength).toBe(0)
     })
 
+    it("preserves bytes when the producer reuses a buffer after each write", async () => {
+      const stream = codec.stream()
+      const output = collect(stream.readable)
+      const writer = stream.writable.getWriter()
+      const buffer = new Uint8Array(32 * 1024)
+      const expected: Uint8Array[] = []
+      for (const size of [11, buffer.length, 10000, 10000]) {
+        const chunk = buffer.fill(expected.length + 1).subarray(0, size)
+        expected.push(chunk.slice())
+        await writer.write(chunk)
+      }
+      buffer.fill(0)
+      await writer.close()
+      expect(Buffer.from(decode[encoding](await output)).equals(Buffer.concat(expected))).toBe(true)
+    })
+
     it("round-trips a stream without intermediate flushes when flush is false", async () => {
       const chunks = Array.from({ length: 200 }, (_, i) =>
         encoder.encode(`<li data-id="${i}">item ${i} vitehub compress streaming batch</li>\n`))
