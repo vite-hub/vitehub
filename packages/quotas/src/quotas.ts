@@ -334,8 +334,11 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
       const limit = Math.min(Math.max(listOptions.limit ?? 20, 1), 500)
       if (!names.length) return [undefined, []]
       const now = Date.now()
-      const where = sql.join(names.map(name => sql`(meter = ${name} AND "window" = ${windowOf(periodOf(meterFor(name))!, now)})`), sql` OR `)
-      return await attempt("list the usage", async () => (await adapter().rows(sql`SELECT subject, meter, "window", used FROM vitehub_quota_usage WHERE ${where} ORDER BY used DESC, subject ASC LIMIT ${limit}`))
+      const perMeter = (name: string) => sql`SELECT subject, meter, "window", used FROM vitehub_quota_usage WHERE meter = ${name} AND "window" = ${windowOf(periodOf(meterFor(name))!, now)} ORDER BY used DESC, subject ASC LIMIT ${limit}`
+      const query = names.length === 1
+        ? perMeter(names[0]!)
+        : sql`${sql.join(names.map((name, index) => sql`SELECT subject, meter, "window", used FROM (${perMeter(name)}) AS ${sql.raw(`"m${index}"`)}`), sql` UNION ALL `)} ORDER BY used DESC, subject ASC LIMIT ${limit}`
+      return await attempt("list the usage", async () => (await adapter().rows(query))
         .map(row => ({ subject: String(row.subject), meter: String(row.meter), window: String(row.window), used: Number(row.used) })))
     },
     async reset(subject, meter) {

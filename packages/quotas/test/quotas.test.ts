@@ -14,6 +14,7 @@ import { quotasPostgresTables, quotasTables } from "../src/database.ts"
 import { defineQuotas } from "../src/define.ts"
 import { createQuotas, deleteQuotaSubject, quotaHoldTtlMs } from "../src/quotas.ts"
 
+import type { SQL } from "drizzle-orm"
 import type { QuotasDatabase } from "../src/quotas.ts"
 
 const drops = {
@@ -388,6 +389,81 @@ describe.each([["SQLite", sqlite], ["D1", d1], ["Postgres", postgres]] as const)
     expect((await quotas.read("b"))[1]?.meters.runs?.used).toBe(0)
   })
 
+  it("lists usage across multiple `per` meters with ties, custom limits, and empty windows", async () => {
+    const threeMeters = defineQuotas({
+      meters: {
+        publishes: { per: "month" },
+        exports: { per: "day" },
+        runs: { per: "hour" },
+        bytes: { current: id => sql`(SELECT coalesce(sum(size), 0) FROM drops WHERE owner = ${id})` },
+      },
+      plans: { free: { publishes: 100, exports: 100, runs: 100, bytes: 100 } },
+      plan: () => "free",
+    })
+    const stockOnly = defineQuotas({
+      meters: { bytes: { current: id => sql`(SELECT coalesce(sum(size), 0) FROM drops WHERE owner = ${id})` } },
+      plans: { free: { bytes: 100 } },
+      plan: () => "free",
+    })
+    const { db } = await open()
+    const quotas = createQuotas(threeMeters, { db })
+
+    setNow(Date.parse("2026-11-15T08:00:00Z"))
+    await quotas.record("stale", { publishes: 99, exports: 99, runs: 99 })
+
+    setNow(Date.parse("2026-12-23T10:30:00Z"))
+    expect(await quotas.list()).toEqual([undefined, []])
+    expect(await createQuotas(stockOnly, { db }).list()).toEqual([undefined, []])
+    expect((await quotas.list({ meter: "bytes" }))[0]?.code).toBe("QUOTAS_INPUT_INVALID")
+
+    await quotas.record("carol", { runs: 5 })
+    await quotas.record("alice", { publishes: 5 })
+    await quotas.record("bob", { exports: 5 })
+    await quotas.record("dave", { publishes: 10, runs: 10 })
+    await quotas.record("erin", { exports: 8 })
+    await quotas.record("frank", { runs: 1 })
+
+    const [allError, all] = await quotas.list()
+    expect(allError).toBeUndefined()
+    expect(all?.slice(0, 2)).toEqual(expect.arrayContaining([
+      { subject: "dave", meter: "publishes", window: "2026-12", used: 10 },
+      { subject: "dave", meter: "runs", window: "2026-12-23T10", used: 10 },
+    ]))
+    expect(all?.slice(2)).toEqual([
+      { subject: "erin", meter: "exports", window: "2026-12-23", used: 8 },
+      { subject: "alice", meter: "publishes", window: "2026-12", used: 5 },
+      { subject: "bob", meter: "exports", window: "2026-12-23", used: 5 },
+      { subject: "carol", meter: "runs", window: "2026-12-23T10", used: 5 },
+      { subject: "frank", meter: "runs", window: "2026-12-23T10", used: 1 },
+    ])
+
+    expect((await quotas.list({ limit: 5 }))[1]?.slice(2)).toEqual([
+      { subject: "erin", meter: "exports", window: "2026-12-23", used: 8 },
+      { subject: "alice", meter: "publishes", window: "2026-12", used: 5 },
+      { subject: "bob", meter: "exports", window: "2026-12-23", used: 5 },
+    ])
+    expect((await quotas.list({ limit: 1 }))[1]).toHaveLength(1)
+    expect((await quotas.list({ limit: 1 }))[1]?.[0]).toMatchObject({ subject: "dave", used: 10 })
+    expect((await quotas.list({ meter: "publishes", limit: 1 }))[1]).toEqual([
+      { subject: "dave", meter: "publishes", window: "2026-12", used: 10 },
+    ])
+
+    setNow(Date.parse("2026-12-23T11:00:00Z"))
+    expect((await quotas.list({ limit: 3 }))[1]).toEqual([
+      { subject: "dave", meter: "publishes", window: "2026-12", used: 10 },
+      { subject: "erin", meter: "exports", window: "2026-12-23", used: 8 },
+      { subject: "alice", meter: "publishes", window: "2026-12", used: 5 },
+    ])
+    expect((await quotas.list({ meter: "runs" }))[1]).toEqual([])
+
+    await quotas.record("zoe", { publishes: 50 })
+    await quotas.record("yan", { publishes: 40 })
+    expect((await quotas.list({ limit: 2 }))[1]).toEqual([
+      { subject: "zoe", meter: "publishes", window: "2026-12", used: 50 },
+      { subject: "yan", meter: "publishes", window: "2026-12", used: 40 },
+    ])
+  })
+
   it("counts the statements of a hold once when the app runs them twice", async () => {
     const harness = await open()
     const quotas = createQuotas(definition, { db: harness.db })
@@ -528,12 +604,45 @@ describe("defineQuotas", () => {
 })
 
 describe("quotas query plan and dialect writes", () => {
-  it("uses the covering meter/window index for list() on SQLite without a temp B-tree", async () => {
-    const harness = await sqlite()
-    const plan = await harness.rows(sql`EXPLAIN QUERY PLAN SELECT subject, meter, "window", used FROM vitehub_quota_usage WHERE (meter = 'publishes' AND "window" = '2026-12') ORDER BY used DESC, subject ASC LIMIT 20`)
-    const details = plan.map(row => String(row.detail))
-    expect(details.some(detail => detail.includes("vitehub_quota_usage_meter_window"))).toBe(true)
-    expect(details.some(detail => detail.includes("TEMP B-TREE"))).toBe(false)
+  it("uses the covering meter/window index for single- and multi-meter list() on SQLite and Postgres", async () => {
+    setNow(Date.parse("2026-12-23T10:30:00Z"))
+    const lite = await sqlite()
+    if (!("all" in lite.db)) throw new TypeError("Expected a SQLite database")
+    const liteAll = vi.spyOn(lite.db, "all")
+    const liteQuotas = createQuotas(definition, { db: lite.db })
+    await liteQuotas.list({ meter: "publishes", limit: 20 })
+    await liteQuotas.list({ limit: 20 })
+    const [singleQuery, multiQuery] = liteAll.mock.calls.map(([query]) => query as SQL)
+    liteAll.mockRestore()
+
+    const singlePlan = (await lite.rows(sql`EXPLAIN QUERY PLAN ${singleQuery!}`)).map(row => String(row.detail))
+    expect(singlePlan.some(detail => detail.includes("vitehub_quota_usage_meter_window"))).toBe(true)
+    expect(singlePlan.some(detail => detail.includes("TEMP B-TREE"))).toBe(false)
+    expect(singlePlan.some(detail => detail.includes("MULTI-INDEX OR"))).toBe(false)
+
+    const multiPlan = (await lite.rows(sql`EXPLAIN QUERY PLAN ${multiQuery!}`)).map(row => String(row.detail))
+    expect(multiPlan.filter(detail => detail.includes("vitehub_quota_usage_meter_window"))).toHaveLength(2)
+    expect(multiPlan.some(detail => detail.includes("UNION ALL"))).toBe(true)
+    expect(multiPlan.some(detail => detail.includes("MULTI-INDEX OR"))).toBe(false)
+
+    const pg = await postgres()
+    const values = Array.from({ length: 500 }, (_, index) => {
+      const subject = `u${String(index).padStart(4, "0")}`
+      return `('${subject}','publishes','2026-12',${index}),('${subject}','runs','2026-12-23T10',${500 - index})`
+    }).join(",")
+    await pg.exec(`INSERT INTO vitehub_quota_usage (subject, meter, "window", used) VALUES ${values}`)
+    await pg.exec("VACUUM ANALYZE vitehub_quota_usage")
+    if (!("execute" in pg.db)) throw new TypeError("Expected a Postgres database")
+    const pgExecute = vi.spyOn(pg.db, "execute")
+    const pgQuotas = createQuotas(definition, { db: pg.db })
+    await pgQuotas.list({ limit: 20 })
+    const [pgMultiQuery] = pgExecute.mock.calls.map(([query]) => query as SQL)
+    pgExecute.mockRestore()
+
+    const pgPlan = (await pg.rows(sql`EXPLAIN ${pgMultiQuery!}`)).map(row => String(row["QUERY PLAN"])).join("\n")
+    expect(pgPlan).toContain("Merge Append")
+    expect(pgPlan).toContain("vitehub_quota_usage_meter_window")
+    expect(pgPlan).not.toContain("Seq Scan")
   })
 
   it("skips the Postgres row-lock UPDATE on SQLite statements and keeps it on Postgres", async () => {
