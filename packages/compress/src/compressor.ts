@@ -359,7 +359,7 @@ async function settle(response: Response, maxBuffer: number): Promise<SettledBod
       })
       if (!result) return { kind: "live", stream: replay(chunks, reader, read) }
       if (result.done) return { kind: "buffered", bytes: concat(chunks, size) }
-      chunks.push(result.value)
+      chunks.push(new Uint8Array(result.value))
       size += result.value.byteLength
       if (size > maxBuffer) return { kind: "oversized", stream: replay(chunks, reader) }
     }
@@ -387,7 +387,7 @@ function replay(
       pending = undefined
       const result = await next
       if (result.done) controller.close()
-      else controller.enqueue(result.value)
+      else controller.enqueue(new Uint8Array(result.value))
     },
     cancel: reason => reader.cancel(reason),
   })
@@ -396,7 +396,7 @@ function replay(
 function concat(chunks: Chunk[], size: number): Chunk {
   if (chunks.length === 0) return EMPTY
   const [first] = chunks
-  if (chunks.length === 1 && first) return new Uint8Array(first)
+  if (chunks.length === 1 && first) return first
   const bytes = new Uint8Array(size)
   let offset = 0
   for (const chunk of chunks) {

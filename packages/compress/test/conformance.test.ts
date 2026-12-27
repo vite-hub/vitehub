@@ -84,6 +84,21 @@ it("keeps a single chunk stable while Web Crypto computes its ETag", async () =>
   expect(response.headers.get("etag")).toBe(await bodyTag(new Uint8Array(await response.arrayBuffer())))
 })
 
+it.each([8, 16])("preserves reused chunks across reads with maxBuffer %i", async (maxBuffer) => {
+  const chunk = new Uint8Array(4)
+  let count = 0
+  const body = new ReadableStream({
+    pull(controller) {
+      if (count === 3) controller.close()
+      else controller.enqueue(chunk.fill(++count))
+    },
+  }, { highWaterMark: 0 })
+  const response = await answer(createCompressorInternal(createZlibCodecs(), { maxBuffer }), {}, body)
+  const expected = Uint8Array.of(1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3)
+  expect(await response.bytes()).toEqual(expected)
+  expect(response.headers.get("etag")).toBe(maxBuffer >= expected.length ? await bodyTag(expected) : null)
+})
+
 const webBest = createWebCodecs().zstd ? "zstd" : createWebCodecs().br ? "br" : "gzip"
 
 describe.each([
