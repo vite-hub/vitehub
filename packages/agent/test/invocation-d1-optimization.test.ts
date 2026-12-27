@@ -410,4 +410,37 @@ describe("D1 journal and inline channel optimizations", () => {
       d1.close()
     }
   })
+
+  it("indexes list({ conversation }) and isolates records across origins and agents", async () => {
+    const sqlite = new DatabaseSync(":memory:")
+    const tablePrefix = "conv_idx_"
+    for (const ddl of d1AgentInvocationSchema({ tablePrefix })) sqlite.exec(ddl)
+    try {
+      const planWithAgent = sqlite.prepare(`EXPLAIN QUERY PLAN SELECT sequence, summary FROM ${tablePrefix}invocations WHERE agent_name = ? AND json_extract(summary, '$.threadId') = ? AND json_extract(summary, '$.origin') = ? ORDER BY sequence DESC LIMIT 51`)
+        .all("support", "t-1", "telegram") as Array<{ detail: string }>
+      const planNoAgent = sqlite.prepare(`EXPLAIN QUERY PLAN SELECT sequence, summary FROM ${tablePrefix}invocations WHERE json_extract(summary, '$.threadId') = ? AND json_extract(summary, '$.origin') = ? ORDER BY sequence DESC LIMIT 51`)
+        .all("t-1", "telegram") as Array<{ detail: string }>
+      expect(planWithAgent.some(row => row.detail.includes(`${tablePrefix}invocations_conversation`))).toBe(true)
+      expect(planNoAgent.some(row => row.detail.includes(`${tablePrefix}invocations_conversation`))).toBe(true)
+    }
+    finally {
+      sqlite.close()
+    }
+
+    const d1 = createSqliteD1("conv_iso_")
+    try {
+      const store = createD1AgentInvocationStore({ database: d1.db, maxAge: false, maxRecords: false, migrate: false, tablePrefix: "conv_iso_" })
+      const timestamp = new Date().toISOString()
+      await store.create({ agentName: "support", createdAt: timestamp, id: "a", observations: [], origin: "telegram", status: "completed", threadId: "shared-thread", traceId: "t-a", updatedAt: timestamp })
+      await store.create({ agentName: "support", createdAt: timestamp, id: "b", observations: [], origin: "slack", status: "completed", threadId: "shared-thread", traceId: "t-b", updatedAt: timestamp })
+      await store.create({ agentName: "sales", createdAt: timestamp, id: "c", observations: [], origin: "telegram", status: "completed", threadId: "shared-thread", traceId: "t-c", updatedAt: timestamp })
+
+      expect((await store.list({ agentName: "support", conversation: { origin: "telegram", threadId: "shared-thread" } })).invocations.map(item => item.id)).toEqual(["a"])
+      expect((await store.list({ conversation: { origin: "telegram", threadId: "shared-thread" } })).invocations.map(item => item.id)).toEqual(["c", "a"])
+      expect((await store.list({ agentName: "support", conversation: { origin: "slack", threadId: "shared-thread" } })).invocations.map(item => item.id)).toEqual(["b"])
+    }
+    finally {
+      d1.close()
+    }
+  })
 })
