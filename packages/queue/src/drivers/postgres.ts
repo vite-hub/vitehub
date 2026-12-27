@@ -13,6 +13,7 @@ import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { createQueueDeliveryErrorReport, emitQueueFailed, isNonRetryableQueueError, lastAttemptStoppedError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { decodeQueueJobsCursor, encodeQueueJobsCursor, queueJobsLimit } from "../internal/jobs-cursor.ts"
 import { openPostgresQueueDriver, postgresQueueDriver } from "../internal/postgres-driver.ts"
+import { compile, identifier, isCursorTimestamp, raw, sql, uuidArrayText, uuidPattern } from "../internal/postgres-sql.ts"
 import { normalizeQueueConcurrency, queueEnqueueReceipts, resolveQueueRetryPolicy } from "../internal/retries.ts"
 import { runQueueJob } from "../internal/run-handler.ts"
 import { delayMs, localQueueDeliveryRules, retryDeadBatchSize } from "./local.ts"
@@ -20,6 +21,7 @@ import { delayMs, localQueueDeliveryRules, retryDeadBatchSize } from "./local.ts
 import type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, PostgresQueueClient, QueueDefinition, QueueDeliveryErrorDetails, QueueJobClaim, QueueJobsFilter, QueueJobStore, QueueRetryDeadResult, QueueTransaction } from "../types.ts"
 import type { LocalQueueEntry } from "./local.ts"
 import type { PostgresQueueDriver, PostgresQueueQuery } from "../internal/postgres-driver.ts"
+import type { SqlFragment } from "../internal/postgres-sql.ts"
 import type { QueueRetryLater } from "../internal/retry-later.ts"
 
 /** The table of the jobs. All Queue Definitions of the app share it. */
@@ -103,41 +105,6 @@ interface JobRow extends Record<string, unknown> {
   updated_at: string | null
 }
 
-const identifier = /^[a-z_][a-z\d_]{0,62}$/
-const uuidPattern = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i
-const cursorTimestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-](?:0\d|1[0-5]):[0-5]\d)$/
-
-function uuidArrayText(ids: readonly string[]): string {
-  return `{${ids.join(",")}}`
-}
-
-function isCursorTimestamp(timestamp: string): boolean {
-  if (!cursorTimestampPattern.test(timestamp) || timestamp.startsWith("0000-")) return false
-  const wallTime = timestamp.slice(0, 19)
-  const date = new Date(`${wallTime}Z`)
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 19) === wallTime
-}
-
-class SqlFragment {
-  readonly strings: readonly string[]
-  readonly values: readonly unknown[]
-  constructor(strings: readonly string[], values: readonly unknown[]) {
-    this.strings = strings
-    this.values = values
-  }
-}
-
-const sql = (strings: TemplateStringsArray, ...values: unknown[]) => new SqlFragment(strings, values)
-
-const raw = (text: string) => new SqlFragment([text], [])
-
-function compile(fragment: SqlFragment, params: unknown[]): string {
-  return fragment.strings.reduce((text, part, index) => {
-    const value = fragment.values[index - 1]
-    return `${text}${value instanceof SqlFragment ? compile(value, params) : `$${params.push(value)}`}${part}`
-  })
-}
-
 const instant = (date: string) => new Date(date)
 
 function toJobSummary(row: JobRow): LocalQueueJob {
@@ -204,6 +171,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   const dedupeUntilIndexName = `"${table}_dedupe_until"`
   const deadIndexName = `"${table}_dead"`
   const deadKeyIndexName = `"${table}_dead_key"`
+  const queueListingIndexName = `"${table}_queue_listing"`
   const dedupePruneBatchSize = 500
   const d = raw(dedupeName)
   let sweptAt = 0
@@ -233,7 +201,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       to_regclass(${dedupeName}) is not null as dedupe,
       to_regclass(${dedupeUntilIndexName}) is not null as dedupe_until,
       to_regclass(${deadIndexName}) is not null as dead_idx,
-      to_regclass(${deadKeyIndexName}) is not null as dead_key_idx`, query)
+      to_regclass(${deadKeyIndexName}) is not null as dead_key_idx,
+      to_regclass(${queueListingIndexName}) is not null as queue_listing_idx`, query)
     return row
   }
 
@@ -241,7 +210,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     ready ??= (async () => {
       const control = await ownConnection()
       const existing = await existingTables(control.query)
-      if (existing?.jobs && existing.dedupe && existing.dedupe_until && existing.dead_idx && existing.dead_key_idx) return
+      if (existing?.jobs && existing.dedupe && existing.dedupe_until && existing.dead_idx && existing.dead_key_idx && existing.queue_listing_idx) return
       await control.begin(async (tx) => {
         await run(sql`select pg_advisory_xact_lock(hashtext(${`vitehub:queue:${table}`}))`, tx)
         const existing = await existingTables(tx)
@@ -258,12 +227,13 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
           if (canIndex) await run(sql`create index if not exists ${raw(dedupeUntilIndexName)} on ${d} (until)`, tx)
         }
         if (existing?.jobs) {
-          if (!existing.dead_idx || !existing.dead_key_idx) {
+          if (!existing.dead_idx || !existing.dead_key_idx || !existing.queue_listing_idx) {
             const canIndex = (await run(sql`select pg_has_role(relowner, 'USAGE') as allowed
               from pg_class where oid = to_regclass(${`"${table}"`})`, tx)).rows[0]?.allowed
             if (canIndex) {
               if (!existing.dead_idx) await run(sql`create index if not exists ${raw(deadIndexName)} on ${t} (queue, id) where status = 'dead'`, tx)
               if (!existing.dead_key_idx) await run(sql`create index if not exists ${raw(deadKeyIndexName)} on ${t} (queue, idempotency_key, failed_at desc, id desc) where status = 'dead' and idempotency_key is not null`, tx)
+              if (!existing.queue_listing_idx) await run(sql`create index if not exists ${raw(queueListingIndexName)} on ${t} (queue, created_at desc, id desc)`, tx)
             }
           }
           return
@@ -288,6 +258,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         await run(sql`create index if not exists ${raw(`"${table}_due"`)} on ${t} (queue, run_at) where status <> 'dead'`, tx)
         await run(sql`create index if not exists ${raw(`"${table}_message"`)} on ${t} (message_id)`, tx)
         await run(sql`create index if not exists ${raw(`"${table}_listing"`)} on ${t} (created_at desc, id desc)`, tx)
+        await run(sql`create index if not exists ${raw(queueListingIndexName)} on ${t} (queue, created_at desc, id desc)`, tx)
         await run(sql`create index if not exists ${raw(deadIndexName)} on ${t} (queue, id) where status = 'dead'`, tx)
         await run(sql`create index if not exists ${raw(deadKeyIndexName)} on ${t} (queue, idempotency_key, failed_at desc, id desc) where status = 'dead' and idempotency_key is not null`, tx)
       })
@@ -808,7 +779,12 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       const prepared = entries.map(entry => ({ delaySeconds: delayMs(entry.delaySeconds, rules) / 1000, entry, text: JSON.stringify(entry.payload) }))
       if (transaction !== undefined) return await enqueueInTransaction(queue, prepared, transaction)
       await ensureTable()
-      return await (await db()).begin(tx => insertJobs(queue, prepared, async (text, params) => (await tx(text, params)).rows))
+      if (prepared.length === 0) return []
+      const driver = await db()
+      if (!prepared.some(({ entry }) => entry.idempotencyKey !== undefined)) {
+        return await insertJobs(queue, prepared, async (text, params) => (await driver.query(text, params)).rows)
+      }
+      return await driver.begin(tx => insertJobs(queue, prepared, async (text, params) => (await tx(text, params)).rows))
     },
     async job(id): Promise<LocalQueueJobDetail | undefined> {
       const row = await findJob(id, true)

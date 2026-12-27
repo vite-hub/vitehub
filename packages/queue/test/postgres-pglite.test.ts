@@ -348,3 +348,94 @@ describe("postgres dead-job partial indexes and retryDead 23505 race", () => {
     expect(result.skipped).toEqual(["dead-1"])
   })
 })
+
+describe("postgres per-queue listing index and single-statement non-idempotent enqueue", () => {
+  it("creates queue_listing index on new and pre-existing tables and uses it in jobsPage({ queue })", async () => {
+    const table = `jobs_${++tables}`
+    const indexName = `${table}_queue_listing`
+    engine = createPostgresQueueEngine({
+      connection: { client: new PGlitePool({ pglite }) },
+      load: async () => ({ run: () => {} }),
+      missing: queue => new Error(`No Queue Definition ${queue}`),
+      queues: () => [],
+      table,
+    })
+    await engine.status()
+
+    const indexes = await pglite.query<{ indexname: string }>(`select indexname from pg_indexes where tablename = '${table}'`)
+    expect(indexes.rows.map(row => row.indexname)).toContain(indexName)
+
+    await pglite.query(`drop index "${indexName}"`)
+    await engine.close()
+    engine = createPostgresQueueEngine({
+      connection: { client: new PGlitePool({ pglite }) },
+      load: async () => ({ run: () => {} }),
+      missing: queue => new Error(`No Queue Definition ${queue}`),
+      queues: () => [],
+      table,
+    })
+    await engine.status()
+    const recreated = await pglite.query<{ indexname: string }>(`select indexname from pg_indexes where tablename = '${table}' and indexname = '${indexName}'`)
+    expect(recreated.rows).toHaveLength(1)
+
+    await pglite.query(`insert into "${table}" (id, message_id, queue, payload, status, run_at, created_at)
+      select gen_random_uuid(), 'busy-' || n, 'busy', '{}'::jsonb, 'pending', now(), now() - n * interval '1 second'
+      from generate_series(1, 500) as n`)
+    await pglite.query(`insert into "${table}" (id, message_id, queue, payload, status, run_at, created_at)
+      select gen_random_uuid(), 'rare-' || n, 'rare', '{}'::jsonb, 'pending', now(), now() - n * interval '1 second'
+      from generate_series(1, 5) as n`)
+    await pglite.query(`analyze "${table}"`)
+
+    const plan = await pglite.query<{ "QUERY PLAN": string }>(`explain select id from "${table}" where queue = 'rare' order by created_at desc, id desc limit 20`)
+    expect(plan.rows.some(row => row["QUERY PLAN"].includes(indexName))).toBe(true)
+
+    const page = await engine.jobsPage({ queue: "rare", limit: 3 })
+    expect(page.jobs.map(job => job.id)).toEqual(["rare-1", "rare-2", "rare-3"])
+    expect(page.cursor).toBeDefined()
+  })
+
+  it("skips BEGIN/COMMIT for non-idempotent enqueue while keeping transactions for idempotent enqueue", async () => {
+    const table = `jobs_${++tables}`
+    const statements: string[] = []
+    let recording = false
+    class RecordingPGlitePool extends PGlitePool {
+      override async query(text: string, params?: unknown[]) {
+        if (recording) statements.push(text.trim().split(/\s+/)[0]!.toLowerCase())
+        return await super.query(text, params)
+      }
+      override async connect() {
+        const client = await super.connect()
+        const original = client.query.bind(client)
+        client.query = async (text: string, params?: unknown[]) => {
+          if (recording) statements.push(text.trim().split(/\s+/)[0]!.toLowerCase())
+          return await original(text, params)
+        }
+        return client
+      }
+    }
+
+    engine = createPostgresQueueEngine({
+      connection: { client: new RecordingPGlitePool({ pglite }) },
+      load: async () => ({ run: () => {} }),
+      missing: queue => new Error(`No Queue Definition ${queue}`),
+      queues: () => [],
+      table,
+    })
+    await engine.status()
+
+    recording = true
+    expect(await engine.enqueue("jobs", [])).toEqual([])
+    expect(statements).toEqual([])
+
+    expect(await engine.enqueue("jobs", [{ id: "plain-1", payload: { ok: true } }])).toEqual(["plain-1"])
+    expect(statements).toEqual(["with"])
+
+    statements.length = 0
+    expect(await engine.enqueue("jobs", [{ id: "keyed-1", idempotencyKey: "k-1", payload: { ok: true } }])).toEqual(["keyed-1"])
+    expect(statements[0]).toBe("begin")
+    expect(statements.at(-1)).toBe("commit")
+
+    expect(await engine.enqueue("jobs", [{ id: "keyed-2", idempotencyKey: "k-1", payload: { ok: true } }])).toEqual(["keyed-1"])
+    recording = false
+  })
+})

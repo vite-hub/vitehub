@@ -43,6 +43,7 @@ export const webhookDeliveries = sqliteTable("vitehub_webhook_deliveries", {
   index("vitehub_webhook_deliveries_state").on(table.state, table.dueAt),
   index("vitehub_webhook_deliveries_state_updated").on(table.state, table.updatedAt),
   index("vitehub_webhook_deliveries_live_state").on(table.state, table.updatedAt, table.dueAt).where(sql`body <> ''`),
+  index("vitehub_webhook_deliveries_state_created").on(table.state, table.createdAt, table.id).where(sql`body <> ''`),
   index("vitehub_webhook_deliveries_owner").on(table.owner, table.createdAt, table.id).where(sql`owner IS NOT NULL`),
 ])
 
@@ -100,6 +101,7 @@ export const webhookPairings = sqliteTable("vitehub_webhook_pairings", {
   createdAt: integer("created_at").notNull(),
 }, table => [
   index("vitehub_webhook_pairings_owner").on(table.owner),
+  index("vitehub_webhook_pairings_expires").on(table.expiresAt),
 ])
 
 /** The tables of member endpoints and their pairing codes. Webhooks adds them only when a feature of the app uses member endpoints. */
@@ -119,6 +121,7 @@ export const webhooksTables: readonly string[] = [
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_state` ON `vitehub_webhook_deliveries` (`state`,`due_at`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_state_updated` ON `vitehub_webhook_deliveries` (`state`,`updated_at`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_live_state` ON `vitehub_webhook_deliveries` (`state`,`updated_at`,`due_at`) WHERE body <> ''",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_state_created` ON `vitehub_webhook_deliveries` (`state`,`created_at`,`id`) WHERE body <> ''",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_owner` ON `vitehub_webhook_deliveries` (`owner`,`created_at`,`id`) WHERE owner IS NOT NULL",
   "CREATE TABLE IF NOT EXISTS `vitehub_webhook_endpoints` (`id` text PRIMARY KEY NOT NULL, `owner` text NOT NULL, `owner_name` text, `owner_email` text, `name` text NOT NULL, `address` text DEFAULT '' NOT NULL, `kind` text NOT NULL, `agent` text, `host` text, `sealed` text, `disabled_at` integer, `disabled_by` text, `created_at` integer NOT NULL, `updated_at` integer NOT NULL)",
   "CREATE UNIQUE INDEX IF NOT EXISTS `vitehub_webhook_endpoints_owner` ON `vitehub_webhook_endpoints` (`owner`,`address`)",
@@ -126,6 +129,7 @@ export const webhooksTables: readonly string[] = [
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_endpoints_agent_disabled_created` ON `vitehub_webhook_endpoints` (`agent`,`disabled_at`,`created_at`,`id`)",
   "CREATE TABLE IF NOT EXISTS `vitehub_webhook_pairings` (`id` text PRIMARY KEY NOT NULL, `owner` text NOT NULL, `state` text NOT NULL, `agent` text, `host` text, `address` text, `sealed` text NOT NULL, `expires_at` integer NOT NULL, `created_at` integer NOT NULL)",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_pairings_owner` ON `vitehub_webhook_pairings` (`owner`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_pairings_expires` ON `vitehub_webhook_pairings` (`expires_at`)",
 ]
 
 /** A Drizzle SQLite Database: libSQL, D1, or the Database of a ViteHub app. */
@@ -369,7 +373,7 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
     list: (options = {}) => guarded("list deliveries", async () => {
       const { before } = options
       const where = and(
-        ne(t.body, expiredBody),
+        sql`${t.body} <> ''`,
         options.webhook ? eq(t.webhook, options.webhook) : undefined,
         options.owner !== undefined ? eq(t.owner, options.owner) : undefined,
         options.state ? eq(t.state, options.state) : undefined,

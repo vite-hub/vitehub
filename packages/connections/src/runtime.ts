@@ -2,10 +2,9 @@ import { connectionEnvAccess } from "@vite-hub/env/internal/connections"
 import { isLoopbackHostname } from "@vite-hub/internal/loopback"
 import { errorCode, logFailure } from "@vite-hub/internal/runtime/request-log"
 import * as v from "valibot"
-import { decodeJwt } from "jose"
 
 import { isChatGPTProvider } from "./chatgpt.ts"
-import { chatgptDynamicClientId, chatgptIssuer, chatgptResource, chatgptScopes, verifyChatGPTIdentity } from "./internal/chatgpt-identity.ts"
+import { chatgptDynamicClientId, chatgptIssuer, chatgptResource, chatgptScopes } from "./internal/chatgpt-constants.ts"
 import { assertChatGPTCallback, chatgptCallbackClient, chatgptRevocationEndpoint, chatgptTerminalRefreshErrors } from "./internal/chatgpt-flow.ts"
 import { chatgptTransferSchema, registerChatGPTTransfers } from "./internal/chatgpt-transfer.ts"
 import type { ChatGPTTransfer } from "./internal/chatgpt-transfer.ts"
@@ -642,7 +641,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       }
       throw error
     }
-    if (latest.chatgpt && response.id_token) await verifyChatGPTIdentity({ clientId: latest.chatgpt.clientId, idToken: response.id_token, subject: latest.accountId, request, now: now() })
+    if (latest.chatgpt && response.id_token) {
+      const { verifyChatGPTIdentity } = await import("./internal/chatgpt-identity.ts")
+      await verifyChatGPTIdentity({ clientId: latest.chatgpt.clientId, idToken: response.id_token, subject: latest.accountId, request, now: now() })
+    }
     const next = toStoredToken(response, latest)
     if (latest.bluesky) next.bluesky = latest.bluesky
     let revision: string
@@ -1171,7 +1173,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       releaseLease = false
       quarantine = true
       const account = chatgpt && authorization.chatgpt && clientId
-        ? await verifyChatGPTIdentity({ clientId, idToken: response.id_token, nonce: authorization.chatgpt.nonce, subject: authorization.chatgpt.subject, request, now: now() })
+        ? await (await import("./internal/chatgpt-identity.ts")).verifyChatGPTIdentity({ clientId, idToken: response.id_token, nonce: authorization.chatgpt.nonce, subject: authorization.chatgpt.subject, request, now: now() })
         : providerAccount(provider, response)
       const current = await connections.secrets.read(tokenKey(name))
       const previous = current ? v.safeParse(storedTokenSchema, JSON.parse(current.value)) : undefined
@@ -1389,7 +1391,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     try {
       const current = await connections.secrets.inspect(key)
       const token: StoredToken = session
-        ? { ...toStoredToken(blueskyTokenResponse(session, now()), undefined, []), accountId: session.did, bluesky: { handle: session.handle, password: input.key, service: session.service }, grantId: randomToken() }
+        ? { ...toStoredToken(await blueskyTokenResponse(session, now()), undefined, []), accountId: session.did, bluesky: { handle: session.handle, password: input.key, service: session.service }, grantId: randomToken() }
         : { accessToken: input.key, accountId: account?.id, grantId: randomToken(), scopes: [], tokenType: "api-key" }
       const replacement = await replaceToken(connections, name, actor, current?.revision ?? null, token)
       retainLease = true
@@ -1581,11 +1583,13 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const credential = parsed.output
     let issuedAt: number
     try {
+      const { decodeJwt } = await import("jose")
       const claims = decodeJwt(credential.id_token)
       if (typeof claims.iat !== "number" || !Number.isFinite(claims.iat) || claims.iat * 1000 > now() + 5000) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_IDENTITY()
       issuedAt = claims.iat * 1000
     }
     catch { throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_IDENTITY() }
+    const { verifyChatGPTIdentity } = await import("./internal/chatgpt-identity.ts")
     const account = await verifyChatGPTIdentity({ clientId: credential.client_id, idToken: credential.id_token, subject: credential.subject, request, now: issuedAt })
     await hostId()
     const connections = await getStore()

@@ -50,6 +50,7 @@ interface OpenWorkflowRuntime {
   events: () => OpenWorkflowEventInbox
   findRunId: OpenWorkflowQueries["findRunId"]
   findRuns: OpenWorkflowQueries["findRuns"]
+  insertPostgresBatch: OpenWorkflowQueries["insertPostgresBatch"]
   insertSqliteBatch: OpenWorkflowQueries["insertSqliteBatch"]
   loadReplayMetadata: OpenWorkflowQueries["loadReplayMetadata"]
   retireRunKey: OpenWorkflowQueries["retireRunKey"]
@@ -269,6 +270,7 @@ async function createOpenWorkflowRuntime(
     events: () => events ??= createOpenWorkflowEventInbox(backend, storage),
     findRunId: queries.findRunId,
     findRuns: queries.findRuns,
+    insertPostgresBatch: queries.insertPostgresBatch,
     insertSqliteBatch: queries.insertSqliteBatch,
     loadReplayMetadata: queries.loadReplayMetadata,
     retireRunKey: queries.retireRunKey,
@@ -676,13 +678,13 @@ export async function runOpenWorkflowBatch<TPayload = unknown>(
   const workflow = await registerWorkflowForRun(runtime, name, first.definition)
   for (const request of requests) onDispatch?.(request.runtimeEvent)
 
-  const sqliteResult = await runWorkflowProviderOperation("openworkflow", "run", async () => runtime.insertSqliteBatch(name, requests))
-  if (sqliteResult) {
+  const batched = await runWorkflowProviderOperation("openworkflow", "run", async () => runtime.insertSqliteBatch(name, requests) ?? await runtime.insertPostgresBatch(name, requests))
+  if (batched) {
     const now = Date.now()
-    if (sqliteResult.created && requests.some(request => request.startAt === undefined || request.startAt <= now)) {
+    if (batched.created && requests.some(request => request.startAt === undefined || request.startAt <= now)) {
       wakeOpenWorkflowWorkers(runtime)
     }
-    return sqliteResult.rows.map((row, index) => {
+    return batched.rows.map((row, index) => {
       const request = requests[index]!
       const serialized = serializeOpenWorkflowRun(row, name)
       return {

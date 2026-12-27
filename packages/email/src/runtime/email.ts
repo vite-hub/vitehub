@@ -1,4 +1,5 @@
 import definition, { emailPreview, renderEmailTemplate } from "#vitehub/email/definition"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { withRetryable } from "@vite-hub/runtime"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
@@ -14,6 +15,7 @@ import type { EmailBatchResult, EmailClient, EmailEnvelope, EmailMessage, EmailR
 type TemplateSend = Omit<EmailEnvelope, "subject"> & { data?: Record<string, unknown>, subject?: string, template: string }
 
 const runtimeDefinition = Symbol.for("vitehub.email.definition")
+const PREPARE_CONCURRENCY = 10
 const createClient = (current: NonNullable<typeof definition>) => createEmailClient(current, () => getViteHubTestMode()?.backend("email", createMemoryEmailDriver))
 let client = definition ? createClient(definition) : undefined
 
@@ -100,18 +102,25 @@ export const email: EmailClient<EmailSendMessage> & { readonly canSend: boolean 
     const errors: EmailBatchResult["errors"] = []
     const messages: EmailMessage[] = []
     const indexes: number[] = []
-    for (const [index, input] of inputs.entries()) {
+    type PreparedBatchItem =
+      | { error: ReturnType<typeof sendError>, index: number }
+      | { index: number, message: EmailMessage }
+    const preparedItems = await mapWithLimit<EmailSendMessage, PreparedBatchItem>(inputs, PREPARE_CONCURRENCY, async (input, index) => {
       try {
         const prepared = await prepare(input, remaining())
-        if ("error" in prepared) errors.push({ error: prepared.error, index })
-        else {
-          messages.push(prepared.message)
-          indexes.push(index)
-        }
+        if ("error" in prepared) return { error: prepared.error, index }
+        return { index, message: prepared.message }
       }
       catch (error) {
         if (!emailErrorDiagnostics.EMAIL_TEMPLATE_NOT_FOUND.is(error) && !emailErrorDiagnostics.EMAIL_TEMPLATE_SUBJECT_REQUIRED.is(error)) throw error
-        errors.push({ error: withRetryable(emailErrorDiagnostics.EMAIL_INVALID_MESSAGE({ cause: error, driver: "email" }), false), index })
+        return { error: withRetryable(emailErrorDiagnostics.EMAIL_INVALID_MESSAGE({ cause: error, driver: "email" }), false), index }
+      }
+    })
+    for (const item of preparedItems) {
+      if ("error" in item) errors.push(item)
+      else {
+        messages.push(item.message)
+        indexes.push(item.index)
       }
     }
     const result = await client.sendBatch(messages, remaining())

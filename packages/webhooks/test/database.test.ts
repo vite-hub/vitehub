@@ -2,7 +2,7 @@ import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
 import { describe, expect, it, vi } from "vitest"
 
-import { createDrizzleWebhookStore, webhooksTables } from "../src/database.ts"
+import { createDrizzleWebhookEndpointStore, createDrizzleWebhookStore, webhooksTables } from "../src/database.ts"
 
 import type { Client, InArgs, InStatement } from "@libsql/client"
 import type { WebhookDeliveryState } from "../src/database.ts"
@@ -190,6 +190,66 @@ describe("memberResults", () => {
       expect(details).toContain("SEARCH d USING INDEX sqlite_autoindex_vitehub_webhook_deliveries_1 (id=?)")
       expect(details).toContain("SEARCH n USING COVERING INDEX vitehub_webhook_deliveries_webhook_created (webhook=?)")
       expect(details.some(detail => detail.includes("SCAN vitehub_webhook_deliveries"))).toBe(false)
+    }
+    finally {
+      client.close()
+    }
+  })
+})
+
+describe("state listing and pairing expiry indexes", () => {
+  it("uses vitehub_webhook_deliveries_state_created for list({ state }) and excludes expired rows", async () => {
+    const { client, store } = await openStore()
+    try {
+      await insertDelivery(client, { id: "d1", webhook: "orders", state: "sent", createdAt: 100 })
+      await insertDelivery(client, { id: "d2", webhook: "orders", state: "dead", createdAt: 200 })
+      await insertDelivery(client, { id: "d3", webhook: "orders", state: "dead", createdAt: 300, body: "" })
+      await insertDelivery(client, { id: "d4", webhook: "orders", state: "dead", createdAt: 400 })
+
+      const execute = vi.spyOn(client, "execute")
+      const listed = await store.list({ state: "dead", limit: 10 })
+      const statements: InStatement[] = execute.mock.calls.map(([statement]) => statement)
+      execute.mockRestore()
+
+      expect(listed.map(row => row.id)).toEqual(["d4", "d2"])
+      expect(statements).toHaveLength(1)
+      const [statement] = statements
+      if (typeof statement === "string") throw new Error("Expected a parameterized statement.")
+      const plan = await client.execute({ sql: `EXPLAIN QUERY PLAN ${statement.sql}`, args: statement.args })
+      const details = plan.rows.map(row => String(row.detail))
+      expect(details.some(detail => detail.includes("USING INDEX vitehub_webhook_deliveries_state_created (state=?)"))).toBe(true)
+      expect(details.some(detail => detail.includes("SCAN vitehub_webhook_deliveries") || detail.includes("TEMP B-TREE"))).toBe(false)
+    }
+    finally {
+      client.close()
+    }
+  })
+
+  it("uses vitehub_webhook_pairings_expires and owner index during insertPairing cleanup", async () => {
+    const client = createClient({ url: ":memory:" })
+    try {
+      await client.executeMultiple(`${webhooksTables.join(";\n")};`)
+      const endpoints = createDrizzleWebhookEndpointStore(drizzle({ client }))
+      const base = { address: null, agent: null, host: null, sealed: "sealed" }
+      await endpoints.insertPairing({ ...base, id: "expired", owner: "other", state: "waiting", createdAt: 10, expiresAt: 50 })
+      await endpoints.insertPairing({ ...base, id: "used_mine", owner: "ana", state: "used", createdAt: 20, expiresAt: 500 })
+      await endpoints.insertPairing({ ...base, id: "active_other", owner: "other", state: "waiting", createdAt: 30, expiresAt: 500 })
+
+      const execute = vi.spyOn(client, "execute")
+      await endpoints.insertPairing({ ...base, id: "fresh", owner: "ana", state: "waiting", createdAt: 100, expiresAt: 600 })
+      const statements: InStatement[] = execute.mock.calls.map(([statement]) => statement)
+      execute.mockRestore()
+
+      const deleteStmt = statements.find(stmt => typeof stmt !== "string" && stmt.sql.toLowerCase().startsWith("delete"))
+      if (!deleteStmt || typeof deleteStmt === "string") throw new Error("Expected a parameterized DELETE statement.")
+      const plan = await client.execute({ sql: `EXPLAIN QUERY PLAN ${deleteStmt.sql}`, args: deleteStmt.args })
+      const details = plan.rows.map(row => String(row.detail))
+      expect(details.some(detail => detail.includes("USING INDEX vitehub_webhook_pairings_expires (expires_at<?)"))).toBe(true)
+      expect(details.some(detail => detail.includes("USING INDEX vitehub_webhook_pairings_owner (owner=?)"))).toBe(true)
+      expect(details.some(detail => detail.includes("SCAN vitehub_webhook_pairings"))).toBe(false)
+
+      const remaining = await client.execute("SELECT id FROM vitehub_webhook_pairings ORDER BY id")
+      expect(remaining.rows.map(row => String(row.id))).toEqual(["active_other", "fresh"])
     }
     finally {
       client.close()
