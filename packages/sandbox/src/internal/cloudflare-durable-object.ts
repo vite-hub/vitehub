@@ -172,9 +172,7 @@ class SandboxProcessRecord {
   }
 
   get retainedBytes() {
-    return Math.min(this.#output.stdout.length, maxBufferedOutput)
-      + Math.min(this.#output.stderr.length, maxBufferedOutput)
-      + this.#buffered;
+    return this.#output.stdout.length + this.#output.stderr.length + this.#buffered;
   }
 
   logs() {

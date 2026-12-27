@@ -110,6 +110,24 @@ describe('sandbox task execution file paths', () => {
     expect(chmods.find(args => args[0] === '644')?.[1]).toBe('--')
   })
 
+  it('rejects staging when a chmod batch fails', async () => {
+    const { sandbox } = createSandbox()
+    const file = { contents: '', encoding: 'base64', mode: 0o755 } as const
+    await expect(writeSandboxTaskDefinitionBundle({
+      ...sandbox,
+      exec: async () => ({ code: 1, ok: false, stderr: 'permission denied', stdout: '' }),
+    }, '/tmp/bundle', {
+      entry: 'start',
+      modules: {},
+      project: {
+        digest: 'permissions',
+        files: { start: file, stop: file },
+        install: { args: ['install'], command: 'npm', cwd: '.' },
+        packagePath: '.',
+      },
+    })).rejects.toMatchObject({ code: 'SANDBOX_TASK_EXECUTION_ERROR', details: { command: 'chmod', exitCode: 1 } })
+  })
+
   it('splits chmod commands by quoted byte length', async () => {
     const { sandbox } = createSandbox()
     const paths = Array.from({ length: 200 }, (_, i) => `${"é'".repeat(75)}/${"ø".repeat(100)}/file-${i}`)

@@ -3,6 +3,7 @@ import { shellQuote } from "@vite-hub/internal/shell-quote"
 import { dirname } from 'pathe'
 
 import type { SandboxTaskDefinitionBundle } from '../module-types'
+import { sandboxTaskError } from '../sandbox-task/errors'
 import type { TaskSandbox } from './task-sandbox'
 import { sandboxTaskErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -112,9 +113,14 @@ export async function writeSandboxTaskDefinitionBundle(sandbox: TaskSandbox, bas
   }
   await mapWithLimit(chmodBatches, fileStagingConcurrency, async ({ args }) => {
     signal?.throwIfAborted()
-    if (signal)
-      await sandbox.exec('chmod', args, { signal })
-    else
-      await sandbox.exec('chmod', args)
+    const result = signal
+      ? await sandbox.exec('chmod', args, { signal })
+      : await sandbox.exec('chmod', args)
+    if (!result.ok) {
+      throw sandboxTaskError('Sandbox file permission change failed.', {
+        code: 'SANDBOX_TASK_EXECUTION_ERROR',
+        details: { command: 'chmod', exitCode: result.code, stderr: result.stderr },
+      })
+    }
   })
 }

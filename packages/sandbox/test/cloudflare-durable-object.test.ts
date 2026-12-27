@@ -819,7 +819,7 @@ describe("Cloudflare Sandbox Durable Object", () => {
     const { container, objects, runtime } = setup();
     await openSession({ runtime });
     const object = objects.get("Task-1")!;
-    const chunkSize = 8192;
+    const chunkSize = 8193;
     const totalChunks = 2500;
     const chunks = Array.from({ length: totalChunks }, (_, index) => {
       const label = `${String(index).padStart(6, "0")}:`;
@@ -856,7 +856,7 @@ describe("Cloudflare Sandbox Durable Object", () => {
     const logs = await command.getLogs();
 
     const maxOutput = 8 * 1024 * 1024;
-    const expectedTail = chunks.slice(-(maxOutput / chunkSize)).join("");
+    const expectedTail = chunks.slice(-Math.ceil(maxOutput / chunkSize)).join("").slice(-maxOutput);
     expect(logs.stdout.length).toBe(maxOutput);
     expect(logs.stdout).toBe(expectedTail);
 
