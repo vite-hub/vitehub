@@ -1,3 +1,4 @@
+import { allowedTypos, editDistance, lowerBound, wordMask } from "./search-words.ts"
 import { findManifestPage, matchesPanelPath, outerPanelId, ownerPanelId, sectionPanelIndex } from "./navigation-index.ts"
 import type { DocsAppPage, DocsLayout, DocsManifest, DocsPage, DocsSearchSection, DocsSection } from "./types.ts"
 
@@ -460,10 +461,16 @@ export function docsPanelSearchSections(manifest: DocsManifest<DocsAppPage>, rec
     }
   }
   if (!panelPaths.size) return [...records]
+  const pathCache = new Map<string, boolean>()
   return records.map((record) => {
     const hash = record.id.indexOf("#")
-    const path = normalizeDocsPath(hash === -1 ? record.id : record.id.slice(0, hash))
-    return matchesPanelPath(panelPaths, path) ? { ...record, panel: true } : record
+    const raw = hash === -1 ? record.id : record.id.slice(0, hash)
+    let matched = pathCache.get(raw)
+    if (matched === undefined) {
+      matched = matchesPanelPath(panelPaths, normalizeDocsPath(raw))
+      pathCache.set(raw, matched)
+    }
+    return matched ? { ...record, panel: true } : record
   })
 }
 
@@ -638,74 +645,6 @@ function indexWords(text: string): string[] {
   return [...words]
 }
 
-function allowedTypos(word: string): number {
-  return word.length < 4 ? 0 : word.length < 8 ? 1 : 2
-}
-
-let dpRowSize = 64
-let dpRow0 = new Int32Array(dpRowSize)
-let dpRow1 = new Int32Array(dpRowSize)
-let dpRow2 = new Int32Array(dpRowSize)
-
-function editDistance(left: string, right: string, max: number): number {
-  const leftLen = left.length
-  const rightLen = right.length
-  if (Math.abs(leftLen - rightLen) > max) return max + 1
-  if (rightLen + 1 > dpRowSize) {
-    dpRowSize = Math.max(dpRowSize * 2, rightLen + 1)
-    dpRow0 = new Int32Array(dpRowSize)
-    dpRow1 = new Int32Array(dpRowSize)
-    dpRow2 = new Int32Array(dpRowSize)
-  }
-  let before = dpRow0
-  let previous = dpRow1
-  let current = dpRow2
-  for (let j = 0; j <= rightLen; j++) previous[j] = j
-  for (let i = 1; i <= leftLen; i++) {
-    current[0] = i
-    let best = i
-    const leftChar = left.charCodeAt(i - 1)
-    const prevLeftChar = i > 1 ? left.charCodeAt(i - 2) : -1
-    for (let j = 1; j <= rightLen; j++) {
-      const rightChar = right.charCodeAt(j - 1)
-      let value = previous[j]! + 1
-      const insert = current[j - 1]! + 1
-      if (insert < value) value = insert
-      const substitute = previous[j - 1]! + (leftChar === rightChar ? 0 : 1)
-      if (substitute < value) value = substitute
-      if (i > 1 && j > 1 && leftChar === right.charCodeAt(j - 2) && prevLeftChar === rightChar) {
-        const transpose = before[j - 2]! + 1
-        if (transpose < value) value = transpose
-      }
-      current[j] = value
-      if (value < best) best = value
-    }
-    if (best > max) return max + 1
-    const recycled = before
-    before = previous
-    previous = current
-    current = recycled
-  }
-  return previous[rightLen]!
-}
-
-function wordMask(word: string): number {
-  let mask = 0
-  for (let i = 0; i < word.length; i++) mask |= 1 << (word.charCodeAt(i) & 31)
-  return mask
-}
-
-function lowerBound(words: readonly string[], target: string): number {
-  let lo = 0
-  let hi = words.length
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1
-    if (words[mid]! < target) lo = mid + 1
-    else hi = mid
-  }
-  return lo
-}
-
 interface VocabTerm {
   word: string
   mask: number
@@ -782,7 +721,7 @@ export function createDocsSearch(records: readonly DocsSearchSection[]): (query:
   const allTerms = [...vocabMap.values()].sort((left, right) => (left.word < right.word ? -1 : left.word > right.word ? 1 : 0))
   const vocabCount = allTerms.length
   const allWords: string[] = []
-  const allMasks = new Int32Array(vocabCount)
+  const trigrams = new Map<string, number[]>()
   const allLengths = new Int32Array(vocabCount)
   const metaGroups = new Map<number, VocabTerm[]>()
 
@@ -790,7 +729,12 @@ export function createDocsSearch(records: readonly DocsSearchSection[]): (query:
     const term = allTerms[i]!
     const word = term.word
     allWords.push(word)
-    allMasks[i] = term.mask
+    for (let start = 0; start <= word.length - 3; start++) {
+      const gram = word.slice(start, start + 3)
+      const bucket = trigrams.get(gram)
+      if (!bucket) trigrams.set(gram, [i])
+      else if (bucket[bucket.length - 1] !== i) bucket.push(i)
+    }
     allLengths[i] = word.length
     if (term.title || term.keywords || term.trail) {
       const group = metaGroups.get(word.length)
@@ -898,8 +842,8 @@ export function createDocsSearch(records: readonly DocsSearchSection[]): (query:
         if (exactTerm) applyTerm(exactTerm, 1, false)
 
         const qMask = wordMask(q)
-        for (let i = 0; i < vocabCount; i++) {
-          if ((qMask & ~allMasks[i]!) !== 0 || allLengths[i]! <= qLen) continue
+        for (const i of trigrams.get(q.slice(0, 3)) ?? []) {
+          if (allLengths[i]! <= qLen) continue
           const matchIndex = allWords[i]!.indexOf(q)
           if (matchIndex === 0) applyTerm(allTerms[i]!, 0.8, false)
           else if (matchIndex > 0) applyTerm(allTerms[i]!, 0.4, false)

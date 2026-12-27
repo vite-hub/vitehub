@@ -21,6 +21,7 @@ import {
   findDocsPage,
   loadDocsPanels,
 } from "../src/navigation.ts"
+import { docsAppManifest } from "../src/manifest.ts"
 import { docsPageResponse } from "../src/page.ts"
 import { writeFilesSync } from "./support/temp.ts"
 
@@ -145,6 +146,16 @@ describe("docsPanelGroupWindow", () => {
     expect(docsPanelGroupWindow(pages, "/docs/agents/diagnostics/agent_r0199").map(page => page.path)).toEqual(pages.slice(140).map(page => page.path))
     expect(docsPanelGroupWindow(pages, "/docs/kv")).toEqual([])
     expect(docsPanelGroupWindow(pages.slice(0, 10), "/docs/agents/diagnostics/agent_r0003")).toHaveLength(10)
+  })
+
+  it("invalidates the cached path index when loadDocsPanels adds panel pages dynamically", async () => {
+    const { manifest: appManifest, panels } = docsAppManifest(manifest, { panels: true })
+    const loaders = Object.fromEntries(panels.map(panel => [panel.path, async () => ({ default: panel.pages })]))
+    expect(findDocsPage(appManifest, "/docs/queue")).not.toBeNull()
+    expect(findDocsPage(appManifest, "/docs/queue/diagnostics/queue_disabled")).toBeNull()
+    await loadDocsPanels(appManifest, "/docs/queue/diagnostics/queue_disabled", loaders)
+    expect(findDocsPage(appManifest, "/docs/queue/diagnostics/queue_disabled")?.page.title).toBe("QUEUE_DISABLED")
+    expect(findDocsPage(appManifest, "/docs/queue/diagnostics/queue_missing_region/")?.section?.id).toBe("queue")
   })
 })
 

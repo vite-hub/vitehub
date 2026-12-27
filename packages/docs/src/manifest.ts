@@ -127,6 +127,8 @@ interface DocsContentFile {
   index: number;
 }
 
+const CONTENT_READ_CONCURRENCY = 16
+
 async function listDocsContent(content: ContentRuntime, sources: readonly ResolvedDocsSource[]): Promise<DocsContentFile[]> {
   const perSource = await Promise.all(sources.map(async (source, index) => {
     const name = contentName(index)
@@ -138,7 +140,7 @@ async function listDocsContent(content: ContentRuntime, sources: readonly Resolv
       if (!navigation && !file.endsWith(".md")) return false
       return !source.exclude?.some(pattern => matchesGlob(file, pattern))
     })
-    return await mapWithLimit(candidates, 16, async (file): Promise<DocsContentFile> => {
+    return await mapWithLimit(candidates, CONTENT_READ_CONCURRENCY, async (file): Promise<DocsContentFile> => {
       const navigation = file === ".navigation.yml" || file.endsWith("/.navigation.yml")
       const markdown = !navigation && (source.frontmatter || source.source || !listed.has(file)) ? String(await reader.getItem(file)) : undefined
       const data = listed.get(file) ?? (markdown === undefined ? {} : parseFrontmatter(markdown).data)
