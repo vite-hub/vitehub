@@ -288,24 +288,16 @@ export async function encodeSandboxTaskValueStaged(
 
     ancestors.add(entry)
     try {
-      let keys: string[]
+      let properties: Array<[string, unknown]>
       try {
-        keys = Object.keys(entry)
+        properties = Object.entries(entry)
       }
       catch (error) {
         throw serializationError(`Sandbox ${label} must be JSON-serializable.`, { label }, error)
       }
       if (hasMarker(entry)) {
         const entries: Array<[string, unknown]> = []
-        for (let index = 0; index < keys.length; index++) {
-          const entryKey = keys[index]!
-          let item: unknown
-          try {
-            item = entry[entryKey]
-          }
-          catch (error) {
-            throw serializationError(`Sandbox ${label} must be JSON-serializable.`, { label }, error)
-          }
+        for (const [entryKey, item] of properties) {
           if (!applyToJSON && entryKey === 'toJSON' && typeof item === 'function') continue
           entries.push([
             entryKey,
@@ -315,15 +307,7 @@ export async function encodeSandboxTaskValueStaged(
         return tagged({ entries, tag: 'object' })
       }
       const out: Record<string, unknown> = {}
-      for (let index = 0; index < keys.length; index++) {
-        const entryKey = keys[index]!
-        let item: unknown
-        try {
-          item = entry[entryKey]
-        }
-        catch (error) {
-          throw serializationError(`Sandbox ${label} must be JSON-serializable.`, { label }, error)
-        }
+      for (const [entryKey, item] of properties) {
         if (!applyToJSON && entryKey === 'toJSON' && typeof item === 'function') continue
         setOwnProperty(
           out,

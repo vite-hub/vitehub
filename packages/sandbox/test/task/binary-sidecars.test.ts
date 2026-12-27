@@ -19,6 +19,18 @@ it("encodes boxed primitives created in another realm", async () => {
   }, "/assets", "payload")).resolves.toEqual({ bool: true, number: 7, string: "ready", bigint: 9n })
 })
 
+it("omits properties deleted by an earlier getter", async () => {
+  const value = {
+    get first() {
+      Reflect.deleteProperty(this, "later")
+      return 1
+    },
+    later: 2,
+  }
+  await expect(encodeSandboxTaskValue({} as never, value, "/assets", "payload"))
+    .resolves.toStrictEqual({ first: 1 })
+})
+
 it("reports a non-callable boxed valueOf as a serialization error", async () => {
   const number = Object.defineProperty(new Number(5), "valueOf", { value: null })
   await expect(encodeSandboxTaskValue({} as never, number, "/assets", "payload"))
