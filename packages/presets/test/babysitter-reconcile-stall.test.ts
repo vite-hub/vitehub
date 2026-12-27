@@ -167,6 +167,7 @@ it("rejects a stall bound that a timer cannot hold", () => {
 it("bootstraps repositories with bounded concurrency and isolates per-repository failures", async () => {
   const repositories = Array.from({ length: 16 }, (_, index) => `acme/repo-${index}`);
   const errors: Array<{ name: string; properties: Record<string, unknown> }> = [];
+  const first = deferred<void>();
   let inFlight = 0;
   let maxConcurrent = 0;
   const { runtime } = await createTestBabysitterRuntime({
@@ -175,6 +176,7 @@ it("bootstraps repositories with bounded concurrency and isolates per-repository
       if (match && request.method === "GET") {
         inFlight++;
         if (inFlight > maxConcurrent) maxConcurrent = inFlight;
+        if (match[1] === repositories[0]) await first.promise;
         await new Promise(resolve => setTimeout(resolve, 25));
         inFlight--;
         if (match[1] === "acme/repo-5") throw new Error("temporary bootstrap error");
@@ -192,11 +194,20 @@ it("bootstraps repositories with bounded concurrency and isolates per-repository
   for (const key of ["idle-wait-sweep-next", "snapshot-reconcile-next", "change-detect-next", "deliveries-prune-next"]) {
     await runtime.inbox.setMeta(key, later);
   }
-  await runtime.reconcile("test", { track: async work => await work });
+  const reconcile = runtime.reconcile("test", { track: async work => await work });
+  try {
+    await vi.waitFor(() => {
+      expect(maxConcurrent).toBeGreaterThan(1);
+      expect(runtime.scheduler().running?.subject).toBe(repositories[0]);
+    }, { timeout: 8_000 });
+  } finally {
+    first.resolve();
+    await reconcile;
+  }
   expect(maxConcurrent).toBeGreaterThan(1);
   expect(maxConcurrent).toBeLessThanOrEqual(8);
   expect(errors).toEqual([expect.objectContaining({ name: "babysitter.bootstrap.failed", properties: { repository: "acme/repo-5" } })]);
   const completed = (await runtime.inbox.metaEntries("bootstrap-rest-v1:")).filter(([key]) => !key.endsWith(":next")).map(([key]) => key);
   expect(completed).toHaveLength(15);
   expect(completed).not.toContain("bootstrap-rest-v1:acme/repo-5");
-});
+}, 15_000);

@@ -75,28 +75,26 @@ export async function pnpmInstallKey(cwd: string, repository = cwd): Promise<str
     });
     frontier = batches.flat();
   }
-  const manifests: Array<{ path: string; rel: string }> = [];
+  const manifests: string[] = [];
   function collect(path: string) {
     const entries = children.get(path);
     if (entries) entries.forEach(collect);
-    else manifests.push({ path, rel: relative(cwd, path) });
+    else manifests.push(path);
   }
   collect(cwd);
-  const [rootContents, manifestContents, patches] = await Promise.all([
-    rootContentsPromise,
-    mapWithLimit(manifests, installKeyIoConcurrency, entry => readFile(entry.path)),
-    patchesPromise,
-  ]);
+  const [rootContents, patches] = await Promise.all([rootContentsPromise, patchesPromise]);
   const patchFiles = patches.filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name)).sort();
-  const patchContents = await mapWithLimit(patchFiles, installKeyIoConcurrency, file => readFile(file));
   for (let index = 0; index < rootInstallFiles.length; index++) {
     hash.update(`\0${rootInstallFiles[index]!}\0`).update(rootContents[index]!);
   }
-  for (let index = 0; index < manifests.length; index++) {
-    hash.update(`\0${manifests[index]!.rel}\0`).update(manifestContents[index]!);
-  }
-  for (let index = 0; index < patchFiles.length; index++) {
-    hash.update(`\0${relative(cwd, patchFiles[index]!)}\0`).update(patchContents[index]!);
+  for (const files of [manifests, patchFiles]) {
+    for (let start = 0; start < files.length; start += installKeyIoConcurrency) {
+      const batch = files.slice(start, start + installKeyIoConcurrency);
+      const contents = await Promise.all(batch.map(path => readFile(path)));
+      for (const [index, path] of batch.entries()) {
+        hash.update(`\0${relative(cwd, path)}\0`).update(contents[index]!);
+      }
+    }
   }
   return hash.digest("hex").slice(0, 32);
 }

@@ -6,7 +6,6 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { fileURLToPath } from "node:url";
 import { presetsBuildRevision } from "../internal/build-revision.ts";
 import { presetsErrorDiagnostics } from "../error-diagnostics.ts";
-import { mapWithLimit } from "@vite-hub/internal/concurrency";
 import { invariant } from "@vite-hub/internal/invariant";
 import * as v from "valibot";
 import { join, resolve } from "node:path";
@@ -65,7 +64,7 @@ import { diagnosedWait, recheckDiagnosis } from "./ci-diagnosis.ts";
 import { hasFailedActions, rerunFailedActions } from "./ci-recovery.ts";
 import { createBabysitterStatusRecovery, isWorkerBlocker } from "./status-recovery.ts";
 import { providerSessionDecision, workspaceDecision, type PullRequestWorkspaceEntry, type PullRequestWorkspaces } from "./pr-workspaces.ts";
-import type { BabysitterRepositories } from "./repositories.ts";
+import { bootstrapRepositoriesWithLimit, type BabysitterRepositories } from "./repositories.ts";
 import { createBabysitterCheckRuns } from "./check-run.ts";
 import { errorCauses, isAbortError, isTransientNetworkError, retryTransient } from "./transient.ts";
 import { babysitterQueueHealth, type BabysitterSchedulerHealth } from "./queue-health.ts";
@@ -1887,9 +1886,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const bootstrapRepositories = new Set(eventScopedBootstrap ? [] : repositories);
     step("bootstrap");
     const bootstrap = new Map(bootstrapRepositories.size ? await pullRequestInbox.metaEntries(bootstrapPrefix) : []);
-    await mapWithLimit([...bootstrapRepositories], 8, async (repository) => {
+    await bootstrapRepositoriesWithLimit([...bootstrapRepositories], step, async (repository) => {
       signal.throwIfAborted();
-      step("bootstrap", repository);
       const key = bootstrapPrefix + repository;
       const previous = bootstrap.get(key);
       if (isRuntimeRecord(previous) && hasRuntimeType(previous.at, "string") && Date.now() - Date.parse(previous.at) < 30 * 60_000) return;

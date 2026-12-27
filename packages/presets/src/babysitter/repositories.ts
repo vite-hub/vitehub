@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency";
 import type { GitHubAppRepository } from "@vite-hub/forge";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 import { presetsErrorDiagnostics } from "../error-diagnostics.ts";
@@ -87,4 +88,19 @@ export function babysitterRepositories(
       return set([...repositories, name]);
     },
   };
+}
+
+export async function bootstrapRepositoriesWithLimit(repositories: readonly string[], step: (name: string, subject?: string) => void, run: (repository: string) => Promise<void>) {
+  const active = new Set<string>();
+  const report = () => step("bootstrap", active.size === 1 ? active.values().next().value : undefined);
+  await mapWithLimit(repositories, 8, async repository => {
+    active.add(repository);
+    report();
+    try {
+      await run(repository);
+    } finally {
+      active.delete(repository);
+      report();
+    }
+  });
 }
