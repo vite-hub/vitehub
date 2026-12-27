@@ -11,7 +11,7 @@ vi.mock("#docs/example-sources", () => ({ default: {} }))
 vi.mock("#docs/image-sizes", () => ({ default: {} }))
 vi.mock("#docs/agent", () => ({ default: { llms: {} } }))
 vi.mock("nitro", () => ({ serverFetch: () => new Response(null, { status: 404 }) }))
-vi.mock("nitro/runtime-config", () => ({ useRuntimeConfig: () => ({ public: { docs: { appBase: config.appBase, site: { name: "Docs", url: "", description: "" }, mcp: false } } }) }))
+vi.mock("nitro/runtime-config", () => ({ useRuntimeConfig: () => ({ public: { docs: { appBase: config.appBase, site: { name: "Docs", url: "", description: "" }, sitemap: [], mcp: false } } }) }))
 vi.mock("#docs/parser", () => ({ default: { plugins: [{ name: "count-parses", post: parsed }] }, githubRepo: null }))
 vi.mock("#docs/manifest", async () => {
   const { createDocsManifest } = await import("../src/manifest.ts")
@@ -298,4 +298,133 @@ it("searches unloaded panel pages while excluding hidden pages on the server", a
   expect(getItem).not.toHaveBeenCalledWith("hidden.md")
   expect(createDocsSearch(records)("KV_INVALID_CURSOR", 12).map(record => record.id)).toContain("/docs/kv/diagnostics/kv_invalid_cursor")
   expect(records.some((record: { id: string }) => record.id.startsWith("/docs/kv/hidden"))).toBe(false)
+})
+
+it("resolves docsMarkdownContent in O(1) for normalized, percent-encoded, missing, HTML and non-HTML 200 paths without initializing docsContent", async () => {
+  const { manifest, page } = await kvContext()
+  const extras = [
+    { ...page, path: "/docs/Guide", file: "upper.md" },
+    { ...page, path: "/docs/guide", file: "lower.md" },
+    { ...page, path: "/docs/café", file: "cafe.md" },
+    { ...page, path: "/docs/missing", file: "missing.md" },
+  ]
+  manifest.pages.push(...extras)
+  onTestFinished(() => { manifest.pages.splice(-extras.length) })
+  const files = new Map<string, string>([
+    ["upper.md", "# Upper\n\nBody upper."],
+    ["lower.md", "# Lower\n\nBody lower."],
+    ["cafe.md", "# Cafe\n\nBody cafe."],
+    [page.file, "# KV\n\nBody KV."],
+  ])
+  read.mockImplementation((store: string, file: string) => store === "docs" ? (files.get(file) ?? null) : null)
+
+  const { docsMarkdownContent } = await import("../src/runtime/markdown-content.ts")
+  const runtime = docsMarkdownContent(false)
+  const rawRuntime = docsMarkdownContent(true)
+
+  expect(await runtime.hasMarkdown!("/api/health.md")).toBe(false)
+  expect(await runtime.markdown("/api/health.md")).toBeNull()
+  expect(await runtime.hasMarkdown!("/docs/kv/index.md")).toBe(false)
+  expect(await runtime.hasMarkdown!("/docs/%E0%A4%A.md")).toBe(false)
+  expect(read).not.toHaveBeenCalled()
+  expect(parsed).not.toHaveBeenCalled()
+
+  expect(await runtime.hasMarkdown!("/docs/Guide.md")).toBe(true)
+  expect(await runtime.hasMarkdown!("/docs/GUIDE.md")).toBe(true)
+  expect(await runtime.hasMarkdown!("/docs/guide/.md")).toBe(true)
+  expect(await runtime.hasMarkdown!("/docs/caf%C3%A9.md")).toBe(true)
+  expect(await runtime.hasMarkdown!("/docs/CAF%C3%A9.md")).toBe(true)
+  expect(await runtime.hasMarkdown!("/docs/missing.md")).toBe(false)
+  expect(await runtime.markdown("/docs/Guide.md")).toContain("Body upper.")
+  expect(await runtime.markdown("/docs/guide.md")).toContain("Body lower.")
+  expect(await runtime.markdown("/docs/GUIDE.md")).toContain("Body upper.")
+  expect(await runtime.markdown("/docs/guide/.md")).toContain("Body upper.")
+  expect(await runtime.markdown("/docs/caf%C3%A9.md")).toContain("Body cafe.")
+  expect(await runtime.markdown("/docs/CAF%C3%A9.md")).toContain("Body cafe.")
+  expect(await runtime.markdown("/docs/missing.md")).toBeNull()
+
+  expect(await rawRuntime.hasMarkdown!("/raw/docs/Guide.md")).toBe(true)
+  expect(await rawRuntime.hasMarkdown!("/raw/docs/GUIDE.md")).toBe(false)
+  expect(await rawRuntime.hasMarkdown!("/raw/docs/guide/.md")).toBe(false)
+  expect(await rawRuntime.hasMarkdown!("/raw/docs/missing.md")).toBe(false)
+  expect(parsed).not.toHaveBeenCalled()
+
+  const { default: markdown } = await import("../src/runtime/server/markdown.ts")
+  const server = new H3()
+    .use(markdown)
+    .get("/docs/kv", () => new Response("<html><body>KV</body></html>", { headers: { "content-type": "text/html; charset=utf-8" } }))
+    .get("/api/health", () => new Response('{"ok":true}', { headers: { "content-type": "application/json" } }))
+  const htmlRes = await server.fetch(new Request("https://docs.example.com/docs/kv"))
+  expect(htmlRes.headers.get("link")).toContain('</docs/kv.md>; rel="alternate"; type="text/markdown"')
+  expect(htmlRes.headers.get("vary")).toContain("Accept")
+  const apiRes = await server.fetch(new Request("https://docs.example.com/api/health"))
+  expect(apiRes.headers.get("link")).toBeNull()
+
+  const jsonOnDocs = new H3()
+    .use(markdown)
+    .get("/docs/kv", () => new Response('{"ok":true}', { headers: { "content-type": "application/json" } }))
+  const nonHtmlRes = await jsonOnDocs.fetch(new Request("https://docs.example.com/docs/kv"))
+  expect(nonHtmlRes.headers.get("link")).toBeNull()
+  expect(nonHtmlRes.headers.get("vary")).toContain("Accept")
+  expect(parsed).not.toHaveBeenCalled()
+
+  expect(await runtime.hasMarkdown!("/docs/added-later.md")).toBe(false)
+  files.set("added-later.md", "# Added")
+  manifest.pages.push({ ...page, path: "/docs/added-later", file: "added-later.md" })
+  onTestFinished(() => { manifest.pages.pop() })
+  expect(await runtime.hasMarkdown!("/docs/added-later.md")).toBe(true)
+})
+
+it("caches llms and sitemap responses per origin with bounded LRU, safe HEAD handling, and dev bypass", async () => {
+  read.mockImplementation((store: string, file: string) => store === "docs-agent" ? null : getItem(file))
+  const { createLlmsHandler } = await import("../src/runtime/server/llms.ts")
+  const { createSitemapHandler } = await import("../src/runtime/server/sitemap.ts")
+  const llmsApp = new H3().all("/**", createLlmsHandler(true, 2))
+
+  const headRes = await llmsApp.fetch(new Request("https://a.example.com/llms-full.txt", { method: "HEAD" }))
+  expect(headRes.status).toBe(200)
+  expect(await headRes.text()).toBe("")
+  const readsAfterWarm = read.mock.calls.length
+  expect(readsAfterWarm).toBeGreaterThan(0)
+
+  const getRes = await llmsApp.fetch(new Request("https://a.example.com/llms-full.txt"))
+  expect(getRes.status).toBe(200)
+  expect(await getRes.text()).toContain("# Docs")
+  expect(read.mock.calls.length).toBe(readsAfterWarm)
+
+  await llmsApp.fetch(new Request("https://b.example.com/llms-full.txt"))
+  await llmsApp.fetch(new Request("https://c.example.com/llms-full.txt"))
+  const readsBeforeEvicted = read.mock.calls.length
+  await llmsApp.fetch(new Request("https://a.example.com/llms-full.txt"))
+  expect(read.mock.calls.length).toBeGreaterThan(readsBeforeEvicted)
+
+  const uncachedApp = new H3().all("/**", createLlmsHandler(false))
+  read.mockClear()
+  await uncachedApp.fetch(new Request("https://a.example.com/llms-full.txt"))
+  const firstDevReads = read.mock.calls.length
+  await uncachedApp.fetch(new Request("https://a.example.com/llms-full.txt"))
+  expect(read.mock.calls.length).toBe(firstDevReads * 2)
+
+  const sitemapApp = new H3().get("/sitemap.xml", createSitemapHandler(true, 2))
+  const xml1 = await sitemapApp.fetch(new Request("https://a.example.com/sitemap.xml"))
+  expect(xml1.headers.get("content-type")).toBe("application/xml; charset=utf-8")
+  const xml1Text = await xml1.text()
+  const xml2 = await sitemapApp.fetch(new Request("https://a.example.com/sitemap.xml"))
+  expect(xml2.headers.get("content-type")).toBe("application/xml; charset=utf-8")
+  expect(await xml2.text()).toBe(xml1Text)
+})
+
+it("preserves exact manifest order in parallel search buildIndex when reads finish out of order", async () => {
+  const { default: manifest } = await import("#docs/manifest")
+  const { docsIndexedPages } = await import("../src/navigation.ts")
+  const listedPages = docsIndexedPages(manifest).filter(page => page.navigation)
+  const delayByFile = new Map(listedPages.map((page, index) => [page.file, (listedPages.length - index) * 3]))
+  const original = getItem.getMockImplementation()!
+  getItem.mockImplementation(async (file: string) => {
+    await new Promise(resolveDelay => setTimeout(resolveDelay, delayByFile.get(file) ?? 0))
+    return await original(file)
+  })
+  const server = await app()
+  const records = await (await server.fetch(new Request("https://docs.example.com/api/_docs/search.json"))).json() as Array<{ id: string, level: number }>
+  expect(records.filter(record => record.level === 1).map(record => record.id)).toEqual(listedPages.map(page => page.path))
 })

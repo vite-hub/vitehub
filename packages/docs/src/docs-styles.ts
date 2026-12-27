@@ -130,42 +130,97 @@ function addClassTokens(target: Set<string>, value: unknown): void {
   }
 }
 
+let sharedMarkdownParser: ReturnType<typeof createMarkdownParser> | undefined
+
+function markdownParser() {
+  return sharedMarkdownParser ??= createMarkdownParser({ autoClose: true })
+}
+
+const maxCachedClassPages = 4096
+const pageClassCache = new Map<string, readonly string[]>()
+
+function markdownCacheKey(markdown: string): string {
+  return `${markdown.length}:${createHash("sha256").update(markdown).digest("hex")}`
+}
+
+async function visitClassNodes(parse: ReturnType<typeof createMarkdownParser>, classes: Set<string>, nodes: readonly ComarkNode[]): Promise<void> {
+  for (const node of nodes) {
+    if (typeof node === "string" || node[0] === null) continue
+    const [tag, attributes, ...children] = node
+    if (tag === "pre") {
+      if (typeof attributes.language === "string" && markdownFenceLanguages.has(attributes.language)) {
+        const previewMarkdown = textContent(node)
+        try {
+          parseFrontmatter(previewMarkdown)
+        }
+        catch {
+          continue
+        }
+        const preview = await parse(previewMarkdown)
+        await visitClassNodes(parse, classes, preview.nodes)
+      }
+      continue
+    }
+    addClassTokens(classes, attributes.class)
+    addClassTokens(classes, attributes.className)
+    const binding = attributes[":class"]
+    if (typeof binding === "string") {
+      for (const literal of binding.matchAll(/'([^']+)'|"([^"]+)"/g)) addClassTokens(classes, literal[1] ?? literal[2])
+    }
+    else addClassTokens(classes, binding)
+    if (children.length) await visitClassNodes(parse, classes, children)
+  }
+}
+
+async function extractMarkdownClasses(markdown: string): Promise<readonly string[]> {
+  const key = markdownCacheKey(markdown)
+  const cached = pageClassCache.get(key)
+  if (cached) {
+    pageClassCache.delete(key)
+    pageClassCache.set(key, cached)
+    return cached
+  }
+  const parse = markdownParser()
+  const classes = new Set<string>()
+  const document = await parse(markdown)
+  addClassTokens(classes, document.frontmatter.class)
+  await visitClassNodes(parse, classes, document.nodes)
+  const tokens = [...classes]
+  pageClassCache.set(key, tokens)
+  if (pageClassCache.size > maxCachedClassPages) {
+    const oldest = pageClassCache.keys().next().value
+    if (oldest !== undefined) pageClassCache.delete(oldest)
+  }
+  return tokens
+}
+
 /** Extracts class tokens from parsed Markdown attributes, including Markdown previews. */
 export async function extractDocsContentClasses(markdowns: Iterable<string>): Promise<string[]> {
-  const parse = createMarkdownParser({ autoClose: true })
   const classes = new Set<string>()
-  async function visit(nodes: readonly ComarkNode[]): Promise<void> {
-    for (const node of nodes) {
-      if (typeof node === "string" || node[0] === null) continue
-      const [tag, attributes, ...children] = node
-      if (tag === "pre") {
-        if (typeof attributes.language === "string" && markdownFenceLanguages.has(attributes.language)) {
-          const markdown = textContent(node)
-          try {
-            parseFrontmatter(markdown)
-          }
-          catch {
-            continue
-          }
-          const preview = await parse(markdown)
-          await visit(preview.nodes)
-        }
-        continue
-      }
-      addClassTokens(classes, attributes.class)
-      addClassTokens(classes, attributes.className)
-      const binding = attributes[":class"]
-      if (typeof binding === "string") {
-        for (const literal of binding.matchAll(/'([^']+)'|"([^"]+)"/g)) addClassTokens(classes, literal[1] ?? literal[2])
-      }
-      else addClassTokens(classes, binding)
-      if (children.length) await visit(children)
-    }
-  }
   for (const markdown of markdowns) {
-    const document = await parse(markdown)
-    addClassTokens(classes, document.frontmatter.class)
-    await visit(document.nodes)
+    for (const token of await extractMarkdownClasses(markdown)) classes.add(token)
   }
   return [...classes].sort()
+}
+
+/** Incremental per-file class extractor for dev reloads, keeping only unchanged pages memoized by key. */
+export function createDocsContentClassesExtractor(): (pages: Iterable<readonly [key: string, markdown: string]>) => Promise<string[]> {
+  const byFile = new Map<string, { markdown: string, classes: readonly string[] }>()
+  return async (pages) => {
+    const active = new Set<string>()
+    const classes = new Set<string>()
+    for (const [key, markdown] of pages) {
+      active.add(key)
+      let entry = byFile.get(key)
+      if (!entry || entry.markdown !== markdown) {
+        entry = { markdown, classes: await extractMarkdownClasses(markdown) }
+        byFile.set(key, entry)
+      }
+      for (const token of entry.classes) classes.add(token)
+    }
+    for (const key of byFile.keys()) {
+      if (!active.has(key)) byFile.delete(key)
+    }
+    return [...classes].sort()
+  }
 }

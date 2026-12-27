@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { defineHandler } from "nitro/h3"
 
 import type { EventHandler, EventHandlerRequest } from "nitro/h3"
@@ -32,13 +33,16 @@ export function createSearchHandler(dev: boolean): SearchHandler {
   }
 
   async function buildIndex() {
+    const pages = docsIndexedPages(manifest).filter(page => page.navigation)
+    const perPage = await mapWithLimit(pages, 16, pageRecords)
     const sections: DocsSearchSection[] = []
-    for (const page of docsIndexedPages(manifest)) {
-      if (page.navigation) sections.push(...await pageRecords(page))
-    }
+    for (const records of perPage) sections.push(...records)
     sections.push(...docsUnindexedSearchSections(manifest))
     const listed = new Set(docsManifestPages(manifest).filter(page => page.navigation).map(page => page.path))
-    return docsPanelSearchSections(manifest, sections.filter(record => listed.has(record.id.split("#")[0] ?? record.id)))
+    return docsPanelSearchSections(manifest, sections.filter((record) => {
+      const hash = record.id.indexOf("#")
+      return listed.has(hash === -1 ? record.id : record.id.slice(0, hash))
+    }))
   }
 
   let indexed: Promise<DocsSearchSection[]> | undefined
