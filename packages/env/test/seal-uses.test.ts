@@ -79,6 +79,22 @@ describe("seal with uses", () => {
     expect((await client.execute("SELECT * FROM vitehub_env_seal_uses")).rows).toEqual([])
   })
 
+  it("rejects a use when the database update finishes after expiry", async () => {
+    useFakeTimers({ toFake: ["Date"] })
+    const { client, db } = (await sharedDatabase())()
+    const link = await seal("app:share", "hello", { uses: 2, ttl: "1m", db })
+    const delayed = {
+      async all(query: string) {
+        if (query.startsWith("UPDATE")) vi.setSystemTime(Date.now() + 61_000)
+        return await db.all(query)
+      },
+    }
+    const [error, value] = await unseal("app:share", link, { db: delayed })
+    expect(error?.code).toBe("ENV_SEAL_EXPIRED")
+    expect(value).toBeUndefined()
+    expect((await client.execute("SELECT * FROM vitehub_env_seal_uses")).rows).toEqual([])
+  })
+
   it("keeps only an id, the uses, and the expiry in the database", async () => {
     const { client, db } = (await sharedDatabase())()
     await seal("app:share", { token: "sk_live_secret_value" }, { uses: 2, ttl: "1m", db })

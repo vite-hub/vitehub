@@ -335,12 +335,13 @@ export function createSealing(derive: SealSecretDerivation): Sealing {
         if (result.issues) return [sealErrors.ENV_SEAL_SCHEMA_MISMATCH({ cause: result.issues }), undefined]
         value = result.value
       }
-      if (db && id && !(await takeSealUse(db, id))) {
+      if (db && id) {
+        const taken = await takeSealUse(db, id)
         if (expiresAt !== 0 && Date.now() >= expiresAt) {
           await deleteSealUses(db, id)
           return [sealErrors.ENV_SEAL_EXPIRED({ expiresAt }), undefined]
         }
-        return [sealErrors.ENV_SEAL_USED_UP(), undefined]
+        if (!taken) return [sealErrors.ENV_SEAL_USED_UP(), undefined]
       }
       return [undefined, value]
     },
