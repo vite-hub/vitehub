@@ -1570,7 +1570,9 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       options.assertMarkdownOpen?.()
       const { path, digest } = document
       const parse = async () => await parseMarkdown(name, path, await text(), comarkSchema, marked)
-      const key = JSON.stringify([opened.key, ref, defaultRef(), previewFrame(), path, digest, marked])
+      const frame = previewFrame()
+      const draftKey = frame ? (await refState("draft")).opened?.key : undefined
+      const key = JSON.stringify([opened.key, ref, defaultRef(), frame, draftKey, path, digest, marked])
       document.nodes = await parsedNodes(key, path, parse)
       return document
     }

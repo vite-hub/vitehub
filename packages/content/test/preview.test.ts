@@ -510,6 +510,36 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect(response.headers.get("set-cookie")).toBe("locale=en; Path=/")
     expect(render).toHaveBeenCalledOnce()
   })
+  it("refreshes dependent Markdown when the stored draft changes in the same frame", async () => {
+    vi.stubEnv("VITEHUB_CONTENT_KEY", key)
+    let title: (() => Promise<string>) | undefined
+    const content = createContent({
+      workspace: await createHistoryWorkspace(),
+      collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+      hooks: { "file:parsed": async ({ file }) => {
+        if (title && file?.meta.key.endsWith("/b.md")) file.nodes.push(["p", {}, await title()])
+      } },
+    })
+    const posts = content.collection("posts")
+    await posts.save("a", { data: { title: "Published" }, body: "A" })
+    await posts.save("b", { data: { title: "Related" }, body: "B" })
+    await content.publish()
+    title = async () => (await posts.get("a"))?.data.title ?? ""
+    const app = new H3().get("/page", async () => ({ nodes: (await posts.get("b"))?.nodes }))
+    const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
+    defineContentPreviewPlugin(content)(nitroApp)
+    const { token } = await content.preview.sign({ collection: "posts", id: "a" })
+    for (const draft of ["First", "Second"]) {
+      await posts.save("a", { data: { title: draft }, body: "A" })
+      const response = await nitroApp.fetch(new Request(`https://site.test/page?${contentPreviewFrameParameter}`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin", origin: "https://site.test" },
+        body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token }) }),
+      }))
+      expect(await response.json()).toMatchObject({ nodes: expect.arrayContaining([["p", {}, draft]]) })
+    }
+  })
+
   it("lets a frame token read the draft of its one document, and no other draft through any read", async () => {
     vi.stubEnv("VITEHUB_CONTENT_KEY", key)
     const workspace = await createHistoryWorkspace()
