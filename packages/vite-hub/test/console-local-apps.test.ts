@@ -185,8 +185,8 @@ it("refreshes the generated Console viewer on both Nuxt and Vite hosts when a he
     const updatedVite = await readFile(generatedPath, "utf8")
     expect(updatedVite).toContain("v3-formatted-order")
     expect(updatedVite).not.toContain("v2-formatted-order")
+    expect(viteSend).toHaveBeenCalledTimes(1)
   })
-  expect(viteSend).toHaveBeenCalledTimes(1)
 
   await writeFile(join(app, "shared/colors.css"), ".orders { padding: 37px }")
   watcher.emit("change", join(app, "shared/colors.css"))
