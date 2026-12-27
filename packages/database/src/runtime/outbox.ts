@@ -101,6 +101,7 @@ export interface OutboxSettleOptions {
 
 interface OutboxInsertOptions {
   id?: string
+  marker?: boolean
   requires?: string
   createdAt?: number
 }
@@ -159,13 +160,17 @@ function isPostgres(db: IdempotencyDatabase): db is { execute(query: SQL): Promi
 }
 
 function createStatements(db: IdempotencyDatabase): SQL[] {
-  const time = isPostgres(db) ? sql.raw("BIGINT") : sql.raw("INTEGER")
+  const postgres = isPostgres(db)
+  const time = postgres ? sql.raw("BIGINT") : sql.raw("INTEGER")
+  const idempotencyKeyColumn = postgres ? sql.raw('idempotency_key COLLATE "C"') : sql.raw("idempotency_key")
   return [
     sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, topic TEXT NOT NULL, idempotency_key TEXT NOT NULL, payload TEXT NOT NULL, options TEXT, state TEXT NOT NULL, attempts INTEGER NOT NULL, next_attempt_at ${time} NOT NULL, claimed_until ${time}, last_error TEXT, created_at ${time} NOT NULL, sent_at ${time})`,
     sql`CREATE UNIQUE INDEX IF NOT EXISTS vitehub_outbox_topic_key ON ${table} (topic, idempotency_key)`,
     sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_due ON ${table} (state, next_attempt_at)`,
     sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_created_at ON ${table} (state, created_at)`,
     sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_state_sent_at ON ${table} (state, sent_at)`,
+    sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_topic_created ON ${table} (topic, created_at DESC, id DESC)`,
+    sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_idempotency_key ON ${table} (${idempotencyKeyColumn}, created_at DESC, id DESC)`,
   ]
 }
 
@@ -214,15 +219,16 @@ function toEntry(row: Record<string, unknown>): OutboxEntry {
     ...(options ? { options } : {}),
     payload: JSON.parse(String(row.payload)),
     ...(row.sent_at === null || row.sent_at === undefined ? {} : { sentAt: toNumber(row.sent_at) }),
-    // SAFETY: only this module writes `state`, with one of these three values.
+    // SAFETY: only this module writes `state`; non-deliverable markers stay internal to reserved namespaces.
     state: row.state as OutboxEntry["state"],
     topic: String(row.topic),
   }
 }
 
-function insertStatement(id: string, message: OutboxMessage, now: number, requires?: string, ifChanged = false): SQL {
+function insertStatement(id: string, message: OutboxMessage, now: number, requires?: string, ifChanged = false, marker = false): SQL {
   const options = message.options === undefined ? null : JSON.stringify(message.options)
-  const values = sql`${id}, ${message.topic}, ${message.idempotencyKey ?? id}, ${JSON.stringify(message.payload ?? null)}, ${options}, 'pending', 0, CAST(${now} AS BIGINT), CAST(${now} AS BIGINT)`
+  const initialState = sql.raw(marker ? "'marker'" : "'pending'")
+  const values = sql`${id}, ${message.topic}, ${message.idempotencyKey ?? id}, ${JSON.stringify(message.payload ?? null)}, ${options}, ${initialState}, 0, CAST(${now} AS BIGINT), CAST(${now} AS BIGINT)`
   const rows = ifChanged ? sql`SELECT ${values} WHERE changes() = 1`
     : requires === undefined ? sql`VALUES (${values})` : sql`SELECT ${values} WHERE EXISTS (SELECT 1 FROM ${table} WHERE id = ${requires})`
   return sql`INSERT INTO ${table} (id, topic, idempotency_key, payload, options, state, attempts, next_attempt_at, created_at)
@@ -237,6 +243,11 @@ function dedupeDeadline(options: unknown): number | undefined {
   const parsed: unknown = JSON.parse(options)
   const until = parsed !== null && typeof parsed === "object" ? Reflect.get(parsed, dedupeUntilKey) : undefined
   if (typeof until === "number" && Number.isFinite(until)) return until
+}
+
+function topicInNamespace(topic: string, namespace: string | undefined): boolean {
+  if (namespace === undefined) return !topic.includes(":")
+  return !namespace.includes(":") && topic.startsWith(`${namespace}:`)
 }
 
 function inNamespace(namespace: string | undefined, postgres: boolean, topic = sql.raw("topic")): SQL {
@@ -295,12 +306,12 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
   }
 
   return {
-    async stage(tx, message, onCommit, { id = crypto.randomUUID(), requires, createdAt = Date.now() }: OutboxInsertOptions = {}) {
+    async stage(tx, message, onCommit, { id = crypto.randomUUID(), marker, requires, createdAt = Date.now() }: OutboxInsertOptions = {}) {
       const root = openTransactionRoot(tx)
       if (root !== transactionDatabase(db)) throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_WRONG_DATABASE()
       const executor = asDatabase(tx)
       await createTableInTransaction(executor, db)
-      const insert = async () => (await queryRows(executor, sql`${insertStatement(id, message, createdAt, requires)} RETURNING id`)).length > 0
+      const insert = async () => (await queryRows(executor, sql`${insertStatement(id, message, createdAt, requires, false, marker)} RETURNING id`)).length > 0
       if (!await insert()) {
         const [existing] = await queryRows(executor, sql`SELECT id, options, state FROM ${table} WHERE topic = ${message.topic} AND idempotency_key = ${message.idempotencyKey ?? id}`)
         if (existing?.state !== "sent" || (dedupeDeadline(existing.options) ?? Infinity) > Date.now()) return { duplicate: true, id: existing ? String(existing.id) : id }
@@ -313,12 +324,12 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       afterCommit(tx, () => onCommit(id))
       return { duplicate: false, id }
     },
-    async statement(message, onCommit, { id = crypto.randomUUID(), requires, ifChanged, createdAt = Date.now() }: OutboxStatementOptions = {}) {
+    async statement(message, onCommit, { id = crypto.randomUUID(), marker, requires, ifChanged, createdAt = Date.now() }: OutboxStatementOptions = {}) {
       if (ifChanged && isPostgres(db)) throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
       await createTable(db)
       const run: unknown = Reflect.get(db, isPostgres(db) ? "execute" : "run")
       if (typeof run !== "function") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
-      const statement: unknown = Reflect.apply(run, db, [insertStatement(id, message, createdAt, requires, ifChanged)])
+      const statement: unknown = Reflect.apply(run, db, [insertStatement(id, message, createdAt, requires, ifChanged, marker)])
       if (statement === null || typeof statement !== "object") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
       return { id, statement: afterBatchCommit(statement, () => onCommit(id)) }
     },
@@ -391,21 +402,26 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
           : sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ${outboxTable}`
         if (!(await queryRows(db, exists)).length) return []
       }
-      const family = keyFamily === undefined ? undefined : `${keyFamily}:`
-      const familyUpper = keyFamily === undefined ? undefined : `${keyFamily};`
-      const familyFilter = keyFamily === undefined || family === undefined || familyUpper === undefined
-        ? undefined
-        : postgres
-          ? sql`(idempotency_key = ${keyFamily} OR (idempotency_key COLLATE "C" >= ${family} AND idempotency_key COLLATE "C" < ${familyUpper}))`
-          : sql`(idempotency_key = ${keyFamily} OR (idempotency_key >= ${family} AND idempotency_key < ${familyUpper}))`
-      const filters = [
-        inNamespace(namespace, postgres),
+      const topicFilters = topic
+        ? (topicInNamespace(topic, namespace) ? [sql`topic = ${topic}`] : [sql`FALSE`])
+        : [inNamespace(namespace, postgres, !postgres && keyFamily !== undefined ? sql.raw("+topic") : undefined)]
+      const baseFilters = [
+        ...topicFilters,
         ...(id === undefined ? [] : [sql`id = ${id}`]),
-        ...(familyFilter === undefined ? [] : [familyFilter]),
         ...(state ? [sql`state = ${state}`] : []),
-        ...(topic ? [sql`topic = ${topic}`] : []),
       ]
-      return (await queryRows(db, sql`SELECT * FROM ${table} WHERE ${sql.join(filters, sql` AND `)} ORDER BY created_at DESC, id DESC LIMIT ${limit}`)).map(toEntry)
+      if (keyFamily !== undefined) {
+        const family = `${keyFamily}:`
+        const familyUpper = `${keyFamily};`
+        const exactKey = postgres ? sql`idempotency_key COLLATE "C" = ${keyFamily}` : sql`idempotency_key = ${keyFamily}`
+        const prefixKey = postgres
+          ? sql`(idempotency_key COLLATE "C" >= ${family} AND idempotency_key COLLATE "C" < ${familyUpper})`
+          : sql`(idempotency_key >= ${family} AND idempotency_key < ${familyUpper})`
+        const exactWhere = sql.join([...baseFilters, exactKey], sql` AND `)
+        const prefixWhere = sql.join([...baseFilters, prefixKey], sql` AND `)
+        return (await queryRows(db, sql`SELECT * FROM (SELECT * FROM ${table} WHERE ${exactWhere} UNION ALL SELECT * FROM ${table} WHERE ${prefixWhere}) AS outbox_family ORDER BY created_at DESC, id DESC LIMIT ${limit}`)).map(toEntry)
+      }
+      return (await queryRows(db, sql`SELECT * FROM ${table} WHERE ${sql.join(baseFilters, sql` AND `)} ORDER BY created_at DESC, id DESC LIMIT ${limit}`)).map(toEntry)
     },
     async retry(id, { namespace }: OutboxNamespaceOption = {}) {
       const rows = await query(sql`UPDATE ${table} SET state = 'pending', attempts = 0, next_attempt_at = ${Date.now()}, claimed_until = NULL, last_error = NULL

@@ -389,4 +389,44 @@ describe("KV Schedule Run Store batching", () => {
     expect(counts.getMany).toBeLessThanOrEqual(6)
     expect(counts.get).toBe(0)
   })
+
+  it("fast-paths static newest queries in listRunsBatch without listing history keys", async () => {
+    const { counts, kv, resetCounts } = createCountedViteHubKV()
+    const store = createKVScheduleRunStore({ kvStore: createScheduleKVStorage(kv) })
+    const base = Date.UTC(2026, 5, 1)
+    for (let index = 0; index < 20; index++) {
+      const scheduleId = `sched_${index}`
+      for (let step = 0; step < 3; step++) {
+        const scheduledAt = new Date(base + (index * 10 + step) * 60_000)
+        await store.createRun({
+          attemptCount: 1,
+          createdAt: scheduledAt,
+          id: `srun_static_${scheduleId}_${step}`,
+          scheduleId,
+          scheduledAt,
+          status: "completed",
+          target: scheduleId,
+          updatedAt: scheduledAt,
+        })
+      }
+    }
+
+    resetCounts()
+    const staticQueries = [
+      ...Array.from({ length: 20 }, (_, index) => ({ idPrefix: "srun_static_", limit: 1, scheduleId: `sched_${index}` })),
+      { idPrefix: "srun_static_", limit: 1, scheduleId: "sched_0" },
+      { idPrefix: "srun_static_", limit: 1, scheduleId: "missing" },
+      { idPrefix: "srun_static_", limit: 1, scheduleId: "sched_0", since: new Date(base + 100 * 60_000) },
+    ]
+    const results = await store.listRunsBatch!(staticQueries)
+    expect(counts.list).toBe(0)
+    expect(counts.get).toBe(0)
+    expect(counts.getMany).toBe(2)
+    expect(results.slice(0, 20).map(runs => runs[0]?.id)).toEqual(
+      Array.from({ length: 20 }, (_, index) => `srun_static_sched_${index}_2`),
+    )
+    expect(results[20]?.[0]?.id).toBe("srun_static_sched_0_2")
+    expect(results[21]).toEqual([])
+    expect(results[22]).toEqual([])
+  })
 })

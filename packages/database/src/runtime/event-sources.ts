@@ -49,7 +49,7 @@ export function createEventRelay(sources: EventSources, index: Outbox, publish: 
     const source = sources.open(database)
     if (!source) throw databaseErrorDiagnostics.DATABASE_NOT_FOUND({ database })
     if (!registered.has(database)) {
-      const row = await index.statement({ idempotencyKey: database, payload: null, topic: `${sourceNamespace}:database` }, () => {})
+      const row = await index.statement({ idempotencyKey: database, payload: null, topic: `${sourceNamespace}:database` }, () => {}, { marker: true })
       await row.statement
       registered.add(database)
     }
