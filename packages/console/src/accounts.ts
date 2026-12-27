@@ -1,6 +1,6 @@
 import { hasAuthMembers } from "@vite-hub/auth/server"
 import { APIError } from "better-auth"
-import { and, asc, desc, eq, gt, ne, notExists, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gt, notExists, sql } from "drizzle-orm"
 import { alias } from "drizzle-orm/sqlite-core"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
@@ -100,19 +100,20 @@ export async function readConsoleAccount(
   sessionTeam: string | undefined,
 ): Promise<ConsoleAccountAnswer> {
   const personalMember = alias(member, "personal_member")
+  const ownPersonalSlug = personalTeam(user.id).slug
   const ownerName = db.select({ name: authUser.name })
     .from(personalMember)
     .innerJoin(authUser, eq(authUser.id, personalMember.userId))
     .where(and(
       eq(personalMember.organizationId, organization.id),
       eq(organization.slug, sql`${personalTeamSlugPrefix} || lower(${authUser.id})`),
-      ne(organization.slug, personalTeam(user.id).slug),
     ))
     .limit(1)
+  const owner = sql<string | null>`case when ${organization.slug} glob ${`${personalTeamSlugPrefix}*`} and ${organization.slug} <> ${ownPersonalSlug} then (${ownerName}) end`
   const email = String(user.email ?? "")
   const preferred = defaultTeamId()
   const [memberships, projects, [invite]] = await Promise.all([
-    db.select({ ...teamFields(db, user.id), name: organization.name, slug: organization.slug, logo: organization.logo, role: member.role, owner: sql<string | null>`(${ownerName})`, ...memberAppColumns })
+    db.select({ ...teamFields(db, user.id), name: organization.name, slug: organization.slug, logo: organization.logo, role: member.role, owner, ...memberAppColumns })
       .from(member)
       .innerJoin(organization, eq(organization.id, member.organizationId))
       .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id))
