@@ -3,7 +3,7 @@
  * Default compression levels are `{ zstd: 3, br: 4, gzip: 6 }`. Every codec sets `canFlush: true`:
  * streams (`flush !== false`) coalesce bursts within a timer turn and flush when the source pauses,
  * while streams with `flush: false` stream without intermediate flushes.
- * Output bytes are copied out of Node's shared `Buffer` slab into owned `Uint8Array` instances.
+ * Full buffers are reused. Partial views are copied to avoid exposing shared storage.
  */
 import { createHash } from "node:crypto"
 import * as zlib from "node:zlib"
@@ -17,6 +17,13 @@ export { DEFAULT_LEVELS }
 
 type ZlibCompressor = zlib.Gzip | zlib.BrotliCompress | zlib.ZstdCompress
 type Callback = (error: Error | null, result: Uint8Array) => void
+
+function toOwnedBytes(chunk: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (chunk.byteOffset === 0 && chunk.buffer.byteLength === chunk.byteLength && chunk.buffer instanceof ArrayBuffer) {
+    return new Uint8Array(chunk.buffer, 0, chunk.byteLength)
+  }
+  return new Uint8Array(chunk)
+}
 
 function nodeBodyTag(bytes: Uint8Array<ArrayBuffer>): string {
   return `W/"${bytes.byteLength.toString(16)}-${createHash("sha1").update(bytes).digest("base64url")}"`
@@ -38,13 +45,19 @@ export function createZlibCodecs(): CodecRegistry {
           },
           done,
         ),
-      level => zlib.createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: level } }),
+      (level, flushChunks) => zlib.createBrotliCompress({
+        chunkSize: flushChunks ? 16 * 1024 : 64 * 1024,
+        params: { [constants.BROTLI_PARAM_QUALITY]: level },
+      }),
       DEFAULT_LEVELS.br,
       constants.BROTLI_OPERATION_FLUSH,
     ),
     gzip: codec(
       (bytes, level, done) => zlib.gzip(bytes, { level }, done),
-      level => zlib.createGzip({ level }),
+      (level, flushChunks) => zlib.createGzip({
+        chunkSize: flushChunks ? 16 * 1024 : 64 * 1024,
+        level,
+      }),
       DEFAULT_LEVELS.gzip,
       constants.Z_SYNC_FLUSH,
     ),
@@ -53,8 +66,11 @@ export function createZlibCodecs(): CodecRegistry {
     codecs.zstd = codec(
       (bytes, level, done) =>
         zlib.zstdCompress(bytes, { params: { [constants.ZSTD_c_compressionLevel]: level } }, done),
-      level =>
-        zlib.createZstdCompress({ params: { [constants.ZSTD_c_compressionLevel]: level } }),
+      (level, flushChunks) =>
+        zlib.createZstdCompress({
+          chunkSize: flushChunks ? 16 * 1024 : 64 * 1024,
+          params: { [constants.ZSTD_c_compressionLevel]: level },
+        }),
       DEFAULT_LEVELS.zstd,
       constants.ZSTD_e_flush,
     )
@@ -65,7 +81,7 @@ export function createZlibCodecs(): CodecRegistry {
 
 function codec(
   compress: (bytes: Uint8Array, level: number, done: Callback) => void,
-  create: (level: number) => ZlibCompressor,
+  create: (level: number, flushChunks: boolean) => ZlibCompressor,
   fallback: number,
   flush: number,
 ): Codec {
@@ -74,11 +90,11 @@ function codec(
     encode: (bytes, level = fallback) =>
       new Promise((resolve, reject) => {
         compress(bytes, level, (error, result) =>
-          error ? reject(error) : resolve(new Uint8Array(result)))
+          error ? reject(error) : resolve(toOwnedBytes(result)))
       }),
     stream: (level = fallback, options?: CodecStreamOptions) => {
-      const compressor = create(level)
       const shouldFlush = options?.flush !== false
+      const compressor = create(level, shouldFlush)
       let streamError: Error | undefined
       let ended = false
       let dirty = false
@@ -158,7 +174,7 @@ function codec(
       return new TransformStream({
         start(controller) {
           compressor.on("data", (chunk: Uint8Array) => {
-            const bytes = new Uint8Array(chunk)
+            const bytes = toOwnedBytes(chunk)
             try {
               controller.enqueue(bytes)
             }

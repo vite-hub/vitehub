@@ -198,14 +198,15 @@ async function readWorkspaceDevStream(response: Response, context: WorkspaceCliC
   let result: WorkspaceDevCommandResult | undefined
   for (;;) {
     const { done, value } = await reader.read()
-    buffer += decoder.decode(value, { stream: !done })
-    let newline = buffer.indexOf("\n")
-    while (newline >= 0) {
-      const line = buffer.slice(0, newline).trim()
-      buffer = buffer.slice(newline + 1)
+    const chunk = decoder.decode(value, { stream: !done })
+    let start = 0
+    for (let newline = chunk.indexOf("\n"); newline >= 0; newline = chunk.indexOf("\n", start)) {
+      const line = (buffer + chunk.slice(start, newline)).trim()
+      buffer = ""
+      start = newline + 1
       if (line) result = handleWorkspaceDevStreamLine(line, context) ?? result
-      newline = buffer.indexOf("\n")
     }
+    buffer += chunk.slice(start)
     if (done) break
   }
   const line = buffer.trim()

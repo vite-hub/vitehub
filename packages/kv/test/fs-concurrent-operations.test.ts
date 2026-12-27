@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises"
+import { rm } from "node:fs/promises"
 import { join } from "node:path"
 
 import { lock } from "proper-lockfile"
@@ -207,14 +207,45 @@ it("reads getMany() and all single-key read methods lock-free on live and missin
   expect(lock).not.toHaveBeenCalled()
 })
 
-it("gives each concurrent page of 100 keys its own lock hold", async () => {
+it("lists live pages lock-free and batches setItems under one lock hold", async () => {
   const driver = await openFsLiteDriver(base)
   const keys = Array.from({ length: 100 }, (_, index) => `item-${index}`)
-  await Promise.all(keys.map(key => writeFile(join(base, `key-${key}`), "value")))
   vi.mocked(lock).mockClear()
+  await driver.setItems!(keys.map(key => ({ key, value: "value" })), { ttl: 60 })
+  expect(lock).toHaveBeenCalledTimes(1)
 
+  vi.mocked(lock).mockClear()
   const pages = await Promise.all(Array.from({ length: 8 }, () => driver.listKeys({ limit: 100 })))
 
-  for (const page of pages) expect(page.keys.toSorted()).toEqual(keys.toSorted())
-  expect(lock).toHaveBeenCalledTimes(pages.length)
+  for (const page of pages) {
+    expect(page.keys.toSorted()).toEqual(keys.toSorted())
+    expect(page.details?.size).toBe(100)
+  }
+  expect(lock).not.toHaveBeenCalled()
+})
+
+it("acquires the lock only to lazily clean up an expired key on read", async () => {
+  const driver = await openFsLiteDriver(base)
+  await driver.setItem!("short", "gone", { ttl: 0.01 })
+  await new Promise(resolve => setTimeout(resolve, 25))
+  vi.mocked(lock).mockClear()
+
+  await expect(driver.getItem("short", {})).resolves.toBeNull()
+  expect(lock).toHaveBeenCalledTimes(1)
+  vi.mocked(lock).mockClear()
+  await expect(driver.getItem("short", {})).resolves.toBeNull()
+  expect(lock).not.toHaveBeenCalled()
+})
+
+it("omits a key another reader swept before the listing got the lock", async () => {
+  const driver = await openFsLiteDriver(base)
+  await driver.setItem!("short", "gone", { ttl: 0.01 })
+  await new Promise(resolve => setTimeout(resolve, 25))
+  const original = await vi.importActual<typeof import("proper-lockfile")>("proper-lockfile")
+  vi.mocked(lock).mockImplementationOnce(async (file, options) => {
+    await rm(join(base, "key-short"))
+    await rm(join(base, ".unstorage-tmp-vitehub-flat-v1", "expires"), { recursive: true })
+    return original.lock(file, options)
+  })
+  expect((await driver.listKeys({ limit: 10 })).keys).toEqual([])
 })

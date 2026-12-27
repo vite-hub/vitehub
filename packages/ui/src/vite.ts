@@ -1,5 +1,6 @@
 import comark from "@comark/vue/vite";
 import type { Plugin, PluginOption } from "vite";
+import { katexWoff2Plugin } from "./internal/katex-woff2.ts";
 
 export interface ViteHubUIViteOptions {
   comark?: false | { prose?: boolean };
@@ -22,6 +23,7 @@ export default function viteHubUI(options: ViteHubUIViteOptions = {}): PluginOpt
 
   return [
     treeshakeUI,
+    katexWoff2Plugin(),
     options.comark === false ? undefined : asPluginOption(comark(options.comark)),
   ].filter((plugin): plugin is PluginOption => plugin !== undefined);
 }

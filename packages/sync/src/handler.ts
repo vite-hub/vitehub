@@ -312,27 +312,28 @@ function pullPart(scoped: Scoped, held: Held): Part<SyncPullResponse | undefined
   if (held.paged && held.after !== undefined) return snapshotPagePart(scoped, cursor, held.after)
   const keyColumn = column(scoped.table, key)
   const where = scopeSql(scoped.table, scope.values)
-  const window = db.select({ seq: syncChanges.seq, key: syncChanges.key, op: syncChanges.op })
-    .from(syncChanges)
-    .where(and(eq(syncChanges.tableName, name), gt(syncChanges.seq, cursor)))
-    .orderBy(asc(syncChanges.seq))
-    .limit(pageSize)
-    .as("vitehub_sync_page")
+  const used = new Set(Object.values(scoped.table.columns).map(target => target.name))
+  const alias = (base: string) => {
+    let candidate = `vitehub_sync_${base}`
+    while (used.has(candidate)) candidate = `_${candidate}`
+    return candidate
+  }
   return part([
     floorQuery(db, name),
     headQuery(db, name),
-    db.select({ seq: syncChanges.seq, key: syncChanges.key, op: syncChanges.op, row: syncChanges.row, current: keyColumn })
+    db.select({
+      seq: sql<number>`${syncChanges.seq}`.as(alias("seq")),
+      key: sql<string>`${syncChanges.key}`.as(alias("key")),
+      op: sql<"put" | "delete" | "move">`${syncChanges.op}`.as(alias("op")),
+      row: sql<string | null>`${syncChanges.row}`.as(alias("row")),
+      putRow: rowColumns(scoped.table),
+    })
       .from(syncChanges)
       .leftJoin(table, and(eq(keyColumn, syncChanges.key), where))
       .where(and(eq(syncChanges.tableName, name), gt(syncChanges.seq, cursor)))
       .orderBy(asc(syncChanges.seq))
       .limit(pageSize + 1),
-    db.select({ row: rowColumns(scoped.table), seq: sql<number>`${window.seq}`.as("vitehub_sync_seq") })
-      .from(window)
-      .innerJoin(table, eq(keyColumn, window.key))
-      .where(and(eq(window.op, "put"), where))
-      .orderBy(asc(window.seq)),
-  ], ([state, last, page, puts]) => {
+  ], ([state, last, page]) => {
     const lowest = state[0]?.floor ?? 0
     const highest = Math.max(last[0]?.seq ?? 0, lowest)
     if (cursor < lowest || cursor > highest) return undefined
@@ -340,15 +341,19 @@ function pullPart(scoped: Scoped, held: Held): Part<SyncPullResponse | undefined
     const changes = page.slice(0, pageSize)
     const next = changes.at(-1)?.seq ?? cursor
     const deleted = new Set<SyncKey>()
-    for (const change of changes) {
-      if (change.op !== "put" && change.current === null && change.row !== null && rowInScope(parseRow(change.row), stored)) deleted.add(change.key)
-    }
     const rows = new Map<SyncKey, Record<string, unknown>>()
-    for (const put of puts) {
-      if (put.seq > next) continue
-      const rowKey = String(put.row[key])
-      rows.delete(rowKey)
-      rows.set(rowKey, put.row)
+    for (const change of changes) {
+      const current: Record<string, unknown> | null = change.putRow
+      if (change.op === "put") {
+        if (current !== null) {
+          const rowKey = Object.hasOwn(current, key) ? String(current[key]) : change.key
+          rows.delete(rowKey)
+          rows.set(rowKey, current)
+        }
+      }
+      else if (current === null && change.row !== null && rowInScope(parseRow(change.row), stored)) {
+        deleted.add(change.key)
+      }
     }
     return {
       key,

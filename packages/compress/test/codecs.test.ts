@@ -87,6 +87,15 @@ describe("node:zlib codecs", () => {
       expect(new TextDecoder().decode(decode[encoding](encoded))).toBe(text)
     })
 
+    it("round-trips an unbuffered oversized stream with flush: false at equal or better compression", async () => {
+      const chunks = Array.from({ length: 16 }, (_, index) => bytes.slice(index * 1024, (index + 1) * 1024))
+      const flushed = await collect(source([...chunks]).pipeThrough(codec.stream(undefined, { flush: true })))
+      const buffered = await collect(source([...chunks]).pipeThrough(codec.stream(undefined, { flush: false })))
+      const expected = text.slice(0, 16 * 1024)
+      expect(new TextDecoder().decode(decode[encoding](buffered))).toBe(expected)
+      expect(buffered.byteLength).toBeLessThanOrEqual(flushed.byteLength)
+    })
+
     it("round-trips an empty stream", async () => {
       const encoded = await collect(source([]).pipeThrough(codec.stream()))
       expect(decode[encoding](encoded).byteLength).toBe(0)

@@ -6,6 +6,7 @@ import { editRecord, parseRecord, verifyRecord } from "@diglot/core"
 import { readRecord, serialiseRecord } from "@diglot/store"
 import { generateMessageId } from "@lingui/message-utils/generateMessageId"
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
+import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { lock } from "proper-lockfile"
 
 import { diglotSegment, isVisible, messageSegment, recordPath, recordSegment, validateMessagePlaceholders } from "./record-format.ts"
@@ -32,7 +33,7 @@ export interface RecordProblem {
 
 const shardRe = /^[\da-f]{2}$/
 const fileRe = /^([\da-f]{16})\.json$/
-const readRecordConcurrency = 32
+const readRecordsConcurrency = 32
 let pendingRead = Promise.resolve()
 
 async function names(folder: string): Promise<string[]> {
@@ -47,7 +48,7 @@ type RecordReadOutcome =
   | { kind: "problem", problem: RecordProblem }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return isNativeError(error) ? error.message : String(error)
 }
 
 async function readRecordFile({ file, hash, shard }: { file: string, hash: string, shard: string }): Promise<RecordReadOutcome> {
@@ -88,7 +89,7 @@ export function readRecords(root: string, locale: string): Promise<{ records: Tr
 async function readLocaleRecords(root: string, locale: string) {
   const folder = join(root, locale, "segments")
   const shards = (await names(folder)).filter(shard => shardRe.test(shard))
-  const shardFiles = await mapWithLimit(shards, readRecordConcurrency, async (shard) => {
+  const shardFiles = await mapWithLimit(shards, readRecordsConcurrency, async (shard) => {
     const entries = await names(join(folder, shard))
     const files: Array<{ file: string, hash: string, shard: string }> = []
     for (const name of entries) {
@@ -98,7 +99,7 @@ async function readLocaleRecords(root: string, locale: string) {
     }
     return files
   })
-  const outcomes = await mapWithLimit(shardFiles.flat(), readRecordConcurrency, readRecordFile)
+  const outcomes = await mapWithLimit(shardFiles.flat(), readRecordsConcurrency, readRecordFile)
   const records: TranslationRecords = {}
   const problems: RecordProblem[] = []
   for (const outcome of outcomes) {

@@ -102,6 +102,9 @@ export function searchableAgentInvocationText(
     values: new Set(),
   }
   appendContentStrings(searchableSummary(record), summaryValues, true)
-  for (const observation of record.observations) appendSearchableObservation(observation, observationValues)
+  for (const observation of record.observations) {
+    if (observationValues.characters >= observationValues.maximumCharacters) break
+    appendSearchableObservation(observation, observationValues)
+  }
   return JSON.stringify([[...summaryValues.values], [...observationValues.values]]).toLowerCase()
 }

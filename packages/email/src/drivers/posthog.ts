@@ -8,6 +8,7 @@ import { posthogCapabilities } from "../capabilities.ts"
 import { emailProviderError, isEmailProviderError } from "../provider.ts"
 import { httpStatusErrorCode, isString, ownOption, parseRecord, readHttpEndpoint, REQUEST_TIMEOUT_MS, requestText, validateHttpFetch } from "./http.ts"
 import { addressList, addresses, addressValue, applyUnsubscribe, formatAddress, requiredOption, validateAddresses, validateAttachments } from "./shared.ts"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 import { parseDelay } from "@vite-hub/runtime/duration"
 
@@ -40,6 +41,8 @@ const templateKeyPattern = /^[\w-]{1,256}$/
 const MAX_DELAY_MS = 7 * 24 * 60 * 60 * 1000
 const MAX_COPIES = 10
 const UPLOAD_BYTES_PER_SECOND = 64 * 1024
+const ATTACHMENT_UPLOAD_CONCURRENCY = 8
+const textEncoder = new TextEncoder()
 
 function responseError(response: Response, body: Record<string, unknown>, retryable: boolean, cause: unknown = body): EmailProviderError {
   const { status } = response
@@ -86,16 +89,22 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
 
 async function uploadAttachments(connection: Connection, attachments: readonly EmailAttachment[], context: EmailDriverContext): Promise<Record<string, unknown>[]> {
   const files = await Promise.all(attachments.map(async (attachment) => {
-    const bytes = typeof attachment.content === "string" ? new TextEncoder().encode(attachment.content) : new Uint8Array(attachment.content)
+    const bytes = typeof attachment.content === "string" ? textEncoder.encode(attachment.content) : new Uint8Array(attachment.content)
     return { attachment, bytes, sha256: await sha256(bytes) }
   }))
   const distinct = [...new Map(files.map(file => [file.sha256, file])).values()]
   const answer = await post(connection, "/api/messaging/attachments/uploads/", JSON.stringify({
     files: distinct.map(file => ({ sha256: file.sha256, size: file.bytes.byteLength })),
   }), context, true)
-  const slots = Array.isArray(answer.files) ? answer.files.filter(isRecord) : []
+  const slotsByHash = new Map<string, Record<string, unknown>>()
+  if (Array.isArray(answer.files)) {
+    for (const slot of answer.files) {
+      if (isRecord(slot) && isString(slot.sha256) && !slotsByHash.has(slot.sha256)) slotsByHash.set(slot.sha256, slot)
+    }
+  }
+  const uploads: Array<{ file: typeof distinct[number], headers: Record<string, string>, url: string }> = []
   for (const file of distinct) {
-    const slot = slots.find(slot => slot.sha256 === file.sha256)
+    const slot = slotsByHash.get(file.sha256)
     if (slot?.status === "present") continue
     if (slot?.status !== "upload" || !isString(slot.url) || !isRecord(slot.headers)) {
       throw emailProviderError("posthog", "PROVIDER", "PostHog did not tell where to upload an attachment.", { retryable: true })
@@ -104,22 +113,25 @@ async function uploadAttachments(connection: Connection, attachments: readonly E
     if (headers.length !== Object.keys(slot.headers).length || !(slot.url.startsWith("https://") || (slot.url.startsWith("http://") && connection.endpoint.startsWith("http://")))) {
       throw emailProviderError("posthog", "PROVIDER", "PostHog gave an upload address that the driver does not use. No email was sent.")
     }
+    uploads.push({ file, headers: Object.fromEntries(headers), url: slot.url })
+  }
+  await mapWithLimit(uploads, ATTACHMENT_UPLOAD_CONCURRENCY, async ({ file, headers, url }) => {
     const rejected = (response: Response, cause?: unknown) => {
       const retryable = response.status === 408 || response.status === 429 || response.status >= 500
       return emailProviderError("posthog", retryable ? "NETWORK" : "PROVIDER", `PostHog file storage answered HTTP ${response.status} to the upload of ${file.attachment.filename}. No email was sent.`, { cause, retryable, status: response.status })
     }
     const [failure, reply] = await requestText(provider, {
       fetch: connection.fetch,
-      init: { body: file.bytes, headers: Object.fromEntries(headers), method: "PUT", redirect: "manual" },
+      init: { body: file.bytes, headers, method: "PUT", redirect: "manual" },
       retryable: true,
       signal: context.signal,
       timeout: REQUEST_TIMEOUT_MS + Math.ceil(file.bytes.byteLength / UPLOAD_BYTES_PER_SECOND) * 1000,
       unreadable: rejected,
-      url: slot.url,
+      url,
     })
     if (failure) throw failure
     if (!reply.response.ok) throw rejected(reply.response)
-  }
+  })
   return files.map(({ attachment, sha256 }) => ({
     ...(attachment.cid ? { content_id: attachment.cid } : {}),
     ...(attachment.contentType ? { content_type: attachment.contentType } : {}),

@@ -456,13 +456,13 @@ describe("push", () => {
     expect([...received.keys()].sort()).toEqual(["m-0250", "m-0500", "m-0750", "m-1000"])
     expect(deleted).toEqual(["m-0000"])
 
-    const pullPutSql = app.sqls.find(sql => sql.includes("vitehub_sync_page"))
-    expect(pullPutSql).toBeDefined()
+    const pullSql = app.sqls.find(sql => sql.includes("left join"))
+    expect(pullSql).toBeDefined()
     const pullPlan = (await app.client.execute({
-      sql: `EXPLAIN QUERY PLAN ${pullPutSql!}`,
-      args: ["todos", 0, 500, "put", "alice"],
+      sql: `EXPLAIN QUERY PLAN ${pullSql!}`,
+      args: ["alice", "todos", 0, 501],
     })).rows.map(row => String(row.detail)).join("\n")
-    expect(pullPlan).toContain("vitehub_sync_page")
+    expect(pullPlan).toContain("vitehub_sync_changes_seq")
 
     app.sqls.length = 0
     app.clock.now += 31 * day

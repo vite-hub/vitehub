@@ -193,15 +193,8 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
 
   async close(): Promise<void> {
     this.ended = true
-    const errors: unknown[] = []
-    for (const session of [...this.sessions].reverse()) {
-      try {
-        await session.close()
-      }
-      catch (error) {
-        errors.push(error)
-      }
-    }
+    const results = await Promise.allSettled([...this.sessions].reverse().map(session => session.close()))
+    const errors = results.flatMap(result => result.status === "rejected" ? [result.reason] : [])
     closeErrors(errors, "[vitehub:browser] One or more Browser Sessions failed to close.")
   }
 }

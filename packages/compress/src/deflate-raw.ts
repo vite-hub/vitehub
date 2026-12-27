@@ -6,16 +6,18 @@
 export function inflateRaw(input: Uint8Array, maxBytes: number): Uint8Array | undefined {
   if (!Number.isFinite(maxBytes) || maxBytes < 0) return undefined
   const cap = Math.floor(maxBytes)
+  const inputLength = input.length
   let position = 0
   let bitBuffer = 0
   let bitCount = 0
   let failed = false
-  let output = new Uint8Array(Math.min(cap, Math.max(64, input.length * 3)))
+  let output = new Uint8Array(Math.min(cap, Math.max(64, inputLength * 3)))
   let written = 0
 
   function bits(count: number): number {
+    if (count === 0) return 0
     while (bitCount < count) {
-      if (position >= input.length) {
+      if (position >= inputLength) {
         failed = true
         return 0
       }
@@ -28,7 +30,11 @@ export function inflateRaw(input: Uint8Array, maxBytes: number): Uint8Array | un
     return value
   }
 
-  function decode(table: DecodeTable): number {
+  function decodeSlow(table: DecodeTable): number {
+    if (table.maxLength <= FAST_BITS) {
+      failed = true
+      return 0
+    }
     let code = 0
     let first = 0
     let index = 0
@@ -42,6 +48,27 @@ export function inflateRaw(input: Uint8Array, maxBytes: number): Uint8Array | un
     }
     failed = true
     return 0
+  }
+
+  function decode(table: DecodeTable): number {
+    if (bitCount < 15) {
+      while (bitCount <= 22 && position < inputLength) {
+        bitBuffer |= input[position++]! << bitCount
+        bitCount += 8
+      }
+    }
+    const entry = table.fast[bitBuffer & FAST_MASK]!
+    if (entry !== 0) {
+      const length = entry & 15
+      if (length <= bitCount) {
+        bitBuffer >>>= length
+        bitCount -= length
+        return entry >>> 4
+      }
+      failed = true
+      return 0
+    }
+    return decodeSlow(table)
   }
 
   function reserve(extra: number): boolean {
@@ -61,6 +88,7 @@ export function inflateRaw(input: Uint8Array, maxBytes: number): Uint8Array | un
     if (failed || type === 3) return undefined
 
     if (type === 0) {
+      position -= bitCount >>> 3
       bitBuffer = 0
       bitCount = 0
       if (position + 4 > input.length) return undefined
@@ -122,27 +150,102 @@ export function inflateRaw(input: Uint8Array, maxBytes: number): Uint8Array | un
       if (!literalTable || !distTable) return undefined
     }
 
+    const litFast = literalTable.fast
+    const distFast = distTable.fast
+    const hasDist = distTable.symbol.length > 0
     for (;;) {
-      let symbol = decode(literalTable)
-      if (failed) return undefined
+      if (bitCount < 15) {
+        while (bitCount <= 22 && position < inputLength) {
+          bitBuffer |= input[position++]! << bitCount
+          bitCount += 8
+        }
+      }
+      const litEntry = litFast[bitBuffer & FAST_MASK]!
+      let symbol: number
+      if (litEntry !== 0) {
+        const len = litEntry & 15
+        if (len > bitCount) return undefined
+        bitBuffer >>>= len
+        bitCount -= len
+        symbol = litEntry >>> 4
+      }
+      else {
+        symbol = decodeSlow(literalTable)
+        if (failed) return undefined
+      }
       if (symbol < 256) {
-        if (!reserve(1)) return undefined
+        if (written >= output.length && !reserve(1)) return undefined
         output[written++] = symbol
         continue
       }
       if (symbol === 256) break
       symbol -= 257
       if (symbol >= 29) return undefined
-      const length = LENGTH_BASE[symbol]! + bits(LENGTH_EXTRA[symbol]!)
-      if (failed || distTable.symbol.length === 0) return undefined
-      const distSymbol = decode(distTable)
-      if (failed || distSymbol >= 30) return undefined
-      const distance = DIST_BASE[distSymbol]! + bits(DIST_EXTRA[distSymbol]!)
-      if (failed || distance > written || !reserve(length)) return undefined
-      for (let end = written + length; written < end; written++) output[written] = output[written - distance]!
+      let length = LENGTH_BASE[symbol]!
+      const lengthExtra = LENGTH_EXTRA[symbol]!
+      if (lengthExtra > 0) {
+        if (bitCount < lengthExtra) {
+          while (bitCount <= 22 && position < inputLength) {
+            bitBuffer |= input[position++]! << bitCount
+            bitCount += 8
+          }
+          if (bitCount < lengthExtra) return undefined
+        }
+        length += bitBuffer & ((1 << lengthExtra) - 1)
+        bitBuffer >>>= lengthExtra
+        bitCount -= lengthExtra
+      }
+      if (!hasDist) return undefined
+      if (bitCount < 15) {
+        while (bitCount <= 22 && position < inputLength) {
+          bitBuffer |= input[position++]! << bitCount
+          bitCount += 8
+        }
+      }
+      const distEntry = distFast[bitBuffer & FAST_MASK]!
+      let distSymbol: number
+      if (distEntry !== 0) {
+        const len = distEntry & 15
+        if (len > bitCount) return undefined
+        bitBuffer >>>= len
+        bitCount -= len
+        distSymbol = distEntry >>> 4
+      }
+      else {
+        distSymbol = decodeSlow(distTable)
+        if (failed) return undefined
+      }
+      if (distSymbol >= 30) return undefined
+      let distance = DIST_BASE[distSymbol]!
+      const distExtra = DIST_EXTRA[distSymbol]!
+      if (distExtra > 0) {
+        if (bitCount < distExtra) {
+          while (bitCount <= 22 && position < inputLength) {
+            bitBuffer |= input[position++]! << bitCount
+            bitCount += 8
+          }
+          if (bitCount < distExtra) return undefined
+        }
+        distance += bitBuffer & ((1 << distExtra) - 1)
+        bitBuffer >>>= distExtra
+        bitCount -= distExtra
+      }
+      if (distance > written || (written + length > output.length && !reserve(length))) return undefined
+      if (distance >= length) {
+        output.copyWithin(written, written - distance, written - distance + length)
+        written += length
+      }
+      else if (distance === 1) {
+        output.fill(output[written - 1]!, written, written + length)
+        written += length
+      }
+      else {
+        for (let end = written + length; written < end; written++) output[written] = output[written - distance]!
+      }
     }
   }
 
+  position -= bitCount >>> 3
   if (position !== input.length) return undefined
   return output.subarray(0, written)
 }
@@ -174,8 +277,14 @@ const FIXED_LITERAL_LENGTHS = new Uint8Array(288)
 FIXED_LITERAL_LENGTHS.fill(8, 0, 144).fill(9, 144, 256).fill(7, 256, 280).fill(8, 280)
 const FIXED_DIST_LENGTHS = new Uint8Array(30).fill(5)
 
+const FAST_BITS = 9
+const FAST_SIZE = 1 << FAST_BITS
+const FAST_MASK = FAST_SIZE - 1
+
 interface DecodeTable {
   count: Uint16Array
+  fast: Uint16Array
+  maxLength: number
   symbol: Uint16Array
 }
 
@@ -189,10 +298,13 @@ function decodeTable(
   const count = new Uint16Array(16)
   for (let index = start; index < end; index++) count[lengths[index]!]!++
   const used = end - start - count[0]!
-  if (used === 0) return allowEmpty ? { count, symbol: new Uint16Array(0) } : undefined
+  if (used === 0) return allowEmpty ? { count, fast: new Uint16Array(FAST_SIZE), maxLength: 0, symbol: new Uint16Array(0) } : undefined
   let left = 1
+  let maxLength = 0
   for (let length = 1; length < 16; length++) {
-    left = (left << 1) - count[length]!
+    const cnt = count[length]!
+    if (cnt > 0) maxLength = length
+    left = (left << 1) - cnt
     if (left < 0) return undefined
   }
   if (left > 0 && !(allowSingle && used === 1 && count[1] === 1)) return undefined
@@ -203,7 +315,22 @@ function decodeTable(
     const length = lengths[index]!
     if (length !== 0) symbol[offsets[length]!++] = index - start
   }
-  return { count, symbol }
+  const fast = new Uint16Array(FAST_SIZE)
+  const fastLimit = Math.min(maxLength, FAST_BITS)
+  for (let length = 1, code = 0, symIndex = 0; length <= fastLimit; length++) {
+    const cnt = count[length]!
+    const step = 1 << length
+    for (let i = 0; i < cnt; i++) {
+      let reversed = 0
+      let bitsCode = code
+      for (let bit = 0; bit < length; bit++, bitsCode >>>= 1) reversed = (reversed << 1) | (bitsCode & 1)
+      const entry = (symbol[symIndex++]! << 4) | length
+      for (let slot = reversed; slot < FAST_SIZE; slot += step) fast[slot] = entry
+      code++
+    }
+    code <<= 1
+  }
+  return { count, fast, maxLength, symbol }
 }
 
 let fixedTables: [DecodeTable, DecodeTable] | undefined

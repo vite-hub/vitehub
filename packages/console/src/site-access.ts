@@ -43,6 +43,7 @@ export const consoleSiteGrants = sqliteTable("console_site_grants", {
 }, table => [
   uniqueIndex("console_site_grants_secret_hash_uidx").on(table.secretHash),
   index("console_site_grants_project_idx").on(table.projectId),
+  index("console_site_grants_link_idx").on(table.linkId),
 ])
 
 /**
