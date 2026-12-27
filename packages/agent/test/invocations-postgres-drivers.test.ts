@@ -90,7 +90,7 @@ describe("Database Agent Invocation store on Postgres drivers", () => {
     expect(ddl.some(statement => statement.includes(`${perfPrefix}invocations_capability_ids`) && /USING gin/i.test(statement))).toBe(true)
     expect(ddl.some(statement => statement.includes(`${perfPrefix}invocations_triggered_by`))).toBe(true)
     expect(ddl.some(statement => statement.includes(`${perfPrefix}invocations_agent_name_status_sequence`))).toBe(true)
-    expect(ddl.some(statement => statement.includes(`${perfPrefix}invocations_conversation`))).toBe(true)
+    expect(ddl.some(statement => statement.includes(`${perfPrefix}invocations_conversation_agent`))).toBe(true)
 
     const base = agentInvocationPostgresClient(pglite, "DB")
     const recorded: string[] = []
