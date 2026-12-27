@@ -206,7 +206,9 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
     const definitionsKey = (input.contributions?.definitions ?? [])
       .map(item => `${item.name}\0${item.definition}`)
       .join("\n")
-    const cacheKey = `${root}\0${contentDirs.join("\0")}\0${databaseRoot}\0${(databaseServerDirs ?? []).join("\0")}\0${valueKey(input.database)}\0${definitionsKey}`
+    const targets = [...input.contributions?.tables ?? [], ...input.contributions?.uses ?? []]
+      .map(({ database, dialect }) => [database, dialect])
+    const cacheKey = `${root}\0${contentDirs.join("\0")}\0${databaseRoot}\0${(databaseServerDirs ?? []).join("\0")}\0${valueKey(input.database)}\0${definitionsKey}\0${JSON.stringify(targets)}`
     const cached = planCache.get(cacheKey)
     if (cached) {
       const stamps = await Promise.all(cached.watchedPaths.map(fileFingerprint))

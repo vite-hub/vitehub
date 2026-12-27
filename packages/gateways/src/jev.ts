@@ -665,21 +665,25 @@ export async function askJev<const Q extends AskQuestions>(context: JevRequestCo
       }
       signal?.throwIfAborted()
       const answers: [string, unknown][] = []
-      for (let index = 0; index < current.items.length; index++) {
-        const { name, original: question } = current.items[index]!
-        if (!Object.hasOwn(response.answers, name)) throw gatewayDiagnostics.GATEWAYS_JEV_RESPONSE_INVALID({ name, problem: "missing" })
-        const answer = response.answers[name]
-        if (question.type === "choice" && !hasValidChoiceAnswer(question, answer)) {
-          throw gatewayDiagnostics.GATEWAYS_JEV_RESPONSE_INVALID({ name, problem: "choice" })
+      try {
+        for (let index = 0; index < current.items.length; index++) {
+          const { name, original: question } = current.items[index]!
+          if (!Object.hasOwn(response.answers, name)) throw gatewayDiagnostics.GATEWAYS_JEV_RESPONSE_INVALID({ name, problem: "missing" })
+          const answer = response.answers[name]
+          if (question.type === "choice" && !hasValidChoiceAnswer(question, answer)) {
+            throw gatewayDiagnostics.GATEWAYS_JEV_RESPONSE_INVALID({ name, problem: "choice" })
+          }
+          const scoreAnswer: Record<string, unknown> | undefined = isObject(answer) && answer.type === "score" ? answer : undefined
+          const resolved = question.type === "score" && scoreAnswer
+            ? { ...scoreAnswer, legend: Object.fromEntries(question.criteria.map((level, levelIndex) => [String(levelIndex), level])) }
+            : answer
+          answers.push([name, resolved])
         }
-        const scoreAnswer: Record<string, unknown> | undefined = isObject(answer) && answer.type === "score" ? answer : undefined
-        const resolved = question.type === "score" && scoreAnswer
-          ? { ...scoreAnswer, legend: Object.fromEntries(question.criteria.map((level, levelIndex) => [String(levelIndex), level])) }
-          : answer
-        answers.push([name, resolved])
       }
-      if (context.observe) {
-        await mapWithLimit(answers, jevObserveConcurrency, ([name, resolved]) => observed.answered(name, resolved, response.model))
+      finally {
+        if (context.observe) {
+          await mapWithLimit(answers, jevObserveConcurrency, ([name, resolved]) => observed.answered(name, resolved, response.model))
+        }
       }
       return { answers, ok: true }
     }

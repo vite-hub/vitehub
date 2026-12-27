@@ -383,6 +383,24 @@ describe("gateway.ask()", () => {
     })
   })
 
+  it("finishes valid answers before reporting a missing answer", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({
+      answers: { first: { type: "noul", noul: 0.9 } },
+      model: "jev-test",
+      usage: { input_tokens: 55, output_tokens: 1 },
+    }))
+    const events: string[] = []
+    const batch = { first: ask.if("Is it urgent?"), second: ask.if("Is it open?") }
+    await expect(askAiGateway(typesafe({ apiKey: "ts-key", fetch }), "state", batch, {
+      observe: async (event) => {
+        events.push(`${event.name}:${String(event.attributes["ask.key"])}`)
+      },
+    })).rejects.toMatchObject({ code: "GATEWAYS_JEV_RESPONSE_INVALID" })
+    expect(events).toContain("agent.tool.finish:first")
+    expect(events).toContain("agent.tool.error:second")
+    expect(events).not.toContain("agent.tool.error:first")
+  })
+
   it("observes batch events concurrently with per-event error isolation and preserves answer key order", async () => {
     const items = Array.from({ length: 24 }, (_, index) => `q${index}`)
     const batchQuestions = ask.each(items, {

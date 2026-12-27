@@ -393,6 +393,9 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
       content = await readFile(file, "utf8")
     }
     catch {
+      if (!args.force) {
+        throw setupFailure(cliErrorDiagnostics.CLI_SETUP_FAILED({ message: `Cannot check imports in ${path}. Restore read access or pass --force to skip this file.` }), setupExitCodes.conflict)
+      }
       return undefined
     }
     const workspaceDefinition = workspaceFolders.some(folder => file.startsWith(folder)) && isDefinitionSourceFile(file)
