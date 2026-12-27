@@ -862,3 +862,10 @@ Unavailable
     expect(second).toContain("[Second](https://example.com/second)")
   })
 })
+
+it("does not traverse unused nested array entries", async () => {
+  let nested: unknown = []
+  for (let depth = 0; depth < 5000; depth++) nested = [nested]
+  const data = { items: ["shown", nested] }
+  expect((await renderMarkdownTemplate("{{ data.items.0 }}", { data })).trim()).toBe("shown")
+})

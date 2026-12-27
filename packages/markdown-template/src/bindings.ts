@@ -122,39 +122,8 @@ export function snapshotTemplateData<T>(value: T, seen = new WeakMap<object, obj
   if (!value || (typeof value !== "object" && typeof value !== "function")) return value
   // SAFETY: every value inserted into `seen` is the clone of the corresponding input object.
   if (seen.has(value)) return seen.get(value) as T
-  if (Array.isArray(value)) {
-    const copy: unknown[] = []
-    copy.length = value.length
-    seen.set(value, copy)
-    for (const key of Object.keys(value)) {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key)
-      if (descriptor && "value" in descriptor) {
-        const entry = descriptor.value
-        const snapshot = !entry || (typeof entry !== "object" && typeof entry !== "function")
-          ? entry
-          : snapshotTemplateData(entry, seen)
-        if (key === "__proto__") Object.defineProperty(copy, key, { configurable: true, enumerable: true, value: snapshot, writable: true })
-        else Reflect.set(copy, key, snapshot)
-        continue
-      }
-      let resolved: unknown
-      let loaded = false
-      Object.defineProperty(copy, key, {
-        configurable: true,
-        enumerable: true,
-        get() {
-          if (!loaded) {
-            resolved = snapshotTemplateData(Reflect.get(value, key), seen)
-            loaded = true
-          }
-          return resolved
-        },
-      })
-    }
-    // SAFETY: `copy` mirrors the input array's own enumerable elements and length and is returned as T.
-    return copy as T
-  }
-  const copy: Record<PropertyKey, unknown> = Object.create(null)
+  const copy = Object.setPrototypeOf(Array.isArray(value) ? [] : {}, null)
+  if (Array.isArray(value)) copy.length = value.length
   seen.set(value, copy)
   for (const key of Object.keys(value)) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key)

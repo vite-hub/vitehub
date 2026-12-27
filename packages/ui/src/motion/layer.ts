@@ -399,7 +399,7 @@ function onMutations(batch: MutationRecord[]): void {
       ({ effects: enterEffects, selector: enterSelector } = queryEnterBatch(target, added, enterEffects, enterSelector, effects));
       continue;
     }
-    for (const node of added) if (!checkNode(node)) break;
+    for (const node of new Set(added)) if (node.parentElement === target && !checkNode(node)) break;
   }
   for (const node of directAdded) if (!checkNode(node)) break;
   if (hadRemovals) syncPanel(effects);
