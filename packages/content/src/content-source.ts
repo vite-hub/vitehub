@@ -500,7 +500,7 @@ export function createContentMarkdownParser(sharedOptions: ContentOptions, marke
     const parsers = new Map<boolean, { parse: ReturnType<typeof createMarkdownParser>, parsesFrontmatter: boolean }>()
     return {
       async parse(_name, path, text, _schema, marked) {
-        if (disposed) throw new Error("comarkContent: parser has been disposed.")
+        if (disposed) throw contentErrorDiagnostics.CONTENT_PARSER_DISPOSED()
         const dot = path.lastIndexOf(".")
         const extension = dot === -1 ? "" : path.slice(dot).toLowerCase()
         if (!markdownExtensions.has(extension) || !text) return []
@@ -533,6 +533,7 @@ export function createContentMarkdownParser(sharedOptions: ContentOptions, marke
     current: { path: string, text: string, schema: JsonSchema | undefined }
   }
   const slots = new Map<string, ParserSlot>()
+  const parsing = new AsyncLocalStorage<boolean>()
 
   async function resetSlot(slot: ParserSlot): Promise<void> {
     const stale = slot.instance
@@ -545,13 +546,14 @@ export function createContentMarkdownParser(sharedOptions: ContentOptions, marke
   return {
     async parse(name, path, text, schema, marked) {
       const key = `${name}:${marked ? "1" : "0"}`
-      let slot = slots.get(key)
+      const nested = parsing.getStore() === true
+      let slot = nested ? undefined : slots.get(key)
       if (!slot) {
         slot = { queue: Promise.resolve(), parsedCount: 0, current: { path: "", text: "", schema: undefined } }
-        slots.set(key, slot)
+        if (!nested) slots.set(key, slot)
       }
       const run = async (): Promise<MarkdownDocument["nodes"]> => {
-        if (disposed) throw new Error(`comarkContent: "${name}" has been disposed.`)
+        if (disposed) throw contentErrorDiagnostics.CONTENT_PARSER_DISPOSED()
         slot.current.path = path
         slot.current.text = text
         slot.current.schema = schema
@@ -581,12 +583,13 @@ export function createContentMarkdownParser(sharedOptions: ContentOptions, marke
           return file?.nodes ?? []
         }
         finally {
-          if (slot.instance && (slot.instance.status !== "created" || slot.parsedCount >= maxReusedParserDocuments)) {
+          if (slot.instance && (nested || slot.instance.status !== "created" || slot.parsedCount >= maxReusedParserDocuments)) {
             await resetSlot(slot)
           }
         }
       }
-      const next = slot.queue.then(run, run)
+      if (nested) return await run()
+      const next = slot.queue.then(() => parsing.run(true, run))
       slot.queue = next.catch(() => undefined)
       return await next
     },

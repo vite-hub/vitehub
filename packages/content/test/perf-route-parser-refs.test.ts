@@ -174,6 +174,35 @@ describe("reused parseMarkdown parser", { timeout: 30_000 }, () => {
     expect(empty?.nodes?.filter(node => Array.isArray(node) && node[0] !== "typeset-styles")).toEqual([])
   })
 
+  it("lets a parsed hook read another uncached document", async () => {
+    let readRelated: (() => Promise<void>) | undefined
+    const content = createContent({
+      workspace: await createHistoryWorkspace(),
+      collections: {
+        posts: documents({ path: "posts/*.md", fields: { title: z.string() } }),
+      },
+      plugins: [{
+        name: "related-post",
+        setup(instance) {
+          instance.hooks.hook("file:parsed", async ({ file }) => {
+            if (file?.meta.key.endsWith("/one.md")) await readRelated?.()
+          })
+        },
+      }],
+    })
+    const posts = content.collection("posts")
+    await posts.save("one", { data: { title: "One" }, body: "First" })
+    await posts.save("two", { data: { title: "Two" }, body: "Second" })
+    await content.publish()
+    const seen: string[] = []
+    readRelated = async () => {
+      const related = await posts.get("two")
+      if (related) seen.push(related.data.title)
+    }
+    await posts.get("one")
+    expect(seen).toContain("Two")
+  })
+
   it("reuses persistent ComarkContent instance for plugins/hooks and handles concurrent + rejected parses", async () => {
     const workspace = await createHistoryWorkspace()
     let setupCalls = 0
