@@ -514,9 +514,12 @@ describe("content preview", { timeout: 30_000 }, () => {
   it("isolates custom Markdown plugin output and tracks Source refreshes and saved drafts in Console validators", async () => {
     vi.stubEnv("VITEHUB_CONTENT_KEY", key)
     let sourceTitle = "Private"
+    let sourceBody = "# Home"
     const content = createContent({
       workspace: await createHistoryWorkspace(),
-      sources: { docs: { items: async () => [{ key: "index.md", content: "# Home" }] } },
+      route: false,
+      cache: false,
+      sources: { docs: { items: async () => [{ key: "index.md", content: sourceBody }] } },
       collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
       markdown: { plugins: [{ name: "source-title", post({ tree }) { tree.nodes.push(["p", {}, sourceTitle]) } }] },
     })
@@ -527,18 +530,25 @@ describe("content preview", { timeout: 30_000 }, () => {
     sourceTitle = "Public"
     expect((await posts.get("one"))?.nodes).toContainEqual(["p", {}, "Public"])
     const tag = () => contentPreviewDraftTag(content.preview, "posts", "one")
-    const app = new H3().get("/page", async () => ({ nodes: (await posts.get("one"))?.nodes }))
+    const app = new H3().get("/page", async () => {
+      await content.from("docs").get("docs/index.md")
+      return { nodes: (await posts.get("one"))?.nodes }
+    })
     const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
     defineContentPreviewPlugin(content)(nitroApp)
     const { token } = await content.preview.sign({ collection: "posts", id: "one" })
-    const check = (etag: string) => nitroApp.fetch(new Request(`https://site.test/page?${contentPreviewFrameParameter}`, {
+    const check = (etag?: string) => nitroApp.fetch(new Request(`https://site.test/page?${contentPreviewFrameParameter}`, {
       method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin", origin: "https://site.test", "if-none-match": etag },
+      headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin", origin: "https://site.test", ...etag ? { "if-none-match": etag } : {} },
       body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token }) }),
     }))
     const initial = await tag()
     expect(initial).toBeTruthy()
-    expect((await check(initial!)).status).toBe(304)
+    expect((await check()).status).toBe(200)
+    expect((await check(initial)).status).toBe(304)
+    await content.cache.refresh("docs")
+    expect((await check(initial)).status).toBe(304)
+    sourceBody = "# Changed"
     await content.cache.refresh("docs")
     const refreshed = await tag()
     expect(refreshed).toBeTruthy()

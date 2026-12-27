@@ -68,6 +68,23 @@ export function createContentRouteIndex(options: ContentRouteIndexOptions): Cont
     return parts.join("\0")
   }
 
+  async function sourceStamp(ref?: ContentSourceRef): Promise<string> {
+    const names = [...options.sourceNames].sort()
+    const states = await Promise.allSettled(names.map(async name => {
+      const revision = await options.sourceCommits.get(name)?.revision()
+      if (revision) return revision.id
+      const { items } = await options.from(name).manifest()
+      return Object.keys(items).sort().map(key => {
+        const file = items[key]!
+        return [key, file.meta.hash ?? file.data]
+      })
+    }))
+    return JSON.stringify([ref?.source, ref?.ref, ref?.sha, names.map((name, i) => {
+      const state = states[i]!
+      return [name, state.status === "fulfilled" ? state.value : null]
+    })])
+  }
+
   async function sourceMarkdownPage(key: string, site: string | undefined): Promise<ContentRoutedPage | undefined> {
     if (!routedSourceNames.length) return
     const load = async () => {
@@ -117,5 +134,5 @@ export function createContentRouteIndex(options: ContentRouteIndexOptions): Cont
     return index.get(normalize(path)) ?? null
   }
 
-  return { attach, bump, sourceStamp: async ref => JSON.stringify([await sourceStateStamp(options.sourceNames), ref]), sourceMarkdownPage, collectionMarkdownPages, historySourcePage }
+  return { attach, bump, sourceStamp, sourceMarkdownPage, collectionMarkdownPages, historySourcePage }
 }
