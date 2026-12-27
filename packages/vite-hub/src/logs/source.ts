@@ -42,7 +42,7 @@ export const logLevelSchema: v.GenericSchema<unknown, LogLevel> = v.picklist([
   "warn",
   "error",
 ]);
-export const logTimestampSchema = v.pipe(v.string(), v.isoTimestamp());
+export const logTimestampSchema: v.GenericSchema<unknown, string> = v.pipe(v.string(), v.isoTimestamp());
 export const logEntrySchema: v.GenericSchema<unknown, LogEntry> = v.object({
   id: v.pipe(v.string(), v.minLength(1), v.maxLength(512)),
   timestamp: logTimestampSchema,

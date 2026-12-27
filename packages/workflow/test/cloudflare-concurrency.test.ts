@@ -10,6 +10,14 @@ import type { CloudflareWorkflowStep } from "../src/runtime/cloudflare-runner.ts
 
 const instanceBinding = "REVIEW_WORKFLOW"
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((accept) => {
+    resolve = accept
+  })
+  return { promise, resolve }
+}
+
 function createDurableObjectState(): CounterState {
   const storage = new Map<string, unknown>()
   let queue: Promise<unknown> = Promise.resolve()
@@ -57,8 +65,8 @@ afterEach(() => {
 
 describe("the Durable Object counter", () => {
   it("isolates pending and completed status probes across restarts", async () => {
-    const started = Promise.withResolvers<void>()
-    const previous = Promise.withResolvers<{ status: string }>()
+    const started = deferred<void>()
+    const previous = deferred<{ status: string }>()
     let first = true
     const counter = createCloudflareConcurrencyCounter(createDurableObjectState(), {
       [instanceBinding]: {
