@@ -891,6 +891,22 @@ describe("mcpResources", () => {
     expect(readResource).toHaveBeenCalledTimes(2)
   })
 
+  it("retries empty MCP resource reads during type detection in the same context", async () => {
+    const uri = "resource://docs/guide"
+    const listResources = async () => ({ resources: [{ name: "guide", uri }] })
+    let available = false
+    const readResource = async () => ({
+      contents: available ? [{ mimeType: "text/markdown", text: "# Guide", uri }] : [],
+    })
+    const source = mcpResources({ server: { listResources, readResource } })
+    const ctx = { rootDir: "/tmp" }
+
+    await expect(source.getItems?.(ctx)).rejects.toThrow("could not read resource")
+    available = true
+    await expect(source.getItem("docs/guide.md", ctx)).resolves.toMatchObject({ content: "# Guide" })
+    await expect(source.getItems?.(ctx)).resolves.toMatchObject([{ key: "docs/guide.md" }])
+  })
+
   it("reuses untyped resource contents cached during mimeType detection across getKeys, getMeta, and getItem", async () => {
     const listResources = vi.fn(async () => ({
       resources: [

@@ -538,6 +538,9 @@ async function createEntries<TKey extends string>(
     await mapWithLimit(toRead, mcpResourceReadConcurrency, async (item) => {
       options.request?.signal?.throwIfAborted()
       const contents = await readResourceContents(client, item.resource, options.request)
+      if (!contents.length) {
+        throw sourceError(`[vitehub] mcpResources could not read resource ${JSON.stringify(item.resource.uri)}.`)
+      }
       item.contents = contents
       item.resource = resourceWithContentMimeType(item.resource, contents)
     })
