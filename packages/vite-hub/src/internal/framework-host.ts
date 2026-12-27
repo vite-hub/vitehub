@@ -35,6 +35,7 @@ import { createBuilder, mergeConfig, type ConfigEnv, type Environment, type Plug
 
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 import { vitehub, type ViteHubOptions } from "../index.ts"
+import { resolveProjectFeatures } from "./cms-store-features.ts"
 import { frameworkDevPlugin, type FrameworkBase } from "./framework-dev.ts"
 import { nitroRuntimeResolverNames, type AgentDefinitionTransform } from "./nitro-replay.ts"
 import { isSharedRuntimeImport } from "./shared-runtime.ts"
@@ -130,8 +131,9 @@ export function frameworkHost(options: ViteHubOptions = {}): FrameworkHost {
     async config(config, env) {
       building = env.command === "build"
       if (building) {
-        const { resolved: application } = await resolveApplicationOptions(options, { ...config, root: resolve(config.root ?? ".") }, env)
-        hub = flattenPlugins(viteHubPlugins(application, false))
+        const project = { ...config, root: resolve(config.root ?? ".") }
+        const { resolved: application } = await resolveApplicationOptions(options, project, env)
+        hub = flattenPlugins(viteHubPlugins(resolveProjectFeatures(application, project, env), false))
         answering.clear()
       }
       const entries = config.plugins ?? []

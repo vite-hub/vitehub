@@ -16,7 +16,8 @@ export const docsParserOptions: DocsParserOptions = {
   comarkUi: defu(parser.comarkUi, references),
   plugins: [...parser.plugins ?? [], docsImageSizes(imageSizes)],
 }
-export const parseDocsDocument = createDocsParser(docsParserOptions)
+let docsParser: ReturnType<typeof createDocsParser> | undefined
+export const parseDocsDocument = (markdown: string) => (docsParser ??= createDocsParser(docsParserOptions))(markdown)
 export const searchUsesPageParser = Boolean(parser.plugins?.length)
 let searchParser: ((markdown: string) => Promise<DocsDocument>) | undefined
 export const parseDocsSearchDocument = (markdown: string): Promise<DocsDocument> =>

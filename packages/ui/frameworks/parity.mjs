@@ -17,7 +17,7 @@ const fields = ["tree", "accessibility", "focus", "styles", "forms", "resources"
 const root = fileURLToPath(new URL("./", import.meta.url))
 const desktop = { height: 700, width: 1000 }
 const mobile = { height: 700, width: 390 }
-const engines = { "comments/core": "comments-core", diffs: "diffs", "file-tree": "file-tree", highlight: "highlight", "diffs/core": "diffs-core", editor: "editor", "editor/core": "editor-core", "file-tree/core": "file-tree-core", headless: "headless", "highlight/core": "highlight-core", "markdown": "markdown", "markdown/core": "markdown-core", "markdown/string-core": "markdown-string-core", "message-parts": "message-parts", "motion": "motion" }
+const engines = { "comments/core": "comments-core", diffs: "diffs", "file-tree": "file-tree", highlight: "highlight", "diffs/core": "diffs-core", editor: "editor", "editor/core": "editor-core", "file-tree/core": "file-tree-core", headless: "headless", "highlight/core": "highlight-core", "markdown": "markdown", "markdown/core": "markdown-core", "markdown/string-core": "markdown-string-core", "message-parts": "message-parts", "motion": "motion", "motion/core": "motion-core" }
 const tabs = [1, 2].map(turn => ({ name: `Tab ${turn}`, run: page => page.keyboard.press("Tab") }))
 
 const serverRendered = {

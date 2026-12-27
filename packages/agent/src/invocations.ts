@@ -42,6 +42,7 @@ import { consoleInvocationUrl } from "@vite-hub/runtime/internal/console"
 import { isTraceContentAttributeKey, normalizeTraceEvent } from "@vite-hub/runtime/internal/trace"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { emitRunFailed, toRunFailedError } from "@vite-hub/runtime/internal/run-failed"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
 import { registerAgentInvocationRecovery } from "./internal/invocation-recovery.ts"
 import { parentInvocationTrace } from "./internal/invocation-scope.ts"
@@ -488,6 +489,7 @@ interface AgentInvocationBindOptions {
   agentName?: string
   cancellationDriver?: AgentInvocationCancellationDriver
   deferClaim?: boolean
+  hasCapacity?: boolean
   executionMode?: AgentInvocationRecord["executionMode"]
   driverAtMostOnce?: boolean
   enforcement?: AgentInvocationsOptions["enforcement"]
@@ -590,7 +592,7 @@ export interface AgentInvocationJournal<TRuntimeConfig extends AgentRuntimeConfi
   /** Persist resolved run metadata while this journal owns the execution claim. */
   setRunMetadata(run: AgentRunMetadata): Promise<boolean>
   /** Registers this run and checks durable cancellation before setup or dispatch consumes {@link abortSignal}. */
-  watchCancellation(driver: AgentInvocationCancellationDriver): Promise<void>
+  watchCancellation(driver: AgentInvocationCancellationDriver, options?: { deferPoll?: boolean }): Promise<void>
 }
 
 
@@ -1507,10 +1509,12 @@ export function applyAgentInvocationStoreUpdate(
 }
 
 export function applyAgentInvocationStoreUpdateWithBudget(
-  record: AgentInvocationRecord,
-  input: AgentInvocationStoreUpdateInput,
-  budgetState?: AgentInvocationObservationBudgetState,
+  record: AgentInvocationRecord, input: AgentInvocationStoreUpdateInput, budgetState?: AgentInvocationObservationBudgetState,
 ): AgentInvocationRecord {
+  return applyStoreUpdate(record, input, budgetState)
+}
+
+function applyStoreUpdate(record: AgentInvocationRecord, input: AgentInvocationStoreUpdateInput, budgetState?: AgentInvocationObservationBudgetState, appendIdentities?: Set<string | undefined>): AgentInvocationRecord {
   if (input.observations?.length) {
     if (input.observation || input.appendObservation || input.appendObservations) {
       throw agentDiagnostics.AGENT_R0898({ message: "[vitehub] Append and update observations cannot be combined." })
@@ -1528,7 +1532,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     }
     return updated
   }
-  if (input.appendObservations) return appendObservationBatch(record, input, budgetState, applyAgentInvocationStoreUpdateWithBudget)
+  if (input.appendObservations) return appendObservationBatch(record, input, budgetState, applyStoreUpdate)
   const { appendObservation: appended, otlpAgentName } = input
   const otlpHarness = record.origin === "otlp" && input.appendObservation ? input.otlpHarness : undefined
   const isAppend = input.appendObservation !== undefined
@@ -1542,7 +1546,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     if (input.observation) throw agentDiagnostics.AGENT_R0898({ message: "[vitehub] Append and update observations cannot be combined." })
     const identity = observationIdentity({ ...input.appendObservation, sequence: 0 })
     if (!identity) throw agentDiagnostics.AGENT_R0899({ message: "[vitehub] Appended observations require a stable identity." })
-    if (record.observations.some(observation => observationIdentity(observation) === identity)) {
+    if (appendIdentities?.has(identity) ?? record.observations.some(observation => observationIdentity(observation) === identity)) {
       if (!otlpHarness) return record
       const updated = { ...record }
       reconcileOtlpMetadata(updated, input.appendObservation, otlpHarness, otlpAgentName)
@@ -1583,7 +1587,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
   if (terminalStatus(record.status) && input.observation && !recoverableOutcomeObservation(input.observation)) return record
   if (terminalStatus(record.status) && !input.observation && !input.observationsTruncated) return record
   const incomingObservation = input.observation
-  const duplicateObservation = incomingObservation !== undefined
+  const duplicateObservation = !isAppend && incomingObservation !== undefined
     && record.observations.some(observation => sameObservation(observation, incomingObservation))
   const status = input.status && (!terminalStatus(record.status) || input.status === record.status)
     ? input.status
@@ -2411,7 +2415,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           }
         }
         if (claim === false && driverDispatched && !finished) requestCancellation()
-        if (ownsRecord) {
+        if (ownsRecord && !(attempt === 1 && createdNew && !bindOptions.deferClaim && !bindOptions.hasCapacity)) {
           const latest = await boundedStore(() => store.getSummary(recordId))
           if (latest && latest !== storeOperationTimedOut) {
             readCancellationRequest(latest)
@@ -2841,7 +2845,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         async finish(status, error) {
           if (finished) {
             stopWatchingCancellation()
-            return
+            return releaseClaim()
           }
           if (finishing) return
           finishing = true
@@ -3096,19 +3100,18 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             timestamp: new Date().toISOString(),
           })
         },
-        async watchCancellation(driver) {
+        async watchCancellation(driver, watchOptions) {
           if (finished || finishing) return
-          if (unregisterCancellation) {
-            await cancellationRegistration
-            await pollCancellationRequest()
-            return
+          if (!unregisterCancellation) {
+            cancellationDriver = driver
+            unregisterCancellation = registerAgentInvocationCancellation(store, recordId, { abort: requestCancellation, driver: () => driverDispatched ? driver : undefined, ownerId: cancellationOwnerId })
+            cancellationPolling = setInterval(() => { void pollCancellationRequest().catch(() => undefined) }, CLAIM_RENEW_INTERVAL_MS)
+            unrefTimer(cancellationPolling)
           }
-          cancellationDriver = driver
-          unregisterCancellation = registerAgentInvocationCancellation(store, recordId, { abort: requestCancellation, driver: () => driverDispatched ? driver : undefined, ownerId: cancellationOwnerId })
-          cancellationPolling = setInterval(() => { void pollCancellationRequest().catch(() => undefined) }, CLAIM_RENEW_INTERVAL_MS)
-          unrefTimer(cancellationPolling)
+          if (!strict && watchOptions?.deferPoll) return
+          if (cancellationRegistration) return cancellationRegistration.then(() => pollCancellationRequest())
           cancellationRegistration = pollCancellationRequest(true)
-          await cancellationRegistration
+          return cancellationRegistration
         },
       }
     },
@@ -3241,8 +3244,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       assertAfterSequence(options?.afterSequence)
       const record = await publicStore(() => store.get(id, options))
       const filter = observationFilter(options)
-      if (!record || !filter) return record
-      return { ...record, observations: record.observations.filter(filter) }
+      return record && filter ? { ...record, observations: record.observations.filter(filter) } : record
     },
     async getMany(ids, options) {
       for (const id of ids) assertInvocationId(id)
@@ -3251,7 +3253,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       const filter = observationFilter(options)
       const loaded = store.getMany
         ? await publicStore(() => store.getMany!(ids, options))
-        : (await Promise.all(ids.map(id => publicStore(() => store.get(id, options))))).filter(record => record !== undefined)
+        : (await mapWithLimit(ids, 8, id => publicStore(() => store.get(id, options)))).filter(record => record !== undefined)
       return filter ? loaded.map(record => ({ ...record, observations: record.observations.filter(filter) })) : loaded
     },
     async getByRunId(runId, agentName) {

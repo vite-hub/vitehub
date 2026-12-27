@@ -27,7 +27,7 @@ import type { CommentComposerFrame, CommentComposerSize, CommentComposerSlots } 
 import { displayName, toPerson } from "../../registry/comments/person.ts";
 import { injectComments } from "../internal/comments-context.ts";
 import { CommentImageStack, type CommentStackImage } from "../internal/comment-image-stack.ts";
-import { useViteHubUIIcons } from "../config.ts";
+import { useViteHubUIIcons } from "../internal/config-base.ts";
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from "./attachment.ts";
 import { AvatarStack } from "./avatar-stack.ts";
 import { PromptInput, PromptInputAttach, PromptInputSubmit, PromptInputTextarea, PromptInputToolbar } from "./prompt-input.ts";

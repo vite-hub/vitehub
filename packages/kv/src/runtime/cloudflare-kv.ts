@@ -15,7 +15,7 @@ import type { KVDriverPage, KVItemDetails, KVPageOptions } from "../types.ts"
 import type { KVRuntimeDriver } from "./driver.ts"
 
 interface CloudflareKVNamespace {
-  get: (keys: string[], type: "text") => Promise<unknown>
+  get: (keys: string | string[], type: "text") => Promise<unknown>
   list: (options: { cursor?: string; limit: number; prefix?: string }) => Promise<unknown>
 }
 
@@ -92,14 +92,34 @@ function createCloudflareDriver(options: Record<string, unknown>): KVRuntimeDriv
     if (uniqueKeys.length === 0) return []
     const instance = await driver.getInstance()
     const values = new Map<string, string | null>()
-    await mapWithLimit(chunks(uniqueKeys, cloudflareKVBulkGetKeys), cloudflareKVBulkGetConcurrency, async (batch) => {
-      const page = await instance.get(batch, "text")
+    async function readBatch(batch: string[]): Promise<void> {
+      let page: unknown
+      try {
+        page = await instance.get(batch, "text")
+      }
+      catch (error) {
+        const oversized = (isRecord(error) && (error.status === 413 || error.statusCode === 413))
+          // provider-message-match: The Cloudflare KV binding can report HTTP 413 only in the error message.
+          || (error instanceof Error && /\b413\b/.test(error.message))
+        if (!oversized) throw error
+        if (batch.length === 1) {
+          const key = batch[0]!
+          const value = await instance.get(key, "text")
+          values.set(key, typeof value === "string" ? value : null)
+          return
+        }
+        const middle = Math.floor(batch.length / 2)
+        await readBatch(batch.slice(0, middle))
+        await readBatch(batch.slice(middle))
+        return
+      }
       if (!(page instanceof Map)) throw kvErrorDiagnostics.KV_PROVIDER_INVALID_RESPONSE({ problem: "Cloudflare KV bulk get did not return a Map." })
       for (const key of batch) {
         const value: unknown = page.get(key)
         values.set(key, typeof value === "string" ? value : null)
       }
-    })
+    }
+    await mapWithLimit(chunks(uniqueKeys, cloudflareKVBulkGetKeys), cloudflareKVBulkGetConcurrency, readBatch)
     return items.map(item => ({ key: item.key, value: values.get(item.key) ?? null }))
   }
   driver.setItems = async (items, commonOptions) => {

@@ -37,6 +37,7 @@ import { chmod, mkdir, mkdtemp, lstat, open, readFile, readlink, readdir, rename
 import { createServer } from "node:http"
 import { homedir, hostname, tmpdir } from "node:os"
 import { basename, delimiter, dirname, extname, join, posix, relative, resolve } from "node:path"
+import { toUSVString } from "node:util"
 
 import { isViteHubBearerSecretEqual } from "@vite-hub/internal/secret"
 import { shellQuote } from "@vite-hub/internal/shell-quote"
@@ -71,7 +72,7 @@ import { chatContextModelText, isChatReplyPartType } from "./internal/chat-messa
 export { isArrayBufferValue, isBlobValue, isUint8ArrayValue } from "./messages.ts"
 import { approveAgentToolRequest, executeApprovedAgentTool, withAgentToolExecutionBudget, withPluginToolHooks } from "./tool-runtime.ts"
 import { agentInvocationTraceIdContextKey, createAgentStreamEventTracer, rememberProviderUsage, traceAgentEvent, traceAgentInputAttachments } from "./trace.ts"
-import { attachmentFetchFailure, inputAttachmentEntry, retainedUserMessages, selectedOutAttachments } from "./internal/input-attachments.ts"
+import { attachmentBatches, attachmentFetchFailure, inputAttachmentEntry, retainedUserMessages, selectedOutAttachments } from "./internal/input-attachments.ts"
 import type { InputAttachmentOrigin, InputAttachmentsReport } from "./internal/input-attachments.ts"
 
 import type { HarnessEvent, Session, Turn } from "ai-harnesses"
@@ -424,7 +425,8 @@ let termination
 let childClosed = false
 let childExit
 let processGroupTerminated = false
-let stderr = Buffer.alloc(0)
+let stderrBuffer = Buffer.alloc(0)
+let stderrLength = 0
 let stderrBytes = 0
 const requirementCapture = ${JSON.stringify(requirementCapture ?? null)}
 let requirementOutput = Buffer.alloc(0)
@@ -479,15 +481,14 @@ function secretSafeStderrTail(value) {
 
 function recordDiagnostic(diagnostic) {
   try {
+    const stderr = stderrBuffer.subarray(Math.max(0, stderrLength - stderrBuffer.length / 2), stderrLength)
     const redactedStderr = Buffer.from(redactDiagnostic(secretSafeStderrTail(stderr).toString("utf8")))
-      .subarray(-${providerLaunchStderrMaxBytes})
-      .toString("utf8")
     writeFileSync(${JSON.stringify(diagnosticPath)}, JSON.stringify({
       ...diagnostic,
       ...(diagnostic.spawnError ? { spawnError: redactDiagnostic(diagnostic.spawnError) } : {}),
-      stderr: redactedStderr,
+      stderr: redactedStderr.subarray(-${providerLaunchStderrMaxBytes}).toString("utf8"),
       stderrBytes,
-      stderrTruncated: stderrBytes > ${providerLaunchStderrMaxBytes},
+      stderrTruncated: stderrBytes > ${providerLaunchStderrMaxBytes} || redactedStderr.length > ${providerLaunchStderrMaxBytes},
     }), { mode: 0o600 })
   }
   catch {}
@@ -495,7 +496,16 @@ function recordDiagnostic(diagnostic) {
 
 function forwardStderr(chunk) {
   stderrBytes += chunk.length
-  stderr = Buffer.concat([stderr, chunk]).subarray(-stderrRetentionBytes)
+  const tail = chunk.length > stderrRetentionBytes ? chunk.subarray(-stderrRetentionBytes) : chunk
+  if (stderrBuffer.length < stderrRetentionBytes * 2 || stderrLength + tail.length > stderrBuffer.length) {
+    const retained = Math.min(stderrLength, stderrBuffer.length / 2)
+    const buffer = stderrBuffer.length < stderrRetentionBytes * 2 ? Buffer.alloc(stderrRetentionBytes * 2) : stderrBuffer
+    stderrBuffer.copy(buffer, 0, stderrLength - retained, stderrLength)
+    stderrBuffer = buffer
+    stderrLength = retained
+  }
+  stderrBuffer.set(tail, stderrLength)
+  stderrLength += tail.length
   if (!process.stderr.write(chunk)) {
     child.stderr.pause()
     process.stderr.once("drain", () => child.stderr.resume())
@@ -664,9 +674,10 @@ async function providerLaunchFailure(
   catch {
     return
   }
-  const stderr = typeof diagnostic.stderr === "string"
+  const redactedStderr = typeof diagnostic.stderr === "string"
     ? redactProviderDiagnostic(diagnostic.stderr, environment, secretEnvironmentKeys, additionalSecrets).trim()
     : undefined
+  const stderr = redactedStderr && toUSVString(redactedStderr.slice(-16_384))
   const requestId = `provider-${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`
   return new ViteHubError("PROVIDER_LAUNCH_FAILED", "[vitehub] Provider launch command failed.", {
     cause,
@@ -677,7 +688,7 @@ async function providerLaunchFailure(
       ...(typeof diagnostic.spawnError === "string" ? { spawnError: redactProviderDiagnostic(diagnostic.spawnError, environment, secretEnvironmentKeys, additionalSecrets) } : {}),
       ...(stderr ? { stderr } : {}),
       ...(typeof diagnostic.stderrBytes === "number" ? { stderrBytes: diagnostic.stderrBytes } : {}),
-      ...(diagnostic.stderrTruncated === true ? { stderrTruncated: true } : {}),
+      ...(diagnostic.stderrTruncated === true || stderr?.length !== redactedStderr?.length ? { stderrTruncated: true } : {}),
     },
     requestId,
   })
@@ -2067,6 +2078,20 @@ function isPdf(part: AttachmentPart): boolean {
 
 const overBudgetAttachmentCodes = new Set(["AGENT_R0702", "AGENT_R0705", "AGENT_R0706", "AGENT_R0707"])
 
+const providerAttachmentConcurrency = 6
+
+async function mapProviderAttachments<T, R>(items: readonly T[], worker: (item: T) => Promise<R>): Promise<R[]> {
+  const results = Array.from<R>({ length: items.length })
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(providerAttachmentConcurrency, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++
+      results[index] = await worker(items[index]!)
+    }
+  }))
+  return results
+}
+
 async function attachmentBytes(part: AttachmentPart, maxBytes: number): Promise<Uint8Array> {
   if (typeof part.size === "number" && part.size > maxBytes) throw agentDiagnostics.AGENT_R0702({ message: `[vitehub] Provider attachment exceeds maxBytes (${maxBytes}).` })
   const data = await resolveAttachmentData(part)
@@ -2079,7 +2104,7 @@ async function attachmentBytes(part: AttachmentPart, maxBytes: number): Promise<
   if (typeof data === "string" && data.length > maxBytes * 2) throw agentDiagnostics.AGENT_R0706({ message: `[vitehub] Provider attachment exceeds maxBytes (${maxBytes}).` })
   const bytes = isAttachmentBlob(data)
     ? new Uint8Array(await data.arrayBuffer())
-    : isArrayBufferValue(data) ? new Uint8Array(data) : isUint8ArrayValue(data) ? new Uint8Array(data) : attachmentStringBytes(data, part.mediaType)
+    : isArrayBufferValue(data) ? new Uint8Array(data) : isUint8ArrayValue(data) ? data : attachmentStringBytes(data, part.mediaType)
   if (bytes.byteLength > maxBytes) throw agentDiagnostics.AGENT_R0707({ message: `[vitehub] Provider attachment exceeds maxBytes (${maxBytes}).` })
   return bytes
 }
@@ -2103,31 +2128,51 @@ async function prepareAttachments(runtime: Session, context: AgentAdapterRunCont
     else history.push(part)
   }
   if (!current.length && !history.length) return { report }
-  let remaining = maxBytes
-  const resolved = new Map<AttachmentPart, Uint8Array>()
   for (const part of current) {
     if (part.type !== "image" && !(provider === "claude-code" && isPdf(part))) throw agentDiagnostics.AGENT_R0708({ message: "[vitehub] Provider Agent Drivers support image attachments only. Claude Code also supports PDF files." })
-    const bytes = await attachmentBytes(part, remaining)
-    remaining -= bytes.byteLength
-    resolved.set(part, bytes)
   }
-  for (const part of history) {
-    if (remaining <= 0) {
-      report.skipped.push({ ...entry(part, "history"), reason: "byte-budget" })
-      continue
+  let remaining = maxBytes
+  const resolved = new Map<AttachmentPart, Uint8Array>()
+  for (const batch of attachmentBatches(current, () => remaining)) {
+    const results = await Promise.allSettled(batch.map(part => attachmentBytes(part, remaining)))
+    for (const [index, item] of results.entries()) {
+      const part = batch[index]!
+      if (typeof part.size === "number" && part.size > remaining) {
+        throw agentDiagnostics.AGENT_R0702({ message: `[vitehub] Provider attachment exceeds maxBytes (${remaining}).` })
+      }
+      if (item.status === "rejected") throw item.reason
+      if (item.value.byteLength > remaining) {
+        throw agentDiagnostics.AGENT_R0707({ message: `[vitehub] Provider attachment exceeds maxBytes (${remaining}).` })
+      }
+      remaining -= item.value.byteLength
+      resolved.set(part, item.value)
     }
-    try {
-      const bytes = await attachmentBytes(part, remaining)
-      remaining -= bytes.byteLength
-      resolved.set(part, bytes)
-    } catch (error) {
-      const code = isRuntimeRecord(error) ? error.code : undefined
-      report.skipped.push({ ...entry(part, "history"), reason: typeof code === "string" && overBudgetAttachmentCodes.has(code) ? "byte-budget" : attachmentFetchFailure(error) })
+  }
+  for (const batch of attachmentBatches(history, () => remaining)) {
+    const results = remaining > 0 ? await Promise.allSettled(batch.map(part => attachmentBytes(part, remaining))) : []
+    for (const [index, part] of batch.entries()) {
+      if (remaining <= 0) {
+        report.skipped.push({ ...entry(part, "history"), reason: "byte-budget" })
+        continue
+      }
+      const item = results[index]!
+      if (item.status === "rejected") {
+        const code = isRuntimeRecord(item.reason) ? item.reason.code : undefined
+        report.skipped.push({ ...entry(part, "history"), reason: typeof code === "string" && overBudgetAttachmentCodes.has(code) ? "byte-budget" : attachmentFetchFailure(item.reason) })
+        continue
+      }
+      if (item.value.byteLength > remaining) {
+        report.skipped.push({ ...entry(part, "history"), reason: "byte-budget" })
+        continue
+      }
+      remaining -= item.value.byteLength
+      resolved.set(part, item.value)
     }
   }
   if (!resolved.size) return { report }
   await mkdir(runtime.attachmentsDirectory, { recursive: true })
   const attachments = []
+  const stagedWrites: Array<{ bytes: Uint8Array, filePath: string }> = []
   for (const part of [...history, ...current]) {
     const bytes = resolved.get(part)
     if (!bytes) continue
@@ -2141,7 +2186,7 @@ async function prepareAttachments(runtime: Session, context: AgentAdapterRunCont
     }
     const id = attachmentId(threadId)
     const extension = pdf ? ".pdf" : imageExtensions[mediaType] || extname(part.name || "").toLowerCase() || ".bin"
-    await writeFile(join(runtime.attachmentsDirectory, `${id}${extension}`), bytes)
+    stagedWrites.push({ bytes, filePath: join(runtime.attachmentsDirectory, `${id}${extension}`) })
     if (inline) report.sent.push(staged)
     else report.skipped.push({ ...staged, reason: "not-inline" })
     attachments.push({
@@ -2152,6 +2197,7 @@ async function prepareAttachments(runtime: Session, context: AgentAdapterRunCont
       type: pdf ? "file" as const : "image" as const,
     })
   }
+  await mapProviderAttachments(stagedWrites, ({ bytes, filePath }) => writeFile(filePath, bytes))
   return attachments.length ? { attachments, report } : { report }
 }
 

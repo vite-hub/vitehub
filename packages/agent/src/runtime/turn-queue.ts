@@ -1,6 +1,6 @@
 import { loadAgentHost } from "#vitehub/agent/registry"
 
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { loadAgent } from "../index.ts"
 import { runAgentInline } from "../internal/agent-run.ts"
 import { agentTurnQueueRetryLimit, openAgentTurn } from "../internal/turn-queue.ts"

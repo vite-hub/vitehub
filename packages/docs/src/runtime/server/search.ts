@@ -53,7 +53,10 @@ export function createSearchHandler(dev: boolean): SearchHandler {
     for (const records of grouped) sections.push(...records)
     sections.push(...docsUnindexedSearchSections(manifest))
     const listed = new Set(docsManifestPages(manifest).filter(page => page.navigation).map(page => page.path))
-    return docsPanelSearchSections(manifest, sections.filter(record => listed.has(record.id.split("#")[0] ?? record.id)))
+    return docsPanelSearchSections(manifest, sections.filter((record) => {
+      const hash = record.id.indexOf("#")
+      return listed.has(hash === -1 ? record.id : record.id.slice(0, hash))
+    }))
   }
 
   let indexed: Promise<DocsSearchSection[]> | undefined

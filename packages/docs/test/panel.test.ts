@@ -8,9 +8,11 @@ import { createDocsManifest } from "../src/manifest.ts"
 import {
   docsIndexedPages,
   docsManifestPages,
+  docsPageNavigation,
   docsPanelGroupWindow,
   docsPanelOf,
   docsPanelPages,
+  docsPanelSearchSections,
   docsPanelSidebarGroups,
   docsRailTarget,
   docsRawSectionLinks,
@@ -210,5 +212,63 @@ describe("docsSectionPanels", () => {
   it("returns an empty list for sections with no panels", () => {
     expect(docsSectionPanels({ pages: [] })).toEqual([])
     expect(docsSectionPanels({ pages: [makePage("index"), makePage("guide")] })).toEqual([])
+  })
+
+  it("auto-invalidates manifest and section panel indexes when loadDocsPanels pushes pages or manifest mutates", async () => {
+    const makeFullPage = (id: string, extra: Partial<Parameters<typeof docsSectionPanels>[0]["pages"][number]> = {}) => ({
+      ...makePage(id, extra),
+      file: `${id}.md`,
+      keywords: [] as string[],
+      tagline: null,
+      eyebrow: null,
+      credits: null,
+    })
+    const panelOverview = makeFullPage("diagnostics", { path: "/docs/test/diagnostics", panel: true })
+    const loadedCode = makeFullPage("diagnostics/err_01", { path: "/docs/test/diagnostics/err_01" })
+    const mutableSection = {
+      id: "test",
+      path: "/docs/test",
+      title: "Test",
+      description: null,
+      icon: null,
+      category: null,
+      group: null,
+      fold: false,
+      related: [],
+      order: 0,
+      pages: [makeFullPage("index", { path: "/docs/test" }), panelOverview],
+    }
+    const mutableManifest = {
+      base: "/docs",
+      root: null as ReturnType<typeof makeFullPage> | null,
+      sections: [mutableSection],
+      pages: [] as ReturnType<typeof makeFullPage>[],
+    }
+
+    expect(findDocsPage(mutableManifest, "/docs/test/diagnostics/err_01")).toBeNull()
+    expect(docsPanelPages(mutableSection, panelOverview).map(p => p.id)).toEqual(["diagnostics"])
+
+    await loadDocsPanels(mutableManifest, "/docs/test/diagnostics/err_01", {
+      "/docs/test/diagnostics": async () => ({ default: [loadedCode] }),
+    })
+    expect(findDocsPage(mutableManifest, "/docs/test/diagnostics/err_01")?.page).toBe(loadedCode)
+    expect(docsPanelOf(mutableSection, loadedCode)).toBe(panelOverview)
+    expect(docsPanelPages(mutableSection, panelOverview).map(p => p.id)).toEqual(["diagnostics", "diagnostics/err_01"])
+    expect(docsPageNavigation({ page: loadedCode, section: mutableSection }).index).toBe(1)
+
+    const standalone = makeFullPage("standalone", { path: "/standalone" })
+    mutableManifest.pages.push(standalone)
+    expect(findDocsPage(mutableManifest, "/standalone")).toEqual({ page: standalone, section: null })
+    const rootPage = makeFullPage("index", { path: "/docs" })
+    mutableManifest.root = rootPage
+    expect(findDocsPage(mutableManifest, "/docs")).toEqual({ page: rootPage, section: null })
+
+    const marked = docsPanelSearchSections(mutableManifest, [
+      { id: "/docs/test/diagnostics", title: "Diagnostics", titles: [], level: 1, content: "" },
+      { id: "/docs/test/diagnostics/err_01#fix", title: "Fix", titles: [], level: 2, content: "" },
+      { id: "/docs/test/diagnostics-extra", title: "Extra", titles: [], level: 1, content: "" },
+      { id: "/docs/test", title: "Test", titles: [], level: 1, content: "" },
+    ])
+    expect(marked.map(r => Boolean(r.panel))).toEqual([true, true, false, false])
   })
 })

@@ -17,7 +17,7 @@ import { subscriptionAgent } from "./database.ts"
 import { webhooksErrors } from "./errors.ts"
 import { listMemberDeliveries } from "./members.ts"
 import { sealEndpoint, unsealSubscription } from "./sealing.ts"
-import { configureMemberSubscriptions, userSubscriptionPolicyKey } from "./subscriptions.ts"
+import { cacheEventSubscriptions, configureMemberSubscriptions, readAuthorizeContext, userSubscriptionPolicyKey } from "./subscriptions.ts"
 import { checkWebhookUrl, outsideHosts, resolveWebhookUrl } from "./url-guard.ts"
 import { installedWebhooks, memberWebhookPrefix, ownsMemberEndpoint, postOnce, requireMemberEndpoints, webhookProofHeader, webhookTimeoutMs } from "./runtime.ts"
 
@@ -25,7 +25,7 @@ import type { HubPackageEvent } from "@vite-hub/runtime/internal/hub-events"
 import type { MemberLastDelivery, StoredMemberEndpoint, WebhookDelivery } from "./database.ts"
 import type { MemberCaller } from "./runtime.ts"
 import type { SubscriptionMeta } from "./sealing.ts"
-import type { MemberAuthorization, MemberAuthorizeRequest, MemberSubscriptionPolicy } from "./subscriptions.ts"
+import type { MemberAuthorization, MemberAuthorizeRequest, MemberSubscriptionPolicy, OpenedSubscription } from "./subscriptions.ts"
 
 export { subscriptionAgent }
 
@@ -93,10 +93,15 @@ function cancel(reason: string): MemberAuthorization {
 
 async function authorizeDelivery(policy: UserSubscriptionPolicy, request: MemberAuthorizeRequest): Promise<MemberAuthorization> {
   const installed = installedWebhooks()
-  const stored = await installed?.endpoints?.find(request.endpoint.id)
+  const context = readAuthorizeContext(request)
+  const stored = context?.stored ?? await installed?.endpoints?.find(request.endpoint.id)
   if (!installed || !stored?.sealed) return cancel("the subscription is gone")
-  const [error, opened] = await unsealSubscription({ ...stored, sealed: stored.sealed }, installed.developmentKey)
-  if (error) return cancel("the subscription cannot be opened")
+  let opened: OpenedSubscription | undefined = context?.opened
+  if (!opened) {
+    const [error, unsealed] = await unsealSubscription({ ...stored, sealed: stored.sealed }, installed.developmentKey)
+    if (error) return cancel("the subscription cannot be opened")
+    opened = unsealed
+  }
   const { subscription } = opened
   const { body } = request
   if (!body || typeof body !== "object" || !("occurredAt" in body) || !("data" in body)) return cancel("the delivery is missing its event")
@@ -111,11 +116,11 @@ async function authorizeDelivery(policy: UserSubscriptionPolicy, request: Member
   return { action: "allow", url: opened.url, secret: opened.secret }
 }
 
-async function listAllSubscriptions(endpoints: ReturnType<typeof requireMemberEndpoints>["endpoints"], owner?: string): Promise<StoredMemberEndpoint[]> {
+async function listAllSubscriptions(endpoints: ReturnType<typeof requireMemberEndpoints>["endpoints"], owner?: string, options?: { enabledOnly?: boolean }): Promise<StoredMemberEndpoint[]> {
   const rows: StoredMemberEndpoint[] = []
   let after: { createdAt: number, id: string } | undefined
   for (;;) {
-    const page = await endpoints.list({ agent: subscriptionAgent, ...owner === undefined ? {} : { owner }, ...after ? { after } : {} })
+    const page = await endpoints.list({ agent: subscriptionAgent, ...owner === undefined ? {} : { owner }, ...options?.enabledOnly ? { enabledOnly: true } : {}, ...after ? { after } : {} })
     rows.push(...page)
     const last = page.at(-1)
     if (page.length < 500 || !last) return rows
@@ -123,20 +128,37 @@ async function listAllSubscriptions(endpoints: ReturnType<typeof requireMemberEn
   }
 }
 
+const subscriptionUnsealConcurrency = 16
+
 async function subscriptionIds(policy: UserSubscriptionPolicy, event: HubPackageEvent): Promise<string[]> {
   const installed = installedWebhooks()
   if (!installed?.endpoints || !policy.events.includes(event.name)) return []
   const subject = await policy.subject?.({ name: event.name, data: event.data })
-  const ids: string[] = []
-  for (const row of await listAllSubscriptions(installed.endpoints)) {
-    if (row.disabledAt !== null || !row.sealed || row.agent !== subscriptionAgent) continue
-    const [error, opened] = await unsealSubscription({ ...row, sealed: row.sealed }, installed.developmentKey)
-    if (error) continue
-    const { subscription } = opened
-    if (!acceptsEvent(subscription, event.name, event.emittedAt)) continue
-    if (subscription.scope.subject && !sameSubject(subscription.scope.subject, subject)) continue
-    ids.push(row.id)
+  const rows = await listAllSubscriptions(installed.endpoints, undefined, { enabledOnly: true })
+  const matches: Array<{ endpoint: StoredMemberEndpoint, opened: OpenedSubscription } | undefined> = Array.from({ length: rows.length })
+  let cursor = 0
+  const worker = async (): Promise<void> => {
+    while (cursor < rows.length) {
+      const index = cursor++
+      const row = rows[index]!
+      if (row.disabledAt !== null || !row.sealed || row.agent !== subscriptionAgent) continue
+      const [error, opened] = await unsealSubscription({ ...row, sealed: row.sealed }, installed.developmentKey)
+      if (error) continue
+      const { subscription } = opened
+      if (!acceptsEvent(subscription, event.name, event.emittedAt)) continue
+      if (subscription.scope.subject && !sameSubject(subscription.scope.subject, subject)) continue
+      matches[index] = { endpoint: row, opened }
+    }
   }
+  await Promise.all(Array.from({ length: Math.min(subscriptionUnsealConcurrency, rows.length) }, worker))
+  const ids: string[] = []
+  const preloaded = new Map<string, { endpoint: StoredMemberEndpoint, opened: OpenedSubscription }>()
+  for (const match of matches) {
+    if (!match) continue
+    ids.push(match.endpoint.id)
+    preloaded.set(match.endpoint.id, match)
+  }
+  if (preloaded.size > 0) cacheEventSubscriptions(event, preloaded)
   return ids
 }
 

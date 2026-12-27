@@ -1,3 +1,4 @@
+import type { InArgs, InStatement } from "@libsql/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { consoleOrigin, consoleTestSecret, openConsoleDatabase } from "./support/database.ts"
@@ -252,5 +253,50 @@ describe("Console env values", () => {
     expect((await env(owner, "GET", "/..%2Fsecrets")).status).toBe(400)
     expect((await env(owner, "PUT", "/production/1BAD", { value: "x" })).status).toBe(400)
     expect((await env(owner, "PUT", "/production/OK", { value: 1 })).status).toBe(400)
+  })
+
+  it.each(["audit", "payload"])("preserves reveal audit ordering on %s failure", async (failure) => {
+    const { client, db, rows } = await openConsoleDatabase({
+      seed: {
+        users: [["u-ada", "Ada"]],
+        teams: [["t-ada", "Ada's team", "t-ada"]],
+        members: [["m1", "t-ada", "u-ada", "owner"]],
+      },
+    })
+    state.db = db
+    const projects = createConsoleProjectStore(db, consoleTestSecret, "t-ada")
+    const app = (await projects.create({ url: "https://audit.example.com", createdBy: "u-ada" }))!
+    const owner = (await createConsoleApiKey(db, { name: "CLI", teamId: "t-ada", userId: "u-ada" }))!.key
+    expect((await call(owner, "PUT", `/api/projects/${app.id}/env/production/SECRET_A`, { value: canary })).status).toBe(201)
+
+    let sawSecretPayloadSelect = false
+    const origExecute = client.execute.bind(client)
+    const origBatch = client.batch.bind(client)
+    const sqlOf = (stmt: unknown) => typeof stmt === "string" ? stmt : Array.isArray(stmt) ? String(stmt[0] ?? "") : stmt instanceof Object && "sql" in stmt ? String(Reflect.get(stmt, "sql")) : ""
+    const isActivityInsert = (sql: string) => /INSERT INTO vitehub_env_activity/i.test(sql)
+    const isSecretPayloadSelect = (sql: string) => /SELECT\s+key,\s*payload,\s*revision\s+FROM\s+vitehub_env_secrets/i.test(sql)
+    function inspectStatement(stmt: unknown) {
+      const sqlText = sqlOf(stmt)
+      if (failure === "audit" && isActivityInsert(sqlText)) throw new Error("audit store unavailable")
+      if (isSecretPayloadSelect(sqlText)) {
+        sawSecretPayloadSelect = true
+        throw new Error("payload store unavailable")
+      }
+    }
+    client.execute = async (stmt: InStatement, args?: InArgs) => {
+      inspectStatement(stmt)
+      return typeof stmt === "string" ? origExecute(stmt, args) : origExecute(stmt)
+    }
+    client.batch = async (stmts, mode) => {
+      stmts.forEach(inspectStatement)
+      return origBatch(stmts, mode)
+    }
+
+    await expect(call(owner, "POST", `/api/projects/${app.id}/env/production/reveal`, { names: ["SECRET_A"] })).rejects.toMatchObject({ cause: expect.objectContaining({ message: `${failure} store unavailable` }) })
+    expect(sawSecretPayloadSelect).toBe(failure === "payload")
+    client.execute = origExecute
+    client.batch = origBatch
+    const events = await rows("select json_extract(payload, '$.outcome') as outcome from vitehub_env_activity where key = 'SECRET_A' and json_extract(payload, '$.operation') = 'console.reveal' order by rowid")
+    expect(events.map(event => event.outcome)).toEqual(failure === "payload" ? ["started", "failed"] : [])
   })
 })

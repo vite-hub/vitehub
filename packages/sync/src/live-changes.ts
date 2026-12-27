@@ -3,14 +3,14 @@
  * Remove the queue entry before starting SQL so a wake after a write always gets a fresh read.
  * Each stream still pulls its own rows. Workers keep all I/O in the request that started it.
  */
-import { gt, max } from "drizzle-orm"
+import { gt, max, sql } from "drizzle-orm"
 
 import { syncChanges } from "./database.ts"
 
 import type { SyncDatabase } from "./database.ts"
 
 async function readChanges(db: SyncDatabase, seen: number) {
-  const changed = await db.select({ table: syncChanges.tableName, seq: max(syncChanges.seq) }).from(syncChanges).where(gt(syncChanges.seq, seen)).groupBy(syncChanges.tableName)
+  const changed = await db.select({ table: syncChanges.tableName, seq: max(syncChanges.seq) }).from(syncChanges).where(gt(syncChanges.seq, seen)).groupBy(sql`+${syncChanges.tableName}`)
   const tables = new Set(changed.map(change => change.table))
   for (const change of changed) seen = Math.max(seen, change.seq ?? 0)
   return { tables, cursor: seen }

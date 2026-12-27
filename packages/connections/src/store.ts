@@ -1,13 +1,23 @@
 import { createEnvBridge } from "@vite-hub/env/bridge"
 import { createDatabaseEnvStore, envSqlRunner, envTableStatements } from "@vite-hub/env/database"
-import type { EnvStoreRotation } from "@vite-hub/env/database"
+import type { EnvSqlBatchStatement, EnvStoreRotation } from "@vite-hub/env/database"
+import {
+  aliasBatchedAuditRead,
+  envBridgeError,
+  isLazySqlQuery,
+  lookupSecretJoinRead,
+  sanitizeEnvBridgeError,
+  validateEnvOperation,
+} from "@vite-hub/env/internal/connections"
+import { isRecord } from "@vite-hub/internal/object"
 import * as drizzle from "drizzle-orm"
 import * as v from "valibot"
 
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { resolveActivityRetention, type ResolvedActivityRetention } from "./internal/activity-retention.ts"
+import { registerConnectedUse, type ConnectedUseInput, type ConnectedUseResult } from "./internal/store-fast-path.ts"
 
-import type { EnvAccessStore, EnvBridge, EnvSecretStore } from "@vite-hub/env/bridge"
+import type { EnvAccessStore, EnvActivity, EnvBridge, EnvSecretStore } from "@vite-hub/env/bridge"
 import type { EnvStoreDatabase } from "@vite-hub/env/database"
 import type { ConnectionActivityRetention, ConnectionApproval, ConnectionApprovalPage, ConnectionApprovalStatus } from "./types.ts"
 
@@ -200,6 +210,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
   const db = envSqlRunner(options.db)
   const retention = resolveActivityRetention(options.activityRetention)
   let activityIndexes: Promise<void> | undefined
+  let activityIndexesReady = false
   let agePruneInProgress = false
   let lastAgePrunedAt: number | undefined
   let ready: Promise<void> | undefined
@@ -209,17 +220,23 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       ? sql`CREATE INDEX IF NOT EXISTS vitehub_connections_activity_time ON vitehub_env_activity ((CASE WHEN namespace = 'connections' THEN (payload::jsonb ->> 'timestamp') END)) WHERE namespace = 'connections'`
       : sql`CREATE INDEX IF NOT EXISTS vitehub_connections_activity_time ON vitehub_env_activity (namespace, json_extract(payload, '$.timestamp')) WHERE namespace = 'connections' AND json_valid(payload)`,
   ]
-  const createActivityIndexes = () => db.define(...activityIndexStatements())
+  const createActivityIndexes = () => db.define(...activityIndexStatements()).then(() => {
+    activityIndexesReady = true
+  })
   const initialize = () =>
     (ready ??= (async () => {
       const integer = sql.raw(db.postgres ? "BIGINT" : "INTEGER")
-      const sequence = sql.raw(db.postgres ? "BIGSERIAL PRIMARY KEY" : "INTEGER PRIMARY KEY AUTOINCREMENT")
+      const sequence = sql.raw(db.postgres ? "BIGSERIAL PRIMARY KEY" : "INTEGER PRIMARY KEY")
       const coreStatements = [
         sql`CREATE TABLE IF NOT EXISTS vitehub_connection_state (name TEXT PRIMARY KEY, status TEXT NOT NULL, account_id TEXT, account_email TEXT, scopes TEXT NOT NULL, connected_at TEXT, refreshed_at TEXT, updated_at TEXT NOT NULL, chatgpt TEXT)`,
         sql`CREATE TABLE IF NOT EXISTS vitehub_connection_authorizations (state TEXT PRIMARY KEY, name TEXT NOT NULL, actor TEXT NOT NULL, verifier TEXT NOT NULL, redirect_uri TEXT NOT NULL, expires_at ${integer} NOT NULL, chatgpt TEXT, client TEXT, url TEXT)`,
         sql`CREATE TABLE IF NOT EXISTS vitehub_connection_approvals (sequence ${sequence}, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, input TEXT NOT NULL, status TEXT NOT NULL, trace_id TEXT, invocation_id TEXT, created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT, error TEXT, execution_expires_at TEXT)`,
         sql`CREATE TABLE IF NOT EXISTS vitehub_connection_refresh_leases (name TEXT PRIMARY KEY, owner TEXT NOT NULL, revision TEXT NOT NULL, expires_at ${integer} NOT NULL)`,
+        sql`CREATE INDEX IF NOT EXISTS vitehub_connection_authorizations_expires_at ON vitehub_connection_authorizations (expires_at)`,
+        sql`CREATE INDEX IF NOT EXISTS vitehub_connection_authorizations_pending ON vitehub_connection_authorizations (name, actor, redirect_uri, expires_at)`,
         sql`CREATE INDEX IF NOT EXISTS vitehub_connection_approvals_status ON vitehub_connection_approvals (status, sequence)`,
+        sql`CREATE INDEX IF NOT EXISTS vitehub_connection_approvals_status_name ON vitehub_connection_approvals (status, name, sequence)`,
+        sql`CREATE INDEX IF NOT EXISTS vitehub_connection_approvals_name ON vitehub_connection_approvals (name, sequence)`,
         ...envTableStatements(db),
       ]
       if (retention === false) {
@@ -229,6 +246,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       try {
         await db.define(...coreStatements, ...activityIndexStatements())
         activityIndexes = Promise.resolve()
+        activityIndexesReady = true
       }
       catch {
         await db.define(...coreStatements)
@@ -238,27 +256,17 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       throw error
     }))
   const envStore = createDatabaseEnvStore({ db: options.db, encryptionKeys: options.encryptionKeys, initialize, namespace: "connections" })
-  async function pruneActivity(limits: ResolvedActivityRetention): Promise<void> {
+  function pruneQuery(limits: ResolvedActivityRetention) {
     const now = Date.now()
     const maxRecordsSampleInterval = Math.min(Math.ceil(limits.maxRecords / 100), maxRecordsSampleIntervalCap)
     const checkMaxRecords = Math.random() * maxRecordsSampleInterval < 1
     const agePruneIntervalMs = Math.min(MAX_AGE_PRUNE_INTERVAL_MS, limits.maxAgeMs)
     const agePruneDue = !agePruneInProgress && (lastAgePrunedAt === undefined || now < lastAgePrunedAt || now - lastAgePrunedAt >= agePruneIntervalMs)
     if (!checkMaxRecords && !agePruneDue) return
-    if (agePruneDue) agePruneInProgress = true
-    try {
-      await deleteActivityBatch(limits, now, checkMaxRecords, agePruneDue)
-      if (agePruneDue) lastAgePrunedAt = now
-    }
-    finally {
-      if (agePruneDue) agePruneInProgress = false
-    }
+    const query = activityDelete(limits, now, checkMaxRecords, agePruneDue)
+    return { agePruneDue, now, query }
   }
-  async function deleteActivityBatch(limits: ResolvedActivityRetention, now: number, checkMaxRecords: boolean, agePruneDue: boolean): Promise<void> {
-    await (activityIndexes ??= createActivityIndexes().catch((error: unknown) => {
-      activityIndexes = undefined
-      throw error
-    }))
+  function activityDelete(limits: ResolvedActivityRetention, now: number, checkMaxRecords: boolean, agePruneDue: boolean) {
     const pastMaxRecords = sql`namespace = 'connections' AND sequence <= (SELECT sequence FROM vitehub_env_activity WHERE namespace = 'connections' ORDER BY sequence DESC LIMIT 1 OFFSET ${limits.maxRecords})`
     const cutoff = new Date(Math.max(0, now - limits.maxAgeMs)).toISOString()
     if (db.postgres) {
@@ -268,7 +276,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         : checkMaxRecords
           ? sql`SELECT ctid FROM vitehub_env_activity WHERE ${pastMaxRecords} LIMIT ${activityPruneBatchLimit}`
           : sql`SELECT ctid FROM vitehub_env_activity WHERE ${olderThanCutoff} LIMIT ${activityPruneBatchLimit}`
-      await db.run(sql`DELETE FROM vitehub_env_activity WHERE ctid IN (${candidates})`)
+      return sql`DELETE FROM vitehub_env_activity WHERE ctid IN (${candidates})`
     }
     else {
       const olderThanCutoff = sql`namespace = 'connections' AND json_valid(payload) AND json_extract(payload, '$.timestamp') < ${cutoff}`
@@ -277,7 +285,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         : checkMaxRecords
           ? pastMaxRecords
           : olderThanCutoff
-      await db.run(sql`DELETE FROM vitehub_env_activity WHERE sequence IN (SELECT sequence FROM vitehub_env_activity WHERE ${where} LIMIT ${activityPruneBatchLimit})`)
+      return sql`DELETE FROM vitehub_env_activity WHERE sequence IN (SELECT sequence FROM vitehub_env_activity WHERE ${where} LIMIT ${activityPruneBatchLimit})`
     }
   }
   const access: EnvAccessStore = retention === false
@@ -285,13 +293,63 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     : {
         ...envStore.access,
         async append(event) {
-          await envStore.access.append(event)
-          if (event.outcome === "started") return
-          await pruneActivity(retention).catch((error: unknown) => {
-            console.warn("[vitehub] Connections could not prune old activity. The next prune retries.", error)
-          })
+          if (event.outcome === "started") {
+            await envStore.access.append(event)
+            return
+          }
+          await initialize()
+          const prune = pruneQuery(retention)
+          if (!prune) return envStore.access.append(event)
+          if (prune.agePruneDue) agePruneInProgress = true
+          try {
+            const driver = options.db
+            const batch = Reflect.get(driver, "batch")
+            if (activityIndexesReady && !db.postgres && typeof batch === "function" && !("execute" in driver)) {
+              const insert = driver.run(sql`INSERT INTO vitehub_env_activity (namespace, key, id, payload) VALUES ('connections', ${event.key}, ${event.id}, ${JSON.stringify(event)})`)
+              if (isLazySqlQuery(insert)) {
+                try {
+                  const remove = driver.run(prune.query)
+                  if (isLazySqlQuery(remove)) {
+                    await Reflect.apply(batch, driver, [[insert, remove]])
+                  }
+                  else {
+                    await remove
+                    await insert
+                  }
+                }
+                catch (error: unknown) {
+                  await envStore.access.append(event)
+                  console.warn("[vitehub] Connections could not prune old activity. The next prune retries.", error)
+                  return
+                }
+                if (prune.agePruneDue) lastAgePrunedAt = prune.now
+                return
+              }
+              await insert
+            }
+            else {
+              await envStore.access.append(event)
+            }
+            try {
+              await (activityIndexes ??= createActivityIndexes().catch((error: unknown) => {
+                activityIndexes = undefined
+                throw error
+              }))
+              await db.run(prune.query)
+              if (prune.agePruneDue) lastAgePrunedAt = prune.now
+            }
+            catch (error: unknown) {
+              console.warn("[vitehub] Connections could not prune old activity. The next prune retries.", error)
+            }
+          }
+          finally {
+            if (prune.agePruneDue) agePruneInProgress = false
+          }
         },
       }
+  if (retention !== false) {
+    aliasBatchedAuditRead(envStore.secrets.read, envStore.access.append, envStore.secrets.read, access.append)
+  }
   const bridge = createEnvBridge({
     ...envStore,
     access,
@@ -307,24 +365,148 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
   const stateValues = (state: ConnectionState) => sql`${state.name}, ${state.status}, ${state.accountId ?? null}, ${state.accountEmail ?? null}, ${JSON.stringify(state.scopes)}, ${state.connectedAt ?? null}, ${state.refreshedAt ?? null}, ${state.updatedAt}, ${state.chatgpt ? JSON.stringify(state.chatgpt) : null}`
   const authorizationColumns = sql`state, name, actor, verifier, redirect_uri, expires_at, chatgpt, client, url`
   const approvalColumns = sql`id, name, actor, action, input, status, trace_id, invocation_id, created_at, decided_at, decided_by, error`
+  const secrets: EnvSecretStore = {
+    inspect: withInit((key: string) => envStore.secrets.inspect(key)),
+    read: withInit((key: string) => envStore.secrets.read(key)),
+    replace: withInit((input: Parameters<EnvSecretStore["replace"]>[0]) => envStore.secrets.replace(input)),
+  }
+  aliasBatchedAuditRead(envStore.secrets.read, envStore.access.append, secrets.read, access.append)
 
-  return {
+  const joinHelper = lookupSecretJoinRead(envStore.secrets.read)
+
+  async function connectedUse<T>(input: ConnectedUseInput<T>): Promise<ConnectedUseResult<T>> {
+    validateEnvOperation(input.operation)
+    if (!joinHelper || db.postgres) return { handled: false }
+    const driver = options.db
+    if ("execute" in driver) return { handled: false }
+    const batchFn: unknown = Reflect.get(driver, "batch")
+    if (typeof batchFn !== "function") return { handled: false }
+    await initialize()
+    const key = `connection/${input.name}`
+    const operationId = crypto.randomUUID()
+    const baseEvent = {
+      action: "use" as const,
+      actor: { id: input.actor.id, kind: input.actor.kind },
+      key,
+      operation: input.operation,
+      operationId,
+      ...(input.traceId ? { traceId: input.traceId } : {}),
+      ...(input.invocationId ? { invocationId: input.invocationId } : {}),
+    }
+    const makeEvent = (outcome: EnvActivity["outcome"], revision?: string): EnvActivity => ({
+      ...baseEvent,
+      id: crypto.randomUUID(),
+      outcome,
+      timestamp: new Date().toISOString(),
+      ...(revision ? { revision } : {}),
+    })
+    const started = makeEvent("started")
+    const joinRead = joinHelper.prepareJoinRead(key)
+    const selectQuery = sql`SELECT s.status AS status, e.key AS secret_key, e.revision AS revision, ${joinRead.payloadExpr} AS payload FROM vitehub_connection_state s LEFT JOIN vitehub_env_secrets e ON e.namespace = 'connections' AND e.key = ${key} WHERE s.name = ${input.name}`
+    const insertQuery = sql`INSERT INTO vitehub_env_activity (namespace, key, id, payload) SELECT 'connections', ${started.key}, ${started.id}, ${JSON.stringify(started)} WHERE EXISTS (SELECT 1 FROM vitehub_connection_state WHERE name = ${input.name} AND status = 'connected')`
+    const selectStmt = driver.all(selectQuery)
+    let row: unknown
+    if (!isLazySqlQuery(selectStmt)) {
+      const rows = await selectStmt
+      row = Array.isArray(rows) ? rows[0] : undefined
+      const status = isRecord(row) ? row.status : undefined
+      if (status !== "connected") {
+        throw status === "reauth_required"
+          ? connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ apiKey: input.apiKey, connection: input.name })
+          : connectionsErrorDiagnostics.CONNECTIONS_NOT_CONNECTED({ apiKey: input.apiKey, connection: input.name })
+      }
+      try {
+        await db.run(sql`INSERT INTO vitehub_env_activity (namespace, key, id, payload) VALUES ('connections', ${started.key}, ${started.id}, ${JSON.stringify(started)})`)
+      }
+      catch {
+        throw envBridgeError("audit_failed")
+      }
+    }
+    else {
+      const insertStmt = driver.run(insertQuery)
+      if (!isLazySqlQuery(insertStmt)) {
+        const [selectSettled, insertSettled] = await Promise.allSettled([selectStmt, insertStmt])
+        if (insertSettled.status === "rejected") throw envBridgeError("audit_failed")
+        if (selectSettled.status === "rejected") throw selectSettled.reason
+        row = Array.isArray(selectSettled.value) ? selectSettled.value[0] : undefined
+      }
+      else {
+        let raw: unknown
+        try {
+          raw = await Reflect.apply(batchFn, driver, [[selectStmt, insertStmt]])
+        }
+        catch {
+          throw envBridgeError("audit_failed")
+        }
+        const first: unknown = Array.isArray(raw) ? raw[0] : undefined
+        row = Array.isArray(first) ? first[0] : undefined
+      }
+      const status = isRecord(row) ? row.status : undefined
+      if (status !== "connected") {
+        throw status === "reauth_required"
+          ? connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ apiKey: input.apiKey, connection: input.name })
+          : connectionsErrorDiagnostics.CONNECTIONS_NOT_CONNECTED({ apiKey: input.apiKey, connection: input.name })
+      }
+    }
+    const persistTerminal = async (outcome: "failed" | "succeeded", revision?: string) => {
+      try {
+        await access.append(makeEvent(outcome, revision))
+      }
+      catch {
+        throw envBridgeError("audit_failed")
+      }
+    }
+    let revision: string | undefined
+    let value: T
+    let callbackFailure: unknown
+    let hasCallbackFailure = false
+    try {
+      const record = isRecord(row) ? row : undefined
+      const secret = !record || record.secret_key === null || record.secret_key === undefined
+        ? await joinRead.decode(undefined)
+        : await joinRead.decode({ payload: record.payload, revision: record.revision })
+      if (!secret) throw envBridgeError("missing")
+      revision = secret.revision
+      try {
+        value = await input.run(secret)
+      }
+      catch (error) {
+        callbackFailure = error
+        hasCallbackFailure = true
+        throw error
+      }
+    }
+    catch (error) {
+      await persistTerminal("failed", revision)
+      if (hasCallbackFailure) throw callbackFailure
+      throw sanitizeEnvBridgeError(error)
+    }
+    await persistTerminal("succeeded", revision)
+    return { handled: true, value }
+  }
+
+  const store: ConnectionStore = {
     ...envStore,
     access,
     rotate: withInit(() => envStore.rotate()),
-    secrets: {
-      inspect: withInit((key: string) => envStore.secrets.inspect(key)),
-      read: withInit((key: string) => envStore.secrets.read(key)),
-      replace: withInit((input: Parameters<EnvSecretStore["replace"]>[0]) => envStore.secrets.replace(input)),
-    },
+    secrets,
     bridge,
     refreshLeases: {
       async claim(input) {
         await initialize()
-        const rows = await db.all(sql`INSERT INTO vitehub_connection_refresh_leases (name, owner, revision, expires_at) VALUES (${input.name}, ${input.owner}, ${input.revision}, ${input.expiresAt}) ON CONFLICT (name) DO NOTHING RETURNING name`)
-        if (rows.length === 1) return "acquired"
-        const current = (await db.all(sql`SELECT revision, expires_at FROM vitehub_connection_refresh_leases WHERE name = ${input.name}`))[0]
-        const lease = v.safeParse(v.object({ expires_at: databaseInteger, revision: v.string() }), current)
+        if (db.postgres) {
+          const rows = await db.all(sql`WITH inserted AS (INSERT INTO vitehub_connection_refresh_leases (name, owner, revision, expires_at) VALUES (${input.name}, ${input.owner}, ${input.revision}, ${input.expiresAt}) ON CONFLICT (name) DO NOTHING RETURNING name) SELECT 1 AS acquired, NULL::TEXT AS revision, NULL::BIGINT AS expires_at FROM inserted UNION ALL SELECT 0 AS acquired, revision, expires_at FROM vitehub_connection_refresh_leases WHERE name = ${input.name} AND NOT EXISTS (SELECT 1 FROM inserted)`)
+          const row = rows[0]
+          if (isRecord(row) && Number(row.acquired) === 1) return "acquired"
+          const lease = v.safeParse(v.object({ expires_at: databaseInteger, revision: v.string() }), row)
+          return lease.success && lease.output.expires_at <= input.now ? "expired" : "busy"
+        }
+        const [inserted, existing] = await db.batch([
+          { kind: "all", query: sql`INSERT INTO vitehub_connection_refresh_leases (name, owner, revision, expires_at) VALUES (${input.name}, ${input.owner}, ${input.revision}, ${input.expiresAt}) ON CONFLICT (name) DO NOTHING RETURNING name` },
+          { kind: "all", query: sql`SELECT revision, expires_at FROM vitehub_connection_refresh_leases WHERE name = ${input.name}` },
+        ])
+        if (inserted!.length === 1) return "acquired"
+        const lease = v.safeParse(v.object({ expires_at: databaseInteger, revision: v.string() }), existing![0])
         return lease.success && lease.output.expires_at <= input.now ? "expired" : "busy"
       },
       async release(name, owner) {
@@ -341,10 +523,18 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       async getMany(names) {
         await initialize()
         const states: Record<string, ConnectionState> = Object.create(null)
-        if (!names.length) return states
-        for (let offset = 0; offset < names.length; offset += SQL_IN_CHUNK) {
-          const batch = names.slice(offset, offset + SQL_IN_CHUNK)
-          const rows = await db.all(sql`SELECT ${stateColumns} FROM vitehub_connection_state WHERE name IN (${sql.join(batch.map(name => sql`${name}`), sql`, `)})`)
+        const distinct = [...new Set(names)]
+        if (!distinct.length) return states
+        const statements: EnvSqlBatchStatement[] = []
+        for (let offset = 0; offset < distinct.length; offset += SQL_IN_CHUNK) {
+          const batch = distinct.slice(offset, offset + SQL_IN_CHUNK)
+          statements.push({
+            kind: "all",
+            query: sql`SELECT ${stateColumns} FROM vitehub_connection_state WHERE name IN (${sql.join(batch.map(name => sql`${name}`), sql`, `)})`,
+          })
+        }
+        const chunks = await db.batch(statements)
+        for (const rows of chunks) {
           for (const row of rows) {
             const state = stateFromRow(row)
             states[state.name] = state
@@ -366,8 +556,10 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     authorizations: {
       async put(authorization) {
         await initialize()
-        await db.run(sql`DELETE FROM vitehub_connection_authorizations WHERE expires_at <= ${Date.now()}`)
-        await db.run(sql`INSERT INTO vitehub_connection_authorizations (${authorizationColumns}) VALUES (${authorization.state}, ${authorization.name}, ${authorization.actor}, ${authorization.verifier}, ${authorization.redirectUri}, ${authorization.expiresAt}, ${authorization.chatgpt ? JSON.stringify(authorization.chatgpt) : null}, ${authorization.client ? JSON.stringify(authorization.client) : null}, ${authorization.url ?? null})`)
+        await db.batch([
+          { kind: "run", query: sql`DELETE FROM vitehub_connection_authorizations WHERE expires_at <= ${Date.now()}` },
+          { kind: "run", query: sql`INSERT INTO vitehub_connection_authorizations (${authorizationColumns}) VALUES (${authorization.state}, ${authorization.name}, ${authorization.actor}, ${authorization.verifier}, ${authorization.redirectUri}, ${authorization.expiresAt}, ${authorization.chatgpt ? JSON.stringify(authorization.chatgpt) : null}, ${authorization.client ? JSON.stringify(authorization.client) : null}, ${authorization.url ?? null})` },
+        ])
       },
       async pending(input) {
         await initialize()
@@ -413,10 +605,18 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       async pendingCounts(names) {
         await initialize()
         const counts: Record<string, number> = Object.create(null)
-        if (!names.length) return counts
-        for (let offset = 0; offset < names.length; offset += SQL_IN_CHUNK) {
-          const batch = names.slice(offset, offset + SQL_IN_CHUNK)
-          const rows = await db.all(sql`SELECT name, COUNT(*) AS count FROM vitehub_connection_approvals WHERE status = 'pending' AND name IN (${sql.join(batch.map(name => sql`${name}`), sql`, `)}) GROUP BY name`)
+        const distinct = [...new Set(names)]
+        if (!distinct.length) return counts
+        const statements: EnvSqlBatchStatement[] = []
+        for (let offset = 0; offset < distinct.length; offset += SQL_IN_CHUNK) {
+          const batch = distinct.slice(offset, offset + SQL_IN_CHUNK)
+          statements.push({
+            kind: "all",
+            query: sql`SELECT name, COUNT(*) AS count FROM vitehub_connection_approvals WHERE status = 'pending' AND name IN (${sql.join(batch.map(name => sql`${name}`), sql`, `)}) GROUP BY name`,
+          })
+        }
+        const chunks = await db.batch(statements)
+        for (const rows of chunks) {
           for (const row of rows) {
             const stored = v.parse(v.object({ name: identifier, count: v.pipe(databaseInteger, v.minValue(0)) }), row)
             counts[stored.name] = stored.count
@@ -431,4 +631,12 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       },
     },
   }
+  registerConnectedUse(store, {
+    accessAppend: store.access.append,
+    bridgeUse: store.bridge.use,
+    run: connectedUse,
+    secretsRead: store.secrets.read,
+    stateGet: store.state.get,
+  })
+  return store
 }

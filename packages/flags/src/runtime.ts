@@ -9,7 +9,7 @@ import { registerViteHubUserData } from "@vite-hub/internal/runtime/user-data"
 import { createDrizzleFlagsStore, flagsTableNames } from "./database.ts"
 import { isFlagsDefinition } from "./define.ts"
 import { flagsErrors } from "./errors.ts"
-import { evaluateFlag, isFlagValue, parseFlagRule } from "./evaluate.ts"
+import { evaluateFlag, evaluateFlagValue, isFlagValue, parseFlagRule, readUserRoles } from "./evaluate.ts"
 
 import type { Result } from "@vite-hub/runtime"
 import type { FlagsDatabase, FlagsSnapshot, FlagsStore } from "./database.ts"
@@ -42,8 +42,11 @@ interface UserRead {
 }
 
 interface RequestState {
+  installed: InstalledFlags
   user: FlagUser | null
   snapshot: FlagsSnapshot
+  values?: Record<string, boolean | string>
+  publicValues?: Record<string, boolean | string>
 }
 
 const installedKey = Symbol.for("vitehub.flags.installed")
@@ -120,28 +123,55 @@ function readUser(installed: InstalledFlags, input: FlagsInput): Promise<UserRea
 }
 
 function requestState(installed: InstalledFlags, input: FlagsInput): Promise<RequestState> {
-  if (isUserInput(input)) return readSnapshot(installed, input.user).then(snapshot => ({ user: input.user, snapshot }))
+  if (isUserInput(input)) return readSnapshot(installed, input.user).then(snapshot => ({ installed, user: input.user, snapshot }))
   let state = requests.get(input)
   if (!state) {
-    state = readUser(installed, input).then(async ({ user }) => ({ user, snapshot: await readSnapshot(installed, user) }))
+    state = readUser(installed, input).then(async ({ user }) => ({ installed, user, snapshot: await readSnapshot(installed, user) }))
     requests.set(input, state)
   }
   return state
 }
 
-function evaluateAll(installed: InstalledFlags, state: RequestState, only?: (flag: AnyFlag) => boolean): Record<string, boolean | string> {
-  const values: Record<string, boolean | string> = {}
-  for (const [name, flag] of Object.entries(installed.flags)) {
-    if (only && !only(flag)) continue
-    values[name] = evaluateFlag(name, flag, state.snapshot.rules.get(name), state.snapshot.choices.get(name), state.user).value
+function evaluateAll(installed: InstalledFlags, state: RequestState, publicOnly = false): Record<string, boolean | string> {
+  if (state.installed === installed) {
+    if (publicOnly && state.publicValues) return { ...state.publicValues }
+    if (!publicOnly && state.values) return { ...state.values }
+    if (publicOnly && state.values) {
+      const subset: Record<string, boolean | string> = {}
+      for (const [name, value] of Object.entries(state.values)) {
+        if (knownFlag(installed, name)?.public === true) subset[name] = value
+      }
+      state.publicValues = subset
+      return { ...subset }
+    }
   }
-  return values
+  const values: Record<string, boolean | string> = {}
+  const roles = readUserRoles(state.user)
+  for (const [name, flag] of Object.entries(installed.flags)) {
+    if (publicOnly && flag.public !== true) continue
+    values[name] = evaluateFlagValue(
+      name,
+      flag,
+      state.snapshot.rules.get(name),
+      state.snapshot.choices.get(name),
+      state.user,
+      roles,
+    )
+  }
+  if (state.installed !== installed) {
+    state.installed = installed
+    state.values = undefined
+    state.publicValues = undefined
+  }
+  if (publicOnly) state.publicValues = values
+  else state.values = values
+  return { ...values }
 }
 
 /** The value of each flag for the user of the request, or for `{ user }`. Reads the Database one time per request. */
 export async function useFlags(input: FlagsInput): Promise<FlagValues<RegisteredFlags>> {
   const installed = installedFlags()
-  // SAFETY: each value comes from evaluateFlag(), which returns a value of its flag.
+  // SAFETY: each value comes from evaluateFlagValue(), which returns a value of its flag.
   return evaluateAll(installed, await requestState(installed, input)) as FlagValues<RegisteredFlags>
 }
 
@@ -150,7 +180,7 @@ export async function readPublicFlags(input: FlagsInput): Promise<{ flags: Recor
   const installed = installedFlags()
   if (!Object.values(installed.flags).some(flag => flag.public === true)) return { flags: {}, signedIn: (await readUser(installed, input)).user !== null }
   const state = await requestState(installed, input)
-  return { flags: evaluateAll(installed, state, flag => flag.public === true), signedIn: state.user !== null }
+  return { flags: evaluateAll(installed, state, true), signedIn: state.user !== null }
 }
 
 export async function readBrowserFlags(request: FlagsRequest): Promise<Result<Awaited<ReturnType<typeof readPublicFlags>>>> {

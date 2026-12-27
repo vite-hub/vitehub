@@ -670,5 +670,46 @@ export function describeAgentStateBehavior(store: AgentStateStore): void {
       expect(await sql(`SELECT key FROM ${tablePrefix}lists ORDER BY key`)).toEqual([])
       await state.disconnect()
     })
+
+    it("pages live lists and filters expired lists in getListPage and getLists", async () => {
+      fakeClock()
+      vi.setSystemTime(new Date("2026-06-02T10:00:00.000Z"))
+      const { state } = await store.create()
+      await state.connect()
+
+      await state.appendToList("live", "a", { ttlMs: 100 })
+      vi.setSystemTime(new Date("2026-06-02T10:00:00.050Z"))
+      await state.appendToList("live", "b", { ttlMs: 500 })
+      await state.appendToList("live", "c")
+
+      await state.appendToList("expired", "old-unexpiring")
+      await state.appendToList("expired", "new-short", { ttlMs: 100 })
+
+      vi.setSystemTime(new Date("2026-06-02T10:00:00.200Z"))
+
+      const page1 = await state.getListPage("live", 0, 2)
+      expect(page1.map(entry => entry.value)).toEqual(["a", "b"])
+      const page2 = await state.getListPage("live", page1.at(-1)!.cursor, 2)
+      expect(page2.map(entry => entry.value)).toEqual(["c"])
+      await expect(state.getListPage("expired", 0, 10)).resolves.toEqual([])
+
+      await expect(state.getLists([])).resolves.toEqual([])
+      const batched = await state.getLists(["live", "expired", "missing", "live"])
+      expect(batched).toEqual([["a", "b", "c"], [], [], ["a", "b", "c"]])
+      expect(batched[0]).not.toBe(batched[3])
+
+      const manyKeys = Array.from({ length: 120 }, (_, index) => `batch-list:${index}`)
+      for (const [index, key] of manyKeys.entries()) {
+        await state.appendToList(key, `v-${index}`, index % 10 === 0 ? { ttlMs: 100 } : { ttlMs: 60_000 })
+      }
+      vi.setSystemTime(new Date("2026-06-02T10:00:00.400Z"))
+      const manyResults = await state.getLists(manyKeys)
+      expect(manyResults).toHaveLength(120)
+      expect(manyResults[0]).toEqual([])
+      expect(manyResults[1]).toEqual(["v-1"])
+      expect(manyResults[10]).toEqual([])
+      expect(manyResults[119]).toEqual(["v-119"])
+      await state.disconnect()
+    })
   })
 }

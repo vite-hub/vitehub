@@ -7,7 +7,7 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
 import pg from "pg"
 import postgres from "postgres"
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
-import { afterAll, describe, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { afterCommit, joinTransaction } from "../src/runtime/after-commit.ts"
 import { createDrizzleSqliteAdapter } from "../src/runtime/drizzle-adapter.ts"
@@ -440,60 +440,78 @@ describe("outbox batch statement", () => {
     expect(await outbox.prune(now)).toBe(105)
     expect(roundTrips).toBe(3)
     expect(await outbox.list()).toMatchObject([{ idempotencyKey: "still-held", state: "sent" }])
+
+    const sentPlan = await baseClient.execute({
+      sql: "EXPLAIN QUERY PLAN SELECT id FROM vitehub_outbox WHERE state = 'sent' AND sent_at < ? AND topic >= ? AND topic < ?",
+      args: [now, "events:", "events;"],
+    })
+    expect(sentPlan.rows.map(row => String(row.detail)).join(" ")).toContain("vitehub_outbox_state_sent_at")
+    const failedPlan = await baseClient.execute({
+      sql: "EXPLAIN QUERY PLAN SELECT id FROM vitehub_outbox WHERE state = 'failed' AND created_at < ? AND topic >= ? AND topic < ?",
+      args: [now, "events:", "events;"],
+    })
+    expect(failedPlan.rows.map(row => String(row.detail)).join(" ")).toContain("vitehub_outbox_created_at")
     baseClient.close()
+  })
+})
+
+describe("Cloudflare Postgres outbox", () => {
+  let primaryBackend: PGlite
+  let secondaryBackend: PGlite
+
+  beforeAll(async () => {
+    primaryBackend = new PGlite()
+    secondaryBackend = new PGlite()
+    await Promise.all([primaryBackend.waitReady, secondaryBackend.waitReady])
+  }, 30_000)
+
+  afterAll(async () => {
+    await Promise.all([primaryBackend.close(), secondaryBackend.close()])
   })
 
   it("reuses outbox schema readiness across Cloudflare Postgres requests on the same connection", async () => {
-    const primaryBackend = new PGlite()
-    const secondaryBackend = new PGlite()
-    try {
-      const counts = { advisory: 0, ddl: 0 }
-      const wrapBackend = (backend: PGlite) => {
-        const origTransaction = backend.transaction.bind(backend)
-        backend.transaction = (async (callback: Parameters<PGlite["transaction"]>[0]) =>
-          await origTransaction(async (tx) => {
-            const origTxQuery = tx.query.bind(tx)
-            tx.query = (async (query: string, params?: unknown[], options?: unknown) => {
-              if (query.includes("pg_advisory_xact_lock")) counts.advisory++
-              if (/^\s*CREATE\s+(?:TABLE|UNIQUE\s+INDEX|INDEX)/i.test(query)) counts.ddl++
-              return await origTxQuery(query, params, options as never)
-            }) as typeof tx.query
-            return await callback(tx)
-          })) as typeof backend.transaction
-      }
-      wrapBackend(primaryBackend)
-      wrapBackend(secondaryBackend)
+    const counts = { advisory: 0, ddl: 0 }
+    const wrapBackend = (backend: PGlite) => {
+      const origTransaction = backend.transaction.bind(backend)
+      backend.transaction = (async (callback: Parameters<PGlite["transaction"]>[0]) =>
+        await origTransaction(async (tx) => {
+          const origTxQuery = tx.query.bind(tx)
+          tx.query = (async (query: string, params?: unknown[], options?: unknown) => {
+            if (query.includes("pg_advisory_xact_lock")) counts.advisory++
+            if (/^\s*CREATE\s+(?:TABLE|UNIQUE\s+INDEX|INDEX)/i.test(query)) counts.ddl++
+            return await origTxQuery(query, params, options as never)
+          }) as typeof tx.query
+          return await callback(tx)
+        })) as typeof backend.transaction
+    }
+    wrapBackend(primaryBackend)
+    wrapBackend(secondaryBackend)
 
-      const db = createDriverPostgresDatabase(
-        ({ url }) => ({
-          db: drizzlePglite({ client: url === "postgres://hyperdrive/secondary" ? secondaryBackend : primaryBackend }) as never,
-          end: async () => {},
-        }),
-        { dialect: "postgresql", name: "default", relations: {} as never, schema: {} },
-        { binding: "HYPERDRIVE" },
-      )
-      const outbox = createOutbox(db as never)
-      const primaryEnv = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/primary" } }
-      const secondaryEnv = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/secondary" } }
+    const db = createDriverPostgresDatabase(
+      ({ url }) => ({
+        db: drizzlePglite({ client: url === "postgres://hyperdrive/secondary" ? secondaryBackend : primaryBackend }) as never,
+        end: async () => {},
+      }),
+      { dialect: "postgresql", name: "default", relations: {} as never, schema: {} },
+      { binding: "HYPERDRIVE" },
+    )
+    const outbox = createOutbox(db as never)
+    const primaryEnv = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/primary" } }
+    const secondaryEnv = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/secondary" } }
 
-      for (let index = 0; index < 10; index++) {
-        await runWithActiveCloudflareEnv(primaryEnv, async () => {
-          await db.transaction(tx => outbox.stage(tx, { payload: { index }, topic: "jobs" }, () => {}))
-        })
-      }
-      expect(counts).toEqual({ advisory: 1, ddl: 4 })
+    for (let index = 0; index < 10; index++) {
       await runWithActiveCloudflareEnv(primaryEnv, async () => {
-        expect(await outbox.list()).toHaveLength(10)
+        await db.transaction(tx => outbox.stage(tx, { payload: { index }, topic: "jobs" }, () => {}))
       })
+    }
+    expect(counts).toEqual({ advisory: 1, ddl: 5 })
+    await runWithActiveCloudflareEnv(primaryEnv, async () => {
+      expect(await outbox.list()).toHaveLength(10)
+    })
 
-      await runWithActiveCloudflareEnv(secondaryEnv, async () => {
-        await db.transaction(tx => outbox.stage(tx, { payload: { secondary: true }, topic: "jobs" }, () => {}))
-      })
-      expect(counts).toEqual({ advisory: 2, ddl: 8 })
-    }
-    finally {
-      await primaryBackend.close()
-      await secondaryBackend.close()
-    }
+    await runWithActiveCloudflareEnv(secondaryEnv, async () => {
+      await db.transaction(tx => outbox.stage(tx, { payload: { secondary: true }, topic: "jobs" }, () => {}))
+    })
+    expect(counts).toEqual({ advisory: 2, ddl: 10 })
   })
 })

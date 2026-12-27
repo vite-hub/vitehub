@@ -1,4 +1,4 @@
-import { verifyViteHubHmacSignature } from "@vite-hub/internal/secret"
+import { isViteHubSecretEqual, viteHubHmacSha256 } from "@vite-hub/internal/secret"
 import * as v from "valibot"
 
 import { paymentsErrors } from "./errors.ts"
@@ -28,21 +28,30 @@ const order = v.object({
   customer: v.object({ email: v.string() }),
 })
 const notification = v.object({ type: v.string(), data: v.object({ id: v.string(), status: v.optional(v.string()), checkout_id: v.nullish(v.string()), subscription_id: v.nullish(v.string()) }) })
+const notificationJson = v.pipe(v.string(), v.parseJson(), notification)
+const orders = v.object({ items: v.array(order) })
+const maxSignatureTokens = 32
 
 async function verified(request: Request) {
   const id = request.headers.get("webhook-id")
   const time = request.headers.get("webhook-timestamp")
   const signatures = request.headers.get("webhook-signature")
   if (!id || !time || !signatures || !/^\d+$/.test(time) || Math.abs(Date.now() / 1000 - Number(time)) > 300) return
+  const parts = signatures.split(" ", maxSignatureTokens + 1)
+  if (parts.length > maxSignatureTokens) return
+  const candidates: string[] = []
+  for (const part of parts) {
+    if (part.startsWith("v1,") && part.length > 3) candidates.push(part.slice(3))
+  }
+  if (!candidates.length) return
   const body = await request.text()
   const secret = requiredEnv("POLAR_WEBHOOK_SECRET")
-  for (const header of signatures.split(" ")) {
-    if (await verifyViteHubHmacSignature(secret, header, `${id}.${time}.${body}`, { prefix: "v1,", encoding: "base64" })) {
-      const parsed = v.safeParse(v.pipe(v.string(), v.parseJson(), notification), body)
-      if (parsed.success) return parsed.output
-      return
-    }
-  }
+  const expected = btoa(String.fromCharCode(...await viteHubHmacSha256(secret, `${id}.${time}.${body}`)))
+  let matched = false
+  for (const candidate of candidates) matched = isViteHubSecretEqual(candidate, expected) || matched
+  if (!matched) return
+  const parsed = v.safeParse(notificationJson, body)
+  return parsed.success ? parsed.output : undefined
 }
 
 function payment(item: v.InferOutput<typeof order>, session: string): Extract<PaymentEvent, { kind: "paid" }> {
@@ -97,7 +106,7 @@ export function polar({ sandbox = false } = {}): PaymentProvider {
       if (current.status === "expired" || current.status === "failed") return "expired"
       if (current.status === "open") return "open"
       if (current.status !== "succeeded") return "complete"
-      const { items } = await call(`/orders/?checkout_id=${id}`, v.object({ items: v.array(order) }))
+      const { items } = await call(`/orders/?checkout_id=${id}`, orders)
       if (items.length !== 1) throw paymentsErrors.PAYMENTS_PROVIDER_FAILED({ provider: "polar" })
       return payment(items[0]!, session)
     },

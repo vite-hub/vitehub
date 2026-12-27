@@ -1,6 +1,6 @@
 import { isRecord } from "@vite-hub/internal/object"
 
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { channelEnvValue } from "@vite-hub/channels/server"
 import { cleanSecret } from "@vite-hub/channels/server/internal"
 

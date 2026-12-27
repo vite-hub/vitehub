@@ -125,8 +125,12 @@ export async function executeIngestBatch(batch: IngestDelivery[], context: Inges
     const cacheKey = `${repository}\0${sha}`
     let rows = pendingMatches.get(cacheKey)
     if (!rows) {
-      const found = await tx.execute(`SELECT number FROM ${t.pullRequests} WHERE scope=? AND repository=? AND state='open' AND (lease IS NOT NULL OR waiting=1)
-        AND (wait_head=? OR (lease IS NOT NULL AND lease_heads IS NOT NULL AND lease_until>? AND EXISTS (SELECT 1 FROM json_each(lease_heads) WHERE value=?)))`, [scope, repository, sha, now, sha])
+      const found = await tx.execute(`SELECT number FROM ${t.pullRequests} INDEXED BY ${t.pullRequests}_wait_head
+        WHERE scope=? AND repository=? AND state='open' AND wait_head IS NOT NULL AND wait_head=? AND (waiting=1 OR lease IS NOT NULL)
+        UNION ALL
+        SELECT number FROM ${t.pullRequests} INDEXED BY ${t.pullRequests}_lease
+        WHERE scope=? AND lease IS NOT NULL AND lease_until>? AND repository=? AND state='open' AND lease_heads IS NOT NULL
+          AND EXISTS (SELECT 1 FROM json_each(lease_heads) WHERE value=?)`, [scope, repository, sha, scope, now, repository, sha])
       rows = found.map(row => Number(row.number))
       pendingMatches.set(cacheKey, rows)
     }

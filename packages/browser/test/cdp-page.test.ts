@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { browserProviderError } from "../src/errors.ts"
 import { attachCDPPage } from "../src/internal/cdp-page.ts"
+import { markdownExpression } from "../src/internal/page-actions.injected.ts"
 
 import type { CDPClient } from "../src/controllers/cdp.ts"
 import type { BrowserPage } from "../src/types.ts"
@@ -988,5 +989,52 @@ describe("CDP page", () => {
       details: { operation: "Page.enable failed" },
     })
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("waits for Page.lifecycleEvent load after one document.readyState check without polling", async () => {
+    const { fake, page } = await openAnswering(async (method, params) => {
+      if (method === "Runtime.evaluate" && params?.expression === "document.readyState") {
+        return { result: { value: "loading" } }
+      }
+      return {}
+    })
+    fake.send.mockClear()
+
+    let done = false
+    const waiting = page.waitForLoad({ timeout: "5s" }).then(() => { done = true })
+    await vi.waitFor(() => expect(fake.listenerCount("Page.lifecycleEvent")).toBe(1))
+    expect(evaluateCalls(fake)).toHaveLength(1)
+
+    fake.emit("Page.lifecycleEvent", { frameId: "subframe", name: "load" })
+    await Promise.resolve()
+    expect(done).toBe(false)
+
+    fake.emit("Page.lifecycleEvent", { frameId: "main-frame", name: "load" })
+    await waiting
+    expect(done).toBe(true)
+    expect(evaluateCalls(fake)).toHaveLength(1)
+    expect(fake.listenerCount("Page.lifecycleEvent")).toBe(0)
+  })
+
+  it("renders deeply nested inline markdown in linear time", () => {
+    const Node = { ELEMENT_NODE: 1, TEXT_NODE: 3 }
+    const textNode = (textContent: string) => ({ nodeType: 3, textContent, childNodes: [] })
+    const el = (tagName: string, children: Array<{ nodeType: number, textContent: string }>) => ({
+      nodeType: 1,
+      tagName,
+      childNodes: children,
+      children: children.filter(child => child.nodeType === 1),
+      textContent: children.map(child => child.textContent).join(""),
+      querySelectorAll: () => [],
+    })
+    let node: { nodeType: number, textContent: string } = textNode("deep")
+    for (let depth = 0; depth < 24; depth++) node = el(depth % 2 === 0 ? "B" : "EM", [node])
+    const document = { body: el("BODY", [el("P", [node])]) }
+
+    const started = performance.now()
+    const output = runInNewContext(markdownExpression, { Node, document }) as string
+    expect(performance.now() - started).toBeLessThan(200)
+    expect(output).toContain("deep")
+    expect(output.startsWith("_**_**")).toBe(true)
   })
 })

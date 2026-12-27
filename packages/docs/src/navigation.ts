@@ -1,4 +1,5 @@
 import { allowedTypos, editDistance, lowerBound, wordMask } from "./search-words.ts"
+import { findManifestPage, matchesPanelPath, outerPanelId, ownerPanelId, sectionPanelIndex } from "./navigation-index.ts"
 import type { DocsAppPage, DocsLayout, DocsManifest, DocsPage, DocsSearchSection, DocsSection } from "./types.ts"
 
 /** A link that the site options add to the shell, such as a tutorials page or a community chat. */
@@ -123,44 +124,9 @@ export function isDocsPath(path: string, base: string): boolean {
   return base === "/" || path === base || path.startsWith(`${base}/`)
 }
 
-interface ManifestPathIndex {
-  root: DocsAppPage | null | undefined
-  pagesRef: DocsAppPage[] | undefined
-  pagesLen: number
-  sectionsRef: DocsSection<DocsAppPage>[]
-  sectionsLen: number
-  byPath: Map<string, { page: DocsAppPage, section: DocsSection<DocsAppPage> | null }>
-}
-
-const manifestPathIndex = new WeakMap<DocsManifest<DocsAppPage>, ManifestPathIndex>()
-
-function getManifestPathIndex(manifest: DocsManifest<DocsAppPage>): ManifestPathIndex {
-  const pagesLen = manifest.pages?.length ?? 0
-  const cached = manifestPathIndex.get(manifest)
-  if (
-    cached && cached.root === manifest.root
-    && cached.pagesRef === manifest.pages && cached.pagesLen === pagesLen
-    && cached.sectionsRef === manifest.sections && cached.sectionsLen === manifest.sections.length
-  ) return cached
-  const byPath = new Map<string, { page: DocsAppPage, section: DocsSection<DocsAppPage> | null }>()
-  for (const section of manifest.sections) {
-    for (const page of section.pages) if (!byPath.has(page.path)) byPath.set(page.path, { page, section })
-  }
-  if (manifest.root && !byPath.has(manifest.root.path)) byPath.set(manifest.root.path, { page: manifest.root, section: null })
-  if (manifest.pages) {
-    for (const page of manifest.pages) if (!byPath.has(page.path)) byPath.set(page.path, { page, section: null })
-  }
-  const index: ManifestPathIndex = { root: manifest.root, pagesRef: manifest.pages, pagesLen, sectionsRef: manifest.sections, sectionsLen: manifest.sections.length, byPath }
-  manifestPathIndex.set(manifest, index)
-  return index
-}
-
 /** The page at a URL. A trailing slash and `/index` resolve to the same page. */
 export function findDocsPage<Page extends DocsAppPage = DocsPage>(manifest: DocsManifest<Page>, path: string): { page: Page, section: DocsSection<Page> | null } | null {
-  const found = getManifestPathIndex(manifest).byPath.get(normalizeDocsPath(path))
-  if (!found) return null
-  // SAFETY: the WeakMap index was built directly from this manifest's own `Page` and `DocsSection<Page>` entries.
-  return found as { page: Page, section: DocsSection<Page> | null }
+  return findManifestPage(manifest, normalizeDocsPath(path))
 }
 
 /** Loaders of the panels the app manifest leaves out, by the URL of each panel's Overview. */
@@ -179,11 +145,7 @@ export async function loadDocsPanels(manifest: DocsManifest<DocsAppPage>, path: 
     if (!load) continue
     const { default: pages } = await load()
     const known = new Set(section.pages.map(page => page.path))
-    const added = pages.filter(page => !known.has(page.path))
-    if (added.length) {
-      section.pages.push(...added)
-      manifestPathIndex.delete(manifest)
-    }
+    section.pages.push(...pages.filter(page => !known.has(page.path)))
   }
 }
 
@@ -383,46 +345,40 @@ function sidebarGroups<Page extends DocsAppPage = DocsPage>(pages: readonly Page
  * outside every panel. A panel's Overview is inside its own panel.
  */
 export function docsPanelOf<Page extends DocsAppPage = DocsPage>(section: Pick<DocsSection<Page>, "pages">, page: Pick<DocsAppPage, "id">): Page | null {
-  return panelOf(section.pages.filter(candidate => candidate.panel), page)
-}
-
-function panelOf<Page extends DocsAppPage = DocsPage>(panels: readonly Page[], page: Pick<DocsAppPage, "id">): Page | null {
-  let found: Page | null = null
-  for (const panel of panels) {
-    if (page.id !== panel.id && !page.id.startsWith(`${panel.id}/`)) continue
-    if (!found || panel.id.length > found.id.length) found = panel
-  }
-  return found
-}
-
-function outerPanelId(panelIds: ReadonlySet<string>, id: string): string | null {
-  let slash = id.lastIndexOf("/")
-  while (slash >= 0) {
-    const prefix = id.slice(0, slash)
-    if (panelIds.has(prefix)) return prefix
-    if (slash === 0) break
-    slash = id.lastIndexOf("/", slash - 1)
-  }
-  return null
+  const index = sectionPanelIndex(section.pages)
+  const ownerId = ownerPanelId(index.panelIndexById, page.id)
+  if (ownerId === null) return null
+  const panelIndex = index.panelIndexById.get(ownerId)
+  return panelIndex === undefined ? null : (section.pages[panelIndex] ?? null)
 }
 
 /** The pages of one panel, or with `null` the pages of the section outside every panel. */
 export function docsPanelPages<Page extends DocsAppPage = DocsPage>(section: Pick<DocsSection<Page>, "pages">, panel: Pick<DocsAppPage, "id"> | null): Page[] {
-  const panelIds = new Set<string>()
-  for (const candidate of section.pages) {
-    if (candidate.panel) panelIds.add(candidate.id)
-  }
-  if (!panelIds.size) return panel ? [] : [...section.pages]
-  const target = panel?.id ?? null
-  return section.pages.filter(page => (panelIds.has(page.id) ? page.id : outerPanelId(panelIds, page.id)) === target)
+  const indices = sectionPanelIndex(section.pages).pageIndicesByPanelId.get(panel ? panel.id : null)
+  if (!indices) return []
+  const result: Page[] = Array.from({ length: indices.length })
+  for (let i = 0; i < indices.length; i++) result[i] = section.pages[indices[i]!]!
+  return result
+}
+
+function docsPageNavigationIndices(found: { page: DocsPage, section: DocsSection | null } | null): { panel: DocsPage | null, navIndices: readonly number[], index: number } {
+  if (!found?.section) return { panel: null, navIndices: [], index: -1 }
+  const index = sectionPanelIndex(found.section.pages)
+  const ownerId = ownerPanelId(index.panelIndexById, found.page.id)
+  const panelIndex = ownerId === null ? undefined : index.panelIndexById.get(ownerId)
+  const panel = panelIndex === undefined ? null : (found.section.pages[panelIndex] ?? null)
+  const navIndices = index.navIndicesByPanelId.get(ownerId) ?? []
+  const position = index.navPositionByPanelId.get(ownerId)?.get(found.page.path) ?? -1
+  return { panel, navIndices, index: position }
 }
 
 /** The same sequence for the page route and its raw Markdown copy. */
 export function docsPageNavigation(found: { page: DocsPage, section: DocsSection | null } | null): { panel: DocsPage | null, pages: DocsPage[], index: number } {
-  const section = found?.section
-  const panel = found?.section ? docsPanelOf(found.section, found.page) : null
-  const pages = section ? docsPanelPages(section, panel).filter(page => page.navigation) : []
-  return { panel, pages, index: pages.findIndex(page => page.path === found?.page.path) }
+  const { panel, navIndices, index } = docsPageNavigationIndices(found)
+  if (!found?.section || !navIndices.length) return { panel, pages: [], index }
+  const pages: DocsPage[] = Array.from({ length: navIndices.length })
+  for (let i = 0; i < navIndices.length; i++) pages[i] = found.section.pages[navIndices[i]!]!
+  return { panel, pages, index }
 }
 
 /** The listed panels of a section, each with the number of listed pages inside it. The section sidebar links to each one. */
@@ -506,26 +462,15 @@ export function docsPanelSearchSections(manifest: DocsManifest<DocsAppPage>, rec
   }
   if (!panelPaths.size) return [...records]
   const pathCache = new Map<string, boolean>()
-  const isPanelPath = (raw: string): boolean => {
-    const cached = pathCache.get(raw)
-    if (cached !== undefined) return cached
-    const path = normalizeDocsPath(raw)
-    let matched = panelPaths.has(path)
-    if (!matched) {
-      for (let slash = path.lastIndexOf("/"); slash > 0; slash = path.lastIndexOf("/", slash - 1)) {
-        if (panelPaths.has(path.slice(0, slash))) {
-          matched = true
-          break
-        }
-      }
-    }
-    pathCache.set(raw, matched)
-    return matched
-  }
   return records.map((record) => {
     const hash = record.id.indexOf("#")
-    const rawPath = hash === -1 ? record.id : record.id.slice(0, hash)
-    return isPanelPath(rawPath) ? { ...record, panel: true } : record
+    const raw = hash === -1 ? record.id : record.id.slice(0, hash)
+    let matched = pathCache.get(raw)
+    if (matched === undefined) {
+      matched = matchesPanelPath(panelPaths, normalizeDocsPath(raw))
+      pathCache.set(raw, matched)
+    }
+    return matched ? { ...record, panel: true } : record
   })
 }
 
@@ -592,20 +537,23 @@ export const docsRawSectionLinksMarker = "\n<!-- vitehub-docs:section-links -->\
 export function docsRawSectionLinks(manifest: DocsManifest, path: string, siteUrl: string): string {
   const found = findDocsPage(manifest, path)
   const section = found?.section
-  const { panel, pages, index } = docsPageNavigation(found)
+  const { panel, navIndices, index } = docsPageNavigationIndices(found)
+  const current = section && index >= 0 ? section.pages[navIndices[index]!] : undefined
   const url = (page: DocsPage) => `${siteUrl}${docsRawPath(page.path)}`
-  const item = (page: DocsPage) => `[${page.title}](${url(page)})${page === pages[index] ? " (this page)" : ""}`
+  const item = (page: DocsPage) => `[${page.title}](${url(page)})${page === current ? " (this page)" : ""}`
   const blocks: string[] = []
-  if (section && pages.length > 1) {
-    const listed = panel ? pageWindow(pages, index, 3) : pages
+  if (section && navIndices.length > 1) {
+    const listedIndices = panel ? pageWindow(navIndices, index, 3) : navIndices
+    const listed: DocsPage[] = Array.from({ length: listedIndices.length })
+    for (let i = 0; i < listedIndices.length; i++) listed[i] = section.pages[listedIndices[i]!]!
     if (panel?.navigation && !listed.includes(panel)) listed.unshift(panel)
     const lines = sidebarGroups(listed, section.fold).flatMap(({ label, pages: grouped }) => {
       if (label === null) return grouped.map(page => `- ${item(page)}`)
-      if (!grouped.includes(pages[index]!)) return [`- [${label}](${url(grouped[0]!)})`]
+      if (!current || !grouped.includes(current)) return [`- [${label}](${url(grouped[0]!)})`]
       return [`- ${label}`, ...grouped.map(page => `  - ${item(page)}`)]
     })
     blocks.push("## In this section", lines.join("\n"))
-    const next = index >= 0 ? pages[index + 1] : undefined
+    const next = index >= 0 && index + 1 < navIndices.length ? section.pages[navIndices[index + 1]!] : undefined
     if (next) blocks.push(`Next: [${next.title}](${url(next)})`)
   }
   blocks.push(`All pages: [llms.txt](${siteUrl}/llms.txt)`)

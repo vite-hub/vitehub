@@ -339,6 +339,19 @@ function rpcCacheKey(targetUrl: string, operation: string, input: Record<string,
   }
 }
 
+function cloneCachedOutput(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value
+  if (Array.isArray(value)) return value.map(cloneCachedOutput)
+  if (Object.hasOwn(value, "__proto__")) return structuredClone(value)
+  const prototype: unknown = Object.getPrototypeOf(value)
+  if (prototype !== null && Object.getPrototypeOf(prototype) !== null) return structuredClone(value)
+  const copy: Record<string, unknown> = {}
+  for (const key in value) {
+    if (Object.hasOwn(value, key)) copy[key] = cloneCachedOutput(Reflect.get(value, key))
+  }
+  return copy
+}
+
 function readRpcCache(key: string): ConsoleRpcCacheEntry | undefined {
   const entry = rpcEtagCache.get(key)
   if (!entry) return undefined
@@ -397,6 +410,9 @@ export async function requestConsoleOperation(
   if (options.force && cacheKey) rpcEtagCache.delete(cacheKey)
   const cached = cacheKey && !options.force ? readRpcCache(cacheKey) : undefined
   let answer: Response | undefined
+  let responseStatus: number | undefined
+  let responseEtag: string | null = null
+  let cacheHit: { value: unknown } | undefined
   const client = createClient<OperationRegistry>({
     baseUrl: rpcPath,
     fetch: async (url, init) => {
@@ -412,17 +428,25 @@ export async function requestConsoleOperation(
         throw consoleNetworkError(error)
       }
       if (consoleProject() !== project) throw new DOMException("The selected project changed.", "AbortError")
-      answer = response.clone()
-      if (response.status !== 304 || !cached || !cacheKey) return response
-      writeRpcCache(cacheKey, { etag: response.headers.get("etag") ?? cached.etag, value: cached.value })
-      return Response.json({ changed: "no", durationMs: 0, ok: true, operation, output: structuredClone(cached.value) })
+      responseStatus = response.status
+      responseEtag = response.headers.get("etag")
+      if (response.status === 304 && cached && cacheKey) {
+        writeRpcCache(cacheKey, { etag: responseEtag ?? cached.etag, value: cached.value })
+        cacheHit = { value: cached.value }
+        return new Response(`{"changed":"no","durationMs":0,"ok":true,"operation":${JSON.stringify(operation)},"output":null}`, {
+          headers: { "content-type": "application/json" },
+          status: 200,
+        })
+      }
+      if (!response.ok) answer = response.clone()
+      return response
     },
   })
   const result = await client.call(operation, input, options.signal ? { signal: options.signal } : {})
+  if (cacheHit) return cloneCachedOutput(cacheHit.value)
   if (result.ok) {
-    if (readOnly && cacheKey && answer?.status !== 304) {
-      const etag = answer?.headers.get("etag")
-      if (etag) writeRpcCache(cacheKey, { etag, value: structuredClone(result.output) })
+    if (readOnly && cacheKey && responseStatus !== 304) {
+      if (responseEtag) writeRpcCache(cacheKey, { etag: responseEtag, value: cloneCachedOutput(result.output) })
       else rpcEtagCache.delete(cacheKey)
     }
     return result.output

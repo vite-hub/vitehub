@@ -70,6 +70,8 @@ async function withFsLiteDriver(prefix: string, files: Record<string, string>, r
   const root = await mkdtemp(join(tmpdir(), prefix))
   try {
     for (const [name, value] of Object.entries(files)) await writeFile(join(root, name), value)
+    const { default: createFsLiteDriver } = await vi.importActual<typeof import("unstorage/drivers/fs-lite")>("unstorage/drivers/fs-lite")
+    fsLiteDriver = createFsLiteDriver({ base: root })
     const { default: createFsLiteKVDriver } = await import("../src/runtime/fs-lite.ts")
     await run(await createFsLiteKVDriver({ base: root, driver: "fs-lite" }))
   }

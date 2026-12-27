@@ -442,17 +442,19 @@ describe("Cloudflare Agent State Provider", () => {
     const { DatabaseSync } = await import("node:sqlite")
     const database = new DatabaseSync(":memory:")
     let cacheQueries = 0
+    let listBatchQueries = 0
     let lastNextExpiryQuery = ""
     const sql = {
       exec(query: string, ...bindings: Array<string | number | null>) {
         if (query.includes("FROM cache WHERE key IN")) cacheQueries += 1
+        if (query.includes("FROM lists WHERE key IN")) listBatchQueries += 1
         if (query.includes("next_expiry")) lastNextExpiryQuery = query
-        if (!bindings.length && !/^\s*SELECT/i.test(query)) {
+        if (!bindings.length && !/^\s*(?:SELECT|WITH)\b/i.test(query)) {
           database.exec(query)
           return sqlCursor()
         }
         const statement = database.prepare(query)
-        const rows = /^\s*SELECT/i.test(query) ? statement.all(...bindings) as Array<Record<string, unknown>> : (statement.run(...bindings), [])
+        const rows = /^\s*(?:SELECT|WITH)\b/i.test(query) ? statement.all(...bindings) as Array<Record<string, unknown>> : (statement.run(...bindings), [])
         return sqlCursor(rows)
       },
     }
@@ -521,10 +523,59 @@ describe("Cloudflare Agent State Provider", () => {
     expect(values[120]).toBe("0")
     expect(values[121]).toBeNull()
 
+    for (let index = 0; index < 120; index++) {
+      state.listAppend(`l:${index}`, JSON.stringify(index), undefined, index === 7 ? 100 : 60_000)
+    }
+    vi.setSystemTime(Date.now() + 200)
+    listBatchQueries = 0
+    const listKeys = [...Array.from({ length: 120 }, (_, i) => `l:${i}`), "l:0", "missing-list"]
+    const listValues = state.listGetMany(listKeys)
+    expect(listBatchQueries).toBe(2)
+    expect(listValues[0]).toEqual(["0"])
+    expect(listValues[7]).toEqual([])
+    expect(listValues[119]).toEqual(["119"])
+    expect(listValues[120]).toEqual(["0"])
+    expect(listValues[120]).not.toBe(listValues[0])
+    expect(listValues[121]).toEqual([])
+
     await state.alarm()
     const now = Date.now()
     const plan = database.prepare(`EXPLAIN QUERY PLAN ${lastNextExpiryQuery}`).all(now, now, now, now) as Array<{ detail: string }>
     expect(plan.some(row => /SCAN\s+(locks|cache|queue|lists)\b/i.test(row.detail))).toBe(false)
     expect(plan.filter(row => /SEARCH\s+(locks|cache|queue|lists)\b/i.test(row.detail))).toHaveLength(4)
+  })
+
+  it("batches getLists over listGetMany RPC and falls back to listGet on older Durable Objects", async () => {
+    const namespace = createFakeCloudflareStateNamespace()
+    const state = createCloudflareAgentState({ namespace }) as ReturnType<typeof createCloudflareAgentState> & {
+      getLists(keys: readonly string[]): Promise<unknown[][]>
+    }
+    await state.connect()
+    await state.appendToList("a", { n: 1 })
+    await state.appendToList("a", { n: 2 })
+    await state.appendToList("b", { n: 3 })
+    const stub = namespace.get(namespace.idFromName("default"))
+    const listGetManySpy = vi.spyOn(stub, "listGetMany")
+    const listGetSpy = vi.spyOn(stub, "listGet")
+
+    await expect(state.getLists(["a", "missing", "b"])).resolves.toEqual([[{ n: 1 }, { n: 2 }], [], [{ n: 3 }]])
+    expect(listGetManySpy).toHaveBeenCalledOnce()
+    expect(listGetSpy).not.toHaveBeenCalled()
+
+    listGetManySpy.mockImplementation(() => {
+      throw new Error('The RPC receiver does not implement the method "listGetMany".')
+    })
+    await expect(state.getLists(["a", "b"])).resolves.toEqual([[{ n: 1 }, { n: 2 }], [{ n: 3 }]])
+    expect(listGetSpy).toHaveBeenCalledTimes(2)
+    let active = 0
+    let peak = 0
+    listGetSpy.mockImplementation(async () => {
+      peak = Math.max(peak, ++active)
+      await Promise.resolve()
+      active--
+      return []
+    })
+    await state.getLists(Array.from({ length: 100 }, (_, index) => String(index)))
+    expect(peak).toBe(8)
   })
 })

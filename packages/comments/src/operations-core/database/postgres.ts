@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm"
 import { bigint, boolean, index, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core"
 
 /**
@@ -32,6 +33,7 @@ export const commentThreads = pgTable("vitehub_comment_threads", {
   index("vitehub_comment_threads_updated").on(table.updatedAt, table.id),
   index("vitehub_comment_threads_scope_updated").on(table.scope, table.updatedAt, table.id),
   index("vitehub_comment_threads_subject_updated").on(table.subjectKind, table.subjectId, table.updatedAt, table.id),
+  index("vitehub_comment_threads_scope_subject_updated").on(table.scope, table.subjectKind, table.subjectId, table.updatedAt, table.id),
   index("vitehub_comment_threads_author_updated").on(table.authorId, table.updatedAt, table.id),
 ])
 
@@ -51,6 +53,7 @@ export const commentMessages = pgTable("vitehub_comment_messages", {
 }, table => [
   index("vitehub_comment_messages_thread").on(table.threadId, table.createdAt),
   index("vitehub_comment_messages_author_created").on(table.authorId, table.createdAt, table.id),
+  index("vitehub_comment_messages_attachments").on(table.id, table.threadId).where(sql`attachments <> '[]'`),
 ])
 
 /**

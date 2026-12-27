@@ -23,7 +23,7 @@ import {
   messageChannelSupportsTitleEffect,
   messageChannelDeliveredReplyBody,
   messageChannelReplyBody,
-} from "../channels.ts"
+} from "../internal/channel-delivery-support.ts"
 import { registerMessageChannelDeferredReplyTrace } from "../internal/chat-finish-delivery.ts"
 import { traceAgentChannelDeliveryEffect } from "../trace.ts"
 import { runObservedAgentHook } from "../hooks.ts"

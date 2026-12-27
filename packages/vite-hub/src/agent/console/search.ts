@@ -23,17 +23,27 @@ const maxSearchLimit = 24
 const maxSearchLength = 256
 const invalidCursorCodes = new Set(["AGENT_R0621", "AGENT_R0635", "AGENT_R0920"])
 
-function searchableStrings(value: unknown, values: string[], ancestors = new WeakSet<object>()): void {
-  if (Object.prototype.toString.call(value) === "[object String]") {
-    values.push(String(value))
-    return
+function* propertyValues(value: object): Generator<unknown> {
+  for (const key of Object.keys(value)) yield Reflect.get(value, key)
+}
+
+function findMatchingString(value: unknown, normalizedSearch: string, ancestors = new WeakSet<object>()): string | undefined {
+  if (typeof value === "string") {
+    return value.toLowerCase().includes(normalizedSearch) ? value : undefined
   }
-  if (!(value instanceof Object) || ancestors.has(value)) return
+  if (value === null || (typeof value !== "object" && typeof value !== "function")) return undefined
+  if (Object.prototype.toString.call(value) === "[object String]") {
+    const text = String(value)
+    return text.toLowerCase().includes(normalizedSearch) ? text : undefined
+  }
+  if (ancestors.has(value)) return undefined
   ancestors.add(value)
   try {
-    for (const child of Array.isArray(value) ? value : Object.values(value)) {
-      searchableStrings(child, values, ancestors)
+    for (const child of Array.isArray(value) ? value : propertyValues(value)) {
+      const match = findMatchingString(child, normalizedSearch, ancestors)
+      if (match !== undefined) return match
     }
+    return undefined
   }
   finally {
     ancestors.delete(value)
@@ -42,16 +52,12 @@ function searchableStrings(value: unknown, values: string[], ancestors = new Wea
 
 export function consoleSearchExcerpt(record: AgentInvocationRecord, search: string | undefined): string | undefined {
   if (!search) return
-  const values: string[] = []
-  searchableStrings(record.observations, values)
-  searchableStrings({
-    annotations: record.annotations,
-    error: record.error,
-    origin: record.origin,
-    threadId: record.threadId,
-  }, values)
   const normalizedSearch = search.toLowerCase()
-  const match = values.find(value => value.toLowerCase().includes(normalizedSearch))
+  const match = findMatchingString(record.observations, normalizedSearch)
+    ?? findMatchingString(record.annotations, normalizedSearch)
+    ?? findMatchingString(record.error, normalizedSearch)
+    ?? findMatchingString(record.origin, normalizedSearch)
+    ?? findMatchingString(record.threadId, normalizedSearch)
   if (!match) return
   const text = match.replace(/\s+/g, " ").trim()
   const index = text.toLowerCase().indexOf(normalizedSearch)
@@ -90,9 +96,17 @@ export async function searchConsoleInvocations(input: { cursor?: string, limit?:
     if (error instanceof Error && "code" in error && invalidCursorCodes.has(String(error.code))) throw searchRequestError("Console search cursor must be the nextCursor of the last page.")
     throw error
   })
-  const items = await Promise.all(page.invocations.map(async (summary) => {
-    const record = search ? await invocations.get(summary.id) : undefined
+  let recordsById: Map<string, AgentInvocationRecord> | undefined
+  if (search && page.invocations.length > 0) {
+    const ids = page.invocations.map(summary => summary.id)
+    const loaded = typeof invocations.getMany === "function"
+      ? await invocations.getMany(ids)
+      : (await Promise.all(ids.map(id => invocations.get(id)))).filter((record): record is AgentInvocationRecord => record !== undefined)
+    recordsById = new Map(loaded.map(record => [record.id, record]))
+  }
+  const items = page.invocations.map((summary) => {
+    const record = recordsById?.get(summary.id)
     return searchItem(summary, record ? consoleSearchExcerpt(record, search) : undefined)
-  }))
+  })
   return { items, nextCursor: page.cursor ?? null }
 }

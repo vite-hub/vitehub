@@ -183,3 +183,34 @@ it("checks unchanged entries against the locked record after import starts", asy
   expect(JSON.parse(imported.stdout)).toMatchObject({ saved: 1, unchanged: 0, refused: [{ message: "Save", problem: expect.stringContaining("changed") }] })
   expect((await readRecords(records, "es")).records[messageId("Save")]!.text).toBe("Conservar")
 })
+
+it("prunes many unused records across shards with --yes while keeping active messages", async () => {
+  await writeFile(join(root, "label.ts"), 'import { t } from "@vite-hub/i18n"; export const labels = [t`Save`, t`Cancel`]')
+  const records = join(root, "locales")
+  await saveTranslation(records, "es", { message: "Save" }, "Guardar", { by: "ana", expected: null })
+  await saveTranslation(records, "es", { message: "Cancel" }, "Cancelar", { by: "ana", expected: null })
+  await Promise.all(Array.from({ length: 80 }, (_, index) =>
+    writeRecord(records, "es", createRecord({
+      segment: messageSegment(`Unused message ${index}`),
+      text: `Mensaje sin uso ${index}`,
+      origin: "human",
+    })),
+  ))
+
+  const dryRun = await cli("prune", "--json")
+  expect(dryRun.code).toBe(0)
+  const dryRunResult = JSON.parse(dryRun.stdout) as { deleted: boolean, records: Array<{ locale: string, hash: string, source: string }> }
+  expect(dryRunResult.deleted).toBe(false)
+  expect(dryRunResult.records).toHaveLength(80)
+  expect(Object.keys((await readRecords(records, "es")).records)).toHaveLength(82)
+
+  const pruned = await cli("prune", "--yes", "--json")
+  expect(pruned.code).toBe(0)
+  const prunedResult = JSON.parse(pruned.stdout) as { deleted: boolean, records: Array<{ locale: string, hash: string, source: string }> }
+  expect(prunedResult.deleted).toBe(true)
+  expect(prunedResult.records).toEqual(dryRunResult.records)
+
+  const remaining = await readRecords(records, "es")
+  expect(remaining.problems).toEqual([])
+  expect(Object.keys(remaining.records).sort()).toEqual([messageId("Cancel"), messageId("Save")].sort())
+})

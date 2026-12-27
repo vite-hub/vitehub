@@ -130,28 +130,25 @@ interface DocsContentFile {
 const CONTENT_READ_CONCURRENCY = 16
 
 async function listDocsContent(content: ContentRuntime, sources: readonly ResolvedDocsSource[]): Promise<DocsContentFile[]> {
-  const files: DocsContentFile[] = []
-  for (const [index, source] of sources.entries()) {
+  const perSource = await Promise.all(sources.map(async (source, index) => {
     const name = contentName(index)
     const reader = content.getSource(name)!
-    const listed = new Map((await content.list(name)).map(file => [file.meta.key.slice(name.length + 1), file.data]))
-    const keys = (await reader.keys()).sort()
-    const relevant: Array<{ file: string, navigation: boolean }> = []
-    for (const file of keys) {
+    const [listedItems, keys] = await Promise.all([content.list(name), reader.keys()])
+    const listed = new Map(listedItems.map(file => [file.meta.key.slice(name.length + 1), file.data]))
+    const candidates = [...keys].sort().filter((file) => {
       const navigation = file === ".navigation.yml" || file.endsWith("/.navigation.yml")
-      if (!navigation && !file.endsWith(".md")) continue
-      if (source.exclude?.some((pattern) => matchesGlob(file, pattern))) continue
-      relevant.push({ file, navigation })
-    }
-    const entries = await mapWithLimit(relevant, CONTENT_READ_CONCURRENCY, async ({ file, navigation }): Promise<DocsContentFile> => {
+      if (!navigation && !file.endsWith(".md")) return false
+      return !source.exclude?.some(pattern => matchesGlob(file, pattern))
+    })
+    return await mapWithLimit(candidates, CONTENT_READ_CONCURRENCY, async (file): Promise<DocsContentFile> => {
+      const navigation = file === ".navigation.yml" || file.endsWith("/.navigation.yml")
       const markdown = !navigation && (source.frontmatter || source.source || !listed.has(file)) ? String(await reader.getItem(file)) : undefined
       const data = listed.get(file) ?? (markdown === undefined ? {} : parseFrontmatter(markdown).data)
       const label = source.dir ? join(source.dir, file) : file
       return { file, label, data, ...(markdown === undefined ? {} : { markdown }), source, index }
     })
-    files.push(...entries)
-  }
-  return files
+  }))
+  return perSource.flat()
 }
 
 /** The manifest, and the Markdown of each page of a Content Source, which the server cannot read from a folder. */

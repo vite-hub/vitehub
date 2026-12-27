@@ -72,8 +72,15 @@ function metadataValue(value: unknown, seen: WeakSet<object>): unknown {
 
 function metadataAttributeValue(key: string, value: unknown, seen: WeakSet<object>): unknown {
   if (!errorMessageKeys.has(key) || typeof value !== "string") return metadataValue(value, seen)
-  const frame = value.search(/\r?\n[ \t]*at[ \t]+/)
-  return value.slice(0, frame < 0 ? errorMessageLimit : Math.min(frame, errorMessageLimit))
+  const prefix = value.length > errorMessageLimit ? structuredClone({ text: value.slice(0, errorMessageLimit + 1) }).text : value
+  for (let newline = prefix.indexOf("\n"); newline >= 0; newline = prefix.indexOf("\n", newline + 1)) {
+    let start = newline + 1
+    while (value[start] === " " || value[start] === "\t") start++
+    if (value.startsWith("at", start) && (value[start + 2] === " " || value[start + 2] === "\t")) {
+      return prefix.slice(0, prefix[newline - 1] === "\r" ? newline - 1 : newline)
+    }
+  }
+  return prefix.slice(0, errorMessageLimit)
 }
 
 function setOwnProperty(target: Record<string, unknown>, key: string, value: unknown): void {

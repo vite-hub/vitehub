@@ -7,10 +7,84 @@ import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { WorkspaceRevision, WorkspaceWriteInput } from "@vite-hub/workspace"
-import type { ContentDerivedFrom, ContentPublishMismatch } from "./collections-runtime.ts"
+import type { JsonSchema } from "comark-content"
+import type { AnyContentCollection, ContentDerivedFrom, ContentDocumentSummary, ContentHistorySource, ContentPublishMismatch, ContentReadOptions, ContentRef } from "./collections-runtime.ts"
 import type { OpenedRevision } from "./overlay.ts"
 import { contentConflict } from "./collections-errors.ts"
 import type { ViteHubError } from "@vite-hub/runtime"
+
+const referenceDocumentReaders = new WeakMap<
+  AnyContentCollection,
+  (options: ContentReadOptions) => Promise<ContentDocumentSummary[]>
+>()
+
+export function registerReferenceDocumentReader(
+  collection: AnyContentCollection,
+  reader: (options: ContentReadOptions) => Promise<ContentDocumentSummary[]>,
+): void {
+  referenceDocumentReaders.set(collection, reader)
+}
+
+export async function readUndatedCollectionDocuments(
+  collection: AnyContentCollection,
+  options: ContentReadOptions,
+): Promise<ContentDocumentSummary[] | undefined> {
+  const reader = referenceDocumentReaders.get(collection)
+  return reader ? await reader(options) : undefined
+}
+
+export function createComarkHistorySource(input: {
+  assertRef: (ref: unknown, fallback: ContentRef) => ContentRef
+  comarkSchema: JsonSchema
+  idFor: (path: string) => string
+  match: (path: string) => boolean
+  name: string
+  preload: (opened: OpenedRevision, paths: readonly string[]) => Promise<void>
+  readText: (opened: OpenedRevision, path: string) => Promise<string>
+  ref: ContentRef
+  refState: (ref: ContentRef) => Promise<{ opened?: OpenedRevision }>
+}): ContentHistorySource {
+  let current: { revision: string | null, opened?: OpenedRevision, files: Map<string, string>, preloaded?: Promise<void> } | undefined
+  async function load() {
+    const state = await input.refState(input.ref)
+    const files = new Map<string, string>()
+    for (const [path, digest] of state.opened?.files ?? []) {
+      if (input.match(path)) files.set(path, digest)
+    }
+    current = { revision: state.opened?.key ?? null, opened: state.opened, files }
+    return current
+  }
+  async function read(key: string): Promise<string> {
+    const state = current ?? await load()
+    if (!state.opened || !state.files.has(key)) {
+      throw contentErrorDiagnostics.CONTENT_R0004({ message: `[vitehub] Content collection ${JSON.stringify(input.name)} has no ${JSON.stringify(key)} on ${input.ref}.` })
+    }
+    const opened = state.opened
+    if (!state.preloaded) {
+      const promise = input.preload(opened, [...state.files.keys()]).catch((error: unknown) => {
+        if (state.preloaded === promise) state.preloaded = undefined
+        throw error
+      })
+      state.preloaded = promise
+    }
+    await state.preloaded
+    return await input.readText(opened, key)
+  }
+  return {
+    schema: input.comarkSchema,
+    keys: async () => [...(await load()).files.keys()],
+    getItem: read,
+    getItemRaw: read,
+    withRef: next => createComarkHistorySource({ ...input, ref: input.assertRef(next, "published") }),
+    get loadedRevision() {
+      return current?.revision
+    },
+    get loadedFiles() {
+      return current?.files
+    },
+    idFor: input.idFor,
+  }
+}
 
 export function draftBases(revision: WorkspaceRevision | null | undefined): Record<string, string | null> | undefined {
   const content: unknown = revision?.metadata?.content
