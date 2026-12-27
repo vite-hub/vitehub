@@ -1,3 +1,4 @@
+import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { boxedPrimitive } from "./internal/boxed-primitive.ts"
 import { isBuiltinObject } from "./internal/capability-data-snapshot.ts"
@@ -37,6 +38,17 @@ function consumeOtlpBinaryBudget(budget: OtlpEncodingBudget, byteLength: number)
     throw agentDiagnostics.AGENT_R0859({ message: "OTLP/HTTP JSON telemetry batch exceeds the bounded binary budget." })
   }
   budget.binaryBytesRemaining -= byteLength
+}
+
+function objectTag(value: object): string {
+  return Object.prototype.toString.call(value)
+}
+
+function isDomException(value: object): value is DOMException {
+  return !isUnbrandedValue(value) && objectTag(value) === "[object DOMException]"
+    && "code" in value && typeof value.code === "number"
+    && "name" in value && typeof value.name === "string"
+    && "message" in value && typeof value.message === "string"
 }
 
 function isDate(value: unknown): value is Date {
@@ -216,7 +228,7 @@ async function otlpAnyValue(value: unknown, budget: OtlpEncodingBudget, ancestor
         }
       })
     }
-    if (value instanceof DOMException) {
+    if (isDomException(value)) {
       return {
         kvlistValue: {
           values: [
@@ -228,9 +240,9 @@ async function otlpAnyValue(value: unknown, budget: OtlpEncodingBudget, ancestor
         },
       }
     }
-    if (value instanceof Error) {
+    if (isNativeError(value)) {
       const values: Array<{ key: string, value: OtlpAnyValue }> = [
-        { key: "type", value: { stringValue: value instanceof AggregateError ? "AggregateError" : "Error" } },
+        { key: "type", value: { stringValue: isAggregateErrorValue(value) ? "AggregateError" : "Error" } },
         { key: "name", value: { stringValue: value.name } },
         { key: "message", value: { stringValue: value.message } },
       ]
@@ -251,7 +263,7 @@ async function otlpAnyValue(value: unknown, budget: OtlpEncodingBudget, ancestor
     }
     const prototype = Object.getPrototypeOf(value)
     if (prototype !== null && prototype !== Object.prototype) {
-      return { stringValue: Object.prototype.toString.call(value) }
+      return { stringValue: objectTag(value) }
     }
     return await withAncestor(ancestors, value, async () => {
       const values: Array<{ key: string, value: OtlpAnyValue }> = []

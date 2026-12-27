@@ -1214,6 +1214,14 @@ describe("Channel addresses", () => {
     expect(checked.every(id => Number(id.split(":")[1]) < 52)).toBe(true)
     expect(checked.length).toBeLessThan(20)
 
+    const pageFrom = (i: string) => operation("channels.threads", participant, "agent")({
+      agent: "support",
+      channel: "telegram",
+      cursor: btoa(JSON.stringify({ i, t: baseTime + 60 * 60_000 })),
+      limit: 5,
+    })
+    expect(await pageFrom("telegram:057")).toEqual(await pageFrom("telegram:missing"))
+
     failThreadId = "telegram:050"
     await expect(
       operation("channels.threads", participant, "agent")({ agent: "support", channel: "telegram", cursor: page1.nextCursor, limit: 5 }),

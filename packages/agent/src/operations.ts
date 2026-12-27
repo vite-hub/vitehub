@@ -293,17 +293,27 @@ const channelsThreads = defineOperation({
     }
     const key = (thread: { lastActivity: string, thread: string }) => ({ i: thread.thread, t: new Date(thread.lastActivity).getTime() })
     const ordered = [...threads].sort((left, right) => key(right).t - key(left).t || (left.thread < right.thread ? -1 : left.thread > right.thread ? 1 : 0))
+    const participant = ctx.caller === "agent" && mode === "participant"
+    const idSet = new Set(participant ? callerIds(ctx.app) : [])
+    const isInvoker = (thread: (typeof ordered)[number]) => thread.invokerIds.some(id => idSet.has(id))
+    const conversation = (thread: (typeof ordered)[number]) =>
+      handler.conversation(requestOf(ctx.app), { attachmentBytes: 0, channel: input.channel, threadId: thread.thread }, options)
+    if (participant && cursor && idSet.size) {
+      const anchor = ordered.find(thread => thread.thread === cursor.i)
+      if (anchor && key(anchor).t !== cursor.t && !isInvoker(anchor)) {
+        const result = await conversation(anchor).catch((error: unknown) => { throw failureOf(error) })
+        if (!result.participants.some(id => idSet.has(id))) ordered.splice(ordered.indexOf(anchor), 1)
+      }
+    }
     const rest = pageAfterChannelCursor(ordered, cursor, key, (thread, from) => key(thread).t < from.t || (key(thread).t === from.t && key(thread).i > from.i))
     const size = input.limit ?? defaultThreads
     let selected: typeof rest
     let hasMore: boolean
-    if (ctx.caller === "agent" && mode === "participant") {
-      const idSet = new Set(callerIds(ctx.app))
+    if (participant) {
       const visible: typeof rest = []
       const target = size + 1
       const participantCheckConcurrency = 8
       if (idSet.size > 0) {
-        const isInvoker = (thread: (typeof rest)[number]) => thread.invokerIds.some(id => idSet.has(id))
         let offset = 0
         while (offset < rest.length && visible.length < target) {
           while (offset < rest.length && visible.length < target && isInvoker(rest[offset]!)) {
@@ -319,9 +329,7 @@ const channelsThreads = defineOperation({
             batch.push({ invoker, thread: candidate })
             if (!invoker) nonInvokers.push(candidate)
           }
-          const conversations = await Promise.allSettled(
-            nonInvokers.map(thread => handler.conversation(requestOf(ctx.app), { attachmentBytes: 0, channel: input.channel, threadId: thread.thread }, options)),
-          )
+          const conversations = await Promise.allSettled(nonInvokers.map(conversation))
           let checkIndex = 0
           for (const entry of batch) {
             if (entry.invoker) {
