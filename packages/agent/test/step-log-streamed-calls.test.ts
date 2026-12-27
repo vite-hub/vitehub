@@ -235,7 +235,7 @@ it("replays a binary view and a tool result exactly at the UTF-8 byte limit", as
     return true
   })
   await log.begin("model")
-  const bytes = new Uint8Array(33_000).fill(255).subarray(1, 32_999)
+  const bytes = Uint8Array.from({ length: 33_000 }, (_, i) => i % 256).subarray(1, 32_999)
   const text = "界".repeat((1_048_576 - JSON.stringify({ output: "" }).length) / 3)
   await log.toolCall("image", true)!.finish(bytes)
   await log.toolCall("text", true)!.finish(text)
@@ -245,6 +245,16 @@ it("replays a binary view and a tool result exactly at the UTF-8 byte limit", as
   await retry.begin("model")
   expect(retry.toolCall("image", true)?.replay?.()).toEqual(bytes)
   expect(retry.toolCall("text", true)?.replay?.()).toBe(text)
+})
+
+it("rejects malformed binary data in a completed tool call without rerunning it", async () => {
+  const retry = createAgentStepLog("turn", vi.fn(), async () => false)
+  expect(retry.resume([
+    { key: "begin", value: "1" },
+    { key: "tool-end:-1:image", value: JSON.stringify({ output: { "$vitehub.bytes": "%%%" } }) },
+  ])).toBe(true)
+  await retry.begin("model")
+  expect(retry.toolCall("image", true)?.replay).toThrow(expect.objectContaining({ name: "InvalidCharacterError" }))
 })
 
 it("refuses a tool result one UTF-8 byte over the limit", async () => {
