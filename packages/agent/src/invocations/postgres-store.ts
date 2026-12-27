@@ -120,6 +120,15 @@ function parseAppended(value: string): TraceEventLogEntry[] {
   return parsed.filter((item): item is TraceEventLogEntry => typeof item === "object" && item !== null && typeof Reflect.get(item, "name") === "string")
 }
 
+function postgresErrorCode(error: unknown): string | undefined {
+  let current: unknown = error
+  while (typeof current === "object" && current !== null) {
+    const code = Reflect.get(current, "code")
+    if (typeof code === "string") return code
+    current = Reflect.get(current, "cause")
+  }
+}
+
 function observationRows(rows: readonly PostgresRow[]): ObservationRow[] {
   return rows.flatMap((row) => {
     const observation = parsedObservation(row.observation)
@@ -137,22 +146,58 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
   const table = names.invocations
   const observationTable = names.observations
   const stepTable = names.steps
+  const conversationIndex = `${table}_conversation_sequence`
+  const authUserIndex = `${table}_auth_user_id`
   const { maxAgeMs, maxRecords } = d1AgentInvocationRetention(options)
-  const checked = new WeakSet<AgentInvocationPostgresClient>()
+  const checked = new WeakMap<AgentInvocationPostgresClient, Promise<void>>()
   const withSteps = new WeakSet<AgentInvocationPostgresClient>()
+  const ensureIndexes = async (sql: AgentInvocationPostgresClient, missing: { authUser: boolean, conversation: boolean }) => {
+    const statements = [
+      ...(missing.conversation ? [`CREATE INDEX IF NOT EXISTS ${conversationIndex} ON ${table} ((summary::jsonb ->> 'origin'), (summary::jsonb ->> 'threadId'), sequence DESC) WHERE (summary::jsonb ->> 'origin') IS NOT NULL AND (summary::jsonb ->> 'threadId') IS NOT NULL`] : []),
+      ...(missing.authUser ? [`CREATE INDEX IF NOT EXISTS ${authUserIndex} ON ${table} ((summary::jsonb ->> 'authUserId')) WHERE (summary::jsonb ->> 'authUserId') IS NOT NULL`] : []),
+    ]
+    if (!statements.length) return
+    await sql.begin(async (tx) => {
+      for (const statement of statements) {
+        await tx.unsafe("SAVEPOINT vitehub_invocation_index")
+        try {
+          await tx.unsafe(statement)
+          await tx.unsafe("RELEASE SAVEPOINT vitehub_invocation_index")
+        }
+        catch (error) {
+          await tx.unsafe("ROLLBACK TO SAVEPOINT vitehub_invocation_index")
+          await tx.unsafe("RELEASE SAVEPOINT vitehub_invocation_index")
+          const code = postgresErrorCode(error)
+          if (code !== "42501" && code !== "25006" && code !== "23505") throw error
+        }
+      }
+    })
+  }
   const client = async () => {
     const sql = await options.client()
-    if (checked.has(sql)) return sql
-    const [row] = await sql.unsafe(`SELECT to_regclass($1) IS NOT NULL AS invocations, to_regclass($2) IS NOT NULL AS observations, to_regclass($3) IS NOT NULL AS steps,
-      EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'superseded_claim_ids' AND NOT attisdropped) AS fenced`, [table, observationTable, stepTable])
-    const missing = [
-      row?.invocations === true ? undefined : table,
-      row?.invocations === true && row.fenced !== true ? `${table}.superseded_claim_ids` : undefined,
-      row?.observations === true ? undefined : observationTable,
-    ].filter(name => name !== undefined)
-    if (missing.length) throw agentDiagnostics.AGENT_INVOCATION_POSTGRES_TABLES_MISSING({ database: options.database ?? "default", tables: missing })
-    checked.add(sql)
-    if (row?.steps === true) withSteps.add(sql)
+    let ready = checked.get(sql)
+    if (!ready) {
+      ready = (async () => {
+        const [row] = await sql.unsafe(`SELECT to_regclass($1) IS NOT NULL AS invocations, to_regclass($2) IS NOT NULL AS observations, to_regclass($3) IS NOT NULL AS steps,
+          EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'superseded_claim_ids' AND NOT attisdropped) AS fenced,
+          to_regclass($4) IS NOT NULL AS conversation_index, to_regclass($5) IS NOT NULL AS auth_user_index`, [table, observationTable, stepTable, conversationIndex, authUserIndex])
+        const missing = [
+          row?.invocations === true ? undefined : table,
+          row?.invocations === true && row.fenced !== true ? `${table}.superseded_claim_ids` : undefined,
+          row?.observations === true ? undefined : observationTable,
+        ].filter(name => name !== undefined)
+        if (missing.length) throw agentDiagnostics.AGENT_INVOCATION_POSTGRES_TABLES_MISSING({ database: options.database ?? "default", tables: missing })
+        if (row?.steps === true) withSteps.add(sql)
+        if (row?.conversation_index === false || row?.auth_user_index === false) {
+          await ensureIndexes(sql, { authUser: row.auth_user_index === false, conversation: row.conversation_index === false })
+        }
+      })()
+      checked.set(sql, ready)
+      ready.catch(() => {
+        if (checked.get(sql) === ready) checked.delete(sql)
+      })
+    }
+    await ready
     return sql
   }
 
@@ -521,8 +566,8 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       if (typeof listOptions.updatedSince === "string") filters.push(`updated_at >= ${parameter(listOptions.updatedSince)}`)
       if (listOptions.agentName) filters.push(`agent_name = ${parameter(plainText(listOptions.agentName))}`)
       if (listOptions.conversation) {
-        filters.push(`(summary::json -> 'threadId')::text = ${parameter(JSON.stringify(listOptions.conversation.threadId))}`)
-        filters.push(`(summary::json -> 'origin')::text = ${parameter(JSON.stringify(listOptions.conversation.origin))}`)
+        filters.push(`(summary::jsonb ->> 'origin') = ${parameter(listOptions.conversation.origin)}`)
+        filters.push(`(summary::jsonb ->> 'threadId') = ${parameter(listOptions.conversation.threadId)}`)
       }
       if (listOptions.capabilityId) filters.push(`capability_ids @> ${parameter(JSON.stringify([plainText(listOptions.capabilityId)]))}::text::jsonb`)
       if (listOptions.triggeredBy) filters.push(`triggered_by IS NOT NULL AND btrim(triggered_by, ${parameter(sqlTrimWhitespace)}) = ${parameter(plainText(listOptions.triggeredBy))}`)

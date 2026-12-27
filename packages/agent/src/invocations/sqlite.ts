@@ -226,6 +226,12 @@ function journalSchema(table: string) {
         ON ${table} (sequence DESC, capability_ids, status, agent_name, updated_at)`,
       `CREATE INDEX IF NOT EXISTS ${table}_triggered_by_agent_name
         ON ${table} (${triggeredByProjection()}, agent_name)`,
+      `CREATE INDEX IF NOT EXISTS ${table}_conversation_sequence
+        ON ${table} (json_extract(summary, '$.origin'), json_extract(summary, '$.threadId'), sequence DESC)
+        WHERE json_extract(summary, '$.origin') IS NOT NULL AND json_extract(summary, '$.threadId') IS NOT NULL`,
+      `CREATE INDEX IF NOT EXISTS ${table}_auth_user_id
+        ON ${table} (json_extract(summary, '$.authUserId'))
+        WHERE json_extract(summary, '$.authUserId') IS NOT NULL`,
       `CREATE INDEX IF NOT EXISTS ${observationTable}_invocation
         ON ${observationTable} (invocation_sequence, position)`,
       `CREATE INDEX IF NOT EXISTS ${observationTable}_invocation_name
@@ -1115,7 +1121,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       }
       args.push(limit + 1)
       const where = filters.length ? ` WHERE ${filters.join(" AND ")}` : ""
-      const selectedTable = capabilityId && !agentName && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
+      const selectedTable = capabilityId && !agentName && !listOptions.conversation && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
       const result = await client.execute({
         args,
         sql: `SELECT sequence, summary${listOptions.includeInputTokens ? `, ${inputTokensProjection(table)}` : ""}

@@ -69,7 +69,7 @@ export interface SqliteAgentStateExecutor {
 export interface SqliteAgentStateDriver extends SqliteAgentStateExecutor {
   connect?: () => MaybePromise<void>
   disconnect?: () => MaybePromise<void>
-  transaction?: <T>(run: (executor: SqliteAgentStateExecutor) => MaybePromise<T>) => MaybePromise<T>
+  transaction?: <T>(run: (executor: SqliteAgentStateExecutor) => MaybePromise<T>, scope?: string) => MaybePromise<T>
 }
 
 export interface SqliteAgentStateOptions {
@@ -295,7 +295,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         const token = randomToken()
         await this.sql(tx, `INSERT INTO ${this.tables.locks} (thread_id, token, expires_at) VALUES (?, ?, ${this.dialect.time})`, [threadId, token, ttlMs])
         return { expiresAt, threadId, token }
-      })
+      }, `lock:${threadId}`)
     })
   }
 
@@ -319,7 +319,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
           [key, key, options.maxLength - 1],
         )
       }
-    })
+    }, `key:${key}`)
   }
 
   async cleanupExpiredState(): Promise<void> {
@@ -405,7 +405,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         }
       }
       return null
-    })
+    }, "webhook")
   }
 
   async claimWebhookSteering(delivery: WebhookQueueDelivery, leaseToken: string, leaseExpiresAt: number): Promise<boolean> {
@@ -442,6 +442,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
               delivery.concurrencyKey || null,
             ],
           ),
+        "webhook",
       )
     })
     return inserted.length > 0
@@ -463,7 +464,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
           RETURNING delivery_id`,
           [failed ? FAILED_WEBHOOK_DELIVERY_VALUE : "{}", scope, deliveryId, leaseToken],
         )
-      })
+      }, "webhook")
     })
     return completed.length > 0
   }
@@ -480,7 +481,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         SET status = 'notifying', value = ?
         WHERE scope = ? AND delivery_id = ? AND status IN ('running', 'steering') AND lease_token = ?
         RETURNING delivery_id`, [this.dialect.serializeWebhook(delivery), scope, deliveryId, leaseToken])
-    }))
+    }, "webhook"))
     return claimed.length > 0
   }
 
@@ -497,7 +498,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
           SET value = ?
           WHERE scope = ? AND delivery_id = ? AND status IN ('running', 'steering') AND lease_token = ?
           RETURNING delivery_id`, [this.dialect.serializeWebhook(delivery), scope, deliveryId, leaseToken])
-      })
+      }, "webhook")
     })
     return marked.length > 0
   }
@@ -535,7 +536,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
     await this.transaction(async (tx) => {
       await this.sql(tx, `DELETE FROM ${this.tables.cache} WHERE key = ?`, [key])
       await this.sql(tx, `DELETE FROM ${this.tables.lists} WHERE key = ?`, [key])
-    })
+    }, `key:${key}`)
   }
 
   async dequeue(threadId: string): Promise<QueueEntry | null> {
@@ -551,7 +552,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         : Math.min(Date.now() + numberValue(row.remaining_ms), Number.MAX_SAFE_INTEGER)
       await this.sql(tx, `DELETE FROM ${this.tables.queue} WHERE id = ?`, [row.id])
       return typeof row.value === "string" ? { ...parseAgentStateQueueEntry(row.value), expiresAt } : null
-    })
+    }, `queue:${threadId}`)
   }
 
   async disconnect(): Promise<void> {
@@ -562,7 +563,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
   async enqueueWebhookDelivery(delivery: WebhookQueueDelivery, options?: { absoluteAvailableAt?: boolean }): Promise<boolean> {
     return await retrySqliteBusy(async () => {
       await this.cleanupExpiredStateIfDue()
-      return await this.transaction(async tx => await this.insertWebhookDelivery(tx, delivery, options?.absoluteAvailableAt))
+      return await this.transaction(async tx => await this.insertWebhookDelivery(tx, delivery, options?.absoluteAvailableAt), "webhook")
     })
   }
 
@@ -581,7 +582,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
   async completeWebhookDeliverySettlement(scope: string, deliveryId: string): Promise<void> {
     await retrySqliteBusy(async () => await this.transaction(async tx => {
       await this.sql(tx, `UPDATE ${this.tables.webhookQueue} SET value = '{}' WHERE scope = ? AND delivery_id = ? AND status = 'completed'`, [scope, deliveryId])
-    }))
+    }, "webhook"))
   }
 
   /**
@@ -626,7 +627,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
           [scope, this.dialect.encodeWebhookKey(debounceKey)],
         )
         return cancelled.flatMap(row => typeof row.value === "string" ? [this.parseWebhook(row.value)] : [])
-      })
+      }, "webhook")
     })
   }
 
@@ -683,7 +684,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
       )
       const countRows = await this.sql(tx, `SELECT COUNT(*) as count FROM ${this.tables.queue} WHERE thread_id = ?`, [threadId])
       return numberValue(countRows[0]?.count)
-    })
+    }, `queue:${threadId}`)
   }
 
   async queuePeek(threadId: string): Promise<QueueEntry | null> {
@@ -692,7 +693,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
       await this.sql(tx, `DELETE FROM ${this.tables.queue} WHERE thread_id = ? AND expires_at <= ${this.dialect.now}`, [threadId])
       const queue = await this.sql(tx, `SELECT value FROM ${this.tables.queue} WHERE thread_id = ? ORDER BY id ASC LIMIT 1`, [threadId])
       return typeof queue[0]?.value === "string" ? parseAgentStateQueueEntry(queue[0].value) : null
-    })
+    }, `queue:${threadId}`)
   }
 
   async queueReplaceHead(threadId: string, expected: QueueEntry | null, replacement: QueueEntry[], maxSize: number): Promise<boolean> {
@@ -716,7 +717,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         await this.insertQueueEntry(tx, threadId, entry, databaseExpiry)
       }
       return true
-    })
+    }, `queue:${threadId}`)
   }
 
   private async insertQueueEntry(tx: SqliteAgentStateExecutor, threadId: string, entry: QueueEntry, databaseExpiry?: number): Promise<void> {
@@ -739,7 +740,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         [ttlMs, lock.threadId, lock.token],
       )
       return updated.length > 0
-    })
+    }, `lock:${lock.threadId}`)
   }
 
   async extendWebhookDeliveryLease(scope: string, deliveryId: string, leaseToken: string, ttlMs: number): Promise<boolean> {
@@ -770,13 +771,14 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         RETURNING delivery_id`,
           [ttlMs, scope, deliveryId, leaseToken],
         ),
+      "webhook",
     )
     return extended.length > 0
   }
 
   async forceReleaseLock(threadId: string): Promise<void> {
     await this.cleanupExpiredStateIfDue()
-    await this.transaction(async (tx) => await this.sql(tx, `DELETE FROM ${this.tables.locks} WHERE thread_id = ?`, [threadId]))
+    await this.transaction(async (tx) => await this.sql(tx, `DELETE FROM ${this.tables.locks} WHERE thread_id = ?`, [threadId]), `lock:${threadId}`)
   }
 
   async get<T = unknown>(
@@ -805,7 +807,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
     const valueRows = await this.transaction(async (tx) => {
       await this.sql(tx, `DELETE FROM ${this.tables.lists} WHERE ${this.expiredList()}`, [key, key])
       return await this.sql(tx, `SELECT value FROM ${this.tables.lists} WHERE key = ? ORDER BY id ASC`, [key])
-    })
+    }, `key:${key}`)
     return valueRows.map((row) => {
       const value: unknown = JSON.parse(String(row.value))
       return parse(value)
@@ -818,7 +820,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
     const valueRows = await this.transaction(async (tx) => {
       await this.sql(tx, `DELETE FROM ${this.tables.lists} WHERE ${this.expiredList()}`, [key, key])
       return await this.sql(tx, `SELECT id, value FROM ${this.tables.lists} WHERE key = ? AND id > ? ORDER BY id ASC LIMIT ?`, [key, after, limit])
-    })
+    }, `key:${key}`)
     return valueRows.map(row => ({ cursor: Number(row.id), value: JSON.parse(String(row.value)) as unknown }))
   }
 
@@ -849,7 +851,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
   async releaseLock(lock: Lock): Promise<void> {
     await retrySqliteBusy(async () => {
       await this.cleanupExpiredStateIfDue()
-      await this.transaction(async (tx) => await this.sql(tx, `DELETE FROM ${this.tables.locks} WHERE thread_id = ? AND token = ?`, [lock.threadId, lock.token]))
+      await this.transaction(async (tx) => await this.sql(tx, `DELETE FROM ${this.tables.locks} WHERE thread_id = ? AND token = ?`, [lock.threadId, lock.token]), `lock:${lock.threadId}`)
     })
   }
 
@@ -873,6 +875,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         RETURNING delivery_id`,
             [untilHostTime(availableAt), options?.incrementAttempts === false ? 0 : 1, scope, deliveryId, leaseToken],
           ),
+        "webhook",
       )
     })
     return retried.length > 0
@@ -925,6 +928,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
               JSON.stringify(value),
               ...(ttlMs ? [ttlMs] : []),
             ]),
+          `key:${key}`,
         ),
     )
   }
@@ -943,18 +947,18 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
             [key, JSON.stringify(value), ...(ttlMs ? [ttlMs] : [])],
           )
           return inserted.length > 0
-        }),
+        }, `key:${key}`),
     )
   }
 
   async subscribe(threadId: string): Promise<void> {
     await this.cleanupExpiredStateIfDue()
-    await this.transaction(async (tx) => await this.sql(tx, `INSERT INTO ${this.tables.subscriptions} (thread_id) VALUES (?) ON CONFLICT DO NOTHING`, [threadId]))
+    await this.transaction(async (tx) => await this.sql(tx, `INSERT INTO ${this.tables.subscriptions} (thread_id) VALUES (?) ON CONFLICT DO NOTHING`, [threadId]), `sub:${threadId}`)
   }
 
   async unsubscribe(threadId: string): Promise<void> {
     await this.cleanupExpiredStateIfDue()
-    await this.transaction(async (tx) => await this.sql(tx, `DELETE FROM ${this.tables.subscriptions} WHERE thread_id = ?`, [threadId]))
+    await this.transaction(async (tx) => await this.sql(tx, `DELETE FROM ${this.tables.subscriptions} WHERE thread_id = ?`, [threadId]), `sub:${threadId}`)
   }
 
   private ensureConnected(): void {
@@ -1018,11 +1022,15 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
     return "ON CONFLICT (key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at"
   }
 
-  private async transaction<T>(run: (executor: SqliteAgentStateExecutor) => MaybePromise<T>): Promise<T> {
+  private async transaction<T>(run: (executor: SqliteAgentStateExecutor) => MaybePromise<T>, scope?: string): Promise<T> {
+    if (this.dialect.name === "postgresql" && this.driver.transaction) {
+      this.ensureConnected()
+      return await this.driver.transaction(run, scope)
+    }
     return await this.serialize(async () => {
       this.ensureConnected()
       if (this.driver.transaction) {
-        return await this.driver.transaction(run)
+        return await this.driver.transaction(run, scope)
       }
       await this.sql(this.driver, "BEGIN IMMEDIATE")
       try {

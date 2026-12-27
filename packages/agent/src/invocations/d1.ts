@@ -98,6 +98,8 @@ export function d1AgentInvocationSchema(options: Pick<D1AgentInvocationStoreOpti
     `CREATE INDEX IF NOT EXISTS ${table}_status_updated_at ON ${table} (status, updated_at)`,
     `CREATE INDEX IF NOT EXISTS ${table}_agent_name_sequence ON ${table} (agent_name, sequence DESC)`,
     `CREATE INDEX IF NOT EXISTS ${table}_agent_name_status_sequence ON ${table} (agent_name, status, sequence DESC)`,
+    `CREATE INDEX IF NOT EXISTS ${table}_conversation_sequence ON ${table} (json_extract(summary, '$.origin'), json_extract(summary, '$.threadId'), sequence DESC) WHERE json_extract(summary, '$.origin') IS NOT NULL AND json_extract(summary, '$.threadId') IS NOT NULL`,
+    `CREATE INDEX IF NOT EXISTS ${table}_auth_user_id ON ${table} (json_extract(summary, '$.authUserId')) WHERE json_extract(summary, '$.authUserId') IS NOT NULL`,
     `CREATE INDEX IF NOT EXISTS ${table}_triggered_by_agent_name ON ${table} (json_extract(summary, '$.annotations.triggeredBy'), agent_name) WHERE json_type(summary, '$.annotations.triggeredBy') = 'text'`,
     `CREATE INDEX IF NOT EXISTS ${table}_capability_fallback ON ${table} (agent_name) WHERE ${needsCapabilityFallback}`,
     `CREATE INDEX IF NOT EXISTS ${table}_agent_name_capability_ids ON ${table} (agent_name, json_extract(summary, '$.capabilityIds')) WHERE json_extract(summary, '$.capabilityIds') IS NOT NULL`,

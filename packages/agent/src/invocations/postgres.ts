@@ -52,6 +52,12 @@ export function postgresAgentInvocationTables(options: { tablePrefix?: string } 
     index(`${names.invocations}_agent_name_status_sequence`).on(table.agentName, table.status, table.sequence.desc()),
     index(`${names.invocations}_capability_ids`).using("gin", table.capabilityIds),
     index(`${names.invocations}_triggered_by`).on(table.triggeredBy, table.agentName).where(sql`${table.triggeredBy} IS NOT NULL`),
+    index(`${names.invocations}_conversation_sequence`)
+      .on(sql`(${table.summary}::jsonb ->> 'origin')`, sql`(${table.summary}::jsonb ->> 'threadId')`, table.sequence.desc().nullsFirst())
+      .where(sql`(${table.summary}::jsonb ->> 'origin') IS NOT NULL AND (${table.summary}::jsonb ->> 'threadId') IS NOT NULL`),
+    index(`${names.invocations}_auth_user_id`)
+      .on(sql`(${table.summary}::jsonb ->> 'authUserId')`)
+      .where(sql`(${table.summary}::jsonb ->> 'authUserId') IS NOT NULL`),
   ])
   const observations = pgTable(names.observations, {
     position: bigint("position", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
