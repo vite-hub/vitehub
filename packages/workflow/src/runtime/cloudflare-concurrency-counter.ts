@@ -64,9 +64,9 @@ async function hasEnded(binding: WorkflowInstanceBinding, run: string): Promise<
 }
 
 /**
- * The count of one Workflow, kept by one Durable Object. `blockConcurrencyWhile` keeps a second request out while a
- * request reads the instance status of the runs that hold a place, so two runs cannot take the last place. A holder whose
- * instance ended, or that Cloudflare no longer knows (it throws after retention), loses its place. `release()` moves a
+ * The count of one Workflow, kept by one Durable Object. Status probes run outside the mutation lock.
+ * Each probe belongs to one generation of a run. The counter checks that generation before it removes a run.
+ * A holder loses its place when its instance ends or Cloudflare forgets it. `release()` moves a
  * run to the released runs, which the count skips, so an instance that replays after its release step still finds its
  * place. A replay reads the saved acquisition step and calls holds(). A fresh acquisition
  * for the same ID starts a new execution and must compete for a place again.
@@ -111,7 +111,8 @@ export function createCloudflareConcurrencyCounter(state: CounterState, env: Rec
   }
 
   const probeEnded = (instances: WorkflowInstanceBinding, binding: string, id: string): Promise<boolean> => {
-    const cacheKey = `${binding}\0${id}`
+    const generation = acquiredVersion.get(id) ?? releasedVersion.get(id) ?? 0
+    const cacheKey = `${binding}\0${id}\0${generation}`
     const cachedUntil = endedCache.get(cacheKey)
     if (cachedUntil !== undefined) {
       if (cachedUntil > Date.now()) return Promise.resolve(true)
@@ -144,7 +145,6 @@ export function createCloudflareConcurrencyCounter(state: CounterState, env: Rec
   return {
     acquire: async (run: string, limit: number, binding: string): Promise<boolean> => {
       await ensureHydrated()
-      endedCache.delete(`${binding}\0${run}`)
       const probedHolders = new Set<string>()
       let probeVersion = 0
       let holdersToProbe: string[] = []

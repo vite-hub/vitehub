@@ -56,6 +56,35 @@ afterEach(() => {
 })
 
 describe("the Durable Object counter", () => {
+  it("isolates pending and completed status probes across restarts", async () => {
+    const started = Promise.withResolvers<void>()
+    const previous = Promise.withResolvers<{ status: string }>()
+    let first = true
+    const counter = createCloudflareConcurrencyCounter(createDurableObjectState(), {
+      [instanceBinding]: {
+        get: async () => ({
+          status: async () => {
+            if (!first) return { status: "running" }
+            first = false
+            started.resolve()
+            return await previous.promise
+          },
+        }),
+      },
+    })
+    expect(await counter.acquire("a", 1, instanceBinding)).toBe(true)
+    const contender = counter.acquire("b", 1, instanceBinding)
+    await started.promise
+    await counter.release("a")
+    expect(await counter.acquire("a", 1, instanceBinding)).toBe(true)
+    const pending = counter.acquire("c", 1, instanceBinding)
+    previous.resolve({ status: "complete" })
+    expect(await contender).toBe(false)
+    expect(await pending).toBe(false)
+    expect(await counter.acquire("d", 1, instanceBinding)).toBe(false)
+    expect(await counter.holds("a")).toBe(true)
+  })
+
   it("admits runs up to the limit and counts a run that asks again once", async () => {
     const statuses = new Map([["a", "running"], ["b", "running"], ["c", "queued"]])
     const counter = createCloudflareConcurrencyCounter(createDurableObjectState(), { [instanceBinding]: createWorkflowInstanceBinding(statuses) })

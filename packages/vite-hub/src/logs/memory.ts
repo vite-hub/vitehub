@@ -1,6 +1,6 @@
 import type { DrainContext } from "evlog";
 import * as v from "valibot";
-import { logCursorExpiredError, logEntrySchema, parseLogQuery } from "./source.ts";
+import { logCursorExpiredError, logEntrySchema, logTimestampSchema, parseLogQuery } from "./source.ts";
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts";
 import type { LogEntry, LogSource } from "./source.ts";
 
@@ -125,8 +125,7 @@ export function createLogBuffer(
       const trusted = event !== null
         && typeof event === "object"
         && !Array.isArray(event)
-        && typeof event.timestamp === "string"
-        && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(event.timestamp)
+        && v.is(logTimestampSchema, event.timestamp)
         && validLogLevels.has(level)
         && typeof event.service === "string";
       push({
