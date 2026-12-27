@@ -777,7 +777,7 @@ describe("output transfer limits", () => {
       maxSidecars: 1,
       maxSidecarBytes: 4,
     })).rejects.toMatchObject({ code: "SANDBOX_TASK_TRANSFER_LIMIT", details: { limit: "maxSidecars" } })
-    expect(read).toHaveBeenCalledTimes(1)
+    expect(read).not.toHaveBeenCalled()
     await expect(decodeSandboxTaskValue(sandbox, value, "/assets", "result", undefined, {
       maxDepth: 32,
       maxSidecars: 2,
@@ -815,5 +815,54 @@ describe("output transfer limits", () => {
     })
     expect(execution.code).toBe(0)
     expect(await execution.readOutputFile(1)).toEqual(Buffer.from([3, 4]))
+  })
+
+  it("preserves null-prototype objects, shared non-cyclic objects, boxed symbols, and own __proto__ keys", async () => {
+    const execution = await executePackageEntry([
+      `export default () => {`,
+      `  const shared = { id: 1 }`,
+      `  const nullProto = Object.assign(Object.create(null), { ok: true })`,
+      `  const withProto = Object.defineProperty({ a: 1 }, '__proto__', { value: { own: true }, enumerable: true, configurable: true, writable: true })`,
+      `  return { pair: [shared, shared], nullProto, boxedSymbol: Object(Symbol('s')), withProto }`,
+      `}`,
+    ].join("\n"))
+
+    expect(execution.code).toBe(0)
+    expect(execution.output.ok).toBe(true)
+    const result = execution.output.result as Record<string, unknown>
+    expect(result.pair).toEqual([{ id: 1 }, { id: 1 }])
+    expect(result.nullProto).toEqual({ ok: true })
+    expect(result.boxedSymbol).toEqual({})
+    expect(Object.hasOwn(result.withProto as object, "__proto__")).toBe(true)
+    expect((result.withProto as Record<string, unknown>)["__proto__"]).toEqual({ own: true })
+  })
+
+  it("extracts mixed Response, Blob, and Uint8Array values and rejects duplicate Response reuse", async () => {
+    const execution = await executePackageEntry([
+      `export default () => ({`,
+      `  response: new Response('hi', { status: 201 }),`,
+      `  blob: new Blob(['ab'], { type: 'text/plain' }),`,
+      `  bytes: new Uint8Array([3, 4]),`,
+      `})`,
+    ].join("\n"))
+
+    expect(execution.code).toBe(0)
+    expect(execution.output).toMatchObject({
+      ok: true,
+      result: {
+        response: { [SANDBOX_VALUE_MARKER]: { tag: "response" } },
+        blob: { [SANDBOX_VALUE_MARKER]: { id: 0, kind: "blob", tag: "binary", type: "text/plain" } },
+        bytes: { [SANDBOX_VALUE_MARKER]: { id: 1, kind: "uint8array", tag: "binary" } },
+      },
+    })
+    expect(await execution.readOutputFile(0)).toEqual(Buffer.from("ab"))
+    expect(await execution.readOutputFile(1)).toEqual(Buffer.from([3, 4]))
+
+    const duplicate = await executePackageEntry(`export default () => { const res = new Response('hi'); return [res, res] }`)
+    expect(duplicate.code).toBe(1)
+    expect(duplicate.output.error).toMatchObject({
+      code: "SANDBOX_TASK_SERIALIZATION_ERROR",
+      cause: expect.stringContaining("already been consumed"),
+    })
   })
 })
