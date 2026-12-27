@@ -1425,7 +1425,6 @@ function applyStoreUpdate(record: AgentInvocationRecord, input: AgentInvocationS
       throw agentDiagnostics.AGENT_R0898({ message: "[vitehub] Append and update observations cannot be combined." })
     }
     const { observations: batch, ...rest } = input
-    // A cold terminal write has no cached byte count. Measure its prefix once for the whole batch.
     const budget = batch.length > 1 && budgetState?.bytes === undefined && !record.observationsTruncated
       ? { bytes: serializedObservationsByteLength(record.observations) }
       : budgetState

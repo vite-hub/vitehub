@@ -1,7 +1,7 @@
 import { join } from "node:path"
 import { createClient } from "@libsql/client"
 import { expect, it, vi } from "vitest"
-import { applyAgentInvocationStoreUpdate, applyAgentInvocationStoreUpdateWithBudget, type AgentInvocationRecord } from "../src/invocations.ts"
+import { applyAgentInvocationStoreUpdate, applyAgentInvocationStoreUpdateWithBudget, observationLimits, type AgentInvocationRecord } from "../src/invocations.ts"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 import { tempDir } from "./support/temp-dir-g.ts"
 
@@ -73,9 +73,9 @@ it("keeps the same UTF-8 byte and count boundaries as individual writes", () => 
   const second = { ...event(2), attributes: { "vitehub.observation.id": "two", text: "🌊" } }
   const observations = [second, second, { ...event(2), name: "run.finish" }]
   const exact = Buffer.byteLength(JSON.stringify([first, second, { ...event(3), name: "run.finish", attributes: { index: 2 } }]))
-  for (const observationLimits of [{ maxBytes: exact }, { maxBytes: exact - 1 }, { maxCount: 2 }]) {
+  for (const limits of [{ maxBytes: exact }, { maxBytes: exact - 1 }, { maxCount: 2 }]) {
     const record: AgentInvocationRecord = {
-      createdAt: timestamp, cursor: "1", id: "run", observationLimits, observations: [first],
+      createdAt: timestamp, cursor: "1", id: "run", observationLimits: observationLimits(limits), observations: [first],
       status: "running", traceId: "trace", updatedAt: timestamp,
     }
     const expected = observations.reduce((previous, observation, index) => applyAgentInvocationStoreUpdate(previous, {
@@ -84,6 +84,6 @@ it("keeps the same UTF-8 byte and count boundaries as individual writes", () => 
     const input = { observations, status: "completed" as const, timestamp }
     expect(applyAgentInvocationStoreUpdate(record, input)).toEqual(expected)
     expect(applyAgentInvocationStoreUpdateWithBudget(record, input, {})).toEqual(expected)
-    expect(Boolean(expected.observationsTruncated)).toBe(observationLimits.maxBytes !== exact)
+    expect(Boolean(expected.observationsTruncated)).toBe(limits.maxBytes !== exact)
   }
 })
