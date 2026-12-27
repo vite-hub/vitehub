@@ -23,7 +23,7 @@ process collects counts after the timed runs.
 
 --budget file compares the medians of each size with the limits in file, such as scripts/bench/dev-start.budget.json,
 prints a table, and exits 1 when a value is above its limit or a size has none. The limits are the median of the
-per-run response/listen ratios (adjusted for listenFloor) and ms ceilings for listen, response, and rediscover.
+per-run response/listen ratios and ms ceilings for listen, response, and rediscover.
 
 --config-file moves the ViteHub options from vite.config.ts to vitehub.config.ts.`
 
@@ -35,15 +35,15 @@ per-run response/listen ratios (adjusted for listenFloor) and ms ceilings for li
 const round = value => Math.round(value * 100) / 100
 
 /** @param {Result["samples"]} samples */
-function medianResponseOverListen(samples, listenFloor = 0) {
-  const ratios = samples.map(({ listenMs, responseMs }) => (responseMs + Math.max(0, listenFloor - listenMs)) / Math.max(listenFloor, listenMs)).sort((left, right) => left - right)
+function medianResponseOverListen(samples) {
+  const ratios = samples.map(({ listenMs, responseMs }) => responseMs / listenMs).sort((left, right) => left - right)
   const middle = Math.floor(ratios.length / 2)
   return ratios.length % 2 ? ratios[middle] : (ratios[middle - 1] + ratios[middle]) / 2
 }
 
 /**
  * @param {Result[]} results
- * @param {Record<string, { responseOverListen?: number, listenFloor?: number, listen?: number, response?: number, rediscover?: number }>} budget
+ * @param {Record<string, { responseOverListen?: number, listen?: number, response?: number, rediscover?: number }>} budget
  * @returns {BudgetRow[]}
  */
 export function checkBudget(results, budget) {
@@ -51,9 +51,9 @@ export function checkBudget(results, budget) {
   return results.flatMap((result) => {
     const limits = budget[result.definitions]
     const { listen, rediscover, response } = result
-    const raw = `response ${response.median} ms, listen ${listen.median} ms (medians)` + (limits?.listenFloor ? `, listen floor ${limits.listenFloor} ms` : "")
+    const raw = `response ${response.median} ms, listen ${listen.median} ms (medians)`
     return [
-      check(result.definitions, "response/listen", medianResponseOverListen(result.samples, limits?.listenFloor), limits?.responseOverListen, "", raw),
+      check(result.definitions, "response/listen", medianResponseOverListen(result.samples), limits?.responseOverListen, "", raw),
       check(result.definitions, "listen", listen.median, limits?.listen, " ms", raw),
       check(result.definitions, "response", response.median, limits?.response, " ms", raw),
       check(result.definitions, "rediscover", rediscover.median, limits?.rediscover, " ms", `rediscover ${rediscover.median} ms`),
