@@ -660,12 +660,60 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       return await evaluatePageText("location.href", "read the page URL")
     },
     async waitForLoad(options = {}) {
+      assertPageUsable()
       const operation = "wait for the page to load"
-      await pollUntil(
-        Date.now() + timeoutOf(options),
-        operation,
-        async remainingMs => await evaluatePage("document.readyState", operation, Math.max(1, remainingMs)) === "complete",
-      )
+      const timeoutMs = timeoutOf(options)
+      const deadline = Date.now() + timeoutMs
+      let loadSeen = false
+      let resolveLoad = () => {}
+      let rejectLoad: ((error: unknown) => void) | undefined
+      let waitingForLoad = false
+      const loaded = new Promise<void>((resolve, reject) => {
+        resolveLoad = resolve
+        rejectLoad = reject
+      })
+      const onAbort = () => {
+        if (waitingForLoad) rejectLoad?.(pageStopped.signal.reason ?? browserProviderError("cdp", operation))
+      }
+      let stopLoad: (() => void) | undefined
+      try {
+        const readyState = await runQueued(operation, async () => {
+          stopLoad = client.on("Page.lifecycleEvent", (params, eventSessionId) => {
+            if (eventSessionId !== sessionId || !params || typeof params !== "object") return
+            const name: unknown = Reflect.get(params, "name")
+            if (name !== "load") return
+            const frameId: unknown = Reflect.get(params, "frameId")
+            if (mainFrameId && typeof frameId === "string" && frameId !== mainFrameId) return
+            loadSeen = true
+            resolveLoad()
+          })
+          const result = await send<EvaluateResponse>("Runtime.evaluate", {
+            awaitPromise: true,
+            expression: "document.readyState",
+            returnByValue: true,
+          })
+          if (result.exceptionDetails) {
+            const { exception, text } = result.exceptionDetails
+            const detail = exception?.description ?? text ?? "the page threw"
+            throw browserProviderError("cdp", `${operation} (${detail})`)
+          }
+          return result.result?.value
+        }, timeoutMs, false)
+        if (readyState === "complete" || loadSeen) return
+        if (pageStopped.signal.aborted) throw pageStopped.signal.reason ?? browserProviderError("cdp", operation)
+        pageStopped.signal.addEventListener("abort", onAbort, { once: true })
+        waitingForLoad = true
+        await withBrowserTimeout(
+          loaded,
+          () => browserProviderError("cdp", operation),
+          { timeoutMs: Math.max(0, deadline - Date.now()) },
+        )
+      }
+      finally {
+        waitingForLoad = false
+        pageStopped.signal.removeEventListener("abort", onAbort)
+        stopLoad?.()
+      }
     },
     async content() {
       const doctype = "document.doctype ? new XMLSerializer().serializeToString(document.doctype) : \"\""

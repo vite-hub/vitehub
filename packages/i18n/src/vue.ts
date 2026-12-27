@@ -18,10 +18,62 @@ export interface LocaleState {
   setLocale: typeof setLocale
 }
 
+interface VueI18nContext {
+  i18n: I18n
+  locale: Ref<string>
+  proxy?: I18n
+}
+
+const runtimeStateKey = Symbol.for("vite-hub.i18n.state")
 const localeKey: InjectionKey<LocaleState> = Symbol("vite-hub.i18n.locale")
-const instanceKey: InjectionKey<{ i18n: I18n, locale: Ref<string> }> = Symbol.for("vite-hub.i18n.instance")
+const instanceKey: InjectionKey<VueI18nContext> = Symbol.for("vite-hub.i18n.instance")
 
 const activeLocale = shallowRef<string>()
+const unboundProxies = new WeakMap<I18n, I18n>()
+const boundMethods = new WeakMap<I18n, Map<PropertyKey, unknown>>()
+
+interface RuntimePoolHost {
+  shared?: WeakMap<I18n, () => I18n>
+  forkShared?: (target: I18n) => I18n | undefined
+}
+
+function runtimePoolHost(): RuntimePoolHost | undefined {
+  // SAFETY: globalThis stores the process-wide i18n runtime state under Symbol.for("vite-hub.i18n.state").
+  return (globalThis as typeof globalThis & { [runtimeStateKey]?: RuntimePoolHost })[runtimeStateKey]
+}
+
+function isSharedI18n(instance: I18n): boolean {
+  return runtimePoolHost()?.shared?.has(instance) === true
+}
+
+function forkSharedI18n(target: I18n): I18n | undefined {
+  const host = runtimePoolHost()
+  const factory = host?.shared?.get(target)
+  if (!factory) return undefined
+  return host?.forkShared?.(target) ?? factory()
+}
+
+function readCachedProperty(target: I18n, key: PropertyKey): unknown {
+  const value: unknown = Reflect.get(target, key, target)
+  if (typeof value !== "function") return value
+  let cache = boundMethods.get(target)
+  if (!cache) boundMethods.set(target, cache = new Map())
+  let bound = cache.get(key)
+  if (bound === undefined) {
+    bound = value.bind(target)
+    cache.set(key, bound)
+  }
+  return bound
+}
+
+function createContextProxy(context: VueI18nContext): I18n {
+  return new Proxy(context.i18n, {
+    get(_target, key) {
+      void context.locale.value
+      return readCachedProperty(context.i18n, key)
+    },
+  })
+}
 
 /**
  * Translate a compiled template message. The build calls it for ``t`...` `` in a template when `<script setup>`
@@ -40,15 +92,22 @@ setI18nAppScope(() => {
 
 /** The build captures the component's instance during setup for messages in computed values and callbacks. */
 export function useI18n(): I18n {
-  const context = inject(instanceKey, undefined)
-  const target = context?.i18n ?? getI18n()
-  return new Proxy(target, {
-    get(target, key) {
-      void (context?.locale ?? activeLocale).value
-      const value: unknown = Reflect.get(target, key, target)
-      return typeof value === "function" ? value.bind(target) : value
-    },
-  })
+  const context = hasInjectionContext() ? inject(instanceKey, undefined) : undefined
+  if (context) {
+    return context.proxy ??= createContextProxy(context)
+  }
+  const target = getI18n()
+  let proxy = unboundProxies.get(target)
+  if (!proxy) {
+    proxy = new Proxy(target, {
+      get(obj, key) {
+        void activeLocale.value
+        return readCachedProperty(obj, key)
+      },
+    })
+    unboundProxies.set(target, proxy)
+  }
+  return proxy
 }
 
 setI18nTracker(() => {
@@ -62,24 +121,37 @@ setI18nTracker(() => {
 export function i18nPlugin(options: { i18n?: I18n } = {}): Plugin {
   return {
     install(app: App) {
-      const i18n = options.i18n ?? getI18n()
-      const locale = shallowRef(i18n.locale)
-      app.provide(instanceKey, { i18n, locale })
-      i18n.on("change", () => {
-        locale.value = i18n.locale
-        activeLocale.value = i18n.locale
-      })
-      app.use(createLingui({ i18n }))
+      const initial = options.i18n ?? getI18n()
+      const locale = shallowRef(initial.locale)
+      const context: VueI18nContext = { i18n: initial, locale }
+      app.provide(instanceKey, context)
+      const subscribe = (instance: I18n) => {
+        instance.on("change", () => {
+          locale.value = instance.locale
+          activeLocale.value = instance.locale
+        })
+      }
+      if (!isSharedI18n(initial)) subscribe(initial)
+      app.use(createLingui({ i18n: initial }))
       app.component("Trans", Trans)
       // SAFETY: the build compiles each ``t`...` `` call in a template to `t(descriptor)`, so the runtime receives a descriptor.
       app.config.globalProperties.t = ((descriptor: MessageDescriptor) => {
         void locale.value
-        return i18n._(descriptor)
+        return context.i18n._(descriptor)
       }) as unknown as ComponentCustomProperties["t"]
       app.provide(localeKey, {
         locale: readonly(locale),
         locales: getLocales(),
-        setLocale: locale => setLocaleFor(i18n, locale),
+        setLocale: (nextLocale) => {
+          if (isSharedI18n(context.i18n)) {
+            const forked = forkSharedI18n(context.i18n)
+            if (forked) {
+              context.i18n = forked
+              subscribe(forked)
+            }
+          }
+          return setLocaleFor(context.i18n, nextLocale)
+        },
       })
     },
   }

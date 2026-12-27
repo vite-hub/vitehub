@@ -15,6 +15,7 @@ import { configureI18n, resolveRequestLocale, setI18nScope } from "./runtime.ts"
 import type { ReviewTransition } from "@diglot/core"
 import type { I18n, Messages } from "@lingui/core"
 import type { Result, ResultError } from "@vite-hub/runtime"
+import type { PreviousTranslation } from "./lineage.ts"
 import type { LiveCatalogStatus, LiveTranslations, TranslationsWorkspace, WritableTranslationsWorkspace } from "./live.ts"
 import type { SourceMessages } from "./manifest.ts"
 import type { TranslationRecord, TranslationRecords } from "./record-format.ts"
@@ -71,11 +72,19 @@ interface CachedCatalog {
   value: Catalog | Promise<Catalog>
 }
 
+interface CachedMissing {
+  missingIds: string[]
+  previous: Map<string, PreviousTranslation>
+}
+
 interface ServerState {
   options: I18nServerOptions
   live?: LiveTranslations
   catalogs: Map<string, CachedCatalog>
+  missingCache: Map<string, CachedMissing>
 }
+
+const MAX_MISSING_CACHE_ENTRIES = 64
 
 interface RequestI18nState {
   context?: Record<string, unknown>
@@ -87,7 +96,29 @@ interface RequestI18nState {
 
 const eventKey = "vitehubI18n"
 const stateKey = Symbol.for("vite-hub.i18n.server")
+const runtimeStateKey = Symbol.for("vite-hub.i18n.state")
 const requestStates = new WeakMap<object, RequestI18nState>()
+
+interface RuntimePoolHost {
+  shared?: WeakMap<I18n, () => I18n>
+  forkShared?: (target: I18n) => I18n | undefined
+}
+
+function runtimePoolHost(): RuntimePoolHost {
+  // SAFETY: globalThis holds the process-wide i18n runtime state object under Symbol.for("vite-hub.i18n.state").
+  const scope = globalThis as typeof globalThis & { [runtimeStateKey]?: RuntimePoolHost }
+  return scope[runtimeStateKey] ??= {}
+}
+
+function isSharedServerI18n(instance: I18n): boolean {
+  return runtimePoolHost().shared?.has(instance) === true
+}
+
+function markSharedServerI18n(instance: I18n, factory: () => I18n): void {
+  const host = runtimePoolHost()
+  host.shared ??= new WeakMap()
+  host.shared.set(instance, factory)
+}
 
 function isI18nInstance(value: unknown): value is I18n {
   return typeof value === "object"
@@ -187,7 +218,7 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
         onError: error => console.error(`[vitehub] i18n could not read the Workspace ${JSON.stringify(workspace.name)}. The server keeps its translations.`, error),
       })
     : undefined
-  ;(globalThis as typeof globalThis & { [stateKey]?: ServerState })[stateKey] = { options, live, catalogs: new Map() }
+  Reflect.set(globalThis, stateKey, { options, live, catalogs: new Map(), missingCache: new Map() } satisfies ServerState)
   const messagesOf = (locale: string): Messages => live ? live.messages(locale) : options.messages[locale] ?? {}
 
   const catalogs = Object.fromEntries(options.config.locales.map(locale => [locale, async () => ({ messages: messagesOf(locale) })]))
@@ -203,10 +234,42 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
     instance.setMessagesCompiler(compile)
     return instance
   }
+  const noopUnsubscribe = () => {}
+  const noopOn = () => noopUnsubscribe
+  const noopRemoveListener = () => {}
+  let poolRevision = live ? live.revision : "build"
+  const sharedInstances = new Map<string, I18n>()
+  const getShared = (locale: string): I18n => {
+    const rev = live ? live.revision : "build"
+    if (rev !== poolRevision) {
+      sharedInstances.clear()
+      poolRevision = rev
+    }
+    let instance = sharedInstances.get(locale)
+    if (!instance) {
+      instance = create(locale)
+      instance.on = noopOn
+      instance.removeListener = noopRemoveListener
+      markSharedServerI18n(instance, () => create(locale))
+      sharedInstances.set(locale, instance)
+    }
+    return instance
+  }
+
+  runtimePoolHost().forkShared = (target) => {
+    const current = options.current()
+    const reqState = current && typeof current === "object" ? requestStates.get(current) : undefined
+    const forked = create(reqState?.locale ?? target.locale)
+    if (reqState && reqState.instance === target) {
+      reqState.instance = forked
+      if (reqState.context) reqState.context[eventKey] = forked
+    }
+    return forked
+  }
 
   nitroApp.hooks.hook("request", (event) => {
     const locale = resolveRequestLocale(requestHeaders(event), options.config)
-    const state: RequestI18nState = { context: event.context, create, locale, used: false }
+    const state: RequestI18nState = { context: event.context, create: getShared, locale, used: false }
     const originalReq = event.req
     setLocaleHeader(event, locale)
     if (originalReq && typeof originalReq === "object") requestStates.set(originalReq, state)
@@ -216,7 +279,13 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
     const revision = live.revision
     return live.refresh().then(() => {
       if (live.revision !== revision && state.instance) {
-        state.instance.loadAndActivate({ locale: state.instance.locale, messages: messagesOf(state.instance.locale) })
+        if (isSharedServerI18n(state.instance)) {
+          state.instance = getShared(state.instance.locale)
+          if (state.context) state.context[eventKey] = state.instance
+        }
+        else {
+          state.instance.loadAndActivate({ locale: state.instance.locale, messages: messagesOf(state.instance.locale) })
+        }
       }
     })
   })
@@ -443,10 +512,29 @@ export function useTranslations(): Translations {
       })
     },
     missing: (locale, options) => withLocale(locale, async (entry) => {
-      const { published, draft } = await drafts([entry])
-      const records = { ...published[entry], ...draft[entry] }
-      const previous = findPreviousTranslations(sources, records)
-      const ids = Object.keys(sources).filter(id => !(id in records)).sort()
+      const workspace = writable(state)
+      const [publishedHead, draftHead] = await Promise.all([
+        workspace.history.head({ ref: publishedRef }).then(workspaceData),
+        workspace.history.head({ ref: draftRef }).then(workspaceData),
+      ])
+      const cacheKey = `${publishedHead?.id ?? ""}\0${draftHead?.id ?? ""}\0${entry}`
+      let cached = state.missingCache.get(cacheKey)
+      if (!cached) {
+        const [published, draft] = await Promise.all([
+          recordsAtHead(workspace, publishedHead, [entry]),
+          recordsAtHead(workspace, draftHead, [entry]),
+        ])
+        const visible = (records: TranslationRecords | undefined): TranslationRecords => records
+          ? Object.fromEntries(Object.entries(records).filter(([, record]) => isVisible(record)))
+          : {}
+        const records = { ...visible(published[entry]), ...visible(draft[entry]) }
+        const previous = findPreviousTranslations(sources, records)
+        const missingIds = Object.keys(sources).filter(id => !Object.hasOwn(records, id)).sort()
+        cached = { missingIds, previous }
+        if (state.missingCache.size >= MAX_MISSING_CACHE_ENTRIES) state.missingCache.clear()
+        state.missingCache.set(cacheKey, cached)
+      }
+      const { missingIds: ids, previous } = cached
       const cursor = options?.cursor
       const after = cursor === undefined ? 0 : ids.findIndex(id => id > cursor)
       const start = after === -1 ? ids.length : after

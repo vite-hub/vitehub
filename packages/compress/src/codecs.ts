@@ -7,12 +7,18 @@
  */
 import type { Encoding } from "./types.ts"
 
+/** Options controlling how a codec transforms a stream. */
+export interface CodecStreamOptions {
+  /** Whether to flush each written chunk immediately for live streaming bodies. Defaults to `true`. */
+  flush?: boolean
+}
+
 /** Writes one content encoding, either in one shot or as a transform stream. */
 export interface Codec {
   /** Whether `stream()` flushes each written chunk immediately for live streaming bodies. */
   readonly canFlush: boolean
   encode(bytes: Uint8Array<ArrayBuffer>, level?: number): Promise<Uint8Array<ArrayBuffer>>
-  stream(level?: number): {
+  stream(level?: number, options?: CodecStreamOptions): {
     readable: ReadableStream<Uint8Array>
     writable: WritableStream<Uint8Array<ArrayBuffer>>
   }

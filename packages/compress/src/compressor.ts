@@ -174,7 +174,7 @@ export function createCompressorInternal(
       }
       let transform: ReturnType<Codec["stream"]>
       try {
-        transform = selected.codec.stream(level[selected.encoding])
+        transform = selected.codec.stream(level[selected.encoding], { flush: settled.kind === "live" })
       }
       catch {
         if (mustEncode) return notAcceptable(settled.stream)
@@ -359,6 +359,8 @@ function replay(
 }
 
 function concat(chunks: Chunk[], size: number): Chunk {
+  if (chunks.length === 0) return new Uint8Array(0)
+  if (chunks.length === 1) return chunks[0]!
   const bytes = new Uint8Array(size)
   let offset = 0
   for (const chunk of chunks) {

@@ -1067,4 +1067,63 @@ describe("live catalog runtime status", () => {
     await live.refresh()
     expect(live.status()).toMatchObject({ source: "workspace", revision: first.id, lastErrorCode: null })
   })
+
+  it("isolates setLocale() copy-on-write across concurrent SSR requests sharing pooled instances", async () => {
+    const { request } = setup()
+    const started = deferred()
+    const release = deferred()
+
+    const first = request(async () => {
+      const before = getI18n()
+      expect(translate(deploy)).toBe("Deploy your agent")
+      started.resolve()
+      await release.promise
+      const [error, next] = await setLocale("es")
+      expect(error).toBeUndefined()
+      expect(next).toBe("es")
+      expect(getI18n()).not.toBe(before)
+      return translate(deploy)
+    }, "en")
+
+    const second = request(async () => {
+      await started.promise
+      const shared = getI18n()
+      release.resolve()
+      await first
+      expect(getI18n()).toBe(shared)
+      return translate(deploy)
+    }, "en")
+
+    expect(await Promise.all([first, second])).toEqual(["Despliega tu agente", "Deploy your agent"])
+    expect(await request(() => translate(deploy), "en")).toBe("Deploy your agent")
+  })
+
+  it("caches lineage across paginated missing() calls at the same revisions and invalidates after save()", async () => {
+    const store = memoryWorkspace()
+    const sources: SourceMessages = {}
+    for (let index = 0; index < 6; index++) {
+      const message = `Action item number ${index}`
+      sources[messageId(message)] = { message, hash: messageSegment(message).hash, origins: [`app.ts:${index + 1}`] }
+    }
+    await publishRecords(store, {
+      [recordPath("es", messageSegment("Action item number 0 old").hash)]: JSON.stringify(record("Action item number 0 old", "Elemento 0")),
+    })
+    const openSpy = vi.spyOn(store.raw.history, "open")
+    installWorkspaceServer(store, { workspace: { sources } })
+    const translations = useTranslations()
+
+    const [, page1] = await translations.missing("es", { limit: 2 })
+    expect(page1?.items).toHaveLength(2)
+    expect(page1?.cursor).toBeTruthy()
+    const opensAfterPage1 = openSpy.mock.calls.length
+
+    const [, page2] = await translations.missing("es", { limit: 2, cursor: page1!.cursor! })
+    expect(page2?.items).toHaveLength(2)
+    expect(openSpy.mock.calls.length).toBe(opensAfterPage1)
+
+    await translations.save({ locale: "es", source: page1!.items[0]!.source, translation: "Elemento guardado" })
+    const [, afterSave] = await translations.missing("es", { limit: 10 })
+    expect(afterSave?.total).toBe(5)
+    expect(openSpy.mock.calls.length).toBeGreaterThan(opensAfterPage1)
+  })
 })

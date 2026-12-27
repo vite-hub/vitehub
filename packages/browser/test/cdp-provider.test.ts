@@ -54,23 +54,51 @@ function stubSocket() {
 }
 
 describe("cdpBrowser", () => {
-  it("uses the HTTPS proxy authority and query for the browser socket", async () => {
+  it("uses the HTTPS proxy authority and query for the browser socket and reuses it across sessions", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const { commands, sockets } = stubSocket()
     const fetch = vi.fn(async () => Response.json({ webSocketDebuggerUrl: "ws://localhost:9222/devtools/browser/abc" }))
     vi.stubGlobal("fetch", fetch)
-    const session = await cdpBrowser({ url: "https://chromium.example?token=fixture" }).open()
+    const driver = cdpBrowser({ url: "https://chromium.example?token=fixture" })
+    const session = await driver.open()
     expect(fetch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ href: "https://chromium.example/json/version?token=fixture" }), { signal: expect.any(AbortSignal) })
     expect(session.connection.endpoint).toBe("wss://chromium.example/devtools/browser/abc?token=fixture")
     expect(session.connection.preferredTargetId).toBe("target-1")
     await session.close()
     await session.close()
+    expect(sockets).toHaveLength(1)
+    expect(sockets[0]?.readyState).toBe(1)
+
+    const second = await driver.open()
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(sockets).toHaveLength(1)
+    await second.close()
+
+    await vi.advanceTimersByTimeAsync(5_000)
     expect(sockets[0]?.readyState).toBe(3)
     expect(commands).toEqual([
       { method: "Target.createBrowserContext", params: { disposeOnDetach: true } },
       { method: "Target.createTarget", params: { browserContextId: "context-1", url: "about:blank" } },
-      { method: "Target.getBrowserContexts", params: {} },
+      { method: "Target.disposeBrowserContext", params: { browserContextId: "context-1" } },
+      { method: "Target.createBrowserContext", params: { disposeOnDetach: true } },
+      { method: "Target.createTarget", params: { browserContextId: "context-1", url: "about:blank" } },
       { method: "Target.disposeBrowserContext", params: { browserContextId: "context-1" } },
     ])
+  })
+
+  it("auto-reconnects after an unexpected browser WebSocket disconnect", async () => {
+    const { sockets } = stubSocket()
+    const driver = cdpBrowser({ url: "wss://chromium.example?token=fixture" })
+    const first = await driver.open()
+    await first.close()
+    expect(sockets).toHaveLength(1)
+
+    sockets[0]!.close()
+
+    const second = await driver.open()
+    expect(sockets).toHaveLength(2)
+    expect(sockets[1]?.readyState).toBe(1)
+    await second.close()
   })
 
   it("connects by IP address when Chromium refuses the host name of the URL", async () => {
@@ -149,8 +177,10 @@ describe("cdpBrowser", () => {
     await vi.advanceTimersByTimeAsync(30_000)
     await closing
     await session.close()
-    expect(sockets[0]?.readyState).toBe(3)
+    expect(sockets[0]?.readyState).toBe(1)
     expect(dispose).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(sockets[0]?.readyState).toBe(3)
   })
 
   it("names the fix for an invalid URL without exposing the URL", () => {

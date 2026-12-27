@@ -26,6 +26,8 @@ interface I18nState {
   scope?: () => I18n | undefined
   appScope?: () => I18n | undefined
   selections?: WeakMap<I18n, symbol>
+  shared?: WeakMap<I18n, () => I18n>
+  forkShared?: (target: I18n) => I18n | undefined
   track?: () => void
 }
 
@@ -72,13 +74,29 @@ export function getI18n(): I18n {
   return current.app
 }
 
+const proxyMethods = new Map<PropertyKey, (...args: unknown[]) => unknown>()
+
+function ambientMethod(key: PropertyKey): (...args: unknown[]) => unknown {
+  let fn = proxyMethods.get(key)
+  if (!fn) {
+    fn = (...args: unknown[]) => {
+      const target = getI18n()
+      const value: unknown = Reflect.get(target, key, target)
+      if (typeof value !== "function") return value
+      return Reflect.apply(value, target, args)
+    }
+    proxyMethods.set(key, fn)
+  }
+  return fn
+}
+
 // SAFETY: Every property read forwards to a real I18n instance.
 export const i18n: I18n = new Proxy({} as I18n, {
   get(_target, key) {
     state().track?.()
     const target = getI18n()
     const value: unknown = Reflect.get(target, key, target)
-    return typeof value === "function" ? value.bind(target) : value
+    return typeof value === "function" ? ambientMethod(key) : value
   },
 })
 
@@ -203,12 +221,15 @@ export async function setLocaleFor(target: I18n, locale: string): Promise<Result
   const locales = config?.locales ?? []
   const match = locales.find(entry => entry.toLowerCase() === locale.toLowerCase())
   if (!config || !match) return [i18nErrorDiagnostics.I18N_UNKNOWN_LOCALE({ locale, locales }), undefined]
+  const shared = current.shared
+  const factory = shared?.get(target)
+  const owned = factory ? (current.forkShared?.(target) ?? factory()) : target
   const selections = current.selections ||= new WeakMap<I18n, symbol>()
   const selection = Symbol()
-  selections.set(target, selection)
+  selections.set(owned, selection)
   const messages = await loadMessages(config, match)
-  if (selections.get(target) !== selection) return [i18nErrorDiagnostics.I18N_LOCALE_SUPERSEDED({ locale: match }), undefined]
-  target.loadAndActivate({ locale: match, messages })
+  if (selections.get(owned) !== selection) return [i18nErrorDiagnostics.I18N_LOCALE_SUPERSEDED({ locale: match }), undefined]
+  owned.loadAndActivate({ locale: match, messages })
   const page = browserDocument()
   if (page) {
     page.cookie = `${config.cookie}=${encodeURIComponent(match)}; Path=/; Max-Age=31536000; SameSite=Lax`
