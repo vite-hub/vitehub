@@ -198,6 +198,41 @@ describe("labeller preset", () => {
     expect(calls).toEqual([["modify", { addLabels: ["Receipts"], currentLabelIds: ["Label_42", "STARRED"], removeLabels: [] }]])
   })
 
+  it("folds label and trash into one modify call when trashEnabled is true", async () => {
+    const calls: unknown[] = []
+    const agent = configured({
+      actions: { Receipts: { archive: true, trash: true } },
+      rules: {
+        bots: { from: "bots@example.test", label: "Work", trash: true },
+        receipts: { subject: "invoice", label: "Receipts" },
+      },
+      trashEnabled: true,
+    })
+    const finish = agent.hooks?.["agent:finish"] as unknown as (event: { message: unknown, result: unknown }) => Promise<void>
+    const inboxMessage = {
+      channel: "gmail",
+      data: { labelIds: ["INBOX", "UNREAD"] },
+      modify: async (input: unknown) => { calls.push(["modify", input]) },
+      trash: async () => { calls.push(["trash"]) },
+    }
+    await finish({ message: inboxMessage, result: { label: "Work", rule: "bots" } })
+    expect(calls).toEqual([["modify", { addLabels: ["Work", "TRASH"], currentLabelIds: ["INBOX", "UNREAD"], removeLabels: ["INBOX"] }]])
+
+    calls.length = 0
+    await finish({ message: inboxMessage, result: { label: "Receipts", rule: "receipts" } })
+    expect(calls).toEqual([["modify", { addLabels: ["Receipts", "TRASH"], currentLabelIds: ["INBOX", "UNREAD"], removeLabels: ["INBOX"] }]])
+
+    calls.length = 0
+    const archivedMessage = {
+      channel: "gmail",
+      data: { labelIds: ["Label_1"] },
+      modify: async (input: unknown) => { calls.push(["modify", input]) },
+      trash: async () => { calls.push(["trash"]) },
+    }
+    await finish({ message: archivedMessage, result: { label: "Work", rule: "bots" } })
+    expect(calls).toEqual([["modify", { addLabels: ["Work", "TRASH"], currentLabelIds: ["Label_1"], removeLabels: [] }]])
+  })
+
   it("offers Jev only the labels with a description", () => {
     const choice = vi.spyOn(ask, "choice")
     configured({
@@ -290,9 +325,47 @@ describe("labeller preset", () => {
       if (request.method === "POST") throw Object.assign(new Error("Too Many Requests"), { status: 429 })
       return { messages: [{ id: "m1" }, { id: "m2" }, { id: "m3" }] }
     }
-    const cleanup = { receipts: { label: "Receipts", olderThan: 30 }, work: { label: "Work", olderThan: 7 } }
-    await expect(cleanupLabeller(configured({ cleanup, client, dryRun: false, trashEnabled: true }), { apply: true })).rejects.toMatchObject({ status: 429 })
-    expect(requests).toEqual(["GET messages", "GET messages", "POST messages/batchModify"])
+    const labels = { R1: {}, R2: {}, R3: {}, R4: {}, R5: {}, R6: {} }
+    const cleanup = {
+      r1: { label: "R1", olderThan: 30 },
+      r2: { label: "R2", olderThan: 30 },
+      r3: { label: "R3", olderThan: 30 },
+      r4: { label: "R4", olderThan: 30 },
+      r5: { label: "R5", olderThan: 30 },
+      r6: { label: "R6", olderThan: 30 },
+    }
+    await expect(cleanupLabeller(configured({ cleanup, client, dryRun: false, labels, trashEnabled: true }), { apply: true })).rejects.toMatchObject({ status: 429 })
+    expect(requests.filter(request => request === "GET messages")).toHaveLength(6)
+    expect(requests.filter(request => request === "POST messages/batchModify").length).toBeLessThanOrEqual(4)
+  })
+
+  it("trashes multiple cleanup rules in parallel with bounded concurrency of 4", async () => {
+    let active = 0
+    let maxActive = 0
+    const client = async (request: { method: string, path: string, query?: Record<string, unknown> }) => {
+      if (request.method === "GET") {
+        const label = /label:"([^"]+)"/.exec(String(request.query?.q))?.[1]
+        return { messages: [{ id: `${label}-1` }, { id: `${label}-2` }, { id: `${label}-3` }] }
+      }
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      await new Promise(resolve => setTimeout(resolve, 25))
+      active -= 1
+      return {}
+    }
+    const labels = { R1: {}, R2: {}, R3: {}, R4: {}, R5: {}, R6: {} }
+    const cleanup = {
+      r1: { label: "R1", olderThan: 30 },
+      r2: { label: "R2", olderThan: 30 },
+      r3: { label: "R3", olderThan: 30 },
+      r4: { label: "R4", olderThan: 30 },
+      r5: { label: "R5", olderThan: 30 },
+      r6: { label: "R6", olderThan: 30 },
+    }
+    const result = await cleanupLabeller(configured({ cleanup, client, dryRun: false, labels, trashEnabled: true }), { apply: true })
+    expect(maxActive).toBe(4)
+    expect(result.rules.map(rule => rule.rule)).toEqual(["r1", "r2", "r3", "r4", "r5", "r6"])
+    expect(result.rules.every(rule => rule.trashedIds.length === 3)).toBe(true)
   })
 
   it("queries cleanup rules concurrently with a minimal fields projection", async () => {

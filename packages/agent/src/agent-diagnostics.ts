@@ -21,11 +21,6 @@ const agentDiagnosticHandles = /*#__PURE__*/ defineDiagnostics({
   codes: {
     AGENT_R0905: withFix("Run the Codex Driver with driver.credentials on Linux or macOS, or remove driver.credentials and sign in to Codex on this host."),
     AGENT_R0906: withFix("Remove CODEX_HOME from driver.env and from the Driver gateway environment, or remove driver.credentials."),
-    AGENT_R0893: withFix("Set VITEHUB_AGENT_STATE_URL to a durable libSQL URL, or set agent.providers.state in vitehub()."),
-    AGENT_R0894: withFix("Set VITEHUB_AGENT_STATE_URL to a remote libSQL URL, such as a Turso URL. The filesystem of this host is not durable."),
-    AGENT_R0895: withFix("Export the result of defineAgent() as the default export of the Agent file, then build again."),
-    AGENT_R0896: withFix("Check the Discord bot token and the Discord Channel options of the Agent. The listener logs the failure and tries again, so a short Discord outage needs no change."),
-    AGENT_R0897: withFix("Pass --port to the Deno Provider Output as a whole number from 0 to 65535."),
     AGENT_R0014: withFix("Add access() to defineAgent({ capabilities }) and let the Agent run it. Do not call its prepare() hook yourself."),
     AGENT_R0015: withFix("Pass an options object to access(), such as access({ workspace: { ... } }) or access({ chat: { ... } })."),
     AGENT_R0016: withFix("Pass chat, workspace, or both to access()."),
@@ -454,8 +449,6 @@ const agentDiagnosticHandles = /*#__PURE__*/ defineDiagnostics({
     AGENT_R0836: channelStateFailureWithCause,
     AGENT_R0837: withFix("Make the history iterator of the Channel adapter return { done, value } results."),
     AGENT_R0839: withFix("Use a Chat adapter that handles webhooks for this Channel, or use its polling or gateway route."),
-    AGENT_R0840: withFix("Set the Channel route to true or to an object of chat route options, or remove route."),
-    AGENT_R0841: withFix("Set route on only one Channel of the Agent, or create one chat route per Channel."),
     AGENT_R0843: channelStateUnavailable,
     AGENT_R0844: withFix("Open the Agent Invocation in the Console or run vitehub agent invocations to read why the Agent Workflow failed, then send the message again."),
     AGENT_R0845: withFix("Update the chat package (Chat SDK) to a version whose Chat has initialize(), or use a webhook route for this Channel."),
@@ -910,10 +903,6 @@ const agentDiagnosticHandles = /*#__PURE__*/ defineDiagnostics({
       why: ({ name }: { name: "pg" | "postgres" }) => `[vitehub] The Agent Invocation journal is in the Postgres default Database, but the project cannot load its driver "${name}".`,
       fix: "Run the command in the app directory, where the app installed its Postgres driver. Or pass --url with the app URL.",
     },
-    AGENT_INVOCATIONS_POSTGRES_DRIVER_UNSUPPORTED: {
-      why: ({ database }: { database: string }) => `[vitehub] The Postgres Database "${database}" uses a client that the Agent Invocation journal cannot use. The journal runs on postgres.js, a node-postgres Pool, and PGlite.`,
-      fix: "Run the Database on the default postgres.js driver, `driver: \"node-postgres\"`, or `driver: \"pglite\"`, or keep Agent Invocations in another Database.",
-    },
     AGENT_INVOCATION_ID_AMBIGUOUS: {
       why: "The ID matches multiple Agent invocation journals. Cancel through the intended Agent's invocations.cancel(id).",
       fix: "Cancel the Invocation through the Agent that owns it, with `invocations.cancel(id)` of that Agent.",
@@ -1088,10 +1077,6 @@ const agentDiagnosticHandles = /*#__PURE__*/ defineDiagnostics({
       why: ({ database }: { database: string }) => `[vitehub] Agent State cannot use the "${database}" Database because it does not run on Postgres. Agent State in a Database needs Postgres.`,
       fix: "Set `dialect: \"postgresql\"` in the Database Definition, or keep Agent State in libSQL with VITEHUB_AGENT_STATE_URL.",
     },
-    AGENT_STATE_FILE_URL_UNSUPPORTED: {
-      why: ({ url }: { url: string }) => `[vitehub] Agent State cannot open the file: URL ${url} in workerd, which has no file system. Nitro's \`miniflare\` dev runner and Cloudflare Workers run in workerd.`,
-      fix: "Set agent.providers.state.url to a libSQL server URL, such as a Turso URL. If VITEHUB_AGENT_STATE_URL is supplied to the Worker, change or remove that override. To keep using the local file, run `vite dev` on a Node dev runner.",
-    },
     AGENT_STATE_LOCK_EXPIRED: {
       why: ({ key }: { key: string }) => `[vitehub] Channel State lock "${key}" expired before its writes were committed.`,
       fix: "The webhook delivery retries by itself. If it repeats, make the trigger work that holds the Channel State lock shorter than its `ttlMs`.",
@@ -1174,36 +1159,6 @@ const agentDiagnosticHandles = /*#__PURE__*/ defineDiagnostics({
     AGENT_CHANNEL_STATE_QUEUE_UNSUPPORTED: {
       why: ({ channel, action }: { channel: string, action: "cancel queued tasks" | "queue tasks" | "queue triggers" }) => `[vitehub] Channel "${channel}" State cannot ${action}. Use durable SQLite, libSQL, or Postgres Agent State.`,
       fix: "Give the Agent durable SQLite, libSQL, or Postgres Agent State, for example a libSQL database in VITEHUB_AGENT_STATE_URL. On Cloudflare, set the State `url` to a remote libSQL database.",
-    },
-    AGENT_CHANNEL_TASK_AGENT_AMBIGUOUS: {
-      why: ({ channel, agents }: { channel: string, agents: string }) => `[vitehub] Channel "${channel}" is served by more than one Agent (${agents}). Give the Channel one Agent.`,
-      fix: "Use the Channel that the message names in one Agent only.",
-    },
-    AGENT_CHANNEL_TASK_DELAY_INVALID: {
-      why: "[vitehub] enqueueChannelTask() delayMs must be a non-negative integer.",
-      fix: "Pass `delayMs` to `enqueueChannelTask()` as a whole number of milliseconds, 0 or more.",
-    },
-    AGENT_CHANNEL_TASK_KEY_INVALID: {
-      why: ({ method }: { method: "cancelChannelTask" | "enqueueChannelTask" }) => method === "enqueueChannelTask"
-        ? "[vitehub] enqueueChannelTask() key must be a non-empty string."
-        : "[vitehub] cancelChannelTask() needs the non-empty key that the task was enqueued with.",
-      fix: "Pass `key` as a non-empty string, and pass `cancelChannelTask()` the key that `enqueueChannelTask()` used.",
-    },
-    AGENT_CHANNEL_TASK_NAME_MISSING: {
-      why: ({ method, target }: { method: "cancelChannelTask" | "enqueueChannelTask" | "sendChannelTrigger", target: "task" | "trigger" }) => `[vitehub] ${method}() needs a non-empty Channel name and ${target} name.`,
-      fix: "Pass a non-empty Channel name and a non-empty task or trigger name to the function that the message names.",
-    },
-    AGENT_CHANNEL_TASK_NOT_BEFORE_INVALID: {
-      why: "[vitehub] enqueueChannelTask() notBefore must be a valid Date or a finite timestamp.",
-      fix: "Pass `notBefore` to `enqueueChannelTask()` as a valid `Date` or a timestamp in milliseconds.",
-    },
-    AGENT_CHANNEL_TASK_QUEUE_MISSING: {
-      why: ({ channel }: { channel: string }) => `[vitehub] Channel "${channel}" has no running webhook queue. Channel tasks need a declared Channel webhook and durable SQLite or libSQL Agent State in the same persistent Node server. Standalone serverless Schedule and API entries are not supported.`,
-      fix: "Declare a webhook for the Channel, give the Agent SQLite or libSQL Agent State, and call the function from the persistent Node server that hosts the webhook.",
-    },
-    AGENT_CHANNEL_TASK_START_CONFLICT: {
-      why: "[vitehub] enqueueChannelTask() takes notBefore or delayMs, not both.",
-      fix: "Pass `notBefore` or `delayMs` to `enqueueChannelTask()`, not both.",
     },
     AGENT_CHANNEL_TASK_TRIGGER_AMBIGUOUS: {
       why: ({ channel, task, triggers }: { channel: string, task: string, triggers: string }) => `[vitehub] More than one trigger of Channel "${channel}" declares task "${task}" (${triggers}). Pass the trigger option.`,

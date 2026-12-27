@@ -1,4 +1,4 @@
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { isWorkersRuntime } from "./workers-runtime.ts"
 
 let warnedLocalDefault = false

@@ -1,6 +1,12 @@
 import "./channel-extensions.ts"
 export { untrackedChannelWebhook } from "./internal/channel-delivery.ts"
-export { messageChannelReplyBody, messageChannelDeliveredReplyBody } from "./internal/message-channel-delivery-body.ts"
+export {
+  channelHasCustomTitleEffect,
+  messageChannelDeliveredReplyBody,
+  messageChannelReplyBody,
+  messageChannelSupportsTitleEffect,
+  messageChannelTitleSupportContextKey,
+} from "./internal/channel-delivery-support.ts"
 export { matchesGitHubPullRequestFilter } from './internal/github-pull-request-filter.ts'
 export { channelMessageContextKey } from "./internal/channel-delivery-handlers.ts"
 import { createHash } from "node:crypto"
@@ -33,8 +39,7 @@ import { parseDuration } from "@vite-hub/runtime"
 import { assertWebhookRegistrationNames, channelAdapter, type AgentChannelOptions } from "./channels/channel-adapter.ts"
 import { agentForgeChannel } from "./channels/forge-channels.ts"
 import { agentGmailChannel } from "./channels/gmail.ts"
-import { customTitleEffectChannels } from "./channels/message-delivery.ts"
-export { channelHasCustomTitleEffect, messageChannelSupportsTitleEffect } from "./channels/message-delivery.ts"
+import { customTitleEffectChannels } from "./internal/channel-delivery-support.ts"
 export { channelAdapter, defineChannelTrigger } from "./channels/channel-adapter.ts"
 export type { AgentChannelOptions } from "./channels/channel-adapter.ts"
 export { githubPullRequestTrigger, pullRequest } from "./channels/github-options.ts"
@@ -80,8 +85,6 @@ export type {
   SyncGmailChannelOptions,
   SyncGmailChannelResult,
 } from "./channels/gmail.ts"
-
-export const messageChannelTitleSupportContextKey = "channel.delivery.supportsTitle"
 
 export {
   deliveryArtifactAttachments,
