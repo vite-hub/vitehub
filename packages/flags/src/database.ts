@@ -77,7 +77,6 @@ export interface StoredFlagRule {
 export interface FlagsSnapshot {
   rules: Map<string, unknown>
   choices: Map<string, unknown>
-  rawRules?: Map<string, string>
 }
 
 /** The storage of Flags. Each method throws the Database error. */
@@ -121,11 +120,9 @@ export function createDrizzleFlagsStore(database: FlagsDatabase | (() => FlagsDa
       const rows = userId === null
         ? await ruleRows
         : await ruleRows.unionAll(db.select({ kind: sql<string>`'choice'`.as("kind"), name: choices.flag, value: choices.value }).from(choices).where(eq(choices.userId, userId)))
-      const rawRules = new Map<string, string>()
-      const snapshot: FlagsSnapshot = { rules: new Map(), choices: new Map(), rawRules }
+      const snapshot: FlagsSnapshot = { rules: new Map(), choices: new Map() }
       for (const row of rows) {
         if (row.kind === "rule") {
-          rawRules.set(row.name, row.value)
           snapshot.rules.set(row.name, parseCachedFlagRuleJson(row.value).raw)
         }
         else {

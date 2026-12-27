@@ -249,10 +249,12 @@ describe("SMTP Email driver", () => {
 
   it("closes the pooled transport when aborted mid-batch", async () => {
     const controller = new AbortController()
-    sendMail.mockImplementation(async () => {
+    sendMail.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      close.mockImplementationOnce((options) => {
+        if (options?.force) reject(new Error("socket closed"))
+      })
       controller.abort()
-      throw Object.assign(new Error("socket closed"), { code: "ESOCKET" })
-    })
+    }))
     const driver = smtp({ host: "smtp.example.com" })
     const result = await driver.sendBatch!([message, message, message], { ...context, signal: controller.signal })
 

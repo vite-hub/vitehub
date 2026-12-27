@@ -9,7 +9,7 @@ import { registerViteHubUserData } from "@vite-hub/internal/runtime/user-data"
 import { createDrizzleFlagsStore, flagsTableNames } from "./database.ts"
 import { isFlagsDefinition } from "./define.ts"
 import { flagsErrors } from "./errors.ts"
-import { evaluateFlag, evaluateFlagValue, isFlagValue, parseCachedFlagRuleJson, parseFlagRule, readUserRoles } from "./evaluate.ts"
+import { evaluateFlag, evaluateFlagValue, isFlagValue, parseFlagRule, readUserRoles } from "./evaluate.ts"
 
 import type { Result } from "@vite-hub/runtime"
 import type { FlagsDatabase, FlagsSnapshot, FlagsStore } from "./database.ts"
@@ -147,10 +147,8 @@ function evaluateAll(installed: InstalledFlags, state: RequestState, publicOnly 
   }
   const values: Record<string, boolean | string> = {}
   const roles = readUserRoles(state.user)
-  const rawRules = state.snapshot.rawRules
   for (const [name, flag] of Object.entries(installed.flags)) {
     if (publicOnly && flag.public !== true) continue
-    const rawRule = rawRules?.get(name)
     values[name] = evaluateFlagValue(
       name,
       flag,
@@ -158,7 +156,6 @@ function evaluateAll(installed: InstalledFlags, state: RequestState, publicOnly 
       state.snapshot.choices.get(name),
       state.user,
       roles,
-      rawRule !== undefined ? parseCachedFlagRuleJson(rawRule) : undefined,
     )
   }
   if (state.installed !== installed) {
@@ -310,8 +307,7 @@ export async function explainFlag(name: string, user: FlagUser | null): Promise<
   if (!flag) return [flagsErrors.FLAGS_UNKNOWN({ flag: name }), undefined]
   return await withStore(async (store) => {
     const snapshot = await store.read(user?.id ?? null)
-    const rawRule = snapshot.rawRules?.get(name)
-    return evaluateFlag(name, flag, snapshot.rules.get(name), snapshot.choices.get(name), user, rawRule !== undefined ? { compiled: parseCachedFlagRuleJson(rawRule) } : undefined)
+    return evaluateFlag(name, flag, snapshot.rules.get(name), snapshot.choices.get(name), user)
   })
 }
 

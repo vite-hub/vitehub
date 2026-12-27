@@ -222,7 +222,8 @@ export default function smtpEmailDriver(options: SmtpEmailDriverOptions): EmailD
           const closeTransport = () => {
             if (closed) return
             closed = true
-            transport.close()
+            if (context.signal?.aborted) transport.close({ force: true })
+            else transport.close()
           }
           context.signal?.addEventListener("abort", closeTransport, { once: true })
           try {

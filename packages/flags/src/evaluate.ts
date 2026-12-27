@@ -121,12 +121,12 @@ function defaultValue(flag: AnyFlag, context: FlagContext): boolean | string {
   return typeof flag.default === "function" ? flag.default(context) : flag.default
 }
 
-function resolveCompiledRule(flag: AnyFlag, storedRule: unknown, compiled?: CompiledFlagRule): {
+function resolveCompiledRule(flag: AnyFlag, storedRule: unknown): {
   rule: FlagRule | undefined
   usersSet: ReadonlySet<string> | undefined
   rolesSet: ReadonlySet<string> | undefined
 } {
-  const entry = compiled ?? (typeof storedRule === "object" && storedRule !== null ? compiledRulesByRaw.get(storedRule) : undefined)
+  const entry = typeof storedRule === "object" && storedRule !== null ? compiledRulesByRaw.get(storedRule) : undefined
   if (entry) {
     if (!entry.rule || !isFlagValue(flag, entry.rule.value)) return { rule: undefined, usersSet: undefined, rolesSet: undefined }
     return { rule: entry.rule, usersSet: entry.usersSet, rolesSet: entry.rolesSet }
@@ -142,9 +142,8 @@ export function evaluateFlagValue(
   storedChoice: unknown,
   user: FlagUser | null,
   roles?: readonly string[],
-  compiled?: CompiledFlagRule,
 ): boolean | string {
-  const { rule, usersSet, rolesSet } = resolveCompiledRule(flag, storedRule, compiled)
+  const { rule, usersSet, rolesSet } = resolveCompiledRule(flag, storedRule)
   if (rule && !hasConditions(rule)) return rule.value
   const choice = flag.userChoice && user && isFlagValue(flag, storedChoice) ? storedChoice : undefined
   if (choice !== undefined) return choice
@@ -159,14 +158,13 @@ export function evaluateFlag(
   storedRule: unknown,
   storedChoice: unknown,
   user: FlagUser | null,
-  options?: { compiled?: CompiledFlagRule, roles?: readonly string[] },
 ): FlagExplanation {
-  const { rule, usersSet, rolesSet } = resolveCompiledRule(flag, storedRule, options?.compiled)
+  const { rule, usersSet, rolesSet } = resolveCompiledRule(flag, storedRule)
   const choice = flag.userChoice && user && isFlagValue(flag, storedChoice) ? storedChoice : undefined
   const base = { flag: name, rule: rule ? structuredClone(rule) : null, choice: choice ?? null }
   if (rule && !hasConditions(rule)) return { ...base, value: rule.value, source: "everyone" }
   if (choice !== undefined) return { ...base, value: choice, source: "choice" }
-  const condition = rule && matchedCondition(name, rule, user, options?.roles, usersSet, rolesSet)
+  const condition = rule && matchedCondition(name, rule, user, undefined, usersSet, rolesSet)
   if (rule && condition) return { ...base, value: rule.value, source: condition }
   return { ...base, value: defaultValue(flag, { user }), source: "default" }
 }
