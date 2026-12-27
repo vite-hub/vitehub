@@ -675,9 +675,10 @@ async function providerLaunchFailure(
   catch {
     return
   }
-  const stderr = typeof diagnostic.stderr === "string"
+  const redactedStderr = typeof diagnostic.stderr === "string"
     ? redactProviderDiagnostic(diagnostic.stderr, environment, secretEnvironmentKeys, additionalSecrets).trim()
     : undefined
+  const stderr = redactedStderr?.slice(-16_384).toWellFormed()
   const requestId = `provider-${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`
   return new ViteHubError("PROVIDER_LAUNCH_FAILED", "[vitehub] Provider launch command failed.", {
     cause,
@@ -688,7 +689,7 @@ async function providerLaunchFailure(
       ...(typeof diagnostic.spawnError === "string" ? { spawnError: redactProviderDiagnostic(diagnostic.spawnError, environment, secretEnvironmentKeys, additionalSecrets) } : {}),
       ...(stderr ? { stderr } : {}),
       ...(typeof diagnostic.stderrBytes === "number" ? { stderrBytes: diagnostic.stderrBytes } : {}),
-      ...(diagnostic.stderrTruncated === true ? { stderrTruncated: true } : {}),
+      ...(diagnostic.stderrTruncated === true || stderr?.length !== redactedStderr?.length ? { stderrTruncated: true } : {}),
     },
     requestId,
   })
