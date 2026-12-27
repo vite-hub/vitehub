@@ -396,7 +396,7 @@ function replay(
 function concat(chunks: Chunk[], size: number): Chunk {
   if (chunks.length === 0) return EMPTY
   const [first] = chunks
-  if (chunks.length === 1 && first) return first
+  if (chunks.length === 1 && first) return new Uint8Array(first)
   const bytes = new Uint8Array(size)
   let offset = 0
   for (const chunk of chunks) {

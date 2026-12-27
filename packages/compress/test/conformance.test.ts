@@ -1,9 +1,10 @@
 import * as zlib from "node:zlib"
 import { describe, expect, it, vi } from "vitest"
 
-import { createWebCodecs } from "../src/codecs.ts"
+import { BODY_TAG, createWebCodecs } from "../src/codecs.ts"
 import { createZlibCodecs } from "../src/codecs.node.ts"
 import { createCompressorInternal } from "../src/compressor.ts"
+import { bodyTag } from "../src/etag.ts"
 import { createCompressor as createWebCompressor } from "../src/index.ts"
 import { createCompressor as createNodeCompressor } from "../src/index.node.ts"
 import type { CompressorOptions } from "../src/types.ts"
@@ -63,6 +64,25 @@ function answer(compressor: Pick<Compressor, "respond">, accept: Record<string, 
 function decide(compressor: Pick<Compressor, "respondWithDecision">, accept: Record<string, string>, body: ResponseBody = text, headers: ResponseHeaders = html) {
   return compressor.respondWithDecision(request(accept), new Response(body, { headers }))
 }
+
+it("keeps a single chunk stable while Web Crypto computes its ETag", async () => {
+  const chunk = new TextEncoder().encode("original")
+  const compressor = createCompressorInternal({
+    [BODY_TAG](bytes) {
+      const tag = bodyTag(bytes)
+      chunk.fill(0)
+      return tag
+    },
+  }, {})
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(chunk)
+      controller.close()
+    },
+  })
+  const response = await answer(compressor, {}, body)
+  expect(response.headers.get("etag")).toBe(await bodyTag(await response.bytes()))
+})
 
 const webBest = createWebCodecs().zstd ? "zstd" : createWebCodecs().br ? "br" : "gzip"
 
