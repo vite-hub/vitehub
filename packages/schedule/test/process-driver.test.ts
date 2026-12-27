@@ -8,6 +8,8 @@ import { createHostedKVStorage } from "../../kv/src/runtime/hosted-storage.ts"
 import { defineSchedule } from "../src/definition.ts"
 import { createProcessWakeDriver } from "../src/internal/process-wake-runtime.ts"
 import { readScheduleConsoleRecords } from "../src/runtime/console.ts"
+import { isScheduleDue } from "../src/runtime/due.ts"
+import { toRunId } from "../src/runtime/execute.ts"
 import { installProcessScheduleRuntime } from "../src/runtime/process.ts"
 import { resetScheduleRuntime } from "../src/runtime/state.ts"
 import { createKVScheduleRunStore, createMemoryScheduleRunStore } from "../src/runtime/store.ts"
@@ -263,9 +265,68 @@ describe("Process Schedule Runtime", () => {
     }
 
     const recoveryCalls = getMany.mock.calls.filter(([ids]) => ids.length > 0 && ids.every(id => id.includes("/schedule-runs/")))
-    expect(recoveryCalls.map(([ids]) => ids.length)).toEqual([16, 16, 16, 12, 16, 16, 16, 12])
+    const newestCalls = getMany.mock.calls.filter(([ids]) => ids.length > 0 && ids.every(id => id.includes("/newest-run/")))
+    expect(recoveryCalls.map(([ids]) => ids.length)).toEqual([16, 16, 16, 12, 16, 16, 16, 12, 1])
+    expect(newestCalls.map(([ids]) => ids.length)).toEqual([2])
     expect(new Set(recoveryCalls.flatMap(([ids]) => ids)).size).toBe(120)
     expect(keys).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { catchUp: "72h" as const, cron: "30 2 * * *", now: "2026-03-30T06:00:00.000Z", timeZone: "Europe/Madrid" },
+    { catchUp: "72h" as const, cron: "30 2 * * *", now: "2026-10-26T06:00:00.000Z", timeZone: "Europe/Madrid" },
+    { catchUp: "8h" as const, cron: "30 * * * *", now: "2026-10-25T05:00:00.000Z", timeZone: "Europe/Madrid" },
+    { catchUp: "72h" as const, cron: "30 2 * * *", now: "2026-03-09T12:00:00.000Z", timeZone: "America/New_York" },
+    { catchUp: "72h" as const, cron: "30 1 * * *", now: "2026-11-02T12:00:00.000Z", timeZone: "America/New_York" },
+  ])("matches minute-by-minute isScheduleDue oracle across DST transitions ($cron $timeZone)", async ({ catchUp, cron, now, timeZone }) => {
+    const currentMs = Date.parse(now)
+    const hours = Number(catchUp.slice(0, -1))
+    const catchUpMs = hours * 60 * 60_000
+    const startMs = currentMs - catchUpMs
+    const cronRecord = { cron, id: "dst", timeZone }
+    const expectedPast: string[] = []
+    for (let minute = startMs; minute < currentMs; minute += 60_000) {
+      const candidate = new Date(minute)
+      if (isScheduleDue(cronRecord, candidate)) expectedPast.push(candidate.toISOString())
+    }
+    const expectedAll = [...expectedPast, ...(isScheduleDue(cronRecord, new Date(currentMs)) ? [new Date(currentMs).toISOString()] : [])]
+
+    const driverWakes: string[] = []
+    const driver = createProcessWakeDriver({ catchUp, now: () => new Date(currentMs) }, {
+      latestScheduledAtBatch: async () => [new Date(startMs - 60_000)],
+      reportError: vi.fn(),
+      wake: async (input) => { driverWakes.push(input.scheduledAt.toISOString()) },
+    })
+    await driver.reconcile([cronRecord])
+    await vi.waitFor(() => expect(driverWakes).toHaveLength(expectedAll.length))
+    await driver.close()
+    expect(driverWakes).toEqual(expectedAll)
+
+    const store = createMemoryScheduleRunStore()
+    for (const iso of expectedPast) {
+      const scheduledAt = new Date(iso)
+      await store.createRun({
+        attemptCount: 1,
+        createdAt: scheduledAt,
+        id: toRunId("static", "dst", scheduledAt),
+        scheduleId: "dst",
+        scheduledAt,
+        status: "running",
+        target: "dst",
+        updatedAt: scheduledAt,
+      })
+    }
+    const recovered: string[] = []
+    const controller = await installProcessScheduleRuntime({
+      catchUp,
+      now: () => new Date(currentMs),
+      registry: { dst: async () => defineSchedule({ cron, run: ({ scheduledAt }) => { recovered.push(scheduledAt.toISOString()) }, timeZone }) },
+      scheduleRunStore: store,
+      timings: { dst: { cron, timeZone } },
+    })
+    await vi.waitFor(() => expect(recovered).toHaveLength(expectedPast.length))
+    await controller.close()
+    expect(recovered.toSorted()).toEqual(expectedPast)
   })
 })
 

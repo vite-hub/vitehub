@@ -857,13 +857,58 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
     },
     async listRunsBatch(options) {
       if (!options.length) return []
-      const history = await readHistory()
-      const cache: ReadCache = { ids: new Map(), runs: new Map() }
-      const matches = options.map(query => matchingHistory(history, query))
-      if (store.getMany && options.length > 1) await prefetchBatchSlices(options, matches, cache)
-      const results: ScheduleRunRecord[][] = []
+      const results: ScheduleRunRecord[][] = Array.from({ length: options.length }, () => [])
+      const fastIndices: number[] = []
+      const slowIndices: number[] = []
       for (let index = 0; index < options.length; index++) {
-        results.push(await listRuns(options[index]!, matches[index]!, cache))
+        const query = options[index]!
+        if (query.scheduleId !== undefined && query.idPrefix === "srun_static_" && query.limit === 1) fastIndices.push(index)
+        else slowIndices.push(index)
+      }
+      const cache: ReadCache = { ids: new Map(), runs: new Map() }
+      if (fastIndices.length > 0) {
+        const uniqueScheduleIds = [...new Set(fastIndices.map(index => options[index]!.scheduleId!))]
+        const newestValues: Array<NewestRun | null | undefined> = []
+        for (let offset = 0; offset < uniqueScheduleIds.length; offset += 100) {
+          newestValues.push(...await readMany("newest", uniqueScheduleIds.slice(offset, offset + 100).map(id => newestRunKey(id, "static"))))
+        }
+        const newestIdBySchedule = new Map<string, string>()
+        const uniqueRunIds: string[] = []
+        const seenRunIds = new Set<string>()
+        for (let index = 0; index < uniqueScheduleIds.length; index++) {
+          const newest = newestValues[index]
+          if (!newest) continue
+          newestIdBySchedule.set(uniqueScheduleIds[index]!, newest.id)
+          if (!seenRunIds.has(newest.id)) {
+            seenRunIds.add(newest.id)
+            uniqueRunIds.push(newest.id)
+          }
+        }
+        const runById = new Map<string, ScheduleRunRecord | undefined>()
+        for (let offset = 0; offset < uniqueRunIds.length; offset += 100) {
+          const chunk = uniqueRunIds.slice(offset, offset + 100)
+          const storedRuns = await readMany("run", chunk.map(runKey))
+          for (let index = 0; index < chunk.length; index++) {
+            const stored = storedRuns[index]
+            const cloned = stored ? cloneScheduleRun(stored) : undefined
+            runById.set(chunk[index]!, cloned)
+            cache.runs.set(chunk[index]!, Promise.resolve(cloned))
+          }
+        }
+        for (const index of fastIndices) {
+          const query = options[index]!
+          const newestId = newestIdBySchedule.get(query.scheduleId!)
+          const run = newestId === undefined ? undefined : runById.get(newestId)
+          results[index] = run ? selectRuns([cloneScheduleRun(run)], query) : []
+        }
+      }
+      if (!slowIndices.length) return results
+      const slowQueries = slowIndices.map(index => options[index]!)
+      const history = await readHistory()
+      const matches = slowQueries.map(query => matchingHistory(history, query))
+      if (store.getMany && slowQueries.length > 1) await prefetchBatchSlices(slowQueries, matches, cache)
+      for (let index = 0; index < slowIndices.length; index++) {
+        results[slowIndices[index]!] = await listRuns(slowQueries[index]!, matches[index]!, cache)
       }
       return results
     },

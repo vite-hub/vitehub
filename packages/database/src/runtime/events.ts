@@ -17,7 +17,7 @@ import { hubEventListener, hubEventListenerNames, installHubEventEmitter } from 
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
-import { claimLeaseMs } from "./outbox.ts"
+import { claimLeaseMs, markerNamespace, markerTopic } from "./outbox.ts"
 import { createEventRelay } from "./event-sources.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -110,8 +110,6 @@ export interface EventSweepResult {
 type StoredEvent = EventPublication["event"]
 
 export const eventsNamespace = "vitehub-events"
-const markerNamespace = "vitehub-event-keys"
-const markerTopic = `${markerNamespace}:key`
 const sentRetentionMs = 7 * 24 * 60 * 60 * 1000
 const failedRetentionMs = 30 * 24 * 60 * 60 * 1000
 const pruneIntervalMs = 60_000
