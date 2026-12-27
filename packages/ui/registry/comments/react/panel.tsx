@@ -68,6 +68,7 @@ function useAfterRender() {
 }
 
 interface PanelComposerProps {
+  visible: boolean;
   accept?: string;
   allowEmpty: boolean;
   attachments: ReturnType<typeof createCommentAttachments>;
@@ -118,6 +119,7 @@ function PanelComposer(props: PanelComposerProps) {
     setDraftValue(value);
   }
 
+  if (!props.visible) return null;
   return (
     <div data-slot="comment-panel-composer">
       <CommentComposer
@@ -385,19 +387,6 @@ function PanelView(props: CommentPanelProps & { state: CommentsState }) {
             ))}
           </div>
         ) : items(rows, title)}
-        {readOnly || !composer ? null : (
-          <PanelComposer
-            accept={accept}
-            allowEmpty={allowEmpty}
-            attachments={attachments}
-            attachmentsOn={attachmentsOn}
-            extra={props.extra}
-            mention-empty={props["mention-empty"]}
-            mention-item={props["mention-item"]}
-            people={people}
-            state={state}
-          />
-        )}
       </>
     );
   };
@@ -413,6 +402,20 @@ function PanelView(props: CommentPanelProps & { state: CommentsState }) {
         ref={root}
       >
         {single ? threadView(single) : list()}
+        {readOnly || !composer ? null : (
+          <PanelComposer
+            visible={!single}
+            accept={accept}
+            allowEmpty={allowEmpty}
+            attachments={attachments}
+            attachmentsOn={attachmentsOn}
+            extra={props.extra}
+            mention-empty={props["mention-empty"]}
+            mention-item={props["mention-item"]}
+            people={people}
+            state={state}
+          />
+        )}
       </section>
     </CommentsProvider>
   );

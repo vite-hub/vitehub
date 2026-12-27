@@ -39,6 +39,7 @@ const listSlots = new Set(["row", "preview", "group-header", "list-actions"]);
 const PanelComposer = defineComponent({
   name: "CommentPanelComposer",
   props: {
+    visible: Boolean,
     accept: { type: String },
     allowEmpty: { default: false, type: Boolean },
     attachments: { default: true, type: Boolean },
@@ -71,7 +72,7 @@ const PanelComposer = defineComponent({
     watch(subjectKey, sender.reset);
     const send = (submit: CommentComposerSubmit) => sender.send(submit);
 
-    return () =>
+    return () => props.visible ? h("div", { "data-slot": "comment-panel-composer" }, [
       h(CommentComposer, {
         accept: props.accept,
         allowEmpty: props.allowEmpty,
@@ -91,7 +92,8 @@ const PanelComposer = defineComponent({
         people: props.people,
         placeholder: "Comment on this page",
         user: props.state.user.value,
-      }, slots);
+      }, slots),
+    ]) : null;
   },
 });
 
@@ -294,23 +296,6 @@ export const CommentPanel = defineComponent({
           : props.group || groups.value.some((group) => group.label !== undefined)
             ? h("div", { "data-slot": "comment-panel-groups" }, grouped())
             : items(rows.value, props.title),
-        props.readOnly || !props.composer
-          ? null
-          : h("div", { "data-slot": "comment-panel-composer" }, [
-              h(PanelComposer, {
-                accept: props.accept,
-                allowEmpty: props.allowEmpty,
-                attachments: attachmentsOn.value,
-                people: props.people,
-                prepare,
-                queued,
-                state,
-              }, {
-                ...(slots.extra ? { extra: slots.extra } : {}),
-                ...(slots["mention-item"] ? { "mention-item": slots["mention-item"] } : {}),
-                ...(slots["mention-empty"] ? { "mention-empty": slots["mention-empty"] } : {}),
-              }),
-            ]),
       ];
     };
 
@@ -353,7 +338,26 @@ export const CommentPanel = defineComponent({
           "data-view": single.value ? "thread" : "list",
           ref: root,
         },
-        single.value ? threadView(single.value) : list(),
+        [
+          ...(single.value ? [threadView(single.value)] : list()),
+          props.readOnly || !props.composer
+            ? null
+            : h(PanelComposer, {
+                key: "panel-composer",
+                visible: !single.value,
+                accept: props.accept,
+                allowEmpty: props.allowEmpty,
+                attachments: attachmentsOn.value,
+                people: props.people,
+                prepare,
+                queued,
+                state,
+              }, {
+                ...(slots.extra ? { extra: slots.extra } : {}),
+                ...(slots["mention-item"] ? { "mention-item": slots["mention-item"] } : {}),
+                ...(slots["mention-empty"] ? { "mention-empty": slots["mention-empty"] } : {}),
+              }),
+        ],
       );
   },
 });

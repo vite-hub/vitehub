@@ -1,5 +1,5 @@
 import { FileTree as PierreTreeModel, type FileTreeOptions as PierreFileTreeOptions } from "@pierre/trees";
-import { createLatestFunctions, sameContent, sameShallow } from "./shallow.ts";
+import { createLatestFunctions, sameContent } from "./shallow.ts";
 
 export type FileTreeModel = PierreTreeModel;
 
@@ -105,15 +105,7 @@ export function createPierreFileTree(
   let synced: { model: FileTreeModel; path: string | undefined } | undefined;
   let stopSelection: (() => void) | undefined;
   let previous: { options: PierreFileTreeInput["options"]; paths: readonly string[] } | undefined;
-  let lastRender: {
-    host: HTMLElement;
-    label: string;
-    model: FileTreeModel | undefined;
-    options: PierreFileTreeInput["options"];
-    paths: readonly string[];
-    searchLabel: string;
-    selectedPath: string | undefined;
-  } | undefined;
+  let lastRender: { host: HTMLElement; label: string; searchLabel: string } | undefined;
   const withLatestFunctions = createLatestFunctions((key) => /^(?:on[A-Z]|can[A-Z]|render$|sort$)/.test(key));
   let sort: unknown;
 
@@ -165,22 +157,8 @@ export function createPierreFileTree(
     },
     model: current,
     render(host, input) {
-      if (
-        host &&
-        lastRender &&
-        host === lastRender.host &&
-        input.model === lastRender.model &&
-        input.options === lastRender.options &&
-        input.paths === lastRender.paths &&
-        input.selectedPath === lastRender.selectedPath &&
-        input.label === lastRender.label &&
-        input.searchLabel === lastRender.searchLabel
-      ) {
-        return;
-      }
-      const sameOptionsRef = lastRender !== undefined && input.options === lastRender.options;
-      const options = previous && !sameOptionsRef ? withLatestFunctions(input.options) : previous?.options;
-      if (previous && !input.model && !sameOptionsRef && !sameContent(previous.options, options)) {
+      const options = previous ? withLatestFunctions(input.options) : undefined;
+      if (previous && !input.model && !sameContent(previous.options, options)) {
         if (mountedModel === ownedModel) releaseMountedModel();
         else ownedModel?.cleanUp();
         previous = { options, paths: [...input.paths] };
@@ -192,8 +170,7 @@ export function createPierreFileTree(
       const sorted = input.model || input.options?.sort === sort;
       sort = input.options?.sort;
       if (!sorted && state) sortAgain(model, state.paths, input.paths);
-      const samePathsRef = lastRender !== undefined && input.paths === lastRender.paths;
-      if (state && !samePathsRef && !sameShallow(state.paths, input.paths)) {
+      if (state && (state.paths.length !== input.paths.length || state.paths.some((path, index) => path !== input.paths[index]))) {
         if (sorted) model.resetPaths(input.paths);
         state.paths = [...input.paths];
         if (synced?.model === model && input.selectedPath !== undefined) synced.path = undefined;
@@ -215,15 +192,7 @@ export function createPierreFileTree(
           ?.querySelector<HTMLElement>("[data-file-tree-search-input]")
           ?.setAttribute("aria-label", input.searchLabel);
       }
-      lastRender = {
-        host,
-        label: input.label,
-        model: input.model,
-        options: input.options,
-        paths: input.paths,
-        searchLabel: input.searchLabel,
-        selectedPath: input.selectedPath,
-      };
+      lastRender = { host, label: input.label, searchLabel: input.searchLabel };
     },
     select(input) {
       if (mountedModel) syncSelection(mountedModel, input);

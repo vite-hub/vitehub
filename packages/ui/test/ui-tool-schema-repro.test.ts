@@ -60,7 +60,7 @@ describe("ToolList schema display", () => {
     expect(html).toContain("Input schema");
   });
 
-  it("extracts schema fields without JSON round-trip and memoizes by object identity", () => {
+  it("extracts schema fields without JSON round-trip and reflects nested edits", () => {
     const parseSpy = vi.spyOn(JSON, "parse");
     const stringifySpy = vi.spyOn(JSON, "stringify");
     try {
@@ -73,8 +73,6 @@ describe("ToolList schema display", () => {
         required: ["query"],
       };
       const first = readSchema(schema);
-      const second = readSchema(schema);
-      expect(second).toBe(first);
       expect(first.fields).toEqual([
         { name: "query", required: true, type: "string", description: "Search query" },
         { name: "limit", required: false, type: "number | null", description: "—" },
@@ -82,6 +80,10 @@ describe("ToolList schema display", () => {
       expect(parseSpy).not.toHaveBeenCalled();
       expect(stringifySpy).not.toHaveBeenCalled();
       expect(first.text).toBe(JSON.stringify(schema, null, 2));
+      schema.properties.query.description = "Updated";
+      const second = readSchema(schema);
+      expect(second.fields[0]?.description).toBe("Updated");
+      expect(second.text).toContain("Updated");
       expect(parseSpy).not.toHaveBeenCalled();
     }
     finally {

@@ -12,8 +12,6 @@ export interface ParsedSchema {
   readonly fields: SchemaField[];
 }
 
-const schemaCache = new WeakMap<object, ParsedSchema>();
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -51,18 +49,10 @@ function readFields(schema: unknown): SchemaField[] {
 }
 
 export function readSchema(schema: unknown): ParsedSchema {
-  if (typeof schema === "object" && schema !== null) {
-    const cached = schemaCache.get(schema);
-    if (cached) return cached;
-  }
-  const fields = readFields(schema);
-  let formatted: string | undefined;
-  const parsed: ParsedSchema = {
-    fields,
+  return {
+    fields: readFields(schema),
     get text() {
-      return (formatted ??= typeof schema === "string" ? JSON.stringify(schema) : payloadText(schema));
+      return typeof schema === "string" ? JSON.stringify(schema) : payloadText(schema);
     },
   };
-  if (typeof schema === "object" && schema !== null) schemaCache.set(schema, parsed);
-  return parsed;
 }

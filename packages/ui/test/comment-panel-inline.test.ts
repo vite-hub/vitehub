@@ -285,8 +285,15 @@ describe("CommentPanel sources", () => {
     expect(rowRenders).toBe(0);
     expect(field.element.value).toBe("Hello world");
 
+    await wrapper.get("[data-slot=comment-panel-item]").trigger("click");
+    await flushPromises();
+    expect(wrapper.find("[data-slot=comment-panel-composer]").exists()).toBe(false);
+    await wrapper.get("[aria-label='Back to comments']").trigger("click");
+    await flushPromises();
+    expect(wrapper.get<HTMLTextAreaElement>("[data-slot=comment-panel-composer] textarea").element.value).toBe("Hello world");
+
     subject.value = other;
     await flushPromises();
-    expect(field.element.value).toBe("");
+    expect(wrapper.get<HTMLTextAreaElement>("[data-slot=comment-panel-composer] textarea").element.value).toBe("");
   });
 });
