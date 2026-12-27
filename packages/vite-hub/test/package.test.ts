@@ -184,6 +184,7 @@ const generatedRuntimeOwnerExports = new Set([
   "@vite-hub/auth/runtime/console",
   "@vite-hub/auth/runtime/console",
   "@vite-hub/blob/runtime/state",
+  "@vite-hub/channels/server/install",
   "@vite-hub/comments/runtime/connect",
   "@vite-hub/comments/runtime/connect/node",
   "@vite-hub/comments/realtime",
