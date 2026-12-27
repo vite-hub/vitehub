@@ -794,8 +794,6 @@ class GitHubWorkspaceStore implements WorkspaceStore {
         root: this.#root,
       });
     }
-    this.#baselineRefSha = remote.refSha;
-    this.#loadedAt = Date.now();
     const remoteFiles = new Map([...remote.files].filter(([path]) => !isFileMetadataPath(path)));
     const remoteMetadataFiles = new Map([...remote.files].filter(([path]) => isFileMetadataPath(path)));
     const attributes = await this.#readRemoteFileAttributes(remote.refSha, remoteMetadataFiles);
@@ -819,6 +817,8 @@ class GitHubWorkspaceStore implements WorkspaceStore {
         "github-workspace-store-load",
       );
     }
+    this.#baselineRefSha = remote.refSha;
+    this.#loadedAt = Date.now();
   }
 
   async #readWorkspaceFile(

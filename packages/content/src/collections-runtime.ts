@@ -2586,7 +2586,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     draftFiles: async () => (await refState("draft")).opened?.files ?? new Map(),
   })
 
-  function comarkSource(name: string, ref: ContentRef = "published"): ContentHistorySource {
+  function comarkSource(name: string): ContentHistorySource {
     const collection = requireCollection(name)
     return createComarkHistorySource({
       assertRef,
@@ -2596,7 +2596,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       name,
       preload,
       readText,
-      ref,
+      ref: "published",
       refState,
     })
   }
@@ -2664,7 +2664,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     purgeTrash: trash.purgeOlder,
     revisions: documentRevisions,
     history: contentHistory,
-    comarkSource: name => comarkSource(name),
+    comarkSource,
     events: options.base ? withBasePublishes(events, options.base) : events,
     head: async ref => options.base ? (await refState(ref)).opened?.key ?? null : await headId(ref),
     published: async (name, id, locale) => isolated(await requireCollection(name).readShared(id, { ref: "published", ...(locale === undefined ? {} : { locale }) }, false)),

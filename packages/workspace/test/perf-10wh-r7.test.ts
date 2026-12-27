@@ -249,6 +249,24 @@ describe("10WH r7 syncWorkspaceSources", () => {
 })
 
 describe("10WH r7 GitHubWorkspaceStore unchanged-head fast path", () => {
+  it("retries a moved head after a metadata read fails", async () => {
+    const fake = createFakeGitHub({ repo: "head-retry" })
+    fake.commit("main", { "a.md": "first" })
+    vi.stubGlobal("fetch", vi.fn(fake.fetch))
+    const store = createGitHubWorkspaceStore({ driver: "github", repo: "onmax/head-retry", token: "tok", root: "" }, "head-retry")
+    await store.stat("a.md")
+
+    fake.commit("main", {
+      "b.md": "second",
+      ".vitehub/file-metadata/b.md.json": JSON.stringify({ metadata: { revision: "head-retry" } }),
+    })
+    let unavailable = true
+    fake.respond(request => unavailable && request.path.includes("/git/blobs/") ? new Response(null, { status: 403 }) : undefined)
+    await expect(store.stat("b.md")).rejects.toThrow()
+    unavailable = false
+    await expect(store.stat("b.md")).resolves.toMatchObject({ metadata: { revision: "head-retry" } })
+  })
+
   it("reloads when branch head changes and after discard", async () => {
     const fake = createFakeGitHub({ repo: "head-fast-path" })
     fake.commit("main", { "docs/a.md": "v1\n" })

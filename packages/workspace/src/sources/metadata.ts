@@ -1,7 +1,7 @@
 /*
  * Owns pure Workspace Source metadata normalization, shorthand source inference,
  * mount path containment checks, and access grant path derivation.
- * Keeps no static dependency on source fetch/materialization/storage implementations
+ * Keeps no static dependency on HTTP transport, materialization, or storage implementations
  * so `@vite-hub/workspace/source-metadata` stays lightweight at startup.
  */
 import { createHash } from "node:crypto"
@@ -10,6 +10,7 @@ import { isRecord as isPlainRecord, markSourceOrigin } from "@vite-hub/internal/
 
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 import { isWorkspaceBytes, normalizeSafeWorkspacePath } from "../core/path.ts"
+import { url as urlSource } from "./fetch.ts"
 import { resolveGitHubIgnore } from "./github-ignore.ts"
 import { getLiveWorkspaceSourcePaths, markLiveWorkspaceSource } from "./live.ts"
 import { prepareWorkspaceSource } from "./preparation.ts"
@@ -33,7 +34,8 @@ import type {
   WorkspaceValidateMode,
 } from "../core/types.ts"
 
-type WorkspaceSourceFamily = "fetch" | "file" | "github" | "glob" | "mcpResources"
+type WorkspaceSourceFamily = "fetch" | LazySourceFamily
+type LazySourceFamily = "file" | "github" | "glob" | "mcpResources"
 
 export interface ResolvedWorkspaceSource {
   key: string
@@ -250,10 +252,15 @@ function inferWorkspaceSource(input: WorkspaceSourceInput): WorkspaceSourceInput
     if (providerFamilies[0] === "github" && (hasOwn(input, "path") || hasOwn(input, "workspacePath") || hasOwn(input, "content"))) {
       throw ambiguousSourceConfiguration(["github", "file"])
     }
+    if (providerFamilies[0] === "fetch") {
+      const explicit: unknown = Reflect.get(input, "workspacePath")
+      const workspacePath = typeof explicit === "string" ? explicit : inferFetchWorkspacePath(input)
+      return invokeInferredFactory(urlSource, { ...input, workspacePath })
+    }
     return createInferredWorkspaceSource(providerFamilies[0], input)
   }
 
-  const localFamilies: WorkspaceSourceFamily[] = []
+  const localFamilies: LazySourceFamily[] = []
   if (hasOwn(input, "include")) localFamilies.push("glob")
   if (hasOwn(input, "path") || hasOwn(input, "workspacePath") || hasOwn(input, "content")) localFamilies.push("file")
 
@@ -271,10 +278,10 @@ function ambiguousSourceConfiguration(families: WorkspaceSourceFamily[]): Error 
   return workspaceErrorDiagnostics.WORKSPACE_C0005({ message: `[vitehub] Workspace source configuration is ambiguous. Matched ${families.join(", ")}. A Source helper call, for example github(...) or custom(...), makes the source kind explicit.` })
 }
 
-function createInferredWorkspaceSource(family: WorkspaceSourceFamily, original: WorkspaceSourceInput): WorkspaceSource {
+function createInferredWorkspaceSource(family: LazySourceFamily, original: WorkspaceSourceInput): WorkspaceSource {
   const input: WorkspaceSourceInput = family === "github" && typeof original === "object" ? { ...original } : original
   let sourcePromise: Promise<WorkspaceSource> | undefined
-  const livePaths = inferredLivePaths(family, input)
+  const livePaths = family === "mcpResources" ? {} : undefined
 
   async function loadSource() {
     sourcePromise ||= loadInferredWorkspaceSource(family, input).catch((error: unknown) => {
@@ -328,7 +335,7 @@ function createInferredWorkspaceSource(family: WorkspaceSourceFamily, original: 
   return livePaths ? markLiveWorkspaceSource(source, livePaths) : source
 }
 
-function inferredSourceFingerprintOptions(family: WorkspaceSourceFamily, input: WorkspaceSourceInput) {
+function inferredSourceFingerprintOptions(family: LazySourceFamily, input: WorkspaceSourceInput) {
   if (family === "file" && isPlainRecord(input)) {
     const options: Record<string, unknown> = input
     if (hasOwn(options, "content") && isWorkspaceBytes(options.content)) {
@@ -348,39 +355,20 @@ function inferredSourceFingerprintOptions(family: WorkspaceSourceFamily, input: 
   }
 }
 
-async function loadInferredWorkspaceSource(family: WorkspaceSourceFamily, input: WorkspaceSourceInput): Promise<WorkspaceSource> {
-  if (family === "fetch") {
-    const { url: urlSource } = await import("./fetch.ts")
-    if (!isPlainRecord(input)) return invokeInferredFactory(urlSource, input)
-    const rawWorkspacePath: unknown = Reflect.get(input, "workspacePath")
-    const workspacePath = typeof rawWorkspacePath === "string" ? rawWorkspacePath : inferFetchWorkspacePath(input)
-    return invokeInferredFactory(urlSource, { ...input, workspacePath })
-  }
+async function loadInferredWorkspaceSource(family: LazySourceFamily, input: WorkspaceSourceInput): Promise<WorkspaceSource> {
   if (family === "file") return invokeInferredFactory((await import("./file.ts")).file, input)
   if (family === "github") return invokeInferredFactory((await import("./github.ts")).github, input)
   if (family === "glob") return invokeInferredFactory((await import("./glob.ts")).glob, input)
   return invokeInferredFactory((await import("./mcp-resources.ts")).mcpResources, input)
 }
 
-function inferredSourceDefaults(family: WorkspaceSourceFamily, input: WorkspaceSourceInput): Partial<WorkspaceSource> {
+function inferredSourceDefaults(family: LazySourceFamily, input: WorkspaceSourceInput): Partial<WorkspaceSource> {
   if (!isPlainRecord(input)) {
     return family === "file" && typeof input === "string" ? { key: inferredFileSourceKey(input) } : {}
   }
 
   if (family === "file") {
     return copySourceRuntimeOptions(input, { key: inferredFileSourceKey(input) })
-  }
-
-  if (family === "fetch") {
-    const workspacePath = inferFetchWorkspacePath(input)
-    const mountPath = dirname(workspacePath)
-    const key = mountPath ? workspacePath.slice(mountPath.length + 1) : workspacePath
-    return copySourceRuntimeOptions(input, {
-      cache: readSourceOption(input, "cache") ?? false,
-      materialize: readSourceOption(input, "materialize") || (readSourceOption(input, "sync") ? "none" : "lazy"),
-      mount: mountPath,
-      probeKeys: [key],
-    })
   }
 
   if (family === "github") {
@@ -413,16 +401,6 @@ function inferredFileSourceKey(input: string | Record<string, unknown>): string 
   if (hasOwn(input, "workspacePath") && typeof input.workspacePath === "string") return normalizeSafeWorkspacePath(input.workspacePath)
   if (hasOwn(input, "path") && typeof input.path === "string") return normalizeSafeWorkspacePath(input.path)
   throw workspaceErrorDiagnostics.WORKSPACE_C0006({ message: "[vitehub] file requires a path or workspacePath." })
-}
-
-function inferredLivePaths(family: WorkspaceSourceFamily, input: WorkspaceSourceInput): Record<string, string> | undefined {
-  if (family === "mcpResources") return {}
-  if (family !== "fetch" || !isPlainRecord(input)) return undefined
-
-  const workspacePath = inferFetchWorkspacePath(input)
-  const mountPath = dirname(workspacePath)
-  const key = mountPath ? workspacePath.slice(mountPath.length + 1) : workspacePath
-  return { [workspacePath]: key }
 }
 
 function copyLivePaths(target: Record<string, string> | undefined, source: Record<string, string> | undefined) {
@@ -468,12 +446,6 @@ function sourceFingerprintRepo(source: WorkspaceSource) {
   if (typeof fingerprint.repo === "string") return fingerprint.repo
   const options = fingerprint.options
   if (isPlainRecord(options) && typeof options.repo === "string") return options.repo
-}
-
-function dirname(path: string) {
-  const parts = path.split("/").filter(Boolean)
-  parts.pop()
-  return parts.join("/")
 }
 
 function basename(path: string) {
