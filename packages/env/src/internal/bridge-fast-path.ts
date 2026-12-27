@@ -3,7 +3,6 @@
  * Entries are keyed by the original method closures so custom wrappers, mocks, and spies fall back
  * to the standard unbatched public methods without adding properties to public objects.
  */
-import type { SQL } from "drizzle-orm";
 import type {
   EnvAccessContext,
   EnvAccessStore,
@@ -17,7 +16,7 @@ import type {
 
 export interface SecretJoinReadHelper {
   readonly prepareJoinRead: (key: string) => {
-    readonly payloadExpr: SQL;
+    readonly payloadExpr: unknown;
     readonly decode: (
       stored: { readonly revision: unknown; readonly payload: unknown } | undefined,
     ) => Promise<{ value: string; revision: string } | undefined>;

@@ -126,7 +126,7 @@ describe("database Env store keyring", () => {
     }
 
     let batchCalls = 0;
-    let raced = false;
+    let racePending = false;
     const rawTargets = new WeakMap<object, unknown>();
     const rawBatch = (db as unknown as { batch: (items: unknown[]) => Promise<unknown[]> }).batch.bind(db);
     const wrapLazy = <T extends PromiseLike<unknown>>(stmt: T): T => {
@@ -144,8 +144,8 @@ describe("database Env store keyring", () => {
       run: (q: SQL) => wrapLazy(db.run(q)),
       async batch(items: unknown[]) {
         batchCalls++;
-        if (!raced) {
-          raced = true;
+        if (racePending) {
+          racePending = false;
           await createDatabaseEnvStore({ db, encryptionKeys: [keyB, keyA] }).secrets.replace({
             key: "K_010",
             value: "concurrently-updated",
@@ -158,6 +158,7 @@ describe("database Env store keyring", () => {
 
     const withBA = createDatabaseEnvStore({ db: metered, encryptionKeys: [keyB, keyA] });
     await withBA.secrets.inspect("K_000");
+    racePending = true;
     batchCalls = 0;
     expect(await withBA.rotate()).toEqual({ rotated: 64, skipped: 1 });
     expect(batchCalls).toBe(2);

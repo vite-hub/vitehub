@@ -85,6 +85,7 @@ function openMeteredSqlite(rttMs = 0) {
 describe("Connections D1 batching, indexes, backoff, and bad-condition invariants", () => {
   it("folds warm provider calls into 2 D1 RTTs (1 pre-HTTP batch + 1 post-HTTP), including when activity pruning is due", async () => {
     const metered = openMeteredSqlite()
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5)
     try {
       const store = createDatabaseConnectionStore({ db: metered.db, encryptionKeys })
       const test = createTestRuntime(mailConnection(), store)
@@ -128,6 +129,7 @@ describe("Connections D1 batching, indexes, backoff, and bad-condition invariant
     }
     finally {
       metered.client.close()
+      random.mockRestore()
     }
   })
 

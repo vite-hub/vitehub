@@ -3346,7 +3346,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     expect(generated).toContain(`installConsoleDefinitions("${tmp}/vitehub-nuxt", {"schedules":{"kind":"record-table","records":[{"cells":{"manual":"Enabled","schedule":"daily","timing":"0 9 * * *"},"fields":[{"label":"Kind","value":"Static schedule"},{"label":"Cron","value":"0 9 * * *"},{"label":"Time zone","value":"UTC"},{"label":"Manual","value":"Enabled"},{"label":"File","value":"custom-server/schedules/daily.ts"},{"label":"Source","value":"server-schedules"},`)
     expect(generated).toContain(`{ readScheduleConsoleRecords: vitehubConsoleRuntimeReader0 }`)
     expect(generated).toMatch(/import\("[^"]*[\\/]schedule[\\/](?:src|dist)[\\/]runtime[\\/]console\.(?:ts|js)"\)/)
-    expect(generated).toContain(`{ "schedules": vitehubConsoleRuntimeReader0 }`)
+    expect(generated).toContain(`{ "schedules": async () => { const { readScheduleConsoleRecords: vitehubConsoleRuntimeReader0 }`)
     expect(generated).not.toContain("The Console must not evaluate")
     expect(generated).not.toContain("installConsoleInvocations")
   })
