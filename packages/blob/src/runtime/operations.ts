@@ -335,7 +335,7 @@ async function runOperation(operation: BlobDevOperation, input: BlobOperationInp
         const pathnames = input.pathnames.map(pathname => requirePathname(operation, { pathname }))
         for (const pathname of pathnames) requireWritablePath(operation, pathname)
         unwrap(await selected.storage.delete(pathnames))
-        return { deleted: pathnames.length, pathnames, store: selected.name }
+        return { processed: pathnames.length, pathnames, store: selected.name }
       }
       const pathname = requirePathname(operation, input)
       requireWritablePath(operation, pathname)

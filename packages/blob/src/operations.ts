@@ -10,7 +10,7 @@ const runtime = () => import("./runtime/operations.ts")
 const blobDeleteBatchLimit = 100
 
 export interface BlobDevBatchDeleteResult {
-  deleted: number
+  processed: number
   pathnames: string[]
   store: string
 }
@@ -94,7 +94,7 @@ const deleteBlob = defineBlobOperation<{ pathname?: string, pathnames?: string[]
   // SAFETY: The runtime returns the delete result matching the validated single or batch input.
   run: async input => await (await runtime()).runBlobOperation("delete", input) as BlobDevDeleteResult | BlobDevBatchDeleteResult,
   report: (output) => "pathnames" in output
-    ? `Deleted ${output.pathnames.length} ${output.pathnames.length === 1 ? "blob" : "blobs"}.`
+    ? `Processed ${output.processed} ${output.processed === 1 ? "path" : "paths"} for deletion.`
     : output.deleted ? `Deleted ${output.pathname}.` : `${output.pathname} did not exist.`,
 })
 

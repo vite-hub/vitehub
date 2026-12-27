@@ -115,11 +115,9 @@ describe("Console Blob media client", () => {
   it("fails the whole batch immediately on auth or missing-store errors without individual retries", async () => {
     mocks.request.mockRejectedValueOnce(new ConsoleRequestError(401, "Sign in required."))
     const client = createConsoleBlobMediaClient("/blob", { store: "media" })
-    await expect(client.remove(["a.png", "b.png"])).resolves.toEqual({
-      failed: [
-        { message: "Sign in required.", pathname: "a.png" },
-        { message: "Sign in required.", pathname: "b.png" },
-      ],
+    const paths = Array.from({ length: 101 }, (_, index) => `${index}.png`)
+    await expect(client.remove(paths)).resolves.toEqual({
+      failed: paths.map(pathname => ({ message: "Sign in required.", pathname })),
       removed: [],
     })
     expect(mocks.request).toHaveBeenCalledTimes(1)

@@ -323,10 +323,15 @@ describe("blob operations", () => {
     const del = vi.spyOn(blob, "store")
     const batch = await run({ operation: "delete", pathnames: ["batch/a.txt", "batch/b.txt"], store: "media" })
     expect(batch).toEqual({
-      body: { deleted: 2, pathnames: ["batch/a.txt", "batch/b.txt"], store: "media" },
+      body: { processed: 2, pathnames: ["batch/a.txt", "batch/b.txt"], store: "media" },
       status: 200,
     })
     expect(del).toHaveBeenCalledWith("media")
+    const missing = ["batch/a.txt", "batch/a.txt"]
+    await expect(run({ operation: "delete", pathnames: missing, store: "media" })).resolves.toEqual({
+      body: { processed: 2, pathnames: missing, store: "media" },
+      status: 200,
+    })
     expect((await run({ operation: "list", store: "media" })).body.items).toEqual([])
     expect((await run({ operation: "get", pathname: "batch/c.txt", store: "default" })).status).toBe(200)
     expect((await blob.head("_vitehub/internal.json"))[1]).not.toBeNull()

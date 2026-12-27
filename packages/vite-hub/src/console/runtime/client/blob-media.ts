@@ -285,8 +285,8 @@ export function createConsoleBlobMediaClient(base: string, options: ConsoleBlobM
         catch (error) {
           if (isBatchAbortError(error)) {
             const message = error instanceof Error ? error.message : "The object could not be deleted."
-            for (const pathname of chunk) failed.push({ message, pathname })
-            continue
+            for (const pathname of deletable.slice(start)) failed.push({ message, pathname })
+            break
           }
           if (isBatchUnsupportedError(error)) batchDeleteSupported = false
           await removeIndividually(chunk, removed, failed)
