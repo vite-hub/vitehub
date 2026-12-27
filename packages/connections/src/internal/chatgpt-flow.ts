@@ -1,7 +1,7 @@
 import * as v from "valibot"
 
 import { connectionsErrorDiagnostics } from "../error-diagnostics.ts"
-import { chatgptDynamicClientId, chatgptIssuer } from "./chatgpt-identity.ts"
+import { chatgptDynamicClientId, chatgptIssuer } from "./chatgpt-constants.ts"
 
 export const chatgptRegistration = v.pipe(v.string(), v.regex(/^oaiapp_[A-Za-z0-9_-]{1,240}$/))
 export const chatgptTokenMetadata = v.object({
