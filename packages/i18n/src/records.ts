@@ -79,17 +79,10 @@ async function readRecordFile({ file, hash, shard }: { file: string, hash: strin
  * records, or whose source does not match their hash, are problems. Concurrent callers share the file limit
  * by reading one locale at a time.
  */
-export async function readRecords(root: string, locale: string): Promise<{ records: TranslationRecords, problems: RecordProblem[] }> {
-  const previous = pendingRead
-  const { promise, resolve } = Promise.withResolvers<void>()
-  pendingRead = promise
-  await previous
-  try {
-    return await readLocaleRecords(root, locale)
-  }
-  finally {
-    resolve()
-  }
+export function readRecords(root: string, locale: string): Promise<{ records: TranslationRecords, problems: RecordProblem[] }> {
+  const run = pendingRead.then(() => readLocaleRecords(root, locale))
+  pendingRead = run.then(() => undefined, () => undefined)
+  return run
 }
 
 async function readLocaleRecords(root: string, locale: string) {
