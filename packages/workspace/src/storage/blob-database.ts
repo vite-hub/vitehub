@@ -7,7 +7,7 @@ import { vitehubOwnedPrefix } from "@vite-hub/internal/owned-paths"
 import { workspaceConflict, workspaceError } from "../core/errors.ts"
 import { copyJsonFileMetadata, copyJsonWorkspaceMetadata } from "../core/file-metadata.ts"
 import { defaultWorkspaceHistoryRef, historyConflict, normalizeHistoryPath, normalizeHistoryRef, readHistoryDeleteRef, rejectHistoryHead, validateHistoryMessage } from "../core/history.ts"
-import { contentToBytes, decodeFile, isExcludedWorkspacePath, isWorkspaceBytes, normalizeSafeWorkspacePath, sha256 } from "../core/path.ts"
+import { contentToBytes, decodeFile, createWorkspaceExclusionMatcher, isWorkspaceBytes, normalizeSafeWorkspacePath, sha256 } from "../core/path.ts"
 import { createMemoryWorkspaceStore, forkMemoryWorkspaceStore, seedMemoryWorkspaceFile } from "./memory.ts"
 import { provideWorkspaceStoreTarget } from "./target.ts"
 import { createSnapshotFromEntries, diffSnapshots } from "./utils.ts"
@@ -397,9 +397,10 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
       list: async (path = "", options?: ListOptions) => {
         await this.#assertActive()
         const normalized = normalizeSafeWorkspacePath(path, { allowEmpty: true }).split("/").filter(Boolean).join("/")
+        const isExcluded = createWorkspaceExclusionMatcher(options?.exclude)
         return [...entries.values()].filter(entry => entry.path && entry.path !== normalized
           && (!normalized || entry.path.startsWith(`${normalized}/`))
-          && !isExcludedWorkspacePath(entry.path, options?.exclude)
+          && !isExcluded(entry.path)
           && (options?.recursive || !entry.path.slice(normalized ? normalized.length + 1 : 0).includes("/")))
           .sort((left, right) => left.path.localeCompare(right.path)).map(cloneWorkspaceStat)
       },
