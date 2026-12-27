@@ -6,7 +6,9 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import type { MarkdownDocument } from "comark"
 import { BoundedCache } from "./bounded-cache.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
+import type { ContentCollectionsOptions } from "./collections-runtime.ts"
 
+type PreviewFrame = NonNullable<ReturnType<NonNullable<ContentCollectionsOptions["previewFrame"]>>>
 type Nodes = MarkdownDocument["nodes"]
 interface Parse {
   waits: Parse[]
@@ -67,8 +69,8 @@ export function createScopedMarkdownCache() {
 }
 
 export function createPreviewKey(digest: (text: string) => Promise<string>, state: (ref: "draft" | "published") => Promise<{ opened?: { key: string } | undefined }>) {
-  const identities = new WeakMap<object, Promise<string>>()
-  function identify(frame?: object) {
+  const identities = new WeakMap<PreviewFrame, Promise<string>>()
+  function identify(frame?: PreviewFrame) {
     if (!frame) return undefined
     let identity = identities.get(frame)
     if (!identity) {
@@ -77,7 +79,7 @@ export function createPreviewKey(digest: (text: string) => Promise<string>, stat
     }
     return identity
   }
-  return async (frame?: object) => {
+  return async (frame?: PreviewFrame) => {
     const [id, draft, published] = await Promise.all([identify(frame), state("draft"), state("published")])
     return [id, draft.opened?.key, published.opened?.key]
   }
