@@ -91,6 +91,8 @@ function lruSet<T>(cache: Map<string, T>, key: string, value: T, limit: number):
 }
 
 function serializeCacheValue(value: unknown, seen: Set<object>, budget: { remaining: number }): string | undefined {
+  budget.remaining -= 1
+  if (budget.remaining < 0) return undefined
   if (value === undefined) return "u"
   if (value === null) return "n"
   const type = typeof value
@@ -98,67 +100,51 @@ function serializeCacheValue(value: unknown, seen: Set<object>, budget: { remain
   if (type === "number") {
     if (!Number.isFinite(value)) return undefined
     const encoded = Object.is(value, -0) ? "d-0" : `d${String(value)}`
-    budget.remaining -= encoded.length
+    budget.remaining -= encoded.length - 1
     return budget.remaining >= 0 ? encoded : undefined
   }
   if (type === "string") {
     const encoded = `s${JSON.stringify(value)}`
-    budget.remaining -= encoded.length
+    budget.remaining -= encoded.length - 1
     return budget.remaining >= 0 ? encoded : undefined
   }
   if (type !== "object") return undefined
   if (seen.has(value)) return undefined
+  seen.add(value)
+  budget.remaining -= 2
+  if (budget.remaining < 0) return undefined
   if (isPlainArray(value)) {
+    budget.remaining -= Math.max(0, value.length - 1)
+    if (budget.remaining < value.length) return undefined
     if (Object.keys(value).length !== value.length) return undefined
-    seen.add(value)
     const parts: string[] = []
     for (let index = 0; index < value.length; index++) {
       const descriptor = Object.getOwnPropertyDescriptor(value, index)
-      if (!descriptor || descriptor.get || descriptor.set) {
-        seen.delete(value)
-        return undefined
-      }
+      if (!descriptor || descriptor.get || descriptor.set) return undefined
       const part = serializeCacheValue(descriptor.value, seen, budget)
-      if (part === undefined) {
-        seen.delete(value)
-        return undefined
-      }
+      if (part === undefined) return undefined
       parts.push(part)
     }
-    seen.delete(value)
-    const encoded = `a[${parts.join(",")}]`
-    budget.remaining -= 3
-    return budget.remaining >= 0 ? encoded : undefined
+    return `a[${parts.join(",")}]`
   }
   if (!isPlainRecord(value)) return undefined
-  seen.add(value)
   const keys = Object.keys(value).sort()
   const entries: string[] = []
   for (const key of keys) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key)
-    if (!descriptor || descriptor.get || descriptor.set) {
-      seen.delete(value)
-      return undefined
-    }
+    if (!descriptor || descriptor.get || descriptor.set) return undefined
     const keyPart = JSON.stringify(key)
-    budget.remaining -= keyPart.length + 2
-    if (budget.remaining < 0) {
-      seen.delete(value)
-      return undefined
-    }
+    budget.remaining -= keyPart.length + (entries.length ? 2 : 1)
+    if (budget.remaining < 0) return undefined
     const valPart = serializeCacheValue(descriptor.value, seen, budget)
-    if (valPart === undefined) {
-      seen.delete(value)
-      return undefined
-    }
+    if (valPart === undefined) return undefined
     entries.push(`${keyPart}:${valPart}`)
   }
-  seen.delete(value)
   return `o{${entries.join(",")}}`
 }
 
 function serializeRenderStateKey(context: Record<string, unknown>, workspace: Record<string, unknown>): string | undefined {
-  const budget = { remaining: maxCacheableStateKeyLength }
+  const budget = { remaining: maxCacheableStateKeyLength - 1 }
   const seen = new Set<object>()
   const contextKey = serializeCacheValue(context, seen, budget)
   if (contextKey === undefined) return undefined

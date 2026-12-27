@@ -451,6 +451,13 @@ Always cite docs.
       .rejects.toThrow("else-if block cannot follow else")
   })
 
+  it("preserves object identity in cached conditions", async () => {
+    const template = ['::if{:value="data.context.a" :eq="data.context.b"}', "Same", "::else", "Different", "::", "::"].join("\n")
+    const shared = {}
+    expect(await composeInstructionDocument(template, { context: { a: {}, b: {} } })).toBe("Different")
+    expect(await composeInstructionDocument(template, { context: { a: shared, b: shared } })).toBe("Same")
+  })
+
   it("replaces custom instructions after the prepared document leaves the cache", async () => {
     const template = "Note: {{{ context.customInstructions }}}"
     await composeInstructionDocument(template, { context: { customInstructions: "First" } })
