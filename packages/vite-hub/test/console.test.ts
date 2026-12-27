@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { defineAgent } from "../src/agent.ts"
 import { vitehub } from "../src/index.ts"
 import { consoleStateKey, resolveConsoleInvocations } from "../src/console/internal.ts"
-import { serializeConsoleRefresh } from "../src/console/refresh.ts"
+import { serializeConsoleRefresh, shouldRefreshConsoleForPath } from "../src/console/refresh.ts"
 import { listConsoleAgents } from "../src/agent/console/agents.get.ts"
 import agentInvocationsHandlerRoute from "../src/agent/console/agent-invocations.post.ts"
 import { encodeAgentRouteParam } from "../src/console/runtime/console-route.ts"
@@ -209,6 +209,68 @@ describe("Agent invocation console", () => {
     releases.shift()?.()
 
     await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined])
+  })
+
+  it("coalesces 20 rapid refreshes into 1 running + 1 queued run, recovers from errors, and runs trailing triggers", async () => {
+    const releases: Array<() => void> = []
+    let calls = 0
+    let shouldFail = false
+    const refresh = serializeConsoleRefresh(async () => {
+      const id = ++calls
+      await new Promise<void>(resolve => releases.push(resolve))
+      if (shouldFail && id === 1) throw new Error("boom")
+      return id
+    })
+
+    const batch = Array.from({ length: 20 }, () => refresh())
+    await vi.waitFor(() => expect(calls).toBe(1))
+    releases.shift()?.()
+    await vi.waitFor(() => expect(calls).toBe(2))
+    const trailing = refresh()
+    releases.shift()?.()
+    await vi.waitFor(() => expect(calls).toBe(3))
+    releases.shift()?.()
+
+    const results = await Promise.all(batch)
+    expect(results[0]).toBe(1)
+    expect(results.slice(1)).toEqual(Array(19).fill(2))
+    expect(await trailing).toBe(3)
+
+    calls = 0
+    shouldFail = true
+    const failing = refresh()
+    const queued = refresh()
+    await vi.waitFor(() => expect(calls).toBe(1))
+    releases.shift()?.()
+    await expect(failing).rejects.toThrow("boom")
+    await vi.waitFor(() => expect(calls).toBe(2))
+    releases.shift()?.()
+    expect(await queued).toBe(2)
+  })
+
+  it("filters Console dev watcher paths to relevant server, console, config, and suffix definition files", () => {
+    const context = {
+      discoveryRoot: "/app",
+      extraRoots: ["/app/packages/api"],
+      projectRoot: "/app",
+      scanDirs: ["/app/custom-limits"],
+      serverDirs: ["server"],
+    }
+    expect(shouldRefreshConsoleForPath("/app/server/api/users.ts", context)).toBe(true)
+    expect(shouldRefreshConsoleForPath("/app/console/orders.vue", context)).toBe(true)
+    expect(shouldRefreshConsoleForPath("/app/vitehub.config.ts", context)).toBe(true)
+    expect(shouldRefreshConsoleForPath("/app/nuxt.config.ts", context)).toBe(true)
+    expect(shouldRefreshConsoleForPath("/app/package.json", context)).toBe(true)
+    expect(shouldRefreshConsoleForPath("/app/src/review.agent.ts", context)).toBe(true)
+    expect(shouldRefreshConsoleForPath("/app/custom-limits/login.ts", context)).toBe(true)
+    expect(shouldRefreshConsoleForPath("/app/packages/api/server/db.ts", context)).toBe(true)
+
+    expect(shouldRefreshConsoleForPath("/app/app/components/Button.vue", context)).toBe(false)
+    expect(shouldRefreshConsoleForPath("/app/src/styles/main.css", context)).toBe(false)
+    expect(shouldRefreshConsoleForPath("/app/.vitehub/nitro/console/app-dev.mjs", context)).toBe(false)
+    expect(shouldRefreshConsoleForPath("/app/.nuxt/types/nitro.d.ts", context)).toBe(false)
+    expect(shouldRefreshConsoleForPath("/app/docs/guide.md", context)).toBe(false)
+    expect(shouldRefreshConsoleForPath("/app/src/review.agent.test.ts", context)).toBe(false)
   })
 
   it("registers the Console endpoint and invocation API with Nitro", async () => {

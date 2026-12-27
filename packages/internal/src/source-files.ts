@@ -29,9 +29,16 @@ interface DirEntry {
   readonly trusted: boolean
 }
 
+interface UnsettledDir {
+  readonly dir: string
+  readonly nested: boolean
+  readonly subdirs: readonly string[]
+}
+
 interface TreeEntry {
   readonly directories: ReadonlyMap<string, string>
-  readonly files: readonly SourceFileEntry[]
+  readonly settledFiles: readonly SourceFileEntry[]
+  readonly unsettled: readonly UnsettledDir[]
 }
 
 interface TextEntry {
@@ -52,7 +59,7 @@ interface SourceFilesStore {
   readonly trees: Map<string, TreeEntry>
 }
 
-const storeKey = Symbol.for("vite-hub.source-files.v2")
+const storeKey = Symbol.for("vite-hub.source-files.v3")
 
 function store(): SourceFilesStore {
   const existing: unknown = Reflect.get(globalThis, storeKey)
@@ -100,11 +107,40 @@ function readDirEntries(root: string): Dirent[] {
   }
 }
 
+function comparePaths(left: SourceFileEntry, right: SourceFileEntry): number {
+  return left.path < right.path ? -1 : left.path > right.path ? 1 : 0
+}
+
+function mergeSortedFiles(left: readonly SourceFileEntry[], right: readonly SourceFileEntry[]): SourceFileEntry[] {
+  if (left.length === 0) return [...right]
+  if (right.length === 0) return [...left]
+  const merged: SourceFileEntry[] = []
+  let leftIndex = 0
+  let rightIndex = 0
+  while (leftIndex < left.length && rightIndex < right.length) {
+    const leftItem = left[leftIndex]!
+    const rightItem = right[rightIndex]!
+    if (leftItem.path <= rightItem.path) {
+      merged.push(leftItem)
+      leftIndex++
+    }
+    else {
+      merged.push(rightItem)
+      rightIndex++
+    }
+  }
+  while (leftIndex < left.length) merged.push(left[leftIndex++]!)
+  while (rightIndex < right.length) merged.push(right[rightIndex++]!)
+  return merged
+}
+
 function walkTree(
   root: string,
   dirs: Map<string, DirEntry>,
-  directories: Map<string, string>,
-  files: SourceFileEntry[],
+  settledDirs: Map<string, string>,
+  settledFiles: SourceFileEntry[],
+  unsettled: UnsettledDir[],
+  unsettledFiles: SourceFileEntry[],
   nested = false,
 ): boolean {
   const before = statOrMissing(root)
@@ -113,7 +149,6 @@ function walkTree(
     return false
   }
   const currentSignature = signature(before)
-  directories.set(root, currentSignature)
   const cached = dirs.get(root)
   if (
     cached
@@ -122,55 +157,57 @@ function walkTree(
     && (!nested || cached.hasGit !== undefined)
     && (nested || cached.files !== undefined)
   ) {
+    settledDirs.set(root, currentSignature)
     if (nested && cached.hasGit) return true
-    if (cached.files) for (const file of cached.files) files.push(file)
-    let allTrusted = true
+    if (cached.files) for (const file of cached.files) settledFiles.push(file)
     for (const subdir of cached.subdirs) {
-      if (!walkTree(subdir, dirs, directories, files, true)) allTrusted = false
+      walkTree(subdir, dirs, settledDirs, settledFiles, unsettled, unsettledFiles, true)
     }
-    return allTrusted
+    return true
   }
 
   const dirTrusted = isSettled(before)
   const hasGit = nested ? existsSync(resolve(root, ".git")) : undefined
   if (hasGit) {
-    if (dirTrusted) dirs.set(root, { files: undefined, hasGit: true, signature: currentSignature, subdirs: [], trusted: true })
-    else if (cached) dirs.delete(root)
-    return dirTrusted
+    if (dirTrusted) {
+      settledDirs.set(root, currentSignature)
+      dirs.set(root, { files: undefined, hasGit: true, signature: currentSignature, subdirs: [], trusted: true })
+    }
+    else {
+      if (cached) dirs.delete(root)
+      unsettled.push({ dir: root, nested: true, subdirs: [] })
+    }
+    return true
   }
 
-  if (dirTrusted) {
-    const subdirs: string[] = []
-    const dirFiles: SourceFileEntry[] = []
-    for (const entry of readDirEntries(root)) {
-      const path = resolve(root, entry.name)
-      if (entry.isDirectory() && !entry.isSymbolicLink()) {
-        if (entry.name.startsWith(".") || ignoredDirs.has(entry.name)) continue
-        subdirs.push(path)
-        continue
-      }
-      if (entry.isFile()) dirFiles.push({ hidden: entry.name.startsWith("."), name: entry.name, path })
-    }
-    dirs.set(root, { files: dirFiles, hasGit, signature: currentSignature, subdirs, trusted: true })
-    for (const file of dirFiles) files.push(file)
-    let allTrusted = true
-    for (const subdir of subdirs) {
-      if (!walkTree(subdir, dirs, directories, files, true)) allTrusted = false
-    }
-    return allTrusted
-  }
-
-  if (cached) dirs.delete(root)
+  const subdirs: string[] = []
+  const dirFiles: SourceFileEntry[] = []
   for (const entry of readDirEntries(root)) {
     const path = resolve(root, entry.name)
     if (entry.isDirectory() && !entry.isSymbolicLink()) {
       if (entry.name.startsWith(".") || ignoredDirs.has(entry.name)) continue
-      walkTree(path, dirs, directories, files, true)
+      subdirs.push(path)
       continue
     }
-    if (entry.isFile()) files.push({ hidden: entry.name.startsWith("."), name: entry.name, path })
+    if (entry.isFile()) dirFiles.push({ hidden: entry.name.startsWith("."), name: entry.name, path })
   }
-  return false
+
+  if (dirTrusted) {
+    settledDirs.set(root, currentSignature)
+    dirs.set(root, { files: dirFiles, hasGit, signature: currentSignature, subdirs, trusted: true })
+    for (const file of dirFiles) settledFiles.push(file)
+  }
+  else {
+    if (cached) dirs.delete(root)
+    subdirs.sort()
+    unsettled.push({ dir: root, nested, subdirs })
+    for (const file of dirFiles) unsettledFiles.push(file)
+  }
+
+  for (const subdir of subdirs) {
+    walkTree(subdir, dirs, settledDirs, settledFiles, unsettled, unsettledFiles, true)
+  }
+  return true
 }
 
 function isCurrent(tree: TreeEntry): boolean {
@@ -181,18 +218,53 @@ function isCurrent(tree: TreeEntry): boolean {
   return true
 }
 
-function sourceTree(root: string): TreeEntry {
+function scanUnsettledDirs(unsettled: readonly UnsettledDir[]): { files: SourceFileEntry[], rebuild: boolean } {
+  const files: SourceFileEntry[] = []
+  for (const item of unsettled) {
+    const stats = statOrMissing(item.dir)
+    if (!stats || isSettled(stats)) return { files, rebuild: true }
+    if (item.nested && existsSync(resolve(item.dir, ".git"))) return { files, rebuild: true }
+    const subdirs: string[] = []
+    for (const entry of readDirEntries(item.dir)) {
+      const path = resolve(item.dir, entry.name)
+      if (entry.isDirectory() && !entry.isSymbolicLink()) {
+        if (entry.name.startsWith(".") || ignoredDirs.has(entry.name)) continue
+        subdirs.push(path)
+        continue
+      }
+      if (entry.isFile()) files.push({ hidden: entry.name.startsWith("."), name: entry.name, path })
+    }
+    subdirs.sort()
+    if (subdirs.length !== item.subdirs.length || subdirs.some((subdir, index) => subdir !== item.subdirs[index])) {
+      return { files, rebuild: true }
+    }
+  }
+  files.sort(comparePaths)
+  return { files, rebuild: false }
+}
+
+function sourceTreeFiles(root: string): readonly SourceFileEntry[] {
   const { dirs, trees } = store()
   const cached = trees.get(root)
-  if (cached && isCurrent(cached)) return cached
+  if (cached && isCurrent(cached)) {
+    if (cached.unsettled.length === 0) return cached.settledFiles
+    const refreshed = scanUnsettledDirs(cached.unsettled)
+    if (!refreshed.rebuild) return mergeSortedFiles(cached.settledFiles, refreshed.files)
+  }
   const directories = new Map<string, string>()
-  const files: SourceFileEntry[] = []
-  const trusted = walkTree(root, dirs, directories, files)
-  files.sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0)
-  const tree = { directories, files }
-  if (trusted) trees.set(root, tree)
-  else trees.delete(root)
-  return tree
+  const settledFiles: SourceFileEntry[] = []
+  const unsettled: UnsettledDir[] = []
+  const unsettledFiles: SourceFileEntry[] = []
+  const exists = walkTree(root, dirs, directories, settledFiles, unsettled, unsettledFiles)
+  if (!exists) {
+    trees.delete(root)
+    return []
+  }
+  settledFiles.sort(comparePaths)
+  trees.set(root, { directories, settledFiles, unsettled })
+  if (unsettledFiles.length === 0) return settledFiles
+  unsettledFiles.sort(comparePaths)
+  return mergeSortedFiles(settledFiles, unsettledFiles)
 }
 
 /**
@@ -202,7 +274,7 @@ function sourceTree(root: string): TreeEntry {
  */
 export function listSourceTreeFiles(root: string, predicate: (name: string) => boolean, options: { includeHidden?: boolean } = {}): string[] {
   const files: string[] = []
-  for (const file of sourceTree(resolve(root)).files) {
+  for (const file of sourceTreeFiles(resolve(root))) {
     if (file.hidden && !options.includeHidden) continue
     if (predicate(file.name)) files.push(file.path)
   }
