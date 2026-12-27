@@ -11594,11 +11594,11 @@ describe("server helpers", () => {
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-inline-chat-restart-"))
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
     const persistenceGate = deferred<void>()
-    const originalMutate = state.mutateWithLock.bind(state)
+    const originalRelease = state.releaseLockWith.bind(state)
     let delayedWrite = false
     let expireMutation = false
     let observeMutation: (() => void) | undefined
-    const setSpy = vi.spyOn(state, "mutateWithLock").mockImplementation(async (lock, mutations) => {
+    const setSpy = vi.spyOn(state, "releaseLockWith").mockImplementation(async (lock, mutations, keys) => {
       if (scenario === "slow persistence" && mutations.some(mutation => mutation.key.endsWith("vitehub:interrupted-chat")) && !delayedWrite) {
         delayedWrite = true
         await persistenceGate.promise
@@ -11607,9 +11607,9 @@ describe("server helpers", () => {
         expireMutation = false
         await state.forceReleaseLock(lock.threadId)
       }
-      const committed = await originalMutate(lock, mutations)
+      const result = await originalRelease(lock, mutations, keys)
       observeMutation?.()
-      return committed
+      return result
     })
     const fallbackStarted = deferred<void>()
     const releaseFallback = deferred<void>()
@@ -11739,17 +11739,16 @@ describe("server helpers", () => {
       const replayGate = deferred<void>()
       const dispatch = vi.spyOn(Chat.prototype, "processMessage").mockImplementation(() => replayGate.promise)
       const initialize = vi.spyOn(Chat.prototype, "initialize")
-      const acquire = state.acquireLock.bind(state)
+      const acquire = state.acquireLockWith.bind(state)
       let replacement: unknown
-      const acquireSpy = vi.spyOn(state, "acquireLock").mockImplementation(async (key, ttl) => {
-        if (scenario === "index contention" && key === `${indexKey}:lock`) return null
-        const lock = await acquire(key, ttl)
-        if (lock && scenario === "replacement recovery owner" && key === `${indexKey}:lock` && dispatch.mock.calls.length) {
+      const acquireSpy = vi.spyOn(state, "acquireLockWith").mockImplementation(async (key, ...args) => {
+        if (scenario === "index contention" && key === `${indexKey}:lock`) return { lock: null, values: [] }
+        if (scenario === "replacement recovery owner" && key === `${indexKey}:lock` && dispatch.mock.calls.length) {
           const current = await state.get<Record<string, Record<string, unknown>>>(indexKey)
           replacement = Object.fromEntries(Object.entries(current ?? {}).map(([id, record]) => [id, { ...record, recoveryToken: "replacement" }]))
           await state.set(indexKey, replacement)
         }
-        return lock
+        return acquire(key, ...args)
       })
       const stops: (() => Promise<void>)[] = []
       try {
@@ -18388,7 +18387,7 @@ describe("server helpers", () => {
     expect(runs).toEqual([["remember BROWSER-HISTORY"], ["what marker did I ask you to remember?"]])
   })
 
-  it.each(["local bytes", "local buffer", "foreign bytes", "foreign buffer", "foreign subarray", "foreign prototype blob", "spoofed blob", "shadowed local bytes", "shadowed foreign bytes", "tagged local bytes", "tagged foreign bytes", "prototype-tagged foreign bytes", "throwing-tag foreign bytes"])("exports Channel history attachment %s", async (kind) => {
+  it.each(["base64", "wrapped base64 URL", "invalid padding", "local bytes", "local buffer", "foreign bytes", "foreign buffer", "foreign subarray", "foreign prototype blob", "spoofed blob", "shadowed local bytes", "shadowed foreign bytes", "tagged local bytes", "tagged foreign bytes", "prototype-tagged foreign bytes", "throwing-tag foreign bytes"])("exports Channel history attachment %s", async (kind) => {
     let data: unknown = kind === "local bytes"
       ? new Uint8Array([1, 2, 3])
       : kind === "local buffer"
@@ -18413,6 +18412,9 @@ describe("server helpers", () => {
               : kind === "foreign subarray"
                 ? "new Uint8Array([9, 1, 2, 3, 9]).subarray(1, 4)"
                 : "new Uint8Array([1, 2, 3]).buffer")
+    if (kind === "base64") data = "AQID"
+    if (kind === "wrapped base64 URL") data = "data:application/octet-stream;base64,AQ\nID"
+    if (kind === "invalid padding") data = "AQID=="
     if (kind.startsWith("shadowed")) {
       data = kind === "shadowed local bytes"
         ? new Uint8Array([9, 1, 2, 3, 9]).subarray(1, 4)
@@ -18472,7 +18474,7 @@ describe("server helpers", () => {
     }), "telegram")
     expect(response.status).toBe(200)
     expect(tagReads).toBe(0)
-    if (kind === "spoofed blob") {
+    if (kind === "spoofed blob" || kind === "invalid padding") {
       const history = await response.json()
       expect(history).toMatchObject({ messages: [{ attachments: [{ name: "bytes.bin", unavailable: true }] }] })
       expect(history).toMatchObject({ messages: [{ attachments: [expect.not.objectContaining({ data: expect.anything() })] }] })

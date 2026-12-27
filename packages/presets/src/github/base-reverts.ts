@@ -1,6 +1,7 @@
+import { rewriteMatcher } from "./rewrite-matcher.ts";
+import { blobBatchSize, readBlobBatch } from "./blob-batch.ts";
 import type { GitHubConflictGit } from "./conflicts.ts";
 
-type RevertGit = GitHubConflictGit & { batch?: (specs: string[]) => Promise<Buffer | undefined> };
 interface Comparison {
   path: string;
   specs: string[];
@@ -26,7 +27,7 @@ const lockfile = /(?:^|\/)(?:pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.
  * the result must keep every line the base added unless the PR removed it, and must not bring back a
  * line the base removed unless the PR added it.
  */
-export async function findGitHubBaseReverts(git: RevertGit, options: { head: string; base: string }): Promise<GitHubBaseRevert[]> {
+export async function findGitHubBaseReverts(git: GitHubConflictGit, options: { head: string; base: string }): Promise<GitHubBaseRevert[]> {
   const origin = (await git("merge-base", options.head, options.base)).trim();
   const changedByBase = new Set(names(await git("diff", "--name-only", "--no-renames", "-z", origin, options.base)));
   const candidates = names(await git("diff", "--cached", "--name-only", "--no-renames", "-z", options.base))
@@ -55,7 +56,7 @@ export interface GitHubHeadRevert {
  * the base removed it, and must not bring back a line the PR removed unless the base added it.
  * Follow renames on both sides. `skip` names unchanged host resolutions in the staged result.
  */
-export async function findGitHubHeadReverts(git: RevertGit, options: { head: string; base: string; skip?: readonly string[] }): Promise<GitHubHeadRevert[]> {
+export async function findGitHubHeadReverts(git: GitHubConflictGit, options: { head: string; base: string; skip?: readonly string[] }): Promise<GitHubHeadRevert[]> {
   const origin = (await git("merge-base", options.head, options.base)).trim();
   const skipped = new Set(options.skip);
   const [headChanges, baseChanges, stagedChanges] = await Promise.all([
@@ -76,14 +77,12 @@ export async function findGitHubHeadReverts(git: RevertGit, options: { head: str
   return compareFiles(git, files, "head");
 }
 
-async function compareFiles(git: RevertGit, files: Comparison[], side: "base" | "head") {
+async function compareFiles(git: GitHubConflictGit, files: Comparison[], side: "base" | "head") {
   const reverts: GitHubBaseRevert[] = [];
-  const batchSize = 16;
-  for (let offset = 0; offset < files.length; offset += batchSize) {
-    const group = files.slice(offset, offset + batchSize);
+  for (let offset = 0; offset < files.length; offset += blobBatchSize) {
+    const group = files.slice(offset, offset + blobBatchSize);
     const specs = group.flatMap(file => file.specs);
-    const output = specs.some(spec => /[\r\n]/.test(spec)) ? undefined : await git.batch?.(specs);
-    const blobs = output && parseBatch(output, specs);
+    const blobs = await readBlobBatch(git, specs);
     for (const [index, file] of group.entries()) {
       const [o, b, p, r] = blobs?.slice(index * 4, index * 4 + 4) ?? await Promise.all(file.specs.map(spec => blob(git, spec)));
       if ([o, b, p, r].some(text => text.includes("\0"))) continue;
@@ -92,28 +91,6 @@ async function compareFiles(git: RevertGit, files: Comparison[], side: "base" | 
     }
   }
   return reverts;
-}
-
-function parseBatch(output: Buffer, specs: string[]) {
-  const blobs: string[] = [];
-  let offset = 0;
-  for (const spec of specs) {
-    const end = output.indexOf(10, offset);
-    if (end < 0) return;
-    const header = output.toString("utf8", offset, end);
-    offset = end + 1;
-    if (header === `${spec} missing`) {
-      blobs.push("");
-      continue;
-    }
-    const match = /^[a-f0-9]+ (\w+) (\d+)$/.exec(header);
-    if (!match) return;
-    const next = offset + Number(match[2]);
-    if (output[next] !== 10) return;
-    blobs.push(match[1] === "blob" ? output.toString("utf8", offset, next) : "");
-    offset = next + 1;
-  }
-  return offset === output.length ? blobs : undefined;
 }
 
 async function changedPaths(git: GitHubConflictGit, ...refs: string[]) {
@@ -130,10 +107,6 @@ async function changedPaths(git: GitHubConflictGit, ...refs: string[]) {
 /**
  * Compare one file's merge base, base, PR head and merge result. Pass the PR head as `base` and the
  * base as `head` to find what the result undoes of the PR.
- *
- * A similar rewrite must share at least 60% of the original line's distinct words. If it can miss
- * at most k words, it must contain one of the k + 1 rarest. Check those candidates with the exact
- * similarity test, scanning all rewrites instead when their word lists would cost more.
  */
 export function revertedLines(origin: string, base: string, head: string, result: string): Omit<GitHubBaseRevert, "path"> {
   const [o, b, p, r] = [origin, base, head, result].map(lineCounts);
@@ -146,7 +119,7 @@ export function revertedLines(origin: string, base: string, head: string, result
     const byHead = (p.get(line) ?? 0) - before;
     const kept = r.get(line) ?? 0;
     if (byBase > 0 && kept < before + byBase + Math.min(0, byHead)) {
-      matchesRewrite ??= rewriteMatcher(r.keys(), line => !o.has(line) && !b.has(line) && !p.has(line));
+      matchesRewrite ??= rewriteMatcher(r.keys(), words, 0.6, line => !o.has(line) && !b.has(line) && !p.has(line));
       if (!matchesRewrite(line)) dropped.push(line);
     }
     if (byBase < 0 && kept > before + byBase + Math.max(0, byHead)) restored.push(line);
@@ -155,38 +128,6 @@ export function revertedLines(origin: string, base: string, head: string, result
 }
 
 const words = (line: string) => new Set(line.match(/[\p{L}\p{N}_]+/gu));
-const minimumSimilarity = 0.6;
-function rewriteMatcher(lines: Iterable<string>, isNew: (line: string) => boolean) {
-  const rewrites: Set<string>[] = [];
-  const byWord = new Map<string, Set<string>[]>();
-  for (const line of lines) {
-    if (!isNew(line)) continue;
-    const rewrite = words(line);
-    rewrites.push(rewrite);
-    for (const word of rewrite) {
-      const bucket = byWord.get(word);
-      if (bucket) bucket.push(rewrite);
-      else byWord.set(word, [rewrite]);
-    }
-  }
-  if (!rewrites.length) return () => false;
-  return (line: string) => {
-    const tokens = words(line);
-    const required = Math.ceil(tokens.size * minimumSimilarity);
-    const buckets = [...tokens].map(word => byWord.get(word) ?? []).sort((a, b) => a.length - b.length);
-    const rarest = buckets.slice(0, tokens.size - required + 1);
-    const matches = (rewrite: Set<string>) => similar(tokens, rewrite);
-    if (rarest.reduce((total, bucket) => total + bucket.length, 0) >= rewrites.length) return rewrites.some(matches);
-    return rarest.some(bucket => bucket.some(matches));
-  };
-}
-
-function similar(a: Set<string>, b: Set<string>) {
-  let shared = 0;
-  for (const word of a) if (b.has(word)) shared++;
-  return shared / (a.size + b.size - shared) >= minimumSimilarity;
-}
-
 function lineCounts(text: string) {
   const counts = new Map<string, number>();
   for (const raw of text.split("\n")) {

@@ -11,17 +11,27 @@ import type { CommandActionDetails, CommandPagesChangeReason, CommandQueryChange
 import type { ConsoleCommand, ConsoleCommandGroup } from "../client/command-search"
 import { filterConsoleCommandGroups } from "../client/command-search"
 import type { Collection } from "@vite-hub/source"
-import type { ConsoleDocumentOverview, ConsoleDocumentSearchResult, ConsoleDocumentState } from "../client/documents"
-import type { ConsoleContributedSection, ConsoleDocumentCollection } from "../definitions"
+import type { ConsoleDocumentSearchResult, ConsoleDocumentState } from "../client/documents"
+import type { ConsoleDocumentCollection } from "../definitions"
 import type { AgentInvocationListItem } from "./invocation"
-import type { ConsoleSectionDetails, ConsoleSectionId } from "../sections"
+import type { ConsoleSectionId } from "../sections"
 import { consoleAddablePrimitives, openConsoleAddPrimitive } from "../client/add-primitive"
 import { consoleAppearanceKey, consoleAppearanceOptions, consoleAppearances, consoleDarkSchemeQuery } from "../client/appearance"
 import { consoleDocumentStateColor, consoleDocumentStateLabel, consoleErrorMessage, consolePublishMismatches, consoleSingularLabel, createConsoleDocumentsClient } from "../client/documents"
 import { switchConsoleProject, useConsoleProjects } from "../client/project-session"
+import { consoleProject } from "../client/project"
 import { consoleProjectHost, consoleProjectName } from "../client/projects"
 import { publishConsoleDocumentChanges } from "../client/publish"
 import { loadConsoleKVPages, requestConsole } from "../client/request"
+import {
+  consoleSearchPaletteCacheTtlMs,
+  deleteConsoleSearchPaletteCache,
+  readConsoleSearchPaletteCache,
+  writeConsoleSearchPaletteCache,
+  type ConsoleDefinitionSearchItem,
+  type ConsoleDocumentSearchSection,
+  type ConsoleKVSearchItem,
+} from "../client/search-palette-cache"
 import { consoleNavigationError, loadConsoleNavigation, resolveConsoleSectionDetails } from "../client/sections"
 import type { ConsoleNavigation } from "../client/sections"
 import { recentTimestamp } from "../client/format"
@@ -46,25 +56,6 @@ interface ConsoleSearchItem {
   id: string;
   status: AgentInvocationListItem["status"];
   updatedAt: string;
-}
-
-interface ConsoleDefinitionSearchItem {
-  details: ConsoleSectionDetails
-  file: string
-  name: string
-  section: ConsoleSectionId
-  source: string
-}
-
-interface ConsoleKVSearchItem {
-  key: string
-  store: string
-}
-
-interface ConsoleDocumentSearchSection {
-  collections: ConsoleDocumentCollection[]
-  details: ConsoleContributedSection
-  overview?: ConsoleDocumentOverview
 }
 
 interface ConsoleDocumentSearchItem {
@@ -268,6 +259,7 @@ async function publishAll(): Promise<void> {
       count += await publishConsoleDocumentChanges(client, targets.filter(entry => entry.section === section).map(entry => ({ change: entry.change, collection: entry.collection.name })))
     }
     toast.show({ title: count === 1 ? "Change published" : `${count} changes published` })
+    deleteConsoleSearchPaletteCache(paletteCacheKey())
   }
   catch (publishError) {
     const moved = consolePublishMismatches(publishError)
@@ -652,8 +644,8 @@ async function loadAgentNames(installed: ConsoleSectionId[], signal: AbortSignal
   discoveredHistoricalAgentNames.value = catalog.historicalAgents
 }
 
-async function loadSources(sources: (typeof loadDefinitions)[], signal: AbortSignal) {
-  navigationLoading.value = true
+async function loadSources(sources: (typeof loadDefinitions)[], signal: AbortSignal, background = false) {
+  if (!background) navigationLoading.value = true
   const results = await Promise.allSettled(sources.map(load => load(sections.value, signal)))
   if (signal.aborted) return
   const failure = results.find(result => result.status === "rejected")
@@ -661,6 +653,19 @@ async function loadSources(sources: (typeof loadDefinitions)[], signal: AbortSig
     error: failure.reason,
     retry: () => loadSources(sources.filter((_, index) => results[index]?.status === "rejected"), signal),
   } : undefined
+  if (!failure && installedNavigation.value) {
+    writeConsoleSearchPaletteCache(paletteCacheKey(), {
+      definitionItems: definitionItems.value,
+      discoveredAgentNames: discoveredAgentNames.value,
+      discoveredHistoricalAgentNames: discoveredHistoricalAgentNames.value,
+      documentSections: documentSections.value,
+      fetchedAt: Date.now(),
+      kvItems: kvItems.value,
+      kvSearchTruncated: kvSearchTruncated.value,
+      navigation: installedNavigation.value,
+      sections: sections.value,
+    })
+  }
   navigationLoading.value = false
 }
 
@@ -718,6 +723,22 @@ watch(searchTerm, (value) => {
   }, 150)
 })
 
+function paletteCacheKey(): string {
+  const project = consoleProject()
+  return `${project.origin}\0${project.base}\0${props.sectionsBase}\0${props.definitionsBase}\0${props.kvBase}\0${props.agentsBase}`
+}
+
+function clearSearchState(): void {
+  discoveredAgentNames.value = []
+  discoveredHistoricalAgentNames.value = []
+  definitionItems.value = []
+  kvItems.value = []
+  kvSearchTruncated.value = false
+  documentSections.value = []
+  documentResults.value = []
+  documentSearchError.value = undefined
+}
+
 watch(open, (value) => {
   if (!value) {
     if (searchTimer) clearTimeout(searchTimer)
@@ -727,38 +748,54 @@ watch(open, (value) => {
     documentRequest?.abort()
     return
   }
-  discoveredAgentNames.value = []
-  discoveredHistoricalAgentNames.value = []
-  definitionItems.value = []
-  kvItems.value = []
-  kvSearchTruncated.value = false
-  documentSections.value = []
-  documentResults.value = []
-  documentSearchError.value = undefined
-  void loadSearch()
+  const cached = readConsoleSearchPaletteCache(paletteCacheKey())
+  if (cached) {
+    installedNavigation.value = cached.navigation
+    sections.value = cached.sections
+    discoveredAgentNames.value = cached.discoveredAgentNames
+    discoveredHistoricalAgentNames.value = cached.discoveredHistoricalAgentNames
+    definitionItems.value = cached.definitionItems
+    kvItems.value = cached.kvItems
+    kvSearchTruncated.value = cached.kvSearchTruncated
+    documentSections.value = cached.documentSections
+    documentResults.value = []
+    documentSearchError.value = undefined
+    navigationError.value = undefined
+    navigationLoading.value = false
+    const fresh = Date.now() - cached.fetchedAt < consoleSearchPaletteCacheTtlMs
+    if (agentsEnabled.value) syncSessionSearch()
+    if (!fresh) void loadSearch(true)
+    return
+  }
+  clearSearchState()
+  void loadSearch(false)
 }, { immediate: true });
 
-async function loadSearch() {
+function syncSessionSearch(): void {
+  const nextSearchTerm = searchTerm.value.trim()
+  const searchChanged = debouncedSearchTerm.value !== nextSearchTerm
+  debouncedSearchTerm.value = nextSearchTerm
+  if (!sessionSearchEnabled.value) sessionSearchEnabled.value = true
+  else if (!searchChanged) void sessionSearch.refresh()
+}
+
+async function loadSearch(background = false) {
   navigationRequest?.abort()
   navigationRequest = new AbortController()
   const { signal } = navigationRequest
-  navigationLoading.value = true
+  if (!background) navigationLoading.value = true
   const navigation = await loadConsoleNavigation(props.sectionsBase)
   if (signal.aborted) return
   if (!navigation) {
-    navigationError.value = { error: consoleNavigationError(props.sectionsBase), retry: loadSearch }
+    if (!background) navigationError.value = { error: consoleNavigationError(props.sectionsBase), retry: () => loadSearch(false) }
     navigationLoading.value = false
     return
   }
   installedNavigation.value = navigation
   sections.value = [...new Set(navigation.sections)]
-  void loadSources([loadAgentNames, loadDocumentSections, loadDefinitions, loadKeys], signal)
-  if (!agentsEnabled.value) return;
-  const nextSearchTerm = searchTerm.value.trim()
-  const searchChanged = debouncedSearchTerm.value !== nextSearchTerm
-  debouncedSearchTerm.value = nextSearchTerm
-  if (!sessionSearchEnabled.value) sessionSearchEnabled.value = true
-  else if (!searchChanged) await sessionSearch.refresh()
+  void loadSources([loadAgentNames, loadDocumentSections, loadDefinitions, loadKeys], signal, background)
+  if (!agentsEnabled.value || background) return;
+  syncSessionSearch()
 }
 
 const filterTerm = ref(searchTerm.value)

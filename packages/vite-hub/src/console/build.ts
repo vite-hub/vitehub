@@ -6,6 +6,7 @@ import { assertConsoleSectionOperations, collectOperationConsoleSections } from 
 
 import { requireOptionalOwner } from "../internal/optional-owners.ts"
 import { ownerModules } from "../internal/owner-modules.ts"
+import { builtinConsoleOperationStubs } from "./builtin-operations-manifest.ts"
 import { consoleContributedSections, consoleDocumentEditorSectionIds, discoverConsoleEntrySections } from "./contributions.ts"
 import { buildConsoleApps } from "./local-apps.ts"
 import { buildConsoleViewer } from "./component-build.ts"
@@ -57,7 +58,7 @@ export interface ConsoleBuildCatalog {
   /** Application module of each document editor section that discovery found, such as `server/content.ts`. */
   documents?: Record<ConsoleSectionId, string>
   /** The operations that Vite plugins contribute through `vitehub.operations`. */
-  operations?: readonly CollectedOperationContribution[]
+  operations?: readonly (CollectedOperationContribution & { namespaces?: readonly string[] })[]
   /** The sections that Vite plugins declare through `vitehub.consoleSections`. The server checks their operations again. */
   pluginSections?: readonly CollectedConsoleSection[]
   viewers?: readonly ConsoleViewerBundle[]
@@ -80,29 +81,55 @@ export function withConsoleDocumentEditorSections(sections: readonly ConsoleSect
   return result
 }
 
+type LoadedOperationSources = {
+  namespacesByIndex: Map<number, readonly string[]>
+  sources: Array<{ operations: readonly import("@vite-hub/internal/operations").AnyOperation[], plugin: string, runtime: boolean }>
+  unresolved: Set<string>
+}
+
+function isBuiltinConsoleContribution(contribution: CollectedOperationContribution): boolean {
+  return (contribution.plugin === "vite-hub/console" || contribution.plugin === "vite-hub/console-operations") && contribution.runtime === false
+}
+
 /**
  * Fails the build when two operations share a name or a CLI command. With `resolution`, Vite loads the modules that Node
  * cannot, as the CLI does. A contribution that still fails to load is skipped here and checked again when the app starts.
  */
 export async function assertUniqueOperationNames(contributions: readonly CollectedOperationContribution[], resolution?: OperationModuleResolution): Promise<void> {
-  if (contributions.length) await loadOperationSources(contributions, resolution)
+  if (contributions.some(contribution => !isBuiltinConsoleContribution(contribution))) {
+    await loadOperationSources(contributions, resolution)
+  }
 }
 
-async function loadOperationSources(contributions: readonly CollectedOperationContribution[], resolution?: OperationModuleResolution) {
-  const { loadConsoleOperations } = await import("./operation-modules.ts")
-  const loaded = await loadOperationContributions(contributions, resolution)
+async function loadOperationSources(contributions: readonly CollectedOperationContribution[], resolution?: OperationModuleResolution): Promise<LoadedOperationSources> {
+  const externalIndices: number[] = []
+  const externalContributions: CollectedOperationContribution[] = []
+  for (let index = 0; index < contributions.length; index++) {
+    const contribution = contributions[index]!
+    if (isBuiltinConsoleContribution(contribution)) continue
+    externalIndices.push(index)
+    externalContributions.push(contribution)
+  }
+  const loaded = externalContributions.length ? await loadOperationContributions(externalContributions, resolution) : []
   const unresolved = new Set<string>()
+  const namespacesByIndex = new Map<number, readonly string[]>()
   const sources = [
-    { operations: await loadConsoleOperations(), plugin: "vite-hub", runtime: true },
-    ...contributions.flatMap((contribution, index) => {
-      const result = loaded[index]!
-      if (result.status === "fulfilled") return [{ operations: result.value, plugin: contribution.plugin, runtime: contribution.runtime !== false }]
+    { operations: builtinConsoleOperationStubs(), plugin: "vite-hub", runtime: true },
+    ...externalContributions.flatMap((contribution, loadedIndex) => {
+      const result = loaded[loadedIndex]!
+      if (result.status === "fulfilled") {
+        namespacesByIndex.set(externalIndices[loadedIndex]!, [...new Set(result.value.map((operation) => {
+          const dot = operation.name.indexOf(".")
+          return dot === -1 ? operation.name : operation.name.slice(0, dot)
+        }))].sort())
+        return [{ operations: result.value, plugin: contribution.plugin, runtime: contribution.runtime !== false }]
+      }
       if (contribution.runtime !== false) unresolved.add(contribution.plugin)
       return []
     }),
   ]
   createOperationRegistry(sources)
-  return { sources: sources.filter(source => source.runtime), unresolved }
+  return { namespacesByIndex, sources: sources.filter(source => source.runtime), unresolved }
 }
 
 /**
@@ -230,8 +257,10 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
     .map(definition => ({ handler: definition.handler, name: definition.name }))
   const contributed = await collectOperationContributions(plugins)
   const pluginSections = await collectOperationConsoleSections(plugins, isReservedConsoleSectionId)
+  let namespacesByIndex: Map<number, readonly string[]> | undefined
   if (contributed.length || pluginSections.length) {
-    const { sources, unresolved } = await loadOperationSources(contributed, pluginSections.length ? options.operationResolution : undefined)
+    const { namespacesByIndex: discoveredNamespaces, sources, unresolved } = await loadOperationSources(contributed, pluginSections.length ? options.operationResolution : undefined)
+    namespacesByIndex = discoveredNamespaces
     assertConsoleSectionOperations(pluginSections, sources, unresolved)
   }
   const viewers = []
@@ -248,6 +277,10 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
     entries.push(section.id)
   }
   viewers.push(...apps.viewers)
-  const operations = contributed.filter(contribution => contribution.runtime !== false)
+  const operations = contributed.flatMap((contribution, index) => {
+    if (contribution.runtime === false) return []
+    const namespaces = namespacesByIndex?.get(index)
+    return [namespaces ? { ...contribution, namespaces } : contribution]
+  })
   return { agents, content, documents, entries, sectionOverrides, manualSchedules, operations, ...(pluginSections.length ? { pluginSections } : {}), ...(viewers.length ? { viewers } : {}) }
 }

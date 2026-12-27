@@ -99,6 +99,7 @@ describe("sanitized runtime bus inspection", () => {
     const transaction = async () => []
     const sql = Object.assign(transaction, {
       options: postgres().options,
+      savepoint: (inner: (sql: typeof transaction) => Promise<void>) => inner(transaction),
       begin: async (run: (transaction: () => Promise<never[]>) => Promise<void>) => await run(transaction),
       listen: async () => {
         await subscribe()
@@ -239,6 +240,7 @@ describe("useRealtimeBus() singleton options", () => {
     const createClient = () => {
       const query = async () => Object.assign([], { count: 0 })
       return Object.assign(query, {
+        savepoint: (inner: (sql: typeof query) => Promise<void>) => inner(query),
         begin: async <T>(task: (transaction: unknown) => Promise<T>) => await task(query),
         end: async () => {},
         listen: async () => ({ unlisten: async () => {} }),

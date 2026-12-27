@@ -746,7 +746,7 @@ describe("agent channels", () => {
     firstIdentityPending.resolve()
     await Promise.all([first, second])
 
-    expect(identityCalls).toBe(2)
+    expect(identityCalls).toBe(1)
     expect(writes).toHaveLength(2)
     expect(writes[0]).toContain("run-first")
     expect(writes[1]).toContain("run-second")

@@ -2,16 +2,18 @@ import { isPlainObject } from "@vite-hub/internal/object"
 import { getViteHubErrorShape, parseDuration } from "@vite-hub/runtime"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
-import { cdp } from "../controllers/cdp.ts"
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError } from "../errors.ts"
 import { cdpBrowserCapabilities, cdpSidecarBrowserCapabilities } from "../internal/capabilities.ts"
-import { attachManagedCDP } from "../internal/connections.ts"
+import { attachManagedCDP, remoteManagedCDP } from "../internal/connections.ts"
+import { cdpCommand, connectTrackedCDP, isContextMissingError, leaseManagedPage } from "../internal/managed-cdp.ts"
 import { withBrowserTimeout } from "../internal/timeout.ts"
 
 import type { CDPClient } from "../controllers/cdp.ts"
 import type { CDPBrowserConnection } from "../internal/connections.ts"
 import type { BrowserControllerLease, BrowserDriver } from "../types.ts"
+
+const IDLE_CLOSE_MS = 5_000
 
 export interface CDPBrowserOptions {
   /**
@@ -152,47 +154,12 @@ async function confirmSidecar(base: URL, headers: Record<string, string> | undef
   )
 }
 
-function command(client: CDPClient, method: string, params?: object) {
-  return withBrowserTimeout(client.send(method, params), () => browserProviderError("cdp", method))
-}
-
-function leasePage(client: CDPClient, preferredTargetId: string): BrowserControllerLease<CDPClient> {
-  const subscriptions = new Set<() => void>()
-  const attachments = new Set<string>()
-  let released = false
-  return {
-    client: {
-      preferredTargetId,
-      on(method, listener) {
-        if (released) throw browserProviderError("cdp", "subscribe after release")
-        const stop = client.on(method, listener)
-        subscriptions.add(stop)
-        return () => {
-          subscriptions.delete(stop)
-          stop()
-        }
-      },
-      async send<TResult>(method: string, params?: object, sessionId?: string) {
-        if (released) throw browserProviderError("cdp", "send a command after release")
-        const result = await client.send<TResult>(method, params, sessionId)
-        if (method === "Target.attachToTarget" && isPlainObject(result) && typeof result.sessionId === "string") {
-          if (released) await command(client, "Target.detachFromTarget", { sessionId: result.sessionId })
-          else attachments.add(result.sessionId)
-        }
-        return result
-      },
-    },
-    preservesSessionOnRelease: true,
-    async release() {
-      released = true
-      for (const stop of subscriptions) stop()
-      subscriptions.clear()
-      for (const sessionId of attachments) {
-        await command(client, "Target.detachFromTarget", { sessionId })
-        attachments.delete(sessionId)
-      }
-    },
-  }
+interface SharedConnection {
+  alive: boolean
+  control: BrowserControllerLease<CDPClient>
+  endpoint: string
+  idleTimer?: ReturnType<typeof setTimeout>
+  sessions: number
 }
 
 /**
@@ -204,6 +171,129 @@ export function cdpBrowser(options: CDPBrowserOptions): BrowserDriver<CDPBrowser
   const http = base.protocol === "http:" || base.protocol === "https:"
   const headers = readTokenHeaders(options.token)
   let nextSession = 0
+  let shared: SharedConnection | undefined
+  let connecting: Promise<SharedConnection> | undefined
+
+  const dropShared = (entry: SharedConnection) => {
+    if (entry.idleTimer !== undefined) {
+      clearTimeout(entry.idleTimer)
+      entry.idleTimer = undefined
+    }
+    entry.alive = false
+    if (shared === entry) shared = undefined
+    void withBrowserTimeout(
+      Promise.resolve(entry.control.release()),
+      () => browserProviderError("cdp", "disconnect from the browser"),
+    ).catch(() => {})
+  }
+
+  const scheduleIdleClose = (entry: SharedConnection) => {
+    if (!entry.alive || entry.sessions > 0) return
+    if (entry.idleTimer !== undefined) clearTimeout(entry.idleTimer)
+    entry.idleTimer = setTimeout(() => {
+      entry.idleTimer = undefined
+      if (entry.sessions === 0) dropShared(entry)
+    }, IDLE_CLOSE_MS)
+    entry.idleTimer.unref?.()
+  }
+
+  const acquireConnection = async (
+    driver: BrowserDriver<CDPBrowserConnection>,
+    sessionId: string,
+    sidecarBrowser: string | undefined,
+  ): Promise<{ connection: SharedConnection, reused: boolean }> => {
+    for (;;) {
+      if (shared?.alive) {
+        if (sidecarBrowser && new URL(shared.endpoint).pathname !== sidecarBrowser) {
+          dropShared(shared)
+        }
+        else {
+          if (shared.idleTimer !== undefined) {
+            clearTimeout(shared.idleTimer)
+            shared.idleTimer = undefined
+          }
+          shared.sessions++
+          return { connection: shared, reused: true }
+        }
+      }
+      if (connecting) {
+        try {
+          await connecting
+        }
+        catch {
+          // A failed concurrent connect lets this caller start a fresh attempt.
+        }
+        continue
+      }
+      const pending = (async (): Promise<SharedConnection> => {
+        const endpoint = http
+          ? sidecarBrowser
+            ? sidecarSocketUrl(base, sidecarBrowser)
+            : await browserSocketUrlOnEndpointHost(base, headers)
+          : base.href
+        if (sidecarBrowser && new URL(endpoint).pathname !== sidecarBrowser) {
+          throw browserErrorDiagnostics.BROWSER_SIDECAR_UNAVAILABLE({ reason: "the handshake names another browser", url: base.origin })
+        }
+        let closedBeforeReady = false
+        let entry: SharedConnection | undefined
+        const control = await connectTrackedCDP(
+          { endpoint, ...(headers ? { headers } : {}), kind: "cdp" },
+          { driver, sessionId },
+          () => {
+            closedBeforeReady = true
+            if (!entry) return
+            entry.alive = false
+            if (entry.idleTimer !== undefined) {
+              clearTimeout(entry.idleTimer)
+              entry.idleTimer = undefined
+            }
+            if (shared === entry) shared = undefined
+          },
+        )
+        entry = {
+          alive: !closedBeforeReady,
+          control,
+          endpoint,
+          sessions: 0,
+        }
+        if (entry.alive) shared = entry
+        return entry
+      })()
+      connecting = pending
+      try {
+        const entry = await pending
+        if (!entry.alive) continue
+        entry.sessions++
+        return { connection: entry, reused: false }
+      }
+      finally {
+        if (connecting === pending) connecting = undefined
+      }
+    }
+  }
+
+  const openContext = async (entry: SharedConnection) => {
+    const { client } = entry.control
+    const context = await cdpCommand(client, "cdp", "Target.createBrowserContext", { disposeOnDetach: true })
+    if (!isPlainObject(context) || typeof context.browserContextId !== "string" || !context.browserContextId) {
+      throw browserProviderError("cdp", "create a Browser Context")
+    }
+    const { browserContextId } = context
+    try {
+      const target = await cdpCommand(client, "cdp", "Target.createTarget", { browserContextId, url: "about:blank" })
+      if (!isPlainObject(target) || typeof target.targetId !== "string" || !target.targetId) {
+        throw browserProviderError("cdp", "open a page target")
+      }
+      return { browserContextId, targetId: target.targetId }
+    }
+    catch (error) {
+      if (entry.alive) {
+        await cdpCommand(client, "cdp", "Target.disposeBrowserContext", { browserContextId }).catch(() => {})
+      }
+      throw error
+    }
+  }
+
   return {
     capabilities: options.egress === "vitehub-sidecar" ? cdpSidecarBrowserCapabilities : cdpBrowserCapabilities,
     features: {
@@ -220,56 +310,65 @@ export function cdpBrowser(options: CDPBrowserOptions): BrowserDriver<CDPBrowser
       }
       const id = `cdp:${++nextSession}`
       try {
-        const endpoint = http
-          ? sidecarBrowser
-            ? sidecarSocketUrl(base, sidecarBrowser)
-            : await browserSocketUrlOnEndpointHost(base, headers)
-          : base.href
-        if (sidecarBrowser && new URL(endpoint).pathname !== sidecarBrowser) {
-          throw browserErrorDiagnostics.BROWSER_SIDECAR_UNAVAILABLE({ reason: "the handshake names another browser", url: base.origin })
-        }
-        const control = await cdp().attach({ endpoint, ...(headers ? { headers } : {}), kind: "cdp" }, { driver: this, sessionId: id })
-        const { client } = control
-        const release = () => withBrowserTimeout(Promise.resolve(control.release()), () => browserProviderError("cdp", "disconnect from the browser"))
+        let acquired = await acquireConnection(this, id, sidecarBrowser)
+        let opened: { browserContextId: string, targetId: string }
         try {
-          const context = await command(client, "Target.createBrowserContext", { disposeOnDetach: true })
-          if (!isPlainObject(context) || typeof context.browserContextId !== "string" || !context.browserContextId) {
-            throw browserProviderError("cdp", "create a Browser Context")
-          }
-          const { browserContextId } = context
-          const target = await command(client, "Target.createTarget", { browserContextId, url: "about:blank" })
-          if (!isPlainObject(target) || typeof target.targetId !== "string" || !target.targetId) {
-            throw browserProviderError("cdp", "open a page target")
-          }
-          const { targetId } = target
-          let disposed = false
-          let closing: Promise<void> | undefined
-          const close = async () => {
-            if (!disposed) {
-              const contexts = await command(client, "Target.getBrowserContexts")
-              if (!isPlainObject(contexts) || !Array.isArray(contexts.browserContextIds)) {
-                throw browserProviderError("cdp", "list Browser Contexts before cleanup")
-              }
-              if (contexts.browserContextIds.includes(browserContextId)) await command(client, "Target.disposeBrowserContext", { browserContextId })
-              disposed = true
-            }
-            await release()
-          }
-          return {
-            close() {
-              return closing ??= close().catch((error) => {
-                closing = undefined
-                throw error
-              })
-            },
-            connection: { [attachManagedCDP]: () => leasePage(client, targetId), endpoint, ...(headers ? { headers } : {}), kind: "cdp", preferredTargetId: targetId },
-            id,
-            ...(openOptions.network === "public" ? { networkEnforcement: "connections" as const } : {}),
-          }
+          opened = await openContext(acquired.connection)
         }
         catch (error) {
-          await release().catch(() => {})
-          throw error
+          acquired.connection.sessions = Math.max(0, acquired.connection.sessions - 1)
+          const canRetry = acquired.reused && !acquired.connection.alive
+          if (!acquired.connection.alive) dropShared(acquired.connection)
+          else if (acquired.connection.sessions === 0) scheduleIdleClose(acquired.connection)
+          if (!canRetry) throw error
+          acquired = await acquireConnection(this, id, sidecarBrowser)
+          try {
+            opened = await openContext(acquired.connection)
+          }
+          catch (retryError) {
+            acquired.connection.sessions = Math.max(0, acquired.connection.sessions - 1)
+            if (!acquired.connection.alive) dropShared(acquired.connection)
+            else if (acquired.connection.sessions === 0) scheduleIdleClose(acquired.connection)
+            throw retryError
+          }
+        }
+        const entry = acquired.connection
+        const { client } = entry.control
+        const { browserContextId, targetId } = opened
+        let disposed = false
+        let closing: Promise<void> | undefined
+        const close = async () => {
+          if (!disposed) {
+            if (entry.alive) {
+              try {
+                await cdpCommand(client, "cdp", "Target.disposeBrowserContext", { browserContextId })
+              }
+              catch (error) {
+                if (entry.alive && !isContextMissingError(error)) throw error
+              }
+            }
+            disposed = true
+            entry.sessions = Math.max(0, entry.sessions - 1)
+            if (entry.sessions === 0) scheduleIdleClose(entry)
+          }
+        }
+        return {
+          close() {
+            return closing ??= close().catch((error) => {
+              closing = undefined
+              throw error
+            })
+          },
+          connection: {
+            [attachManagedCDP]: () => leaseManagedPage(client, "cdp", targetId),
+            [remoteManagedCDP]: true,
+            endpoint: entry.endpoint,
+            ...(headers ? { headers } : {}),
+            kind: "cdp",
+            preferredTargetId: targetId,
+          },
+          id,
+          ...(openOptions.network === "public" ? { networkEnforcement: "connections" as const } : {}),
         }
       }
       catch (error) {

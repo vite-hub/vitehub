@@ -302,6 +302,70 @@ describe("hubRealtime", () => {
     await expect((await runtime.dispatchFetch("https://example.com/")).json()).resolves.toEqual(["hello"])
   }, 30_000)
 
+  it("attaches pending room tags during acceptWebSocket in workerd so getWebSockets(tag) filters by room", async () => {
+    const root = await realtimeProject()
+    const config: { root: string, nitro: { plugins?: string[], preset: string } } = { root, nitro: { preset: "cloudflare" } }
+    await (hubRealtime().config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
+    const plugin = await readFile(config.nitro.plugins!.find(file => file.endsWith("durable-object.mjs"))!, "utf8")
+    const runtime = new Miniflare({
+      compatibilityDate: "2026-07-30",
+      durableObjects: { ROOM: { className: "Room", useSQLite: true } },
+      modules: [
+        {
+          type: "ESModule",
+          path: "index.mjs",
+          contents: `import install from "./plugin.mjs"
+            const hooks = []
+            install({ hooks: { hook: (name, fn) => name === "cloudflare:durable:init" && hooks.push(fn) } })
+            const tagsKey = Symbol.for("vitehub.realtime.durable-socket-tags")
+            export class Room {
+              constructor(state, env) {
+                this.state = state
+                for (const fn of hooks) fn(this, { state, env })
+              }
+              fetch(request) {
+                const url = new URL(request.url)
+                if (request.headers.get("upgrade") === "websocket") {
+                  const room = url.searchParams.get("room")
+                  const pending = (globalThis[tagsKey] ??= new WeakMap())
+                  if (room) pending.set(request, ["vh:r:" + room])
+                  const [client, server] = Object.values(new WebSocketPair())
+                  server._crosswsPeer = { request }
+                  this.state.acceptWebSocket(server)
+                  return new Response(null, { status: 101, webSocket: client })
+                }
+                const room = url.searchParams.get("room")
+                const matching = room ? this.state.getWebSockets("vh:r:" + room) : this.state.getWebSockets()
+                return Response.json({
+                  count: matching.length,
+                  tags: matching.map(ws => this.state.getTags(ws)).sort(),
+                })
+              }
+            }
+            export default {
+              fetch(request, env) { return env.ROOM.get(env.ROOM.idFromName("rooms")).fetch(request) },
+            }`,
+        },
+        { type: "ESModule", path: "plugin.mjs", contents: plugin },
+      ],
+    })
+    onTestFinished(async () => {
+      await runtime.dispose()
+    })
+    const socketA = (await runtime.dispatchFetch("https://example.com/?room=alpha", { headers: { upgrade: "websocket" } })).webSocket!
+    const socketB = (await runtime.dispatchFetch("https://example.com/?room=beta", { headers: { upgrade: "websocket" } })).webSocket!
+    socketA.accept()
+    socketB.accept()
+
+    await expect((await runtime.dispatchFetch("https://example.com/?room=alpha")).json()).resolves.toEqual({ count: 1, tags: [["vh:r:alpha"]] })
+    await expect((await runtime.dispatchFetch("https://example.com/?room=beta")).json()).resolves.toEqual({ count: 1, tags: [["vh:r:beta"]] })
+    await expect((await runtime.dispatchFetch("https://example.com/?room=missing")).json()).resolves.toEqual({ count: 0, tags: [] })
+    await expect((await runtime.dispatchFetch("https://example.com/")).json()).resolves.toEqual({ count: 2, tags: [["vh:r:alpha"], ["vh:r:beta"]] })
+
+    socketA.close()
+    socketB.close()
+  }, 30_000)
+
   it("loads the Yjs packages as one module graph in the Nitro environment", async () => {
     const root = await realtimeProject()
     const plugin = hubRealtime({ driver: "memory" })

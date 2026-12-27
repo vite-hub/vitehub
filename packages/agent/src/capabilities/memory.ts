@@ -323,14 +323,14 @@ function getWritableWorkspace(context: AgentCapabilityContext): WritableWorkspac
   return workspace?.fs && "appendFile" in workspace.fs && "writeFile" in workspace.fs ? workspace : undefined
 }
 
-async function appendWorkspaceJsonl(path: string, context: AgentCapabilityContext, line: string) {
+async function appendWorkspaceJsonl(path: string, context: AgentCapabilityContext, lines: readonly string[]) {
   const workspace = getWritableWorkspace(context)
   if (!workspace) throw agentDiagnostics.AGENT_R0118({ message: "[vitehub:agent] workspaceJsonlMemoryStore() requires an agent workspace with write access." })
   const parent = path.split("/").slice(0, -1).join("/")
   if (parent) {
     await workspace.fs.mkdir(parent, { recursive: true })
   }
-  await workspace.fs.appendFile(path, `${line}\n`)
+  await workspace.fs.appendFile(path, `${lines.join("\n")}\n`)
 }
 
 async function readWorkspaceJsonl(path: string, context: AgentCapabilityContext): Promise<MemoryEvent[]> {
@@ -446,10 +446,10 @@ export function workspaceJsonlMemoryStore(options: WorkspaceJsonlMemoryStoreOpti
             supersededBy: event.id,
             version: 1,
           })))
-          await appendWorkspaceJsonl(path, context, JSON.stringify(event))
-          for (const supersedeEvent of supersedeEvents) {
-            await appendWorkspaceJsonl(path, context, JSON.stringify(supersedeEvent))
-          }
+          await appendWorkspaceJsonl(path, context, [
+            JSON.stringify(event),
+            ...supersedeEvents.map(supersedeEvent => JSON.stringify(supersedeEvent)),
+          ])
           return { action: request.supersedes?.length ? "superseded" : "created", item: { ...event, status: "active" } }
         },
         async delete(request) {
@@ -464,7 +464,7 @@ export function workspaceJsonlMemoryStore(options: WorkspaceJsonlMemoryStoreOpti
             tombstoneId: createMemoryId("mem_del"),
             version: 1,
           }
-          await appendWorkspaceJsonl(path, context, JSON.stringify(event))
+          await appendWorkspaceJsonl(path, context, [JSON.stringify(event)])
           return { deletedId: request.id, ok: true, tombstoneId: event.tombstoneId }
         },
         async export(request) {

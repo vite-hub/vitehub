@@ -32,6 +32,7 @@ export const commentThreads = pgTable("vitehub_comment_threads", {
   index("vitehub_comment_threads_updated").on(table.updatedAt, table.id),
   index("vitehub_comment_threads_scope_updated").on(table.scope, table.updatedAt, table.id),
   index("vitehub_comment_threads_subject_updated").on(table.subjectKind, table.subjectId, table.updatedAt, table.id),
+  index("vitehub_comment_threads_scope_subject_updated").on(table.scope, table.subjectKind, table.subjectId, table.updatedAt, table.id),
   index("vitehub_comment_threads_author_updated").on(table.authorId, table.updatedAt, table.id),
 ])
 

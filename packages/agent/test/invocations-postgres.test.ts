@@ -44,6 +44,16 @@ describe("Database Agent Invocation store on postgres.js", () => {
     useDatabase.mockReset()
   })
 
+  it("reports overlapping count and age selections once in first-seen order", async () => {
+    const unsafe = vi.fn()
+      .mockResolvedValueOnce([{ invocations: true, observations: true, fenced: true }])
+      .mockResolvedValueOnce([{ id: "b" }, { id: "a" }])
+      .mockResolvedValueOnce([{ id: "a" }, { id: "c" }])
+    const store = createPostgresAgentInvocationStore({ client: () => ({ begin: vi.fn(), unsafe }), maxAge: "1d", maxRecords: 3 })
+
+    await expect(store.prune({ dryRun: true })).resolves.toEqual({ dryRun: true, ids: ["b", "a", "c"] })
+  })
+
   it("uses the Postgres store, not the SQLite batch calls that postgres.js does not have", async () => {
     const client = postgres("postgres://vitehub@127.0.0.1:1/vitehub", { connect_timeout: 1, max: 1 })
     useDatabase.mockReturnValue({ db: drizzle({ client }) })
@@ -111,6 +121,17 @@ describe.skipIf(!url)("Postgres Agent Invocation store", () => {
     await Promise.all([first?.end(), second?.end()])
     await admin?.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`)
     await admin?.end()
+  })
+
+  it("reads a journal without indexes on a read-only postgres.js connection", async () => {
+    await first.unsafe(`DROP INDEX ${tablePrefix}invocations_conversation_agent, ${tablePrefix}invocations_conversation_sequence, ${tablePrefix}invocations_auth_user_id`)
+    const reader = postgres(url!, { connection: { default_transaction_read_only: true, search_path: schema }, max: 1 })
+    try {
+      await expect(store(reader).list({})).resolves.toMatchObject({ invocations: [] })
+    }
+    finally {
+      await reader.end()
+    }
   })
 
   it("stores Invocations through createDatabaseAgentInvocationStore() on a postgres.js Drizzle Database", async () => {

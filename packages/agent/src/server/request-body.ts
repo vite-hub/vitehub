@@ -1,6 +1,6 @@
 import { agentHttpError, type AgentHttpError } from "../http-error.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { keepStandardContext } from "@vite-hub/channels/server/internal"
+import { keepStandardContext } from "@vite-hub/channels/server/internal/inbound"
 
 const defaultAgentInboundBodyBytes = 1024 * 1024
 export const maximumAgentInboundBodyBytes = 10 * 1024 * 1024

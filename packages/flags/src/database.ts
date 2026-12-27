@@ -8,6 +8,8 @@ import { and, eq, inArray, is, sql } from "drizzle-orm"
 import { bigint, PgAsyncDatabase, pgTable, primaryKey as pgPrimaryKey, text as pgText } from "drizzle-orm/pg-core"
 import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
+import { parseCachedFlagRuleJson } from "./evaluate.ts"
+
 import type { AnyRelations } from "drizzle-orm"
 import type { PgQueryResultHKT } from "drizzle-orm/pg-core"
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core"
@@ -119,7 +121,14 @@ export function createDrizzleFlagsStore(database: FlagsDatabase | (() => FlagsDa
         ? await ruleRows
         : await ruleRows.unionAll(db.select({ kind: sql<string>`'choice'`.as("kind"), name: choices.flag, value: choices.value }).from(choices).where(eq(choices.userId, userId)))
       const snapshot: FlagsSnapshot = { rules: new Map(), choices: new Map() }
-      for (const row of rows) (row.kind === "rule" ? snapshot.rules : snapshot.choices).set(row.name, parseJson(row.value))
+      for (const row of rows) {
+        if (row.kind === "rule") {
+          snapshot.rules.set(row.name, parseCachedFlagRuleJson(row.value).raw)
+        }
+        else {
+          snapshot.choices.set(row.name, parseJson(row.value))
+        }
+      }
       return snapshot
     },
     async listRules() {

@@ -105,7 +105,9 @@ function providerDeleted(message: Record<string, unknown>): boolean {
 
 interface Entry {
   message: ChannelConversationMessage
+  normalizedText: string
   order: number
+  tieOrder: string
   time: number | undefined
 }
 
@@ -113,16 +115,54 @@ function messageTieOrder(message: ChannelConversationMessage): string {
   return `${roleRank[message.role]}:${sourceRank[message.source]}:${message.id}`
 }
 
+function createEntry(message: ChannelConversationMessage, order: number, time: number | undefined): Entry {
+  return {
+    message,
+    normalizedText: normalized(message.text),
+    order,
+    tieOrder: messageTieOrder(message),
+    time,
+  }
+}
+
 function compareEntries(left: Entry, right: Entry): number {
-  const leftOrder = messageTieOrder(left.message)
-  const rightOrder = messageTieOrder(right.message)
   return (left.time ?? Number.POSITIVE_INFINITY) - (right.time ?? Number.POSITIVE_INFINITY)
-    || (leftOrder < rightOrder ? -1 : leftOrder > rightOrder ? 1 : left.order - right.order)
+    || (left.tieOrder < right.tieOrder ? -1 : left.tieOrder > right.tieOrder ? 1 : left.order - right.order)
 }
 
 function similar(left: string, right: string): boolean {
   if (left === right) return true
   return Math.min(left.length, right.length) >= 8 && (left.includes(right) || right.includes(left))
+}
+
+function rightmostTimedEntryIndex(entries: readonly Entry[], maxTime: number): number {
+  let low = 0
+  let high = entries.length - 1
+  let result = -1
+  while (low <= high) {
+    const mid = (low + high) >>> 1
+    const time = entries[mid]!.time
+    if (time !== undefined && time <= maxTime) {
+      result = mid
+      low = mid + 1
+    }
+    else {
+      high = mid - 1
+    }
+  }
+  return result
+}
+
+function leftmostTimedEntryIndex(entries: readonly Entry[], minTime: number): number {
+  let low = 0
+  let high = entries.length
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    const time = entries[mid]!.time
+    if (time !== undefined && time < minTime) low = mid + 1
+    else high = mid
+  }
+  return low
 }
 
 /**
@@ -139,8 +179,7 @@ function similar(left: string, right: string): boolean {
  *   already holds.
  */
 export function stitchChannelConversation(input: ChannelConversationInput): ChannelConversationMessage[] {
-  const list: Entry[] = []
-  const ids = new Set<string>()
+  const providerById = new Map<string, Entry>()
   const deleted = new Set<string>()
   let order = 0
   for (const raw of input.provider) {
@@ -148,154 +187,251 @@ export function stitchChannelConversation(input: ChannelConversationInput): Chan
     if (!id || deleted.has(id)) continue
     if (providerDeleted(raw)) {
       deleted.add(id)
-      ids.delete(id)
-      const previous = list.findIndex(entry => entry.message.id === id)
-      if (previous !== -1) list.splice(previous, 1)
+      providerById.delete(id)
       continue
     }
-    if (ids.has(id)) continue
-    ids.add(id)
-    list.push({
-      message: {
-        ...raw,
-        attachments: Array.isArray(raw.attachments) ? raw.attachments.filter(isRecord) : [],
-        id,
-        role: providerRole(raw),
-        source: "provider",
-        text: typeof raw.text === "string" ? raw.text : "",
-        threadId: text(raw.threadId) ?? input.threadId,
-      },
-      order: order++,
-      time: channelMessageTime(raw),
-    })
+    if (providerById.has(id)) continue
+    providerById.set(id, createEntry({
+      ...raw,
+      attachments: Array.isArray(raw.attachments) ? raw.attachments.filter(isRecord) : [],
+      id,
+      role: providerRole(raw),
+      source: "provider",
+      text: typeof raw.text === "string" ? raw.text : "",
+      threadId: text(raw.threadId) ?? input.threadId,
+    }, order++, channelMessageTime(raw)))
   }
+  const list: Entry[] = [...providerById.values()]
   const labeled = new Map<string, ChannelTranscriptEntry>()
   const unlabeled: ChannelTranscriptEntry[] = []
   for (const entry of input.transcripts) {
     if (!entry.platformMessageId) unlabeled.push(entry)
-    else if (!ids.has(entry.platformMessageId) && !deleted.has(entry.platformMessageId)) labeled.set(entry.platformMessageId, entry)
+    else if (!providerById.has(entry.platformMessageId) && !deleted.has(entry.platformMessageId)) labeled.set(entry.platformMessageId, entry)
   }
   const transcriptEntry = (entry: ChannelTranscriptEntry, id: string): Entry => {
     const author = entry.role === "assistant"
       ? { isBot: true, isMe: true }
       : entry.userKey ? { userId: entry.userId ?? entry.userKey, userKey: entry.userKey } : {}
-    return {
-      message: withTime({ attachments: [], author, id, role: entry.role, source: "transcript", text: entry.text, threadId: entry.threadId || input.threadId }, entry.timestamp),
-      order: order++,
-      time: entry.timestamp,
-    }
+    return createEntry(
+      withTime({ attachments: [], author, id, role: entry.role, source: "transcript", text: entry.text, threadId: entry.threadId || input.threadId }, entry.timestamp),
+      order++,
+      entry.timestamp,
+    )
   }
   for (const [id, entry] of labeled) list.push(transcriptEntry(entry, id))
-  const absorbed = new Set<Entry>()
-  for (const entry of unlabeled) {
-    const body = normalized(entry.text)
-    const same = list.find(other => !absorbed.has(other)
-      && other.message.role === entry.role
-      && normalized(other.message.text) === body
-      && other.time !== undefined
-      && Math.abs(other.time - entry.timestamp) <= unlabeledMatchMs)
-    if (same) {
-      absorbed.add(same)
-      continue
+  if (unlabeled.length) {
+    const unmatchedTimes = new Map<string, number[]>()
+    for (const { message, normalizedText, time } of list) {
+      if (time === undefined) continue
+      const id = `${message.role}:${normalizedText}`
+      const matches = unmatchedTimes.get(id)
+      if (matches) matches.push(time)
+      else unmatchedTimes.set(id, [time])
     }
-    const added = transcriptEntry(entry, `transcript:${entry.id}`)
-    absorbed.add(added)
-    list.push(added)
+    for (const entry of unlabeled) {
+      const matches = unmatchedTimes.get(`${entry.role}:${normalized(entry.text)}`)
+      if (matches) {
+        const index = matches.findIndex(time => Math.abs(time - entry.timestamp) <= unlabeledMatchMs)
+        if (index !== -1) {
+          matches.splice(index, 1)
+          continue
+        }
+      }
+      list.push(transcriptEntry(entry, `transcript:${entry.id}`))
+    }
   }
   list.sort(compareEntries)
   const mark = (entry: Entry, invocationId: string) => {
     if (!entry.message.invocationId) entry.message = { ...entry.message, invocationId }
   }
-  const synthesize = (invocation: ChannelConversationInvocation, role: "assistant" | "user", body: string, at: number, suffix: string): Entry => {
-    const entry: Entry = {
-      message: withTime({
-        attachments: [],
-        author: role === "assistant" ? { isBot: true, isMe: true } : {},
-        id: `invocation:${invocation.id}:${suffix}`,
-        invocationId: invocation.id,
-        role,
-        source: "invocation",
-        text: body,
-        threadId: input.threadId,
-      }, at),
-      order: order++,
-      time: at,
-    }
-    list.push(entry)
-    list.sort(compareEntries)
-    return entry
+  const createSynthesized = (invocation: ChannelConversationInvocation, role: "assistant" | "user", body: string, at: number, suffix: string): Entry => createEntry(
+    withTime({
+      attachments: [],
+      author: role === "assistant" ? { isBot: true, isMe: true } : {},
+      id: `invocation:${invocation.id}:${suffix}`,
+      invocationId: invocation.id,
+      role,
+      source: "invocation",
+      text: body,
+      threadId: input.threadId,
+    }, at),
+    order++,
+    at,
+  )
+  const userById = new Map<string, Entry>()
+  const timedUsers: Entry[] = []
+  for (const entry of list) {
+    if (entry.message.role !== "user") continue
+    if (!userById.has(entry.message.id)) userById.set(entry.message.id, entry)
+    if (entry.time !== undefined) timedUsers.push(entry)
   }
+  const insertSynthesized = (entries: Entry[]) => {
+    if (!entries.length) return
+    if (entries.length > 1) {
+      for (const entry of entries) list.push(entry)
+      list.sort(compareEntries)
+      return
+    }
+    const entry = entries[0]!
+    let low = 0
+    let high = list.length
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2)
+      if (compareEntries(list[middle]!, entry) <= 0) low = middle + 1
+      else high = middle
+    }
+    list.splice(low, 0, entry)
+  }
+  const synthesizedPrompts: Entry[] = []
   const pending = [...input.invocations].sort((left, right) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime()).map((invocation) => {
     const created = new Date(invocation.createdAt).getTime()
     const updated = new Date(invocation.updatedAt).getTime()
-    let trigger = invocation.sourceMessageId ? list.findIndex(entry => entry.message.id === invocation.sourceMessageId && entry.message.role === "user") : -1
-    if (trigger === -1 && !invocation.sourceMessageId && Number.isFinite(created)) {
-      list.forEach((entry, position) => {
-        if (entry.message.role !== "user" || entry.message.invocationId || entry.time === undefined || entry.time > created + 2_000) return
-        if (trigger === -1 || entry.time >= (list[trigger]!.time ?? 0)) trigger = position
-      })
+    let triggerEntry = invocation.sourceMessageId ? userById.get(invocation.sourceMessageId) : undefined
+    if (!triggerEntry && !invocation.sourceMessageId && Number.isFinite(created)) {
+      const upper = rightmostTimedEntryIndex(timedUsers, created + 2_000)
+      for (let index = upper; index >= 0; index--) {
+        const candidate = timedUsers[index]!
+        if (!candidate.message.invocationId) {
+          triggerEntry = candidate
+          break
+        }
+      }
     }
-    if (trigger === -1 && invocation.prompt) {
-      const entry = synthesize(invocation, "user", invocation.prompt, Number.isFinite(created) ? created : 0, "input")
-      trigger = list.indexOf(entry)
+    if (!triggerEntry && invocation.prompt) {
+      triggerEntry = createSynthesized(invocation, "user", invocation.prompt, Number.isFinite(created) ? created : 0, "input")
+      synthesizedPrompts.push(triggerEntry)
+      if (!userById.has(triggerEntry.message.id)) userById.set(triggerEntry.message.id, triggerEntry)
     }
-    const triggerEntry = trigger === -1 ? undefined : list[trigger]
     if (triggerEntry) mark(triggerEntry, invocation.id)
     return { created, invocation, triggerEntry, updated }
   })
-  const replies = pending.flatMap(item => item.invocation.replies.map((reply, position) => ({
-    ...item, body: normalized(reply), position, reply, triggerPosition: item.triggerEntry ? list.indexOf(item.triggerEntry) : -1,
-  }))).filter(item => item.body)
-  const matchedReplies = new Set<(typeof replies)[number]>()
-  const ambiguousReplies = new Set<(typeof replies)[number]>()
-  const matchedEntries = new Set<Entry>()
-  const ambiguousEntries = new Set<Entry>()
-  for (const exact of [true, false]) {
-    for (const [position, entry] of list.entries()) {
-      if (entry.message.role !== "assistant" || entry.message.invocationId || matchedEntries.has(entry) || ambiguousEntries.has(entry)) continue
-      const body = normalized(entry.message.text)
-      const candidates = replies.filter(item => position > item.triggerPosition
-        && (entry.time === undefined || (entry.time >= item.created - replyWindowBeforeMs && entry.time <= item.updated + replyWindowAfterMs))
-        && (exact ? body === item.body : similar(body, item.body)))
-      const owners = new Set(candidates.map(item => item.invocation.id))
-      if (owners.size > 1) {
-        ambiguousEntries.add(entry)
-        if (exact) for (const item of candidates) ambiguousReplies.add(item)
-        continue
+  insertSynthesized(synthesizedPrompts)
+  const entryPositions = new Map<Entry, number>()
+  for (let position = 0; position < list.length; position++) entryPositions.set(list[position]!, position)
+  interface ReplyCandidate {
+    body: string
+    created: number
+    invocation: ChannelConversationInvocation
+    position: number
+    reply: string
+    triggerEntry: Entry | undefined
+    triggerPosition: number
+    updated: number
+  }
+  const replies: ReplyCandidate[] = []
+  const repliesByBody = new Map<string, ReplyCandidate[]>()
+  const repliesByInvocation = new Map<ChannelConversationInvocation, ReplyCandidate[]>()
+  for (const item of pending) {
+    const triggerPosition = item.triggerEntry ? (entryPositions.get(item.triggerEntry) ?? -1) : -1
+    let group: ReplyCandidate[] | undefined
+    for (let position = 0; position < item.invocation.replies.length; position++) {
+      const reply = item.invocation.replies[position]!
+      const body = normalized(reply)
+      if (!body) continue
+      const candidate: ReplyCandidate = { ...item, body, position, reply, triggerPosition }
+      replies.push(candidate)
+      if (!group) {
+        group = []
+        repliesByInvocation.set(item.invocation, group)
       }
-      const available = candidates.find(item => !matchedReplies.has(item))
-      if (!available) continue
-      matchedReplies.add(available)
-      matchedEntries.add(entry)
-      if (owners.size === 1) mark(entry, available.invocation.id)
+      group.push(candidate)
+      const byBody = repliesByBody.get(body)
+      if (byBody) byBody.push(candidate)
+      else repliesByBody.set(body, [candidate])
     }
   }
+  const allCreatedFinite = pending.every(item => Number.isFinite(item.created))
+  const matchedReplies = new Set<ReplyCandidate>()
+  const ambiguousReplies = new Set<ReplyCandidate>()
+  const matchedEntries = new Set<Entry>()
+  const ambiguousEntries = new Set<Entry>()
+  if (replies.length) {
+    for (const exact of [true, false]) {
+      for (let position = 0; position < list.length; position++) {
+        const entry = list[position]!
+        if (entry.message.role !== "assistant" || entry.message.invocationId || matchedEntries.has(entry) || ambiguousEntries.has(entry)) continue
+        const body = entry.normalizedText
+        const sourceReplies = exact ? repliesByBody.get(body) : replies
+        if (!sourceReplies?.length) continue
+        const candidates: ReplyCandidate[] = []
+        for (const item of sourceReplies) {
+          if (!exact && allCreatedFinite && entry.time !== undefined && item.created - replyWindowBeforeMs > entry.time) break
+          if (position <= item.triggerPosition) continue
+          if (entry.time !== undefined && !(entry.time >= item.created - replyWindowBeforeMs && entry.time <= item.updated + replyWindowAfterMs)) continue
+          if (exact || similar(body, item.body)) candidates.push(item)
+        }
+        if (!candidates.length) continue
+        const owners = new Set<string>()
+        for (const item of candidates) owners.add(item.invocation.id)
+        if (owners.size > 1) {
+          ambiguousEntries.add(entry)
+          if (exact) for (const item of candidates) ambiguousReplies.add(item)
+          continue
+        }
+        const available = candidates.find(item => !matchedReplies.has(item))
+        if (!available) continue
+        matchedReplies.add(available)
+        matchedEntries.add(entry)
+        if (owners.size === 1) mark(entry, available.invocation.id)
+      }
+    }
+  }
+  const unmatchedAssistantByInvocation = new Map<string, string[]>()
+  for (const entry of list) {
+    const { invocationId, role } = entry.message
+    if (role !== "assistant" || !invocationId || matchedEntries.has(entry)) continue
+    const held = unmatchedAssistantByInvocation.get(invocationId)
+    if (held) held.push(entry.normalizedText)
+    else unmatchedAssistantByInvocation.set(invocationId, [entry.normalizedText])
+  }
+  const synthesizedReplies: Entry[] = []
   for (const { created, invocation, triggerEntry, updated } of pending) {
     const window: Entry[] = []
     if (triggerEntry) {
-      const trigger = list.indexOf(triggerEntry)
+      const trigger = entryPositions.get(triggerEntry)!
       for (let position = trigger + 1; position < list.length && list[position]!.message.role !== "user"; position++) {
         const entry = list[position]!
         if (entry.message.role === "assistant" && !entry.message.invocationId && !matchedEntries.has(entry) && !ambiguousEntries.has(entry)) window.push(entry)
       }
     }
-    else {
-      for (const entry of list) {
-        if (entry.message.role === "assistant" && !entry.message.invocationId && !matchedEntries.has(entry) && !ambiguousEntries.has(entry) && entry.time !== undefined && entry.time >= created - replyWindowBeforeMs && entry.time <= updated + replyWindowAfterMs) window.push(entry)
+    else if (Number.isFinite(created) && Number.isFinite(updated)) {
+      const start = leftmostTimedEntryIndex(list, created - replyWindowBeforeMs)
+      const endTime = updated + replyWindowAfterMs
+      for (let position = start; position < list.length; position++) {
+        const entry = list[position]!
+        if (entry.time === undefined || entry.time > endTime) break
+        if (entry.message.role === "assistant" && !entry.message.invocationId && !matchedEntries.has(entry) && !ambiguousEntries.has(entry)) window.push(entry)
       }
     }
-    for (const entry of window) mark(entry, invocation.id)
-    const held = list.filter(entry => entry.message.role === "assistant" && entry.message.invocationId === invocation.id && !matchedEntries.has(entry)).map(entry => normalized(entry.message.text))
-    for (const item of replies.filter(item => item.invocation === invocation)) {
+    let existingHeld = unmatchedAssistantByInvocation.get(invocation.id)
+    for (const entry of window) {
+      mark(entry, invocation.id)
+      if (!existingHeld) {
+        existingHeld = []
+        unmatchedAssistantByInvocation.set(invocation.id, existingHeld)
+      }
+      existingHeld.push(entry.normalizedText)
+    }
+    const invocationReplies = repliesByInvocation.get(invocation)
+    if (!invocationReplies?.length) continue
+    const held = existingHeld ? existingHeld.slice() : []
+    for (const item of invocationReplies) {
       if (matchedReplies.has(item) || ambiguousReplies.has(item)) continue
       const index = held.findIndex(candidate => similar(candidate, item.body))
       if (index !== -1) {
         held.splice(index, 1)
         continue
       }
-      synthesize(invocation, "assistant", item.reply, Number.isFinite(updated) ? updated : created, String(item.position).padStart(10, "0"))
+      const synthesized = createSynthesized(invocation, "assistant", item.reply, Number.isFinite(updated) ? updated : created, String(item.position).padStart(10, "0"))
+      synthesizedReplies.push(synthesized)
+      if (!existingHeld) {
+        existingHeld = []
+        unmatchedAssistantByInvocation.set(invocation.id, existingHeld)
+      }
+      existingHeld.push(synthesized.normalizedText)
     }
   }
+  insertSynthesized(synthesizedReplies)
   return list.map(entry => entry.message)
 }
 

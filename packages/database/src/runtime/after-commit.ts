@@ -30,6 +30,12 @@ export function transactionDatabase<Database extends object>(db: Database): obje
   return typeof instance === "object" && instance !== null ? instance : db
 }
 
+export function schemaDatabase<Database extends object>(db: Database): object {
+  const instance = transactionDatabase(db)
+  const binding: unknown = Reflect.get(instance, schemaDatabaseKey)
+  return typeof binding === "object" && binding !== null ? binding : instance
+}
+
 function readState(value: unknown): TransactionState | undefined {
   const state: unknown = value !== null && (typeof value === "object" || typeof value === "function") ? Reflect.get(value, stateKey) : undefined
   // SAFETY: only this module writes `stateKey`, and it writes a `TransactionState`.

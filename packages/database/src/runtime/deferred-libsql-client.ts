@@ -5,7 +5,7 @@ import type { Client, InArgs, InStatement, TransactionMode } from "@libsql/clien
  * `@libsql/client` at startup. `protocol` is what the loaded client will report. `close()` and `reconnect()` follow
  * libSQL: `close()` closes the client when it is loaded, and `reconnect()` opens it again.
  */
-export function deferLibsqlClient(protocol: string, open: () => Promise<Client>): Client {
+export function deferLibsqlClient(protocol: string, open: () => Promise<Client>, reopenOnReconnect?: () => boolean): Client {
   let opening: Promise<Client> | undefined
   let opened: Client | undefined
   let closed = false
@@ -42,6 +42,12 @@ export function deferLibsqlClient(protocol: string, open: () => Promise<Client>)
     },
     reconnect() {
       closed = false
+      if (opened && reopenOnReconnect?.()) {
+        opened.close()
+        opened = undefined
+        opening = undefined
+        return
+      }
       return opened?.reconnect()
     },
     sync: async () => (await client()).sync(),

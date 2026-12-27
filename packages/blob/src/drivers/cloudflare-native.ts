@@ -46,7 +46,7 @@ type R2PutCondition = { etagDoesNotMatch: "*" } | { etagMatches: string }
 
 interface R2BucketLike {
   createMultipartUpload(key: string, options?: R2PutOptionsLike): Promise<R2MultipartUploadLike>
-  delete(key: string): Promise<void>
+  delete(keys: string | string[]): Promise<void>
   get(key: string, options?: { onlyIf?: { etagMatches: string }, range?: BlobDriverByteRange }): Promise<R2ObjectLike | null>
   head(key: string): Promise<R2ObjectLike | null>
   list(options?: { cursor?: string, delimiter?: string, include?: string[], limit?: number, prefix?: string }): Promise<{ cursor?: string, delimitedPrefixes?: string[], objects: R2ObjectLike[], truncated?: boolean }>
@@ -143,6 +143,7 @@ async function signRequest(options: ResolvedCloudflareR2BlobStoreConfig, pathnam
 }
 
 const r2MaximumListLimit = 1000
+const r2MaximumDeleteBatch = 1000
 
 function assertListPageCursor(result: { cursor?: string, truncated?: boolean }) {
   if (typeof result.truncated !== "boolean" || (result.truncated && !result.cursor) || (!result.truncated && result.cursor)) {
@@ -263,7 +264,16 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
       }))
     },
     async delete(pathnames) {
-      await Promise.all((Array.isArray(pathnames) ? pathnames : [pathnames]).map(pathname => getBucket(options).delete(pathname)))
+      const bucket = getBucket(options)
+      const keys = Array.isArray(pathnames) ? pathnames : [pathnames]
+      if (!keys.length) return
+      if (keys.length === 1) {
+        await bucket.delete(keys[0]!)
+        return
+      }
+      for (let index = 0; index < keys.length; index += r2MaximumDeleteBatch) {
+        await bucket.delete(keys.slice(index, index + r2MaximumDeleteBatch))
+      }
     },
     async get(pathname) {
       const object = await getBucket(options).get(pathname)

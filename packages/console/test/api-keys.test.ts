@@ -276,6 +276,20 @@ describe("Console API keys", () => {
         expect(answer.teams).toMatchObject(expected)
       }
     })
+
+    it("enforces the target team's member app policy when an account-wide key switches teams", async () => {
+      const { client, link, makeKey } = await setup()
+      const adaApp = await link("t-ada", "https://ada.example.com")
+      const bobAllowed = await link("t-bob", "https://bob-allowed.example.com")
+      await link("t-bob", "https://bob-hidden.example.com")
+      await client.execute({
+        sql: "insert into console_member_apps (member_id, project_ids, project_sections) values ('m3', ?, null)",
+        args: [JSON.stringify([bobAllowed.id])],
+      })
+      const key = await makeKey({ accountWide: true, name: "vitehub CLI", teamId: "t-ada" })
+      expect(await projectIds(await listProjects.fetch(bearer(key.key)))).toEqual([adaApp.id])
+      expect(await projectIds(await listProjects.fetch(bearer(key.key, { team: "t-bob" })))).toEqual([bobAllowed.id])
+    })
   })
 
   it("keeps a key made in the Console to its own team", async () => {

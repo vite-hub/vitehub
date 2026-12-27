@@ -22,7 +22,7 @@ import { isReadableStreamLike, isResponseLike, isRuntimeRecord } from "../intern
 import { isDurableAgentState } from "../internal/state-lock.ts"
 import { agentHttpError } from "../http-error.ts"
 import { agentInvokerLabel } from "../invoker.ts"
-import { keepStandardContext } from "@vite-hub/channels/server/internal"
+import { keepStandardContext } from "@vite-hub/channels/server/internal/inbound"
 import type { StateAdapter, TranscriptsConfig } from "chat"
 import type { AgentChatMessageTriggerInput } from "../chat-trigger.ts"
 import type { AgentChatOptions, AgentHostIdentity, AgentInput, AgentInvoker, AgentRuntimeContext, MaybeResolvable } from "../types.ts"

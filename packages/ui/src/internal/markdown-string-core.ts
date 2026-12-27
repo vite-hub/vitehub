@@ -60,23 +60,54 @@ export interface MarkdownFeed {
 export function createMarkdownFeed(apply: (document: MarkdownDocument) => void, fail: (error: unknown) => void): MarkdownFeed {
   let issued = 0;
   let shown = 0;
+  let session = 0;
   let live = false;
+  let inFlight = false;
+  let activeParse: MarkdownParse | undefined;
+  let pending: { parse: MarkdownParse; text: string; streaming: boolean } | undefined;
+
+  function run(parse: MarkdownParse, text: string, streaming: boolean): void {
+    const turn = ++issued;
+    const currentSession = session;
+    activeParse = parse;
+    inFlight = true;
+    parse(text.trim(), { streaming }).then((document) => {
+      if (live && currentSession === session && turn >= shown) {
+        shown = turn;
+        apply(document);
+      }
+    }, (error: unknown) => {
+      if (live && currentSession === session && turn >= shown) fail(error);
+    }).finally(() => {
+      if (currentSession !== session || activeParse !== parse) return;
+      if (live && pending) {
+        const next = pending;
+        pending = undefined;
+        run(next.parse, next.text, next.streaming);
+      } else {
+        inFlight = false;
+      }
+    });
+  }
+
   return {
     connect() {
       live = true;
       return () => {
         live = false;
+        session++;
+        inFlight = false;
+        activeParse = undefined;
+        pending = undefined;
       };
     },
     feed(parse, text, streaming) {
-      const turn = ++issued;
-      parse(text.trim(), { streaming }).then((document) => {
-        if (!live || turn < shown) return;
-        shown = turn;
-        apply(document);
-      }, (error: unknown) => {
-        if (live && turn >= shown) fail(error);
-      });
+      if (inFlight && parse === activeParse) {
+        pending = { parse, text, streaming };
+        return;
+      }
+      pending = undefined;
+      run(parse, text, streaming);
     },
   };
 }

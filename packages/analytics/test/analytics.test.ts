@@ -50,6 +50,49 @@ it("changes the visitor hash every day", async () => {
   expect(events[2]!.visitor).not.toBe(events[0]!.visitor)
 })
 
+it("reuses the imported HMAC key within a UTC day and rotates it the next day", async () => {
+  const { driver, events } = recorder()
+  const salt = vi.spyOn(driver, "salt")
+  const importKey = vi.spyOn(crypto.subtle, "importKey")
+  try {
+    const instance = createAnalytics(driver)
+    const event = () => new Request("https://shop.example/", { headers: { "user-agent": chrome } })
+    for (let index = 0; index < 5; index++) await instance.track("a", {}, { event: event() })
+    expect(salt).toHaveBeenCalledTimes(1)
+    expect(importKey).toHaveBeenCalledTimes(1)
+    expect(new Set(events.slice(0, 5).map(item => item.visitor)).size).toBe(1)
+
+    vi.setSystemTime(Date.parse("2026-12-23T00:00:01Z"))
+    for (let index = 0; index < 3; index++) await instance.track("a", {}, { event: event() })
+    expect(salt).toHaveBeenCalledTimes(2)
+    expect(importKey).toHaveBeenCalledTimes(2)
+    expect(new Set(events.slice(5).map(item => item.visitor)).size).toBe(1)
+    expect(events[5]!.visitor).not.toBe(events[0]!.visitor)
+  }
+  finally {
+    importKey.mockRestore()
+  }
+})
+
+it("retries the daily salt after a transient failure", async () => {
+  let calls = 0
+  const events: AnalyticsEvent[] = []
+  const instance = createAnalytics({
+    name: "flaky",
+    salt: async () => {
+      calls++
+      if (calls === 1) throw new Error("temporary")
+      return "recovered-daily-salt"
+    },
+    write: async (added) => { events.push(...added) },
+  })
+  const request = new Request("https://shop.example/", { headers: { "user-agent": chrome } })
+  expect((await instance.track("a", {}, { event: request }))[0]?.code).toBe("ANALYTICS_OPERATION_FAILED")
+  expect((await instance.track("a", {}, { event: request }))[0]).toBeUndefined()
+  expect(events).toHaveLength(1)
+  expect(events[0]!.visitor).toMatch(/^[0-9a-f]{32}$/)
+})
+
 it("reads the signed-in user only for a request with a cookie", async () => {
   const { driver, events } = recorder()
   installAnalytics(createAnalytics(driver))

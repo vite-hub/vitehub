@@ -1301,7 +1301,7 @@ describe("migrate on start in development", () => {
     await ensureLocalDatabaseMigrations({ databases, load } as never, ["pg"], { log: () => {} })
     expect(queries).toEqual([])
     await ensureLocalDatabaseMigrations({ databases, load } as never, ["pg"], { log: () => {}, postgresServers: true })
-    expect(queries[0]).toContain("pg_try_advisory_xact_lock")
+    expect(queries).toContainEqual(expect.stringContaining("pg_try_advisory_xact_lock"))
   })
 
   it.each([true, { keep: 2 }])("refuses a Postgres server backup in dev (%j)", async (backup) => {
@@ -1409,6 +1409,7 @@ describe("migratePostgres", () => {
     const applied = await migratePostgres([pgTarget(client, [migration("0001_older", 1, ["CREATE TABLE a (id int)"]), migration("0002_newer", 2, ["CREATE TABLE b (id int)"])])], { log: message => log.push(message) })
     expect(applied).toEqual(["0001_older"])
     expect(queries).toEqual([
+      [`select hash, name from ${ledgerTable}`, undefined],
       ["select pg_try_advisory_xact_lock(hashtext($1)) as locked", [postgresMigrationLock]],
       ["set local lock_timeout = '5s'", undefined],
       ["set local client_min_messages = warning", undefined],
@@ -1438,7 +1439,7 @@ describe("migratePostgres", () => {
   it("upgrades a Drizzle Kit 0.x ledger under the lock, like Drizzle 1.0", async () => {
     const { client, queries } = fakeClient({ ledger: [{ created_at: 1_700_000_000_417, hash: "hash-0x", id: 1 }] })
     await migratePostgres([pgTarget(client, [migration("20231114221320_init", 1_700_000_000_000, ["CREATE TABLE a (id int)"])])], quiet)
-    expect(queries.slice(6, 10)).toEqual([
+    expect(queries.slice(7, 11)).toEqual([
       [`SELECT id, hash, created_at FROM ${ledgerTable} ORDER BY id ASC`, undefined],
       [`ALTER TABLE ${ledgerTable} ADD COLUMN IF NOT EXISTS "name" text`, undefined],
       [`ALTER TABLE ${ledgerTable} ADD COLUMN IF NOT EXISTS "applied_at" timestamp with time zone DEFAULT now()`, undefined],

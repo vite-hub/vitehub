@@ -9,7 +9,7 @@ import { isRuntimeObject, isRuntimeRecord } from "../internal/runtime-type.ts"
 import { pendingQuotaAdmission } from "../internal/quota-admission.ts"
 import { capabilityInvocationStartSymbol, defineCapability, promptRunInput } from "../capability-runtime.ts"
 import { resolveAgentUsageRecord, streamAgentOutputToEvents, toAgentRunResult, toAgentStreamEvent } from "../agent-output.ts"
-import { messageChannelTitleSupportContextKey } from "../channels.ts"
+import { messageChannelTitleSupportContextKey } from "../internal/channel-delivery-support.ts"
 import {
   claimMessageChannelTitleDelivery,
   createMessageChannelTitleEffectIntent,

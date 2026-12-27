@@ -30,6 +30,7 @@ const activeCounter = (runtimeGlobal[activeKey] ||= { count: 0 }) as { count: nu
  * Work that continues after the response, such as `waitUntil()`, is not counted.
  */
 export function runWithDatabaseRequestStats(event: unknown, next: () => unknown): unknown {
+  if (storage.getStore()) return next()
   const log = requestLog(event)
   if (!log) return next()
   const state: RequestStatsState = { stats: { calls: 0, ms: 0, maxConcurrent: 0 }, inFlight: 0, since: 0 }
@@ -87,22 +88,34 @@ interface D1StatementLike {
   run: () => Promise<unknown>
 }
 
-function trackedMethod<TTarget extends object>(target: TTarget, value: Function): (...args: unknown[]) => Promise<unknown> {
-  return (...args: unknown[]) => trackDatabaseCall<unknown>(() => Reflect.apply(value, target, args))
+function trackedMethod<TTarget extends object>(target: TTarget, value: Function): (...args: unknown[]) => unknown {
+  return (...args: unknown[]) => activeCounter.count === 0
+    ? Reflect.apply(value, target, args)
+    : trackDatabaseCall<unknown>(() => Reflect.apply(value, target, args))
 }
 
-function proxyMethods<TTarget extends object>(
-  target: TTarget,
-  resolve: (target: TTarget, property: PropertyKey, value: Function) => unknown,
-  apply?: (target: TTarget, thisArg: unknown, args: unknown[]) => unknown,
-): TTarget {
-  return new Proxy(target, {
-    ...(apply ? { apply } : {}),
-    get(receiverTarget, property) {
-      const value: unknown = Reflect.get(receiverTarget, property, receiverTarget)
-      return typeof value === "function" ? resolve(receiverTarget, property, value) ?? value.bind(receiverTarget) : value
-    },
-  })
+function bindUnwrappedMembers<TClient extends object, TWrapper extends object>(target: TClient, wrapper: TWrapper): void {
+  const seen = new Set<PropertyKey>(Reflect.ownKeys(wrapper))
+  seen.add("constructor")
+  for (let current: object | null = target; current && current !== Object.prototype && current !== Function.prototype; current = Object.getPrototypeOf(current)) {
+    for (const key of Reflect.ownKeys(current)) {
+      if (seen.has(key)) continue
+      seen.add(key)
+      const descriptor = Object.getOwnPropertyDescriptor(current, key)
+      if (!descriptor) continue
+      if (typeof descriptor.get === "function" || typeof descriptor.set === "function") {
+        Object.defineProperty(wrapper, key, {
+          configurable: true,
+          enumerable: descriptor.enumerable,
+          ...(descriptor.get ? { get: () => descriptor.get!.call(target) } : {}),
+          ...(descriptor.set ? { set: value => descriptor.set!.call(target, value) } : {}),
+        })
+      }
+      else if (typeof descriptor.value === "function") {
+        Reflect.set(wrapper, key, descriptor.value.bind(target))
+      }
+    }
+  }
 }
 
 function wrapTransactionCallback<TTarget extends object, TTransaction extends object>(
@@ -181,17 +194,23 @@ export function trackD1Database<TDatabase extends object>(database: TDatabase): 
   return wrapper as TDatabase
 }
 
-const LIBSQL_CALLS = new Set(["execute", "batch", "migrate", "executeMultiple", "commit", "rollback"])
+const LIBSQL_CALLS = ["execute", "batch", "migrate", "executeMultiple", "commit", "rollback"] as const
 
 /** A libSQL client, or one of its transactions, that counts every call for the active request. */
 export function trackLibsqlClient<TClient extends object>(client: TClient): TClient {
-  return proxyMethods(client, (target, property, value) => {
-    if (typeof property === "string" && LIBSQL_CALLS.has(property)) return trackedMethod(target, value)
-    if (property === "transaction") {
-      const tracked = trackedMethod(target, value)
-      return async (...args: unknown[]) => trackLibsqlClient(Object(await tracked(...args)))
-    }
-  })
+  const wrapper: Record<PropertyKey, unknown> = Object.create(client)
+  for (const name of LIBSQL_CALLS) {
+    const value: unknown = Reflect.get(client, name, client)
+    if (typeof value === "function") Reflect.set(wrapper, name, trackedMethod(client, value))
+  }
+  const transaction: unknown = Reflect.get(client, "transaction", client)
+  if (typeof transaction === "function") {
+    const tracked = trackedMethod(client, transaction)
+    Reflect.set(wrapper, "transaction", async (...args: unknown[]) => trackLibsqlClient(Object(await tracked(...args))))
+  }
+  bindUnwrappedMembers(client, wrapper)
+  // SAFETY: `wrapper` inherits from `client` and overrides only the tracked libSQL methods with matching signatures.
+  return wrapper as TClient
 }
 
 function trackPostgresQuery<TQuery extends object>(query: TQuery): TQuery {
@@ -199,7 +218,9 @@ function trackPostgresQuery<TQuery extends object>(query: TQuery): TQuery {
   if (typeof then !== "function") return query
   let counted: Promise<unknown> | undefined
   Reflect.set(query, "then", (onFulfilled?: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) => {
-    counted ??= trackDatabaseCall(() => new Promise((resolve, reject) => Reflect.apply(then, query, [resolve, reject])))
+    counted ??= activeCounter.count === 0
+      ? new Promise((resolve, reject) => Reflect.apply(then, query, [resolve, reject]))
+      : trackDatabaseCall(() => new Promise((resolve, reject) => Reflect.apply(then, query, [resolve, reject])))
     return counted.then(onFulfilled, onRejected)
   })
   return query
@@ -207,41 +228,73 @@ function trackPostgresQuery<TQuery extends object>(query: TQuery): TQuery {
 
 /** A postgres.js client, or a transaction's client, that counts every query for the active request. */
 export function trackPostgresClient<TClient extends object>(client: TClient): TClient {
-  return proxyMethods(client, (target, property, value) => {
-    if (property === "unsafe") return (...args: unknown[]) => trackPostgresQuery(Reflect.apply(value, target, args))
-    if (property === "begin" || property === "savepoint") return wrapTransactionCallback(target, value, trackPostgresClient)
-  }, (target, thisArg, args) => {
-    if (typeof target !== "function") return undefined
-    const result: unknown = Reflect.apply(target, thisArg, args)
-    return (typeof result === "object" && result !== null) || typeof result === "function" ? trackPostgresQuery(result) : result
-  })
+  let wrapper: object
+  if (typeof client === "function") {
+    const callable = (...args: unknown[]) => {
+      const result: unknown = Reflect.apply(client, undefined, args)
+      if (activeCounter.count === 0) return result
+      return (typeof result === "object" && result !== null) || typeof result === "function" ? trackPostgresQuery(result) : result
+    }
+    Object.setPrototypeOf(callable, client)
+    wrapper = callable
+  }
+  else {
+    wrapper = Object.create(client)
+  }
+  const unsafe: unknown = Reflect.get(client, "unsafe", client)
+  if (typeof unsafe === "function") {
+    Reflect.set(wrapper, "unsafe", (...args: unknown[]) => {
+      const result: unknown = Reflect.apply(unsafe, client, args)
+      if (activeCounter.count === 0) return result
+      return (typeof result === "object" && result !== null) || typeof result === "function" ? trackPostgresQuery(result) : result
+    })
+  }
+  for (const name of ["begin", "savepoint"]) {
+    const value: unknown = Reflect.get(client, name, client)
+    if (typeof value === "function") Reflect.set(wrapper, name, wrapTransactionCallback(client, value, trackPostgresClient))
+  }
+  bindUnwrappedMembers(client, wrapper)
+  // SAFETY: `wrapper` inherits from `client` (and remains callable when `client` is a function) with matching signatures.
+  return wrapper as TClient
 }
 
-const PGLITE_CALLS = new Set(["exec", "query", "sql"])
+const PGLITE_CALLS = ["exec", "query", "sql"] as const
 
 /**
  * A PGlite client, or one of its transactions, that counts every query for the active request. PGlite has private
  * fields, so each method runs on the client itself.
  */
 export function trackPgliteClient<TClient extends object>(client: TClient): TClient {
-  return proxyMethods(client, (target, property, value) => {
-    if (typeof property === "string" && PGLITE_CALLS.has(property)) return trackedMethod(target, value)
-    if (property === "transaction") return wrapTransactionCallback(target, value, trackPgliteClient)
-  })
+  const wrapper: Record<PropertyKey, unknown> = Object.create(client)
+  for (const name of PGLITE_CALLS) {
+    const value: unknown = Reflect.get(client, name, client)
+    if (typeof value === "function") Reflect.set(wrapper, name, trackedMethod(client, value))
+  }
+  const transaction: unknown = Reflect.get(client, "transaction", client)
+  if (typeof transaction === "function") {
+    Reflect.set(wrapper, "transaction", wrapTransactionCallback(client, transaction, trackPgliteClient))
+  }
+  bindUnwrappedMembers(client, wrapper)
+  // SAFETY: `wrapper` inherits from `client` and pre-binds all methods and accessors to `client`.
+  return wrapper as TClient
 }
 
 /** A node-postgres pool, or a client of it, that counts each promise query for the active request. */
 export function trackNodePostgresClient<TClient extends object>(client: TClient): TClient {
-  return proxyMethods(client, (target, property, value) => {
-    if (property === "query") {
-      const tracked = trackedMethod(target, value)
-      return (...args: unknown[]) => typeof args.at(-1) === "function" ? Reflect.apply(value, target, args) : tracked(...args)
-    }
-    if (property === "connect") {
-      return (...args: unknown[]) => {
-        const connected: unknown = Reflect.apply(value, target, args)
-        return connected instanceof Promise ? connected.then(poolClient => trackNodePostgresClient(Object(poolClient))) : connected
-      }
-    }
-  })
+  const wrapper: Record<PropertyKey, unknown> = Object.create(client)
+  const query: unknown = Reflect.get(client, "query", client)
+  if (typeof query === "function") {
+    const tracked = trackedMethod(client, query)
+    Reflect.set(wrapper, "query", (...args: unknown[]) => typeof args.at(-1) === "function" ? Reflect.apply(query, client, args) : tracked(...args))
+  }
+  const connect: unknown = Reflect.get(client, "connect", client)
+  if (typeof connect === "function") {
+    Reflect.set(wrapper, "connect", (...args: unknown[]) => {
+      const connected: unknown = Reflect.apply(connect, client, args)
+      return connected instanceof Promise ? connected.then(poolClient => trackNodePostgresClient(Object(poolClient))) : connected
+    })
+  }
+  bindUnwrappedMembers(client, wrapper)
+  // SAFETY: `wrapper` inherits from `client` and overrides only `query` and `connect` with matching signatures.
+  return wrapper as TClient
 }
