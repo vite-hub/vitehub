@@ -3,6 +3,7 @@ import { getConsoleBlob } from "../../console/runtime/server/blob.ts"
 import { consoleActionError, consoleDocumentActionContext, loadConsoleDocumentActions, runConsoleDocumentAction, type ConsoleMediaAccess } from "../../console/runtime/server/documents.ts"
 import { consoleRequestError } from "../../console/runtime/server/request.ts"
 import { getConsoleSections } from "../../console/runtime/server/sections.ts"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 
 import type { BlobErrorCode, BlobStorage } from "@vite-hub/blob"
@@ -18,6 +19,8 @@ import { maximumConsoleMediaRequestBytes, maximumConsoleMediaUploadBytes, maximu
 export { maximumConsoleMediaRequestBytes, maximumConsoleMediaUploadBytes, maximumConsoleMediaUploadFiles }
 
 const listLimit = 200
+const collisionListLimit = 1_000
+const bulkConcurrency = 10
 const searchScanLimit = 5_000
 const searchResultLimit = 60
 const maximumBulk = 100
@@ -223,13 +226,35 @@ function focalPoint(value: unknown, name: string): MediaFocalPoint | null | unde
   return { x: value.x, y: value.y }
 }
 
-async function freePathname(storage: BlobStorage, folder: string, name: string): Promise<string> {
+interface UploadPathCache {
+  occupied: Set<string>
+  prefixes: Set<string>
+}
+
+function createUploadPathCache(): UploadPathCache {
+  return { occupied: new Set(), prefixes: new Set() }
+}
+
+async function freePathname(storage: BlobStorage, folder: string, name: string, cache: UploadPathCache): Promise<string> {
+  const baseCandidate = joinPath(folder, name)
+  if (!cache.occupied.has(baseCandidate)) {
+    if (!unwrap(await storage.head(baseCandidate))) return baseCandidate
+    cache.occupied.add(baseCandidate)
+  }
   const dot = name.lastIndexOf(".")
   const stem = dot > 0 ? name.slice(0, dot) : name
   const extension = dot > 0 ? name.slice(dot) : ""
-  for (let attempt = 1; attempt < 1_000; attempt++) {
-    const candidate = joinPath(folder, attempt === 1 ? name : `${stem}-${attempt}${extension}`)
+  const prefix = joinPath(folder, `${stem}-`)
+  if (!cache.prefixes.has(prefix)) {
+    const page = unwrap(await storage.list({ folded: true, limit: collisionListLimit, prefix }))
+    for (const item of page.items) cache.occupied.add(item.pathname)
+    cache.prefixes.add(prefix)
+  }
+  for (let attempt = 2; attempt < 1_000; attempt++) {
+    const candidate = joinPath(folder, `${stem}-${attempt}${extension}`)
+    if (cache.occupied.has(candidate)) continue
     if (!unwrap(await storage.head(candidate))) return candidate
+    cache.occupied.add(candidate)
   }
   throw failure(409, "BLOB_CONFLICT", `Too many files named ${name} in this folder.`)
 }
@@ -349,6 +374,17 @@ function bulkFailure(pathname: string, error: unknown): BulkFailure {
   return { message: error instanceof Error ? error.message : "The change failed.", pathname }
 }
 
+function arePathsDisjoint(paths: readonly string[]): boolean {
+  const seen = new Set<string>()
+  for (const path of paths) {
+    if (path.includes("%")) return false
+    const key = path.normalize().toLowerCase().toUpperCase()
+    if (seen.has(key)) return false
+    seen.add(key)
+  }
+  return true
+}
+
 async function move(context: MediaContext, input: Record<string, unknown>): Promise<{ failed: BulkFailure[], moved: ConsoleMediaFile[] }> {
   requireAccess(context, "manage")
   if (!Array.isArray(input.moves) || !input.moves.length || input.moves.length > maximumBulk) {
@@ -361,32 +397,42 @@ async function move(context: MediaContext, input: Record<string, unknown>): Prom
     const to = joinPath(folderPath(parentFolder(target)), fileName(target))
     return { from, to: mediaPath(to, "to") }
   })
-  const moved: ConsoleMediaFile[] = []
-  const failed: BulkFailure[] = []
-  for (const { from, to } of moves) {
+  const limit = arePathsDisjoint(moves.flatMap(({ from, to }) => [from, to])) ? bulkConcurrency : 1
+  const outcomes = await mapWithLimit(moves, limit, async ({ from, to }) => {
     try {
-      moved.push(mediaFile(await blobCall(() => context.storage.media.move(from, to))))
+      return { file: mediaFile(await blobCall(() => context.storage.media.move(from, to))), ok: true as const }
     }
     catch (error) {
-      failed.push(bulkFailure(from, error))
+      return { failure: bulkFailure(from, error), ok: false as const }
     }
+  })
+  const moved: ConsoleMediaFile[] = []
+  const failed: BulkFailure[] = []
+  for (const outcome of outcomes) {
+    if (outcome.ok) moved.push(outcome.file)
+    else failed.push(outcome.failure)
   }
   return { failed, moved }
 }
 
 async function remove(context: MediaContext, input: Record<string, unknown>): Promise<{ failed: BulkFailure[], removed: string[] }> {
   requireAccess(context, "manage")
-  const removed: string[] = []
-  const failed: BulkFailure[] = []
   const pathnames = textList(input.pathnames, "pathnames").map(raw => mediaPath(raw, "pathname"))
-  for (const pathname of pathnames) {
+  const limit = arePathsDisjoint(pathnames) ? bulkConcurrency : 1
+  const outcomes = await mapWithLimit(pathnames, limit, async (pathname) => {
     try {
       await blobCall(() => context.storage.media.remove(pathname))
-      removed.push(pathname)
+      return { ok: true as const, pathname }
     }
     catch (error) {
-      failed.push(bulkFailure(pathname, error))
+      return { failure: bulkFailure(pathname, error), ok: false as const }
     }
+  })
+  const removed: string[] = []
+  const failed: BulkFailure[] = []
+  for (const outcome of outcomes) {
+    if (outcome.ok) removed.push(outcome.pathname)
+    else failed.push(outcome.failure)
   }
   return { failed, removed }
 }
@@ -452,19 +498,38 @@ export async function runConsoleMediaAction(section: string, action: unknown, in
   }
 }
 
+const invalidBase64 = () => failure(400, "MEDIA_INPUT", "The file data is not valid base64.")
 const tooLarge = () => failure(413, "MEDIA_TOO_LARGE", `Files must be smaller than ${maximumConsoleMediaUploadBytes / 1024 / 1024} MB.`)
 const base64Pattern = /^[A-Za-z0-9+/]*={0,2}$/
+const base64Uint8Array: Uint8ArrayConstructor & { fromBase64?(input: string): Uint8Array<ArrayBuffer> } = Uint8Array
 
-function base64Size(data: string): number {
-  if (data.length % 4 !== 0 || !base64Pattern.test(data)) throw failure(400, "MEDIA_INPUT", "The file data is not valid base64.")
+function base64ExpectedBytes(data: string): number {
+  if (data.length % 4 !== 0) throw invalidBase64()
   return data.length / 4 * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0)
 }
 
-function uploadedFile({ contentType, data, filename }: ConsoleMediaFileInput): File {
-  if (base64Size(data) > maximumConsoleMediaUploadBytes) throw tooLarge()
+function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
+  const expected = base64ExpectedBytes(data)
+  if (expected > maximumConsoleMediaUploadBytes) {
+    if (!base64Pattern.test(data)) throw invalidBase64()
+    throw tooLarge()
+  }
+  if (typeof Buffer === "function") {
+    if (Buffer.byteLength(data, "utf8") !== data.length || data.includes("-") || data.includes("_")) throw invalidBase64()
+    const bytes = Buffer.from(data, "base64")
+    if (bytes.length !== expected) throw invalidBase64()
+    return bytes
+  }
+  if (!base64Pattern.test(data)) throw invalidBase64()
+  if (base64Uint8Array.fromBase64) return base64Uint8Array.fromBase64(data)
   const binary = atob(data)
   const bytes = new Uint8Array(binary.length)
   for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
+  return bytes
+}
+
+function uploadedFile({ contentType, data, filename }: ConsoleMediaFileInput): File {
+  const bytes = decodeBase64(data)
   return new File([bytes], filename, contentType ? { type: contentType } : {})
 }
 
@@ -513,28 +578,37 @@ export async function uploadConsoleMedia(input: ConsoleMediaUploadInput, access:
   if (!files.length || files.length > maximumConsoleMediaUploadFiles) throw failure(400, "MEDIA_INPUT", `Send 1 to ${maximumConsoleMediaUploadFiles} files in one call.`)
   let total = 0
   for (const file of files) {
-    const size = base64Size(file.data)
-    if (size > maximumConsoleMediaUploadBytes) throw tooLarge()
+    const size = base64ExpectedBytes(file.data)
+    if (size > maximumConsoleMediaUploadBytes) {
+      if (!base64Pattern.test(file.data)) throw invalidBase64()
+      throw tooLarge()
+    }
     total += size
   }
-  if (total > maximumConsoleMediaUploadBytes) throw failure(413, "MEDIA_TOO_LARGE", `The files of one call must total less than ${maximumConsoleMediaUploadBytes / 1024 / 1024} MB. Send them in more calls.`)
+  if (total > maximumConsoleMediaUploadBytes) {
+    for (const file of files) {
+      if (!base64Pattern.test(file.data)) throw invalidBase64()
+    }
+    throw failure(413, "MEDIA_TOO_LARGE", `The files of one call must total less than ${maximumConsoleMediaUploadBytes / 1024 / 1024} MB. Send them in more calls.`)
+  }
   const rawFolder = folderPath(input.folder ?? "")
   const folder = rawFolder ? mediaPath(rawFolder, "folder") : ""
   const entries = files.map((entry) => {
     const name = fileName(entry.filename || "file")
     if (isReservedPath(joinPath(folder, name))) throw failure(400, "MEDIA_INPUT", "The filename is reserved for ViteHub.")
-    return { entry, name }
+    return { entry, file: uploadedFile(entry), name }
   })
   return await withUploadLock(context.storage, folder, async () => {
+    const cache = createUploadPathCache()
     const uploads: ConsoleMediaUpload[] = []
-    for (const { entry, name } of entries) {
-      const file = uploadedFile(entry)
-      const target = await freePathname(context.storage, folder, name)
+    for (const { entry, file, name } of entries) {
+      const target = await freePathname(context.storage, folder, name, cache)
       const record = await blobCall(() => context.storage.media.put(target, file, {
         ...(entry.alt?.trim() ? { alt: entry.alt } : {}),
         ...(file.type ? { contentType: file.type } : {}),
         dedupe: true,
       }))
+      cache.occupied.add(record.pathname)
       uploads.push({ duplicate: record.pathname !== target, file: mediaFile(record) })
     }
     return { uploads }
