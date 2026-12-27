@@ -482,14 +482,12 @@ function recordDiagnostic(diagnostic) {
   try {
     const stderr = stderrBuffer.subarray(Math.max(0, stderrLength - stderrBuffer.length / 2), stderrLength)
     const redactedStderr = Buffer.from(redactDiagnostic(secretSafeStderrTail(stderr).toString("utf8")))
-      .subarray(-${providerLaunchStderrMaxBytes})
-      .toString("utf8")
     writeFileSync(${JSON.stringify(diagnosticPath)}, JSON.stringify({
       ...diagnostic,
       ...(diagnostic.spawnError ? { spawnError: redactDiagnostic(diagnostic.spawnError) } : {}),
-      stderr: redactedStderr,
+      stderr: redactedStderr.subarray(-${providerLaunchStderrMaxBytes}).toString("utf8"),
       stderrBytes,
-      stderrTruncated: stderrBytes > ${providerLaunchStderrMaxBytes},
+      stderrTruncated: stderrBytes > ${providerLaunchStderrMaxBytes} || redactedStderr.length > ${providerLaunchStderrMaxBytes},
     }), { mode: 0o600 })
   }
   catch {}
