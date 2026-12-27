@@ -487,6 +487,7 @@ interface AgentInvocationBindOptions {
   agentName?: string
   cancellationDriver?: AgentInvocationCancellationDriver
   deferClaim?: boolean
+  hasCapacity?: boolean
   executionMode?: AgentInvocationRecord["executionMode"]
   driverAtMostOnce?: boolean
   enforcement?: AgentInvocationsOptions["enforcement"]
@@ -2405,7 +2406,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           }
         }
         if (claim === false && driverDispatched && !finished) requestCancellation()
-        if (ownsRecord && !(attempt === 1 && createdNew && !bindOptions.deferClaim)) {
+        if (ownsRecord && !(attempt === 1 && createdNew && !bindOptions.deferClaim && !bindOptions.hasCapacity)) {
           const latest = await boundedStore(() => store.getSummary(recordId))
           if (latest && latest !== storeOperationTimedOut) {
             readCancellationRequest(latest)
@@ -3099,12 +3100,9 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             unrefTimer(cancellationPolling)
           }
           if (!strict && watchOptions?.deferPoll) return
-          if (!cancellationRegistration) cancellationRegistration = pollCancellationRequest(true)
-          else {
-            await cancellationRegistration
-            return pollCancellationRequest()
-          }
-          await cancellationRegistration
+          if (cancellationRegistration) return cancellationRegistration.then(() => pollCancellationRequest())
+          cancellationRegistration = pollCancellationRequest(true)
+          return cancellationRegistration
         },
       }
     },

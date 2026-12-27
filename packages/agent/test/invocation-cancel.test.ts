@@ -1318,6 +1318,24 @@ describe("Agent Invocation cancel", () => {
     expect(await invocations.cancel("missing")).toEqual({ id: "missing", outcome: "not-found" })
   })
 
+  it("releases a claim completed by another worker before capacity setup", async () => {
+    const backing = createMemoryAgentInvocationStore()
+    const release = vi.fn(backing.release.bind(backing))
+    const invocations = defineAgentInvocations({ store: {
+      ...backing,
+      release,
+      async claim(...args: Parameters<typeof backing.claim>) {
+        await backing.update(args[0], { status: "completed", timestamp: new Date().toISOString() })
+        return backing.claim(...args)
+      },
+    } })
+    const prepare = vi.fn()
+    const agent = defineAgent({ invocations, driver: { capacity: { concurrency: 1 }, run: () => "unexpected" }, capabilities: [defineCapability({ id: "setup", prepare })] })
+    await expect(runAgentWithContext(agent, runtime("completed-before-claim"), {})).rejects.toBeDefined()
+    expect(prepare).not.toHaveBeenCalled()
+    expect(release).toHaveBeenCalled()
+  })
+
   it("checks strict cancellation before setup without a capacity queue", async () => {
     const store = { ...createMemoryAgentInvocationStore(), getSummary: async () => undefined }
     const invocations = defineAgentInvocations({ enforcement: "strict", store })
