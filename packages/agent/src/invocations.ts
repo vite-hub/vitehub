@@ -1506,9 +1506,7 @@ export function applyAgentInvocationStoreUpdate(
 }
 
 export function applyAgentInvocationStoreUpdateWithBudget(
-  record: AgentInvocationRecord,
-  input: AgentInvocationStoreUpdateInput,
-  budgetState?: AgentInvocationObservationBudgetState,
+  record: AgentInvocationRecord, input: AgentInvocationStoreUpdateInput, budgetState?: AgentInvocationObservationBudgetState,
 ): AgentInvocationRecord {
   return applyStoreUpdate(record, input, budgetState)
 }
