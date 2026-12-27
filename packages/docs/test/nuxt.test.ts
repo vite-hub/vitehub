@@ -1559,4 +1559,41 @@ describe("docs Comments", () => {
     expect(readFileSync(sourceFile, "utf8")).toContain("Hello from source.")
     expect(readFileSync(agentFile, "utf8")).toContain("Rewritten.")
   })
+
+  it("reuses readDocsContent across moduleDependencies and setup for the same nuxt instance", async () => {
+    const rootDir = tempDirSync("docs-reuse-read-")
+    const baseSource = files({ "docs/guide/index.md": "---\ntitle: Guide\n---\nCached across init.\n" })
+    const getKeys = vi.fn(() => baseSource.getKeys({} as never))
+    const trackedSource = { ...baseSource, getKeys }
+    const docsOptions: DocsModuleOptions = { comments: false, sources: [{ source: trackedSource, mount: "/" }] }
+    const buildDir = tempDirSync("docs-reuse-build-")
+    const nuxt = {
+      options: {
+        rootDir,
+        srcDir: rootDir,
+        serverDir: join(rootDir, "server"),
+        buildDir,
+        appDir: rootDir,
+        dev: false,
+        modules: [],
+        alias: {},
+        css: [],
+        extensions: [".vue", ".ts"],
+        docs: docsOptions,
+        app: { baseURL: "/", head: {} },
+        build: { transpile: [], templates: [] },
+        imports: {},
+        runtimeConfig: { public: {} },
+        experimental: { defaults: { nuxtLink: {} } },
+        _layers: [{ cwd: rootDir, config: { srcDir: rootDir } }],
+      },
+      hook: (name: string, fn: Hook) => { hooks.set(name, [...hooks.get(name) ?? [], fn]) },
+      callHook: nuxtCallHook,
+    }
+    await moduleDependencies(nuxt)
+    const callsAfterDeps = getKeys.mock.calls.length
+    expect(callsAfterDeps).toBeGreaterThan(0)
+    await setup({ ...docsOptions, sources: [{ source: trackedSource, mount: "/" }] }, nuxt as never)
+    expect(getKeys).toHaveBeenCalledTimes(callsAfterDeps)
+  })
 })

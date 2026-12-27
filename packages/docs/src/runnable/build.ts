@@ -1,5 +1,6 @@
 import { glob, readFile, readdir } from "node:fs/promises"
 import { join, matchesGlob, relative, resolve } from "node:path"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { parse } from "yaml"
 
 import { docsErrorDiagnostics } from "../error-diagnostics.ts"
@@ -121,28 +122,39 @@ export function decodeText(bytes: Uint8Array): string | undefined {
   }
 }
 
+const FILE_READ_CONCURRENCY = 16
+
 /**
  * The files of a fixture folder, without generated, installed or private files: the text files in `files`, and the files
  * that are not valid UTF-8, such as model weights, in `assets`.
  */
 export async function readTree(root: string): Promise<{ files: TutorialFiles, assets: TutorialAssets }> {
-  const files: TutorialFiles = {}
-  const assets: TutorialAssets = {}
-  async function walk(directory: string) {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
+  const paths: string[] = []
+  async function walk(directory: string): Promise<void> {
+    const entries = await readdir(directory, { withFileTypes: true })
+    const subdirs: string[] = []
+    for (const entry of entries) {
       if (ignoredEntries.has(entry.name) || (entry.isFile() && isPrivateFile(entry.name))) continue
       const path = join(directory, entry.name)
-      if (entry.isDirectory()) await walk(path)
-      else if (entry.isFile()) {
-        const name = relative(root, path).replaceAll("\\", "/")
-        const bytes = new Uint8Array(await readFile(path))
-        const text = decodeText(bytes)
-        if (text === undefined) assets[name] = bytes
-        else files[name] = text
-      }
+      if (entry.isDirectory()) subdirs.push(path)
+      else if (entry.isFile()) paths.push(path)
     }
+    if (subdirs.length) await mapWithLimit(subdirs, FILE_READ_CONCURRENCY, walk)
   }
   await walk(root)
+  paths.sort()
+  const loaded = await mapWithLimit(paths, FILE_READ_CONCURRENCY, async (path) => {
+    const name = relative(root, path).replaceAll("\\", "/")
+    const bytes = new Uint8Array(await readFile(path))
+    const text = decodeText(bytes)
+    return { name, bytes, text }
+  })
+  const files: TutorialFiles = {}
+  const assets: TutorialAssets = {}
+  for (const { name, bytes, text } of loaded) {
+    if (text === undefined) assets[name] = bytes
+    else files[name] = text
+  }
   return { files, assets }
 }
 
@@ -187,12 +199,16 @@ export async function readWorkspaceVersions(root: string): Promise<WorkspaceVers
   if (record.catalog && typeof record.catalog === "object") catalogs.default = record.catalog as Record<string, string>
   if (record.catalogs && typeof record.catalogs === "object") Object.assign(catalogs, record.catalogs)
 
-  const packages: Record<string, string> = {}
-  for (const dir of await workspacePackageDirs(root)) {
+  const dirs = await workspacePackageDirs(root)
+  const manifests = await mapWithLimit(dirs, FILE_READ_CONCURRENCY, async (dir) => {
     const manifest: unknown = await readFile(resolve(dir, "package.json"), "utf8").then(JSON.parse, () => undefined)
-    if (!manifest || typeof manifest !== "object") continue
+    if (!manifest || typeof manifest !== "object") return undefined
     const { name, version } = manifest as { name?: unknown, version?: unknown }
-    if (typeof name === "string" && typeof version === "string") packages[name] = version
+    return typeof name === "string" && typeof version === "string" ? [name, version] as const : undefined
+  })
+  const packages: Record<string, string> = {}
+  for (const entry of manifests) {
+    if (entry) packages[entry[0]] = entry[1]
   }
   return { catalogs, packages }
 }

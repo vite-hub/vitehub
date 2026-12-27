@@ -2,8 +2,8 @@ import examples from "#docs/example-sources"
 import imageSizes from "#docs/image-sizes"
 import parser, { githubRepo } from "#docs/parser"
 import { defu } from "defu"
-import { createDocsParser, docsImageSizes } from "../markdown.ts"
-import type { DocsParserOptions } from "../markdown.ts"
+import { createDocsParser, createDocsSearchParser, docsImageSizes } from "../markdown.ts"
+import type { DocsDocument, DocsParserOptions } from "../markdown.ts"
 
 const references = githubRepo ? { github: { references: { repo: githubRepo } } } : {}
 /**
@@ -17,3 +17,6 @@ export const docsParserOptions: DocsParserOptions = {
   plugins: [...parser.plugins ?? [], docsImageSizes(imageSizes)],
 }
 export const parseDocsDocument = createDocsParser(docsParserOptions)
+let searchParser: ((markdown: string) => Promise<DocsDocument>) | undefined
+export const parseDocsSearchDocument = (markdown: string): Promise<DocsDocument> =>
+  (searchParser ??= createDocsSearchParser(docsParserOptions))(markdown)

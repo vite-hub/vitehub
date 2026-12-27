@@ -144,4 +144,23 @@ describe("docs search on the vitehub.dev content", () => {
     expect(ids("")).toEqual([])
     expect(ids("kv", 3)).toHaveLength(3)
   })
+
+  it("matches 1-char transposition, insertion, deletion, and handles long vocabulary tokens", () => {
+    const longToken = `prefix${"a".repeat(270)}suffix`
+    const records: DocsSearchSection[] = [
+      { id: "/deploy", title: "Deploy", titles: [], level: 1, content: "Ship code." },
+      { id: "/cache", title: "Cache", titles: [], level: 1, content: "Fast reads." },
+      { id: "/schedule", title: "Schedule", titles: [], level: 1, content: "Cron jobs." },
+      { id: "/long", title: longToken, titles: [], level: 1, content: "" },
+    ]
+    const local = createDocsSearch(records)
+    expect(local("delpoy", 5).map(r => r.id)).toEqual(["/deploy"])
+    expect(local("deploxy", 5).map(r => r.id)).toEqual(["/deploy"])
+    expect(local("deply", 5).map(r => r.id)).toEqual(["/deploy"])
+    expect(local("cahce", 5).map(r => r.id)).toEqual(["/cache"])
+    expect(local("schedle", 5).map(r => r.id)).toEqual(["/schedule"])
+    expect(local(longToken.slice(0, -1), 5).map(r => r.id)).toEqual(["/long"])
+    expect(local(`${longToken}x`, 5).map(r => r.id)).toEqual(["/long"])
+    expect(local("z".repeat(282), 5)).toEqual([])
+  })
 })

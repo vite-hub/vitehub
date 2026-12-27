@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs"
+import { mkdir, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { ownModule } from "@vite-hub/internal/build/paths"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { reportViteHubHint, startViteHubHints } from "@vite-hub/internal/hints"
 import { dirname, join, posix, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -31,7 +33,7 @@ import { webContainerRoutes, workspacePages } from "./runnable/workspaces.ts"
 import { docsWebContainerDefaults } from "./workspace-nuxt.ts"
 import { readModuleOptions } from "./module-options.ts"
 import { setupDocsRunnable, type DocsRunnableOptions } from "./runnable/nuxt.ts"
-import { checkDocsLinks, docsLinkError, docsLinkExclusion, docsOutputFile, type DocsLinkCheckOptions } from "./check-links.ts"
+import { checkDocsLinks, docsLinkError, docsLinkExclusion, docsOutputFile, type DocsLinkCheckOptions, type DocsLinkDocument } from "./check-links.ts"
 import { checkDocsContent, docsAppPageLinks, docsContentLinkProblems, docsContentSeoLocation } from "./content-check.ts"
 import { docsDevFilesModule, docsFilesModule } from "./files.ts"
 import { docsAppManifest, docsAppManifestSource, docsAppPanelSource, readDocsContent, resolveDocsSources } from "./manifest.ts"
@@ -43,13 +45,13 @@ import { comarkStylesheets, extractDocsContentClasses, kitStylesheet } from "./d
 import { stylesheet } from "./package-stylesheet.ts"
 import { publicImageSizes } from "./public-image-sizes.ts"
 import { docsErrorDiagnostics } from "./error-diagnostics.ts"
-import { docsSeoError, docsSeoHints, docsSeoProblems, docsSitemapPaths, readDocsSeoPage, type DocsSeoPage } from "./seo-audit.ts"
+import { docsSeoError, docsSeoHints, docsSeoProblems, docsSitemapPaths, readDocsSeoAndLinks, readDocsSeoPage, type DocsSeoPage } from "./seo-audit.ts"
 import { docsThemeCss } from "./theme-css.ts"
 
 import type { ContentCheckResult, ContentLlmsSection } from "@vite-hub/content"
 import type { Nuxt, PublicRuntimeConfig } from "nuxt/schema"
 
-import type { DocsContentSnapshot, DocsSourceInput } from "./manifest.ts"
+import type { DocsContentSnapshot, DocsManifestOptions, DocsSourceInput } from "./manifest.ts"
 import type { DocsSectionFile } from "./schema.ts"
 import type { DocsManifest, DocsPage } from "./types.ts"
 
@@ -346,6 +348,10 @@ function docsContentOf(options: DocsModuleOptions, rootDir: string) {
   return { contentDir, sources, resolveBase, base, manifestOptions: { dir: contentDir, base, sources: options.sources, rootDir, sections: options.sections } }
 }
 
+const initialDocsContent = new WeakMap<object, { options: DocsManifestOptions, snapshot: DocsContentSnapshot }>()
+const sameSourceInput = (left: DocsSourceInput, right: DocsSourceInput): boolean => left === right || (typeof left === "object" && typeof right === "object" && !("getKeys" in left) && !("getKeys" in right) && left.source === right.source && left.mount === right.mount && left.frontmatter === right.frontmatter && JSON.stringify(left.exclude ?? null) === JSON.stringify(right.exclude ?? null))
+const sameManifestOptions = (left: DocsManifestOptions, right: DocsManifestOptions): boolean => left.dir === right.dir && left.base === right.base && left.rootDir === right.rootDir && (left.sources?.length ?? 0) === (right.sources?.length ?? 0) && (!left.sources || left.sources.every((source, index) => sameSourceInput(source, right.sources![index]!))) && JSON.stringify(left.sections ?? null) === JSON.stringify(right.sections ?? null)
+
 const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
   meta: { configKey: "docs", name: "@vite-hub/docs" },
   defaults: {},
@@ -356,7 +362,9 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     nuxt.options.alias["@nuxt/fonts"] = fontsPath
     const comments = await docsCommentsDependencies(nuxt, docs.comments)
     const { manifestOptions } = docsContentOf(docs, nuxt.options.rootDir)
-    const webContainer = await docsWebContainerDefaults(nuxt, webContainerRoutes(docsManifestPages((await readDocsContent(manifestOptions)).manifest)))
+    const initial = await readDocsContent(manifestOptions)
+    initialDocsContent.set(nuxt, { options: manifestOptions, snapshot: initial })
+    const webContainer = await docsWebContainerDefaults(nuxt, webContainerRoutes(docsManifestPages(initial.manifest)))
     const vitehubDefaults = { ...comments["vite-hub/nuxt"]?.defaults, ...webContainer }
     return {
       ...Object.keys(vitehubDefaults).length > 0 ? { "vite-hub/nuxt": { optional: true, defaults: vitehubDefaults } } : {},
@@ -446,7 +454,9 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     if (config.assistant) addComponent({ name: "DocsAssistantPanel", filePath: join(runtime, "app/assistant/DocsAssistantPanel.vue") })
     const moduleOptions: DocsNuxtOptions = nuxt.options
 
-    let read = await readDocsContent(manifestOptions)
+    const cachedInitial = initialDocsContent.get(nuxt)
+    initialDocsContent.delete(nuxt)
+    let read = cachedInitial && sameManifestOptions(cachedInitial.options, manifestOptions) ? cachedInitial.snapshot : await readDocsContent(manifestOptions)
     let manifest = read.manifest
     if (sources && options.base === undefined) {
       const pages = docsManifestPages(manifest)
@@ -461,13 +471,8 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
      */
     let contentRead: Promise<void> = Promise.resolve()
     let contentReadDone: (() => void) | undefined
-    const startContentRead = () => {
-      if (!contentReadDone) contentRead = new Promise((done) => { contentReadDone = done })
-    }
-    const endContentRead = () => {
-      contentReadDone?.()
-      contentReadDone = undefined
-    }
+    const startContentRead = () => { if (!contentReadDone) contentRead = new Promise((done) => { contentReadDone = done }) }
+    const endContentRead = () => { contentReadDone?.(); contentReadDone = undefined }
     const afterContentRead = (source: () => string | Promise<string>): string | Promise<string> => contentReadDone ? contentRead.then(source) : source()
     let sourcePages = new Map<string, string>()
     let sourcesCleared = false
@@ -513,17 +518,16 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       mkdirSync(agentDir, { recursive: true })
       const rawMarkdown = options.rawMarkdown
       if (!rawMarkdown) return []
-      const written: string[] = []
-      for (const page of docsManifestPages(snapshot.manifest)) {
+      const results = await mapWithLimit(docsManifestPages(snapshot.manifest), nuxt.options.dev ? 1 : 16, async (page) => {
         const source = readPage(page)
         const rewritten = await rawMarkdown(source, page)
-        if (rewritten === source) continue
+        if (rewritten === source) return null
         const target = join(agentDir, docsContentSource(page), page.file)
-        mkdirSync(dirname(target), { recursive: true })
-        writeFileSync(target, rewritten)
-        written.push(target)
-      }
-      return written
+        await mkdir(dirname(target), { recursive: true })
+        await writeFile(target, rewritten)
+        return target
+      })
+      return results.filter((target): target is string => target !== null)
     }
     let agentCopies: string[] = []
     nuxt.hook("build:before", async () => {
@@ -1014,6 +1018,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
           titleTemplate: `%s · ${config.site.name}`,
         })
       })()
+      const preparsedLinks = new Map<string, DocsLinkDocument>()
       if (options.linkChecker !== false && building) {
         const serverRoutes = docsServerRoutes(nitro.routing?.routes.routes ?? [], resolver.resolve("./runtime"))
         const problems = docsRedirectProblems(manifest, redirects, serverRoutes)
@@ -1028,9 +1033,11 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
         checkSourceLinks = checkLinks
         nitro.hooks?.hook("compiled", async () => {
           if (!nitro.options.output) return
-          await checkLinks()
-          const result = checkDocsLinks({ dir: nitro.options.output.publicDir, siteUrl: config.site.url || "https://docs.local", appBase: config.appBase, ...settings, isRuntimePath: runtimePath(), excludeLinks })
-          useLogger("@vite-hub/docs").info?.(`Checked links and fragments of ${result.pages} pages`)
+          try {
+            await checkLinks()
+            const result = checkDocsLinks({ dir: nitro.options.output.publicDir, siteUrl: config.site.url || "https://docs.local", appBase: config.appBase, ...settings, isRuntimePath: runtimePath(), excludeLinks, parsed: preparsedLinks.size ? preparsedLinks : undefined })
+            useLogger("@vite-hub/docs").info?.(`Checked links and fragments of ${result.pages} pages`)
+          } finally { preparsedLinks.clear() }
         })
       }
       if (seoAudit && building) {
@@ -1045,6 +1052,11 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
           const contents = route.contents
           if (!contents) return
           if (isSitemap) sitemap = docsSitemapPaths(contents, origin)
+          else if (options.linkChecker !== false && nitro.options.output && route.fileName) {
+            const parsed = readDocsSeoAndLinks(route.route, contents, origin)
+            pages.push(parsed.seo)
+            preparsedLinks.set(resolve(nitro.options.output.publicDir, route.fileName.replace(/^[/\\]+/, "")), parsed.links)
+          }
           else pages.push(readDocsSeoPage(route.route, contents, origin))
         })
         const adapted = new Set((sources ?? []).flatMap((source, index) => source.frontmatter ? [`docs-${index}`] : []))

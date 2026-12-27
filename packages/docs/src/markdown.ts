@@ -122,6 +122,21 @@ async function renderHtmlBlocks(nodes: ComarkNode[]): Promise<void> {
   if (assets) nodes.push(["comark-html", { rendered: assets, inline: true }])
 }
 
+function resolveExamplesConfig(options: DocsParserOptions) {
+  const configured = options.examples ?? {}
+  const isSources = (value: DocsExamplesOptions | Record<string, string>): value is Record<string, string> => Object.values(value).every(source => typeof source === "string")
+  const settings = isSources(configured) ? {} : configured
+  const sources = { ...options.exampleSources, ...(isSources(configured) ? configured : {}) }
+  return { settings, sources }
+}
+
+function deduplicatePlugins(ordered: NonNullable<ParserOptions["plugins"]>, examplePlugin: ComarkPlugin) {
+  const byName = new Map(ordered.map(plugin => [plugin.name, plugin]))
+  const plugins = ordered.filter(plugin => byName.get(plugin.name) === plugin && plugin !== examplePlugin)
+  if (byName.get(examplePlugin.name) === examplePlugin) plugins.push(examplePlugin)
+  return plugins
+}
+
 /**
  * The Comark parser options of a docs page: components (`::name`), comark-ui's blocks, GitHub alerts, task lists,
  * highlighted code, and a heading outline. The page route parses through Content with these options, and drafts,
@@ -132,15 +147,10 @@ async function renderHtmlBlocks(nodes: ComarkNode[]): Promise<void> {
  */
 export function docsMarkdown(options: DocsParserOptions = {}): { preset: false, autoClose: true, plugins: NonNullable<ParserOptions["plugins"]> } {
   const extra = options.plugins ?? []
-  const configured = options.examples ?? {}
-  const isSources = (value: DocsExamplesOptions | Record<string, string>): value is Record<string, string> => Object.values(value).every(source => typeof source === "string")
-  const settings = isSources(configured) ? {} : configured
-  const sources = { ...options.exampleSources, ...(isSources(configured) ? configured : {}) }
+  const { settings, sources } = resolveExamplesConfig(options)
   const examplePlugin = examples(markdown => parseExample(markdown), sources, settings)
   const ordered = [alert(), taskList(), components(), attributes(), ...docsBlocks(options.comarkUi), shiki({ languages, themes, registerDefaultThemes: false }), toc({ depth: 3, searchDepth: 2 }), examplePlugin, ...extra]
-  const byName = new Map(ordered.map(plugin => [plugin.name, plugin]))
-  const plugins = ordered.filter(plugin => byName.get(plugin.name) === plugin && plugin !== examplePlugin)
-  if (byName.get(examplePlugin.name) === examplePlugin) plugins.push(examplePlugin)
+  const plugins = deduplicatePlugins(ordered, examplePlugin)
   const parseExample = createMarkdownParser({ autoClose: true, plugins })
   return { preset: false, autoClose: true, plugins: [...plugins, docsPageStep] }
 }
@@ -189,12 +199,92 @@ const docsPageStep: ComarkPlugin = {
   },
 }
 
+const docsSearchPageStep: ComarkPlugin = {
+  name: "docs-page",
+  post(state) {
+    state.tree.nodes = unwrapListParagraphs(state.tree.nodes)
+  },
+}
+
+function elementChildren(node: Extract<ComarkNode, unknown[]>): ComarkNode[] {
+  // SAFETY: an element node is [tag, attributes, ...children].
+  return node.slice(2) as ComarkNode[]
+}
+
+function searchExamples(sources: Record<string, string>, options: DocsExamplesOptions): ComarkPlugin {
+  const exampleTags = new Set(options.tags ?? defaultExampleTags)
+  const visit = (nodes: ComarkNode[]): void => {
+    for (const node of nodes) {
+      if (typeof node === "string" || node[0] === null) continue
+      const children = elementChildren(node)
+      if (!exampleTags.has(node[0])) {
+        visit(children)
+        continue
+      }
+      const name = typeof node[1].name === "string" ? node[1].name : undefined
+      if (!name) continue
+      const source = Object.hasOwn(sources, name) ? sources[name] : undefined
+      if (source === undefined) throw docsErrorDiagnostics.DOCS_EXAMPLE_MISSING({ name })
+      node.splice(2, node.length, ["pre", { language: "vue" }, ["code", {}, source.trim()]])
+    }
+  }
+  return { name: "docs-examples", post: state => visit(state.tree.nodes) }
+}
+
 /**
  * Parse Markdown with the plugins of `docsMarkdown()`. The client renders the nodes with comark-ui's components.
  */
 export function createDocsParser(options: DocsParserOptions = {}): (markdown: string) => Promise<DocsDocument> {
   const { autoClose, plugins } = docsMarkdown(options)
   const parse = createMarkdownParser({ autoClose, plugins })
+  return async (markdown) => {
+    const document = await parse(markdown)
+    return { nodes: document.nodes, toc: tocOf(document) }
+  }
+}
+
+const searchVisualOff: PresetOptions = {
+  annotate: false,
+  badge: false,
+  bundle: false,
+  chips: false,
+  cjk: false,
+  codeNotes: false,
+  colors: false,
+  diagrams: false,
+  fileTree: false,
+  gitGraph: false,
+  icon: false,
+  keys: false,
+  links: false,
+  magicMove: false,
+  media: false,
+  mermaid: false,
+  motion: false,
+  outline: false,
+  qr: false,
+  readingTime: false,
+  shiki: false,
+  tableLayout: false,
+  time: false,
+  typeset: false,
+  xref: false,
+  zoom: false,
+}
+
+/**
+ * Lightweight parser for building search sections: keeps heading slugs, text-bearing comark-ui blocks, named example
+ * text, and user plugins while skipping Shiki highlighting, visual-only plugins, recursive example previews, and HTML
+ * block rendering.
+ */
+export function createDocsSearchParser(options: DocsParserOptions = {}): (markdown: string) => Promise<DocsDocument> {
+  const extra = options.plugins ?? []
+  const { settings, sources } = resolveExamplesConfig(options)
+  const examplePlugin = searchExamples(sources, settings)
+  const comarkUiOptions: PresetOptions = { ...options.comarkUi, ...searchVisualOff }
+  const ordered = [alert(), taskList(), components(), attributes(), ...docsBlocks(comarkUiOptions), toc({ depth: 3, searchDepth: 2 }), examplePlugin, ...extra]
+  const plugins = deduplicatePlugins(ordered, examplePlugin)
+  const parse = createMarkdownParser({ autoClose: true, plugins: [...plugins, docsSearchPageStep] })
   return async (markdown) => {
     const document = await parse(markdown)
     return { nodes: document.nodes, toc: tocOf(document) }
@@ -214,8 +304,7 @@ function examples(parse: (markdown: string) => Promise<MarkdownDocument>, source
   const visit = async (nodes: ComarkNode[]): Promise<void> => {
     for (const node of nodes) {
       if (typeof node === "string" || node[0] === null) continue
-      // SAFETY: an element node is [tag, attributes, ...children].
-      const children = node.slice(2) as ComarkNode[]
+      const children = elementChildren(node)
       if (!exampleTags.has(node[0])) {
         await visit(children)
         continue

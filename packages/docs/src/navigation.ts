@@ -122,15 +122,44 @@ export function isDocsPath(path: string, base: string): boolean {
   return base === "/" || path === base || path.startsWith(`${base}/`)
 }
 
+interface ManifestPathIndex {
+  root: DocsAppPage | null | undefined
+  pagesRef: DocsAppPage[] | undefined
+  pagesLen: number
+  sectionsRef: DocsSection<DocsAppPage>[]
+  sectionsLen: number
+  byPath: Map<string, { page: DocsAppPage, section: DocsSection<DocsAppPage> | null }>
+}
+
+const manifestPathIndex = new WeakMap<DocsManifest<DocsAppPage>, ManifestPathIndex>()
+
+function getManifestPathIndex(manifest: DocsManifest<DocsAppPage>): ManifestPathIndex {
+  const pagesLen = manifest.pages?.length ?? 0
+  const cached = manifestPathIndex.get(manifest)
+  if (
+    cached && cached.root === manifest.root
+    && cached.pagesRef === manifest.pages && cached.pagesLen === pagesLen
+    && cached.sectionsRef === manifest.sections && cached.sectionsLen === manifest.sections.length
+  ) return cached
+  const byPath = new Map<string, { page: DocsAppPage, section: DocsSection<DocsAppPage> | null }>()
+  for (const section of manifest.sections) {
+    for (const page of section.pages) if (!byPath.has(page.path)) byPath.set(page.path, { page, section })
+  }
+  if (manifest.root && !byPath.has(manifest.root.path)) byPath.set(manifest.root.path, { page: manifest.root, section: null })
+  if (manifest.pages) {
+    for (const page of manifest.pages) if (!byPath.has(page.path)) byPath.set(page.path, { page, section: null })
+  }
+  const index: ManifestPathIndex = { root: manifest.root, pagesRef: manifest.pages, pagesLen, sectionsRef: manifest.sections, sectionsLen: manifest.sections.length, byPath }
+  manifestPathIndex.set(manifest, index)
+  return index
+}
+
 /** The page at a URL. A trailing slash and `/index` resolve to the same page. */
 export function findDocsPage<Page extends DocsAppPage = DocsPage>(manifest: DocsManifest<Page>, path: string): { page: Page, section: DocsSection<Page> | null } | null {
-  const normalized = normalizeDocsPath(path)
-  for (const section of manifest.sections) {
-    const page = section.pages.find(candidate => candidate.path === normalized)
-    if (page) return { page, section }
-  }
-  const page = docsManifestPages(manifest).find(candidate => candidate.path === normalized)
-  return page ? { page, section: null } : null
+  const found = getManifestPathIndex(manifest).byPath.get(normalizeDocsPath(path))
+  if (!found) return null
+  // SAFETY: the WeakMap index was built directly from this manifest's own `Page` and `DocsSection<Page>` entries.
+  return found as { page: Page, section: DocsSection<Page> | null }
 }
 
 /** Loaders of the panels the app manifest leaves out, by the URL of each panel's Overview. */
@@ -149,7 +178,11 @@ export async function loadDocsPanels(manifest: DocsManifest<DocsAppPage>, path: 
     if (!load) continue
     const { default: pages } = await load()
     const known = new Set(section.pages.map(page => page.path))
-    section.pages.push(...pages.filter(page => !known.has(page.path)))
+    const added = pages.filter(page => !known.has(page.path))
+    if (added.length) {
+      section.pages.push(...added)
+      manifestPathIndex.delete(manifest)
+    }
   }
 }
 
@@ -361,11 +394,33 @@ function panelOf<Page extends DocsAppPage = DocsPage>(panels: readonly Page[], p
   return found
 }
 
+function nearestPanelId(panelIds: ReadonlySet<string>, id: string): string | null {
+  if (panelIds.has(id)) return id
+  for (let slash = id.lastIndexOf("/"); slash >= 0; slash = id.lastIndexOf("/", slash - 1)) {
+    const prefix = id.slice(0, slash)
+    if (panelIds.has(prefix)) return prefix
+    if (slash === 0) break
+  }
+  return null
+}
+
+function hasOuterPanel(panelIds: ReadonlySet<string>, id: string): boolean {
+  for (let slash = id.lastIndexOf("/"); slash >= 0; slash = id.lastIndexOf("/", slash - 1)) {
+    if (panelIds.has(id.slice(0, slash))) return true
+    if (slash === 0) break
+  }
+  return false
+}
+
 /** The pages of one panel, or with `null` the pages of the section outside every panel. */
 export function docsPanelPages<Page extends DocsAppPage = DocsPage>(section: Pick<DocsSection<Page>, "pages">, panel: Pick<DocsAppPage, "id"> | null): Page[] {
-  const panels = section.pages.filter(candidate => candidate.panel)
-  if (!panels.length) return panel ? [] : [...section.pages]
-  return section.pages.filter(page => panelOf(panels, page)?.id === panel?.id)
+  const panelIds = new Set<string>()
+  for (const candidate of section.pages) {
+    if (candidate.panel) panelIds.add(candidate.id)
+  }
+  if (!panelIds.size) return panel ? [] : [...section.pages]
+  const target = panel?.id ?? null
+  return section.pages.filter(page => nearestPanelId(panelIds, page.id) === target)
 }
 
 /** The same sequence for the page route and its raw Markdown copy. */
@@ -378,9 +433,27 @@ export function docsPageNavigation(found: { page: DocsPage, section: DocsSection
 
 /** The listed panels of a section, each with the number of listed pages inside it. The section sidebar links to each one. */
 export function docsSectionPanels<Page extends DocsAppPage = DocsPage>(section: Pick<DocsSection<Page>, "pages">): { page: Page, count: number }[] {
-  return section.pages
-    .filter(page => page.panel && page.navigation && !section.pages.some(outer => outer.panel && page.id.startsWith(`${outer.id}/`)))
-    .map(page => ({ page, count: page.panelSize ?? docsPanelPages(section, page).filter(candidate => candidate.navigation && candidate.id !== page.id).length }))
+  const panelPages: Page[] = []
+  const panelIds = new Set<string>()
+  for (const page of section.pages) {
+    if (page.panel) {
+      panelPages.push(page)
+      panelIds.add(page.id)
+    }
+  }
+  if (!panelIds.size) return []
+  const topPanels = panelPages.filter(page => page.navigation && !hasOuterPanel(panelIds, page.id))
+  if (!topPanels.length) return []
+  let counts: Map<string, number> | undefined
+  if (topPanels.some(page => page.panelSize === undefined)) {
+    counts = new Map<string, number>()
+    for (const candidate of section.pages) {
+      if (!candidate.navigation) continue
+      const owner = nearestPanelId(panelIds, candidate.id)
+      if (owner !== null && owner !== candidate.id) counts.set(owner, (counts.get(owner) ?? 0) + 1)
+    }
+  }
+  return topPanels.map(page => ({ page, count: page.panelSize ?? counts?.get(page.id) ?? 0 }))
 }
 
 /**
@@ -427,11 +500,34 @@ export function createDocsPageSearch(manifest: DocsManifest<DocsAppPage>): Retur
  * error code pages. Search lists them after the section's own pages, unless the title is the query, such as `KV_DISABLED`.
  */
 export function docsPanelSearchSections(manifest: DocsManifest<DocsAppPage>, records: readonly DocsSearchSection[]): DocsSearchSection[] {
-  const panels = manifest.sections.flatMap(section => section.pages.filter(page => page.panel).map(page => normalizeDocsPath(page.path)))
-  if (!panels.length) return [...records]
+  const panelPaths = new Set<string>()
+  for (const section of manifest.sections) {
+    for (const page of section.pages) {
+      if (page.panel) panelPaths.add(normalizeDocsPath(page.path))
+    }
+  }
+  if (!panelPaths.size) return [...records]
+  const pathCache = new Map<string, boolean>()
+  const isPanelPath = (raw: string): boolean => {
+    const cached = pathCache.get(raw)
+    if (cached !== undefined) return cached
+    const path = normalizeDocsPath(raw)
+    let matched = panelPaths.has(path)
+    if (!matched) {
+      for (let slash = path.lastIndexOf("/"); slash > 0; slash = path.lastIndexOf("/", slash - 1)) {
+        if (panelPaths.has(path.slice(0, slash))) {
+          matched = true
+          break
+        }
+      }
+    }
+    pathCache.set(raw, matched)
+    return matched
+  }
   return records.map((record) => {
-    const path = normalizeDocsPath(record.id.split("#")[0] ?? record.id)
-    return panels.some(panel => path === panel || path.startsWith(`${panel}/`)) ? { ...record, panel: true } : record
+    const hash = record.id.indexOf("#")
+    const rawPath = hash === -1 ? record.id : record.id.slice(0, hash)
+    return isPanelPath(rawPath) ? { ...record, panel: true } : record
   })
 }
 
@@ -607,49 +703,85 @@ function allowedTypos(word: string): number {
   return word.length < 4 ? 0 : word.length < 8 ? 1 : 2
 }
 
+let editBefore = new Uint8Array(64)
+let editPrevious = new Uint8Array(64)
+let editCurrent = new Uint8Array(64)
+
 function editDistance(left: string, right: string, max: number): number {
-  if (Math.abs(left.length - right.length) > max) return max + 1
-  let before: number[] = []
-  let previous = Array.from({ length: right.length + 1 }, (_, index) => index)
-  for (let i = 1; i <= left.length; i++) {
-    const current = [i]
-    let best = i
-    for (let j = 1; j <= right.length; j++) {
-      const cost = left[i - 1] === right[j - 1] ? 0 : 1
-      let value = Math.min(previous[j]! + 1, current[j - 1]! + 1, previous[j - 1]! + cost)
-      if (i > 1 && j > 1 && left[i - 1] === right[j - 2] && left[i - 2] === right[j - 1]) value = Math.min(value, before[j - 2]! + 1)
+  const leftLen = left.length
+  const rightLen = right.length
+  if (Math.abs(leftLen - rightLen) > max) return max + 1
+  const needed = rightLen + 2
+  if (needed > editPrevious.length) {
+    let size = editPrevious.length
+    while (size < needed) size *= 2
+    editBefore = new Uint8Array(size)
+    editPrevious = new Uint8Array(size)
+    editCurrent = new Uint8Array(size)
+  }
+  const ceiling = max + 1
+  let before = editBefore
+  let previous = editPrevious
+  let current = editCurrent
+  const initTo = Math.min(rightLen, ceiling)
+  for (let j = 0; j <= initTo; j++) previous[j] = j
+  for (let i = 1; i <= leftLen; i++) {
+    const from = Math.max(1, i - max)
+    const to = Math.min(rightLen, i + max)
+    current[from - 1] = from === 1 ? i : ceiling
+    let best = from === 1 ? i : ceiling
+    const leftCode = left.charCodeAt(i - 1)
+    const leftPrevCode = i > 1 ? left.charCodeAt(i - 2) : -1
+    for (let j = from; j <= to; j++) {
+      const rightCode = right.charCodeAt(j - 1)
+      let value = previous[j]! + 1
+      const insertion = current[j - 1]! + 1
+      if (insertion < value) value = insertion
+      const substitution = previous[j - 1]! + (leftCode === rightCode ? 0 : 1)
+      if (substitution < value) value = substitution
+      if (i > 1 && j > 1 && leftCode === right.charCodeAt(j - 2) && leftPrevCode === rightCode) {
+        const transposition = before[j - 2]! + 1
+        if (transposition < value) value = transposition
+      }
+      if (value > ceiling) value = ceiling
       current[j] = value
-      best = Math.min(best, value)
+      if (value < best) best = value
     }
-    if (best > max) return max + 1
+    if (best > max) return ceiling
+    if (to < rightLen) current[to + 1] = ceiling
+    const recycled = before
     before = previous
     previous = current
+    current = recycled
   }
-  return previous[right.length]!
+  return previous[rightLen]!
 }
 
-function wordMatch(query: string, words: readonly string[], fuzzy: boolean): number {
-  let best = 0
-  for (const word of words) {
-    if (word === query) return 1
-    if (word.startsWith(query)) best = Math.max(best, 0.8)
-    else if (query.length >= 3 && word.includes(query)) best = Math.max(best, 0.4)
-    else if (fuzzy && best < 0.6) {
-      const typos = allowedTypos(query)
-      if (typos && editDistance(query, word, typos) <= typos) best = 0.6
-    }
+function lowerBound(sorted: readonly string[], target: string): number {
+  let low = 0
+  let high = sorted.length
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    if (sorted[mid]! < target) low = mid + 1
+    else high = mid
   }
-  return best
+  return low
 }
 
 interface SearchEntry {
   record: DocsSearchSection
   order: number
   originalTitle: string
-  title: string[]
-  keywords: string[]
-  trail: string[]
-  content: string[]
+  titleLength: number
+  titleWeight: number
+  unindexed: number
+}
+
+interface PostingLists {
+  title?: number[]
+  keywords?: number[]
+  trail?: number[]
+  content?: number[]
 }
 
 const pageTitleWeight = 100
@@ -657,6 +789,7 @@ const headingWeight = 40
 const keywordWeight = 30
 const trailWeight = 15
 const contentWeight = 5
+const tierScore = [0, 0.4, 0.6, 0.8, 1] as const
 
 /**
  * The search of the docs dialog. Every query word must match the record. Records whose titles or keywords match more
@@ -664,49 +797,181 @@ const contentWeight = 5
  * matches whole words and prefixes. Ties keep the order of the index, which follows the navigation.
  */
 export function createDocsSearch(records: readonly DocsSearchSection[]): (query: string, limit: number) => DocsSearchSection[] {
-  const entries: SearchEntry[] = records.map((record, order) => ({
-    record,
-    order,
-    originalTitle: searchWords(record.title.toLowerCase()).join(" "),
-    title: indexWords(record.title),
-    keywords: indexWords((record.keywords ?? []).join(" ")),
-    trail: indexWords(record.titles.join(" ")),
-    content: indexWords(record.content),
-  }))
+  const postings = new Map<string, PostingLists>()
+  const addField = (words: readonly string[], field: keyof PostingLists, order: number) => {
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i]!
+      let lists = postings.get(word)
+      if (!lists) {
+        lists = {}
+        postings.set(word, lists)
+      }
+      const bucket = lists[field]
+      if (bucket) bucket.push(order)
+      else lists[field] = [order]
+    }
+  }
+  const entries: SearchEntry[] = records.map((record, order) => {
+    const title = indexWords(record.title)
+    const keywords = indexWords((record.keywords ?? []).join(" "))
+    const trail = indexWords(record.titles.join(" "))
+    const content = indexWords(record.content)
+    addField(title, "title", order)
+    addField(keywords, "keywords", order)
+    addField(trail, "trail", order)
+    addField(content, "content", order)
+    return {
+      record,
+      order,
+      originalTitle: searchWords(record.title.toLowerCase()).join(" "),
+      titleLength: title.length,
+      titleWeight: record.level === 1 ? pageTitleWeight : headingWeight,
+      unindexed: Number(record.indexed === false),
+    }
+  })
+  const vocab = [...postings.keys()].sort()
+  const wordToId = new Map<string, number>()
+  const vocabPostings: PostingLists[] = Array.from({ length: vocab.length })
+  const fuzzyByLen = new Map<number, number[]>()
+  const trigrams = new Map<string, number[]>()
+  for (let id = 0; id < vocab.length; id++) {
+    const word = vocab[id]!
+    wordToId.set(word, id)
+    const lists = postings.get(word)!
+    vocabPostings[id] = lists
+    if (lists.title || lists.keywords || lists.trail) {
+      const bucket = fuzzyByLen.get(word.length)
+      if (bucket) bucket.push(id)
+      else fuzzyByLen.set(word.length, [id])
+    }
+    for (let start = 0; start <= word.length - 3; start++) {
+      const gram = word.slice(start, start + 3)
+      const bucket = trigrams.get(gram)
+      if (!bucket) trigrams.set(gram, [id])
+      else if (bucket[bucket.length - 1] !== id) bucket.push(id)
+    }
+  }
+  const count = entries.length
+  const wordTitle = new Uint8Array(count)
+  const wordKeywords = new Uint8Array(count)
+  const wordTrail = new Uint8Array(count)
+  const wordContent = new Uint8Array(count)
+  const wordMark = new Uint32Array(count)
+  const entryGen = new Uint32Array(count)
+  const totalInTitles = new Uint16Array(count)
+  const totalScore = new Float64Array(count)
+  let gen = 0
   return (query, limit) => {
     const words = [...new Set(searchWords(query.toLowerCase()))]
-    if (!words.length) return []
-    const phrase = words.join(" ")
-    const hits: { entry: SearchEntry, inTitles: number, score: number, nested: boolean }[] = []
-    for (const entry of entries) {
-      const titleWeight = entry.record.level === 1 ? pageTitleWeight : headingWeight
-      let inTitles = 0
-      let score = 0
-      let missed = false
-      for (const word of words) {
-        const title = wordMatch(word, entry.title, true) * titleWeight
-        const keyword = wordMatch(word, entry.keywords, true) * keywordWeight
-        const trail = wordMatch(word, entry.trail, true) * trailWeight
-        const content = wordMatch(word, entry.content, false) * contentWeight
-        const best = Math.max(title, keyword, trail, content)
-        if (!best) {
-          missed = true
-          break
-        }
-        if (title || keyword || trail) inTitles++
-        score += best
-      }
-      if (missed) continue
-      const exact = entry.originalTitle === phrase
-      if (exact) score += titleWeight / 2
-      hits.push({ entry, inTitles, score, nested: entry.record.panel === true && !exact })
+    if (!words.length || !count) return []
+    if (gen + words.length + 2 >= 0x7fff_0000) {
+      gen = 0
+      entryGen.fill(0)
+      wordMark.fill(0)
     }
+    const baseGen = gen
+    gen += words.length + 1
+    let active: number[] = []
+    for (let wi = 0; wi < words.length; wi++) {
+      const q = words[wi]!
+      const prevGen = baseGen + wi
+      const stepGen = prevGen + 1
+      const requirePrev = wi > 0
+      const nextActive: number[] = []
+      const touch = (list: number[] | undefined, target: Uint8Array, tier: number) => {
+        if (!list) return
+        for (let i = 0; i < list.length; i++) {
+          const entryIndex = list[i]!
+          if (requirePrev && entryGen[entryIndex] !== prevGen) continue
+          if (wordMark[entryIndex] !== stepGen) {
+            wordMark[entryIndex] = stepGen
+            wordTitle[entryIndex] = wordKeywords[entryIndex] = wordTrail[entryIndex] = wordContent[entryIndex] = 0
+            nextActive.push(entryIndex)
+          }
+          if (tier > target[entryIndex]!) target[entryIndex] = tier
+        }
+      }
+      const applyWord = (wordId: number, tier: number, includeContent: boolean) => {
+        const lists = vocabPostings[wordId]!
+        touch(lists.title, wordTitle, tier)
+        touch(lists.keywords, wordKeywords, tier)
+        touch(lists.trail, wordTrail, tier)
+        if (includeContent) touch(lists.content, wordContent, tier)
+      }
+      const exactId = wordToId.get(q)
+      if (exactId !== undefined) applyWord(exactId, 4, true)
+      for (let id = lowerBound(vocab, q); id < vocab.length && vocab[id]!.startsWith(q); id++) {
+        if (id !== exactId) applyWord(id, 3, true)
+      }
+      if (q.length >= 3) {
+        let candidates = trigrams.get(q.slice(0, 3))
+        if (candidates && q.length > 3) {
+          const tail = trigrams.get(q.slice(q.length - 3))
+          if (!tail) candidates = undefined
+          else if (tail.length < candidates.length) candidates = tail
+        }
+        if (candidates && q.length >= 6) {
+          const midStart = (q.length - 3) >> 1
+          const middle = trigrams.get(q.slice(midStart, midStart + 3))
+          if (!middle) candidates = undefined
+          else if (middle.length < candidates.length) candidates = middle
+        }
+        if (candidates) {
+          for (let i = 0; i < candidates.length; i++) {
+            const id = candidates[i]!
+            const candidate = vocab[id]!
+            if (!candidate.startsWith(q) && candidate.includes(q)) applyWord(id, 1, true)
+          }
+        }
+      }
+      const typos = allowedTypos(q)
+      if (typos) {
+        const minLen = Math.max(1, q.length - typos)
+        const maxLen = q.length + typos
+        for (let len = minLen; len <= maxLen; len++) {
+          const bucket = fuzzyByLen.get(len)
+          if (!bucket) continue
+          for (let i = 0; i < bucket.length; i++) {
+            const id = bucket[i]!
+            const candidate = vocab[id]!
+            if (candidate.startsWith(q) || (q.length >= 3 && candidate.includes(q))) continue
+            if (editDistance(q, candidate, typos) <= typos) applyWord(id, 2, false)
+          }
+        }
+      }
+      if (!nextActive.length) return []
+      for (let i = 0; i < nextActive.length; i++) {
+        const entryIndex = nextActive[i]!
+        const title = tierScore[wordTitle[entryIndex]!]! * entries[entryIndex]!.titleWeight
+        const keyword = tierScore[wordKeywords[entryIndex]!]! * keywordWeight
+        const trail = tierScore[wordTrail[entryIndex]!]! * trailWeight
+        const content = tierScore[wordContent[entryIndex]!]! * contentWeight
+        const best = Math.max(title, keyword, trail, content)
+        if (wi === 0) {
+          totalInTitles[entryIndex] = title || keyword || trail ? 1 : 0
+          totalScore[entryIndex] = best
+        }
+        else {
+          if (title || keyword || trail) totalInTitles[entryIndex] = totalInTitles[entryIndex]! + 1
+          totalScore[entryIndex] = totalScore[entryIndex]! + best
+        }
+        entryGen[entryIndex] = stepGen
+      }
+      active = nextActive
+    }
+    const phrase = words.join(" ")
+    const hits = active.map((entryIndex) => {
+      const entry = entries[entryIndex]!
+      const exact = entry.originalTitle === phrase
+      const score = exact ? totalScore[entryIndex]! + entry.titleWeight / 2 : totalScore[entryIndex]!
+      return { entry, inTitles: totalInTitles[entryIndex]!, score, nested: entry.record.panel === true && !exact }
+    })
     hits.sort((left, right) =>
       right.inTitles - left.inTitles
-      || Number(left.entry.record.indexed === false) - Number(right.entry.record.indexed === false)
+      || left.entry.unindexed - right.entry.unindexed
       || Number(left.nested) - Number(right.nested)
       || right.score - left.score
-      || left.entry.title.length - right.entry.title.length
+      || left.entry.titleLength - right.entry.titleLength
       || left.entry.order - right.entry.order)
     return hits.slice(0, limit).map(hit => hit.entry.record)
   }

@@ -15,8 +15,20 @@ import type { DocsPage } from "../types.ts"
 
 type ContentSource = Extract<NonNullable<Parameters<typeof defineContent>[0]>["sources"], object>[string]
 
+const rawSourceCache = new Map<string, string>()
+const pendingPages = new Map<string, Promise<DocsDocument | null>>()
+const parsedPages = new Map<string, DocsDocument>()
+
 function bundledPages(base: string): ContentSource {
-  const read = (key: string) => readDocsFile(base, key)
+  const read = async (key: string) => {
+    const cacheKey = `${base}\0${key}`
+    const cached = rawSourceCache.get(cacheKey)
+    if (cached !== undefined) {
+      rawSourceCache.delete(cacheKey)
+      return cached
+    }
+    return await readDocsFile(base, key)
+  }
   return {
     keys: async () => docsManifestPages(manifest).filter(page => (page.source ?? "docs") === base).map(page => page.file),
     getItem: async (key: string) => await read(key) ?? "",
@@ -167,7 +179,26 @@ export function docsContent(): DocsContent {
     },
   })
   content = { runtime, siteUrl }
+  parsedPages.clear()
+  pendingPages.clear()
   return runtime
+}
+
+/** Return an already-parsed or in-flight page document so search can reuse it without re-reading or re-parsing. */
+export function getCachedDocsPage(page: Pick<DocsPage, "file" | "source">): DocsDocument | Promise<DocsDocument | null> | undefined {
+  const key = `${docsContentSource(page)}/${page.file}`
+  return parsedPages.get(key) ?? pendingPages.get(key)
+}
+
+/** Read raw Markdown for search indexing and hand it off to `bundledPages` on the first subsequent full page load. */
+export async function readDocsPageSource(page: Pick<DocsPage, "file" | "source">): Promise<string | null> {
+  const base = page.source ?? "docs"
+  const cacheKey = `${base}\0${page.file}`
+  const cached = rawSourceCache.get(cacheKey)
+  if (cached !== undefined) return cached
+  const markdown = await readDocsFile(base, page.file)
+  if (markdown !== null && !import.meta.dev && !import.meta.prerender) rawSourceCache.set(cacheKey, markdown)
+  return markdown
 }
 
 /**
@@ -175,6 +206,24 @@ export function docsContent(): DocsContent {
  * here, so a page parses once per server. Development parses on each read.
  */
 export async function readDocsPage(page: Pick<DocsPage, "file" | "source">): Promise<DocsDocument | null> {
-  const document = await docsContent().get(`${docsContentSource(page)}/${page.file}`, { fresh: import.meta.dev })
-  return document ? docsDocumentOf(document) : null
+  const key = `${docsContentSource(page)}/${page.file}`
+  if (!import.meta.dev) {
+    const cached = parsedPages.get(key)
+    if (cached) return cached
+    const inFlight = pendingPages.get(key)
+    if (inFlight) return await inFlight
+  }
+  const load = (async () => {
+    const document = await docsContent().get(key, { fresh: import.meta.dev })
+    const result = document ? docsDocumentOf(document) : null
+    if (result && !import.meta.dev && !import.meta.prerender) parsedPages.set(key, result)
+    return result
+  })()
+  if (!import.meta.dev) pendingPages.set(key, load)
+  try {
+    return await load
+  }
+  finally {
+    if (pendingPages.get(key) === load) pendingPages.delete(key)
+  }
 }

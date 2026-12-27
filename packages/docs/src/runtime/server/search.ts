@@ -1,41 +1,56 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { defineHandler } from "nitro/h3"
 
 import type { EventHandler, EventHandlerRequest } from "nitro/h3"
 import manifest from "#docs/manifest"
 import { docsIndexedPages, docsManifestPages, docsPanelSearchSections, docsUnindexedSearchSections } from "../../navigation.ts"
 import { docsSearchSections } from "../../markdown.ts"
-import { readDocsPage } from "../content.ts"
-import { parseDocsDocument } from "../documents.ts"
+import { getCachedDocsPage, readDocsPageSource } from "../content.ts"
+import { parseDocsSearchDocument } from "../documents.ts"
 import { readDocsFile } from "../files.ts"
 
 import type { DocsPage, DocsSearchSection } from "../../types.ts"
 
 type SearchHandler = EventHandler<EventHandlerRequest, Promise<DocsSearchSection[]>>
 
+const SEARCH_BUILD_CONCURRENCY = 16
+
 export function createSearchHandler(dev: boolean): SearchHandler {
   const cache = new WeakMap<DocsPage, { markdown: string, records: DocsSearchSection[] }>()
 
   async function pageRecords(page: DocsPage) {
-    const markdown = dev ? await readDocsFile(page.source ?? "docs", page.file) : undefined
-    if (markdown === null) {
-      cache.delete(page)
-      return []
+    if (dev) {
+      const markdown = await readDocsFile(page.source ?? "docs", page.file)
+      if (markdown === null) {
+        cache.delete(page)
+        return []
+      }
+      const cached = cache.get(page)
+      if (cached && cached.markdown === markdown) return cached.records
+      const document = await parseDocsSearchDocument(markdown)
+      const records = docsSearchSections(page.path, page.sourceTitle, document.nodes)
+      if (page.keywords.length) records[0]!.keywords = page.keywords
+      cache.set(page, { markdown, records })
+      return records
     }
-    const cached = cache.get(page)
-    if (cached && cached.markdown === markdown) return cached.records
-    const document = markdown === undefined ? await readDocsPage(page) : await parseDocsDocument(markdown)
+    const cached = getCachedDocsPage(page)
+    const document = cached !== undefined
+      ? await cached
+      : await (async () => {
+        const markdown = await readDocsPageSource(page)
+        return markdown === null ? null : await parseDocsSearchDocument(markdown)
+      })()
     if (!document) return []
     const records = docsSearchSections(page.path, page.sourceTitle, document.nodes)
     if (page.keywords.length) records[0]!.keywords = page.keywords
-    if (markdown !== undefined) cache.set(page, { markdown, records })
     return records
   }
 
   async function buildIndex() {
+    const pages = docsIndexedPages(manifest).filter(page => page.navigation)
+    const grouped = await mapWithLimit(pages, SEARCH_BUILD_CONCURRENCY, pageRecords)
     const sections: DocsSearchSection[] = []
-    for (const page of docsIndexedPages(manifest)) {
-      if (page.navigation) sections.push(...await pageRecords(page))
-    }
+    for (const records of grouped) sections.push(...records)
     sections.push(...docsUnindexedSearchSections(manifest))
     const listed = new Set(docsManifestPages(manifest).filter(page => page.navigation).map(page => page.path))
     return docsPanelSearchSections(manifest, sections.filter(record => listed.has(record.id.split("#")[0] ?? record.id)))

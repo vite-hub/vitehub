@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { textContent } from "comark/utils"
 
-import { createDocsParser, docsImageSizes, docsSearchSections } from "../src/markdown.ts"
+import { createDocsParser, createDocsSearchParser, docsImageSizes, docsSearchSections } from "../src/markdown.ts"
 
 import type { ComarkPlugin, Node as ComarkNode } from "comark"
 
@@ -440,5 +440,50 @@ describe("docs examples", () => {
     const [page] = docsSearchSections("/docs/bold", "Bold", nodes)
 
     expect(page?.content).toBe("Some **bold** text.")
+  })
+
+  it("extracts identical search sections from createDocsSearchParser and createDocsParser", async () => {
+    const options = {
+      examples: { ButtonExample: "<template><button>Save</button></template>" },
+    }
+    const full = createDocsParser(options)
+    const fast = createDocsSearchParser(options)
+    const doc = [
+      source,
+      "",
+      '## Run :suggestion[npm]{to="pnpm"}',
+      "",
+      "::diff",
+      "```ts",
+      "const before = 1",
+      "```",
+      "```ts",
+      "const after = 2",
+      "```",
+      "::",
+      "",
+      "::question{#callback}",
+      "Which callback runs first?",
+      "",
+      "- [x] A promise",
+      "- [ ] A timer",
+      "::",
+      "",
+      ":::example",
+      "```md",
+      "## Ignored preview heading",
+      "",
+      "Preview text.",
+      "```",
+      ":::",
+      "",
+      '::example{name="ButtonExample"}',
+      "::",
+    ].join("\n")
+    expect(docsSearchSections("/docs/parity", "Parity", (await fast(doc)).nodes))
+      .toEqual(docsSearchSections("/docs/parity", "Parity", (await full(doc)).nodes))
+    const withPlugin = { plugins: [{ name: "custom-note", post: (state: { tree: { nodes: ComarkNode[] } }) => { state.tree.nodes.push(["p", {}, "Custom plugin text."]) } }] }
+    expect(docsSearchSections("/docs/plugin", "Plugin", (await createDocsSearchParser(withPlugin)("## Intro\n\nBody.\n")).nodes))
+      .toEqual(docsSearchSections("/docs/plugin", "Plugin", (await createDocsParser(withPlugin)("## Intro\n\nBody.\n")).nodes))
   })
 })

@@ -301,4 +301,33 @@ describe("createDocsManifest", () => {
     const manifest = await createDocsManifest({ dir: join(tmpdir(), "vitehub-docs-missing-folder"), base: "/docs" })
     expect(docsManifestPages(manifest)).toEqual([])
   })
+
+  it("preserves sorted file order under out-of-order concurrent remote reads and propagates errors", async () => {
+    const entries = new Map([
+      ["docs/guide/c.md", "---\ntitle: C\n---\n# C\n"],
+      ["docs/guide/a.md", "---\ntitle: A\n---\n# A\n"],
+      ["docs/guide/b.md", "---\ntitle: B\n---\n# B\n"],
+    ])
+    const delays: Record<string, number> = { "docs/guide/a.md": 15, "docs/guide/b.md": 5, "docs/guide/c.md": 1 }
+    const orderedSource = {
+      name: "ordered-remote",
+      getKeys: async () => [...entries.keys()],
+      getItem: async (key: string) => {
+        await new Promise(resolve => setTimeout(resolve, delays[key] ?? 0))
+        return { key, path: key, content: entries.get(key)!, mediaType: "text/markdown" }
+      },
+    }
+    const { files } = await readDocsContent({ dir: "unused", base: "/docs", sources: [orderedSource as never] })
+    expect(files.map(file => file.file)).toEqual(["docs/guide/a.md", "docs/guide/b.md", "docs/guide/c.md"])
+
+    const failingSource = {
+      name: "failing-remote",
+      getKeys: async () => ["docs/guide/a.md", "docs/guide/b.md"],
+      getItem: async (key: string) => {
+        if (key === "docs/guide/b.md") throw new Error("remote fetch failed")
+        return { key, path: key, content: "---\ntitle: A\n---\n", mediaType: "text/markdown" }
+      },
+    }
+    await expect(readDocsContent({ dir: "unused", base: "/docs", sources: [failingSource as never] })).rejects.toThrow("remote fetch failed")
+  })
 })
