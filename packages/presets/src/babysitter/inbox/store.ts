@@ -398,6 +398,15 @@ export class PullRequestInbox {
     await this.init()
     return await this.getIn({ execute: (statement, args) => this.storage.execute(statement, args) }, repository, number)
   }
+  /** Keep a leased PR pending without loading its comments and reviews. */
+  async getUnlessLeased(repository: string, number: number): Promise<Snapshot | 'leased' | undefined> {
+    await this.init()
+    const [row] = await this.storage.execute(`SELECT CASE WHEN lease IS NULL THEN value END AS value,
+      CASE WHEN lease IS NULL THEN summary END AS summary
+      FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
+    if (!row) return undefined
+    return row.value === null ? 'leased' : this.decodeSnapshot(row)
+  }
   /** Reads only the indexed columns `claimStopReason` needs, with no snapshot parse. */
   async claimState(repository: string, number: number): Promise<ClaimState | undefined> {
     await this.init()
