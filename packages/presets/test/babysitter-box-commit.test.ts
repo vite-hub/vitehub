@@ -144,16 +144,54 @@ it("leaves the host HEAD unchanged when bundle transfer fails", async () => {
   expect(await git(f.remote, "status", "--porcelain")).toBe("");
 });
 
-it("retains a host repair that already contains the imported Sandbox commit", async () => {
+async function importedRepair() {
   const f = await fixture();
   await writeFile(join(f.remote, "source.txt"), "Sandbox repair\n");
   await git(f.remote, "commit", "-am", "Sandbox repair");
   await importSandboxCommit(f.session, f.checkout, f.base, f.signal);
-  await writeFile(join(f.checkout, "source.txt"), "host follow-up\n");
-  await git(f.checkout, "commit", "-am", "host follow-up");
+  return f;
+}
+
+it.each([false, true])("skips an imported bundle without touching dirty host files (host follow-up: %s)", async followUp => {
+  const f = await importedRepair();
+  if (followUp) {
+    await writeFile(join(f.checkout, "source.txt"), "host follow-up\n");
+    await git(f.checkout, "commit", "-am", "host follow-up");
+  }
   const latest = await git(f.checkout, "rev-parse", "HEAD");
+  await writeFile(join(f.checkout, "source.txt"), "local edit\n");
+  const read = vi.spyOn(f.session.fs, "readFile");
   await importSandboxCommit(f.session, f.checkout, f.base, f.signal);
+  expect(read).not.toHaveBeenCalled();
   expect(await git(f.checkout, "rev-parse", "HEAD")).toBe(latest);
+  expect(await readFile(join(f.checkout, "source.txt"), "utf8")).toBe("local edit\n");
+});
+
+it("checks the prepared base locally even when both heads match", async () => {
+  const f = await importedRepair();
+  const head = await git(f.checkout, "rev-parse", "HEAD");
+  await writeFile(join(f.checkout, ".git", "shallow"), head + "\n");
+  await expect(importSandboxCommit(f.session, f.checkout, f.base, f.signal)).rejects.toThrow();
+});
+
+it.each(["Sandbox", "host", "abort"])("rejects a stale or cancelled import (%s)", async change => {
+  const f = await importedRepair();
+  const controller = new AbortController();
+  let checkedBase = false;
+  const exec: typeof f.session.exec = async (command, args, options) => {
+    const result = await f.session.exec(command, args, options);
+    if (args?.[0] === "merge-base") {
+      checkedBase = true;
+      if (change === "Sandbox") await git(f.remote, "commit", "--allow-empty", "-m", "new repair");
+      if (change === "abort") controller.abort();
+    }
+    if (change === "host" && checkedBase && args?.[0] === "rev-parse") await git(f.checkout, "reset", "--hard", f.base);
+    return result;
+  };
+  const result = importSandboxCommit({ ...f.session, exec }, f.checkout, f.base, controller.signal);
+  if (change === "Sandbox") await expect(result).rejects.toThrow("HEAD changed");
+  else if (change === "abort") await expect(result).rejects.toMatchObject({ name: "AbortError" });
+  else await expect(result).rejects.toThrow();
 });
 
 it("rejects a divergent Sandbox commit instead of replacing an existing host repair", async () => {

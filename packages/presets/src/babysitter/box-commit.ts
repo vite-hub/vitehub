@@ -18,6 +18,20 @@ export async function importSandboxCommit(session: SandboxSession, checkout: str
   if (!/^[a-f0-9]{40}$/.test(head)) throw presetsErrorDiagnostics.PRESETS_SANDBOX_COMMIT_MISSING();
   if (head === base) return;
   await git(["merge-base", "--is-ancestor", base, head]);
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:GH_|GITHUB_|GIT_)/i.test(key)));
+  env.GIT_CONFIG_GLOBAL = "/dev/null";
+  env.GIT_CONFIG_NOSYSTEM = "1";
+  const localGit = async (args: string[], environment = env) => (await promisify(execFile)("git", ["-C", checkout, "-c", "core.hooksPath=/dev/null", ...args], { env: environment, signal })).stdout.trim();
+  // Probe only local objects. A new Sandbox commit must come from the bundle, even in a partial clone.
+  const localOnly = { ...env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };
+  const common = await localGit(["merge-base", head, "HEAD"], localOnly).catch(() => undefined);
+  signal.throwIfAborted();
+  if (common === head) {
+    await localGit(["merge-base", "--is-ancestor", base, head], localOnly);
+    if (await git(["rev-parse", "HEAD"]) !== head) throw presetsErrorDiagnostics.PRESETS_SANDBOX_HEAD_CHANGED();
+    await localGit(["merge-base", "--is-ancestor", head, "HEAD"], localOnly);
+    return;
+  }
   const remoteBundle = posix.join(session.cwd, `.vitehub-repair-${randomUUID()}.bundle`);
   const temporary = await mkdtemp(join(tmpdir(), "vitehub-repair-bundle-"));
   try {
@@ -26,10 +40,6 @@ export async function importSandboxCommit(session: SandboxSession, checkout: str
     if (!contents) throw presetsErrorDiagnostics.PRESETS_SANDBOX_BUNDLE_MISSING();
     const bundle = join(temporary, "repair.bundle");
     await writeFile(bundle, contents);
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:GH_|GITHUB_|GIT_)/i.test(key)));
-    env.GIT_CONFIG_GLOBAL = "/dev/null";
-    env.GIT_CONFIG_NOSYSTEM = "1";
-    const localGit = async (args: string[]) => (await promisify(execFile)("git", ["-C", checkout, "-c", "core.hooksPath=/dev/null", ...args], { env, signal })).stdout.trim();
     const previous = await localGit(["rev-parse", "HEAD"]);
     await localGit(["-c", "protocol.file.allow=always", "fetch", "--no-tags", "--", bundle, "HEAD"]);
     if (await localGit(["rev-parse", "FETCH_HEAD"]) !== head) throw presetsErrorDiagnostics.PRESETS_SANDBOX_HEAD_CHANGED();
