@@ -454,6 +454,10 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
             const entry = checked[index]!
             const name = await itemFileName(entry.key)
             const current = await readExpiry(entry.key)
+            if (current === undefined && !await itemFileExists(name)) {
+              removed.add(index)
+              continue
+            }
             if (current === undefined || current > Date.now()) {
               entry.expiresAt = current
               continue
