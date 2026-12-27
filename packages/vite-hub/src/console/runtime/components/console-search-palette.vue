@@ -362,6 +362,7 @@ const projectActions = computed<ConsoleCommand[]>(() => projects.mode !== "embed
     }]
   : [])
 
+const hasQuery = computed(() => Boolean(searchTerm.value.trim()))
 const addPrimitiveItems = computed<ConsoleCommand[]>(() => {
   if (!installedNavigation.value) return []
   const add = (choice?: ConsoleSectionId) => {
@@ -370,7 +371,7 @@ const addPrimitiveItems = computed<ConsoleCommand[]>(() => {
   }
   return [
     { icon: "i-lucide-plus", keywords: ["add", "enable", "install", "primitive", "vitehub add"], label: "Add primitive…", onSelect: () => add() },
-    ...(searchTerm.value.trim()
+    ...(hasQuery.value
       ? consoleAddablePrimitives(sections.value).map(entry => ({
           description: entry.pitch,
           icon: entry.icon,
@@ -410,10 +411,16 @@ function documentSectionItems(section: ConsoleSectionId): ConsoleCommand[] {
     })),
   ]
 }
+const recentCommands = computed(() => recentDocumentItems.value.map(documentItem))
 const groups = computed<ConsoleCommandGroup[]>(() => [
   ...props.extraGroups ?? [],
-  ...(debouncedSearchTerm.value && documentSections.value.length
-    ? [documentGroup.value]
+  ...(documentSections.value.length
+    ? [{
+        id: "documents",
+        ignoreFilter: true,
+        get items() { return debouncedSearchTerm.value ? documentCommands.value : [] },
+        label: "Content",
+      }]
     : []),
   ...(props.actions?.length || contentActions.value.length || projectActions.value.length || themeActions.value.length
     ? [{ id: "actions", items: [...props.actions ?? [], ...contentActions.value, ...projectActions.value, ...themeActions.value], label: "Actions" }]
@@ -447,8 +454,13 @@ const groups = computed<ConsoleCommandGroup[]>(() => [
   ...(addPrimitiveItems.value.length
     ? [{ id: "add-primitive", items: addPrimitiveItems.value, label: "Add to this app" }]
     : []),
-  ...(!debouncedSearchTerm.value && recentDocumentItems.value.length
-    ? [{ id: "documents", ignoreFilter: true, items: recentDocumentItems.value.map(documentItem), label: "Recent documents" }]
+  ...(recentCommands.value.length
+    ? [{
+        id: "documents",
+        ignoreFilter: true,
+        get items() { return debouncedSearchTerm.value ? [] : recentCommands.value },
+        label: "Recent documents",
+      }]
     : []),
   ...(agentsEnabled.value && availableAgentNames.value.length
     ? [{
@@ -496,20 +508,17 @@ const groups = computed<ConsoleCommandGroup[]>(() => [
         {
           id: "sessions",
           ignoreFilter: true,
-          items: sessionItems.value,
-          label: debouncedSearchTerm.value ? "Sessions" : "Recent sessions",
+          get items() { return sessionItems.value },
+          get label() { return debouncedSearchTerm.value ? "Sessions" : "Recent sessions" },
         },
       ]
     : []),
 ])
-const documentGroup = computed<ConsoleCommandGroup>(() => ({
-  id: "documents",
-  ignoreFilter: true,
-  items: documentSearchPending.value && !documentResults.value.length
+const documentCommands = computed<ConsoleCommand[]>(() =>
+  documentSearchPending.value && !documentResults.value.length
     ? [{ disabled: true, icon: "i-lucide-loader-circle", label: "Searching documents…" }]
     : documentResults.value.map(documentItem),
-  label: "Content",
-}))
+)
 const loading = computed(() =>
   navigationLoading.value || documentSearchPending.value || (agentsEnabled.value && sessionSearch.pending.value),
 )
@@ -617,7 +626,7 @@ async function loadDefinitions(installed: ConsoleSectionId[], signal: AbortSigna
 
 async function loadKeys(installed: ConsoleSectionId[], signal: AbortSignal): Promise<void> {
   if (!installed.includes("kv")) return
-  const query = { limit: 50 }
+  const query = { limit: 500 }
   const first = record(await requestConsole(props.kvBase, { query, signal }))
   const firstStore = typeof first?.store === "string" ? first.store : "default"
   const stores = strings(first?.stores)
@@ -626,6 +635,7 @@ async function loadKeys(installed: ConsoleSectionId[], signal: AbortSignal): Pro
   const results = await Promise.all(storesWithFirstPage.map((store, index) =>
     loadConsoleKVPages(props.kvBase, store, signal, index === 0 ? first : undefined, {
       limit: query.limit,
+      maxKeys: 500,
       maxPages: 10,
     }),
   ))
@@ -828,11 +838,11 @@ const currentPage = computed(() => {
   const value = pages.value.at(-1)
   return value === undefined ? undefined : commandValues.value.commands.get(value)
 })
-const shownGroups = computed<ConsoleCommandGroup[]>(() => {
+const filterGroups = computed<ConsoleCommandGroup[]>(() => {
   const page = currentPage.value
-  const source = page ? [{ id: valueOf(page), items: page.children ?? [], label: page.label }] : groups.value
-  return filterConsoleCommandGroups(source, filterTerm.value, { keywords: true, preserveGroupOrder: true, tokens: true })
+  return page ? [{ id: valueOf(page), items: page.children ?? [], label: page.label }] : groups.value
 })
+const shownGroups = computed(() => filterConsoleCommandGroups(filterGroups.value, filterTerm.value, { keywords: true, preserveGroupOrder: true, tokens: true }))
 const shownCommands = computed(() => shownGroups.value.flatMap(group => group.items))
 const placeholder = computed(() => currentPage.value?.placeholder ?? "Search the Console…")
 

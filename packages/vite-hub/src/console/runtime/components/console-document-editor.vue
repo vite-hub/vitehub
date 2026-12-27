@@ -338,7 +338,7 @@ if (live) {
   watch(live.document, () => liveEpoch.value++);
   watch(() => live.fields.value, (fields) => {
     if (!fields || !liveActive.value) return;
-    if (stableConsoleJSON(compact(fields)) === stableConsoleJSON(compact(draft.value.data))) return;
+    if (stableConsoleJSON(compact(fields)) === draftDataKey.value) return;
     draft.value = { ...draft.value, data: clone(fields) };
   });
   watch(() => live.saveStatus.value?.savedAt?.toISOString(), (at, before) => {
@@ -437,21 +437,26 @@ const folderIndex = ref(0);
 const folderPrefix = computed(() => folders.value[folderIndex.value]?.prefix ?? "");
 const id = computed(() => (creating.value ? (newId.value.trim() ? `${folderPrefix.value}${newId.value.trim()}` : "") : props.documentId!));
 const savedVersion = computed<Version>(() => (base.value ? { body: base.value.body, data: base.value.data } : untranslated.value ?? { body: "", data: consoleSchemaDefaults(props.collection.schema) }));
+const draftDataKey = computed(() => stableConsoleJSON(compact(draft.value.data)));
+const baseDataKey = computed(() => (base.value ? stableConsoleJSON(compact(base.value.data)) : undefined));
+const untranslatedDataKey = computed(() => (untranslated.value ? stableConsoleJSON(compact(untranslated.value.data)) : undefined));
+const savedDataKey = computed(() => (base.value ? baseDataKey.value! : untranslated.value ? untranslatedDataKey.value! : stableConsoleJSON(compact(savedVersion.value.data))));
+const localStartDataKey = computed(() => (localStart.value ? stableConsoleJSON(compact(localStart.value.data)) : undefined));
+const dataDirty = computed(() => Boolean(base.value) && draftDataKey.value !== baseDataKey.value);
 const dirty = computed(() => {
   if (liveRoom.value || local.value) return false;
-  if (creating.value) return Boolean(newId.value.trim()) || stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(compact(savedVersion.value.data)) || Boolean(draft.value.body.trim());
-  if (!base.value && untranslated.value) return draft.value.body.trimEnd() !== untranslated.value.body.trimEnd() || stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(compact(untranslated.value.data));
-  if (!base.value) return single.value && state.value !== "deleted" && stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(compact(savedVersion.value.data));
+  if (creating.value) return Boolean(newId.value.trim()) || draftDataKey.value !== savedDataKey.value || Boolean(draft.value.body.trim());
+  if (!base.value && untranslated.value) return draft.value.body.trimEnd() !== untranslated.value.body.trimEnd() || draftDataKey.value !== untranslatedDataKey.value;
+  if (!base.value) return single.value && state.value !== "deleted" && draftDataKey.value !== savedDataKey.value;
   return draft.value.body.trimEnd() !== base.value.body.trimEnd() || dataDirty.value;
 });
 const sharedGone = computed(() => local.value && !loading.value && !base.value && !loadError.value);
 const localChanged = computed(() => {
   const start = localStart.value;
   if (!local.value || !start) return false;
-  return draft.value.body.trimEnd() !== start.body.trimEnd() || stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(compact(start.data));
+  return draft.value.body.trimEnd() !== start.body.trimEnd() || draftDataKey.value !== localStartDataKey.value;
 });
 const sharedMoved = computed(() => local.value && !loading.value && Boolean(base.value) && base.value!.digest !== localBase.value);
-const dataDirty = computed(() => Boolean(base.value) && stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(compact(base.value!.data)));
 const deleted = computed(() => !creating.value && !loading.value && !base.value && !local.value && state.value === "deleted");
 const missing = computed(() => !single.value && !creating.value && !loading.value && !base.value && !untranslated.value && !local.value && !loadError.value && state.value !== "deleted");
 watch(() => dirty.value || localChanged.value || sharedGone.value, value => {
