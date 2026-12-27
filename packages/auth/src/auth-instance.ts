@@ -101,8 +101,10 @@ export function requestProvider(
   const { ready, pending } = requestProviders(definition)
   const cached = ready.get(key)
   if (cached) {
-    ready.delete(key)
-    ready.set(key, cached)
+    if (ready.size > 1) {
+      ready.delete(key)
+      ready.set(key, cached)
+    }
     return cached.auth
   }
   let starting = pending.get(request)
@@ -169,9 +171,11 @@ export function resolveRequestAuthOptions(
   if (providerKey === undefined) return resolve()
   const { options, ready } = requestProviders(definition)
   const cached = ready.get(providerKey)?.options ?? options.get(providerKey) ?? resolve().options
-  options.delete(providerKey)
-  options.set(providerKey, cached)
-  if (options.size > maxRequestProviders) options.delete(options.keys().next().value!)
+  if (options.size > 1 || !options.has(providerKey)) {
+    options.delete(providerKey)
+    options.set(providerKey, cached)
+    if (options.size > maxRequestProviders) options.delete(options.keys().next().value!)
+  }
   return {
     options: cached,
     providerKey,
