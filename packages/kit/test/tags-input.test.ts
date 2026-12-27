@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { h, ref, type Ref } from "vue";
+import { h, nextTick, ref, type Ref } from "vue";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -259,5 +259,16 @@ describe("TagsInput", () => {
     await click(one(host, '[data-slot="tags-input-item-delete"]'));
     expect(tags.value).toEqual(["vue"]);
     expect(one(host, '[data-slot="tags-input-item"]').hasAttribute("data-disabled")).toBe(true);
+  });
+
+  it("deduplicates and enforces max limit during large pastes with existing tags", async () => {
+    const existing = Array.from({ length: 20 }, (_, i) => `t${i}`);
+    const tags = ref([...existing]);
+    const { input } = render(tags, { max: 23, addOnPaste: true });
+    expect(paste(input, "t0, new1,  new1 , t19, new2, new3, new4").defaultPrevented).toBe(true);
+    expect(tags.value).toEqual([...existing, "new1", "new2", "new3"]);
+    expect(input.value).toBe("t0,  new1 , t19, new4");
+    await nextTick();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
   });
 });
