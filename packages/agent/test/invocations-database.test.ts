@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { SQLiteDialect } from "drizzle-orm/sqlite-core"
 import { Miniflare } from "miniflare"
 
+import { d1AgentInvocationSchema } from "../src/invocations/d1.ts"
+
 const useDatabase = vi.fn()
 vi.mock("@vite-hub/database", () => ({ useDatabase }))
 
@@ -68,11 +70,14 @@ describe("createDatabaseAgentInvocationStore", () => {
     const { createDatabaseAgentInvocationStore } = await import("../src/invocations/database.ts")
     const store = createDatabaseAgentInvocationStore({ database: "journal", maxAge: false, maxRecords: false })
 
+    const schema = d1AgentInvocationSchema()
     await expect(store.create(input)).resolves.toMatchObject({ created: true, record: { id: input.id, cursor: "1" } })
     expect(useDatabase).toHaveBeenCalledWith("journal")
-    expect(queries).toHaveLength(17)
+    expect(queries).toHaveLength(schema.length + 3)
     expect(queries[0]).toBe(probe)
-    expect(queries.slice(1, 9).every(query => /^CREATE (?:TABLE|INDEX)/i.test(query))).toBe(true)
+    expect(queries.slice(1, 1 + schema.length)).toEqual(schema)
+    expect(queries).toContainEqual(expect.stringContaining("CREATE INDEX IF NOT EXISTS vitehub_agent_invocations_conversation_sequence"))
+    expect(queries).toContainEqual(expect.stringContaining("CREATE INDEX IF NOT EXISTS vitehub_agent_invocations_auth_user_id"))
   })
 
   it("rejects a proxy driver that returns row matrices for named rows on every operation, before schema creation or writes", async () => {
