@@ -288,7 +288,7 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
     const batchSize = 16
     for (const entry of definitions.values()) {
       try {
-        const occurrences = scheduleOccurrencesBetween(scheduleCronRecord(entry), firstMinute, currentMinute)
+        const schedule = scheduleCronRecord(entry)
         let dueIds: string[] = []
         const recoverBatch = async (ids: string[]) => {
           for (const run of await readRecoveryRuns(ids)) {
@@ -296,11 +296,15 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
             held.set(run.id, { scheduleId: entry.name, scheduledAt: run.scheduledAt })
           }
         }
-        for (let index = occurrences.length - 1; index >= 0; index--) {
-          dueIds.push(toRunId("static", entry.name, occurrences[index]!))
-          if (dueIds.length === batchSize) {
-            await recoverBatch(dueIds)
-            dueIds = []
+        for (let end = currentMinute; end > firstMinute; end -= 24 * 60 * minuteMs) {
+          const start = Math.max(firstMinute, end - 24 * 60 * minuteMs)
+          const occurrences = scheduleOccurrencesBetween(schedule, start, end)
+          for (let index = occurrences.length - 1; index >= 0; index--) {
+            dueIds.push(toRunId("static", entry.name, occurrences[index]!))
+            if (dueIds.length === batchSize) {
+              await recoverBatch(dueIds)
+              dueIds = []
+            }
           }
         }
         if (dueIds.length > 0) await recoverBatch(dueIds)
