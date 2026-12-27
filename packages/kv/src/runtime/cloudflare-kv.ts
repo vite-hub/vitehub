@@ -99,6 +99,7 @@ function createCloudflareDriver(options: Record<string, unknown>): KVRuntimeDriv
       }
       catch (error) {
         const oversized = (isRecord(error) && (error.status === 413 || error.statusCode === 413))
+          // provider-message-match: The Cloudflare KV binding can report HTTP 413 only in the error message.
           || (error instanceof Error && /\b413\b/.test(error.message))
         if (!oversized) throw error
         if (batch.length === 1) {
