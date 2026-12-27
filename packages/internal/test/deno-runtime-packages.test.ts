@@ -1326,7 +1326,9 @@ load("@img/sharp-linux-x64/sharp.node")
     await writePeerConsumer(root, "peer-consumer-a", "^1", "1.1.0")
     await writePeerConsumer(root, "peer-consumer-b", "^1.2", "1.2.0")
     const first = join(root, "node_modules/peer-consumer-a/node_modules/shared-peer")
-    await writeJson(join(first, "package.json"), { dependencies: { obsolete: "1" }, name: "shared-peer", version: "1.1.0" })
+    await writeJson(join(first, "package.json"), { dependencies: { obsolete: "1", retained: "1" }, name: "shared-peer", version: "1.1.0" })
+    await writeRuntimePackage(root, "retained", { version: "1.0.0" })
+    await writeJson(join(root, "node_modules/peer-consumer-b/node_modules/shared-peer/package.json"), { dependencies: { retained: "1" }, name: "shared-peer", version: "1.2.0" })
     await writeRuntimePackage(first, "obsolete", { version: "1.0.0" })
     await writeServerEntry(root, 'import "peer-consumer-a"\nimport "peer-consumer-b"\n', "index.ts")
 
@@ -1334,6 +1336,7 @@ load("@img/sharp-linux-x64/sharp.node")
 
     const peer = join(root, ".output/node_modules/shared-peer")
     await expect(readFile(join(peer, "package.json"), "utf8").then(JSON.parse)).resolves.toMatchObject({ version: "1.2.0" })
+    expect(existsSync(join(peer, "node_modules/retained/package.json"))).toBe(true)
     await expect(stat(join(peer, "node_modules/obsolete"))).rejects.toMatchObject({ code: "ENOENT" })
   })
 

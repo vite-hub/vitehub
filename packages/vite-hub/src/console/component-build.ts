@@ -190,8 +190,15 @@ async function compileConsoleViewer(root: string, section: string, entry: string
         if (!isCSSRequest(id)) return
         const css = /@(?:import|use|forward)\b/i.test(source) ? await preprocessCSS(source, id, viewerConfig) : { code: source, deps: undefined }
         for (const file of css.deps ?? []) assetDependencies.add(file)
+        const urls = new Set<string>()
+        for (const list of css.code.matchAll(/\bimage-set\(((?:[^()]|\([^()]*\))*)\)/gi)) {
+          for (const item of list[1]!.matchAll(/(?:^|,)\s*(["'])(.*?)\1/g)) urls.add(item[2]!)
+        }
         for (const match of css.code.matchAll(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^\s)]+))\s*\)/gi)) {
-          const url = (match[1] ?? match[2] ?? match[3]!).split(/[?#]/, 1)[0]
+          urls.add(match[1] ?? match[2] ?? match[3]!)
+        }
+        for (const raw of urls) {
+          const url = raw.split(/[?#]/, 1)[0]
           if (!url || /^(?:[a-z]+:|\/\/)/i.test(url)) continue
           const base = url.startsWith("/") ? root : dirname(id.split("?", 1)[0]!)
           assetDependencies.add(resolve(base, decodeURI(url.replace(/^\//, ""))))
