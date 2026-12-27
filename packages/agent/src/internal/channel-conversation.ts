@@ -355,7 +355,6 @@ export function stitchChannelConversation(input: ChannelConversationInput): Chan
         const sourceReplies = exact ? repliesByBody.get(body) : replies
         if (!sourceReplies?.length) continue
         const candidates: ReplyCandidate[] = []
-        // Timed entries arrive in order. Only discard an expired prefix, since runs can finish out of order.
         let start = 0
         if (entry.time !== undefined && sourceReplies.length > 1) {
           start = starts.get(sourceReplies) ?? 0
