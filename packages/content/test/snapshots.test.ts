@@ -131,6 +131,19 @@ describe("Content snapshots", () => {
     await expect(parsed.get!("guide/install.md")).resolves.toMatchObject({ path: "/guide/install" })
   })
 
+  it("serves indexed shard lookups by key and returns undefined for missing keys", async () => {
+    const entries = Object.fromEntries(
+      Array.from({ length: 40 }, (_, index) => [`guide/doc-${String(index).padStart(2, "0")}.md`, `---\ntitle: Doc ${index}\n---\n# Doc ${index}\n`]),
+    )
+    const snapshot = await snapshotOf(entries)
+    const parsed = withContentSnapshot({} as never, served(snapshot), async () => Object.keys(entries))
+
+    expect((await parsed.get!("guide/doc-00.md"))?.data).toMatchObject({ title: "Doc 0" })
+    expect((await parsed.get!("guide/doc-39.md"))?.data).toMatchObject({ title: "Doc 39" })
+    expect(await parsed.get!("guide/missing.md")).toBeUndefined()
+    expect((await parsed.snapshot!())?.items).toHaveLength(40)
+  })
+
   it("reads no file of the Source until refresh()", async () => {
     const snapshot = await snapshotOf(docs)
     const reads: string[] = []
