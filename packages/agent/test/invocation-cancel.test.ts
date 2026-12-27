@@ -815,28 +815,16 @@ describe("Agent Invocation cancel", () => {
     const backing = createMemoryAgentInvocationStore()
     const entered = deferred()
     const releaseRenewal = deferred()
-    let claimed = false
-    let failedInitialRead = false
-    const store = {
-      ...backing,
-      async claim(...args: Parameters<typeof backing.claim>) {
-        const owned = await backing.claim(...args)
-        if (!claimed) {
-          claimed = true
-          entered.resolve()
-          await releaseRenewal.promise
-        }
-        return owned
-      },
-      async getSummary(id: string) {
-        if (!failedInitialRead) {
-          failedInitialRead = true
-          if (failure === "missing") return undefined
-          throw new Error("Initial cancellation lookup unavailable")
-        }
-        return await backing.getSummary(id)
-      },
-    }
+    let reads = 0
+    const store = { ...backing, async getSummary(id: string) {
+      const snapshot = await backing.getSummary(id)
+      if (++reads === 1) { entered.resolve(); await releaseRenewal.promise }
+      else if (reads === 2) {
+        if (failure === "missing") return undefined
+        throw new Error("Initial cancellation lookup unavailable")
+      }
+      return snapshot
+    } }
     const invocations = defineAgentInvocations({ enforcement: "strict", store })
     const remote = defineAgentInvocations({ store: { ...backing } })
     const driver = vi.fn(() => "Must not start")
@@ -961,21 +949,17 @@ describe("Agent Invocation cancel", () => {
     const entered = deferred()
     const releaseInitial = deferred()
     const releaseSlowStore = deferred()
-    let claimed = false
+    let firstRead = true
     const store = {
       ...backing,
-      async claim(...args: Parameters<typeof backing.claim>) {
-        const owned = await backing.claim(...args)
-        if (!claimed) {
-          claimed = true
+      async getSummary(id: string) {
+        const snapshot = await backing.getSummary(id)
+        if (firstRead) {
+          firstRead = false
           entered.resolve()
           await releaseInitial.promise
         }
-        return owned
-      },
-      async getSummary(id: string) {
-        const snapshot = await backing.getSummary(id)
-        await releaseSlowStore.promise
+        else await releaseSlowStore.promise
         return snapshot
       },
       async update(...args: Parameters<typeof backing.update>) {
