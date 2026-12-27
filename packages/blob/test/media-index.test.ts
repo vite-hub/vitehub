@@ -416,4 +416,60 @@ describe("media O(1) hash and crop-replacement indexes", () => {
     expect(await driver.head(sharedReplacement.pathname)).toBeNull()
     expect(await driver.head(refPath)).toBeNull()
   })
+
+  it("skips the redundant second hash-index GET when backfill is initialized or misses the target hash", async () => {
+    const { driver, storage } = createTestStore()
+    ok(await storage.media.put("seed.txt", "seed"))
+
+    const coldInitialized = createBlobStorage(driver, "default", { images: false })
+    const initializedGetSpy = vi.spyOn(driver, "get")
+    const fresh = ok(await coldInitialized.media.put("fresh.txt", "unique-1"))
+    expect(initializedGetSpy.mock.calls.filter(([pathname]) => pathname === `${mediaHashesPrefix}${fresh.hash}.json`)).toHaveLength(1)
+    initializedGetSpy.mockRestore()
+
+    await driver.delete([`${mediaHashesPrefix}initialized.json`])
+    const coldLegacy = createBlobStorage(driver, "default", { images: false })
+    const legacyGetSpy = vi.spyOn(driver, "get")
+    const second = ok(await coldLegacy.media.put("second.txt", "unique-2"))
+    expect(legacyGetSpy.mock.calls.filter(([pathname]) => pathname === `${mediaHashesPrefix}${second.hash}.json`)).toHaveLength(1)
+  })
+
+  it("does not trigger hash-index backfill when serving a cold image variant", async () => {
+    const base = createTestStore().driver
+    const driver: BlobDriverAdapter<unknown> = {
+      ...base,
+      async putIf(pathname, body, options, condition) {
+        const existing = await base.head(pathname)
+        if (condition.type === "create" && existing) return null
+        if (condition.type === "replace" && (!existing || existing.etag !== condition.etag)) return null
+        return base.put(pathname, body, options)
+      },
+    }
+    const setup = createBlobStorage(driver, "default", { images: false })
+    for (let i = 0; i < 4; i++) {
+      const record = ok(await setup.media.put(`legacy-${i}.txt`, `value-${i}`))
+      await driver.delete([`${mediaHashesPrefix}${record.hash}.json`])
+    }
+    await driver.delete([`${mediaHashesPrefix}initialized.json`])
+    const imageBytes = await photo(200, 100)
+    ok(await setup.put("cold.jpg", imageBytes, { contentType: "image/jpeg" }))
+
+    const cold = createBlobStorage(driver, "default", {
+      images: {
+        name: "mock",
+        async transform(_input, operation) {
+          return new Blob([`${operation.width}x${operation.height}`], { type: `image/${operation.format}` })
+        },
+      },
+    })
+    const scans = spyRecordScans(driver)
+    const response = await cold.serve(new Request("https://example.test/cold.jpg"), "cold.jpg", { variant: { width: 64 } })
+    expect(response.status).toBe(200)
+    await response.arrayBuffer()
+    expect(scans.recordLists()).toHaveLength(0)
+    expect(await driver.head(`${mediaHashesPrefix}initialized.json`)).toBeNull()
+
+    expect(ok(await cold.media.put("dup.jpg", imageBytes, { dedupe: true })).pathname).toBe("cold.jpg")
+    expect(ok(await cold.media.put("legacy-probe.txt", "value-0", { dedupe: true })).pathname).toBe("legacy-0.txt")
+  })
 })

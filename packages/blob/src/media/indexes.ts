@@ -131,12 +131,12 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
     if (isRecord(progress) && isString(progress.cursor)) await deleteObjects([marker])
   }
 
-  async function advanceBackfill(excluding?: string): Promise<void> {
+  async function advanceBackfill(excluding?: string, targetHash?: string): Promise<boolean> {
     const marker = hashPath("initialized")
     const progress = await readJson(marker, { fresh: true })
     if (isRecord(progress) && progress.initialized === true) {
       initialized = true
-      return
+      return false
     }
     const cursor = isRecord(progress) && isString(progress.cursor) ? progress.cursor : null
     const page = await deps.listRecordBatch(cursor, legacyScanConcurrency).catch((error: unknown) => {
@@ -163,13 +163,14 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
     })
     await writeJson(marker, page.cursor ? { cursor: page.cursor } : { initialized: true })
     initialized = !page.cursor
+    return Boolean(targetHash && groups.has(targetHash))
   }
 
   async function readHashIndex(hash: string, excluding?: string, advance = true) {
     const path = hashPath(hash)
     const entry = parseHashIndex(await readJson(path, { fresh: true }))
     if (entry || initialized || !advance) return entry
-    await advanceBackfill(excluding)
+    if (!await advanceBackfill(excluding, hash)) return undefined
     return parseHashIndex(await readJson(path, { fresh: true }))
   }
 
@@ -206,7 +207,7 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
 
   async function findUnindexedOwner(hash: string): Promise<MediaRecord | undefined> {
     while (!initialized) {
-      await advanceBackfill()
+      if (!await advanceBackfill(undefined, hash)) continue
       const owner = await findByHash(hash, false)
       if (owner) return owner
     }

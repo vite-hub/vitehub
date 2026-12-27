@@ -511,14 +511,14 @@ describe("Blob response transforms", () => {
   })
 
   it("retries a replaced source so the response body and ETag describe the same version", async () => {
-    const get = driver.get.bind(driver)
+    const getStream = driver.getStream!.bind(driver)
     let replace = true
-    vi.spyOn(driver, "get").mockImplementation(async (path) => {
+    vi.spyOn(driver, "getStream").mockImplementation(async (path, streamOptions) => {
       if (path === "private/original" && replace) {
         replace = false
         await storage.put(path, "updated:private")
       }
-      return get(path)
+      return getStream(path, streamOptions)
     })
     const first = await storage.serve(request(), "private/original", options)
     expect(await first.text()).toBe("updated")
@@ -618,7 +618,11 @@ describe("Blob response transforms", () => {
   })
 
   it("throws a source read failure as a Blob error", async () => {
-    vi.spyOn(driver, "get").mockRejectedValue(new Error("storage unavailable"))
+    const getStream = driver.getStream!.bind(driver)
+    vi.spyOn(driver, "getStream").mockImplementation(async (path, streamOptions) => {
+      if (path === "private/original") throw new Error("storage unavailable")
+      return getStream(path, streamOptions)
+    })
     await expect(storage.serve(request(), "private/original", options)).rejects.toMatchObject({ code: "BLOB_OPERATION_FAILED" })
   })
 
@@ -646,6 +650,38 @@ describe("Blob response transforms", () => {
     expect(run).toHaveBeenCalledTimes(1)
     expect(response.headers.get("cache-control")).toBe(options.cacheControl)
     expect(log).toHaveBeenCalledWith("[vitehub/blob] Transform cache read failed", failure)
+  })
+
+  it("reads the transform source atomically with getStream({ etag }) and defers derived cache writes to waitUntil", async () => {
+    const gate = createGate()
+    const put = driver.put.bind(driver)
+    vi.spyOn(driver, "put").mockImplementation(async (pathname, body, putOptions) => {
+      if (pathname.startsWith("_vitehub/derived/")) await gate.wait()
+      return put(pathname, body, putOptions)
+    })
+    const get = vi.spyOn(driver, "get")
+    const getStream = vi.spyOn(driver, "getStream")
+    const head = vi.spyOn(driver, "head")
+    const pending: Promise<unknown>[] = []
+    const req = Object.assign(request(), { waitUntil: (promise: Promise<unknown>) => void pending.push(promise) })
+
+    const response = await storage.serve(req, "private/original", options)
+    expect(response.status).toBe(200)
+    expect(await response.text()).toBe("public")
+    expect(get).not.toHaveBeenCalled()
+    expect(getStream).toHaveBeenCalledWith("private/original", { etag: expect.any(String) })
+    expect(pending).toHaveLength(1)
+
+    await gate.ready
+    expect(await derivedCacheCount()).toBe(0)
+    gate.release()
+    await Promise.all(pending)
+    expect(await derivedCacheCount()).toBe(1)
+    expect(head.mock.calls.filter(([pathname]) => pathname === "private/original")).toHaveLength(3)
+
+    const warm = await storage.serve(request(), "private/original", options)
+    expect(await warm.text()).toBe("public")
+    expect(run).toHaveBeenCalledTimes(1)
   })
 
   it("streams derived cache hits via getStream without buffering through driver.get", async () => {
