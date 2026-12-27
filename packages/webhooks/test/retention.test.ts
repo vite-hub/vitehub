@@ -86,21 +86,62 @@ it("deletes at most one batch on each wake", async () => {
   expect(await ids()).toHaveLength(51)
 })
 
-it("finds old sent, cancelled and dead deliveries by updated time, so a wake does not read every finished delivery", async () => {
+it("finds live old sent, cancelled and dead deliveries through the live-state partial index", async () => {
   const store = install()
-  const execute = vi.spyOn(client, "execute")
-  await store.prune({ sentBefore: now - 7 * day, deadBefore: now - 30 * day, limit: 100 })
-  const statements: InStatement[] = execute.mock.calls.map(([statement]) => statement)
-  execute.mockRestore()
+  const explainPrune = async (options: { sentBefore: number | null, deadBefore: number | null, limit: number }) => {
+    const execute = vi.spyOn(client, "execute")
+    await store.prune(options)
+    const statements: InStatement[] = execute.mock.calls.map(([statement]) => statement)
+    execute.mockRestore()
 
-  const plans: string[] = []
-  for (const statement of statements) {
-    if (typeof statement === "string") throw new Error("Expected a statement with arguments.")
-    const plan = await client.execute({ sql: `EXPLAIN QUERY PLAN ${statement.sql}`, args: statement.args })
-    plans.push(...plan.rows.map(row => String(row.detail)).filter(detail => detail.includes("vitehub_webhook_deliveries_state")))
+    const plans: string[] = []
+    for (const statement of statements) {
+      if (typeof statement === "string") throw new Error("Expected a statement with arguments.")
+      const plan = await client.execute({ sql: `EXPLAIN QUERY PLAN ${statement.sql}`, args: statement.args })
+      plans.push(...plan.rows.map(row => String(row.detail)).filter(detail => detail.includes("vitehub_webhook_deliveries_") && !detail.includes("sqlite_autoindex_")))
+    }
+    return plans
   }
-  const byUpdatedTime = "SEARCH vitehub_webhook_deliveries USING INDEX vitehub_webhook_deliveries_state_updated (state=? AND updated_at<?)"
-  expect(plans).toEqual([byUpdatedTime, byUpdatedTime, byUpdatedTime, byUpdatedTime])
+  const byLiveState = "SEARCH vitehub_webhook_deliveries USING INDEX vitehub_webhook_deliveries_live_state (state=? AND updated_at<?)"
+  expect(await explainPrune({ sentBefore: now - 7 * day, deadBefore: now - 30 * day, limit: 100 })).toEqual([
+    byLiveState,
+    byLiveState,
+    byLiveState,
+    byLiveState,
+  ])
+  expect(await explainPrune({ sentBefore: null, deadBefore: now - 30 * day, limit: 100 })).toEqual([byLiveState])
+  expect(await explainPrune({ sentBefore: now - 7 * day, deadBefore: null, limit: 100 })).toEqual([
+    byLiveState,
+    byLiveState,
+    byLiveState,
+  ])
+})
+
+it("skips redacted tombstones when pruning live expired deliveries across all states", async () => {
+  const store = install()
+  const oldSent = now - 8 * day
+  for (let index = 0; index < 20; index++) {
+    await client.execute({
+      sql: "INSERT INTO vitehub_webhook_deliveries (id, webhook, key, event, body, revision, count, state, attempts, due_at, created_at, updated_at) VALUES (?, '@whe_1', ?, 'comments.send', '', 1, 1, 'sent', 1, ?, ?, ?)",
+      args: [`tomb_${index}`, `tomb_key_${index}`, oldSent, oldSent, oldSent],
+    })
+  }
+  await client.execute({
+    sql: "INSERT INTO vitehub_webhook_deliveries (id, webhook, key, event, body, revision, count, state, attempts, due_at, created_at, updated_at) VALUES ('live_ret', '@whe_1', 'live_key', 'comments.send', '{}', 1, 1, 'sent', 1, ?, ?, ?)",
+    args: [oldSent, oldSent, oldSent],
+  })
+  await insert("live_sent", "sent", 8)
+  await insert("live_cancelled", "cancelled", 8)
+  await insert("live_dead", "dead", 31)
+  await insert("fresh_sent", "sent", 1)
+
+  expect(await store.prune({ sentBefore: now - 7 * day, deadBefore: now - 30 * day, limit: 10 })).toBe(4)
+  expect(await store.prune({ sentBefore: now - 7 * day, deadBefore: now - 30 * day, limit: 10 })).toBe(0)
+  const remaining = await client.execute("SELECT id, body FROM vitehub_webhook_deliveries WHERE id NOT LIKE 'tomb_%' ORDER BY id")
+  expect(remaining.rows).toEqual([
+    expect.objectContaining({ id: "fresh_sent", body: "{}" }),
+    expect.objectContaining({ id: "live_ret", body: "" }),
+  ])
 })
 
 it("drains full batches on the next wake and throttles partial batches for one minute", async () => {
