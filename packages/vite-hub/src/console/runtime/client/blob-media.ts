@@ -290,7 +290,7 @@ export function createConsoleBlobMediaClient(base: string, options: ConsoleBlobM
         catch (error) {
           const unsupported = isBatchUnsupportedError(error)
           const rejectedPath = error instanceof ConsoleRequestError
-            && (error.code === "BLOB_INVALID_INPUT" || error.code === "BLOB_RESERVED_PATH" || error.code === "BLOB_PATHNAME_TOO_LONG")
+            && (error.code === "BLOB_INVALID_INPUT" || error.code === "BLOB_RESERVED_PATH" || error.code === "BLOB_PATHNAME_INVALID" || error.code === "BLOB_PATHNAME_TOO_LONG")
           if (isBatchAbortError(error) || (!unsupported && !rejectedPath)) {
             const message = error instanceof Error ? error.message : "The object could not be deleted."
             for (const pathname of deletable.slice(start)) failed.push({ message, pathname })

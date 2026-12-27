@@ -128,6 +128,16 @@ describe("Console Blob media client", () => {
     expect(mocks.request).toHaveBeenCalledTimes(9)
   })
 
+  it("deletes valid objects when storage rejects a dot segment before deletion", async () => {
+    const invalid = new ConsoleRequestError(400, "Invalid path", { code: "BLOB_PATHNAME_INVALID" })
+    mocks.request.mockRejectedValueOnce(invalid).mockRejectedValueOnce(invalid).mockResolvedValueOnce({ deleted: true })
+    const client = createConsoleBlobMediaClient("/blob", { store: "media" })
+    await expect(client.remove(["a/../b.png", "ok.png"])).resolves.toEqual({
+      failed: [{ message: invalid.message, pathname: "a/../b.png" }],
+      removed: ["ok.png"],
+    })
+  })
+
   it("keeps batching after a Blob input error", async () => {
     const invalid = new ConsoleRequestError(400, "Invalid pathname", { code: "BLOB_INVALID_INPUT" })
     mocks.request.mockRejectedValueOnce(invalid).mockRejectedValueOnce(invalid).mockResolvedValue({ deleted: true })
