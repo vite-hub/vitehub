@@ -81,7 +81,7 @@ it("keeps a single chunk stable while Web Crypto computes its ETag", async () =>
     },
   })
   const response = await answer(compressor, {}, body)
-  expect(response.headers.get("etag")).toBe(await bodyTag(await response.bytes()))
+  expect(response.headers.get("etag")).toBe(await bodyTag(new Uint8Array(await response.arrayBuffer())))
 })
 
 const webBest = createWebCodecs().zstd ? "zstd" : createWebCodecs().br ? "br" : "gzip"
