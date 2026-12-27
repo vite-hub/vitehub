@@ -174,7 +174,7 @@ describe("reused parseMarkdown parser", { timeout: 30_000 }, () => {
     expect(empty?.nodes?.filter(node => Array.isArray(node) && node[0] !== "typeset-styles")).toEqual([])
   })
 
-  it("lets a parsed hook read another uncached document", async () => {
+  it.each([false, true])("lets a parsed hook read another uncached document (concurrent %s)", async (concurrent) => {
     let readRelated: (() => Promise<void>) | undefined
     const content = createContent({
       workspace: await createHistoryWorkspace(),
@@ -199,7 +199,7 @@ describe("reused parseMarkdown parser", { timeout: 30_000 }, () => {
       const related = await posts.get("two")
       if (related) seen.push(related.data.title)
     }
-    await posts.get("one")
+    await Promise.all([posts.get("one"), concurrent && posts.get("two")])
     expect(seen).toContain("Two")
   })
 
@@ -341,6 +341,7 @@ describe("single-document reference parity without full collection scans", { tim
     ])
 
     const run = cli(content)
+    expect(JSON.parse((await run("get", "authors", "ada", "--json")).stdout).usedIn).toEqual([{ collection: "posts", id: "p1", field: "author" }])
     const statusP1 = JSON.parse((await run("status", "posts", "p1", "--json")).stdout)
     expect(statusP1.warnings).toEqual([
       { collection: "posts", id: "p1", field: "related", target: { collection: "posts", id: "../escape" } },

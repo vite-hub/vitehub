@@ -479,6 +479,7 @@ const markdownFrontmatter: ContentPlugin = {
 }
 
 export interface ContentMarkdownDocumentParser {
+  isParsing(): boolean
   parse(name: string, path: string, text: string, schema: JsonSchema, marked: boolean): Promise<MarkdownDocument["nodes"]>
   dispose(): Promise<void>
 }
@@ -499,6 +500,7 @@ export function createContentMarkdownParser(sharedOptions: ContentOptions, marke
   if (!hasPlugins && !hasHooks) {
     const parsers = new Map<boolean, { parse: ReturnType<typeof createMarkdownParser>, parsesFrontmatter: boolean }>()
     return {
+      isParsing: () => false,
       async parse(_name, path, text, _schema, marked) {
         if (disposed) throw contentErrorDiagnostics.CONTENT_PARSER_DISPOSED()
         const dot = path.lastIndexOf(".")
@@ -544,6 +546,7 @@ export function createContentMarkdownParser(sharedOptions: ContentOptions, marke
   }
 
   return {
+    isParsing: () => parsing.getStore() === true,
     async parse(name, path, text, schema, marked) {
       const key = `${name}:${marked ? "1" : "0"}`
       const nested = parsing.getStore() === true

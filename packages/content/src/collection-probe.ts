@@ -4,6 +4,7 @@ import type { ContentFieldIssue } from "./documents.ts"
 import type { OpenedRevision } from "./overlay.ts"
 
 export interface ContentCollectionProbe {
+  referenceIndexes(read: ContentReadOptions): Promise<ContentDocumentSummary[][] | undefined>
   exists(id: string, read: ContentReadOptions): Promise<boolean>
   documentsForId(id: string, read: ContentReadOptions): Promise<ContentDocumentSummary[]>
 }
@@ -17,6 +18,7 @@ interface ParsedCandidate {
 }
 
 export interface CollectionProbeDeps<TParsed extends ParsedCandidate> {
+  index(opened: OpenedRevision, locale?: string): Promise<ContentDocumentSummary[]>
   kind: "documents" | "singleton"
   locales: readonly string[] | undefined
   localeOf(locale: unknown): string | undefined
@@ -54,6 +56,12 @@ function isInvalidIdError(error: unknown): boolean {
 
 export function createCollectionProbe<TParsed extends ParsedCandidate>(deps: CollectionProbeDeps<TParsed>): ContentCollectionProbe {
   return {
+    async referenceIndexes(read) {
+      if (deps.framed(read)) return
+      const opened = await deps.openFor("list", read)
+      if (!opened) return []
+      return await Promise.all((deps.locales ?? [undefined]).map(locale => deps.index(opened, locale)))
+    },
     async exists(id, readOptions) {
       const locale = deps.localeOf(readOptions.locale)
       let path: string

@@ -601,6 +601,7 @@ export interface ContentCollectionsOptions {
    * the nodes has its source path.
    */
   parseMarkdown?: (collection: string, path: string, text: string, schema: JsonSchema, marked: boolean) => Promise<MarkdownDocument["nodes"]>
+  isParsingMarkdown?: () => boolean
 }
 
 export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime, "documentSchedules"> {
@@ -1575,7 +1576,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     async function addNodes(document: IndexedDocument, text: () => string | Promise<string>, marked = false): Promise<IndexedDocument> {
       if (!parseMarkdown || format !== "markdown") return document
       const { path, digest } = document
-      document.nodes = await memoize(parsedNodes, `${digest}:${path}${marked ? ":marked" : ""}`, async () => await parseMarkdown(name, path, await text(), comarkSchema, marked))
+      const parse = async () => await parseMarkdown(name, path, await text(), comarkSchema, marked)
+      document.nodes = options.isParsingMarkdown?.() ? await parse() : await memoize(parsedNodes, `${digest}:${path}${marked ? ":marked" : ""}`, parse)
       return document
     }
 
@@ -2181,7 +2183,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       }
     }
 
-    registerCollectionProbe(collection, createCollectionProbe({ kind: definition.kind, locales, localeOf, pathFor, framed, frameDraft, openFor, parseEntry, listable, documentOf }))
+    registerCollectionProbe(collection, createCollectionProbe({ index, kind: definition.kind, locales, localeOf, pathFor, framed, frameDraft, openFor, parseEntry, listable, documentOf }))
     return { name, single, compiled, comarkSchema, collection, entries, idFor, index, locales, localeOf, parseBytes, parseEntry, parseText, pathFor, readShared, resolveFrame, routes: single ? undefined : routes, sessionCollection, overridable }
   }
 

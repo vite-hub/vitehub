@@ -300,10 +300,30 @@ function referrer(collection: string, document: ContentDocumentSummary, field: s
   return { collection, id: document.id, field, ...(document.locale === undefined ? {} : { locale: document.locale }) }
 }
 
-/**
- * The documents whose `reference()` fields name one document. It lists every document of each collection with a
- * `reference()` field to the collection of the document, so its cost grows with those collections.
- */
+const reverseReferences = new WeakMap<ContentDocumentSummary[], Map<string, Map<string, ContentDocumentSummary[]>>>()
+
+function referringDocuments(documents: ContentDocumentSummary[], field: string, id: string): ContentDocumentSummary[] {
+  let fields = reverseReferences.get(documents)
+  if (!fields) {
+    fields = new Map()
+    reverseReferences.set(documents, fields)
+  }
+  let targets = fields.get(field)
+  if (!targets) {
+    targets = new Map()
+    fields.set(field, targets)
+    for (const document of documents) {
+      for (const target of new Set(idsOf(fieldValue(document, field)))) {
+        const matches = targets.get(target)
+        if (matches) matches.push(document)
+        else targets.set(target, [document])
+      }
+    }
+  }
+  return targets.get(id) ?? []
+}
+
+/** The documents whose reference fields name one document, indexed by revision and locale. */
 export async function contentUsedIn(collections: readonly AnyContentCollection[], collection: string, id: string, ref?: ContentRef, canRead?: ReferenceReadPolicy): Promise<ContentReferrer[]> {
   return await mapContentReferrers(collections, collection, id, ref, canRead, entry => entry)
 }
@@ -312,8 +332,8 @@ export async function mapContentReferrers<T>(collections: readonly AnyContentCol
   const found = await Promise.all(collections.map(async (source) => {
     const fields = contentReferenceFields(source.schema).filter(field => field.collection === collection)
     if (!fields.length || (canRead && !await canRead(source.name))) return []
-    const documents = await documentsOf(source, ref)
-    return fields.flatMap(({ field }) => documents.filter(document => idsOf(fieldValue(document, field)).includes(id)).map(document => ({ entry: referrer(source.name, document, field), source, document })))
+    const indexes = await collectionProbeOf(source)?.referenceIndexes(readOptionsOf(ref)) ?? [await documentsOf(source, ref)]
+    return fields.flatMap(({ field }) => indexes.flatMap(documents => referringDocuments(documents, field, id)).map(document => ({ entry: referrer(source.name, document, field), source, document })))
   }))
   const readable = await readableEntries(found.flat(), match => match.entry, canRead)
   return readable.map(({ entry, source, document }) => map(entry, source, document))

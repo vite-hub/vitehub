@@ -486,7 +486,7 @@ export interface ContentDocumentsRuntime<TCollections extends ContentCollections
   revisions(options?: ContentRevisionsOptions): Promise<ContentRevisionsResult>
   /** The targets of the `reference()` fields of one document. `missing` marks a target that does not exist on the ref. */
   references(collection: CollectionName<TCollections>, id: string, options?: ContentReferencesOptions): Promise<ContentReference[]>
-  /** The documents whose `reference()` fields name one document. It lists every document of each collection that references this collection. */
+  /** The documents whose `reference()` fields name one document. The first lookup indexes incoming references for the revision. */
   usedIn(collection: CollectionName<TCollections>, id: string, options?: ContentReferencesOptions): Promise<ContentReferrer[]>
   /** Every `reference()` value whose target does not exist, in one collection or in all. A missing target is a warning, not a field issue. */
   missingReferences(options?: ContentMissingReferencesOptions<CollectionName<TCollections>>): Promise<ContentMissingReference[]>
@@ -793,6 +793,7 @@ export function defineContent<
     ...(defaultStore ? { defaultStore: true } : {}),
     ...(defaultStore?.publish ? { publish: defaultStore.publish } : {}),
     ...(invalidate ? { invalidate } : {}),
+    isParsingMarkdown: documentMarkdownParser.isParsing,
     parseMarkdown: (name, path, text, schema, marked) => documentMarkdownParser.parse(name, path, text, schema, marked),
   }
   const documentsRuntime: ContentCollectionsRuntime | undefined = createCollections?.({ ...collectionsOptions, seed, defaultRef: () => previewing(null) && preview.active() ? "draft" : "published", previewFrame: () => previewing(null) ? preview.frame() : undefined })
