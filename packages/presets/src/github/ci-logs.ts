@@ -17,7 +17,8 @@ export function compactCiLog(log: string, limit: number = compactLimit): string 
   let omitted = 0
   for (let n = compact.indexOf("\n"); n !== -1 && n < start; n = compact.indexOf("\n", n + 1)) omitted++
   const partial = compact[start - 1] !== "\n" && start < compact.length
-  return `[${omitted} earlier log lines omitted]\n${partial ? "…" : ""}${compact.slice(start)}`
+  // Join into a flat string so V8 can release the original log while the tail is cached.
+  return [`[${omitted} earlier log lines omitted]\n${partial ? "…" : ""}`, compact.slice(start)].join("")
 }
 
 /** Bound log context explicitly; the full fetched log remains in the local cache. */
