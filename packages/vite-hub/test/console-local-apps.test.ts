@@ -127,7 +127,8 @@ it("refreshes the generated Console viewer on both Nuxt and Vite hosts when a he
   await symlink(join(import.meta.dirname, "../node_modules/@vitejs/plugin-vue"), join(root, "node_modules/@vitejs/plugin-vue"), "dir")
   await writeFiles(app, {
     "shared/colors.css": ".orders { color: red }",
-    "shared/orders.css": '@import "./colors.css";',
+    "shared/logo.svg": "<svg><title>originalLogo</title></svg>",
+    "shared/orders.css": '@import "./colors.css"; .logo { background: url(./logo.svg) }',
     "shared/format.ts": 'export const formatOrder = () => "v1-formatted-order"\n',
     "app/components/Button.vue": "<template><button>Click</button></template>\n",
     "console/orders.vue": '<script setup lang="ts">\nimport "../shared/orders.css"\nimport { formatOrder } from "../shared/format.ts"\nconst label = formatOrder()\n</script><template><p>{{ label }}</p></template>\n',
@@ -191,5 +192,20 @@ it("refreshes the generated Console viewer on both Nuxt and Vite hosts when a he
   await vi.waitFor(async () => {
     expect(await readFile(generatedPath, "utf8")).toContain("37px")
     expect(viteSend).toHaveBeenCalledTimes(2)
+  })
+
+  await writeFile(join(app, "shared/logo.svg"), "<svg><title>updatedLogo</title></svg>")
+  watcher.emit("change", join(app, "shared/logo.svg"))
+  await vi.waitFor(() => expect(viteSend).toHaveBeenCalledTimes(3))
+
+  const page = join(app, "console/orders.vue")
+  await writeFile(join(app, "shared/new-helper.ts"), "export const formatOrder =")
+  await writeFile(page, (await readFile(page, "utf8")).replace("format.ts", "new-helper.ts"))
+  watcher.emit("change", page)
+  await vi.waitFor(() => expect(viteConfig.logger.error).toHaveBeenCalled())
+  await writeFile(join(app, "shared/new-helper.ts"), 'export const formatOrder = () => "recovered-order"\n')
+  watcher.emit("change", join(app, "shared/new-helper.ts"))
+  await vi.waitFor(async () => {
+    expect(await readFile(generatedPath, "utf8")).toContain("recovered-order")
   })
 })

@@ -700,8 +700,6 @@ async function readCachedRuntimePackageJson(resolvedPath: string, cache: Map<str
 
 async function copyRuntimePackagesToNodeModules(options: { outputNodeModules: string, packages: RuntimePackage[], rootDir: string }): Promise<void> {
   const copied = new Set<string>()
-  const staged = new Set<string>()
-  const stagedTargets = new Set<string>()
   const ownedTargets = new Set<string>()
   const rootPackagePaths = new Map<string, { hoistedPeer: boolean, path: string, peerRanges: (string | null)[], version?: string }>()
   const context: DenoCopyContext = { copyTasks: new Map(), manifests: new Map(), realpaths: new Map(), stagedManifests: new Map() }
@@ -715,12 +713,9 @@ async function copyRuntimePackagesToNodeModules(options: { outputNodeModules: st
   }
   for (const runtimePackage of packages) {
     const targetDir = join(options.outputNodeModules, ...runtimePackage.name.split("/"))
-    let selectedPackage = runtimePackage
-    if (!runtimePackage.packageJsonPath && stagedTargets.has(targetDir)) {
-      const stagedPackageJsonPath = context.stagedManifests.get(targetDir) ?? await resolvePackageJson(runtimePackage.name, createRequire(join(options.outputNodeModules, "package.json")), options.outputNodeModules)
-      if (stagedPackageJsonPath) selectedPackage = { ...runtimePackage, packageJsonPath: stagedPackageJsonPath }
-    }
-    await copyPackageToNodeModules(runtimePackage.name, resolver, options.rootDir, options.outputNodeModules, options.outputNodeModules, copied, staged, stagedTargets, ownedTargets, rootPackagePaths, context, selectedPackage)
+    const stagedPath = context.stagedManifests.get(targetDir)
+    const selectedPackage = !runtimePackage.packageJsonPath && stagedPath ? { ...runtimePackage, packageJsonPath: stagedPath } : runtimePackage
+    await copyPackageToNodeModules(runtimePackage.name, resolver, options.rootDir, options.outputNodeModules, options.outputNodeModules, copied, ownedTargets, rootPackagePaths, context, selectedPackage)
   }
   const byDepth = new Map<number, Array<[string, string]>>()
   const marker = `${sep}node_modules${sep}`
@@ -738,7 +733,7 @@ async function copyRuntimePackagesToNodeModules(options: { outputNodeModules: st
   }
 }
 
-async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, fromDir: string, outputNodeModules: string, rootOutputNodeModules: string, copied: Set<string>, staged: Set<string>, stagedTargets: Set<string>, ownedTargets: Set<string>, rootPackagePaths: Map<string, { hoistedPeer: boolean, path: string, peerRanges: (string | null)[], version?: string }>, context: DenoCopyContext, options: RuntimePackage): Promise<void> {
+async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, fromDir: string, outputNodeModules: string, rootOutputNodeModules: string, copied: Set<string>, ownedTargets: Set<string>, rootPackagePaths: Map<string, { hoistedPeer: boolean, path: string, peerRanges: (string | null)[], version?: string }>, context: DenoCopyContext, options: RuntimePackage): Promise<void> {
   let packageJsonPath = options.packageJsonPath
   if (packageJsonPath) {
     try {
@@ -783,14 +778,22 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
   if (copied.has(packageKey)) return
   if (!options.ownsTarget && ownedTargets.has(targetDir)) return
   if (options.ownsTarget) ownedTargets.add(targetDir)
-  const stagedKey = packageKey + "\0" + targetDir
-  if (staged.has(stagedKey)) return
+  const previous = context.stagedManifests.get(targetDir)
+  if (previous === resolvedPackageJsonPath) return
+  if (previous) {
+    // Replacing a peer removes its old nested installation before planning the new one.
+    context.copyTasks.delete(targetDir)
+    for (const child of context.stagedManifests.keys()) {
+      if (!child.startsWith(targetDir + sep)) continue
+      context.copyTasks.delete(child)
+      context.stagedManifests.delete(child)
+      ownedTargets.delete(child)
+    }
+  }
   copied.add(packageKey)
   if (resolve(packageDir) !== resolve(targetDir)) {
     context.copyTasks.set(targetDir, packageDir)
   }
-  staged.add(stagedKey)
-  stagedTargets.add(targetDir)
   context.stagedManifests.set(targetDir, resolvedPackageJsonPath)
   const packageRequire = createRequire(resolvedPackageJsonPath)
   const optionalDependencyNames = new Set(Object.keys(packageJson.optionalDependencies || {}))
@@ -811,7 +814,7 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
     const dependencyNodeModules = hoistOptionalDependency
       ? outputNodeModules
       : join(targetDir, "node_modules")
-    await copyPackageToNodeModules(dependencyName, packageRequire, packageDir, dependencyNodeModules, rootOutputNodeModules, copied, staged, stagedTargets, ownedTargets, rootPackagePaths, context, {
+    await copyPackageToNodeModules(dependencyName, packageRequire, packageDir, dependencyNodeModules, rootOutputNodeModules, copied, ownedTargets, rootPackagePaths, context, {
       hoistOptionalDependencies: hoistOptionalDependency,
       includeOptionalDependencies: options.includeOptionalDependencies,
       includePeerDependencies: options.includePeerDependencies,
@@ -823,7 +826,7 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
   if (options.includePeerDependencies) {
     for (const dependencyName of Object.keys(packageJson.peerDependencies || {})) {
       if (packageJson.peerDependenciesMeta?.[dependencyName]?.optional) continue
-      await copyPackageToNodeModules(dependencyName, packageRequire, packageDir, rootOutputNodeModules, rootOutputNodeModules, copied, staged, stagedTargets, ownedTargets, rootPackagePaths, context, {
+      await copyPackageToNodeModules(dependencyName, packageRequire, packageDir, rootOutputNodeModules, rootOutputNodeModules, copied, ownedTargets, rootPackagePaths, context, {
         hoistedPeer: true,
         includeOptionalDependencies: options.includeOptionalDependencies,
         includePeerDependencies: true,

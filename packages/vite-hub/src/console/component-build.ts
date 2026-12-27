@@ -3,7 +3,7 @@
  * The ESM factory takes the Console's Vue namespace. Only local pages need Vue in the app to compile their SFCs.
  */
 import { readFile, stat } from "node:fs/promises"
-import { isAbsolute, resolve } from "node:path"
+import { dirname, isAbsolute, resolve } from "node:path"
 import { findPluginVuePackage, importPackage } from "@vite-hub/internal/host-packages"
 import { build, isCSSRequest, normalizePath, preprocessCSS } from "vite"
 
@@ -24,6 +24,7 @@ interface CachedViewerEntry {
   depFiles: ReadonlySet<string>
   deps: readonly FileStamp[]
   entry: string
+  reusable: boolean
   primary?: FileStamp
   root: string
   section: string
@@ -31,6 +32,7 @@ interface CachedViewerEntry {
 
 const viewerRacyWindowMs = 2_000
 const maxViewerCacheEntries = 128
+const failedViewerRoots = new Set<string>()
 const viewerCache = new Map<string, CachedViewerEntry>()
 
 async function statFile(file: string): Promise<{ mtimeMs: number, size: number } | undefined> {
@@ -73,7 +75,7 @@ function setCachedViewer(key: string, entry: CachedViewerEntry): void {
 
 async function getCachedViewer(key: string): Promise<ConsoleViewerBundle | undefined> {
   const cached = viewerCache.get(key)
-  if (!cached) return undefined
+  if (!cached?.reusable) return undefined
   if (cached.primary && !(await isStampCurrent(cached.primary))) return undefined
   for (const dep of cached.deps) {
     if (!(await isStampCurrent(dep))) return undefined
@@ -101,6 +103,7 @@ function collectLocalModulePaths(moduleIds: readonly string[], input: string, pr
 /** Whether `file` is a local dependency of any active Console viewer for `projectRoot`. */
 export function isConsoleViewerDependency(projectRoot: string, file: string): boolean {
   const resolvedRoot = resolve(projectRoot)
+  if (failedViewerRoots.has(resolvedRoot)) return true
   const resolvedFile = resolve(file)
   for (const cached of viewerCache.values()) {
     if (cached.root === resolvedRoot && cached.depFiles.has(resolvedFile)) return true
@@ -111,6 +114,7 @@ export function isConsoleViewerDependency(projectRoot: string, file: string): bo
 /** Drops cached Console viewers for `projectRoot` that are no longer part of the active catalog. */
 export function pruneConsoleViewers(projectRoot: string, active: readonly Pick<ConsoleViewerBundle, "entry" | "section">[]): void {
   const resolvedRoot = resolve(projectRoot)
+  failedViewerRoots.delete(resolvedRoot)
   const activeIds = new Set(active.map(viewer => `${viewer.section}\0${viewer.entry}`))
   for (const [key, cached] of viewerCache) {
     if (cached.root === resolvedRoot && !activeIds.has(`${cached.section}\0${cached.entry}`)) {
@@ -133,6 +137,7 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
   const hit = await getCachedViewer(cacheKey)
   if (hit) return hit
 
+  const started = Date.now()
   const primaryStamp = primaryFile ? await createStamp(primaryFile) : undefined
   const input = normalizePath(resolve(root, ".vitehub-console-viewer.js"))
   const styleDependencies = new Set<string>()
@@ -151,9 +156,16 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
       },
       async transform(source, id) {
         // CSS imports are inlined before the chunk's module IDs are collected.
-        if (!isCSSRequest(id) || !/@(?:import|use|forward)\b/i.test(source)) return
-        const { deps } = await preprocessCSS(source, id, viewerConfig)
-        for (const file of deps ?? []) styleDependencies.add(file)
+        if (!isCSSRequest(id)) return
+        const css = /@(?:import|use|forward)\b/i.test(source) ? await preprocessCSS(source, id, viewerConfig) : { code: source, deps: undefined }
+        for (const file of css.deps ?? []) styleDependencies.add(file)
+        // Library builds inline local url() assets without creating a JS module.
+        for (const match of css.code.matchAll(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^\s)]+))\s*\)/gi)) {
+          const url = (match[1] ?? match[2] ?? match[3]!).split(/[?#]/, 1)[0]
+          if (!url || /^(?:[a-z]+:|\/\/)/i.test(url)) continue
+          const base = url.startsWith("/") ? root : dirname(id.split("?", 1)[0]!)
+          styleDependencies.add(resolve(base, decodeURI(url.replace(/^\//, ""))))
+        }
       },
     }, {
       name: "vitehub-console-viewer",
@@ -173,6 +185,11 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
         output: { exports: "default", globals: { vue: "Vue" }, codeSplitting: false },
       },
     },
+  }).catch((error: unknown) => {
+    // A missing or broken import may be fixed outside the previous module graph.
+    failedViewerRoots.add(resolve(root))
+    viewerCache.delete(cacheKey)
+    throw error
   })
   const buildResult = Array.isArray(result) ? result[0] : result
   const files = buildResult && "output" in buildResult ? buildResult.output : []
@@ -199,6 +216,7 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
       depFiles,
       deps,
       entry,
+      reusable: deps.length === depPaths.length && deps.every(dep => dep.mtimeMs < started),
       root: resolve(root),
       section,
       ...(primaryStamp ? { primary: primaryStamp } : {}),

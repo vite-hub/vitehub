@@ -1321,6 +1321,22 @@ load("@img/sharp-linux-x64/sharp.node")
     await expect(readFile(join(root, ".output/node_modules/shared-peer/package.json"), "utf8").then(JSON.parse)).resolves.toMatchObject({ version: "2.0.0" })
   })
 
+  it("drops nested dependencies of a superseded hoisted peer", async () => {
+    const root = await temporaryProject("vitehub-deno-replaced-peer-")
+    await writePeerConsumer(root, "peer-consumer-a", "^1", "1.1.0")
+    await writePeerConsumer(root, "peer-consumer-b", "^1.2", "1.2.0")
+    const first = join(root, "node_modules/peer-consumer-a/node_modules/shared-peer")
+    await writeJson(join(first, "package.json"), { dependencies: { obsolete: "1" }, name: "shared-peer", version: "1.1.0" })
+    await writeRuntimePackage(first, "obsolete", { version: "1.0.0" })
+    await writeServerEntry(root, 'import "peer-consumer-a"\nimport "peer-consumer-b"\n', "index.ts")
+
+    await finalize({ rootDir: root, serverPackages: serverImports(join(root, "server/api.ts"), { "peer-consumer-a": true, "peer-consumer-b": true }) })
+
+    const peer = join(root, ".output/node_modules/shared-peer")
+    await expect(readFile(join(peer, "package.json"), "utf8").then(JSON.parse)).resolves.toMatchObject({ version: "1.2.0" })
+    await expect(stat(join(peer, "node_modules/obsolete"))).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
   it("selects one compatible installation for overlapping required peer ranges", async () => {
     const root = await temporaryProject("vitehub-deno-package-compatible-peers-")
     for (const [name, version] of [["peer-consumer-a", "1.1.0"], ["peer-consumer-b", "1.2.0"]]) {
