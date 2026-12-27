@@ -27,6 +27,8 @@ import { AgentInvocationTimeline, invocationTimeline } from "./agent-invocation-
 
 export { invocationActivities } from "./internal/invocation-activity.ts";
 import { buildInvocationConversation, type InvocationConversation } from "./internal/invocation-conversation.ts";
+import { dateTimeFormat, LiveElapsed } from "./internal/live-elapsed.ts";
+import { fastPayloadPreview } from "./internal/payload-preview.ts";
 import { renderToolList } from "./internal/tool-list.ts";
 import { isSafeExternalUrl } from "./internal/url.ts";
 import { Markdown, useCopy, useViteHubUIIconComponent } from "@vite-hub/ui";
@@ -49,26 +51,17 @@ function compactCommand(command: string): string {
   return normalized.length > 96 ? `${normalized.slice(0, 95)}…` : normalized;
 }
 
+const compactTokenFormat = new Intl.NumberFormat("en", { maximumFractionDigits: 1, notation: "compact" });
+
 function formatTokens(value: number | undefined): string | undefined {
   if (value === undefined || value <= 0) return;
   if (value < 1_000) return `${value} tokens`;
-  return `${new Intl.NumberFormat("en", { maximumFractionDigits: 1, notation: "compact" }).format(value)} tokens`;
+  return `${compactTokenFormat.format(value)} tokens`;
 }
 
 function formatDuration(startedAt: string | undefined, completedAt: string | undefined): string | undefined {
   if (!startedAt || !completedAt) return;
   return consoleDuration(Date.parse(completedAt) - Date.parse(startedAt), { wholeSeconds: true });
-}
-
-function formatElapsed(startedAt: string | undefined, now: Date | undefined): string | undefined {
-  if (!startedAt || !now) return;
-  const elapsed = now.getTime() - Date.parse(startedAt);
-  if (!Number.isFinite(elapsed) || elapsed < 0) return;
-  const seconds = Math.floor(elapsed / 1_000);
-  const minutes = Math.floor(seconds / 60) % 60;
-  const hours = Math.floor(seconds / 3_600);
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return hours ? `${hours}:${pad(minutes)}:${pad(seconds % 60)}` : `${minutes}:${pad(seconds % 60)}`;
 }
 
 function driverLabel(configuration: AgentInvocationConfiguration): string | undefined {
@@ -111,13 +104,6 @@ function renderFolderIcon() {
 
 type InspectTarget = "agent" | "workspace";
 type InspectHandler = (target: InspectTarget, path?: string) => void;
-
-
-function payloadPreview(value: unknown, text: string): string {
-  const source = typeof value === "string" ? value : text.replaceAll(/\s+/g, " ");
-  const compact = source.trim();
-  return compact.length > 112 ? `${compact.slice(0, 111)}…` : compact || "Empty payload";
-}
 
 type InvocationErrorValue = NonNullable<AgentInvocationView["error"]>;
 
@@ -302,7 +288,7 @@ const InvocationPayload = defineComponent({
     const open = ref(false);
     const { copied, copy, failed: copyFailed } = useCopy({ duration: 1_600 });
     const text = computed(() => payloadText(props.value));
-    const preview = computed(() => payloadPreview(props.value, text.value));
+    const preview = computed(() => fastPayloadPreview(props.value));
     const normalized = computed<unknown>(() => {
       if (typeof props.value !== "object" || props.value === null) return props.value;
       try {
@@ -389,7 +375,6 @@ interface MessageRendering {
   promptId?: string;
   sentAt?: string;
   now: Date;
-  liveNow?: Date;
   mounted: boolean;
 }
 
@@ -466,17 +451,19 @@ function messageTimestamp(activity: InvocationActivity, now: Date, mounted: bool
   if (!value || !Number.isFinite(Date.parse(value))) return;
   const date = new Date(value);
   if (!mounted) return { short: date.toISOString(), title: date.toISOString(), value };
-  const time = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" }).format(date);
+  const time = dateTimeFormat("time", { hour: "numeric", minute: "2-digit" }).format(date);
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const startOfMessageDay = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
   const dayDifference = Math.round((startOfToday - startOfMessageDay) / 86_400_000);
-  const dateOptions: Intl.DateTimeFormatOptions = { day: "numeric", month: "numeric" };
-  if (date.getFullYear() !== now.getFullYear()) dateOptions.year = "numeric";
+  const sameYear = date.getFullYear() === now.getFullYear();
+  const dateFormatter = sameYear
+    ? dateTimeFormat("md", { day: "numeric", month: "numeric" })
+    : dateTimeFormat("mdy", { day: "numeric", month: "numeric", year: "numeric" });
   const short = dayDifference <= 0
     ? time
     : dayDifference === 1
       ? `Yesterday at ${time}`
-      : `${new Intl.DateTimeFormat("en", dateOptions).format(date)} ${time}`;
+      : `${dateFormatter.format(date)} ${time}`;
   return {
     short,
     title: consoleDateTime(value),
@@ -700,6 +687,7 @@ function renderEvent(activity: InvocationActivity, inspect: InspectHandler, open
         type: "button",
       }, summaryContent)
     : h(hasDetails ? "summary" : "div", { class: "vh-invocation-event__summary" }, summaryContent);
+  const isOpen = openActivities.has(activity.id);
   return h("li", {
     class: "vh-invocation-activity",
     "data-activity-id": activity.id,
@@ -710,7 +698,7 @@ function renderEvent(activity: InvocationActivity, inspect: InspectHandler, open
   }, [
     h(hasDetails ? "details" : "div", {
       class: "vh-invocation-event",
-      open: hasDetails ? openActivities.has(activity.id) : undefined,
+      open: hasDetails ? isOpen : undefined,
       onToggle: hasDetails
         ? (event: Event) => setActivityOpen(activity.id, (event.currentTarget as HTMLDetailsElement).open)
         : undefined,
@@ -721,7 +709,7 @@ function renderEvent(activity: InvocationActivity, inspect: InspectHandler, open
           ? h("p", { class: "vh-invocation-event__failure" }, deliveryFailure)
           : null,
         activity.patches.length
-          ? openActivities.has(activity.id)
+          ? isOpen
             ? h("div", { class: "vh-invocation-event__diffs" }, activity.patches.map((patch, index) => h(InvocationPatchDiff, { key: index, patch })))
             : null
           : command
@@ -733,7 +721,7 @@ function renderEvent(activity: InvocationActivity, inspect: InspectHandler, open
                   : null,
               ]),
               command.cwd ? h("div", { class: "vh-invocation-command__cwd" }, command.cwd) : null,
-              command.output ? h("pre", terminalText(command.output)) : null,
+              isOpen && command.output ? h("pre", terminalText(command.output)) : null,
               renderCommandError(activity.attributes["tool.error"]),
             ])
           : viewedImagePath
@@ -745,7 +733,11 @@ function renderEvent(activity: InvocationActivity, inspect: InspectHandler, open
                 renderEventPayload("Error", activity.attributes["tool.error"]),
               ].filter(Boolean))
           : activity.kind !== "delivery" && activity.body
-            ? h("div", { class: "vh-invocation-event__body" }, [markdown(activity.body, "vh-invocation-event__markdown")])
+            ? h("div", { class: "vh-invocation-event__body" }, [
+                isOpen
+                  ? markdown(activity.body, "vh-invocation-event__markdown")
+                  : h("p", { class: "vh-invocation-event__markdown" }, activity.body),
+              ])
             : null,
         renderTruncationNotice(activity),
         inspectable
@@ -1063,16 +1055,23 @@ function renderActivityGroup(
 }
 
 const tokenFormat = new Intl.NumberFormat("en");
+const usdFormats = new Map<number, Intl.NumberFormat>();
 
 function formatUsd(usd: string): string {
   const value = Number(usd);
   const small = value > 0 && value < 0.1;
-  return new Intl.NumberFormat("en", {
-    currency: "USD",
-    maximumFractionDigits: small ? Math.min(6, 1 - Math.floor(Math.log10(value))) : 2,
-    minimumFractionDigits: 2,
-    style: "currency",
-  }).format(value);
+  const maxDigits = small ? Math.min(6, 1 - Math.floor(Math.log10(value))) : 2;
+  let formatter = usdFormats.get(maxDigits);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat("en", {
+      currency: "USD",
+      maximumFractionDigits: maxDigits,
+      minimumFractionDigits: 2,
+      style: "currency",
+    });
+    usdFormats.set(maxDigits, formatter);
+  }
+  return formatter.format(value);
 }
 
 function inspectorUsage(
@@ -1346,6 +1345,8 @@ function renderConfiguration(
     inspectorRow("Workspace", workspace),
   ].filter((item) => item !== null);
   const execution = inspectorExecution(configuration);
+  const toolUsage = invocationToolUsage(invocation);
+  const toolUsageRecord = Object.fromEntries(toolUsage);
   const groups = [
     execution,
     !execution && setup.length
@@ -1379,7 +1380,7 @@ function renderConfiguration(
                   h("small", tools.length ? `${tools.length} tool${tools.length === 1 ? "" : "s"}` : "Configuration"),
                   renderDisclosureChevron("vh-invocation-inspector__chevron"),
                 ]),
-                tools.length ? renderToolList(tools, Object.fromEntries(invocationToolUsage(invocation)), selectTool) : null,
+                tools.length ? renderToolList(tools, toolUsageRecord, selectTool) : null,
                 capability.metadata ? h("details", { class: "vh-invocation-inspector__settings" }, [
                   h("summary", "Configuration"),
                   h("pre", payloadText(capability.metadata)),
@@ -1391,7 +1392,7 @@ function renderConfiguration(
         ])
       : null,
     configuration.tools?.some(tool => !showCapabilities || !configuration.capabilities?.some(capability => capability.id === tool.capabilityId))
-      ? inspectorTools(configuration.tools.filter(tool => !showCapabilities || !configuration.capabilities?.some(capability => capability.id === tool.capabilityId)), invocationToolUsage(invocation), selectTool)
+      ? inspectorTools(configuration.tools.filter(tool => !showCapabilities || !configuration.capabilities?.some(capability => capability.id === tool.capabilityId)), toolUsage, selectTool)
       : null,
     skills.length ? inspectorSkills(skills) : null,
     mcpServers.length ? inspectorMcpServers(mcpServers) : null,
@@ -1499,7 +1500,6 @@ function renderWorkSummary(
   const detailsOpen = active || open;
   const endedAt = invocation.completedAt ?? invocation.failedAt ?? invocation.cancelledAt ?? invocation.updatedAt;
   const duration = formatDuration(invocation.startedAt, endedAt);
-  const elapsed = active ? formatElapsed(invocation.startedAt, messageRendering.liveNow) : undefined;
   const steps = activities.filter((activity, index) => !emptyModelStep(activity) || (active && index === activities.length - 1));
   return h("li", { class: "vh-invocation-work", key: "invocation-work" }, [
     h("details", {
@@ -1513,7 +1513,7 @@ function renderWorkSummary(
           : duration
             ? `${invocation.status === "cancelled" ? "Cancelled after" : "Worked for"} ${duration}`
             : invocation.status === "cancelled" ? "Cancelled" : "Work details"),
-        elapsed ? h("time", { class: "vh-invocation-work__elapsed", datetime: invocation.startedAt }, elapsed) : null,
+        active && invocation.startedAt ? h(LiveElapsed, { startedAt: invocation.startedAt }) : null,
         renderDisclosureChevron("vh-invocation-work__disclosure"),
       ]),
       h("div", { "aria-hidden": "true", class: "vh-invocation-work__divider" }),
@@ -1626,7 +1626,6 @@ const agentInvocation = defineComponent({
     const expandedMessages = ref<ReadonlySet<string>>(new Set());
     const mounted = useMounted();
     const now = useNow({ scheduler: (tick) => useIntervalFn(tick, 60_000) });
-    const liveNow = ref<Date>();
     const workOpen = ref(false);
     const openActivities = ref<ReadonlySet<string>>(new Set());
     const clipboard = useCopy();
@@ -1715,12 +1714,6 @@ const agentInvocation = defineComponent({
       if ((previousStatus === "pending" || previousStatus === "running")
         && status !== "pending" && status !== "running") workOpen.value = false;
     });
-    watch([() => invocationInProgress(props.invocation), mounted], ([live, isMounted], _previous, onCleanup) => {
-      liveNow.value = live && isMounted ? new Date() : undefined;
-      if (!live || !isMounted) return;
-      const liveClock = setInterval(() => liveNow.value = new Date(), 1_000);
-      onCleanup(() => clearInterval(liveClock));
-    }, { immediate: true });
     onBeforeUnmount(() => {
       clearSelectedElement();
     });
@@ -1763,7 +1756,6 @@ const agentInvocation = defineComponent({
               {
                 ...promptMetadata,
                 now: now.value,
-                liveNow: liveNow.value,
                 mounted: mounted.value,
                 copy: activity => void copyMessage(activity),
                 copiedId: messageCopy.value?.id,

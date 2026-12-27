@@ -97,6 +97,33 @@ describe("Console migrations", () => {
     expect(await readFile(resolve(consoleMigrationsFolder, added, "migration.sql"), "utf8")).not.toMatch(/\b(?:DROP TABLE|INSERT INTO|UPDATE|DELETE FROM)\b/)
   })
 
+  it("add lookup and foreign-key indexes without modifying existing rows", async () => {
+    const added = "20261227031221_console_indexes"
+    const { client, db } = await openBefore(added, true)
+    const now = Date.now()
+    await seedConsole(client, {
+      users: [["u1", "Ada"]],
+      teams: [["t1", "Acme", "acme"]],
+      members: [["m1", "t1", "u1", "owner"]],
+      now,
+    })
+    await client.execute({ sql: "insert into console_projects (id, team_id, url, label, key_sealed, public_key, created_by, created_at) values ('p1', 't1', 'https://app.example.com', 'App', 'sealed', 'public', 'u1', ?)", args: [now] })
+
+    await migrate(db, { migrationsFolder: consoleMigrationsFolder })
+    const indexes = (await client.execute("select name from sqlite_master where type = 'index'")).rows.map(row => String(row.name))
+    expect(indexes).toEqual(expect.arrayContaining([
+      "console_api_keys_team_idx",
+      "console_comment_sessions_grant_idx",
+      "console_comment_sessions_user_idx",
+      "console_projects_public_key_idx",
+      "console_projects_url_idx",
+      "console_site_grants_link_idx",
+      "console_site_grants_user_idx",
+      "console_site_links_user_idx",
+    ]))
+    expect(await readFile(resolve(consoleMigrationsFolder, added, "migration.sql"), "utf8")).not.toMatch(/\b(?:DROP TABLE|ALTER TABLE|INSERT INTO|UPDATE|DELETE FROM)\b/)
+  })
+
   it("backs up the old admin columns before migrating a self-hosted Console", async () => {
     const removal = "20261204100915_drop_admin_plugin_columns"
     const root = await tempDir("console-upgrade-")

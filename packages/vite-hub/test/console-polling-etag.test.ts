@@ -233,6 +233,34 @@ describe("Console client ETag cache", () => {
     expect(seenHeaders.at(-1)).toBeNull()
     expect(seenStatuses.at(-1)).toBe(200)
   })
+
+  it("skips response.clone() on 200 OK and isolates nested mutations across 304 cache hits", async () => {
+    installConsoleSections("/client-clone-test", ["logs", "kv"])
+    let cloneCalls = 0
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(new URL(String(url), callURL), init)
+      const response = await handleConsoleRpcRequest(request)
+      const originalClone = response.clone.bind(response)
+      vi.spyOn(response, "clone").mockImplementation(() => {
+        cloneCalls++
+        return originalClone()
+      })
+      return response
+    }))
+
+    const first = await requestConsole("/_vitehub/api/sections") as { sections: string[] }
+    expect(cloneCalls).toBe(0)
+    first.sections.push("mutated-first")
+
+    const second = await requestConsole("/_vitehub/api/sections") as { sections: string[] }
+    expect(second.sections).toEqual(["logs", "kv"])
+    second.sections.push("mutated-second")
+    expect(cloneCalls).toBe(0)
+
+    const third = await requestConsole("/_vitehub/api/sections") as { sections: string[] }
+    expect(third.sections).toEqual(["logs", "kv"])
+    expect(cloneCalls).toBe(0)
+  })
 })
 
 describe("Incremental log cursor and Console polling", () => {
