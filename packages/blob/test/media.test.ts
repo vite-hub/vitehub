@@ -501,13 +501,13 @@ describe("image variants on the fs driver", () => {
     let reads: string[][]
     let pending: number
 
-    function track<T>(read: (pathname: string) => Promise<T>) {
-      return async (pathname: string) => {
+    function track<T, TArgs extends unknown[]>(read: (pathname: string, ...args: TArgs) => Promise<T>) {
+      return async (pathname: string, ...args: TArgs) => {
         if (pending++ === 0) reads.push([])
         reads.at(-1)!.push(pathname)
         try {
           await new Promise(resolve => setTimeout(resolve, 5))
-          return await read(pathname)
+          return await read(pathname, ...args)
         }
         finally {
           pending--
@@ -519,8 +519,9 @@ describe("image variants on the fs driver", () => {
       await (await storage.serve(request(), "photo.jpg", { variant: { width: 640 } })).body?.cancel()
       reads = []
       pending = 0
-      const { get, head } = driver
+      const { get, getStream, head } = driver
       vi.spyOn(driver, "get").mockImplementation(track(pathname => get.call(driver, pathname)))
+      if (getStream) vi.spyOn(driver, "getStream").mockImplementation(track((pathname, options) => getStream.call(driver, pathname, options)))
       vi.spyOn(driver, "head").mockImplementation(track(pathname => head.call(driver, pathname)))
     })
 

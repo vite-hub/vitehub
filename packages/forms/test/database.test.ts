@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 
 import { createClient } from "@libsql/client"
 import { PGlite } from "@electric-sql/pglite"
@@ -448,4 +449,27 @@ describe("stuck pending reservation recovery", () => {
     expect(await secondAttempt).toBe(true)
     expect(await store.get(key)).toMatchObject({ id: key, status: "open", createdAt: 12_000 })
   })
+})
+
+it("uses composite indexes without temporary sorting for SQLite inbox list queries", () => {
+  const sqlite = new DatabaseSync(":memory:")
+  try {
+    for (const statement of formsTables) sqlite.exec(statement)
+    const plan = (query: string, ...params: string[]) => (sqlite.prepare(`EXPLAIN QUERY PLAN ${query}`).all(...params) as Array<{ detail: string }>).map(row => row.detail)
+
+    const defaultPlan = plan("SELECT * FROM vitehub_form_submissions WHERE status <> 'pending' ORDER BY created_at DESC, id DESC LIMIT 100")
+    expect(defaultPlan.join(" | ")).toContain("vitehub_form_submissions_created")
+    expect(defaultPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+    const formPlan = plan("SELECT * FROM vitehub_form_submissions WHERE status <> 'pending' AND form = ? ORDER BY created_at DESC, id DESC LIMIT 100", "contact")
+    expect(formPlan.join(" | ")).toContain("vitehub_form_submissions_form")
+    expect(formPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+    const statusPlan = plan("SELECT * FROM vitehub_form_submissions WHERE status <> 'pending' AND status = ? ORDER BY created_at DESC, id DESC LIMIT 100", "open")
+    expect(statusPlan.join(" | ")).toContain("vitehub_form_submissions_status")
+    expect(statusPlan.join(" | ")).not.toContain("TEMP B-TREE")
+  }
+  finally {
+    sqlite.close()
+  }
 })

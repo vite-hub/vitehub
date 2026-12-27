@@ -140,6 +140,11 @@
       "import": "./dist/invocations/drizzle.js",
       "default": "./dist/invocations/drizzle.js"
     },
+    "./invocations/install": {
+      "types": "./dist/invocations/install.d.ts",
+      "import": "./dist/invocations/install.js",
+      "default": "./dist/invocations/install.js"
+    },
     "./invocations/postgres": {
       "types": "./dist/invocations/postgres.d.ts",
       "import": "./dist/invocations/postgres.js",

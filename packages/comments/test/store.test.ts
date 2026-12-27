@@ -1,8 +1,12 @@
+import { DatabaseSync } from "node:sqlite"
+
 import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { countCommentThreads, createCommentsStore } from "../src/operations-core/store.ts"
+import { tenantCommentsStore } from "../src/operations-core/tenant-store.ts"
+import { commentsTables } from "../src/tables.ts"
 import { ada, anchor, commentsMigration, createD1LimitedDatabase, grace } from "./harness.ts"
 
 import type { Client } from "@libsql/client"
@@ -348,4 +352,80 @@ it("counts only the requested subjects and scopes, without fetching replies or c
   const kinds = ["page", ...Array.from({ length: 50 }, (_, i) => String(i)), "image", "page"]
   expect(await countCommentThreads(db, { ids, kinds, status: "open" })).toEqual(new Map([["/", 3]]))
   expect(await countCommentThreads(db, { ids: [], kinds: ["page"] })).toEqual(new Map())
+})
+
+it("loads threads by ids in chunks without hitting D1 parameter limits, and isolates tenants", async () => {
+  const { calls, store } = await countedStore()
+  const createdIds: string[] = []
+  for (let index = 0; index < 105; index++) {
+    const created = await store.createThread({ ...thread(`Bulk ${index}`), scope: index < 100 ? "tenant-a" : "tenant-b" })
+    createdIds.push(created.id)
+  }
+
+  calls.count = 0
+  expect(await store.getByIds([])).toEqual([])
+  expect(calls.count).toBe(0)
+
+  calls.count = 0
+  const loaded = await store.getByIds([...createdIds, createdIds[0]!, "missing-id"])
+  expect(loaded).toHaveLength(105)
+  expect(new Set(loaded.map(item => item.id))).toEqual(new Set(createdIds))
+  expect(calls.count).toBe(2)
+
+  const tenant = tenantCommentsStore(store, { tenant: "tenant-a", scope: "site" })
+  const owned = await tenant.getByIds(createdIds)
+  expect(owned).toHaveLength(100)
+  expect(owned.every(item => item.scope === "site")).toBe(true)
+})
+
+it("batches thread reads in getByAttachment while keeping candidate order", async () => {
+  const { calls, store } = await countedStore()
+  const key = "comments/batch/diagram.png"
+  const expected: string[] = []
+  for (let index = 0; index < 30; index++) {
+    const created = await store.createThread({
+      ...thread(`Shot ${index}`),
+      id: `msg-${String(index).padStart(3, "0")}`,
+      attachments: [key],
+    })
+    expected.push(created.id)
+  }
+
+  calls.count = 0
+  const page = await store.getByAttachment(key)
+  expect(page.threads.map(entry => entry.id)).toEqual(expected)
+  expect(calls.count).toBe(2)
+})
+
+it("uses composite indexes without temporary sorting on hot SQLite list, user, and deleteUser queries", () => {
+  const sqlite = new DatabaseSync(":memory:")
+  onTestFinished(() => sqlite.close())
+  for (const statement of commentsTables) sqlite.exec(statement)
+  const plan = (query: string, ...params: string[]) => (sqlite.prepare(`EXPLAIN QUERY PLAN ${query}`).all(...params) as Array<{ detail: string }>).map(row => row.detail)
+
+  const allPlan = plan("SELECT * FROM vitehub_comment_threads ORDER BY updated_at DESC, id DESC LIMIT 50")
+  expect(allPlan.join(" | ")).toContain("vitehub_comment_threads_updated")
+  expect(allPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+  const scopePlan = plan("SELECT * FROM vitehub_comment_threads WHERE scope = ? ORDER BY updated_at DESC, id DESC LIMIT 50", "site")
+  expect(scopePlan.join(" | ")).toContain("vitehub_comment_threads_scope_updated")
+  expect(scopePlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+  const subjectPlan = plan("SELECT * FROM vitehub_comment_threads WHERE subject_kind = ? AND subject_id = ? ORDER BY updated_at DESC, id DESC LIMIT 50", "page", "/")
+  expect(subjectPlan.join(" | ")).toContain("vitehub_comment_threads_subject_updated")
+  expect(subjectPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+  const minePlan = plan("SELECT * FROM vitehub_comment_threads WHERE author_id IN (?) ORDER BY updated_at DESC, id DESC LIMIT 50", "ada")
+  expect(minePlan.join(" | ")).toContain("vitehub_comment_threads_author_updated")
+  expect(minePlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+  const authorsPlan = plan("SELECT m.created_at, m.id, m.author_id, m.thread_id FROM vitehub_comment_messages m INNER JOIN vitehub_comment_threads t ON t.id = m.thread_id WHERE m.author_id IN (?) AND m.author_id NOT LIKE 'guest:%' ORDER BY m.created_at DESC, m.id DESC", "ada")
+  expect(authorsPlan.join(" | ")).toContain("vitehub_comment_messages_author_created")
+  expect(authorsPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+  const deleteMessagesPlan = plan("SELECT DISTINCT thread_id FROM vitehub_comment_messages WHERE author_id = ?", "ada")
+  expect(deleteMessagesPlan.join(" | ")).toContain("vitehub_comment_messages_author_created")
+
+  const deleteThreadsPlan = plan("SELECT id FROM vitehub_comment_threads WHERE author_id = ? AND (author_name IS NOT NULL OR author_image IS NOT NULL)", "ada")
+  expect(deleteThreadsPlan.join(" | ")).toContain("vitehub_comment_threads_author_updated")
 })

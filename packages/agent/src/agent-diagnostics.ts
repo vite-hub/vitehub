@@ -1,5 +1,5 @@
 import { diagnosticMessage, withFix } from "@vite-hub/internal/diagnostics"
-import { defineDiagnostics } from "nostics"
+import { defineDiagnostics, mergeDiagnostics } from "./lazy-diagnostics.ts"
 import { agentDiagnosticOptions } from "./agent-diagnostic-options.ts"
 import { journalDiagnostics } from "./journal-diagnostics.ts"
 import { stateDiagnostics } from "./state-diagnostics.ts"
@@ -16,7 +16,7 @@ const channelStateFailureWithCause = withFix("Check that every server instance u
 const workflowUnavailable = withFix("Check that the Agent Workflow runtime starts and that every server instance uses the same durable Channel State. Send the message again if the Channel shows no answer.")
 const invalidSandboxExecInput = withFix("Call sandbox_exec with input that matches its schema, as the message shows.")
 
-const agentDiagnosticHandles = defineDiagnostics({
+const agentDiagnosticHandles = /*#__PURE__*/ defineDiagnostics({
   ...agentDiagnosticOptions,
   codes: {
     AGENT_R0905: withFix("Run the Codex Driver with driver.credentials on Linux or macOS, or remove driver.credentials and sign in to Codex on this host."),
@@ -1282,14 +1282,15 @@ const agentDiagnosticHandles = defineDiagnostics({
   },
 })
 
-type Guarded<TGuard> = TGuard extends (error: unknown) => error is infer TError ? TError : never
-
 /**
- * Every Agent diagnostic handle. A spread does not copy the non-enumerable `is` of each registry,
- * so `is` is defined again here and checks each registry.
+ * Every Agent diagnostic handle, resolved lazily across the sub-registries.
  */
-export const agentDiagnostics: Omit<typeof agentDiagnosticHandles & typeof runtimeDiagnostics & typeof journalDiagnostics & typeof messageDiagnostics & typeof packDiagnostics & typeof pluginDiagnostics & typeof stateDiagnostics, "is"> & {
-  is: (error: unknown) => error is Guarded<typeof agentDiagnosticHandles.is> | Guarded<typeof runtimeDiagnostics.is> | Guarded<typeof journalDiagnostics.is> | Guarded<typeof messageDiagnostics.is> | Guarded<typeof packDiagnostics.is> | Guarded<typeof pluginDiagnostics.is> | Guarded<typeof stateDiagnostics.is>
-} = /*#__PURE__*/ Object.defineProperty({ ...agentDiagnosticHandles, ...runtimeDiagnostics, ...journalDiagnostics, ...messageDiagnostics, ...packDiagnostics, ...pluginDiagnostics, ...stateDiagnostics }, "is", {
-  value: (error: unknown) => agentDiagnosticHandles.is(error) || runtimeDiagnostics.is(error) || journalDiagnostics.is(error) || messageDiagnostics.is(error) || packDiagnostics.is(error) || pluginDiagnostics.is(error) || stateDiagnostics.is(error),
-})
+export const agentDiagnostics = /*#__PURE__*/ mergeDiagnostics(
+  agentDiagnosticHandles,
+  runtimeDiagnostics,
+  journalDiagnostics,
+  messageDiagnostics,
+  packDiagnostics,
+  pluginDiagnostics,
+  stateDiagnostics,
+)

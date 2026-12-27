@@ -23,7 +23,7 @@
 import { isDurableAgentState } from "../internal/state-lock.ts"
 import type { Adapter, Attachment, Message as ChatSdkMessage, StateAdapter, TranscriptsConfig } from "chat"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
-import { agentInvocationResultText } from "../invocations.ts"
+import { agentInvocationResultText, type AgentInvocationListOptions } from "../invocations.ts"
 import { attachmentStringBytes, isAttachmentBlob, isUint8ArrayValue } from "../messages.ts"
 import type { ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
 import type { AgentChannelHistory, AgentChannelHistoryQuery, AgentChatOptions, AgentHostIdentity, AgentInput } from "../types.ts"
@@ -545,13 +545,20 @@ function channelInvocationPrompt(record: JournalObservations): string | undefine
   return stripChannelModelHeader(body).trim() || undefined
 }
 
-async function* channelJournalSummaries(agent: AgentInput<ViteAgentRouteRuntimeContext>, context: ViteAgentRouteRuntimeContext) {
+async function* channelJournalSummaries(agent: AgentInput<ViteAgentRouteRuntimeContext>, context: ViteAgentRouteRuntimeContext, conversation?: AgentInvocationListOptions["conversation"]) {
   if (!agent.invocations) return
   const agentName = routeAgentInvocationName(agent, context.agentIdentity)
+  let sawUnrelatedRecord = false
   let cursor: string | undefined
   do {
-    const page = await agent.invocations.list({ ...(agentName ? { agentName } : {}), ...(cursor ? { cursor } : {}), limit: 1000 })
-    for (const summary of page.invocations) yield summary
+    const page = await agent.invocations.list({ ...(sawUnrelatedRecord && conversation ? { conversation } : {}), ...(agentName ? { agentName } : {}), ...(cursor ? { cursor } : {}), limit: 1000 })
+    for (const summary of page.invocations) {
+      if (conversation && (summary.origin !== conversation.origin || summary.threadId !== conversation.threadId)) {
+        sawUnrelatedRecord = true
+        continue
+      }
+      yield summary
+    }
     cursor = page.cursor
   } while (cursor)
 }
@@ -569,8 +576,7 @@ export async function channelConversationInvocations(
   const invocations: ChannelConversationInvocation[] = []
   if (!agent.invocations) return { invocations, readable: true }
   try {
-    for await (const summary of channelJournalSummaries(agent, context)) {
-      if (summary.origin !== origin || summary.threadId !== threadId) continue
+    for await (const summary of channelJournalSummaries(agent, context, { origin, threadId })) {
       const record = await agent.invocations.get(summary.id)
       if (!record) continue
       const start = record.observations.find(observation => observation.name === "agent.invocation.start")

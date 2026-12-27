@@ -3,11 +3,14 @@ import { normalizeWorkspaceSourcesMetadata } from "@vite-hub/workspace/source-me
 import { isRuntimeRecord } from "./runtime-type.ts"
 import { redactCredentialText } from "./credential-redaction.ts"
 import { agentInvocationConfigurationUpdatedContextKey } from "../invocation-context.ts"
+import { inspectAgentTools } from "../tool-inspection.ts"
 import type {
+  AgentDriverKind,
   AgentInspectionValue,
   AgentCapabilityInspection,
   AgentInvocationContextStore,
   AgentTelemetryConfiguration,
+  AgentToolSet,
 } from "../types.ts"
 
 interface AgentTelemetryConfigurationState {
@@ -127,13 +130,61 @@ export function safeAgentTelemetryMetadata(value: unknown): Record<string, Agent
     : undefined
 }
 
-function canonicalConfigurationValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalConfigurationValue)
-  if (!value || typeof value !== "object") return value
-  return Object.fromEntries(Object.entries(value)
-    .filter(([, child]) => child !== undefined)
-    .sort(([left], [right]) => compareCodeUnits(left, right))
-    .map(([key, child]) => [key, canonicalConfigurationValue(child)]))
+const freeFormSecretPattern = /(?:api[_-]?key|access[_-]?token|password|secret|credential|authorization|bearer|private[_-]?key)/i
+
+function serializeConfigurationNode(
+  value: unknown,
+  key: string,
+  secretAncestor: boolean,
+  checkFreeForm: boolean,
+  isTopLevel: boolean,
+  state: { containsSecrets: boolean },
+): string | undefined {
+  const secret = secretAncestor || secretMetadataKey(key)
+  if (value === undefined) {
+    if (secret) state.containsSecrets = true
+    return undefined
+  }
+  if (typeof value === "string") {
+    if (!state.containsSecrets) {
+      if (secret) {
+        if (value !== "[redacted]") state.containsSecrets = true
+      }
+      else if (redactCredentialText(value) !== value) {
+        state.containsSecrets = true
+      }
+      else if (checkFreeForm && freeFormSecretPattern.test(value)) {
+        state.containsSecrets = true
+      }
+    }
+    return JSON.stringify(value)
+  }
+  if (value === null || typeof value === "boolean" || typeof value === "number") {
+    if (secret) state.containsSecrets = true
+    return JSON.stringify(value)
+  }
+  if (typeof value !== "object") {
+    if (secret) state.containsSecrets = true
+    return undefined
+  }
+  if (Array.isArray(value)) {
+    const parts: string[] = []
+    for (const item of value) {
+      parts.push(serializeConfigurationNode(item, "", secret, checkFreeForm, false, state) ?? "null")
+    }
+    return `[${parts.join(",")}]`
+  }
+  const entries = Object.entries(value).sort(([left], [right]) => compareCodeUnits(left, right))
+  const parts: string[] = []
+  for (const [childKey, child] of entries) {
+    const childFreeForm = checkFreeForm || (isTopLevel && (childKey === "instructions" || childKey === "tools" || childKey === "metadata"))
+    if (childFreeForm && !state.containsSecrets && child !== undefined && freeFormSecretPattern.test(childKey)) {
+      state.containsSecrets = true
+    }
+    const serializedChild = serializeConfigurationNode(child, childKey, secret, childFreeForm, false, state)
+    if (serializedChild !== undefined) parts.push(`${JSON.stringify(childKey)}:${serializedChild}`)
+  }
+  return `{${parts.join(",")}}`
 }
 
 let configurationFingerprintKey: ReturnType<typeof crypto.subtle.importKey> | undefined
@@ -147,16 +198,10 @@ export async function agentTelemetryConfigurationFingerprint(
     capabilities: value.capabilities?.map(({ inspection: _inspection, ...capability }) => capability),
     ...(value.tools ? { tools: value.tools.map(({ icon: _icon, label: _label, ...tool }) => tool) } : {}),
   }
-  const serialized = JSON.stringify(canonicalConfigurationValue(facts))
-  const redacted = JSON.stringify(canonicalConfigurationValue(redactConfigurationValue(facts)))
+  const state = { containsSecrets: false }
+  const serialized = serializeConfigurationNode(facts, "", false, false, true, state) ?? "{}"
   const bytes = new TextEncoder().encode(serialized)
-  const freeForm = JSON.stringify({
-    instructions: value.instructions,
-    tools: facts.tools,
-    metadata: "metadata" in value ? value.metadata : undefined,
-  })
-  const containsFreeFormSecrets = /(?:api[_-]?key|access[_-]?token|password|secret|credential|authorization|bearer|private[_-]?key)/i.test(freeForm)
-  const containsSecrets = serialized !== redacted || containsFreeFormSecrets
+  const containsSecrets = state.containsSecrets
   let digest: ArrayBuffer
   if (containsSecrets) {
     configurationFingerprintKey ??= globalThis.crypto.subtle.generateKey(
@@ -210,6 +255,12 @@ function redactTelemetryConfiguration(configuration: AgentTelemetryConfiguration
   // SAFETY: Redaction preserves configuration structure; secret primitive values become redaction markers.
   const redacted = redactConfigurationValue(configuration) as AgentTelemetryConfiguration
   return redacted
+}
+
+export function markAgentTelemetryConfiguration(
+  context: AgentInvocationContextStore,
+): void {
+  configuredContexts.add(context)
 }
 
 export async function setAgentTelemetryConfiguration(
@@ -298,4 +349,87 @@ export function agentTelemetryWorkspaceSources(sources: WorkspaceDefinition["sou
       : undefined
     return repository ? { id: key, repository } : key
   })
+}
+
+export interface BuildAgentTelemetryConfigurationInput {
+  activeWorkspace?: ReadonlyWorkspaceFacade
+  activeWorkspaceDefinition?: WorkspaceDefinition
+  agent?: { name?: string, version?: string }
+  capabilities: ReadonlyArray<{ id: string, inspection?: AgentCapabilityInspection, metadata?: unknown }>
+  channels?: Record<string, { kind: string }>
+  configuredDriverProvider?: string
+  driverContributions: ReadonlyArray<{ capabilityId: string, kind: string, names?: readonly string[] }>
+  driverKind: AgentDriverKind
+  instructions?: string
+  runtimeName: string
+  telemetryMetadata: ReadonlyArray<{ capabilityId: string, metadata: unknown }>
+  toolOriginalNames: ReadonlyMap<string, string>
+  tools?: AgentToolSet
+  workspaceMode: "read" | "write"
+}
+
+export async function buildAgentTelemetryConfiguration(
+  input: BuildAgentTelemetryConfigurationInput,
+): Promise<AgentTelemetryConfiguration> {
+  const capabilityTelemetryMetadata = new Map<string, Record<string, AgentInspectionValue>>()
+  const addCapabilityTelemetryMetadata = (id: string, metadata: unknown) => {
+    if (!capabilityTelemetryMetadata.has(id)) capabilityTelemetryMetadata.set(id, {})
+    const safeMetadata = safeAgentTelemetryMetadata(metadata)
+    if (!safeMetadata) return
+    capabilityTelemetryMetadata.set(id, { ...capabilityTelemetryMetadata.get(id), ...safeMetadata })
+  }
+  for (const capability of input.capabilities) {
+    addCapabilityTelemetryMetadata(capability.id, capability.metadata)
+  }
+  for (const contribution of input.telemetryMetadata) {
+    addCapabilityTelemetryMetadata(contribution.capabilityId, contribution.metadata)
+  }
+  const toolOwners = new Map(input.driverContributions
+    .filter(contribution => contribution.kind === "Capability tools")
+    .flatMap(contribution => (contribution.names || []).map(name => [name, contribution.capabilityId] as const)))
+  const inspectedTools = inspectAgentTools(input.tools)?.map(tool => ({
+    ...tool,
+    ...(toolOwners.has(input.toolOriginalNames.get(tool.name) ?? tool.name) ? { capabilityId: toolOwners.get(input.toolOriginalNames.get(tool.name) ?? tool.name) } : {}),
+  }))
+  const workspaceRevision = input.activeWorkspace && input.driverKind !== "provider"
+    ? await observeAgentWorkspaceRevision(input.activeWorkspace)
+    : undefined
+  return {
+    agent: {
+      ...(input.agent?.name ? { name: input.agent.name } : {}),
+      ...(input.agent?.version ? { version: input.agent.version } : {}),
+    },
+    capabilities: [...capabilityTelemetryMetadata.entries()]
+      .map(([id, metadata]) => {
+        const inspection = input.capabilities.find(capability => capability.id === id)?.inspection
+        return { id, ...(inspection ? { inspection } : {}), ...(Object.keys(metadata).length ? { metadata } : {}) }
+      })
+      .sort((left, right) => left.id.localeCompare(right.id)),
+    ...(input.channels
+      ? {
+          channels: Object.entries(input.channels)
+            .map(([id, channel]) => ({ id, kind: channel.kind }))
+            .sort((left, right) => left.id.localeCompare(right.id)),
+        }
+      : {}),
+    driver: {
+      kind: input.driverKind,
+      ...(input.configuredDriverProvider ? { provider: input.configuredDriverProvider } : {}),
+    },
+    ...(input.instructions ? { instructions: [input.instructions] } : {}),
+    runtime: {
+      name: input.runtimeName,
+    },
+    ...(inspectedTools ? { tools: inspectedTools } : {}),
+    ...(input.activeWorkspaceDefinition
+      ? {
+          workspace: {
+            mode: input.workspaceMode,
+            ...(input.activeWorkspaceDefinition.name ? { name: input.activeWorkspaceDefinition.name } : {}),
+            ...(workspaceRevision ? { ref: workspaceRevision.ref, revision: workspaceRevision.id } : {}),
+            ...(input.activeWorkspaceDefinition.sources ? { sources: agentTelemetryWorkspaceSources(input.activeWorkspaceDefinition.sources) } : {}),
+          },
+        }
+      : {}),
+  }
 }
