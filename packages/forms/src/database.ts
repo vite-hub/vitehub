@@ -42,6 +42,7 @@ export const formSubmissions = sqliteTable("vitehub_form_submissions", {
   index("vitehub_form_submissions_created").on(table.createdAt, table.id),
   index("vitehub_form_submissions_form").on(table.form, table.createdAt, table.id),
   index("vitehub_form_submissions_status").on(table.status, table.createdAt, table.id),
+  index("vitehub_form_submissions_form_status").on(table.form, table.status, table.createdAt, table.id),
 ])
 
 /** The same table for a Postgres Database. Times are `bigint` columns that read as numbers. */
@@ -59,6 +60,7 @@ export const formSubmissionsPostgres = pgTable("vitehub_form_submissions", {
   pgIndex("vitehub_form_submissions_created").on(table.createdAt, table.id),
   pgIndex("vitehub_form_submissions_form").on(table.form, table.createdAt, table.id),
   pgIndex("vitehub_form_submissions_status").on(table.status, table.createdAt, table.id),
+  pgIndex("vitehub_form_submissions_form_status").on(table.form, table.status, table.createdAt, table.id),
 ])
 
 /** The tables of Forms, for `defineDatabase({ schema })` or a Database contribution. */
@@ -75,6 +77,7 @@ export const formsTables: readonly string[] = [
   "CREATE INDEX IF NOT EXISTS `vitehub_form_submissions_created` ON `vitehub_form_submissions` (`created_at`,`id`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_form_submissions_form` ON `vitehub_form_submissions` (`form`,`created_at`,`id`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_form_submissions_status` ON `vitehub_form_submissions` (`status`,`created_at`,`id`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_form_submissions_form_status` ON `vitehub_form_submissions` (`form`,`status`,`created_at`,`id`)",
 ]
 
 /** The tables of `formsPostgresSchema` as Postgres statements that are safe to run on every start. */
@@ -83,6 +86,7 @@ export const formsPostgresTables: readonly string[] = [
   "CREATE INDEX IF NOT EXISTS \"vitehub_form_submissions_created\" ON \"vitehub_form_submissions\" (\"created_at\",\"id\")",
   "CREATE INDEX IF NOT EXISTS \"vitehub_form_submissions_form\" ON \"vitehub_form_submissions\" (\"form\",\"created_at\",\"id\")",
   "CREATE INDEX IF NOT EXISTS \"vitehub_form_submissions_status\" ON \"vitehub_form_submissions\" (\"status\",\"created_at\",\"id\")",
+  "CREATE INDEX IF NOT EXISTS \"vitehub_form_submissions_form_status\" ON \"vitehub_form_submissions\" (\"form\",\"status\",\"created_at\",\"id\")",
 ]
 
 type FormsSqliteDatabase = SQLiteAsyncDatabase<"async", unknown, AnyRelations>
