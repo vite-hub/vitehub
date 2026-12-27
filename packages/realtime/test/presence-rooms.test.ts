@@ -274,9 +274,11 @@ describe("rooms of a definition without a document", () => {
     expect(await useRealtime("docs").room("counted", { user: "ada" }).connections()).toEqual([undefined, 1])
   })
 
-  it.each([true, false])("rescans only after an untagged CrossWS open (tagged: %s)", async (tagged) => {
+  it.each(["tagged", "untagged", "changed room"])("handles CrossWS hook resolution on open (%s)", async (scenario) => {
+    const tagged = scenario !== "untagged"
+    let user = "ada"
     const getWebSockets = vi.fn((_tag?: string) => [] as ReturnType<typeof hibernatedSocket>[])
-    const durable = createDurableServer({ ...presenceDefinition(), scope: "user", awareness: false }, {
+    const durable = createDurableServer({ ...userPresenceDefinition({ awareness: false }), identify: () => ({ id: user }) }, {
       context: { getWebSockets, getTags: () => [] },
     })
     const count = () => durable.run(() => useRealtime("docs").room("page", { user: "ada" }).connections())
@@ -293,9 +295,17 @@ describe("rooms of a definition without a document", () => {
     hooks.upgrade(request)
     expect(pending.has(request)).toBe(true)
     if (tagged) pending.delete(request)
+    if (scenario === "changed room") user = "grace"
     const opened = await resolve()
     expect(pending.has(request)).toBe(!tagged)
-    opened.open({ request, id: "live", subscribe: vi.fn(), send: vi.fn(), close: vi.fn() })
+    const peer = { request, id: "live", subscribe: vi.fn(), send: vi.fn(), close: vi.fn() }
+    opened.open(peer)
+    if (scenario === "changed room") {
+      expect(peer.close).toHaveBeenCalledWith(1013, expect.any(String))
+      expect(peer.subscribe).not.toHaveBeenCalled()
+      return
+    }
+    expect(peer.subscribe).toHaveBeenCalled()
     expect(pending.has(request)).toBe(false)
     await count()
     expect(getWebSockets.mock.calls.some(args => args.length === 0)).toBe(!tagged)

@@ -1723,6 +1723,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
 
   const pendingRequests = new Map<string, { peer: string, settle: (result: RealtimeRoomRequestResult) => void }>()
   const peerSeen = new Map<string, number>()
+  const upgradeRooms = new WeakMap<object, string>()
 
   const { connectedUsers, durableTargets, invalidateSocketScan, requestTargets } = createRoomTargets(openRooms, peerSeen)
 
@@ -2116,12 +2117,21 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
 
     return {
       upgrade(upgradeRequest) {
+        upgradeRooms.set(upgradeRequest, room.key)
         pendingDurableSocketTags().set(
           upgradeRequest,
           durableTagsForRoom(room.key, request.scope !== undefined ? { definitionName: request.definitionName, documentId: request.documentId } : undefined),
         )
       },
       open(peer) {
+        const upgradeRoom = upgradeRooms.get(peer.request)
+        upgradeRooms.delete(peer.request)
+        if (upgradeRoom !== undefined && upgradeRoom !== room.key) {
+          pendingDurableSocketTags().delete(peer.request)
+          peer.close(1013, "The realtime room changed. Connect again.")
+          releaseRoom(room)
+          return
+        }
         if (openRooms.get(room.key) !== room) {
           peer.close(1013, "The realtime room closed. Connect again.")
           return
