@@ -165,9 +165,12 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         if ((results[0]?.length ?? 0) === 0) {
           return contention.length > 0 ? { contentionApplied: true, lock: null, values: [] } : { lock: null, values: [] }
         }
-        return {
-          lock: { expiresAt, threadId, token },
-          values: this.mapCacheReadResults(keys, results.slice(1 + mutations.length + contention.length)),
+        const lock = { expiresAt, threadId, token }
+        try {
+          return { lock, values: this.mapCacheReadResults(keys, results.slice(1 + mutations.length + contention.length)) }
+        } catch (error) {
+          await this.releaseLock(lock).catch(() => undefined)
+          throw error
         }
       }
       return await this.transaction(async (tx) => {

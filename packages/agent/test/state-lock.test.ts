@@ -171,6 +171,10 @@ describe("atomic State cache lease mutations", () => {
       expect(staleRelease).toEqual({ committed: false, values: ["second"] })
       await expect(state.extendLock(takeover.lock!, 60_000)).resolves.toBe(true)
       await state.releaseLock(takeover.lock!)
+
+      await inner.execute("UPDATE vitehub_agent_state_cache SET value = '{' WHERE key = 'owner'")
+      await expect(acquireLockWith(atomic, "decode", 60_000, [], ["owner"])).rejects.toBeInstanceOf(SyntaxError)
+      await expect(state.acquireLock("decode", 60_000)).resolves.toMatchObject({ threadId: "decode" })
     } finally {
       await state.disconnect()
       inner.close()

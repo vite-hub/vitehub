@@ -545,7 +545,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
           await mapWithLimit([...deduped.values()], kvBatchConcurrency, async (entry) => {
             await writeItem(entry.key, entry.value, entry.options, false)
           })
-        })
+        }, "single")
       }
     },
     removeItem: locked(async (key, operationOptions) => {
