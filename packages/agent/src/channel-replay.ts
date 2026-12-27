@@ -238,6 +238,35 @@ async function mapInBatches<T, R>(items: readonly T[], run: (item: T, index: num
   return results
 }
 
+type ChannelPrecheck = { error?: string, existing?: AgentInvocationSummary | undefined }
+
+async function precheckChannelKeys<TRuntimeConfig extends AgentRuntimeConfig>(
+  run: ChannelItemRun<TRuntimeConfig>,
+  keys: readonly string[],
+): Promise<Map<string, ChannelPrecheck>> {
+  const { invocations } = run
+  if (run.force || !invocations || !keys.length) return new Map()
+  const entries = await Promise.all([...new Set(keys)].map(async (key) => {
+    const stableId = channelMessageRunId(run.channel, key, run)
+    return { invocationId: await agentInvocationId(stableId, run.agentName), key }
+  }))
+  if (typeof invocations.getSummaries === "function") {
+    const summaries = await Promise.resolve().then(() => invocations.getSummaries(entries.map(entry => entry.invocationId))).catch(() => undefined)
+    if (summaries) {
+      const byId = new Map(summaries.map(summary => [summary.id, summary]))
+      return new Map(entries.map(({ invocationId, key }) => [key, { existing: byId.get(invocationId) }]))
+    }
+  }
+  return new Map<string, ChannelPrecheck>(await mapInBatches(entries, async ({ invocationId, key }) => {
+    try {
+      return [key, { existing: await invocations.getSummary(invocationId) }] as const
+    }
+    catch (error) {
+      return [key, { error: agentErrorMessage(error) }] as const
+    }
+  }))
+}
+
 function isSkippableExistingInvocation(
   existing: AgentInvocationSummary | undefined,
   retryFailure?: (error: unknown) => boolean,
@@ -410,27 +439,21 @@ export async function replayChannel<TRuntimeConfig extends AgentRuntimeConfig = 
         }
         if (idPage.nextCursor) seenCursors.add(idPage.nextCursor)
         const pageIds = itemKeys.slice(0, Number.isFinite(remaining) ? remaining : undefined)
-        const checked = await mapInBatches(pageIds, async (id) => {
-          const stableId = channelMessageRunId(channel, id, replay)
-          try {
-            const existing = await invocations!.getSummary(await agentInvocationId(stableId, agentName))
-            return { existing, id, ok: true as const, stableId }
-          }
-          catch (error) {
-            return { error: agentErrorMessage(error), id, ok: false as const, stableId }
-          }
-        })
+        const prechecked = await precheckChannelKeys(replay, pageIds)
         const slots: (ReplayChannelItem | undefined)[] = Array.from({ length: pageIds.length })
         const toFetch: { existing: AgentInvocationSummary | undefined, id: string, index: number }[] = []
-        for (const [index, entry] of checked.entries()) {
-          if (!entry.ok) {
-            slots[index] = { error: entry.error, id: entry.stableId, key: entry.id, status: "failed" }
+        for (const [index, id] of pageIds.entries()) {
+          const stableId = channelMessageRunId(channel, id, replay)
+          const { error, existing } = prechecked.get(id) ?? {}
+          if (error !== undefined) {
+            slots[index] = { error, id: stableId, key: id, status: "failed" }
+            continue
           }
-          else if (isSkippableExistingInvocation(entry.existing)) {
-            slots[index] = { id: entry.stableId, invocationStatus: entry.existing.status, key: entry.id, reason: "existing", status: "skipped" }
+          if (isSkippableExistingInvocation(existing)) {
+            slots[index] = { id: stableId, invocationStatus: existing.status, key: id, reason: "existing", status: "skipped" }
           }
           else {
-            toFetch.push({ existing: entry.existing, id: entry.id, index })
+            toFetch.push({ existing, id, index })
           }
         }
         if (toFetch.length) {
@@ -475,7 +498,21 @@ export async function replayChannel<TRuntimeConfig extends AgentRuntimeConfig = 
       }
       if (page.nextCursor) seenCursors.add(page.nextCursor)
       const pageItems = page.items.slice(0, Number.isFinite(remaining) ? remaining : undefined)
-      const replayedItems = await mapInBatches(pageItems, async (item, index) => await runChannelItem(replay, itemKeys[index]!, item))
+      const pageKeys = itemKeys.slice(0, pageItems.length)
+      const prechecked = pageKeys.length > 1 ? await precheckChannelKeys(replay, pageKeys) : undefined
+      const seenPageKeys = new Set<string>()
+      const replayedItems = await mapInBatches(pageItems, async (item, index) => {
+        const key = pageKeys[index]!
+        const check = prechecked?.get(key)
+        if (check?.error !== undefined) return { error: check.error, id: channelMessageRunId(channel, key, replay), key, status: "failed" } as const
+        const firstSeen = !seenPageKeys.has(key)
+        seenPageKeys.add(key)
+        const existing = check?.existing
+        const hint = check && (firstSeen || isSkippableExistingInvocation(existing))
+          ? { existing }
+          : undefined
+        return await runChannelItem(replay, key, item, hint)
+      })
       for (const replayed of replayedItems) recordReplayed(replayed)
       if (!page.nextCursor || !page.items.length) break
       cursor = page.nextCursor
@@ -530,7 +567,20 @@ export async function dispatchChannelItems<TRuntimeConfig extends AgentRuntimeCo
   }
   const result: ReplayChannelResult = { failed: 0, items: [], nextCursor: null, processed: 0, skipped: 0 }
   const keys = items.map(item => assertItemKey(item.key, channel, "dispatch key"))
-  const replayedItems = await mapInBatches(items, async (item, index) => await runChannelItem(run, keys[index]!, item.input))
+  const prechecked = keys.length > 1 ? await precheckChannelKeys(run, keys) : undefined
+  const seenKeys = new Set<string>()
+  const replayedItems = await mapInBatches(items, async (item, index) => {
+    const key = keys[index]!
+    const check = prechecked?.get(key)
+    if (check?.error !== undefined) return { error: check.error, id: channelMessageRunId(channel, key, run), key, status: "failed" } as const
+    const firstSeen = !seenKeys.has(key)
+    seenKeys.add(key)
+    const existing = check?.existing
+    const hint = check && (firstSeen || isSkippableExistingInvocation(existing, run.retryFailure))
+      ? { existing }
+      : undefined
+    return await runChannelItem(run, key, item.input, hint)
+  })
   for (const replayed of replayedItems) {
     result.items.push(replayed)
     if (replayed.status === "failed") result.failed += 1

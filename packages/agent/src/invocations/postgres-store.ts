@@ -2,7 +2,7 @@ import { invariantError } from "@vite-hub/internal/invariant"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { utf8ByteLength } from "../internal/invocation-observation-bytes.ts"
-import { applyAgentInvocationStoreUpdate, terminalStatus } from "../invocations.ts"
+import { applyAgentInvocationStoreUpdateWithBudget, serializedObservationsByteLength, terminalStatus } from "../invocations.ts"
 import { summaryUsageFields } from "../usage.ts"
 import { fetchByIds } from "./batch-ids.ts"
 import { d1AgentInvocationRetention } from "./d1-retention.ts"
@@ -14,7 +14,7 @@ import { searchableAgentInvocationText } from "./search.ts"
 import { sqlTrimWhitespace } from "./sql-whitespace.ts"
 import { parseStoredAgentInvocationRecord, parseStoredAgentInvocationSummary, serializeStoredAgentInvocation, storedRecord } from "./stored-record.ts"
 
-import type { AgentInvocationRecord, AgentInvocationStore, AgentInvocationSummary } from "../invocations.ts"
+import type { AgentInvocationObservationBudgetState, AgentInvocationRecord, AgentInvocationStore, AgentInvocationSummary } from "../invocations.ts"
 import type { AgentRetentionPolicy } from "../retention.ts"
 import type { ObservationRow } from "./observation-rows.ts"
 import type { TraceEventLogEntry } from "@vite-hub/runtime"
@@ -51,16 +51,45 @@ const maxCachedObservationBytes = 32 * 1024 * 1024
 interface CachedActiveInvocation {
   bytes: number
   client: WeakRef<AgentInvocationPostgresClient>
+  maxPosition: number
   observationBytes: number
   revision: number
   tableId: string
   id: string
   rawRecord: string
-  rows: readonly PostgresRow[]
+  rows: ObservationRow[]
+}
+
+function isolatedUpdateResult(record: AgentInvocationRecord): AgentInvocationRecord {
+  let observations: AgentInvocationRecord["observations"] | undefined
+  return {
+    ...record,
+    get observations() {
+      return observations ??= structuredClone(record.observations)
+    },
+    set observations(value) {
+      observations = value
+    },
+  }
 }
 
 function serialize(value: unknown): string {
-  return JSON.stringify(value, (_key, item: unknown) => typeof item === "bigint" ? String(item) : item)
+  try {
+    return JSON.stringify(value)
+  }
+  catch {
+    return JSON.stringify(value, (_key, item: unknown) => typeof item === "bigint" ? String(item) : item)
+  }
+}
+
+function serializeInvocation(input: Omit<AgentInvocationSummary, "cursor">): string {
+  if (input.error !== undefined) return serializeStoredAgentInvocation(input)
+  try {
+    return JSON.stringify(input)
+  }
+  catch {
+    return serializeStoredAgentInvocation(input)
+  }
 }
 
 function plainText(value: string): string {
@@ -85,7 +114,7 @@ function triggeredBy(record: Omit<AgentInvocationRecord, "cursor">): string | nu
 
 function summaryText(record: Omit<AgentInvocationRecord, "cursor">): string {
   const { observations: _observations, ...summary } = record
-  return serializeStoredAgentInvocation({ ...summary, ...summaryUsageFields(record) })
+  return serializeInvocation({ ...summary, ...summaryUsageFields(record) })
 }
 
 function recordValues(record: Omit<AgentInvocationRecord, "cursor">, recordRow: Omit<AgentInvocationRecord, "cursor"> = record): PostgresValue[] {
@@ -98,7 +127,7 @@ function recordValues(record: Omit<AgentInvocationRecord, "cursor">, recordRow: 
     JSON.stringify(capabilityIds(record)),
     triggeredBy(record),
     record.updatedAt,
-    serializeStoredAgentInvocation(recordRow),
+    serializeInvocation(recordRow),
   ]
 }
 
@@ -195,20 +224,23 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     }
     return ids
   }
-  const insertObservations = async (sql: AgentInvocationPostgresQuery, sequence: string, observations: readonly TraceEventLogEntry[]) => {
-    const rows: PostgresRow[] = []
-    let bytes = 0
+  const insertObservations = async (
+    sql: AgentInvocationPostgresQuery,
+    sequence: string,
+    observations: readonly TraceEventLogEntry[],
+    serializedMap?: ReadonlyMap<TraceEventLogEntry, string>,
+  ) => {
+    const positions: number[] = []
     for (let start = 0; start < observations.length; start += observationInsertChunkSize) {
       const chunk = observations.slice(start, start + observationInsertChunkSize)
-      const serialized = chunk.map(serialize)
-      for (const text of serialized) bytes += utf8ByteLength(text)
+      const serialized = chunk.map(observation => serializedMap?.get(observation) ?? serialize(observation))
       const inserted = await sql.unsafe(
         `INSERT INTO ${observationTable} (invocation_sequence, name, observation) VALUES ${chunk.map((_, index) => `($1::bigint, $${index * 2 + 2}, $${index * 2 + 3})`).join(", ")} RETURNING position::text AS position`,
         [sequence, ...chunk.flatMap((observation, index) => [plainText(observation.name), serialized[index]!])],
       )
-      for (const [index, row] of inserted.entries()) rows.push({ observation: serialized[index], position: row.position })
+      for (const row of inserted) positions.push(Number(row.position))
     }
-    return { bytes, rows }
+    return { positions }
   }
   const activeObservations = new Map<string, CachedActiveInvocation>()
   let cachedObservationBytes = 0
@@ -352,7 +384,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     },
     async claim(id, claimId, leaseMs, claimOptions) {
       if (!Number.isSafeInteger(leaseMs) || leaseMs < 1) throw agentDiagnostics.AGENT_R0916({ message: "[vitehub] Postgres Agent Invocation leaseMs must be a positive safe integer." })
-      if (new TextEncoder().encode(claimId).byteLength > 512) throw agentDiagnostics.AGENT_R0917({ message: "[vitehub] Postgres Agent Invocation claimId must be at most 512 UTF-8 bytes." })
+      if (utf8ByteLength(claimId) > 512) throw agentDiagnostics.AGENT_R0917({ message: "[vitehub] Postgres Agent Invocation claimId must be at most 512 UTF-8 bytes." })
       if (claimOptions?.expectedCursor !== undefined && !/^[1-9]\d{0,15}$/.test(claimOptions.expectedCursor)) return false
       const sql = await client()
       const expectedClaimIds = claimOptions?.expectedClaimIds === undefined ? null : JSON.stringify(claimOptions.expectedClaimIds)
@@ -416,19 +448,27 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
           && cached.revision === revision
           && cached.rawRecord === row.record
           && cached.rows.length === observationCount
-          && Number(cached.rows.at(-1)?.position ?? 0) === observationMaxPosition
-        const raw = cacheHit
+          && cached.maxPosition === observationMaxPosition
+        const rows = cacheHit
           ? cached.rows
           : observationCount === 0 && revision === 0
             ? []
-            : await transaction.unsafe(
+            : observationRows(await transaction.unsafe(
                 `SELECT o.position::text AS position, o.observation FROM ${observationTable} o WHERE o.invocation_sequence = $1::bigint ORDER BY o.position`,
                 [sequence],
-              )
-        const storedBytes = cacheHit ? cached.observationBytes : raw.reduce((bytes, item) => bytes + utf8ByteLength(String(item.observation)), 0)
-        const rows = observationRows(raw)
+              ))
         const record = rows.length ? { ...stored, observations: [...stored.observations, ...rows.map(item => item.observation)] } : stored
-        const updated = applyAgentInvocationStoreUpdate(record, input)
+        const serializedAdded = new Map<TraceEventLogEntry, string>()
+        const mayBecomeTerminal = terminalStatus(input.status ?? record.status) || input.cancelRequestedAt !== undefined
+        const budgetState: AgentInvocationObservationBudgetState = {
+          bytes: cacheHit
+            ? cached.observationBytes
+            : mayBecomeTerminal
+              ? undefined
+              : serializedObservationsByteLength(record.observations),
+          serialized: serializedAdded,
+        }
+        const updated = applyAgentInvocationStoreUpdateWithBudget(record, input, budgetState)
         if (updated === record) return record
         remembered.sequence = sequence
         const next = storedRecord(updated)
@@ -453,7 +493,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
           await transaction.unsafe(`DELETE FROM ${observationTable} WHERE invocation_sequence = $1::bigint`, [sequence])
         }
         const added = ended ? [] : changes ? changes.added : updated.observations
-        const inserted = await insertObservations(transaction, sequence, added)
+        const inserted = await insertObservations(transaction, sequence, added, serializedAdded)
         if (ended && withSteps.has(sql)) await transaction.unsafe(`DELETE FROM ${stepTable} WHERE invocation_sequence = $1::bigint`, [sequence])
         if (ended) {
           const now = Date.now()
@@ -461,18 +501,25 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
           await prune(transaction, count, ageDue, now)
           if (ageDue) remembered.agePrunedAt = now
         }
-        if (!ended && !changes?.removed.length && inserted.rows.length === added.length) {
+        if (!ended && changes !== undefined && budgetState.bytes !== undefined && inserted.positions.length === added.length) {
           const rawRecord = String(values.at(-1))
-          const observationBytes = (changes ? storedBytes : 0) + inserted.bytes
+          const removedSet = changes.removed.length ? new Set(changes.removed) : undefined
+          const nextRows = removedSet ? rows.filter(item => !removedSet.has(item.position)) : rows.slice()
+          for (let index = 0; index < added.length; index++) {
+            const addedObservation = added[index]!
+            const observation = parsedObservation(serializedAdded.get(addedObservation) ?? serialize(addedObservation))!
+            nextRows.push({ observation, position: inserted.positions[index]! })
+          }
           remembered.entry = {
-            bytes: observationBytes + utf8ByteLength(rawRecord),
+            bytes: budgetState.bytes + utf8ByteLength(rawRecord),
             client: new WeakRef(sql),
             id,
-            observationBytes,
+            maxPosition: nextRows.length ? nextRows.at(-1)!.position : 0,
+            observationBytes: budgetState.bytes,
             rawRecord,
             revision: revision + 1,
             tableId: String(row.table_id),
-            rows: [...(changes ? raw : []), ...inserted.rows],
+            rows: nextRows,
           }
         }
         return updated
@@ -482,7 +529,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
         if (remembered.entry) rememberActiveInvocation(remembered.sequence, remembered.entry)
         else forgetActiveInvocation(remembered.sequence)
       }
-      return result
+      return result && isolatedUpdateResult(result)
     },
     async putStep(id, claimId, step) {
       const sql = await client()

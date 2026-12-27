@@ -21,12 +21,17 @@ export function isSealUseCount(value: unknown): value is SealUseCount {
 }
 
 const table = "vitehub_env_seal_uses"
+const sweepIntervalMs = 60_000
+const sweepBatchSize = 500
 interface SealUsesRunner {
   readonly postgres: boolean
   readonly query: (statement: string) => Promise<unknown[]>
   readonly batch: (statements: readonly string[]) => Promise<unknown[][] | undefined>
 }
 const ready = new WeakMap<SealUsesDatabase, Promise<SealUsesRunner>>()
+
+const sweptAt = new WeakMap<SealUsesDatabase, number>()
+const sweeping = new WeakSet<SealUsesDatabase>()
 
 function checkId(id: string): string {
   invariant(/^[\da-f]{32}$/.test(id), "a seal id must be 32 lowercase hex characters")
@@ -90,9 +95,10 @@ function initialize(db: SealUsesDatabase): Promise<SealUsesRunner> {
     promise = (async () => {
       const runner = runnerOf(db)
       const createTable = `CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY, uses BIGINT NOT NULL, expires_at BIGINT)`
-      const createIndex = `CREATE INDEX IF NOT EXISTS ${table}_expires_at ON ${table} (expires_at)`
+      const createIndex = `CREATE INDEX IF NOT EXISTS ${table}_expires ON ${table} (expires_at) WHERE expires_at IS NOT NULL`
+      const dropIndex = `DROP INDEX IF EXISTS ${table}_expires_at`
       if (!runner.postgres) {
-        const batched = await runner.batch([createTable, createIndex]).catch(async () => await runner.batch([createTable, createIndex]))
+        const batched = await runner.batch([createTable, createIndex, dropIndex]).catch(async () => await runner.batch([createTable, createIndex, dropIndex]))
         if (batched !== undefined) return runner
       }
       const define = async (statement: string) => {
@@ -100,6 +106,7 @@ function initialize(db: SealUsesDatabase): Promise<SealUsesRunner> {
       }
       await define(createTable)
       await define(createIndex)
+      await define(dropIndex)
       return runner
     })()
     promise.catch(() => ready.delete(db))
@@ -111,15 +118,44 @@ function initialize(db: SealUsesDatabase): Promise<SealUsesRunner> {
 /** Keeps `uses` for a new id. The row holds no part of the value. */
 export async function createSealUses(db: SealUsesDatabase, id: string, uses: SealUseCount, expiresAt: number | undefined): Promise<void> {
   const runner = await initialize(db)
-  const del = `DELETE FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${Date.now()}`
   const ins = `INSERT INTO ${table} (id, uses, expires_at) VALUES ('${checkId(id)}', ${uses}, ${expiresAt === undefined ? "NULL" : Math.ceil(expiresAt)})`
-  if (runner.postgres) {
-    await runner.query(`WITH expired AS (${del}) ${ins}`)
+  const now = Date.now()
+  const last = sweptAt.get(db)
+  if (sweeping.has(db) || (last !== undefined && now >= last && now - last < sweepIntervalMs)) {
+    await runner.query(ins)
     return
   }
-  if ((await runner.batch([del, ins])) !== undefined) return
-  await runner.query(del)
-  await runner.query(ins)
+  sweeping.add(db)
+  sweptAt.set(db, now)
+  try {
+    const statement = runner.postgres
+      ? `DELETE FROM ${table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${now} ORDER BY expires_at LIMIT ${sweepBatchSize} FOR UPDATE SKIP LOCKED))`
+      : `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${now} ORDER BY expires_at LIMIT ${sweepBatchSize})`
+    const del = `${statement} RETURNING 1 AS swept`
+    let deleted: unknown[]
+    if (runner.postgres) {
+      deleted = await runner.query(`WITH expired AS (${del}), created AS (${ins}) SELECT * FROM expired`)
+    }
+    else {
+      const results = await runner.batch([del, ins])
+      if (results) deleted = results[0] ?? []
+      else {
+        deleted = await runner.query(del)
+        await runner.query(ins)
+      }
+    }
+    if (deleted.length === sweepBatchSize) sweptAt.delete(db)
+  }
+  catch (error) {
+    if (sweptAt.get(db) === now) {
+      if (last === undefined) sweptAt.delete(db)
+      else sweptAt.set(db, last)
+    }
+    throw error
+  }
+  finally {
+    sweeping.delete(db)
+  }
 }
 
 /** Takes one use in one statement, so of two calls on the last use, one gets it. Returns false when no use is left. */
@@ -128,11 +164,11 @@ export async function takeSealUse(db: SealUsesDatabase, id: string): Promise<boo
   const key = checkId(id)
   if (runner.postgres) {
     const rows = await runner.query(
-      `WITH locked AS (SELECT id, uses FROM ${table} WHERE id = '${key}' AND uses > 0 FOR UPDATE), decremented AS (UPDATE ${table} SET uses = uses - 1 WHERE id IN (SELECT id FROM locked WHERE uses > 1) RETURNING id), consumed AS (DELETE FROM ${table} WHERE id IN (SELECT id FROM locked WHERE uses = 1) RETURNING id) SELECT id FROM decremented UNION ALL SELECT id FROM consumed`,
+      `WITH locked AS (SELECT id, uses FROM ${table} WHERE id = '${key}' AND uses > 0 AND (expires_at IS NULL OR expires_at > ${Date.now()}) FOR UPDATE), decremented AS (UPDATE ${table} SET uses = uses - 1 WHERE id IN (SELECT id FROM locked WHERE uses > 1) RETURNING id), consumed AS (DELETE FROM ${table} WHERE id IN (SELECT id FROM locked WHERE uses = 1) RETURNING id) SELECT id FROM decremented UNION ALL SELECT id FROM consumed`,
     )
     return rows.length > 0
   }
-  const update = `UPDATE ${table} SET uses = uses - 1 WHERE id = '${key}' AND uses > 0 RETURNING uses`
+  const update = `UPDATE ${table} SET uses = uses - 1 WHERE id = '${key}' AND uses > 0 AND (expires_at IS NULL OR expires_at > ${Date.now()}) RETURNING uses`
   const cleanup = `DELETE FROM ${table} WHERE id = '${key}' AND uses <= 0`
   const batched = await runner.batch([update, cleanup])
   if (batched !== undefined) return (batched[0]?.length ?? 0) > 0

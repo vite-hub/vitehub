@@ -519,6 +519,7 @@ export interface QueueOutboxStore {
   statement: (message: QueueOutboxMessage, onCommit: (id: string) => unknown) => Promise<{ id: string, statement: object }>
   claim: (options?: { id?: string, limit?: number, now?: number }) => Promise<QueueOutboxEntry[]>
   settle: (entry: QueueOutboxEntry, options?: { error?: string, maxAttempts?: number, now?: number }) => Promise<QueueOutboxEntry["state"] | undefined>
+  settleMany?: (items: ReadonlyArray<{ entry: QueueOutboxEntry, options?: { error?: string, maxAttempts?: number, now?: number } }>) => Promise<Array<QueueOutboxEntry["state"] | undefined>>
   list: (filter?: { limit?: number, state?: QueueOutboxEntry["state"], topic?: string }) => Promise<QueueOutboxEntry[]>
   retry: (id: string) => Promise<boolean>
   prune: (before: number) => Promise<number>
