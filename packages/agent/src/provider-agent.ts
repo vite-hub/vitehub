@@ -2067,6 +2067,20 @@ function isPdf(part: AttachmentPart): boolean {
 
 const overBudgetAttachmentCodes = new Set(["AGENT_R0702", "AGENT_R0705", "AGENT_R0706", "AGENT_R0707"])
 
+const providerAttachmentConcurrency = 6
+
+async function mapProviderAttachments<T, R>(items: readonly T[], worker: (item: T) => Promise<R>): Promise<R[]> {
+  const results = Array.from<R>({ length: items.length })
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(providerAttachmentConcurrency, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++
+      results[index] = await worker(items[index]!)
+    }
+  }))
+  return results
+}
+
 async function attachmentBytes(part: AttachmentPart, maxBytes: number): Promise<Uint8Array> {
   if (typeof part.size === "number" && part.size > maxBytes) throw agentDiagnostics.AGENT_R0702({ message: `[vitehub] Provider attachment exceeds maxBytes (${maxBytes}).` })
   const data = await resolveAttachmentData(part)
@@ -2079,7 +2093,7 @@ async function attachmentBytes(part: AttachmentPart, maxBytes: number): Promise<
   if (typeof data === "string" && data.length > maxBytes * 2) throw agentDiagnostics.AGENT_R0706({ message: `[vitehub] Provider attachment exceeds maxBytes (${maxBytes}).` })
   const bytes = isAttachmentBlob(data)
     ? new Uint8Array(await data.arrayBuffer())
-    : isArrayBufferValue(data) ? new Uint8Array(data) : isUint8ArrayValue(data) ? new Uint8Array(data) : attachmentStringBytes(data, part.mediaType)
+    : isArrayBufferValue(data) ? new Uint8Array(data) : isUint8ArrayValue(data) ? data : attachmentStringBytes(data, part.mediaType)
   if (bytes.byteLength > maxBytes) throw agentDiagnostics.AGENT_R0707({ message: `[vitehub] Provider attachment exceeds maxBytes (${maxBytes}).` })
   return bytes
 }
@@ -2103,31 +2117,60 @@ async function prepareAttachments(runtime: Session, context: AgentAdapterRunCont
     else history.push(part)
   }
   if (!current.length && !history.length) return { report }
-  let remaining = maxBytes
-  const resolved = new Map<AttachmentPart, Uint8Array>()
   for (const part of current) {
     if (part.type !== "image" && !(provider === "claude-code" && isPdf(part))) throw agentDiagnostics.AGENT_R0708({ message: "[vitehub] Provider Agent Drivers support image attachments only. Claude Code also supports PDF files." })
-    const bytes = await attachmentBytes(part, remaining)
-    remaining -= bytes.byteLength
-    resolved.set(part, bytes)
   }
-  for (const part of history) {
-    if (remaining <= 0) {
-      report.skipped.push({ ...entry(part, "history"), reason: "byte-budget" })
-      continue
+  let remaining = maxBytes
+  const resolved = new Map<AttachmentPart, Uint8Array>()
+  const currentSettled = await mapProviderAttachments(current, async part => {
+    try { return { bytes: await attachmentBytes(part, maxBytes), ok: true as const } }
+    catch (error) { return { error, ok: false as const } }
+  })
+  for (let index = 0; index < current.length; index++) {
+    const part = current[index]!
+    const item = currentSettled[index]!
+    if (typeof part.size === "number" && part.size > remaining) {
+      throw agentDiagnostics.AGENT_R0702({ message: `[vitehub] Provider attachment exceeds maxBytes (${remaining}).` })
     }
-    try {
-      const bytes = await attachmentBytes(part, remaining)
-      remaining -= bytes.byteLength
-      resolved.set(part, bytes)
-    } catch (error) {
-      const code = isRuntimeRecord(error) ? error.code : undefined
-      report.skipped.push({ ...entry(part, "history"), reason: typeof code === "string" && overBudgetAttachmentCodes.has(code) ? "byte-budget" : attachmentFetchFailure(error) })
+    if (!item.ok) throw item.error
+    if (item.bytes.byteLength > remaining) {
+      throw agentDiagnostics.AGENT_R0707({ message: `[vitehub] Provider attachment exceeds maxBytes (${remaining}).` })
+    }
+    remaining -= item.bytes.byteLength
+    resolved.set(part, item.bytes)
+  }
+  if (history.length) {
+    const historyBudget = remaining
+    const historySettled = historyBudget > 0
+      ? await mapProviderAttachments(history, async part => {
+          try { return { bytes: await attachmentBytes(part, historyBudget), ok: true as const } }
+          catch (error) { return { error, ok: false as const } }
+        })
+      : []
+    for (let index = 0; index < history.length; index++) {
+      const part = history[index]!
+      if (remaining <= 0) {
+        report.skipped.push({ ...entry(part, "history"), reason: "byte-budget" })
+        continue
+      }
+      const item = historySettled[index]!
+      if (!item.ok) {
+        const code = isRuntimeRecord(item.error) ? item.error.code : undefined
+        report.skipped.push({ ...entry(part, "history"), reason: typeof code === "string" && overBudgetAttachmentCodes.has(code) ? "byte-budget" : attachmentFetchFailure(item.error) })
+        continue
+      }
+      if (item.bytes.byteLength > remaining) {
+        report.skipped.push({ ...entry(part, "history"), reason: "byte-budget" })
+        continue
+      }
+      remaining -= item.bytes.byteLength
+      resolved.set(part, item.bytes)
     }
   }
   if (!resolved.size) return { report }
   await mkdir(runtime.attachmentsDirectory, { recursive: true })
   const attachments = []
+  const stagedWrites: Array<{ bytes: Uint8Array, filePath: string }> = []
   for (const part of [...history, ...current]) {
     const bytes = resolved.get(part)
     if (!bytes) continue
@@ -2141,7 +2184,7 @@ async function prepareAttachments(runtime: Session, context: AgentAdapterRunCont
     }
     const id = attachmentId(threadId)
     const extension = pdf ? ".pdf" : imageExtensions[mediaType] || extname(part.name || "").toLowerCase() || ".bin"
-    await writeFile(join(runtime.attachmentsDirectory, `${id}${extension}`), bytes)
+    stagedWrites.push({ bytes, filePath: join(runtime.attachmentsDirectory, `${id}${extension}`) })
     if (inline) report.sent.push(staged)
     else report.skipped.push({ ...staged, reason: "not-inline" })
     attachments.push({
@@ -2152,6 +2195,7 @@ async function prepareAttachments(runtime: Session, context: AgentAdapterRunCont
       type: pdf ? "file" as const : "image" as const,
     })
   }
+  await mapProviderAttachments(stagedWrites, ({ bytes, filePath }) => writeFile(filePath, bytes))
   return attachments.length ? { attachments, report } : { report }
 }
 

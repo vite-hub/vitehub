@@ -615,7 +615,7 @@ describe("Channel conversation operations", () => {
     expect(lines(read.messages)).toEqual(["user: first question", "assistant: reply 1", "user: second question", "assistant: reply 2"])
   })
 
-  it("keeps the original query for short and single-conversation journals", async () => {
+  it("passes the conversation filter from page 1 for short and single-conversation journals", async () => {
     const chat = await fixture({ cache: false, content: true, transcripts: false, window: 0 })
     await chat.say(1, "first")
     await chat.say(2, "second")
@@ -625,11 +625,11 @@ describe("Channel conversation operations", () => {
     const expected = ["user: first", "assistant: reply 1", "user: second", "assistant: reply 2"]
     expect(lines((await conversation()).messages)).toEqual(expected)
     expect(calls).toHaveBeenCalledTimes(1)
-    expect(calls.mock.calls[0]?.[0]?.conversation).toBeUndefined()
+    expect(calls.mock.calls[0]?.[0]?.conversation).toEqual({ origin: "telegram", threadId: "telegram:456" })
     calls.mockClear().mockImplementation(options => list({ ...options, limit: 1 }))
     expect(lines((await conversation()).messages)).toEqual(expected)
     expect(calls).toHaveBeenCalledTimes(2)
-    expect(calls.mock.calls.every(([options]) => !options?.conversation)).toBe(true)
+    expect(calls.mock.calls.every(([options]) => options?.conversation?.threadId === "telegram:456")).toBe(true)
   })
 
   it("checks each journal page even when a custom store ignores the conversation filter", async () => {

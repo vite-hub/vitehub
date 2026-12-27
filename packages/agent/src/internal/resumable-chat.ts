@@ -28,6 +28,8 @@ export interface ResumableChatProcessCompletion {
 
 interface ResumableChatProcessRun {
   abort: AbortController
+  bufferTruncated: boolean
+  bufferedBytes: number
   chunks: Uint8Array[]
   cleanup?: ReturnType<typeof setTimeout>
   done: boolean
@@ -100,6 +102,7 @@ export interface ResumableChatProcessCustody<TContext> extends ResumableChatCust
 const resumableChatDefaultTtlMs = 10 * 60 * 1000
 const resumableChatDiscoveryAttempts = 30
 const resumableChatDiscoveryIntervalMs = 100
+const resumableChatMaxBufferedBytes = 16 * 1024 * 1024
 const resumableChatCancellationReason = "Cancelled by the web chat client."
 
 function resumableChatKey(...parts: string[]): string {
@@ -180,6 +183,8 @@ function createResumableChatRun(latestKey: string, invocationKey: string): Resum
   })
   return {
     abort: new AbortController(),
+    bufferTruncated: false,
+    bufferedBytes: 0,
     chunks: [],
     done: false,
     failed: false,
@@ -247,7 +252,12 @@ export function createResumableChatProcessCustody<TContext>(
         const chunk = await run.reader!.read()
         if (chunk.done) break
         const value = chunk.value.slice()
-        run.chunks.push(value)
+        if (!run.bufferTruncated && run.bufferedBytes + value.byteLength <= resumableChatMaxBufferedBytes) {
+          run.chunks.push(value)
+          run.bufferedBytes += value.byteLength
+        } else {
+          run.bufferTruncated = true
+        }
         for (const subscriber of run.subscribers) subscriber.enqueue(value)
       }
       closeResumableChatRun(run)
