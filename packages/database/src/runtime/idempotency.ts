@@ -97,7 +97,8 @@ async function claimKey(db: IdempotencyDatabase, key: string, claim: string, now
   }
 }
 
-async function sweep(db: IdempotencyDatabase, now: number): Promise<void> {
+async function sweep(db: IdempotencyDatabase): Promise<void> {
+  const now = Date.now()
   const identity = schemaDatabase(db)
   if (sweeping.has(identity)) return
   const last = swept.get(identity)
@@ -156,7 +157,7 @@ export async function runIdempotent<T>(
   const now = Date.now()
   const claim = crypto.randomUUID()
   const row = await claimKey(db, key, claim, now, now + timeout)
-  await sweep(db, now)
+  await sweep(db)
   if (row?.claim === null) {
     // SAFETY: the stored text is the JSON of a result of `fn` for this key.
     return [undefined, (row.result === null ? undefined : JSON.parse(String(row.result))) as Awaited<T>]

@@ -277,6 +277,9 @@ describe("Cloudflare environment context", () => {
       })
       expect(nested).toBe(outer)
 
+      runWithActiveCloudflareEnv(env, clearActiveCloudflareEnv)
+      expect(getActiveCloudflareEnv()).toBe(env)
+      expect(getActiveCloudflareRequestScope()).toBe(outer)
       const different = runWithActiveCloudflareEnv(otherEnv, () => getActiveCloudflareRequestScope())
       expect(different).not.toBe(outer)
       expect(getActiveCloudflareRequestScope()).toBe(outer)

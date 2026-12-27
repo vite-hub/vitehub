@@ -316,3 +316,22 @@ describe.each(dialects)("runIdempotent() bounded sweep on %s", (_dialect, fresh)
     expect(await countRows()).toBe(199)
   })
 })
+
+it("sweeps once when a later claim finishes first", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(100_000)
+  const dialect = new PgDialect()
+  let deletes = 0
+  const db: IdempotencyDatabase = {
+    async execute(statement) {
+      const query = dialect.sqlToQuery(statement)
+      if (query.sql.startsWith("DELETE")) deletes++
+      if (query.sql.startsWith("INSERT") && query.params[0] === "slow") {
+        clock.mockReturnValue(100_001)
+        await runIdempotent(db, "fast", () => "fast")
+      }
+      return [{ claim: null, result: null }]
+    },
+  }
+  await runIdempotent(db, "slow", () => "slow")
+  expect(deletes).toBe(1)
+})
