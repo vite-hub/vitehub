@@ -1,4 +1,10 @@
+import { blobBatchSize, readBlobBatch } from "./blob-batch.ts";
 import type { GitHubConflictGit } from "./conflicts.ts";
+
+interface Comparison {
+  path: string;
+  specs: string[];
+}
 
 /** A file where a staged merge undoes part of what the base changed since the PR branched. */
 export interface GitHubBaseRevert {
@@ -25,14 +31,11 @@ export async function findGitHubBaseReverts(git: GitHubConflictGit, options: { h
   const changedByBase = new Set(names(await git("diff", "--name-only", "--no-renames", "-z", origin, options.base)));
   const candidates = names(await git("diff", "--cached", "--name-only", "--no-renames", "-z", options.base))
     .filter(path => changedByBase.has(path) && !lockfile.test(path));
-  const reverts: GitHubBaseRevert[] = [];
+  const files: Comparison[] = [];
   for (const path of candidates) {
-    const [o, b, p, r] = await Promise.all([`${origin}:${path}`, `${options.base}:${path}`, `${options.head}:${path}`, `:${path}`].map(spec => blob(git, spec)));
-    if ([o, b, p, r].some(text => text.includes("\0"))) continue;
-    const revert = revertedLines(o, b, p, r);
-    if (revert.dropped.length || revert.restored.length) reverts.push({ path, ...revert });
+    files.push({ path, specs: [`${origin}:${path}`, `${options.base}:${path}`, `${options.head}:${path}`, `:${path}`] });
   }
-  return reverts;
+  return compareFiles(git, files, "base");
 }
 
 /** A file where a staged merge undoes part of what the PR changed. */
@@ -61,17 +64,30 @@ export async function findGitHubHeadReverts(git: GitHubConflictGit, options: { h
     changedPaths(git, "--cached", options.head),
   ]);
   const differs = new Set([...stagedChanges.keys(), ...stagedChanges.values()]);
-  const reverts: GitHubHeadRevert[] = [];
+  const files: Comparison[] = [];
   for (const [original, path] of headChanges) {
     const base = baseChanges.get(original) ?? original;
     const staged = stagedChanges.get(path) ?? path;
     if (!differs.has(path) && !differs.has(base)) continue;
     const merged = staged === path && base !== path && !await isBlob(git, `:${path}`) ? base : staged;
     if (skipped.has(merged) || [original, path, base, merged].some(name => lockfile.test(name))) continue;
-    const [o, b, p, r] = await Promise.all([`${origin}:${original}`, `${options.base}:${base}`, `${options.head}:${path}`, `:${merged}`].map(spec => blob(git, spec)));
-    if ([o, b, p, r].some(text => text.includes("\0"))) continue;
-    const revert = revertedLines(o, p, b, r);
-    if (revert.dropped.length || revert.restored.length) reverts.push({ path, ...revert });
+    files.push({ path, specs: [`${origin}:${original}`, `${options.base}:${base}`, `${options.head}:${path}`, `:${merged}`] });
+  }
+  return compareFiles(git, files, "head");
+}
+
+async function compareFiles(git: GitHubConflictGit, files: Comparison[], side: "base" | "head") {
+  const reverts: GitHubBaseRevert[] = [];
+  for (let offset = 0; offset < files.length; offset += blobBatchSize) {
+    const group = files.slice(offset, offset + blobBatchSize);
+    const specs = group.flatMap(file => file.specs);
+    const blobs = await readBlobBatch(git, specs);
+    for (const [index, file] of group.entries()) {
+      const [o, b, p, r] = blobs?.slice(index * 4, index * 4 + 4) ?? await Promise.all(file.specs.map(spec => blob(git, spec)));
+      if ([o, b, p, r].some(text => text.includes("\0"))) continue;
+      const revert = side === "base" ? revertedLines(o, b, p, r) : revertedLines(o, p, b, r);
+      if (revert.dropped.length || revert.restored.length) reverts.push({ path: file.path, ...revert });
+    }
   }
   return reverts;
 }

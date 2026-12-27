@@ -1885,10 +1885,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       await pullRequestInbox.setMeta(nextKey, Date.now() + 2 * 60_000, signal);
       try {
         const prs = await readPulls(repository, { state: "open", limit: 10_000 }, signal);
-        for (const pr of prs) {
-          signal.throwIfAborted();
-          await pullRequestInbox.seed(repository, normalizePullRequest(pr), signal);
-        }
+        await pullRequestInbox.seedMany(repository, prs, signal);
         signal.throwIfAborted();
         await pullRequestInbox.setMeta(key, { at: new Date().toISOString() }, signal);
       } catch (error) {

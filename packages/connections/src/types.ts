@@ -334,7 +334,7 @@ export type ConnectionDefinitionRegistry = Record<string, () => Promise<unknown>
 export type ConnectionsDatabaseLoader = () => Promise<EnvStoreDatabase>
 
 /**
- * How long the database keeps Connection activity. Connections write one activity event per
+ * How long the database keeps Connection activity. Connections log the start and outcome of each
  * provider request. Each limit is a positive integer. Each prune deletes at most 500 events.
  */
 export interface ConnectionActivityRetention {
@@ -342,7 +342,7 @@ export interface ConnectionActivityRetention {
   maxAge?: Duration
   /**
    * Target number of newest events to keep. Defaults to 10,000.
-   * About 1 in `min(ceil(maxRecords / 100), 250)` events checks the count.
+   * About 1 in `min(ceil(maxRecords / 100), 125)` completions checks the count.
    * The count can exceed the target between checks or while a backlog clears.
    */
   maxRecords?: number

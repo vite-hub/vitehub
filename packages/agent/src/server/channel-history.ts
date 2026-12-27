@@ -23,8 +23,8 @@
 import { isDurableAgentState } from "../internal/state-lock.ts"
 import type { Adapter, Attachment, Message as ChatSdkMessage, StateAdapter, TranscriptsConfig } from "chat"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
-import { agentInvocationResultText } from "../invocations.ts"
-import { attachmentStringBytes, isAttachmentBlob, isUint8ArrayValue } from "../messages.ts"
+import { agentInvocationResultText, type AgentInvocationListOptions } from "../invocations.ts"
+import { attachmentStringByteLength, attachmentStringBytes, isAttachmentBlob, isUint8ArrayValue } from "../messages.ts"
 import type { ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
 import type { AgentChannelHistory, AgentChannelHistoryQuery, AgentChatOptions, AgentHostIdentity, AgentInput } from "../types.ts"
 import { type ChannelConversationInvocation, type ChannelConversationMessage, type ChannelTranscriptEntry, stripChannelModelHeader } from "../internal/channel-conversation.ts"
@@ -111,46 +111,6 @@ export async function boundedChannelHistoryOperation(operation: () => unknown | 
   })
 }
 
-function channelHistoryStringByteLength(value: string, mediaType: string): number | undefined {
-  const dataUrl = /^data:([^,]*?),(.*)$/is.exec(value)
-  const encoded = dataUrl?.[2] ?? value
-  const base64 = dataUrl ? dataUrl[1]!.split(";").some((parameter) => parameter.toLowerCase() === "base64") : !isTextAttachmentDataMediaType(mediaType)
-  if (base64) {
-    let length = 0
-    let padding = 0
-    for (const character of encoded) {
-      if (/\s/.test(character)) continue
-      length++
-      padding = character === "=" ? padding + 1 : 0
-    }
-    return Math.max(0, Math.floor((length * 3) / 4) - Math.min(padding, 2))
-  }
-  let bytes = 0
-  for (let index = 0; index < encoded.length; ) {
-    if (dataUrl && encoded[index] === "%") {
-      if (!/^[\da-f]{2}$/i.test(encoded.slice(index + 1, index + 3))) return
-      bytes++
-      index += 3
-      continue
-    }
-    const codePoint = encoded.codePointAt(index)!
-    bytes += codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4
-    index += codePoint > 0xffff ? 2 : 1
-  }
-  return bytes
-}
-
-function isTextAttachmentDataMediaType(mediaType: string): boolean {
-  const normalized = mediaType.split(";", 1)[0]!.trim().toLowerCase()
-  return (
-    normalized.startsWith("text/") ||
-    normalized === "application/json" ||
-    normalized === "application/xml" ||
-    normalized.endsWith("+json") ||
-    normalized.endsWith("+xml")
-  )
-}
-
 async function channelHistoryAttachment(
   attachment: Attachment,
   adapter: Adapter,
@@ -205,8 +165,8 @@ async function channelHistoryAttachment(
   try {
     if (typeof data === "string") {
       const mediaType = resolved.mimeType || "application/octet-stream"
-      const byteLength = channelHistoryStringByteLength(data, mediaType)
-      bytes = byteLength !== undefined && byteLength <= maxBytes ? attachmentStringBytes(data, mediaType) : undefined
+      const byteLength = attachmentStringByteLength(data, mediaType)
+      bytes = byteLength <= maxBytes ? attachmentStringBytes(data, mediaType) : undefined
     } else bytes = channelHistoryAttachmentBytes(data)
   } catch {
     bytes = undefined
@@ -545,13 +505,20 @@ function channelInvocationPrompt(record: JournalObservations): string | undefine
   return stripChannelModelHeader(body).trim() || undefined
 }
 
-async function* channelJournalSummaries(agent: AgentInput<ViteAgentRouteRuntimeContext>, context: ViteAgentRouteRuntimeContext) {
+async function* channelJournalSummaries(agent: AgentInput<ViteAgentRouteRuntimeContext>, context: ViteAgentRouteRuntimeContext, conversation?: AgentInvocationListOptions["conversation"]) {
   if (!agent.invocations) return
   const agentName = routeAgentInvocationName(agent, context.agentIdentity)
+  let sawUnrelatedRecord = false
   let cursor: string | undefined
   do {
-    const page = await agent.invocations.list({ ...(agentName ? { agentName } : {}), ...(cursor ? { cursor } : {}), limit: 1000 })
-    for (const summary of page.invocations) yield summary
+    const page = await agent.invocations.list({ ...(sawUnrelatedRecord && conversation ? { conversation } : {}), ...(agentName ? { agentName } : {}), ...(cursor ? { cursor } : {}), limit: 1000 })
+    for (const summary of page.invocations) {
+      if (conversation && (summary.origin !== conversation.origin || summary.threadId !== conversation.threadId)) {
+        sawUnrelatedRecord = true
+        continue
+      }
+      yield summary
+    }
     cursor = page.cursor
   } while (cursor)
 }
@@ -569,8 +536,7 @@ export async function channelConversationInvocations(
   const invocations: ChannelConversationInvocation[] = []
   if (!agent.invocations) return { invocations, readable: true }
   try {
-    for await (const summary of channelJournalSummaries(agent, context)) {
-      if (summary.origin !== origin || summary.threadId !== threadId) continue
+    for await (const summary of channelJournalSummaries(agent, context, { origin, threadId })) {
       const record = await agent.invocations.get(summary.id)
       if (!record) continue
       const start = record.observations.find(observation => observation.name === "agent.invocation.start")

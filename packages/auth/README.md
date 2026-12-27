@@ -751,7 +751,7 @@ Read the complete [Auth guide](https://vitehub.dev/docs/auth), [Auth Users and A
 
 Opt in with `events: { store: createDatabaseAuthEventStore({ db }) }` in `defineAuth()`. The store takes a SQLite or Postgres Drizzle database. Node SQLite, libSQL, Cloudflare D1, and Postgres use the same table and queries. No event database is needed when the option is absent or `false`.
 
-The default retention is 90 days and 100,000 records, with cleanup after each append. Override `retention.maxAgeMs` or `retention.maxRecords`, or use `retention: false`. IP addresses are discarded. User agents become a coarse device class. Admin updates store field names, not secret values.
+The default retention is 90 days and 100,000 records. Reads enforce both limits immediately, and appends physically prune expired and excess rows in bounded 500-row batches (age cleanup runs at most once per minute; count cleanup runs on every append up to 100 records and is sampled above that). Override `retention.maxAgeMs` or `retention.maxRecords`, or use `retention: false`. IP addresses are discarded. User agents become a coarse device class. Admin updates store field names, not secret values.
 
 Use `listAuthEvents(filters)` and `aggregateAuthEvents({ from, to })` from `@vite-hub/auth/server`, or use the store directly. The readers return `[error, data]`: `AUTH_EVENT_QUERY_INVALID` for invalid filters and `AUTH_EVENT_READ_FAILED` for a store failure. Lists use cursor pagination and one SQL query after initialization. Aggregates use one statement for a consistent snapshot and count distinct users over the whole window. `@vite-hub/auth/runtime/console` exports these readers for the Console. No Console UI is added.
 

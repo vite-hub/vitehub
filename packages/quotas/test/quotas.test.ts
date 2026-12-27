@@ -526,3 +526,27 @@ describe("defineQuotas", () => {
     expect(() => defineQuotas({ meters: { publishes: {} }, plans: { free: { publishes: 1 } }, plan: () => "free" })).toThrow(/one of `per` or `current`/)
   })
 })
+
+describe("quotas query plan and dialect writes", () => {
+  it("uses the covering meter/window index for list() on SQLite without a temp B-tree", async () => {
+    const harness = await sqlite()
+    const plan = await harness.rows(sql`EXPLAIN QUERY PLAN SELECT subject, meter, "window", used FROM vitehub_quota_usage WHERE (meter = 'publishes' AND "window" = '2026-12') ORDER BY used DESC, subject ASC LIMIT 20`)
+    const details = plan.map(row => String(row.detail))
+    expect(details.some(detail => detail.includes("vitehub_quota_usage_meter_window"))).toBe(true)
+    expect(details.some(detail => detail.includes("TEMP B-TREE"))).toBe(false)
+  })
+
+  it("skips the Postgres row-lock UPDATE on SQLite statements and keeps it on Postgres", async () => {
+    const lite = await sqlite()
+    const liteQuotas = createQuotas(definition, { db: lite.db })
+    const [, liteHold] = await liteQuotas.reserve("user", { publishes: 1 })
+    const liteSql = liteHold!.statements().map(statement => (statement as unknown as { getQuery: () => { sql: string } }).getQuery().sql)
+    expect(liteSql.some(text => text.includes("UPDATE vitehub_quota_holds SET expires_at = expires_at"))).toBe(false)
+    expect(liteSql).toHaveLength(3)
+
+    const pg = await postgres()
+    const pgQuotas = createQuotas(definition, { db: pg.db })
+    const [, pgHold] = await pgQuotas.reserve("user", { publishes: 1 })
+    expect(pgHold!.statements()).toHaveLength(4)
+  })
+})

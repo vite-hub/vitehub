@@ -56,7 +56,7 @@ import {
 import { discoverAgentChannelHandlers, discoverBuiltInChannelUses } from "./channel-env-discovery.ts"
 import { agentStateAuthTokenEnvNames, normalizeAgentOptions } from "./config.ts"
 import { agentDeploymentEnv } from "./deployment-env.ts"
-import { assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition } from "./discovery.ts"
+import { agentsMayDeclareWebhookPaths, assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition } from "./discovery.ts"
 import { generatedAgentNameTypes, renderAgentNameTypes } from "./internal/agent-name-types.ts"
 import { removeAgentEvaliteConfig, resolveAgentEvalOptions, writeAgentEvaliteConfig } from "./internal/evalite-config.ts"
 import { resolveProviderRuntimePackages } from "./internal/provider-runtime-packages.ts"
@@ -666,16 +666,21 @@ function generatedAgentWorkflowRuntime(options: AgentGeneratedImportOptions) {
   }
 }
 
-function generatedAgentWorkspaceDependencyRuntime(options: AgentGeneratedImportOptions) {
+function generatedAgentWorkspaceDependencyRuntime(options: AgentGeneratedImportOptions): { imports: string[], setup: string[] } {
   const imports = options.workspaceDependencyRuntimeImports
-  if (!imports) return { imports: [] as string[], setup: [] as string[] }
+  const loaders = imports
+    ? [
+        ...(imports.sandboxTask ? [`  sandboxTask: () => import(${JSON.stringify(imports.sandboxTask)}),`] : []),
+        ...(imports.sandboxTaskRuntimeState ? [`  sandboxTaskRuntimeState: () => import(${JSON.stringify(imports.sandboxTaskRuntimeState)}),`] : []),
+        ...(imports.shellWorkspace ? [`  shellWorkspace: () => import(${JSON.stringify(imports.shellWorkspace)}),`] : []),
+      ]
+    : []
+  if (!loaders.length) return { imports: [], setup: [] }
   return {
     imports: [`import { setWorkspaceDependencyRuntimeLoaders as vitehubSetWorkspaceDependencyRuntimeLoaders } from ${JSON.stringify(agentRuntimeModule("internal/workspace/runtime"))}`],
     setup: [
       "vitehubSetWorkspaceDependencyRuntimeLoaders({",
-      ...(imports.sandboxTask ? [`  sandboxTask: () => import(${JSON.stringify(imports.sandboxTask)}),`] : []),
-      ...(imports.sandboxTaskRuntimeState ? [`  sandboxTaskRuntimeState: () => import(${JSON.stringify(imports.sandboxTaskRuntimeState)}),`] : []),
-      ...(imports.shellWorkspace ? [`  shellWorkspace: () => import(${JSON.stringify(imports.shellWorkspace)}),`] : []),
+      ...loaders,
       "})",
       "",
     ],
@@ -1898,6 +1903,7 @@ async function generateAgentDeploymentCatalog(
   }))
   const hostedWorkspaceRuntime = generatedHostedWorkspaceRuntimeSetup(definitions, typescript)
   const workspaceEntries = entries.flatMap(entry => entry.workspaceEntry ? [entry.workspaceEntry] : []).join(",\n  ")
+  const resetWorkspaces = options.workspaceRegistry !== false && !workspaceEntries
   const agentEntries = entries.map(entry => entry.agentEntry).join(",\n  ")
   const registeredAgentWorkspaceEntries = definitions.flatMap(definition => options.workspaceRegistry !== false && definition.workspace
     ? [`markDiscoveredWorkspaceAgentDefinitionRegistered(agents[${JSON.stringify(definition.name)}], ${JSON.stringify({ name: definition.name, workspace: definition.workspace })})`]
@@ -1908,6 +1914,7 @@ async function generateAgentDeploymentCatalog(
     "inheritAgentLayerOptions",
     "markDiscoveredAgentName",
     "resetPublicUrlAgentNames",
+    resetWorkspaces ? "clearAgentWorkspaceDefinitions" : undefined,
     "workspaceAgentOwnsWorkspaceDefinition",
     "workspaceDefinitionFromOptions",
     options.inspection ? "resolveAgentInspectionMetadata" : undefined,
@@ -1922,7 +1929,7 @@ async function generateAgentDeploymentCatalog(
       ...(options.inspection && typescript ? [`import type { ResolvedAgentRuntimeContext } from ${JSON.stringify(agentRuntimeModule("index"))}`] : []),
       `import { ${serverInternalImports} } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
       ...(channelHandlers || options.inspection ? [`import { createWebhookRequest } from ${JSON.stringify(channelsRuntimeModule("server/internal"))}`] : []),
-      ...(options.workspaceRegistry !== false
+      ...(options.workspaceRegistry !== false && workspaceEntries
         ? [`import { setAgentWorkspaceDefinitions } from ${JSON.stringify(agentRuntimeModule("server/workspace"))}`]
         : []),
       ...hostedWorkspaceRuntime.imports,
@@ -1964,9 +1971,10 @@ async function generateAgentDeploymentCatalog(
         ? [`withDeclaredAgentWorkspace(resolveAgentModule(agent${index}), ${JSON.stringify(definition.name)})`]
         : []),
       ...hostedWorkspaceRuntime.setup,
-      ...(options.workspaceRegistry !== false
+      ...(resetWorkspaces ? ["clearAgentWorkspaceDefinitions()"] : []),
+      ...(options.workspaceRegistry !== false && workspaceEntries
         ? [
-            `setAgentWorkspaceDefinitions(Object.fromEntries([${workspaceEntries ? `\n  ${workspaceEntries}\n` : ""}].flatMap(entry => entry ? [entry] : [])))`,
+            `setAgentWorkspaceDefinitions(Object.fromEntries([\n  ${workspaceEntries}\n].flatMap(entry => entry ? [entry] : [])))`,
             "",
           ]
         : []),
@@ -2325,12 +2333,18 @@ async function writeAgentWebhookRouteHandler(
   await mkdir(dirname(handlerPath), { recursive: true })
   await writeFileIfChanged(handlerPath, await generateAgentWebhookRouteHandler(definitions, handlerPath, options))
   await writeFileIfChanged(join(root, generatedAgentHttpRoute), `export { default } from "./chat-webhook-route"\n`)
-  await writeFileIfChanged(join(root, generatedAgentDeclaredWebhookRouteHandler), [
-    `import { declaredWebhookResponse } from "./chat-webhook-route"`,
-    "",
-    "export default (event: { req: Request, url?: URL }) => declaredWebhookResponse(event.req, event.url)",
-    "",
-  ].join("\n"))
+  const declaredWebhookRoutePath = join(root, generatedAgentDeclaredWebhookRouteHandler)
+  if (options.runtime === "vite" || Object.keys(options.webhookAliases || {}).length > 0 || agentsMayDeclareWebhookPaths(definitions)) {
+    await writeFileIfChanged(declaredWebhookRoutePath, [
+      `import { declaredWebhookResponse } from "./chat-webhook-route"`,
+      "",
+      "export default (event: { req: Request, url?: URL }) => declaredWebhookResponse(event.req, event.url)",
+      "",
+    ].join("\n"))
+  }
+  else {
+    await rm(declaredWebhookRoutePath, { force: true })
+  }
   if (options.preparation) {
     const { route: _route, ...preparation } = options.preparation
     await writeFileIfChanged(join(root, "agent/preparation.ts"), [
@@ -3492,8 +3506,17 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         && getInternalAgentOptions(agent)?.processDiscordGateway,
       )
       const installPreparation = Boolean(resolved && hasHostedAgents && !denoOutput && resolved.preparation)
+      const serverAgentDefinitions = resolved && hasHostedAgents
+        ? discoverAgentDefinitions({ mode: "server-agents", scanDirs: serverDirs ?? [join(root, "server")] })
+        : []
+      const installDeclaredWebhookRoute = Boolean(
+        resolved
+        && hasHostedAgents
+        && !denoOutput
+        && (environment?.command === "serve" || Object.keys(webhookAliases).length > 0 || agentsMayDeclareWebhookPaths(serverAgentDefinitions)),
+      )
       const processHostAgents = resolved && hasHostedAgents
-        ? await discoverProcessHostAgentNames(discoverAgentDefinitions({ mode: "server-agents", scanDirs: serverDirs ?? [join(root, "server")] }), processHostModuleResolver(config, environment))
+        ? await discoverProcessHostAgentNames(serverAgentDefinitions, processHostModuleResolver(config, environment))
         : []
       processHostDurability = processHostAgents.length ? { lease: Boolean(recoveryDurability?.sweep) } : undefined
       if (processHostAgents.length) {
@@ -3532,7 +3555,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
               route: normalizeNitroRoute(resolved.routes.webhooks),
             }]
           : []),
-        ...(resolved && hasHostedAgents && !denoOutput
+        ...(installDeclaredWebhookRoute
           ? [{ handler: join(generatedRoot, generatedAgentDeclaredWebhookRouteHandler), middleware: true, route: "/**" }]
           : []),
         ...(processHostAgents.length

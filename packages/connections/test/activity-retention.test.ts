@@ -86,6 +86,18 @@ describe("Connection activity retention", () => {
     }))
   })
 
+  it("runs one age prune for concurrent completions and still samples count prunes", async () => {
+    const { db } = setup(false)
+    const { recording, prunes } = recordSqlitePrunes(db)
+    const store = createDatabaseConnectionStore({ db: recording, encryptionKeys })
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5)
+    await Promise.all(Array.from({ length: 5 }, () => store.access.append(activityEvent())))
+    expect(prunes).toHaveLength(1)
+    random.mockReturnValue(0)
+    await Promise.all([store.access.append(activityEvent()), store.access.append(activityEvent())])
+    expect(prunes).toHaveLength(3)
+  })
+
   it("prunes after every event", async () => {
     const { db, store } = setup({ maxRecords: 1 })
     await store.access.append(activityEvent())
@@ -294,11 +306,11 @@ describe("Connection activity retention", () => {
     expect(prunes.filter(query => query.sql.includes("OFFSET"))).toHaveLength(5)
   })
 
-  it("caps the maxRecords sampling interval at 250 for large limits", async () => {
+  it("caps the maxRecords sampling interval at 125 for large limits", async () => {
     const { db } = setup(false)
     const now = Date.now()
     vi.spyOn(Date, "now").mockReturnValue(now)
-    const random = vi.spyOn(Math, "random").mockReturnValue(0.0039)
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.0079)
     const { prunes, recording } = recordSqlitePrunes(db)
     const store = createDatabaseConnectionStore({ activityRetention: { maxRecords: 100_000 }, db: recording, encryptionKeys })
 
@@ -312,8 +324,29 @@ describe("Connection activity retention", () => {
     expect(prunes[1]!.sql).toContain("OFFSET")
     expect(prunes[1]!.sql).not.toContain("json_extract")
 
-    random.mockReturnValue(0.004)
+    random.mockReturnValue(0.008)
     await store.access.append(activityEvent())
+    expect(prunes).toHaveLength(2)
+  })
+
+  it("skips pruning on started events and throttles maxAge deletes within one minute", async () => {
+    const { db } = setup()
+    const { prunes, recording } = recordSqlitePrunes(db)
+    let now = Date.parse("2026-10-01T00:00:00.000Z")
+    vi.spyOn(Date, "now").mockImplementation(() => now)
+    vi.spyOn(Math, "random").mockReturnValue(0.5)
+    const store = createDatabaseConnectionStore({ db: recording, encryptionKeys })
+    await store.access.append(activityEvent({ outcome: "started" }))
+    expect(prunes).toHaveLength(0)
+    await store.access.append(activityEvent({ outcome: "succeeded" }))
+    expect(prunes).toHaveLength(1)
+    for (let index = 0; index < 10; index += 1) {
+      await store.access.append(activityEvent({ outcome: "started" }))
+      await store.access.append(activityEvent({ outcome: "succeeded" }))
+    }
+    expect(prunes).toHaveLength(1)
+    now += 60_000
+    await store.access.append(activityEvent({ outcome: "succeeded" }))
     expect(prunes).toHaveLength(2)
   })
 })
