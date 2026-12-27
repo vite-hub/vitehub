@@ -288,6 +288,7 @@ async function hasCurrentJournalSchema(client: Client, table: string): Promise<b
   const names = new Set(objects!.rows.map(row => `${row.type}:${row.name}`))
   return [...schema.tables, ...schema.triggers, ...schema.indexes].every((sql) => {
     const object = /^CREATE (TABLE|INDEX|TRIGGER) IF NOT EXISTS (\w+)/.exec(sql)
+    if (object?.[2] === `${table}_conversation_sequence` || object?.[2] === `${table}_auth_user_id`) return true
     return !object || object[2] === `${table}_schema` || names.has(`${object[1]}:${object[2]}`.toLowerCase())
   })
     && Object.values(schema.columns).every((expected, index) => expected.every(name => columns[index]!.rows.some(row => row.name === name)))

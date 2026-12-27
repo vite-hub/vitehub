@@ -109,6 +109,8 @@ describe("SQLite Agent Invocation schema setup", () => {
       agentName: "review", createdAt: timestamp, id: "done", observations: [], status: "completed", traceId: "trace", updatedAt: timestamp,
     })
     await client.execute("DROP TABLE vitehub_agent_invocations_schema")
+    await client.execute("DROP INDEX vitehub_agent_invocations_conversation_sequence")
+    await client.execute("DROP INDEX vitehub_agent_invocations_auth_user_id")
     if (missingIndex) await client.execute("DROP INDEX vitehub_agent_invocations_status_sequence")
     await client.execute("PRAGMA query_only = ON")
 

@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm"
 import { bigint, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core"
 
-import { postgresSummary } from "./postgres-summary.ts"
+import { postgresSummaryIndex } from "./postgres-summary.ts"
 import { defaultAgentJournalPostgresPrefix, postgresAgentInvocationTableNames } from "./postgres-table-names.ts"
 
 import type { PgTable } from "drizzle-orm/pg-core"
@@ -54,11 +54,11 @@ export function postgresAgentInvocationTables(options: { tablePrefix?: string } 
     index(`${names.invocations}_capability_ids`).using("gin", table.capabilityIds),
     index(`${names.invocations}_triggered_by`).on(table.triggeredBy, table.agentName).where(sql`${table.triggeredBy} IS NOT NULL`),
     index(`${names.invocations}_conversation_sequence`)
-      .on(sql`(${sql.raw(postgresSummary)} ->> 'origin')`, sql`(${sql.raw(postgresSummary)} ->> 'threadId')`, table.sequence.desc().nullsFirst())
-      .where(sql`(${sql.raw(postgresSummary)} ->> 'origin') IS NOT NULL AND (${sql.raw(postgresSummary)} ->> 'threadId') IS NOT NULL`),
+      .on(sql.raw(postgresSummaryIndex("origin")), sql.raw(postgresSummaryIndex("threadId")), table.sequence.desc().nullsFirst())
+      .where(sql`${sql.raw(postgresSummaryIndex("origin"))} IS NOT NULL AND ${sql.raw(postgresSummaryIndex("threadId"))} IS NOT NULL`),
     index(`${names.invocations}_auth_user_id`)
-      .on(sql`(${sql.raw(postgresSummary)} ->> 'authUserId')`)
-      .where(sql`(${sql.raw(postgresSummary)} ->> 'authUserId') IS NOT NULL`),
+      .on(sql.raw(postgresSummaryIndex("authUserId")))
+      .where(sql`${sql.raw(postgresSummaryIndex("authUserId"))} IS NOT NULL`),
   ])
   const observations = pgTable(names.observations, {
     position: bigint("position", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),

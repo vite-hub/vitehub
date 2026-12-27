@@ -120,7 +120,7 @@ describe("Postgres Agent State on PGlite", () => {
     }
   })
 
-  it("scopes advisory locks per key/thread/webhook and skips SET TRANSACTION ISOLATION LEVEL on read-committed defaults", async () => {
+  it("scopes advisory locks per key/thread/webhook and sets read committed on each transaction", async () => {
     const recorded: Array<{ params?: Parameters, sql: string }> = []
     const recordQuery = (target: RowsQuery): RowsQuery => ({
       query: (text, values) => {
@@ -161,7 +161,7 @@ describe("Postgres Agent State on PGlite", () => {
     const extGlobal = await runAndCapture(() => state.extension("ext").transaction(async () => "ok"))
 
     for (const op of [lockA, lockB, setA, setB, listA, delA, subA, enqWebhook, claimWebhook, commitMulti, cleanupGlobal, extGlobal]) {
-      expect(op.setIsolation).toBe(false)
+      expect(op.setIsolation).toBe(true)
     }
 
     expect(lockA.lock?.sql).toContain("pg_advisory_xact_lock_shared(hashtext($1)), pg_advisory_xact_lock(hashtext($1), hashtext($2))")
@@ -182,9 +182,7 @@ describe("Postgres Agent State on PGlite", () => {
 
     await pglite.exec("SET default_transaction_isolation = 'repeatable read'")
     try {
-      const rrState = createPostgresAgentState({ client: trackedClient, durable: false, tablePrefix: "scoped_" })
-      await rrState.connect()
-      const rrWrite = await runAndCapture(() => rrState.set("rr-key", "ok"))
+      const rrWrite = await runAndCapture(() => state.set("rr-key", "ok"))
       expect(rrWrite.setIsolation).toBe(true)
     }
     finally {
@@ -214,10 +212,7 @@ describe("Postgres Agent State on PGlite", () => {
           },
         })
       },
-      unsafe: async (text: string) => {
-        if (text.includes("default_transaction_isolation")) return [{ isolation: "read committed" }]
-        return []
-      },
+      unsafe: async () => [],
     })
     const state = createPostgresAgentState({ client, durable: false, tablePrefix: "conc_" })
     await state.connect()

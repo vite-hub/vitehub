@@ -134,17 +134,11 @@ const postgresAgentStateDialect: AgentStateSqlDialect = {
 
 function postgresDriver(client: () => AgentInvocationPostgresClient, tablePrefix: string): SqliteAgentStateDriver {
   const lockKey = `vitehub_agent_state:${tablePrefix}`
-  let needsReadCommitted = false
   return {
-    connect: async () => {
-      const sql = client()
-      const result = await sql.unsafe("SELECT current_setting('default_transaction_isolation') AS isolation")
-      const isolation = result[0]?.isolation
-      needsReadCommitted = typeof isolation === "string" && isolation.toLowerCase() !== "read committed"
-    },
+    connect: () => { client() },
     execute: async (statement, args) => await executor(client()).execute(statement, args),
     transaction: async (run, scope) => await client().begin(async (sql) => {
-      if (needsReadCommitted) await sql.unsafe("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+      await sql.unsafe("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
       if (scope === undefined) {
         await sql.unsafe("SELECT pg_advisory_xact_lock(hashtext($1))", [lockKey])
       }
