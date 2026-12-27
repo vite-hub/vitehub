@@ -142,16 +142,14 @@ function createObjectStore(storage: DaemonObjectState["storage"]): DaemonStore {
         const writesState = patch.state !== undefined
         if (writesState) {
           if (patch.state === null) {
-            cachedState = undefined
-            stateLoaded = true
             if (storage.delete) await storage.delete("state")
             else await storage.put("state", null)
           }
           else {
-            cachedState = patch.state
-            stateLoaded = true
             await storage.put("state", patch.state)
           }
+          cachedState = patch.state ?? undefined
+          stateLoaded = true
         }
         if (writesMeta || legacy) {
           const nextMeta = applyDaemonMetadataPatch(meta, patch)

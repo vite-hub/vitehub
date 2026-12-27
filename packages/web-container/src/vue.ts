@@ -134,6 +134,13 @@ function toError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause));
 }
 
+async function finishBatch(operations: Promise<unknown>[]): Promise<void> {
+  const results = await Promise.allSettled(operations);
+  for (const result of results) {
+    if (result.status === "rejected") throw result.reason;
+  }
+}
+
 function parentDirectory(path: string): string | undefined {
   const index = path.lastIndexOf("/");
   return index > 0 ? path.slice(0, index) : undefined;
@@ -241,7 +248,7 @@ export function useWebContainer(options: UseWebContainerOptions): UseWebContaine
         }
       }
       if (toRemove.length) {
-        await Promise.all(toRemove.map(async (path) => {
+        await finishBatch(toRemove.map(async (path) => {
           await target.rm(path, { force: true });
           written.delete(path);
         }));
@@ -258,7 +265,7 @@ export function useWebContainer(options: UseWebContainerOptions): UseWebContaine
           level.push(directory);
         }
         for (const depth of [...byDepth.keys()].sort((a, b) => b - a)) {
-          await Promise.all(byDepth.get(depth)!.map(directory => target.rm(directory, { force: true })));
+          await finishBatch(byDepth.get(depth)!.map(directory => target.rm(directory, { force: true })));
         }
       }
       const toWrite: Array<[string, string]> = [];
@@ -270,10 +277,10 @@ export function useWebContainer(options: UseWebContainerOptions): UseWebContaine
         if (directory) directories.add(directory);
       }
       if (directories.size) {
-        await Promise.all([...directories].map(directory => target.mkdir(directory, { recursive: true })));
+        await finishBatch([...directories].map(directory => target.mkdir(directory, { recursive: true })));
       }
       if (toWrite.length) {
-        await Promise.all(toWrite.map(async ([path, contents]) => {
+        await finishBatch(toWrite.map(async ([path, contents]) => {
           await target.writeFile(path, contents);
           written.set(path, contents);
         }));

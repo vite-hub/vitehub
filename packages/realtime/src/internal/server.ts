@@ -1752,7 +1752,8 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     const deadline = Date.now() + ask.wait
     let targets = requestTargets(key, durable)
     while (targets.length !== 1 && Date.now() < deadline && !ask.signal?.aborted) {
-      await waitForRoomChange(key, deadline - Date.now(), ask.signal)
+      const remaining = deadline - Date.now()
+      await waitForRoomChange(key, durable && targets.length > 1 ? Math.min(50, remaining) : remaining, ask.signal)
       targets = requestTargets(key, durable)
     }
     if (ask.signal?.aborted) return roomRequestError("REALTIME_ROOM_ABORTED")

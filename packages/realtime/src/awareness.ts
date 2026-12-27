@@ -26,7 +26,7 @@ interface PendingAwarenessChange {
 interface AwarenessByteTracker {
   sizes: Map<number, number>
   totalBytes: number
-  updating: boolean
+  internalAdded: number[] | undefined
 }
 
 const awarenessTrackers = new WeakMap<awarenessProtocol.Awareness, AwarenessByteTracker>()
@@ -88,10 +88,10 @@ function getAwarenessTracker(awareness: awarenessProtocol.Awareness): AwarenessB
     sizes.set(client, size)
     totalBytes += size
   }
-  tracker = { sizes, totalBytes, updating: false }
+  tracker = { sizes, totalBytes, internalAdded: undefined }
   awarenessTrackers.set(awareness, tracker)
   const updateClients = ({ added, updated, removed }: { added: number[], updated: number[], removed: number[] }) => {
-    if (tracker!.updating) return
+    if (tracker!.internalAdded === added) return
     const states = awareness.getStates()
     for (const client of removed) {
       const previous = tracker!.sizes.get(client)
@@ -118,8 +118,8 @@ function getAwarenessTracker(awareness: awarenessProtocol.Awareness): AwarenessB
     }
   }
   awareness.on("change", updateClients)
-  awareness.on("update", ({ updated }: { updated: number[] }) => {
-    if (tracker!.updating || !updated.length) return
+  awareness.on("update", ({ added, updated }: { added: number[], updated: number[] }) => {
+    if (tracker!.internalAdded === added || !updated.length) return
     const states = awareness.getStates()
     for (const client of updated) {
       const state = states.get(client)
@@ -289,7 +289,7 @@ function applyDecodedAwarenessEntries(
   const updated: number[] = []
   const filteredUpdated: number[] = []
   const removed: number[] = []
-  tracker.updating = true
+  const previousAdded = tracker.internalAdded
   try {
     for (const step of decodedSteps) {
       const clientMeta = awareness.meta.get(step.client)
@@ -329,15 +329,16 @@ function applyDecodedAwarenessEntries(
         updated.push(step.client)
       }
     }
+    tracker.internalAdded = added
+    if (added.length > 0 || filteredUpdated.length > 0 || removed.length > 0) {
+      awareness.emit("change", [{ added, updated: filteredUpdated, removed }, origin])
+    }
+    if (added.length > 0 || updated.length > 0 || removed.length > 0) {
+      awareness.emit("update", [{ added, updated, removed }, origin])
+    }
   }
   finally {
-    tracker.updating = false
-  }
-  if (added.length > 0 || filteredUpdated.length > 0 || removed.length > 0) {
-    awareness.emit("change", [{ added, updated: filteredUpdated, removed }, origin])
-  }
-  if (added.length > 0 || updated.length > 0 || removed.length > 0) {
-    awareness.emit("update", [{ added, updated, removed }, origin])
+    tracker.internalAdded = previousAdded
   }
 }
 

@@ -124,6 +124,7 @@ const repositoriesConcurrency = 8
 const appProviders = new LruCache<string, Promise<ForgeProvider>>(appProviderLimit)
 const appIdentities = new LruCache<string, ReturnType<typeof appIdentity>>(appProviderLimit)
 const installationTokens = new LruCache<string, InstallationToken>(installationCacheLimit)
+const repoLookups = new Map<string, symbol>()
 const repoInstallations = new LruCache<string, CachedRepoInstallation>(installationCacheLimit)
 const tokenMints = new Map<string, TokenMint>()
 const tokenGenerations = new Map<string, symbol>()
@@ -276,21 +277,26 @@ export function githubAppCredentials(input: GitHubAppInput): GitHubAppCredential
         if (cached && cached.expiresAt > Date.now()) return cached.installationId
         if (cached) repoInstallations.delete(cacheKey)
       }
-      const provider = await withSignal(appProvider(input, key), signal)
+      const lookup = Symbol()
+      repoLookups.set(cacheKey, lookup)
       const path = `/repos/${repository}/installation`
       try {
+        const provider = await withSignal(appProvider(input, key), signal)
         const response = await provider.request<unknown>("GET", path, { signal })
         const id = positiveId(isRecord(response.data) ? response.data.id : undefined)
         if (!id) throw forgeDiagnostics.FORGE_R0001({ message: `GitHub App is not installed for ${repository}.` })
-        repoInstallations.set(cacheKey, { installationId: id, expiresAt: Date.now() + repoInstallationTtlMs })
+        if (repoLookups.get(cacheKey) === lookup) repoInstallations.set(cacheKey, { installationId: id, expiresAt: Date.now() + repoInstallationTtlMs })
         return id
       }
       catch (error) {
         if (signal?.aborted) throw abortError(signal)
         const status = forgeErrorStatus(error)
-        if (isCacheEvictingStatus(status)) repoInstallations.delete(cacheKey)
+        if (repoLookups.get(cacheKey) === lookup && isCacheEvictingStatus(status)) repoInstallations.delete(cacheKey)
         if (status === undefined) throw error
         throw forgeDiagnostics.FORGE_R0001({ message: `GitHub App request ${path} failed with ${status}.`, cause: error })
+      }
+      finally {
+        if (repoLookups.get(cacheKey) === lookup) repoLookups.delete(cacheKey)
       }
     },
     async app(signal) {
@@ -357,7 +363,11 @@ export function githubAppCredentials(input: GitHubAppInput): GitHubAppCredential
       await provider.request("POST", `/app/hook/deliveries/${id}/attempts`, { signal })
     },
   }
-  credentialEvictors.set(credentials, repository => repoInstallations.delete(repoCacheKey(repository)))
+  credentialEvictors.set(credentials, repository => {
+    const cacheKey = repoCacheKey(repository)
+    repoLookups.delete(cacheKey)
+    repoInstallations.delete(cacheKey)
+  })
   return credentials
 }
 
