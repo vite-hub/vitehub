@@ -25,6 +25,17 @@ test("the registry follows the framework in the URL and remembers the reader's c
   await registry.getByText(/ButtonExample\.svelte$/).waitFor();
   assert.match(await registry.innerText(), /shadcn-svelte@.*\/r\/svelte\/example-button.json/);
   assert.equal(new URL(page.url()).searchParams.get("framework"), "svelte");
+  await registry.getByLabel("Component").selectOption("chat");
+  const disclosure = registry.getByText("Show install command", { exact: false });
+  await disclosure.waitFor();
+  assert.match(await disclosure.innerText(), /@vite-hub\/ui >0\.17\.1 <1\.0\.0/);
+  const command = registry.getByText(/shadcn-svelte@.*\/r\/svelte\/example-chat.json/);
+  assert.equal(await command.isVisible(), false);
+  await disclosure.click();
+  await command.waitFor();
+  const slots = registry.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Chat", exact: true }) }).locator("td").last();
+  assert.match(await slots.innerText(), /\bactivity\b/);
+  assert.doesNotMatch(await slots.innerText(), /\bstatus\b/);
   await page.goto(`${base}/docs/ui/copy-button`);
   await registry.getByText(/CopyButtonExample\.svelte$/).waitFor();
   await registry.getByText("API names", { exact: true }).click();
@@ -57,7 +68,7 @@ test("every registry example shows the files distributed for the selected framew
       const { files } = await (await page.request.get(`${base}${prefix}${name}.json`)).json();
       await select.selectOption(name.slice(8));
       await registry.getByText(files[0].path ?? files[0].target, { exact: true }).waitFor();
-      assert.deepEqual(await registry.locator("details pre code").allTextContents(), files.map(file => file.content), `${framework} ${name}`);
+      assert.deepEqual(await registry.locator("details[data-file] pre code").allTextContents(), files.map(file => file.content), `${framework} ${name}`);
     }
     t.diagnostic(`${framework} checked ${examples.length} examples`);
   }

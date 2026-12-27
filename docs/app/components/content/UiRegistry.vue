@@ -58,10 +58,14 @@ function callback(event: string) {
     </select>
     <p v-if="!entry">Vue only. Select Vue to see this example.</p>
     <template v-else>
-      <p v-if="entry.needsRelease">This example requires a release of <code>@vite-hub/ui</code> newer than 0.17.1.</p>
+      <details v-if="entry.uiRange" :key="path">
+        <summary>Show install command for <code>@vite-hub/ui {{ entry.uiRange }}</code></summary>
+        <p>Run this command only when a release in this range is available.</p>
+        <pre class="overflow-x-auto"><code>{{ command }}</code></pre>
+      </details>
       <pre v-else class="overflow-x-auto"><code>{{ command }}</code></pre>
       <p v-if="error">Could not load the example. <button type="button" @click="refresh()">Retry</button></p>
-      <details v-for="file in data" :key="file.path ?? file.target">
+      <details v-for="file in data" :key="file.path ?? file.target" :data-file="file.path ?? file.target">
         <summary class="break-all">{{ file.path ?? file.target }}</summary>
         <pre class="max-h-96 overflow-auto"><code>{{ file.content }}</code></pre>
       </details>
@@ -74,7 +78,7 @@ function callback(event: string) {
               <th>{{ part.name }}</th>
               <td>{{ (framework === "vue" ? part.props : part.props.map(model)).join(", ") }}</td>
               <td>{{ (framework === "vue" ? part.events : part.events.map(callback)).join(", ") }}</td>
-              <td>{{ part.slots.map(slot => framework !== "vue" && slot === "default" ? "children" : slot).join(", ") }}</td>
+              <td>{{ (framework === "vue" ? part.slots : part.portSlots).join(", ") }}</td>
             </tr>
           </tbody>
         </table>
