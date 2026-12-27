@@ -129,6 +129,18 @@ describe("node:zlib codecs", () => {
       expect(whole.byteLength).toBeLessThan(oneShot.byteLength * 1.5 + 128)
     })
 
+    it("settles the final batch when the reader cancels during close", async () => {
+      const stream = codec.stream()
+      const writer = stream.writable.getWriter()
+      const reader = stream.readable.getReader()
+      const read = reader.read()
+      await writer.write(encoder.encode("final batch"))
+      const close = writer.close()
+      await Promise.resolve()
+      await Promise.all([reader.cancel(), close])
+      expect((await read).done).toBe(true)
+    })
+
     it("cleans up cleanly when a live stream is cancelled while a flush is pending", async () => {
       let controller!: ReadableStreamDefaultController<Uint8Array<ArrayBuffer>>
       const input = new ReadableStream<Uint8Array<ArrayBuffer>>({

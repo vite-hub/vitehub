@@ -158,7 +158,16 @@ function codec(
 
       return new TransformStream({
         start(controller) {
-          compressor.on("data", (chunk: Uint8Array) => controller.enqueue(new Uint8Array(chunk)))
+          compressor.on("data", (chunk: Uint8Array) => {
+            const bytes = new Uint8Array(chunk)
+            try {
+              controller.enqueue(bytes)
+            }
+            catch (error) {
+              compressor.destroy()
+              controller.error(error)
+            }
+          })
           compressor.on("error", (error: Error) => {
             streamError = error
             ended = true
