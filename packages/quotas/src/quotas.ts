@@ -339,7 +339,9 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
       const select = (where: SQL) => sql`SELECT subject, meter, "window", used FROM vitehub_quota_usage WHERE ${where} ORDER BY used DESC, subject ASC LIMIT ${limit}`
       return await attempt("list the usage", async () => {
         const db = connect()
-        const maxTerms = is(db, DrizzleD1Database) ? 5 : 500
+        const client = "$client" in db ? db.$client : undefined
+        const d1Http = typeof client === "object" && client !== null && "protocol" in client && client.protocol === "d1-http"
+        const maxTerms = d1Http || is(db, DrizzleD1Database) ? 5 : 500
         const filters = names.map(filter)
         const query = filters.length === 1 || filters.length > maxTerms
           ? select(sql.join(filters, sql` OR `))

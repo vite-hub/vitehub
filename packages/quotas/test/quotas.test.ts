@@ -1,6 +1,6 @@
 import { createClient } from "@libsql/client"
 import { PGlite } from "@electric-sql/pglite"
-import { sql } from "drizzle-orm"
+import { defineRelations, sql } from "drizzle-orm"
 import { drizzle as drizzleD1 } from "drizzle-orm/d1"
 import { drizzle } from "drizzle-orm/libsql"
 import { drizzle as drizzlePostgres } from "drizzle-orm/pglite"
@@ -9,6 +9,7 @@ import { Miniflare } from "miniflare"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { afterBatchCommit, runBatchWithCommitHooks } from "../../database/src/runtime/after-commit.ts"
+import { createCloudflareD1HttpResolver } from "../../database/src/runtime/d1-http.ts"
 import { withPostgresBatch } from "../../database/src/runtime/postgres-batch.ts"
 
 import { quotasPostgresTables, quotasTables } from "../src/database.ts"
@@ -609,11 +610,12 @@ describe("quotas query plan and dialect writes", () => {
     const { db } = await d1()
     if (!("all" in db)) throw new TypeError("Expected a D1 database")
     const daily = { per: "day" } as const
-    const quotas = createQuotas(defineQuotas({
+    const sixMeters = defineQuotas({
       meters: { a: daily, b: daily, c: daily, d: daily, e: daily, f: daily },
       plans: { free: { a: 10, b: 10, c: 10, d: 10, e: 10, f: 10 } },
       plan: () => "free",
-    }), { db })
+    })
+    const quotas = createQuotas(sixMeters, { db })
     await quotas.record("user", { a: 1, f: 5 })
     const all = vi.spyOn(db, "all")
     const [error, rows] = await quotas.list({ limit: 1 })
@@ -621,6 +623,16 @@ describe("quotas query plan and dialect writes", () => {
     expect(rows).toEqual([expect.objectContaining({ meter: "f", used: 5 })])
     const query = new SQLiteDialect().sqlToQuery(all.mock.calls[0]![0] as SQL)
     expect(query.sql.split("UNION ALL").length).toBeLessThanOrEqual(5)
+
+    const url = "https://d1.example.com/query"
+    const request = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: RequestInit) => Response.json({
+      success: true,
+      result: [{ success: true, results: { columns: [], rows: [] } }],
+    }))
+    const resolve = createCloudflareD1HttpResolver({ name: "quotas" }, defineRelations({}), request)
+    const remote = resolve({ url, queryUrl: url, target: "quotas", token: "test" })
+    expect(await createQuotas(sixMeters, { db: remote }).list()).toEqual([undefined, []])
+    expect(String(request.mock.calls[0]![1]?.body).split("UNION ALL").length).toBeLessThanOrEqual(5)
   })
 
   it("uses the covering meter/window index for single- and multi-meter list() on SQLite and Postgres", async () => {
