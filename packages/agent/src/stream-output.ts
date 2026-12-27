@@ -1,5 +1,6 @@
 import { invariant } from "@vite-hub/internal/invariant"
-import { isAsyncIterable } from "./internal/stream-result.ts"
+import { isAsyncIterable, isUIMessageStreamResult } from "./internal/stream-result.ts"
+export { isUIMessageStreamResult }
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { hasNonAssistantContent, isNonAssistantText } from "./internal/output-content.ts"
 import { streamUsageAfterChunk } from "./internal/auxiliary-usage.ts"
@@ -40,10 +41,6 @@ export function asUIMessageStreamMethod(result: { toUIMessageStream: () => Reada
 
 export function isReadableStreamWithReader(value: unknown): boolean {
   return typeof value === "object" && value !== null && "getReader" in value && typeof value.getReader === "function"
-}
-
-export function isUIMessageStreamResult(value: unknown): value is { toUIMessageStream: (options?: { onError?: (error: unknown) => string }) => ReadableStream<unknown> } {
-  return isRuntimeRecord(value) && typeof value.toUIMessageStream === "function"
 }
 
 export function isUIMessageStreamResponse(value: unknown): value is Response & { body: ReadableStream<Uint8Array> } {

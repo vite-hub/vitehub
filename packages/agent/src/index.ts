@@ -8,7 +8,7 @@ import "./channel-extensions.ts"
 import { invocationDiagnostics } from "./invocation-diagnostics.ts"
 import { abortable } from "@vite-hub/internal/abort"
 import { agentInvocationName } from "./internal/agent-invocation-name.ts"
-import { withForgeAccess } from "./internal/forge-access.ts"
+import { withForgeAccess } from "./internal/forge-access-key.ts"
 export type { AgentPresetConfig, AgentPresetOptions, ConfiguredAgentDefinition } from "./agent-presets.ts"
 import { agentLayerMetadata, createConfiguredAgentDefinition, mergeAgentChannelDriver, rememberAgentLayerOptions, resolveAgentLayerOptions } from "./agent-layers.ts"
 import { agentDefinitionSourceSymbol } from "./internal/agent-definition-source.ts"
@@ -20,7 +20,7 @@ import { hasRecordedDriverUsage, streamUsageAfterChunk } from "./internal/auxili
 import { normalizeAgentDriver } from "./internal/agent-driver.ts"
 import { agentOutputEventObserverContextKey, progressSummaryOutputContextKey } from "./internal/agent-output-events.ts"
 import { openAgentInvocationLifecycle } from "./internal/invocation-lifecycle.ts"
-import { cloneWithPropertyDescriptors, toReadableAsyncIterableStream } from "./internal/stream-result.ts"
+import { cloneWithPropertyDescriptors, isUIMessageStreamResult, toReadableAsyncIterableStream } from "./internal/stream-result.ts"
 import { validateAgentOutput } from "./internal/agent-structured-output.ts"
 import { readDiscoveredAgentName } from "./internal/discovered-agent-name.ts"
 import { sendAgentTurn, warnAgentTurnOfOneInstanceStore } from "./internal/turn-queue.ts"
@@ -94,7 +94,7 @@ import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { readProviderStatusError } from "./internal/provider-status-error.ts"
 import { isResponse } from "./internal/response.ts"
 import { isNonAssistantText } from "./internal/output-content.ts"
-import { asUIMessageStreamMethod, cancellableAsyncIterableSource, isReadableStreamWithReader, createAgentUIMessageStreamResponse, finalizeUiMessageStreamOutput, isUIMessageStreamResponse, isUIMessageStreamResult, normalizeUiMessageStream, normalizeUIMessageStreamResponse, trackUIMessageStreamFinish, uiMessageStreamFromResponse, uiMessageTextDelta, withReadableStreamCleanup } from "./stream-output.ts"
+import { asUIMessageStreamMethod, cancellableAsyncIterableSource, isReadableStreamWithReader, createAgentUIMessageStreamResponse, finalizeUiMessageStreamOutput, isUIMessageStreamResponse, normalizeUiMessageStream, normalizeUIMessageStreamResponse, trackUIMessageStreamFinish, uiMessageStreamFromResponse, uiMessageTextDelta, withReadableStreamCleanup } from "./stream-output.ts"
 import { prepareAgentTools } from "./tool-runtime.ts"
 import { withAgentToolJsonSchema } from "./tool-schema.ts"
 import {
@@ -122,7 +122,7 @@ import {
   workspaceDefinitionFromOptions,
   workspaceModeFromOptions,
   workspaceNameFromOptions,
-} from "./workspace-agent.ts"
+} from "./workspace-agent-options.ts"
 
 import type {
   AgentActivityTarget,
@@ -166,7 +166,7 @@ import type { ResolvedAgentTriggerInvocation, ResolvedAgentTriggerInvocationResu
 import type {
   WorkspaceAgentDefinition,
   WorkspaceAgentOptions,
-} from "./workspace-agent.ts"
+} from "./workspace-agent-options.ts"
 import type {
   ReadonlyWorkspaceFacade,
   WorkspaceName,
@@ -667,7 +667,7 @@ export type {
   WorkspaceAgentDefinition,
   WorkspaceAgentDefaults,
   WorkspaceAgentOptions,
-} from "./workspace-agent.ts"
+} from "./workspace-agent-options.ts"
 
 export type {
   AgentActivity,

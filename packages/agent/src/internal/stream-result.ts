@@ -1,4 +1,10 @@
+import { isRuntimeRecord } from "./runtime-type.ts"
+
 export type AsyncIterableReadableStream<T> = AsyncIterable<T> & ReadableStream<T>
+
+export function isUIMessageStreamResult(value: unknown): value is { toUIMessageStream: (options?: { onError?: (error: unknown) => string }) => ReadableStream<unknown> } {
+  return isRuntimeRecord(value) && typeof value.toUIMessageStream === "function"
+}
 
 function hasAsyncIterator(value: unknown): boolean {
   if (typeof value !== "object" || value === null) return false

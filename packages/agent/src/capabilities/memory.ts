@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 import * as v from "valibot"
 
 import { defineCapability } from "../capability-runtime.ts"
@@ -333,6 +334,162 @@ async function appendWorkspaceJsonl(path: string, context: AgentCapabilityContex
   await workspace.fs.appendFile(path, `${lines.join("\n")}\n`)
 }
 
+const textEncoder = new TextEncoder()
+
+function isStringArray(value: unknown): value is string[] {
+  if (!Array.isArray(value)) return false
+  for (let index = 0; index < value.length; index++) {
+    if (typeof value[index] !== "string") return false
+  }
+  return true
+}
+
+function parseMemoryScope(value: unknown): MemoryScope | undefined {
+  if (!isRecord(value)) return undefined
+  const scope: MemoryScope = {}
+  for (const key of ["agent", "environment", "project", "session", "tenant", "thread", "user", "workspace"] as const) {
+    const field = value[key]
+    if (field === undefined) continue
+    if (typeof field !== "string") return undefined
+    scope[key] = field
+  }
+  return scope
+}
+
+function parseMemoryProvenance(value: unknown): MemoryProvenance | undefined {
+  if (!isRecord(value)) return undefined
+  const provenance: MemoryProvenance = {}
+  if (value.messageIds !== undefined) {
+    if (!isStringArray(value.messageIds)) return undefined
+    provenance.messageIds = value.messageIds
+  }
+  for (const key of ["runId", "source", "threadId", "toolName"] as const) {
+    const field = value[key]
+    if (field === undefined) continue
+    if (typeof field !== "string") return undefined
+    provenance[key] = field
+  }
+  return provenance
+}
+
+function parseMemoryEvent(value: unknown): MemoryEvent | undefined {
+  if (!isRecord(value)) return undefined
+  const op = value.op
+  if (op !== "upsert" && op !== "supersede" && op !== "delete") return undefined
+  if (
+    typeof value.digest !== "string"
+    || typeof value.id !== "string"
+    || typeof value.store !== "string"
+    || typeof value.version !== "number"
+    || Number.isNaN(value.version)
+  ) {
+    return undefined
+  }
+  const scope = parseMemoryScope(value.scope)
+  if (!scope) return undefined
+  if (op === "supersede") {
+    if (typeof value.supersededAt !== "string" || typeof value.supersededBy !== "string") return undefined
+    return {
+      digest: value.digest,
+      id: value.id,
+      op,
+      scope,
+      store: value.store,
+      supersededAt: value.supersededAt,
+      supersededBy: value.supersededBy,
+      version: value.version,
+    }
+  }
+  if (op === "delete") {
+    if (typeof value.deletedAt !== "string" || typeof value.tombstoneId !== "string") return undefined
+    if (value.reason !== undefined && typeof value.reason !== "string") return undefined
+    return {
+      deletedAt: value.deletedAt,
+      digest: value.digest,
+      id: value.id,
+      op,
+      ...(value.reason !== undefined ? { reason: value.reason } : {}),
+      scope,
+      store: value.store,
+      tombstoneId: value.tombstoneId,
+      version: value.version,
+    }
+  }
+  if (
+    typeof value.content !== "string"
+    || typeof value.createdAt !== "string"
+    || typeof value.kind !== "string"
+    || typeof value.updatedAt !== "string"
+    || (value.status !== "active" && value.status !== "superseded")
+  ) {
+    return undefined
+  }
+  if (value.confidence !== undefined && (typeof value.confidence !== "number" || Number.isNaN(value.confidence))) return undefined
+  if (value.pinned !== undefined && typeof value.pinned !== "boolean") return undefined
+  if (value.title !== undefined && typeof value.title !== "string") return undefined
+  if (value.supersedes !== undefined && !isStringArray(value.supersedes)) return undefined
+  if (value.tags !== undefined && !isStringArray(value.tags)) return undefined
+  if (value.metadata !== undefined && !isRecord(value.metadata)) return undefined
+  const provenance = value.provenance === undefined ? undefined : parseMemoryProvenance(value.provenance)
+  if (value.provenance !== undefined && !provenance) return undefined
+  return {
+    ...(value.confidence !== undefined ? { confidence: value.confidence } : {}),
+    content: value.content,
+    createdAt: value.createdAt,
+    digest: value.digest,
+    id: value.id,
+    kind: value.kind,
+    ...(value.metadata !== undefined ? { metadata: value.metadata } : {}),
+    op,
+    ...(value.pinned !== undefined ? { pinned: value.pinned } : {}),
+    ...(provenance !== undefined ? { provenance } : {}),
+    scope,
+    status: value.status,
+    store: value.store,
+    ...(value.supersedes !== undefined ? { supersedes: value.supersedes } : {}),
+    ...(value.tags !== undefined ? { tags: value.tags } : {}),
+    ...(value.title !== undefined ? { title: value.title } : {}),
+    updatedAt: value.updatedAt,
+    version: value.version,
+  }
+}
+
+type MemoryFileStat =
+  | { kind: "missing" }
+  | { kind: "unsupported" }
+  | { fingerprint: string, kind: "ok", size: number }
+
+async function statMemoryFile(path: string, context: AgentCapabilityContext): Promise<MemoryFileStat> {
+  const workspace = context.workspace
+  if (!workspace) throw agentDiagnostics.AGENT_R0119({ message: "[vitehub:agent] workspaceJsonlMemoryStore() requires an agent workspace." })
+  if (typeof workspace.fs.stat !== "function") return { kind: "unsupported" }
+  let raw: unknown
+  try {
+    raw = await workspace.fs.stat(path)
+  }
+  catch (error) {
+    const code = Reflect.get(Object(error), "code")
+    if (code === "WORKSPACE_NOT_FOUND" || code === "ENOENT") return { kind: "missing" }
+    return { kind: "unsupported" }
+  }
+  if (!isRecord(raw) || typeof raw.size !== "number" || !Number.isFinite(raw.size)) return { kind: "unsupported" }
+  const mtimeMs = typeof raw.mtimeMs === "number" && Number.isFinite(raw.mtimeMs)
+    ? raw.mtimeMs
+    : raw.mtime instanceof Date
+      ? raw.mtime.getTime()
+      : typeof raw.mtime === "number" && Number.isFinite(raw.mtime)
+        ? raw.mtime
+        : undefined
+  const revision = typeof raw.revision === "string" ? raw.revision : undefined
+  const digest = typeof raw.digest === "string" ? raw.digest : undefined
+  if (mtimeMs === undefined && revision === undefined && digest === undefined) return { kind: "unsupported" }
+  return {
+    fingerprint: `${raw.size}|${mtimeMs ?? ""}|${revision ?? ""}|${digest ?? ""}`,
+    kind: "ok",
+    size: raw.size,
+  }
+}
+
 async function readWorkspaceJsonl(path: string, context: AgentCapabilityContext): Promise<MemoryEvent[]> {
   const workspace = context.workspace
   if (!workspace) throw agentDiagnostics.AGENT_R0119({ message: "[vitehub:agent] workspaceJsonlMemoryStore() requires an agent workspace." })
@@ -355,42 +512,45 @@ async function readWorkspaceJsonl(path: string, context: AgentCapabilityContext)
     catch {
       continue
     }
-    const result = v.safeParse(memoryEventSchema, value)
-    if (!result.success) throw agentDiagnostics.AGENT_MEMORY_EVENT_INVALID({ issues: v.summarize(result.issues), line: index + 1, path })
-    events.push(result.output)
+    const parsed = parseMemoryEvent(value)
+    if (!parsed) {
+      const result = v.safeParse(memoryEventSchema, value)
+      const issues = result.success ? "Invalid memory event." : v.summarize(result.issues)
+      throw agentDiagnostics.AGENT_MEMORY_EVENT_INVALID({ issues, line: index + 1, path })
+    }
+    events.push(parsed)
   }
   return events
 }
 
-function reduceMemoryEvents(events: MemoryEvent[], scope: MemoryScope, store: string): MemoryRecord[] {
-  const records = new Map<string, MemoryRecord>()
-  for (const event of events) {
-    if (event.store !== store || !memoryScopeMatches(event, scope)) continue
-    if (event.op === "delete") {
-      const existing = records.get(event.id)
-      if (existing) records.set(event.id, { ...existing, status: "deleted", updatedAt: event.deletedAt, version: event.version })
-      continue
-    }
-    if (event.op === "supersede") {
-      const existing = records.get(event.id)
-      if (existing) {
-        records.set(event.id, {
-          ...existing,
-          status: "superseded",
-          supersedes: [...(existing.supersedes || []), event.supersededBy],
-          updatedAt: event.supersededAt,
-          version: event.version,
-        })
-      }
-      continue
-    }
-    const { op: _op, ...record } = event
-    records.set(event.id, {
-      ...record,
-      status: event.status || "active",
-    })
+function memoryScopeCacheKey(store: string, scope: MemoryScope): string {
+  const entries = Object.entries(scope).sort(([left], [right]) => left.localeCompare(right))
+  return `${store}\0${JSON.stringify(entries)}`
+}
+
+function applyMemoryEventToActiveMap(
+  records: Map<string, MemoryRecord>,
+  event: MemoryEvent,
+  scope: MemoryScope,
+  store: string,
+): void {
+  if (event.store !== store || !memoryScopeMatches(event, scope)) return
+  if (event.op === "delete" || event.op === "supersede") {
+    records.delete(event.id)
+    return
   }
-  return [...records.values()].filter(record => record.status === "active")
+  if (event.status === "active") {
+    const { op: _op, ...record } = event
+    records.set(event.id, record)
+    return
+  }
+  records.delete(event.id)
+}
+
+function reduceMemoryEventsToMap(events: readonly MemoryEvent[], scope: MemoryScope, store: string): Map<string, MemoryRecord> {
+  const records = new Map<string, MemoryRecord>()
+  for (const event of events) applyMemoryEventToActiveMap(records, event, scope, store)
+  return records
 }
 
 function filterMemoryRecords(records: MemoryRecord[], request: Omit<MemorySearchRequest, "scope" | "store">) {
@@ -410,6 +570,85 @@ export function workspaceJsonlMemoryStore(options: WorkspaceJsonlMemoryStoreOpti
   return {
     kind: "workspace-jsonl",
     create(context) {
+      let cached: {
+        events: MemoryEvent[]
+        fingerprint: string
+        reducedByScope: Map<string, { map: Map<string, MemoryRecord>, scope: MemoryScope, store: string }>
+        size: number
+      } | undefined
+      let pendingWrites = 0
+      let writeEpoch = 0
+
+      const getReducedMap = async (scope: MemoryScope, store: string): Promise<Map<string, MemoryRecord>> => {
+        const stat = await statMemoryFile(path, context)
+        if (stat.kind === "missing") {
+          cached = undefined
+          return new Map()
+        }
+        if (stat.kind === "unsupported") {
+          cached = undefined
+          return reduceMemoryEventsToMap(await readWorkspaceJsonl(path, context), scope, store)
+        }
+        if (!cached || cached.fingerprint !== stat.fingerprint || cached.size !== stat.size) {
+          const readEpoch = writeEpoch
+          const events = await readWorkspaceJsonl(path, context)
+          if (pendingWrites > 0 || writeEpoch !== readEpoch) {
+            return reduceMemoryEventsToMap(events, scope, store)
+          }
+          cached = {
+            events,
+            fingerprint: stat.fingerprint,
+            reducedByScope: new Map(),
+            size: stat.size,
+          }
+        }
+        const scopeKey = memoryScopeCacheKey(store, scope)
+        let entry = cached.reducedByScope.get(scopeKey)
+        if (!entry) {
+          entry = {
+            map: reduceMemoryEventsToMap(cached.events, scope, store),
+            scope: { ...scope },
+            store,
+          }
+          cached.reducedByScope.set(scopeKey, entry)
+        }
+        return entry.map
+      }
+
+      const appendWithCache = async (newEvents: readonly MemoryEvent[], lines: readonly string[]) => {
+        const payload = `${lines.join("\n")}\n`
+        const appendedBytes = textEncoder.encode(payload).byteLength
+        const startEpoch = writeEpoch
+        const hadCache = cached !== undefined && pendingWrites === 0
+        const expectedSize = hadCache ? cached!.size + appendedBytes : -1
+        pendingWrites += 1
+        try {
+          await appendWorkspaceJsonl(path, context, lines)
+        }
+        finally {
+          pendingWrites -= 1
+          writeEpoch += 1
+        }
+        if (!hadCache || pendingWrites > 0 || writeEpoch !== startEpoch + 1) {
+          cached = undefined
+          return
+        }
+        const nextStat = await statMemoryFile(path, context)
+        if (nextStat.kind === "ok" && nextStat.size === expectedSize && cached) {
+          for (const event of newEvents) {
+            cached.events.push(event)
+            for (const entry of cached.reducedByScope.values()) {
+              applyMemoryEventToActiveMap(entry.map, event, entry.scope, entry.store)
+            }
+          }
+          cached.size = nextStat.size
+          cached.fingerprint = nextStat.fingerprint
+        }
+        else {
+          cached = undefined
+        }
+      }
+
       return {
         async append(request) {
           const now = new Date().toISOString()
@@ -436,7 +675,7 @@ export function workspaceJsonlMemoryStore(options: WorkspaceJsonlMemoryStoreOpti
             op: "upsert",
             status: "active",
           }
-          const supersedeEvents = await Promise.all((request.supersedes || []).map(async id => ({
+          const supersedeEvents: MemorySupersedeEvent[] = await Promise.all((request.supersedes || []).map(async id => ({
             digest: await digestMemoryValue({ id, supersededAt: now, supersededBy: event.id }),
             id,
             op: "supersede" as const,
@@ -446,10 +685,8 @@ export function workspaceJsonlMemoryStore(options: WorkspaceJsonlMemoryStoreOpti
             supersededBy: event.id,
             version: 1,
           })))
-          await appendWorkspaceJsonl(path, context, [
-            JSON.stringify(event),
-            ...supersedeEvents.map(supersedeEvent => JSON.stringify(supersedeEvent)),
-          ])
+          const allEvents: MemoryEvent[] = [event, ...supersedeEvents]
+          await appendWithCache(allEvents, allEvents.map(item => JSON.stringify(item)))
           return { action: request.supersedes?.length ? "superseded" : "created", item: { ...event, status: "active" } }
         },
         async delete(request) {
@@ -464,17 +701,17 @@ export function workspaceJsonlMemoryStore(options: WorkspaceJsonlMemoryStoreOpti
             tombstoneId: createMemoryId("mem_del"),
             version: 1,
           }
-          await appendWorkspaceJsonl(path, context, [JSON.stringify(event)])
+          await appendWithCache([event], [JSON.stringify(event)])
           return { deletedId: request.id, ok: true, tombstoneId: event.tombstoneId }
         },
         async export(request) {
-          return { items: reduceMemoryEvents(await readWorkspaceJsonl(path, context), request.scope, request.store) }
+          return { items: [...(await getReducedMap(request.scope, request.store)).values()] }
         },
         async read(request) {
-          return { item: reduceMemoryEvents(await readWorkspaceJsonl(path, context), request.scope, request.store).find(record => record.id === request.id) || null }
+          return { item: (await getReducedMap(request.scope, request.store)).get(request.id) || null }
         },
         async search(request) {
-          const matches = filterMemoryRecords(reduceMemoryEvents(await readWorkspaceJsonl(path, context), request.scope, request.store), request)
+          const matches = filterMemoryRecords([...(await getReducedMap(request.scope, request.store)).values()], request)
             .map(record => ({ record, score: scoreMemoryRecord(record, request.query) }))
             .filter(match => !request.query || match.score > 0)
             .sort((left, right) => right.score - left.score || right.record.updatedAt.localeCompare(left.record.updatedAt))

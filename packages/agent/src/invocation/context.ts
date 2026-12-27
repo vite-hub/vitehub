@@ -18,7 +18,7 @@ import type {
   ResolvedAgentOutputExtensionProvider,
 } from "../capability-runtime.ts"
 import { isResponse } from "../internal/response.ts"
-import { isUIMessageStreamResult } from "../stream-output.ts"
+import { isUIMessageStreamResult } from "../internal/stream-result.ts"
 import type { AgentTraceContext } from "../trace.ts"
 import type {
   AgentRuntimeConfig,
