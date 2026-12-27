@@ -247,6 +247,20 @@
   {
     "framework": "svelte",
     "field": "resources",
+    "match": "media query listeners: 2",
+    "example": "comments-layer",
+    "reason": "When the page thread loads before Escape, comark-motion and ViteHub each keep one reduced-motion listener for the life of the page."
+  },
+  {
+    "framework": "svelte",
+    "field": "unmount",
+    "match": "media query listeners: 2",
+    "example": "comments-layer",
+    "reason": "When the page thread loads before Escape, comark-motion and ViteHub each keep one reduced-motion listener for the life of the page."
+  },
+  {
+    "framework": "svelte",
+    "field": "resources",
     "match": "media query listeners: 0",
     "example": "comments-layer",
     "reason": "Svelte first reads the motion preference when the page island opens. Vue reads it earlier when a pin opens. Both keep one listener for the life of the page."
