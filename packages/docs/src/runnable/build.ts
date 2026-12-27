@@ -139,7 +139,7 @@ export async function readTree(root: string): Promise<{ files: TutorialFiles, as
       if (entry.isDirectory()) subdirs.push(path)
       else if (entry.isFile()) paths.push(path)
     }
-    if (subdirs.length) await mapWithLimit(subdirs, FILE_READ_CONCURRENCY, walk)
+    for (const subdir of subdirs) await walk(subdir)
   }
   await walk(root)
   paths.sort()

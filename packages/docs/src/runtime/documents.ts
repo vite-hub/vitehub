@@ -19,4 +19,4 @@ export const docsParserOptions: DocsParserOptions = {
 export const parseDocsDocument = createDocsParser(docsParserOptions)
 let searchParser: ((markdown: string) => Promise<DocsDocument>) | undefined
 export const parseDocsSearchDocument = (markdown: string): Promise<DocsDocument> =>
-  (searchParser ??= createDocsSearchParser(docsParserOptions))(markdown)
+  (searchParser ??= parser.plugins?.length ? parseDocsDocument : createDocsSearchParser({ ...docsParserOptions, plugins: [] }))(markdown)

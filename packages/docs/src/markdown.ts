@@ -249,15 +249,15 @@ const searchVisualOff: PresetOptions = {
 
 /**
  * Lightweight parser for building search sections: keeps heading slugs, text-bearing comark-ui blocks, named example
- * text, and user plugins while skipping Shiki highlighting, visual-only plugins, recursive example previews, and HTML
- * block rendering.
+ * text while skipping Shiki highlighting, visual-only plugins, recursive example previews, and HTML
+ * block rendering. Sites with custom plugins use the full parser so each plugin sees the same nodes as on page load.
  */
 export function createDocsSearchParser(options: DocsParserOptions = {}): (markdown: string) => Promise<DocsDocument> {
-  const extra = options.plugins ?? []
+  if (options.plugins?.length) return createDocsParser(options)
   const { settings, sources } = resolveExamplesConfig(options)
   const examplePlugin = examples(markdown => parseExample(markdown), sources, settings, false)
   const comarkUiOptions: PresetOptions = { ...options.comarkUi, ...searchVisualOff }
-  const ordered = [alert(), taskList(), components(), attributes(), ...docsBlocks(comarkUiOptions), toc({ depth: 3, searchDepth: 2 }), examplePlugin, ...extra]
+  const ordered = [alert(), taskList(), components(), attributes(), ...docsBlocks(comarkUiOptions), toc({ depth: 3, searchDepth: 2 }), examplePlugin]
   const plugins = deduplicatePlugins(ordered, examplePlugin)
   const parseExample = createMarkdownParser({ autoClose: true, plugins })
   const parse = createMarkdownParser({ autoClose: true, plugins: [...plugins, docsSearchPageStep] })

@@ -442,6 +442,24 @@ describe("docs examples", () => {
     expect(page?.content).toBe("Some **bold** text.")
   })
 
+  it("gives search plugins the same highlighted code as a cached page", async () => {
+    const caption: ComarkPlugin = {
+      name: "caption",
+      post({ tree }) {
+        if (String(find(tree.nodes, "pre")?.[1].class).includes("github-light-default")) {
+          tree.nodes = [["p", {}, "Highlighted example"]]
+        }
+      },
+    }
+    const options = { plugins: [caption] }
+    const markdown = "```ts\nconst x = 1\n```"
+    const cold = await createDocsSearchParser(options)(markdown)
+    const warm = await createDocsParser(options)(markdown)
+    const sections = docsSearchSections("/example", "Example", cold.nodes)
+    expect(sections).toEqual(docsSearchSections("/example", "Example", warm.nodes))
+    expect(JSON.stringify(sections)).toContain("Highlighted example")
+  })
+
   it("extracts identical search sections from createDocsSearchParser and createDocsParser", async () => {
     const options = {
       examples: { ButtonExample: "<template><button>Save</button></template>" },
