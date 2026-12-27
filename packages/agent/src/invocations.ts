@@ -3098,7 +3098,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             cancellationPolling = setInterval(() => { void pollCancellationRequest().catch(() => undefined) }, CLAIM_RENEW_INTERVAL_MS)
             unrefTimer(cancellationPolling)
           }
-          if (watchOptions?.deferPoll) return
+          if (!strict && watchOptions?.deferPoll) return
           if (!cancellationRegistration) cancellationRegistration = pollCancellationRequest(true)
           else {
             await cancellationRegistration

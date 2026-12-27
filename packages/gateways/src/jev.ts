@@ -414,6 +414,8 @@ interface CachedPreparedQuestions {
 const preparedQuestionsCache = new WeakMap<AskQuestions, CachedPreparedQuestions>()
 
 function hasOnlyDataProperties(value: object): boolean {
+  const prototype = Object.getPrototypeOf(value)
+  if (prototype !== null && prototype !== Object.prototype && prototype !== Array.prototype) return false
   return Object.values(Object.getOwnPropertyDescriptors(value)).every(descriptor => "value" in descriptor)
 }
 

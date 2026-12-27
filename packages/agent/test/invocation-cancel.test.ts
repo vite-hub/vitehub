@@ -1318,6 +1318,15 @@ describe("Agent Invocation cancel", () => {
     expect(await invocations.cancel("missing")).toEqual({ id: "missing", outcome: "not-found" })
   })
 
+  it("checks strict cancellation before setup without a capacity queue", async () => {
+    const store = { ...createMemoryAgentInvocationStore(), getSummary: async () => undefined }
+    const invocations = defineAgentInvocations({ enforcement: "strict", store })
+    const prepare = vi.fn()
+    const agent = defineAgent({ invocations, driver: modelDriver, capabilities: [defineCapability({ id: "setup", prepare })] })
+    await expect(runAgentWithContext(agent, runtime("strict-no-capacity"), { prompt: "Hi" })).rejects.toMatchObject({ code: "AGENT_R0973" })
+    expect(prepare).not.toHaveBeenCalled()
+  })
+
   it("skips redundant getSummary reads on a new invocation without capacity while preserving pre-dispatch check", async () => {
     const backing = createMemoryAgentInvocationStore()
     const getSummary = vi.fn(backing.getSummary.bind(backing))

@@ -310,6 +310,19 @@ describe("gateway.ask()", () => {
     expect(prepareJevQuestions(questions)[0]!.advocaat.instructions).toBe(prompt)
   })
 
+  it("reads inherited instructions on frozen questions afresh", () => {
+    let prompt = "First?"
+    class Check {
+      readonly type = "if" as const
+      readonly threshold = 0.5
+      get instructions() { return prompt }
+    }
+    const questions = Object.freeze({ check: Object.freeze(new Check()) })
+    prepareJevQuestions(questions)
+    prompt = "Second?"
+    expect(prepareJevQuestions(questions)[0]!.advocaat.instructions).toBe(prompt)
+  })
+
   it("refreshes prepared question and choice order after reinsertion", () => {
     const criteria = { groceries: "Food shops.", rent: "Housing." }
     const category = ask.choice("Which category fits?", criteria)
