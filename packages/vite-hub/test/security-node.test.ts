@@ -1,10 +1,11 @@
-import { request as httpRequest } from "node:http"
+import { request as httpRequest, IncomingMessage, ServerResponse } from "node:http"
+import { Socket } from "node:net"
 import { Readable } from "node:stream"
 import { serve, toFetchHandler } from "srvx/node"
 import { describe, expect, it } from "vitest"
 import { installSecurity } from "../src/_internal/runtime/security.ts"
 
-import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http"
+import type { IncomingHttpHeaders } from "node:http"
 import type { ServerRequest } from "srvx"
 import type { SecurityPolicy } from "../src/_internal/runtime/security.ts"
 
@@ -236,7 +237,31 @@ describe("native Node security", () => {
     })
   })
 
-  it("answers 413 for native data/end and resume readers without an error listener while preserving early responses", async () => {
+  it("limits active readers even after the native response ends", async () => {
+    const req = new IncomingMessage(new Socket())
+    const res = new ServerResponse(req)
+    const request = new Request("http://localhost/", { method: "POST" })
+    Object.defineProperty(request, "runtime", { value: { node: { req, res } } })
+    let bytes = 0
+    let failure: Error | undefined
+    const app = {
+      fetch: async (_request: Request) => {
+        req.on("data", (chunk: Buffer) => { bytes += chunk.length })
+        req.on("error", error => { failure = error })
+        res.end()
+        return new Response(null, { status: 202 })
+      },
+    }
+    installSecurity(app, { headers: [], maxBodySize: 16 })
+    expect((await app.fetch(request)).status).toBe(202)
+    req.push(Buffer.alloc(64))
+    req.push(null)
+    await new Promise(resolve => setImmediate(resolve))
+    expect(bytes).toBe(0)
+    expect(failure).toMatchObject({ status: 413 })
+  })
+
+  it("answers 413 for native data/end and resume readers with or without an error listener while preserving early responses", async () => {
     const dataEnd = toFetchHandler(async (req: IncomingMessage, res: ServerResponse) => {
       if (req.url === "/auth") {
         await new Promise(resolve => setTimeout(resolve, 20))
@@ -245,6 +270,7 @@ describe("native Node security", () => {
         return
       }
       if (req.url === "/delayed") await new Promise(resolve => setTimeout(resolve, 20))
+      if (req.url === "/observe") req.on("error", () => {})
       if (req.url === "/resume") {
         req.on("end", () => res.end("drained"))
         req.resume()
@@ -260,7 +286,7 @@ describe("native Node security", () => {
       expect(JSON.parse(small.body)).toEqual({ size: 8 })
       expect(small.headers["x-frame-options"]).toBe("SAMEORIGIN")
 
-      for (const path of ["/", "/delayed", "/resume"]) {
+      for (const path of ["/", "/delayed", "/resume", "/observe"]) {
         const large = await send(path, { method: "POST", body: "x".repeat(64), length: false })
         expect(large.status, path).toBe(413)
         expect(large.headers["x-frame-options"], path).toBe("SAMEORIGIN")

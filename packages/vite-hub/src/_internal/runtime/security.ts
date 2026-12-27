@@ -143,22 +143,16 @@ function guardNodeRequest(req: NodeServerRequest, res: NodeServerResponse | unde
   if (bytes > limit) markOverflow()
 
   const deliver = () => {
-    if (!overflow || emitted) return
-    if (req.listenerCount("error") > 0) {
-      emitted = true
-      req.emit("error", overflow)
-      return
-    }
-    if (hasActiveReader()) {
-      emitted = true
-      rejectAbort?.(overflow)
-    }
+    if (!overflow || emitted || !hasActiveReader()) return
+    emitted = true
+    rejectAbort?.(overflow)
+    if (req.listenerCount("error") > 0) req.emit("error", overflow)
   }
 
   const originalPush = req.push
   req.push = function (chunk: unknown, encoding?: BufferEncoding) {
     if (overflow) return false
-    if (res?.writableEnded) return Reflect.apply(originalPush, this, [chunk, encoding])
+    if (res?.writableEnded && !hasActiveReader()) return Reflect.apply(originalPush, this, [chunk, encoding])
     if (chunk !== null && chunk !== undefined) {
       bytes += typeof chunk === "string"
         ? Buffer.byteLength(chunk, encoding)
