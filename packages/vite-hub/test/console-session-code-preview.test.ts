@@ -20,3 +20,13 @@ it("preserves source text and empty rows in the highlighted preview", async () =
   expect(preview.findAll("pre.shiki .line")).toHaveLength(4)
   expect(preview.get("pre.shiki .line:nth-child(2)").element.textContent).toBe("")
 })
+
+it("virtualizes large files while preserving accurate line numbers", async () => {
+  const large = Array.from({ length: 1_000 }, (_, index) => `const value_${index} = ${index}`).join("\n")
+  const preview = mount(ConsoleSessionCodePreview, { props: { content: large, path: "large.js" } })
+
+  await vi.waitFor(() => expect(preview.find("pre.shiki .line").exists()).toBe(true))
+  const lines = preview.findAll("pre.shiki .line")
+  expect(lines.length).toBeLessThan(120)
+  expect(lines[0]?.attributes("data-line")).toBe("1")
+})

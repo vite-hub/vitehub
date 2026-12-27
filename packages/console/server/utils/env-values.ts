@@ -28,10 +28,6 @@ async function record(store: DatabaseEnvStore, caller: ConsoleTeamCaller, event:
   await store.access.append({ ...actorOf(caller), ...event, id, operationId: event.operationId ?? id, timestamp: new Date().toISOString() })
 }
 
-function isSealInvalid(error: unknown): boolean {
-  return error instanceof Object && Reflect.get(error, "code") === "SEAL_INVALID"
-}
-
 let rotation: Promise<void> | undefined
 
 function rotateOnce(db: EnvDatabase, keys: Uint8Array[]): Promise<void> {
@@ -72,8 +68,8 @@ export async function consoleEnvRoute(request: Request, caller: ConsoleTeamCalle
   const store = values.stage(stage)
 
   if (!name && method === "GET") {
-    const stages = await values.stages()
-    const variables = (await store.list()).map(item => ({ name: item.key, updatedAt: item.updatedAt }))
+    const [stages, listed] = await Promise.all([values.stages(), store.list()])
+    const variables = listed.map(item => ({ name: item.key, updatedAt: item.updatedAt }))
     return consoleJson({ canReveal: canUseValues(caller), stage, stages: stages.includes(stage) ? stages : [...stages, stage], variables })
   }
 
@@ -81,31 +77,12 @@ export async function consoleEnvRoute(request: Request, caller: ConsoleTeamCalle
     if (!canUseValues(caller)) return forbidden()
     const body: unknown = await request.json().catch(() => ({}))
     const names = field(body, "names")
-    if (names !== undefined && !(Array.isArray(names) && names.every(item => typeof item === "string" && envNamePattern.test(item)))) {
+    if (names !== undefined && !(Array.isArray(names) && names.every((item): item is string => typeof item === "string" && envNamePattern.test(item)))) {
       return consoleProblem(400, "CONSOLE_ENV_INVALID_INPUT", "Send { \"names\": [\"API_TOKEN\"] }, or {} for every value of the stage.")
     }
-    const wanted: string[] = names ?? (await store.list()).map(item => item.key)
-    const reveals: { event: ActivityInput, value?: string }[] = []
-    const finish = (outcome: "failed" | "succeeded") => Promise.all(reveals.map(({ event, value }) => record(store, caller, { ...event, outcome: value === undefined ? "failed" : outcome })))
-    for (const key of wanted) {
-      const meta = await store.secrets.inspect(key)
-      if (!meta) continue
-      const reveal: { event: ActivityInput, value?: string } = { event: { action: "resolve", key, operation: "console.reveal", operationId: crypto.randomUUID(), outcome: "started", revision: meta.revision } }
-      await record(store, caller, reveal.event)
-      reveals.push(reveal)
-      try {
-        reveal.value = (await store.secrets.read(key))?.value
-      }
-      catch (error) {
-        await finish("failed")
-        if (isSealInvalid(error)) return consoleDiagnosticProblem(500, consoleErrorDiagnostics.CONSOLE_ENV_KEY_MISSING({ name: key, stage }))
-        throw error
-      }
-    }
-    await finish("succeeded")
-    const revealed: Record<string, string> = {}
-    for (const { event, value } of reveals) if (value !== undefined) revealed[event.key] = value
-    return consoleJson({ stage, values: revealed })
+    const result = await values.reveal(stage, { ...actorOf(caller), ...(names === undefined ? {} : { names }) })
+    if (!result.ok) return consoleDiagnosticProblem(500, consoleErrorDiagnostics.CONSOLE_ENV_KEY_MISSING({ name: result.failedKey, stage }))
+    return consoleJson({ stage, values: result.values })
   }
 
   if (!name || !envNamePattern.test(name) || extra.length) return consoleProblem(400, "CONSOLE_ENV_NAME_INVALID", "A name is letters, digits, and `_`, and does not start with a digit, such as `API_TOKEN`.")
