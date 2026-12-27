@@ -34,10 +34,10 @@ export type {
   ResolvedAnchor,
 } from "./client-anchor.ts"
 export { randomUUID as commentRequestId } from "@vite-hub/internal/browser-environment"
-export { commentDelivery, commentNeedsAttention, indexCommentDeliveries, type CommentDeliveryClock } from "./client-delivery.ts"
+export { commentDelivery, commentNeedsAttention, indexCommentDeliveries, indexCommentsOutbox, type CommentDeliveryClock } from "./client-delivery.ts"
 export { retryAfterOf } from "./client-files.ts"
 export { commentsErrorDiagnostics } from "./client-errors.ts"
-export { createIndexedDBOutboxStore, createMemoryOutboxStore, indexCommentsOutbox } from "./client-outbox.ts"
+export { createIndexedDBOutboxStore, createMemoryOutboxStore } from "./client-outbox.ts"
 export type { CommentsClientFiles, CommentsOutbox, CommentsOutboxEntry, CommentsOutboxEnvironment, CommentsOutboxMessage, CommentsOutboxOptions, CommentsOutboxStore } from "./client-outbox.ts"
 export { foldName, hasMention, rankMentionName } from "./fold-name.ts"
 export { appCommentsBase, commentsApiCan } from "./api-can.ts"
