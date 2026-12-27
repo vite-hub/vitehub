@@ -574,4 +574,84 @@ describe("SQLite Agent State Provider", () => {
     await adapter.connect()
     expect(executed.some((statement) => statement.includes("CREATE TABLE IF NOT EXISTS"))).toBe(true)
   })
+
+  it("executes getList, getListPage, and chunked getLists as read-only queries without write transactions", async () => {
+    const { DatabaseSync } = await import("node:sqlite")
+    const database = new DatabaseSync(":memory:")
+    let recording = false
+    const recordedSql: Array<{ args: unknown[], sql: string }> = []
+    let txCalls = 0
+    let batchReadCalls = 0
+    const runStatement = (statement: string, args: unknown[] = []) => {
+      if (recording) recordedSql.push({ args, sql: statement })
+      const trimmed = statement.trim()
+      if (/^(BEGIN|COMMIT|ROLLBACK|CREATE|DROP)\b/i.test(trimmed) && args.length === 0) {
+        database.exec(statement)
+        return { rows: [] }
+      }
+      const prepared = database.prepare(statement)
+      if (/^(SELECT|WITH)\b/i.test(trimmed) || /\bRETURNING\b/i.test(trimmed)) {
+        return { rows: prepared.all(...(args as Array<string | number | null>)) as Array<Record<string, unknown>> }
+      }
+      prepared.run(...(args as Array<string | number | null>))
+      return { rows: [] }
+    }
+    const state = createSqliteAgentState({
+      driver: {
+        execute: (statement, args) => runStatement(statement, args),
+        batch: (statements, mode) => {
+          if (recording && mode === "read") batchReadCalls += 1
+          return statements.map(statement => runStatement(statement.sql, statement.args))
+        },
+        transaction: async (run) => {
+          if (recording) txCalls += 1
+          database.exec("BEGIN IMMEDIATE")
+          try {
+            const result = await run({ execute: (statement, args) => runStatement(statement, args) })
+            database.exec("COMMIT")
+            return result
+          }
+          catch (error) {
+            database.exec("ROLLBACK")
+            throw error
+          }
+        },
+      },
+    })
+    try {
+      await state.connect()
+      await state.appendToList("live", "one")
+      await state.appendToList("live", "two")
+      for (let index = 0; index < 120; index++) {
+        await state.set(`c:${index}`, index)
+        await state.appendToList(`l:${index}`, index)
+      }
+      database.prepare("INSERT INTO vitehub_agent_state_lists (key, value, expires_at) VALUES ('expired', '\"stale\"', 1)").run()
+
+      recording = true
+      await expect(state.getList("live")).resolves.toEqual(["one", "two"])
+      await expect(state.getList("expired")).resolves.toEqual([])
+      await expect(state.getListPage("live", 0, 1)).resolves.toEqual([expect.objectContaining({ value: "one" })])
+      await expect(state.getListPage("expired", 0, 10)).resolves.toEqual([])
+      const keys = Array.from({ length: 120 }, (_, index) => `l:${index}`)
+      const lists = await state.getLists([...keys, "expired", "missing"])
+      expect(lists).toHaveLength(122)
+      expect(lists[0]).toEqual([0])
+      expect(lists[119]).toEqual([119])
+      expect(lists[120]).toEqual([])
+      expect(lists[121]).toEqual([])
+      const cacheValues = await state.getMany(Array.from({ length: 120 }, (_, index) => `c:${index}`))
+      expect(cacheValues[0]).toBe(0)
+      expect(cacheValues[119]).toBe(119)
+
+      expect(txCalls).toBe(0)
+      expect(batchReadCalls).toBe(2)
+      expect(recordedSql.every(({ sql }) => /^(SELECT|WITH)\b/i.test(sql.trim()))).toBe(true)
+      expect(recordedSql.every(({ args }) => args.length <= 90)).toBe(true)
+    }
+    finally {
+      await state.disconnect()
+      database.close()
+    }
+  })
 })

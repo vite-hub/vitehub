@@ -1130,4 +1130,93 @@ describe("Channel addresses", () => {
     await expect(operation("channels.deliveries")({ channel: "slack" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_AGENT_REQUIRED", fix: expect.stringContaining("<agent> <channel>"), status: 400 })
     await expect(operation("channels.deliveries")({ agent: "sales", channel: "slack" })).resolves.toMatchObject({ agent: "sales" })
   })
+
+  it("sorts, cursor-filters, bounds concurrency, and stops early for participant channels.threads", async () => {
+    const baseTime = Date.parse("2026-12-01T00:00:00.000Z")
+    const unsortedThreads = Array.from({ length: 60 }, (_, index) => ({
+      invokerIds: index === 59 ? ["user:alice"] : ["user:other"],
+      invocationCount: 1,
+      labels: ["User"],
+      lastActivity: new Date(baseTime + index * 60_000).toISOString(),
+      thread: `telegram:${String(index).padStart(3, "0")}`,
+    })).sort(() => 0.5 - Math.random())
+
+    let inFlight = 0
+    let maxInFlight = 0
+    const checked: string[] = []
+    let failThreadId: string | undefined
+    const handler = {
+      channelIds: async () => ["telegram"],
+      channels: async () => [{
+        conversations: true,
+        id: "telegram",
+        origin: "telegram",
+        provider: "telegram",
+        retention: { durable: true, maxMessages: 100, transcripts: true, ttlMs: 604_800_000 },
+        simulated: false,
+      }],
+      threads: async () => unsortedThreads,
+      conversation: async (_req: Request, input: { threadId: string }) => {
+        checked.push(input.threadId)
+        inFlight += 1
+        maxInFlight = Math.max(maxInFlight, inFlight)
+        await new Promise(resolve => setTimeout(resolve, 2))
+        try {
+          if (input.threadId === failThreadId) throw new Error(`provider error for ${input.threadId}`)
+          const num = Number(input.threadId.split(":")[1])
+          return {
+            agent: "support",
+            channel: "telegram",
+            messages: [],
+            participants: num % 2 === 0 ? ["user:alice", "user:other"] : ["user:other"],
+            provider: "telegram",
+            retention: { durable: true, maxMessages: 100, transcripts: true, ttlMs: 604_800_000 },
+            simulated: false,
+            threadId: input.threadId,
+            truncated: false,
+          }
+        }
+        finally {
+          inFlight -= 1
+        }
+      },
+    }
+    installChannelsConsoleHost({
+      agents: { support: defineAgent({ driver: { run: () => "unused" }, name: "support", runtime: false }) },
+      handlers: { support: handler as never },
+      options: () => ({}),
+    })
+    const participant = { actor: { id: "user:alice" }, conversations: "participant" as const, user: null }
+
+    const page1 = await operation("channels.threads", participant, "agent")({ agent: "support", channel: "telegram", limit: 5 })
+    expect(page1.threads.map(entry => entry.thread)).toEqual([
+      "telegram:059",
+      "telegram:058",
+      "telegram:056",
+      "telegram:054",
+      "telegram:052",
+    ])
+    expect(page1.nextCursor).toBeDefined()
+    expect(checked).not.toContain("telegram:059")
+    expect(checked.length).toBeLessThan(20)
+    expect(maxInFlight).toBeLessThanOrEqual(8)
+
+    checked.length = 0
+    const page2 = await operation("channels.threads", participant, "agent")({ agent: "support", channel: "telegram", cursor: page1.nextCursor, limit: 5 })
+    expect(page2.threads.map(entry => entry.thread)).toEqual([
+      "telegram:050",
+      "telegram:048",
+      "telegram:046",
+      "telegram:044",
+      "telegram:042",
+    ])
+    expect(page2.nextCursor).toBeDefined()
+    expect(checked.every(id => Number(id.split(":")[1]) < 52)).toBe(true)
+    expect(checked.length).toBeLessThan(20)
+
+    failThreadId = "telegram:050"
+    await expect(
+      operation("channels.threads", participant, "agent")({ agent: "support", channel: "telegram", cursor: page1.nextCursor, limit: 5 }),
+    ).rejects.toMatchObject({ code: "AGENT_CHANNELS_PROVIDER_FAILED", message: expect.stringContaining("telegram:050"), status: 502 })
+  })
 })

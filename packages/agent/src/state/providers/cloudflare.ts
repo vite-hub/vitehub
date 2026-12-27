@@ -27,6 +27,7 @@ export interface ViteHubAgentStateDurableObjectStub {
   isSubscribed(threadId: string): Promise<boolean> | boolean
   listAppend(key: string, value: string, maxLength?: number, ttlMs?: number): Promise<void> | void
   listGet(key: string): Promise<string[]> | string[]
+  listGetMany?(keys: readonly string[]): Promise<string[][]> | string[][]
   queuePeek(threadId: string): Promise<string | null> | string | null
   queueReplaceHead(threadId: string, expected: string | null, replacement: string[], maxSize: number): Promise<boolean> | boolean
   queueDepth(threadId: string): Promise<number> | number
@@ -190,6 +191,15 @@ export class ViteHubAgentStateAdapter implements StateAdapter {
     })
   }
 
+  async getLists(keys: readonly string[]): Promise<unknown[][]> {
+    if (!keys.length) return []
+    const result = await optionalBatchRpc("listGetMany", () => this.stub().listGetMany?.(keys))
+    if (result) {
+      return result.map(list => list.map((serialized): unknown => JSON.parse(serialized)))
+    }
+    return await Promise.all(keys.map(key => this.getList(key)))
+  }
+
   async isSubscribed(threadId: string): Promise<boolean> {
     return await this.stub(threadId).isSubscribed(threadId)
   }
@@ -236,7 +246,7 @@ export class ViteHubAgentStateAdapter implements StateAdapter {
   }
 }
 
-async function optionalBatchRpc<T>(method: "acquireLockWith" | "cacheGetMany" | "releaseLockWith", call: () => T | Promise<T> | undefined): Promise<T | undefined> {
+async function optionalBatchRpc<T>(method: "acquireLockWith" | "cacheGetMany" | "listGetMany" | "releaseLockWith", call: () => T | Promise<T> | undefined): Promise<T | undefined> {
   try {
     return await call()
   }

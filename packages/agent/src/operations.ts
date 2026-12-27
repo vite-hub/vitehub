@@ -291,30 +291,60 @@ const channelsThreads = defineOperation({
     catch (error) {
       throw failureOf(error)
     }
-    const ids = callerIds(ctx.app)
-    const visible = []
-    for (const thread of threads) {
-      if (ctx.caller === "agent" && mode === "participant" && !thread.invokerIds.some(id => ids.includes(id))) {
-        let conversation
-        try {
-          conversation = await handler.conversation(requestOf(ctx.app), { attachmentBytes: 0, channel: input.channel, threadId: thread.thread }, options)
-        }
-        catch (error) {
-          throw failureOf(error)
-        }
-        if (!conversation.participants.some(id => ids.includes(id))) continue
-      }
-      visible.push(thread)
-    }
     const key = (thread: { lastActivity: string, thread: string }) => ({ i: thread.thread, t: new Date(thread.lastActivity).getTime() })
-    const ordered = [...visible].sort((left, right) => key(right).t - key(left).t || (left.thread < right.thread ? -1 : 1))
+    const ordered = [...threads].sort((left, right) => key(right).t - key(left).t || (left.thread < right.thread ? -1 : left.thread > right.thread ? 1 : 0))
     const rest = pageAfterChannelCursor(ordered, cursor, key, (thread, from) => key(thread).t < from.t || (key(thread).t === from.t && key(thread).i > from.i))
     const size = input.limit ?? defaultThreads
-    const selected = rest.slice(0, size)
+    let selected: typeof rest
+    let hasMore: boolean
+    if (ctx.caller === "agent" && mode === "participant") {
+      const idSet = new Set(callerIds(ctx.app))
+      const visible: typeof rest = []
+      const target = size + 1
+      const participantCheckConcurrency = 8
+      if (idSet.size > 0) {
+        const isInvoker = (thread: (typeof rest)[number]) => thread.invokerIds.some(id => idSet.has(id))
+        let offset = 0
+        while (offset < rest.length && visible.length < target) {
+          while (offset < rest.length && visible.length < target && isInvoker(rest[offset]!)) {
+            visible.push(rest[offset++]!)
+          }
+          if (offset >= rest.length || visible.length >= target) break
+          const needed = target - visible.length
+          const batch: Array<{ invoker: boolean, thread: (typeof rest)[number] }> = []
+          const nonInvokers: (typeof rest)[number][] = []
+          while (offset < rest.length && batch.length < needed && nonInvokers.length < participantCheckConcurrency) {
+            const candidate = rest[offset++]!
+            const invoker = isInvoker(candidate)
+            batch.push({ invoker, thread: candidate })
+            if (!invoker) nonInvokers.push(candidate)
+          }
+          const conversations = await Promise.allSettled(
+            nonInvokers.map(thread => handler.conversation(requestOf(ctx.app), { attachmentBytes: 0, channel: input.channel, threadId: thread.thread }, options)),
+          )
+          let checkIndex = 0
+          for (const entry of batch) {
+            if (entry.invoker) {
+              visible.push(entry.thread)
+              continue
+            }
+            const settled = conversations[checkIndex++]!
+            if (settled.status === "rejected") throw failureOf(settled.reason)
+            if (settled.value.participants.some(id => idSet.has(id))) visible.push(entry.thread)
+          }
+        }
+      }
+      selected = visible.slice(0, size)
+      hasMore = visible.length > size
+    }
+    else {
+      selected = rest.slice(0, size)
+      hasMore = rest.length > size
+    }
     return {
       ...(agent ? { agent } : {}),
       channel: input.channel,
-      ...(rest.length > size && selected.length ? { nextCursor: encodeChannelCursor(key(selected.at(-1)!)) } : {}),
+      ...(hasMore && selected.length ? { nextCursor: encodeChannelCursor(key(selected.at(-1)!)) } : {}),
       provider: channel.provider,
       retention: retentionOf(channel.retention, channel.simulated),
       threads: selected.map(thread => ({

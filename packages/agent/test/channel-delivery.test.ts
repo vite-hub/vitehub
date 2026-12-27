@@ -823,6 +823,81 @@ describe("Agent Channel delivery journal", () => {
 
     expect(resumed?.delivery.id).toBe(delivery.delivery.id)
   })
+
+  it("batches readAgentChannelDeliveries via getMany and getLists when supported", async () => {
+    silenceConsole("info")
+    const base = stateAdapter()
+    for (let index = 0; index < 12; index++) {
+      const opened = await openAgentChannelDelivery(base, {
+        agentName: "support",
+        provider: "github",
+        scope: index % 2 === 0 ? "webhook:support:a" : "webhook:support:b",
+        sourceId: `src-${index}`,
+      })
+      await opened.event({ type: "completed" })
+    }
+    const getMany = vi.fn(async (keys: readonly string[]) => await Promise.all(keys.map(key => base.get(key))))
+    const getLists = vi.fn(async (keys: readonly string[]) => await Promise.all(keys.map(key => base.getList(key))))
+    let directGetCalls = 0
+    let directGetListCalls = 0
+    const deliveries = await readAgentChannelDeliveries(
+      {
+        get: async <T = unknown>(key: string) => {
+          directGetCalls += 1
+          return await base.get<T>(key)
+        },
+        getList: async <T = unknown>(key: string) => {
+          directGetListCalls += 1
+          return await base.getList<T>(key)
+        },
+        getMany,
+        getLists,
+      },
+      4,
+      "webhook:support:a",
+    )
+
+    expect(deliveries.map(entry => entry.sourceId)).toEqual(["src-10", "src-8", "src-6", "src-4"])
+    expect(deliveries.every(entry => entry.status === "completed" && entry.events.length === 2)).toBe(true)
+    expect(getMany).toHaveBeenCalledOnce()
+    expect(getLists).toHaveBeenCalledOnce()
+    expect(getLists.mock.calls[0]?.[0]).toHaveLength(4)
+    expect(directGetCalls).toBe(0)
+    expect(directGetListCalls).toBe(1)
+  })
+
+  it("falls back to bounded parallel reads when a custom StateAdapter lacks getMany and getLists", async () => {
+    silenceConsole("info")
+    const base = stateAdapter()
+    for (let index = 0; index < 20; index++) {
+      const opened = await openGithubDelivery(base, `fallback-${index}`)
+      await opened.event({ type: "completed" })
+    }
+    let inFlight = 0
+    let maxInFlight = 0
+    const trackedState = {
+      async get<T = unknown>(key: string): Promise<T | null> {
+        inFlight += 1
+        maxInFlight = Math.max(maxInFlight, inFlight)
+        await new Promise(resolve => setTimeout(resolve, 2))
+        try { return await base.get<T>(key) }
+        finally { inFlight -= 1 }
+      },
+      async getList<T = unknown>(key: string): Promise<T[]> {
+        inFlight += 1
+        maxInFlight = Math.max(maxInFlight, inFlight)
+        await new Promise(resolve => setTimeout(resolve, 2))
+        try { return await base.getList<T>(key) }
+        finally { inFlight -= 1 }
+      },
+    }
+
+    const deliveries = await readAgentChannelDeliveries(trackedState, 15)
+    expect(deliveries.map(entry => entry.sourceId)).toEqual(Array.from({ length: 15 }, (_, index) => `fallback-${19 - index}`))
+    expect(deliveries.every(entry => entry.status === "completed")).toBe(true)
+    expect(maxInFlight).toBeGreaterThan(1)
+    expect(maxInFlight).toBeLessThanOrEqual(8)
+  })
 })
 
 describe("Agent Channel delivery ownership verifier", () => {

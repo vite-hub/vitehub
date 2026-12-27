@@ -1,5 +1,7 @@
+import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { boxedPrimitive } from "./internal/boxed-primitive.ts"
 import { isBuiltinObject } from "./internal/capability-data-snapshot.ts"
+import { isAggregateErrorValue } from "./internal/intrinsic-values.ts"
 import { isUnbrandedValue } from "./internal/runtime-type.ts"
 import type { OpenTelemetryLogRecordView, OpenTelemetrySpanView } from "@vite-hub/runtime"
 
@@ -52,6 +54,16 @@ function isBuiltinFromAnyRealm<T>(value: unknown, constructor: abstract new (...
   return value instanceof constructor || (!isUnbrandedValue(value) && isBuiltinObject(value, tag))
 }
 
+async function withAncestor<T>(ancestors: Set<object>, value: object, encode: () => Promise<T>): Promise<T> {
+  ancestors.add(value)
+  try {
+    return await encode()
+  }
+  finally {
+    ancestors.delete(value)
+  }
+}
+
 async function otlpAnyValue(value: unknown, budget: OtlpEncodingBudget, ancestors = new Set<object>()): Promise<OtlpAnyValue> {
   if (typeof value === "boolean") return { boolValue: value }
   if (typeof value === "number") {
@@ -70,13 +82,11 @@ async function otlpAnyValue(value: unknown, budget: OtlpEncodingBudget, ancestor
     const bytes = ArrayBuffer.isView(value)
       ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
       : new Uint8Array(value)
-    let binary = ""
-    for (const byte of bytes) binary += String.fromCharCode(byte)
     return {
       kvlistValue: {
         values: [
           { key: "type", value: { stringValue: ArrayBuffer.isView(value) ? value.constructor.name : "ArrayBuffer" } },
-          { key: "bytes", value: { bytesValue: btoa(binary) } },
+          { key: "bytes", value: { bytesValue: bytesToBase64(bytes) } },
         ],
       },
     }
@@ -115,8 +125,7 @@ async function otlpAnyValue(value: unknown, budget: OtlpEncodingBudget, ancestor
     const FileConstructor = globalThis.File
     const file = typeof FileConstructor === "function" && value instanceof FileConstructor ? value : undefined
     const bytes = new Uint8Array(await Blob.prototype.arrayBuffer.call(value))
-    let binary = ""
-    for (const byte of bytes) binary += String.fromCharCode(byte)
+    const encodedBytes = bytesToBase64(bytes)
     if (file) {
       const name = Object.getOwnPropertyDescriptor(FileConstructor.prototype, "name")?.get?.call(file)
       const lastModified = Object.getOwnPropertyDescriptor(FileConstructor.prototype, "lastModified")?.get?.call(file)
@@ -131,7 +140,7 @@ async function otlpAnyValue(value: unknown, budget: OtlpEncodingBudget, ancestor
             { key: "lastModified", value: await otlpAnyValue(lastModified, budget) },
             { key: "mediaType", value: { stringValue: mediaType } },
             { key: "size", value: { intValue: String(size) } },
-            { key: "bytes", value: { bytesValue: btoa(binary) } },
+            { key: "bytes", value: { bytesValue: encodedBytes } },
           ],
         },
       }
@@ -141,7 +150,7 @@ async function otlpAnyValue(value: unknown, budget: OtlpEncodingBudget, ancestor
         values: [
           { key: "type", value: { stringValue: mediaType } },
           { key: "size", value: { intValue: String(size) } },
-          { key: "bytes", value: { bytesValue: btoa(binary) } },
+          { key: "bytes", value: { bytesValue: encodedBytes } },
         ],
       },
     }
@@ -159,45 +168,53 @@ async function otlpAnyValue(value: unknown, budget: OtlpEncodingBudget, ancestor
   }
   if (value && typeof value === "object") {
     if (ancestors.has(value)) return { stringValue: "[Circular]" }
-    const nextAncestors = new Set(ancestors)
-    nextAncestors.add(value)
     if (Array.isArray(value)) {
-      return {
-        arrayValue: {
-          values: await Promise.all(Array.from({ length: value.length }, (_, index) => Object.hasOwn(value, index)
-            ? otlpAnyValue(value[index], budget, nextAncestors)
-            : Promise.resolve<OtlpAnyValue>({ stringValue: "[Array hole]" }))),
-        },
-      }
+      return await withAncestor(ancestors, value, async () => {
+        const values: OtlpAnyValue[] = []
+        for (let index = 0; index < value.length; index++) {
+          values.push(Object.hasOwn(value, index)
+            ? await otlpAnyValue(value[index], budget, ancestors)
+            : { stringValue: "[Array hole]" })
+        }
+        return { arrayValue: { values } }
+      })
     }
     if (isBuiltinFromAnyRealm(value, Map, "[object Map]")) {
-      return {
-        kvlistValue: {
-          values: [
-            { key: "type", value: { stringValue: "Map" } },
-            { key: "entries", value: { arrayValue: {
-              values: await Promise.all([...value].map(async ([key, child]) => ({
-                kvlistValue: {
-                  values: [
-                    { key: "key", value: await otlpAnyValue(key, budget, nextAncestors) },
-                    { key: "value", value: await otlpAnyValue(child, budget, nextAncestors) },
-                  ],
-                },
-              }))),
-            } } },
-          ],
-        },
-      }
+      return await withAncestor(ancestors, value, async () => {
+        const values: OtlpAnyValue[] = []
+        for (const [key, child] of value) {
+          values.push({
+            kvlistValue: {
+              values: [
+                { key: "key", value: await otlpAnyValue(key, budget, ancestors) },
+                { key: "value", value: await otlpAnyValue(child, budget, ancestors) },
+              ],
+            },
+          })
+        }
+        return {
+          kvlistValue: {
+            values: [
+              { key: "type", value: { stringValue: "Map" } },
+              { key: "entries", value: { arrayValue: { values } } },
+            ],
+          },
+        }
+      })
     }
     if (isBuiltinFromAnyRealm(value, Set, "[object Set]")) {
-      return {
-        kvlistValue: {
-          values: [
-            { key: "type", value: { stringValue: "Set" } },
-            { key: "values", value: { arrayValue: { values: await Promise.all([...value].map(child => otlpAnyValue(child, budget, nextAncestors))) } } },
-          ],
-        },
-      }
+      return await withAncestor(ancestors, value, async () => {
+        const values: OtlpAnyValue[] = []
+        for (const child of value) values.push(await otlpAnyValue(child, budget, ancestors))
+        return {
+          kvlistValue: {
+            values: [
+              { key: "type", value: { stringValue: "Set" } },
+              { key: "values", value: { arrayValue: { values } } },
+            ],
+          },
+        }
+      })
     }
     if (value instanceof DOMException) {
       return {
@@ -217,28 +234,32 @@ async function otlpAnyValue(value: unknown, budget: OtlpEncodingBudget, ancestor
         { key: "name", value: { stringValue: value.name } },
         { key: "message", value: { stringValue: value.message } },
       ]
-      if (value instanceof AggregateError) {
-        values.push({ key: "errors", value: await otlpAnyValue(value.errors, budget, nextAncestors) })
-      }
-      if (Object.hasOwn(value, "cause")) {
-        values.push({ key: "cause", value: await otlpAnyValue(value.cause, budget, nextAncestors) })
-      }
-      for (const [key, child] of Object.entries(value)) {
-        if (key !== "cause" && key !== "errors") values.push({ key, value: await otlpAnyValue(child, budget, nextAncestors) })
-      }
-      return {
-        kvlistValue: { values },
-      }
+      return await withAncestor(ancestors, value, async () => {
+        if (isAggregateErrorValue(value)) {
+          values.push({ key: "errors", value: await otlpAnyValue(value.errors, budget, ancestors) })
+        }
+        if (Object.hasOwn(value, "cause")) {
+          values.push({ key: "cause", value: await otlpAnyValue(value.cause, budget, ancestors) })
+        }
+        for (const [key, child] of Object.entries(value)) {
+          if (key !== "cause" && key !== "errors") values.push({ key, value: await otlpAnyValue(child, budget, ancestors) })
+        }
+        return {
+          kvlistValue: { values },
+        }
+      })
     }
     const prototype = Object.getPrototypeOf(value)
     if (prototype !== null && prototype !== Object.prototype) {
       return { stringValue: Object.prototype.toString.call(value) }
     }
-    return {
-      kvlistValue: {
-        values: await Promise.all(Object.entries(value).map(async ([key, child]) => ({ key, value: await otlpAnyValue(child, budget, nextAncestors) }))),
-      },
-    }
+    return await withAncestor(ancestors, value, async () => {
+      const values: Array<{ key: string, value: OtlpAnyValue }> = []
+      for (const [key, child] of Object.entries(value)) {
+        values.push({ key, value: await otlpAnyValue(child, budget, ancestors) })
+      }
+      return { kvlistValue: { values } }
+    })
   }
   return { stringValue: String(value) }
 }

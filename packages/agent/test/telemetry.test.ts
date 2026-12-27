@@ -631,6 +631,59 @@ describe("Agent telemetry", () => {
       .toEqual({ arrayValue: { values: [{ stringValue: "[Array hole]" }] } })
   })
 
+  it("encodes sliced binary views, Blobs, and shared non-circular references accurately in OTLP/HTTP JSON", async () => {
+    const fetch = stubFetch()
+    const raw = new Uint8Array(4096)
+    for (let index = 0; index < raw.length; index++) raw[index] = (index * 37 + 11) & 0xff
+    const sliced = raw.subarray(13, 4013)
+    const blob = new Blob([sliced], { type: "application/octet-stream" })
+    const file = new File([sliced], "slice.bin", { lastModified: 1_768_435_200_000, type: "application/octet-stream" })
+    const expectedBase64 = Buffer.from(sliced).toString("base64")
+    const shared = { nested: { ok: true } }
+    const cyclic: Record<string, unknown> = { label: "root" }
+    cyclic.self = cyclic
+
+    await exportLogs([logRecord({
+      "vitehub.payload.value": {
+        arrayShared: [shared, shared],
+        blob,
+        cyclic,
+        file,
+        mapShared: new Map([["first", shared], ["second", shared]]),
+        objectShared: { a: shared, b: shared },
+        sliced,
+      },
+    })])
+
+    const body = postedBody(fetch)
+    const payload = body.resourceLogs[0].scopeLogs[0].logRecords[0].attributes[0].value
+    const sharedEncoded = otlpKvlist({ nested: otlpKvlist({ ok: { boolValue: true } }) })
+    expect(payload).toEqual(otlpKvlist({
+      arrayShared: { arrayValue: { values: [sharedEncoded, sharedEncoded] } },
+      blob: otlpTyped("application/octet-stream", { size: { intValue: String(sliced.byteLength) }, bytes: { bytesValue: expectedBase64 } }),
+      cyclic: otlpKvlist({ label: otlpText("root"), self: otlpText("[Circular]") }),
+      file: otlpTyped("File", {
+        name: otlpText("slice.bin"),
+        lastModified: { intValue: "1768435200000" },
+        mediaType: otlpText("application/octet-stream"),
+        size: { intValue: String(sliced.byteLength) },
+        bytes: { bytesValue: expectedBase64 },
+      }),
+      mapShared: otlpTyped("Map", {
+        entries: {
+          arrayValue: {
+            values: [
+              otlpKvlist({ key: otlpText("first"), value: sharedEncoded }),
+              otlpKvlist({ key: otlpText("second"), value: sharedEncoded }),
+            ],
+          },
+        },
+      }),
+      objectShared: otlpKvlist({ a: sharedEncoded, b: sharedEncoded }),
+      sliced: otlpTyped("Uint8Array", { bytes: { bytesValue: expectedBase64 } }),
+    }))
+  })
+
   it("distinguishes sparse holes from explicit undefined array entries", async () => {
     const fetch = stubFetch()
     const value = Array(2)

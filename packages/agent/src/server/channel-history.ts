@@ -23,12 +23,13 @@
 import { isDurableAgentState } from "../internal/state-lock.ts"
 import type { Adapter, Attachment, Message as ChatSdkMessage, StateAdapter, TranscriptsConfig } from "chat"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
-import { agentInvocationResultText, type AgentInvocationListOptions } from "../invocations.ts"
+import { agentInvocationResultText, type AgentInvocationGetOptions, type AgentInvocationListOptions, type AgentInvocationRecord, type AgentInvocations } from "../invocations.ts"
 import { attachmentStringByteLength, attachmentStringBytes, isAttachmentBlob, isUint8ArrayValue } from "../messages.ts"
 import type { ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
 import type { AgentChannelHistory, AgentChannelHistoryQuery, AgentChatOptions, AgentHostIdentity, AgentInput } from "../types.ts"
 import { type ChannelConversationInvocation, type ChannelConversationMessage, type ChannelTranscriptEntry, stripChannelModelHeader } from "../internal/channel-conversation.ts"
 import { bytesToBase64 } from "@vite-hub/internal/base64"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isoDate, objectWithoutUndefined } from "./chat-messages.ts"
 
 export function createJsonErrorResponse(status: number, message: string): Response {
@@ -300,6 +301,28 @@ interface ChannelHistoryInvocationEntry {
   invocation: Record<string, unknown>
 }
 
+const channelHistoryObservationNames = [
+  "agent.invocation.start",
+  "agent.channel.delivery.effect",
+  "agent.invocation.finish",
+] as const
+
+const channelHistoryGetFallbackConcurrency = 8
+
+async function loadChannelHistoryInvocations(
+  invocations: Pick<AgentInvocations, "get"> & Partial<Pick<AgentInvocations, "getMany">>,
+  ids: readonly string[],
+  options?: AgentInvocationGetOptions,
+): Promise<Map<string, AgentInvocationRecord>> {
+  const records = new Map<string, AgentInvocationRecord>()
+  if (!ids.length) return records
+  const loaded = typeof invocations.getMany === "function"
+    ? await invocations.getMany(ids, options)
+    : (await mapWithLimit(ids, channelHistoryGetFallbackConcurrency, async id => await invocations.get(id, options))).filter((record): record is AgentInvocationRecord => record !== undefined)
+  for (const record of loaded) records.set(record.id, record)
+  return records
+}
+
 async function channelHistoryInvocations(
   agent: AgentInput<ViteAgentRouteRuntimeContext>,
   channel: string,
@@ -312,42 +335,57 @@ async function channelHistoryInvocations(
   let cursor: string | undefined
   do {
     const page = await agent.invocations.list({ ...(agentName ? { agentName } : {}), ...(cursor ? { cursor } : {}), limit: 1000 })
+    const candidates: Array<{ annotatedKey: unknown, summary: (typeof page.invocations)[number] }> = []
+    const annotatedIds: string[] = []
+    const fallbackIds: string[] = []
     for (const summary of page.invocations) {
       if (summary.channelId !== channel) continue
       const annotatedKey = summary.annotations?.["vitehub.channel.key"]
       if (annotatedKey !== undefined ? typeof annotatedKey !== "string" || !keys.has(annotatedKey) : !history.invocationItem) continue
-      const record = await agent.invocations.get(summary.id)
-      if (!record) continue
-      let key = annotatedKey
-      let thread = summary.annotations?.["vitehub.channel.thread"]
-      if (annotatedKey === undefined && history.invocationItem) {
-        try {
-          const item = await history.invocationItem(record)
-          if (item === undefined) continue
-          key = history.key(item)
-          thread = history.thread?.(item)
+      candidates.push({ annotatedKey, summary })
+      if (annotatedKey !== undefined) annotatedIds.push(summary.id)
+      else fallbackIds.push(summary.id)
+    }
+    if (candidates.length) {
+      const [annotatedRecords, fallbackRecords] = await Promise.all([
+        loadChannelHistoryInvocations(agent.invocations, annotatedIds, { observationNames: channelHistoryObservationNames }),
+        loadChannelHistoryInvocations(agent.invocations, fallbackIds),
+      ])
+      for (const { annotatedKey, summary } of candidates) {
+        const record = annotatedKey !== undefined ? annotatedRecords.get(summary.id) : fallbackRecords.get(summary.id)
+        if (!record) continue
+        let key = annotatedKey
+        let thread = summary.annotations?.["vitehub.channel.thread"]
+        if (annotatedKey === undefined && history.invocationItem) {
+          try {
+            const item = await history.invocationItem(record)
+            if (item === undefined) continue
+            key = history.key(item)
+            thread = history.thread?.(item)
+          }
+          catch { continue }
         }
-        catch { continue }
+        if (typeof key !== "string" || !key.trim() || !keys.has(key)) continue
+        const start = record.observations.find(observation => observation.name === "agent.invocation.start")
+        const dryRun = start?.attributes?.["input.hasDryRun"] === true
+        const label = typeof record.annotations?.triggeredBy === "string" && record.annotations.triggeredBy.trim() ? record.annotations.triggeredBy : null
+        const text = agentInvocationResultText(record)
+        const entries = result.get(key) || []
+        entries.push({
+          ...(typeof thread === "string" && thread.trim() ? { thread } : {}),
+          invocation: {
+            id: record.id,
+            status: record.status,
+            createdAt: record.createdAt,
+            updatedAt: record.updatedAt,
+            dryRun,
+            label,
+            deliveries: channelHistoryInvocationDeliveries(record),
+            ...(text !== undefined ? { text } : {}),
+          },
+        })
+        result.set(key, entries)
       }
-      if (typeof key !== "string" || !key.trim() || !keys.has(key)) continue
-      const start = record.observations.find(observation => observation.name === "agent.invocation.start")
-      const dryRun = start?.attributes?.["input.hasDryRun"] === true
-      const label = typeof record.annotations?.triggeredBy === "string" && record.annotations.triggeredBy.trim() ? record.annotations.triggeredBy : null
-      const entries = result.get(key) || []
-      entries.push({
-        ...(typeof thread === "string" && thread.trim() ? { thread } : {}),
-        invocation: {
-          id: record.id,
-          status: record.status,
-          createdAt: record.createdAt,
-          updatedAt: record.updatedAt,
-          dryRun,
-          label,
-          deliveries: channelHistoryInvocationDeliveries(record),
-          ...(agentInvocationResultText(record) !== undefined ? { text: agentInvocationResultText(record) } : {}),
-        },
-      })
-      result.set(key, entries)
     }
     cursor = page.cursor
   } while (cursor)
