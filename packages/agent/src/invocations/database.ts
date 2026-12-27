@@ -1,4 +1,5 @@
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
+import { readSchemaIdentity, stampSchemaIdentity } from "../internal/schema-identity.ts"
 import { invariantError } from "@vite-hub/internal/invariant"
 import { entityKindsOf, sql, type SQL } from "drizzle-orm"
 import type { SQLiteAsyncRaw } from "drizzle-orm/sqlite-core"
@@ -143,7 +144,8 @@ function isPgAsyncDatabase(database: unknown): boolean {
 }
 
 function postgresClient(database: RuntimeDatabase, name: string) {
-  return isPgAsyncDatabase(database) ? agentInvocationPostgresClient(database.$client, name) : undefined
+  if (!isPgAsyncDatabase(database)) return undefined
+  return stampSchemaIdentity(agentInvocationPostgresClient(database.$client, name), readSchemaIdentity(database))
 }
 
 function runtimeDatabase(name: string): RuntimeDatabase {
@@ -158,13 +160,15 @@ function runtimeDatabase(name: string): RuntimeDatabase {
 export function databaseChatStreamSql(name = "default"): ChatStreamSql {
   const database = runtimeDatabase(name)
   const postgres = postgresClient(database, name)
-  if (postgres) return postgresChatStreamSql(postgres)
+  if (postgres) return stampSchemaIdentity(postgresChatStreamSql(postgres), readSchemaIdentity(database))
   const client = database.$client
+  const identity = isRuntimeRecord(client) ? client : database
+  const schemaId = readSchemaIdentity(database) ?? identity
   const all = database.all.bind(database)
-  return cachedChatStreamSql(isRuntimeRecord(client) ? client : database, () => ({
+  return cachedChatStreamSql(identity, () => stampSchemaIdentity({
     dialect: "sqlite",
     query: async (text, params = []) => statementResult(await all(statementSql(text, params))).results,
-  }))
+  }, schemaId))
 }
 
 /**
@@ -175,6 +179,7 @@ export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocat
   const { database: name = "default", ...storeOptions } = options
   d1AgentInvocationRetention(storeOptions)
   const adapters = new WeakMap<object, InvocationDatabase>()
+  const probed = new WeakSet<object>()
   const runtime = (): RuntimeDatabase => runtimeDatabase(name)
   let sqlite: Required<Omit<AgentInvocationStore, "open">> | undefined
   let postgres: Required<Omit<AgentInvocationStore, "open">> | undefined
@@ -201,10 +206,14 @@ export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocat
         const runtimeDatabase = runtime()
         const client = runtimeDatabase.$client
         const identity = isRuntimeRecord(client) ? client : runtimeDatabase
-        const probed = adapters.get(identity)
-        if (probed) return probed
-        for (const rows of await runBatch(runtimeDatabase, [sql`SELECT 1 AS vitehub_probe`])) statementResult(rows)
-        const adapter = adapters.get(identity) ?? invocationDatabase(runtimeDatabase)
+        const existing = adapters.get(identity)
+        if (existing) return existing
+        const schemaId = readSchemaIdentity(runtimeDatabase) ?? identity
+        if (!probed.has(schemaId)) {
+          for (const rows of await runBatch(runtimeDatabase, [sql`SELECT 1 AS vitehub_probe`])) statementResult(rows)
+          probed.add(schemaId)
+        }
+        const adapter = adapters.get(identity) ?? stampSchemaIdentity(invocationDatabase(runtimeDatabase), schemaId)
         adapters.set(identity, adapter)
         return adapter
       },
