@@ -326,7 +326,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
       this.#indexed = false
       throw error
     }
-    await this.#recordMovedPaths(from, copied)
+    await this.#recordCopiedPaths(copied, from)
   }
 
   resolvePath(base: string, path: string): string {
@@ -476,7 +476,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     if (this.#removePath(relativePath)) this.#paths = undefined
   }
 
-  async #recordCopiedPaths(copied: readonly string[]) {
+  async #recordCopiedPaths(copied: readonly string[], movedFrom?: string) {
     if (this.pathIndex === "none") return
     if (this.pathIndex !== "incremental" || !this.#indexed || this.#refreshPromise) {
       await this.#refreshPaths()
@@ -486,19 +486,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     for (const path of copied) {
       if (this.#addPath(path)) changed = true
     }
-    if (changed) this.#paths = undefined
-  }
-
-  async #recordMovedPaths(from: string, copied: readonly string[]) {
-    if (this.pathIndex === "none") return
-    if (this.pathIndex !== "incremental" || !this.#indexed || this.#refreshPromise) {
-      await this.#refreshPaths()
-      return
-    }
-    let changed = this.#removePath(from)
-    for (const path of copied) {
-      if (this.#addPath(path)) changed = true
-    }
+    if (movedFrom && this.#removePath(movedFrom)) changed = true
     if (changed) this.#paths = undefined
   }
 

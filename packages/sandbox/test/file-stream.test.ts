@@ -117,6 +117,29 @@ describe("readFileStream", () => {
     }
   })
 
+  it("cleans up exactly once when cancelled during spawn", async () => {
+    const started = Promise.withResolvers<void>()
+    const pending = Promise.withResolvers<SandboxProcess>()
+    const spawn = () => {
+      started.resolve()
+      return pending.promise
+    }
+    const reader = readFileStream({ exec, spawn }, "pending.bin").getReader()
+    const read = reader.read()
+    await started.promise
+    const cancelled = reader.cancel()
+    let kills = 0
+    let waits = 0
+    pending.resolve({
+      stdout: new ReadableStream<Uint8Array>(),
+      stderr: new ReadableStream<Uint8Array>(),
+      async kill() { kills++ },
+      async wait() { waits++; return { code: 1 } },
+    })
+    await Promise.all([read, cancelled])
+    expect({ kills, waits }).toEqual({ kills: 1, waits: 1 })
+  })
+
   it("kills the spawned process cleanly when aborted mid-stream", async () => {
     const root = await tempRoot("vitehub-file-stream-abort-")
     const bytes = new Uint8Array(4 * 1024 * 1024).fill(0x41)

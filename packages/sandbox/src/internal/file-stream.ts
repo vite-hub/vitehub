@@ -54,10 +54,7 @@ function readSpawnedFileStream(spawn: Spawn, path: string): ReadableStream<Uint8
           const started = await spawning
           process = started
           spawning = undefined
-          if (cancelled) {
-            await cleanup()
-            return
-          }
+          if (cancelled) return
           stderr = new Response(started.stderr).text().catch(() => "")
           reader = started.stdout.getReader()
         }

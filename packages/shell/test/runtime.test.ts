@@ -975,6 +975,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
       "nested/a/file-1.txt": "one",
       "nested/a/sub/file-2.txt": "two",
       "nested-keep/stay.txt": "stay",
+      "ancestor/b/b/file.txt": "overlap",
     }
     for (let index = 0; index < 200; index++) {
       initial[`bulk/dir-${index % 10}/item-${index}.txt`] = `item-${index}`
@@ -994,6 +995,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
     await fs.cp("/workspace/nested", "/workspace/copied-tree", { recursive: true })
     await fs.mv("/workspace/copied-tree", "/workspace/moved-tree")
     await fs.rm("/workspace/nested", { recursive: true })
+    await fs.mv("/workspace/ancestor/b", "/workspace/ancestor")
     const fullScans = listSpy.mock.calls.filter(([path, options]) => path === "" && options?.recursive === true)
     expect(fullScans).toHaveLength(0)
 
