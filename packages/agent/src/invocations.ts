@@ -42,6 +42,7 @@ import { consoleInvocationUrl } from "@vite-hub/runtime/internal/console"
 import { isTraceContentAttributeKey, normalizeTraceEvent } from "@vite-hub/runtime/internal/trace"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { emitRunFailed, toRunFailedError } from "@vite-hub/runtime/internal/run-failed"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
 import { registerAgentInvocationRecovery } from "./internal/invocation-recovery.ts"
 import { parentInvocationTrace } from "./internal/invocation-scope.ts"
@@ -3243,8 +3244,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       assertAfterSequence(options?.afterSequence)
       const record = await publicStore(() => store.get(id, options))
       const filter = observationFilter(options)
-      if (!record || !filter) return record
-      return { ...record, observations: record.observations.filter(filter) }
+      return record && filter ? { ...record, observations: record.observations.filter(filter) } : record
     },
     async getMany(ids, options) {
       for (const id of ids) assertInvocationId(id)
@@ -3253,7 +3253,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       const filter = observationFilter(options)
       const loaded = store.getMany
         ? await publicStore(() => store.getMany!(ids, options))
-        : (await Promise.all(ids.map(id => publicStore(() => store.get(id, options))))).filter(record => record !== undefined)
+        : (await mapWithLimit(ids, 8, id => publicStore(() => store.get(id, options)))).filter(record => record !== undefined)
       return filter ? loaded.map(record => ({ ...record, observations: record.observations.filter(filter) })) : loaded
     },
     async getByRunId(runId, agentName) {

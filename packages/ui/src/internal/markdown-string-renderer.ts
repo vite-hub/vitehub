@@ -7,6 +7,7 @@ import { computed, defineComponent, h, shallowRef, type PropType } from "vue";
 import { loadKatex, markdownPlugins, markdownPresetOptions, mathView, type Katex } from "./markdown-string-core.ts";
 
 const presetPlugins = plugins(markdownPresetOptions);
+const defaultOptions = { registerDefaultPlugins: false };
 
 const AgentMath = defineComponent({
   name: "AgentMath",
@@ -37,7 +38,7 @@ export const MarkdownStringRenderer = defineComponent({
   },
   setup(props, { attrs }) {
     const resolvedComponents = computed<NonNullable<MarkdownProps["components"]>>(() => ({ math: AgentMath, ...props.components }));
-    const resolvedOptions = computed(() => ({ ...props.options, registerDefaultPlugins: false }));
+    const resolvedOptions = computed(() => (props.options ? { ...props.options, registerDefaultPlugins: false } : defaultOptions));
     const resolvedPlugins = computed(() => markdownPlugins(presetPlugins, props.plugins));
     return () => h(ComarkMarkdown, {
       ...attrs,

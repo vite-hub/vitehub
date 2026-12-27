@@ -21,26 +21,48 @@ export type Katex = typeof import("katex").default;
 /** The options for `plugins()` of Comark UI: nothing downloads, draws or fetches, and math is ViteHub's own plugin. */
 export const markdownPresetOptions = { chips: { download: false }, badge: { download: false }, icon: { fetch: false }, diagrams: { draw: false }, github: { html: false }, math: false } as const;
 
+const defaultPluginsCache = new WeakMap<readonly MarkdownPlugin[], MarkdownPlugin[]>();
+const defaultParserCache = new WeakMap<readonly MarkdownPlugin[], MarkdownParse>();
+
+function defaultPluginsFor(preset: readonly MarkdownPlugin[]): MarkdownPlugin[] {
+  let cached = defaultPluginsCache.get(preset);
+  if (!cached) {
+    const builtIn = [frontmatter(), linkify(), alert(), taskList(), components(), attributes(), ...preset, markdownMath];
+    cached = [...new Map(builtIn.map(plugin => [plugin.name, plugin])).values()].filter(plugin => plugin.name !== "html");
+    defaultPluginsCache.set(preset, cached);
+  }
+  return cached;
+}
+
 /**
  * The parser plugins for one render: the built-in ones, the preset, and math, one per name. A caller's plugin replaces
  * the built-in one of the same name in its place, and a new one goes last.
  */
 export function markdownPlugins(preset: readonly MarkdownPlugin[], own: readonly MarkdownPlugin[] | undefined): MarkdownPlugin[] {
   rejectHtmlPlugin(own);
-  const builtIn = [frontmatter(), linkify(), alert(), taskList(), components(), attributes(), ...preset, markdownMath];
-  const plugins = [...new Map(builtIn.map(plugin => [plugin.name, plugin])).values()];
-  for (const plugin of own ?? []) {
+  const base = defaultPluginsFor(preset);
+  if (!own?.length) return base;
+  const plugins = [...base];
+  for (const plugin of own) {
     const index = plugins.findIndex(existing => existing.name === plugin.name);
     if (index >= 0) plugins[index] = plugin;
     else plugins.push(plugin);
   }
-  return plugins.filter(plugin => plugin.name !== "html");
+  return plugins;
 }
 
 export type MarkdownParse = (text: string, options: { streaming: boolean }) => Promise<MarkdownDocument>;
 
 /** The parser of one render: the plugins of `markdownPlugins`, and none of Comark's own defaults. */
 export function markdownParser(preset: readonly MarkdownPlugin[], options: MarkdownOptions | undefined, own: readonly MarkdownPlugin[] | undefined): MarkdownParse {
+  if (options === undefined && !own?.length) {
+    let cached = defaultParserCache.get(preset);
+    if (!cached) {
+      cached = createSerializedMarkdownParser({ registerDefaultPlugins: false, plugins: defaultPluginsFor(preset) });
+      defaultParserCache.set(preset, cached);
+    }
+    return cached;
+  }
   return createSerializedMarkdownParser({ ...options, registerDefaultPlugins: false, plugins: markdownPlugins(preset, own) });
 }
 

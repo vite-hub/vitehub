@@ -45,6 +45,19 @@ it("gives both CI sizes equal time in each slot without dropping slow samples", 
   }
 })
 
+it("shares periodic runner load across both CI sizes", async () => {
+  let slot = 0
+  const apps = await sampleRuns(["small", "large"], 1, 12, async (root, count) => ({
+    counts: count ? root : undefined,
+    listenMs: count ? 0 : [2000, 2111.4, 2111.4, 2000][slot++ % 4],
+  }))
+  for (const { runs } of apps) {
+    const times = runs.map(run => run.listenMs)
+    expect(times.filter(time => time === 2111.4)).toHaveLength(6)
+    expect(times).toHaveLength(12)
+  }
+})
+
 it("spreads a late runner slowdown across sizes and keeps each size’s samples separate", async () => {
   let index = 0
   const apps = await sampleRuns(["small", "large"], 1, 9, async (root, count) => ({

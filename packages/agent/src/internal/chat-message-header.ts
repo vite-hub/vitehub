@@ -107,14 +107,14 @@ const replyQuotePattern = String.raw`(?:: (?:"[^"\n]*"|\(shown above\)))?`
 const replyMediaPattern = String.raw`(?:${separator}(?:photo|voice|video|file)(?: [^\s"]+)? (?:attached below|\(not shown\)))*`
 const replyLinePattern = new RegExp(String.raw`^${replyLinePrefix}(?:your|bot|[^"\n]+?'s) msg [^\s:"]+(?: \((?:${weekdays.join("|")}) \d{2}:\d{2}\))?${replyQuotePattern}${replyMediaPattern}[ \t]*(?=[^"]*$)`)
 
-function echoedMetadataEnd(text: string, final: boolean): number | undefined {
+function echoedMetadataEnd(text: string, final: boolean): number | "partial-line" | undefined {
   let start = 0
   let removed = false
   while (start < text.length) {
     const newline = text.indexOf("\n", start)
     const line = newline === -1 ? text.slice(start) : text.slice(start, newline)
     const next = newline === -1 ? text.length : newline + 1
-    if (newline === -1 && !final && (!line.trim() || line.startsWith("[") || line.startsWith("↪"))) return undefined
+    if (newline === -1 && !final && (line.startsWith("[") || line.startsWith("↪"))) return "partial-line"
     if (!line.trim()) {
       start = next
       continue
@@ -138,11 +138,14 @@ function echoedMetadataEnd(text: string, final: boolean): number | undefined {
  */
 export function createChatMetadataEchoFilter(): (chunk: string, final?: boolean) => string {
   let pending: string | undefined = ""
+  let waitingForNewline = false
   return (chunk, final = false) => {
     if (pending === undefined) return chunk
     pending += chunk
+    if (waitingForNewline && !final && !chunk.includes("\n")) return ""
     const end = echoedMetadataEnd(pending, final)
-    if (end === undefined) return ""
+    waitingForNewline = end === "partial-line"
+    if (typeof end !== "number") return ""
     const text = pending.slice(end)
     pending = undefined
     return text
