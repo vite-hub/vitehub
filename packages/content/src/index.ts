@@ -794,6 +794,7 @@ export function defineContent<
     ...(defaultStore ? { defaultStore: true } : {}),
     ...(defaultStore?.publish ? { publish: defaultStore.publish } : {}),
     ...(invalidate ? { invalidate } : {}),
+    markdownDependencies: Boolean(sharedOptions.plugins?.some(Boolean) || (sharedOptions.hooks && Object.values(sharedOptions.hooks).some(Boolean))),
     assertMarkdownOpen() {
       if (disposed) throw contentErrorDiagnostics.CONTENT_PARSER_DISPOSED()
     },

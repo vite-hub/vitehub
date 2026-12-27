@@ -530,16 +530,19 @@ describe("content preview", { timeout: 30_000 }, () => {
     defineContentPreviewPlugin(content)(nitroApp)
     const { token } = await content.preview.sign({ collection: "posts", id: ref === "draft" ? "a" : "b" })
     await posts.save("a", { data: { title: "First" }, body: "A" })
-    for (const expected of ref === "draft" ? ["First", "Second"] : ["Published", "First"]) {
-      if (expected === "Second") await posts.save("a", { data: { title: "Second" }, body: "A" })
-      if (ref === "published" && expected === "First") await content.publish()
-      const response = await nitroApp.fetch(new Request(`https://site.test/page?${contentPreviewFrameParameter}`, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin", origin: "https://site.test" },
-        body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token }) }),
-      }))
-      expect(await response.json()).toMatchObject({ nodes: expect.arrayContaining([["p", {}, expected]]) })
-    }
+    const request = (tag?: string) => nitroApp.fetch(new Request(`https://site.test/page?${contentPreviewFrameParameter}`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin", origin: "https://site.test", ...tag ? { "if-none-match": tag } : {} },
+      body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token }) }),
+    }))
+    const before = await request()
+    expect(await before.json()).toMatchObject({ nodes: expect.arrayContaining([["p", {}, ref === "draft" ? "First" : "Published"]]) })
+    const tag = before.headers.get("etag")!
+    expect((await request(tag)).status).toBe(304)
+    if (ref === "draft") await posts.save("a", { data: { title: "Second" }, body: "A" })
+    else await content.publish()
+    expect((await request(tag)).status).toBe(204)
+    expect(await (await request()).json()).toMatchObject({ nodes: expect.arrayContaining([["p", {}, ref === "draft" ? "Second" : "First"]]) })
   })
 
   it("lets a frame token read the draft of its one document, and no other draft through any read", async () => {

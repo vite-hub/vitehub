@@ -198,9 +198,14 @@ describe("reused parseMarkdown parser", { timeout: 30_000 }, () => {
     await posts.save("two", { data: { title: "Public" }, body: "Body" })
     await content.publish()
     await posts.save("two", { data: { title: "Private" }, body: "Body" })
+    related = async () => (await posts.get("two"))?.data.title ?? ""
+    expect((await posts.get("one", { ref: "draft" }))?.nodes).toContainEqual(["p", {}, "Public"])
+    await content.publish()
+    expect((await posts.get("one", { ref: "draft" }))?.nodes).toContainEqual(["p", {}, "Private"])
+    await posts.save("two", { data: { title: "Another draft" }, body: "Body" })
     for (const ref of ["draft", "published"] as const) {
       related = async () => (await posts.get("two", { ref }))?.data.title ?? ""
-      expect((await posts.get("one", { ref }))?.nodes).toContainEqual(["p", {}, ref === "draft" ? "Private" : "Public"])
+      expect((await posts.get("one", { ref }))?.nodes).toContainEqual(["p", {}, ref === "draft" ? "Another draft" : "Private"])
     }
   })
 

@@ -600,6 +600,7 @@ export interface ContentCollectionsOptions {
    * Parses a Markdown file with the app's Comark options, so `get()` returns `nodes`. Marked blocks include their source path.
    */
   parseMarkdown?: (collection: string, path: string, text: string, schema: JsonSchema, marked: boolean) => Promise<MarkdownDocument["nodes"]>
+  markdownDependencies?: boolean
   assertMarkdownOpen?: () => void
 }
 
@@ -1572,7 +1573,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const { path, digest } = document
       const parse = async () => await parseMarkdown(name, path, await text(), comarkSchema, marked)
       const frame = previewFrame()
-      const frameKey = frame ? await previewKey(frame) : undefined
+      const frameKey = frame || options.markdownDependencies ? await previewKey(frame) : undefined
       const key = JSON.stringify([opened.key, ref, defaultRef(), frameKey, path, digest, marked])
       document.nodes = await parsedNodes(key, path, parse)
       return document
@@ -2637,6 +2638,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     async draftDigest(name, id) {
       const collection = requireCollection(name)
       const paths = (collection.locales ?? [undefined]).map(locale => collection.pathFor(id, locale))
+      if (options.markdownDependencies) return await sha256(JSON.stringify([name, id, await previewKey()]))
       const digests = await draftDigests(paths)
       return digests.some(digest => digest !== null) ? digests.map(digest => digest ?? "none").join(".") : null
     },
