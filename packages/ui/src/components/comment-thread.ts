@@ -126,8 +126,12 @@ export const CommentReply = defineComponent({
       },
     });
     const bodyComponents = { [mentionTag]: MentionChip };
-    const mentionedNames = computed(() => commentMentionedNames(props.message, [...(comments?.people.value ?? []), ...props.people, ...(props.user ? [props.user] : [])]));
-    const bodyPlugins = computed(() => [mentionPlugin(mentionedNames.value)]);
+    const mentionedNames = computed(() =>
+      props.message.mentions.length === 0
+        ? []
+        : commentMentionedNames(props.message, [...(comments?.people.value ?? []), ...props.people, ...(props.user ? [props.user] : [])]),
+    );
+    const bodyPlugins = computed(() => (mentionedNames.value.length > 0 ? [mentionPlugin(mentionedNames.value)] : undefined));
 
     const run = createCommentTask(proxyRefs({ busy, error }));
     function startEdit() {
@@ -210,7 +214,7 @@ export const CommentReply = defineComponent({
                 })
               : (slots.body?.({ message }) ?? h(Markdown, {
                   components: bodyComponents,
-                  key: JSON.stringify(mentionedNames.value),
+                  key: mentionedNames.value.length > 0 ? JSON.stringify(mentionedNames.value) : "[]",
                   "data-slot": "comment-reply-body",
                   plugins: bodyPlugins.value,
                   value: message.body,

@@ -22,14 +22,20 @@ export function commentPanelRows(threads: readonly CommentThread[], { scope, sub
 
 /** Rows in the order of their groups. The unnamed group comes first. */
 export function commentPanelGroups(rows: readonly CommentThread[], group?: (thread: CommentThread) => string | undefined): CommentPanelGroup[] {
-  const found: CommentPanelGroup[] = [];
+  const byLabel = new Map<string | undefined, CommentPanelGroup>();
   for (const thread of rows) {
     const label = group?.(thread);
-    let entry = found.find((item) => item.label === label);
-    if (!entry) found.push((entry = { label, threads: [] }));
+    let entry = byLabel.get(label);
+    if (!entry) {
+      entry = { label, threads: [] };
+      byLabel.set(label, entry);
+    }
     entry.threads.push(thread);
   }
-  return found.sort((a, b) => Number(a.label !== undefined) - Number(b.label !== undefined));
+  const ungrouped = byLabel.get(undefined);
+  if (!ungrouped) return [...byLabel.values()];
+  byLabel.delete(undefined);
+  return [ungrouped, ...byLabel.values()];
 }
 
 export function commentPanelEmpty({ loading, failed, status }: { loading: boolean; failed: boolean; status: CommentStatus }): string {

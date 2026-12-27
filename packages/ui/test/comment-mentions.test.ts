@@ -2,6 +2,8 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { defineComponent, h } from "vue";
+import type { CommentMessage } from "@vite-hub/comments/client";
+import { CommentReply } from "../src/components/comment-thread.ts";
 import { mentionNamesOf, mentionPlugin, mentionTag, splitMentions, type MentionName } from "../src/internal/comment-mentions.ts";
 import { Markdown, renderInline } from "../src/standalone/markdown.ts";
 import { mountTest } from "./support/dom.ts";
@@ -209,5 +211,50 @@ describe("standalone Markdown mention rendering", () => {
     ]);
 
     expect(renderInline("No mentions here", [{ id: "ada", name: "Ada" }], Chip)).toEqual(["No mentions here"]);
+  });
+});
+
+describe("CommentReply Markdown plugins", () => {
+  it("passes the mention plugin only for mentioned names", () => {
+    const seenPlugins: Array<unknown[] | undefined> = [];
+    const MarkdownStub = defineComponent({
+      name: "Markdown",
+      props: { plugins: { type: Array }, value: { type: String } },
+      setup(props) {
+        return () => {
+          seenPlugins.push(props.plugins);
+          return h("div", { "data-slot": "comment-reply-body" }, props.value);
+        };
+      },
+    });
+    const baseMessage: CommentMessage = {
+      attachments: [],
+      author: { id: "ana", name: "Ana Ruiz", username: "ana" },
+      body: "Plain reply without mentions",
+      createdAt: 1,
+      id: "m1",
+      mentions: [],
+      threadId: "t1",
+    };
+
+    const unmentioned = mountTest(CommentReply, {
+      global: { stubs: { Markdown: MarkdownStub } },
+      props: { message: baseMessage, people: [{ id: "ben", name: "Ben Soto", username: "ben" }] },
+    });
+    expect(seenPlugins).toEqual([undefined]);
+    unmentioned.unmount();
+
+    seenPlugins.length = 0;
+    const mentioned = mountTest(CommentReply, {
+      global: { stubs: { Markdown: MarkdownStub } },
+      props: {
+        message: { ...baseMessage, body: "Hi @Ben Soto", id: "m2", mentions: ["ben"] },
+        people: [{ id: "ben", name: "Ben Soto", username: "ben" }],
+      },
+    });
+    expect(seenPlugins).toHaveLength(1);
+    expect(seenPlugins[0]).toHaveLength(1);
+    expect(mentionNamesOf(seenPlugins[0]![0] as object)).toEqual([{ id: "ben", name: "Ben Soto" }]);
+    mentioned.unmount();
   });
 });
