@@ -1,6 +1,7 @@
 import { toArray } from "@vite-hub/internal/arrays"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
+import { blobErrorDiagnostics } from "../error-diagnostics.ts"
 import { gcsCapabilities, minioCapabilities } from "../capabilities.ts"
 import { azureStoreCapabilities, azureUnsignedCapabilities, cloudflareHttpCapabilities, gcsBindingCapabilities, gcsUnsignedCapabilities, gcsWorkloadIdentityCapabilities, s3BindingCapabilities, s3RoleCapabilities } from "../internal/capability-variants.ts"
 import { s3StoreCapabilities } from "../internal/driver-capabilities.ts"
@@ -190,28 +191,35 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
       return nullIfNotFound(async () => {
         const downloadHasMetadata = !(options.driver === "gcs" && (options.binding || options.workloadIdentityProvider))
         if (!range && downloadHasMetadata) {
-          const file = await client.download(pathname, { as: "stream" })
-          if (file.size > 0 && file.etag !== undefined && file.contentType !== undefined) {
-            const object = { ...mapFileInfo(file), pathname: file.key || pathname, size: file.size }
-            if (etag && object.etag !== etag) {
-              await file.stream().cancel()
-              return false
+          for (let attempt = 0; attempt < 3; attempt++) {
+            const file = await client.download(pathname, { as: "stream" })
+            if (file.size > 0 && file.etag !== undefined && file.contentType !== undefined) {
+              const object = { ...mapFileInfo(file), pathname: file.key || pathname, size: file.size }
+              if (etag && object.etag !== etag) {
+                await file.stream().cancel()
+                return false
+              }
+              return { body: file.stream(), object }
             }
-            return { body: file.stream(), object }
-          }
-          const stream = file.stream()
-          try {
-            const object = mapFileInfo(await client.head(pathname))
-            if (etag && object.etag !== etag) {
-              await stream.cancel()
-              return false
+            const stream = file.stream()
+            try {
+              const object = mapFileInfo(await client.head(pathname))
+              if (file.etag !== undefined && object.etag !== undefined && file.etag !== object.etag) {
+                await stream.cancel()
+                continue
+              }
+              if (etag && object.etag !== etag) {
+                await stream.cancel()
+                return false
+              }
+              return { body: stream, object: { ...object, size: file.size || object.size || 0 } }
             }
-            return { body: stream, object: { ...object, size: file.size || object.size || 0 } }
+            catch (error) {
+              await stream.cancel().catch(() => undefined)
+              throw error
+            }
           }
-          catch (error) {
-            await stream.cancel().catch(() => undefined)
-            throw error
-          }
+          throw blobErrorDiagnostics.BLOB_OBJECT_CHANGED_DURING_READ({ step: "contents" })
         }
         const object = mapFileInfo(await client.head(pathname))
         if (etag && object.etag !== etag) return false

@@ -373,24 +373,15 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
       const abortSignal = downloadTimeoutMs > 0 ? AbortSignal.timeout(downloadTimeoutMs) : undefined
       return ignoreNotFound(async () => {
         const credentials = await auth()
-        if (canDirectGetPathname(pathname, false)) {
-          let source = pathname
-          for (let attempt = 0; attempt < 2; attempt++) {
-            const fresh = attempt > 0
-            if (fresh && resolveBlobAccess(source, options.access) === "public" && !isHttpUrl(source)) {
-              source = (await head(pathname, { ...credentials, abortSignal })).url
-            }
-            const result = await download(source, credentials, abortSignal, fresh)
-            if (!result) return null
-            const object = toBlobObject(result.blob, pathname)
-            if (etag && object.etag !== etag) {
-              await result.stream?.cancel()
-              if (attempt === 0) {
-                if (result.blob.url && isHttpUrl(result.blob.url)) source = result.blob.url
-                continue
-              }
-              return false
-            }
+        if (canDirectGetPathname(pathname, true)) {
+          const result = await download(pathname, credentials, abortSignal, true)
+          if (!result) return null
+          const object = toBlobObject(result.blob, pathname)
+          if (etag && object.etag !== etag) {
+            await result.stream?.cancel()
+            return false
+          }
+          if (object.size > 0 || result.headers?.has("content-length")) {
             const bounds = range ? byteRangeBounds(range, object.size) : object.size > 0 ? { start: 0, end: object.size - 1 } : undefined
             if (!bounds) {
               await result.stream?.cancel()
@@ -400,6 +391,7 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
             const body = range ? sliceByteStream(result.stream, bounds.start, bounds.end) : result.stream
             return { body, object }
           }
+          await result.stream?.cancel()
         }
         for (let attempt = 0; attempt < 3; attempt++) {
           const metadata = await head(pathname, { ...credentials, abortSignal })

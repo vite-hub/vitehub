@@ -111,6 +111,23 @@ describe("files-sdk driver", () => {
     expect(createAdapter).toHaveBeenCalledTimes(2)
   })
 
+  it("retries when head returns a newer version than the incomplete download", async () => {
+    const cancel = vi.fn()
+    const download = vi.fn()
+      .mockResolvedValueOnce({ etag: "old", size: 3, stream: () => new ReadableStream({ cancel }) })
+      .mockResolvedValueOnce({ etag: "new", size: 3, stream: () => new Blob(["new"]).stream() })
+    class ChangingFiles {
+      download = download
+      async head() {
+        return { contentType: "text/plain", etag: "new", key: "doc.txt", size: 3 }
+      }
+    }
+    const driver = createFilesSdkDriver({ bucket: "bucket", driver: "s3" }, () => ({} as never), ChangingFiles as never)
+    const result = await driver.getStream!("doc.txt", { etag: "new" })
+    expect(result && await new Response(result.body).text()).toBe("new")
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
   it("skips head() in getStream() for full downloads when download() returns full FileInfo metadata", async () => {
     const head = vi.fn()
     const cancel = vi.fn()
