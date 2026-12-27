@@ -34,14 +34,27 @@ it.each([
 
 it("gives both CI sizes equal time in each slot without dropping slow samples", async () => {
   let index = 0
-  const apps = await sampleRuns(["small", "large"], 1, 10, async (root, count) => ({
+  const apps = await sampleRuns(["small", "large"], 1, 20, async (root, count) => ({
     counts: count ? root : undefined,
     listenMs: count ? 0 : ++index % 2 === 0 ? 2132.8 : 2000,
   }))
   expect(apps.map(app => app.counts)).toEqual(["small", "large"])
   for (const { runs } of apps) {
-    expect(runs).toHaveLength(10)
-    expect(runs.filter(run => run.listenMs === 2132.8)).toHaveLength(5)
+    expect(runs).toHaveLength(20)
+    expect(runs.filter(run => run.listenMs === 2132.8)).toHaveLength(10)
+  }
+})
+
+it("shares periodic runner load across both CI sizes", async () => {
+  let slot = 0
+  const apps = await sampleRuns(["small", "large"], 1, 12, async (root, count) => ({
+    counts: count ? root : undefined,
+    listenMs: count ? 0 : [2000, 2111.4, 2111.4, 2000][slot++ % 4],
+  }))
+  for (const { runs } of apps) {
+    const times = runs.map(run => run.listenMs)
+    expect(times.filter(time => time === 2111.4)).toHaveLength(6)
+    expect(times).toHaveLength(12)
   }
 })
 
@@ -171,4 +184,15 @@ it("catches a pre-listen regression even if the response ratio improves", async 
   const regressed = checkBudget([stats(10, 10, [[2400, 4700]])], budget)
   expect(regressed[0].value).toBeLessThan(baseline[0].value)
   expect(regressed.filter(row => !row.ok).map(row => row.metric)).toEqual(["listen"])
+})
+
+it.each([10, 100])("checks the paired ratio after lazy loading for %i Definitions", async (definitions) => {
+  const budget = JSON.parse(await readFile(new URL("../scripts/bench/dev-start.budget.json", import.meta.url), "utf8"))
+  const ratio = (listen: number, response: number) => checkBudget([stats(definitions, 13.3, [[listen, response]])], budget)[0]
+  expect(ratio(756.8, 2389.3).ok).toBe(true)
+  expect(ratio(1222.3, 3921.9).ok).toBe(true)
+  expect(ratio(1222.3, 3921.9 * 1.15).ok).toBe(false)
+  expect(ratio(750, 2700)).toMatchObject({ value: 3.6, ok: true })
+  expect(ratio(750, 2701).ok).toBe(false)
+  expect(checkBudget([stats(definitions, 13.3, [[1601, 3900]])], budget).filter(row => !row.ok).map(row => row.metric)).toEqual(["listen"])
 })

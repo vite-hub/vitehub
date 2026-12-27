@@ -22,7 +22,7 @@ function upstreamHeaders(headers: IncomingHttpHeaders, token: string): IncomingH
   }
 }
 
-function redactToken(token: string): Transform {
+export function redactToken(token: string): Transform {
   const secret = Buffer.from(token)
   let pending = Buffer.alloc(0)
   return new Transform({
@@ -34,8 +34,12 @@ function redactToken(token: string): Transform {
         this.push("[REDACTED]")
         pending = pending.subarray(match + secret.length)
       }
-      let safe = Math.max(0, pending.length - secret.length + 1)
-      while (safe < pending.length && !pending.subarray(safe).equals(secret.subarray(0, pending.length - safe))) safe++
+      const start = Math.max(0, pending.length - secret.length + 1)
+      let safe = pending.indexOf(secret[0], start)
+      while (safe !== -1 && !pending.subarray(safe).equals(secret.subarray(0, pending.length - safe))) {
+        safe = pending.indexOf(secret[0], safe + 1)
+      }
+      if (safe === -1) safe = pending.length
       this.push(pending.subarray(0, safe))
       pending = pending.subarray(safe)
       callback()

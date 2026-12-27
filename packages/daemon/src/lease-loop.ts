@@ -42,6 +42,8 @@ export function startLeaseLoop(options: LeaseLoopOptions): LeaseLoop {
   const ttl = `${options.ttlMs}ms` as const
   let term: Term | undefined
   let peer: string | undefined
+  let peerKnown = false
+  let peerRequested = false
   let pending: Promise<void> | undefined
   let retiring: Promise<void> | undefined
   let stopped = false
@@ -52,7 +54,12 @@ export function startLeaseLoop(options: LeaseLoopOptions): LeaseLoop {
   }
 
   function retire(held: Term): Promise<void> {
-    if (term === held) term = undefined
+    if (term === held) {
+      term = undefined
+      peer = undefined
+      peerKnown = false
+      peerRequested = false
+    }
     clearTimeout(held.expiry)
     retiring ??= demote(held).then(async () => {
       const [error] = await held.lease.release()
@@ -75,10 +82,23 @@ export function startLeaseLoop(options: LeaseLoopOptions): LeaseLoop {
   async function take(): Promise<void> {
     const deadline = performance.now() + windowMs
     const [error, lease] = await options.leases.acquire(options.key, { owner: options.owner, ttl })
-    if (error) return options.onError(error)
+    if (error) {
+      peerKnown = false
+      return options.onError(error)
+    }
     if (!lease) {
-      const [readError, current] = await options.leases.get(options.key)
-      peer = readError ? undefined : current?.owner
+      if (!peerKnown || peerRequested) {
+        peerRequested = false
+        const [readError, current] = await options.leases.get(options.key)
+        if (readError || !current) {
+          peer = undefined
+          peerKnown = false
+        }
+        else {
+          peer = current.owner
+          peerKnown = true
+        }
+      }
       return
     }
     if (stopped || performance.now() >= deadline) {
@@ -86,6 +106,8 @@ export function startLeaseLoop(options: LeaseLoopOptions): LeaseLoop {
       return
     }
     peer = undefined
+    peerKnown = false
+    peerRequested = false
     const held: Term = { lease, deadline }
     term = held
     expireAt(held, deadline)
@@ -114,7 +136,11 @@ export function startLeaseLoop(options: LeaseLoopOptions): LeaseLoop {
 
   return {
     current: () => term && performance.now() < term.deadline ? term.lease : undefined,
-    holder: () => term ? options.owner : peer,
+    holder: () => {
+      if (term) return options.owner
+      peerRequested = true
+      return peer
+    },
     stop() {
       stopped = true
       return stopping ??= (async () => {

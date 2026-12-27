@@ -2,6 +2,8 @@
 
 A minimal Vite + Nitro 3 app on ViteHub with KV storage and API routes.
 
+![Starter](./screenshot.png)
+
 ## Create an app from this template
 
 ```sh

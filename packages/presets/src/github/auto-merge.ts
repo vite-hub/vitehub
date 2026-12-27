@@ -216,32 +216,37 @@ export function normalizeGitHubMentionAllowlist(logins: readonly string[] = []):
   return [...normalized]
 }
 
-async function githubMentionTokens(body: string): Promise<string[]> {
-  const document = await parseMarkdown(body, {
-    registerDefaultPlugins: false,
-    plugins: [linkify({ fuzzyLink: true, urlAuth: true }), html(), {
-      name: "github-mention-comments",
-      markdownItPlugins: [((md) => {
-        md.core.ruler.after("linkify", "github-mention-comments", (state: GitHubMentionState) => {
-          for (const token of state.tokens) {
-            if (!token.children) continue
-            token.children = token.children.filter(child => child.type !== "html_inline" || !child.content.startsWith("<!--"))
-            for (let index = 0; index < token.children.length; index++) {
-              const child = token.children[index]!
-              if (child.type === "link_open" && child.info === "auto") child.attrSet("data-github-autolink", "true")
-              const label = token.children[index - 1]
-              const suffix = token.children[index + 1]
-              if (child.type === "link_close" && child.markup === "linkify" && label?.type === "text" && /^(?:https?:\/\/|www\.)/i.test(label.content) && suffix?.type === "text") {
-                suffix.content = suffix.content.replace(/^["'][^\s<>]*/, "")
-              }
-            }
+const htmlAtEntityPattern = /&(?:#(?:0*64|x0*40)|commat);/i
+const githubMentionPlugins: ComarkPlugin[] = [linkify({ fuzzyLink: true, urlAuth: true }), html(), {
+  name: "github-mention-comments",
+  markdownItPlugins: [((md) => {
+    md.core.ruler.after("linkify", "github-mention-comments", (state: GitHubMentionState) => {
+      for (const token of state.tokens) {
+        if (!token.children) continue
+        token.children = token.children.filter(child => child.type !== "html_inline" || !child.content.startsWith("<!--"))
+        for (let index = 0; index < token.children.length; index++) {
+          const child = token.children[index]!
+          if (child.type === "link_open" && child.info === "auto") child.attrSet("data-github-autolink", "true")
+          const label = token.children[index - 1]
+          const suffix = token.children[index + 1]
+          if (child.type === "link_close" && child.markup === "linkify" && label?.type === "text" && /^(?:https?:\/\/|www\.)/i.test(label.content) && suffix?.type === "text") {
+            suffix.content = suffix.content.replace(/^["'][^\s<>]*/, "")
           }
-        })
-      }) satisfies MarkdownExitPlugin],
-    } satisfies ComarkPlugin],
-    autoClose: false,
-    autoUnwrap: false,
-  })
+        }
+      }
+    })
+  }) satisfies MarkdownExitPlugin],
+}]
+const githubMentionParseOptions = {
+  registerDefaultPlugins: false,
+  plugins: githubMentionPlugins,
+  autoClose: false,
+  autoUnwrap: false,
+}
+
+async function githubMentionTokens(body: string): Promise<string[]> {
+  if (!body.includes("@") && !(body.includes("&") && htmlAtEntityPattern.test(body))) return []
+  const document = await parseMarkdown(body, githubMentionParseOptions)
   const mentions: string[] = []
   function collectMentions(node: MarkdownNode): void {
     if (typeof node === "string") {

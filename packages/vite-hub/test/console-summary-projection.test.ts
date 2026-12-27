@@ -5,7 +5,7 @@ import { listConsoleInvocations } from "../src/agent/console/invocations.get.ts"
 const getConsoleInvocations = vi.hoisted(() => vi.fn())
 vi.mock("../src/console/runtime/server/invocations.ts", () => ({ getConsoleInvocations }))
 
-it.each(["list", "ids"])("polls 50 session summaries using only finish observations through %s", async (mode) => {
+it.each(["list", "ids"])("polls 50 session summaries with persisted usage without reading records through %s", async (mode) => {
   const store = createMemoryAgentInvocationStore()
   const timestamp = new Date().toISOString()
   for (let index = 0; index < 50; index++) {
@@ -31,6 +31,8 @@ it.each(["list", "ids"])("polls 50 session summaries using only finish observati
     })
   }
   const get = vi.spyOn(store, "get")
+  const getMany = vi.spyOn(store, "getMany")
+  const getSummaries = vi.spyOn(store, "getSummaries")
   getConsoleInvocations.mockReturnValue(defineAgentInvocations({ store }))
   const id = mode === "ids" ? Array.from({ length: 50 }, (_, index) => `session-${index}`) : undefined
   const result = await listConsoleInvocations({ id })
@@ -39,10 +41,63 @@ it.each(["list", "ids"])("polls 50 session summaries using only finish observati
     expect(summary).toMatchObject({ usage: { totalTokens: 42 } })
     expect(summary).not.toHaveProperty("observations")
   }
-  expect(get).toHaveBeenCalledTimes(50)
-  for (const call of get.mock.calls) {
-    expect(call[1]).toEqual({ observationNames: ["agent.invocation.finish"] })
+  expect(get).not.toHaveBeenCalled()
+  expect(getMany).not.toHaveBeenCalled()
+  if (mode === "ids") expect(getSummaries).toHaveBeenCalledTimes(1)
+})
+
+it("batches legacy summaries without persisted usage in one getMany call and falls back to get without getMany", async () => {
+  const backing = createMemoryAgentInvocationStore()
+  const timestamp = new Date().toISOString()
+  for (let index = 0; index < 10; index++) {
+    backing.create({
+      createdAt: timestamp,
+      id: `legacy-${index}`,
+      observations: [{
+        attributes: { "usage.record": { usage: { totalTokens: 10 + index } } },
+        name: "agent.invocation.finish",
+        sequence: 1,
+        timestamp,
+        type: "run",
+      }],
+      status: "completed",
+      traceId: `trace-${index}`,
+      updatedAt: timestamp,
+    })
   }
+  const stripUsage = ({ usage: _usage, usageIncomplete: _incomplete, ...legacy }: Awaited<ReturnType<typeof backing.list>>["invocations"][number]) => legacy
+  const batchedStore = {
+    ...backing,
+    async list(options?: Parameters<typeof backing.list>[0]) {
+      const page = await backing.list(options)
+      return { ...page, invocations: page.invocations.map(stripUsage) }
+    },
+    async getSummary(id: string) {
+      const summary = await backing.getSummary(id)
+      return summary && stripUsage(summary)
+    },
+    async getSummaries(ids: readonly string[]) {
+      return (await backing.getSummaries!(ids)).map(stripUsage)
+    },
+  }
+  const getMany = vi.spyOn(batchedStore, "getMany")
+  const get = vi.spyOn(batchedStore, "get")
+  getConsoleInvocations.mockReturnValue(defineAgentInvocations({ store: batchedStore }))
+  const batched = await listConsoleInvocations({ limit: 10 })
+  expect(batched.invocations).toHaveLength(10)
+  expect(batched.invocations[0]).toMatchObject({ usage: { totalTokens: 19 } })
+  expect(getMany).toHaveBeenCalledTimes(1)
+  expect(get).not.toHaveBeenCalled()
+
+  const { getMany: _noGetMany, getSummaries: _noGetSummaries, ...legacyOnlyStore } = batchedStore
+  const legacyGet = vi.spyOn(legacyOnlyStore, "get")
+  getConsoleInvocations.mockReturnValue(defineAgentInvocations({ store: legacyOnlyStore }))
+  const fallback = await listConsoleInvocations({ id: ["legacy-0", "legacy-1"] })
+  expect(fallback.invocations).toMatchObject([
+    { id: "legacy-0", usage: { totalTokens: 10 } },
+    { id: "legacy-1", usage: { totalTokens: 11 } },
+  ])
+  expect(legacyGet).toHaveBeenCalledTimes(2)
 })
 
 it.each(["failed", "cancelled"] as const)("projects measured usage for a %s provider turn", async status => {

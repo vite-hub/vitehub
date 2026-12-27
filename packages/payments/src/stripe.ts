@@ -13,7 +13,7 @@ import { verifyViteHubStripeSignature } from "@vite-hub/internal/secret"
 import * as v from "valibot"
 
 import { paymentsErrors } from "./errors.ts"
-import { readServerEnv } from "./server-env.ts"
+import { requiredEnv } from "./server-env.ts"
 
 import type { PaymentEvent, PaymentProvider, PaymentSessionRequest, PaymentSessionState, StripeParam } from "./types.ts"
 
@@ -96,10 +96,6 @@ function parseStripe<T>(response: Response, body: unknown, schema: v.GenericSche
   throw paymentsErrors.PAYMENTS_CHECKOUT_FAILED({ status: response.status, message: (error.success && error.output.error.message) || "no message" })
 }
 
-async function readStripe<T>(response: Response, schema: v.GenericSchema<unknown, T>): Promise<T> {
-  return parseStripe(response, await readBody(response), schema)
-}
-
 const keyInUseRetries = 3
 const keyInUseDelayMs = 250
 
@@ -125,11 +121,26 @@ async function createStripeSession(secretKey: string, input: PaymentSessionReque
   return { id, url, qr: null, expiresAt: typeof expires_at === "number" ? expires_at * 1000 : null }
 }
 
-const sessionState = v.object({ status: v.picklist(["open", "complete", "expired"]) })
+const sessionState = v.object({
+  id: v.string(),
+  status: v.picklist(["open", "complete", "expired"]),
+  payment_status: v.string(),
+  payment_intent: v.nullish(v.object({
+    id: v.string(),
+    latest_charge: v.nullish(v.object({ amount_refunded: v.number(), refunded: v.boolean() })),
+  })),
+})
 
 async function readStripeSessionState(secretKey: string, session: string, fetcher: typeof fetch = fetch): Promise<PaymentSessionState> {
-  const response = await callStripe(fetcher, `${stripeApi}/checkout/sessions/${encodeURIComponent(session)}`, { headers: { authorization: `Bearer ${secretKey}` } })
-  return (await readStripe(response, sessionState)).status
+  const response = await callStripe(fetcher, `${stripeApi}/checkout/sessions/${encodeURIComponent(session)}?expand[]=payment_intent.latest_charge`, { headers: { authorization: `Bearer ${secretKey}` } })
+  const body = await readBody(response)
+  const current = parseStripe(response, body, sessionState)
+  if (current.id !== session) throw paymentsErrors.PAYMENTS_PROVIDER_FAILED({ provider: "stripe" })
+  if (current.status !== "complete" || current.payment_status === "unpaid") return current.status
+  const paid = sessionEvent("completed", body)
+  if (paid?.kind !== "paid" || paid.amount === null || !paid.currency) throw paymentsErrors.PAYMENTS_PROVIDER_FAILED({ provider: "stripe" })
+  const latest = current.payment_intent?.latest_charge
+  return { ...paid, refundedAmount: latest?.amount_refunded, fullyRefunded: latest?.refunded }
 }
 
 const checkoutSession = v.object({
@@ -154,6 +165,15 @@ const event = v.object({ type: v.string(), data: v.object({ object: v.unknown() 
 
 const idOf = (value: string | { id: string } | null | undefined) => typeof value === "string" ? value : value?.id ?? null
 
+function sessionEvent(kind: "completed" | "failed" | "succeeded", object: unknown): PaymentEvent | undefined {
+  const session = v.safeParse(checkoutSession, object)
+  if (!session.success) return undefined
+  const { id, payment_status, amount_total, currency, payment_intent, customer_details, customer_email } = session.output
+  if (kind === "failed") return { kind, session: id }
+  if (kind === "completed" && payment_status !== "paid" && payment_status !== "no_payment_required") return { kind: "processing", session: id }
+  return { kind: "paid", session: id, amount: amount_total ?? null, currency: currency ?? null, email: customer_details?.email ?? customer_email ?? null, paymentIntent: idOf(payment_intent) }
+}
+
 /** Parses a verified webhook body. Returns `undefined` when the body is not a Stripe event. */
 export function parseStripeEvent(body: string): PaymentEvent | undefined {
   let json: unknown
@@ -173,14 +193,7 @@ export function parseStripeEvent(body: string): PaymentEvent | undefined {
     "checkout.session.expired": "failed",
   }
   const kind = Object.hasOwn(kinds, type) ? kinds[type] : undefined
-  if (kind) {
-    const session = v.safeParse(checkoutSession, data.object)
-    if (!session.success) return undefined
-    const { id, payment_status, amount_total, currency, payment_intent, customer_details, customer_email } = session.output
-    if (kind === "failed") return { kind, session: id }
-    if (kind === "completed" && payment_status !== "paid" && payment_status !== "no_payment_required") return { kind: "processing", session: id }
-    return { kind: "paid", session: id, amount: amount_total ?? null, currency: currency ?? null, email: customer_details?.email ?? customer_email ?? null, paymentIntent: idOf(payment_intent) }
-  }
+  if (kind) return sessionEvent(kind, data.object)
   if (type === "charge.refunded") {
     const refunded = v.safeParse(charge, data.object)
     const paymentIntent = refunded.success ? idOf(refunded.output.payment_intent) : null
@@ -191,12 +204,6 @@ export function parseStripeEvent(body: string): PaymentEvent | undefined {
     return { kind: "refunded", paymentIntent, order, refundedAmount: amount_refunded, full: full ?? (amount === undefined ? undefined : amount_refunded >= amount) }
   }
   return { kind: "ignored", type }
-}
-
-function requiredEnv(variable: string): string {
-  const value = readServerEnv(variable)
-  if (!value) throw paymentsErrors.PAYMENTS_NOT_CONFIGURED({ variable })
-  return value
 }
 
 /** `stripe()` with another `fetch`, for tests. */
@@ -210,7 +217,9 @@ export function createStripeProvider(fetcher?: typeof fetch): PaymentProvider {
       const secret = requiredEnv("STRIPE_WEBHOOK_SECRET")
       const body = new Uint8Array(await request.arrayBuffer())
       if (!await verifyViteHubStripeSignature(secret, request.headers.get("stripe-signature"), body)) return undefined
-      return parseStripeEvent(new TextDecoder().decode(body))
+      const parsed = parseStripeEvent(new TextDecoder().decode(body))
+      if (parsed?.kind !== "paid" || parsed.session.startsWith("cs_local_")) return parsed
+      return { kind: "sync", session: parsed.session }
     },
   }
 }

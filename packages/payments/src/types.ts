@@ -99,8 +99,10 @@ export type RefundFields = { refundedAmount: number, full: boolean | undefined }
 
 /** What a verified webhook request says. */
 export type PaymentEvent =
+  /** A signed payment notification. Read the stored session before delivering. Retry if the provider cannot yet confirm payment. */
+  | { kind: "sync", session: string }
   /** The money arrived. `amount` is in the smallest currency unit. Use `null` for a fact that the provider does not send, but `onPaid` does not run without `currency`, or without `amount` when the provider does not set `allowAmountDifference`. Without `paymentIntent`, a second payment of one session looks like a repeated event. */
-  | { kind: "paid", session: string, amount: number | null, currency: string | null, email: string | null, paymentIntent: string | null }
+  | { kind: "paid", session: string, subtotal?: number, refundedAmount?: number, fullyRefunded?: boolean, amount: number | null, currency: string | null, email: string | null, paymentIntent: string | null }
   /** `processing`: the payer paid, and the money is on its way. `failed`: nobody can pay this session any more. For a declined try that the payer can repeat, use `ignored`. */
   | { kind: "failed" | "processing", session: string }
   | ({ kind: "refunded" } & RefundFields)
@@ -122,14 +124,14 @@ export interface PaymentProvider {
   readonly allowAmountDifference?: boolean
   /** Opens a session for one attempt. */
   createSession: (request: PaymentSessionRequest) => Promise<PaymentSession>
-  /** Asks for the state of a session after its `expiresAt`. Throw when the answer is not clear, because `expired` opens a new session that the payer can pay too. */
+  /** Asks for the state of a session on return, on a signed notification, or after its `expiresAt`. Throw when the answer is not clear, because `expired` opens a new session that the payer can pay too. */
   readSession: (session: string) => Promise<PaymentSessionState>
   /** Verifies and reads one webhook request. Return `undefined` when the signature or the body is wrong: the route answers 400. The service must send an event again when the answer is not 200. */
   webhook: (request: Request) => Promise<PaymentEvent | undefined>
 }
 
 export interface DefinePaymentsOptions {
-  /** `stripe()`, or an object that you write for another payment service. */
+  /** `stripe()`, `polar()`, or an object that you write for another payment service. */
   provider: PaymentProvider
   /**
    * Runs after a payment, at least once per order. Return when the work is done. It gets the paid order, and

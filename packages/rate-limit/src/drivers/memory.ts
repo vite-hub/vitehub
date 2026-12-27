@@ -12,10 +12,12 @@ interface Hit {
 interface MemoryEntry {
   count: number
   expiresAt: number
+  expiryIndex: number
   head: number
   hits: Hit[]
   hitsSorted: boolean
   id: number
+  key: string
   oldestHitAt: number
   resetAt: number
   tokens: number
@@ -150,7 +152,7 @@ function tokenResetAt(entry: MemoryEntry, input: RateLimitDriverInput, timestamp
 
 export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}): MemoryRateLimitDriver {
   const entries = new Map<string, MemoryEntry>()
-  let nextExpiry = Number.POSITIVE_INFINITY
+  const expiry: MemoryEntry[] = []
   const maxEntries = options.maxEntries ?? defaultMaxEntries
   if (!Number.isInteger(maxEntries) || maxEntries <= 0) {
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0007({ message: "[vitehub] Memory Rate Limit driver maxEntries must be a positive integer." })
@@ -158,24 +160,50 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
   const now = options.now ?? Date.now
   let nextId = 0
 
-  function prune(timestamp: number): void {
-    if (timestamp < nextExpiry) return
-    nextExpiry = Number.POSITIVE_INFINITY
-    for (const [key, entry] of entries) {
-      if (entry.expiresAt <= timestamp) entries.delete(key)
-      else nextExpiry = Math.min(nextExpiry, entry.expiresAt)
+  function place(index: number, entry: MemoryEntry): void {
+    expiry[index] = entry
+    entry.expiryIndex = index
+  }
+
+  function orderExpiry(index: number, entry: MemoryEntry): void {
+    while (index > 0) {
+      const parent = Math.floor((index - 1) / 2)
+      if (expiry[parent]!.expiresAt <= entry.expiresAt) break
+      place(index, expiry[parent]!)
+      index = parent
     }
+    while (index * 2 + 1 < expiry.length) {
+      let child = index * 2 + 1
+      if (child + 1 < expiry.length && expiry[child + 1]!.expiresAt < expiry[child]!.expiresAt) child++
+      if (entry.expiresAt <= expiry[child]!.expiresAt) break
+      place(index, expiry[child]!)
+      index = child
+    }
+    place(index, entry)
+  }
+
+  function remove(entry: MemoryEntry): void {
+    entries.delete(entry.key)
+    const last = expiry.pop()!
+    if (last !== entry) orderExpiry(entry.expiryIndex, last)
+  }
+
+  function prune(timestamp: number): void {
+    while (expiry.length && expiry[0]!.expiresAt <= timestamp) remove(expiry[0]!)
   }
 
   function track(entry: MemoryEntry, input: RateLimitDriverInput): void {
-    if (input.algorithm === "sliding-window") entry.expiresAt = entry.hits.length > entry.head ? entry.hits[entry.hits.length - 1]!.at + input.windowMs : 0
-    else entry.expiresAt = entry.resetAt
-    nextExpiry = Math.min(nextExpiry, entry.expiresAt)
+    const expiresAt = input.algorithm === "sliding-window"
+      ? entry.hits.length > entry.head ? entry.hits[entry.hits.length - 1]!.at + input.windowMs : 0
+      : entry.resetAt
+    if (entry.expiresAt === expiresAt && entry.expiryIndex < expiry.length) return
+    entry.expiresAt = expiresAt
+    orderExpiry(entry.expiryIndex, entry)
   }
 
-  function create(input: RateLimitDriverInput, timestamp: number): MemoryEntry {
+  function create(key: string, input: RateLimitDriverInput, timestamp: number): MemoryEntry {
     nextId += 1
-    const entry: MemoryEntry = { count: 0, expiresAt: 0, head: 0, hits: [], hitsSorted: true, id: nextId, oldestHitAt: Number.POSITIVE_INFINITY, resetAt: 0, tokens: input.limit, updatedAt: timestamp }
+    const entry: MemoryEntry = { count: 0, expiresAt: 0, expiryIndex: expiry.length, head: 0, hits: [], hitsSorted: true, id: nextId, key, oldestHitAt: Number.POSITIVE_INFINITY, resetAt: 0, tokens: input.limit, updatedAt: timestamp }
     if (input.algorithm === "fixed-window") entry.resetAt = assertTimestamp(Math.floor(timestamp / input.windowMs) * input.windowMs + input.windowMs)
     return entry
   }
@@ -236,7 +264,7 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
     },
     clear() {
       entries.clear()
-      nextExpiry = Number.POSITIVE_INFINITY
+      expiry.length = 0
     },
     consume(input) {
       const timestamp = now()
@@ -247,7 +275,7 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
         throw rateLimitErrorDiagnostics.RATE_LIMIT_R0008({ message: `[vitehub] Memory Rate Limit driver reached maxEntries (${maxEntries}) while active counters remain.` })
       }
       const fresh = !existing || (input.algorithm === "fixed-window" && existing.resetAt <= timestamp)
-      const entry = existing && !fresh ? existing : create(input, timestamp)
+      const entry = existing && !fresh ? existing : create(key, input, timestamp)
       const result = input.algorithm === "fixed-window"
         ? consumeFixed(entry, input, timestamp)
         : input.algorithm === "sliding-window"
@@ -289,7 +317,8 @@ export function memoryRateLimitDriver(options: MemoryRateLimitDriverOptions = {}
       return [undefined, undefined]
     },
     reset(input) {
-      entries.delete(entryKey(input))
+      const entry = entries.get(entryKey(input))
+      if (entry) remove(entry)
       return [undefined, undefined]
     },
     size() {

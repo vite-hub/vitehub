@@ -409,7 +409,43 @@ function isRecordedTool(value: unknown): value is Pick<AgentToolInspection, "ico
     && (tool.label === undefined || typeof tool.label === "string");
 }
 
+interface CachedInvocationActivities {
+  cancelledAt: AgentInvocationView["cancelledAt"];
+  completedAt: AgentInvocationView["completedAt"];
+  configuration: AgentInvocationView["configuration"];
+  failedAt: AgentInvocationView["failedAt"];
+  length: number;
+  observations: AgentInvocationView["observations"];
+  observationsTruncated: AgentInvocationView["observationsTruncated"];
+  result: InvocationActivity[];
+  status: AgentInvocationView["status"];
+  updatedAt: AgentInvocationView["updatedAt"];
+}
+
+const invocationActivitiesCache = new WeakMap<AgentInvocationView, CachedInvocationActivities>();
+const invocationToolUsageCache = new WeakMap<
+  AgentInvocationView["observations"],
+  { length: number; result: ReadonlyMap<string, number> }
+>();
+const ansiEscapePattern = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, "g");
+
 export function invocationActivities(invocation: AgentInvocationView): InvocationActivity[] {
+  const obsLength = invocation.observations?.length ?? 0;
+  const cached = invocationActivitiesCache.get(invocation);
+  if (
+    cached
+    && cached.observations === invocation.observations
+    && cached.length === obsLength
+    && cached.status === invocation.status
+    && cached.updatedAt === invocation.updatedAt
+    && cached.completedAt === invocation.completedAt
+    && cached.failedAt === invocation.failedAt
+    && cached.cancelledAt === invocation.cancelledAt
+    && cached.observationsTruncated === invocation.observationsTruncated
+    && cached.configuration === invocation.configuration
+  ) {
+    return cached.result;
+  }
   const groups = new Map<string, TraceEventLogEntry[]>();
   const recordedTools: readonly unknown[] = Array.isArray(invocation.configuration?.tools) ? invocation.configuration.tools : [];
   const toolCatalog = new Map(recordedTools.flatMap(tool => isRecordedTool(tool) ? [[tool.name, tool] as const] : []));
@@ -590,9 +626,29 @@ export function invocationActivities(invocation: AgentInvocationView): Invocatio
         ...(catalogTool?.icon ? { icon: catalogTool.icon } : {}),
         ...(catalogTool?.label ? { label: catalogTool.label } : {}),
       };
-      const draft = {
+      const hasToolPayloads = kind === "tool" && (
+        attributes["tool.input"] !== undefined
+        || attributes["tool.output"] !== undefined
+        || attributes["tool.error"] !== undefined
+      );
+      const hasExplicitBody = attributes["vitehub.activity.progress"] !== undefined
+        || attributes["vitehub.activity.body"] !== undefined
+        || attributes["result.text"] !== undefined
+        || attributes["message.content"] !== undefined;
+      const lazyBody = !patches.length
+        && !messageBody
+        && first.name !== inputAttachmentsObservation
+        && hasToolPayloads
+        && !hasExplicitBody;
+      const draft: Omit<InvocationActivity, "preview"> = {
         attributes,
-        body: patches.join("") || messageBody || (first.name === inputAttachmentsObservation ? inputAttachmentsBody(attributes) : activityBody(attributes)),
+        ...(lazyBody
+          ? {}
+          : {
+              body: patches.join("") || messageBody || (first.name === inputAttachmentsObservation
+                ? inputAttachmentsBody(attributes)
+                : activityBody(attributes)),
+            }),
         command,
         ...(durationMs !== undefined ? { durationMs } : {}),
         ...(endedAt ? { endedAt } : {}),
@@ -622,12 +678,29 @@ export function invocationActivities(invocation: AgentInvocationView): Invocatio
         ...(numericAttribute(attributes, "usage.totalTokens") !== undefined
           ? { totalTokens: numericAttribute(attributes, "usage.totalTokens") }
           : {}),
-      } satisfies Omit<InvocationActivity, "preview">;
-      const title = invocationActivityTitle(draft);
-      return {
-        ...draft,
-        ...(activityPreview(attributes, command, paths, title) ? { preview: activityPreview(attributes, command, paths, title) } : {}),
       };
+      const title = invocationActivityTitle(draft);
+      const preview = activityPreview(attributes, command, paths, title);
+      const activity: InvocationActivity = {
+        ...draft,
+        ...(preview ? { preview } : {}),
+      };
+      if (lazyBody) {
+        let computedBody: string | undefined;
+        let hasComputedBody = false;
+        Object.defineProperty(activity, "body", {
+          configurable: true,
+          enumerable: true,
+          get() {
+            if (!hasComputedBody) {
+              computedBody = activityBody(attributes);
+              hasComputedBody = true;
+            }
+            return computedBody;
+          },
+        });
+      }
+      return activity;
     })
     .sort((left, right) => left.sequence - right.sequence);
   const visibleActivities = activities.filter(activity => !(
@@ -646,14 +719,29 @@ export function invocationActivities(invocation: AgentInvocationView): Invocatio
       status: "completed",
     });
   }
+  invocationActivitiesCache.set(invocation, {
+    cancelledAt: invocation.cancelledAt,
+    completedAt: invocation.completedAt,
+    configuration: invocation.configuration,
+    failedAt: invocation.failedAt,
+    length: obsLength,
+    observations: invocation.observations,
+    observationsTruncated: invocation.observationsTruncated,
+    result: visibleActivities,
+    status: invocation.status,
+    updatedAt: invocation.updatedAt,
+  });
   return visibleActivities;
 }
 
 /** Count distinct calls per tool name. */
 export function invocationToolUsage(invocation: AgentInvocationView): ReadonlyMap<string, number> {
+  const observations = invocation.observations;
+  const cached = invocationToolUsageCache.get(observations);
+  if (cached && cached.length === observations.length) return cached.result;
   const counts = new Map<string, number>();
   const seen = new Set<string>();
-  for (const observation of invocation.observations) {
+  for (const observation of observations) {
     const name = observation.attributes?.["tool.name"];
     if (typeof name !== "string" || !name) continue;
     const id = observation.attributes?.["tool.id"];
@@ -666,6 +754,7 @@ export function invocationToolUsage(invocation: AgentInvocationView): ReadonlyMa
     }
     counts.set(name, (counts.get(name) ?? 0) + 1);
   }
+  invocationToolUsageCache.set(observations, { length: observations.length, result: counts });
   return counts;
 }
 
@@ -774,6 +863,5 @@ export function channelDeliverySummary(activity: InvocationActivity): string | u
 
 export function terminalText(value: string | undefined): string {
   if (!value) return "";
-  const escape = String.fromCharCode(27);
-  return value.replace(new RegExp(`${escape}\\[[0-?]*[ -/]*[@-~]`, "g"), "").replaceAll("\r", "");
+  return value.replace(ansiEscapePattern, "").replaceAll("\r", "");
 }

@@ -21,15 +21,18 @@ import { setWorkspaceRuntimeAssetsRegistry } from "../src/runtime/state.ts"
 import { createWorkspaceAssets } from "../src/runtime/assets.ts"
 import { useRegisteredWorkspace } from "../src/core/registry.ts"
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
+import { resetGitHubCliTokenCache } from "../src/sources/github.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 import type { RmOptions, WorkspaceAssets, WorkspaceDefinition, WorkspaceSource, WorkspaceStore } from "../src/core/types.ts"
 
-const ghAuthToken = vi.hoisted(() => vi.fn<(...args: unknown[]) => string>(() => {
-  throw new Error("missing gh")
+type ExecFileCallback = (error: Error | null, stdout: string, stderr: string) => void
+
+const ghAuthToken = vi.hoisted(() => vi.fn<(...args: unknown[]) => void>((_file, _args, _options, callback) => {
+  ;(callback as ExecFileCallback)(new Error("missing gh"), "", "")
 }))
 
 vi.mock("node:child_process", () => ({
-  execFileSync: ghAuthToken,
+  execFile: ghAuthToken,
 }))
 
 const tempDirs: string[] = []
@@ -127,9 +130,10 @@ async function waitForAbort(signal: AbortSignal | undefined) {
 
 afterEach(async () => {
   for (const name of githubTokenEnvNames) delete process.env[name]
+  resetGitHubCliTokenCache()
   ghAuthToken.mockReset()
-  ghAuthToken.mockImplementation(() => {
-    throw new Error("missing gh")
+  ghAuthToken.mockImplementation((_file, _args, _options, callback) => {
+    ;(callback as ExecFileCallback)(new Error("missing gh"), "", "")
   })
   delete (globalThis as { __env__?: Record<string, unknown> }).__env__
   resetWorkspaceAssetsRegistry()
@@ -474,7 +478,9 @@ describe("sources and loaders", () => {
   it.each(["VITEHUB_GITHUB_TOKEN", "FORGES_GITHUB_TOKEN"] as const)("resolves GitHub auth from %s before the GitHub CLI", async (name) => {
     stubReadmeSource()
     process.env[name] = "runtime-token"
-    ghAuthToken.mockReturnValue("cli-token\n")
+    ghAuthToken.mockImplementation((_file, _args, _options, callback) => {
+      ;(callback as ExecFileCallback)(null, "cli-token\n", "")
+    })
 
     const githubSource = github({ repo: "acme/private" })
 
@@ -556,13 +562,15 @@ describe("sources and loaders", () => {
 
     expect(archiveRequestAuthorization()).toBeUndefined()
     expect(ghAuthToken).toHaveBeenCalledWith("gh", ["auth", "token", "--hostname", "github.com"], expect.objectContaining({
-      stdio: ["ignore", "pipe", "ignore"],
-    }))
+      encoding: "utf8",
+    }), expect.any(Function))
   })
 
   it("falls back to GitHub CLI auth when no configured token exists", async () => {
     stubReadmeSource()
-    ghAuthToken.mockReturnValue("cli-token\n")
+    ghAuthToken.mockImplementation((_file, _args, _options, callback) => {
+      ;(callback as ExecFileCallback)(null, "cli-token\n", "")
+    })
 
     const githubSource = github({ repo: "acme/private" })
 

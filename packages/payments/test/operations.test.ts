@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
+import { createPaymentsStore } from "../src/database.ts"
 import { definePayments, stripe } from "../src/index.ts"
 import { paymentsOperations } from "../src/operations.ts"
 import { installPayments } from "../src/runtime.ts"
@@ -43,6 +44,23 @@ it("lists the payments with and without a status, and gets one order", async () 
   expect(await run("payments.list", { status: "fulfilled" })).toEqual([])
   expect(await run("payments.get", { order: "paid" })).toMatchObject({ order: "paid", status: "paid", attempts: 1, lastError: "mail server down" })
   await expect(run("payments.get", { order: "missing" })).rejects.toMatchObject({ code: "PAYMENTS_NOT_FOUND" })
+})
+
+it("reads the latest payments in index order and keeps SQLite ties in insertion order", async () => {
+  const db = await dialects.sqlite()
+  const store = createPaymentsStore(db, "stripe")
+  for (const [id, now] of [["older", 1], ["z", 2], ["a", 2], ["latest", 3]] as const) {
+    await store.open({ ...order(id), user: null }, now)
+  }
+  expect((await store.list({ limit: 2 })).map(row => row.order)).toEqual(["latest", "z"])
+  const plan = await db.all("EXPLAIN QUERY PLAN SELECT * FROM vitehub_payments ORDER BY updated_at DESC LIMIT 100")
+  expect(plan).toMatchObject([{ detail: expect.stringContaining("vitehub_payments_updated") }])
+})
+
+it("can read the latest payments without a sort on Postgres", async () => {
+  const db = await dialects.postgres()
+  const plan = await db.execute("EXPLAIN SELECT * FROM vitehub_payments ORDER BY updated_at DESC LIMIT 1")
+  expect(plan.rows).toContainEqual({ "QUERY PLAN": expect.stringContaining("Index Scan using vitehub_payments_updated") })
 })
 
 it("retries onPaid for a paid order, and refuses an open one", async () => {

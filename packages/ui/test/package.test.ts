@@ -268,4 +268,106 @@ describe("@vite-hub/ui package contract", () => {
     expect(rendererImport).toBeDefined();
     expect(existsSync(new URL(rendererImport!, dist))).toBe(true);
   });
+
+  it("keeps motion and @ui-sdk out of the Nuxt runtime plugin boot graph", () => {
+    const dist = new URL("../dist/", import.meta.url);
+    const seen = new Set<string>();
+    const queue = ["runtime/nuxt-plugin.js"];
+    for (const file of queue) {
+      if (seen.has(file)) continue;
+      seen.add(file);
+      const source = readFileSync(new URL(file, dist), "utf8");
+      const base = new URL(file, dist);
+      for (const match of source.matchAll(/from\s*"(\.[^"]+)"/g)) {
+        const next = new URL(match[1]!, base).pathname.slice(dist.pathname.length);
+        queue.push(next);
+      }
+      expect(source, file).not.toMatch(/from\s*"@ui-sdk\//);
+    }
+    for (const file of seen) {
+      expect(file, "nuxt-plugin static graph").not.toMatch(/motion/);
+    }
+    const deferredChunk = [...seen].find((file) => /import\("\.\/motion\.js"\)/.test(readFileSync(new URL(file, dist), "utf8")));
+    expect(deferredChunk).toBeDefined();
+  });
+
+  it("keeps @ui-sdk/vue/tooltip out of the RelativeTime static import graph", () => {
+    const dist = new URL("../dist/", import.meta.url);
+    const seen = new Set<string>();
+    const queue = ["parts/components/relative-time.js"];
+    for (const file of queue) {
+      if (seen.has(file)) continue;
+      seen.add(file);
+      const source = readFileSync(new URL(file, dist), "utf8");
+      const base = new URL(file, dist);
+      for (const match of source.matchAll(/from\s*"(\.[^"]+)"/g)) {
+        const specifier = match[1];
+        if (!specifier) continue;
+        const next = new URL(specifier, base).pathname.slice(dist.pathname.length);
+        queue.push(next);
+      }
+      expect(source, file).not.toMatch(/from\s*"@ui-sdk\//);
+    }
+    const lazyMatch = [...seen]
+      .map((file) => readFileSync(new URL(file, dist), "utf8").match(/import\("\.\/(RelativeTimeTooltip-[\w-]+\.js)"\)/)?.[1])
+      .find((name): name is string => name !== undefined);
+    expect(lazyMatch).toBeDefined();
+    if (!lazyMatch) return;
+    expect(existsSync(new URL(lazyMatch, dist))).toBe(true);
+    expect(readFileSync(new URL(lazyMatch, dist), "utf8")).toMatch(/from\s*"@ui-sdk\/vue\/tooltip"/);
+  });
+
+  it("keeps @vite-hub/ui/motion out of the RollNumber static import graph", async () => {
+    const dist = new URL("../dist/", import.meta.url);
+    const motionPart = readFileSync(new URL("parts/components/motion.js", dist), "utf8");
+    const rollChunk = motionPart.match(/from\s*"\.\.\/\.\.\/(RollNumber-[\w-]+\.js)"/)?.[1];
+    expect(rollChunk).toBeDefined();
+    if (!rollChunk) return;
+
+    const seen = new Set<string>();
+    const queue = [rollChunk];
+    for (const file of queue) {
+      if (seen.has(file)) continue;
+      seen.add(file);
+      const source = readFileSync(new URL(file, dist), "utf8");
+      const base = new URL(file, dist);
+      for (const match of source.matchAll(/from\s*"(\.[^"]+)"/g)) {
+        const specifier = match[1];
+        if (!specifier) continue;
+        const next = new URL(specifier, base).pathname.slice(dist.pathname.length);
+        queue.push(next);
+      }
+      expect(source, file).not.toMatch(/from\s*"@vite-hub\/ui\/motion/);
+    }
+    for (const file of seen) {
+      expect(file, "RollNumber static graph").not.toMatch(/motion/);
+    }
+    expect(readFileSync(new URL(rollChunk, dist), "utf8")).toMatch(/import\("\.\/motion\.js"\)/);
+
+    const entry = "\0roll-number-consumer";
+    const result = await build({
+      configFile: false,
+      logLevel: "silent",
+      build: { write: false, minify: false, rolldownOptions: { external: ["vue"], input: entry } },
+      plugins: [{
+        name: "roll-number-consumer",
+        enforce: "pre",
+        resolveId(id) {
+          if (id === entry) return id;
+          if (id === "@vite-hub/ui/parts/motion") return fileURLToPath(new URL("../dist/parts/components/motion.js", import.meta.url));
+          return undefined;
+        },
+        load(id) {
+          if (id === entry) return 'import { RollNumber } from "@vite-hub/ui/parts/motion"; globalThis.__ROLL__ = RollNumber;';
+          return undefined;
+        },
+      }],
+    });
+    const chunks = (Array.isArray(result) ? result.flatMap((r) => r.output) : "output" in result ? result.output : [])
+      .filter((item) => item.type === "chunk");
+    const entryChunk = chunks.find((chunk) => chunk.isEntry);
+    expect(entryChunk).toBeDefined();
+    expect(entryChunk?.code).not.toContain("data-motion-glyph");
+    expect(entryChunk?.dynamicImports.length).toBeGreaterThan(0);
+  }, 30_000);
 });

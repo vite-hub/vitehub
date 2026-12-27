@@ -51,9 +51,9 @@ async function migratePostgresTables({ tables, transaction }: Parameters<AgentSt
     const [relation] = await rows(tx, `SELECT to_regclass('${tables.schemaVersion}') IS NOT NULL AS present`)
     if (!relation?.present) await rows(tx, `CREATE TABLE IF NOT EXISTS ${tables.schemaVersion} (version INTEGER PRIMARY KEY)`)
     const [current] = await rows(tx, `SELECT COALESCE(MAX(version), 0) AS version FROM ${tables.schemaVersion}`)
-    if (Number(current?.version ?? 0) >= 6) return
+    if (Number(current?.version ?? 0) >= 7) return
     for (const statement of postgresSchema(tables)) await rows(tx, statement)
-    await rows(tx, `INSERT INTO ${tables.schemaVersion} (version) VALUES (6) ON CONFLICT DO NOTHING`)
+    await rows(tx, `INSERT INTO ${tables.schemaVersion} (version) VALUES (7) ON CONFLICT DO NOTHING`)
   })
 }
 
@@ -92,6 +92,7 @@ function postgresSchema(tables: AgentStateTables): string[] {
     `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_key ON ${tables.webhookQueue}(concurrency_key, status, lease_expires_at) WHERE concurrency_key IS NOT NULL`,
     `DROP INDEX IF EXISTS idx_${tables.webhookQueue}_active_scope`,
     unsettledWebhookIndex(tables.webhookQueue),
+    `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_debounce ON ${tables.webhookQueue}(scope, md5((value::jsonb ->> 'debounceKey')), id) WHERE status != 'completed' AND (value::jsonb ->> 'debounceKey') IS NOT NULL`,
   ]
 }
 
@@ -137,9 +138,14 @@ function postgresDriver(client: () => AgentInvocationPostgresClient, tablePrefix
   return {
     connect: () => { client() },
     execute: async (statement, args) => await executor(client()).execute(statement, args),
-    transaction: async run => await client().begin(async (sql) => {
+    transaction: async (run, scope) => await client().begin(async (sql) => {
       await sql.unsafe("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-      await sql.unsafe("SELECT pg_advisory_xact_lock(hashtext($1))", [lockKey])
+      if (scope === undefined) {
+        await sql.unsafe("SELECT pg_advisory_xact_lock(hashtext($1))", [lockKey])
+      }
+      else {
+        await sql.unsafe("SELECT pg_advisory_xact_lock_shared(hashtext($1)), pg_advisory_xact_lock(hashtext($1), hashtext($2))", [lockKey, `${lockKey}:${scope}`])
+      }
       return await run(executor(sql))
     }),
   }

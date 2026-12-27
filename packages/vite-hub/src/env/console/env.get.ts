@@ -13,5 +13,5 @@ async function consoleEnvHandler(event: ConsoleRequestEvent): Promise<ServerEnvD
   return getConsoleEnv()
 }
 
-const guardedHandler: ConsoleAccessRoute<typeof consoleEnvHandler> = withConsoleAccess(consoleEnvHandler, { section: "env" })
+const guardedHandler: ConsoleAccessRoute<typeof consoleEnvHandler> = withConsoleAccess(consoleEnvHandler, { runtime: ["env"], section: "env" })
 export default guardedHandler

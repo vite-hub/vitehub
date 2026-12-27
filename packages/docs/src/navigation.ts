@@ -1,3 +1,5 @@
+import { allowedTypos, editDistance, lowerBound, wordMask } from "./search-words.ts"
+import { findManifestPage, matchesPanelPath, outerPanelId, ownerPanelId, sectionPanelIndex } from "./navigation-index.ts"
 import type { DocsAppPage, DocsLayout, DocsManifest, DocsPage, DocsSearchSection, DocsSection } from "./types.ts"
 
 /** A link that the site options add to the shell, such as a tutorials page or a community chat. */
@@ -124,13 +126,7 @@ export function isDocsPath(path: string, base: string): boolean {
 
 /** The page at a URL. A trailing slash and `/index` resolve to the same page. */
 export function findDocsPage<Page extends DocsAppPage = DocsPage>(manifest: DocsManifest<Page>, path: string): { page: Page, section: DocsSection<Page> | null } | null {
-  const normalized = normalizeDocsPath(path)
-  for (const section of manifest.sections) {
-    const page = section.pages.find(candidate => candidate.path === normalized)
-    if (page) return { page, section }
-  }
-  const page = docsManifestPages(manifest).find(candidate => candidate.path === normalized)
-  return page ? { page, section: null } : null
+  return findManifestPage(manifest, normalizeDocsPath(path))
 }
 
 /** Loaders of the panels the app manifest leaves out, by the URL of each panel's Overview. */
@@ -349,38 +345,69 @@ function sidebarGroups<Page extends DocsAppPage = DocsPage>(pages: readonly Page
  * outside every panel. A panel's Overview is inside its own panel.
  */
 export function docsPanelOf<Page extends DocsAppPage = DocsPage>(section: Pick<DocsSection<Page>, "pages">, page: Pick<DocsAppPage, "id">): Page | null {
-  return panelOf(section.pages.filter(candidate => candidate.panel), page)
-}
-
-function panelOf<Page extends DocsAppPage = DocsPage>(panels: readonly Page[], page: Pick<DocsAppPage, "id">): Page | null {
-  let found: Page | null = null
-  for (const panel of panels) {
-    if (page.id !== panel.id && !page.id.startsWith(`${panel.id}/`)) continue
-    if (!found || panel.id.length > found.id.length) found = panel
-  }
-  return found
+  const index = sectionPanelIndex(section.pages)
+  const ownerId = ownerPanelId(index.panelIndexById, page.id)
+  if (ownerId === null) return null
+  const panelIndex = index.panelIndexById.get(ownerId)
+  return panelIndex === undefined ? null : (section.pages[panelIndex] ?? null)
 }
 
 /** The pages of one panel, or with `null` the pages of the section outside every panel. */
 export function docsPanelPages<Page extends DocsAppPage = DocsPage>(section: Pick<DocsSection<Page>, "pages">, panel: Pick<DocsAppPage, "id"> | null): Page[] {
-  const panels = section.pages.filter(candidate => candidate.panel)
-  if (!panels.length) return panel ? [] : [...section.pages]
-  return section.pages.filter(page => panelOf(panels, page)?.id === panel?.id)
+  const indices = sectionPanelIndex(section.pages).pageIndicesByPanelId.get(panel ? panel.id : null)
+  if (!indices) return []
+  const result: Page[] = Array.from({ length: indices.length })
+  for (let i = 0; i < indices.length; i++) result[i] = section.pages[indices[i]!]!
+  return result
+}
+
+function docsPageNavigationIndices(found: { page: DocsPage, section: DocsSection | null } | null): { panel: DocsPage | null, navIndices: readonly number[], index: number } {
+  if (!found?.section) return { panel: null, navIndices: [], index: -1 }
+  const index = sectionPanelIndex(found.section.pages)
+  const ownerId = ownerPanelId(index.panelIndexById, found.page.id)
+  const panelIndex = ownerId === null ? undefined : index.panelIndexById.get(ownerId)
+  const panel = panelIndex === undefined ? null : (found.section.pages[panelIndex] ?? null)
+  const navIndices = index.navIndicesByPanelId.get(ownerId) ?? []
+  const position = index.navPositionByPanelId.get(ownerId)?.get(found.page.path) ?? -1
+  return { panel, navIndices, index: position }
 }
 
 /** The same sequence for the page route and its raw Markdown copy. */
 export function docsPageNavigation(found: { page: DocsPage, section: DocsSection | null } | null): { panel: DocsPage | null, pages: DocsPage[], index: number } {
-  const section = found?.section
-  const panel = found?.section ? docsPanelOf(found.section, found.page) : null
-  const pages = section ? docsPanelPages(section, panel).filter(page => page.navigation) : []
-  return { panel, pages, index: pages.findIndex(page => page.path === found?.page.path) }
+  const { panel, navIndices, index } = docsPageNavigationIndices(found)
+  if (!found?.section || !navIndices.length) return { panel, pages: [], index }
+  const pages: DocsPage[] = Array.from({ length: navIndices.length })
+  for (let i = 0; i < navIndices.length; i++) pages[i] = found.section.pages[navIndices[i]!]!
+  return { panel, pages, index }
 }
 
 /** The listed panels of a section, each with the number of listed pages inside it. The section sidebar links to each one. */
 export function docsSectionPanels<Page extends DocsAppPage = DocsPage>(section: Pick<DocsSection<Page>, "pages">): { page: Page, count: number }[] {
-  return section.pages
-    .filter(page => page.panel && page.navigation && !section.pages.some(outer => outer.panel && page.id.startsWith(`${outer.id}/`)))
-    .map(page => ({ page, count: page.panelSize ?? docsPanelPages(section, page).filter(candidate => candidate.navigation && candidate.id !== page.id).length }))
+  const panelIds = new Set<string>()
+  for (const page of section.pages) {
+    if (page.panel) panelIds.add(page.id)
+  }
+  if (!panelIds.size) return []
+  const panels: Page[] = []
+  let counts: Map<string, number> | null = null
+  for (const page of section.pages) {
+    if (!page.panel || !page.navigation || outerPanelId(panelIds, page.id) !== null) continue
+    panels.push(page)
+    if (page.panelSize == null) {
+      counts ??= new Map()
+      counts.set(page.id, 0)
+    }
+  }
+  if (counts) {
+    for (const page of section.pages) {
+      if (!page.navigation || panelIds.has(page.id)) continue
+      const owner = outerPanelId(panelIds, page.id)
+      if (owner === null) continue
+      const count = counts.get(owner)
+      if (count !== undefined) counts.set(owner, count + 1)
+    }
+  }
+  return panels.map(page => ({ page, count: page.panelSize ?? counts?.get(page.id) ?? 0 }))
 }
 
 /**
@@ -427,11 +454,23 @@ export function createDocsPageSearch(manifest: DocsManifest<DocsAppPage>): Retur
  * error code pages. Search lists them after the section's own pages, unless the title is the query, such as `KV_DISABLED`.
  */
 export function docsPanelSearchSections(manifest: DocsManifest<DocsAppPage>, records: readonly DocsSearchSection[]): DocsSearchSection[] {
-  const panels = manifest.sections.flatMap(section => section.pages.filter(page => page.panel).map(page => normalizeDocsPath(page.path)))
-  if (!panels.length) return [...records]
+  const panelPaths = new Set<string>()
+  for (const section of manifest.sections) {
+    for (const page of section.pages) {
+      if (page.panel) panelPaths.add(normalizeDocsPath(page.path))
+    }
+  }
+  if (!panelPaths.size) return [...records]
+  const pathCache = new Map<string, boolean>()
   return records.map((record) => {
-    const path = normalizeDocsPath(record.id.split("#")[0] ?? record.id)
-    return panels.some(panel => path === panel || path.startsWith(`${panel}/`)) ? { ...record, panel: true } : record
+    const hash = record.id.indexOf("#")
+    const raw = hash === -1 ? record.id : record.id.slice(0, hash)
+    let matched = pathCache.get(raw)
+    if (matched === undefined) {
+      matched = matchesPanelPath(panelPaths, normalizeDocsPath(raw))
+      pathCache.set(raw, matched)
+    }
+    return matched ? { ...record, panel: true } : record
   })
 }
 
@@ -498,20 +537,23 @@ export const docsRawSectionLinksMarker = "\n<!-- vitehub-docs:section-links -->\
 export function docsRawSectionLinks(manifest: DocsManifest, path: string, siteUrl: string): string {
   const found = findDocsPage(manifest, path)
   const section = found?.section
-  const { panel, pages, index } = docsPageNavigation(found)
+  const { panel, navIndices, index } = docsPageNavigationIndices(found)
+  const current = section && index >= 0 ? section.pages[navIndices[index]!] : undefined
   const url = (page: DocsPage) => `${siteUrl}${docsRawPath(page.path)}`
-  const item = (page: DocsPage) => `[${page.title}](${url(page)})${page === pages[index] ? " (this page)" : ""}`
+  const item = (page: DocsPage) => `[${page.title}](${url(page)})${page === current ? " (this page)" : ""}`
   const blocks: string[] = []
-  if (section && pages.length > 1) {
-    const listed = panel ? pageWindow(pages, index, 3) : pages
+  if (section && navIndices.length > 1) {
+    const listedIndices = panel ? pageWindow(navIndices, index, 3) : navIndices
+    const listed: DocsPage[] = Array.from({ length: listedIndices.length })
+    for (let i = 0; i < listedIndices.length; i++) listed[i] = section.pages[listedIndices[i]!]!
     if (panel?.navigation && !listed.includes(panel)) listed.unshift(panel)
     const lines = sidebarGroups(listed, section.fold).flatMap(({ label, pages: grouped }) => {
       if (label === null) return grouped.map(page => `- ${item(page)}`)
-      if (!grouped.includes(pages[index]!)) return [`- [${label}](${url(grouped[0]!)})`]
+      if (!current || !grouped.includes(current)) return [`- [${label}](${url(grouped[0]!)})`]
       return [`- ${label}`, ...grouped.map(page => `  - ${item(page)}`)]
     })
     blocks.push("## In this section", lines.join("\n"))
-    const next = index >= 0 ? pages[index + 1] : undefined
+    const next = index >= 0 && index + 1 < navIndices.length ? section.pages[navIndices[index + 1]!] : undefined
     if (next) blocks.push(`Next: [${next.title}](${url(next)})`)
   }
   blocks.push(`All pages: [llms.txt](${siteUrl}/llms.txt)`)
@@ -603,53 +645,19 @@ function indexWords(text: string): string[] {
   return [...words]
 }
 
-function allowedTypos(word: string): number {
-  return word.length < 4 ? 0 : word.length < 8 ? 1 : 2
+interface VocabTerm {
+  word: string
+  mask: number
+  title: number[] | null
+  keywords: number[] | null
+  trail: number[] | null
+  content: number[] | null
 }
 
-function editDistance(left: string, right: string, max: number): number {
-  if (Math.abs(left.length - right.length) > max) return max + 1
-  let before: number[] = []
-  let previous = Array.from({ length: right.length + 1 }, (_, index) => index)
-  for (let i = 1; i <= left.length; i++) {
-    const current = [i]
-    let best = i
-    for (let j = 1; j <= right.length; j++) {
-      const cost = left[i - 1] === right[j - 1] ? 0 : 1
-      let value = Math.min(previous[j]! + 1, current[j - 1]! + 1, previous[j - 1]! + cost)
-      if (i > 1 && j > 1 && left[i - 1] === right[j - 2] && left[i - 2] === right[j - 1]) value = Math.min(value, before[j - 2]! + 1)
-      current[j] = value
-      best = Math.min(best, value)
-    }
-    if (best > max) return max + 1
-    before = previous
-    previous = current
-  }
-  return previous[right.length]!
-}
-
-function wordMatch(query: string, words: readonly string[], fuzzy: boolean): number {
-  let best = 0
-  for (const word of words) {
-    if (word === query) return 1
-    if (word.startsWith(query)) best = Math.max(best, 0.8)
-    else if (query.length >= 3 && word.includes(query)) best = Math.max(best, 0.4)
-    else if (fuzzy && best < 0.6) {
-      const typos = allowedTypos(query)
-      if (typos && editDistance(query, word, typos) <= typos) best = 0.6
-    }
-  }
-  return best
-}
-
-interface SearchEntry {
-  record: DocsSearchSection
-  order: number
-  originalTitle: string
-  title: string[]
-  keywords: string[]
-  trail: string[]
-  content: string[]
+interface MetaLengthBucket {
+  words: string[]
+  masks: Int32Array
+  terms: VocabTerm[]
 }
 
 const pageTitleWeight = 100
@@ -664,50 +672,265 @@ const contentWeight = 5
  * matches whole words and prefixes. Ties keep the order of the index, which follows the navigation.
  */
 export function createDocsSearch(records: readonly DocsSearchSection[]): (query: string, limit: number) => DocsSearchSection[] {
-  const entries: SearchEntry[] = records.map((record, order) => ({
-    record,
-    order,
-    originalTitle: searchWords(record.title.toLowerCase()).join(" "),
-    title: indexWords(record.title),
-    keywords: indexWords((record.keywords ?? []).join(" ")),
-    trail: indexWords(record.titles.join(" ")),
-    content: indexWords(record.content),
-  }))
+  const list = [...records]
+  const entryCount = list.length
+  const isPage = new Uint8Array(entryCount)
+  const titleLengths = new Int32Array(entryCount)
+  const unindexed = new Uint8Array(entryCount)
+  const isPanel = new Uint8Array(entryCount)
+  const originalTitles: string[] = []
+
+  const vocabMap = new Map<string, VocabTerm>()
+
+  function addPosting(word: string, field: "title" | "keywords" | "trail" | "content", entryIndex: number) {
+    let term = vocabMap.get(word)
+    if (!term) {
+      term = { word, mask: wordMask(word), title: null, keywords: null, trail: null, content: null }
+      vocabMap.set(word, term)
+    }
+    const postings = term[field]
+    if (postings) postings.push(entryIndex)
+    else term[field] = [entryIndex]
+  }
+
+  for (let i = 0; i < entryCount; i++) {
+    const record = list[i]!
+    isPage[i] = record.level === 1 ? 1 : 0
+    unindexed[i] = record.indexed === false ? 1 : 0
+    isPanel[i] = record.panel === true ? 1 : 0
+    originalTitles.push(searchWords(record.title.toLowerCase()).join(" "))
+
+    const titleWords = indexWords(record.title)
+    titleLengths[i] = titleWords.length
+    for (let j = 0; j < titleWords.length; j++) addPosting(titleWords[j]!, "title", i)
+
+    if (record.keywords?.length) {
+      const keywordWords = indexWords(record.keywords.join(" "))
+      for (let j = 0; j < keywordWords.length; j++) addPosting(keywordWords[j]!, "keywords", i)
+    }
+    if (record.titles.length) {
+      const trailWords = indexWords(record.titles.join(" "))
+      for (let j = 0; j < trailWords.length; j++) addPosting(trailWords[j]!, "trail", i)
+    }
+    if (record.content) {
+      const contentWords = indexWords(record.content)
+      for (let j = 0; j < contentWords.length; j++) addPosting(contentWords[j]!, "content", i)
+    }
+  }
+
+  const allTerms = [...vocabMap.values()].sort((left, right) => (left.word < right.word ? -1 : left.word > right.word ? 1 : 0))
+  const vocabCount = allTerms.length
+  const allWords: string[] = []
+  const trigrams = new Map<string, number[]>()
+  const allLengths = new Int32Array(vocabCount)
+  const metaGroups = new Map<number, VocabTerm[]>()
+
+  for (let i = 0; i < vocabCount; i++) {
+    const term = allTerms[i]!
+    const word = term.word
+    allWords.push(word)
+    for (let start = 0; start <= word.length - 3; start++) {
+      const gram = word.slice(start, start + 3)
+      const bucket = trigrams.get(gram)
+      if (!bucket) trigrams.set(gram, [i])
+      else if (bucket[bucket.length - 1] !== i) bucket.push(i)
+    }
+    allLengths[i] = word.length
+    if (term.title || term.keywords || term.trail) {
+      const group = metaGroups.get(word.length)
+      if (group) group.push(term)
+      else metaGroups.set(word.length, [term])
+    }
+  }
+
+  const metaBuckets = new Map<number, MetaLengthBucket>()
+  for (const [len, group] of metaGroups) {
+    const words: string[] = []
+    const masks = new Int32Array(group.length)
+    for (let i = 0; i < group.length; i++) {
+      words.push(group[i]!.word)
+      masks[i] = group[i]!.mask
+    }
+    metaBuckets.set(len, { words, masks, terms: group })
+  }
+
+  const wordStamp = new Int32Array(entryCount)
+  const wordBest = new Uint8Array(entryCount)
+  const wordInTitle = new Uint8Array(entryCount)
+  const alive = new Int32Array(entryCount)
+  const totalScore = new Int32Array(entryCount)
+  const totalInTitles = new Int32Array(entryCount)
+  const nestedFlag = new Uint8Array(entryCount)
+  let opId = 0
+  let stageId = 0
+  let currentOp = 0
+  let filterStage = 0
+  let touched: number[] = []
+
+  function touchEntry(e: number, score: number, inTitle: number) {
+    if (filterStage !== 0 && alive[e] !== filterStage) return
+    if (wordStamp[e] !== currentOp) {
+      wordStamp[e] = currentOp
+      wordBest[e] = score
+      wordInTitle[e] = inTitle
+      touched.push(e)
+    }
+    else {
+      if (score > wordBest[e]!) wordBest[e] = score
+      if (inTitle) wordInTitle[e] = 1
+    }
+  }
+
+  function applyTerm(term: VocabTerm, multiplier: number, fuzzyOnly: boolean) {
+    if (term.title) {
+      const pageScore = multiplier * pageTitleWeight
+      const headScore = multiplier * headingWeight
+      const postings = term.title
+      for (let i = 0; i < postings.length; i++) {
+        const e = postings[i]!
+        touchEntry(e, isPage[e] ? pageScore : headScore, 1)
+      }
+    }
+    if (term.keywords) {
+      const score = multiplier * keywordWeight
+      const postings = term.keywords
+      for (let i = 0; i < postings.length; i++) touchEntry(postings[i]!, score, 1)
+    }
+    if (term.trail) {
+      const score = multiplier * trailWeight
+      const postings = term.trail
+      for (let i = 0; i < postings.length; i++) touchEntry(postings[i]!, score, 1)
+    }
+    if (!fuzzyOnly && term.content) {
+      const score = multiplier * contentWeight
+      const postings = term.content
+      for (let i = 0; i < postings.length; i++) touchEntry(postings[i]!, score, 0)
+    }
+  }
+
   return (query, limit) => {
     const words = [...new Set(searchWords(query.toLowerCase()))]
-    if (!words.length) return []
-    const phrase = words.join(" ")
-    const hits: { entry: SearchEntry, inTitles: number, score: number, nested: boolean }[] = []
-    for (const entry of entries) {
-      const titleWeight = entry.record.level === 1 ? pageTitleWeight : headingWeight
-      let inTitles = 0
-      let score = 0
-      let missed = false
-      for (const word of words) {
-        const title = wordMatch(word, entry.title, true) * titleWeight
-        const keyword = wordMatch(word, entry.keywords, true) * keywordWeight
-        const trail = wordMatch(word, entry.trail, true) * trailWeight
-        const content = wordMatch(word, entry.content, false) * contentWeight
-        const best = Math.max(title, keyword, trail, content)
-        if (!best) {
-          missed = true
-          break
-        }
-        if (title || keyword || trail) inTitles++
-        score += best
-      }
-      if (missed) continue
-      const exact = entry.originalTitle === phrase
-      if (exact) score += titleWeight / 2
-      hits.push({ entry, inTitles, score, nested: entry.record.panel === true && !exact })
+    const wordCount = words.length
+    if (!wordCount || !entryCount) return []
+
+    if (opId + wordCount >= 0x7fffffff) {
+      wordStamp.fill(0)
+      opId = 0
     }
-    hits.sort((left, right) =>
-      right.inTitles - left.inTitles
-      || Number(left.entry.record.indexed === false) - Number(right.entry.record.indexed === false)
-      || Number(left.nested) - Number(right.nested)
-      || right.score - left.score
-      || left.entry.title.length - right.entry.title.length
-      || left.entry.order - right.entry.order)
-    return hits.slice(0, limit).map(hit => hit.entry.record)
+    if (stageId + wordCount >= 0x7fffffff) {
+      alive.fill(0)
+      stageId = 0
+    }
+
+    let candidates: number[] = []
+    for (let k = 0; k < wordCount; k++) {
+      const q = words[k]!
+      const qLen = q.length
+      currentOp = ++opId
+      filterStage = k === 0 ? 0 : stageId
+      touched = []
+
+      if (qLen < 3) {
+        let idx = lowerBound(allWords, q)
+        while (idx < vocabCount && allWords[idx]!.startsWith(q)) {
+          applyTerm(allTerms[idx]!, allLengths[idx] === qLen ? 1 : 0.8, false)
+          idx++
+        }
+      }
+      else {
+        const exactTerm = vocabMap.get(q)
+        if (exactTerm) applyTerm(exactTerm, 1, false)
+
+        const qMask = wordMask(q)
+        for (const i of trigrams.get(q.slice(0, 3)) ?? []) {
+          if (allLengths[i]! <= qLen) continue
+          const matchIndex = allWords[i]!.indexOf(q)
+          if (matchIndex === 0) applyTerm(allTerms[i]!, 0.8, false)
+          else if (matchIndex > 0) applyTerm(allTerms[i]!, 0.4, false)
+        }
+
+        const typos = allowedTypos(q)
+        if (typos > 0) {
+          const minLen = qLen - typos
+          const maxLen = qLen + typos
+          for (let len = minLen; len <= maxLen; len++) {
+            const bucket = metaBuckets.get(len)
+            if (!bucket) continue
+            const { words: bucketWords, masks: bucketMasks, terms: bucketTerms } = bucket
+            for (let i = 0; i < bucketWords.length; i++) {
+              const wMask = bucketMasks[i]!
+              const missing = qMask & ~wMask
+              if (typos === 1) {
+                if ((missing & (missing - 1)) !== 0) continue
+                const extra = wMask & ~qMask
+                if ((extra & (extra - 1)) !== 0) continue
+              }
+              else {
+                const m1 = missing & (missing - 1)
+                if ((m1 & (m1 - 1)) !== 0) continue
+                const extra = wMask & ~qMask
+                const e1 = extra & (extra - 1)
+                if ((e1 & (e1 - 1)) !== 0) continue
+              }
+              const word = bucketWords[i]!
+              if (len >= qLen && missing === 0 && word.includes(q)) continue
+              if (editDistance(q, word, typos) <= typos) applyTerm(bucketTerms[i]!, 0.6, true)
+            }
+          }
+        }
+      }
+
+      if (!touched.length) return []
+
+      if (wordCount > 1) {
+        const nextStage = ++stageId
+        if (k === 0) {
+          for (let i = 0; i < touched.length; i++) {
+            const e = touched[i]!
+            alive[e] = nextStage
+            totalScore[e] = wordBest[e]!
+            totalInTitles[e] = wordInTitle[e]!
+          }
+        }
+        else {
+          for (let i = 0; i < touched.length; i++) {
+            const e = touched[i]!
+            alive[e] = nextStage
+            totalScore[e] = totalScore[e]! + wordBest[e]!
+            totalInTitles[e] = totalInTitles[e]! + wordInTitle[e]!
+          }
+        }
+      }
+      candidates = touched
+    }
+
+    const phrase = words.join(" ")
+    if (wordCount === 1) {
+      for (let i = 0; i < candidates.length; i++) {
+        const e = candidates[i]!
+        const exact = originalTitles[e] === phrase
+        totalScore[e] = wordBest[e]! + (exact ? (isPage[e] ? pageTitleWeight / 2 : headingWeight / 2) : 0)
+        totalInTitles[e] = wordInTitle[e]!
+        nestedFlag[e] = isPanel[e]! && !exact ? 1 : 0
+      }
+    }
+    else {
+      for (let i = 0; i < candidates.length; i++) {
+        const e = candidates[i]!
+        const exact = originalTitles[e] === phrase
+        if (exact) totalScore[e] = totalScore[e]! + (isPage[e] ? pageTitleWeight / 2 : headingWeight / 2)
+        nestedFlag[e] = isPanel[e]! && !exact ? 1 : 0
+      }
+    }
+
+    candidates.sort((left, right) =>
+      totalInTitles[right]! - totalInTitles[left]!
+      || unindexed[left]! - unindexed[right]!
+      || nestedFlag[left]! - nestedFlag[right]!
+      || totalScore[right]! - totalScore[left]!
+      || titleLengths[left]! - titleLengths[right]!
+      || left - right)
+
+    return candidates.slice(0, limit).map(index => list[index]!)
   }
 }

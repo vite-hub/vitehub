@@ -8,7 +8,7 @@ const providerMethods = ["createSession", "readSession", "webhook"] as const
 export function definePayments(options: DefinePaymentsOptions): PaymentsDefinition {
   const provider = options?.provider
   if (!provider?.id || providerMethods.some(name => typeof provider[name] !== "function")) {
-    throw paymentsErrors.PAYMENTS_DEFINITION_INVALID({ message: "`provider` must be `stripe()` or an object with an `id`, `createSession`, `readSession`, and `webhook`." })
+    throw paymentsErrors.PAYMENTS_DEFINITION_INVALID({ message: "`provider` must be `stripe()`, `polar()`, or an object with an `id`, `createSession`, `readSession`, and `webhook`." })
   }
   if (typeof options.onPaid !== "function") throw paymentsErrors.PAYMENTS_DEFINITION_INVALID({ message: "`onPaid` must be a function that delivers the order." })
   return { "~payments": true, options }

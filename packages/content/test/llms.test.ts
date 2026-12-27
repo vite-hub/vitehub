@@ -764,6 +764,41 @@ describe("Markdown negotiation", { timeout: 30_000 }, () => {
     expect(await text.text()).toBe("# Notes")
   })
 
+  it("keeps app routes and their cache policy without loading unrouted Sources", async () => {
+    let loads = 0
+    const server = new H3()
+    server.use(defineContentMarkdownHandler(() => {
+      loads++
+      return { seo: { markdown: true }, markdown: async () => null, hasPolicy: true, can: async ({ user }) => !!user }
+    }, {
+      routesOnly: true,
+      render: request => server.fetch(request),
+      user: request => request.headers.has("authorization") ? { id: "reader" } : null,
+    }))
+    server.get("/guide.md", () => new Response("# Guide", { headers: { "content-type": "text/markdown" } }))
+    server.get("/guide", () => new Response("<p>Guide</p>", { headers: { "content-type": "text/html", "cache-control": "private, no-store", vary: "Origin" } }))
+    server.get("/health", () => Response.json({ ok: true }))
+    for (const path of ["/guide", "/health", "/missing"]) {
+      const response = await server.request(path, { headers: { "user-agent": "Browser" } })
+      expect(response.status).toBe(path === "/missing" ? 404 : 200)
+      expect(response.headers.get("vary")).toContain("User-Agent, Accept")
+      expect(response.headers.has("link")).toBe(false)
+      if (path === "/guide") {
+        expect(response.headers.get("vary")).toContain("Origin")
+        expect(response.headers.get("cache-control")).toBe("private, no-store")
+        expect(await response.text()).toBe("<p>Guide</p>")
+      }
+    }
+    expect(loads).toBe(0)
+    const denied = await server.request("/guide", { headers: { accept: "text/markdown" } })
+    expect(denied.status).toBe(401)
+    expect(denied.headers.get("cache-control")).toBe("private, no-store")
+    const copy = await server.request("/guide", { headers: { "user-agent": "GPTBot", authorization: "reader" } })
+    expect(await copy.text()).toBe("# Guide")
+    expect(copy.headers.get("cache-control")).toBe("private, no-store")
+    expect(loads).toBe(2)
+  })
+
   it("loads Content to check copies for downstream responses", async () => {
     const content = await site({ site: "https://example.com", markdown: true })
     let loads = 0

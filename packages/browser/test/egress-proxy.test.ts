@@ -1,7 +1,7 @@
 import { createServer, request, setGlobalProxyFromEnv } from "node:http"
 
 import { privateAddressRange } from "@vite-hub/runtime/internal/egress"
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { startEgressProxy } from "../src/internal/egress-proxy.ts"
 
@@ -11,6 +11,7 @@ import type { AddressInfo, Socket } from "node:net"
 import type { EgressBlock, EgressProxy, EgressProxyOptions } from "../src/internal/egress-proxy.ts"
 
 const answers: Record<string, string[]> = {
+  "forwarded.test": ["127.0.0.1"],
   "mixed.test": ["127.0.0.1", "10.0.0.1"],
   "private.test": ["10.0.0.5"],
   "public.test": ["127.0.0.1"],
@@ -141,9 +142,9 @@ function upgrade(url: string): Promise<number | string> {
 
 describe("startEgressProxy()", () => {
   it("forwards a plain HTTP request to the checked address and keeps the Host header", async () => {
-    expect(await get(`http://public.test:${port}/page?q=1`)).toEqual({ body: "ok", status: 200 })
-    expect(seen).toEqual([`public.test:${port} /page?q=1 -`])
-    expect(lookups).toEqual(["public.test"])
+    expect(await get(`http://forwarded.test:${port}/page?q=1`)).toEqual({ body: "ok", status: 200 })
+    expect(seen).toEqual([`forwarded.test:${port} /page?q=1 -`])
+    expect(lookups).toEqual(["forwarded.test"])
   })
 
   it.each([
@@ -194,5 +195,61 @@ describe("startEgressProxy()", () => {
 
   it("answers a request that is not in absolute form with 400", async () => {
     expect(await get("/relative")).toEqual({ body: "", status: 400 })
+  })
+
+  it("caches verified public addresses per proxy within TTL, never caches blocked hosts, and catches rebinding after TTL", async () => {
+    let rebindAddress = "127.0.0.1"
+    const isolatedLookups: string[] = []
+    const isolatedBlocks: EgressBlock[] = []
+    const isolated = await startEgressProxy({
+      addressRange: address => address === "127.0.0.1" ? undefined : privateAddressRange(address),
+      lookup(hostname, _options, callback) {
+        isolatedLookups.push(hostname)
+        if (hostname === "rebind-ttl.test") return callback(null, [{ address: rebindAddress, family: 4 }])
+        if (hostname === "always-private.test") return callback(null, [{ address: "10.0.0.5", family: 4 }])
+        return callback(null, [{ address: "127.0.0.1", family: 4 }])
+      },
+    })
+    isolated.onBlocked(block => isolatedBlocks.push(block))
+    const isolatedPort = Number(new URL(isolated.url).port)
+    const isolatedGet = (url: string) => new Promise<{ body: string, status: number } | { error: string }>((resolve) => {
+      const outgoing = request({ agent: false, headers: { host: new URL(url).host }, host: "127.0.0.1", method: "GET", path: url, port: isolatedPort })
+      outgoing.once("response", (response) => {
+        let body = ""
+        response.on("data", (chunk: Buffer) => { body += chunk.toString() })
+        response.once("end", () => resolve({ body, status: response.statusCode ?? 0 }))
+      })
+      outgoing.once("error", error => resolve({ error: error.message }))
+      outgoing.end()
+    })
+
+    try {
+      const batch = await Promise.all(Array.from({ length: 5 }, (_, i) => isolatedGet(`http://rebind-ttl.test:${port}/a-${i}`)))
+      expect(batch).toEqual(Array.from({ length: 5 }, () => ({ body: "ok", status: 200 })))
+      expect(await isolatedGet(`http://rebind-ttl.test:${port}/a-later`)).toEqual({ body: "ok", status: 200 })
+      expect(isolatedLookups).toEqual(["rebind-ttl.test"])
+
+      expect(await isolatedGet(`http://always-private.test:${port}/1`)).toEqual({ error: expect.stringMatching(/socket hang up|ECONNRESET/) })
+      expect(await isolatedGet(`http://always-private.test:${port}/2`)).toEqual({ error: expect.stringMatching(/socket hang up|ECONNRESET/) })
+      expect(isolatedLookups.filter(host => host === "always-private.test")).toHaveLength(2)
+
+      const now = Date.now()
+      const nowSpy = vi.spyOn(Date, "now").mockReturnValue(now + 5_001)
+      try {
+        rebindAddress = "10.0.0.9"
+        expect(await isolatedGet(`http://rebind-ttl.test:${port}/after-rebind`)).toEqual({ error: expect.stringMatching(/socket hang up|ECONNRESET/) })
+        expect(isolatedLookups.filter(host => host === "rebind-ttl.test")).toHaveLength(2)
+        expect(isolatedBlocks).toContainEqual({
+          reason: "rebind-ttl.test resolves to 10.0.0.9, a private address",
+          url: `http://rebind-ttl.test:${port}/after-rebind`,
+        })
+      }
+      finally {
+        nowSpy.mockRestore()
+      }
+    }
+    finally {
+      await isolated.close()
+    }
   })
 })

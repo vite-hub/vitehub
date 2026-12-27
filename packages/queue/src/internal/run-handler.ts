@@ -11,8 +11,22 @@ import type { QueueDefinition, QueueJob, QueueJobRetryOptions } from "../types.t
 type QueueJobInput = Omit<QueueJob, "retry" | "signal">
 
 const defaultQueueTimeout = "15 minutes"
+const defaultQueueTimeoutMs = Math.ceil(parseDuration(defaultQueueTimeout, "timeout"))
+const parsedTimeoutCache = new Map<string, number>()
 const maxTimerDelay = 2_147_483_647
 const maxRetryDelaySeconds = 3600
+
+function resolveTimeoutMs(timeout: QueueDefinition["timeout"]): number {
+  if (timeout === undefined) return defaultQueueTimeoutMs
+  if (typeof timeout === "string") {
+    const cached = parsedTimeoutCache.get(timeout)
+    if (cached !== undefined) return cached
+    const ms = Math.ceil(parseDuration(timeout, "timeout"))
+    if (parsedTimeoutCache.size < 256) parsedTimeoutCache.set(timeout, ms)
+    return ms
+  }
+  return Math.ceil(parseDuration(timeout, "timeout"))
+}
 
 function readRetryDelaySeconds({ delay }: QueueJobRetryOptions, queue: string): number {
   const seconds = parseDelay(delay, { option: "delay" }) / 1000
@@ -52,7 +66,7 @@ export async function runQueueJob(definition: QueueDefinition, job: QueueJobInpu
 async function runWithTimeout(definition: QueueDefinition, job: Omit<QueueJob, "signal">, queue: string, claim?: AbortSignal, trackHandler?: (handler: Promise<unknown>) => void): Promise<unknown> {
   claim?.throwIfAborted()
   const timeout = definition.timeout ?? defaultQueueTimeout
-  const deadline = performance.now() + Math.ceil(parseDuration(timeout, "timeout"))
+  const deadline = performance.now() + resolveTimeoutMs(definition.timeout)
   const controller = new AbortController()
   const abort = () => {
     const error = queueErrorDiagnostics.QUEUE_JOB_TIMEOUT({ queue, timeout: String(timeout) })
@@ -70,12 +84,14 @@ async function runWithTimeout(definition: QueueDefinition, job: Omit<QueueJob, "
     }
     arm()
   })
-  const lost = new Promise<never>((_resolve, reject) => {
-    claim?.addEventListener("abort", () => {
-      controller.abort(claim.reason)
-      reject(claim.reason)
-    }, { once: true })
-  })
+  const lost = claim
+    ? new Promise<never>((_resolve, reject) => {
+        claim.addEventListener("abort", () => {
+          controller.abort(claim.reason)
+          reject(claim.reason)
+        }, { once: true })
+      })
+    : undefined
   const run = (async () => {
     const result = await definition.run({ ...job, signal: controller.signal })
     if (controller.signal.aborted) throw controller.signal.reason
@@ -84,7 +100,7 @@ async function runWithTimeout(definition: QueueDefinition, job: Omit<QueueJob, "
   })()
   trackHandler?.(run)
   try {
-    return await Promise.race([run, expired, lost])
+    return await Promise.race(lost ? [run, expired, lost] : [run, expired])
   }
   finally {
     clearTimeout(timer)

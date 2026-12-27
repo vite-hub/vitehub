@@ -157,6 +157,7 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
     expect((await runtime.checkout(order()))[0]).toMatchObject({ code: "PAYMENTS_PROCESSING" })
     expect(stripe.gets).toEqual([first!.session, first!.session, first!.session])
     expect(stripe.posts).toHaveLength(1)
+    stripe.states.set(first!.session, { kind: "paid", session: first!.session, amount: 1990, currency: "eur", email: null, paymentIntent: "pi_1" })
     const late = await runtime.fetch(await signedRequest(completed(first!.session)))
     expect(late.status).toBe(200)
     expect(onPaid).toHaveBeenCalledOnce()

@@ -61,7 +61,45 @@ describe("Auth tables", () => {
     const expected = betterAuthTables()
     const expectedPasskey = expected.passkey!
     expectedPasskey.fields = { ...expectedPasskey.fields, counter: { ...expectedPasskey.fields.counter!, bigint: true } }
+    expected.user!.fields = { ...expected.user!.fields, createdAt: { ...expected.user!.fields.createdAt!, index: true } }
+    expected.session!.fields = { ...expected.session!.fields, expiresAt: { ...expected.session!.fields.expiresAt!, index: true } }
+    expected.verification!.fields = { ...expected.verification!.fields, expiresAt: { ...expected.verification!.fields.expiresAt!, index: true } }
+    expected.oauthClient!.fields = { ...expected.oauthClient!.fields, createdAt: { ...expected.oauthClient!.fields.createdAt!, index: true } }
+    expected.oauthConsent!.indexes = [{ name: "oauthConsent_userId_clientId_idx", columns: ["userId", "clientId"] }]
+    expected.member!.indexes = [{ name: "member_userId_organizationId_idx", columns: ["userId", "organizationId"] }]
+    expected.invitation!.fields = { ...expected.invitation!.fields, inviterId: { ...expected.invitation!.fields.inviterId!, index: true } }
+    expected.session!.indexes = [
+      { name: "session_active_organization_idx", columns: ["activeOrganizationId"], where: "active_organization_id IS NOT NULL" },
+    ]
+    expected.account!.indexes = [
+      { name: "account_provider_account_idx", columns: ["providerId", "accountId"] },
+    ]
+    expected.invitation!.indexes = [
+      { name: "invitation_email_status_idx", columns: ["email", "status"] },
+      { name: "invitation_lower_email_status_expires_idx", columns: [{ expression: "lower(email)" }, "status", "expiresAt"] },
+      { name: "invitation_org_status_expires_idx", columns: ["organizationId", "status", "expiresAt"] },
+    ]
     expect(normalized(authTableSpecs)).toEqual(normalized(expected))
+  })
+
+  it("includes composite, partial, and expression lookup indexes on session, account, and invitation in both dialects", () => {
+    const sqliteNames = (table: typeof authSqliteSchema[keyof typeof authSqliteSchema]) =>
+      getSqliteTableConfig(table).indexes.map(index => index.config.name)
+    const postgresNames = (table: typeof authPostgresSchema[keyof typeof authPostgresSchema]) =>
+      getPostgresTableConfig(table).indexes.map(index => index.config.name)
+
+    expect(sqliteNames(authSqliteSchema.session)).toContain("session_active_organization_idx")
+    expect(postgresNames(authPostgresSchema.session)).toContain("session_active_organization_idx")
+    expect(sqliteNames(authSqliteSchema.account)).toContain("account_provider_account_idx")
+    expect(postgresNames(authPostgresSchema.account)).toContain("account_provider_account_idx")
+    expect(sqliteNames(authSqliteSchema.invitation)).toEqual(expect.arrayContaining([
+      "invitation_lower_email_status_expires_idx",
+      "invitation_org_status_expires_idx",
+    ]))
+    expect(postgresNames(authPostgresSchema.invitation)).toEqual(expect.arrayContaining([
+      "invitation_lower_email_status_expires_idx",
+      "invitation_org_status_expires_idx",
+    ]))
   })
 
   it("names SQLite and Postgres columns as the Better Auth CLI does", () => {
@@ -159,6 +197,22 @@ describe("Auth tables", () => {
         rateLimitTimeWindow: { ...apikey.fields.rateLimitTimeWindow!, bigint: true },
       }
     }
+    if (plugin === "stripe") {
+      expected.user!.fields = {
+        ...expected.user!.fields,
+        stripeCustomerId: { ...expected.user!.fields.stripeCustomerId!, index: true },
+      }
+      expected.organization!.fields = {
+        ...expected.organization!.fields,
+        stripeCustomerId: { ...expected.organization!.fields.stripeCustomerId!, index: true },
+      }
+      expected.subscription!.fields = {
+        ...expected.subscription!.fields,
+        referenceId: { ...expected.subscription!.fields.referenceId!, index: true },
+        stripeCustomerId: { ...expected.subscription!.fields.stripeCustomerId!, index: true },
+        stripeSubscriptionId: { ...expected.subscription!.fields.stripeSubscriptionId!, index: true },
+      }
+    }
     const fields: Record<string, Record<string, AuthTableField>> = {}
     const tables: Record<string, AuthTableSpec> = {}
     for (const [model, spec] of Object.entries(expected)) {
@@ -254,4 +308,41 @@ it("uses bigint elements for a Postgres number array marked bigint", () => {
   const schema = createAuthPostgresSchema({ additionalFields: { user: { counters: { type: "number[]", bigint: true } } } })
   expect(schema.user.counters?.getSQLType()).toBe("bigint")
   expect(schema.user.counters?.dimensions).toBe(1)
+})
+
+it("emits all additive hot-path and sweep non-unique indexes in both dialects", () => {
+  const sqlite = createAuthSqliteSchema({ plugins: ["stripe"] })
+  const postgres = createAuthPostgresSchema({ plugins: ["stripe"] })
+  const expected: Array<[keyof typeof sqlite & keyof typeof postgres, string, string[]]> = [
+    ["account", "account_provider_account_idx", ["provider_id", "account_id"]],
+    ["session", "session_expiresAt_idx", ["expires_at"]],
+    ["verification", "verification_expiresAt_idx", ["expires_at"]],
+    ["oauthClient", "oauthClient_createdAt_idx", ["created_at"]],
+    ["oauthConsent", "oauthConsent_userId_clientId_idx", ["user_id", "client_id"]],
+    ["user", "user_createdAt_idx", ["created_at"]],
+    ["invitation", "invitation_inviterId_idx", ["inviter_id"]],
+    ["invitation", "invitation_email_status_idx", ["email", "status"]],
+    ["member", "member_userId_organizationId_idx", ["user_id", "organization_id"]],
+    ["subscription", "subscription_referenceId_idx", ["reference_id"]],
+    ["subscription", "subscription_stripeCustomerId_idx", ["stripe_customer_id"]],
+    ["subscription", "subscription_stripeSubscriptionId_idx", ["stripe_subscription_id"]],
+    ["user", "user_stripeCustomerId_idx", ["stripe_customer_id"]],
+    ["organization", "organization_stripeCustomerId_idx", ["stripe_customer_id"]],
+  ]
+  for (const [model, indexName, columns] of expected) {
+    const sqliteIdx = getSqliteTableConfig(sqlite[model]).indexes.find(entry => entry.config.name === indexName)
+    const postgresIdx = getPostgresTableConfig(postgres[model]).indexes.find(entry => entry.config.name === indexName)
+    for (const idx of [sqliteIdx, postgresIdx]) {
+      expect(idx, `${model}.${indexName}`).toBeDefined()
+      expect(idx?.config.unique, `${model}.${indexName}`).toBe(false)
+      expect(idx?.config.columns.map(column => "name" in column ? column.name : undefined), `${model}.${indexName}`).toEqual(columns)
+    }
+  }
+})
+
+it("splits SQLite and Postgres schema factories into dialect-pure modules", async () => {
+  const sqliteMod = await import("../src/schema-sqlite.ts")
+  const postgresMod = await import("../src/schema-postgres.ts")
+  expect(Object.keys(sqliteMod).sort()).toEqual(["authPluginSchemas", "authTableSpecs", "createAuthSqliteSchema", "resolveAuthTableSpecs"])
+  expect(Object.keys(postgresMod).sort()).toEqual(["authPluginSchemas", "authTableSpecs", "createAuthPostgresSchema", "resolveAuthTableSpecs"])
 })

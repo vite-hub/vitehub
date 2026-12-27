@@ -50,7 +50,7 @@ function logDate(timestamp: string) {
   const time = Date.parse(timestamp);
   return Number.isFinite(time) ? logDateFormat.format(time) : "";
 }
-const entries = ref<LogEntry[]>([]);
+const entries = shallowRef<LogEntry[]>([]);
 const phone = useMediaQuery("(max-width: 640px)");
 const coarse = useMediaQuery("(pointer: coarse)");
 const rowHeight = computed(() => (phone.value ? 52 : coarse.value ? 44 : 32));

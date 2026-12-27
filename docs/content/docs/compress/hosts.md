@@ -44,7 +44,7 @@ On Web hosts in `always` mode, `CompressionStream` cannot flush live streams; se
 
 ## Deploy to Node
 
-On Node, `auto` compresses in your server with `node:zlib`, which flushes live streams after each chunk.
+On Node, `auto` compresses in your server with `node:zlib`, which can combine chunks from the same event loop turn and flushes when the source pauses.
 
 Static precompression is off by default. Nitro can omit `Vary: Accept-Encoding` on the uncompressed variant and `ETag` on a 304 for an encoded variant. Check your cache behavior before you turn this on.
 

@@ -1,13 +1,12 @@
-import { createRemoteJWKSet, customFetch, jwtVerify } from "jose"
 import * as v from "valibot"
 
+import type { createRemoteJWKSet } from "jose"
+
 import { connectionsErrorDiagnostics } from "../error-diagnostics.ts"
+import { chatgptDynamicClientId, chatgptIssuer, chatgptResource, chatgptScopes } from "./chatgpt-constants.ts"
 import type { ConnectionAccount } from "../types.ts"
 
-export const chatgptIssuer = "https://auth.openai.com"
-export const chatgptResource = "https://api.openai.com/v1"
-export const chatgptScopes = ["openid", "profile", "email", "offline_access", "resource.invoke", "chatgpt.tokens.use.direct"] as const
-export const chatgptDynamicClientId = "dynamic_agent_client"
+export { chatgptDynamicClientId, chatgptIssuer, chatgptResource, chatgptScopes }
 
 const identities = new WeakMap<typeof fetch, ReturnType<typeof createRemoteJWKSet>>()
 const identitySchema = v.object({
@@ -26,9 +25,10 @@ export async function verifyChatGPTIdentity(input: {
 }): Promise<ConnectionAccount> {
   try {
     if (!input.idToken || input.idToken.length > 65_536) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_IDENTITY()
+    const { createRemoteJWKSet: createJwks, customFetch, jwtVerify } = await import("jose")
     let jwks = identities.get(input.request)
     if (!jwks) {
-      jwks = createRemoteJWKSet(new URL(`${chatgptIssuer}/.well-known/jwks.json`), {
+      jwks = createJwks(new URL(`${chatgptIssuer}/.well-known/jwks.json`), {
         [customFetch]: input.request,
         timeoutDuration: 10_000,
       })

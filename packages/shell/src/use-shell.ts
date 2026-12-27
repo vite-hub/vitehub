@@ -4,7 +4,7 @@ import { parseDuration } from "@vite-hub/runtime/duration"
 import { shellErrors } from "./errors.ts"
 import { createJustBashDriver } from "./providers/just-bash.ts"
 import { ShellSessionCore } from "./runtime/session.ts"
-import { createReadonlyWorkspaceFs, createWritableWorkspaceFs, workspaceMountPoint } from "./workspace/filesystem.ts"
+import { createReadonlyWorkspaceFs, createShellWriteFs, workspaceMountPoint } from "./workspace/filesystem.ts"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { Duration } from "@vite-hub/runtime/duration"
@@ -62,7 +62,7 @@ function writableWorkspace(fs: WritableShellWorkspaceHandle): WritableShellWorks
 function workspaceDriver(options: UseShellOptions): ShellDriver {
   if (options.driver) return options.driver
   const fs = options.mode === "write"
-    ? createWritableWorkspaceFs(writableWorkspace(workspaceFs(options.workspace)))
+    ? createShellWriteFs(writableWorkspace(workspaceFs(options.workspace)))
     : createReadonlyWorkspaceFs(readonlyWorkspace(workspaceFs(options.workspace)))
   return createJustBashDriver({ commands: options.commands, cwd: options.cwd ?? workspaceMountPoint, fs })
 }

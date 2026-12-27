@@ -494,6 +494,7 @@ const consolePageLimit = 100
 const consoleDefaultListLimit = 50
 
 interface ConsoleTarget {
+  legacyList?: boolean
   base: URL
   env: NodeJS.ProcessEnv
   fetch: typeof fetch
@@ -504,7 +505,7 @@ function hasConsoleCredentials(env: NodeJS.ProcessEnv): boolean {
   return Object.keys(env).some(name => name.startsWith("VITEHUB_CONSOLE_PRIVATE_KEY_") && Boolean(env[name]))
 }
 
-async function consoleCall<T>(target: ConsoleTarget, operation: string, input: Record<string, unknown>, parseResponse: ResponseParser<T>): Promise<T> {
+async function consoleCall<T>(target: ConsoleTarget, operation: string, input: Record<string, unknown>, parseResponse: ResponseParser<T>, timeout = target.timeout): Promise<T> {
   const url = new URL(`${operationRpcPath.slice(1)}/${operation}`, target.base)
   const body = JSON.stringify(input)
   let response: Response
@@ -515,7 +516,7 @@ async function consoleCall<T>(target: ConsoleTarget, operation: string, input: R
       headers: await signedOperationHeaders(target.env, url, body),
       method: "POST",
       redirect: "manual",
-      signal: AbortSignal.timeout(target.timeout),
+      signal: AbortSignal.timeout(timeout),
     })
     const text = await response.text()
     try {
@@ -547,6 +548,13 @@ async function consoleCall<T>(target: ConsoleTarget, operation: string, input: R
     throw error
   }
   const code = isRuntimeRecord(failure) && typeof failure.code === "string" ? failure.code : undefined
+  if (operation === invocationOperationNames.list && input.status && input.cursor === undefined
+    && status === 400 && code === "WHOCALLS_INVALID_INPUT" && Array.isArray(result?.issues)
+    && result.issues.length === 1 && result.issues[0]?.path === "status") {
+    target.legacyList = true
+    delete input.status
+    return await consoleCall(target, operation, input, parseResponse, timeout)
+  }
   const fix = isRuntimeRecord(failure) && typeof failure.fix === "string" && failure.fix ? failure.fix : undefined
   const error = agentDiagnostics.AGENT_R0511({ message: `Console request failed with HTTP ${status}${message ? `: ${code ? `${code}: ` : ""}${message}` : ""}.` })
   throw fix ? Object.assign(error, { fix }) : error
@@ -603,12 +611,13 @@ async function collectPages(
   return invocations.slice(0, wanted)
 }
 
-async function listConsoleInvocations(target: ConsoleTarget, wanted: number, statuses?: ReadonlySet<string>, agent?: string): Promise<InvocationSummary[]> {
+async function listConsoleInvocations(target: ConsoleTarget, wanted: number, statuses?: ReadonlySet<string>, agent?: string, timeout?: number): Promise<InvocationSummary[]> {
   return await collectPages(async (cursor, collected) => {
     const input: Record<string, unknown> = { limit: Math.min(consolePageLimit, statuses ? consolePageLimit : wanted - collected) }
     if (cursor !== undefined) input.cursor = cursor
     if (agent !== undefined) input.agent = agent
-    return await consoleCall(target, invocationOperationNames.list, input, parseInvocationList)
+    if (!target.legacyList && statuses && statuses.size < invocationStatuses.size) input.status = [...statuses]
+    return await consoleCall(target, invocationOperationNames.list, input, parseInvocationList, timeout)
   }, record => !statuses || statuses.has(record.status), wanted)
 }
 
@@ -635,8 +644,7 @@ function consoleInvocationsTarget(target: ConsoleTarget, parsed: ParsedArgs): In
       invocations: await listConsoleInvocations(target, parsed.limit ?? consoleDefaultListLimit, parsed.status ? new Set([parsed.status]) : undefined, parsed.agent),
     }),
     scan: async (statuses, timeout) => {
-      const requestTarget = timeout === undefined ? target : { ...target, timeout }
-      return await listConsoleInvocations(requestTarget, Number.POSITIVE_INFINITY, new Set(statuses))
+      return await listConsoleInvocations(target, Number.POSITIVE_INFINITY, new Set(statuses), undefined, timeout)
     },
     usage: async query => await consoleCall(target, "invocations.usage", {
       ...(query.agentName === undefined ? {} : { agent: query.agentName }),

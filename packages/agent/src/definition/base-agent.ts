@@ -15,7 +15,7 @@ import { getChatCapabilityOptions, defineChatCapability } from "../chat-trigger.
 import { budget as budgetCapability } from "../capabilities/budget.ts"
 import { namedAgentChannels } from "../internal/named-channels.ts"
 import { resolveAgentChannelChatOptions } from "../internal/channels.ts"
-import { normalizeAgentChannelInput } from "../channels.ts"
+import { normalizeAgentChannelInput } from "../internal/normalize-channel.ts"
 import { createAgentInvocationContextStore } from "../invocation-context.ts"
 import { normalizeAgentInvokerOptions } from "../invoker.ts"
 import {
@@ -232,16 +232,24 @@ export function defineBaseAgent<
       ? async context => (await import("../internal/chatgpt-model.ts")).chatgptLanguageModel(modelGateway, String(driver.model), context)
       : driver.model
     : undefined
+  let modelAdapter: Promise<AgentAdapter<CALL_OPTIONS>> | undefined
   let providerAdapter: Promise<AgentAdapter<CALL_OPTIONS>> | undefined
   const resolveBaseAgent: BaseAgentResolver<TRuntimeConfig, CALL_OPTIONS> = async (context) => {
     const resolvedAdapter = driver.kind === "model"
-      // SAFETY: Model driver fields satisfy createAiSdkAdapter and return an adapter for CALL_OPTIONS.
-      ? (await import("../ai-sdk.ts")).createAiSdkAdapter({
-          execution: driver.execution,
-          gateway: driver.gateway,
-          instructions: driver.instructions,
-          model: driver.model,
-        } as never) as AgentAdapter<CALL_OPTIONS>
+      ? await (modelAdapter ??= import("../ai-sdk.ts").then(({ createAiSdkAdapter }) => {
+          // SAFETY: Model driver fields satisfy AiSdkAdapterOptions when creating the AI SDK adapter.
+          const adapterOptions = {
+            execution: driver.execution,
+            gateway: driver.gateway,
+            instructions: driver.instructions,
+            model: driver.model,
+          } as Parameters<typeof createAiSdkAdapter>[0]
+          // SAFETY: createAiSdkAdapter returns the model-backed AgentAdapter for CALL_OPTIONS.
+          return createAiSdkAdapter(adapterOptions) as AgentAdapter<CALL_OPTIONS>
+        }).catch((error: unknown) => {
+          modelAdapter = undefined
+          throw error
+        }))
       : driver.kind === "provider"
           ? await (providerAdapter ??= driver.runtime().then(module => module.createProviderAgentAdapter<CALL_OPTIONS, TRuntimeConfig>({
             sandbox,

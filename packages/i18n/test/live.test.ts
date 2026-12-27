@@ -573,6 +573,56 @@ describe("translations in a Workspace", () => {
     expect((await catalogResponse(undefined, "fr")).status).toBe(404)
   })
 
+  it("shares a cold catalog but checks each request's ETag separately", async () => {
+    installWorkspaceServer(memoryWorkspace(), { messages: { es: { id: ["Hola"] } } })
+    const digest = vi.spyOn(crypto.subtle, "digest")
+    onTestFinished(() => { digest.mockRestore() })
+    const etag = '"build-4dbd91250d06e594c2e99b43b5454997"'
+    const [fresh, cached] = await Promise.all([catalogResponse(), catalogResponse({ "if-none-match": etag })])
+    expect(digest).toHaveBeenCalledTimes(1)
+    expect(fresh.status).toBe(200)
+    expect(fresh.headers.get("etag")).toBe(etag)
+    expect(await fresh.text()).toBe('{"revision":"build","messages":{"id":["Hola"]}}')
+    expect(cached.status).toBe(304)
+    expect(cached.headers.get("etag")).toBe(etag)
+    expect(await cached.text()).toBe("")
+  })
+
+  it("retries after a shared catalog digest fails", async () => {
+    installWorkspaceServer(memoryWorkspace())
+    const error = new Error("digest failed")
+    const digest = vi.spyOn(crypto.subtle, "digest").mockRejectedValueOnce(error)
+    onTestFinished(() => { digest.mockRestore() })
+    const failed = await Promise.allSettled([catalogResponse(), catalogResponse()])
+    expect(failed).toEqual(Array.from({ length: 2 }, () => ({ status: "rejected", reason: error })))
+    expect((await catalogResponse()).status).toBe(200)
+    expect(digest).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(["resolves", "rejects"])("keeps the published catalog when an older digest %s late", async (outcome) => {
+    const store = memoryWorkspace()
+    installWorkspaceServer(store)
+    const started = deferred()
+    const release = deferred()
+    const digest = vi.spyOn(crypto.subtle, "digest").mockImplementationOnce(async () => {
+      started.resolve()
+      await release.promise
+      if (outcome === "rejects") throw new Error("old digest failed")
+      return new ArrayBuffer(32)
+    })
+    onTestFinished(() => { digest.mockRestore() })
+    const old = catalogResponse()
+    await started.promise
+    const { id } = await publishRecords(store, translationPut("Publica tu agente"))
+    const current = await catalogResponse()
+    expect(await current.json()).toEqual({ revision: id, messages: { [deploy.id]: ["Publica tu agente"] } })
+    release.resolve()
+    if (outcome === "rejects") await expect(old).rejects.toThrow("old digest failed")
+    else expect(await (await old).json()).toEqual({ revision: "build", messages: {} })
+    expect((await catalogResponse({ "if-none-match": current.headers.get("etag")! })).status).toBe(304)
+    expect(digest).toHaveBeenCalledTimes(2)
+  })
+
   it("answers a catalog request with 304 for every If-None-Match form that names the ETag", async () => {
     const { translations } = setup()
     await translations.save({ locale: "es", source: "Deploy your agent", translation: "Publica tu agente" })
@@ -1016,5 +1066,73 @@ describe("live catalog runtime status", () => {
     headSpy.mockRestore()
     await live.refresh()
     expect(live.status()).toMatchObject({ source: "workspace", revision: first.id, lastErrorCode: null })
+  })
+
+  it("isolates direct catalog changes across requests", async () => {
+    const { request } = setup()
+    await request(() => {
+      getI18n().load("es", { [deploy.id]: "Private" })
+      getI18n().loadAndActivate({ locale: "es", messages: { [deploy.id]: "Other" } })
+    })
+    expect(await request(() => translate(deploy))).toBe("Despliega tu agente")
+  })
+
+  it("isolates setLocale() across concurrent SSR requests", async () => {
+    const { request } = setup()
+    const started = deferred()
+    const release = deferred()
+
+    const first = request(async () => {
+      const before = getI18n()
+      expect(translate(deploy)).toBe("Deploy your agent")
+      started.resolve()
+      await release.promise
+      const [error, next] = await setLocale("es")
+      expect(error).toBeUndefined()
+      expect(next).toBe("es")
+      expect(getI18n()).toBe(before)
+      return translate(deploy)
+    }, "en")
+
+    const second = request(async () => {
+      await started.promise
+      const shared = getI18n()
+      release.resolve()
+      await first
+      expect(getI18n()).toBe(shared)
+      return translate(deploy)
+    }, "en")
+
+    expect(await Promise.all([first, second])).toEqual(["Despliega tu agente", "Deploy your agent"])
+    expect(await request(() => translate(deploy), "en")).toBe("Deploy your agent")
+  })
+
+  it("caches lineage across paginated missing() calls at the same revisions and invalidates after save()", async () => {
+    const store = memoryWorkspace()
+    const sources: SourceMessages = {}
+    for (let index = 0; index < 6; index++) {
+      const message = `Action item number ${index}`
+      sources[messageId(message)] = { message, hash: messageSegment(message).hash, origins: [`app.ts:${index + 1}`] }
+    }
+    await publishRecords(store, {
+      [recordPath("es", messageSegment("Action item number 0 old").hash)]: JSON.stringify(record("Action item number 0 old", "Elemento 0")),
+    })
+    const openSpy = vi.spyOn(store.raw.history, "open")
+    installWorkspaceServer(store, { workspace: { sources } })
+    const translations = useTranslations()
+
+    const [, page1] = await translations.missing("es", { limit: 2 })
+    expect(page1?.items).toHaveLength(2)
+    expect(page1?.cursor).toBeTruthy()
+    const opensAfterPage1 = openSpy.mock.calls.length
+
+    const [, page2] = await translations.missing("es", { limit: 2, cursor: page1!.cursor! })
+    expect(page2?.items).toHaveLength(2)
+    expect(openSpy.mock.calls.length).toBe(opensAfterPage1)
+
+    await translations.save({ locale: "es", source: page1!.items[0]!.source, translation: "Elemento guardado" })
+    const [, afterSave] = await translations.missing("es", { limit: 10 })
+    expect(afterSave?.total).toBe(5)
+    expect(openSpy.mock.calls.length).toBeGreaterThan(opensAfterPage1)
   })
 })

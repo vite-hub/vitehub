@@ -52,7 +52,7 @@ export interface AiGatewayLanguageModelRoute {
 /** Resolves model credentials together with headers that depend on their source. */
 export const aiGatewayModelCredentials: unique symbol = Symbol.for("vitehub.aiGateway.modelCredentials")
 
-export type AiGatewayModelCredentialsResolver = (context: AiGatewayContext) => Promise<{
+export type AiGatewayModelCredentialsResolver = (context: AiGatewayContext, options?: KeySelectionOptions) => Promise<{
   apiKey?: string
   headers: [string, string][]
 }>
@@ -254,10 +254,15 @@ export async function resolveAiGatewayModelRoute(gateway: AiGatewayDefinition, r
   const credentials: unknown = Reflect.get(gateway, aiGatewayModelCredentials)
   if (typeof credentials === "function") {
     // SAFETY: Only createAiGateway sets this symbol, with an AiGatewayModelCredentialsResolver.
-    const { apiKey, headers } = await (credentials as AiGatewayModelCredentialsResolver)(context)
-    const resolved = await resolveAiGatewayRoute({ ...gateway, apiKey }, route, context)
-    const credentialHeaderNames = new Set(headers.map(([name]) => name.toLowerCase()))
-    return { ...resolved, headers: [...resolved.headers.filter(([name]) => !credentialHeaderNames.has(name.toLowerCase())), ...headers] }
+    const result = await (credentials as AiGatewayModelCredentialsResolver)(context, options)
+    const resolved = await resolveAiGatewayRoute(
+      Object.hasOwn(result, "apiKey") ? { ...gateway, apiKey: result.apiKey } : gateway,
+      route,
+      context,
+      options,
+    )
+    const credentialHeaderNames = new Set(result.headers.map(([name]) => name.toLowerCase()))
+    return { ...resolved, headers: [...resolved.headers.filter(([name]) => !credentialHeaderNames.has(name.toLowerCase())), ...result.headers] }
   }
   const optional: unknown = Reflect.get(gateway, aiGatewayOptionalCredentials)
   if (!isRecord(optional)) return await resolveAiGatewayRoute(gateway, route, context, options)

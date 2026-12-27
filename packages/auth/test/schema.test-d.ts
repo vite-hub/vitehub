@@ -4,10 +4,16 @@ import { sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { describe, expectTypeOf, it } from "vitest"
 
 import { authPostgresSchema, authSqliteSchema, createAuthPostgresSchema, createAuthSqliteSchema } from "../src/schema.ts"
+import { createAuthPostgresSchema as createPostgresDirect } from "../src/schema-postgres.ts"
+import { createAuthSqliteSchema as createSqliteDirect } from "../src/schema-sqlite.ts"
 
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core"
 
 describe("Auth table types", () => {
+  it("keeps dialect-pure schema modules identically typed to the barrel", () => {
+    expectTypeOf(createSqliteDirect).toEqualTypeOf(createAuthSqliteSchema)
+    expectTypeOf(createPostgresDirect).toEqualTypeOf(createAuthPostgresSchema)
+  })
   it("types the columns, so an app table can reference `user` and `organization`", () => {
     const budget = sqliteTable("budget", {
       id: text("id").primaryKey(),

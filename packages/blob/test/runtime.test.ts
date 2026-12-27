@@ -358,8 +358,8 @@ function createMemoryBucket() {
   })
 
   return {
-    async delete(pathname: string) {
-      store.delete(pathname)
+    async delete(pathnames: string | string[]) {
+      for (const pathname of Array.isArray(pathnames) ? pathnames : [pathnames]) store.delete(pathname)
     },
     async get(pathname: string) {
       const current = store.get(pathname)

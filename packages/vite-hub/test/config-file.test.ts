@@ -91,4 +91,14 @@ it("uses the selected Vite root, not the workspace, and lets inline options turn
   const off = await inspect(vitehub({ kv: false }))
   expect(off.kv).toBe(false)
   expect(off.config).toMatchObject({ options: { kv: false, host: "node" }, sources: { kv: "inline", host: "default" } })
+
+  const bareApp = join(root, "bare-app")
+  await mkdir(bareApp)
+  const resolvedBare = await resolveConfig({ configFile: false, logLevel: "silent", plugins: vitehub({ host: "node", kv: true }), root: bareApp }, "serve", undefined, undefined, true)
+  expect(resolvedBare.plugins.some(plugin => plugin.name === "@vite-hub/kv/vite")).toBe(true)
+  expect(await collectViteHubConfigInspection(resolvedBare.plugins)).toEqual({
+    file: undefined,
+    options: { host: "node", kv: true },
+    sources: { host: "inline", kv: "inline" },
+  })
 })

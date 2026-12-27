@@ -17,9 +17,18 @@ const exec = promisify(execFile);
 
 /** Removes `path` and everything below it. */
 export async function removeTree(path: string): Promise<void> {
-  try {
-    await exec("rm", ["-rf", "--", path]);
-  } catch {
-    await rm(path, { recursive: true, force: true, maxRetries: 3 });
+  await removeTrees([path]);
+}
+
+/** Removes independent trees in sequential batches, keeping child count and argument lists bounded. */
+export async function removeTrees(paths: string[]): Promise<void> {
+  const batchSize = 256;
+  for (let offset = 0; offset < paths.length; offset += batchSize) {
+    const batch = paths.slice(offset, offset + batchSize);
+    try {
+      await exec("rm", ["-rf", "--", ...batch]);
+    } catch {
+      await Promise.all(batch.map(path => rm(path, { recursive: true, force: true, maxRetries: 3 })));
+    }
   }
 }

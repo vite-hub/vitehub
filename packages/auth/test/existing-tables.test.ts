@@ -165,6 +165,10 @@ describe("authDatabase() on a Database with Better Auth tables", () => {
     expect(sql).toContain("ALTER TABLE `user` ADD `language` text;")
     expect(sql).toContain("CREATE TABLE `rate_limit`")
     expect(sql).toContain("CREATE INDEX `member_userId_idx_full_full` ON `member` (`user_id`)")
+    expect(sql).toContain("CREATE INDEX `session_active_organization_idx` ON `session` (`active_organization_id`) WHERE active_organization_id IS NOT NULL;")
+    expect(sql).toContain("CREATE INDEX `account_provider_account_idx` ON `account` (`provider_id`,`account_id`);")
+    expect(sql).toContain("CREATE INDEX `invitation_lower_email_status_expires_idx` ON `invitation` (lower(email),`status`,`expires_at`);")
+    expect(sql).toContain("CREATE INDEX `invitation_org_status_expires_idx` ON `invitation` (`organization_id`,`status`,`expires_at`);")
     expect(sql).not.toContain("member_owner_per_org")
 
     const db = managedSqlite()

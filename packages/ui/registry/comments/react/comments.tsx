@@ -26,7 +26,7 @@ import {
   watchThreadOutsidePress,
 } from "@vite-hub/ui/comments/core";
 import type { CommentComposerSubmit, CommentComposerView, CommentThreadAction } from "@vite-hub/ui/comments/core";
-import { createContext, Fragment, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from "../../attachment/react/index.ts";
 import { AvatarStack } from "../../avatar-stack/react/index.ts";
@@ -346,7 +346,7 @@ function ReplyAttachments({ message, url }: { message: CommentMessage; url: Comm
   );
 }
 
-export function CommentReply(props: CommentReplyProps) {
+export const CommentReply = memo(function CommentReply(props: CommentReplyProps) {
   const { message, user, editable = false, deletable, compact = false, confirmDelete = false, size = "md", people = none, users, attachmentUrl, onEdit, onDelete, body, attachments, footer, status } = props;
   const comments = useOptionalComments();
   const [editing, setEditing] = useState(false);
@@ -358,8 +358,17 @@ export function CommentReply(props: CommentReplyProps) {
   current.current = { draft, picked };
 
   const self = user?.id ?? comments?.user?.id;
-  const names = useStable(commentMentionedNames(message, [...(comments?.people ?? none), ...people, ...(user ? [user] : [])]));
-  const plugins = useMemo(() => [mentionPlugin(names)], [names]);
+  const names = useStable(
+    message.mentions.length === 0
+      ? none
+      : commentMentionedNames(message, [...(comments?.people ?? none), ...people, ...(user ? [user] : [])]),
+  );
+  const namesKeyRef = useRef<{ names: typeof names; version: number }>({ names, version: 0 });
+  if (namesKeyRef.current.names !== names) {
+    namesKeyRef.current = { names, version: namesKeyRef.current.version + 1 };
+  }
+  const namesVersion = namesKeyRef.current.version;
+  const plugins = useMemo(() => (names.length > 0 ? [mentionPlugin(names)] : undefined), [names]);
   const chips = useMemo(() => ({ mentions: message.mentions, self }), [message.mentions, self]);
   const canEdit = editable && onEdit !== undefined;
   const canDelete = (deletable ?? editable) && onDelete !== undefined;
@@ -425,7 +434,7 @@ export function CommentReply(props: CommentReplyProps) {
           />
         ) : body !== undefined ? renderSlot(body, { message }) : (
           <MentionContext value={chips}>
-            <Markdown components={bodyComponents} key={JSON.stringify(names)} plugins={plugins} value={message.body} />
+            <Markdown components={bodyComponents} key={namesVersion} plugins={plugins} value={message.body} />
           </MentionContext>
         )}
         {editing || compact ? null : attachments !== undefined ? renderSlot(attachments, { message }) : <ReplyAttachments message={message} url={attachmentUrl} />}
@@ -460,11 +469,100 @@ export function CommentReply(props: CommentReplyProps) {
       ) : null}
     </div>
   );
-}
+});
 
 function ResolvedMarker({ thread }: { thread: CommentThreadModel }) {
   const by = thread.resolvedBy ? ` by ${writerName({ author: thread.resolvedBy, ...(thread.resolvedActor ? { actor: thread.resolvedActor } : {}) })}` : "";
   return <Marker render={({ props, children }) => <div {...props} data-variant="separator">{children}</div>}><MarkerContent>{`Resolved${by}`}</MarkerContent></Marker>;
+}
+
+interface ThreadReplyComposerProps {
+  accept?: string;
+  attachments: boolean;
+  busy: boolean;
+  defaultFiles: File[];
+  defaultMentions: string[];
+  defaultReply: string;
+  error?: string;
+  extra?: CommentThreadProps["extra"];
+  files?: File[];
+  "mention-empty"?: CommentThreadProps["mention-empty"];
+  "mention-item"?: CommentThreadProps["mention-item"];
+  mentions?: string[];
+  onCancel: () => void;
+  onFilesChange?: CommentThreadProps["onFilesChange"];
+  onMentionsChange?: CommentThreadProps["onMentionsChange"];
+  onReply?: CommentThreadProps["onReply"];
+  onReplyChange?: CommentThreadProps["onReplyChange"];
+  participants: string[];
+  people: CommentUser[];
+  reply?: string;
+  size: CommentThreadProps["size"];
+  user?: CommentUser;
+  users?: CommentComposerProps["users"];
+}
+
+function ThreadReplyComposer(props: ThreadReplyComposerProps) {
+  const {
+    accept, attachments, busy, defaultFiles, defaultMentions, defaultReply, error, extra,
+    onCancel, onReply, participants, people, size, user, users,
+  } = props;
+  const composer = useRef<CommentComposerHandle>(null);
+  const [reply, setReply] = useModel(props.reply, defaultReply, props.onReplyChange);
+  const [picked, setPicked] = useModel<string[]>(props.mentions, defaultMentions, props.onMentionsChange);
+  const [files, setFiles] = useModel<File[]>(props.files, defaultFiles, props.onFilesChange);
+  const [refocus, setRefocus] = useState(0);
+  const { run, view: task } = useTask();
+  const draft = useRef({ files, mentions: picked, reply });
+  draft.current = { files, mentions: picked, reply };
+  const latest = useRef({ onReply, setFiles, setPicked, setReply });
+  latest.current = { onReply, setFiles, setPicked, setReply };
+
+  useChange([refocus], () => composer.current?.focus());
+
+  async function send(submit: CommentComposerSubmit) {
+    const replyHandler = latest.current.onReply;
+    if (!replyHandler) return;
+    const snapshot = commentReplySnapshot(draft.current);
+    await run(() => replyHandler(submit.body, [...submit.mentions], [...submit.files]), () => {
+      if (commentReplyUnchanged(snapshot, draft.current)) {
+        latest.current.setReply("");
+        latest.current.setPicked([]);
+        latest.current.setFiles([]);
+      }
+      setRefocus((count) => count + 1);
+    });
+  }
+
+  return (
+    <CommentComposer
+      accept={accept}
+      attachments={attachments}
+      autofocus={false}
+      busy={busy || task.busy}
+      error={task.error ?? error}
+      extra={extra}
+      files={files}
+      guard={false}
+      layout="row"
+      mention-empty={props["mention-empty"]}
+      mention-item={props["mention-item"]}
+      mentions={picked}
+      onCancel={onCancel}
+      onFilesChange={setFiles}
+      onMentionsChange={setPicked}
+      onSubmit={send}
+      onValueChange={setReply}
+      participants={participants}
+      people={people}
+      ref={composer}
+      size={size}
+      user={user}
+      users={users}
+      value={reply}
+      variant="reply"
+    />
+  );
 }
 
 export function CommentThread(props: CommentThreadProps) {
@@ -479,20 +577,17 @@ export function CommentThread(props: CommentThreadProps) {
   const inherited = useContext(ThreadPortalsContext);
   const [own] = useState<ThreadPortals>(() => new Set());
   const portals = inherited ?? own;
-  const composer = useRef<CommentComposerHandle>(null);
-  const [reply, setReply] = useModel(props.reply, defaultReply, props.onReplyChange);
-  const [picked, setPicked] = useModel<string[]>(props.mentions, defaultMentions, props.onMentionsChange);
-  const [files, setFiles] = useModel<File[]>(props.files, defaultFiles, props.onFilesChange);
   const [confirmingThread, setConfirmingThread] = useState<string>();
-  const [refocus, setRefocus] = useState(0);
-  const { run, view: task } = useTask();
-  const draft = useRef({ files, mentions: picked, reply });
-  draft.current = { files, mentions: picked, reply };
-  const latest = useRef({ ...props, setFiles, setPicked, setReply });
-  latest.current = { ...props, setFiles, setPicked, setReply };
+  const { view: task } = useTask();
+  const latest = useRef(props);
+  latest.current = props;
 
   const person = given ?? comments?.user;
-  const users = find ?? (comments ? (query: string) => comments.users(query, thread.id) : undefined);
+  const commentsUsers = comments?.users;
+  const users = useMemo(
+    () => find ?? (commentsUsers ? (query: string) => commentsUsers(query, thread.id) : undefined),
+    [find, commentsUsers, thread.id],
+  );
   const allowed = (action: CommentThreadAction, message?: CommentMessage) =>
     !readOnly && (can ?? comments?.can ?? defaultCommentCan(person))(action, { message, thread });
   const people = useStable(commentThreadPeople(thread, extra, person));
@@ -504,20 +599,7 @@ export function CommentThread(props: CommentThreadProps) {
     portals: () => [confirmation.current ?? undefined, ...[...portals].map((portal) => portal.current ?? undefined)],
     root: () => root.current,
   }), [portals]);
-  useChange([refocus], () => composer.current?.focus());
 
-  async function send(submit: CommentComposerSubmit) {
-    if (!onReply) return;
-    const snapshot = commentReplySnapshot(draft.current);
-    await run(() => onReply(submit.body, [...submit.mentions], [...submit.files]), () => {
-      if (commentReplyUnchanged(snapshot, draft.current)) {
-        latest.current.setReply("");
-        latest.current.setPicked([]);
-        latest.current.setFiles([]);
-      }
-      setRefocus((count) => count + 1);
-    });
-  }
   const act = (action: (() => Promise<unknown> | void) | undefined) => runCommentAction(task, action);
 
   function askToDelete() {
@@ -528,11 +610,11 @@ export function CommentThread(props: CommentThreadProps) {
     task.error = undefined;
     setConfirmingThread(thread.id);
   }
-  function close() {
+  const close = useCallback(() => {
     if (root.current && shakeDirtyComposers(root.current)) return;
     latest.current.onClose?.();
-  }
-  useImperativeHandle(ref, () => ({ close }));
+  }, []);
+  useImperativeHandle(ref, () => ({ close }), [close]);
 
   const resolved = thread.status === "resolved";
   const later = messagesSinceResolved(thread);
@@ -650,32 +732,30 @@ export function CommentThread(props: CommentThreadProps) {
         </MotionList>
         {!mayReply && failure ? <p role="alert">{failure}</p> : null}
         {mayReply ? (
-          <CommentComposer
+          <ThreadReplyComposer
             accept={accept}
             attachments={attachments}
-            autofocus={false}
             busy={busy || task.busy}
+            defaultFiles={defaultFiles}
+            defaultMentions={defaultMentions}
+            defaultReply={defaultReply}
             error={failure}
             extra={composerExtra}
-            files={files}
-            guard={false}
-            layout="row"
+            files={props.files}
             mention-empty={props["mention-empty"]}
             mention-item={props["mention-item"]}
-            mentions={picked}
+            mentions={props.mentions}
             onCancel={close}
-            onFilesChange={setFiles}
-            onMentionsChange={setPicked}
-            onSubmit={send}
-            onValueChange={setReply}
+            onFilesChange={props.onFilesChange}
+            onMentionsChange={props.onMentionsChange}
+            onReply={onReply}
+            onReplyChange={props.onReplyChange}
             participants={participants}
             people={people}
-            ref={composer}
+            reply={props.reply}
             size={size}
             user={person}
             users={users}
-            value={reply}
-            variant="reply"
           />
         ) : null}
       </section>
@@ -683,7 +763,7 @@ export function CommentThread(props: CommentThreadProps) {
   );
 }
 
-export function CommentRow({ thread, detached = false, site = false, unnumbered = false, preview }: CommentRowProps) {
+export const CommentRow = memo(function CommentRow({ thread, detached = false, site = false, unnumbered = false, preview }: CommentRowProps) {
   const replies = thread.messages.length - 1;
   return (
     <>
@@ -702,6 +782,6 @@ export function CommentRow({ thread, detached = false, site = false, unnumbered 
       </span>
     </>
   );
-}
+});
 
 export type { CommentUser };

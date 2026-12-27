@@ -11,13 +11,21 @@ type Row = Record<string, unknown>
 /** Runs one statement with `$1`-style parameters. `count` is the number of rows that it changed or returned. */
 export type PostgresQueueQuery = (text: string, params?: readonly unknown[]) => Promise<{ count: number, rows: Row[] }>
 
+/** Lifecycle callbacks for a `LISTEN` connection. */
+export interface PostgresQueueListenCallbacks {
+  /** Called when an established `LISTEN` connection drops. */
+  onDisconnect?: () => void
+  /** Called when a dropped `LISTEN` connection re-establishes. */
+  onReconnect?: () => void
+}
+
 /** The part of a Postgres client that the jobs use. The postgres provider adapts postgres.js and node-postgres to it. */
 export interface PostgresQueueDriver {
   /** Runs `run` in one transaction on one connection. */
   begin: <T>(run: (query: PostgresQueueQuery) => Promise<T>) => Promise<T>
   end: () => Promise<void>
   /** Calls `onNotify` with the payload of each `NOTIFY` on `channel` until the returned function stops it. */
-  listen: (channel: string, onNotify: (payload?: string) => void) => Promise<() => Promise<void>>
+  listen: (channel: string, onNotify: (payload?: string) => void, callbacks?: PostgresQueueListenCallbacks) => Promise<() => Promise<void>>
   /** The host, port, and database, without credentials. */
   location: string
   query: PostgresQueueQuery
@@ -29,7 +37,7 @@ export interface PostgresQueueDriver {
 export interface PostgresJsSql {
   begin<T>(run: (tx: Pick<PostgresJsSql, "unsafe">) => Promise<T>): Promise<T>
   end(options: { timeout: number }): Promise<void>
-  listen(channel: string, onNotify: (payload?: string) => void): Promise<{ unlisten: () => Promise<void> }>
+  listen(channel: string, onNotify: (payload?: string) => void, onListen?: () => void): Promise<{ unlisten: () => Promise<void> }>
   options: { database: string, host: string[], max: number, port: number[], prepare: boolean }
   unsafe(text: string, params: unknown[], options: { prepare: boolean }): PromiseLike<Row[] & { count: number }>
 }
@@ -43,6 +51,7 @@ interface NodePostgresClient extends NodePostgresQueryable {
   database: string
   end(): Promise<void>
   host: string
+  on(event: "end", listener: () => void): void
   on(event: "error", listener: (error: Error) => void): void
   on(event: "notification", listener: (event: { channel?: string, payload?: string }) => void): void
   port: number
@@ -71,12 +80,64 @@ function postgresJsQuery(sql: Pick<PostgresJsSql, "unsafe">, prepare: boolean): 
   }
 }
 
+const postgresJsListenCloseHandlers = new WeakMap<object, Set<() => void>>()
+
+function observePostgresJsListenClose(listenFn: unknown, onClose: () => void): () => void {
+  const listenSql = isRecordOrFunction(listenFn) ? listenFn.sql : undefined
+  const options = isRecordOrFunction(listenSql) ? listenSql.options : undefined
+  if (!isRecordOrFunction(options)) return () => {}
+  let handlers = postgresJsListenCloseHandlers.get(options)
+  if (!handlers) {
+    const activeHandlers = new Set<() => void>()
+    handlers = activeHandlers
+    postgresJsListenCloseHandlers.set(options, activeHandlers)
+    const previous = typeof options.onclose === "function" ? options.onclose : undefined
+    options.onclose = (id?: number) => {
+      for (const handler of activeHandlers) handler()
+      if (previous) Reflect.apply(previous, undefined, [id])
+    }
+  }
+  handlers.add(onClose)
+  return () => {
+    handlers.delete(onClose)
+  }
+}
+
 function postgresJsDriver(sql: PostgresJsSql): PostgresQueueDriver {
   const { database, host, port } = sql.options
   return {
     begin: run => sql.begin(tx => run(postgresJsQuery(tx, sql.options.prepare))),
     end: () => sql.end({ timeout: 5 }),
-    listen: async (channel, onNotify) => (await sql.listen(channel, onNotify)).unlisten,
+    listen: async (channel, onNotify, callbacks) => {
+      let closed = false
+      let established = false
+      let connected = false
+      const pending = sql.listen(channel, onNotify, () => {
+        if (closed || !established || connected) return
+        connected = true
+        callbacks?.onReconnect?.()
+      })
+      const stopObserving = observePostgresJsListenClose(sql.listen, () => {
+        if (closed || !connected) return
+        connected = false
+        callbacks?.onDisconnect?.()
+      })
+      try {
+        const handle = await pending
+        established = true
+        connected = true
+        return async () => {
+          closed = true
+          stopObserving()
+          await handle.unlisten()
+        }
+      }
+      catch (error) {
+        closed = true
+        stopObserving()
+        throw error
+      }
+    },
     location: `${host.map((name, index) => `${name}${port[index] ? `:${port[index]}` : ""}`).join(",")}/${database}`,
     query: postgresJsQuery(sql, sql.options.prepare),
     single: async () => {
@@ -118,17 +179,44 @@ function nodePostgresDriver(pool: NodePostgresPool): PostgresQueueDriver {
       }
     },
     end: () => pool.end(),
-    listen: async (channel, onNotify) => {
+    listen: async (channel, onNotify, callbacks) => {
       const client = new pool.Client(pool.options)
+      let closed = false
+      let connected = false
+      let established = false
+      let disconnected = false
+      const loseConnection = (message?: string) => {
+        if (closed || disconnected) return
+        disconnected = true
+        if (message) {
+          console.warn(`[vitehub:queue] The postgres provider lost its LISTEN connection to ${host}:${port}/${database}. It checks for jobs on its poll interval.`, message)
+        }
+        if (established) callbacks?.onDisconnect?.()
+      }
       client.on("notification", (event) => {
         if (event.channel === channel) onNotify(event.payload)
       })
       client.on("error", (error) => {
-        console.warn(`[vitehub:queue] The postgres provider lost its LISTEN connection to ${host}:${port}/${database}. It checks for jobs on its poll interval.`, error.message)
+        loseConnection(error.message)
       })
-      await client.connect()
-      await client.query(`listen "${channel}"`)
-      return () => client.end()
+      client.on("end", () => {
+        loseConnection()
+      })
+      try {
+        await client.connect()
+        connected = true
+        await client.query(`listen "${channel}"`)
+      }
+      catch (error) {
+        closed = true
+        if (connected && typeof client.end === "function") await client.end().catch(() => {})
+        throw error
+      }
+      established = true
+      return async () => {
+        closed = true
+        await client.end()
+      }
     },
     location: `${host}:${port}/${database}`,
     query: nodePostgresQuery(pool),

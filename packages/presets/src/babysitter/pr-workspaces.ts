@@ -9,7 +9,7 @@ import { mapWithLimit } from "@vite-hub/internal/concurrency";
 import { invariantError } from "@vite-hub/internal/invariant";
 import { installStoreActivity } from "../github/install.ts";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
-import { removeTree } from "./remove-tree.ts";
+import { removeTree } from "../internal/remove-tree.ts";
 
 const exec = promisify(execFile);
 

@@ -2,7 +2,7 @@ import type { CommentThread } from "@vite-hub/comments/client";
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, type PropType, provide, ref, type Ref, type SlotsType, type VNode, watch } from "vue";
 import type { AvatarStackPerson } from "../components/avatar-stack.ts";
 import { AvatarStack } from "../components/avatar-stack.ts";
-import { useViteHubUIIcons } from "../config.ts";
+import { useViteHubUIIcons } from "./config-base.ts";
 import type { CommentDraft, CommentsState } from "../headless/comments.ts";
 import { morphText } from "../motion/helpers/text.ts";
 import { commentThreadPortals, consumedPointerEvents, hasDirtyComposer, pathOf, shakeDirtyComposers, swallowNextClick, useDocumentPointerDown } from "./comment-outside.ts";

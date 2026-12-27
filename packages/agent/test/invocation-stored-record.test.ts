@@ -90,6 +90,23 @@ describe("stored Agent Invocation record parser", () => {
       ...baseRecord,
       cursor: "7",
     })
+
+    const summaryWithUsage = {
+      ...baseSummary,
+      usage: {
+        calls: [{ model: "gpt-5.4", totalTokens: 12 }, {}],
+        cost: { display: "$0.02", estimated: false, source: "provider", usd: "0.02" },
+        inputTokens: 8,
+        model: "gpt-5.4",
+        outputTokens: 4,
+        totalTokens: 12,
+      },
+      usageIncomplete: true,
+    }
+    expect(parseStoredAgentInvocationSummary(serializeStoredAgentInvocation(summaryWithUsage), 9, "D1")).toEqual({
+      ...summaryWithUsage,
+      cursor: "9",
+    })
   })
 
   it("rejects malformed JSON and invalid stored record shapes", () => {

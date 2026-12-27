@@ -24,7 +24,7 @@ import { createWebhookIntake, createWebhookMonitor } from "./webhooks.ts";
 import { createWebhookRedelivery } from "./webhook-redelivery.ts";
 import { createBabysitterAdmission, resolveBabysitterAdmissionLimits, type BabysitterAdmissionOptions } from "./admission.ts";
 import { createPullRequestWorkspaces, type BabysitterWarmWorkspaces, type PullRequestWorkspaceStatus } from "./pr-workspaces.ts";
-import { removeTree } from "./remove-tree.ts";
+import { removeTree } from "../internal/remove-tree.ts";
 
 declare const __VITEHUB_PRESETS_BUILD_REVISION__: string;
 
@@ -180,7 +180,7 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
   const inbox = runtime.inbox;
   const schedulerHealth = runtime.scheduler;
   const processHealth = boundedHealthRead(() => host.health());
-  const queueHealth = boundedHealthRead(() => inbox.summary());
+  const queueHealth = boundedHealthRead(() => inbox.summary("queue"));
   const prerequisiteHealth = boundedHealthRead(preflight);
   const skipHealth = boundedHealthRead(async () => ({ lastSkip: await inbox.meta("admission-skipped") }));
   let admissionPrerequisiteSample: string | undefined;

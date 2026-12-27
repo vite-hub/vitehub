@@ -50,6 +50,7 @@ export function sharedRuntimePlugin(): Plugin {
     },
     resolveId: {
       order: "pre",
+      filter: { id: [/^virtual:vite-hub\/shared-runtime\//, viteHubImport] },
       async handler(id, importer, options) {
         if (this.environment.name === "nitro") return id.startsWith(exportsPrefix) ? `\0${id}` : undefined
         if (!isSharedRuntimeImport(id) || (importer && viteHubPackagePath.test(importer))) return
@@ -58,15 +59,18 @@ export function sharedRuntimePlugin(): Plugin {
         return isRunnableDevEnvironment(this.environment) && !runsNitroInProcess(this.environment) ? undefined : proxyPrefix + id
       },
     },
-    load(id) {
-      if (id.startsWith(proxyPrefix)) {
-        const target = JSON.stringify(exportsPrefix + id.slice(proxyPrefix.length))
-        return `const shared = await globalThis.__VITE_ENVIRONMENT_RUNNER_IMPORT__("nitro", ${target})\n__vite_ssr_exportAll__(shared)\nexport default shared.default\n`
-      }
-      if (id.startsWith(`\0${exportsPrefix}`)) {
-        const target = JSON.stringify(id.slice(exportsPrefix.length + 1))
-        return `export * from ${target}\nimport * as shared from ${target}\nexport default shared.default\n`
-      }
+    load: {
+      filter: { id: /^\0(?:vite-hub\/shared-runtime:|virtual:vite-hub\/shared-runtime\/)/ },
+      handler(id) {
+        if (id.startsWith(proxyPrefix)) {
+          const target = JSON.stringify(exportsPrefix + id.slice(proxyPrefix.length))
+          return `const shared = await globalThis.__VITE_ENVIRONMENT_RUNNER_IMPORT__("nitro", ${target})\n__vite_ssr_exportAll__(shared)\nexport default shared.default\n`
+        }
+        if (id.startsWith(`\0${exportsPrefix}`)) {
+          const target = JSON.stringify(id.slice(exportsPrefix.length + 1))
+          return `export * from ${target}\nimport * as shared from ${target}\nexport default shared.default\n`
+        }
+      },
     },
   }
 }

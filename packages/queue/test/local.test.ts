@@ -261,6 +261,20 @@ describe("local queue delivery", () => {
     await vi.waitFor(async () => expect((await engine.status()).queues).toEqual({}))
     expect(peak).toBe(3)
   })
+
+  it("loads the Queue Definition once per delivered job", async () => {
+    const handler = vi.fn(async () => {})
+    const load = vi.fn(async () => ({ run: handler }))
+    const engine = createLocalQueueEngine({
+      base,
+      load,
+      missing: missingQueueDefinitionError,
+    })
+
+    await engine.enqueue("welcome", [1, 2, 3].map(n => ({ id: `once-${n}`, payload: n })))
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(3))
+    expect(load).toHaveBeenCalledTimes(3)
+  })
 })
 
 describe("local queue.failed", () => {

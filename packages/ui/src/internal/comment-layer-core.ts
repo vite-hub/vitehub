@@ -2,14 +2,13 @@
  * Shared hit testing, drag gestures, pin placement and margin layout for comment layers.
  * The host owns the DOM, draft and measurements.
  */
-import type { AnchorPoint, AnchorPosition, CommentThread as CommentThreadModel, ResolvedAnchor } from "@vite-hub/comments/client";
+import type { AnchorPoint, CommentThread as CommentThreadModel, ResolvedAnchor } from "@vite-hub/comments/client";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { consumedPointerEvents, draftPositionKey, type createCommentsCore } from "./comments-core.ts";
 
 export const pinShape = (kind: CommentThreadModel["anchor"]["kind"]) => (kind === "area" || kind === "image" ? "round" : "point");
 
 const clickSlop = 6;
-const pinSpacing = 32;
 const minimumArea = 8;
 export const marginMinWidth = 900;
 const marginGap = 8;
@@ -115,23 +114,6 @@ export function marginPositions(pinned: CommentThreadModel[], shown: ReadonlySet
   });
   const at = new Map(entries.map((entry, index) => [entry.key, tops[index]!]));
   return { at, entries, tops };
-}
-
-export function layerSpots(drawn: CommentThreadModel[], positions: ReadonlyMap<string, AnchorPosition>) {
-  const spots = new Map<string, ResolvedAnchor>();
-  for (const thread of drawn) {
-    const position = positions.get(thread.id);
-    if (!position || position.detached || position.clipped || thread.anchor.kind === "page") continue;
-    const taken = (y: number) => [...spots.values()].some((spot) => Math.abs(spot.x - position.x) < pinSpacing && Math.abs(spot.y - y) < pinSpacing);
-    let y = position.y;
-    while (taken(y)) y += pinSpacing;
-    if (y !== position.y && y > window.innerHeight - pinSpacing) {
-      y = position.y - pinSpacing;
-      while (taken(y)) y -= pinSpacing;
-    }
-    spots.set(thread.id, { ...position, y });
-  }
-  return spots;
 }
 
 export type CommentPageIslandState = "none" | "count" | "compose" | "open";

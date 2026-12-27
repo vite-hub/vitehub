@@ -30,6 +30,8 @@ export interface AgentConnectionsRuntime {
   definition?: (name: string) => Promise<{ provider: { mcp?: string } }>
   /** The Connection status and the time of its last connect. `mcp({ servers })` reads the status for an `optional` server. */
   inspect?: (name: string) => Promise<{ connectedAt?: Date, status: string }>
+  /** Lightweight Connection status and connect timestamp without building action catalogs or loading docs. */
+  status?: (name: string) => Promise<{ connectedAt?: Date, status: string }>
 }
 
 /** The Connections runtime of the Agent's host. Throws when Connections is not enabled. */
@@ -42,12 +44,13 @@ export function agentConnectionsRuntime(context: Pick<AgentCapabilityContext, "c
   if (!primitive.success) {
     throw agentDiagnostics.AGENT_R0080({ message: `[vitehub] ${capability}() requires the connections primitive to expose runtime().` })
   }
-  const runtime = v.safeParse(v.looseObject({ client: v.function(), definition: v.optional(v.function()), inspect: v.optional(v.function()) }), primitive.output.runtime())
+  const rawRuntime = primitive.output.runtime()
+  const runtime = v.safeParse(v.looseObject({ client: v.function(), definition: v.optional(v.function()), inspect: v.optional(v.function()), status: v.optional(v.function()) }), rawRuntime)
   if (!runtime.success) {
     throw agentDiagnostics.AGENT_R0080({ message: `[vitehub] ${capability}() requires the Connections runtime to expose client().` })
   }
   // SAFETY: The structural schema checks the runtime methods. Their signatures match the Connections public contract.
-  return runtime.output as AgentConnectionsRuntime
+  return rawRuntime as AgentConnectionsRuntime
 }
 
 /** What a Connection client reads from its caller: the runtime capabilities, the Agent identity, and the Invocation context. */

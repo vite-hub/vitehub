@@ -1,3 +1,5 @@
+import { isUnbrandedValue } from "./runtime-type.ts"
+
 const builtinTags = [
   "[object Date]",
   "[object RegExp]",
@@ -14,21 +16,56 @@ const builtinTags = [
   "[object Symbol]",
 ] as const
 
-/** Recognizes a built-in object from any realm through its internal slot. */
-export function isBuiltinObject(value: unknown, tag: string): boolean {
+const regExpSourceGetter = Object.getOwnPropertyDescriptor(RegExp.prototype, "source")!.get!
+const regExpFlagsGetter = Object.getOwnPropertyDescriptor(RegExp.prototype, "flags")!.get!
+function resolveUrlHrefGetter() {
+  for (let prototype: object | null = URL.prototype; prototype; prototype = Object.getPrototypeOf(prototype)) {
+    const getter = Object.getOwnPropertyDescriptor(prototype, "href")?.get
+    if (getter) return getter
+  }
+  return URL.prototype.toString
+}
+
+const urlHrefGetter = resolveUrlHrefGetter()
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!
+const sharedArrayBufferByteLengthGetter = typeof SharedArrayBuffer === "undefined"
+  ? undefined
+  : Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")!.get!
+const mapSizeGetter = Object.getOwnPropertyDescriptor(Map.prototype, "size")!.get!
+const setSizeGetter = Object.getOwnPropertyDescriptor(Set.prototype, "size")!.get!
+const objectConstructorString = Function.prototype.toString.call(Object)
+
+const prototypeBuiltinTags = new Map<object, string>([
+  [Object.prototype, ""],
+  [Date.prototype, "[object Date]"],
+  [RegExp.prototype, "[object RegExp]"],
+  [URL.prototype, "[object URL]"],
+  [URLSearchParams.prototype, "[object URLSearchParams]"],
+  [ArrayBuffer.prototype, "[object ArrayBuffer]"],
+  ...(typeof SharedArrayBuffer === "undefined" ? [] : [[SharedArrayBuffer.prototype, "[object SharedArrayBuffer]"] as const]),
+  [Map.prototype, "[object Map]"],
+  [Set.prototype, "[object Set]"],
+  [Number.prototype, "[object Number]"],
+  [String.prototype, "[object String]"],
+  [Boolean.prototype, "[object Boolean]"],
+  [BigInt.prototype, "[object BigInt]"],
+  [Symbol.prototype, "[object Symbol]"],
+])
+
+function hasBuiltinSlot(value: unknown, tag: string): boolean {
   try {
     switch (tag) {
       case "[object Date]": Date.prototype.getTime.call(value); return true
-      case "[object RegExp]": Object.getOwnPropertyDescriptor(RegExp.prototype, "source")!.get!.call(value); return true
-      case "[object URL]": Object.getOwnPropertyDescriptor(URL.prototype, "href")!.get!.call(value); return true
+      case "[object RegExp]": regExpSourceGetter.call(value); return true
+      case "[object URL]": urlHrefGetter.call(value); return true
       case "[object URLSearchParams]": URLSearchParams.prototype.toString.call(value); return true
-      case "[object ArrayBuffer]": Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!.call(value); return true
+      case "[object ArrayBuffer]": arrayBufferByteLengthGetter.call(value); return true
       case "[object SharedArrayBuffer]":
-        if (typeof SharedArrayBuffer === "undefined") return false
-        Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")!.get!.call(value)
+        if (!sharedArrayBufferByteLengthGetter) return false
+        sharedArrayBufferByteLengthGetter.call(value)
         return true
-      case "[object Map]": Object.getOwnPropertyDescriptor(Map.prototype, "size")!.get!.call(value); return true
-      case "[object Set]": Object.getOwnPropertyDescriptor(Set.prototype, "size")!.get!.call(value); return true
+      case "[object Map]": mapSizeGetter.call(value); return true
+      case "[object Set]": setSizeGetter.call(value); return true
       case "[object Number]": Number.prototype.valueOf.call(value); return true
       case "[object String]": String.prototype.valueOf.call(value); return true
       case "[object Boolean]": Boolean.prototype.valueOf.call(value); return true
@@ -42,20 +79,43 @@ export function isBuiltinObject(value: unknown, tag: string): boolean {
   }
 }
 
+/** Recognizes a built-in object from any realm through its internal slot. */
+export function isBuiltinObject(value: unknown, tag: string): boolean {
+  if (isUnbrandedValue(value)) return false
+  try {
+    if (Array.isArray(value)) return false
+  }
+  catch {
+    return false
+  }
+  return hasBuiltinSlot(value, tag)
+}
+
 function builtinObjectTag(value: unknown): string {
+  if (isUnbrandedValue(value)) return ""
+  try {
+    if (Array.isArray(value)) return ""
+    for (let current: unknown = Object.getPrototypeOf(value); typeof current === "object" && current !== null; current = Object.getPrototypeOf(current)) {
+      const candidate = prototypeBuiltinTags.get(current)
+      if (candidate !== undefined) return candidate && hasBuiltinSlot(value, candidate) ? candidate : ""
+    }
+  }
+  catch {
+    return ""
+  }
   for (const tag of builtinTags) {
-    if (isBuiltinObject(value, tag)) return tag
+    if (hasBuiltinSlot(value, tag)) return tag
   }
   return ""
 }
 
 function isPlainObjectPrototype(prototype: unknown): boolean {
-  if (prototype === null) return true
+  if (prototype === Object.prototype || prototype === null) return true
   try {
     const constructor = Object.getOwnPropertyDescriptor(prototype, "constructor")?.value
     return typeof constructor === "function"
       && Object.getOwnPropertyDescriptor(constructor, "prototype")?.value === prototype
-      && Function.prototype.toString.call(constructor) === Function.prototype.toString.call(Object)
+      && Function.prototype.toString.call(constructor) === objectConstructorString
   }
   catch {
     return false
@@ -143,79 +203,81 @@ export function snapshotCapabilityData(value: unknown, seen: WeakMap<object, unk
     return snapshot
   }
   const tag = builtinObjectTag(value)
-  if (tag === "[object Date]") {
-    try { return new Date(Date.prototype.getTime.call(value)) }
-    catch { return value }
-  }
-  if (tag === "[object RegExp]") {
-    try {
-      // SAFETY: The intrinsic RegExp source getter returns a string after validating the receiver.
-      const source = Object.getOwnPropertyDescriptor(RegExp.prototype, "source")!.get!.call(value) as string
-      // SAFETY: The intrinsic RegExp flags getter returns a string.
-      const flags = Object.getOwnPropertyDescriptor(RegExp.prototype, "flags")!.get!.call(value) as string
-      const snapshot = new RegExp(source, flags)
-      // SAFETY: Preserve the branded RegExp lastIndex slot verbatim, including user-assigned values outside its declared number type.
-      snapshot.lastIndex = Reflect.get(value, "lastIndex") as number
-      return snapshot
+  if (tag) {
+    if (tag === "[object Date]") {
+      try { return new Date(Date.prototype.getTime.call(value)) }
+      catch { return value }
     }
-    catch { return value }
-  }
-  if (tag === "[object URL]") {
-    try {
-      // SAFETY: The intrinsic URL href getter validates the receiver and returns a string.
-      const href = Object.getOwnPropertyDescriptor(URL.prototype, "href")!.get!.call(value) as string
-      return new URL(href)
+    if (tag === "[object RegExp]") {
+      try {
+        // SAFETY: The intrinsic RegExp source getter returns a string after validating the receiver.
+        const source = regExpSourceGetter.call(value) as string
+        // SAFETY: The intrinsic RegExp flags getter returns a string.
+        const flags = regExpFlagsGetter.call(value) as string
+        const snapshot = new RegExp(source, flags)
+        // SAFETY: Preserve the branded RegExp lastIndex slot verbatim, including user-assigned values outside its declared number type.
+        snapshot.lastIndex = Reflect.get(value, "lastIndex") as number
+        return snapshot
+      }
+      catch { return value }
     }
-    catch { return value }
-  }
-  if (tag === "[object URLSearchParams]") {
-    try { return new URLSearchParams(URLSearchParams.prototype.toString.call(value)) }
-    catch { return value }
-  }
-  if (tag === "[object ArrayBuffer]") {
-    try {
-      // SAFETY: The intrinsic ArrayBuffer byteLength getter validates the receiver and returns a number.
-      const byteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!.call(value) as number
-      const snapshot = new ArrayBuffer(byteLength)
-      new Uint8Array(snapshot).set(bufferBytes(value))
-      return snapshot
+    if (tag === "[object URL]") {
+      try {
+        // SAFETY: The intrinsic URL href getter validates the receiver and returns a string.
+        const href = urlHrefGetter.call(value) as string
+        return new URL(href)
+      }
+      catch { return value }
     }
-    catch { return value }
-  }
-  if (tag === "[object SharedArrayBuffer]" && typeof SharedArrayBuffer !== "undefined") {
-    try {
-      // SAFETY: The intrinsic SharedArrayBuffer byteLength getter validates the receiver and returns a number.
-      const byteLength = Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")!.get!.call(value) as number
-      const snapshot = new SharedArrayBuffer(byteLength)
-      new Uint8Array(snapshot).set(bufferBytes(value))
-      return snapshot
+    if (tag === "[object URLSearchParams]") {
+      try { return new URLSearchParams(URLSearchParams.prototype.toString.call(value)) }
+      catch { return value }
     }
-    catch { return value }
-  }
-  const boxed = snapshotBoxedValue(value, tag, seen)
-  if (boxed) return boxed
-  if (tag === "[object Map]") {
-    const snapshot = new Map<unknown, unknown>()
-    seen.set(value, snapshot)
-    try {
-      for (const [key, entry] of mapEntries(value)) snapshot.set(snapshotCapabilityData(key, seen), snapshotCapabilityData(entry, seen))
-      return snapshot
+    if (tag === "[object ArrayBuffer]") {
+      try {
+        // SAFETY: The intrinsic ArrayBuffer byteLength getter validates the receiver and returns a number.
+        const byteLength = arrayBufferByteLengthGetter.call(value) as number
+        const snapshot = new ArrayBuffer(byteLength)
+        new Uint8Array(snapshot).set(bufferBytes(value))
+        return snapshot
+      }
+      catch { return value }
     }
-    catch {
-      seen.delete(value)
-      return value
+    if (tag === "[object SharedArrayBuffer]" && sharedArrayBufferByteLengthGetter && typeof SharedArrayBuffer !== "undefined") {
+      try {
+        // SAFETY: The intrinsic SharedArrayBuffer byteLength getter validates the receiver and returns a number.
+        const byteLength = sharedArrayBufferByteLengthGetter.call(value) as number
+        const snapshot = new SharedArrayBuffer(byteLength)
+        new Uint8Array(snapshot).set(bufferBytes(value))
+        return snapshot
+      }
+      catch { return value }
     }
-  }
-  if (tag === "[object Set]") {
-    const snapshot = new Set<unknown>()
-    seen.set(value, snapshot)
-    try {
-      for (const entry of setEntries(value)) snapshot.add(snapshotCapabilityData(entry, seen))
-      return snapshot
+    const boxed = snapshotBoxedValue(value, tag, seen)
+    if (boxed) return boxed
+    if (tag === "[object Map]") {
+      const snapshot = new Map<unknown, unknown>()
+      seen.set(value, snapshot)
+      try {
+        for (const [key, entry] of mapEntries(value)) snapshot.set(snapshotCapabilityData(key, seen), snapshotCapabilityData(entry, seen))
+        return snapshot
+      }
+      catch {
+        seen.delete(value)
+        return value
+      }
     }
-    catch {
-      seen.delete(value)
-      return value
+    if (tag === "[object Set]") {
+      const snapshot = new Set<unknown>()
+      seen.set(value, snapshot)
+      try {
+        for (const entry of setEntries(value)) snapshot.add(snapshotCapabilityData(entry, seen))
+        return snapshot
+      }
+      catch {
+        seen.delete(value)
+        return value
+      }
     }
   }
   const prototype = Object.getPrototypeOf(value)
@@ -257,74 +319,73 @@ export function capabilityDataEqual(left: unknown, right: unknown, seen = new We
   const leftTag = builtinObjectTag(left)
   const rightTag = builtinObjectTag(right)
   if (leftTag !== rightTag) return false
-  if (leftTag === "[object Date]") {
-    try {
-      const getTime = Date.prototype.getTime
-      return Object.is(getTime.call(left), getTime.call(right))
+  if (leftTag) {
+    if (leftTag === "[object Date]") {
+      try {
+        const getTime = Date.prototype.getTime
+        return Object.is(getTime.call(left), getTime.call(right))
+      }
+      catch { return false }
     }
-    catch { return false }
-  }
-  if (leftTag === "[object RegExp]") {
-    try {
-      const source = Object.getOwnPropertyDescriptor(RegExp.prototype, "source")!.get!
-      const flags = Object.getOwnPropertyDescriptor(RegExp.prototype, "flags")!.get!
-      return source.call(left) === source.call(right) && flags.call(left) === flags.call(right) && Object.is(Reflect.get(left, "lastIndex"), Reflect.get(right, "lastIndex"))
+    if (leftTag === "[object RegExp]") {
+      try {
+        return regExpSourceGetter.call(left) === regExpSourceGetter.call(right)
+          && regExpFlagsGetter.call(left) === regExpFlagsGetter.call(right)
+          && Object.is(Reflect.get(left, "lastIndex"), Reflect.get(right, "lastIndex"))
+      }
+      catch { return false }
     }
-    catch { return false }
-  }
-  if (leftTag === "[object URL]") {
-    try {
-      const href = Object.getOwnPropertyDescriptor(URL.prototype, "href")!.get!
-      return href.call(left) === href.call(right)
+    if (leftTag === "[object URL]") {
+      try {
+        return urlHrefGetter.call(left) === urlHrefGetter.call(right)
+      }
+      catch { return false }
     }
-    catch { return false }
-  }
-  if (leftTag === "[object URLSearchParams]") {
-    try { return URLSearchParams.prototype.toString.call(left) === URLSearchParams.prototype.toString.call(right) }
-    catch { return false }
-  }
-  if (leftTag === "[object ArrayBuffer]" || leftTag === "[object SharedArrayBuffer]") {
-    try {
-      const byteLengthGetter = leftTag === "[object ArrayBuffer]"
-        ? Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!
-        : Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")!.get!
-      byteLengthGetter.call(left)
-      byteLengthGetter.call(right)
-      return equalBytes(bufferBytes(left), bufferBytes(right))
+    if (leftTag === "[object URLSearchParams]") {
+      try { return URLSearchParams.prototype.toString.call(left) === URLSearchParams.prototype.toString.call(right) }
+      catch { return false }
     }
-    catch { return false }
-  }
-  if (leftTag === "[object Map]") {
-    try {
-      const size = Object.getOwnPropertyDescriptor(Map.prototype, "size")!.get!
-      if (size.call(left) !== size.call(right)) return false
-      const leftEntries = [...mapEntries(left)]
-      const rightEntries = [...mapEntries(right)]
-      return leftEntries.every(([key, value], index) => capabilityDataEqual(key, rightEntries[index]?.[0], seen) && capabilityDataEqual(value, rightEntries[index]?.[1], seen))
+    if (leftTag === "[object ArrayBuffer]" || leftTag === "[object SharedArrayBuffer]") {
+      try {
+        const byteLengthGetter = leftTag === "[object ArrayBuffer]"
+          ? arrayBufferByteLengthGetter
+          : sharedArrayBufferByteLengthGetter!
+        byteLengthGetter.call(left)
+        byteLengthGetter.call(right)
+        return equalBytes(bufferBytes(left), bufferBytes(right))
+      }
+      catch { return false }
     }
-    catch { return false }
-  }
-  if (leftTag === "[object Set]") {
-    try {
-      const size = Object.getOwnPropertyDescriptor(Set.prototype, "size")!.get!
-      if (size.call(left) !== size.call(right)) return false
-      const rightEntries = [...setEntries(right)]
-      return [...setEntries(left)].every((value, index) => capabilityDataEqual(value, rightEntries[index], seen))
+    if (leftTag === "[object Map]") {
+      try {
+        if (mapSizeGetter.call(left) !== mapSizeGetter.call(right)) return false
+        const leftEntries = [...mapEntries(left)]
+        const rightEntries = [...mapEntries(right)]
+        return leftEntries.every(([key, value], index) => capabilityDataEqual(key, rightEntries[index]?.[0], seen) && capabilityDataEqual(value, rightEntries[index]?.[1], seen))
+      }
+      catch { return false }
     }
-    catch { return false }
-  }
-  if (["[object Number]", "[object String]", "[object Boolean]", "[object BigInt]", "[object Symbol]"].includes(leftTag)) {
-    try {
-      // SAFETY: Each selected intrinsic valueOf validates its receiver and returns the corresponding primitive; comparison only needs unknown.
-      const valueOf = (leftTag === "[object Number]" ? Number.prototype.valueOf
-        : leftTag === "[object String]" ? String.prototype.valueOf
-          : leftTag === "[object Boolean]" ? Boolean.prototype.valueOf
-            : leftTag === "[object BigInt]" ? BigInt.prototype.valueOf
-              : Symbol.prototype.valueOf) as (this: unknown) => unknown
-      if (!Object.is(valueOf.call(left), valueOf.call(right))) return false
+    if (leftTag === "[object Set]") {
+      try {
+        if (setSizeGetter.call(left) !== setSizeGetter.call(right)) return false
+        const rightEntries = [...setEntries(right)]
+        return [...setEntries(left)].every((value, index) => capabilityDataEqual(value, rightEntries[index], seen))
+      }
+      catch { return false }
     }
-    catch { return false }
-    return compareCapabilityProperties(left, right, seen)
+    if (leftTag === "[object Number]" || leftTag === "[object String]" || leftTag === "[object Boolean]" || leftTag === "[object BigInt]" || leftTag === "[object Symbol]") {
+      try {
+        // SAFETY: Each selected intrinsic valueOf validates its receiver and returns the corresponding primitive; comparison only needs unknown.
+        const valueOf = (leftTag === "[object Number]" ? Number.prototype.valueOf
+          : leftTag === "[object String]" ? String.prototype.valueOf
+            : leftTag === "[object Boolean]" ? Boolean.prototype.valueOf
+              : leftTag === "[object BigInt]" ? BigInt.prototype.valueOf
+                : Symbol.prototype.valueOf) as (this: unknown) => unknown
+        if (!Object.is(valueOf.call(left), valueOf.call(right))) return false
+      }
+      catch { return false }
+      return compareCapabilityProperties(left, right, seen)
+    }
   }
   const leftPrototype = Object.getPrototypeOf(left)
   const rightPrototype = Object.getPrototypeOf(right)

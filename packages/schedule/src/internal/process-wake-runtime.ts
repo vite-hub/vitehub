@@ -1,6 +1,6 @@
 import { parseDuration } from "@vite-hub/runtime"
 
-import { isScheduleDue } from "../runtime/due.ts"
+import { isScheduleDue, scheduleOccurrencesBetween } from "../runtime/due.ts"
 import { scheduleErrorDiagnostics } from "../error-diagnostics.ts"
 
 import type { ScheduleCronRecord } from "../runtime/due.ts"
@@ -20,6 +20,8 @@ export interface ProcessScheduleWake {
 export interface ProcessWakeContext {
   /** Newest cron-triggered run time, or `undefined` when none exists. */
   latestScheduledAt?(scheduleId: string): Promise<Date | undefined>
+  /** Newest cron-triggered run times for several schedules, in input order. */
+  latestScheduledAtBatch?(scheduleIds: readonly string[]): Promise<readonly (Date | undefined)[]>
   /** Occurrences held by another process or awaiting a lease-store retry. */
   retries?(): readonly ProcessScheduleWake[]
   reportError(error: unknown): void
@@ -140,20 +142,21 @@ export function createProcessWakeDriver(options: ProcessWakeDriverOptions, conte
   }
 
   function dueOccurrences(entries: Iterable<ProcessScheduleEntry>, first: number, last: number): ProcessScheduleWake[] {
+    const firstMinute = Math.ceil(first / minuteMs) * minuteMs
+    const lastMinute = Math.floor(last / minuteMs) * minuteMs
+    if (firstMinute > lastMinute) return []
+    const endMs = lastMinute + minuteMs
     const due: ProcessScheduleWake[] = []
     for (const schedule of entries) {
-      for (let minute = Math.ceil(first / minuteMs) * minuteMs; minute <= last; minute += minuteMs) {
-        const scheduledAt = new Date(minute)
-        let isDue: boolean
-        try {
-          isDue = isScheduleDue(schedule, scheduledAt)
-        }
-        catch (error) {
-          reportError(error)
-          break
-        }
-        if (isDue) due.push({ scheduleId: schedule.id, scheduledAt })
+      let occurrences: Date[]
+      try {
+        occurrences = scheduleOccurrencesBetween(schedule, firstMinute, endMs)
       }
+      catch (error) {
+        reportError(error)
+        continue
+      }
+      for (const scheduledAt of occurrences) due.push({ scheduleId: schedule.id, scheduledAt })
     }
     return due.sort(byScheduledAt)
   }
@@ -190,21 +193,41 @@ export function createProcessWakeDriver(options: ProcessWakeDriverOptions, conte
     enqueue(dueOccurrences(schedules.values(), first, currentMinute), currentMinute, context.retries?.() ?? [])
   }
 
-  async function catchUp(entries: readonly ProcessScheduleEntry[]): Promise<void> {
-    if (!context.latestScheduledAt || catchUpMs <= 0) return
-    const currentMinute = floorUTCMinute(now())
-    const due: ProcessScheduleWake[] = []
-    for (const schedule of entries) {
-      let latest: Date | undefined
+  async function resolveLatestScheduledAt(entries: readonly ProcessScheduleEntry[]): Promise<readonly (Date | undefined)[]> {
+    if (context.latestScheduledAtBatch) {
       try {
-        latest = await context.latestScheduledAt(schedule.id)
+        return await context.latestScheduledAtBatch(entries.map(entry => entry.id))
       }
       catch (error) {
         reportError(error)
       }
+    }
+    if (!context.latestScheduledAt) return []
+    const results: Array<Date | undefined> = []
+    for (let offset = 0; offset < entries.length; offset += 16) {
+      results.push(...await Promise.all(entries.slice(offset, offset + 16).map(async (schedule) => {
+        try {
+          return await context.latestScheduledAt!(schedule.id)
+        }
+        catch (error) {
+          reportError(error)
+          return undefined
+        }
+      })))
+    }
+    return results
+  }
+
+  async function catchUp(entries: readonly ProcessScheduleEntry[]): Promise<void> {
+    if ((!context.latestScheduledAt && !context.latestScheduledAtBatch) || catchUpMs <= 0 || entries.length === 0) return
+    const currentMinute = floorUTCMinute(now())
+    const latestTimes = await resolveLatestScheduledAt(entries)
+    const due: ProcessScheduleWake[] = []
+    for (let index = 0; index < entries.length; index++) {
+      const latest = latestTimes[index]
       if (!latest) continue
       const first = Math.max(floorUTCMinute(latest) + minuteMs, currentMinute - catchUpMs)
-      due.push(...dueOccurrences([schedule], first, currentMinute - minuteMs))
+      due.push(...dueOccurrences([entries[index]!], first, currentMinute - minuteMs))
     }
     enqueue(due.sort(byScheduledAt), currentMinute)
   }

@@ -187,19 +187,31 @@ function peopleOf(runtime: CommentsRuntime, reader: CommentsUser | null, gate?: 
   }
 }
 
+const suggestionConcurrency = 5
+
 /** People that `@` suggests to `user`, without the ones that may not be mentioned in the thread. */
-export async function suggest(runtime: CommentsRuntime, input: { query: string, limit: number, user: CommentsUser | null, thread?: CommentThread, subject?: CommentSubject, gate?: CommentsPolicyGate, console?: boolean }): Promise<CommentUser[]> {
+export async function suggest(runtime: CommentsRuntime, input: { query: string, limit: number, signal?: AbortSignal, user: CommentsUser | null, thread?: CommentThread, subject?: CommentSubject, gate?: CommentsPolicyGate, console?: boolean }): Promise<CommentUser[]> {
+  if (input.signal?.aborted) return []
   const subject = input.subject ?? input.thread?.subject
   const context = { user: input.user, ...(input.thread ? { thread: input.thread } : {}), ...(subject ? { subject } : {}) }
   const found = await peopleOf(runtime, input.user, input.gate, input.console).search(input.query, input.limit * 2, context)
   const needle = foldName(input.query.trim())
   const people: CommentUser[] = []
+  const batch: CommentUser[] = []
+  async function checkBatch() {
+    const allowed = await Promise.all(batch.map(person => !input.signal?.aborted && mayMention(runtime, input.user, person, input)))
+    for (const [index, person] of batch.entries()) if (allowed[index]) people.push(personOf(person))
+    batch.length = 0
+  }
   for (const person of found) {
+    if (input.signal?.aborted) return []
     if (people.length >= input.limit) break
     if (isGuestId(person.id) || (needle && !foldName(person.name ?? person.id).includes(needle) && !foldName(person.username ?? "").includes(needle))) continue
-    if (await mayMention(runtime, input.user, person, input)) people.push(personOf(person))
+    batch.push(person)
+    if (batch.length >= Math.min(suggestionConcurrency, input.limit - people.length)) await checkBatch()
   }
-  return people
+  if (batch.length) await checkBatch()
+  return input.signal?.aborted ? [] : people
 }
 
 /** The people that the messages of `threads` mention, so a UI can show their names. */

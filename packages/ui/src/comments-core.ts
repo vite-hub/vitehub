@@ -8,6 +8,7 @@ export * from "./internal/comment-layer-core.ts";
 export * from "./internal/comment-mentions.ts";
 export * from "./internal/comment-panel-core.ts";
 export * from "./internal/comment-parts-core.ts";
+export { resolveCommentPinSpots } from "./internal/comment-pin-layout.ts";
 export * from "./internal/comment-thread-core.ts";
 export * from "./internal/comments-core.ts";
 export * from "./internal/drawn-icon.ts";

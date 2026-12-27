@@ -441,4 +441,33 @@ describe("user subscriptions", () => {
     expect(() => configureUserSubscriptions({ events: ["workflow.failed"], trustedHosts: [host], authorize: () => true })).toThrow(expect.objectContaining({ code: "WEBHOOKS_SUBSCRIPTIONS_CONFIG_INVALID" }))
     expect(() => configureUserSubscriptions({ events: ["comments.comment"], trustedHosts: ["https://x.example"], authorize: () => true })).toThrow(expect.objectContaining({ code: "WEBHOOKS_SUBSCRIPTIONS_CONFIG_INVALID" }))
   })
+
+  it("cancels delivery when a subscription is disabled or rotated during authorization (TOCTOU)", async () => {
+    const disabled = await activate()
+    allowed = async (access) => {
+      if (access.phase === "send") {
+        await client.execute({ sql: "UPDATE vitehub_webhook_endpoints SET disabled_at = ?, disabled_by = ? WHERE id = ?", args: [Date.now(), "admin", disabled.id] })
+      }
+      return true
+    }
+    posts = []
+    await emit(comment("/guide", "evt_toctou_disable"))
+    expect(posts).toHaveLength(0)
+    const [disabledDelivery] = (await client.execute({ sql: "SELECT state, last_error FROM vitehub_webhook_deliveries WHERE webhook = ?", args: [`@${disabled.id}`] })).rows
+    expect(disabledDelivery).toMatchObject({ state: "cancelled", last_error: expect.stringContaining("changed during authorization") })
+
+    allowed = () => true
+    const rotated = await activate(tom)
+    allowed = async (access) => {
+      if (access.phase === "send") {
+        await client.execute({ sql: "UPDATE vitehub_webhook_endpoints SET sealed = ? WHERE id = ?", args: ["rotated-sealed-value", rotated.id] })
+      }
+      return true
+    }
+    posts = []
+    await emit(comment("/guide", "evt_toctou_rotate"))
+    expect(posts).toHaveLength(0)
+    const [rotatedDelivery] = (await client.execute({ sql: "SELECT state, last_error FROM vitehub_webhook_deliveries WHERE webhook = ?", args: [`@${rotated.id}`] })).rows
+    expect(rotatedDelivery).toMatchObject({ state: "cancelled", last_error: expect.stringContaining("changed during authorization") })
+  })
 })

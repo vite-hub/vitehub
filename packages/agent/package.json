@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/agent",
-  "version": "0.17.1",
+  "version": "0.18.0",
   "description": "Agent DX layer and Vite integration for ViteHub.",
   "keywords": [
     "agent",
@@ -139,6 +139,11 @@
       "types": "./dist/invocations/drizzle.d.ts",
       "import": "./dist/invocations/drizzle.js",
       "default": "./dist/invocations/drizzle.js"
+    },
+    "./invocations/install": {
+      "types": "./dist/invocations/install.d.ts",
+      "import": "./dist/invocations/install.js",
+      "default": "./dist/invocations/install.js"
     },
     "./invocations/postgres": {
       "types": "./dist/invocations/postgres.d.ts",

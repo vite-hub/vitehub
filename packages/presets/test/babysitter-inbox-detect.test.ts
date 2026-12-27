@@ -61,13 +61,41 @@ describe("GitHub inbox change detection", () => {
       await f.inbox.seed(repository, pr(Number(item.number)))
       await f.inbox.setMeta(`change-fingerprint:${repository}:${item.number}`, openPullRequestFingerprint(item))
     }
+    const batch = vi.spyOn(f.inbox, "metaByKeys")
     const summaries = vi.spyOn(f.inbox, "summary")
     const meta = vi.spyOn(f.inbox, "meta")
     const get = vi.spyOn(f.inbox, "get")
     await detectChangedPullRequests(f.inbox, () => f.graphql, [repository], f.clock() + 61_000)
     expect(get).not.toHaveBeenCalled()
     expect(summaries).not.toHaveBeenCalled()
-    expect(meta.mock.calls.filter(([key]) => key.startsWith("snapshot-changed:"))).toHaveLength(0)
+    expect(batch).toHaveBeenCalledExactlyOnceWith(prs.map(item => `change-fingerprint:${repository}:${item.number}`))
+    expect(meta.mock.calls).toEqual([["change-detect-next"]])
+  })
+
+  it("retries a dropped fingerprint read next cycle without marking unchanged PRs", async () => {
+    const f = setup(() => [node(7), node(8)])
+    await f.inbox.seed(repository, pr(7))
+    await f.inbox.seed(repository, pr(8))
+    await f.inbox.setMeta(`change-fingerprint:${repository}:7`, openPullRequestFingerprint(node(7)))
+    const error = new Error("storage disconnected")
+    vi.spyOn(f.inbox, "metaByKeys").mockRejectedValueOnce(error)
+    const onError = vi.fn()
+    await detectChangedPullRequests(f.inbox, () => f.graphql, [repository], f.clock(), true, onError)
+    expect(onError).toHaveBeenCalledWith(repository, error)
+    expect(await f.inbox.metaEntries("snapshot-changed:")).toEqual([])
+    expect(await f.tick()).toBe(1)
+    expect(f.read).toHaveBeenCalledWith(`repos/${repository}/pulls/8`, ".", f.signal)
+  })
+
+  it("stops before seeding when cancelled during the fingerprint read", async () => {
+    const f = setup(() => [node(7)])
+    const controller = new AbortController()
+    vi.spyOn(f.inbox, "metaByKeys").mockImplementationOnce(async () => {
+      controller.abort()
+      return new Map()
+    })
+    await expect(detectChangedPullRequests(f.inbox, () => f.graphql, [repository], f.clock(), true, undefined, controller.signal)).rejects.toThrow()
+    expect(await f.inbox.get(repository, 7)).toBeUndefined()
   })
 
   it("keeps a PR tracked when it is inserted during the scan", async () => {

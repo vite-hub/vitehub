@@ -87,4 +87,22 @@ describe("resolveServerEnv reuse", () => {
 
     expect(resolveServerEnv<{ settings: { tags: string[] } }>(values, cloudflareRequest({})).settings).toEqual({ tags: ["first"] })
   })
+
+  it("reuses primitive SecretEnv values even when the registry includes a structured list", () => {
+    const values = createRuntimeRegistry({
+      token: env({ secret: true, default: "secret", source: env.source("CACHE_MIXED_TOKEN") }),
+      tags: env.list({ default: ["alpha", "beta"], source: env.source("CACHE_MIXED_TAGS") }),
+    })
+    const event = cloudflareRequest({ CACHE_MIXED_TOKEN: "live-token", CACHE_MIXED_TAGS: "one,two" })
+    const first = resolveServerEnv<{ token: SecretEnv, tags: string[] }>(values, event)
+    first.tags.push("mutated")
+    const second = resolveServerEnv<{ token: SecretEnv, tags: string[] }>(values, event)
+
+    expect(second.token).toBe(first.token)
+    expect(second.tags).toEqual(["one", "two"])
+
+    const changed = resolveServerEnv<{ token: SecretEnv, tags: string[] }>(values, cloudflareRequest({ CACHE_MIXED_TOKEN: "live-token", CACHE_MIXED_TAGS: "one,two,three" }))
+    expect(changed.token).not.toBe(first.token)
+    expect(changed.tags).toEqual(["one", "two", "three"])
+  })
 })

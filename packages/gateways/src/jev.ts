@@ -2,11 +2,13 @@ import { gatewayDiagnostics } from "./diagnostics.ts"
 
 import type { AskAnswers, AskChoiceCriteria, AskChoiceQuestion, AskEntry, AskQuestion, AskQuestions } from "./ask.ts"
 import type { AiGatewayAskError, AiGatewayAskResult, AiGatewayUsage } from "./types.ts"
-import type { IfQuestion, Question as JevQuestion, Questions as JevQuestions, SwitchQuestion } from "advocaat"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isObject } from "@vite-hub/internal/object"
 
 type Advocaat = typeof import("advocaat")
-type AdvocaatQuestion = JevQuestion | IfQuestion | SwitchQuestion
+type JevQuestion = import("advocaat").Question
+type JevQuestions = import("advocaat").Questions
+type AdvocaatQuestion = JevQuestion | import("advocaat").IfQuestion | import("advocaat").SwitchQuestion
 type AdvocaatEntry = Parameters<Advocaat["ask"]>[0]
 
 /** One trace event of a Jev request. ViteHub Agents record these in the Invocation trace. */
@@ -26,16 +28,22 @@ export interface JevRequestContext {
   route: () => Promise<JevRoute>
 }
 
-async function loadAdvocaat(): Promise<Advocaat> {
-  try {
-    return await import("advocaat")
-  }
-  catch (error) {
-    throw gatewayDiagnostics.GATEWAYS_R0006({
-      message: "[vitehub] TypeSafe Jev requests require the advocaat package. Install it with: pnpm add advocaat",
-      cause: error,
+const textEncoder = new TextEncoder()
+const jevBatchConcurrency = 5
+const jevObserveConcurrency = 16
+let advocaatPromise: Promise<Advocaat> | undefined
+
+function loadAdvocaat(): Promise<Advocaat> {
+  if (!advocaatPromise) {
+    advocaatPromise = import("advocaat").catch((error) => {
+      advocaatPromise = undefined
+      throw gatewayDiagnostics.GATEWAYS_R0006({
+        message: "[vitehub] TypeSafe Jev requests require the advocaat package. Install it with: pnpm add advocaat",
+        cause: error,
+      })
     })
   }
+  return advocaatPromise
 }
 
 /**
@@ -66,6 +74,10 @@ export function cloudflareJevBaseURL(gateway: { accountId: string, gatewayId: st
 }
 
 function toEntry(value: unknown): AdvocaatEntry {
+  if (typeof value === "string") return value
+  if (value === null || value === undefined || typeof value === "function" || typeof value === "symbol") return null
+  if (typeof value === "boolean") return value ? "true" : "false"
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : null
   const serialized = JSON.stringify(value)
   const parsed: AskEntry = serialized === undefined ? null : JSON.parse(serialized)
   return typeof parsed === "number" || typeof parsed === "boolean" ? String(parsed) : parsed
@@ -130,10 +142,10 @@ async function requestJev(
   advocaat: Advocaat,
   state: AdvocaatEntry,
   batch: Record<string, AdvocaatQuestion>,
+  wire: JevQuestions,
   options: JevRoute & { signal?: AbortSignal },
 ): Promise<JevResponse> {
   const { apiKey, baseURL, fetch, headers, protocol, signal } = options
-  const wire: JevQuestions = Object.fromEntries(Object.entries(batch).map(([name, question]) => [name, toJevQuestion(question)]))
   const client = { ...(apiKey ? { apiKey } : {}), ...(baseURL ? { baseURL } : {}), ...(fetch ? { fetch } : {}), ...(options.model ? { model: options.model } : {}), provider: protocol }
   const result = await advocaat.typesafe(client).systemOne({ questions: wire, state }, { ...(headers ? { headers } : {}), signal })
   const answers: Record<string, unknown> = Object.create(null)
@@ -186,12 +198,13 @@ async function requestJevWithRetry(
   advocaat: Advocaat,
   state: AdvocaatEntry,
   batch: Record<string, AdvocaatQuestion>,
+  wire: JevQuestions,
   options: JevRoute & { signal?: AbortSignal },
 ): Promise<[error: Extract<AiGatewayAskError, { status: number }>, response: undefined] | [error: undefined, response: JevResponse]> {
   const provider = options.label
   for (let attempt = 0; ; attempt++) {
     try {
-      return [undefined, await requestJev(advocaat, state, batch, options)]
+      return [undefined, await requestJev(advocaat, state, batch, wire, options)]
     }
     catch (error) {
       if (options.signal?.aborted) throw error
@@ -235,6 +248,12 @@ function jevAnswerValue(answer: unknown): unknown {
   return undefined
 }
 
+function isErrorValue(value: unknown): value is Error {
+  const nativeIsError: unknown = Reflect.get(Error, "isError")
+  if (typeof nativeIsError === "function") return Boolean(nativeIsError(value))
+  return isObject(value) && typeof value.name === "string" && typeof value.message === "string"
+}
+
 async function observeJevBatch(
   observe: JevRequestContext["observe"],
   options: { model?: string, provider: string },
@@ -271,13 +290,11 @@ async function observeJevBatch(
     "vitehub.activity.kind": "tool",
   })
   if (observe) {
-    for (const name of names) {
-      await emit({
-        attributes: { ...questionAttributes(name), "tool.hasInput": true, "tool.input": batch[name] },
-        name: "agent.tool.start",
-        type: "run",
-      })
-    }
+    await mapWithLimit(names, jevObserveConcurrency, name => emit({
+      attributes: { ...questionAttributes(name), "tool.hasInput": true, "tool.input": Object.hasOwn(batch, name) ? batch[name] : undefined },
+      name: "agent.tool.start",
+      type: "run",
+    }))
   }
   return {
     async answered(name: string, answer: unknown, model: string | undefined) {
@@ -306,23 +323,25 @@ async function observeJevBatch(
       const message = error instanceof Error ? error.message : String(error)
       const status = isObject(error) && Number.isInteger(error.providerStatus) ? error.providerStatus : errorStatus(error)
       const requestId = errorRequestId(error)
+      const unsettled: string[] = []
       for (const name of names) {
         if (settled.has(name)) continue
         settled.add(name)
-        await emit({
-          attributes: {
-            ...questionAttributes(name),
-            "error.message": message,
-            ...(error instanceof Error ? { "error.name": error.name } : {}),
-            ...(status !== undefined ? { "error.status": status } : {}),
-            ...(requestId ? { "error.requestId": requestId } : {}),
-            "tool.durationMs": Date.now() - startedAt,
-            "tool.error": message,
-          },
-          name: "agent.tool.error",
-          type: "error",
-        })
+        unsettled.push(name)
       }
+      await mapWithLimit(unsettled, jevObserveConcurrency, name => emit({
+        attributes: {
+          ...questionAttributes(name),
+          "error.message": message,
+          ...(isErrorValue(error) ? { "error.name": error.name } : {}),
+          ...(status !== undefined ? { "error.status": status } : {}),
+          ...(requestId ? { "error.requestId": requestId } : {}),
+          "tool.durationMs": Date.now() - startedAt,
+          "tool.error": message,
+        },
+        name: "agent.tool.error",
+        type: "error",
+      }))
     },
     async usage(response: JevResponse) {
       if (!observe || !response.usage) return
@@ -354,94 +373,379 @@ function toAdvocaatQuestion(name: string, question: AskQuestion): AdvocaatQuesti
       return { criteria: question.criteria ? Object.fromEntries(Object.entries(question.criteria).map(([key, value]) => [key, toEntry(value)])) : undefined, instructions, type: "noul" }
     case "choice":
     case "switch":
-      return { ...question, instructions, criteria: Object.fromEntries(Object.entries(question.criteria).map(([key, value]) => [key, toEntry(value)])) }
+      return { type: question.type, instructions, criteria: Object.fromEntries(Object.entries(question.criteria).map(([key, value]) => [key, toEntry(value)])) }
     case "score": {
       const [first, second, ...rest] = question.criteria
-      return { ...question, instructions, criteria: [toEntry(first), toEntry(second), ...rest.map(toEntry)] }
+      return { type: question.type, instructions, criteria: [toEntry(first), toEntry(second), ...rest.map(toEntry)] }
     }
     case "if":
-      return question
+      return { instructions: question.instructions, threshold: question.threshold, type: "if" }
   }
   throw invalidQuestion(name)
 }
 
 function jevInputSize(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value)).byteLength
+  return textEncoder.encode(JSON.stringify(value)).byteLength
 }
 
-function jevQuestionBatches(state: AdvocaatEntry, wire: Record<string, AdvocaatQuestion>): Record<string, AdvocaatQuestion>[] {
+interface PreparedQuestion {
+  readonly advocaat: AdvocaatQuestion
+  readonly name: string
+  readonly original: AskQuestion
+  readonly size: number
+  readonly wire: JevQuestion
+}
+
+interface JevBatch {
+  batch: Record<string, AdvocaatQuestion>
+  items: PreparedQuestion[]
+  wire: JevQuestions
+}
+
+interface CachedQuestionSnapshot {
+  readonly criteriaEntries?: readonly (readonly [string, unknown])[]
+  readonly criteriaIsArray?: boolean
+  readonly criteriaRef?: unknown
+  readonly instructions: unknown
+  readonly name: string
+  readonly question: AskQuestion
+  readonly threshold?: number
+  readonly type: AskQuestion["type"]
+}
+
+interface CachedPreparedQuestions {
+  readonly frozen: boolean
+  readonly prepared: readonly PreparedQuestion[]
+  readonly snapshots: readonly CachedQuestionSnapshot[]
+}
+
+const preparedQuestionsCache = new WeakMap<AskQuestions, CachedPreparedQuestions>()
+
+function hasOnlyDataProperties(value: object): boolean {
+  const prototype = Object.getPrototypeOf(value)
+  if (prototype !== null && prototype !== Object.prototype && prototype !== Array.prototype) return false
+  return Object.values(Object.getOwnPropertyDescriptors(value)).every(descriptor => "value" in descriptor)
+}
+
+function isImmutableValue(value: unknown, depth = 0): boolean {
+  if (typeof value !== "object" || value === null) return true
+  if (depth > 8 || !Object.isFrozen(value) || !hasOnlyDataProperties(value)) return false
+  if (Array.isArray(value)) return value.every(item => isImmutableValue(item, depth + 1))
+  for (const key in value) {
+    if (Object.hasOwn(value, key) && !isImmutableValue(Reflect.get(value, key), depth + 1)) return false
+  }
+  return true
+}
+
+function freezeDeep<T>(value: T): T {
+  if (typeof value !== "object" || value === null || Object.isFrozen(value)) return value
+  Object.freeze(value)
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index++) freezeDeep(value[index])
+  }
+  else {
+    for (const key in value) {
+      if (Object.hasOwn(value, key)) freezeDeep(Reflect.get(value, key))
+    }
+  }
+  return value
+}
+
+function snapshotQuestion(name: string, question: AskQuestion): { cacheable: boolean, frozen: boolean, snapshot: CachedQuestionSnapshot } {
+  const instructionsImmutable = isImmutableValue(question.instructions)
+  if (!instructionsImmutable) {
+    return {
+      cacheable: false,
+      frozen: false,
+      snapshot: { instructions: question.instructions, name, question, type: question.type },
+    }
+  }
+  if (question.type === "if") {
+    return {
+      cacheable: true,
+      frozen: Object.isFrozen(question),
+      snapshot: { instructions: question.instructions, name, question, threshold: question.threshold, type: "if" },
+    }
+  }
+  const criteria = question.criteria
+  if (criteria === undefined || criteria === null) {
+    return {
+      cacheable: true,
+      frozen: Object.isFrozen(question),
+      snapshot: { criteriaRef: criteria, instructions: question.instructions, name, question, type: question.type },
+    }
+  }
+  const criteriaIsArray = Array.isArray(criteria)
+  const criteriaEntries: [string, unknown][] = []
+  if (criteriaIsArray) {
+    for (let index = 0; index < criteria.length; index++) {
+      const value = criteria[index]
+      if (!isImmutableValue(value)) {
+        return {
+          cacheable: false,
+          frozen: false,
+          snapshot: { instructions: question.instructions, name, question, type: question.type },
+        }
+      }
+      criteriaEntries.push([String(index), value])
+    }
+  }
+  else {
+    for (const [key, value] of Object.entries(criteria)) {
+      if (!isImmutableValue(value)) {
+        return {
+          cacheable: false,
+          frozen: false,
+          snapshot: { instructions: question.instructions, name, question, type: question.type },
+        }
+      }
+      criteriaEntries.push([key, value])
+    }
+  }
+  return {
+    cacheable: true,
+    frozen: Object.isFrozen(question) && Object.isFrozen(criteria),
+    snapshot: {
+      criteriaEntries,
+      criteriaIsArray,
+      criteriaRef: criteria,
+      instructions: question.instructions,
+      name,
+      question,
+      type: question.type,
+    },
+  }
+}
+
+function matchesPreparedCache(questions: AskQuestions, cached: CachedPreparedQuestions): boolean {
+  if (cached.frozen) return true
+  const { snapshots } = cached
+  const names = Object.keys(questions)
+  if (names.length !== snapshots.length) return false
+  for (let index = 0; index < snapshots.length; index++) {
+    const snap = snapshots[index]!
+    if (names[index] !== snap.name) return false
+    const question = questions[snap.name]
+    if (question !== snap.question) return false
+    if (question.type !== snap.type || !Object.is(question.instructions, snap.instructions)) return false
+    if (question.type === "if") {
+      if (!Object.is(question.threshold, snap.threshold)) return false
+      continue
+    }
+    const criteria = question.criteria
+    if (criteria !== snap.criteriaRef) return false
+    const entries = snap.criteriaEntries
+    if (!entries) continue
+    if (snap.criteriaIsArray) {
+      if (!Array.isArray(criteria) || criteria.length !== entries.length) return false
+      for (let entryIndex = 0; entryIndex < entries.length; entryIndex++) {
+        if (!Object.is(criteria[entryIndex], entries[entryIndex]![1])) return false
+      }
+    }
+    else {
+      if (!isObject(criteria) || Array.isArray(criteria)) return false
+      const keys = Object.keys(criteria)
+      if (keys.length !== entries.length) return false
+      for (let entryIndex = 0; entryIndex < entries.length; entryIndex++) {
+        const [key, value] = entries[entryIndex]!
+        if (keys[entryIndex] !== key || !Object.is(Reflect.get(criteria, key), value)) return false
+      }
+    }
+  }
+  return true
+}
+
+export function prepareJevQuestions(questions: AskQuestions): readonly PreparedQuestion[] {
+  const cached = preparedQuestionsCache.get(questions)
+  if (cached && matchesPreparedCache(questions, cached)) return cached.prepared
+  const prepared: PreparedQuestion[] = []
+  const snapshots: CachedQuestionSnapshot[] = []
+  let cacheable = hasOnlyDataProperties(questions)
+  let frozen = Object.isFrozen(questions)
+  for (const [name, question] of Object.entries(questions)) {
+    if (!isObject(question)) throw invalidQuestion(name)
+    const advocaat = freezeDeep(toAdvocaatQuestion(name, question))
+    const wire = freezeDeep(toJevQuestion(advocaat))
+    prepared.push(Object.freeze({
+      advocaat,
+      name,
+      original: question,
+      size: jevInputSize({ [name]: advocaat }) + 128,
+      wire,
+    }))
+    if (cacheable) {
+      const inspected = snapshotQuestion(name, question)
+      cacheable = inspected.cacheable && hasOnlyDataProperties(question)
+        && (question.type === "if" || !question.criteria || hasOnlyDataProperties(question.criteria))
+      frozen &&= inspected.frozen
+      if (cacheable) snapshots.push(inspected.snapshot)
+    }
+  }
+  const frozenPrepared = Object.freeze(prepared)
+  if (cacheable) {
+    preparedQuestionsCache.set(questions, { frozen, prepared: frozenPrepared, snapshots })
+  }
+  else {
+    preparedQuestionsCache.delete(questions)
+  }
+  return frozenPrepared
+}
+
+function jevQuestionBatches(state: AdvocaatEntry, prepared: readonly PreparedQuestion[]): JevBatch[] {
   const sharedSize = jevInputSize(state) + 2048
   const maxRequestSize = 60_000
   const maxQuestionSize = 30_000
   if (sharedSize >= maxQuestionSize) throw gatewayDiagnostics.GATEWAYS_JEV_INPUT_TOO_LARGE({})
-  const batches: Record<string, AdvocaatQuestion>[] = []
+  const batches: JevBatch[] = []
   let batch: Record<string, AdvocaatQuestion> = Object.create(null)
+  let wire: JevQuestions = Object.create(null)
+  let items: PreparedQuestion[] = []
   let size = sharedSize
-  for (const [name, question] of Object.entries(wire)) {
-    const questionSize = jevInputSize({ [name]: question }) + 128
-    if (sharedSize + questionSize > maxQuestionSize) throw gatewayDiagnostics.GATEWAYS_JEV_INPUT_TOO_LARGE({ question: name })
-    if (size + questionSize > maxRequestSize && Object.keys(batch).length) {
-      batches.push(batch)
+  for (let index = 0; index < prepared.length; index++) {
+    const item = prepared[index]!
+    if (sharedSize + item.size > maxQuestionSize) throw gatewayDiagnostics.GATEWAYS_JEV_INPUT_TOO_LARGE({ question: item.name })
+    if (size + item.size > maxRequestSize && items.length) {
+      batches.push({ batch, items, wire })
       batch = Object.create(null)
+      wire = Object.create(null)
+      items = []
       size = sharedSize
     }
-    batch[name] = question
-    size += questionSize
+    batch[item.name] = item.advocaat
+    wire[item.name] = item.wire
+    items.push(item)
+    size += item.size
   }
-  if (Object.keys(batch).length) batches.push(batch)
+  if (items.length) batches.push({ batch, items, wire })
   return batches
 }
+
+type JevBatchOutcome =
+  | { answers: [string, unknown][], ok: true }
+  | { error: Extract<AiGatewayAskError, { status: number }>, ok: false }
 
 /** Runs independent keyed questions in bounded Jev requests; empty questions require no credentials or API call. */
 export async function askJev<const Q extends AskQuestions>(context: JevRequestContext, state: unknown, questions: Q): Promise<AiGatewayAskResult<Q>> {
   if (!isObject(questions) || Array.isArray(questions)) {
     throw gatewayDiagnostics.GATEWAYS_R0007({ message: "[vitehub] Jev questions must be an object of questions built with ask." })
   }
-  const wire = Object.fromEntries(Object.entries(questions).map(([name, question]) => {
-    if (!isObject(question)) throw invalidQuestion(name)
-    return [name, toAdvocaatQuestion(name, question)]
-  }))
-  if (!Object.keys(wire).length) {
+  const prepared = prepareJevQuestions(questions)
+  if (!prepared.length) {
     // SAFETY: An empty validated question map has no answers and matches AskAnswers<Q>.
     return [undefined, {} as AskAnswers<Q>]
   }
   const entry = toEntry(state)
-  const batches = jevQuestionBatches(entry, wire)
+  const batches = jevQuestionBatches(entry, prepared)
   const options = await context.route()
   const advocaat = await loadAdvocaat()
-  const output: Record<string, unknown> = Object.create(null)
-  for (const [batchIndex, batch] of batches.entries()) {
-    context.abortSignal?.throwIfAborted()
-    const observed = await observeJevBatch(context.observe, { ...(options.model ? { model: options.model } : {}), provider: options.name }, questions, batch, { count: batches.length, index: batchIndex })
+  const batchUsages: (AiGatewayUsage | undefined)[] = Array.from({ length: batches.length })
+
+  const runBatch = async (batchIndex: number, signal: AbortSignal | undefined, immediateUsage: boolean): Promise<JevBatchOutcome> => {
+    signal?.throwIfAborted()
+    const current = batches[batchIndex]!
+    const observed = await observeJevBatch(
+      context.observe,
+      { ...(options.model ? { model: options.model } : {}), provider: options.name },
+      questions,
+      current.batch,
+      { count: batches.length, index: batchIndex },
+    )
     try {
-      const [error, response] = await requestJevWithRetry(advocaat, entry, batch, { ...options, signal: context.abortSignal })
+      signal?.throwIfAborted()
+      const [error, response] = await requestJevWithRetry(advocaat, entry, current.batch, current.wire, { ...options, signal })
       if (error) {
         await observed.failed(error)
-        return [error, undefined]
+        return { error, ok: false }
       }
       await observed.usage(response)
       const usage = jevUsageRecord(options.name, response)
-      if (usage) context.recordUsage?.(usage)
-      context.abortSignal?.throwIfAborted()
-      for (const name of Object.keys(batch)) {
-        if (!Object.hasOwn(response.answers, name)) throw gatewayDiagnostics.GATEWAYS_JEV_RESPONSE_INVALID({ name, problem: "missing" })
-        const answer = response.answers[name]
-        const question = questions[name]
-        if (question.type === "choice" && !hasValidChoiceAnswer(question, answer)) {
-          throw gatewayDiagnostics.GATEWAYS_JEV_RESPONSE_INVALID({ name, problem: "choice" })
-        }
-        const scoreAnswer: Record<string, unknown> | undefined = isObject(answer) && answer.type === "score" ? answer : undefined
-        output[name] = question?.type === "score" && scoreAnswer
-          ? { ...scoreAnswer, legend: Object.fromEntries(question.criteria.map((level, index) => [String(index), level])) }
-          : answer
-        await observed.answered(name, output[name], response.model)
+      if (usage) {
+        if (immediateUsage) context.recordUsage?.(usage)
+        else batchUsages[batchIndex] = usage
       }
+      signal?.throwIfAborted()
+      const answers: [string, unknown][] = []
+      try {
+        for (let index = 0; index < current.items.length; index++) {
+          const { name, original: question } = current.items[index]!
+          if (!Object.hasOwn(response.answers, name)) throw gatewayDiagnostics.GATEWAYS_JEV_RESPONSE_INVALID({ name, problem: "missing" })
+          const answer = response.answers[name]
+          if (question.type === "choice" && !hasValidChoiceAnswer(question, answer)) {
+            throw gatewayDiagnostics.GATEWAYS_JEV_RESPONSE_INVALID({ name, problem: "choice" })
+          }
+          const scoreAnswer: Record<string, unknown> | undefined = isObject(answer) && answer.type === "score" ? answer : undefined
+          const resolved = question.type === "score" && scoreAnswer
+            ? { ...scoreAnswer, legend: Object.fromEntries(question.criteria.map((level, levelIndex) => [String(levelIndex), level])) }
+            : answer
+          answers.push([name, resolved])
+        }
+      }
+      finally {
+        if (context.observe) {
+          await mapWithLimit(answers, jevObserveConcurrency, ([name, resolved]) => observed.answered(name, resolved, response.model))
+        }
+      }
+      return { answers, ok: true }
     }
     catch (error) {
       await observed.failed(error)
       throw error
     }
   }
-  // SAFETY: Each requested key has an SDK answer; choice distributions are validated and score legends restore public criteria.
-  return [undefined, Object.fromEntries(Object.entries(output)) as AskAnswers<Q>]
+
+  if (batches.length === 1) {
+    const outcome = await runBatch(0, context.abortSignal, true)
+    if (!outcome.ok) return [outcome.error, undefined]
+    // SAFETY: Each requested key has an SDK answer; choice distributions are validated and score legends restore public criteria.
+    return [undefined, Object.fromEntries(outcome.answers) as AskAnswers<Q>]
+  }
+
+  context.abortSignal?.throwIfAborted()
+  const controller = new AbortController()
+  const signal = context.abortSignal ? AbortSignal.any([context.abortSignal, controller.signal]) : controller.signal
+  const results: (JevBatchOutcome | undefined)[] = Array.from({ length: batches.length })
+  let nextIndex = 0
+  let firstFailure:
+    | { index: number, kind: "error", value: Extract<AiGatewayAskError, { status: number }> }
+    | { index: number, kind: "throw", value: unknown }
+    | undefined
+
+  const recordFailure = (failure: NonNullable<typeof firstFailure>) => {
+    if (!firstFailure || failure.index < firstFailure.index) firstFailure = failure
+    nextIndex = batches.length
+    if (!controller.signal.aborted) controller.abort()
+  }
+
+  const workerCount = Math.min(jevBatchConcurrency, batches.length)
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (nextIndex < batches.length && !signal.aborted) {
+      const index = nextIndex++
+      try {
+        const outcome = await runBatch(index, signal, false)
+        results[index] = outcome
+        if (!outcome.ok) recordFailure({ index, kind: "error", value: outcome.error })
+      }
+      catch (error) {
+        if (controller.signal.aborted && !context.abortSignal?.aborted && error === controller.signal.reason) return
+        recordFailure({ index, kind: "throw", value: error })
+      }
+    }
+  }))
+
+  for (let index = 0; index < batchUsages.length; index++) {
+    const usage = batchUsages[index]
+    if (usage) context.recordUsage?.(usage)
+  }
+  context.abortSignal?.throwIfAborted()
+  if (firstFailure) {
+    if (firstFailure.kind === "throw") throw firstFailure.value
+    return [firstFailure.value, undefined]
+  }
+  const entries: [string, unknown][] = []
+  for (let index = 0; index < results.length; index++) {
+    const outcome = results[index]
+    if (outcome?.ok) entries.push(...outcome.answers)
+  }
+  // SAFETY: Every batch completed with validated SDK answers in original question order.
+  return [undefined, Object.fromEntries(entries) as AskAnswers<Q>]
 }

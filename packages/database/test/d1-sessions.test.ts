@@ -10,6 +10,7 @@ import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflar
 import { inspectDatabaseDefinitions } from "../src/inspect.ts"
 import { cloudflareOptions } from "../src/internal/cloudflare.ts"
 import { mergeCloudflareConfig } from "../src/internal/cloudflare-config.ts"
+import { createOutbox } from "../src/runtime/outbox.ts"
 import { createDrizzleSqliteAdapter } from "../src/runtime/drizzle-adapter.ts"
 import { d1BookmarkCookieName, runWithDatabaseRequest } from "../src/runtime/d1-sessions.ts"
 import { createDatabaseBindingLookup } from "../src/runtime/agent.ts"
@@ -84,6 +85,17 @@ async function inRequest<T>(binding: object, event: ReturnType<typeof createEven
 }
 
 describe("D1 read replication", () => {
+  it("sets up the outbox once per binding across sessions", async () => {
+    const db = createDb(true)
+    const outbox = createOutbox(db as never)
+    for (const { binding, queries } of [createReplicatedD1(), createReplicatedD1()]) {
+      for (let i = 0; i < 2; i++) {
+        await inRequest(binding, createEvent("POST"), () => outbox.statement({ payload: "test", topic: "jobs" }, () => {}))
+      }
+      expect(queries.filter(query => /create table/i.test(query))).toHaveLength(1)
+    }
+  })
+
   it("reads a GET from any replica and sets no cookie", async () => {
     const { binding, constraints, queries } = createReplicatedD1()
     const db = createDb(true)
@@ -260,6 +272,20 @@ describe("D1 read replication", () => {
       inRequest(binding, createEvent("GET"), () => db.select().from(schema.notes)),
     ])
     expect(constraints.sort()).toEqual(["bookmark-a", "first-unconstrained"])
+  })
+
+  it("returns the active request D1Session from db.$client.getBookmark() while reusing one Drizzle instance", async () => {
+    const { binding } = createReplicatedD1()
+    const db = createDb(true)
+    const bookmarks: Array<string | null> = []
+    for (let index = 0; index < 3; index++) {
+      await inRequest(binding, createEvent("GET"), async () => {
+        await db.select().from(schema.notes)
+        const client = (db as unknown as { $client: { getBookmark: () => string | null } }).$client
+        bookmarks.push(client.getBookmark())
+      })
+    }
+    expect(bookmarks).toEqual(["bookmark-1", "bookmark-2", "bookmark-3"])
   })
 
   it("inherits the integration option and lets a Definition turn it off", () => {

@@ -7,11 +7,12 @@ import * as encoding from "lib0/encoding"
  * - `awareness`: an awareness update of the room's clients.
  * - `claim`: the connection-time awareness client id of a peer; retires that client's old socket ownership.
  * - `sync`: an instance opened the room and asks for what it lacks. `data` is its Yjs state vector.
+ * - `sync-doc`: a periodic sync heartbeat asking only for missing document updates, without awareness echo.
  * - `reset`: the room re-seeded at `epoch`. Instances at another epoch load the room again.
  * - `refresh`: `room.refresh()` ran on an instance.
  * - `frame`: a protocol frame to relay to every peer as it is, such as a Workspace change.
  */
-export const realtimeBusMessageTypes = Object.freeze({ update: 0, awareness: 1, sync: 2, reset: 3, refresh: 4, frame: 5, claim: 6 } as const)
+export const realtimeBusMessageTypes = Object.freeze({ update: 0, awareness: 1, sync: 2, reset: 3, refresh: 4, frame: 5, claim: 6, "sync-doc": 7 } as const)
 
 export type RealtimeBusMessageType = keyof typeof realtimeBusMessageTypes
 
@@ -52,6 +53,8 @@ export interface RealtimeBus {
    */
   subscribe(listener: (message: RealtimeBusMessage) => void | Promise<void>, resubscribed?: () => void): Promise<void>
   readRoom(room: string): Promise<RealtimeRoomRecord | undefined>
+  /** Reads only the stored epoch of `room`, avoiding the full document state blob. */
+  readRoomEpoch?(room: string): Promise<string | undefined>
   /** Writes the record only when the stored epoch is `ifEpoch`, or when there is no record for `null`. Resolves whether it wrote. */
   writeRoom(room: string, record: RealtimeRoomRecord, ifEpoch: string | null): Promise<boolean>
   /** Runs `task` while this instance holds the save lock of the room. Saves of one room run one at a time across instances. */

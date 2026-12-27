@@ -1,3 +1,5 @@
+import { supportsElicitation } from "h3-mcp-tools"
+import { dispatchMcpTools } from "./mcp-catalog.ts"
 import { internalErrorDiagnostics } from "../error-diagnostics.ts"
 import { isStatelessMcpRequest, mcpStatelessVersion, startQuestionRun, statelessCapabilities, statelessError, statelessRequestProblem, statelessResultFields, statelessServerMeta } from "./mcp-stateless.ts"
 import { applicationRequestOrigin } from "./request-origin.ts"
@@ -267,6 +269,8 @@ export interface McpServer {
   serverInfo: McpServerInfo
   instructions: string
   tools: readonly McpTool[] | McpToolsResolver
+  /** Select request-specific handlers after origin validation and bounded JSON parsing. */
+  resolveCatalog?: (rpc: { method: string, params: Record<string, unknown> }) => Pick<McpServer, "tools" | "prompts" | "resources">
   /** With prompts, `initialize` advertises the `prompts` capability. */
   prompts?: readonly McpPrompt[]
   /** With resources, `initialize` advertises the `resources` capability. */
@@ -370,7 +374,7 @@ async function compressPayload(raw: Uint8Array<ArrayBuffer>, encoding: McpCompre
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
-async function readText(body: ReadableStream<Uint8Array>, limit: number): Promise<string | typeof tooLargeBody> {
+async function readText(body: ReadableStream<Uint8Array>, limit: number): Promise<{ bytes: number, text: string } | typeof tooLargeBody> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
   let text = ""
@@ -378,7 +382,7 @@ async function readText(body: ReadableStream<Uint8Array>, limit: number): Promis
   try {
     while (true) {
       const chunk = await reader.read()
-      if (chunk.done) return text + decoder.decode()
+      if (chunk.done) return { bytes, text: text + decoder.decode() }
       bytes += chunk.value.byteLength
       if (bytes > limit) {
         await reader.cancel().catch(() => undefined)
@@ -552,7 +556,7 @@ function sessionBinding(request: Request, server: McpServer): string {
 }
 
 function sessionData(binding: string, nonce: string): Uint8Array<ArrayBuffer> {
-  return new TextEncoder().encode(`${binding}\n${nonce}`)
+  return textEncoder.encode(`${binding}\n${nonce}`)
 }
 
 async function issueElicitationSession(binding: string): Promise<string> {
@@ -566,11 +570,6 @@ async function verifyElicitationSession(binding: string, session: string): Promi
   if (!nonce || !signature || !sessionKey) return false
   const bytes = Uint8Array.from(atob(signature), char => char.charCodeAt(0))
   return crypto.subtle.verify("HMAC", await sessionKey, bytes, sessionData(binding, nonce))
-}
-
-function declaresFormElicitation(capabilities: unknown): boolean {
-  const elicitation = record(record(capabilities)?.elicitation)
-  return elicitation !== undefined && (Object.keys(elicitation).length === 0 || "form" in elicitation)
 }
 
 const waitingElicitations = new Map<string, { binding: string, session: string, settle: (answer: Record<string, unknown>) => void }>()
@@ -615,13 +614,13 @@ function answerElicitation(request: Request, server: McpServer, id: JsonRpcId, m
   return new Response(null, { headers, status: 202 })
 }
 
-async function callStatelessTool(request: Request, server: McpServer, tool: McpTool, input: Record<string, unknown>, params: Record<string, unknown>): Promise<McpJsonRpcResult> {
+async function callStatelessTool(request: Request, server: McpServer, tool: McpTool, input: Record<string, unknown>, params: Record<string, unknown>) {
   const run = await startQuestionRun(request, JSON.stringify([sessionBinding(request, server), tool.name, input]), params)
   const meta = record(params._meta)
   let result: McpToolResult | undefined
   try {
     result = await tool.handler(input, {
-      canElicit: declaresFormElicitation(statelessCapabilities(params)),
+      canElicit: supportsElicitation(record(statelessCapabilities(params)), "form"),
       stateless: true,
       anyInstance: run.anyInstance,
       inputRequired: run.pending,
@@ -636,7 +635,7 @@ async function callStatelessTool(request: Request, server: McpServer, tool: McpT
   catch (error) {
     if (!run.pending()) throw error
   }
-  return result && !run.pending() ? result : { ...await run.result() }
+  return result && !run.pending() ? result : await run.result()
 }
 
 async function callTool(request: Request, server: McpServer, tool: McpTool, input: Record<string, unknown>, id: JsonRpcId, out: McpAnswerer, meta: McpMeta | undefined): Promise<Response> {
@@ -662,7 +661,6 @@ async function callTool(request: Request, server: McpServer, tool: McpTool, inpu
     if (closeStream) stream?.close()
   }
   const openStream = () => {
-    const encoder = new TextEncoder()
     let controller: ReadableStreamDefaultController<Uint8Array> | undefined
     const body = new ReadableStream<Uint8Array>({
       start(value) {
@@ -676,7 +674,7 @@ async function callTool(request: Request, server: McpServer, tool: McpTool, inpu
     return {
       body,
       send(message: string) {
-        controller?.enqueue(encoder.encode(`event: message\ndata: ${message}\n\n`))
+        controller?.enqueue(textEncoder.encode(`event: message\ndata: ${message}\n\n`))
       },
       close() {
         controller?.close()
@@ -759,10 +757,10 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
   let message: Record<string, unknown> | undefined
   let bytes = 0
   try {
-    const text = request.body ? await readText(request.body, readLimit) : ""
-    if (text === tooLargeBody) return tooLarge(readLimit)
-    bytes = new TextEncoder().encode(text).byteLength
-    message = record(JSON.parse(text))
+    const body = request.body ? await readText(request.body, readLimit) : { bytes: 0, text: "" }
+    if (body === tooLargeBody) return tooLarge(readLimit)
+    bytes = body.bytes
+    message = record(JSON.parse(body.text))
   }
   catch {
     return rpcError(null, -32700, "The body is not one JSON-RPC message.", 400)
@@ -796,6 +794,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
     }
     return new Response(null, { headers, status: 202 })
   }
+  if (server.resolveCatalog) server = { ...server, ...server.resolveCatalog({ method, params }) }
   let tools: readonly McpTool[] = []
   if (typeof server.tools !== "function") tools = server.tools
   else if (method === "tools/list" || method === "tools/call") {
@@ -903,6 +902,17 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
   }
   if (stateless && method === "ping") return out.error(-32601, `${server.serverInfo.title} has no method ping in MCP ${mcpStatelessVersion}.`)
 
+  const dispatch = async (available: readonly McpTool[]) => {
+    try {
+      const answer = await dispatchMcpTools(request, message, server, available, (tool, input) => callStatelessTool(request, server, tool, input, params))
+      if (answer.error) return out.error(answer.error.code, answer.error.message, answer.status, answer.error.data)
+      return out.result(answer.result)
+    }
+    catch (cause) {
+      return out.failed(cause)
+    }
+  }
+
   switch (method) {
     case "initialize": {
       const requested = params.protocolVersion
@@ -912,14 +922,17 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
         serverInfo: server.serverInfo,
         instructions: server.instructions,
       })
-      if (declaresFormElicitation(params.capabilities)) response.headers.set("mcp-session-id", await issueElicitationSession(sessionBinding(request, server)))
+      if (supportsElicitation(record(params.capabilities), "form")) response.headers.set("mcp-session-id", await issueElicitationSession(sessionBinding(request, server)))
       return response
     }
     case "ping":
       return await out.result({})
-    case "tools/list":
+    case "tools/list": {
+      const visible = server.scopes ? tools.filter(tool => !missingScopes(server, tool).length) : tools
+      if (stateless && visible.length) return dispatch(visible)
+      if (stateless && params.cursor !== undefined) return out.error(-32602, "Invalid cursor.")
       return await out.result({
-        tools: tools.filter(tool => !missingScopes(server, tool).length).map(tool => ({
+        tools: visible.map(tool => ({
           name: tool.name,
           ...(tool.title ? { title: tool.title } : {}),
           description: tool.description,
@@ -930,6 +943,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
           ...(tool.securitySchemes ? { securitySchemes: tool.securitySchemes } : {}),
         })),
       })
+    }
     case "tools/call": {
       const tool = called
       if (!tool) return out.error(-32602, `Unknown tool: ${String(params.name)}. Call tools/list for the tools this user may use.`)
@@ -943,7 +957,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
       if (!input) return out.error(-32602, `Invalid arguments for ${tool.name}: expected an object.`)
       const invalid = await tool.validate?.(input)
       if (invalid) return stateless || version === "2025-11-25" ? await out.result({ content: [{ type: "text", text: invalid }], isError: true }) : out.error(-32602, invalid)
-      if (stateless) return await out.run(() => callStatelessTool(request, server, tool, input, params))
+      if (stateless) return dispatch([tool])
       return await callTool(request, server, tool, input, id, out, record(params._meta))
     }
     default:

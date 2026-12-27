@@ -20,7 +20,7 @@ import {
 } from "@ui-sdk/vue/trigger-menu";
 import { type Component, computed, defineComponent, getCurrentInstance, h, inject, nextTick, onBeforeUnmount, onMounted, type PropType, type Ref, ref, shallowRef, type VNode } from "vue";
 
-import { useViteHubUIIcons } from "../config.ts";
+import { useViteHubUIIcons } from "../internal/config-base.ts";
 import { createEditorHandlers, type EditorHandlers, editorHandlersKey } from "../editor/handlers.ts";
 import { dragHandleClass, dragHandlePosition, type EditorDragHandleNode, followPlace, nodeAt, selectBlock } from "../editor/drag-handle.ts";
 import { type EditorSuggestionMenuItem, runSuggestion, suggestionGroups, suggestionTrigger, tiptapAdapter } from "../editor/suggestions.ts";

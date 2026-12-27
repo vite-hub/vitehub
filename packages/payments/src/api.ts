@@ -17,5 +17,6 @@ function runtime() {
  */
 export const payments = {
   checkout: (input: CheckoutInput): Promise<Result<Checkout>> => runtime().checkout(input),
+  sync: (order: string): Promise<Result<Payment>> => runtime().sync(order),
   get: (order: string): Promise<Result<Payment>> => runtime().get(order),
 }

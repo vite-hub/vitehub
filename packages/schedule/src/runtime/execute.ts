@@ -13,8 +13,10 @@ import { normalizeRunSource, toRunId } from "./run-id.ts"
 import { markLoggedScheduleError, normalizeScheduleRuntimeError } from "./static.ts"
 import { unwrapDefinitionExport, unwrapStaticDefinition } from "./unwrap.ts"
 import { getScheduleRunStore } from "./state.ts"
+import { scheduleRunStoreBatch } from "./store.ts"
 import { runWithScheduleWaitUntil } from "./wait-until.ts"
 
+import type { ScheduleRunStoreBatch } from "./store.ts"
 import type { ScheduleDefinition, ScheduleDefinitionRegistry, ScheduleRunAttemptRecord, ScheduleRunContext, ScheduleRunError, ScheduleRunRecord, ScheduleRunStore } from "../types.ts"
 
 interface ExecuteScheduleOptions {
@@ -152,6 +154,13 @@ function toRunContext(run: ScheduleRunRecord, attempt: number, payload: unknown,
   }
 }
 
+function getBatchStore(store: ScheduleRunStore): ScheduleRunStoreBatch | undefined {
+  if (scheduleRunStoreBatch in store) {
+    // SAFETY: Only createKVScheduleRunStore defines this non-enumerable internal symbol.
+    return (store as ScheduleRunStore & { [scheduleRunStoreBatch]: ScheduleRunStoreBatch })[scheduleRunStoreBatch]
+  }
+}
+
 async function finishRun(
   run: ScheduleRunRecord,
   attempt: ScheduleRunAttemptRecord,
@@ -160,6 +169,10 @@ async function finishRun(
   store: ScheduleRunStore = getScheduleRunStore(),
 ): Promise<ScheduleRunRecord> {
   const now = new Date()
+  const batch = getBatchStore(store)
+  if (batch) {
+    return requireUpdatedRun(await batch.finishRun(run, attempt.id, status, extra, now))
+  }
   await store.updateAttempt(attempt.id, { completedAt: now, ...(extra.error ? { error: extra.error } : {}), status, updatedAt: now })
   return requireUpdatedRun(await store.updateRun(run.id, { completedAt: now, ...extra, status, updatedAt: now }))
 }
@@ -170,10 +183,17 @@ const stoppedAttemptError: ScheduleRunError = {
 }
 
 async function failStoppedAttempts(run: ScheduleRunRecord, store: ScheduleRunStore): Promise<void> {
+  const running = (await store.listAttempts(run.id)).filter(attempt => attempt.status === "running")
+  if (!running.length) return
   const now = new Date()
-  for (const attempt of await store.listAttempts(run.id)) {
-    if (attempt.status !== "running") continue
-    await store.updateAttempt(attempt.id, { completedAt: now, error: stoppedAttemptError, status: "failed", updatedAt: now })
+  const patch = { completedAt: now, error: stoppedAttemptError, status: "failed" as const, updatedAt: now }
+  const batch = getBatchStore(store)
+  if (batch) {
+    await batch.failAttempts(running.map(attempt => attempt.id), patch)
+    return
+  }
+  for (let offset = 0; offset < running.length; offset += 16) {
+    await Promise.all(running.slice(offset, offset + 16).map(attempt => store.updateAttempt(attempt.id, patch)))
   }
 }
 
@@ -184,19 +204,65 @@ export async function createScheduleRun(options: Omit<ExecuteScheduleOptions, "d
 
 export async function executeSchedule(options: ExecuteScheduleOptions): Promise<ScheduleRunRecord> {
   const scheduledAt = validateScheduledAt(options.scheduledAt ?? new Date())
-  const { created, run } = await createOrGetRun({ ...options, scheduledAt })
-
   const runStore = options.runStore ?? getScheduleRunStore()
-  if (!created) {
-    if (!options.claimed || run.status === "completed" || run.status === "failed") {
-      options.onExecution?.()
-      return run
-    }
-    await failStoppedAttempts(run, runStore)
-  }
+  const batch = getBatchStore(runStore)
+  let run: ScheduleRunRecord
+  let firstAttempt: number
+  let attempt: ScheduleRunAttemptRecord
 
-  const firstAttempt = run.attemptCount + 1
-  let attempt = await startAttempt(run, firstAttempt, runStore)
+  if (batch) {
+    const id = toRunId(options.source, options.scheduleId, scheduledAt, options.runIdSuffix)
+    const now = new Date()
+    const started = await batch.startRun(
+      {
+        attemptCount: 1,
+        createdAt: now,
+        id,
+        scheduleId: options.scheduleId,
+        scheduledAt,
+        startedAt: now,
+        status: "running",
+        target: options.target,
+        updatedAt: now,
+      },
+      {
+        createdAt: now,
+        id: randomId("satt"),
+        runId: id,
+        startedAt: now,
+        status: "running",
+        updatedAt: now,
+      },
+      options.oneShot ? { oneShot: true } : undefined,
+    )
+    run = started.run
+    if (!started.created) {
+      if (!options.claimed || run.status === "completed" || run.status === "failed") {
+        options.onExecution?.()
+        return run
+      }
+      await failStoppedAttempts(run, runStore)
+      firstAttempt = run.attemptCount + 1
+      attempt = await startAttempt(run, firstAttempt, runStore)
+    }
+    else {
+      firstAttempt = 1
+      attempt = started.attempt!
+    }
+  }
+  else {
+    const { created, run: loadedRun } = await createOrGetRun({ ...options, scheduledAt })
+    run = loadedRun
+    if (!created) {
+      if (!options.claimed || run.status === "completed" || run.status === "failed") {
+        options.onExecution?.()
+        return run
+      }
+      await failStoppedAttempts(run, runStore)
+    }
+    firstAttempt = run.attemptCount + 1
+    attempt = await startAttempt(run, firstAttempt, runStore)
+  }
   options.onExecution?.()
   const runLog = {
     name: run.target,

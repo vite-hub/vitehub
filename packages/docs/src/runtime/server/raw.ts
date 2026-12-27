@@ -1,7 +1,7 @@
 import { HTTPError, defineHandler } from "nitro/h3"
 
 import type { EventHandler, EventHandlerRequest } from "nitro/h3"
-import { readDocsRawCopy } from "../content.ts"
+import { readDocsRawCopy } from "../markdown-content.ts"
 
 /**
  * `/raw/<page>.md`: the agent copy of a page, the one that Content serves in `llms-full.txt` and the MCP server. The

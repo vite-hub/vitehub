@@ -176,6 +176,7 @@ describe("Email development outbox output", () => {
     smtp.failNext()
     await expect(email.send(message)).resolves.toMatchObject([{ code: "EMAIL_RATE_LIMITED" }, undefined])
     expect(smtp.accepted()).toBe(1)
+    expect(smtp.connections()).toBe(1)
     expect(getEmailOutbox(module.outboxRuntimeId)?.list()).toMatchObject([
       { provider: "smtp", delivery: { status: "failed" } },
       { provider: "smtp", delivery: { status: "sent" } },

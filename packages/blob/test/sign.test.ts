@@ -205,6 +205,17 @@ describe("signed Blob requests", () => {
     expect(driver.sign).not.toHaveBeenCalled()
   })
 
+  it("reuses cached S3Client instances for identical credentials and separates different endpoints", async () => {
+    const storage = createR2Storage()
+    await storage.sign("a.mp3", { expiresIn: 60, method: "GET" })
+    const firstClient = lastSignedCall().client
+    await storage.sign("b.mp3", { expiresIn: 60, method: "GET" })
+    expect(lastSignedCall().client).toBe(firstClient)
+
+    await createR2Storage({ jurisdiction: "eu" }).sign("c.mp3", { expiresIn: 60, method: "GET" })
+    expect(lastSignedCall().client).not.toBe(firstClient)
+  })
+
   it("gives the driver a duration as whole seconds", async () => {
     const driver = { ...stubDriver({ name: "fs", options: { driver: "fs" } }), sign: vi.fn(async () => ({ headers: {}, method: "GET" as const, url: "https://example.com/source.mp3" })) }
     const storage = createBlobStorage(driver)

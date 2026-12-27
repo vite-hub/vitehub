@@ -1,5 +1,5 @@
 import type { AnchorPosition, CommentsClient, CommentSubject, CommentThread, CommentUser } from "@vite-hub/comments/client";
-import { commentThreadKey, consumedPointerEvents, createCommentAttachments, createLayerGesture, draftPositionKey, hasDirtyComposer, layerPinAnchor, layerSpots, marginMinWidth, marginPositions, pageIslandStatus, pathOf, pinShape, shakeDirtyComposers, swallowNextClick } from "@vite-hub/ui/comments/core";
+import { commentThreadKey, consumedPointerEvents, createCommentAttachments, createLayerGesture, draftPositionKey, hasDirtyComposer, layerPinAnchor, resolveCommentPinSpots, marginMinWidth, marginPositions, pageIslandStatus, pathOf, pinShape, shakeDirtyComposers, swallowNextClick } from "@vite-hub/ui/comments/core";
 import type { CommentBox, CommentComposerSubmit, CommentDraft, createCommentsCore } from "@vite-hub/ui/comments/core";
 import { createMotionList, morphText } from "@vite-hub/ui/motion";
 import type { AvatarStackPerson } from "../avatar-stack/types.ts";
@@ -209,7 +209,7 @@ export function createLayerView(host: {
     const page = pageView();
     const margin = wide && props().placement === "margin";
     const drawn = s.threads.filter(t => s.shown.has(t.id) || s.leaving.has(t.id));
-    const spots = layerSpots(drawn, s.positions);
+    const spots = resolveCommentPinSpots(drawn, s.positions, typeof window === "undefined" ? 0 : window.innerHeight);
     const draft = s.draft?.anchor.kind !== "page" ? s.draft : null;
     const pos = s.positions.get(draftPositionKey);
     const point = draft && pos && !pos.detached ? pos : draft?.point;

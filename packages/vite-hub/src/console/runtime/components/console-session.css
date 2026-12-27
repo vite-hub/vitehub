@@ -672,6 +672,10 @@
   width: 2.75rem;
 }
 
+.session-code-preview .line[data-line]::before {
+  content: attr(data-line);
+}
+
 .session-code-preview[data-wrap="true"]
   :is(.session-code-preview__html, .shiki, .session-code-preview__plain) {
   min-width: 0;
@@ -817,6 +821,7 @@
 }
 
 .session-trace__rows {
+  align-content: start;
   display: grid;
   gap: 0.15rem;
   padding-block: 0.25rem 0.5rem;
@@ -833,6 +838,7 @@
   min-height: 2.6rem;
   padding: 0;
   text-align: start;
+  width: 100%;
 }
 
 .session-trace__row:hover {

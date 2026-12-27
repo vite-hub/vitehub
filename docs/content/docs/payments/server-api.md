@@ -10,7 +10,7 @@ icon: i-lucide-code-2
 
 | Import | Use |
 | --- | --- |
-| `vite-hub/payments` | `payments`, `definePayments()`, `stripe()`, `paymentsErrors`, and the types, such as `PaymentProvider`. |
+| `vite-hub/payments` | `payments`, `definePayments()`, `stripe()`, `polar()`, `paymentsErrors`, and the types, such as `PaymentProvider`. |
 
 ## checkout
 
@@ -83,6 +83,14 @@ export default defineEventHandler(async (event) => {
   return { status: payment.status }
 })
 ```
+
+## sync
+
+Call `await payments.sync(order)` on your server when the buyer returns from checkout. First verify ownership as in [get](#get). Use the order ID from your app. A redirect or a session ID from the browser cannot prove payment.
+
+The result is the same pair as `get()`. Stripe and Polar check the stored session with the provider and apply the current payment and refunds. A confirmed payment can run `onPaid`. Check for `fulfilled` before showing delivery. If a webhook arrives later, Payments skips delivery after a successful run. Keep the webhook enabled for buyers who close the tab.
+
+This follows [Theo’s Stripe guide](https://github.com/t3dotgg/stripe-recommendations) for one-time orders. The stored session links the payment to the order, including for guests. For a signed-in buyer with an existing Stripe customer, pass the server’s customer ID in `stripe.customer` and omit `email`.
 
 ## The webhook route
 

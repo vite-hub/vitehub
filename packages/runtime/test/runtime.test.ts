@@ -870,6 +870,16 @@ describe("@vite-hub/runtime", () => {
     expect(entry).toMatchObject(privatePayload)
   })
 
+  it("checks nested cross-realm array fields without reading getters", async () => {
+    const getter = vi.fn(() => "secret")
+    const rows = runInNewContext('[[1, "public"]]')
+
+    expect((await recordPublic(rows))?.payload).toEqual({ value: [[1, "public"]], visibility: "public" })
+    Object.defineProperty(rows[0], "extra", { enumerable: true, get: getter })
+    expect(await recordPublic(rows)).toMatchObject(privatePayload)
+    expect(getter).not.toHaveBeenCalled()
+  })
+
   it("falls back to private without invoking structured clone accessors", async () => {
     const getter = vi.fn(() => "must not be read")
     const crossRealmMap = runInNewContext(
@@ -902,6 +912,8 @@ describe("@vite-hub/runtime", () => {
       pattern.lastIndex = 3
       return pattern
     }],
+    ["an array contains a map with shared memory", () => [[new Map([["bytes", new SharedArrayBuffer(1)]])]]],
+    ["cloning loses state inside an array", () => [[Object.assign(/trace/g, { lastIndex: 1 })]]],
     ["cloning drops AggregateError children", () => new AggregateError([new Error("nested")], "failed")],
     ["cloning loses cross-realm RegExp state", () => runInNewContext('(() => { const value = /trace/gu; value.lastIndex = 3; return value })()')],
     ["cloning loses cross-realm AggregateError children", () => runInNewContext('new AggregateError([new Error("nested")], "failed")')],
@@ -1812,5 +1824,78 @@ describe("@vite-hub/runtime", () => {
       endTime: expect.any(String),
       status: { code: "OK" },
     })))
+  })
+
+  it("preserves shared trace references and sparse arrays with enumerable fields", async () => {
+    const shared = { count: 1 }
+    const sparse = Object.assign(Array<number>(2), { unit: "ms" })
+    sparse[1] = 5
+    for (const value of [{ left: shared, right: shared }, sparse]) {
+      const snapshots: unknown[] = []
+      const log = createTraceEventLog({ onEntry(entry) { snapshots.push(entry.payload) } })
+      const payload = { value, visibility: "public" } as const
+      snapshots.push((await log.append({ name: "tool.start", payload, type: "capability" })).payload, log.entries()[0]?.payload)
+      expect(snapshots).toHaveLength(3)
+      for (const snapshot of snapshots) {
+        expect(snapshot).toStrictEqual(payload)
+        const copy = (snapshot as typeof payload).value
+        expect(copy).not.toBe(value)
+        if (Array.isArray(copy)) {
+          expect(0 in copy).toBe(false)
+          expect(copy.unit).toBe("ms")
+        }
+        else {
+          expect(copy.left).toBe(copy.right)
+          expect(copy.left).not.toBe(shared)
+        }
+      }
+    }
+  })
+
+  it("isolates log entries from caller, onEntry, and return value mutations and preserves input attributes in deriveTraceRuns", async () => {
+    const received: unknown[] = []
+    const log = createTraceEventLog({
+      content: "content",
+      onEntry(entry) {
+        received.push(entry)
+        if (entry.payload?.visibility === "public" && entry.payload.value && typeof entry.payload.value === "object") {
+          const obj = entry.payload.value as { nested: { count: number }, list: number[] }
+          obj.nested.count = 999
+          obj.list.push(999)
+        }
+        if (entry.attributes) entry.attributes.mutated = true
+      },
+    })
+    const inputPayload = { nested: { count: 1 }, list: [1, 2], created: new Date("2026-01-01T00:00:00.000Z") }
+    const appended = await log.append({
+      attributes: { "step.id": "s1", keep: "yes" },
+      name: "tool.start",
+      payload: { value: inputPayload, visibility: "public" },
+      type: "capability",
+    })
+    inputPayload.nested.count = 777
+    if (appended.payload?.visibility === "public") {
+      const value = appended.payload.value as { nested: { count: number }, list: number[] }
+      value.nested.count = 888
+      value.list.push(888)
+    }
+
+    const stored = log.entries()
+    expect(received).toHaveLength(1)
+    expect(stored[0]?.attributes?.mutated).toBeUndefined()
+    expect(stored[0]?.payload).toEqual({
+      value: { nested: { count: 1 }, list: [1, 2], created: new Date("2026-01-01T00:00:00.000Z") },
+      visibility: "public",
+    })
+
+    const firstAttrs = { "step.id": "s1", a: 1 }
+    const secondAttrs = { "step.id": "s1", b: 2 }
+    const runs = deriveTraceRuns([
+      { attributes: firstAttrs, name: "tool.start", sequence: 1, timestamp: "2026-01-01T00:00:00.000Z", type: "capability" },
+      { attributes: secondAttrs, name: "tool.finish", sequence: 2, timestamp: "2026-01-01T00:00:01.000Z", type: "capability" },
+    ])
+    expect(runs[0]?.steps[0]?.attributes).toEqual({ "step.id": "s1", a: 1, b: 2 })
+    expect(firstAttrs).toEqual({ "step.id": "s1", a: 1 })
+    expect(secondAttrs).toEqual({ "step.id": "s1", b: 2 })
   })
 })

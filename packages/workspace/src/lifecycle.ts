@@ -617,12 +617,31 @@ async function buildSourceFilePaths(store: WorkspaceStore, workspace: string, mo
 }
 
 async function removeBuildSourceFiles(store: WorkspaceStore, workspace: string, paths: string[]) {
+  if (!paths.length) return
   const records = await readBuildFiles(store, workspace)
-  for (const path of paths) {
-    await removeWorkspaceOwnedFile(store, path)
-    delete records[path]
-    await writeBuildMetadata(store, buildFilesMetaKey(workspace), records)
+  let dirty = false
+  let failure: { error: unknown } | undefined
+  try {
+    for (const path of paths) {
+      await removeWorkspaceOwnedFile(store, path)
+      if (Object.hasOwn(records, path)) {
+        delete records[path]
+        dirty = true
+      }
+    }
   }
+  catch (error) {
+    failure = { error }
+  }
+  if (dirty) {
+    try {
+      await writeBuildMetadata(store, buildFilesMetaKey(workspace), records)
+    }
+    catch (error) {
+      failure ??= { error }
+    }
+  }
+  if (failure) throw failure.error
 }
 
 function isSyncedBuildSource(value: unknown): value is SyncedBuildSource {

@@ -9,6 +9,8 @@ import type { DBVitePluginAPI } from "@vite-hub/database/vite"
 import type { Plugin } from "vite"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { defaultDatabaseD1Binding, agentJournalStateUrl, usesOnlyPostgresDatabases, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "../src/storage-config.ts"
+import { resolveProjectFeatures } from "../src/internal/cms-store-features.ts"
+import { viteHubPlugins } from "../src/plugins.ts"
 import { vitehub } from "../src/index.ts"
 
 import type { ViteHubOptions } from "../src/index.ts"
@@ -24,9 +26,14 @@ async function projectRoot(prefix: string, files: Record<string, string> = {}) {
   return root
 }
 
+function storagePlugins(options: ViteHubOptions, root: string, command: "build" | "serve") {
+  const env = { command, mode: command === "build" ? "production" : "development" }
+  return viteHubPlugins(resolveProjectFeatures(options, { root }, env)).flat(3)
+}
+
 async function generatedJournalPlugin(options: ViteHubOptions, command: "build" | "serve", files: Record<string, string> = {}, extra: Plugin[] = [], discoverableAgent = true): Promise<{ durability: readonly DurabilityContribution[], info: string[], plugin: string, tables: string[] }> {
   const root = await projectRoot("vitehub-storage-journal-", { ...(discoverableAgent ? { "server/agents/support.ts": "export default {}\n" } : {}), ...files })
-  const owners = vitehub(options).filter((plugin): plugin is Plugin => !!plugin && typeof plugin === "object" && "name" in plugin && (plugin.name === "vite-hub/agent-invocations" || plugin.name === "@vite-hub/database/vite"))
+  const owners = storagePlugins(options, root, command).filter((plugin): plugin is Plugin => !!plugin && typeof plugin === "object" && "name" in plugin && (plugin.name === "vite-hub/agent-invocations" || plugin.name === "@vite-hub/database/vite"))
   const plugin = owners.find(plugin => plugin.name === "vite-hub/agent-invocations")
   const config = plugin?.config
   const configResolved = plugin?.configResolved
@@ -304,7 +311,7 @@ export default () => runAgent(agent, { prompt: "Help" })
 
 async function generatedStatePlugin(options: ViteHubOptions, command: "build" | "serve", files: Record<string, string>): Promise<{ durability: readonly DurabilityContribution[], info: string[], route: string }> {
   const root = await projectRoot("vitehub-storage-state-", { ...files, "server/agents/support.ts": "export default {}\n" })
-  const owners = vitehub(options).filter((plugin): plugin is Plugin => !!plugin && typeof plugin === "object" && "name" in plugin && ["@vite-hub/agent/vite", "@vite-hub/database/vite", "vite-hub/deployment-host"].includes(plugin.name))
+  const owners = storagePlugins(options, root, command).filter((plugin): plugin is Plugin => !!plugin && typeof plugin === "object" && "name" in plugin && ["@vite-hub/agent/vite", "@vite-hub/database/vite", "vite-hub/deployment-host"].includes(plugin.name))
   const plugin = owners.find(plugin => plugin.name === "@vite-hub/agent/vite")
   const info: string[] = []
   await resolveConfig({ root, configFile: false, customLogger: { ...createLogger("silent"), info: message => { info.push(message) } }, plugins: owners }, command)

@@ -1,4 +1,4 @@
-import { ref } from "vue"
+import { isReactive, ref } from "vue"
 import { expect, it, vi } from "vitest"
 
 import { mountHeadless } from "./support/console-harness.ts"
@@ -26,6 +26,7 @@ it("keeps an open event in the phone drawer when a poll pushes it out of the lis
   expect(calls.map(call => call.operation)).toEqual(["logs.list", "logs.list"])
 
   expect(state.entries.map(entry => entry.id)).toEqual(["e5", "e4", "e3"])
+  expect(isReactive(state.entries[0])).toBe(false)
   expect(state.detailOpen).toBe(true)
   expect(state.selected?.id).toBe("e1")
   expect(JSON.parse(state.structuredData)).toEqual({ request: "e1" })

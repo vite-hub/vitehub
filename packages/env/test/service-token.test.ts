@@ -67,6 +67,13 @@ describe("checkServiceToken()", () => {
     const event = { context: {}, req: request("Bearer runner-token-2026"), res: { headers: new Headers() } }
     expect(checkServiceToken(event, "INGEST_TOKEN")[0]).toBeUndefined()
   })
+
+  it("lets explicit undefined Cloudflare binding override process.env", () => {
+    vi.stubEnv("INGEST_TOKEN", "host-token-2026")
+    const event = cloudflareRequest({ INGEST_TOKEN: undefined })
+    event["~standard"].req.headers.set("authorization", "Bearer host-token-2026")
+    expect(checkServiceToken(event, "INGEST_TOKEN")[0]?.code).toBe("ENV_SERVICE_TOKEN_UNSET")
+  })
 })
 
 describe("requireServiceToken()", () => {

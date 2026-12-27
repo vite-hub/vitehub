@@ -68,6 +68,15 @@ describe("readMigrationStatus on SQLite", () => {
     expect((await client.execute("SELECT name FROM __drizzle_migrations")).rows).toEqual([{ name: init.name }])
   })
 
+  it("prefers an exact NuxtHub folder over another folder preserving the same name", async () => {
+    const { client, db } = await openFile()
+    const preserved = { ...addPosts, name: `20231114221321_${init.name}.sqlite` }
+    await client.execute("CREATE TABLE _hub_migrations (name TEXT)")
+    await client.execute({ sql: "INSERT INTO _hub_migrations VALUES (?)", args: [`${init.name}.sql`] })
+    const [status] = await readMigrationStatus(context(db, [init, preserved]))
+    expect(status!.migrations).toEqual([{ name: init.name, state: "applied" }, { name: preserved.name, state: "pending" }])
+  })
+
   it("reads Wrangler's table for a D1 database", async () => {
     const { client, db } = await openFile()
     await client.execute("CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)")
