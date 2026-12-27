@@ -215,6 +215,7 @@ export function assertConsoleAccess(configured: ConsoleOptions, options: { auth?
 export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
   let sections = options.sections ?? []
   let blobStores = options.blobStores ?? []
+  let devServer: ViteDevServer | undefined
   let generatedApp: string | undefined
   let databaseDiscoveryRoot: string | undefined
   let projectRoot: string | undefined
@@ -292,7 +293,9 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
     const operationResolution = rateLimitConfig && { alias: rateLimitConfig.resolve?.alias, root: rateLimitConfig.root, tsconfigPaths: rateLimitConfig.resolve?.tsconfigPaths }
     const catalog = await discoverConsoleBuildCatalog({ contentImportBase: options.contentImportBase, databaseDiscoveryRoot, databaseImplicitDefault: true, discoveryRoot: root, operationResolution, plugins: resolvedPlugins, projectRoot, rateLimitConfig, rateLimitDiscoveryRoot, rateLimitScanDirs, rateLimitServerDirs, sandboxTaskDiscoveryRoot: root, scheduleDiscoveryRoot, sections, serverDirs, workspaceDiscoveryRoot })
     consoleBuildCatalogs.set(projectRoot, catalog)
-    return await writeConsoleAppModule({ ...consoleAppModuleOptions(), catalog, file: generatedApp, projectRoot })
+    const changed = await writeConsoleAppModule({ ...consoleAppModuleOptions(), catalog, file: generatedApp, projectRoot })
+    if (changed && devServer) reloadGeneratedServerModule(devServer, generatedApp)
+    return changed
   })
 
   function resolveKVRegistration(kv: unknown, plugins?: readonly Plugin[]): void {
@@ -489,6 +492,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
           if (notice) server.config.logger.warn(notice)
         })
       }
+      devServer = server
       const refresh = async (file?: string) => {
         if (!shouldRefreshConsoleForPath(file, {
           discoveryRoot: root,
@@ -498,7 +502,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
           serverDirs,
         })) return
         try {
-          if (await refreshConsoleCatalog() && generatedApp) reloadGeneratedServerModule(server, generatedApp)
+          await refreshConsoleCatalog()
         }
         catch (error) {
           server.config.logger.error(

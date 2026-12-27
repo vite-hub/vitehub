@@ -126,9 +126,11 @@ it("refreshes the generated Console viewer on both Nuxt and Vite hosts when a he
   await mkdir(join(root, "node_modules/@vitejs"), { recursive: true })
   await symlink(join(import.meta.dirname, "../node_modules/@vitejs/plugin-vue"), join(root, "node_modules/@vitejs/plugin-vue"), "dir")
   await writeFiles(app, {
+    "shared/colors.css": ".orders { color: red }",
+    "shared/orders.css": '@import "./colors.css";',
     "shared/format.ts": 'export const formatOrder = () => "v1-formatted-order"\n',
     "app/components/Button.vue": "<template><button>Click</button></template>\n",
-    "console/orders.vue": '<script setup lang="ts">\nimport { formatOrder } from "../shared/format.ts"\nconst label = formatOrder()\n</script><template><p>{{ label }}</p></template>\n',
+    "console/orders.vue": '<script setup lang="ts">\nimport "../shared/orders.css"\nimport { formatOrder } from "../shared/format.ts"\nconst label = formatOrder()\n</script><template><p>{{ label }}</p></template>\n',
   })
   await viteHubNuxt({ console: true, env: false, host: "node" }, nuxt)
   await nitroConfig()
@@ -183,4 +185,11 @@ it("refreshes the generated Console viewer on both Nuxt and Vite hosts when a he
     expect(updatedVite).not.toContain("v2-formatted-order")
   })
   expect(viteSend).toHaveBeenCalledTimes(1)
+
+  await writeFile(join(app, "shared/colors.css"), ".orders { padding: 37px }")
+  watcher.emit("change", join(app, "shared/colors.css"))
+  await vi.waitFor(async () => {
+    expect(await readFile(generatedPath, "utf8")).toContain("37px")
+    expect(viteSend).toHaveBeenCalledTimes(2)
+  })
 })

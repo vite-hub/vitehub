@@ -5,12 +5,12 @@
 import { readFile, stat } from "node:fs/promises"
 import { isAbsolute, resolve } from "node:path"
 import { findPluginVuePackage, importPackage } from "@vite-hub/internal/host-packages"
-import { build, normalizePath } from "vite"
+import { build, isCSSRequest, normalizePath, preprocessCSS } from "vite"
 
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 import { consoleViewerMaxBytes, type ConsoleViewerBundle } from "./runtime/definitions.ts"
 
-import type { Plugin } from "vite"
+import type { Plugin, ResolvedConfig } from "vite"
 
 interface FileStamp {
   file: string
@@ -135,6 +135,8 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
 
   const primaryStamp = primaryFile ? await createStamp(primaryFile) : undefined
   const input = normalizePath(resolve(root, ".vitehub-console-viewer.js"))
+  const styleDependencies = new Set<string>()
+  let viewerConfig: ResolvedConfig
   const result = await build({
     root,
     configFile: false,
@@ -142,6 +144,18 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
     publicDir: false,
     logLevel: "error",
     plugins: [page ? await hostVuePlugin(root, page) : undefined, {
+      name: "vitehub-console-viewer-styles",
+      enforce: "pre",
+      configResolved(config) {
+        viewerConfig = config
+      },
+      async transform(source, id) {
+        // CSS imports are inlined before the chunk's module IDs are collected.
+        if (!isCSSRequest(id) || !/@(?:import|use|forward)\b/i.test(source)) return
+        const { deps } = await preprocessCSS(source, id, viewerConfig)
+        for (const file of deps ?? []) styleDependencies.add(file)
+      },
+    }, {
       name: "vitehub-console-viewer",
       resolveId(id) {
         if (id === input) return input
@@ -173,7 +187,7 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
     throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_COMPONENTS_INVALID({ entry })
   }
   const bundle: ConsoleViewerBundle = { section, entry, code, css }
-  const depPaths = collectLocalModulePaths(script.moduleIds ?? [], input, primaryFile)
+  const depPaths = collectLocalModulePaths([...(script.moduleIds ?? []), ...styleDependencies], input, primaryFile)
   const deps = (await Promise.all(depPaths.map(createStamp))).filter((stamp): stamp is FileStamp => stamp !== undefined)
   if (primaryStamp || deps.length > 0) {
     const depFiles = new Set(depPaths)

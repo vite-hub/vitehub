@@ -1826,6 +1826,32 @@ describe("@vite-hub/runtime", () => {
     })))
   })
 
+  it("preserves shared trace references and sparse arrays with enumerable fields", async () => {
+    const shared = { count: 1 }
+    const sparse = Object.assign(Array<number>(2), { unit: "ms" })
+    sparse[1] = 5
+    for (const value of [{ left: shared, right: shared }, sparse]) {
+      const snapshots: unknown[] = []
+      const log = createTraceEventLog({ onEntry(entry) { snapshots.push(entry.payload) } })
+      const payload = { value, visibility: "public" } as const
+      snapshots.push((await log.append({ name: "tool.start", payload, type: "capability" })).payload, log.entries()[0]?.payload)
+      expect(snapshots).toHaveLength(3)
+      for (const snapshot of snapshots) {
+        expect(snapshot).toStrictEqual(payload)
+        const copy = (snapshot as typeof payload).value
+        expect(copy).not.toBe(value)
+        if (Array.isArray(copy)) {
+          expect(0 in copy).toBe(false)
+          expect(copy.unit).toBe("ms")
+        }
+        else {
+          expect(copy.left).toBe(copy.right)
+          expect(copy.left).not.toBe(shared)
+        }
+      }
+    }
+  })
+
   it("isolates log entries from caller, onEntry, and return value mutations and preserves input attributes in deriveTraceRuns", async () => {
     const received: unknown[] = []
     const log = createTraceEventLog({

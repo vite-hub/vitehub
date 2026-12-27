@@ -461,36 +461,28 @@ const fallbackCloneSentinel: unique symbol = Symbol("fallback-clone")
 function tryClonePlainValue(value: unknown, seen: Set<object>, depth: number): unknown {
   if (value === null || typeof value !== "object") return value
   if (depth > 32 || seen.has(value)) return fallbackCloneSentinel
+  // Keep siblings in the set too. Expanding shared subgraphs can take exponential space.
+  seen.add(value)
   if (Array.isArray(value)) {
-    seen.add(value)
-    const out = Array.from({ length: value.length })
+    if (Object.keys(value).length !== value.length) return fallbackCloneSentinel
+    const out: unknown[] = []
     for (let index = 0; index < value.length; index += 1) {
-      if (index in value) {
-        const cloned = tryClonePlainValue(value[index], seen, depth + 1)
-        if (cloned === fallbackCloneSentinel) {
-          seen.delete(value)
-          return fallbackCloneSentinel
-        }
-        out[index] = cloned
-      }
+      if (!Object.hasOwn(value, index)) return fallbackCloneSentinel
+      const cloned = tryClonePlainValue(value[index], seen, depth + 1)
+      if (cloned === fallbackCloneSentinel) return fallbackCloneSentinel
+      out.push(cloned)
     }
-    seen.delete(value)
     return out
   }
   const proto: unknown = Object.getPrototypeOf(value)
   if (proto !== null && Object.getPrototypeOf(proto) !== null) return fallbackCloneSentinel
-  seen.add(value)
   const out: Record<string, unknown> = proto === null ? Object.create(null) : {}
   for (const [key, item] of Object.entries(value)) {
     const cloned = tryClonePlainValue(item, seen, depth + 1)
-    if (cloned === fallbackCloneSentinel) {
-      seen.delete(value)
-      return fallbackCloneSentinel
-    }
+    if (cloned === fallbackCloneSentinel) return fallbackCloneSentinel
     if (key === "__proto__") Object.defineProperty(out, key, { configurable: true, enumerable: true, value: cloned, writable: true })
     else out[key] = cloned
   }
-  seen.delete(value)
   return out
 }
 
