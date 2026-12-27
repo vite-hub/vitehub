@@ -764,6 +764,7 @@ describe("utf8ByteLength", () => {
 describe("indexedDB stats and age-sorted reads", () => {
   function createMockIDB() {
     const stores = new Map<string, { keyPath?: string, data: Map<unknown, unknown>, indexes: Map<string, string | string[]> }>()
+    let version = 0
     let openKeyCursorCalls = 0
     let continueHops = 0
 
@@ -902,6 +903,9 @@ describe("indexedDB stats and age-sorted reads", () => {
     }
 
     return {
+      simulateLegacyWriter() {
+        version = 3
+      },
       stores,
       counters: () => ({ openKeyCursorCalls, continueHops }),
       resetCounters: () => {
@@ -909,12 +913,15 @@ describe("indexedDB stats and age-sorted reads", () => {
         continueHops = 0
       },
       factory: {
-        open() {
-          const req = { result: null as unknown, onupgradeneeded: null as (() => void) | null, onsuccess: null as (() => void) | null, onerror: null as (() => void) | null, error: null }
+        open(_name: string, requested: number) {
+          const db = makeDb()
+          const req = { transaction: db.transaction(), result: null as unknown, onupgradeneeded: null as ((event: { oldVersion: number }) => void) | null, onsuccess: null as (() => void) | null, onerror: null as (() => void) | null, error: null }
           queueMicrotask(() => {
-            const db = makeDb()
             req.result = db
-            if (stores.size === 0) req.onupgradeneeded?.()
+            if (requested > version) {
+              req.onupgradeneeded?.({ oldVersion: version })
+              version = requested
+            }
             req.onsuccess?.()
           })
           return req
@@ -922,6 +929,32 @@ describe("indexedDB stats and age-sorted reads", () => {
       },
     }
   }
+
+  it("upgrades format 3 and counts copies written without updating stats", async () => {
+    const mock = createMockIDB()
+    vi.stubGlobal("indexedDB", mock.factory)
+    try {
+      const meta = { account: "ada", version: "1", generation: "g1" }
+      const initial = await openIndexedDB()
+      await initial.reset(meta, undefined)
+      mock.simulateLegacyWriter()
+      const entry = { key: "old", json: '"a"', storedAt: 10, expiresAt: 1000, bytes: 3 }
+      mock.stores.get("entries")!.data.set(entry.key, entry)
+
+      const storage = await openIndexedDB()
+      expect((await storage.read()).entries).toEqual([entry])
+      await storage.write(meta, {
+        puts: [{ ...entry, key: "new", storedAt: 20 }],
+        deletes: [],
+        maxBytes: 5,
+        now: 30,
+      })
+      expect((await storage.read()).entries.map(e => e.key)).toEqual(["new"])
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+  })
 
   it("lazily seeds missing stats once, skips openKeyCursor on steady writes, trims expired/oldest entries, and returns age-sorted reads", async () => {
     const mock = createMockIDB()

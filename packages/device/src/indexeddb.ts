@@ -1,7 +1,7 @@
 import type { DeviceChannel, DeviceMessage, DeviceMeta, DeviceStorage, StoredEntry } from "./storage.ts"
 
 const databaseName = "vitehub-device"
-const format = 3
+const format = 4
 const metaKey = "device"
 const statsKey = "stats"
 const ageIndex = "age"
@@ -69,7 +69,11 @@ function done(transaction: IDBTransaction): Promise<void> {
 export function openIndexedDB(): Promise<DeviceStorage> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(databaseName, format)
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = (event) => {
+      if (event.oldVersion === 3) {
+        request.transaction!.objectStore("meta").delete(statsKey)
+        return
+      }
       const database = request.result
       for (const name of Array.from(database.objectStoreNames)) database.deleteObjectStore(name)
       database.createObjectStore("meta")
