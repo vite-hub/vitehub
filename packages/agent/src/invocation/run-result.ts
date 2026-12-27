@@ -7,7 +7,7 @@ import type { AgentRunResult } from "../types.ts"
 import { hasTraceableStreamResult, isAsyncIterable, streamAgentOutputToEvents, toAgentRunResult } from "../agent-output.ts"
 import { isResponse } from "../internal/response.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
-import { isUIMessageStreamResult } from "../stream-output.ts"
+import { isUIMessageStreamResult } from "../internal/stream-result.ts"
 import { withStreamedResult } from "./stream-results.ts"
 
 const renderedAgentRunResults = new WeakSet<AgentRunResult>()

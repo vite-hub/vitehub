@@ -8,7 +8,7 @@
  */
 import { agentEnvIdentity, createAgentEnvIdentity } from "../internal/env-identity.ts"
 import { agentInvocationName } from "../internal/agent-invocation-name.ts"
-import { withForgeAccess } from "../internal/forge-access.ts"
+import { withForgeAccess } from "../internal/forge-access-key.ts"
 import { readDiscoveredAgentIdentity, readDiscoveredAgentName } from "../internal/discovered-agent-name.ts"
 import { agentParentNames } from "../internal/agent-definition-identity.ts"
 import { isRuntimeObject } from "../internal/runtime-type.ts"

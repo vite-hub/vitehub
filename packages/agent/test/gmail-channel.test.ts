@@ -206,10 +206,11 @@ async function createGoogle(options: { emailAddress?: string, inlineAttachment?:
       const chunks: string[] = []
       for (let index = 0; index < rawParts.length; index++) {
         const normalized = rawParts[index]!.replace(/\r\n/g, "\n").trim()
-        const [outerHeaders = "", inner = ""] = normalized.split("\n\n")
+        const [outerHeaders = "", innerHead = "", ...innerBodyParts] = normalized.split("\n\n")
         const cid = /^content-id:\s*<?([^>\n]+)>?/im.exec(outerHeaders)?.[1]?.trim() ?? `item-${index}`
-        const [innerMethod = "GET", innerPath = ""] = (inner.split("\n")[0] ?? "").split(" ")
-        const innerRes = handleSingle(innerMethod, new URL(innerPath, "https://gmail.googleapis.com"))
+        const [innerMethod = "GET", innerPath = ""] = (innerHead.split("\n")[0] ?? "").split(" ")
+        const innerBody = innerBodyParts.join("\n\n") || undefined
+        const innerRes = handleSingle(innerMethod, new URL(innerPath, "https://gmail.googleapis.com"), innerBody)
         const innerText = await innerRes.text()
         chunks.push([
           `--${respBoundary}`,

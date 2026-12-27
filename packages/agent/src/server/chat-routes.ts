@@ -331,14 +331,25 @@ export async function readChannelConversation(
     let truncated = false
     const history = userHistory()
     if (!history) return { entries, truncated }
-    for (const userKey of userKeys) {
-      let listed: unknown[]
-      try {
-        listed = await history.list({ limit, threadId: input.threadId, userKey })
+    const keyList = [...userKeys]
+    const results = Array.from<unknown[]>({ length: keyList.length })
+    let nextIndex = 0
+    const workerCount = Math.min(8, keyList.length)
+    await Promise.all(Array.from({ length: workerCount }, async () => {
+      while (nextIndex < keyList.length) {
+        const index = nextIndex++
+        const userKey = keyList[index]!
+        try {
+          results[index] = await history.list({ limit, threadId: input.threadId, userKey })
+        }
+        catch (error) {
+          throw agentDiagnostics.AGENT_CHANNELS_HOST_UNAVAILABLE({ detail: error instanceof Error ? error.message : String(error), read: "transcripts", cause: error })
+        }
       }
-      catch (error) {
-        throw agentDiagnostics.AGENT_CHANNELS_HOST_UNAVAILABLE({ detail: error instanceof Error ? error.message : String(error), read: "transcripts", cause: error })
-      }
+    }))
+    for (let index = 0; index < keyList.length; index++) {
+      const userKey = keyList[index]!
+      const listed = results[index]!
       if (listed.length >= limit) truncated = true
       for (const entry of listed) {
         const parsed = channelTranscriptEntry(entry)

@@ -182,11 +182,21 @@ export async function openWebhookInbox(
   activeWebhookInboxLocks.add(key)
   const ownerKey = `${key}:owner`
   const ownerToken = crypto.randomUUID()
+  let previous: unknown
+  let ownerSet = false
   try {
-    await state.set(ownerKey, { token: ownerToken, heartbeatAt: Date.now() }, webhookInboxOwnerTtlMs)
+    const [ownerResult, previousResult] = await Promise.allSettled([
+      state.set(ownerKey, { token: ownerToken, heartbeatAt: Date.now() }, webhookInboxOwnerTtlMs),
+      state.get(key),
+    ])
+    ownerSet = ownerResult.status === "fulfilled"
+    if (ownerResult.status === "rejected") throw ownerResult.reason
+    if (previousResult.status === "rejected") throw previousResult.reason
+    previous = previousResult.value
   }
   catch (error) {
     activeWebhookInboxLocks.delete(key)
+    if (ownerSet) await state.delete(ownerKey).catch(() => undefined)
     await state.releaseLock(lock).catch(() => undefined)
     throw error
   }
@@ -194,7 +204,6 @@ export async function openWebhookInbox(
     void state.set(ownerKey, { token: ownerToken, heartbeatAt: Date.now() }, webhookInboxOwnerTtlMs).catch(() => undefined)
   }, Math.max(1_000, webhookInboxOwnerTtlMs / 3))
   try {
-    const previous = await state.get(key)
     const previousAttempts = isStoredWebhookInboxEntry(previous) ? previous.attempts : 0
     const attempts = Math.max(previousAttempts, entry.priorAttempts ?? 0) + 1
     await state.appendToList(
@@ -215,13 +224,12 @@ export async function openWebhookInbox(
       },
       async settle() {
         clearInterval(ownerHeartbeat)
-        try {
-          await state.delete(key)
-        }
-        catch (error) {
-          logWebhookInbox("inbox.settle.failed", { deliveryScope: keyPrefix, error: errorMessage(error), inboxId: entry.id })
-        }
-        await state.set(ownerKey, { settled: true }, webhookInboxRetentionMs).catch(() => undefined)
+        await Promise.all([
+          state.delete(key).catch((error: unknown) => {
+            logWebhookInbox("inbox.settle.failed", { deliveryScope: keyPrefix, error: errorMessage(error), inboxId: entry.id })
+          }),
+          state.set(ownerKey, { settled: true }, webhookInboxRetentionMs).catch(() => undefined),
+        ])
         await state.releaseLock(lock).catch(() => undefined)
         activeWebhookInboxLocks.delete(key)
       },
