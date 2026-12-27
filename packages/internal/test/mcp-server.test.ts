@@ -221,3 +221,20 @@ describe("serveMcp response compression", () => {
     expect(fastBody.result._meta).toMatchObject({ tag: "fast" })
   })
 })
+
+it("updates stateless descriptors when a resolver replaces tools in a reused array", async () => {
+  const shared = server()
+  if (typeof shared.tools === "function") throw new Error("Expected fixture tools")
+  const tools = [...shared.tools]
+  shared.tools = async () => tools
+  const list = async () => {
+    const params = { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} } }
+    const input = request("tools/list", params)
+    input.headers.set("mcp-protocol-version", "2026-07-28")
+    input.headers.set("mcp-method", "tools/list")
+    return (await serveMcp(input, shared)).text()
+  }
+  expect(await list()).toContain("read_text")
+  tools[0] = { ...tools[0]!, name: "replacement" }
+  expect(await list()).toContain("replacement")
+})

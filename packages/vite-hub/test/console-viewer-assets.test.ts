@@ -1,3 +1,4 @@
+import { shouldRefreshConsoleForPath } from "../src/console/refresh.ts"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -39,4 +40,26 @@ it("tracks quoted image-set assets outside the viewer directory", async ({ onTes
   expect(isConsoleViewerDependency(root, join(root, "large.svg"))).toBe(true)
   await writeFile(logo, "<svg>updatedLogo</svg>")
   expect((await build()).css).toContain("updatedLogo")
+})
+
+it("tracks new matches of typed viewer globs", async ({ onTestFinished }) => {
+  const root = await mkdtemp(join(tmpdir(), "console-typed-glob-"))
+  onTestFinished(() => rm(root, { force: true, recursive: true }))
+  const entry = join(root, "viewer.ts")
+  const build = () => buildConsoleViewer(root, "orders", entry)
+  await writeFile(entry, 'export default import.meta.glob<Record<string, string>>("./widget*.ts", { eager: true })')
+  await writeFile(join(root, "widget1.ts"), 'export default "firstWidget"')
+  expect((await build()).code).toContain("firstWidget")
+  const added = join(root, "widget2.ts")
+  expect(isConsoleViewerDependency(root, added)).toBe(true)
+  await writeFile(added, 'export default "secondWidget"')
+  expect((await build()).code).toContain("secondWidget")
+})
+
+it("matches rate limit sources relative to the configured project", () => {
+  const context = { projectRoot: "/app", rateLimit: { root: "/app/packages/rate-limit", scanDirs: ["policies"] } }
+  expect(shouldRefreshConsoleForPath("packages/rate-limit/policies/api.ts", context)).toBe(true)
+  expect(shouldRefreshConsoleForPath("packages/rate-limit/src/api.ts", context)).toBe(true)
+  expect(shouldRefreshConsoleForPath("policies/api.ts", context)).toBe(false)
+  expect(shouldRefreshConsoleForPath("packages/rate-limit/tests/api.ts", context)).toBe(false)
 })

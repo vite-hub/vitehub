@@ -22,7 +22,6 @@ interface CompiledMcpCatalog {
 }
 
 interface ServerCatalogCache {
-  byArray: WeakMap<readonly McpTool[], CompiledMcpCatalog>
   byElements: Array<{ compiled: CompiledMcpCatalog, tools: readonly McpTool[] }>
   bySingle: WeakMap<McpTool, CompiledMcpCatalog>
 }
@@ -66,7 +65,7 @@ function compileMcpCatalog(serverInfo: McpServerInfo, tools: readonly McpTool[])
 function getCompiledMcpCatalog(serverInfo: McpServerInfo, tools: readonly McpTool[]): CompiledMcpCatalog {
   let cache = catalogCaches.get(serverInfo)
   if (!cache) {
-    cache = { byArray: new WeakMap(), byElements: [], bySingle: new WeakMap() }
+    cache = { byElements: [], bySingle: new WeakMap() }
     catalogCaches.set(serverInfo, cache)
   }
   if (tools.length === 1) {
@@ -78,8 +77,6 @@ function getCompiledMcpCatalog(serverInfo: McpServerInfo, tools: readonly McpToo
     }
     return compiled
   }
-  const byArray = cache.byArray.get(tools)
-  if (byArray) return byArray
   const matchIndex = cache.byElements.findIndex(entry => entry.tools.length === tools.length && entry.tools.every((tool, index) => tool === tools[index]))
   if (matchIndex !== -1) {
     const matched = cache.byElements[matchIndex]!
@@ -87,11 +84,9 @@ function getCompiledMcpCatalog(serverInfo: McpServerInfo, tools: readonly McpToo
       cache.byElements.splice(matchIndex, 1)
       cache.byElements.unshift(matched)
     }
-    cache.byArray.set(tools, matched.compiled)
     return matched.compiled
   }
   const compiled = compileMcpCatalog(serverInfo, tools)
-  cache.byArray.set(tools, compiled)
   cache.byElements.unshift({ compiled, tools: [...tools] })
   if (cache.byElements.length > maxElementCacheEntries) cache.byElements.pop()
   return compiled

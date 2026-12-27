@@ -470,7 +470,7 @@ async function installConsole({
   if (nuxt.options.dev && writeGeneratedApp) {
     (nuxt.options.watch ??= []).push(join(projectRoot, "console").replaceAll("\\", "/"))
     onNuxtBuilderWatch(nuxt, async (_event, path) => {
-      if (!shouldRefreshConsoleForPath(path, { discoveryRoot, extraRoots: [discovery.databaseDiscoveryRoot, discovery.queueDiscoveryRoot, discovery.rateLimitDiscoveryRoot, discovery.scheduleDiscoveryRoot, discovery.workflowDiscoveryRoot, discovery.workspaceDiscoveryRoot], projectRoot, scanDirs: [...(discovery.rateLimitScanDirs ?? []), ...(discovery.rateLimitServerDirs ?? [])], serverDirs })) return
+      if (!shouldRefreshConsoleForPath(path, { discoveryRoot, extraRoots: [discovery.databaseDiscoveryRoot, discovery.queueDiscoveryRoot, discovery.rateLimitDiscoveryRoot, discovery.scheduleDiscoveryRoot, discovery.workflowDiscoveryRoot, discovery.workspaceDiscoveryRoot], projectRoot, rateLimit: sections.includes("rate-limits") ? { root: discovery.rateLimitDiscoveryRoot, scanDirs: discovery.rateLimitScanDirs, serverDirs: discovery.rateLimitServerDirs } : undefined, serverDirs })) return
       await (refreshResolvedApp() ?? refreshAgentDefinitions())
     })
   }

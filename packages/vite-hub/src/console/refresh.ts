@@ -1,5 +1,7 @@
 import { basename, isAbsolute, relative, resolve } from "node:path"
 
+import { isDefinitionSourceFile } from "@vite-hub/internal/definition-catalog"
+
 import { isConsoleViewerDependency } from "./component-build.ts"
 
 const ignoredWatchDirs = new Set([".vitehub", ".nuxt", ".output", ".nitro", ".vercel", ".git", "node_modules", "dist"])
@@ -11,6 +13,7 @@ export interface ConsoleWatchFilterContext {
   discoveryRoot?: string
   extraRoots?: readonly (string | undefined)[]
   projectRoot?: string
+  rateLimit?: { root?: string, scanDirs?: readonly string[], serverDirs?: readonly string[] }
   scanDirs?: readonly (string | undefined)[]
   serverDirs?: readonly string[]
 }
@@ -75,6 +78,18 @@ export function shouldRefreshConsoleForPath(filePath: string | undefined, contex
 
   const name = basename(file)
   if (testFilePattern.test(name)) return false
+  if (context.rateLimit && isDefinitionSourceFile(name)) {
+    const { root, scanDirs, serverDirs } = context.rateLimit
+    const project = root ?? baseRoot
+    const dirs = root || !serverDirs ? [project] : serverDirs
+    for (const dir of [...dirs, ...(scanDirs ?? [])]) {
+      const target = resolve(project, dir)
+      if (!isInsideDir(file, target)) continue
+      const exclusionRoot = !root && serverDirs && isInsideDir(target, project) ? project : target
+      const segments = normalizeSlashes(relative(exclusionRoot, file)).split("/").slice(0, -1)
+      if (segments[0] !== "test" && !segments.some(segment => segment === "tests" || segment === "__tests__" || segment.startsWith("."))) return true
+    }
+  }
   if (suffixDefinitionPattern.test(name)) {
     return roots.some(root => isInsideDir(file, root))
   }

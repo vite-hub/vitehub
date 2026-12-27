@@ -498,7 +498,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
           discoveryRoot: root,
           extraRoots: [databaseDiscoveryRoot, rateLimitDiscoveryRoot, scheduleDiscoveryRoot, workspaceDiscoveryRoot],
           projectRoot,
-          scanDirs: [...(rateLimitScanDirs ?? []), ...(rateLimitServerDirs ?? [])],
+          rateLimit: sections.includes("rate-limits") ? { root: rateLimitDiscoveryRoot, scanDirs: rateLimitScanDirs, serverDirs: rateLimitServerDirs } : undefined,
           serverDirs,
         })) return
         try {

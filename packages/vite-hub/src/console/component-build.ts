@@ -173,7 +173,7 @@ async function compileConsoleViewer(root: string, section: string, entry: string
         viewerConfig = config
       },
       async transform(source, id) {
-        for (const match of source.matchAll(/import\.meta\.glob\s*\(\s*(?:["'`]([^"'`]+)["'`])?/g)) {
+        for (const match of source.matchAll(/import\.meta\.glob\s*(?:<[^;]*?>\s*)?\(\s*(?:["'`]([^"'`]+)["'`])?/g)) {
           const pattern = match[1]
           const base = dirname(id.split("?", 1)[0]!)
           if (pattern?.startsWith(".")) globs.add(resolve(base, pattern))
