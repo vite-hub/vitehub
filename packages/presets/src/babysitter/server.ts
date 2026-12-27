@@ -1554,7 +1554,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   }
 
   async function recoverFailedCiWaits(step: (name: string, subject?: string) => void, signal: AbortSignal) {
-    const waits = await pullRequestInbox.waitsToEvaluate(false, true);
+    const waits = await pullRequestInbox.ciRecoveryCandidates();
     const recoveryMeta = await pullRequestInbox.metaByKeys(waits.flatMap(s => s.pr?.head?.sha ? [`ci-recovery-next:${s.repository}#${s.number}:${s.pr.head.sha}`] : []));
     for (const snapshot of waits) {
       step("ci-recovery", `${snapshot.repository}#${snapshot.number}`);
