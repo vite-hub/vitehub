@@ -17,7 +17,7 @@ import { agentChannelOptions } from "../internal/agent-definition-options.ts"
 import { untrackedChannelWebhook } from "../internal/channel-delivery.ts"
 import { channelMessageRunId } from "../internal/channel-run-id.ts"
 import { withAgentChannelStatusDefinition, type AgentChannelStatus } from "../internal/channel-status.ts"
-import { getChannelSyncDefinition, withChannelSyncDefinition } from "@vite-hub/channels/server/internal"
+import { getChannelSyncDefinition, withChannelSyncDefinition } from "@vite-hub/channels/server/internal/sync"
 import { defineMessageChannelInstructions } from "../internal/channels.ts"
 import { agentEnvIdentity } from "../internal/env-identity.ts"
 import {
@@ -37,7 +37,7 @@ import {
   trashGmailMessage,
   type GmailChannelConfig,
   type GmailPushResult,
-} from "@vite-hub/channels/server/internal"
+} from "@vite-hub/channels/server/internal/gmail"
 import type { GmailChannelAdapter, GmailClient, GmailLabelSettings, GmailMessage, GmailModifyInput, GmailSettings } from "@vite-hub/channels/adapters"
 import { gmailConnectionHistory, gmailHistoryCollection, gmailMessagePrompt } from "../internal/gmail-history.ts"
 import { agentHostCapabilities } from "../internal/host-capabilities.ts"
@@ -46,6 +46,7 @@ import type {
   AgentCallbackContext,
   AgentChannelDefinition,
   AgentChannelDefinitionOf,
+  AgentChannelDispatchOptions,
   AgentChannelMessageContext,
   AgentChannelTriggerContext,
   AgentChannelWebhookRegistrationDefinition,
@@ -92,7 +93,7 @@ async function gmailChannelSettings(context?: AgentCallbackContext): Promise<Gma
   return await readGmailSettings(context)
 }
 
-const gmailPushSyncBudgetMs = 5_000
+const gmailPushSyncBudgetMs = 15_000
 
 const gmailMailboxMaxAgeMs = 60 * 60_000
 
@@ -180,11 +181,20 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
       return wrote
     }
   }
-  const dispatchReceived = (context: Pick<AgentChannelTriggerContext<AgentRuntimeConfig>, "dispatch">) => async (messages: GmailMessage[]) =>
-    await context.dispatch(
+  const dispatchReceived = (context: Pick<AgentChannelTriggerContext<AgentRuntimeConfig>, "dispatch">) => async (
+    messages: GmailMessage[],
+    dispatchOptions?: { prechecked?: true },
+  ) => {
+    const forwardOptions: AgentChannelDispatchOptions & { prechecked?: true } = {
+      trigger: "received",
+      ...(options.dryRun ? { dryRun: true } : {}),
+      ...(dispatchOptions?.prechecked ? { prechecked: true } : {}),
+    }
+    return await context.dispatch(
       messages.map(message => ({ input: message, key: message.id })),
-      { trigger: "received", ...(options.dryRun ? { dryRun: true } : {}) },
+      forwardOptions,
     )
+  }
   const isSummaryHandled = (existing: AgentInvocationSummary | undefined): boolean => {
     if (!existing || existing.status === "failed") return false
     return !((existing.status === "pending" || existing.status === "running") && existing.annotations?.[pendingAgentInvocationAnnotation] === true)

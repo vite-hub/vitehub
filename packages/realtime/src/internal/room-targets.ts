@@ -75,15 +75,71 @@ interface IndexedDurableSocket {
 
 interface DurableSocketIndex {
   byChannel: Map<string, Set<IndexedDurableSocket>>
+  byDocument: Map<string, Set<string>>
   byId: Map<string, IndexedDurableSocket>
   dirtySockets: Set<DurableSocket>
   sockets: Map<DurableSocket, IndexedDurableSocket | null>
+  topicDocKey: Map<string, string | null>
+}
+
+function documentIndexKey(definitionName: string, documentId: string): string {
+  return `${definitionName}\0${documentId}`
+}
+
+function roomDocumentKey(roomKey: string): string | null {
+  const [definition, document] = parseRoomKey(roomKey)
+  return typeof definition === "string" && typeof document === "string"
+    ? documentIndexKey(definition, document)
+    : null
+}
+
+function addDocumentIndex(byDocument: Map<string, Set<string>>, docKey: string, entryKey: string): void {
+  let bucket = byDocument.get(docKey)
+  if (!bucket) {
+    bucket = new Set()
+    byDocument.set(docKey, bucket)
+  }
+  bucket.add(entryKey)
+}
+
+function removeDocumentIndex(byDocument: Map<string, Set<string>>, docKey: string, entryKey: string): void {
+  const bucket = byDocument.get(docKey)
+  if (!bucket) return
+  bucket.delete(entryKey)
+  if (bucket.size === 0) byDocument.delete(docKey)
 }
 
 export function createRoomTargets(openRooms: ReadonlyMap<string, { peers: Set<WebSocketPeer> }>, peerSeen: ReadonlyMap<string, number>) {
   const durableIndexes = new WeakMap<DurableSockets, DurableSocketIndex>()
   const activeIndexes = new Set<WeakRef<DurableSocketIndex>>()
   const roomWaiters = new Map<string, Set<() => void>>()
+  const openRoomsByDocument = new Map<string, Set<string>>()
+  const openRoomDocKey = new Map<string, string | null>()
+
+  function indexOpenRoom(key: string): void {
+    if (openRoomDocKey.has(key)) return
+    const docKey = roomDocumentKey(key)
+    openRoomDocKey.set(key, docKey)
+    if (docKey !== null) addDocumentIndex(openRoomsByDocument, docKey, key)
+  }
+
+  function unindexOpenRoom(key: string): void {
+    const docKey = openRoomDocKey.get(key)
+    if (docKey === undefined) return
+    openRoomDocKey.delete(key)
+    if (docKey !== null) removeDocumentIndex(openRoomsByDocument, docKey, key)
+  }
+
+  function syncOpenRoomsIndex(): void {
+    for (const key of openRoomDocKey.keys()) {
+      if (!openRooms.has(key)) unindexOpenRoom(key)
+    }
+    for (const key of openRooms.keys()) {
+      if (!openRoomDocKey.has(key)) indexOpenRoom(key)
+    }
+  }
+
+  for (const key of openRooms.keys()) indexOpenRoom(key)
 
   const cachedPeers = new WeakMap<DurableSocket, IndexedDurableSocket>()
   let untaggedChecked = new WeakMap<DurableSockets, boolean>()
@@ -108,7 +164,14 @@ export function createRoomTargets(openRooms: ReadonlyMap<string, { peers: Set<We
       const bucket = index.byChannel.get(topic)
       if (!bucket) continue
       bucket.delete(entry)
-      if (bucket.size === 0) index.byChannel.delete(topic)
+      if (bucket.size === 0) {
+        index.byChannel.delete(topic)
+        const docKey = index.topicDocKey.get(topic)
+        if (docKey !== undefined) {
+          index.topicDocKey.delete(topic)
+          if (docKey !== null) removeDocumentIndex(index.byDocument, docKey, topic)
+        }
+      }
     }
   }
 
@@ -143,6 +206,11 @@ export function createRoomTargets(openRooms: ReadonlyMap<string, { peers: Set<We
       if (!bucket) {
         bucket = new Set()
         index.byChannel.set(topic, bucket)
+        if (topic.startsWith(channelPrefix)) {
+          const docKey = roomDocumentKey(topic.slice(channelPrefix.length))
+          index.topicDocKey.set(topic, docKey)
+          if (docKey !== null) addDocumentIndex(index.byDocument, docKey, topic)
+        }
       }
       bucket.add(entry)
     }
@@ -151,7 +219,7 @@ export function createRoomTargets(openRooms: ReadonlyMap<string, { peers: Set<We
   function syncDurableIndex(durable: DurableSockets): DurableSocketIndex {
     let index = durableIndexes.get(durable)
     if (!index) {
-      index = { byChannel: new Map(), byId: new Map(), dirtySockets: new Set(), sockets: new Map() }
+      index = { byChannel: new Map(), byDocument: new Map(), byId: new Map(), dirtySockets: new Set(), sockets: new Map(), topicDocKey: new Map() }
       durableIndexes.set(durable, index)
       activeIndexes.add(new WeakRef(index))
     }
@@ -340,8 +408,11 @@ export function createRoomTargets(openRooms: ReadonlyMap<string, { peers: Set<We
         return [...users]
       }
       const index = syncDurableIndex(durable)
-      for (const [topic, entries] of index.byChannel) {
-        if (!topic.startsWith(channelPrefix)) continue
+      const topics = index.byDocument.get(documentIndexKey(definitionName, documentId))
+      if (!topics) return []
+      for (const topic of topics) {
+        const entries = index.byChannel.get(topic)
+        if (!entries) continue
         collect(topic.slice(channelPrefix.length), () => {
           for (const entry of entries) {
             if (durableSocketSeen(entry, durable, Date.now()) > since) return true
@@ -351,10 +422,22 @@ export function createRoomTargets(openRooms: ReadonlyMap<string, { peers: Set<We
       }
     }
     else {
-      for (const [key, room] of openRooms) collect(key, () => [...room.peers].some(peer => (peerSeen.get(peer.id) ?? 0) > since))
+      if (openRoomDocKey.size !== openRooms.size) syncOpenRoomsIndex()
+      const keys = openRoomsByDocument.get(documentIndexKey(definitionName, documentId))
+      if (!keys) return []
+      for (const key of keys) {
+        const room = openRooms.get(key)
+        if (!room) continue
+        collect(key, () => {
+          for (const peer of room.peers) {
+            if ((peerSeen.get(peer.id) ?? 0) > since) return true
+          }
+          return false
+        })
+      }
     }
     return [...users]
   }
 
-  return { connectedUsers, durableTargets, invalidatePeer, invalidateSocketScan, notifyRoomChanged, requestTargets, waitForRoomChange }
+  return { connectedUsers, durableTargets, indexOpenRoom, invalidatePeer, invalidateSocketScan, notifyRoomChanged, requestTargets, unindexOpenRoom, waitForRoomChange }
 }

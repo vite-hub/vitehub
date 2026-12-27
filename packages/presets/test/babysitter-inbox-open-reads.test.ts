@@ -122,17 +122,30 @@ it('reads open pull requests through the queue and lease indexes, whatever the c
   expect(await plans()).toEqual(indexed)
 }, 30_000)
 
-it('adds the lease index to a database that an earlier version created', async () => {
+it('adds the lease and wait-head indexes to a database that an earlier version created', async () => {
   const { path, storage, inbox } = await recorded(() => 1_000_000)
   await mixed(inbox)
   const db = openSqlite(path)
-  db.exec(`DROP INDEX vitehub_agent_state_babysitter_pull_requests_lease; DELETE FROM vitehub_agent_state_babysitter_schema_version WHERE version=4`)
+  db.exec(`DROP INDEX vitehub_agent_state_babysitter_pull_requests_lease; DROP INDEX vitehub_agent_state_babysitter_pull_requests_wait_head; DELETE FROM vitehub_agent_state_babysitter_schema_version WHERE version>=4`)
 
   const upgraded = new PullRequestInbox({ storage, repositories: [first, second], clock: () => 1_000_000 + 3 * 60 * 60_000 })
   await upgraded.recoverLeases()
   expect((await upgraded.all()).filter(s => s.lease)).toEqual([])
   expect(db.prepare(`SELECT sql FROM sqlite_master WHERE name='vitehub_agent_state_babysitter_pull_requests_lease'`).get()?.sql).toMatch(/WHERE lease IS NOT NULL/)
-  expect(db.prepare('SELECT MAX(version) AS version FROM vitehub_agent_state_babysitter_schema_version').get()?.version).toBe(4)
+  expect(db.prepare(`SELECT sql FROM sqlite_master WHERE name='vitehub_agent_state_babysitter_pull_requests_wait_head'`).get()?.sql).toMatch(/WHERE state = 'open' AND wait_head IS NOT NULL/)
+  expect(db.prepare('SELECT MAX(version) AS version FROM vitehub_agent_state_babysitter_schema_version').get()?.version).toBe(5)
+}, 30_000)
+
+it('adds the wait-head index when upgrading from schema v4 to v5', async () => {
+  const { path, storage, inbox } = await recorded(() => 1_000_000)
+  await mixed(inbox)
+  const db = openSqlite(path)
+  db.exec(`DROP INDEX vitehub_agent_state_babysitter_pull_requests_wait_head; DELETE FROM vitehub_agent_state_babysitter_schema_version WHERE version=5`)
+
+  const upgraded = new PullRequestInbox({ storage, repositories: [first, second], clock: () => 1_000_000 })
+  await upgraded.get(first, 1)
+  expect(db.prepare(`SELECT sql FROM sqlite_master WHERE name='vitehub_agent_state_babysitter_pull_requests_wait_head'`).get()?.sql).toMatch(/WHERE state = 'open' AND wait_head IS NOT NULL/)
+  expect(db.prepare('SELECT MAX(version) AS version FROM vitehub_agent_state_babysitter_schema_version').get()?.version).toBe(5)
 }, 30_000)
 
 it('loads only changed, due and independently probed waits on a scheduler tick', async () => {

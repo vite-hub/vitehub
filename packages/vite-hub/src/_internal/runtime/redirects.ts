@@ -28,7 +28,10 @@ function keepsOrigin(hostname: string, previewHosts: readonly string[]): boolean
 function isPagePath(method: string, pathname: string): boolean {
   if (method !== "GET" && method !== "HEAD") return false
   if (pathname === "/" || pathname === "/api" || pathname.startsWith("/api/") || pathname.startsWith("/_")) return false
-  return !pathname.replace(/\/+$/, "").split("/").pop()!.includes(".")
+  let end = pathname.length
+  while (end > 0 && pathname.charCodeAt(end - 1) === 47) end--
+  const dot = pathname.indexOf(".", pathname.lastIndexOf("/", end - 1) + 1)
+  return dot === -1 || dot >= end
 }
 
 /** The path that the `trailingSlash` rule redirects a `method` request for `pathname` to. Other paths stay as they are. */
@@ -50,12 +53,14 @@ export function canonicalRedirect(request: Pick<Request, "headers" | "method" | 
   const origin = forwardedRequestOriginUrl(request, url)
   let protocol = origin.protocol
   let host = origin.host
-  if (!keepsOrigin(origin.hostname, policy.previewHosts)) {
-    if (policy.https && protocol !== "https:") {
+  const needsHttps = Boolean(policy.https && protocol !== "https:")
+  const needsHost = Boolean(policy.host && origin.hostname !== policy.host)
+  if ((needsHttps || needsHost) && !keepsOrigin(origin.hostname, policy.previewHosts)) {
+    if (needsHttps) {
       protocol = "https:"
       host = origin.hostname
     }
-    if (policy.host && origin.hostname !== policy.host) host = policy.host
+    if (needsHost) host = policy.host!
   }
   const pathname = trailingSlashPath(request.method, url.pathname, policy.trailingSlash)
   if (protocol === origin.protocol && host === origin.host && pathname === url.pathname) return

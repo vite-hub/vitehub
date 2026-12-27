@@ -1,6 +1,7 @@
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { utf8ByteLength } from "../internal/invocation-observation-bytes.ts"
+import { schemaIdentity } from "../internal/schema-identity.ts"
 import { applyAgentInvocationStoreUpdateWithBudget, byteBoundedObservations, invocationCapabilityIds, isAppendedObservation, markAtomicTerminalReleaseStore, markBatchObservationUpdatesStore, MAX_CAPABILITY_IDS, observationLimits, serializedObservationsByteLength, terminalStatus } from "../invocations.ts"
 import { summaryUsageFields } from "../usage.ts"
 import { fetchByIds } from "./batch-ids.ts"
@@ -232,27 +233,30 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
   const table = tableName(options.tablePrefix)
   const schema = d1AgentInvocationSchema(options)
   const { maxAgeMs, maxRecords } = d1AgentInvocationRetention(options)
-  const migrated = new WeakSet<AgentInvocationD1Database>()
-  const caches = new WeakMap<AgentInvocationD1Database, Map<string, CachedD1Invocation>>()
-  const cacheBytes = new WeakMap<AgentInvocationD1Database, number>()
-  const lastAgePrunedAt = new WeakMap<AgentInvocationD1Database, number>()
-  const activeCache = (db: AgentInvocationD1Database) => {
-    let map = caches.get(db)
-    if (!map) caches.set(db, map = new Map())
+  const migrated = new WeakSet<object>()
+  const caches = new WeakMap<object, Map<string, CachedD1Invocation>>()
+  const cacheBytes = new WeakMap<object, number>()
+  const lastAgePrunedAt = new WeakMap<object, number>()
+  const activeCache = (key: object) => {
+    let map = caches.get(key)
+    if (!map) caches.set(key, map = new Map())
     return map
   }
+  const cachedInvocation = (db: AgentInvocationD1Database, id: string) => caches.get(schemaIdentity(db))?.get(id)
   const forget = (db: AgentInvocationD1Database, id: string) => {
-    const map = caches.get(db)
+    const key = schemaIdentity(db)
+    const map = caches.get(key)
     const previous = map?.get(id)
     if (!previous || !map) return
     map.delete(id)
-    cacheBytes.set(db, Math.max(0, (cacheBytes.get(db) ?? 0) - previous.bytes))
+    cacheBytes.set(key, Math.max(0, (cacheBytes.get(key) ?? 0) - previous.bytes))
   }
   const remember = (db: AgentInvocationD1Database, id: string, entry: CachedD1Invocation) => {
     forget(db, id)
     if (entry.bytes > maxCachedBytes) return
-    const map = activeCache(db)
-    let total = (cacheBytes.get(db) ?? 0) + entry.bytes
+    const key = schemaIdentity(db)
+    const map = activeCache(key)
+    let total = (cacheBytes.get(key) ?? 0) + entry.bytes
     map.set(id, entry)
     while (map.size > maxCachedInvocations || total > maxCachedBytes) {
       const oldestKey = map.keys().next().value
@@ -261,18 +265,22 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
       map.delete(oldestKey)
       total = Math.max(0, total - oldest.bytes)
     }
-    cacheBytes.set(db, total)
+    cacheBytes.set(key, total)
   }
   const ageRetentionDue = (db: AgentInvocationD1Database, now: number) => {
     if (maxAgeMs === false) return false
-    const last = lastAgePrunedAt.get(db)
+    const last = lastAgePrunedAt.get(schemaIdentity(db))
     return last === undefined || now - last >= agePruneIntervalMs
+  }
+  const markAgePruned = (db: AgentInvocationD1Database, now: number) => {
+    lastAgePrunedAt.set(schemaIdentity(db), now)
   }
   const database = async () => {
     const db = typeof options.database === "function" ? await options.database() : options.database
-    if (options.migrate !== false && !migrated.has(db)) {
+    const key = schemaIdentity(db)
+    if (options.migrate !== false && !migrated.has(key)) {
       await db.batch(schema.map(statement => db.prepare(statement)))
-      migrated.add(db)
+      migrated.add(key)
     }
     return db
   }
@@ -308,7 +316,7 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
         ...(ended ? prune(db, count, age) : []),
         db.prepare(`SELECT sequence, record, revision FROM ${table} WHERE id = ?`).bind(input.id),
       ])
-      if (age) lastAgePrunedAt.set(db, now)
+      if (age) markAgePruned(db, now)
       const row = results.at(-1)?.results[0]
       if (!row) throw agentDiagnostics.AGENT_R0915({ message: `[vitehub] D1 Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
       const parsed = record(row)
@@ -400,7 +408,7 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
       const claimed = result.meta.changes > 0 || result.results.length > 0
       if (claimed) {
         const row = result.results[0]
-        const cached = caches.get(db)?.get(id)
+        const cached = cachedInvocation(db, id)
         if (row && cached && cached.sequence === row.sequence && cached.revision + 1 === row.revision) {
           cached.revision = row.revision
         }
@@ -465,7 +473,7 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
           forget(db, id)
           return undefined
         }
-        if (age) lastAgePrunedAt.set(db, now)
+        if (age) markAgePruned(db, now)
         const nextRecord: AgentInvocationRecord = { ...fitted.stored, cursor: String(nextRow.sequence) }
         if (ended) {
           forget(db, id)
@@ -480,7 +488,7 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
         })
         return { record: isolatedUpdateResult(nextRecord) }
       }
-      const cached = caches.get(db)?.get(id)
+      const cached = cachedInvocation(db, id)
       if (cached) {
         const fast = await writeRow({ sequence: cached.sequence, revision: cached.revision }, cached.record, true, cached.observationBytes)
         if (fast) return fast.record

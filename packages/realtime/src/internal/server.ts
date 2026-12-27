@@ -1030,6 +1030,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       }
       watchAwareness(room)
       openRooms.set(key, room)
+      indexOpenRoom(key)
       requestSync(room)
       return room
     })
@@ -1290,6 +1291,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       if (sql && (!restores || refreshedFields)) persistRoom(room)
       if (dirty) scheduleSave(room)
       openRooms.set(key, room)
+      indexOpenRoom(key)
       if (replacedEpoch) publish(room, "reset", new Uint8Array())
       requestSync(room)
       return room
@@ -1360,7 +1362,10 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     room.awareness.destroy()
     room.document.destroy()
     rooms.delete(room.key)
-    if (openRooms.get(room.key) === room) openRooms.delete(room.key)
+    if (openRooms.get(room.key) === room) {
+      openRooms.delete(room.key)
+      unindexOpenRoom(room.key)
+    }
     inactiveMemoryRoomKeys.delete(room.key)
     memoryRoomKeys.delete(room.key)
   }
@@ -1734,7 +1739,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
   const peerSeen = new Map<string, number>()
   const upgradeRooms = new WeakMap<object, string>()
 
-  const { connectedUsers, durableTargets, invalidatePeer, invalidateSocketScan, notifyRoomChanged, requestTargets, waitForRoomChange } = createRoomTargets(openRooms, peerSeen)
+  const { connectedUsers, durableTargets, indexOpenRoom, invalidatePeer, invalidateSocketScan, notifyRoomChanged, requestTargets, unindexOpenRoom, waitForRoomChange } = createRoomTargets(openRooms, peerSeen)
 
   async function requestRoom(definitionName: string, documentId: string, body: unknown, ask: LocalRequestOptions, durable?: DurableSockets): Promise<RealtimeRoomRequestResult> {
     let definition: RealtimeDefinition
@@ -2047,8 +2052,10 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       if (clients.length) {
         awarenessProtocol.removeAwarenessStates(room.awareness, clients, peer)
         broadcastAwareness(peer, clients)
-        room.awareness = compactRealtimeAwareness(room.awareness)
-        watchAwareness(room)
+        if (room.awareness.meta.size > Math.max(64, room.awareness.getStates().size * 2) || (room.awareness.getStates().size === 0 && room.awareness.meta.size > 0)) {
+          room.awareness = compactRealtimeAwareness(room.awareness)
+          watchAwareness(room)
+        }
       }
       peer.unsubscribe(room.channel)
       invalidatePeer(peer.id)

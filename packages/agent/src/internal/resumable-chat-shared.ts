@@ -5,6 +5,7 @@ import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { fromBase64 } from "./base64.ts"
 import { chatStreamSqlSource } from "./chat-stream-sql.ts"
 import { agentChatSubmissionIdHeader } from "./routes.ts"
+import { schemaIdentity } from "./schema-identity.ts"
 
 import type { ChatStreamSql, ChatStreamSqlValue } from "./chat-stream-sql.ts"
 import type { ResumableChatClaim, ResumableChatClaimResult, ResumableChatSession } from "./resumable-chat.ts"
@@ -53,7 +54,8 @@ interface StreamRow {
   statusText: string
 }
 
-const schemas = new WeakMap<ChatStreamSql, Promise<void>>()
+const readySchemas = new WeakSet<object>()
+const openingSchemas = new WeakMap<ChatStreamSql, Promise<void>>()
 
 function createQuery(sql: ChatStreamSql): Query {
   return async (text, params) => await sql.query(text.replaceAll("{now}", now[sql.dialect]), params)
@@ -67,13 +69,18 @@ async function checkPostgresTables(query: Query): Promise<void> {
 
 async function openStreams(sql: ChatStreamSql): Promise<Query> {
   const query = createQuery(sql)
-  let ready = schemas.get(sql)
+  const key = schemaIdentity(sql)
+  if (readySchemas.has(key)) return query
+  let ready = openingSchemas.get(sql)
   if (!ready) {
-    ready = sql.dialect === "postgres" ? checkPostgresTables(query) : (async () => {
+    ready = (sql.dialect === "postgres" ? checkPostgresTables(query) : (async () => {
       for (const statement of sqliteSchema) await query(statement)
-    })()
-    schemas.set(sql, ready)
-    ready.catch(() => schemas.delete(sql))
+    })()).then(() => {
+      readySchemas.add(key)
+    }).finally(() => {
+      if (openingSchemas.get(sql) === ready) openingSchemas.delete(sql)
+    })
+    openingSchemas.set(sql, ready)
   }
   await ready
   return query
