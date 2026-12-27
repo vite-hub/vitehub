@@ -110,6 +110,7 @@ export interface BlobOperationInput {
   /** `put`: `false` refuses to replace a blob that exists. Default: replace. */
   overwrite?: boolean
   pathname?: string
+  pathnames?: string[]
   prefix?: string
   /** `list`: also show the objects that ViteHub keeps for itself. */
   showVitehub?: boolean
@@ -330,6 +331,12 @@ async function runOperation(operation: BlobDevOperation, input: BlobOperationInp
       return result
     }
     case "delete": {
+      if (input.pathnames) {
+        const pathnames = input.pathnames.map(pathname => requirePathname(operation, { pathname }))
+        for (const pathname of pathnames) requireWritablePath(operation, pathname)
+        unwrap(await selected.storage.delete(pathnames))
+        return { deleted: pathnames.length, pathnames, store: selected.name }
+      }
       const pathname = requirePathname(operation, input)
       requireWritablePath(operation, pathname)
       const existed = await headOrUndefined(selected.storage, pathname)
