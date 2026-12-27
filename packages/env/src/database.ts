@@ -333,9 +333,7 @@ const D1_MAX_PARAMS = 90;
 const POSTGRES_MAX_PARAMS = 1000;
 const D1_MAX_ACTIVITY_ROWS = 20;
 const POSTGRES_MAX_ACTIVITY_ROWS = 250;
-const CACHED_SECRET_PREFIX_LENGTH = 44;
-const CACHED_SECRET_SUFFIX_LENGTH = 16;
-const CACHED_SECRET_PARAMS_PER_KEY = 7;
+const CACHED_SECRET_PARAMS_PER_KEY = 4;
 const ROTATE_CRYPTO_CONCURRENCY = 16;
 const ROTATE_BATCH_MAX_STATEMENTS = 50;
 const ROTATE_BATCH_MAX_BYTES = 512 * 1024;
@@ -343,9 +341,7 @@ const ROTATE_BATCH_MAX_BYTES = 512 * 1024;
 interface CachedSecret {
   readonly revision: string;
   readonly value: string;
-  readonly prefix: string;
-  readonly suffix: string;
-  readonly length: number;
+  readonly payload: string;
 }
 
 /**
@@ -426,7 +422,7 @@ export function createDatabaseEnvStore(options: {
     if (!cached) {
       return sql`SELECT payload, revision FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key = ${key}`;
     }
-    return sql`SELECT revision, CASE WHEN revision = ${cached.revision} AND length(payload) = ${cached.length} AND substr(payload, 1, 44) = ${cached.prefix} AND substr(payload, ${cached.length - 15}, 16) = ${cached.suffix} THEN NULL ELSE payload END AS payload FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key = ${key}`;
+    return sql`SELECT revision, CASE WHEN revision = ${cached.revision} AND payload = ${cached.payload} THEN NULL ELSE payload END AS payload FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key = ${key}`;
   }
   function buildMultiSecretSelectQueries(distinctKeys: readonly string[]): {
     queries: SQL[];
@@ -465,7 +461,7 @@ export function createDatabaseEnvStore(options: {
       }
       const cases = sql.join(
         cachedEntries.map(([key, cached]) =>
-          sql`WHEN key = ${key} AND revision = ${cached.revision} AND length(payload) = ${cached.length} AND substr(payload, 1, 44) = ${cached.prefix} AND substr(payload, ${cached.length - 15}, 16) = ${cached.suffix} THEN NULL`,
+          sql`WHEN key = ${key} AND revision = ${cached.revision} AND payload = ${cached.payload} THEN NULL`,
         ),
         sql` `,
       );
@@ -537,9 +533,7 @@ export function createDatabaseEnvStore(options: {
       setCachedSecret(key, {
         revision,
         value,
-        prefix: payload.slice(0, CACHED_SECRET_PREFIX_LENGTH),
-        suffix: payload.slice(-CACHED_SECRET_SUFFIX_LENGTH),
-        length: payload.length,
+        payload,
       });
       return { value, revision };
     } catch (error) {
@@ -664,7 +658,7 @@ export function createDatabaseEnvStore(options: {
     prepareJoinRead(key) {
       const cached = secretCache.get(key);
       const payloadExpr = cached
-        ? sql`CASE WHEN e.revision = ${cached.revision} AND length(e.payload) = ${cached.length} AND substr(e.payload, 1, 44) = ${cached.prefix} AND substr(e.payload, ${cached.length - 15}, 16) = ${cached.suffix} THEN NULL ELSE e.payload END`
+        ? sql`CASE WHEN e.revision = ${cached.revision} AND e.payload = ${cached.payload} THEN NULL ELSE e.payload END`
         : sql`e.payload`;
       return {
         payloadExpr,

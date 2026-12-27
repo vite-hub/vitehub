@@ -199,7 +199,7 @@ describe("Connections D1 batching, indexes, backoff, and bad-condition invariant
     }
   })
 
-  it("rejects tampered secret payloads even after warm cache population and records started + failed audit", async () => {
+  it.each(["middle", "end"])("rejects tampering at the %s of a warm secret payload and records started + failed audit", async (position) => {
     const metered = openMeteredSqlite()
     try {
       const store = createDatabaseConnectionStore({ db: metered.db, encryptionKeys })
@@ -213,7 +213,8 @@ describe("Connections D1 batching, indexes, backoff, and bad-condition invariant
       const [{ payload }] = (await metered.rawDb.all<{ payload: string }>(
         sql`SELECT payload FROM vitehub_env_secrets WHERE namespace = 'connections' AND key = 'connection/mail'`,
       ))
-      const flipped = `${payload.slice(0, -1)}${payload.endsWith("0") ? "1" : "0"}`
+      const index = position === "middle" ? Math.floor(payload.length / 2) : payload.length - 1
+      const flipped = `${payload.slice(0, index)}${payload[index] === "0" ? "1" : "0"}${payload.slice(index + 1)}`
       await metered.rawDb.run(
         sql`UPDATE vitehub_env_secrets SET payload = ${flipped} WHERE namespace = 'connections' AND key = 'connection/mail'`,
       )
