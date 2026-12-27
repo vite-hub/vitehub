@@ -1,11 +1,12 @@
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { createBabysitterStatusRecovery } from '../src/babysitter/status-recovery.ts'
+import { detectChangedPullRequests } from '../src/babysitter/inbox/snapshot-sync.ts'
 import { hasFailedActions } from '../src/babysitter/ci-recovery.ts'
 import { babysitterQueueHealth } from '../src/babysitter/queue-health.ts'
 import { budgetParks, PullRequestInbox, type Snapshot } from '../src/babysitter/inbox/store.ts'
 import { tempDir } from './support/git.ts'
-import { createTestBabysitterRuntime, openLibsqlState, openSqlite, samplePullRequest as pr } from './support/inbox.ts'
+import { createTestBabysitterRuntime, openLibsqlState, openSqlite, sampleGraphqlPullRequest, samplePullRequest as pr } from './support/inbox.ts'
 
 const first = 'acme/app', second = 'acme/web'
 const closed = (number: number) => pr(number, { state: 'closed', updated_at: '2026-09-13T11:00:00Z' })
@@ -122,6 +123,27 @@ it('reads open pull requests through the queue and lease indexes, whatever the c
   await execute('ANALYZE')
   expect(await plans()).toEqual(indexed)
 }, 30_000)
+
+it('checks only unfamiliar open numbers against closed history when seeding is disabled', async () => {
+  const { inbox, storage, statements, execute } = await recorded(() => 1_000_000)
+  await inbox.seed(first, closed(1))
+  await inbox.seed(first, pr(2))
+  await inbox.seed(second, pr(3))
+  const other = new PullRequestInbox({ storage, repositories: [first], scope: 'other' })
+  await other.seed(first, pr(4))
+  const nodes = [1, 2, 3, 4].map(number => sampleGraphqlPullRequest(first, number))
+  const graphql = async () => ({ data: { r0: { pullRequests: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } })
+  statements.length = 0
+  await detectChangedPullRequests(inbox, () => graphql, [first], 1_000_000, false)
+  const [active, lookup] = statements.filter(([sql]) => sql.includes('FROM vitehub_agent_state_babysitter_pull_requests'))
+  expect(active?.[0]).toContain('INDEXED BY vitehub_agent_state_babysitter_pull_requests_queue')
+  expect(lookup?.[1]).toEqual(['', first, '[1,3,4]'])
+  const plan = await execute(`EXPLAIN QUERY PLAN ${lookup![0]}`, lookup![1])
+  expect(plan.some(row => String(row.detail).includes('(scope=? AND repository=? AND number=?)'))).toBe(true)
+  expect([...await inbox.metaEntries('snapshot-changed:')].map(([key]) => key).sort()).toEqual([`snapshot-changed:${first}:1`, `snapshot-changed:${first}:2`])
+  expect(await inbox.get(first, 3)).toBeUndefined()
+  expect(await inbox.get(first, 4)).toBeUndefined()
+})
 
 it('adds the lease and wait-head indexes to a database that an earlier version created', async () => {
   const { path, storage, inbox } = await recorded(() => 1_000_000)

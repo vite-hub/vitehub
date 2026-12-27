@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { computed, ref } from "vue";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { drizzle as drizzleD1 } from "drizzle-orm/d1";
@@ -378,6 +379,21 @@ describe("Console database inspection", () => {
         }
       }
     }
+  });
+
+  it("routes to the first matching table as the schema changes", () => {
+    const columns = [{ key: "id", name: "id", type: "text", nullable: false, primary: true, unique: true }];
+    const first = { name: "users", columns, position: { x: 80, y: 80 } };
+    const second = { ...first, position: { x: 80, y: 300 } };
+    const posts = { ...first, name: "posts", position: { x: 400, y: 80 } };
+    const tables = ref([first, second, posts]);
+    const relationships = [{ from: { table: "posts", column: "id" }, to: { table: "users", column: "id" } }];
+    const lines = computed(() => consoleSchemaLines(tables.value, relationships));
+    expect(lines.value).toEqual(consoleSchemaLines([first, posts], relationships));
+    tables.value[0]!.name = "authors";
+    expect(lines.value).toEqual(consoleSchemaLines([second, posts], relationships));
+    tables.value.splice(1, 1);
+    expect(lines.value).toEqual([]);
   });
 
   it("keeps distinct gutter and top lanes when many relationships leave one card", () => {
