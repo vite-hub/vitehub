@@ -20,6 +20,27 @@ function providerRegistry() {
 }
 
 describe("Server Env providers", () => {
+  it("captures only declared bindings before a provider runs and isolates concurrent snapshots", async () => {
+    const registry = createRuntimeRegistry({
+      region: env(),
+      remote: env({ source: env.provider("store", "token") }),
+    })
+    const unrelated = vi.fn(() => "unused")
+    const bindings = { REGION: "fallback", VITEHUB_REGION: "first", get UNRELATED() { return unrelated() } }
+    const event = cloudflareRequest(bindings)
+    const providers = { store: defineEnvProvider({ read: async ({ env }) => ({ token: String(env.region) }) }) }
+
+    const first = loadServerEnv(registry, event, { providers })
+    bindings.VITEHUB_REGION = "second"
+    const second = loadServerEnv(registry, event, { providers })
+    const inspection = await inspectServerEnv(registry, event, { providers })
+    await expect(first).resolves.toEqual({ region: "first", remote: "first" })
+    await expect(second).resolves.toEqual({ region: "second", remote: "second" })
+    expect(inspection.entries[0]).toMatchObject({ via: "canonical", conflict: true })
+    expect(resolveServerEnv(registry, event).region).toBe("second")
+    expect(unrelated).not.toHaveBeenCalled()
+  })
+
   it("treats an empty variable as missing in every ordered source", async () => {
     const registry = createRuntimeRegistry({
       token: env({ source: env.source(["PRIMARY_TOKEN", "FALLBACK_TOKEN"]) }),

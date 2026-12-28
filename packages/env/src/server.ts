@@ -16,7 +16,7 @@ import {
 } from "./core/errors.ts"
 import { SecretEnv } from "./secret.ts"
 import { formatStandardIssues, hasResultValue, readStandardValidate } from "./schema.ts"
-import { cloudflareEnv, processEnv, readRuntimeEnvValue, runtimeEnv, type RuntimeEnv } from "./internal/runtime-env.ts"
+import { cloudflareEnv, processEnv, readHostVariable, readRuntimeEnvValue, runtimeEnv, type RuntimeEnv } from "./internal/runtime-env.ts"
 import { isRecord, isRuntimeEnvEntry, isRuntimeLiteralEntry, isRuntimeProviderEntry, runtimeRegistryEntries } from "./core/registry.ts"
 import type { RuntimeEnvEntry, RuntimeLiteralEntry, RuntimeProviderEntry } from "./core/registry.ts"
 import { envValueTypeName, parseEnvValue, readJsonInput, stringValueSchema } from "./core/values.ts"
@@ -536,18 +536,20 @@ async function inspectRegistryEntry(
 interface ServerEnvCacheMeta {
   readonly names: readonly string[]
   readonly hasProviders: boolean
+  readonly hasSchemaModule: boolean
   readonly hasStructured: boolean
 }
 
-const registryCacheMetas = new WeakMap<EnvRuntimeRegistry<never>, ServerEnvCacheMeta | null>()
+const registryCacheMetas = new WeakMap<EnvRuntimeRegistry<never>, ServerEnvCacheMeta>()
 const resolvedServerEnvs = new WeakMap<EnvRuntimeRegistry<never>, { values: readonly unknown[], value: unknown }>()
 
-function registryCacheMeta(registry: EnvRuntimeRegistry<never>): ServerEnvCacheMeta | null {
+function registryCacheMeta(registry: EnvRuntimeRegistry<never>): ServerEnvCacheMeta {
   const known = registryCacheMetas.get(registry)
   if (known !== undefined) return known
   const seen = new Set<string>()
   const names: string[] = []
   let hasProviders = false
+  let hasSchemaModule = false
   let hasStructured = false
   for (const { entry } of runtimeRegistryEntries(registry)) {
     if (isRuntimeProviderEntry(entry)) {
@@ -555,10 +557,7 @@ function registryCacheMeta(registry: EnvRuntimeRegistry<never>): ServerEnvCacheM
       continue
     }
     if (!isRuntimeEnvEntry(entry)) continue
-    if (entry.schemaModule) {
-      registryCacheMetas.set(registry, null)
-      return null
-    }
+    if (entry.schemaModule) hasSchemaModule = true
     const kind = entry.schema?.kind
     if (kind === "array" || kind === "json" || kind === "list" || kind === "object") {
       hasStructured = true
@@ -569,7 +568,7 @@ function registryCacheMeta(registry: EnvRuntimeRegistry<never>): ServerEnvCacheM
       names.push(name)
     }
   }
-  const meta: ServerEnvCacheMeta = { names, hasProviders, hasStructured }
+  const meta: ServerEnvCacheMeta = { names, hasProviders, hasSchemaModule, hasStructured }
   registryCacheMetas.set(registry, meta)
   return meta
 }
@@ -583,7 +582,7 @@ function resolveServerEnvValue(
   event: ViteHubContext | undefined,
 ): unknown {
   const meta = registryCacheMeta(registry)
-  if (!meta || getViteHubTestMode()) return resolveRegistryValue(registry, runtimeEnv(event), "env.server")
+  if (meta.hasSchemaModule || getViteHubTestMode()) return resolveRegistryValue(registry, runtimeEnv(meta.names, event), "env.server")
   const host = processEnv()
   const cloudflare = cloudflareEnv(event)
   const { names, hasProviders, hasStructured } = meta
@@ -592,11 +591,7 @@ function resolveServerEnvValue(
   if (hit && cached) {
     for (let index = 0; index < names.length; index++) {
       const name = names[index]!
-      const current = cloudflare && Object.hasOwn(cloudflare, name)
-        ? cloudflare[name]
-        : Object.hasOwn(host, name)
-          ? host[name]
-          : undefined
+      const current = readHostVariable(name, host, cloudflare)
       if (!Object.is(current, cached.values[index])) {
         hit = false
         break
@@ -604,23 +599,11 @@ function resolveServerEnvValue(
     }
   }
   if (!hit || !cached) {
-    const values: unknown[] = []
-    let cacheable = true
-    for (let index = 0; index < names.length; index++) {
-      const name = names[index]!
-      const current = cloudflare && Object.hasOwn(cloudflare, name)
-        ? cloudflare[name]
-        : Object.hasOwn(host, name)
-          ? host[name]
-          : undefined
-      if (!isCacheableEnvValue(current)) {
-        cacheable = false
-        break
-      }
-      values.push(current)
-    }
-    if (!cacheable) return resolveRegistryValue(registry, runtimeEnv(event), "env.server")
-    cached = { values, value: resolveRegistryValue(registry, runtimeEnv(event), "env.server") }
+    const env = runtimeEnv(names, event)
+    const value = resolveRegistryValue(registry, env, "env.server")
+    const values = names.map(name => env[name])
+    if (!values.every(isCacheableEnvValue)) return value
+    cached = { values, value }
     resolvedServerEnvs.set(registry, cached)
   }
   const value = cached.value
@@ -647,7 +630,7 @@ export async function loadServerEnv<TServerEnv extends Record<string, unknown> =
   options: LoadServerEnvOptions = {},
 ): Promise<DeepReadonly<TServerEnv>> {
   if (options.signal?.aborted) throw abortReason(options.signal)
-  const env = runtimeEnv(event)
+  const env = runtimeEnv(registryCacheMeta(registry).names, event)
   const localEnv = createLocalEnv(registry, env, false)
   const loads = createProviderLoads(registry, localEnv, options)
   await Promise.all(loads.values())
@@ -697,7 +680,7 @@ const reportDiagnostic = createConsoleReporter()
  * not read: `loadServerEnv()` reports them. Returns the values that the warning names.
  */
 export function warnMissingServerEnv(registry: EnvRuntimeRegistry, event?: ViteHubContext): MissingServerEnvValue[] {
-  const env = runtimeEnv(event)
+  const env = runtimeEnv(registryCacheMeta(registry).names, event)
   const missing: MissingServerEnvValue[] = []
   for (const { entry, path } of runtimeRegistryEntries(registry)) {
     if (!isRuntimeEnvEntry(entry) || !entry.required || entry.default !== undefined) continue
@@ -721,7 +704,7 @@ export async function inspectServerEnv(
   options: LoadServerEnvOptions = {},
 ): Promise<ServerEnvInspection> {
   if (options.signal?.aborted) throw abortReason(options.signal)
-  const env = runtimeEnv(event)
+  const env = runtimeEnv(registryCacheMeta(registry).names, event)
   const localEnv = createLocalEnv(registry, env, true)
   const loads = createProviderLoads(registry, localEnv, options)
   await Promise.allSettled(loads.values())
