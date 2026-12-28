@@ -83,6 +83,26 @@ describe("splitSource()", () => {
     }])
   })
 
+  it("keeps row order and scopes repeated row keys to the full parent key", async () => {
+    const parents = ["z#data.csv", "a.csv"]
+    const rows = Array.from({ length: 10_000 }, (_, i) => String(10_000 - i))
+    const reader = useSource(splitSource({
+      source: defineSource({
+        name: "tables",
+        async getKeys() { return parents },
+        async getItem(key: string) { return { key } },
+        async getMeta(key: string) { return { table: key } },
+      }),
+      split: item => rows.map(key => ({ key, content: item.key })),
+    }))
+
+    await expect(reader.keys()).resolves.toEqual([undefined, parents.flatMap(parent => rows.map(row => `${parent}#${row}`))])
+    await expect(reader.read("a.csv#1")).resolves.toEqual([undefined, "a.csv"])
+    await expect(reader.read("z#data.csv#1")).resolves.toEqual([undefined, "z#data.csv"])
+    await expect(reader.meta("z#data.csv#1")).resolves.toEqual([undefined, { table: "z#data.csv" }])
+    await expect(reader.get("a.csv#0")).resolves.toMatchObject([{ code: "SOURCE_FAILED" }, undefined])
+  })
+
   it("reads only the parent item for one part", async () => {
     const getItem = vi.fn(docs.getItem)
     const reader = useSource(splitSource({
