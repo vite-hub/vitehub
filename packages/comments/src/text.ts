@@ -247,16 +247,18 @@ export function createCommentText() {
     }
     return function locate(element: Element | null, anchor: Quote, options: SearchOptions = {}) {
       const { fallback, rendered } = options
-      if (!fallback) return element ? (search(element, anchor, options) ?? search(element, anchor, options, true))?.result : undefined
+      const scope = fallback ?? element
+      if (!scope) return undefined
 
       const prefix = rendered ? plain(anchor.prefix) : anchor.prefix
       const suffix = rendered ? plain(anchor.suffix) : anchor.suffix
       const contextLength = prefix.length + suffix.length
-      const exact = search(fallback, anchor, options)
+      const exact = search(scope, anchor, options)
       if (exact?.result.score === contextLength) return exact.result
 
-      const edited = search(fallback, anchor, options, true)
+      const edited = search(scope, anchor, options, true)
       if (edited) return edited.result
+      if (!fallback) return exact?.result
       if (element && contextLength && (!prefix || !suffix)) return search(element, anchor, options)?.result
 
       if (!exact?.context || exact.result.ambiguous) return undefined

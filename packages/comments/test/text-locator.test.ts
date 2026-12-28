@@ -158,6 +158,13 @@ describe("text locator", () => {
       expect(moved?.range.startContainer.parentElement?.closest("p")).toBe(document.body.lastElementChild)
     })
 
+    it.each([false, true])("prefers an edit with both saved sides over a local exact match (rendered %s)", (rendered) => {
+      const anchor = { exact: "blue button", prefix: "Please select the ", suffix: " today. Also select the blue but" }
+      const match = resolve("Please select the blue baton today. Also select the blue button tomorrow.", anchor, { rendered })
+      expect(match?.ambiguous).toBe(false)
+      expect(match?.range.toString()).toBe("blue baton")
+    })
+
     it("recovers a small edit when both sides still identify the passage", () => {
       document.body.innerHTML = "<p>Other chapter: the same phrase ends here.</p><p>First chapter: <strong>the same</strong> <em>sentence</em> starts here.</p>"
       const first = document.querySelector("p")!
