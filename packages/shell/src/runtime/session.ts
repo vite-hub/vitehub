@@ -231,7 +231,9 @@ export class ShellSessionCore {
     const result = this.boundary.timeout.enforcedBy === "runtime" && options.timeout !== undefined
       ? await execWithRuntimeTimeout(this.driver, command, execOptions, options.timeout)
       : await this.driver.exec(command, execOptions)
-    options.budget?.recordOutputBytes(utf8ByteLength(result.stdout) + utf8ByteLength(result.stderr))
+    options.budget?.recordOutputBytes(
+      result.untruncatedOutputBytes ?? (utf8ByteLength(result.stdout) + utf8ByteLength(result.stderr)),
+    )
 
     const timedOut = result.timedOut
     return applyOutputLimit({

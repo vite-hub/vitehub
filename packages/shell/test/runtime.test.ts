@@ -284,6 +284,19 @@ describe("@vite-hub/shell just-bash runtime", () => {
     expect(stderr.join("")).toBe("1234")
   })
 
+  it("charges both Just Bash streams once before the driver truncates them", async () => {
+    const budget = createExecutionBudget()
+    const workspace = new MemoryWorkspace({ "data.txt": "é😀".repeat(50) })
+    const runtime = createReadonlyRuntime(workspace, { maxOutputLength: 1 })
+
+    await expect(unwrap(runtime.exec("cat data.txt; cat data.txt >&2", { budget }))).resolves.toMatchObject({
+      outputTruncated: true,
+      stdout: "é\n[output truncated to 1 characters]\n",
+      stderr: "é\n[output truncated to 1 characters]\n",
+    })
+    expect(budget.snapshot().usage.outputBytes).toBe(600)
+  })
+
   it("charges the full UTF-8 output of both streams before truncation", async () => {
     const budget = createExecutionBudget()
     const runtime = useShell({
