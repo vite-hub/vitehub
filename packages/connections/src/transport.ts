@@ -220,6 +220,6 @@ export function legacyToolMatcher(definition: (name: string) => Promise<Connecti
     if (!isRecord(input) || input.kind !== "fetch" || typeof input.url !== "string" || typeof input.method !== "string") return false
     if (mcpToolName(input.method, input.body) === undefined) return false
     const loaded = await definition(name).catch(() => undefined)
-    return !!loaded && isMcpEndpoint(loaded.provider.mcp, input.url)
+    return loaded && isMcpEndpoint(loaded.provider.mcp, input.url)
   }
 }

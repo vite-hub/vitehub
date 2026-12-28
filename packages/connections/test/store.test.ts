@@ -3,6 +3,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { parseToken } from "../src/internal/runtime-helpers.ts"
 import { createDatabaseConnectionStore } from "../src/store.ts"
+import { legacyToolMatcher } from "../src/transport.ts"
 import { mailConnection } from "./helpers.ts"
 import { connectMail, MAIL_MODIFY_URL } from "./support/runtime.ts"
 import { openD1Store, openSqliteStore, pendingApproval, TEST_KEY } from "./support/store.ts"
@@ -183,4 +184,15 @@ it("classifies ordinary legacy fetch approvals only once", async () => {
   await store.approvals.recover("2026-09-30T00:16:00.000Z", classify)
   expect(classify).toHaveBeenCalledTimes(1)
   expect(await store.approvals.pendingCounts(["mail"])).toEqual({ mail: 2 })
+})
+
+it("retries legacy tool classification after a definition load failure", async () => {
+  const { store } = openSqliteStore()
+  const body = JSON.stringify({ jsonrpc: "2.0", method: "tools/call", params: { name: "save" } })
+  await store.approvals.create(pendingApproval({ action: "fetch", input: { kind: "fetch", method: "POST", url: "https://mail.example.com/mcp", body } }))
+  const unavailable = legacyToolMatcher(async () => { throw new Error("unavailable") })
+  await store.approvals.recover("2026-09-30T00:15:00.000Z", unavailable)
+  expect(await store.approvals.get("approval-1")).toBeDefined()
+  await store.approvals.recover("2026-09-30T00:16:00.000Z", async () => true)
+  expect(await store.approvals.get("approval-1")).toBeUndefined()
 })

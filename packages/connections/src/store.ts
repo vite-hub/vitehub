@@ -51,21 +51,23 @@ export interface ConnectionAuthorization {
   verifier: string
 }
 
+type LegacyToolMatcher = (approval: ConnectionApproval) => Promise<boolean | undefined>
+
 /** Storage for Connections. Tokens live in the Env Bridge secret store. */
 export interface ConnectionStore {
   approvals: {
     /** Mark expired executions as failed and prune expired requests and old decisions. */
-    recover: (before: string, legacyTool?: (approval: ConnectionApproval) => Promise<boolean>) => Promise<void>
+    recover: (before: string, legacyTool?: LegacyToolMatcher) => Promise<void>
     /** Extend an active execution lease. Terminal approvals are not changed. */
     renew: (id: string, expiresAt: string) => Promise<boolean>
-    create: (approval: ConnectionApproval, legacyTool?: (approval: ConnectionApproval) => Promise<boolean>) => Promise<void>
+    create: (approval: ConnectionApproval, legacyTool?: LegacyToolMatcher) => Promise<void>
     get: (id: string) => Promise<ConnectionApproval | undefined>
     /** Return at most 100 approvals in insertion order, newest first. */
     list: (input: { before?: string, name?: string, status?: ConnectionApprovalStatus }) => Promise<ConnectionApprovalPage>
     /** Count pending approvals for the configured Connection names without loading call inputs. */
     pendingCounts: (names: readonly string[]) => Promise<Record<string, number>>
     /** Move an approval from one status to another. Returns `undefined` when the status was not `from`. */
-    transition: (id: string, from: ConnectionApprovalStatus, to: ConnectionApprovalStatus, patch?: { decidedAt?: string, decidedBy?: string, error?: string, executionExpiresAt?: string, legacyTool?: (approval: ConnectionApproval) => Promise<boolean> }) => Promise<ConnectionApproval | undefined>
+    transition: (id: string, from: ConnectionApprovalStatus, to: ConnectionApprovalStatus, patch?: { decidedAt?: string, decidedBy?: string, error?: string, executionExpiresAt?: string, legacyTool?: LegacyToolMatcher }) => Promise<ConnectionApproval | undefined>
   }
   authorizations: {
     put: (authorization: ConnectionAuthorization) => Promise<void>
@@ -630,7 +632,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
 
   const noPendingDeadline = "9999-12-31T23:59:59.999Z"
 
-  async function pruneLegacy(before: string, legacyTool?: (approval: ConnectionApproval) => Promise<boolean>) {
+  async function pruneLegacy(before: string, legacyTool?: LegacyToolMatcher) {
     const cutoff = new Date(Date.parse(before) - TOOL_APPROVAL_TTL_MS).toISOString()
     const legacy = sql`${scope}status = 'pending' AND action = 'fetch' AND execution_expires_at IS NULL AND created_at <= ${cutoff}`
     let after = ""
@@ -641,10 +643,12 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         after = stored.id
         const approval = await toApproval(stored)
         const input = approval.input
-        if (isRecord(input) && input.kind === "fetch" && (typeof input.tool === "string" || await legacyTool?.(approval))) {
+        if (!isRecord(input) || input.kind !== "fetch") continue
+        const tool = typeof input.tool === "string" || await legacyTool?.(approval)
+        if (tool) {
           await db.run(sql`DELETE FROM ${approvalTable} WHERE ${legacy} AND id = ${stored.id} AND input = ${stored.input}`)
         }
-        else if (legacyTool) {
+        else if (tool === false) {
           await db.run(sql`UPDATE ${approvalTable} SET execution_expires_at = ${noPendingDeadline} WHERE ${legacy} AND id = ${stored.id} AND input = ${stored.input}`)
         }
       }
