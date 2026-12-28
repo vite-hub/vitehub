@@ -7,7 +7,7 @@ import { parseWait, type PullRequestWait } from './wait-state.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import * as v from 'valibot'
 import { isRuntimeNumber, isRuntimeRecord, isRuntimeString } from '../../internal/runtime-type.ts'
-import { createNodeSqliteInboxStorage, initPullRequestInboxSchema, readClaimState, readSnapshotRow, readSnapshotRows, snapshotBatchSize, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage, type PullRequestInboxTables } from './storage.ts'
+import { ciEvidenceAtPrefix, ciEvidencePrefix, writeMetaRows, createNodeSqliteInboxStorage, initPullRequestInboxSchema, readClaimState, readSnapshotRow, readSnapshotRows, snapshotBatchSize, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage, type PullRequestInboxTables } from './storage.ts'
 import type { AgentRunActivity } from '@vite-hub/agent'
 import { nonDefaultBase } from '../stack.ts'
 import { isBabysitterCheckRun } from '../check-run.ts'
@@ -153,8 +153,6 @@ export function pullRequestFilterContext(repository: string, pr: GitHubPullReque
 const stringValue = (value: unknown): string => isRuntimeString(value) ? value : String(value)
 const databaseNow = "CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS INTEGER)"
 const clockSampleIntervalMs = 30_000
-const ciEvidencePrefix = 'ci-evidence:v1:'
-const ciEvidenceAtPrefix = 'ci-evidence-at:v1:'
 const passing = new Set(['success', 'neutral', 'skipped'])
 
 /**
@@ -484,11 +482,7 @@ export class PullRequestInbox {
     return row ? JSON.parse(stringValue(row.value)) : undefined
   }
   private async setMetaIn(tx: PullRequestInboxExecutor, key: string, value: unknown): Promise<void> {
-    const upsert = `INSERT INTO ${this.tables.meta} (scope, key, value) VALUES (?,?,?)
-      ON CONFLICT(scope, key) DO UPDATE SET value=excluded.value WHERE value IS NOT excluded.value`
-    await tx.execute(upsert, [this.scope, key, JSON.stringify(value)])
-    if (key.startsWith(ciEvidencePrefix) && isRuntimeRecord(value) && isRuntimeNumber(value.fetchedAt))
-      await tx.execute(upsert, [this.scope, ciEvidenceAtPrefix + key.slice(ciEvidencePrefix.length), JSON.stringify(value.fetchedAt)])
+    await writeMetaRows(tx, this.tables.meta, this.scope, [[key, value]])
   }
   async meta(key: string): Promise<unknown> {
     await this.init()
@@ -528,7 +522,7 @@ export class PullRequestInbox {
     await this.transaction(async tx => { await tx.execute(`DELETE FROM ${this.tables.meta} WHERE scope=? AND key=?`, [this.scope, key]) }, signal)
   }
   async setMeta(key: string, value: unknown, signal?: AbortSignal): Promise<void> { await this.transaction(tx => this.setMetaIn(tx, key, value), signal) }
-  async setMetaMany(entries: readonly (readonly [string, unknown])[], signal?: AbortSignal): Promise<void> { if (entries.length) await this.transaction(async tx => { for (const [key, value] of entries) await this.setMetaIn(tx, key, value) }, signal) }
+  async setMetaMany(entries: readonly (readonly [string, unknown])[], signal?: AbortSignal): Promise<void> { if (entries.length) await this.transaction(tx => writeMetaRows(tx, this.tables.meta, this.scope, entries, signal), signal) }
   private async enqueueStatusResult(tx: PullRequestInboxExecutor, snapshot: Snapshot, claim?: Claim, resultHead?: string): Promise<void> {
     if (!this.activityAuthors.size || !snapshot.lastResult?.trim()) return
     const head = resultHead ?? snapshot.pr?.head?.sha
