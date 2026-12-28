@@ -13,9 +13,9 @@ import { nonDefaultBase } from '../stack.ts'
 import { isBabysitterCheckRun } from '../check-run.ts'
 import type { ClaimState } from './claim-state.ts'
 import { isStatusDeliveryCurrent, statusContentKey, statusProjectionText, statusAcknowledgementSchema, statusDeliverySchema, statusOutboxPrefix, statusSentPrefix, statusWriterPrefix, statusTargetKey, workerBlockerPrefix, type StatusDelivery } from './status-delivery.ts'
-
 import type { GitHubPullRequestFilter, GitHubPullRequestFilterContext } from '@vite-hub/agent/channels'
 import { matchesBabysitterPullRequestFilter } from '../pull-request-filter.ts'
+import { hasRepository } from '../repositories.ts'
 import { maintainerApproval } from '../approval.ts'
 import { parsePullRequest, parseEvidence, parseThread, parseDelivery, type Snapshot, type SnapshotPatch, type GitHubDelivery, type GitHubEvidence, type GitHubReviewThread, type GitHubPullRequestRecord } from './types.ts'
 import { abortReason, executeIngestBatch, maxIngestBatchSize, type IngestBatchOutcome, type IngestDelivery, type IngestMarks, type PendingIngest } from './ingest.ts'
@@ -618,7 +618,7 @@ export class PullRequestInbox {
     const now = this.clock()
     return (await this.metaEntries(statusOutboxPrefix)).flatMap(([, value]) => {
       const parsed = v.safeParse(statusDeliverySchema, value)
-      return parsed.success && parsed.output.nextAt <= now && (parsed.output.leaseUntil ?? 0) <= now && this.repositories.includes(parsed.output.repository) ? [parsed.output] : []
+      return parsed.success && parsed.output.nextAt <= now && (parsed.output.leaseUntil ?? 0) <= now && hasRepository(this.repositories, parsed.output.repository) ? [parsed.output] : []
     }).sort((a, b) => a.nextAt - b.nextAt).slice(0, limit)
   }
   /** Claim due, eligible deliveries atomically across hosts. Deferred heads yield the batch. */
@@ -629,7 +629,7 @@ export class PullRequestInbox {
       const rows = await tx.execute(...this.metaRangeQuery(statusOutboxPrefix))
       const candidates = rows.flatMap(row => {
         const parsed = v.safeParse(statusDeliverySchema, JSON.parse(stringValue(row.value)))
-        return parsed.success && parsed.output.nextAt <= now && (parsed.output.leaseUntil ?? 0) <= now && this.repositories.includes(parsed.output.repository) ? [parsed.output] : []
+        return parsed.success && parsed.output.nextAt <= now && (parsed.output.leaseUntil ?? 0) <= now && hasRepository(this.repositories, parsed.output.repository) ? [parsed.output] : []
       }).sort((a, b) => a.nextAt - b.nextAt || a.repository.localeCompare(b.repository) || a.number - b.number)
       const claimed: StatusDelivery[] = []
       for (const pending of candidates) {
@@ -1014,7 +1014,7 @@ export class PullRequestInbox {
     return approval.approved && !approval.changesRequested.length
   }
   private assertSeedRepository(repository: string) {
-    invariant(this.repositories.includes(repository), 'the runtime seeds only repositories that its repository source lists')
+    invariant(hasRepository(this.repositories, repository), 'the runtime seeds only repositories that its repository source lists')
   }
   async seed(repository: string, value: unknown, signal?: AbortSignal): Promise<Snapshot> {
     repository = repository.toLowerCase()
@@ -1624,7 +1624,7 @@ export class PullRequestInbox {
     })
   }
   async trackedNumbers(repository: string, numbers: number[]): Promise<Set<number>> {
-    if (!this.repositories.includes(repository)) return new Set()
+    if (!hasRepository(this.repositories, repository)) return new Set()
     const rows = await this.read(`SELECT number FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number IN (SELECT value FROM json_each(?))`, [this.scope, repository, JSON.stringify(numbers)])
     return new Set(rows.map(row => Number(row.number)))
   }
