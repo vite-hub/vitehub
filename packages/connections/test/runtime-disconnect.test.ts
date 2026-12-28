@@ -83,10 +83,19 @@ it.each([false, true])("recovers only expired disconnects (already revoked: %s)"
   expect(await store.secrets.inspect(key)).toBeUndefined()
 })
 
-it("checks for atomic removal before disconnecting a service", async () => {
+it("recovers an expired disconnect when there was no credential", async () => {
+  const { runtime, store, now } = await connectMail()
+  const input = { actor: "user:owner", name: "mail" }
+  await runtime.forget(input)
+  expect(await store.refreshLeases.claim({ ...input, owner: "disconnect:retry", revision: "unconnected", now: now.value, expiresAt: now.value + 10 })).toBe("acquired")
+  now.value += 11
+  expect(await runtime.forget(input)).toEqual({ confirmed: false })
+})
+
+it.each([false, true])("checks atomic removal before disconnecting (batch present: %s)", async (batch) => {
   const { db } = openSqliteStore()
   const store = createDatabaseConnectionStore({
-    db: { all: query => db.all(query), run: query => db.run(query) },
+    db: { all: async query => await db.all(query), run: query => db.run(query), ...(batch ? { batch: db.batch.bind(db) } : {}) },
     encryptionKeys: [TEST_KEY],
   })
   const { runtime, provider } = await connectMail(undefined, {}, store)

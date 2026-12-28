@@ -575,12 +575,30 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
   }
 
   let referencesReady: Promise<void> | undefined
-  function assertAtomicRemoval() {
+  async function assertAtomicRemoval() {
     if (db.postgres) return
     const driver = options.db
-    if ("execute" in driver || typeof Reflect.get(driver, "batch") !== "function" || !isLazySqlQuery(driver.run(sql`SELECT 1`))) {
+    if ("execute" in driver || typeof Reflect.get(driver, "batch") !== "function") {
       throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "atomic-batch" })
     }
+    for (const probe of [() => driver.run(sql`SELECT 1`), () => driver.all(sql`SELECT 1`)]) {
+      const statement = probe()
+      if (!isLazySqlQuery(statement)) {
+        await Promise.resolve(statement).catch(() => undefined)
+        throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "atomic-batch" })
+      }
+    }
+  }
+
+  async function removeSqlite(queries: drizzle.SQL[], verify: drizzle.SQL) {
+    const driver = options.db
+    const batch: unknown = Reflect.get(driver, "batch")
+    if ("execute" in driver || typeof batch !== "function") throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "atomic-batch" })
+    const prepared = [...queries.map(query => driver.run(query)), driver.all(verify)]
+    if (!prepared.every(isLazySqlQuery)) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "atomic-batch" })
+    const results: unknown = await Reflect.apply(batch, driver, [prepared])
+    const rows: unknown = Array.isArray(results) ? results.at(-1) : undefined
+    return Array.isArray(rows) ? rows : []
   }
 
   async function prepareReferences() {
@@ -652,19 +670,24 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         await db.run(sql`UPDATE ${leaseTable} SET owner = ${"finished:" + owner} WHERE ${scope}name = ${name} AND owner = ${owner}`)
       },
       async recoverRevocation(name, now = Date.now()) {
-        assertAtomicRemoval()
+        await assertAtomicRemoval()
         await initialize()
         const [lease] = await db.all(sql`SELECT owner FROM ${leaseTable} WHERE ${scope}name = ${name} AND (owner LIKE 'finished:%' OR expires_at <= ${now})`)
         if (!lease) return
         const { owner } = v.parse(v.object({ owner: identifier }), lease)
         const key = `connection/${name}`
         const token = await secrets.read(key)
+        if (!token && owner.startsWith("disconnect:")) {
+          const absent = await envStore.revisionCondition(key, null)
+          await db.run(sql`DELETE FROM ${leaseTable} WHERE ${scope}name = ${name} AND owner = ${owner} AND revision = 'unconnected' AND expires_at <= ${now} AND ${absent}`)
+          return
+        }
         if (!token?.revision || token.value !== JSON.stringify({ revoked: true })) return
         const revoked = await envStore.revisionCondition(key, token.revision)
         await db.run(sql`DELETE FROM ${leaseTable} WHERE ${scope}name = ${name} AND owner = ${owner} AND (revision <> ${token.revision} OR (owner LIKE 'disconnect:%' AND expires_at <= ${now})) AND ${revoked}`)
       },
       async forget(name, revision, keepRevoked, preserveDiscovery, leaseOwner) {
-        assertAtomicRemoval()
+        await assertAtomicRemoval()
         await prepareReferences()
         const key = `connection/${name}`
         const current = await envStore.revisionCondition(key, revision)
@@ -689,10 +712,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
             removed_decisions AS (${decisions}), removed_refs AS (${references}), removed_lease AS (${lease}),
             removed_secrets AS (${remove} RETURNING key)
             SELECT 1 WHERE ${absent} OR EXISTS (SELECT 1 FROM removed_secrets WHERE key = ${key})`)
-          : (await db.batch([
-              ...[state, requests, decisions, references, lease, remove].map(query => ({ kind: "run" as const, query })),
-              { kind: "all", query: sql`SELECT 1 WHERE ${absent}` },
-            ])).at(-1)
+          : await removeSqlite([state, requests, decisions, references, lease, remove], sql`SELECT 1 WHERE ${absent}`)
         if (!verified?.length) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
       },
     },
