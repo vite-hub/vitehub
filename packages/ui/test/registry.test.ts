@@ -76,7 +76,7 @@ describe("@vitehub registry", () => {
     expect(item("example-status")?.registryDependencies).toEqual(["@vitehub/status"]);
     expect(item("example-copy-button")?.registryDependencies).toEqual(["@vitehub/copy-button"]);
     expect(item("base")?.registryDependencies).toEqual(["@vitehub/theme", "@vitehub/core"]);
-    expect(item("motion")?.dependencies).toEqual(["@vite-hub/ui@^0.6.1"]);
+    expect(item("motion")?.dependencies).toEqual(["@vite-hub/ui@>=0.6.1 <1.0.0"]);
     expect(item("avatar-stack")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/motion"]);
     const ui = "@vite-hub/ui@>=0.6.2 <1.0.0";
     expect(item("code-block")?.registryDependencies).toEqual(["@vitehub/copy-button", "@vitehub/core"]);

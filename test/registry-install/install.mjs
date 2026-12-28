@@ -564,7 +564,10 @@ describe("@vitehub registry install", { concurrency: false }, () => {
 
       assert.doesNotMatch(await readFile(join(cwd, app.css), "utf8"), /@layer\s+ui-sdk/, `${app.css} declares no ui-sdk layer`);
 
-      if (publishedOnly) await exec(process.execPath, ["--input-type=module", "-e", 'import { createLayerGesture, missingCommentPanelState } from "@vite-hub/ui/comments/core"'], cwd);
+      if (publishedOnly) {
+        await exec("npx", ["--yes", shadcn, "add", "@vitehub/copy-button", "--yes", "--overwrite", "--silent"], cwd);
+        await exec(process.execPath, ["--input-type=module", "-e", 'import { createLayerGesture, missingCommentPanelState } from "@vite-hub/ui/comments/core"'], cwd);
+      }
       await exec("npm", ["run", "build"], cwd);
       if (npmOnly) return;
       if (app.serve === "nitro") {

@@ -128,8 +128,7 @@ const selfName = "@vite-hub/ui";
 const commentsCore = `${selfName}@>0.18.0 <1.0.0`;
 const engineImports = new Set([`${selfName}/diffs`, `${selfName}/file-tree`, `${selfName}/highlight`, `${selfName}/markdown`, `${selfName}/editor`, `${selfName}/message-parts`]);
 const coreImports = new Set([`${selfName}/diffs/core`, `${selfName}/editor/core`, `${selfName}/file-tree/core`, `${selfName}/highlight/core`, `${selfName}/markdown/core`, `${selfName}/markdown/string-core`]);
-const uiRanges = ["^0.6.1", ">=0.6.2 <1.0.0", ">0.17.1 <1.0.0"];
-const rangeThatFitsNextToCoreEntries = ">=0.6.1 <1.0.0";
+const uiRanges = [">=0.6.1 <1.0.0", ">=0.6.2 <1.0.0", ">0.17.1 <1.0.0"];
 
 export function dependenciesOf(item: string, contents: string[], versions: Record<string, string>, implicit: readonly string[] = frameworks.vue.implicit): { registry: string[]; packages: string[] } {
   const registry = new Set<string>();
@@ -162,7 +161,7 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
   }
   if (uiLevel >= 0) {
     if (imports.includes(`${selfName}/comments/core`) || registry.has(`${scope}/comments`)) packages.add(commentsCore);
-    else packages.add(`${selfName}@${uiLevel === 0 && implicit !== frameworks.vue.implicit ? rangeThatFitsNextToCoreEntries : uiRanges[uiLevel]}`);
+    else packages.add(`${selfName}@${uiRanges[uiLevel]}`);
   }
   return { registry: [...registry].sort(), packages: [...packages].sort() };
 }
