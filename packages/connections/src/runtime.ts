@@ -51,6 +51,7 @@ import { CONNECTION_NAME_MAX_LENGTH, isConnectionReadMethod } from "./types.ts"
 import { approvalTool, callerActor, callerInheritedActors, checkToolDeadline, decide, decisionActor, envActor, mcpAccess } from "./policy.ts"
 import { connectionActions, prepareConnectionMethod } from "./catalog.ts"
 import { checkResponse, dispatch } from "./internal/provider-request.ts"
+import { approvedFetchResult } from "./internal/tool-response.ts"
 import type { DispatchContext, ProviderRequest, SendInit } from "./internal/provider-request.ts"
 
 import type { EnvAccessContext, EnvActivity } from "@vite-hub/env/bridge"
@@ -1527,16 +1528,14 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           redirect: stored.redirect,
           signal,
         })
-        result = response ? { status: response.status } : undefined
+        result = await approvedFetchResult(stored, response, providerExecution)
       }
       else {
         result = await callMethod(context, approval.action, stored.input, signal)
       }
       const executed = await connections.approvals.transition(input.id, "approved", "executed")
       if (!executed) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "lease-lost" })
-      const output: { approval: ConnectionApproval; result?: unknown } = {
-        approval: executed,
-      }
+      const output: { approval: ConnectionApproval; result?: unknown } = { approval: executed }
       if (result !== undefined) output.result = result
       return output
     }

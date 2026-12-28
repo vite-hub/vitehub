@@ -138,3 +138,22 @@ it("denies catalog methods that reach a tool-restricted endpoint", async () => {
   await expect(client.call("mail.messages.modify", { userId: "me", id: "m1", requestBody: JSON.parse(tool("save")) })).rejects.toMatchObject({ code: "CONNECTIONS_DENIED" })
   expect(test.provider.calls.filter(call => call.url === endpoint)).toHaveLength(0)
 })
+
+it.each([
+  { id: 1, reply: { error: { code: -32602, message: "Invalid arguments" } }, code: "CONNECTIONS_PROVIDER_FAILED" },
+  { id: 1, reply: { result: { isError: true, content: [] } }, code: "CONNECTIONS_PROVIDER_FAILED" },
+  { id: 2, reply: { result: { content: [] } }, code: "CONNECTIONS_EXECUTION_UNKNOWN" },
+])("checks the approved MCP reply $reply for id $id", async ({ id, reply, code }) => {
+  for (const stream of [false, true]) {
+    const test = await pending()
+    const message = { jsonrpc: "2.0", id, ...reply }
+    const runtime = runtimeWith(test, {
+      definition: connection(),
+      fetch: async () => stream
+        ? new Response(`data: {"jsonrpc":"2.0","method":"notifications/progress"}\r\n\r\ndata: ${JSON.stringify(message)}\r\n\r\n`, { headers: { "content-type": "text/event-stream" } })
+        : Response.json(message),
+    })
+    await expect(runtime.approve({ actor: "user:owner", id: test.id })).rejects.toMatchObject({ code })
+    expect((await runtime.approvals({ status: "failed" })).approvals).toMatchObject([{ id: test.id, error: code }])
+  }
+})
