@@ -37,3 +37,21 @@ describe("memory Workspace directory writes", () => {
     await expect(store.readFile("notes/keep.md")).resolves.toMatchObject({ content: "keep" })
   })
 })
+
+it("removes a single file only after checking its digest and preserves siblings", async () => {
+  const store = createMemoryWorkspaceStore()
+  for (const path of ["notes/a", "notes/ab"]) await store.writeFile(path, { path, content: "keep" })
+  const digest = (await store.stat("notes/a"))!.digest!
+  await expect(store.rm("notes/a", { ifDigest: "stale" })).rejects.toThrow()
+  await store.rm("notes/a", { ifDigest: digest, recursive: true })
+  expect(await store.stat("notes/a")).toBeUndefined()
+  expect(await store.stat("notes/ab")).toMatchObject({ type: "file" })
+  expect(await store.stat("notes")).toMatchObject({ type: "directory" })
+})
+
+it("removes descendants of raw file keys containing repeated separators", async () => {
+  const store = createMemoryWorkspaceStore()
+  for (const path of ["a//b", "a//b/c"]) await store.writeFile(path, { path, content: "draft" })
+  await store.rm("a//b", { recursive: true })
+  expect(await store.stat("a//b/c")).toBeUndefined()
+})
