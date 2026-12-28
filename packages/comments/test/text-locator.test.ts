@@ -224,10 +224,18 @@ describe("text locator", () => {
       expect(current.locate(document.body.lastElementChild, anchor, options)?.range.toString()).toBe(anchor.exact)
     })
 
-    it("keeps edited quotes with short context in their original paragraph", () => {
+    it.each([false, true])("ranks an intact passage above an edited one across elements (rendered %s)", (rendered) => {
+      document.body.innerHTML = "<p>Please select the blue button today.</p><p>Please select the blue baton today.</p>"
+      const anchor = { exact: "blue button", prefix: "Please select the ", suffix: " today." }
+      const intact = current.locate(document.body.firstElementChild, anchor, { rendered })
+      const edited = current.locate(document.body.lastElementChild, anchor, { rendered })
+      expect(intact!.score).toBeGreaterThan(edited!.score)
+    })
+
+    it.each([false, true])("keeps edited quotes with short context in their original paragraph (rendered %s)", (rendered) => {
       document.body.innerHTML = "<p>Introduction</p><p>The blue baton now</p>"
       const anchor = { exact: "blue button", prefix: "The ", suffix: " now" }
-      const options = { fallback: document.body }
+      const options = { fallback: document.body, rendered }
       expect(current.locate(document.body.firstElementChild, anchor, options)).toBeUndefined()
       expect(current.locate(document.body.lastElementChild, anchor, options)?.range.toString()).toBe("blue baton")
     })

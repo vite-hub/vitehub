@@ -112,7 +112,7 @@ export function createCommentText() {
   }
 
   function editedQuote(text: string, { exact, prefix, suffix }: Quote): QuoteMatch | undefined {
-    if (!exact || prefix.length < minimumContext || suffix.length < minimumContext) return
+    if (!exact || !prefix || !suffix) return
     const drift = Math.max(minimumContext, Math.floor(exact.length / 4))
     const shortest = Math.max(1, exact.length - drift)
     const longest = exact.length + drift
@@ -132,7 +132,8 @@ export function createCommentText() {
           if (ambiguous || match.start !== from || match.end !== to) return { ...match, ambiguous: true }
           continue
         }
-        match = { start: from, end: to, score: prefix.length + suffix.length, ambiguous, context: "whole-side" }
+        const editPenalty = 0.5
+        match = { start: from, end: to, score: prefix.length + suffix.length - editPenalty, ambiguous, context: "whole-side" }
       }
     }
     return match
@@ -271,6 +272,7 @@ export function createCommentText() {
   function locator() {
     const indexes = new Map<Element, Map<string, TextIndex>>()
     function search(element: Element, anchor: Quote, { skip, rendered = false }: SearchOptions, edited = false) {
+      if (edited && (anchor.prefix.length < minimumContext || anchor.suffix.length < minimumContext)) return
       let byElement = indexes.get(element)
       if (!byElement) indexes.set(element, byElement = new Map())
       let index = byElement.get(skip ?? "")
