@@ -114,6 +114,16 @@ describe("database connections with several owners", () => {
     await first.runtime[operation]({ actor, id })
   })
 
+  it("reads an owner's approval pages in sequence order without sorting the queue", async () => {
+    const { client, db } = openSqliteStore()
+    const store = createDatabaseConnectionStore({ db, owner: "one", encryptionKeys: [TEST_KEY] })
+    await store.approvals.create(pendingApproval())
+    const plan = await client.execute("EXPLAIN QUERY PLAN SELECT id, input FROM vitehub_owned_connection_approvals WHERE owner_id = 'one' ORDER BY sequence DESC LIMIT 101")
+    const steps = plan.rows.map(row => row.detail)
+    expect(steps).toContainEqual(expect.stringContaining("vitehub_owned_connection_approvals_sequence"))
+    expect(steps).not.toContainEqual(expect.stringContaining("TEMP B-TREE"))
+  })
+
   it("keeps approval cursors within a queue", async () => {
     const { first, second } = accounts()
     await second.store.approvals.create(pendingApproval({ id: "a" }))
