@@ -41,6 +41,24 @@ async function mixed(inbox: PullRequestInbox) {
   await inbox.seed(second, closed(3))
 }
 
+it('skips parent lookups in both summaries when stack children can be claimed', async () => {
+  const { inbox, storage, statements } = await recorded(() => 1_000_000)
+  const independent = new PullRequestInbox({ storage, repositories: [first, second], claimStackChildren: true })
+  await inbox.seed(first, pr(1, { head: { sha: 'head-1', ref: 'parent', repo: { full_name: first } } }))
+  await inbox.seed(first, pr(2, { base: { ref: 'parent', repo: { full_name: first } } }))
+  for (const view of ['queue', 'all'] as const) {
+    const [parent, child] = await inbox.summary(view)
+    expect(child).toMatchObject({ number: 2, stackBlocked: true, stackParent: { number: 1, state: 'open' } })
+    const expected = { ...child }
+    delete expected.stackBlocked
+    delete expected.stackParent
+    statements.length = 0
+    expect(await independent.summary(view)).toStrictEqual([parent, expected])
+    expect(statements.some(([sql]) => sql.includes('parent.number'))).toBe(false)
+  }
+  await inbox.close()
+})
+
 it('reads open pull requests the same as a filter over every stored snapshot', async () => {
   let now = 1_000_000
   const { inbox } = await recorded(() => now)

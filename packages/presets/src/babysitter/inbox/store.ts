@@ -1652,16 +1652,17 @@ export class PullRequestInbox {
       UNION ALL
       SELECT ${columns} FROM ${table} INDEXED BY ${table}_head WHERE status='terminal' AND state='open'
     )` : table
-    const rows = await this.read(`SELECT p.repository, p.number, p.summary, p.state, p.dirty_at, (SELECT parent.number FROM ${this.tables.pullRequests} parent
+    const stackParent = this.claimStackChildren ? 'NULL' : `(SELECT parent.number FROM ${table} parent
       WHERE parent.scope=p.scope AND parent.repository=p.repository AND parent.number<>p.number
         AND parent.state='open' AND parent.head_ref=p.base_ref
-        AND parent.head_repo = COALESCE(p.base_repo, p.repository) COLLATE NOCASE ORDER BY +parent.number LIMIT 1) AS stack_parent
+        AND parent.head_repo = COALESCE(p.base_repo, p.repository) COLLATE NOCASE ORDER BY +parent.number LIMIT 1)`
+    const rows = await this.read(`SELECT p.repository, p.number, p.summary, p.state, p.dirty_at, ${stackParent} AS stack_parent
       FROM ${source} p WHERE p.scope=? AND p.${repositories.sql} ORDER BY p.repository, p.number`, [this.scope, ...repositories.args])
     return rows.flatMap(row => {
       const parsed = this.parseRow(row, parseSummary, 'summary')
       if (!parsed) return []
       const summary = { ...parsed, state: stringValue(row.state), dirtyAt: Number(row.dirty_at) }
-      if (this.claimStackChildren || summary.status !== 'ready' || !summary.dirty || row.stack_parent === null || row.stack_parent === undefined) return summary
+      if (summary.status !== 'ready' || !summary.dirty || row.stack_parent === null || row.stack_parent === undefined) return summary
       return { ...summary, stackBlocked: true, stackParent: { number: Number(row.stack_parent), state: 'open' } }
     })
   }
