@@ -176,12 +176,14 @@ const AutoFormControl = defineComponent({
     field: { type: Object as PropType<AutoFormField>, required: true },
     id: { type: String, required: true },
     values: { type: Object as PropType<Record<string, unknown>>, required: true },
-    error: { type: String, default: undefined },
+    errorFor: { type: Function as PropType<(key: string) => string | undefined>, required: true },
   },
   emits: { edit: (_value: unknown) => true },
   setup(props, { emit }) {
+    const fieldError = computed(() => props.errorFor(props.field.key))
     return () => {
-      const { field, id, error } = props
+      const { field, id } = props
+      const error = fieldError.value
       const value = props.values[field.key]
       const errorId = `${id}-error`
       const helpId = `${id}-help`
@@ -314,6 +316,7 @@ export const AutoForm = defineComponent({
       get base() { return props.base },
     } as SubmitFormOptions)
     const checkErrors = ref<FormFieldErrors>({})
+    const errorFor = (key: string) => checkErrors.value[key] ?? serverErrors.value[key]
     const formError = ref<string>()
     const checking = ref(false)
     let submitted = false
@@ -406,7 +409,7 @@ export const AutoForm = defineComponent({
         field,
         id: `${prefix}-${field.key}`,
         values: values.value,
-        error: checkErrors.value[field.key] ?? serverErrors.value[field.key],
+        errorFor,
         onEdit: (value: unknown) => edit(field.key, value),
       })),
       props.honeypot ? h(FormHoneypot, { name: props.honeypot }) : null,
