@@ -772,6 +772,21 @@ describe("GitHub workspace store", () => {
     expect(requests.at(-1)?.path).toBe(`/repos/onmax/repo/git/blobs/${textSha("second\n")}`);
   });
 
+  it("finds directories only while they have descendants in the staged tree", async () => {
+    seedRemote(".vitehub/workspaces/docs/tasks-old/page.md", "keep");
+    const store = await openRootedStore()
+    await store.writeFile("tasks/sub/a.md", { path: "tasks/sub/a.md", content: "a" });
+    await store.writeFile("tasks/b.md", { path: "tasks/b.md", content: "b" });
+
+    await expect(store.stat("tasks")).resolves.toEqual({ path: "tasks", type: "directory" });
+    await store.rm("tasks/sub", { recursive: true });
+    await expect(store.stat("tasks/sub")).resolves.toBeUndefined();
+    await expect(store.stat("tasks")).resolves.toEqual({ path: "tasks", type: "directory" });
+    await store.rm("tasks/b.md", { recursive: true });
+    await expect(store.stat("tasks")).resolves.toBeUndefined();
+    await expect(store.stat("tasks-old")).resolves.toEqual({ path: "tasks-old", type: "directory" });
+  });
+
   it("deletes files and directories through snapshot commits", async () => {
     seedRemote(".vitehub/workspaces/docs/tasks/a.md", "a\n");
     seedRemote(".vitehub/workspaces/docs/tasks/b.md", "b\n");
