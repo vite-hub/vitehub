@@ -276,8 +276,8 @@ export function createCommentText() {
       if (edited) return edited.result
       if (!fallback) return exact?.result
       if (exact?.result.ambiguous) return undefined
-      if (element && contextLength && (!prefix || !suffix)) {
-        const local = search(element, anchor, options)?.result
+      if (contextLength && (!prefix || !suffix)) {
+        const local = element ? search(element, anchor, options)?.result : undefined
         if (exact && exact.result.score >= minimumContext && exact.result.score > (local?.score ?? 0)) return exact.result
         return local
       }

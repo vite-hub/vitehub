@@ -182,8 +182,10 @@ describe("text locator", () => {
     it.each([false, true])("prefers stronger one-sided context after a paragraph moves (rendered %s)", (rendered) => {
       document.body.innerHTML = "<p>Available tomorrow.</p><p>Available in Malaga.</p>"
       const anchor = { exact: "Available", prefix: "", suffix: " in Madrid." }
-      const match = current.locate(document.body.firstElementChild, anchor, { rendered, fallback: document.body })
-      expect(match?.range.startContainer.parentElement).toBe(document.body.lastElementChild)
+      for (const element of [document.body.firstElementChild, null]) {
+        const match = current.locate(element, anchor, { rendered, fallback: document.body })
+        expect(match?.range.startContainer.parentElement).toBe(document.body.lastElementChild)
+      }
     })
 
     it.each([false, true])("uses short context only in the original paragraph (rendered %s)", (rendered) => {
