@@ -190,6 +190,7 @@ function inspectAuthDefinitions(options: AuthInspectionOptions): ViteHubDefiniti
 }
 
 export function createAuthNitroConfig(plugin: AuthVitePlugin, options: {
+  appBaseURL?: string
   nitro: Record<string, unknown>
   projectRoot: string
   serverDirs?: string[]
@@ -198,6 +199,7 @@ export function createAuthNitroConfig(plugin: AuthVitePlugin, options: {
   const viteConfig: UserConfig & { nitro: Record<string, unknown> } = {
     root: options.projectRoot,
     nitro: options.nitro,
+    ...(options.appBaseURL !== undefined ? { [VITEHUB_APP_BASE_URL]: options.appBaseURL } : {}),
     ...(options.serverDirs ? { [VITEHUB_SERVER_DIRS]: options.serverDirs } : {}),
     ...(options.nuxtDiscovery ? { [VITEHUB_NUXT_AUTH_DISCOVERY]: options.nuxtDiscovery } : {}),
   }

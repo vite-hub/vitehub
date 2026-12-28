@@ -221,6 +221,7 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
         }
       }
       Object.assign(nitroConfig, createAuthNitroConfig(authPlugin as ReturnType<typeof hubAuth>, {
+        appBaseURL: nuxt.options.vite?.[VITEHUB_APP_BASE_URL],
         nitro: nitroConfig,
         projectRoot: viteRoot,
         serverDirs: resolveNuxtServerDirs(nuxt.options),
