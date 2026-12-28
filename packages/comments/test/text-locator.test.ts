@@ -173,6 +173,39 @@ describe("text locator", () => {
       expect(current.locate(null, anchor, { rendered: true, fallback: document.body })).toBeUndefined()
     })
 
+    it.each([
+      ["The second chapter: ", " starts here and goes on."],
+      ["Frist chapter: ", " starts here and goes on."],
+      ["First chapter: ", " begin here and goes on."],
+      ["Second chapter: ", " starts here and then stops."],
+    ])("keeps an exact quote with the surrounding text %s … %s", (prefix, suffix) => {
+      const anchor = { exact: "the same words", prefix: "First chapter: ", suffix: " starts here and goes on." }
+      for (const other of ["", "<p>Somewhere else: the same words finish there.</p>"]) {
+        document.body.innerHTML = `<p>${prefix}<b>the same</b> words${suffix}</p>${other}`
+        const paragraph = document.querySelector("p")!
+        const match = current.locate(paragraph, anchor, { rendered: true, fallback: document.body })
+        expect(match?.ambiguous).toBe(false)
+        expect(match?.range.toString()).toBe(anchor.exact)
+        expect(match?.range.startContainer.parentElement?.closest("p")).toBe(paragraph)
+      }
+    })
+
+    it("leaves a quote detached when neither surrounding phrase identifies its block", () => {
+      document.body.innerHTML = "<p>Unrelated introduction: the same words close the document.</p>"
+      const paragraph = document.querySelector("p")!
+      const anchor = { exact: "the same words", prefix: "First chapter: ", suffix: " starts here and goes on." }
+
+      expect(current.locate(paragraph, anchor, { rendered: true, fallback: document.body })).toBeUndefined()
+    })
+
+    it("leaves competing old contexts detached when both passages retain the same evidence", () => {
+      document.body.innerHTML = "<p>Second chapter: the same words start here.</p><p>Third chapter: the same words start here.</p>"
+      const paragraph = document.querySelector("p")!
+      const anchor = { exact: "the same words", prefix: "First chapter: ", suffix: " start here." }
+
+      expect(current.locate(paragraph, anchor, { rendered: true, fallback: document.body })).toBeUndefined()
+    })
+
     it("flags indistinguishable quotes even if one sits at the original position", () => {
       document.body.innerHTML = "<p>Alpha says yes.</p><p>Alpha says yes.</p>"
       const anchor = { exact: "says", prefix: "Alpha ", suffix: " yes." }
