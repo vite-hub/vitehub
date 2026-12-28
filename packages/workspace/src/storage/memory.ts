@@ -168,6 +168,10 @@ class MemoryWorkspaceStore implements WorkspaceStore {
         if (options.force) return
         throw workspaceError(`[vitehub] Workspace path does not exist: ${path}.`)
       }
+      if (node.type === "file" && !normalized.includes("//")) {
+        this.#nodes.delete(normalized)
+        return
+      }
       if (node.type === "directory" && !options.recursive) {
         for (const key of this.#nodes.keys()) {
           if (key.startsWith(`${normalized}/`)) {
