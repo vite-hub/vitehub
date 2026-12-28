@@ -251,7 +251,6 @@ async function githubMentionTokens(body: string): Promise<string[]> {
   function collectMentions(node: MarkdownNode): void {
     if (typeof node === "string") {
       if (!node.includes("@")) return
-      // Consume plain words too, so a failed email match never retries every suffix.
       const text = node.replace(/[A-Za-z0-9._+-]+(@[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+)?/g,
         (word, domain) => domain && /[A-Za-z0-9]$/.test(domain) ? " " : word)
       for (const match of text.matchAll(githubMentionPattern)) mentions.push(match[2]!.toLowerCase())
