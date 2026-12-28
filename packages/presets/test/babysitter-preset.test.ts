@@ -403,7 +403,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
   const operationResults: unknown[] = [];
   const cwds: Array<string | undefined> = [];
   const models: Array<string | undefined> = [];
-  let operation: "reviewCommit" | "refreshDependencies" | "checkDependencies" | "readFeedback" | "readRepairState" | "resolveReviewThread" | "commitRepair" | "pushRepair" | "requestAutoMerge" | "updatePullRequest" | "readBaseCheckEvidence" | "readBaseCheckLogs" | undefined;
+  let operation: "reviewCommit" | "refreshDependencies" | "checkDependencies" | "readFeedback" | "readRepairState" | "resolveReviewThread" | "commitRepair" | "pushRepair" | "requestAutoMerge" | "updatePullRequest" | "readBaseCheckEvidence" | "readCheckLogs" | "readBaseCheckLogs" | undefined;
   let operationArguments: Record<string, unknown> = {};
   openSession.mockImplementation(async (options: OpenFixtureOptions) => {
     const { threadId, runtimeMode, approvalPolicy } = options;
@@ -5713,6 +5713,28 @@ describe("Babysitter preset runtime", () => {
     try {
       await f.reconcile();
       expect(JSON.stringify(f.operationResults[0])).toContain("Pull request lease lost");
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("passes the requested log range through the repair tool", async () => {
+    const f = await fixture(false, false);
+    const command = f.command.getMockImplementation()!;
+    f.command.mockImplementation(async (args, request) => {
+      const path = args.find(arg => arg.startsWith("repos/"))?.split("?")[0];
+      if (path === "repos/acme/app/actions/runs/42")
+        return { stdout: JSON.stringify({ id: 42, name: "CI", status: "completed", conclusion: "failure", head_sha: f.pr().head.sha, repository: { full_name: "acme/app" }, pull_requests: [] }), stderr: "" };
+      if (path === "repos/acme/app/actions/runs/42/jobs")
+        return { stdout: JSON.stringify({ total_count: 1, jobs: [{ id: 7, name: "test", status: "completed", conclusion: "failure" }] }), stderr: "" };
+      if (path === "repos/acme/app/actions/jobs/7/logs")
+        return { stdout: ["setup", "selected line", "cleanup"].join("\n"), stderr: "" };
+      return await command(args, request);
+    });
+    f.choose("readCheckLogs", { runId: 42, startLine: 3, endLine: 3 });
+    try {
+      await f.reconcile();
+      const result = JSON.stringify(f.operationResults[0]);
+      expect(result).toContain("selected line");
+      expect(result).not.toContain("cleanup");
     } finally { await f.runtime.inbox.close(); }
   });
 
