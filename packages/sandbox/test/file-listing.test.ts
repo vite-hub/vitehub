@@ -7,13 +7,24 @@ import { describe, expect, it } from "vitest";
 
 import { writeFiles } from "./support/fs.ts";
 import { tempRoot } from "./support/temp-root.ts";
-import { listCommandFiles } from "../src/internal/file-listing.ts";
+import { isExcludedSandboxPath, listCommandFiles, normalizeExcludedSandboxPaths } from "../src/internal/file-listing.ts";
 
 const execFileAsync = promisify(execFile);
 
 function listingFailure(result: { stderr: string }) {
   return new Error(result.stderr);
 }
+
+it("matches normalized sandbox exclusions only at whole path boundaries", () => {
+  const excluded = normalizeExcludedSandboxPaths(["./pkg/../lib/", "../out", "/box/a", "."]);
+  for (const path of ["lib", "./lib/file", "../out/file", "/box/b/../a/file", "."])
+    expect(isExcludedSandboxPath(path, excluded)).toBe(true);
+  for (const path of ["library", "/lib/file", "../outside", "/box/ab", "./other"])
+    expect(isExcludedSandboxPath(path, excluded)).toBe(false);
+  const root = normalizeExcludedSandboxPaths(["/"]);
+  expect(isExcludedSandboxPath("relative", root)).toBe(true);
+  expect(isExcludedSandboxPath("/box", root)).toBe(true);
+});
 
 describe("command-backed Sandbox file listing", () => {
   it("owns recursive traversal, entry types, ordering, and literal paths", async () => {
