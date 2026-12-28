@@ -47,7 +47,7 @@ it("sends the approved arguments once before the deadline", async () => {
 })
 
 async function requestTool() {
-  const test = await connectMail(defineConnection({
+  const test = await connectMail(defineConnection<object>({
     access: { server: { approve: true, write: ["fetch"] } },
     provider: { ...testProvider(), mcp },
     scopes: [],
