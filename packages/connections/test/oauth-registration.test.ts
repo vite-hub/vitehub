@@ -128,6 +128,35 @@ describe("client registration", () => {
     expect((await client.execute("SELECT key FROM vitehub_env_secrets")).rows).toEqual([])
   })
 
+  it("releases a shared registration after an abandoned sign-in expires", async () => {
+    const { store, client } = openSqliteStore()
+    const definition = defineConnection({ provider: { id: "portal", mcp: "https://acme.example.com/mcp" }, scopes: [] })
+    let now = Date.now()
+    const runtime = createConnectionsRuntime({ definitions: { first: definition, second: definition }, fetch: authorizationServer().fetch, now: () => now, store })
+    const actor = "user:owner"
+    await connect(runtime, "first")
+    const pending = await runtime.authorize({ actor, name: "second", redirectUri: REDIRECT })
+    now = Date.parse(pending.expiresAt)
+    await runtime.forget({ actor, name: "first" })
+    expect((await client.execute("SELECT key FROM vitehub_env_secrets")).rows).toEqual([])
+  })
+
+  it("restores discovery for configured clients without dynamic registrations", async () => {
+    const { store, client } = openSqliteStore()
+    const definition = defineConnection({ provider: { id: "portal", clientId: "configured", mcp: "https://acme.example.com/mcp" }, scopes: [] })
+    const runtime = createConnectionsRuntime({ definitions: { first: definition, second: definition }, fetch: authorizationServer().fetch, store })
+    const actor = "user:owner"
+    await connect(runtime, "first")
+    await runtime.authorize({ actor, name: "second", redirectUri: REDIRECT })
+    await client.execute("DELETE FROM vitehub_connection_oauth_refs")
+    await runtime.forget({ actor, name: "first" })
+    expect((await client.execute("SELECT key FROM vitehub_env_secrets")).rows).toHaveLength(1)
+    await client.execute("DELETE FROM vitehub_connection_oauth_refs")
+    await runtime.forget({ actor, name: "second" })
+    expect((await client.execute("SELECT key FROM vitehub_env_secrets")).rows).toEqual([])
+    expect(await runtime.activity({ name: "second" })).toContainEqual(expect.objectContaining({ actor: { kind: "user", id: "owner" }, operation: "forget" }))
+  })
+
   it("forgets an unfinished registration without reporting a remote revocation", async () => {
     const { store, client } = openSqliteStore()
     const runtime = runtimeOf(authorizationServer(), store)

@@ -82,7 +82,8 @@ export interface ConnectionStore {
   /** Track shared OAuth records and remove a single Connection under its mutation lease. */
   removal?: {
     retain: (name: string, key: string) => Promise<void>
-    restoreClients: (serverKey: (name: string) => Promise<string | undefined>) => Promise<void>
+    authorizationName: (state: string) => Promise<string | undefined>
+    reconcile: (target: string, now: number, serverKey: (name: string) => Promise<string | undefined>) => Promise<void>
     recoverRevocation: (name: string) => Promise<void>
     forget: (name: string, revision: string | null, keepRevoked: boolean) => Promise<void>
   }
@@ -595,31 +596,40 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     bridge,
     removal: {
       retain,
-      async restoreClients(serverKey) {
+      async authorizationName(state) {
+        await initialize()
+        const [row] = await db.all(sql`SELECT name FROM ${authorizationTable} WHERE ${scope}state = ${state}`)
+        return row === undefined ? undefined : v.parse(v.object({ name: identifier }), row).name
+      },
+      async reconcile(target, now, serverKey) {
         await prepareReferences()
-        const clients = await db.all(sql`SELECT key FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key LIKE 'connections-client/%'`)
-        if (!clients.length) return
-        const secretRow = v.object({ key: identifier })
-        const keys = new Set(clients.map(row => v.parse(secretRow, row).key))
-        async function restore(name: string, value: unknown) {
-          const client = v.safeParse(authorizationClientSchema, value)
-          if (!client.success || !keys.has(client.output.key)) return
-          await retain(name, client.output.key)
+        const refs = await db.all(sql`SELECT name, key FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name <> ${target}`)
+        const live = new Set<string>()
+        async function restore(name: string, client?: { key: string }) {
           const server = await serverKey(name)
-          if (server) await retain(name, server)
+          for (const key of [client?.key, server]) {
+            if (!key) continue
+            live.add(JSON.stringify([name, key]))
+            await retain(name, key)
+          }
         }
-        const pending = await db.all(sql`SELECT name, client FROM ${authorizationTable} WHERE ${scope}client IS NOT NULL`)
+        const pending = await db.all(sql`SELECT name, client FROM ${authorizationTable} WHERE ${scope}(expires_at > ${now} OR name = ${target})`)
         for (const row of pending) {
-          const { name, client } = v.parse(v.object({ name: identifier, client: v.string() }), row)
-          await restore(name, parseJson(client))
+          const { name, client } = v.parse(v.object({ name: identifier, client: v.nullable(v.string()) }), row)
+          await restore(name, client ? v.parse(authorizationClientSchema, parseJson(client)) : undefined)
         }
         const tokens = await db.all(sql`SELECT key FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key LIKE 'connection/%'`)
         for (const row of tokens) {
-          const { key } = v.parse(secretRow, row)
+          const { key } = v.parse(v.object({ key: identifier }), row)
           const token = await secrets.read(key)
           if (!token) continue
-          const value = v.safeParse(v.pipe(v.string(), v.parseJson(), v.object({ client: authorizationClientSchema })), token.value)
+          const value = v.safeParse(v.pipe(v.string(), v.parseJson(), v.object({ accessToken: v.string(), client: v.optional(authorizationClientSchema) })), token.value)
           if (value.success) await restore(key.slice("connection/".length), value.output.client)
+        }
+        for (const row of refs) {
+          const { name, key } = v.parse(v.object({ name: identifier, key: identifier }), row)
+          if (live.has(JSON.stringify([name, key]))) continue
+          await db.run(sql`DELETE FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name = ${name} AND key = ${key} AND key IN (SELECT key FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name = ${target}) AND NOT EXISTS (SELECT 1 FROM ${leaseTable} WHERE ${scope}name = ${name})`)
         }
       },
       async recoverRevocation(name) {
