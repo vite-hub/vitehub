@@ -220,12 +220,12 @@ describe("connect", () => {
     expect(await test.runtime.inspect("mail")).toMatchObject({ status: "revoked" })
   })
 
-  it("rejects revocation when the provider has no revocation endpoint", async () => {
+  it("disconnects and reports that the provider has no revocation endpoint", async () => {
     const definition = mailConnection()
     const test = await connectMail({ ...definition, provider: { ...definition.provider, revocationEndpoint: undefined } })
     await expect(test.runtime.revoke({ actor: OWNER, name: "mail" })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_DEFINITION" })
-    expect(await test.runtime.inspect("mail")).toMatchObject({ status: "connected" })
-    await listLabels(test)
+    expect(await test.runtime.inspect("mail")).toMatchObject({ status: "revoked" })
+    await expect(listLabels(test)).rejects.toMatchObject({ code: "CONNECTIONS_NOT_CONNECTED" })
   })
 
   it("serializes concurrent callbacks without revoking either provider grant", async () => {
@@ -321,7 +321,7 @@ describe("connect", () => {
     expect((await test.runtime.activity({ name: "mail" })).some(event => event.action === "use" && event.operation === "revoke" && event.outcome === "succeeded" && event.revision)).toBe(true)
   })
 
-  it.each([[429, "acquired"], [500, "busy"]] as const)("retains the token when provider revocation returns %s, and the lease claim is %s", async (status, claim) => {
+  it.each([[429, "acquired"], [500, "busy"]] as const)("removes the token when provider revocation returns %s, and the lease claim is %s", async (status, claim) => {
     const test = await connectMail()
     const token = await test.store.secrets.read("connection/mail")
     if (!token?.revision) throw new Error("Expected a persisted token revision.")
@@ -331,8 +331,8 @@ describe("connect", () => {
         : test.provider.fetch(input, init),
     })
     await expect(test.runtime.revoke({ actor: OWNER, name: "mail" })).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED", why: expect.stringContaining(String(status)) })
-    expect(await test.store.secrets.read("connection/mail")).toEqual(token)
-    expect(await test.runtime.inspect("mail")).toMatchObject({ status: "connected" })
+    expect(await test.store.secrets.read("connection/mail")).toMatchObject({ value: JSON.stringify({ revoked: true }) })
+    expect(await test.runtime.inspect("mail")).toMatchObject({ status: "revoked" })
     expect(await test.store.refreshLeases.claim({ name: "mail", owner: "another-runtime", revision: token.revision, now: test.now.value, expiresAt: test.now.value + 1000 })).toBe(claim)
   })
 
