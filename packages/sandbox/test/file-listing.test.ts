@@ -51,6 +51,24 @@ describe("command-backed Sandbox file listing", () => {
     expect(recursive.map(entry => entry.path)).toEqual(recursive.map(entry => entry.path).toSorted((left, right) => left.localeCompare(right)));
   });
 
+  it("omits unreachable find predicates without pruning similarly named siblings", async () => {
+    const root = await tempRoot("vitehub-listing-depth-");
+    await writeFiles(root, { "a/nested/hidden": "", "ab/hidden": "", "ab/visible": "", "z": "" });
+    const commands: string[] = [];
+    const run = async ({ command }: { command: string }) => {
+      commands.push(command);
+      const result = await execFileAsync("sh", ["-c", command], { cwd: root });
+      return { ...result, exitCode: 0 };
+    };
+    const options = { path: ".", exclude: ["a/nested/hidden", "ab/hidden", "./a/"] };
+    const shallow = await listCommandFiles(run, options, listingFailure);
+    expect(shallow.map(entry => entry.path)).toEqual(["./ab", "./z"]);
+    expect(commands[0]?.match(/-path /g)).toHaveLength(1);
+    const recursive = await listCommandFiles(run, { ...options, recursive: true }, listingFailure);
+    expect(recursive.map(entry => entry.path)).toEqual(["./ab", "./ab/visible", "./z"]);
+    expect(commands[1]?.match(/-path /g)).toHaveLength(2);
+  });
+
   it("keeps transport failures and cancellation at the adapter seam", async () => {
     const failure = new Error("provider listing failure");
     await expect(listCommandFiles(
