@@ -163,12 +163,14 @@ function nearestRow(down: boolean): number {
   const step = down ? 1 : -1;
   let best = active.value;
   let bestScore = Number.POSITIVE_INFINITY;
+  let rowTop: number | undefined;
   for (let index = active.value + step; index >= 0 && index < apps.value.length; index += step) {
     const box = document.getElementById(optionId(apps.value[index]!))?.getBoundingClientRect();
     if (!box) continue;
     const gap = down ? box.top - from.bottom : from.top - box.bottom;
     if (gap < -1) continue;
-    if (gap * 1000 > bestScore) break;
+    if (rowTop !== undefined && box.top !== rowTop) break;
+    rowTop = box.top;
     const score = gap * 1000 + Math.abs(box.left + box.width / 2 - middle);
     if (score < bestScore || (score === bestScore && index < best)) {
       best = index;
