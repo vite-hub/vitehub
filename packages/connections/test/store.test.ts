@@ -172,3 +172,15 @@ it("rejects a tool request at its deadline without listing it first", async () =
   expect(provider.calls).toHaveLength(before)
   expect(await store.approvals.get(request.id)).toBeUndefined()
 })
+
+it("classifies ordinary legacy fetch approvals only once", async () => {
+  const { store } = openSqliteStore()
+  const classify = vi.fn(async () => false)
+  const fetch = pendingApproval({ action: "fetch", input: { kind: "fetch" } })
+  await store.approvals.create(fetch)
+  await store.approvals.create({ ...fetch, id: "new" }, classify)
+  await store.approvals.recover("2026-09-30T00:15:00.000Z", classify)
+  await store.approvals.recover("2026-09-30T00:16:00.000Z", classify)
+  expect(classify).toHaveBeenCalledTimes(1)
+  expect(await store.approvals.pendingCounts(["mail"])).toEqual({ mail: 2 })
+})

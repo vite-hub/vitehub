@@ -901,7 +901,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         traceId: context.options.traceId,
         invocationId: context.options.invocationId,
       }
-      await (await getStore()).approvals.create(approval)
+      await (await getStore()).approvals.create(approval, legacyTool)
       throw connectionsErrorDiagnostics.CONNECTIONS_APPROVAL_REQUIRED({ action: providerRequest.action, approval: approval.id, connection: context.name })
     }
     if (isMcpEndpoint(context.definition.provider.mcp, providerRequest.url) && isMcpRead(providerRequest.method, providerRequest.body)) {

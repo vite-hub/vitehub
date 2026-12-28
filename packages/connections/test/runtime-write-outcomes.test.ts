@@ -39,6 +39,9 @@ it("expires only tool calls at the configured MCP endpoint after 15 minutes (#84
   expect(test.provider.calls).toHaveLength(calls)
   expect(await test.runtime.pendingCounts()).toEqual({ mail: 1 })
   expect((await test.runtime.approvals({ status: "pending" })).approvals).toHaveLength(1)
+  await test.store.approvals.create({ ...legacy, id: "on-create" })
+  await request(mcp)
+  expect(await test.store.approvals.get("on-create")).toBeUndefined()
 })
 
 async function setup(respond: () => Response) {
