@@ -684,7 +684,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         const token = await secrets.read(key)
         if (!token && owner.startsWith("disconnect:")) {
           const absent = await envStore.revisionCondition(key, null)
-          await db.run(sql`DELETE FROM ${leaseTable} WHERE ${scope}name = ${name} AND owner = ${owner} AND revision = 'unconnected' AND expires_at <= ${now} AND ${absent}`)
+          await db.run(sql`DELETE FROM ${leaseTable} WHERE ${scope}name = ${name} AND owner = ${owner} AND expires_at <= ${now} AND ${absent}`)
           return
         }
         if (!token?.revision || token.value !== JSON.stringify({ revoked: true })) return

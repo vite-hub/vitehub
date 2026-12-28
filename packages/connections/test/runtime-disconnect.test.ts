@@ -83,11 +83,11 @@ it.each([false, true])("recovers only expired disconnects (already revoked: %s)"
   expect(await store.secrets.inspect(key)).toBeUndefined()
 })
 
-it("recovers an expired disconnect when there was no credential", async () => {
+it.each(["unconnected", "previous-revision"])("recovers an expired disconnect with no remaining credential (%s)", async (revision) => {
   const { runtime, store, now } = await connectMail()
   const input = { actor: "user:owner", name: "mail" }
   await runtime.forget(input)
-  expect(await store.refreshLeases.claim({ ...input, owner: "disconnect:retry", revision: "unconnected", now: now.value, expiresAt: now.value + 10 })).toBe("acquired")
+  expect(await store.refreshLeases.claim({ ...input, owner: "disconnect:retry", revision, now: now.value, expiresAt: now.value + 10 })).toBe("acquired")
   now.value += 11
   expect(await runtime.forget(input)).toEqual({ confirmed: false })
 })
