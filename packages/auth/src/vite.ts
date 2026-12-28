@@ -571,7 +571,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       const dev = env?.command === "serve"
       const appBase: unknown = Reflect.get(config, VITEHUB_APP_BASE_URL)
       const viteBase = typeof appBase === "string" ? appBase : config.base
-      const nitro = mergeNitroAuthHandler((config as { nitro?: unknown }).nitro, authConfig, dev, viteBase)
+      const nitro = mergeNitroAuthHandler("nitro" in config ? config.nitro : undefined, authConfig, dev, viteBase)
       const hasNitroHandlers = Boolean(authConfig && (authConfig.route !== false || authConfig.access.routes.length > 0))
       const applicationBaseURL = authConfig ? nitroApplicationBaseURL(nitro, viteBase) : undefined
       const hasMemoryDatabaseGuard = Boolean(authConfig?.implicitMemory && !dev)
