@@ -1487,11 +1487,11 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const decidedBy = decisionActor(input.actor)
     const connections = await getStore()
     const decidedAt = isoNow()
-    const executionExpiresAt = isoNow(APPROVAL_EXECUTION_TTL_MS)
     const approval = await connections.approvals.transition(input.id, "pending", "approved", {
       decidedAt,
       decidedBy,
-      executionExpiresAt,
+      executionExpiresAt: isoNow(APPROVAL_EXECUTION_TTL_MS),
+      legacyTool,
     })
     if (!approval) {
       await connections.approvals.recover(decidedAt, legacyTool)

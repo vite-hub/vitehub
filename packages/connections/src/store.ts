@@ -65,7 +65,7 @@ export interface ConnectionStore {
     /** Count pending approvals for the configured Connection names without loading call inputs. */
     pendingCounts: (names: readonly string[]) => Promise<Record<string, number>>
     /** Move an approval from one status to another. Returns `undefined` when the status was not `from`. */
-    transition: (id: string, from: ConnectionApprovalStatus, to: ConnectionApprovalStatus, patch?: { decidedAt?: string, decidedBy?: string, error?: string, executionExpiresAt?: string }) => Promise<ConnectionApproval | undefined>
+    transition: (id: string, from: ConnectionApprovalStatus, to: ConnectionApprovalStatus, patch?: { decidedAt?: string, decidedBy?: string, error?: string, executionExpiresAt?: string, legacyTool?: (approval: ConnectionApproval) => Promise<boolean> }) => Promise<ConnectionApproval | undefined>
   }
   authorizations: {
     put: (authorization: ConnectionAuthorization) => Promise<void>
@@ -923,6 +923,12 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
           }
           const stored = v.parse(approvalRow, current)
           const approval = await toApproval(stored)
+          const input = approval.input
+          if (deciding && Date.parse(decidedAt) >= approval.createdAt.getTime() + TOOL_APPROVAL_TTL_MS && isRecord(input) && input.kind === "fetch" && (typeof input.tool === "string" || await patch.legacyTool?.(approval))) {
+            const deleted = await db.all(sql`DELETE FROM ${approvalTable} WHERE ${match} AND input = ${stored.input} RETURNING id`)
+            if (deleted.length) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "tool" })
+            continue
+          }
           const row = (await db.all(sql`UPDATE ${approvalTable} SET status = ${to}, decided_at = COALESCE(${patch.decidedAt ?? null}, decided_at), decided_by = COALESCE(${patch.decidedBy ?? null}, decided_by), error = COALESCE(${patch.error ?? null}, error), execution_expires_at = COALESCE(${patch.executionExpiresAt ?? null}, execution_expires_at) WHERE ${eligible} AND input = ${stored.input} RETURNING ${approvalColumns}`))[0]
           if (row !== undefined) return approvalWithInput(v.parse(approvalRow, row), approval.input)
         }

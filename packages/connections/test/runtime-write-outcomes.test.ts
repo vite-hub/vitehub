@@ -35,6 +35,7 @@ it("expires only tool calls at the configured MCP endpoint after 15 minutes (#84
   test.now.value++
   await expect(test.runtime.approve({ actor: "user:owner", id })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_APPROVAL" })
   await expect(test.runtime.approve({ actor: "user:owner", id: legacy.id })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_APPROVAL" })
+  expect(await test.store.approvals.get(legacy.id)).toBeUndefined()
   expect(test.provider.calls).toHaveLength(calls)
   expect(await test.runtime.pendingCounts()).toEqual({ mail: 1 })
   expect((await test.runtime.approvals({ status: "pending" })).approvals).toHaveLength(1)
