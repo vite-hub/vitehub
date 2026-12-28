@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { abortable } from "@vite-hub/internal/abort"
 import { isLocalHostname } from "@vite-hub/internal/loopback"
 import { privateDestination } from "@vite-hub/runtime/internal/egress"
@@ -8,6 +9,7 @@ import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { providerApis } from "./catalog.ts"
 import { isFederatedProvider } from "./federated.ts"
 
+import { isConnectionReadMethod } from "./types.ts"
 import type { RequestScheduler } from "./requests.ts"
 import type { ConnectionDefinition, ConnectionFederatedProvider } from "./types.ts"
 
@@ -15,6 +17,22 @@ type SendRequest = Awaited<ReturnType<ConnectionFederatedProvider["connect"]>>
 
 const MAX_REDIRECTS = 5
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+
+export function isMcpRead(method: string, body: unknown): boolean {
+  if (method !== "POST" || typeof body !== "string") return false
+  try {
+    const message: unknown = JSON.parse(body)
+    return isRecord(message) && message.jsonrpc === "2.0" && typeof message.method === "string" && message.method !== "tools/call"
+  }
+  catch {
+    return false
+  }
+}
+
+function redirectMethod(method: string, status: number): string | undefined {
+  if (isConnectionReadMethod(method)) return status === 303 && method === "OPTIONS" ? "GET" : method
+  if (status === 303 || ((status === 301 || status === 302) && method === "POST")) return "GET"
+}
 
 export type StartProviderAttempt = (start: () => Promise<Response>, signal: RequestInit["signal"]) => Promise<Response>
 
@@ -81,6 +99,7 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
       headers.set(header, scheme ? `${scheme} ${token.accessToken}` : token.accessToken)
     }
     if (json && init.body !== undefined && !headers.has("content-type")) headers.set("content-type", "application/json")
+    const write = !isConnectionReadMethod(requestInit.method ?? "GET")
     const authenticated = { ...requestInit, headers }
     const isMcp = matchesParsedMcp(mcpEndpoint, url)
     const dispatch = async (attempt: RequestInit) => {
@@ -89,7 +108,7 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
         : undefined
       const start = () => isMcp
         ? sendMcp(url, attempt, signed ?? request)
-        : signed || isApiKeyProvider(provider) || isBlueskyProvider(provider) ? sendKey(url, attempt, signed) : request(url, attempt)
+        : signed || isApiKeyProvider(provider) || isBlueskyProvider(provider) ? sendKey(url, attempt, signed) : request(url, write && (!attempt.redirect || attempt.redirect === "follow") ? { ...attempt, redirect: "manual" } : attempt)
       return await (startAttempt ? startAttempt(start, attempt.signal) : start())
     }
     return await (policy && !isMcp ? scheduler.send(policy, authenticated, dispatch) : dispatch(authenticated))
@@ -125,9 +144,11 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
       if (!REDIRECT_STATUSES.has(response.status) || !location || hop === MAX_REDIRECTS) return response
       const next = new URL(location, target)
       if (next.username || next.password || !matchesParsedMcp(mcpEndpoint, next)) return response
-      await response.body?.cancel().catch(() => undefined)
       const method = (current.method ?? "GET").toUpperCase()
-      if ((response.status === 303 && method !== "GET" && method !== "HEAD") || ((response.status === 301 || response.status === 302) && method === "POST")) {
+      const nextMethod = (response.status === 307 || response.status === 308) && isMcpRead(method, current.body) ? method : redirectMethod(method, response.status)
+      if (!nextMethod) return response
+      await response.body?.cancel().catch(() => undefined)
+      if (nextMethod !== method) {
         const headers = new Headers(current.headers)
         headers.delete("content-type")
         headers.delete("content-length")
@@ -155,9 +176,11 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
       if (!REDIRECT_STATUSES.has(response.status) || !location || hop === MAX_REDIRECTS) return response
       const next = new URL(location, target)
       if (next.username || next.password || (privateDestination(next) && !(isLocalHostname(new URL(origin).hostname) && isLocalHostname(next.hostname)))) return response
-      await response.body?.cancel().catch(() => undefined)
       const method = (current.method ?? "GET").toUpperCase()
-      if ((response.status === 303 && method !== "GET" && method !== "HEAD") || ((response.status === 301 || response.status === 302) && method === "POST")) {
+      const nextMethod = redirectMethod(method, response.status)
+      if (!nextMethod) return response
+      await response.body?.cancel().catch(() => undefined)
+      if (nextMethod !== method) {
         headers.delete("content-type")
         headers.delete("content-length")
         current = { ...current, body: undefined, headers, method: "GET" }

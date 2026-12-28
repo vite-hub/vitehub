@@ -258,6 +258,8 @@ See the [Connections documentation](https://vitehub.dev/docs/connections).
 
 Connection stores must implement `state.putForToken(state, revision)` as an atomic write that succeeds only while the encrypted token has that revision. A `null` revision requires the token to be absent. OAuth, refresh, and revocation use this check so older work cannot replace newer Connection metadata.
 
+After a 401, Connections refreshes for the next call. Only reads repeat automatically with the new token, including MCP messages that do not call a tool. Raw `fetch` returns the provider’s response even on a server error. A redirect that would repeat a write returns to the caller. If a write has an unknown outcome, check the provider before trying again.
+
 An approved write that was sent to the provider can have an uncertain outcome after a lost response, a provider server error, or a local persistence failure. The runtime reports `CONNECTIONS_EXECUTION_UNKNOWN` and never replays that approval. Check the provider before requesting another approval. The management HTTP handler returns status 409 for this error.
 
 A `400 invalid_token` from Google's revocation endpoint counts as confirmed revocation. Any other `4xx` except `408` throws `CONNECTIONS_PROVIDER_FAILED`, removes the local credential and marks the Connection revoked, and releases the mutation lease so you can revoke or connect again. A `408`, a `5xx`, or a timeout leaves the outcome uncertain, so the lease stays.

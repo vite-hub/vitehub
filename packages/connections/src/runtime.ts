@@ -14,7 +14,7 @@ import { registerChatGPTCredentialUse } from "./internal/agent-credential.ts"
 import type { UseChatGPTCredential } from "./internal/agent-credential.ts"
 import { createRequestScheduler } from "./requests.ts"
 import { providerAccount } from "./account.ts"
-import { createConnectionTransport, isMcpEndpoint } from "./transport.ts"
+import { createConnectionTransport, isMcpEndpoint, isMcpRead } from "./transport.ts"
 import type { StartProviderAttempt } from "./transport.ts"
 import { isApiKeyProvider } from "./api-key.ts"
 import { isBlueskyProvider } from "./bluesky.ts"
@@ -745,7 +745,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     await record("started")
     let response: Response
     try {
-      response = await checkResponse(providerRequest, await run())
+      response = await checkResponse(providerRequest, await run(), context.approved)
     }
     catch (error) {
       await record("failed").catch(() => undefined)
@@ -813,6 +813,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         }
         let response = await call(token)
         if (await credentialExpired(context.definition, response)) {
+          if (providerRequest.write && !(isMcpEndpoint(provider.mcp, providerRequest.url) && isMcpRead(providerRequest.method, providerRequest.body))) {
+            await refresh(context.name, context.definition, token.accessToken, true)
+            return await checkResponse(providerRequest, response, context.approved)
+          }
           void response.body?.cancel().catch(() => undefined)
           const rejected = token.accessToken
           token = await refresh(context.name, context.definition, rejected, true)
@@ -825,7 +829,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
             }
           }
         }
-        return await checkResponse(providerRequest, response)
+        return await checkResponse(providerRequest, response, context.approved)
       })
     }
     catch (error) {
@@ -902,14 +906,29 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       await (await getStore()).approvals.create(approval)
       throw connectionsErrorDiagnostics.CONNECTIONS_APPROVAL_REQUIRED({ action: providerRequest.action, approval: approval.id, connection: context.name })
     }
-    return await send(context, providerRequest, init)
+    if (!providerRequest.write || context.approved) return await send(context, providerRequest, init)
+    const providerExecution = { dispatched: false, rejected: false }
+    try {
+      return await send({ ...context, providerExecution }, providerRequest, init)
+    }
+    catch (error) {
+      if (providerExecution.dispatched && !providerExecution.rejected) throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
+      throw error
+    }
   }
 
   async function callMethod(context: CallContext, action: string, input: unknown, signal?: AbortSignal): Promise<unknown> {
     const prepared = prepareConnectionMethod(context.name, context.definition, action, input)
     context.transport.prepare(prepared.url)
     const response = await governed(context, { ...prepared, input, json: true }, { input, kind: "method" }, { signal })
-    return response ? await readResponse(response) : undefined
+    if (!response) return undefined
+    try {
+      return await readResponse(response)
+    }
+    catch (error) {
+      if (prepared.write) throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
+      throw error
+    }
   }
 
   async function callFetch(context: CallContext, input: string | URL, init: ConnectionFetchInit = {}): Promise<Response | undefined> {

@@ -1,4 +1,4 @@
-/** Dispatch provider requests and check the provider response. */
+/** Dispatch provider requests and distinguish a definitive rejection from an unknown write outcome. */
 import type { BinaryBody } from "../catalog.ts"
 import { connectionsErrorDiagnostics } from "../error-diagnostics.ts"
 import type { createConnectionTransport, StartProviderAttempt } from "../transport.ts"
@@ -50,7 +50,9 @@ export async function dispatch(context: DispatchContext, providerRequest: Provid
   return response
 }
 
-export async function checkResponse(providerRequest: ProviderRequest, response: Response): Promise<Response> {
+export async function checkResponse(providerRequest: ProviderRequest, response: Response, approved = false): Promise<Response> {
+  if (!approved && providerRequest.action === "fetch") return response
+  if (providerRequest.write && (response.status === 408 || response.status >= 500)) throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
   if (response.ok || providerRequest.action === "fetch") return response
   const message = await providerMessage(response)
   throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: providerRequest.action, message, status: response.status })
