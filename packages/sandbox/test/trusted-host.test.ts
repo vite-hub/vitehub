@@ -950,6 +950,31 @@ describe("createTrustedHostRuntime", () => {
     await openTestSession({ cwd: workspace, requires: [{ command: "./bin/check", args: [] }] });
   });
 
+  it("keeps the first conflicting Home pair in declaration order", async () => {
+    const file = { contents: "file" };
+    await expect(resolveTrustedHost({
+      home: { files: {
+        "tools/bin/run": file,
+        config: file,
+        "config/local": file,
+        tools: file,
+        "tools/bin": file,
+      } },
+    })).rejects.toThrow("home.files targets conflict: tools/bin/run and tools");
+  });
+
+  it("accepts Home files with shared path prefixes in writable state", async () => {
+    const files = Object.fromEntries(Array.from({ length: 1_000 }, (_, index) => [
+      `.config/tool-${index}/settings.json`, { contents: "{}" },
+    ]));
+    await expect(resolveTrustedHost({
+      home: {
+        files,
+        state: { ".config": { key: "settings", seed: { "tool-1.json": { contents: "{}" } } } },
+      },
+    }, await temporaryRoot())).resolves.toMatchObject({ plan: { home: { state: [{ path: ".config" }] } } });
+  });
+
   it("rejects invalid targets and reserved environment variables", async () => {
     await expect(resolveTrustedHost({ home: { files: { "../auth.json": { contents: "secret" } } } }))
       .rejects.toThrow("relative POSIX path");
