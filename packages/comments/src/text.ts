@@ -54,6 +54,10 @@ export function createCommentText() {
 
   const minimumContext = 4
 
+  function hasContext(value: string) {
+    return value.replace(/\s/g, "").length >= minimumContext
+  }
+
   function findQuote(text: string, anchor: Quote, accepts?: (offset: number) => boolean): QuoteMatch | undefined {
     if (!anchor.exact) return
     let best: QuoteMatch | undefined
@@ -73,8 +77,8 @@ export function createCommentText() {
       count++
       const score = head + tail
       if (!best || score > best.score) {
-        const wholeSide = (head >= minimumContext && head === anchor.prefix.length)
-          || (tail >= minimumContext && tail === anchor.suffix.length)
+        const wholeSide = (head === anchor.prefix.length && hasContext(anchor.prefix))
+          || (tail === anchor.suffix.length && hasContext(anchor.suffix))
         const bothSides = head >= minimumContext && tail >= minimumContext
         const context = wholeSide ? "whole-side" : bothSides ? "local" : undefined
         best = { start: at, end: at + anchor.exact.length, score, ambiguous: false, context }
@@ -119,8 +123,8 @@ export function createCommentText() {
       for (let tail = window.indexOf(suffix); tail !== -1; tail = window.indexOf(suffix, tail + 1)) {
         const end = start + shortest + tail
         const candidate = text.slice(start, end)
-        if (!similarQuote(exact, candidate)) continue
         const offset = candidate.indexOf(exact)
+        if (offset < 0 && !similarQuote(exact, candidate)) continue
         const ambiguous = offset >= 0 && candidate.lastIndexOf(exact) !== offset
         if (match) return { ...match, ambiguous: true }
         const from = offset < 0 ? start : start + offset
@@ -280,7 +284,7 @@ export function createCommentText() {
       const contextLength = prefix.length + suffix.length
       const exact = search(scope, anchor, options)
       if (exact?.result.score === contextLength) {
-        if (fallback && contextLength && Math.max(prefix.length, suffix.length) < minimumContext) {
+        if (fallback && contextLength && !hasContext(prefix) && !hasContext(suffix)) {
           const { range } = exact.result
           if (!element?.contains(range.startContainer) || !element.contains(range.endContainer)) return undefined
         }
@@ -293,7 +297,10 @@ export function createCommentText() {
       if (exact?.result.ambiguous && !exact.weak) return undefined
       if (contextLength && (!prefix || !suffix)) {
         const local = element ? search(element, anchor, options) : undefined
-        if (exact && exact.result.score > (local?.result.score ?? 0)) return exact.result.score >= minimumContext ? exact.result : undefined
+        if (exact && exact.result.score > (local?.result.score ?? 0)) {
+          const shared = prefix ? prefix.slice(prefix.length - exact.result.score) : suffix.slice(0, exact.result.score)
+          return hasContext(shared) ? exact.result : undefined
+        }
         return local?.weak ? undefined : local?.result
       }
 

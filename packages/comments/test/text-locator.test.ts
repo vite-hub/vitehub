@@ -128,10 +128,10 @@ describe("text locator", () => {
       expect([match?.range.endContainer.nodeValue, match?.range.endOffset]).toEqual(["cd", 1])
     })
 
-    it("detaches when a weak moved match outranks the local occurrence", () => {
+    it.each([false, true])("detaches when a weak moved match outranks the local occurrence (rendered %s)", (rendered) => {
       document.body.innerHTML = "<p>Available tomorrow.</p><p>Available in Paris.</p>"
       const anchor = { exact: "Available", prefix: "", suffix: " in Madrid." }
-      expect(current.locate(document.body.firstElementChild, anchor, { rendered: true, fallback: document.body })).toBeUndefined()
+      expect(current.locate(document.body.firstElementChild, anchor, { rendered, fallback: document.body })).toBeUndefined()
     })
 
     it("detaches when two moved occurrences tie above the local score on punctuation", () => {
@@ -188,8 +188,12 @@ describe("text locator", () => {
 
     it.each([false, true])("keeps adjacent insertions outside an unchanged quote (rendered %s)", (rendered) => {
       const anchor = { exact: "blue button", prefix: "Please select the ", suffix: " today." }
-      for (const phrase of ["big blue button", "blue button now"]) {
-        const match = resolve(`Please select the ${phrase} today.`, anchor, { rendered })
+      for (const phrase of ["big blue button", "blue button now", "a blue button!"]) {
+        const text = `Please select the ${phrase} today.`
+        expect(resolve(text, anchor, { rendered })?.range.toString()).toBe(anchor.exact)
+        document.body.innerHTML = `<p>${text}</p>`
+        const match = current.locate(document.body.firstElementChild, anchor, { rendered, fallback: document.body })
+        expect(match?.ambiguous).toBe(false)
         expect(match?.range.toString()).toBe(anchor.exact)
       }
     })
