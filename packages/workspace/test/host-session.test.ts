@@ -1269,6 +1269,23 @@ describe("workspace host sessions", () => {
     ]))
   })
 
+  it("keeps similarly named siblings writable beside nested write-back exclusions", async () => {
+    const { docs, host } = memoryWorkspace()
+    const session = await docs.startSession({
+      host,
+      writeBack: { exclude: ["packages/app/private", "packages/app/private/local"] },
+    })
+
+    await session.exec("write", ["packages/app/private/local/key", "secret"])
+    await session.exec("write", ["packages/app/private.txt", "public"])
+    await expect(session.diff()).resolves.toMatchObject({ entries: [{ path: "packages/app/private.txt" }] })
+    await session.commit({ message: "publish sibling" })
+    await session.close()
+
+    await expect(docs.readFile("packages/app/private.txt")).resolves.toBe("public")
+    await expect(docs.exists("packages/app/private/local/key")).resolves.toBe(false)
+  })
+
   it("preserves an excluded subtree when its parent is removed", async () => {
     const docs = workspace()
     await docs.writeFile("skills/persisted/skill.md", "persisted")
