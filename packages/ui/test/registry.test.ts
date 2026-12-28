@@ -227,14 +227,12 @@ describe.each(ports)("@vitehub registry for %s", (port) => {
     expect(built("base").config).toEqual(port === "react" ? { iconLibrary: "lucide", registries: { "@vitehub": "https://vitehub.dev/r/react/{name}.json" } } : { iconLibrary: "lucide" });
   });
 
-  it("asks for @vite-hub/ui in ranges that one version meets, so items installed together do not pull an old package", () => {
+  it("uses one comments-compatible UI range across the registry", () => {
     const ranges = new Set(ported.flatMap((entry) => (built(entry.name).dependencies as string[] | undefined) ?? []).filter((dependency) => dependency.startsWith("@vite-hub/ui@")));
-    expect([...ranges].sort()).toEqual(["@vite-hub/ui@>0.17.1 <1.0.0", "@vite-hub/ui@>0.18.0 <1.0.0", "@vite-hub/ui@>=0.6.1 <1.0.0", "@vite-hub/ui@>=0.6.2 <1.0.0"].filter((range) => ranges.has(range)));
-    expect(built("motion").dependencies).toEqual(["@vite-hub/ui@>=0.6.1 <1.0.0"]);
-    expect(built("code-block").dependencies).toContain("@vite-hub/ui@>0.17.1 <1.0.0");
+    expect([...ranges]).toEqual(["@vite-hub/ui@>0.18.0 <1.0.0"]);
   });
 
-  it.each(["comments", "example-comments"])("selects a compatible UI range when the CLI installs %s", (name) => {
+  it.each(["comments", "example-comments"])("keeps a compatible UI range when installing %s with other items", (name) => {
     const ranges = new Set<string>();
     function visit(itemName: string) {
       const entry = ported.find((candidate) => candidate.name === itemName);
@@ -245,8 +243,11 @@ describe.each(ports)("@vitehub registry for %s", (port) => {
       }
       if (port === "svelte") children.forEach((child) => visit(child.slice("@vitehub/".length)));
     }
-    visit(name);
-    expect([...ranges].at(port === "react" ? 0 : -1)).toBe("@vite-hub/ui@>0.18.0 <1.0.0");
+    for (const order of [[name], ["motion", "code-block", name], [name, "code-block", "motion"]]) {
+      ranges.clear();
+      order.forEach(visit);
+      expect([...ranges], order.join(", ")).toEqual(["@vite-hub/ui@>0.18.0 <1.0.0"]);
+    }
   });
 
   it("requires the comark-ui release with shared styles and includes its peers", () => {

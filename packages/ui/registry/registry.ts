@@ -160,7 +160,7 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
     }
   }
   if (uiLevel >= 0) {
-    if (imports.includes(`${selfName}/comments/core`) || registry.has(`${scope}/comments`)) packages.add(commentsCore);
+    if (implicit !== frameworks.vue.implicit || imports.includes(`${selfName}/comments/core`) || registry.has(`${scope}/comments`)) packages.add(commentsCore);
     else packages.add(`${selfName}@${uiRanges[uiLevel]}`);
   }
   return { registry: [...registry].sort(), packages: [...packages].sort() };
@@ -238,17 +238,11 @@ export function registryItems({ list, read }: RegistrySource, framework: Framewo
     const derived = dependenciesOf(item.name, files.filter((file) => !file.target).map((file) => file.content ?? ""), versions, frameworks[framework].implicit);
     const registryDependencies = [...new Set([...(item.registryDependencies ?? []), ...derived.registry])];
     const explicit = port ? [...(item.dependencies ?? []).filter((name) => !vueOnly.test(name)), ...(item.portDependencies?.[port] ?? [])] : (item.dependencies ?? []);
-    const dependencies = new Set([...explicit, ...derived.packages]);
-    if (port && item.name === "comments") {
-      dependencies.delete(commentsCore);
-      items.push({ name: "comments-core", type: "registry:lib", dependencies: [commentsCore] });
-      if (port === "react") registryDependencies.unshift(`${scope}/comments-core`);
-      else registryDependencies.push(`${scope}/comments-core`);
-    }
+    const dependencies = [...new Set([...explicit, ...derived.packages])];
     const { portDependencies: _portDependencies, ...published } = item;
     items.push({
       ...published,
-      ...(dependencies.size ? { dependencies: [...dependencies] } : {}),
+      ...(dependencies.length ? { dependencies } : {}),
       ...(registryDependencies.length ? { registryDependencies } : {}),
       ...(item.type === "registry:theme" ? { cssVars: tokensToCssVars(tokens) } : {}),
       ...(files.length ? { files } : {}),
