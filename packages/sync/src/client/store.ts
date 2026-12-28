@@ -345,8 +345,10 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       if (!failure) failureCache.set(write, failure = Object.freeze({ key: write.key, mutation: toMutation(write, meta), error: write.error! }))
       failures.push(failure)
     }
+    const rows = [...view.rows.values()]
+    const previousRows = state?.rows
     state = Object.freeze({
-      rows: Object.freeze([...view.rows.values()].map(freezeRow)),
+      rows: previousRows?.length === rows.length && rows.every((row, index) => row === previousRows[index]) ? previousRows : Object.freeze(rows.map(freezeRow)),
       status: shownStatus(),
       complete: isComplete(),
       error,

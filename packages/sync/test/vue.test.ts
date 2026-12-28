@@ -53,6 +53,30 @@ describe("useSync", () => {
     app.unmount()
   })
 
+  it("keeps the same rows through a disconnect and an unchanged pull", async () => {
+    const server = createFakeSyncServer()
+    server.live = false
+    server.write({ id: "a", ownerId: "ada", title: "Milk" })
+    const { app, root, todos } = mountTodos(server)
+    await until(() => todos().status === "ready")
+    const rows = todos().rows
+    window.dispatchEvent(new Event("offline"))
+    expect(todos().status).toBe("offline")
+    expect(todos().rows).toBe(rows)
+    await todos().refresh()
+    expect(todos().status).toBe("ready")
+    expect(todos().rows).toBe(rows)
+
+    const write = todos().update("a", { title: "Eggs" })
+    const edited = todos().rows
+    expect(edited).not.toBe(rows)
+    await write
+    await nextTick()
+    expect(todos().rows).toBe(edited)
+    expect(root.querySelector("li")!.textContent).toBe("Eggs")
+    app.unmount()
+  })
+
   it("shares one store between components and stops it with the last one", async () => {
     const server = createFakeSyncServer()
     const one = mountTodos(server)
