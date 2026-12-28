@@ -5,6 +5,8 @@ import { setTimeout as delay } from "node:timers/promises"
 const held = new Set<DatabaseSync>()
 
 interface Waiter {
+  previous?: Waiter
+  next?: Waiter
   cleanup: () => void
   deadline: number
   onHandoff: (db: DatabaseSync) => void
@@ -16,7 +18,8 @@ interface Waiter {
 
 interface FileLockState {
   db?: DatabaseSync
-  waiters: Waiter[]
+  first?: Waiter
+  last?: Waiter
 }
 
 const states = new Map<string, FileLockState>()
@@ -34,9 +37,17 @@ function isBusyError(error: unknown): boolean {
   return typeof error === "object" && error !== null && "errcode" in error && Reflect.get(error, "errcode") === 5
 }
 
+function removeWaiter(state: FileLockState, waiter: Waiter): void {
+  if (waiter.previous) waiter.previous.next = waiter.next
+  else state.first = waiter.next
+  if (waiter.next) waiter.next.previous = waiter.previous
+  else state.last = waiter.previous
+}
+
 function takeNextWaiter(state: FileLockState): Waiter | undefined {
-  while (state.waiters.length > 0) {
-    const waiter = state.waiters.shift()!
+  while (state.first) {
+    const waiter = state.first
+    removeWaiter(state, waiter)
     waiter.cleanup()
     if (waiter.signal?.aborted) {
       waiter.reject(waiter.signal.reason)
@@ -125,6 +136,7 @@ export async function lock(target: string, { signal, timeout = 0 }: LockOptions 
   let state = states.get(file)
   if (state) {
     if (timeout === 0) throw lockedError(target)
+    const queue = state
     const handedOff = await new Promise<DatabaseSync | undefined>((resolveWait, rejectWait) => {
       const remaining = deadline - performance.now()
       if (remaining <= 0) {
@@ -132,21 +144,17 @@ export async function lock(target: string, { signal, timeout = 0 }: LockOptions 
         return
       }
       let settled = false
-      const remove = () => {
-        const index = state!.waiters.indexOf(waiter)
-        if (index !== -1) state!.waiters.splice(index, 1)
-      }
       const onAbort = () => {
         if (settled) return
         settled = true
-        remove()
+        removeWaiter(queue, waiter)
         cleanup()
         rejectWait(signal!.reason)
       }
       const timer = setTimeout(() => {
         if (settled) return
         settled = true
-        remove()
+        removeWaiter(queue, waiter)
         cleanup()
         rejectWait(lockedError(target))
       }, remaining)
@@ -156,6 +164,8 @@ export async function lock(target: string, { signal, timeout = 0 }: LockOptions 
       }
       const waiter: Waiter = {
         cleanup,
+        next: undefined,
+        previous: queue.last,
         deadline,
         onHandoff: (db) => {
           if (settled) return
@@ -176,14 +186,16 @@ export async function lock(target: string, { signal, timeout = 0 }: LockOptions 
         target,
       }
       signal?.addEventListener("abort", onAbort, { once: true })
-      state!.waiters.push(waiter)
+      if (queue.last) queue.last.next = waiter
+      else queue.first = waiter
+      queue.last = waiter
     })
     if (handedOff) {
       return makeRelease(file, state, handedOff)
     }
   }
   else {
-    state = { waiters: [] }
+    state = {}
     states.set(file, state)
   }
 
