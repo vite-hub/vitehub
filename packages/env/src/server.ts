@@ -333,20 +333,6 @@ async function readProvider(
   }
 }
 
-function collectProviderKeys(value: unknown): Map<string, Set<string>> {
-  const requests = new Map<string, Set<string>>()
-  for (const { entry } of runtimeRegistryEntries(value)) {
-    if (!isRuntimeProviderEntry(entry)) continue
-    let keys = requests.get(entry.source.provider)
-    if (!keys) {
-      keys = new Set()
-      requests.set(entry.source.provider, keys)
-    }
-    keys.add(entry.source.key)
-  }
-  return requests
-}
-
 function normalizeProviderValues(value: unknown, keys: readonly string[]): ProviderValues {
   let record: Record<string, unknown> | undefined
   try {
@@ -390,13 +376,13 @@ function normalizeProviderValues(value: unknown, keys: readonly string[]): Provi
 }
 
 function createProviderLoads(
-  registry: EnvRuntimeRegistry<never>,
+  requests: ReadonlyMap<string, ReadonlySet<string>>,
   localEnv: Readonly<Record<string, unknown>>,
   options: LoadServerEnvOptions,
 ): ProviderLoads {
   if (options.signal?.aborted) throw abortReason(options.signal)
   const loads: ProviderLoads = new Map()
-  for (const [name, requested] of collectProviderKeys(registry)) {
+  for (const [name, requested] of requests) {
     const keys = Object.freeze([...requested])
     const load = Promise.resolve()
       .then(() => providerFor(name, options.providers))
@@ -535,7 +521,7 @@ async function inspectRegistryEntry(
 
 interface ServerEnvCacheMeta {
   readonly names: readonly string[]
-  readonly hasProviders: boolean
+  readonly requests: ReadonlyMap<string, ReadonlySet<string>>
   readonly hasSchemaModule: boolean
   readonly hasStructured: boolean
 }
@@ -548,12 +534,17 @@ function registryCacheMeta(registry: EnvRuntimeRegistry<never>): ServerEnvCacheM
   if (known !== undefined) return known
   const seen = new Set<string>()
   const names: string[] = []
-  let hasProviders = false
+  const requests = new Map<string, Set<string>>()
   let hasSchemaModule = false
   let hasStructured = false
   for (const { entry } of runtimeRegistryEntries(registry)) {
     if (isRuntimeProviderEntry(entry)) {
-      hasProviders = true
+      let keys = requests.get(entry.source.provider)
+      if (!keys) {
+        keys = new Set()
+        requests.set(entry.source.provider, keys)
+      }
+      keys.add(entry.source.key)
       continue
     }
     if (!isRuntimeEnvEntry(entry)) continue
@@ -568,7 +559,7 @@ function registryCacheMeta(registry: EnvRuntimeRegistry<never>): ServerEnvCacheM
       names.push(name)
     }
   }
-  const meta: ServerEnvCacheMeta = { names, hasProviders, hasSchemaModule, hasStructured }
+  const meta: ServerEnvCacheMeta = { names, requests, hasSchemaModule, hasStructured }
   registryCacheMetas.set(registry, meta)
   return meta
 }
@@ -585,7 +576,7 @@ function resolveServerEnvValue(
   if (meta.hasSchemaModule || getViteHubTestMode()) return resolveRegistryValue(registry, runtimeEnv(meta.names, event), "env.server")
   const host = processEnv()
   const cloudflare = cloudflareEnv(event)
-  const { names, hasProviders, hasStructured } = meta
+  const { names, requests, hasStructured } = meta
   let cached = resolvedServerEnvs.get(registry)
   let hit = cached !== undefined
   if (hit && cached) {
@@ -608,7 +599,7 @@ function resolveServerEnvValue(
   }
   const value = cached.value
   if (!isNamespace(value)) return hasStructured ? cloneStructuredValue(value) : value
-  return hasProviders ? copyNamespaces(value, hasStructured) : copyPlainNamespaces(value, hasStructured)
+  return requests.size ? copyNamespaces(value, hasStructured) : copyPlainNamespaces(value, hasStructured)
 }
 
 /**
@@ -630,9 +621,10 @@ export async function loadServerEnv<TServerEnv extends Record<string, unknown> =
   options: LoadServerEnvOptions = {},
 ): Promise<DeepReadonly<TServerEnv>> {
   if (options.signal?.aborted) throw abortReason(options.signal)
-  const env = runtimeEnv(registryCacheMeta(registry).names, event)
+  const { names, requests } = registryCacheMeta(registry)
+  const env = runtimeEnv(names, event)
   const localEnv = createLocalEnv(registry, env, false)
-  const loads = createProviderLoads(registry, localEnv, options)
+  const loads = createProviderLoads(requests, localEnv, options)
   await Promise.all(loads.values())
   if (options.signal?.aborted) throw abortReason(options.signal)
   const value = await loadRegistryValue(registry, env, loads, "env.server")
@@ -704,9 +696,10 @@ export async function inspectServerEnv(
   options: LoadServerEnvOptions = {},
 ): Promise<ServerEnvInspection> {
   if (options.signal?.aborted) throw abortReason(options.signal)
-  const env = runtimeEnv(registryCacheMeta(registry).names, event)
+  const { names, requests } = registryCacheMeta(registry)
+  const env = runtimeEnv(names, event)
   const localEnv = createLocalEnv(registry, env, true)
-  const loads = createProviderLoads(registry, localEnv, options)
+  const loads = createProviderLoads(requests, localEnv, options)
   await Promise.allSettled(loads.values())
   if (options.signal?.aborted) throw abortReason(options.signal)
   const entries: ServerEnvInspectionEntry[] = []

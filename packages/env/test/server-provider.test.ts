@@ -26,18 +26,24 @@ describe("Server Env providers", () => {
       remote: env({ source: env.provider("store", "token") }),
     })
     const unrelated = vi.fn(() => "unused")
-    const bindings = { REGION: "fallback", VITEHUB_REGION: "first", get UNRELATED() { return unrelated() } }
+    const region = vi.fn(() => "first")
+    const bindings = {
+      REGION: "fallback",
+      get VITEHUB_REGION() { return region() },
+      get UNRELATED() { return unrelated() },
+    }
     const event = cloudflareRequest(bindings)
     const providers = { store: defineEnvProvider({ read: async ({ env }) => ({ token: String(env.region) }) }) }
 
     const first = loadServerEnv(registry, event, { providers })
-    bindings.VITEHUB_REGION = "second"
+    region.mockReturnValue("second")
     const second = loadServerEnv(registry, event, { providers })
     const inspection = await inspectServerEnv(registry, event, { providers })
     await expect(first).resolves.toEqual({ region: "first", remote: "first" })
     await expect(second).resolves.toEqual({ region: "second", remote: "second" })
     expect(inspection.entries[0]).toMatchObject({ via: "canonical", conflict: true })
     expect(resolveServerEnv(registry, event).region).toBe("second")
+    expect(region).toHaveBeenCalledTimes(4)
     expect(unrelated).not.toHaveBeenCalled()
   })
 
