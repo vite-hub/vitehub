@@ -228,13 +228,13 @@ function findUndeclaredEntries(
   env: ProvisionFeatureContext["env"],
   stateFile: string,
 ): UndeclaredProvisionEntry[] {
-  const categories = new Map<string, ProvisionStateCategory>()
+  const categories = new Map<string, { description: ProvisionStateCategory, declared: Set<string> }>()
   const unverifiedDeclarations = new Set<string>()
   const activeDeclarations = new Set<string>()
   for (const step of steps) {
     if (step.provider !== provider) continue
     const described = step.recordedState?.({ env }) ?? []
-    for (const category of described) categories.set(category.category, category)
+    for (const category of described) categories.set(category.category, { description: category, declared: new Set(category.declared) })
     if (described.some(category => category.declared.length)) {
       for (const category of described) activeDeclarations.add(category.category)
     }
@@ -249,13 +249,13 @@ function findUndeclaredEntries(
     }
   }
   const resourceIdentity = (category: string, key: string, id: string) => {
-    const describe = categories.get(category)?.resourceIdentity
+    const describe = categories.get(category)?.description.resourceIdentity
     return describe ? describe({ id, key }) : id
   }
   const isDeclared = (category: string, key: string, id: string) => {
-    const description = categories.get(category)
-    if (!description?.declared.includes(key)) return false
-    const expected = description.declaredResourceIdentity?.(key)
+    const entry = categories.get(category)
+    if (!entry?.declared.has(key)) return false
+    const expected = entry.description.declaredResourceIdentity?.(key)
     const identity = resourceIdentity(category, key, id)
     return expected === undefined || identity === undefined || identity === expected
   }
@@ -279,7 +279,7 @@ function findUndeclaredEntries(
         fix = "A current Definition may still use this recorded resource, but its identity cannot be verified from local state and config. Verify its resource id before deleting anything by comparing the provider's resource names and bindings with current Definitions."
       }
       else {
-        const deleteHint = categories.get(category)?.deleteHint({ id, key }) ?? `delete resource ${id} in the ${provider === "cloudflare" ? "Cloudflare" : "Vercel"} dashboard`
+        const deleteHint = categories.get(category)?.description.deleteHint({ id, key }) ?? `delete resource ${id} in the ${provider === "cloudflare" ? "Cloudflare" : "Vercel"} dashboard`
         fix = `No Definition declares it. If no deployment uses ${id}, ${deleteHint}, then ${stateEdit}.`
       }
       entries.push({ category, fix, id, key })
@@ -409,9 +409,16 @@ async function runProvisionStatus(args: string[], cliContext: ProvisionFeatureCo
     return 0
   }
 
-  const isUndeclared = (category: string, key: string) => undeclared.some(entry => entry.category === category && entry.key === key)
-  const recordedEntries = Object.entries(recorded)
-    .flatMap(([category, ids]) => Object.entries(ids).map(([key, id]) => `${category}\t${key}\t${id}${isUndeclared(category, key) ? "\tnot declared" : ""}\n`))
+  const byCategory = new Map<string, Set<string>>()
+  for (const { category, key } of undeclared) {
+    let keys = byCategory.get(category)
+    if (!keys) byCategory.set(category, keys = new Set())
+    keys.add(key)
+  }
+  const recordedEntries = Object.entries(recorded).flatMap(([category, ids]) => {
+    const keys = byCategory.get(category)
+    return Object.entries(ids).map(([key, id]) => `${category}\t${key}\t${id}${keys?.has(key) ? "\tnot declared" : ""}\n`)
+  })
   if (recordedEntries.length) {
     context.stdout.write(`recorded ${provider} ids (${stateFile}):\n`)
     for (const entry of recordedEntries) context.stdout.write(entry)
