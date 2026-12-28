@@ -1,4 +1,6 @@
 import { abortable } from "@vite-hub/internal/abort"
+import { isLocalHostname } from "@vite-hub/internal/loopback"
+import { privateDestination } from "@vite-hub/runtime/internal/egress"
 
 import { isApiKeyProvider } from "./api-key.ts"
 import { isBlueskyProvider } from "./bluesky.ts"
@@ -85,24 +87,44 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
       const signed = isFederatedProvider(provider)
         ? await abortable(attempt.signal ?? undefined, "The provider request was aborted.", () => provider.connect(request))
         : undefined
-      const start = () => signed || isApiKeyProvider(provider) || isBlueskyProvider(provider)
-        ? sendKey(url, attempt, signed)
-        : isMcp ? sendMcp(url, attempt) : request(url, attempt)
+      const start = () => isMcp
+        ? sendMcp(url, attempt, signed ?? request)
+        : signed || isApiKeyProvider(provider) || isBlueskyProvider(provider) ? sendKey(url, attempt, signed) : request(url, attempt)
       return await (startAttempt ? startAttempt(start, attempt.signal) : start())
     }
     return await (policy && !isMcp ? scheduler.send(policy, authenticated, dispatch) : dispatch(authenticated))
   }
 
-  async function sendMcp(url: string, init: RequestInit): Promise<Response> {
-    if (init.redirect && init.redirect !== "follow") return await request(url, init)
+  async function sendMcp(url: string, init: RequestInit, sendOwn: SendRequest): Promise<Response> {
+    const target = new URL(url)
+    if (privateDestination(target) && !(target.protocol === "http:" && isLocalHostname(target.hostname))) throw connectionsErrorDiagnostics.CONNECTIONS_ORIGIN_NOT_ALLOWED({ connection: name, origin: target.origin })
+    const deadline = AbortSignal.timeout(30_000)
+    const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline
+    const response = await abortable(signal, "The MCP request was aborted.", () => followMcp(url, { ...init, signal }, sendOwn))
+    if (!response.body) return response
+    let bytes = 0
+    const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        bytes += chunk.byteLength
+        if (bytes > 8 * 1024 * 1024) throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ problem: "size" })
+        controller.enqueue(chunk)
+      },
+    }), { signal })
+    const limited = new Response(body, response)
+    Object.defineProperties(limited, { url: { value: response.url }, redirected: { value: response.redirected } })
+    return limited
+  }
+
+  async function followMcp(url: string, init: RequestInit, sendOwn: SendRequest): Promise<Response> {
+    if (init.redirect && init.redirect !== "follow") return await sendOwn(url, init)
     let target = new URL(url)
     let current = init
     for (let hop = 0; ; hop += 1) {
-      const response = await request(target.toString(), { ...current, redirect: "manual" })
+      const response = await sendOwn(target.toString(), { ...current, redirect: "manual" })
       const location = response.headers.get("location")
       if (!REDIRECT_STATUSES.has(response.status) || !location || hop === MAX_REDIRECTS) return response
       const next = new URL(location, target)
-      if (!matchesParsedMcp(mcpEndpoint, next)) return response
+      if (next.username || next.password || !matchesParsedMcp(mcpEndpoint, next)) return response
       await response.body?.cancel().catch(() => undefined)
       const method = (current.method ?? "GET").toUpperCase()
       if ((response.status === 303 && method !== "GET" && method !== "HEAD") || ((response.status === 301 || response.status === 302) && method === "POST")) {
@@ -131,6 +153,8 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
       const response = await (crossed ? request : sendOwn)(target.toString(), { ...current, headers, redirect: "manual" })
       const location = response.headers.get("location")
       if (!REDIRECT_STATUSES.has(response.status) || !location || hop === MAX_REDIRECTS) return response
+      const next = new URL(location, target)
+      if (next.username || next.password || (privateDestination(next) && !(isLocalHostname(new URL(origin).hostname) && isLocalHostname(next.hostname)))) return response
       await response.body?.cancel().catch(() => undefined)
       const method = (current.method ?? "GET").toUpperCase()
       if ((response.status === 303 && method !== "GET" && method !== "HEAD") || ((response.status === 301 || response.status === 302) && method === "POST")) {
@@ -141,7 +165,7 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
       else {
         current = { ...current, headers }
       }
-      target = new URL(location, target)
+      target = next
     }
   }
 

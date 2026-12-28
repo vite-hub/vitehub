@@ -18,7 +18,7 @@ const apiCatalogsSchema = v.record(v.string(), v.object({
   methods: v.record(v.string(), v.tuple([v.string(), v.string(), v.union([v.boolean(), v.literal("binary")])])),
   highRisk: v.optional(v.array(v.string())),
 }))
-const mcpSchema = v.optional(v.pipe(v.string(), v.check(isSafeEndpoint)))
+const optionalEndpoint = v.optional(v.pipe(v.string(), v.check(isSafeEndpoint)))
 const durationSchema = (option: string, zero = false) => v.custom<Duration>(value => {
   // SAFETY: parseDuration checks the input's type and syntax before using it as a duration.
   return parseDuration(value as Duration, `requests.${option}`) > 0 || zero
@@ -48,13 +48,14 @@ const oauthDefinitionSchema = v.looseObject({
     v.looseObject({
       id: v.string(),
       authorizationEndpoint: v.optional(v.string()),
+      issuer: optionalEndpoint,
       tokenEndpoint: v.optional(v.string()),
       clientId: v.optional(connectionValue),
       clientName: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(160))),
       clientSecret: v.optional(connectionValue),
       account: v.optional(v.function()),
       apis: v.optional(apiCatalogsSchema),
-      mcp: mcpSchema,
+      mcp: optionalEndpoint,
       requests: requestsSchema,
     }),
     v.check(provider => !Object.hasOwn(provider, "kind")),
@@ -74,7 +75,7 @@ const apiKeyDefinitionSchema = v.looseObject({
       scheme: v.optional(v.string()),
       origins: v.array(v.string()),
       apis: apiCatalogsSchema,
-      mcp: mcpSchema,
+      mcp: optionalEndpoint,
       requests: requestsSchema,
       fallback: v.optional(v.function()),
       verify: v.optional(v.function()),

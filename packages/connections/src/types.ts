@@ -88,6 +88,7 @@ export interface ConnectionRequestPolicy {
 }
 
 interface ConnectionProviderOptions<TApis extends object> {
+  readonly issuer?: string
   readonly id: string
   readonly revocationEndpoint?: string
   readonly clientSecret?: ConnectionValue

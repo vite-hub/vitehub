@@ -1,5 +1,8 @@
+import { readBody } from "@vite-hub/runtime/body"
+import { privateDestination } from "@vite-hub/runtime/internal/egress"
 import * as v from "valibot"
 
+import { codeChallenge } from "./oauth-crypto.ts"
 import { isSafeEndpoint } from "../api-key.ts"
 import { connectionsErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -59,7 +62,7 @@ async function challengeMetadataUrl(mcp: string, request: typeof fetch): Promise
     await response.body?.cancel()
     if (response.status !== 401) return undefined
     const url = /\bresource_metadata="([^"]+)"/i.exec(response.headers.get("www-authenticate") ?? "")?.[1]
-    return url && isSafeEndpoint(url) ? url : undefined
+    return url && isSafeEndpoint(url) && new URL(url).origin === new URL(mcp).origin ? url : undefined
   }
   catch {
     return undefined
@@ -91,19 +94,17 @@ async function readJson(request: typeof fetch, url: string, init: RequestInit = 
       redirect: "error",
       signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
     })
-    return { body: await response.json().catch(() => undefined), status: response.status }
+    return { body: JSON.parse(await readBody(response, { maxBytes: 1024 * 1024 })), status: response.status }
   }
   catch {
     return undefined
   }
 }
 
-/**
- * Find the authorization server of an MCP endpoint as the MCP authorization spec does: its protected resource metadata
- * names the server (RFC 9728), and the server's metadata lists its endpoints (RFC 8414 or OpenID Connect discovery).
- * Without resource metadata, the origin of the MCP endpoint is the authorization server.
- */
-export async function discoverAuthorizationServer(mcp: string, request: typeof fetch, connection: string): Promise<AuthorizationServer> {
+async function discoverAuthorizationServer(mcp: string, request: typeof fetch, connection: string, expected?: string): Promise<AuthorizationServer> {
+  const target = new URL(mcp)
+  const invalid = () => connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ message: `authorization server for ${mcp}`, problem: "discovery", provider: connection })
+  if (!isSafeEndpoint(mcp) || privateDestination(new URL(mcp))) throw invalid()
   let issuer: string | undefined
   let resource = mcp
   const advertised = await challengeMetadataUrl(mcp, request)
@@ -113,18 +114,26 @@ export async function discoverAuthorizationServer(mcp: string, request: typeof f
     if (!metadata?.success) continue
     issuer = metadata.output.authorization_servers?.[0]
     const named = metadata.output.resource
-    if (named && URL.canParse(named) && new URL(named).origin === new URL(mcp).origin) resource = named
+    if (named) {
+      if (!isSafeEndpoint(named)) throw invalid()
+      const parent = new URL(named)
+      const path = withoutTrailingSlash(parent.pathname)
+      if (parent.origin !== target.origin || !(target.pathname === path || target.pathname.startsWith(path + "/"))) throw invalid()
+      resource = named
+    }
     break
   }
-  issuer ??= new URL(mcp).origin
-  if (!isSafeEndpoint(issuer)) {
-    throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ message: `authorization server for ${mcp}`, problem: "discovery", provider: connection })
-  }
+  issuer ??= expected ?? target.origin
+  if (!isSafeEndpoint(issuer)) throw invalid()
+  const origin = new URL(issuer).origin
+  if (privateDestination(new URL(issuer)) || (expected ? issuer !== expected : origin !== target.origin)) throw invalid()
   for (const url of serverMetadataUrls(issuer)) {
     const response = await readJson(request, url)
     const metadata = response && response.status < 300 ? v.safeParse(serverMetadataSchema, response.body) : undefined
-    if (!metadata?.success || withoutTrailingSlash(metadata.output.issuer) !== withoutTrailingSlash(issuer)) continue
+    if (!metadata?.success || (expected ? metadata.output.issuer !== expected : withoutTrailingSlash(metadata.output.issuer) !== withoutTrailingSlash(issuer))) continue
     const server = metadata.output
+    const endpoints = [server.authorization_endpoint, server.token_endpoint, server.registration_endpoint, server.revocation_endpoint]
+    if (endpoints.some(endpoint => endpoint && new URL(endpoint).origin !== origin)) throw invalid()
     return {
       authorizationEndpoint: server.authorization_endpoint,
       issuer: server.issuer,
@@ -135,6 +144,32 @@ export async function discoverAuthorizationServer(mcp: string, request: typeof f
     }
   }
   throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ message: `authorization server metadata at ${issuer}`, problem: "discovery", provider: connection })
+}
+
+const storedServerSchema = v.object({
+  authorizationEndpoint: safeEndpoint,
+  issuer: safeEndpoint,
+  registrationEndpoint: v.optional(safeEndpoint),
+  resource: safeEndpoint,
+  revocationEndpoint: v.optional(safeEndpoint),
+  tokenEndpoint: safeEndpoint,
+})
+
+/** Keep discovery stable across workers, including the callback, refresh and revocation. */
+export async function authorizationServerFor(mcp: string, request: typeof fetch, connection: string, secrets: EnvSecretStore, expected?: string): Promise<AuthorizationServer> {
+  const key = `connections-server/${await codeChallenge(JSON.stringify([mcp, expected]))}`
+  const current = await secrets.read(key)
+  if (current) return v.parse(storedServerSchema, JSON.parse(current.value))
+  const server = await discoverAuthorizationServer(mcp, request, connection, expected)
+  try {
+    await secrets.replace({ expectedRevision: null, key, value: JSON.stringify(server) })
+    return server
+  }
+  catch (error) {
+    const winner = await secrets.read(key)
+    if (!winner) throw error
+    return v.parse(storedServerSchema, JSON.parse(winner.value))
+  }
 }
 
 async function clientKey(issuer: string, redirectUri: string): Promise<string> {
