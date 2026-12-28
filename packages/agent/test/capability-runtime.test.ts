@@ -130,6 +130,17 @@ const resolveReview = (
 })
 
 describe("agent capability runtime", () => {
+  it("keeps only distinct provider workspace roots in length and name order", async () => {
+    const resolvePaths = async (paths: string[]) => {
+      const capability = defineCapability({ id: "assets", requires: [{ workspace: { paths } }] })
+      const resolved = await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), {}, undefined, "read", { driverKind: "provider" })
+      await resolved.close()
+      return resolved.workspaceMaterializationPaths
+    }
+    expect(await resolvePaths(["docs/a/b", "docs2", "docs/a", "site", "docs", "docs", "doc"])).toEqual(["doc", "docs", "site", "docs2"])
+    expect(await resolvePaths(["docs/a", "", "assets"])).toEqual([""])
+  })
+
   it("mounts a pull request for .agents beside the built-in conflict-resolution Skill", async () => {
     const { github } = await import("./support/forge-channels.ts")
     const channel = github({
