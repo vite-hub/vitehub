@@ -150,12 +150,16 @@ describe.each(Object.keys(drivers))("%s driver", (name) => {
       event({ time: since, visitor: "b", user: "u1", path: "/" }),
       event({ time: since, visitor: "c", user: "u2", path: "/other" }),
       event({ time: since, user: "u1", path: "/" }),
+      event({ time: since + 120 * minute, user: "u1", path: "/" }),
     ])
-    const input = query({ metric: "sessions", event: "pageview", where: [["user", "u1"]], by: "path", every: "hour" })
-    const rows = await target.driver.query!(input)
+    const total = query({ metric: "sessions", event: "pageview", where: [["user", "u1"]] })
+    expect(await target.driver.query!(total)).toEqual([{ value: 3 }])
+    expect(await target.driver.query!({ ...total, event: "click" })).toEqual([{ value: 0 }])
+    const rows = await target.driver.query!({ ...total, by: "path", every: "hour" })
     expect(rows.toSorted((left, right) => String(left.time).localeCompare(String(right.time)))).toEqual([
       { group: "/", time: new Date(since).toISOString(), value: 2 },
       { group: "/", time: new Date(since + 60 * minute).toISOString(), value: 1 },
+      { group: "/", time: new Date(since + 120 * minute).toISOString(), value: 0 },
     ])
   })
 
@@ -212,6 +216,25 @@ function captureSqliteStatements(client: ReturnType<typeof createClient>, onStat
 }
 
 describe("database indexes and bounded retention", () => {
+  it("keeps a 50-group session series within D1's 100-parameter limit", async () => {
+    const client = createClient({ url: ":memory:" })
+    try {
+      await client.executeMultiple(analyticsTables.join(";\n"))
+      const driver = createDatabaseAnalyticsDriver(drizzle({ client }))
+      await driver.write(Array.from({ length: 50 }, (_, index) => event({ time: since, visitor: "v", user: "alice", path: `/${index}` })))
+      const bindings: number[] = []
+      const restore = captureSqliteStatements(client, (_, args) => bindings.push(Object.keys(args).length))
+      const rows = await driver.query!(query({ metric: "sessions", where: [["user", "alice"]], by: "path", every: "hour", limit: 50 }))
+      restore()
+      expect(rows).toHaveLength(50)
+      expect(bindings).toHaveLength(2)
+      expect(Math.max(...bindings)).toBeLessThanOrEqual(100)
+    }
+    finally {
+      client.close()
+    }
+  })
+
   it("uses the partial user index for deleteUser on SQLite", async () => {
     const client = createClient({ url: ":memory:" })
     try {
