@@ -2,7 +2,7 @@ import { expect, it, onTestFinished } from 'vitest'
 import { createNodeSqliteInboxStorage } from '../src/babysitter/inbox/storage.ts'
 import { openInbox } from './support/inbox.ts'
 
-async function trackedInbox(onWrite?: (statement: number) => void) {
+function trackedInbox(onWrite?: (statement: number) => void) {
   const base = createNodeSqliteInboxStorage(':memory:')
   onTestFinished(() => base.close?.())
   const bindings: number[] = []
@@ -21,14 +21,13 @@ async function trackedInbox(onWrite?: (statement: number) => void) {
       })),
     },
   })
-  await inbox.init()
   return { inbox, bindings }
 }
 
 const entries = Array.from({ length: 200 }, (_, i) => [`pr:${i}`, i] as const)
 
 it('bounds metadata statements and preserves duplicate key and CI timestamp order', async () => {
-  const { inbox, bindings } = await trackedInbox()
+  const { inbox, bindings } = trackedInbox()
   const key = 'ci-evidence:v1:test'
   const at = 'ci-evidence-at:v1:test'
   await inbox.setMetaMany([])
@@ -47,7 +46,7 @@ it('bounds metadata statements and preserves duplicate key and CI timestamp orde
 
 it.each(['disconnect', 'abort'])('rolls back earlier metadata batches on %s and permits retry', async (failure) => {
   const controller = new AbortController()
-  const { inbox, bindings } = await trackedInbox((statement) => {
+  const { inbox, bindings } = trackedInbox((statement) => {
     if (statement !== 2) return
     if (failure === 'disconnect') throw new Error(failure)
     controller.abort(new Error(failure))
