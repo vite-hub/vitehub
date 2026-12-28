@@ -128,6 +128,23 @@ describe("text locator", () => {
       expect([match?.range.endContainer.nodeValue, match?.range.endOffset]).toEqual(["cd", 1])
     })
 
+    it.each([false, true])("requires the only saved side to identify a local quote (rendered %s)", (rendered) => {
+      document.body.innerHTML = "<p>Available tomorrow.</p>"
+      const paragraph = document.body.firstElementChild
+      const options = { rendered, fallback: document.body }
+      const anchor = { exact: "Available", prefix: "", suffix: " in Madrid." }
+      expect(current.locate(paragraph, anchor, options)).toBeUndefined()
+      expect(current.locate(paragraph, { ...anchor, suffix: " to" }, options)?.range.toString()).toBe(anchor.exact)
+    })
+
+    it("keeps the only local literal when rendered matches share a short prefix fragment", () => {
+      document.body.innerHTML = "<p>First: New York.</p><p>Last: New  York.</p>"
+      const anchor = { exact: "New York", prefix: "Next: ", suffix: "" }
+      const options = { rendered: true, fallback: document.body }
+      expect(current.locate(document.body.firstElementChild, anchor, options)?.range.toString()).toBe(anchor.exact)
+      expect(current.locate(document.body.lastElementChild, anchor, options)).toBeUndefined()
+    })
+
     it.each([false, true])("detaches when a weak moved match outranks the local occurrence (rendered %s)", (rendered) => {
       document.body.innerHTML = "<p>Available tomorrow.</p><p>Available in Paris.</p>"
       const anchor = { exact: "Available", prefix: "", suffix: " in Madrid." }

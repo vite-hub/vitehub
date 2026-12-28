@@ -302,7 +302,7 @@ export function createCommentText() {
 
       if (!fallback) return exact?.weak ? undefined : exact?.result
       if (exact?.result.ambiguous) {
-        if (!rendered || !exact.weak || !element) return undefined
+        if (!rendered || !element || (prefix && suffix) || exact.result.score >= minimumContext) return undefined
         const local = search(element, anchor, options)
         if (!local || local.result.ambiguous || local.result.score !== exact.result.score) return undefined
         const literal = search(scope, { exact: anchor.exact, prefix: "", suffix: "" }, { skip: options.skip })
@@ -314,12 +314,9 @@ export function createCommentText() {
         return undefined
       }
       if (contextLength && (!prefix || !suffix)) {
-        const local = element ? search(element, anchor, options) : undefined
-        if (exact && exact.result.score > (local?.result.score ?? 0)) {
-          const shared = prefix ? prefix.slice(prefix.length - exact.result.score) : suffix.slice(0, exact.result.score)
-          return hasContext(shared) ? exact.result : undefined
-        }
-        return local?.weak ? undefined : local?.result
+        if (!exact) return undefined
+        const shared = prefix ? prefix.slice(prefix.length - exact.result.score) : suffix.slice(0, exact.result.score)
+        return hasContext(shared) ? exact.result : undefined
       }
 
       if (!exact?.context) return undefined
