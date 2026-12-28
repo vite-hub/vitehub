@@ -127,6 +127,7 @@ export function createCommentText() {
     const shortest = Math.max(1, exact.length - drift)
     const longest = exact.length + drift
     let match: QuoteMatch | undefined
+    let containsExact = false
     for (let at = text.indexOf(prefix); at !== -1; at = text.indexOf(prefix, at + 1)) {
       const start = at + prefix.length
       const window = text.slice(start + shortest, start + longest + suffix.length)
@@ -138,10 +139,12 @@ export function createCommentText() {
         const ambiguous = offset >= 0 && candidate.lastIndexOf(exact) !== offset
         const from = offset < 0 ? start : start + offset
         const to = offset < 0 ? end : from + exact.length
-        if (match) {
-          if (ambiguous || match.start !== from || match.end !== to) return { ...match, ambiguous: true }
+        if (containsExact && offset < 0) continue
+        if (match && containsExact === (offset >= 0)) {
+          if (ambiguous || match.start !== from || match.end !== to) match.ambiguous = true
           continue
         }
+        containsExact = offset >= 0
         const editPenalty = 0.5
         match = { start: from, end: to, score: prefix.length + suffix.length - editPenalty, ambiguous, context: "whole-side" }
       }
@@ -282,7 +285,11 @@ export function createCommentText() {
   function locator() {
     const indexes = new Map<Element, Map<string, TextIndex>>()
     function search(element: Element, anchor: Quote, { skip, rendered = false }: SearchOptions, edited = false) {
-      if (edited && (anchor.prefix.length < minimumContext || anchor.suffix.length < minimumContext)) return
+      if (edited) {
+        const minimum = rendered ? 3 : minimumContext
+        const length = (side: string) => rendered ? plain(side).length : side.length
+        if (length(anchor.prefix) < minimum || length(anchor.suffix) < minimum) return
+      }
       let byElement = indexes.get(element)
       if (!byElement) indexes.set(element, byElement = new Map())
       let index = byElement.get(skip ?? "")

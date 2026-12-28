@@ -297,6 +297,18 @@ describe("text locator", () => {
       expect(resolve("This is really really easy. This is realy easy.", anchor, { rendered })?.ambiguous).toBe(true)
     })
 
+    it.each([false, true])("prefers an unchanged quote over a shorter edit at an internal suffix (rendered %s)", (rendered) => {
+      const anchor = { exact: "red, orange, yellow, green, purple and blue", prefix: "Pick ", suffix: " and " }
+      const match = resolve(`Pick ${anchor.exact}! and black`, anchor, { rendered })
+      expect(match?.ambiguous).toBe(false)
+      expect(match?.range.toString()).toBe(anchor.exact)
+    })
+
+    it("uses the same rendered edit context with or without spaces", () => {
+      const anchor = { exact: "blue button", prefix: "The", suffix: "now" }
+      expect(resolve("The blue baton now", anchor, { rendered: true })?.range.toString()).toBe("blue baton")
+    })
+
     it("counts a single range once when the saved suffix repeats", () => {
       const anchor = { exact: "very bright shiny blue button", prefix: "Please select the ", suffix: " now!" }
       const match = resolve("Please select the very bright shiny blue button! now! now!", anchor, { rendered: true })
