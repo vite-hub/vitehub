@@ -14,6 +14,14 @@ import {
 const render = (tree: () => VNode) => renderToString(createSSRApp({ render: tree }));
 
 describe("server rendering of the kit's own components", () => {
+  it("adds no form placeholders for tags without a name", async () => {
+    const html = await render(() =>
+      h(TagsInput, { defaultValue: ["vue", "nuxt"] }, () => h(TagsInputInput)),
+    );
+    expect(html).not.toContain("<!---->");
+    expect(html).not.toContain('type="hidden"');
+  });
+
   it("renders TagsInput with its tags, its input, and a hidden input per tag", async () => {
     const html = await render(() =>
       h(TagsInput, { defaultValue: ["vue", "nuxt"], name: "stack" }, () => [
