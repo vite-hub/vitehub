@@ -61,6 +61,13 @@ describe("@vitehub registry", () => {
     }
   });
 
+  it("has an installable example for every component and block in the docs selector", () => {
+    for (const { name, type } of items) {
+      if (name.startsWith("example-") || (type !== "registry:component" && type !== "registry:block")) continue;
+      expect(item(`example-${name}`)?.registryDependencies, name).toContain(`@vitehub/${name}`);
+    }
+  });
+
   it("derives the item and package dependencies from the imports", () => {
     expect(item("status")?.registryDependencies).toEqual(["@vitehub/core"]);
     expect(item("copy-button")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/motion"]);
