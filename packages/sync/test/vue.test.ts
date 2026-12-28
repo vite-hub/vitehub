@@ -63,6 +63,7 @@ describe("useSync", () => {
     window.dispatchEvent(new Event("offline"))
     expect(todos().status).toBe("offline")
     expect(todos().rows).toBe(rows)
+    server.write({ id: "a", ownerId: "ada", title: "Milk" })
     await todos().refresh()
     expect(todos().status).toBe("ready")
     expect(todos().rows).toBe(rows)

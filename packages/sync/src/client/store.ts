@@ -659,7 +659,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     }
     if (epoch !== passEpoch) throw storageLost
     meta = change.meta ?? meta
-    confirmed = applyRowChange(confirmed, change)
+    confirmed = applyRowChange(confirmed, change, sameRow)
     release(released)
     if (!change.reset) changedKeys.push(...change.put?.map(([key]) => key) ?? [])
     writes = applyQueueChange(writes, change, result)
