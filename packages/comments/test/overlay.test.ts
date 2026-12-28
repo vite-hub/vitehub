@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { defineCommentSubject } from "../src/operations-core/define.ts"
 import { readCommentsGuest, saveCommentsGuest } from "../src/client.ts"
 import { api } from "../src/overlay/api.ts"
-import { actionButton, barActions, clickPage, commentsButton, menuItem, menuItems, openList, pageTools, press, serveComments, startOverlay, tool, type, wholePage } from "./overlay-harness.ts"
+import { barActions, clickPage, commentsButton, menuItem, menuItems, openList, pageTools, press, serveComments, startOverlay, tool, type, wholePage } from "./overlay-harness.ts"
 
 import type { CommentsUser, ElementAnchor } from "../src/types.ts"
 
@@ -766,13 +766,19 @@ describe("the Comments segment, as in Drop", () => {
   it("turns comment mode on, keeps the Comments label, shows the whole-page island, and leaves it from Comments", async () => {
     const { bar, shadow } = await site(ada, {}, comments => comments.create({ page: "/pricing", anchor, body: "Open one", author: ada }))
     await vi.waitFor(() => expect(commentsButton(bar)?.getAttribute("aria-label")).toBe("Comments, 1 open"))
-    expect(commentsButton(bar)!.textContent).toBe("Comments1")
+    expect(commentsButton(bar)!.textContent).toBe("Comments")
     expect(island(shadow)?.dataset.state).toBe("none")
 
     commentsButton(bar)!.click()
     await vi.waitFor(() => expect(commentsButton(bar)!.getAttribute("aria-pressed")).toBe("true"))
     expect(commentsButton(bar)!.querySelector("[data-slot=label]")?.textContent).toBe("Comments")
-    expect(commentsButton(bar)!.querySelector(".count")?.textContent).toBe("1")
+    expect(commentsButton(bar)!.querySelector(".count")).toBeNull()
+    const eye = () => commentsButton(bar)!.previousElementSibling as HTMLButtonElement
+    expect(eye().getAttribute("aria-label")).toBe("Hide comments")
+    eye().click()
+    await vi.waitFor(() => expect(eye().getAttribute("aria-label")).toBe("Show comments"))
+    expect(commentsButton(bar)!.getAttribute("aria-pressed")).toBe("true")
+    eye().click()
     expect(document.documentElement.classList.contains("vitehub-comment-mode")).toBe(true)
     expect(tool(bar, "Comment on the whole page")).toBeNull()
     await vi.waitFor(() => expect(island(shadow)?.dataset.state).toBe("compose"))
@@ -781,7 +787,7 @@ describe("the Comments segment, as in Drop", () => {
     commentsButton(bar)!.click()
     await vi.waitFor(() => expect(island(shadow)?.dataset.state).toBe("none"))
     expect(document.documentElement.classList.contains("vitehub-comment-mode")).toBe(false)
-    expect(commentsButton(bar)!.textContent).toBe("Comments1")
+    expect(commentsButton(bar)!.textContent).toBe("Comments")
   })
 
   it("turns comment mode on at once when a ?vitehub=comments link picked the tool", async () => {
@@ -811,14 +817,13 @@ describe("the Comments segment, as in Drop", () => {
 
   it("hides and shows comments with Shift+C, and keeps plain c for comment mode", async () => {
     const { bar, shadow } = await site(ada, {}, comments => comments.create({ page: "/pricing", anchor, body: "Open one", author: ada }))
-    const eye = () => actionButton(bar, "visibility")
+    const eye = () => commentsButton(bar)?.parentElement?.querySelector<HTMLButtonElement>("button.eye")
     await vi.waitFor(() => expect(menuItem(bar, "Hide comments")?.textContent).toBe("Hide commentsShift+C"))
     expect(eye()).toBeNull()
 
     press(document.body, "C", { shiftKey: true })
-    await vi.waitFor(() => expect(eye()?.getAttribute("aria-pressed")).toBe("true"))
-    expect([eye()!.title, eye()!.getAttribute("aria-label")]).toEqual(["Comments are hidden. Show comments (Shift+C)", "Hide comments"])
-    expect(menuItem(bar, "Hide comments")?.getAttribute("aria-checked")).toBe("true")
+    await vi.waitFor(() => expect(menuItem(bar, "Show comments")).not.toBeNull())
+    expect(eye()).toBeNull()
     expect(shadow.querySelector(".toast")!.textContent).toBe("Comments hidden. Press Shift+C to show them.")
     expect(document.documentElement.classList.contains("vitehub-comment-mode")).toBe(false)
 
@@ -833,7 +838,7 @@ describe("the Comments segment, as in Drop", () => {
     expect(commentsButton(bar)!.getAttribute("aria-pressed")).toBe("true")
 
     eye()!.click()
-    await vi.waitFor(() => expect(eye()).toBeNull())
+    await vi.waitFor(() => expect(eye()?.getAttribute("aria-label")).toBe("Hide comments"))
   })
 
   it("starts with Comments on the bar and Copy prompt in the menu", async () => {

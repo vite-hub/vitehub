@@ -47,6 +47,7 @@ export interface ViteHubPageMenuItem {
 export interface ViteHubPageAccountOptions {
   /** The person who is signed in to the app. Without one, the menu holds only the items of the tools. */
   account?: ViteHubPageAccount
+  turnOff?: { label: string, press: (keyboard: boolean) => void, canExit: () => boolean }
   /** The menu segment of the pill, such as `<vitehub-account slot="vitehub-account">`, a child of the pill. */
   bar: HTMLElement
   /** The pill when the menu is mounted inside a tool's bar rather than in its own slot. */
@@ -195,6 +196,15 @@ export function mountViteHubPageMenu(options: ViteHubPageAccountOptions): ViteHu
       fixed.push(notice)
     }
   }
+  const { turnOff } = options
+  const off = turnOff && menuItem(turnOffIcon, turnOff.label)
+  if (off && turnOff) {
+    off.item.dataset.turnOff = ""
+    off.item.addEventListener("click", (event) => {
+      if (open) menu.hidePopover()
+      turnOff.press(event.detail === 0)
+    }, { signal })
+  }
   const signOut = account ? menuItem(signOutIcon, `Sign out of ${location.host}`) : undefined
   shadow.append(style, button, menu)
 
@@ -222,7 +232,7 @@ export function mountViteHubPageMenu(options: ViteHubPageAccountOptions): ViteHu
     redrawOnClose = false
     const groups = readGroups()
     buttons.clear()
-    bar.hidden = !account && groups.length === 0
+    bar.hidden = !off && !account && groups.length === 0
     const nodes: Node[] = [...fixed]
     for (const [index, group] of groups.entries()) {
       if (index > 0) nodes.push(Object.assign(document.createElement("hr"), { role: "separator" }))
@@ -253,13 +263,14 @@ export function mountViteHubPageMenu(options: ViteHubPageAccountOptions): ViteHu
         nodes.push(item)
       }
     }
+    if (off) nodes.push(off.item)
     if (signOut) nodes.push(signOut.item)
     menu.replaceChildren(...nodes)
     button.toggleAttribute("data-on", groups.some(group => group.some(({ entry }) => entry.checked)))
   }
   draw()
   wireViteHubPageMenu({ menu, button, pill, beforeOpen: draw, signal })
-  if (account && signOut) wireSignOut(account, signOut, signal)
+  if (account && signOut) wireSignOut(account, signOut, signal, turnOff?.canExit)
   menu.addEventListener("beforetoggle", (event) => {
     open = event.newState === "open"
     if (!open && redrawOnClose) draw()
@@ -276,40 +287,6 @@ export function mountViteHubPageMenu(options: ViteHubPageAccountOptions): ViteHu
       else draw()
     },
   }
-}
-
-/**
- * The menu of the pill's exit button for a signed-in person who is not a guest: "Turn off" first, so Enter twice still
- * turns the tools off, then the sign-out of the account menu. Returns the nodes that go next to the button in its shadow
- * root, so the button opens the menu with `popovertarget`.
- */
-export function viteHubPageExitMenu(options: { account: ViteHubPageAccount, button: HTMLButtonElement, turnOff: { label: string, press: (keyboard: boolean) => void }, canExit: () => boolean, signal: AbortSignal }): Node[] {
-  const { account, button, turnOff, canExit, signal } = options
-  const style = document.createElement("style")
-  style.textContent = menuStyles
-  const menu = document.createElement("vitehub-menu")
-  menu.id = "exit-menu"
-  menu.setAttribute("popover", "auto")
-  menu.setAttribute("role", "menu")
-  menu.setAttribute("aria-label", "Turn off tools or sign out")
-  const off = menuItem(turnOffIcon, turnOff.label)
-  const signOut = menuItem(signOutIcon, `Sign out of ${location.host}`)
-  menu.append(off.item, signOut.item)
-  const label = "Turn off tools or sign out"
-  button.setAttribute("aria-label", label)
-  button.title = label
-  button.setAttribute("aria-haspopup", "menu")
-  button.setAttribute("aria-expanded", "false")
-  button.setAttribute("aria-controls", menu.id)
-  button.setAttribute("popovertarget", menu.id)
-  const host = button.getRootNode()
-  wireViteHubPageMenu({ menu, button, pill: host instanceof ShadowRoot && host.host instanceof HTMLElement ? host.host : null, signal })
-  off.item.addEventListener("click", (event) => {
-    menu.hidePopover()
-    turnOff.press(event.detail === 0)
-  }, { signal })
-  wireSignOut(account, signOut, signal, canExit)
-  return [style, menu]
 }
 
 /**

@@ -90,7 +90,7 @@ async function openedThread(tools: Awaited<ReturnType<typeof site>>) {
 }
 
 describe("Copy prompt on a thread", () => {
-  it("includes feedback when a Site access role lets the member read but the MCP caller cannot", async () => {
+  it("copies just a link when a Site access role lets the member read but the MCP caller cannot", async () => {
     const writeText = clipboard()
     const tools = await site(member, 1, { authorize: ({ user, action }) => commentsRoleAllows(user, action) })
     const registry = createOperationRegistry([{ operations: commentsOperations }])
@@ -102,8 +102,7 @@ describe("Copy prompt on a thread", () => {
     actions.querySelector<HTMLButtonElement>('button[data-action="copy-prompt"]')!.click()
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce())
     const prompt = writeText.mock.calls[0]![0]
-    expect(prompt).toContain("\"Fix 0\" — Grace")
-    expect(prompt).not.toContain("app app-1")
+    expect(prompt).toBe(`${location.origin}/pricing?comment=1`)
   })
 
   it("copies one thread reference without its contents", async () => {
@@ -115,19 +114,17 @@ describe("Copy prompt on a thread", () => {
     actions.querySelector<HTMLButtonElement>('button[data-action="copy-prompt"]')!.click()
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce())
     const prompt = writeText.mock.calls[0]![0]
-    expect(prompt).toBe(`Fix ViteHub comment ${tools.ids[0]} on ${location.origin}/pricing (console.vitehub.dev, team team-1, app app-1). Reply and resolve only once the fix is live.`)
+    expect(prompt).toBe(`${location.origin}/pricing?comment=1`)
   })
 
-  it("gives a guest the thread without the ViteHub MCP steps", async () => {
+  it("copies just a link for a guest", async () => {
     const writeText = clipboard()
     const tools = await site(guest, 1)
     const actions = await openedThread(tools)
     actions.querySelector<HTMLButtonElement>('button[data-action="copy-prompt"]')!.click()
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce())
     const prompt = writeText.mock.calls[0]![0]
-    expect(prompt).toContain("\"Fix 0\" — Grace")
-    expect(prompt).toContain("and summarize the changes.")
-    expect(prompt).not.toMatch(/ViteHub MCP|comments\.get|comments\.resolve/)
+    expect(prompt).toBe(`${location.origin}/pricing?comment=1`)
   })
 })
 
@@ -145,9 +142,7 @@ describe("Copy prompt in the panel header", () => {
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(2))
     const [[prompt], [pillPrompt]] = writeText.mock.calls
     expect(prompt).toBe(pillPrompt)
-    const [firstOpen, secondOpen, resolved] = tools.ids
-    for (const value of [firstOpen, secondOpen, "once the fix is live"]) expect(prompt).toContain(value)
-    expect(prompt).not.toContain(resolved)
+    expect(new URL(prompt).searchParams.getAll("comment").sort()).toEqual(["1", "2"])
     await vi.waitFor(() => expect(actions.querySelector('button[data-action="copy-page-prompt"]')?.textContent).toBe("Copied"))
     expect(prompt).not.toMatch(/Fix [01]/)
     expect(prompt).not.toContain("Still needs work")
@@ -200,7 +195,7 @@ describe("Copy prompt in the panel header", () => {
 describe("Copy prompt in the pill", () => {
   const pagePrompt = (bar: HTMLElement) => actionButton(bar, "prompt")
 
-  it("copies the exact open thread IDs, including mapped subjects and their replies", async () => {
+  it("copies the open thread numbers, including mapped subjects and their replies", async () => {
     const writeText = clipboard()
     const { bar, ids, server } = await site({ ...member, commentsAgent: { project: { ...project, name: "Acme Docs" }, resolve: true } }, 2, { resolvedThreads: 1 })
     const [error] = await server.comments.reply(ids[0]!, { body: "Also on a tablet", author: { id: "grace", name: "Grace" } })
@@ -211,27 +206,17 @@ describe("Copy prompt in the pill", () => {
     const prompt = writeText.mock.calls[0]![0]
     expect(prompt).toContain("http://localhost:3000/pricing")
     expect(prompt).not.toMatch(/Acme Docs|Also on a tablet/)
-    const selected = prompt.split(" on ")[0]!.slice("Fix ViteHub comments ".length).split(", ")
-    expect(selected.toSorted()).toEqual(ids.slice(0, 2).toSorted())
-    const registry = createOperationRegistry([{ operations: commentsOperations }])
-    const threads = await Promise.all(selected.map(threadId => registry.call("comments.get", { threadId }, { app: {
-      access: { mode: "auth", sections: "all" },
-      user: { id: member.id, name: member.name, email: "ada@example.com" },
-    }, caller: "http" }).then(outcome)))
-    expect(threads).toEqual(expect.arrayContaining([
-      { ok: true, output: expect.objectContaining({ id: ids[0], messages: [expect.objectContaining({ body: "Fix 0" }), expect.objectContaining({ body: "Also on a tablet" })] }) },
-      { ok: true, output: expect.objectContaining({ id: ids[1], messages: [expect.objectContaining({ body: "Fix 1" })] }) },
-    ]))
+    expect(new URL(prompt).searchParams.getAll("comment").sort()).toEqual(["1", "2"])
     await vi.waitFor(() => expect(pagePrompt(bar)?.textContent).toBe("Copied"))
   })
 
-  it("copies the open threads' text for a guest, whose agent cannot read them in the Console", async () => {
+  it("copies just the open thread URL for a guest", async () => {
     const writeText = clipboard()
     const { bar } = await site(guest, 1)
     await vi.waitFor(() => expect(pagePrompt(bar)).not.toBeNull())
     pagePrompt(bar)!.click()
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce())
-    expect(writeText.mock.calls[0]![0]).toContain("\"Fix 0\" — Grace")
+    expect(writeText.mock.calls[0]![0]).toBe(`${location.origin}/pricing?comment=1`)
     expect(writeText.mock.calls[0]![0]).not.toContain("ViteHub MCP")
   })
 
@@ -252,50 +237,11 @@ describe("commentsAgentPrompt()", () => {
   }
   const agent = { mcp, project, resolve: true }
 
-  it("points at the exact page and Console without copying message text", () => {
+  it("keeps the route and selection without copying the conversation or files", () => {
     const url = "https://app.example.com/portal/pricing?tab=pro#plans"
-    const prompt = commentsAgentPrompt({ url, threads: [thread], agent })
-    expect(prompt).toBe(`Fix ViteHub comment thread-1 on ${url} (console.vitehub.dev, team team-1, app app-1). Reply and resolve only once the fix is live.\nFiles for thread-1: ${thread.files[0]}`)
-  })
-
-  it("includes the screenshot link when a selected member thread has no text", () => {
-    const screenshot = { ...thread, id: "shot", messages: [{ author: "Max", body: "" }] }
-    const prompt = commentsAgentPrompt({ url: "https://app.example.com/", threads: [{ ...thread, files: [] }, screenshot], agent })
-    expect(prompt).toContain("thread-1, shot on")
-    expect(prompt).toContain(`Files for shot: ${thread.files[0]}`)
-    expect(prompt).not.toContain("Files for thread-1")
-  })
-
-  it("asks for a report without resolve access, and has no MCP lines without a Console account", () => {
-    const url = "https://app.example.com/pricing"
-    expect(commentsAgentPrompt({ url, threads: [thread], agent: { ...agent, resolve: false } })).toContain("leave the threads open")
-    const guestPrompt = commentsAgentPrompt({ url, threads: [thread] })
-    expect(guestPrompt).not.toMatch(/MCP|comments\.get|comments\.resolve/)
-    expect(guestPrompt.split("\n")[0]).toBe(`Fix this comment on ${url} and summarize the changes.`)
-  })
-
-  it("keeps all selected IDs on a self-hosted Console", () => {
-    const prompt = commentsAgentPrompt({ url: "https://app.example.com/", threads: [thread, { ...thread, id: "thread-2" }], agent: { ...agent, mcp: "https://console.example.net:9443/mcp/account" } })
-    expect(prompt).toContain("thread-1, thread-2 on https://app.example.com/ (console.example.net:9443, team team-1, app app-1)")
-  })
-})
-
-describe("commentsPagePrompt()", () => {
-  const threads = [{ id: "thread-1", anchor, messages: [{ author: "Max", body: "The title wraps." }] }]
-
-  it("keeps long messages, replies and text selections usable without an MCP connection", () => {
-    const body = "The title wraps. ".repeat(600)
-    const exact = "字".repeat(900)
-    const prompt = commentsPagePrompt({
-      url: "https://app.example.com/portal/pricing?tab=pro",
-      threads: [{ id: "thread-1", anchor: { kind: "text", selector: "main", exact, prefix: "", suffix: "" }, messages: [{ author: "Max", body }, { author: "Lin", body: "On mobile too." }] }],
-    })
-    for (const value of [body, exact, "On mobile too."]) expect(prompt).toContain(value)
-    expect(prompt).not.toMatch(/comments\.resolve|run_operation/)
-  })
-
-  it("is commentsAgentPrompt() without a Console account", () => {
-    const input = { url: "https://app.example.com/pricing", threads }
-    expect(commentsPagePrompt(input)).toBe(commentsAgentPrompt(input))
+    const numbered = { ...thread, n: 7 }
+    expect(commentsAgentPrompt({ url, threads: [numbered], agent })).toBe("https://app.example.com/portal/pricing?tab=pro&comment=7#plans")
+    expect(commentsPagePrompt({ url, threads: [thread] })).toBe(url)
+    expect(commentsPagePrompt({ url, threads: [numbered, { ...thread, n: 9 }] })).toBe("https://app.example.com/portal/pricing?tab=pro&comment=7&comment=9#plans")
   })
 })
