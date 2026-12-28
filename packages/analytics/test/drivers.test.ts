@@ -216,6 +216,25 @@ function captureSqliteStatements(client: ReturnType<typeof createClient>, onStat
 }
 
 describe("database indexes and bounded retention", () => {
+  it("keeps a 50-group session series within D1's 100-parameter limit", async () => {
+    const client = createClient({ url: ":memory:" })
+    try {
+      await client.executeMultiple(analyticsTables.join(";\n"))
+      const driver = createDatabaseAnalyticsDriver(drizzle({ client }))
+      await driver.write(Array.from({ length: 50 }, (_, index) => event({ time: since, visitor: "v", user: "alice", path: `/${index}` })))
+      const bindings: number[] = []
+      const restore = captureSqliteStatements(client, (_, args) => bindings.push(Object.keys(args).length))
+      const rows = await driver.query!(query({ metric: "sessions", where: [["user", "alice"]], by: "path", every: "hour", limit: 50 }))
+      restore()
+      expect(rows).toHaveLength(50)
+      expect(bindings).toHaveLength(2)
+      expect(Math.max(...bindings)).toBeLessThanOrEqual(100)
+    }
+    finally {
+      client.close()
+    }
+  })
+
   it("uses the partial user index for deleteUser on SQLite", async () => {
     const client = createClient({ url: ":memory:" })
     try {

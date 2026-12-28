@@ -104,8 +104,11 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
       time: table.time,
       starts: sql<number>`case when ${table.time} - lag(${table.time}) ${order} < ${sql.raw(String(sessionGap))} then 0 else 1 end`.as("starts"),
     }).from(table).where(and(inRange(query), condition))
-    const rows = activity(visitors ? inArray(table.visitor, visitors) : query.every ? undefined : isNotNull(table.visitor))
-    if (user && query.every) rows.unionAll(activity(and(isNull(table.visitor), equals(user))))
+    const identified = visitors ? inArray(table.visitor, visitors) : query.every ? undefined : isNotNull(table.visitor)
+    const anonymous = user && query.every ? and(isNull(table.visitor), equals(user)) : undefined
+    const separatePostgresBranch = anonymous && postgres()
+    const rows = activity(separatePostgresBranch ? identified : or(identified, anonymous))
+    if (separatePostgresBranch) rows.unionAll(activity(anonymous))
     const marked = rows.as("marked")
     return db().select({
       matches: marked.matches,
