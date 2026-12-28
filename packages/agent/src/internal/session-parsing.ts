@@ -198,7 +198,8 @@ export function joinReasoningParts(summary: readonly unknown[], content: readonl
 
 export function bounded(value: string, limit = MAX_CONTENT_LENGTH): string {
   if (value.length <= limit) return value
-  return `${structuredClone(value.slice(0, limit))}\n… ${value.length - limit} more characters`
+  const { prefix } = structuredClone({ prefix: value.slice(0, limit) })
+  return `${prefix}\n… ${value.length - limit} more characters`
 }
 
 export function boundedValue(value: unknown): unknown {
