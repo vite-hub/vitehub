@@ -145,6 +145,21 @@ describe("text locator", () => {
       expect(current.locate(document.body.lastElementChild, anchor, options)).toBeUndefined()
     })
 
+    it("does not break a rendered tie with no shared context", () => {
+      document.body.innerHTML = "<p>Visit New York</p><p>Explore New  York</p>"
+      const anchor = { exact: "New York", prefix: "Next: ", suffix: "" }
+      expect(current.locate(document.body.firstElementChild, anchor, { rendered: true, fallback: document.body })).toBeUndefined()
+    })
+
+    it.each([false, true])("prefers an intact one-sided passage over a duplicate run (rendered %s)", (rendered) => {
+      for (const [prefix, suffix] of [["", " easy."], ["This is ", ""]] as const) {
+        const anchor = { exact: "very", prefix, suffix }
+        const match = resolve(`<p>${prefix}very very${suffix}</p><p>${prefix}very${suffix}</p>`, anchor, { rendered })
+        expect(match?.ambiguous).toBe(false)
+        expect(match?.range.startContainer.parentElement).toBe(document.body.lastElementChild)
+      }
+    })
+
     it.each([false, true])("detaches when a weak moved match outranks the local occurrence (rendered %s)", (rendered) => {
       document.body.innerHTML = "<p>Available tomorrow.</p><p>Available in Paris.</p>"
       const anchor = { exact: "Available", prefix: "", suffix: " in Madrid." }

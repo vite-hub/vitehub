@@ -64,6 +64,7 @@ export function createCommentText() {
     let count = 0
     let duplicate: QuoteMatch | undefined
     let repeatedEnd = -1
+    const intact: QuoteMatch[] = []
     for (let at = text.indexOf(anchor.exact); at !== -1; at = text.indexOf(anchor.exact, at + 1)) {
       if (accepts && !accepts(at)) continue
       let head = 0
@@ -74,9 +75,13 @@ export function createCommentText() {
       if (repeated && tail === anchor.suffix.length && (anchor.prefix || anchor.suffix)) {
         duplicate = { start: at, end: at + anchor.exact.length, score: anchor.prefix.length + tail - 0.5, ambiguous: true, context: "whole-side" }
       }
+      if (repeated && !anchor.suffix && intact.at(-1)?.end === repeatedEnd) intact.pop()
       repeatedEnd = repeated || head === anchor.prefix.length ? at + anchor.exact.length : -1
       count++
       const score = head + tail
+      if ((!anchor.prefix || !anchor.suffix) && score && score === anchor.prefix.length + anchor.suffix.length && !repeated) {
+        intact.push({ start: at, end: at + anchor.exact.length, score, ambiguous: false, context: "whole-side" })
+      }
       if (!best || score > best.score) {
         const wholeSide = (head === anchor.prefix.length && hasContext(anchor.prefix))
           || (tail === anchor.suffix.length && hasContext(anchor.suffix))
@@ -86,7 +91,10 @@ export function createCommentText() {
       } else if (score === best.score) best.ambiguous = true
     }
     if (!best) return
-    if (duplicate && (!anchor.prefix || !anchor.suffix || duplicate.score > best.score)) return duplicate
+    if (duplicate && (!anchor.prefix || !anchor.suffix)) {
+      return intact.length ? { ...intact[0]!, ambiguous: intact.length > 1 } : duplicate
+    }
+    if (duplicate && duplicate.score > best.score) return duplicate
     if (count === 1) {
       if (!best.context && !hasContext(anchor.prefix) && !hasContext(anchor.suffix)) {
         const before = text.slice(0, best.start)
@@ -302,7 +310,7 @@ export function createCommentText() {
 
       if (!fallback) return exact?.weak ? undefined : exact?.result
       if (exact?.result.ambiguous) {
-        if (!rendered || !element || (prefix && suffix) || exact.result.score >= minimumContext) return undefined
+        if (!rendered || !element || (prefix && suffix) || !exact.result.score || exact.result.score >= minimumContext) return undefined
         const local = search(element, anchor, options)
         if (!local || local.result.ambiguous || local.result.score !== exact.result.score) return undefined
         const literal = search(scope, { exact: anchor.exact, prefix: "", suffix: "" }, { skip: options.skip })
