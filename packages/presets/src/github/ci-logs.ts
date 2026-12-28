@@ -120,7 +120,6 @@ export function checkLogExcerpt(log: string, limit: number, selection: CheckLogS
       for (let n = start; n <= end; n++) to = log.indexOf("\n", to + 1)
     }
   }
-  // Copy partial ranges so a short excerpt cannot keep the full log alive.
   return {
     text: truncated ? structuredClone(log.slice(from, to)) : log,
     truncated,
