@@ -882,7 +882,7 @@ async function processStartIdentity(pid: number): Promise<string | undefined> {
   return identity
 }
 
-async function codexCredentialOwnerIsRunning(owner: { hostname: string, pid: number, processNamespace?: string, startedAt: string }): Promise<boolean> {
+async function codexCredentialOwnerIsRunning(owner: { hostname: string, pid: number, processNamespace?: string, startedAt: string }, identities: Map<string, Promise<string | undefined>>): Promise<boolean> {
   if (owner.hostname !== hostname()) return true
   const processNamespace = await codexCredentialProcessNamespace
   if (process.platform === "linux" && processNamespace === undefined) return true
@@ -891,7 +891,13 @@ async function codexCredentialOwnerIsRunning(owner: { hostname: string, pid: num
   try {
     process.kill(owner.pid, 0)
     if (owner.startedAt === codexCredentialUnknownProcessIdentity) return true
-    const liveIdentity = await processStartIdentity(owner.pid).catch(() => undefined)
+    const key = `${owner.pid}:${owner.startedAt}`
+    let identity = identities.get(key)
+    if (!identity) {
+      identity = processStartIdentity(owner.pid).catch(() => undefined)
+      identities.set(key, identity)
+    }
+    const liveIdentity = await identity
     return liveIdentity === undefined || liveIdentity === owner.startedAt
   }
   catch (error) {
@@ -906,6 +912,7 @@ async function writeTemporaryRootOwner(root: string): Promise<void> {
 }
 
 async function scavengeOwnedTemporaryRoots(prefix: string, remove: (root: string) => Promise<void>): Promise<void> {
+  const identities = new Map<string, Promise<string | undefined>>()
   const entries = await readdir(tmpdir(), { withFileTypes: true }).catch(() => [])
   await Promise.all(entries
     .filter(entry => entry.isDirectory() && entry.name.startsWith(prefix))
@@ -928,7 +935,7 @@ async function scavengeOwnedTemporaryRoots(prefix: string, remove: (root: string
         || owner.processNamespace !== undefined && typeof owner.processNamespace !== "string"
         || typeof owner.startedAt !== "string"
         || !owner.startedAt
-        || await codexCredentialOwnerIsRunning({ hostname: owner.hostname, pid: owner.pid, processNamespace: owner.processNamespace, startedAt: owner.startedAt })) return
+        || await codexCredentialOwnerIsRunning({ hostname: owner.hostname, pid: owner.pid, processNamespace: owner.processNamespace, startedAt: owner.startedAt }, identities)) return
       await remove(root).catch(() => undefined)
     }))
 }

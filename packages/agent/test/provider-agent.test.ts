@@ -2964,6 +2964,33 @@ cli_auth_credentials_store = "keyring"
     await expect(access(staleRoot)).rejects.toMatchObject({ code: "ENOENT" })
   })
 
+  it("checks a shared credential owner once per scan and retries an unavailable identity", async () => {
+    const directory = await temporaryDirectory("vitehub-owner-check-")
+    vi.stubEnv("TMPDIR", directory)
+    vi.stubEnv("PATH", `${directory}${delimiter}${process.env.PATH}`)
+    onTestFinished(() => void vi.unstubAllEnvs())
+    const ps = join(directory, "ps")
+    const log = join(directory, "checks")
+    await writeFile(ps, '#!/bin/sh\necho checked >> "$TMPDIR/checks"\nexit 1\n', { mode: 0o700 })
+    const owner = { pid: process.ppid, startedAt: "original" }
+    const first = await abandonedCredentialRoot(owner)
+    const second = await abandonedCredentialRoot(owner)
+    const adapter = createProviderAgentAdapter({ provider: "codex" })
+    const threadId = "thread-shared-owner"
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    await adapter.generate(context(threadId) as never)
+    expect(await readFile(log, "utf8")).toBe("checked\n")
+    await access(first)
+    await access(second)
+
+    await writeFile(ps, '#!/bin/sh\necho checked >> "$TMPDIR/checks"\necho replacement\n')
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    await adapter.generate(context(threadId) as never)
+    expect(await readFile(log, "utf8")).toBe("checked\nchecked\n")
+    await expect(access(first)).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(access(second)).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
   it("preserves a live credential root when the scavenger locale differs", async () => {
     const startedAt = spawnSync("ps", ["-o", "lstart=", "-p", String(process.pid)], {
       encoding: "utf8",
