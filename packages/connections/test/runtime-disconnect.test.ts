@@ -1,6 +1,8 @@
 import { expect, it } from "vitest"
 import { apiKey } from "../src/api-key.ts"
+import { createDatabaseConnectionStore } from "../src/store.ts"
 import { apiKeyRuntime, AUTH_REVOKE_URL, connectMail, runtimeWith } from "./support/runtime.ts"
+import { openSqliteStore, TEST_KEY } from "./support/store.ts"
 
 it.each(["offline", "unavailable"])("disconnects locally while the provider is %s", async (reason) => {
   const test = await connectMail()
@@ -54,4 +56,31 @@ it("keeps an unresolved token exchange fenced", async () => {
   now.value += 11
   await expect(runtime.forget({ actor: "user:owner", name: "mail" })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
   expect(await store.secrets.read("connection/mail")).toEqual(token)
+})
+
+it("leaves an active removal lease with its holder", async () => {
+  const { store, now } = await connectMail()
+  const key = "connection/mail"
+  const { revision } = (await store.secrets.read(key))!
+  const lease = { expiresAt: now.value + 60_000, name: "mail", now: now.value, owner: "first", revision: revision! }
+  expect(await store.refreshLeases.claim(lease)).toBe("acquired")
+  await store.secrets.replace({ key, value: JSON.stringify({ revoked: true }), expectedRevision: lease.revision })
+  await store.removal!.recoverRevocation("mail", now.value)
+  expect(await store.refreshLeases.claim({ ...lease, owner: "second" })).toBe("busy")
+})
+
+it("checks for atomic removal before disconnecting a service", async () => {
+  const { db } = openSqliteStore()
+  const store = createDatabaseConnectionStore({
+    db: { all: query => db.all(query), run: query => db.run(query) },
+    encryptionKeys: [TEST_KEY],
+  })
+  const { runtime, provider } = await connectMail(undefined, {}, store)
+  const token = await store.secrets.read("connection/mail")
+  const state = await store.state.get("mail")
+  const before = provider.calls.length
+  await expect(runtime.forget({ actor: "user:owner", name: "mail" })).rejects.toMatchObject({ code: "CONNECTIONS_NOT_CONFIGURED" })
+  expect(provider.calls).toHaveLength(before)
+  expect(await store.secrets.read("connection/mail")).toEqual(token)
+  expect(await store.state.get("mail")).toEqual(state)
 })

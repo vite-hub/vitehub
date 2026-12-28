@@ -85,7 +85,7 @@ export interface ConnectionStore {
     authorizationName: (state: string) => Promise<string | undefined>
     reconcile: (target: string, now: number, serverKey: (name: string) => Promise<string | undefined>) => Promise<{ preserveDiscovery: boolean }>
     finishRevocation: (name: string, owner: string) => Promise<void>
-    recoverRevocation: (name: string) => Promise<void>
+    recoverRevocation: (name: string, now?: number) => Promise<void>
     forget: (name: string, revision: string | null, keepRevoked: boolean, preserveDiscovery: boolean) => Promise<void>
   }
   /** Re-encrypt stored tokens with the current key. `createDatabaseConnectionStore()` provides it. */
@@ -575,6 +575,14 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
   }
 
   let referencesReady: Promise<void> | undefined
+  function assertAtomicRemoval() {
+    if (db.postgres) return
+    const driver = options.db
+    if ("execute" in driver || typeof Reflect.get(driver, "batch") !== "function" || !isLazySqlQuery(driver.run(sql`SELECT 1`))) {
+      throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "atomic-batch" })
+    }
+  }
+
   async function prepareReferences() {
     await initialize()
     await (referencesReady ??= db.define(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_oauth_refs (namespace TEXT NOT NULL, name TEXT NOT NULL, key TEXT NOT NULL, revision TEXT NOT NULL, PRIMARY KEY (namespace, key, name))`).catch((error: unknown) => {
@@ -643,9 +651,10 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         await initialize()
         await db.run(sql`UPDATE ${leaseTable} SET owner = ${"finished:" + owner} WHERE ${scope}name = ${name} AND owner = ${owner}`)
       },
-      async recoverRevocation(name) {
+      async recoverRevocation(name, now = Date.now()) {
+        assertAtomicRemoval()
         await initialize()
-        const [lease] = await db.all(sql`SELECT owner FROM ${leaseTable} WHERE ${scope}name = ${name}`)
+        const [lease] = await db.all(sql`SELECT owner FROM ${leaseTable} WHERE ${scope}name = ${name} AND (owner LIKE 'finished:%' OR expires_at <= ${now})`)
         if (!lease) return
         const { owner } = v.parse(v.object({ owner: identifier }), lease)
         if (owner.startsWith("disconnect:")) return
@@ -656,22 +665,31 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         await db.run(sql`DELETE FROM ${leaseTable} WHERE ${scope}name = ${name} AND owner = ${owner} AND revision <> ${token.revision} AND ${revoked}`)
       },
       async forget(name, revision, keepRevoked, preserveDiscovery) {
+        assertAtomicRemoval()
         await prepareReferences()
         const key = `connection/${name}`
         const current = await envStore.revisionCondition(key, revision)
         const owned = sql`namespace = ${namespace} AND name = ${name}`
-        const tables = [authorizationTable, approvalTable]
-        if (keepRevoked) {
-          await store.state.putForToken({ name, scopes: [], status: "revoked", updatedAt: new Date().toISOString() }, revision)
+        const revoked: ConnectionState = { name, scopes: [], status: "revoked", updatedAt: new Date().toISOString() }
+        const state = keepRevoked
+          ? sql`INSERT INTO ${stateTable} (${ownerColumn}${stateColumns}) SELECT ${ownerValue}${stateValues(revoked)} WHERE ${current} ${stateConflictUpdate}`
+          : sql`DELETE FROM ${stateTable} WHERE ${scope}name = ${name} AND ${current}`
+        const requests = sql`DELETE FROM ${authorizationTable} WHERE ${scope}name = ${name} AND ${current}`
+        const decisions = sql`DELETE FROM ${approvalTable} WHERE ${scope}name = ${name} AND ${current}`
+        const references = sql`DELETE FROM vitehub_connection_oauth_refs WHERE ${owned} AND ${current}`
+        const remove = sql`DELETE FROM vitehub_env_secrets WHERE namespace = ${namespace} AND ${current} AND (
+          key = ${key} OR (
+            (key LIKE 'connections-client/%' OR (${preserveDiscovery ? 1 : 0} = 0 AND key LIKE 'connections-server/%'))
+            AND key NOT IN (SELECT key FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name <> ${name})
+          )
+        )`
+        if (db.postgres) {
+          await db.run(sql`WITH removed_state AS (${state}), removed_requests AS (${requests}),
+            removed_decisions AS (${decisions}), removed_refs AS (${references}) ${remove}`)
         }
-        else tables.push(stateTable)
-        const queries = [
-          ...tables.map(table => sql`DELETE FROM ${table} WHERE ${scope}name = ${name} AND ${current}`),
-          sql`DELETE FROM vitehub_env_secrets WHERE namespace = ${namespace} AND (key LIKE 'connections-client/%' OR (${preserveDiscovery ? 1 : 0} = 0 AND key LIKE 'connections-server/%')) AND key NOT IN (SELECT key FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name <> ${name}) AND ${current}`,
-          sql`DELETE FROM vitehub_connection_oauth_refs WHERE ${owned} AND ${current}`,
-          sql`DELETE FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key = ${key} AND ${current}`,
-        ]
-        await db.batch(queries.map(query => ({ kind: "run", query })))
+        else {
+          await db.batch([state, requests, decisions, references, remove].map(query => ({ kind: "run", query })))
+        }
         if (await secrets.inspect(key)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
       },
     },

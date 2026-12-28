@@ -1229,7 +1229,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const key = tokenKey(input.name)
     const removal = action === "forget" ? connections.removal : undefined
     if (action === "forget" && !removal) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "removal" })
-    await removal?.recoverRevocation(input.name)
+    await removal?.recoverRevocation(input.name, now())
     const owner = await claimMutationLease(input.name, "disconnect:")
     let releaseLease = true
     let confirmed = false
