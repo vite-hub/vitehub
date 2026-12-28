@@ -654,7 +654,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         else tables.push(stateTable)
         const queries = [
           ...tables.map(table => sql`DELETE FROM ${table} WHERE ${scope}name = ${name} AND ${current}`),
-          sql`DELETE FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key IN (SELECT key FROM vitehub_connection_oauth_refs WHERE ${owned}) AND key NOT IN (SELECT key FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name <> ${name}) AND ${current}`,
+          sql`DELETE FROM vitehub_env_secrets WHERE namespace = ${namespace} AND (key LIKE 'connections-client/%' OR key LIKE 'connections-server/%') AND key NOT IN (SELECT key FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name <> ${name}) AND ${current}`,
           sql`DELETE FROM vitehub_connection_oauth_refs WHERE ${owned} AND ${current}`,
           sql`DELETE FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key = ${key} AND ${current}`,
         ]

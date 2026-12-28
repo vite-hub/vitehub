@@ -124,6 +124,7 @@ describe("client registration", () => {
     expect(server.tokenRequests.at(-1)?.get("client_secret")).toBe("acme.example.com-client-1-secret")
     await client.execute("DELETE FROM vitehub_connection_oauth_refs")
     await runtime.revoke({ actor, name: "first" })
+    await client.execute("DELETE FROM vitehub_connection_oauth_refs")
     await runtime.forget({ actor, name: "first" })
     expect((await client.execute("SELECT key FROM vitehub_env_secrets")).rows).toEqual([])
   })
