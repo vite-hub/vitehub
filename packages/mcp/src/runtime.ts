@@ -1,5 +1,5 @@
 import { bytesToBase64 } from "@vite-hub/internal/base64"
-import { matchMcpUriTemplate, mcpArgumentsInvalid, mcpElicitationMissing, mcpMethodFailed, mcpMethodRpcCode, serveMcp } from "@vite-hub/internal/runtime/mcp-server"
+import { matchMcpUriTemplate, mcpArgumentsInvalid, mcpElicitationMissing, mcpFailureDetails, mcpMethodFailed, mcpMethodRpcCode, serveMcp } from "@vite-hub/internal/runtime/mcp-server"
 import { acceptsHtml } from "@vite-hub/internal/runtime/page-tools"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { standardIssueText, standardJsonSchema } from "@vite-hub/internal/standard-schema"
@@ -116,7 +116,7 @@ function failure(name: string, error: unknown): McpToolResult {
     return toolError(`${error.name}: ${error.message}${typeof fix === "string" ? ` ${fix}` : ""}`)
   }
   if (mcpToolErrorMessage(error) === undefined && isClientError(error)) return toolError(error.message)
-  console.error(`[vitehub] MCP tool ${name} failed:`, error)
+  console.error(`[vitehub] MCP tool ${name} failed.`, mcpFailureDetails(error))
   return toolError(`${name} failed on the server.`)
 }
 
@@ -274,7 +274,7 @@ function toCallableTool(name: string, definition: McpToolDefinition, scope: McpR
           })
         }
         catch (error) {
-          console.error(`[vitehub] onToolCall failed for MCP tool ${name}:`, error)
+          console.error(`[vitehub] onToolCall failed for MCP tool ${name}.`, mcpFailureDetails(error))
         }
       }
       const thrown = call.error?.value
@@ -287,7 +287,7 @@ function toCallableTool(name: string, definition: McpToolDefinition, scope: McpR
 function methodFailure(kind: "prompt" | "resource", name: string, error: unknown): unknown {
   if (mcpMethodRpcCode(error) !== undefined) return error
   if (isClientError(error)) return mcpArgumentsInvalid(error.message, error)
-  console.error(`[vitehub] MCP ${kind} ${name} failed:`, error)
+  console.error(`[vitehub] MCP ${kind} ${name} failed.`, mcpFailureDetails(error))
   return mcpMethodFailed(name, error)
 }
 
