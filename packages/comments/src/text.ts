@@ -45,7 +45,7 @@ export function createCommentText() {
 
   interface QuoteMatch {
     ambiguous: boolean
-    context: "whole-side" | "both-partial" | undefined
+    context: "whole-side" | "local" | undefined
     start: number
     end: number
     score: number
@@ -69,11 +69,19 @@ export function createCommentText() {
         const wholeSide = (head >= minimumContext && head === anchor.prefix.length)
           || (tail >= minimumContext && tail === anchor.suffix.length)
         const bothSides = head >= minimumContext && tail >= minimumContext
-        const context = wholeSide ? "whole-side" : bothSides ? "both-partial" : undefined
+        const context = wholeSide ? "whole-side" : bothSides ? "local" : undefined
         best = { start: at, end: at + anchor.exact.length, score, ambiguous: false, context }
       } else if (score === best.score) best.ambiguous = true
     }
-    if (!best || count === 1) return best
+    if (!best) return
+    if (count === 1) {
+      if (!best.context && anchor.prefix.length < minimumContext && anchor.suffix.length < minimumContext) {
+        const before = text.slice(0, best.start)
+        const after = text.slice(best.end)
+        if ((anchor.prefix.trim() && before.endsWith(anchor.prefix)) || (anchor.suffix.trim() && after.startsWith(anchor.suffix))) best.context = "local"
+      }
+      return best
+    }
     if (best.ambiguous && (!anchor.prefix || !anchor.suffix)) {
       const shared = anchor.prefix ? anchor.prefix.slice(anchor.prefix.length - best.score) : anchor.suffix.slice(0, best.score)
       if (/[\p{L}\p{N}]/u.test(shared)) return best
@@ -268,7 +276,11 @@ export function createCommentText() {
       if (edited) return edited.result
       if (!fallback) return exact?.result
       if (exact?.result.ambiguous) return undefined
-      if (element && contextLength && (!prefix || !suffix)) return search(element, anchor, options)?.result
+      if (element && contextLength && (!prefix || !suffix)) {
+        const local = search(element, anchor, options)?.result
+        if (exact && exact.result.score >= minimumContext && exact.result.score > (local?.score ?? 0)) return exact.result
+        return local
+      }
 
       if (!exact?.context) return undefined
       if (exact.context === "whole-side") return exact.result

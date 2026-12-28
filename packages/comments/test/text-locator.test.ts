@@ -179,6 +179,21 @@ describe("text locator", () => {
       expect(current.locate(document.body.firstElementChild, anchor, { rendered, fallback: document.body })).toBeUndefined()
     })
 
+    it.each([false, true])("prefers stronger one-sided context after a paragraph moves (rendered %s)", (rendered) => {
+      document.body.innerHTML = "<p>Available tomorrow.</p><p>Available in Malaga.</p>"
+      const anchor = { exact: "Available", prefix: "", suffix: " in Madrid." }
+      const match = current.locate(document.body.firstElementChild, anchor, { rendered, fallback: document.body })
+      expect(match?.range.startContainer.parentElement).toBe(document.body.lastElementChild)
+    })
+
+    it.each([false, true])("uses short context only in the original paragraph (rendered %s)", (rendered) => {
+      document.body.innerHTML = "<p>Introduction</p><p>A blue button!</p>"
+      const anchor = { exact: "blue button", prefix: "A ", suffix: "." }
+      const options = { rendered, fallback: document.body }
+      expect(current.locate(document.body.lastElementChild, anchor, options)?.range.toString()).toBe(anchor.exact)
+      expect(current.locate(document.body.firstElementChild, anchor, options)).toBeUndefined()
+    })
+
     it("recovers a small edit when both sides still identify the passage", () => {
       document.body.innerHTML = "<p>Other chapter: the same phrase ends here.</p><p>First chapter: <strong>the same</strong> <em>sentence</em> starts here.</p>"
       const first = document.querySelector("p")!
