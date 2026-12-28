@@ -789,7 +789,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     catch (error) { throw failure !== undefined ? failure : error }
   }
 
-  async function send(context: CallContext, providerRequest: ProviderRequest, init: SendInit = {}): Promise<Response> {
+  async function send(context: CallContext, providerRequest: ProviderRequest, init: SendInit): Promise<Response> {
     const provider = context.definition.provider
     if (isFederatedProvider(provider)) return await sendFederated(context, provider, providerRequest, init)
     const fallback = await fallbackFor(context)
