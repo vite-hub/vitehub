@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createDriver as createCloudflareDriver } from "../src/drivers/cloudflare-native.ts"
 import { createBlobStorage } from "../src/storage.ts"
-import { fsStorage as createFsStorage, sha256 } from "./support/storage.ts"
+import { createGate, fsStorage as createFsStorage, sha256 } from "./support/storage.ts"
 
 import type { BlobStorage } from "../src/types.ts"
 
@@ -107,7 +107,7 @@ describe("blob.delete({ prefix }) on fs", () => {
   })
 })
 
-describe("blob.delete({ prefix }) on Cloudflare R2", () => {
+describe("blob.delete on Cloudflare R2", () => {
   it("reads every list page before it deletes, in batches of at most 100 keys", async () => {
     const keys = new Set(Array.from({ length: 250 }, (_, index) => `logs/${String(index).padStart(3, "0")}.txt`))
     keys.add("other.txt")
@@ -150,10 +150,53 @@ describe("blob.delete({ prefix }) on Cloudflare R2", () => {
     expect(bucket.list.mock.calls.filter(([options]) => options?.prefix?.startsWith("_vitehub/derived/"))).toEqual([[expect.objectContaining({ limit: 1, prefix: "_vitehub/derived/" })]])
   })
 
-  it("batches R2 bucket deletes up to 1000 keys per subrequest and clears derived entries when present", async () => {
-    const keys = new Set(Array.from({ length: 1200 }, (_, index) => `bulk/${index}.txt`))
-    const derivedKey = `_vitehub/derived/${sha256(JSON.stringify("bulk/0.txt"))}/v1`
-    keys.add(derivedKey)
+  it.each([1000, 1001])("dispatches all batches of %i keys before the first response", async (count) => {
+    const paths = Array.from({ length: count }, (_, index) => `bulk/${index}.txt`)
+    const keys = new Set(paths)
+    const gate = createGate()
+    const bucket = {
+      delete: vi.fn(async (batch: string[]) => {
+        for (const key of batch) keys.delete(key)
+        if (batch[0] === paths[0]) await gate.paused
+      }),
+    }
+    vi.stubGlobal("BUCKET", bucket)
+    const driver = createCloudflareDriver({ binding: "BUCKET", driver: "cloudflare" })
+
+    const pending = driver.delete(paths)
+    const last = paths[count - 1]!
+    expect(keys.size).toBe(0)
+    keys.add(last)
+    gate.release()
+    await pending
+
+    expect(bucket.delete.mock.calls.map(([batch]) => batch.length)).toEqual(count === 1000 ? [1000] : [1000, 1])
+    expect([...keys]).toEqual([last])
+  })
+
+  it.each(["rejected", "response lost"])("reports a failed R2 batch without retrying when the first request is %s", async (failure) => {
+    const paths = Array.from({ length: 1001 }, (_, index) => `bulk/${index}.txt`)
+    const keys = new Set(paths)
+    const bucket = {
+      delete: vi.fn(async (batch: string[]) => {
+        const first = batch[0] === paths[0]
+        if (first && failure === "rejected") throw new Error(failure)
+        for (const key of batch) keys.delete(key)
+        if (first) throw new Error(failure)
+      }),
+    }
+    vi.stubGlobal("BUCKET", bucket)
+    const storage = createBlobStorage(createCloudflareDriver({ binding: "BUCKET", driver: "cloudflare" }))
+
+    const [error] = await storage.delete(paths)
+
+    expect(error?.code).toBe("BLOB_OPERATION_FAILED")
+    expect(bucket.delete).toHaveBeenCalledTimes(2)
+    expect(keys.size).toBe(failure === "rejected" ? 1000 : 0)
+  })
+
+  it("clears derived entries when present", async () => {
+    const keys = new Set(["item/a.txt", "item/b.txt"])
     const bucket = {
       delete: vi.fn(async (keyOrKeys: string | string[]) => {
         for (const key of Array.isArray(keyOrKeys) ? keyOrKeys : [keyOrKeys]) keys.delete(key)
@@ -168,18 +211,13 @@ describe("blob.delete({ prefix }) on Cloudflare R2", () => {
     }
     vi.stubGlobal("BUCKET", bucket)
     const driver = createCloudflareDriver({ binding: "BUCKET", driver: "cloudflare" })
-    await driver.delete(Array.from({ length: 1200 }, (_, index) => `bulk/${index}.txt`))
-    expect(bucket.delete).toHaveBeenCalledTimes(2)
-    expect((bucket.delete.mock.calls[0]![0] as string[]).length).toBe(1000)
-    expect((bucket.delete.mock.calls[1]![0] as string[]).length).toBe(200)
-
-    keys.add("item/a.txt")
-    keys.add("item/b.txt")
     const derivedA = `_vitehub/derived/${sha256(JSON.stringify("item/a.txt"))}/v1`
+    const unrelated = `_vitehub/derived/${sha256(JSON.stringify("other.txt"))}/v1`
+    keys.add(unrelated)
     keys.add(derivedA)
     const storage = createBlobStorage(driver, "default", { images: false })
     expect(await storage.delete(["item/a.txt", "item/b.txt"])).toEqual([undefined, undefined])
-    expect(keys.has(derivedA)).toBe(false)
+    expect([...keys]).toEqual([unrelated])
   })
 
   it("returns BLOB_OPERATION_FAILED when the provider fails", async () => {

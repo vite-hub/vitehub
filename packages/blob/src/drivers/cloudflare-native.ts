@@ -287,13 +287,15 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
       const bucket = getBucket(options)
       const keys = Array.isArray(pathnames) ? pathnames : [pathnames]
       if (!keys.length) return
-      if (keys.length === 1) {
-        await bucket.delete(keys[0]!)
+      if (keys.length <= r2MaximumDeleteBatch) {
+        await bucket.delete(keys.length === 1 ? keys[0]! : keys)
         return
       }
-      for (let index = 0; index < keys.length; index += r2MaximumDeleteBatch) {
-        await bucket.delete(keys.slice(index, index + r2MaximumDeleteBatch))
-      }
+      const batches = Math.ceil(keys.length / r2MaximumDeleteBatch)
+      await Promise.all(Array.from({ length: batches }, async (_, index) => {
+        const start = index * r2MaximumDeleteBatch
+        await bucket.delete(keys.slice(start, start + r2MaximumDeleteBatch))
+      }))
     },
     async get(pathname) {
       const object = await getBucket(options).get(pathname)
