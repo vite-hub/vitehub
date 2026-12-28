@@ -18,8 +18,11 @@ export function prefixApplicationPath(baseURL: string, path: string, relative = 
  * such as Nuxt's runtime `app.baseURL`, else the base path of the build.
  */
 export function resolveAuthMountPath(path: string, appBaseURL?: string): string {
-  const route = typeof __VITEHUB_AUTH_MOUNT_ROUTE__ === "undefined" ? "/api/auth" : __VITEHUB_AUTH_MOUNT_ROUTE__
-  return prefixApplicationPath(appBaseURL ?? authApplicationBaseURL(), path, path === route)
+  return prefixApplicationPath(appBaseURL ?? authApplicationBaseURL(), path, path === authMountRoute())
+}
+
+export function authMountRoute(): string | false {
+  return typeof __VITEHUB_AUTH_MOUNT_ROUTE__ === "undefined" ? "/api/auth" : __VITEHUB_AUTH_MOUNT_ROUTE__
 }
 
 function authApplicationBaseURL(): string {

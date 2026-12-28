@@ -3,6 +3,7 @@ import { nitro } from "nitro/vite"
 import { mergeConfig, resolveConfig } from "vite"
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { assertNoCachedAccessRoutes } from "../src/access-route-cache.ts"
 import { defineAuth } from "../src/index.ts"
 import hubAuthNuxt from "../src/nuxt.ts"
 import { resolveAuthOptions } from "../src/runtime-options.ts"
@@ -67,6 +68,19 @@ describe("Auth below an application base path", () => {
     expect(await guard(request)).toBeUndefined()
     expect((await guard(new Request("https://example.com/api/auth/private")))?.status).toBe(401)
     expect((await handleAuthRequest(definition, request)).status).toBe(200)
+  })
+
+  it("preserves a manually mounted Auth exception without exposing the doubled path", async () => {
+    vi.stubGlobal("__VITEHUB_AUTH_APP_BASE_URL__", "/app/")
+    vi.stubGlobal("__VITEHUB_AUTH_MOUNT_ROUTE__", false)
+    const routes = [{ route: "/**" }]
+    const publicRoutes = ["/app/auth/**"]
+    const definition = defineFixedAuth({ access: { routes: ["/**"] }, appName: "ViteHub", basePath: "/app/auth", route: false, secret })
+    const guard = createAuthAccessHandler(routes, definition, publicRoutes)
+    expect(await guard(new Request("https://example.com/app/auth/ok"))).toBeUndefined()
+    expect((await guard(new Request("https://example.com/app/app/auth/private")))?.status).toBe(401)
+    await expect(assertNoCachedAccessRoutes(routes, { "/auth/ok": { cache: true } }, "/app/", publicRoutes, false)).resolves.toBeUndefined()
+    await expect(assertNoCachedAccessRoutes(routes, { "/app/auth/private": { cache: true } }, "/app/", publicRoutes, false)).rejects.toThrow(/access.routes/)
   })
 
   it("keeps private routes guarded when the custom Auth route equals the application base", async () => {

@@ -455,7 +455,7 @@ function mergeNitroAuthHandler(value: unknown, config: ResolvedAuthViteConfig | 
     merged.modules = [...modules, {
       name: cachedAccessRouteGuardName,
       setup(nitro: NitroBuild) {
-        const check = () => assertNoCachedAccessRoutes(routes, nitro.options.routeRules, nitro.options.baseURL, publicRoutes)
+        const check = () => assertNoCachedAccessRoutes(routes, nitro.options.routeRules, nitro.options.baseURL, publicRoutes, config.route !== false)
         nitro.hooks.hook(nitro.options.builder === false ? "build:before" : "build:config", check)
         nitro.hooks.hook("build:reload", () => check().catch((error: unknown) => nitro.logger.warn(error)))
       },

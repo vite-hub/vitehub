@@ -15,12 +15,12 @@ function accessRoutePattern(route: string, baseURL: string, authRoute = false): 
  * response of one visitor and serve it to others. `createCachingRouteRuleFinder` holds the rules of the check. A rule
  * whose paths are all in one route of `publicRoutes` passes, because the middleware guards none of them.
  */
-export async function assertNoCachedAccessRoutes(routes: readonly ResolvedAuthAccessRoute[], routeRules: RouteRules, baseURL = "/", publicRoutes: readonly string[] = []): Promise<void> {
+export async function assertNoCachedAccessRoutes(routes: readonly ResolvedAuthAccessRoute[], routeRules: RouteRules, baseURL = "/", publicRoutes: readonly string[] = [], registersAuthRoute = false): Promise<void> {
   const guards = routes.filter(route => !route.method || cachedMethods.includes(route.method.toUpperCase()))
   if (!guards.length || !Object.keys(routeRules).length) return
   const base = baseURL.replace(/\/$/, "")
   const [findCachingRule, { compareRoutes }] = await Promise.all([createCachingRouteRuleFinder(routeRules, path => `${base}${path}`), import("rou3")])
-  const exceptions = publicRoutes.map((route, index) => accessRoutePattern(route, baseURL, index === 0))
+  const exceptions = publicRoutes.map((route, index) => accessRoutePattern(route, baseURL, index === 0 && registersAuthRoute))
   const isPublic = (entry: RouteRuleEntry) => exceptions.some(pattern => ["equal", "superset"].includes(compareRoutes(pattern, entry.pattern)))
 
   for (const guard of guards) {
