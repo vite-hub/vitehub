@@ -7,6 +7,7 @@ import { fsStorage as createFsStorage, sha256 } from "./support/storage.ts"
 import type { BlobStorage } from "../src/types.ts"
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -54,6 +55,30 @@ describe("blob.delete({ prefix }) on fs", () => {
     expect(result).toEqual({ deleted: 1 })
     const [, after] = await storage.list({ prefix: "_vitehub/derived/" })
     expect(after!.items).toEqual([])
+  })
+
+  it.each(["array", "prefix"])("clears variants when the cache check fails during %s deletion", async (kind) => {
+    const { driver, storage } = await fsStorage()
+    const paths = ["photos/a.png", "photos/b.png"]
+    const variant = (path: string) => `_vitehub/derived/${sha256(JSON.stringify(path))}/small`
+    for (const path of paths) {
+      await driver.put(path, "original")
+      await driver.put(variant(path), "cached")
+    }
+    await driver.put(variant("other.png"), "keep")
+    const list = driver.list.bind(driver)
+    const failure = new Error("Cache check failed")
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    vi.spyOn(driver, "list").mockImplementation(async (options) => {
+      if (options?.prefix === "_vitehub/derived/") throw failure
+      return list(options)
+    })
+
+    const [error] = kind === "array" ? await storage.delete(paths) : await storage.delete({ prefix: "photos/" })
+
+    expect(error).toBeUndefined()
+    expect(log).toHaveBeenCalledWith("[vitehub/blob] Derived cache cleanup failed", failure)
+    expect(await pathnames(storage)).toEqual([variant("other.png")])
   })
 
   it("keeps reserved ViteHub objects unless the prefix names them", async () => {
