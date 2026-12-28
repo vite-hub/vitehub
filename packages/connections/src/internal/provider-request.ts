@@ -15,7 +15,6 @@ export type SendInit = { headers?: Record<string, string>, redirect?: RequestIni
 
 export interface ProviderRequest {
   redirected?: boolean
-  tool?: string
   action: string
   binary?: BinaryBody
   body?: string
@@ -67,7 +66,7 @@ export async function checkResponse(providerRequest: ProviderRequest, response: 
     throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
   }
   if (providerRequest.write && (response.status === 408 || response.status >= 500)) throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
-  if (response.ok || (providerRequest.action === "fetch" && !providerRequest.tool)) return response
+  if (response.ok) return response
   const message = await providerMessage(response)
   throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: providerRequest.action, message, status: response.status })
 }

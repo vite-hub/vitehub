@@ -18,11 +18,18 @@ type SendRequest = Awaited<ReturnType<ConnectionFederatedProvider["connect"]>>
 const MAX_REDIRECTS = 5
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
+const MCP_READ_METHODS = new Set([
+  "initialize", "notifications/initialized", "ping", "tools/list",
+  "resources/list", "resources/templates/list", "resources/read",
+  "prompts/list", "prompts/get", "completion/complete",
+  "tasks/list", "tasks/get", "tasks/result",
+])
+
 export function isMcpRead(method: string, body: unknown): boolean {
   if (method !== "POST" || typeof body !== "string") return false
   try {
     const message: unknown = JSON.parse(body)
-    return isRecord(message) && message.jsonrpc === "2.0" && typeof message.method === "string" && message.method !== "tools/call"
+    return isRecord(message) && message.jsonrpc === "2.0" && typeof message.method === "string" && MCP_READ_METHODS.has(message.method)
   }
   catch {
     return false
@@ -107,20 +114,20 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
       const signed = isFederatedProvider(provider)
         ? await abortable(attempt.signal ?? undefined, "The provider request was aborted.", () => provider.connect(request))
         : undefined
-      const start = () => isMcp
-        ? sendMcp(url, attempt, signed ?? request, state)
-        : write || signed || isApiKeyProvider(provider) || isBlueskyProvider(provider) ? followRedirects(url, attempt, state, signed) : request(url, attempt)
+      if (isMcp) return await sendMcp(url, attempt, signed ?? request, state, startAttempt)
+      const start = () => write || signed || isApiKeyProvider(provider) || isBlueskyProvider(provider) ? followRedirects(url, attempt, state, signed) : request(url, attempt)
       return await (startAttempt ? startAttempt(start, attempt.signal) : start())
     }
     return await (policy && !isMcp ? scheduler.send(state?.approved ? { ...policy, methods: [] } : policy, authenticated, dispatch, state) : dispatch(authenticated))
   }
 
-  async function sendMcp(url: string, init: RequestInit, sendOwn: SendRequest, state?: { redirected: boolean }): Promise<Response> {
+  async function sendMcp(url: string, init: RequestInit, sendOwn: SendRequest, state: { redirected: boolean } | undefined, startAttempt?: StartProviderAttempt): Promise<Response> {
     const target = new URL(url)
     if (privateDestination(target) && !(target.protocol === "http:" && isLocalHostname(target.hostname))) throw connectionsErrorDiagnostics.CONNECTIONS_ORIGIN_NOT_ALLOWED({ connection: name, origin: target.origin })
     const deadline = AbortSignal.timeout(30_000)
     const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline
-    const response = await abortable(signal, "The MCP request was aborted.", () => followMcp(url, { ...init, signal }, sendOwn, state))
+    const start = () => followMcp(url, { ...init, signal }, sendOwn, state)
+    const response = await abortable(signal, "The MCP request was aborted.", () => startAttempt ? startAttempt(start, signal) : start())
     if (!response.body) return response
     let bytes = 0
     const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
@@ -135,7 +142,7 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
     return limited
   }
 
-  async function followMcp(url: string, init: RequestInit, sendOwn: SendRequest, state?: { redirected: boolean }): Promise<Response> {
+  async function followMcp(url: string, init: RequestInit, sendOwn: SendRequest, state: { redirected: boolean } | undefined): Promise<Response> {
     if (init.redirect && init.redirect !== "follow") return await sendOwn(url, init)
     let target = new URL(url)
     let current = init

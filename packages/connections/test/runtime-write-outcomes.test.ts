@@ -48,7 +48,16 @@ it("reports an incomplete write response as an unknown outcome", async () => {
   expect(calls()).toBe(1)
 })
 
-it.each(["initialize", "tools/list", "ping"])("retries %s after refresh and redirects", async (method) => {
+it.each(["tasks/cancel", "extensions/create"])("does not repeat %s after refresh or redirect", async (method) => {
+  for (const status of [401, 307, 308] as const) {
+    const { calls, client } = await setup(() => status === 401 ? new Response(null, { status }) : Response.redirect(mcp, status))
+    const body = JSON.stringify({ jsonrpc: "2.0", method, id: 1, params: { taskId: "1" } })
+    expect((await client.fetch(mcp, { body, method: "POST" })).status).toBe(status)
+    expect(calls()).toBe(1)
+  }
+})
+
+it.each(["initialize", "notifications/initialized", "tools/list", "ping", "resources/read"])("retries %s after refresh and redirects", async (method) => {
   for (const status of [401, 307, 308] as const) {
     const { calls, client } = await setup(() => status === 401 ? new Response(null, { status }) : Response.redirect(mcp, status))
     const body = JSON.stringify({ jsonrpc: "2.0", method, id: 1 })
@@ -83,4 +92,17 @@ it.each([301, 302, 303, 307, 308] as const)("follows an OAuth POST redirect only
   const response = await runtime.client("mail", {}).fetch(MAIL_MODIFY_URL, write)
   expect(response.status).toBe(status === 303 ? 401 : status < 303 ? 200 : status)
   expect(methods).toEqual(status <= 303 ? ["POST", "GET"] : ["POST"])
+})
+
+it("preserves MCP read transport failures", async () => {
+  const { calls, client } = await setup(() => { throw new TypeError("Connection closed") })
+  const body = JSON.stringify({ jsonrpc: "2.0", method: "tools/list", id: 1 })
+  await expect(client.fetch(mcp, { body, method: "POST" })).rejects.toThrow("Connection closed")
+  expect(calls()).toBe(1)
+})
+
+it("preserves cancellation before an MCP write starts", async () => {
+  const { calls, client } = await setup(() => Response.json({}))
+  await expect(client.fetch(mcp, { ...write, signal: AbortSignal.abort() })).rejects.toMatchObject({ name: "AbortError" })
+  expect(calls()).toBe(0)
 })
