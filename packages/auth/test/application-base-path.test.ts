@@ -79,8 +79,8 @@ describe("Auth below an application base path", () => {
     const guard = createAuthAccessHandler(routes, definition, publicRoutes)
     expect(await guard(new Request("https://example.com/app/auth/ok"))).toBeUndefined()
     expect((await guard(new Request("https://example.com/app/app/auth/private")))?.status).toBe(401)
-    await expect(assertNoCachedAccessRoutes(routes, { "/auth/ok": { cache: true } }, "/app/", publicRoutes, false)).resolves.toBeUndefined()
-    await expect(assertNoCachedAccessRoutes(routes, { "/app/auth/private": { cache: true } }, "/app/", publicRoutes, false)).rejects.toThrow(/access.routes/)
+    await expect(assertNoCachedAccessRoutes(routes, { "/auth/ok": { cache: { maxAge: 60 } } }, "/app/", publicRoutes, false)).resolves.toBeUndefined()
+    await expect(assertNoCachedAccessRoutes(routes, { "/app/auth/private": { cache: { maxAge: 60 } } }, "/app/", publicRoutes, false)).rejects.toThrow(/access.routes/)
   })
 
   it("keeps private routes guarded when the custom Auth route equals the application base", async () => {
