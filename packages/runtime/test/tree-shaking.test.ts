@@ -77,3 +77,19 @@ it("embeds one copy of the Agent origins for the request policy and keeps the li
   expect(runtime.configuredAppOrigin()).toBe(origin)
   expect(runtime.configuredPublicOrigins()).toEqual([origin])
 })
+
+it("indexes each built origin once and keeps the first origin for each host", async () => {
+  const agents = { first: "https://shop.example.com", second: "http://shop.example.com", third: "https://shop.example.com:8443" }
+  const code = await bundle("resolvePublicUrl", "index", {
+    __VITEHUB_PUBLIC_URL__: JSON.stringify({ agents }),
+  })
+  const { resolvePublicUrl } = await import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`) as Pick<typeof import("../src/index.ts"), "resolvePublicUrl">
+  const resolve = (url: string) => resolvePublicUrl({ request: { url } })
+  using host = vi.spyOn(URL.prototype, "host", "get")
+  expect(resolve("http://shop.example.com/path")).toBe(agents.first)
+  expect(resolve("http://shop.example.com:8443")).toBe(agents.third)
+  host.mockClear()
+  const results = [resolve("https://unknown.example.com"), resolve(agents.second), resolve(agents.third)]
+  expect(host).toHaveBeenCalledTimes(3)
+  expect(results).toEqual([undefined, agents.first, agents.third])
+})

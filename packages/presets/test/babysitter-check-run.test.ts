@@ -94,6 +94,25 @@ describe("babysitter check run publication", () => {
     expect(babysitterCheckRunBody(delivery("failed").activity)).toMatchObject({ status: "completed", conclusion: "failure" });
   });
 
+  it("keeps a scheduled retry queued and fails only a pass that made no progress", async () => {
+    const publish = async (result: { text: string; retry: true; progress?: { kind: "no-progress" } }) => {
+      const inbox = memory();
+      await inbox.seed(repository, pr);
+      await inbox.finish((await inbox.claim(1))[0]!, result);
+      const [pending] = await inbox.pendingStatusDeliveries();
+      const forge = provider();
+      await createBabysitterCheckRuns({ forge: async () => forge }).publish(pending!, new AbortController().signal);
+      return { body: forge.calls.at(-1)!.body!, nextAt: (await inbox.get(repository, 7))!.nextAt };
+    };
+    for (const text of ["Network error; retrying the pass.", "Provider unavailable. Retrying the pass."]) {
+      const { body, nextAt } = await publish({ text, retry: true });
+      expect(body).not.toHaveProperty("conclusion");
+      expect(body).toMatchObject({ status: "queued", output: { title: `Retrying: ${text}`, summary: `${text}\n\nThe next attempt starts after ${new Date(nextAt).toISOString()}.` } });
+    }
+    expect((await publish({ text: "The pass ended without a result.", retry: true, progress: { kind: "no-progress" } })).body)
+      .toMatchObject({ status: "completed", conclusion: "failure", output: { title: "Failed: The pass ended without a result." } });
+  });
+
   it("updates one run per head and starts a new run after it completed", async () => {
     const forge = provider();
     const runs = createBabysitterCheckRuns({ forge: async () => forge });

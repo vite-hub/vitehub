@@ -144,7 +144,8 @@ const codes = {
     fix: "Pass `actor` as `user:<id>` or `service:<id>` from server code. Agents get their actor from the Agent runtime.",
   },
   CONNECTIONS_INVALID_CONFIG: {
-    why: ({ name, problem }: { name?: string, problem: "activity-retention" | "database" | "legacy-activity-retention" | "path" | "segment" | "slash" | "type" }): string => {
+    why: ({ name, problem }: { name?: string, problem: "activity-retention" | "database" | "legacy-activity-retention" | "owner" | "path" | "segment" | "slash" | "type" }): string => {
+      if (problem === "owner") return "The Connection store owner must be a nonblank string of up to 512 characters with no control characters."
       if (problem === "database") return `connections.database must be a Database name, such as "users". Got ${JSON.stringify(name)}.`
       if (problem === "activity-retention") return `Connections activityRetention.${name} must be positive, or set activityRetention to false to keep all activity.`
       if (problem === "legacy-activity-retention") return "Connections activityRetention.maxAgeMs has been renamed to activityRetention.maxAge."
@@ -153,7 +154,8 @@ const codes = {
       if (problem === "path") return "Connections basePath must be a pathname without a query or fragment."
       return "Connections basePath must include a route segment."
     },
-    fix: ({ maxAgeMs, problem }: { maxAgeMs?: unknown, problem: "activity-retention" | "database" | "legacy-activity-retention" | "path" | "segment" | "slash" | "type" }): string => {
+    fix: ({ maxAgeMs, problem }: { maxAgeMs?: unknown, problem: "activity-retention" | "database" | "legacy-activity-retention" | "owner" | "path" | "segment" | "slash" | "type" }): string => {
+      if (problem === "owner") return "Pass a stable owner ID from the authenticated session. Omit `owner` for a single-owner app."
       if (problem === "database") return "Set `connections.database` to the name of a Database that the app defines, such as `\"default\"`."
       if (problem === "activity-retention") return "Set `maxAge` of `activityRetention` to a Duration and `maxRecords` to a positive integer, such as `activityRetention: { maxAge: \"14d\", maxRecords: 10_000 }`, or set `activityRetention: false` to keep all activity."
       if (problem === "legacy-activity-retention") {
