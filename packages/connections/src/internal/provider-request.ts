@@ -58,7 +58,7 @@ export async function dispatch(context: DispatchContext, providerRequest: Provid
 export async function checkResponse(providerRequest: ProviderRequest, response: Response, approved = false): Promise<Response> {
   if (!approved && providerRequest.action === "fetch") return response
   if (providerRequest.write && (response.status === 408 || response.status >= 500)) throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
-  if (response.ok || providerRequest.action === "fetch") return response
+  if (response.ok) return response
   const message = await providerMessage(response)
   throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: providerRequest.action, message, status: response.status })
 }

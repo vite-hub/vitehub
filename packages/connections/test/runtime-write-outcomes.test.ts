@@ -48,7 +48,16 @@ it("reports an incomplete write response as an unknown outcome", async () => {
   expect(calls()).toBe(1)
 })
 
-it.each(["initialize", "tools/list", "ping"])("retries %s after refresh and redirects", async (method) => {
+it.each(["tasks/cancel", "extensions/create"])("does not repeat %s after refresh or redirect", async (method) => {
+  for (const status of [401, 307, 308] as const) {
+    const { calls, client } = await setup(() => status === 401 ? new Response(null, { status }) : Response.redirect(mcp, status))
+    const body = JSON.stringify({ jsonrpc: "2.0", method, id: 1, params: { taskId: "1" } })
+    expect((await client.fetch(mcp, { body, method: "POST" })).status).toBe(status)
+    expect(calls()).toBe(1)
+  }
+})
+
+it.each(["initialize", "notifications/initialized", "tools/list", "ping", "resources/read"])("retries %s after refresh and redirects", async (method) => {
   for (const status of [401, 307, 308] as const) {
     const { calls, client } = await setup(() => status === 401 ? new Response(null, { status }) : Response.redirect(mcp, status))
     const body = JSON.stringify({ jsonrpc: "2.0", method, id: 1 })

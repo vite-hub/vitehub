@@ -15,6 +15,8 @@ it.each([
   { kind: "fetch", stage: "approval state" },
   { kind: "method", stage: "server error" },
   { kind: "method", stage: "redirect rate limit" },
+  { kind: "fetch", stage: "redirect rate limit" },
+  { kind: "fetch", stage: "unfollowed redirect" },
 ])("records an uncertain approved $kind write after $stage failure", async ({ kind, stage }) => {
   const definition = mailConnection({ "agent:writer": { read: true, write: ["mail.messages.modify", "fetch"] } })
   definition.provider = { ...definition.provider, requests: { retry: { attempts: 2, delay: "0ms", methods: ["POST"] } } }
@@ -33,6 +35,7 @@ it.each([
       if (String(input).endsWith("/modify")) {
         effects++
         if (stage === "redirect rate limit") return Response.redirect("https://mail.example.com/result", 303)
+        if (stage === "unfollowed redirect") return Response.redirect("https://mail.example.com/result", 307)
         if (stage === "network") throw new TypeError("Provider response lost")
         if (stage === "malformed") return new Response("truncated successful response", { status: 200 })
         if (stage === "server error") return Response.json({ error: { message: "Provider failed after applying the write" } }, { status: 500 })

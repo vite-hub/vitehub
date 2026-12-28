@@ -18,11 +18,18 @@ type SendRequest = Awaited<ReturnType<ConnectionFederatedProvider["connect"]>>
 const MAX_REDIRECTS = 5
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
+const MCP_READ_METHODS = new Set([
+  "initialize", "notifications/initialized", "ping", "tools/list",
+  "resources/list", "resources/templates/list", "resources/read",
+  "prompts/list", "prompts/get", "completion/complete",
+  "tasks/list", "tasks/get", "tasks/result",
+])
+
 export function isMcpRead(method: string, body: unknown): boolean {
   if (method !== "POST" || typeof body !== "string") return false
   try {
     const message: unknown = JSON.parse(body)
-    return isRecord(message) && message.jsonrpc === "2.0" && typeof message.method === "string" && message.method !== "tools/call"
+    return isRecord(message) && message.jsonrpc === "2.0" && typeof message.method === "string" && MCP_READ_METHODS.has(message.method)
   }
   catch {
     return false
