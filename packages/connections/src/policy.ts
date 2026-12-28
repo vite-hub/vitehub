@@ -70,13 +70,14 @@ const mcpMessage = v.object({
   params: v.optional(v.object({ name: v.optional(v.string()), arguments: v.optional(v.record(v.string(), v.unknown())) })),
 })
 
-export function mcpAccess(definition: ConnectionDefinition, actor: string, inherited: readonly string[] | undefined, method: string, body?: string): {
+export function mcpAccess(definition: ConnectionDefinition, actor: string, inherited: readonly string[] | undefined, method: string, body: string | undefined, kind: "fetch" | "method"): {
   body?: string
   decision?: ConnectionDecision
   tool?: string
   schemaHash?: string
 } {
   const rule = definition.access && accessRule(definition.access, actor, inherited)
+  if (kind === "method") return rule === "mcp" || rule?.mcpTools ? { decision: "deny" } : {}
   if (rule === "mcp") return { decision: "allow" }
   const tools = rule?.mcpTools
   const other = tools ? { decision: "deny" } as const : {}

@@ -280,6 +280,16 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     return resolved
   }
 
+  async function currentDefinition(name: string) {
+    const loaded = await definition(name)
+    if (!loaded.provider.mcp) return loaded
+    definitions.delete(name)
+    const separator = name.lastIndexOf(":")
+    if (separator > 0) definitions.delete(name.slice(0, separator))
+    instanceDefinitions.delete(name)
+    return await definition(name)
+  }
+
   async function connectionNames(): Promise<string[]> {
     const names: string[] = []
     for (const name of Object.keys(options.definitions).sort()) {
@@ -859,8 +869,8 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   async function governed(context: CallContext, providerRequest: ProviderRequest, approvalInput: ApprovalInput, init: SendInit = {}): Promise<Response | undefined> {
     envActor(context.actor)
     for (const parent of context.inherited ?? []) envActor(parent)
-    const mcp = providerRequest.action === "fetch" && isMcpEndpoint(context.definition.provider.mcp, providerRequest.url)
-    const access = mcp ? mcpAccess(context.definition, context.actor, context.inherited, providerRequest.method, providerRequest.body) : {}
+    const mcp = isMcpEndpoint(context.definition.provider.mcp, providerRequest.url)
+    const access = mcp ? mcpAccess(context.definition, context.actor, context.inherited, providerRequest.method, providerRequest.body, approvalInput.kind) : {}
     const decision = access.decision ?? decide({
       action: providerRequest.action,
       actor: context.actor,
@@ -960,7 +970,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     async function resolveContext() {
       const actor = callerActor(options)
       const inherited = callerInheritedActors(options)
-      const loaded = await definition(name)
+      const loaded = await currentDefinition(name)
       if (isChatGPTProvider(loaded.provider)) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_CLIENT()
       return { actor, definition: loaded, inherited, name, options, transport: createConnectionTransport(name, loaded, fetchProvider, scheduler) }
     }
@@ -1485,13 +1495,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const providerExecution = { dispatched: false, rejected: false }
     try {
       const stored = v.parse(approvalInputSchema, approval.input)
-      if (stored.kind === "fetch" && stored.tool) {
-        definitions.delete(approval.name)
-        const separator = approval.name.lastIndexOf(":")
-        if (separator > 0) definitions.delete(approval.name.slice(0, separator))
-        instanceDefinitions.delete(approval.name)
-      }
-      const loaded = await definition(approval.name)
+      const loaded = await currentDefinition(approval.name)
       const context: CallContext = {
         transport: createConnectionTransport(approval.name, loaded, fetchProvider, scheduler),
         actor: approval.actor,

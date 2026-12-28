@@ -102,3 +102,31 @@ it("preserves decimal arguments during normalization", async () => {
   await test.runtime.client("mail", {}).fetch(mcp, { method: "POST", body })
   expect(test.provider.calls.filter(call => call.url === mcp)).toMatchObject([{ body }])
 })
+
+it("checks permission changes before the next call without replay", async () => {
+  let allowed = true
+  const test = await connectMail(async () => allowed ? connection() : defineConnection<object>({
+    access: { server: { mcpTools: { list: { approve: "version-2" } } } },
+    provider: { ...testProvider(), mcp },
+    scopes: [],
+  }))
+  const client = test.runtime.client("mail", {})
+  const request = { method: "POST", body: tool("list") }
+  await client.fetch(mcp, request)
+  allowed = false
+  await expect(client.fetch(mcp, request)).rejects.toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
+  expect(test.provider.calls.filter(call => call.url === mcp)).toHaveLength(1)
+})
+
+it("denies catalog methods that reach a tool-restricted endpoint", async () => {
+  const endpoint = "https://mail.example.com/mail/v1/users/me/messages/m1/modify"
+  const test = await connectMail(async () => defineConnection({
+    access: { server: { write: ["mail.messages.modify"], mcpTools: { list: "allow" } } },
+    api: { mail: ["messages.modify"] },
+    provider: { ...testProvider(), mcp: endpoint },
+    scopes: ["mail.modify"],
+  }))
+  const client = test.runtime.client("mail", {})
+  await expect(client.call("mail.messages.modify", { userId: "me", id: "m1", requestBody: JSON.parse(tool("save")) })).rejects.toMatchObject({ code: "CONNECTIONS_DENIED" })
+  expect(test.provider.calls.filter(call => call.url === endpoint)).toHaveLength(0)
+})
