@@ -4,7 +4,7 @@ import { drizzle } from "drizzle-orm/sqlite-proxy"
 
 import { parseDatabaseLocation, postgresSchemes } from "./database-location.ts"
 import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
-import { createSqlProxyExecutors, sqliteProxyCodecs, toSqlRow } from "./runtime/sqlite-proxy.ts"
+import { createSqlProxyExecutors, sqliteProxyCodecs, toSqlResult } from "./runtime/sqlite-proxy.ts"
 
 import type { Client, InValue } from "@libsql/client/http"
 import type { SqliteRemoteDatabase } from "drizzle-orm/sqlite-proxy"
@@ -163,10 +163,9 @@ function libsqlDriver(url: string, authToken: string | undefined): SqlDriver {
       })
     return clientPromise
   }
-  const rowsOf = (result: { columns: string[], rows: ArrayLike<unknown>[] }, { method, rowMode }: SqlQuery): SqlResult => {
-    if (method === "run") return []
-    const rows = result.rows.map(row => toSqlRow(result.columns, row, rowMode))
-    return method === "get" ? rows[0] : rows
+  const rowsOf = (result: { columns: string[], rows: ArrayLike<unknown>[] }, query: SqlQuery): SqlResult => {
+    if (query.method === "run") return []
+    return toSqlResult(result.columns, result.rows, query)
   }
   // SAFETY: Drizzle binds only SQLite values: text, numbers, blobs, and null.
   const statement = ({ sql, params }: SqlQuery) => ({ sql, args: params as InValue[] })
