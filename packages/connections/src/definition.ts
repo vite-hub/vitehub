@@ -10,6 +10,7 @@ import type { ConnectionApiSelection, ConnectionDefinition, ConnectionInstancesD
 const connectionValue = v.union([v.string(), v.function()])
 const accessRuleSchema = v.union([v.literal("mcp"), v.pipe(v.unknown(), v.check(value => !Array.isArray(value)), v.object({
   read: v.optional(v.boolean()),
+  mcpTools: v.optional(v.record(v.string(), v.union([v.literal("allow"), v.strictObject({ approve: v.pipe(v.string(), v.minLength(1)) })]))),
   write: v.optional(v.union([v.boolean(), v.literal("approve"), v.array(v.string())])),
   approve: v.optional(v.boolean()),
 }))])
@@ -127,7 +128,7 @@ const definitionSchema = v.pipe(
     access: v.record(v.string(), v.strictObject({ read: v.optional(v.boolean()) })),
     docs: v.optional(v.string()),
   })]),
-  v.check(definition => ("mcp" in definition.provider && definition.provider.mcp !== undefined) || !Object.values(definition.access ?? {}).includes("mcp")),
+  v.check(definition => ("mcp" in definition.provider && definition.provider.mcp !== undefined) || !Object.values(definition.access ?? {}).some(rule => rule === "mcp" || "mcpTools" in rule)),
 )
 const instancesSchema = v.strictObject({
   instances: v.pipe(v.array(v.pipe(v.string(), v.regex(/^[\w.-]{1,128}$/))), v.check(instances => new Set(instances).size === instances.length)),

@@ -156,8 +156,8 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
       const nextMethod = (response.status === 307 || response.status === 308) && isMcpRead(method, current.body) ? method : redirectMethod(method, response.status)
       if (!nextMethod) return response
       await response.body?.cancel().catch(() => undefined)
+      if (state) state.redirected = true
       if (nextMethod !== method) {
-        if (state) state.redirected = true
         const headers = new Headers(current.headers)
         headers.delete("content-type")
         headers.delete("content-length")

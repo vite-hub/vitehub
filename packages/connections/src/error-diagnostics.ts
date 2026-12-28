@@ -92,7 +92,7 @@ const codes = {
     fix: "Add the origin to the provider `origins`, or call a URL of a configured API catalog. ViteHub did not send the credential.",
   },
   CONNECTIONS_PROVIDER_FAILED: {
-    why: ({ action, message, problem, provider, status }: { action?: string, message?: string, problem?: "discovery" | "invalid-json" | "no-token" | "redirect" | "registration" | "size" | "token-request" | "verify", provider?: string, status?: number }): string => {
+    why: ({ action, message, problem, provider, status }: { action?: string, message?: string, problem?: "discovery" | "invalid-json" | "no-token" | "redirect" | "registration" | "size" | "token-request" | "tool" | "verify", provider?: string, status?: number }): string => {
       if (problem === "discovery") return `ViteHub found no ${message} for Connection "${provider}". Check its \`mcp\` URL, or set \`authorizationEndpoint\`, \`tokenEndpoint\`, and \`clientId\`.`
       if (problem === "registration") return `The authorization server of Connection "${provider}" did not register a client${status === undefined ? "" : ` (${status})`}.`
       if (problem === "size") return "The MCP response exceeded 8 MiB."
@@ -101,6 +101,7 @@ const codes = {
       if (problem === "no-token") return `Provider "${provider}" returned no access token.`
       if (problem === "token-request") return `Provider "${provider}" rejected the token request${status === undefined ? "" : ` with ${status}`}${message ? ` (${message})` : ""}.`
       if (problem === "verify") return `Provider "${provider}" could not verify the key.`
+      if (problem === "tool") return `MCP tool ${action} reported an error.`
       return `Provider rejected ${action} with ${status}${message ? `: ${message}` : "."}`
     },
     fix: "Check the provider status and the account permissions, and use provider endpoint URLs that do not redirect. Then try again.",
@@ -116,9 +117,11 @@ const codes = {
     fix: "Check the provider for the result before you send the call again.",
   },
   CONNECTIONS_INVALID_APPROVAL: {
-    why: ({ problem }: { problem: "lease-lost" | "previous-grant" }): string => problem === "lease-lost"
-      ? "Approval execution lease was lost."
-      : "Approval belongs to a previous Connection grant.",
+    why: ({ problem }: { problem: "lease-lost" | "previous-grant" | "tool" }): string => {
+      if (problem === "tool") return "The tool approval expired or its definition changed."
+      if (problem === "lease-lost") return "Approval execution lease was lost."
+      return "Approval belongs to a previous Connection grant."
+    },
     fix: "Request the action again, so that ViteHub creates a new approval for the current grant.",
   },
   CONNECTIONS_KEY_REJECTED: {
