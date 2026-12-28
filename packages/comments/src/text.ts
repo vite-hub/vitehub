@@ -126,9 +126,12 @@ export function createCommentText() {
         const offset = candidate.indexOf(exact)
         if (offset < 0 && !similarQuote(exact, candidate)) continue
         const ambiguous = offset >= 0 && candidate.lastIndexOf(exact) !== offset
-        if (match) return { ...match, ambiguous: true }
         const from = offset < 0 ? start : start + offset
         const to = offset < 0 ? end : from + exact.length
+        if (match) {
+          if (ambiguous || match.start !== from || match.end !== to) return { ...match, ambiguous: true }
+          continue
+        }
         match = { start: from, end: to, score: prefix.length + suffix.length, ambiguous, context: "whole-side" }
       }
     }
@@ -283,16 +286,15 @@ export function createCommentText() {
       const suffix = rendered ? plain(anchor.suffix) : anchor.suffix
       const contextLength = prefix.length + suffix.length
       const exact = search(scope, anchor, options)
-      if (exact?.result.score === contextLength) {
+      const contextual = exact?.result.score === contextLength ? exact : search(scope, anchor, options, true)
+      if (contextual) {
         if (fallback && contextLength && !hasContext(prefix) && !hasContext(suffix)) {
-          const { range } = exact.result
+          const { range } = contextual.result
           if (!element?.contains(range.startContainer) || !element.contains(range.endContainer)) return undefined
         }
-        return exact.result
+        return contextual.result
       }
 
-      const edited = search(scope, anchor, options, true)
-      if (edited) return edited.result
       if (!fallback) return exact?.weak ? undefined : exact?.result
       if (exact?.result.ambiguous && !exact.weak) return undefined
       if (contextLength && (!prefix || !suffix)) {

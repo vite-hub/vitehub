@@ -224,6 +224,21 @@ describe("text locator", () => {
       expect(current.locate(document.body.lastElementChild, anchor, options)?.range.toString()).toBe(anchor.exact)
     })
 
+    it("keeps edited quotes with short context in their original paragraph", () => {
+      document.body.innerHTML = "<p>Introduction</p><p>The blue baton now</p>"
+      const anchor = { exact: "blue button", prefix: "The ", suffix: " now" }
+      const options = { fallback: document.body }
+      expect(current.locate(document.body.firstElementChild, anchor, options)).toBeUndefined()
+      expect(current.locate(document.body.lastElementChild, anchor, options)?.range.toString()).toBe("blue baton")
+    })
+
+    it("counts a single range once when the saved suffix repeats", () => {
+      const anchor = { exact: "very bright shiny blue button", prefix: "Please select the ", suffix: " now!" }
+      const match = resolve("Please select the very bright shiny blue button! now! now!", anchor, { rendered: true })
+      expect(match?.range.toString()).toBe(anchor.exact)
+      expect(match?.ambiguous).toBe(false)
+    })
+
     it("recovers a small edit when both sides still identify the passage", () => {
       document.body.innerHTML = "<p>Other chapter: the same phrase ends here.</p><p>First chapter: <strong>the same</strong> <em>sentence</em> starts here.</p>"
       const first = document.querySelector("p")!
