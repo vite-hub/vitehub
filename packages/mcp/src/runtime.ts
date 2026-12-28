@@ -1,5 +1,6 @@
 import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { matchMcpUriTemplate, mcpArgumentsInvalid, mcpElicitationMissing, mcpMethodFailed, mcpMethodRpcCode, serveMcp } from "@vite-hub/internal/runtime/mcp-server"
+import { acceptsHtml } from "@vite-hub/internal/runtime/page-tools"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { standardIssueText, standardJsonSchema } from "@vite-hub/internal/standard-schema"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
@@ -556,7 +557,7 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
   const cache = options.cacheTtlMs ? { cacheScope: perRequest ? "private" as const : "public" as const, ttlMs: options.cacheTtlMs } : undefined
   const serve = async (event: H3Event, inProcess?: McpServeAs): Promise<Response> => {
     const request = event.req
-    const website = request.method === "GET" && request.headers.get("accept")?.includes("text/html") ? resolveServerInfo(serverInfo, request).websiteUrl : undefined
+    const website = request.method === "GET" && acceptsHtml(request) ? resolveServerInfo(serverInfo, request).websiteUrl : undefined
     if (website) return new Response(null, { headers: { location: website, vary: "accept" }, status: 302 })
     let caller: McpToolCaller | undefined
     let anonymous = false

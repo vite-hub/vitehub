@@ -25,7 +25,7 @@ icon: i-lucide-plug-zap
 ::support-matrix{rows="mcp"}
 ::
 
-Runs in generated Nitro output on every host. [Configure MCP auth](/docs/mcp/configure).
+Runs on all Nitro hosts. [Configure MCP auth](/docs/mcp/configure).
 
 ## What you get
 
@@ -37,7 +37,7 @@ Runs in generated Nitro output on every host. [Configure MCP auth](/docs/mcp/con
 
 ## Limits
 
-- Speaks Streamable HTTP (`2026-07-28`, `2025-11-25`, `2025-06-18`, and `2025-03-26`) over `POST` only. After auth checks, other methods return `405`. A browser `GET` goes to [`serverInfo.websiteUrl`](/docs/mcp/configure) when it is set.
+- Speaks Streamable HTTP (`2026-07-28`, `2025-11-25`, `2025-06-18`, and `2025-03-26`) over `POST` only. Browser visits redirect to [`serverInfo.websiteUrl`](/docs/mcp/configure) if set. Other methods return `405` after auth.
 - Stateless with no MCP SDK, resource subscriptions, list notifications, or pagination; unsupported methods return JSON-RPC `-32601`.
 - On Cloudflare Workers, Vercel, Netlify, and Deno Deploy, `elicit()` needs `VITEHUB_SECRET` and a client with MCP `2026-07-28`.
 

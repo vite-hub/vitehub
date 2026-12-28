@@ -140,7 +140,13 @@ describe("app MCP server", () => {
     const page = await open({ serverInfo: { websiteUrl: "/about" }, verify }, "text/html,application/xhtml+xml,*/*;q=0.8")
     expect(page.status).toBe(302)
     expect(page.headers.get("location")).toBe("https://app.example.com/about")
-    expect((await open({ serverInfo: { websiteUrl: "/about" } }, "text/event-stream")).status).toBe(405)
+    expect(page.headers.get("vary")).toBe("accept")
+    const options = { serverInfo: { websiteUrl: "/about" } }
+    expect((await open(options, "Text/HTML;q=0.5")).status).toBe(302)
+    for (const accept of ["text/event-stream", "text/event-stream, text/html;q=0", "text/html-extra"]) {
+      expect((await open(options, accept)).status).toBe(405)
+    }
+    expect((await open({ verify }, "text/html")).status).toBe(401)
     expect((await open({}, "text/html")).status).toBe(405)
   })
 
