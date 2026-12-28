@@ -156,6 +156,20 @@ setConnectionsRuntimeConfig({
 
 `encryptionKeys` is a keyring: the first key seals new tokens, and the other keys only decrypt older tokens.
 
+### Share a database between owners
+
+Create a runtime for the signed-in user and pass their stable ID to the store. Read the ID from the authenticated session on the server, including when you complete an OAuth callback. Keep this runtime local to that owner. The actor records who made a call and can differ from the owner.
+
+```ts fragment
+import { createConnectionsRuntime, createDatabaseConnectionStore } from "@vite-hub/connections/server";
+
+const store = createDatabaseConnectionStore({ db, encryptionKeys: [currentKey], owner: session.user.id });
+const connections = createConnectionsRuntime({ definitions, store });
+const accounts = await connections.list();
+```
+
+Each owner has separate credentials, sign-ins, approvals and activity. Run `connections.rotateKey()` for each owner when you change keys. Omitting `owner` keeps the original single-owner data separate. Passing a blank or undefined ID throws.
+
 ## Rotate the encryption key
 
 Each stored token records the id of the key that sealed it. `VITEHUB_CONNECTIONS_KEYS` takes a comma list of keys, the current key first. `VITEHUB_CONNECTIONS_KEY` still works, and when you set both, it joins the list after the keys of `VITEHUB_CONNECTIONS_KEYS`.

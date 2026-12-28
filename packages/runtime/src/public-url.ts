@@ -56,6 +56,22 @@ function runtimePublicUrl(request?: Pick<Request, "url">): string | undefined {
 const buildConfig = typeof __VITEHUB_PUBLIC_URL__ !== "undefined" && !Object.hasOwn(globalThis, `__${publicUrlEnv}__`) ? publicUrlConfig() : undefined
 const buildOrigins = buildConfig && originsOf(buildConfig)
 
+const buildHosts = new Map<string, string>()
+let indexedOrigins = 0
+
+function originForHost(origins: string[], host: string): string | undefined {
+  if (origins !== buildOrigins) return origins.find(origin => new URL(origin).host === host)
+  const known = buildHosts.get(host)
+  if (known) return known
+  while (indexedOrigins < origins.length) {
+    const origin = origins[indexedOrigins++]!
+    const key = new URL(origin).host
+    if (!buildHosts.has(key)) buildHosts.set(key, origin)
+    if (key === host) return origin
+  }
+  return undefined
+}
+
 function publicUrlConfig(request?: Pick<Request, "url">): PublicUrlConfig {
   if (typeof __VITEHUB_PUBLIC_URL__ !== "undefined") return __VITEHUB_PUBLIC_URL__
   const url = runtimePublicUrl(request)
@@ -113,7 +129,8 @@ export function resolvePublicUrl(options: { agentName?: string, request?: Pick<R
   const configured = buildOrigins ?? originsOf(config)
   if (!options.request) return options.configuredOnly || configured.length ? undefined : vercelDeploymentUrl()
   const request = new URL(options.request.url)
-  if (configured.length) return configured.find(url => new URL(url).host === request.host) ?? (configured.length === 1 ? configured[0] : undefined)
+  if (configured.length === 1) return configured[0]
+  if (configured.length) return originForHost(configured, request.host)
   return options.configuredOnly ? undefined : request.origin
 }
 
