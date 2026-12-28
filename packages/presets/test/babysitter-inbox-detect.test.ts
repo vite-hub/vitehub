@@ -276,11 +276,14 @@ describe("batched change detection", () => {
   }
 
   it("sends ten repositories of one owner in one request, and never mixes owners in a request", async () => {
-    const repositories = [...names("acme", 25), ...names("beta", 3)]
+    const acme = names("acme", 25)
+    const beta = names("beta", 3)
+    const repositories = [...acme.slice(0, 7), ...beta, ...acme.slice(7)]
     const inbox = openInbox({ repositories, clock: () => 1_000_000 })
     const { requests, graphql } = reply(repository => ({ nodes: [sampleGraphqlPullRequest(repository, 1)] }))
     await detectChangedPullRequests(inbox, graphql, repositories, 1_000_000)
     expect(requests).toHaveLength(4)
+    expect(requests.flatMap(({ variables }) => queried(variables).map(name => `${variables.o0}/${name}`))).toEqual([...acme, ...beta])
     for (const { tokenFor, variables } of requests) {
       const owners = Object.entries(variables).filter(([key]) => key.startsWith("o")).map(([, owner]) => owner)
       expect(owners.length).toBeLessThanOrEqual(10)
