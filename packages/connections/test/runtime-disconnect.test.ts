@@ -67,13 +67,15 @@ it("commits lease removal even if the final release fails", async () => {
   expect(await runtime.forget(input)).toEqual({ confirmed: false })
 })
 
-it("recovers an interrupted disconnect only after its lease expires", async () => {
+it.each([false, true])("recovers only expired disconnects (already revoked: %s)", async (alreadyRevoked) => {
   const { store, now, runtime } = await connectMail()
   const key = "connection/mail"
+  const marker = JSON.stringify({ revoked: true })
+  if (alreadyRevoked) await store.secrets.replace({ key, value: marker, expectedRevision: (await store.secrets.read(key))!.revision! })
   const { revision } = (await store.secrets.read(key))!
   const lease = { expiresAt: now.value + 60_000, name: "mail", now: now.value, owner: "disconnect:first", revision: revision! }
   expect(await store.refreshLeases.claim(lease)).toBe("acquired")
-  await store.secrets.replace({ key, value: JSON.stringify({ revoked: true }), expectedRevision: lease.revision })
+  if (!alreadyRevoked) await store.secrets.replace({ key, value: marker, expectedRevision: lease.revision })
   await store.removal!.recoverRevocation("mail", now.value)
   expect(await store.refreshLeases.claim({ ...lease, owner: "second" })).toBe("busy")
   now.value = lease.expiresAt

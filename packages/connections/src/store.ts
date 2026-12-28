@@ -661,7 +661,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         const token = await secrets.read(key)
         if (!token?.revision || token.value !== JSON.stringify({ revoked: true })) return
         const revoked = await envStore.revisionCondition(key, token.revision)
-        await db.run(sql`DELETE FROM ${leaseTable} WHERE ${scope}name = ${name} AND owner = ${owner} AND revision <> ${token.revision} AND ${revoked}`)
+        await db.run(sql`DELETE FROM ${leaseTable} WHERE ${scope}name = ${name} AND owner = ${owner} AND (revision <> ${token.revision} OR (owner LIKE 'disconnect:%' AND expires_at <= ${now})) AND ${revoked}`)
       },
       async forget(name, revision, keepRevoked, preserveDiscovery, leaseOwner) {
         assertAtomicRemoval()
@@ -683,14 +683,17 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
             AND key NOT IN (SELECT key FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name <> ${name})
           )
         )`
-        if (db.postgres) {
-          await db.run(sql`WITH removed_state AS (${state}), removed_requests AS (${requests}),
-            removed_decisions AS (${decisions}), removed_refs AS (${references}), removed_lease AS (${lease}) ${remove}`)
-        }
-        else {
-          await db.batch([state, requests, decisions, references, lease, remove].map(query => ({ kind: "run", query })))
-        }
-        if (await secrets.inspect(key)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
+        const absent = await envStore.revisionCondition(key, null)
+        const verified = db.postgres
+          ? await db.all(sql`WITH removed_state AS (${state}), removed_requests AS (${requests}),
+            removed_decisions AS (${decisions}), removed_refs AS (${references}), removed_lease AS (${lease}),
+            removed_secrets AS (${remove} RETURNING key)
+            SELECT 1 WHERE ${absent} OR EXISTS (SELECT 1 FROM removed_secrets WHERE key = ${key})`)
+          : (await db.batch([
+              ...[state, requests, decisions, references, lease, remove].map(query => ({ kind: "run" as const, query })),
+              { kind: "all", query: sql`SELECT 1 WHERE ${absent}` },
+            ])).at(-1)
+        if (!verified?.length) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
       },
     },
     refreshLeases: {
