@@ -165,6 +165,20 @@ describe("text locator", () => {
       expect(match?.range.toString()).toBe("blue baton")
     })
 
+    it.each([false, true])("keeps adjacent insertions outside an unchanged quote (rendered %s)", (rendered) => {
+      const anchor = { exact: "blue button", prefix: "Please select the ", suffix: " today." }
+      for (const phrase of ["big blue button", "blue button now"]) {
+        const match = resolve(`Please select the ${phrase} today.`, anchor, { rendered })
+        expect(match?.range.toString()).toBe(anchor.exact)
+      }
+    })
+
+    it.each([false, true])("rejects a tie on the only saved side even when one occurrence is local (rendered %s)", (rendered) => {
+      document.body.innerHTML = "<p>Available in Paris.</p><p>Available in Bilbao.</p>"
+      const anchor = { exact: "Available", prefix: "", suffix: " in Madrid." }
+      expect(current.locate(document.body.firstElementChild, anchor, { rendered, fallback: document.body })).toBeUndefined()
+    })
+
     it("recovers a small edit when both sides still identify the passage", () => {
       document.body.innerHTML = "<p>Other chapter: the same phrase ends here.</p><p>First chapter: <strong>the same</strong> <em>sentence</em> starts here.</p>"
       const first = document.querySelector("p")!

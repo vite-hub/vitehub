@@ -74,6 +74,10 @@ export function createCommentText() {
       } else if (score === best.score) best.ambiguous = true
     }
     if (!best || count === 1) return best
+    if (best.ambiguous && (!anchor.prefix || !anchor.suffix)) {
+      const shared = anchor.prefix ? anchor.prefix.slice(anchor.prefix.length - best.score) : anchor.suffix.slice(0, best.score)
+      if (/[\p{L}\p{N}]/u.test(shared)) return best
+    }
     const needed = Math.min(minimumContext, anchor.prefix.length + anchor.suffix.length)
     return needed && best.score >= needed ? best : undefined
   }
@@ -98,9 +102,13 @@ export function createCommentText() {
       const window = text.slice(start + shortest, start + longest + suffix.length)
       for (let tail = window.indexOf(suffix); tail !== -1; tail = window.indexOf(suffix, tail + 1)) {
         const end = start + shortest + tail
-        if (!similarQuote(exact, text.slice(start, end))) continue
+        const candidate = text.slice(start, end)
+        if (!similarQuote(exact, candidate)) continue
+        const offset = candidate.indexOf(exact)
         if (match) return { ...match, ambiguous: true }
-        match = { start, end, score: prefix.length + suffix.length, ambiguous: false, context: "whole-side" }
+        const from = offset < 0 ? start : start + offset
+        const to = offset < 0 ? end : from + exact.length
+        match = { start: from, end: to, score: prefix.length + suffix.length, ambiguous: false, context: "whole-side" }
       }
     }
     return match
@@ -259,9 +267,10 @@ export function createCommentText() {
       const edited = search(scope, anchor, options, true)
       if (edited) return edited.result
       if (!fallback) return exact?.result
+      if (exact?.result.ambiguous) return undefined
       if (element && contextLength && (!prefix || !suffix)) return search(element, anchor, options)?.result
 
-      if (!exact?.context || exact.result.ambiguous) return undefined
+      if (!exact?.context) return undefined
       if (exact.context === "whole-side") return exact.result
 
       const { range } = exact.result
