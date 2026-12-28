@@ -1091,38 +1091,42 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const pending = await pendingSignIn(input)
       if (pending) return pending
     }
-    const provider = await oauthClient(loaded, input.name, { chatgptClientId: registration?.chatgpt?.clientId, redirectUri: redirect.toString() })
-    const clientId = provider.clientId
-    const state = input.via === "console" ? `${CONSOLE_STATE_PREFIX}${randomToken()}` : randomToken()
-    const verifier = randomToken()
-    const nonce = chatgpt ? randomToken() : undefined
-    const host = chatgpt ? await hostId() : undefined
-    const expiresAt = now() + AUTHORIZATION_TTL_MS
-    const url = new URL(provider.authorizationEndpoint)
-    const scopes = [...new Set([...(provider.identityScopes ?? []), ...(loaded.scopes ?? [])])]
-    for (const [parameter, value] of Object.entries({
-      ...provider.authorizationParams,
-      client_id: clientId,
-      code_challenge: await codeChallenge(verifier), code_challenge_method: "S256",
-      redirect_uri: redirect.toString(), response_type: "code", scope: scopes.join(" "), state,
-    })) url.searchParams.set(parameter, value)
-    if (isChatGPTProvider(loaded.provider) && nonce && host) {
-      url.searchParams.set("nonce", nonce)
-      url.searchParams.set("ext_agent_host_id", host)
-      url.searchParams.set("resource", chatgptResource)
-      if (clientId === chatgptDynamicClientId) url.searchParams.set("agent_name_hint", loaded.provider.appName)
-      else if (registration?.accountEmail) url.searchParams.set("login_hint", registration.accountEmail)
-      if (registration?.status === "connected" && !registration.scopes.includes("chatgpt.tokens.use.direct")) url.searchParams.set("prompt", "consent")
+    const owner = connections.removal && loaded.provider.mcp ? await claimMutationLease(input.name) : undefined
+    try {
+      const provider = await oauthClient(loaded, input.name, { chatgptClientId: registration?.chatgpt?.clientId, redirectUri: redirect.toString() })
+      const clientId = provider.clientId
+      const state = input.via === "console" ? `${CONSOLE_STATE_PREFIX}${randomToken()}` : randomToken()
+      const verifier = randomToken()
+      const nonce = chatgpt ? randomToken() : undefined
+      const host = chatgpt ? await hostId() : undefined
+      const expiresAt = now() + AUTHORIZATION_TTL_MS
+      const url = new URL(provider.authorizationEndpoint)
+      const scopes = [...new Set([...(provider.identityScopes ?? []), ...(loaded.scopes ?? [])])]
+      for (const [parameter, value] of Object.entries({
+        ...provider.authorizationParams,
+        client_id: clientId,
+        code_challenge: await codeChallenge(verifier), code_challenge_method: "S256",
+        redirect_uri: redirect.toString(), response_type: "code", scope: scopes.join(" "), state,
+      })) url.searchParams.set(parameter, value)
+      if (isChatGPTProvider(loaded.provider) && nonce && host) {
+        url.searchParams.set("nonce", nonce)
+        url.searchParams.set("ext_agent_host_id", host)
+        url.searchParams.set("resource", chatgptResource)
+        if (clientId === chatgptDynamicClientId) url.searchParams.set("agent_name_hint", loaded.provider.appName)
+        else if (registration?.accountEmail) url.searchParams.set("login_hint", registration.accountEmail)
+        if (registration?.status === "connected" && !registration.scopes.includes("chatgpt.tokens.use.direct")) url.searchParams.set("prompt", "consent")
+      }
+      await connections.authorizations.put({
+        actor,
+        expiresAt,
+        name: input.name,
+        redirectUri: redirect.toString(), state, url: url.toString(), verifier,
+        ...(nonce ? { chatgpt: { clientId, nonce, subject: registration?.accountId } } : {}),
+        ...(provider.registered ? { client: { id: clientId, key: provider.registered } } : {}),
+      })
+      return { expiresAt: new Date(expiresAt).toISOString(), state, url: url.toString() }
     }
-    await connections.authorizations.put({
-      actor,
-      expiresAt,
-      name: input.name,
-      redirectUri: redirect.toString(), state, url: url.toString(), verifier,
-      ...(nonce ? { chatgpt: { clientId, nonce, subject: registration?.accountId } } : {}),
-      ...(provider.registered ? { client: { id: clientId, key: provider.registered } } : {}),
-    })
-    return { expiresAt: new Date(expiresAt).toISOString(), state, url: url.toString() }
+    finally { if (owner) await releaseOwnedLease(connections.refreshLeases, input.name, owner) }
   }
 
   async function complete(input: ConnectionCallback): Promise<ConnectionInspection> {
@@ -1290,17 +1294,14 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
 
     try {
       await removal?.reconcile(input.name, now(), async (name) => {
-        const { provider } = await definition(name).catch((error: unknown) => {
-          if (isConnectionError(error, ["CONNECTIONS_NOT_FOUND"])) return { provider: undefined }
-          throw error
-        })
-        if (!provider || isApiKeyProvider(provider) || isFederatedProvider(provider) || isBlueskyProvider(provider) || isChatGPTProvider(provider) || !provider.mcp || !isDiscovered(provider)) return
+        const { provider } = await definition(name)
+        if (isApiKeyProvider(provider) || isFederatedProvider(provider) || isBlueskyProvider(provider) || isChatGPTProvider(provider) || !provider.mcp || !isDiscovered(provider)) return
         return await authorizationServerKey(provider.mcp, provider.issuer)
       })
       const stored = await connections.secrets.inspect(key)
       let revision: string | null = null
       if (stored) {
-        revision = await connections.bridge.use(envContext(connections, input.name, "use", actor), key, "revoke", async (secret, metadata) => {
+        revision = await connections.bridge.use(envContext(connections, input.name, "use", actor), key, action, async (secret, metadata) => {
           if (!metadata?.revision) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "bridge-revision" })
           leasedRevision = metadata.revision
           let token: StoredToken | undefined

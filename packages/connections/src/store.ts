@@ -14,6 +14,7 @@ import { isRecord } from "@vite-hub/internal/object"
 import * as drizzle from "drizzle-orm"
 import * as v from "valibot"
 
+import { isConnectionError } from "./errors.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { resolveActivityRetention, type ResolvedActivityRetention } from "./internal/activity-retention.ts"
 import { registerConnectedUse, type ConnectedUseInput, type ConnectedUseResult } from "./internal/store-fast-path.ts"
@@ -605,8 +606,13 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         await prepareReferences()
         const refs = await db.all(sql`SELECT name, key FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name <> ${target}`)
         const live = new Set<string>()
+        const unresolved = new Set<string>()
         async function restore(name: string, client?: { key: string }) {
-          const server = await serverKey(name)
+          const server = await serverKey(name).catch((error: unknown) => {
+            if (!isConnectionError(error, ["CONNECTIONS_NOT_FOUND"])) throw error
+            unresolved.add(name)
+            return undefined
+          })
           for (const key of [client?.key, server]) {
             if (!key) continue
             live.add(JSON.stringify([name, key]))
@@ -628,7 +634,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         }
         for (const row of refs) {
           const { name, key } = v.parse(v.object({ name: identifier, key: identifier }), row)
-          if (live.has(JSON.stringify([name, key]))) continue
+          if (live.has(JSON.stringify([name, key])) || (unresolved.has(name) && key.startsWith("connections-server/"))) continue
           await db.run(sql`DELETE FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name = ${name} AND key = ${key} AND key IN (SELECT key FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name = ${target}) AND NOT EXISTS (SELECT 1 FROM ${leaseTable} WHERE ${scope}name = ${name})`)
         }
       },
