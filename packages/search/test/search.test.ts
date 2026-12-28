@@ -55,10 +55,10 @@ async function sqliteHarness(): Promise<Harness> {
       return await db.select({ id: sqliteDrops.id, score: match.score, snippet: match.snippet }).from(sqliteDrops).innerJoin(match, eq(match.id, sqliteDrops.id)).where(eq(sqliteDrops.owner, owner)).orderBy(desc(match.score)).limit(20)
     },
     batch: async statements => await db.batch(statements as [never]),
-    async explain(statement) {
+    async explain(statement, verbose) {
       const query = (statement as { toSQL: () => { sql: string, params: unknown[] } }).toSQL()
-      const result = await client.execute({ sql: `EXPLAIN QUERY PLAN ${query.sql}`, args: query.params as string[] })
-      return result.rows.map(row => String(row.detail)).join("\n")
+      const result = await client.execute({ sql: `EXPLAIN${verbose ? "" : " QUERY PLAN"} ${query.sql}`, args: query.params as string[] })
+      return result.rows.map(row => String(verbose ? row.opcode : row.detail)).join("\n")
     },
   }
 }
@@ -299,6 +299,14 @@ describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgr
     const [mail] = (await testSearch("drops", "example"))[1]!
     expect(snippetParts(mail!.snippet).filter(part => part.match).map(part => part.text)).toEqual(["example"])
     expect(snippetParts(mail!.snippet).map(part => part.text).join("")).toContain("ada@example.com")
+  })
+
+  it.runIf(name === "SQLite")("filters matching ids without loading the FTS5 text", async () => {
+    const match = useSearch("drops").match("block")
+    const query = (harness.db as ReturnType<typeof drizzle>).select({ id: match.id }).from(match)
+    const plan = await harness.explain(query, true)
+    expect(plan).toContain("VFilter")
+    expect(plan).not.toContain("VColumn")
   })
 
   it.runIf(name === "Postgres")("builds the snippet only for the rows that the query returns", async () => {
