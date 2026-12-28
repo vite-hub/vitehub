@@ -56,6 +56,18 @@ it("waits for confirmation and only releases the order after a terminal failure"
   expect(onPaid).not.toHaveBeenCalled()
 })
 
+it("verifies standard Polar webhooks with the decoded key only", async () => {
+  const { runtime, current, onPaid } = await shop()
+  const secret = `whsec_${btoa("polar_secret")}`
+  vi.stubEnv("POLAR_WEBHOOK_SECRET", secret)
+  expect((await runtime.fetch(notification("order.paid", 0, secret))).status).toBe(400)
+  current(paid)
+  expect((await runtime.fetch(notification())).status).toBe(200)
+  expect(onPaid).toHaveBeenCalledOnce()
+  vi.stubEnv("POLAR_WEBHOOK_SECRET", "whsec_invalid!")
+  expect((await runtime.fetch(notification("order.paid", 0, "whsec_invalid!"))).status).toBe(400)
+})
+
 it("rejects stale and forged notifications before fetching the Polar order", async () => {
   const { runtime, fetcher } = await shop()
   expect((await runtime.fetch(notification("order.paid", 301))).status).toBe(400)
