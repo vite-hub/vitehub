@@ -93,3 +93,16 @@ it.each([301, 302, 303, 307, 308] as const)("follows an OAuth POST redirect only
   expect(response.status).toBe(status <= 303 ? 200 : status)
   expect(methods).toEqual(status <= 303 ? ["POST", "GET"] : ["POST"])
 })
+
+it("preserves MCP read transport failures", async () => {
+  const { calls, client } = await setup(() => { throw new TypeError("Connection closed") })
+  const body = JSON.stringify({ jsonrpc: "2.0", method: "tools/list", id: 1 })
+  await expect(client.fetch(mcp, { body, method: "POST" })).rejects.toThrow("Connection closed")
+  expect(calls()).toBe(1)
+})
+
+it("preserves cancellation before an MCP write starts", async () => {
+  const { calls, client } = await setup(() => Response.json({}))
+  await expect(client.fetch(mcp, { ...write, signal: AbortSignal.abort() })).rejects.toMatchObject({ name: "AbortError" })
+  expect(calls()).toBe(0)
+})

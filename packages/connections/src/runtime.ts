@@ -812,7 +812,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         }
         let response = await call(token)
         if (await credentialExpired(context.definition, response)) {
-          if (providerRequest.write && !(isMcpEndpoint(provider.mcp, providerRequest.url) && isMcpRead(providerRequest.method, providerRequest.body))) {
+          if (providerRequest.write) {
             try {
               await refresh(context.name, context.definition, token.accessToken, true)
             }
@@ -910,6 +910,9 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       }
       await (await getStore()).approvals.create(approval)
       throw connectionsErrorDiagnostics.CONNECTIONS_APPROVAL_REQUIRED({ action: providerRequest.action, approval: approval.id, connection: context.name })
+    }
+    if (isMcpEndpoint(context.definition.provider.mcp, providerRequest.url) && isMcpRead(providerRequest.method, providerRequest.body)) {
+      return await send(context, { ...providerRequest, write: false }, init)
     }
     if (!providerRequest.write || context.approved) return await send(context, providerRequest, init)
     const providerExecution = { dispatched: false, rejected: false }
