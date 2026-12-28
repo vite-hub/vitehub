@@ -307,6 +307,7 @@ describe.each([["SQLite", sqliteHarness], ["D1", d1Harness], ["Postgres", postgr
     const plan = await harness.explain(query, true)
     expect(plan).toContain("VFilter")
     expect(plan).not.toContain("VColumn")
+    expect(await harness.explain(query)).toContain("SEARCH vitehub_search_rows USING INTEGER PRIMARY KEY (rowid=?)")
   })
 
   it.runIf(name === "Postgres")("builds the snippet only for the rows that the query returns", async () => {

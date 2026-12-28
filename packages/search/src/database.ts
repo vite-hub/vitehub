@@ -175,8 +175,8 @@ function sqliteMatch(db: SqliteDatabase, index: string, words: readonly TextWord
     snippet: sql<string>`snippet(${entries}, -1, ${MATCH_START}, ${MATCH_END}, '…', 24)`.as("snippet"),
   })
     .from(entries)
-    .innerJoin(rows, eq(rows.row, entries.rowid))
-    .where(and(sql`${entries} match ${sqliteMatchExpression(words)}`, eq(rows.idx, index)))
+    .crossJoin(rows)
+    .where(and(eq(rows.row, entries.rowid), sql`${entries} match ${sqliteMatchExpression(words)}`, eq(rows.idx, index)))
     .as(alias)
 }
 
