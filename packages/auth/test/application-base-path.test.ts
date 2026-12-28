@@ -1,6 +1,7 @@
 import { memoryAdapter } from "better-auth/adapters/memory"
-import { mergeConfig } from "vite"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { nitro } from "nitro/vite"
+import { mergeConfig, resolveConfig } from "vite"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { defineAuth } from "../src/index.ts"
 import hubAuthNuxt from "../src/nuxt.ts"
@@ -148,6 +149,32 @@ describe("Auth below an application base path", () => {
 
     expect(config.define).toEqual({ __VITEHUB_AUTH_DEV__: "false", __VITEHUB_AUTH_APP_BASE_URL__: JSON.stringify("/app") })
     expect(nitro?.replace).toEqual({ __VITEHUB_AUTH_DEV__: "false", __VITEHUB_AUTH_APP_BASE_URL__: JSON.stringify("/app") })
+  })
+
+  it("guards root routes when Nitro overrides the Vite asset base", async () => {
+    const root = await tempDir("vitehub-auth-override-")
+    await writeAuthFile(root, ["  database: 'memory',", "  access: { routes: ['/private/**'] },"])
+    const auth = hubAuth()
+    let serverBase: () => unknown = () => undefined
+    const config = await resolveConfig({
+      root,
+      base: "/assets/",
+      configFile: false,
+      plugins: [auth, nitro({
+        baseURL: "/",
+        modules: [instance => {
+          serverBase = () => instance.options.replace.__VITEHUB_AUTH_APP_BASE_URL__
+          onTestFinished(() => instance.close())
+        }],
+      })],
+    }, "build")
+
+    expect(config.environments.client.define?.__VITEHUB_AUTH_APP_BASE_URL__).toBe(JSON.stringify("/"))
+    expect(serverBase()).toBe(JSON.stringify("/"))
+    vi.stubGlobal("__VITEHUB_AUTH_APP_BASE_URL__", JSON.parse(String(serverBase())))
+    const definition = defineFixedAuth({ access: { routes: ["/private/**"] }, appName: "ViteHub", secret })
+    const access = createAuthAccessHandler([{ route: "/private/**" }], definition)
+    expect((await access(new Request("https://example.com/private/page")))?.status).toBe(401)
   })
 
   it("reads NITRO_APP_BASE_URL before the Vite base, and nitro.baseURL before both", async () => {

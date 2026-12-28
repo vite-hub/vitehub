@@ -97,6 +97,7 @@ export interface AuthDatabaseContribution {
 
 export type AuthVitePlugin = Plugin & {
   api: AuthVitePluginAPI
+  nitro: { name: string, setup(nitro: { options: { baseURL: string, replace: Record<string, unknown> } }): void }
   vitehub: ViteHubInspectionPluginMetadata & ViteHubCliPluginMetadata & {
     databaseTablesOnly: true
     databases: (context: AuthDatabaseContributionContext) => Promise<AuthDatabaseContribution[]>
@@ -468,6 +469,8 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
   let serverDirs: string[] | undefined
   let nuxtDiscovery: ReturnType<typeof resolveNuxtAuthDiscovery> | undefined
   let serverEnv = false
+  let useNitroBase = false
+  let resolvedBase: string | undefined
 
   function readViteAuthConfig(config: Pick<UserConfig, "root"> & { [VITEHUB_PROJECT_ROOT]?: string }) {
     const root = resolve(config.root ?? process.cwd())
@@ -498,6 +501,14 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
   return {
     name: AUTH_VITE_PLUGIN_NAME,
     enforce: "pre",
+    nitro: {
+      name: AUTH_VITE_PLUGIN_NAME,
+      setup({ options }) {
+        if (!useNitroBase) return
+        resolvedBase = JSON.stringify(options.baseURL)
+        options.replace[authApplicationBaseURLName] = resolvedBase
+      },
+    },
     api: {
       deploymentEnv: () => authDeploymentEnv(runtimeConfig),
       getConfig: () => runtimeConfig,
@@ -570,6 +581,8 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       }
       const dev = env?.command === "serve"
       const appBase: unknown = Reflect.get(config, VITEHUB_APP_BASE_URL)
+      resolvedBase = undefined
+      useNitroBase = Boolean(authConfig) && typeof appBase !== "string"
       const viteBase = typeof appBase === "string" ? appBase : config.base
       const nitro = mergeNitroAuthHandler("nitro" in config ? config.nitro : undefined, authConfig, dev, viteBase)
       const hasNitroHandlers = Boolean(authConfig && (authConfig.route !== false || authConfig.access.routes.length > 0))
@@ -630,10 +643,10 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       server.watcher.on("unlink", onAbilitiesFile)
     },
     configEnvironment(name, config) {
-      if (!isServerEnvironment(name, config)) {
-        return
-      }
+      const define = resolvedBase ? { [authApplicationBaseURLName]: resolvedBase } : undefined
+      if (!isServerEnvironment(name, config)) return define ? { define } : undefined
       return {
+        ...(define ? { define } : {}),
         resolve: { noExternal: mergeNoExternal(config.resolve?.noExternal) },
       }
     },
