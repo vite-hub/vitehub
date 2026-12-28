@@ -232,7 +232,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         sql`CREATE TABLE IF NOT EXISTS ${leaseTable} (${ownerDefinition}name TEXT NOT NULL, owner TEXT NOT NULL, revision TEXT NOT NULL, expires_at ${integer} NOT NULL, PRIMARY KEY (${ownerColumn}name))`,
         sql`CREATE INDEX IF NOT EXISTS ${table("authorizations_expires_at")} ON ${authorizationTable} (${ownerColumn}expires_at)`,
         sql`CREATE INDEX IF NOT EXISTS ${table("authorizations_pending")} ON ${authorizationTable} (${ownerColumn}name, actor, redirect_uri, expires_at)`,
-        ...(owner === undefined ? [] : [sql`CREATE INDEX IF NOT EXISTS ${table("approvals_sequence")} ON ${approvalTable} (owner_id, sequence)`]),
+        ...(owner === undefined || db.postgres ? [] : [sql`CREATE INDEX IF NOT EXISTS ${table("approvals_sequence")} ON ${approvalTable} (owner_id, sequence)`]),
         sql`CREATE INDEX IF NOT EXISTS ${table("approvals_status")} ON ${approvalTable} (${ownerColumn}status, sequence)`,
         sql`CREATE INDEX IF NOT EXISTS ${table("approvals_status_name")} ON ${approvalTable} (${ownerColumn}status, name, sequence)`,
         sql`CREATE INDEX IF NOT EXISTS ${table("approvals_name")} ON ${approvalTable} (${ownerColumn}name, sequence)`,
