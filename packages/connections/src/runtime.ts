@@ -14,7 +14,7 @@ import { registerChatGPTCredentialUse } from "./internal/agent-credential.ts"
 import type { UseChatGPTCredential } from "./internal/agent-credential.ts"
 import { createRequestScheduler } from "./requests.ts"
 import { providerAccount } from "./account.ts"
-import { createConnectionTransport, isMcpEndpoint, isMcpRead, legacyToolMatcher } from "./transport.ts"
+import { createConnectionTransport, isMcpEndpoint, isMcpRead, legacyToolMatcher, mcpToolName } from "./transport.ts"
 import type { StartProviderAttempt } from "./transport.ts"
 import { isApiKeyProvider } from "./api-key.ts"
 import { isBlueskyProvider } from "./bluesky.ts"
@@ -49,7 +49,7 @@ import {
   verifyMutationRevision,
 } from "./internal/runtime-helpers.ts"
 import type { ConnectionModule, OAuthClient, StoredToken } from "./internal/runtime-helpers.ts"
-import { CONNECTION_NAME_MAX_LENGTH, isConnectionReadMethod } from "./types.ts"
+import { CONNECTION_NAME_MAX_LENGTH, isConnectionReadMethod, TOOL_APPROVAL_TTL_MS } from "./types.ts"
 import { approvalTool, callerActor, callerInheritedActors, checkToolDeadline, decide, decisionActor, envActor, mcpAccess } from "./policy.ts"
 import { connectionActions, prepareConnectionMethod } from "./catalog.ts"
 import { checkResponse, dispatch } from "./internal/provider-request.ts"
@@ -1527,6 +1527,9 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       }
       let result: unknown
       if (stored.kind === "fetch") {
+        if (Date.parse(decidedAt) >= approval.createdAt.getTime() + TOOL_APPROVAL_TTL_MS && isMcpEndpoint(loaded.provider.mcp, stored.url) && mcpToolName(stored.method, stored.body) !== undefined) {
+          throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "tool" })
+        }
         const { body, headers, method, redirect } = stored
         const response = await callFetch(context, stored.url, { body, headers, method, redirect, signal })
         result = stored.tool ? context.approvedTool?.result : response && { status: response.status }
