@@ -64,7 +64,7 @@ import { diagnosedWait, recheckDiagnosis } from "./ci-diagnosis.ts";
 import { hasFailedActions, rerunFailedActions } from "./ci-recovery.ts";
 import { createBabysitterStatusRecovery, isWorkerBlocker } from "./status-recovery.ts";
 import { providerSessionDecision, workspaceDecision, type PullRequestWorkspaceEntry, type PullRequestWorkspaces } from "./pr-workspaces.ts";
-import { bootstrapRepositoriesWithLimit, type BabysitterRepositories } from "./repositories.ts";
+import { bootstrapRepositoriesWithLimit, hasRepository, type BabysitterRepositories } from "./repositories.ts";
 import { createBabysitterCheckRuns } from "./check-run.ts";
 import { errorCauses, isAbortError, isTransientNetworkError, retryTransient } from "./transient.ts";
 import { babysitterQueueHealth, type BabysitterSchedulerHealth } from "./queue-health.ts";
@@ -328,7 +328,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   const mainRepairIntervalMs = 10 * 60_000;
   const mainRepairRunning = new Set<string>();
   const mainRepairKey = (repository: string) => `main-repair-next:${repository.toLowerCase()}`;
-  const mainRepairWatches = (repository: string) => repositorySource.known().includes(repository.toLowerCase())
+  const mainRepairWatches = (repository: string) => hasRepository(repositorySource.known(), repository.toLowerCase())
     && (!mainRepairRepositories || mainRepairRepositories.includes(repository.toLowerCase()));
   async function checkMainRepairs(repositories: readonly string[], track: ProcessReconcilerRunContext["track"], signal: AbortSignal) {
     if (!mainRepair || !mainRepairPrefix) return;
@@ -359,7 +359,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     options: presetOptions.counterparts,
     host: verifiedHostIdentity,
     mainRepairPrefix,
-    served: repository => repositorySource.known().includes(repository.toLowerCase()),
+    served: repository => hasRepository(repositorySource.known(), repository.toLowerCase()),
     github: repairGitHub,
     writers: (repository, reviews, signal) => verifiedWriters({ repository, reviews }, signal),
     store: pullRequestInbox, now: () => pullRequestInbox.now(), event: schedulerEvent,
@@ -1326,7 +1326,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     let waiting = createCheckWait(observed, waitPolicy);
     if (wait?.kind === "external") {
       await pullRequestInbox.setMeta(`review-assessment:${observed.repository}#${observed.number}`, null);
-      const allowedWake = wait.wake && repositorySource.known().includes(wait.wake.repository.toLowerCase()) ? wait.wake : undefined;
+      const allowedWake = wait.wake && hasRepository(repositorySource.known(), wait.wake.repository.toLowerCase()) ? wait.wake : undefined;
       waiting = { ...waiting, kind: "external", reason: wait.reason, ...(allowedWake ? { wake: allowedWake } : {}) };
       try {
         const pinned = wait.requiresHuman && observed.pr ? { ...observed, pr: { ...observed.pr, head: { ...observed.pr.head, sha: head } } } : observed;
@@ -1545,7 +1545,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         return { ...wait, diagnosis: mergeReviewEvidenceKey(observed, waitPolicy) };
       return { ...wait, retryAt };
     }
-    if (!repositorySource.known().includes(wake.repository.toLowerCase())) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_WAKE_REPOSITORY_UNKNOWN();
+    if (!hasRepository(repositorySource.known(), wake.repository.toLowerCase())) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_WAKE_REPOSITORY_UNKNOWN();
     const evidence = await dependencyEvidence(wake);
     await pullRequestInbox.setMeta(`dependency:${observed.repository}#${observed.number}`, evidence);
     const otherPullRequest = wake.kind === "pull-request"
