@@ -1184,14 +1184,20 @@ export class PullRequestInbox {
           (SELECT COUNT(*) FROM ${t.pullRequests} c WHERE c.scope=p.scope AND c.repository=p.repository AND c.state='open' AND c.base_ref=p.head_ref) DESC,
           ${this.queueAge.sql}, p.number, p.repository`, [this.scope, ...repositories.args, now, now,
         ...mainRepair === undefined ? [] : [mainRepair.length, mainRepair], ...this.priorityLabels, ...this.queueAge.args])
+      const parents = new Map<string, PullRequestInboxRow[]>()
       for (const candidate of candidates) {
         options.signal?.throwIfAborted()
         if (claims.length >= limit) break
         const repository = stringValue(candidate.repository), number = Number(candidate.number)
         if (options.skipCandidate?.({ repository, number, generation: Number(candidate.generation), revision: Number(candidate.revision) })) continue
-        if (!this.claimStackChildren && candidate.base_ref !== null && candidate.base_ref !== undefined && (await tx.execute(`SELECT 1 FROM ${t.pullRequests}
-          WHERE scope=? AND repository=? AND number<>? AND state='open' AND head_ref=?
-            AND head_repo = ? COLLATE NOCASE LIMIT 1`, [this.scope, repository, number, candidate.base_ref, candidate.base_repository])).length) continue
+        if (!this.claimStackChildren && candidate.base_ref != null) {
+          const key = JSON.stringify([repository, candidate.base_ref, candidate.base_repository])
+          const matches = parents.get(key) ?? await tx.execute(`SELECT number FROM ${t.pullRequests}
+            WHERE scope=? AND repository=? AND state='open' AND head_ref=?
+              AND head_repo = ? COLLATE NOCASE LIMIT 2`, [this.scope, repository, candidate.base_ref, candidate.base_repository])
+          parents.set(key, matches)
+          if (matches.some(parent => Number(parent.number) !== number)) continue
+        }
         const s = await this.getRowIn(tx, candidate)
         options.signal?.throwIfAborted()
         if (!s) continue
