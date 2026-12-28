@@ -45,6 +45,7 @@ export function createCommentText() {
 
   interface QuoteMatch {
     ambiguous: boolean
+    weak?: boolean
     context: "whole-side" | "local" | undefined
     start: number
     end: number
@@ -87,7 +88,8 @@ export function createCommentText() {
       if (/[\p{L}\p{N}]/u.test(shared)) return best
     }
     const needed = Math.min(minimumContext, anchor.prefix.length + anchor.suffix.length)
-    return needed && best.score >= needed ? best : undefined
+    if (needed && best.score >= needed) return best
+    if (!best.ambiguous && (!anchor.prefix || !anchor.suffix)) return { ...best, weak: true }
   }
 
   function similarQuote(before: string, after: string) {
@@ -113,10 +115,11 @@ export function createCommentText() {
         const candidate = text.slice(start, end)
         if (!similarQuote(exact, candidate)) continue
         const offset = candidate.indexOf(exact)
+        const ambiguous = offset >= 0 && candidate.lastIndexOf(exact) !== offset
         if (match) return { ...match, ambiguous: true }
         const from = offset < 0 ? start : start + offset
         const to = offset < 0 ? end : from + exact.length
-        match = { start: from, end: to, score: prefix.length + suffix.length, ambiguous: false, context: "whole-side" }
+        match = { start: from, end: to, score: prefix.length + suffix.length, ambiguous, context: "whole-side" }
       }
     }
     return match
@@ -245,7 +248,7 @@ export function createCommentText() {
     const range = element.ownerDocument.createRange()
     range.setStart(from.node, from.offset)
     range.setEnd(to.node, to.offset)
-    return { result: { range, score: match.score, ambiguous: match.ambiguous }, context: match.context }
+    return { result: { range, score: match.score, ambiguous: match.ambiguous }, context: match.context, weak: match.weak }
   }
 
   /**
@@ -274,12 +277,12 @@ export function createCommentText() {
 
       const edited = search(scope, anchor, options, true)
       if (edited) return edited.result
-      if (!fallback) return exact?.result
+      if (!fallback) return exact?.weak ? undefined : exact?.result
       if (exact?.result.ambiguous) return undefined
       if (contextLength && (!prefix || !suffix)) {
-        const local = element ? search(element, anchor, options)?.result : undefined
-        if (exact && exact.result.score >= minimumContext && exact.result.score > (local?.score ?? 0)) return exact.result
-        return local
+        const local = element ? search(element, anchor, options) : undefined
+        if (exact && exact.result.score > (local?.result.score ?? 0)) return exact.result.score >= minimumContext ? exact.result : undefined
+        return local?.weak ? undefined : local?.result
       }
 
       if (!exact?.context) return undefined

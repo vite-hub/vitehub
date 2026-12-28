@@ -128,6 +128,17 @@ describe("text locator", () => {
       expect([match?.range.endContainer.nodeValue, match?.range.endOffset]).toEqual(["cd", 1])
     })
 
+    it("detaches when a weak moved match outranks the local occurrence", () => {
+      document.body.innerHTML = "<p>Available tomorrow.</p><p>Available in Paris.</p>"
+      const anchor = { exact: "Available", prefix: "", suffix: " in Madrid." }
+      expect(current.locate(document.body.firstElementChild, anchor, { rendered: true, fallback: document.body })).toBeUndefined()
+    })
+
+    it("reports a duplicated quote inside an edited passage as ambiguous", () => {
+      const anchor = { exact: "very", prefix: "This is ", suffix: " easy." }
+      expect(resolve("This is very very easy.", anchor, { rendered: true })?.ambiguous).toBe(true)
+    })
+
     it("reports a quote that fits twice as ambiguous, and picks by context", () => {
       const html = "<p>go on</p><p>go off</p>"
       expect(resolve(html, { exact: "go", suffix: " o" })?.ambiguous).toBe(true)
