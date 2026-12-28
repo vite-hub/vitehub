@@ -89,7 +89,7 @@ export function createCommentText() {
     }
     const needed = Math.min(minimumContext, anchor.prefix.length + anchor.suffix.length)
     if (needed && best.score >= needed) return best
-    if (!best.ambiguous && (!anchor.prefix || !anchor.suffix)) return { ...best, weak: true }
+    if (needed && (!anchor.prefix || !anchor.suffix)) return { ...best, weak: true }
   }
 
   function similarQuote(before: string, after: string) {
@@ -109,6 +109,18 @@ export function createCommentText() {
     let match: QuoteMatch | undefined
     for (let at = text.indexOf(prefix); at !== -1; at = text.indexOf(prefix, at + 1)) {
       const start = at + prefix.length
+      if (text.startsWith(exact, start)) {
+        const end = start + exact.length
+        let next = end
+        while (next < text.length) {
+          while (next < text.length && /\s/u.test(text[next]!)) next++
+          if (!text.startsWith(exact, next)) break
+          next += exact.length
+          if (text.startsWith(suffix, next)) {
+            return { start, end, score: prefix.length + suffix.length, ambiguous: true, context: "whole-side" }
+          }
+        }
+      }
       const window = text.slice(start + shortest, start + longest + suffix.length)
       for (let tail = window.indexOf(suffix); tail !== -1; tail = window.indexOf(suffix, tail + 1)) {
         const end = start + shortest + tail
@@ -278,7 +290,7 @@ export function createCommentText() {
       const edited = search(scope, anchor, options, true)
       if (edited) return edited.result
       if (!fallback) return exact?.weak ? undefined : exact?.result
-      if (exact?.result.ambiguous) return undefined
+      if (exact?.result.ambiguous && !exact.weak) return undefined
       if (contextLength && (!prefix || !suffix)) {
         const local = element ? search(element, anchor, options) : undefined
         if (exact && exact.result.score > (local?.result.score ?? 0)) return exact.result.score >= minimumContext ? exact.result : undefined

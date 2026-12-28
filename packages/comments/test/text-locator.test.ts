@@ -134,9 +134,17 @@ describe("text locator", () => {
       expect(current.locate(document.body.firstElementChild, anchor, { rendered: true, fallback: document.body })).toBeUndefined()
     })
 
-    it("reports a duplicated quote inside an edited passage as ambiguous", () => {
-      const anchor = { exact: "very", prefix: "This is ", suffix: " easy." }
-      expect(resolve("This is very very easy.", anchor, { rendered: true })?.ambiguous).toBe(true)
+    it("detaches when two moved occurrences tie above the local score on punctuation", () => {
+      document.body.innerHTML = "<p>Available tomorrow.</p><p>Available: Paris.</p><p>Available: Bilbao.</p>"
+      const anchor = { exact: "Available", prefix: "", suffix: ": Madrid." }
+      expect(current.locate(document.body.firstElementChild, anchor, { rendered: true, fallback: document.body })).toBeUndefined()
+    })
+
+    it.each([false, true])("reports duplicated words as ambiguous (rendered %s)", (rendered) => {
+      for (const exact of ["very", "really"]) {
+        const anchor = { exact, prefix: "This is ", suffix: " easy." }
+        expect(resolve(`This is ${exact} ${exact} easy.`, anchor, { rendered })?.ambiguous).toBe(true)
+      }
     })
 
     it("reports a quote that fits twice as ambiguous, and picks by context", () => {
