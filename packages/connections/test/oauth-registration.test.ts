@@ -95,6 +95,7 @@ describe("client registration", () => {
     await connect(runtime, "first")
     await connect(runtime, "second")
     await connect(open("two"), "first")
+    await client.execute("DELETE FROM vitehub_connection_oauth_refs WHERE namespace = 'connections:one'")
     const keys = async () => (await client.execute("SELECT key FROM vitehub_env_secrets WHERE namespace = 'connections:one' ORDER BY key")).rows.map(row => String(row.key).split("/")[0])
     expect(await keys()).toEqual(["connection", "connection", "connections-client", "connections-server"])
     expect(await open("one").forget({ actor, name: "first" })).toEqual({ confirmed: true })
@@ -107,6 +108,24 @@ describe("client registration", () => {
     await expect(runtime.complete({ actor, code: "code-2", state: pending.state })).rejects.toBeDefined()
     await connect(runtime, "second")
     expect(await keys()).toEqual(["connection", "connections-client", "connections-server"])
+  })
+
+  it("restores shared client references from pending sign-ins and tokens after an upgrade", async () => {
+    const { store, client } = openSqliteStore()
+    const server = authorizationServer({ secretTtl: 3600 })
+    const definition = defineConnection({ provider: { id: "portal", mcp: "https://acme.example.com/mcp" }, scopes: [] })
+    const runtime = createConnectionsRuntime({ definitions: { first: definition, second: definition }, fetch: server.fetch, store })
+    const actor = "user:owner"
+    const pending = await runtime.authorize({ actor, name: "first", redirectUri: REDIRECT })
+    await client.execute("DELETE FROM vitehub_connection_oauth_refs")
+    await connect(runtime, "second")
+    await runtime.forget({ actor, name: "second" })
+    await runtime.complete({ actor, code: "code-1", state: pending.state })
+    expect(server.tokenRequests.at(-1)?.get("client_secret")).toBe("acme.example.com-client-1-secret")
+    await client.execute("DELETE FROM vitehub_connection_oauth_refs")
+    await runtime.revoke({ actor, name: "first" })
+    await runtime.forget({ actor, name: "first" })
+    expect((await client.execute("SELECT key FROM vitehub_env_secrets")).rows).toEqual([])
   })
 
   it("forgets an unfinished registration without reporting a remote revocation", async () => {

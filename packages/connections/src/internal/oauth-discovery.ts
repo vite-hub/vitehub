@@ -155,9 +155,13 @@ const storedServerSchema = v.object({
   tokenEndpoint: safeEndpoint,
 })
 
+export async function authorizationServerKey(mcp: string, expected?: string) {
+  return `connections-server/${await codeChallenge(JSON.stringify([mcp, expected]))}`
+}
+
 /** Keep discovery stable across workers, including the callback, refresh and revocation. */
 export async function authorizationServerFor(mcp: string, request: typeof fetch, connection: string, store: ConnectionStore, expected?: string): Promise<AuthorizationServer> {
-  const key = `connections-server/${await codeChallenge(JSON.stringify([mcp, expected]))}`
+  const key = await authorizationServerKey(mcp, expected)
   await store.removal?.retain(connection, key)
   const { secrets } = store
   const current = await secrets.read(key)

@@ -25,7 +25,7 @@ import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { isConnectionDefinition, isConnectionInstances } from "./definition.ts"
 import { codeChallenge, randomToken } from "./internal/oauth-crypto.ts"
 import { lookupConnectedUse } from "./internal/store-fast-path.ts"
-import { authorizationServerFor, clientRegistrations } from "./internal/oauth-discovery.ts"
+import { authorizationServerFor, authorizationServerKey, clientRegistrations } from "./internal/oauth-discovery.ts"
 import type { AuthorizationServer } from "./internal/oauth-discovery.ts"
 import {
   apiKeyVerificationSchema,
@@ -1288,6 +1288,15 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
 
     try {
+      await removal?.restoreClients(async (name) => {
+        const connection = await definition(name).catch((error: unknown) => {
+          if (isConnectionError(error, ["CONNECTIONS_NOT_FOUND"])) return undefined
+          throw error
+        })
+        const provider = connection?.provider
+        if (!provider || isApiKeyProvider(provider) || isFederatedProvider(provider) || isBlueskyProvider(provider) || isChatGPTProvider(provider) || !provider.mcp) return
+        return await authorizationServerKey(provider.mcp, provider.issuer)
+      })
       const stored = await connections.secrets.inspect(key)
       let revision: string | null = null
       if (stored) {
@@ -1302,6 +1311,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
             // Unparseable stored token still allows deleting the local connection record.
           }
           if (token) {
+            if (token.client) await connections.removal?.retain(input.name, token.client.key)
             try {
               await revokeProvider(token)
             }
