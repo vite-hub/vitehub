@@ -41,6 +41,27 @@ async function mixed(inbox: PullRequestInbox) {
   await inbox.seed(second, closed(3))
 }
 
+it('checks a shared base once per claim transaction and rechecks after the parent closes', async () => {
+  const { inbox, statements } = await recorded(() => 1_000_000)
+  await inbox.seed(first, pr(1, { head: { sha: 'head-1', ref: 'main', repo: { full_name: first } } }))
+  for (let number = 2; number <= 21; number++) await inbox.seed(first, pr(number))
+  await inbox.seed(first, pr(22, { base: { ref: 'main', repo: { full_name: second } } }))
+  await inbox.seed(second, pr(23))
+  statements.length = 0
+  expect((await inbox.claim(25)).map(c => c.snapshot.number)).toEqual([1, 22, 23])
+  expect(statements.filter(([sql]) => sql.includes('head_repo = ?'))).toHaveLength(3)
+  await inbox.seed(first, closed(1))
+  expect(await inbox.claim(25)).toHaveLength(20)
+  await inbox.close()
+})
+
+it('does not claim either PR when both match their own base and each other', async () => {
+  const { inbox } = await recorded(() => 1_000_000)
+  for (const number of [1, 2]) await inbox.seed(first, pr(number, { head: { sha: 'head-' + number, ref: 'main', repo: { full_name: first } } }))
+  expect(await inbox.claim(2)).toEqual([])
+  await inbox.close()
+})
+
 it('skips parent lookups in both summaries when stack children can be claimed', async () => {
   const { inbox, storage, statements } = await recorded(() => 1_000_000)
   const independent = new PullRequestInbox({ storage, repositories: [first, second], claimStackChildren: true })
