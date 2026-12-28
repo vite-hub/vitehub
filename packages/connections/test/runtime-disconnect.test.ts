@@ -107,3 +107,39 @@ it.each([false, true])("checks atomic removal before disconnecting (batch presen
   expect(await store.secrets.read("connection/mail")).toEqual(token)
   expect(await store.state.get("mail")).toEqual(state)
 })
+
+it("leaves a replacement credential alone when a disconnect resumes", async () => {
+  const { runtime, store, now, provider } = await connectMail()
+  const input = { actor: "user:owner", name: "mail" }
+  await runtime.forget(input)
+  const removal = store.removal!
+  const reconcile = removal.reconcile
+  let calls = 0
+  removal.reconcile = async (...args) => {
+    removal.reconcile = reconcile
+    const result = await reconcile(...args)
+    now.value += 61_000
+    await runtime.forget(input)
+    await connectMail(undefined, {}, store)
+    calls = provider.calls.length
+    return result
+  }
+  await expect(runtime.forget(input)).rejects.toBeDefined()
+  expect(provider.calls).toHaveLength(calls)
+  expect(await store.secrets.inspect("connection/mail")).toBeDefined()
+})
+
+it("recovers a finished retry after marker and status writes fail", async () => {
+  const { runtime, store, now } = await connectMail()
+  const input = { actor: "user:owner", name: "mail" }
+  await runtime.revoke(input)
+  const replace = store.bridge.replace
+  const put = store.state.putForToken
+  store.bridge.replace = async () => { throw new Error("Marker unavailable") }
+  store.state.putForToken = async () => { throw new Error("State unavailable") }
+  await expect(runtime.forget(input)).rejects.toBeDefined()
+  store.bridge.replace = replace
+  store.state.putForToken = put
+  now.value += 61_000
+  expect(await runtime.forget(input)).toEqual({ confirmed: false })
+})

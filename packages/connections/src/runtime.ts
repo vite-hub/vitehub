@@ -1197,9 +1197,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
   }
 
-  function unresolvedMutation(name: string) {
-    return connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name, problem: "mutation" })
-  }
+  const unresolvedMutation = (name: string) => connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name, problem: "mutation" })
 
   async function claimMutationLease(name: string, prefix = ""): Promise<string> {
     const connections = await getStore()
@@ -1300,6 +1298,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       if (stored) {
         revision = await connections.bridge.use(envContext(connections, input.name, "use", actor), key, action, async (secret, metadata) => {
           if (!metadata?.revision) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "bridge-revision" })
+          await connections.removal?.assertLease?.(input.name, owner, metadata.revision)
           leasedRevision = metadata.revision
           let token: StoredToken | undefined
           try {

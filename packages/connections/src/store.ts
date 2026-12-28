@@ -84,6 +84,7 @@ export interface ConnectionStore {
     retain: (name: string, key: string) => Promise<void>
     authorizationName: (state: string) => Promise<string | undefined>
     reconcile: (target: string, now: number, serverKey: (name: string) => Promise<string | undefined>) => Promise<{ preserveDiscovery: boolean }>
+    assertLease?: (name: string, owner: string, revision: string) => Promise<void>
     finishRevocation: (name: string, owner: string) => Promise<void>
     recoverRevocation: (name: string, now?: number) => Promise<void>
     forget: (name: string, revision: string | null, keepRevoked: boolean, preserveDiscovery: boolean, leaseOwner?: string) => Promise<void>
@@ -665,6 +666,10 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         }
         return { preserveDiscovery: unresolved.size > 0 }
       },
+      async assertLease(name, owner, revision) {
+        const [held] = await db.all(sql`SELECT 1 FROM ${leaseTable} WHERE ${scope}name = ${name} AND owner = ${owner} AND revision = ${revision}`)
+        if (!held) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
+      },
       async finishRevocation(name, owner) {
         await initialize()
         await db.run(sql`UPDATE ${leaseTable} SET owner = ${"finished:" + owner} WHERE ${scope}name = ${name} AND owner = ${owner}`)
@@ -684,13 +689,17 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         }
         if (!token?.revision || token.value !== JSON.stringify({ revoked: true })) return
         const revoked = await envStore.revisionCondition(key, token.revision)
-        await db.run(sql`DELETE FROM ${leaseTable} WHERE ${scope}name = ${name} AND owner = ${owner} AND (revision <> ${token.revision} OR (owner LIKE 'disconnect:%' AND expires_at <= ${now})) AND ${revoked}`)
+        await db.run(sql`DELETE FROM ${leaseTable} WHERE ${scope}name = ${name} AND owner = ${owner} AND (revision <> ${token.revision} OR ((owner LIKE 'disconnect:%' OR owner LIKE 'finished:disconnect:%') AND expires_at <= ${now})) AND ${revoked}`)
       },
       async forget(name, revision, keepRevoked, preserveDiscovery, leaseOwner) {
         await assertAtomicRemoval()
         await prepareReferences()
         const key = `connection/${name}`
-        const current = await envStore.revisionCondition(key, revision)
+        const matches = await envStore.revisionCondition(key, revision)
+        const held = sql`${scope}name = ${name} AND owner = ${leaseOwner ?? null}`
+        const current = leaseOwner === undefined ? matches : db.postgres
+          ? sql`EXISTS (SELECT 1 FROM removed_lease)`
+          : sql`${matches} AND EXISTS (SELECT 1 FROM ${leaseTable} WHERE ${held})`
         const owned = sql`namespace = ${namespace} AND name = ${name}`
         const revoked: ConnectionState = { name, scopes: [], status: "revoked", updatedAt: new Date().toISOString() }
         const state = keepRevoked
@@ -698,7 +707,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
           : sql`DELETE FROM ${stateTable} WHERE ${scope}name = ${name} AND ${current}`
         const requests = sql`DELETE FROM ${authorizationTable} WHERE ${scope}name = ${name} AND ${current}`
         const decisions = sql`DELETE FROM ${approvalTable} WHERE ${scope}name = ${name} AND ${current}`
-        const lease = sql`DELETE FROM ${leaseTable} WHERE ${scope}name = ${name} AND owner = ${leaseOwner ?? null} AND ${current}`
+        const lease = sql`DELETE FROM ${leaseTable} WHERE ${held} AND ${matches} RETURNING name`
         const references = sql`DELETE FROM vitehub_connection_oauth_refs WHERE ${owned} AND ${current}`
         const remove = sql`DELETE FROM vitehub_env_secrets WHERE namespace = ${namespace} AND ${current} AND (
           key = ${key} OR (
@@ -708,11 +717,13 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         )`
         const absent = await envStore.revisionCondition(key, null)
         const verified = db.postgres
-          ? await db.all(sql`WITH removed_state AS (${state}), removed_requests AS (${requests}),
-            removed_decisions AS (${decisions}), removed_refs AS (${references}), removed_lease AS (${lease}),
+          ? await db.all(sql`WITH removed_lease AS (${lease}), removed_state AS (${state}), removed_requests AS (${requests}),
+            removed_decisions AS (${decisions}), removed_refs AS (${references}),
             removed_secrets AS (${remove} RETURNING key)
-            SELECT 1 WHERE ${absent} OR EXISTS (SELECT 1 FROM removed_secrets WHERE key = ${key})`)
-          : await removeSqlite([state, requests, decisions, references, lease, remove], sql`SELECT 1 WHERE ${absent}`)
+            SELECT 1 WHERE (${current} AND ${absent}) OR EXISTS (SELECT 1 FROM removed_secrets WHERE key = ${key})`)
+          : await removeSqlite([state, requests, decisions, references, remove], leaseOwner === undefined
+              ? sql`SELECT 1 WHERE ${absent}`
+              : sql`DELETE FROM ${leaseTable} WHERE ${held} AND ${absent} RETURNING name`)
         if (!verified?.length) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
       },
     },
