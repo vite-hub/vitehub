@@ -301,7 +301,18 @@ export function createCommentText() {
       }
 
       if (!fallback) return exact?.weak ? undefined : exact?.result
-      if (exact?.result.ambiguous) return undefined
+      if (exact?.result.ambiguous) {
+        if (!rendered || !exact.weak || !element) return undefined
+        const local = search(element, anchor, options)
+        if (!local || local.result.ambiguous || local.result.score !== exact.result.score) return undefined
+        const literal = search(scope, { exact: anchor.exact, prefix: "", suffix: "" }, { skip: options.skip })
+        if (!literal) return undefined
+        const { range } = local.result
+        const other = literal.result.range
+        if (range.startContainer === other.startContainer && range.startOffset === other.startOffset
+          && range.endContainer === other.endContainer && range.endOffset === other.endOffset) return local.result
+        return undefined
+      }
       if (contextLength && (!prefix || !suffix)) {
         const local = element ? search(element, anchor, options) : undefined
         if (exact && exact.result.score > (local?.result.score ?? 0)) {
