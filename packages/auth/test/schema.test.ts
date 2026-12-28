@@ -65,7 +65,6 @@ describe("Auth tables", () => {
     expected.session!.fields = { ...expected.session!.fields, expiresAt: { ...expected.session!.fields.expiresAt!, index: true } }
     expected.verification!.fields = { ...expected.verification!.fields, expiresAt: { ...expected.verification!.fields.expiresAt!, index: true } }
     expected.oauthClient!.fields = { ...expected.oauthClient!.fields, createdAt: { ...expected.oauthClient!.fields.createdAt!, index: true } }
-    // The pinned 1.7 provider omits these optional fields from 1.8.0-beta.13.
     expected.oauthClient!.fields = {
       ...expected.oauthClient!.fields,
       idTokenSignedResponseAlg: { type: "string" },
