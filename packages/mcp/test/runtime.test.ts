@@ -324,6 +324,31 @@ describe("app MCP prompts, resources, and server info", () => {
     expect((await rpc({}, "initialize")).body.result.serverInfo).toEqual({ name: "fixture", title: "fixture", version: "1" })
   })
 
+  it("reuses the catalog identity only while relative server details match", async () => {
+    const seen: unknown[] = []
+    const icon = { src: "/icon.svg", mimeType: "image/svg+xml" }
+    const handler = createMcpHandler({
+      name: "fixture",
+      route: "/mcp",
+      tools: { add },
+      serverInfo: { icons: [icon] },
+      hooks: {
+        onRequest({ result }) {
+          seen.push(result?.serverInfo)
+        },
+      },
+    })
+    const initialize = () => handler(event({ id: 1, jsonrpc: "2.0", method: "initialize" }))
+    await initialize()
+    await initialize()
+    expect(seen[0]).toMatchObject({ icons: [{ ...icon, src: "https://app.example.com/icon.svg" }] })
+    expect(seen[1]).toBe(seen[0])
+    icon.mimeType = "image/png"
+    await initialize()
+    expect(seen[2]).toMatchObject({ icons: [{ ...icon, src: "https://app.example.com/icon.svg" }] })
+    expect(seen[2]).not.toBe(seen[1])
+  })
+
   it("lists each prompt with the fields of its input as arguments", async () => {
     const { body } = await rpc(options, "prompts/list")
     expect(body.result.prompts).toEqual([{
