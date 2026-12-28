@@ -116,7 +116,7 @@ import type {
 import { codexWorkspaceWritePolicy } from "./internal/codex-workspace-write.ts"
 import { setActiveProviderSandbox } from "./internal/active-provider-sandbox.ts"
 import { sandboxSharesHostNetwork, openProviderSandbox, providerSandboxEnvironment, startProviderSandboxRelay } from "./internal/provider-sandbox.ts"
-import { cleanupRoot, createProviderRunState, deferRuntimeCleanup, deferSessionConsume, deferWorkspaceSessionCleanup, finalizeDeferredRuntime, finishProviderRun, observeLateCleanup, providerCleanupTimeoutMs, providerPassEnvironmentKey, releaseCodexCredentialHome, removeProviderRoot, restoreGeneratedProviderFile, waitForProviderOperation } from "./internal/provider-run-cleanup.ts"
+import { cleanupRoot, createProviderRootScavenger, createProviderRunState, deferRuntimeCleanup, deferSessionConsume, deferWorkspaceSessionCleanup, finalizeDeferredRuntime, finishProviderRun, observeLateCleanup, providerCleanupTimeoutMs, providerPassEnvironmentKey, releaseCodexCredentialHome, removeProviderRoot, restoreGeneratedProviderFile, waitForProviderOperation } from "./internal/provider-run-cleanup.ts"
 import type { CodexCredentialHome, GeneratedProviderFile, ProviderResumeState, ProviderRunState } from "./internal/provider-run-cleanup.ts"
 import type { SandboxDefinition, SandboxToolchain } from "@vite-hub/sandbox"
 import { redactCredentialText } from "./internal/credential-redaction.ts"
@@ -706,7 +706,6 @@ const codexCredentialSeedMaxBytes = 65
 const codexCredentialAuthMaxBytes = 1_048_576
 const codexCredentialConfigMaxBytes = 1_048_576
 const codexCredentialNextFilePattern = /^\.(?:auth\.json|config\.toml|\.vitehub-seed\.sha256)-[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\.next$/i
-let codexCredentialScavenging = Promise.resolve()
 
 function normalizeCodexCredentials(value: unknown): string {
   const unseal = value && typeof value === "object" ? Reflect.get(value, "unseal") : undefined
@@ -934,24 +933,14 @@ async function scavengeOwnedTemporaryRoots(prefix: string, remove: (root: string
     }))
 }
 
-async function scavengeCodexCredentialHomes(): Promise<void> {
-  await scavengeOwnedTemporaryRoots(codexCredentialTemporaryPrefix, root => rm(root, { force: true, recursive: true }))
-}
-
-async function runCodexCredentialHomeScavenger(): Promise<void> {
-  const scavenging = codexCredentialScavenging.then(scavengeCodexCredentialHomes, scavengeCodexCredentialHomes)
-  codexCredentialScavenging = scavenging.then(() => undefined, () => undefined)
-  await scavenging
-}
+const runCodexCredentialHomeScavenger = createProviderRootScavenger(() =>
+  scavengeOwnedTemporaryRoots(codexCredentialTemporaryPrefix, root => rm(root, { force: true, recursive: true })),
+)
 
 const providerTemporaryPrefix = "vitehub-provider-tmp-"
-let providerTemporaryScavenging = Promise.resolve()
-
-function runProviderTemporaryRootScavenger(): Promise<void> {
-  const scavenging = providerTemporaryScavenging.then(() => scavengeOwnedTemporaryRoots(providerTemporaryPrefix, removeProviderRoot))
-  providerTemporaryScavenging = scavenging.catch(() => undefined)
-  return scavenging
-}
+const runProviderTemporaryRootScavenger = createProviderRootScavenger(() =>
+  scavengeOwnedTemporaryRoots(providerTemporaryPrefix, removeProviderRoot),
+)
 
 async function createProviderTemporaryRoot(): Promise<{ root: string, path: string }> {
   const root = await mkdtemp(join(tmpdir(), providerTemporaryPrefix))
