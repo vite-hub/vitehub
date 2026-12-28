@@ -106,3 +106,22 @@ it("preserves cancellation before an MCP write starts", async () => {
   await expect(client.fetch(mcp, { ...write, signal: AbortSignal.abort() })).rejects.toMatchObject({ name: "AbortError" })
   expect(calls()).toBe(0)
 })
+
+it("does not refresh after a redirected MCP read returns 401", async () => {
+  const test = createTestRuntime(definition)
+  await connect(test)
+  test.provider.tokenResponses.push({ body: { access_token: "access-2", expires_in: 3600 } })
+  const methods: string[] = []
+  const runtime = runtimeWith(test, {
+    definition,
+    fetch: async (input, init) => {
+      if (String(input) !== mcp) return test.provider.fetch(input, init)
+      methods.push(init?.method ?? "GET")
+      return methods.length === 1 ? Response.redirect(mcp, 303) : new Response(null, { status: 401 })
+    },
+  })
+  const body = JSON.stringify({ jsonrpc: "2.0", method: "tools/list", id: 1 })
+  expect((await runtime.client("mail", {}).fetch(mcp, { method: "POST", body })).status).toBe(401)
+  expect(methods).toEqual(["POST", "GET"])
+  expect(test.provider.tokenResponses).toHaveLength(1)
+})

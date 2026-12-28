@@ -45,7 +45,7 @@ async function toolOutcome(body: string | undefined, response: Response | undefi
   if (!isRecord(request) || (typeof request.id !== "string" && typeof request.id !== "number")) return "unknown"
   for await (const message of messages(response)) {
     if (!isRecord(message) || message.jsonrpc !== "2.0" || message.id !== request.id || "method" in message) continue
-    if ("error" in message) return isRecord(message.error) && !("result" in message) ? "failed" : "unknown"
+    if ("error" in message) return isRecord(message.error) && Number.isInteger(message.error.code) && typeof message.error.message === "string" && !("result" in message) ? "failed" : "unknown"
     const result = message.result
     if (!isRecord(result)) return "unknown"
     if (result.isError === true) return "failed"
@@ -60,7 +60,7 @@ export async function approvedFetchResult(stored: { body?: string, tool?: string
     const outcome = await toolOutcome(stored.body, response)
     if (outcome === "failed") {
       execution.rejected = true
-      throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: stored.tool, message: "The MCP tool reported an error." })
+      throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: stored.tool, problem: "tool" })
     }
     if (outcome === "unknown") throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
   }

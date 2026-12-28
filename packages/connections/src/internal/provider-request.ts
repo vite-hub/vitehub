@@ -35,7 +35,7 @@ export async function dispatch(context: DispatchContext, providerRequest: Provid
       execution.rejected = false
     }
   }
-  const writeState = providerRequest.write ? { approved: !!context.approved, redirected: false } : undefined
+  const writeState = providerRequest.write || providerRequest.method === "POST" ? { approved: !!context.approved, redirected: false } : undefined
   const response = await context.transport.send(providerRequest.url, token, {
     writeState,
     body: providerRequest.binary?.bytes ?? providerRequest.body,

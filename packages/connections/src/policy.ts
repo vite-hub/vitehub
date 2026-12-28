@@ -65,6 +65,7 @@ function accessRule(access: Readonly<Record<string, ConnectionAccessRule | Conne
 }
 
 const mcpMessage = v.object({
+  id: v.optional(v.unknown()),
   jsonrpc: v.literal("2.0"),
   method: v.string(),
   params: v.optional(v.object({ name: v.optional(v.string()), arguments: v.optional(v.record(v.string(), v.unknown())) })),
@@ -102,6 +103,7 @@ export function mcpAccess(definition: ConnectionDefinition, actor: string, inher
   const { method: action, params } = parsed.output
   if (tools && ["initialize", "notifications/initialized", "notifications/cancelled", "ping", "tools/list"].includes(action)) return { body: JSON.stringify(message), decision: "allow" }
   if (action !== "tools/call" || !params?.name) return other
+  if (typeof parsed.output.id !== "string" && typeof parsed.output.id !== "number") return { decision: "deny" }
   const tool = params.name
   const checked = { body: JSON.stringify(message), tool }
   if (!tools) return checked

@@ -142,6 +142,7 @@ it("denies catalog methods that reach a tool-restricted endpoint", async () => {
 it.each([
   { id: 1, reply: { error: { code: -32602, message: "Invalid arguments" } }, code: "CONNECTIONS_PROVIDER_FAILED" },
   { id: 1, reply: { result: { isError: true, content: [] } }, code: "CONNECTIONS_PROVIDER_FAILED" },
+  { id: 1, reply: { error: {} }, code: "CONNECTIONS_EXECUTION_UNKNOWN" },
   { id: 2, reply: { result: { content: [] } }, code: "CONNECTIONS_EXECUTION_UNKNOWN" },
 ])("checks the approved MCP reply $reply for id $id", async ({ id, reply, code }) => {
   for (const stream of [false, true]) {
@@ -156,4 +157,13 @@ it.each([
     await expect(runtime.approve({ actor: "user:owner", id: test.id })).rejects.toMatchObject({ code })
     expect((await runtime.approvals({ status: "failed" })).approvals).toMatchObject([{ id: test.id, error: code }])
   }
+})
+
+it("requires a request ID before asking for tool approval", async () => {
+  const test = await connectMail(connection())
+  for (const id of [undefined, null, {}]) {
+    const body = JSON.stringify({ ...JSON.parse(write.body), id })
+    await expect(test.runtime.client("mail", {}).fetch(mcp, { ...write, body })).rejects.toMatchObject({ code: "CONNECTIONS_DENIED" })
+  }
+  expect((await test.runtime.approvals()).approvals).toHaveLength(0)
 })
