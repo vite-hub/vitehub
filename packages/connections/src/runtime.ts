@@ -1293,7 +1293,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
 
     try {
-      await removal?.reconcile(input.name, now(), async (name) => {
+      const ownership = await removal?.reconcile(input.name, now(), async (name) => {
         const { provider } = await definition(name)
         if (isApiKeyProvider(provider) || isFederatedProvider(provider) || isBlueskyProvider(provider) || isChatGPTProvider(provider) || !provider.mcp || !isDiscovered(provider)) return
         return await authorizationServerKey(provider.mcp, provider.issuer)
@@ -1327,7 +1327,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       }
       if (removal) {
         const keepRevoked = isApiKeyProvider(loaded.provider) && !!loaded.provider.fallback
-        await removal.forget(input.name, revision, keepRevoked)
+        await removal.forget(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true)
         if (!stored) await recordActivity(input.name, actor, "forget", {}, "succeeded")
         releaseLease = true
         return confirmed

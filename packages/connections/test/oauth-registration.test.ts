@@ -142,6 +142,29 @@ describe("client registration", () => {
     expect((await client.execute("SELECT key FROM vitehub_env_secrets")).rows).toEqual([])
   })
 
+  it("keeps a registration reused after the pending sign-in scan", async () => {
+    const { store } = openSqliteStore()
+    const definition = defineConnection({ provider: { id: "portal", mcp: "https://acme.example.com/mcp" }, scopes: [] })
+    let now = Date.now()
+    const server = authorizationServer({ secretTtl: 86400 })
+    const runtime = createConnectionsRuntime({ definitions: { first: definition, second: definition }, fetch: server.fetch, now: () => now, store })
+    const actor = "user:owner"
+    await connect(runtime, "first")
+    const input = { actor, name: "second", redirectUri: REDIRECT }
+    const expired = await runtime.authorize(input)
+    now = Date.parse(expired.expiresAt)
+    const removal = store.removal!
+    const reconcile = removal.reconcile
+    let state = ""
+    removal.reconcile = (target, time, serverKey) => reconcile(target, time, async (name) => {
+      if (!state) state = (await runtime.authorize(input)).state
+      return await serverKey(name)
+    })
+    await runtime.forget({ actor, name: "first" })
+    await runtime.complete({ actor, code: "code-2", state })
+    expect(server.tokenRequests.at(-1)?.get("client_secret")).toBe("acme.example.com-client-1-secret")
+  })
+
   it("restores discovery for configured clients without dynamic registrations", async () => {
     const { store, client } = openSqliteStore()
     const definition = defineConnection({ provider: { id: "portal", clientId: "configured", mcp: "https://acme.example.com/mcp" }, scopes: [] })
@@ -158,13 +181,14 @@ describe("client registration", () => {
     expect(await runtime.activity({ name: "second" })).toContainEqual(expect.objectContaining({ actor: { kind: "user", id: "owner" }, operation: "forget" }))
   })
 
-  it("keeps pinned discovery when another runtime omits a live definition", async () => {
+  it.each([true, false])("keeps pinned discovery when another runtime omits a live definition (upgrade %s)", async (upgrade) => {
     const { store, client } = openSqliteStore()
     const definition = defineConnection({ provider: { id: "portal", mcp: "https://acme.example.com/mcp" }, scopes: [] })
     const { fetch } = authorizationServer()
     const runtime = createConnectionsRuntime({ definitions: { first: definition, second: definition }, fetch, store })
     await connect(runtime, "first")
     await connect(runtime, "second")
+    if (upgrade) await client.execute("DELETE FROM vitehub_connection_oauth_refs")
     const partial = createConnectionsRuntime({ definitions: { first: definition }, fetch, store })
     await partial.forget({ actor: "user:owner", name: "first" })
     expect((await client.execute("SELECT key FROM vitehub_env_secrets WHERE key LIKE 'connections-server/%'")).rows).toHaveLength(1)
