@@ -45,7 +45,7 @@ export function createCommentText() {
 
   interface QuoteMatch {
     ambiguous: boolean
-    contextMatches: boolean
+    context: "whole-side" | "both-partial" | undefined
     start: number
     end: number
     score: number
@@ -66,10 +66,11 @@ export function createCommentText() {
       count++
       const score = head + tail
       if (!best || score > best.score) {
-        const contextMatches = (head >= minimumContext && head === anchor.prefix.length)
+        const wholeSide = (head >= minimumContext && head === anchor.prefix.length)
           || (tail >= minimumContext && tail === anchor.suffix.length)
-          || (head >= minimumContext && tail >= minimumContext)
-        best = { start: at, end: at + anchor.exact.length, score, ambiguous: false, contextMatches }
+        const bothSides = head >= minimumContext && tail >= minimumContext
+        const context = wholeSide ? "whole-side" : bothSides ? "both-partial" : undefined
+        best = { start: at, end: at + anchor.exact.length, score, ambiguous: false, context }
       } else if (score === best.score) best.ambiguous = true
     }
     if (!best || count === 1) return best
@@ -99,7 +100,7 @@ export function createCommentText() {
         const end = start + shortest + tail
         if (!similarQuote(exact, text.slice(start, end))) continue
         if (match) return { ...match, ambiguous: true }
-        match = { start, end, score: prefix.length + suffix.length, ambiguous: false, contextMatches: true }
+        match = { start, end, score: prefix.length + suffix.length, ambiguous: false, context: "whole-side" }
       }
     }
     return match
@@ -228,7 +229,7 @@ export function createCommentText() {
     const range = element.ownerDocument.createRange()
     range.setStart(from.node, from.offset)
     range.setEnd(to.node, to.offset)
-    return { result: { range, score: match.score, ambiguous: match.ambiguous }, contextMatches: match.contextMatches }
+    return { result: { range, score: match.score, ambiguous: match.ambiguous }, context: match.context }
   }
 
   /**
@@ -258,10 +259,11 @@ export function createCommentText() {
       if (edited) return edited.result
       if (element && contextLength && (!prefix || !suffix)) return search(element, anchor, options)?.result
 
-      if (element && exact?.contextMatches && !exact.result.ambiguous) {
-        const { range } = exact.result
-        if (element.contains(range.startContainer) && element.contains(range.endContainer)) return exact.result
-      }
+      if (!exact?.context || exact.result.ambiguous) return undefined
+      if (exact.context === "whole-side") return exact.result
+
+      const { range } = exact.result
+      if (element?.contains(range.startContainer) && element.contains(range.endContainer)) return exact.result
       return undefined
     }
   }

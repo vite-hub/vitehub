@@ -198,6 +198,26 @@ describe("text locator", () => {
       expect(current.locate(paragraph, anchor, { rendered: true, fallback: document.body })).toBeUndefined()
     })
 
+    it.each([
+      ["Second chapter: ", " starts here and goes on."],
+      ["First chapter: ", " begins here and goes on."],
+    ])("finds the original paragraph after an insertion and a context edit %s … %s", (prefix, suffix) => {
+      document.body.innerHTML = "<p>First chapter: <strong>the same words</strong> starts here and goes on.</p>"
+      const paragraph = document.querySelector("p")!
+      const selection = document.createRange()
+      selection.selectNodeContents(paragraph.querySelector("strong")!)
+      const quote = current.capture(paragraph, selection)
+
+      paragraph.innerHTML = `${prefix}<strong>the same words</strong>${suffix}`
+      paragraph.insertAdjacentHTML("beforebegin", "<p>Somewhere else: the same words finish there.</p>")
+      const previousPosition = document.querySelector("p")!
+      const match = current.locate(previousPosition, quote, { rendered: true, fallback: document.body })
+
+      expect(match?.ambiguous).toBe(false)
+      expect(match?.range.toString()).toBe(quote.exact)
+      expect(match?.range.startContainer.parentElement?.closest("p")).toBe(paragraph)
+    })
+
     it("leaves competing old contexts detached when both passages retain the same evidence", () => {
       document.body.innerHTML = "<p>Second chapter: the same words start here.</p><p>Third chapter: the same words start here.</p>"
       const paragraph = document.querySelector("p")!
