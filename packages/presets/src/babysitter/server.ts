@@ -64,7 +64,7 @@ import { diagnosedWait, recheckDiagnosis } from "./ci-diagnosis.ts";
 import { hasFailedActions, rerunFailedActions } from "./ci-recovery.ts";
 import { createBabysitterStatusRecovery, isWorkerBlocker } from "./status-recovery.ts";
 import { providerSessionDecision, workspaceDecision, type PullRequestWorkspaceEntry, type PullRequestWorkspaces } from "./pr-workspaces.ts";
-import { bootstrapRepositoriesWithLimit, hasRepository, type BabysitterRepositories } from "./repositories.ts";
+import { bootstrapRepositoriesWithLimit, hasRepository, mainRepairWatchFilter, type BabysitterRepositories } from "./repositories.ts";
 import { createBabysitterCheckRuns } from "./check-run.ts";
 import { errorCauses, isAbortError, isTransientNetworkError, retryTransient } from "./transient.ts";
 import { babysitterQueueHealth, type BabysitterSchedulerHealth } from "./queue-health.ts";
@@ -324,20 +324,23 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
 
   const mainRepairPrefix = presetOptions.mainRepairBranchPrefix;
   const mainRepair = presetOptions.mainRepair && mainRepairPrefix ? presetOptions.mainRepair : undefined;
-  const mainRepairRepositories = mainRepair?.repositories?.map(repository => repository.toLowerCase());
+  const mainRepairWatches = mainRepairWatchFilter(repositorySource, mainRepair?.repositories);
   const mainRepairIntervalMs = 10 * 60_000;
   const mainRepairRunning = new Set<string>();
   const mainRepairKey = (repository: string) => `main-repair-next:${repository.toLowerCase()}`;
-  const mainRepairWatches = (repository: string) => hasRepository(repositorySource.known(), repository.toLowerCase())
-    && (!mainRepairRepositories || mainRepairRepositories.includes(repository.toLowerCase()));
   async function checkMainRepairs(repositories: readonly string[], track: ProcessReconcilerRunContext["track"], signal: AbortSignal) {
     if (!mainRepair || !mainRepairPrefix) return;
-    for (const repository of repositories) {
+    const watched = repositories.filter(mainRepairWatches);
+    const deadlines = await pullRequestInbox.metaByKeys(watched.map(mainRepairKey));
+    for (const repository of watched) {
       signal.throwIfAborted();
+      const key = mainRepairKey(repository);
+      const next = deadlines.get(key);
+      if (typeof next === "number" && next > Date.now()) continue;
       if (!mainRepairWatches(repository) || mainRepairRunning.has(repository)) continue;
-      if ((await pullRequestInbox.metaNumber(mainRepairKey(repository)) ?? 0) > Date.now()) continue;
-      signal.throwIfAborted();
-      await pullRequestInbox.setMeta(mainRepairKey(repository), Date.now() + mainRepairIntervalMs, signal);
+      const deadline = Date.now() + mainRepairIntervalMs;
+      await pullRequestInbox.setMeta(key, deadline, signal);
+      deadlines.set(key, deadline);
       signal.throwIfAborted();
       mainRepairRunning.add(repository);
       void track(repairBaseBranch(repairGitHub(repository, AbortSignal.timeout(5 * 60_000)), { repository, branchPrefix: mainRepairPrefix, repairAuthor: verifiedHostIdentity, mainRepair, event: schedulerEvent })
