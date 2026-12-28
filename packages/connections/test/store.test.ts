@@ -125,8 +125,9 @@ it.each(["pending", "executed"] as const)("paginates %s approvals without skippi
 })
 
 it("removes expired tool requests while keeping pending decisions and running calls", async () => {
-  const { store } = openSqliteStore({ activityRetention: false })
+  const { store, client } = openSqliteStore({ activityRetention: false })
   await store.approvals.create(pendingApproval({ action: "fetch", input: { kind: "fetch", tool: "save" } }))
+  await client.execute("UPDATE vitehub_connection_approvals SET execution_expires_at = NULL")
   await store.approvals.create(pendingApproval({ id: "ordinary" }))
   await store.approvals.create(pendingApproval({ id: "running" }))
   await store.approvals.transition("running", "pending", "approved", { executionExpiresAt: "2026-09-30T00:16:00.000Z" })

@@ -14,7 +14,7 @@ import { registerChatGPTCredentialUse } from "./internal/agent-credential.ts"
 import type { UseChatGPTCredential } from "./internal/agent-credential.ts"
 import { createRequestScheduler } from "./requests.ts"
 import { providerAccount } from "./account.ts"
-import { createConnectionTransport, isMcpEndpoint, isMcpRead } from "./transport.ts"
+import { createConnectionTransport, isMcpEndpoint, isMcpRead, legacyToolMatcher } from "./transport.ts"
 import type { StartProviderAttempt } from "./transport.ts"
 import { isApiKeyProvider } from "./api-key.ts"
 import { isBlueskyProvider } from "./bluesky.ts"
@@ -1458,12 +1458,14 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     )))
   }
 
+  const legacyTool = legacyToolMatcher(definition)
+
   async function pendingCounts(): Promise<Record<string, number>> {
     const names = await connectionNames()
     const counts: Record<string, number> = Object.create(null)
     if (!names.length) return counts
     const { approvals } = await getStore()
-    await approvals.recover(isoNow())
+    await approvals.recover(isoNow(), legacyTool)
     const stored = await approvals.pendingCounts(names)
     for (const name of names) counts[name] = Object.hasOwn(stored, name) ? stored[name]! : 0
     return counts
@@ -1477,7 +1479,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
 
   async function approvals(input: { before?: string, name?: string, status?: ConnectionApprovalStatus } = {}): Promise<ConnectionApprovalPage> {
     const connections = await getStore()
-    await connections.approvals.recover(isoNow())
+    await connections.approvals.recover(isoNow(), legacyTool)
     return await connections.approvals.list(input)
   }
 
@@ -1492,7 +1494,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       executionExpiresAt,
     })
     if (!approval) {
-      await connections.approvals.recover(decidedAt)
+      await connections.approvals.recover(decidedAt, legacyTool)
       throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ approval: input.id, problem: "not-pending" })
     }
     const leaseAbort = new AbortController()

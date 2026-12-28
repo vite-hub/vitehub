@@ -11,7 +11,7 @@ import { isFederatedProvider } from "./federated.ts"
 
 import { isConnectionReadMethod } from "./types.ts"
 import type { RequestScheduler } from "./requests.ts"
-import type { ConnectionDefinition, ConnectionFederatedProvider } from "./types.ts"
+import type { ConnectionApproval, ConnectionDefinition, ConnectionFederatedProvider } from "./types.ts"
 
 type SendRequest = Awaited<ReturnType<ConnectionFederatedProvider["connect"]>>
 
@@ -25,15 +25,25 @@ const MCP_READ_METHODS = new Set([
   "tasks/list", "tasks/get", "tasks/result",
 ])
 
-export function isMcpRead(method: string, body: unknown): boolean {
-  if (method !== "POST" || typeof body !== "string") return false
+function mcpMessage(method: string, body: unknown) {
+  if (method !== "POST" || typeof body !== "string") return
   try {
     const message: unknown = JSON.parse(body)
-    return isRecord(message) && message.jsonrpc === "2.0" && typeof message.method === "string" && MCP_READ_METHODS.has(message.method)
+    if (isRecord(message) && message.jsonrpc === "2.0") return message
   }
   catch {
-    return false
+    return undefined
   }
+}
+
+export function isMcpRead(method: string, body: unknown): boolean {
+  const message = mcpMessage(method, body)
+  return typeof message?.method === "string" && MCP_READ_METHODS.has(message.method)
+}
+
+export function mcpToolName(method: string, body: unknown): string | undefined {
+  const message = mcpMessage(method, body)
+  if (message?.method === "tools/call" && isRecord(message.params) && typeof message.params.name === "string") return message.params.name
 }
 
 function redirectMethod(method: string, status: number): string | undefined {
@@ -203,4 +213,13 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
   }
 
   return { prepare, send }
+}
+
+export function legacyToolMatcher(definition: (name: string) => Promise<ConnectionDefinition>) {
+  return async ({ input, name }: ConnectionApproval) => {
+    if (!isRecord(input) || input.kind !== "fetch" || typeof input.url !== "string" || typeof input.method !== "string") return false
+    if (mcpToolName(input.method, input.body) === undefined) return false
+    const loaded = await definition(name).catch(() => undefined)
+    return !!loaded && isMcpEndpoint(loaded.provider.mcp, input.url)
+  }
 }

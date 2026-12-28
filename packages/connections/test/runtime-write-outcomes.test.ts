@@ -27,15 +27,17 @@ it("expires only tool calls at the configured MCP endpoint after 15 minutes (#84
   const legacy = { ...original!, id: "legacy" }
   if (legacy.input && typeof legacy.input === "object") Reflect.deleteProperty(legacy.input, "tool")
   await test.store.approvals.create(legacy)
+  await test.store.approvals.create({ ...legacy, id: "untouched" })
   await request(mcp)
   await request("https://mail.example.com/other")
   test.now.value += 15 * 60_000 - 1
-  expect(await test.runtime.pendingCounts()).toEqual({ mail: 4 })
+  expect(await test.runtime.pendingCounts()).toEqual({ mail: 5 })
   test.now.value++
   await expect(test.runtime.approve({ actor: "user:owner", id })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_APPROVAL" })
   await expect(test.runtime.approve({ actor: "user:owner", id: legacy.id })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_APPROVAL" })
   expect(test.provider.calls).toHaveLength(calls)
   expect(await test.runtime.pendingCounts()).toEqual({ mail: 1 })
+  expect((await test.runtime.approvals({ status: "pending" })).approvals).toHaveLength(1)
 })
 
 async function setup(respond: () => Response) {

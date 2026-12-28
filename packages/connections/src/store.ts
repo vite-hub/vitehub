@@ -55,7 +55,7 @@ export interface ConnectionAuthorization {
 export interface ConnectionStore {
   approvals: {
     /** Mark expired executions as failed and prune expired requests and old decisions. */
-    recover: (before: string) => Promise<void>
+    recover: (before: string, legacyTool?: (approval: ConnectionApproval) => Promise<boolean>) => Promise<void>
     /** Extend an active execution lease. Terminal approvals are not changed. */
     renew: (id: string, expiresAt: string) => Promise<boolean>
     create: (approval: ConnectionApproval) => Promise<void>
@@ -831,8 +831,24 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       },
     },
     approvals: {
-      async recover(before) {
+      async recover(before, legacyTool) {
         await initialize()
+        const cutoff = new Date(Date.parse(before) - TOOL_APPROVAL_TTL_MS).toISOString()
+        const legacy = sql`${scope}status = 'pending' AND action = 'fetch' AND execution_expires_at IS NULL AND created_at <= ${cutoff}`
+        let after = ""
+        for (;;) {
+          const rows = await db.all(sql`SELECT ${approvalColumns} FROM ${approvalTable} WHERE ${legacy} AND id > ${after} ORDER BY id LIMIT 100`)
+          for (const row of rows) {
+            const stored = v.parse(approvalRow, row)
+            after = stored.id
+            const approval = await toApproval(stored)
+            const input = approval.input
+            if (isRecord(input) && input.kind === "fetch" && (typeof input.tool === "string" || await legacyTool?.(approval))) {
+              await db.run(sql`DELETE FROM ${approvalTable} WHERE ${legacy} AND id = ${stored.id} AND input = ${stored.input}`)
+            }
+          }
+          if (rows.length < 100) break
+        }
         await db.batch([
           { kind: "run", query: sql`UPDATE ${approvalTable} SET status = 'failed', error = 'CONNECTIONS_EXECUTION_UNKNOWN' WHERE ${scope}status = 'approved' AND (execution_expires_at <= ${before} OR (execution_expires_at IS NULL AND (decided_at IS NULL OR decided_at <= ${new Date(Date.parse(before) - 5 * 60_000).toISOString()})))` },
           { kind: "run", query: pruneApprovals(before) },
