@@ -78,6 +78,24 @@ describe("labeller preset", () => {
     expect(await intercept({ context: { get: () => message } })).toEqual({ label: "Receipts", rule: "secondBody" })
   })
 
+  it("matches Gmail's authentication results and calendar parts", async () => {
+    const agent = configured({ rules: {
+      invite: { calendar: true, label: "Work" },
+      verified: { authentication: { dmarc: "pass", spf: ["pass"] }, from: "billing@", label: "Receipts" },
+    } })
+    const intercept = (agent as unknown as { intercept: (context: { context: { get: (key: string) => unknown } }) => unknown }).intercept
+    const run = (extra: object) => intercept({ context: { get: () => ({ ...message, ...extra }) } })
+    expect(await run({ calendar: true })).toEqual({ label: "Work", rule: "invite" })
+    expect(await run({ authentication: { dmarc: "pass", spf: "pass" } })).toEqual({ label: "Receipts", rule: "verified" })
+    expect(await run({ authentication: { dmarc: "fail", spf: "pass" } })).toBeUndefined()
+    expect(await run({})).toBeUndefined()
+    const absent = configured({ rules: { unverified: { not: { authentication: { dmarc: "pass" } }, label: "Work" } } })
+    const intercept2 = (absent as unknown as { intercept: (context: { context: { get: (key: string) => unknown } }) => unknown }).intercept
+    expect(await intercept2({ context: { get: () => message } })).toEqual({ label: "Work", rule: "unverified" })
+    expect(() => configured({ rules: { bad: { authentication: { arc: "pass" }, label: "Work" } } })).toThrow()
+    expect(() => configured({ rules: { bad: { calendar: "yes", label: "Work" } } })).toThrow()
+  })
+
   it("rejects unsafe configuration and keeps destructive defaults off", async () => {
     expect(configured().options.dryRun).toBe(true)
     expect(configured().options.minConfidence).toBe(0.6)

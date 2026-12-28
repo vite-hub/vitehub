@@ -23,6 +23,10 @@ export interface LabellerRule {
   listId?: LabellerPattern
   hasLabel?: LabellerPattern
   header?: Readonly<Record<string, LabellerPattern>>
+  /** Gmail's own SPF, DKIM and DMARC results (`pass`, `fail`, ...). A method Gmail did not report matches as an empty string. */
+  authentication?: Readonly<Partial<Record<"dkim" | "dmarc" | "spf", LabellerPattern>>>
+  /** `true` matches mail with a calendar part or an `.ics` attachment, `false` mail without one. */
+  calendar?: boolean
   not?: LabellerRule
   label?: string
   archive?: boolean
@@ -130,7 +134,9 @@ function compilePattern(value: string): RegExp | undefined {
 type CompiledPattern = RegExp | string
 
 interface CompiledLabellerRule {
+  authentication?: readonly (readonly ["dkim" | "dmarc" | "spf", readonly CompiledPattern[]])[]
   body?: readonly CompiledPattern[]
+  calendar?: boolean
   from?: readonly CompiledPattern[]
   hasLabel?: readonly CompiledPattern[]
   headers?: readonly (readonly [string, readonly CompiledPattern[]])[]
@@ -186,6 +192,12 @@ function matchesCompiled(message: GmailMessage, rule: CompiledLabellerRule, cach
       if (!matchesCompiledText(Object.hasOwn(message.headers, name) ? message.headers[name] || "" : "", patterns)) return false
     }
   }
+  if (rule.authentication) {
+    for (const [method, patterns] of rule.authentication) {
+      if (!matchesCompiledText(message.authentication?.[method] || "", patterns)) return false
+    }
+  }
+  if (rule.calendar !== undefined && (message.calendar === true) !== rule.calendar) return false
   if (rule.body && !matchesValue(message.body || message.snippet, rule.body, cache)) return false
   if (rule.not && matchesCompiled(message, rule.not, cache)) return false
   return true
@@ -241,6 +253,14 @@ function compileRule(name: string, rule: LabellerRule, labels: Readonly<Record<s
       if (compiled) headers.push([header.toLowerCase(), compiled])
     }
   }
+  const authenticationEntries = Object.entries(rule.authentication || {})
+  const authentication: ["dkim" | "dmarc" | "spf", readonly CompiledPattern[]][] = []
+  for (const [method, value] of authenticationEntries) {
+    if (method !== "dkim" && method !== "dmarc" && method !== "spf") throw labellerErrorDiagnostics.PRESETS_LABELLER_RULE_HEADER_INVALID({ name })
+    const compiled = compilePatterns(value)
+    if (compiled) authentication.push([method, compiled])
+  }
+  if (rule.calendar !== undefined && !hasRuntimeType(rule.calendar, "boolean")) throw labellerErrorDiagnostics.PRESETS_LABELLER_RULE_INVALID({ name })
   if (rule.label !== undefined && (!Object.hasOwn(labels, rule.label) || !rule.label.trim())) {
     throw labellerErrorDiagnostics.PRESETS_LABELLER_RULE_LABEL_UNDECLARED({ name })
   }
@@ -249,7 +269,9 @@ function compileRule(name: string, rule: LabellerRule, labels: Readonly<Record<s
   }
   const not = rule.not ? compileRule(`${name}.not`, rule.not, labels, depth + 1) : undefined
   return {
+    ...(authentication.length ? { authentication } : {}),
     ...(body ? { body } : {}),
+    ...(rule.calendar !== undefined ? { calendar: rule.calendar } : {}),
     ...(from ? { from } : {}),
     ...(hasLabel ? { hasLabel } : {}),
     ...(headers?.length ? { headers } : {}),

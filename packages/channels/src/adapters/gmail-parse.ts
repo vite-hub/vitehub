@@ -171,6 +171,29 @@ export function parseHistoryList(value: unknown): GmailParseResult<GmailApiHisto
   return { ok: true, value: value as GmailApiHistoryPage }
 }
 
+export type GmailAuthentication = Partial<Record<"dkim" | "dmarc" | "spf", string>>
+
+const authenticationMethods = ["dkim", "dmarc", "spf"] as const
+
+/**
+ * Reads the results of Gmail's own Authentication-Results header, the first one in the message.
+ * Gmail adds it at the top, so any header the sender wrote sits below it and is ignored.
+ * A header that does not name `mx.google.com` as its server is not trusted. When a method appears
+ * more than once the last result wins, because sender-controlled text can only appear before it.
+ */
+export function readAuthentication(payload: GmailApiPart | undefined): GmailAuthentication | undefined {
+  const first = payload?.headers?.find(entry => entry.name.toLowerCase() === "authentication-results")
+  if (!first) return undefined
+  const [server, ...segments] = first.value.split(";")
+  if (server!.trim().split(/\s+/)[0]!.toLowerCase() !== "mx.google.com") return undefined
+  const result: GmailAuthentication = {}
+  for (const segment of segments) {
+    const match = /^\s*(dkim|dmarc|spf)=([a-z]+)/i.exec(segment)
+    if (match) result[match[1]!.toLowerCase() as typeof authenticationMethods[number]] = match[2]!.toLowerCase()
+  }
+  return Object.keys(result).length ? result : undefined
+}
+
 export function readMessageHeaders(payload: GmailApiPart | undefined): {
   cc: string | undefined
   date: string | undefined
@@ -207,11 +230,14 @@ export function readMessageHeaders(payload: GmailApiPart | undefined): {
 export function inspectPayload(payload: GmailApiPart | undefined): {
   attachments: GmailPayloadAttachment[]
   bodyPart: GmailApiPart | undefined
+  calendar: boolean
 } {
   const attachments: GmailPayloadAttachment[] = []
+  let calendar = false
   let plainPart: GmailApiPart | undefined
   let htmlPart: GmailApiPart | undefined
   const visit = (part: GmailApiPart, insideAttachment: boolean) => {
+    if (part.mimeType === "text/calendar" || part.mimeType === "application/ics" || part.filename?.toLowerCase().endsWith(".ics")) calendar = true
     if (part.filename) {
       attachments.push({
         attachmentId: part.body?.attachmentId,
@@ -231,5 +257,5 @@ export function inspectPayload(payload: GmailApiPart | undefined): {
     }
   }
   if (payload) visit(payload, false)
-  return { attachments, bodyPart: plainPart ?? htmlPart }
+  return { attachments, bodyPart: plainPart ?? htmlPart, calendar }
 }

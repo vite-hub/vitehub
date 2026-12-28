@@ -119,6 +119,34 @@ describe("Gmail message body", () => {
     return lengths
   }
 
+  describe("authentication and calendar", () => {
+    const gmailResult = "mx.google.com; spf=pass smtp.mailfrom=a@b.example; dkim=pass header.i=@b.example; dmarc=pass header.from=b.example"
+    const fetchMessage = (headers: { name: string, value: string }[], parts: object[] = []) => getGmailMessage(async () => ({ id: "m1", threadId: "t1", payload: {
+      mimeType: "multipart/mixed", headers, parts: [{ mimeType: "text/plain", body: { data: Buffer.from("hello").toString("base64url") } }, ...parts],
+    } }), "m1", 100)
+
+    it("reads the results Gmail added at the top and ignores a header the sender wrote below it", async () => {
+      const message = await fetchMessage([
+        { name: "Authentication-Results", value: "mx.google.com; spf=fail; dkim=none; dmarc=fail header.from=bank.example" },
+        { name: "Authentication-Results", value: gmailResult },
+      ])
+      expect(message?.authentication).toEqual({ dkim: "none", dmarc: "fail", spf: "fail" })
+      expect(message?.headers).not.toHaveProperty("authentication-results")
+    })
+
+    it("does not trust a top header from another server or text inside an earlier result", async () => {
+      expect((await fetchMessage([{ name: "Authentication-Results", value: "mail.attacker.example; dmarc=pass" }, { name: "Authentication-Results", value: gmailResult }]))?.authentication).toBeUndefined()
+      expect((await fetchMessage([{ name: "Authentication-Results", value: 'mx.google.com; spf=pass smtp.mailfrom="x;dmarc=pass"@b.example; dkim=none; dmarc=fail' }]))?.authentication).toEqual({ dkim: "none", dmarc: "fail", spf: "pass" })
+      expect((await fetchMessage([{ name: "Subject", value: "x" }]))?.authentication).toBeUndefined()
+    })
+
+    it("marks messages with a calendar part or an ics attachment", async () => {
+      expect((await fetchMessage([], [{ mimeType: "text/calendar", body: { data: "QkVHSU4" } }]))?.calendar).toBe(true)
+      expect((await fetchMessage([], [{ mimeType: "application/octet-stream", filename: "Invite.ICS", body: { attachmentId: "a1", size: 3 } }]))?.calendar).toBe(true)
+      expect(await fetchMessage([])).not.toHaveProperty("calendar")
+    })
+  })
+
   it("decodes only the start of a body that has more text than the limit", async () => {
     const decodedLengths = trackDecodedChunks()
     const validPrefix = Buffer.from("Line of text\r\n".repeat(10_000)).toString("base64url").slice(0, 65_536)

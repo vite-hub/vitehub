@@ -6,9 +6,9 @@ import { channelErrors } from "../error-diagnostics.ts"
 import { encodeGmailBatchRequest, gmailBatchFullChunkSize, gmailBatchLightChunkSize, gmailBatchUrl, isGmailQuotaError, parseGmailBatchResponse, type GmailBatchExecutor, type GmailBatchPartResponse } from "./gmail-batch.ts"
 import { bodyTextFromPart } from "./gmail-body.ts"
 import { gmailLabelBody, gmailLabelNeedsUpdate, gmailLabelPalette, gmailSystemLabelIds, normalizeGmailLabelSettings, unmanagedVisibleGmailLabels, type GmailLabelColor, type GmailLabelSettings } from "./gmail-labels.ts"
-import { inspectPayload, parseApiMessage, parseApiThread, parseHistoryList, readMessageHeaders } from "./gmail-parse.ts"
+import { inspectPayload, parseApiMessage, parseApiThread, parseHistoryList, readAuthentication, readMessageHeaders } from "./gmail-parse.ts"
 import type { ChannelSyncPlan, ChannelSyncProvider } from "../sync/definition.ts"
-import type { GmailApiMessage, GmailParseResult } from "./gmail-parse.ts"
+import type { GmailApiMessage, GmailAuthentication, GmailParseResult } from "./gmail-parse.ts"
 
 export { gmailLabelPalette, normalizeGmailLabelSettings }
 export type { GmailLabelColor, GmailLabelSettings }
@@ -132,8 +132,12 @@ type GmailApiLabel = v.InferOutput<typeof labelSchema>
 /** One Gmail message: the `received` trigger input, the history item, and `event.message.data`. */
 export interface GmailMessage {
   attachments: { attachmentId?: string, filename: string, mimeType: string, size: number }[]
+  /** Gmail's own SPF, DKIM and DMARC results, lowercase. Absent when Gmail's Authentication-Results header is missing. */
+  authentication?: GmailAuthentication
   /** Plain-text body, decoded and capped at the Channel's `bodyLimit`. HTML-only mail is converted to text. */
   body: string
+  /** True when the message has a calendar part (`text/calendar`) or an `.ics` attachment. Absent otherwise. */
+  calendar?: true
   cc: string[]
   /** ISO 8601 time when Gmail received the message. */
   date: string
@@ -149,6 +153,8 @@ export interface GmailMessage {
 }
 
 export const gmailMessageSchema: v.GenericSchema<GmailMessage> = v.object({
+  authentication: v.optional(v.record(v.picklist(["dkim", "dmarc", "spf"]), v.string())),
+  calendar: v.optional(v.literal(true)),
   attachments: v.array(v.object({
     attachmentId: v.optional(v.string()),
     filename: v.string(),
@@ -469,7 +475,8 @@ function messageDate(internalDate: string | undefined, header: string | undefine
 }
 
 async function toGmailMessage(client: GmailClient, message: GmailApiMessage, bodyLimit: number): Promise<GmailMessage> {
-  const { attachments, bodyPart } = inspectPayload(message.payload)
+  const { attachments, bodyPart, calendar } = inspectPayload(message.payload)
+  const authentication = readAuthentication(message.payload)
   let bodyData = bodyPart?.body?.data
   if (!bodyData && bodyPart?.body?.attachmentId) {
     const attachment = await gmailRequest(client, attachmentDataSchema, { method: "GET", path: `messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(bodyPart.body.attachmentId)}` })
@@ -477,8 +484,10 @@ async function toGmailMessage(client: GmailClient, message: GmailApiMessage, bod
   }
   const { cc, date, from, headers, subject, to } = readMessageHeaders(message.payload)
   return {
+    ...(authentication ? { authentication } : {}),
     attachments,
     body: bodyTextFromPart(bodyPart, bodyData, bodyLimit),
+    ...(calendar ? { calendar } : {}),
     cc: splitAddresses(cc),
     date: messageDate(message.internalDate, date),
     from,
