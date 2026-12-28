@@ -558,7 +558,7 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
   const serve = async (event: H3Event, inProcess?: McpServeAs): Promise<Response> => {
     const request = event.req
     const website = request.method === "GET" && acceptsHtml(request) ? resolveServerInfo(serverInfo, request).websiteUrl : undefined
-    if (website) return new Response(null, { headers: { location: website, vary: "accept" }, status: 302 })
+    if (website) return new Response(null, { headers: { location: new URL(website, request.url).href, vary: "accept" }, status: 302 })
     let caller: McpToolCaller | undefined
     let anonymous = false
     if (inProcess) {
