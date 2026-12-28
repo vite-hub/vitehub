@@ -109,15 +109,18 @@ export function mcpAccess(definition: ConnectionDefinition, actor: string, inher
   return permission === "allow" ? { ...checked, decision: "allow" } : { ...checked, decision: "approve", schemaHash: permission.approve }
 }
 
+export function checkToolDeadline(createdAt: Date, now: () => number) {
+  if (now() - createdAt.getTime() >= 15 * 60_000) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "tool" })
+}
+
 export async function approvalTool(access: ReturnType<typeof mcpAccess>, decision: ConnectionDecision, body: string | undefined, approved: { createdAt: Date, schemaHash?: string, tool?: string } | undefined, now: () => number) {
   const { tool } = access
   const schemaHash = tool && (decision === "approve" || approved)
     ? access.schemaHash ?? await codeChallenge(JSON.stringify({ const: body }))
     : undefined
-  if (approved && (tool || approved.tool) && (
-    tool !== approved.tool || schemaHash !== approved.schemaHash || now() - approved.createdAt.getTime() >= 15 * 60_000
-  )) {
-    throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "tool" })
+  if (approved && (tool || approved.tool)) {
+    if (tool !== approved.tool || schemaHash !== approved.schemaHash) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "tool" })
+    checkToolDeadline(approved.createdAt, now)
   }
   return { tool, schemaHash }
 }

@@ -5,6 +5,7 @@ import type { createConnectionTransport, StartProviderAttempt } from "../transpo
 import { providerMessage } from "./runtime-helpers.ts"
 
 export interface DispatchContext {
+  checkDeadline?: () => void
   transport: ReturnType<typeof createConnectionTransport>
   providerExecution?: { dispatched: boolean, rejected: boolean }
 }
@@ -26,11 +27,13 @@ export interface ProviderRequest {
 export async function dispatch(context: DispatchContext, providerRequest: ProviderRequest, init: SendInit, token?: { accessToken: string, tokenType: string }, startAttempt?: StartProviderAttempt): Promise<Response> {
   const execution = providerRequest.write ? context.providerExecution : undefined
   const markDispatched = () => {
+    context.checkDeadline?.()
     if (execution) {
       execution.dispatched = true
       execution.rejected = false
     }
   }
+  if (!startAttempt && context.checkDeadline) startAttempt = start => start()
   if (!startAttempt) markDispatched()
   const response = await context.transport.send(providerRequest.url, token, {
     body: providerRequest.binary?.bytes ?? providerRequest.body,

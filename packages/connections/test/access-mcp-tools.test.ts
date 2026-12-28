@@ -85,11 +85,15 @@ it("rejects unsafe integer arguments before dispatch or approval", async () => {
 it("reloads the tool fingerprint before replay in the same runtime", async () => {
   let fingerprint = "version-1"
   const test = await connectMail(async () => connection(fingerprint))
-  await expect(test.runtime.client("mail", {}).fetch(mcp, write)).rejects.toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
+  const client = test.runtime.client("mail", {})
+  await expect(client.fetch(mcp, write)).rejects.toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
   const { approvals } = await test.runtime.approvals()
   fingerprint = "version-2"
   await expect(test.runtime.approve({ actor: "user:owner", id: approvals[0]!.id })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_APPROVAL" })
   expect(test.provider.calls.filter(call => call.url === mcp)).toHaveLength(0)
+  await expect(client.fetch(mcp, write)).rejects.toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
+  const pendingCalls = await test.runtime.approvals({ status: "pending" })
+  expect(pendingCalls.approvals[0]?.input).toMatchObject({ schemaHash: fingerprint })
 })
 
 it("preserves decimal arguments during normalization", async () => {

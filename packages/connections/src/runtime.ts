@@ -48,7 +48,7 @@ import {
 } from "./internal/runtime-helpers.ts"
 import type { ConnectionModule, OAuthClient, StoredToken } from "./internal/runtime-helpers.ts"
 import { CONNECTION_NAME_MAX_LENGTH, isConnectionReadMethod } from "./types.ts"
-import { approvalTool, callerActor, callerInheritedActors, decide, decisionActor, envActor, mcpAccess } from "./policy.ts"
+import { approvalTool, callerActor, callerInheritedActors, checkToolDeadline, decide, decisionActor, envActor, mcpAccess } from "./policy.ts"
 import { connectionActions, prepareConnectionMethod } from "./catalog.ts"
 import { checkResponse, dispatch } from "./internal/provider-request.ts"
 import type { DispatchContext, ProviderRequest, SendInit } from "./internal/provider-request.ts"
@@ -957,14 +957,13 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   }
 
   function buildClient(name: string, options: UseConnectionOptions): ConnectionRuntimeClient {
-    let context: Promise<CallContext> | undefined
-    const resolveContext = () => (context ??= (async () => {
+    async function resolveContext() {
       const actor = callerActor(options)
       const inherited = callerInheritedActors(options)
       const loaded = await definition(name)
       if (isChatGPTProvider(loaded.provider)) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_CLIENT()
       return { actor, definition: loaded, inherited, name, options, transport: createConnectionTransport(name, loaded, fetchProvider, scheduler) }
-    })())
+    }
     return {
       async call(action: string, input?: unknown, callOptions?: { signal?: AbortSignal }): Promise<unknown> {
         return await callMethod(await resolveContext(), action, input, callOptions?.signal)
@@ -1498,6 +1497,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         actor: approval.actor,
         approved: true,
         approvedGrantId: stored.grantId,
+        checkDeadline: stored.kind === "fetch" && stored.tool ? () => checkToolDeadline(approval.createdAt, now) : undefined,
         approvedTool: stored.kind === "fetch" ? { createdAt: approval.createdAt, schemaHash: stored.schemaHash, tool: stored.tool } : undefined,
         inherited: stored.inherited,
         providerExecution,
