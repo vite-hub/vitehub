@@ -62,6 +62,22 @@ afterEach(() => {
 })
 
 describe("Connection activity retention on Postgres (PGlite)", { timeout: 60_000 }, () => {
+  it("prunes and lists activity for each owner separately", async () => {
+    const { db } = openPglite()
+    const open = (owner: string) => createDatabaseConnectionStore({ activityRetention: { maxRecords: 1 }, db, encryptionKeys, owner })
+    const first = open("first")
+    const second = open("second")
+    const lease = { expiresAt: 20, name: "mail", now: 1, owner: "worker", revision: "r1" }
+    expect(await first.refreshLeases.claim(lease)).toBe("acquired")
+    expect(await second.refreshLeases.claim(lease)).toBe("acquired")
+    await first.access.append(activityEvent({ id: "a" }))
+    await second.access.append(activityEvent({ id: "b" }))
+    await second.access.append(activityEvent({ id: "c" }))
+    const page = { key: "connection/mail", limit: 10 }
+    expect(await first.access.activity(page)).toMatchObject([{ id: "a" }])
+    expect(await second.access.activity(page)).toMatchObject([{ id: "c" }])
+  })
+
   it("creates the partial expression index and plans age-only and maxRecords prunes without JSONB full scans", async () => {
     const { db, pg, prunes } = openPglite()
     const random = vi.spyOn(Math, "random").mockReturnValue(0.5)
