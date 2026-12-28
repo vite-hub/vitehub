@@ -1303,6 +1303,27 @@ describe("workspace host sessions", () => {
     await expect(docs.exists("skills/transient.md")).resolves.toBe(false)
   })
 
+  it("restores occupied exclusions and nested Git metadata beside newly materialized siblings", async () => {
+    const { docs, host } = memoryWorkspace()
+    await docs.writeFile("app/dist/generated", "generated")
+    await writeBaseline(docs, "app/dist-old/generated", "sibling")
+    await host.fs.mkdir("/workspace/app/dist/cache", { recursive: true })
+    await host.fs.writeFile("/workspace/app/dist/cache/key", new TextEncoder().encode("local"))
+    await host.fs.mkdir("/workspace/app/.Git", { recursive: true })
+    await host.fs.writeFile("/workspace/app/.Git/config", new TextEncoder().encode("checkout"))
+
+    const session = await docs.startSession({
+      host,
+      writeBack: { exclude: ["app/dist", "app/dist/cache", "app/dist-old"] },
+    })
+    await session.close()
+
+    expect(host.readText("/workspace/app/dist/cache/key")).toBe("local")
+    expect(host.readText("/workspace/app/dist/generated")).toBeUndefined()
+    expect(host.readText("/workspace/app/dist-old/generated")).toBe("sibling")
+    expect(host.readText("/workspace/app/.Git/config")).toBe("checkout")
+  })
+
   it("restores an excluded host file named __proto__", async () => {
     const { docs, host } = memoryWorkspace()
     await host.fs.writeFile("/workspace/__proto__", new TextEncoder().encode("host state"))

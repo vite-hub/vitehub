@@ -505,20 +505,20 @@ function mergeExcludedHostState(
   excluded: readonly string[],
 ) {
   const beforePaths = Object.keys(before.snapshot.entries)
-  const occupiedRoots = [...new Set([
-    ...excluded.filter(root => beforePaths.some(path => path === root || path.startsWith(`${root}/`))),
-    ...beforePaths.map(gitMetadataRoot).filter((path): path is string => Boolean(path)),
-  ])]
+  const existing = createSessionScope(beforePaths)
+  const occupiedRoots = new Set(excluded.filter(root => existing?.roots.has(root) || existing?.parents.has(root)))
+  for (const path of beforePaths) {
+    const gitRoot = gitMetadataRoot(path)
+    if (gitRoot) occupiedRoots.add(gitRoot)
+  }
   const entries = Object.fromEntries([
     ...Object.entries(materialized.snapshot.entries)
-      .filter(([path]) => !occupiedRoots.some(root => path === root || path.startsWith(`${root}/`))),
+      .filter(([path]) => !pathInWorkspaceRoots(path, occupiedRoots)),
     ...Object.entries(before.snapshot.entries),
   ])
-  const contents = new Map(materialized.contents)
-  for (const root of occupiedRoots) {
-    for (const path of contents.keys()) {
-      if (path === root || path.startsWith(`${root}/`)) contents.delete(path)
-    }
+  const contents = new Map<string, Uint8Array | string>()
+  for (const [path, content] of materialized.contents) {
+    if (!pathInWorkspaceRoots(path, occupiedRoots)) contents.set(path, content)
   }
   for (const [path, content] of before.contents) contents.set(path, content)
   return { contents, snapshot: { ...materialized.snapshot, entries } }
