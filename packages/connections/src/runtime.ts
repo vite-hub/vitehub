@@ -1,6 +1,8 @@
 import { connectionEnvAccess } from "@vite-hub/env/internal/connections"
-import { isLoopbackHostname } from "@vite-hub/internal/loopback"
+import { isLocalHostname, isLoopbackHostname } from "@vite-hub/internal/loopback"
 import { errorCode, logFailure } from "@vite-hub/internal/runtime/request-log"
+import { readBody } from "@vite-hub/runtime/body"
+import { publicFetch } from "@vite-hub/runtime/fetch"
 import * as v from "valibot"
 
 import { isChatGPTProvider } from "./chatgpt.ts"
@@ -12,7 +14,7 @@ import { registerChatGPTCredentialUse } from "./internal/agent-credential.ts"
 import type { UseChatGPTCredential } from "./internal/agent-credential.ts"
 import { createRequestScheduler } from "./requests.ts"
 import { providerAccount } from "./account.ts"
-import { createConnectionTransport, isMcpEndpoint } from "./transport.ts"
+import { createConnectionTransport, isMcpEndpoint, isMcpRead } from "./transport.ts"
 import type { StartProviderAttempt } from "./transport.ts"
 import { isApiKeyProvider } from "./api-key.ts"
 import { isBlueskyProvider } from "./bluesky.ts"
@@ -23,7 +25,7 @@ import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { isConnectionDefinition, isConnectionInstances } from "./definition.ts"
 import { codeChallenge, randomToken } from "./internal/oauth-crypto.ts"
 import { lookupConnectedUse } from "./internal/store-fast-path.ts"
-import { clientRegistrations, discoverAuthorizationServer } from "./internal/oauth-discovery.ts"
+import { authorizationServerFor, clientRegistrations } from "./internal/oauth-discovery.ts"
 import type { AuthorizationServer } from "./internal/oauth-discovery.ts"
 import {
   apiKeyVerificationSchema,
@@ -46,9 +48,10 @@ import {
 } from "./internal/runtime-helpers.ts"
 import type { ConnectionModule, OAuthClient, StoredToken } from "./internal/runtime-helpers.ts"
 import { CONNECTION_NAME_MAX_LENGTH, isConnectionReadMethod } from "./types.ts"
-import { callerActor, callerInheritedActors, decide, decisionActor, envActor } from "./policy.ts"
+import { approvalTool, callerActor, callerInheritedActors, checkToolDeadline, decide, decisionActor, envActor, mcpAccess } from "./policy.ts"
 import { connectionActions, prepareConnectionMethod } from "./catalog.ts"
-import type { BinaryBody } from "./catalog.ts"
+import { checkResponse, dispatch } from "./internal/provider-request.ts"
+import type { DispatchContext, ProviderRequest, SendInit } from "./internal/provider-request.ts"
 
 import type { EnvAccessContext, EnvActivity } from "@vite-hub/env/bridge"
 import type { EnvStoreRotation } from "@vite-hub/env/database"
@@ -96,30 +99,13 @@ export interface ConnectionsRuntimeOptions {
   chatgptHostId?: () => Promise<string>
 }
 
-interface CallContext {
-  transport: ReturnType<typeof createConnectionTransport>
+interface CallContext extends DispatchContext {
   actor: string
-  approved?: boolean
   approvedGrantId?: string
   definition: ConnectionDefinition
   inherited?: readonly string[]
   name: string
   options: UseConnectionOptions
-  providerExecution?: { dispatched: boolean, rejected: boolean }
-}
-
-type SendInit = { headers?: Record<string, string>, redirect?: RequestInit["redirect"], signal?: AbortSignal }
-
-interface ProviderRequest {
-  action: string
-  binary?: BinaryBody
-  body?: string
-  highRisk: boolean
-  input?: unknown
-  json?: boolean
-  method: string
-  url: string
-  write: boolean
 }
 
 type ApprovalInput =
@@ -194,7 +180,10 @@ export function isConsoleState(state: string): boolean {
 
 /** Create the Connections runtime. Applications normally use `useConnection()` instead. */
 export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): ConnectionsRuntime {
-  const fetchProvider = options.fetch ?? ((input: Parameters<typeof fetch>[0], init?: RequestInit) => fetch(input, init))
+  const fetchProvider: typeof fetch = options.fetch ?? ((input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    return url.protocol === "http:" && isLocalHostname(url.hostname) ? fetch(input, init) : publicFetch(input, init)
+  })
   const request = async (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
     if (init?.redirect !== "error") return await fetchProvider(input, init)
     const response = await fetchProvider(input, { ...init, redirect: "manual" })
@@ -240,12 +229,12 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     throw error
   }))
 
-  async function loadDefinition(name: string): Promise<ConnectionModule | undefined> {
+  async function loadDefinition(name: string, fresh = false): Promise<ConnectionModule | undefined> {
     const entry = Object.hasOwn(options.definitions, name) ? options.definitions[name] : undefined
     if (!entry) return undefined
     if (isConnectionModule(entry)) return entry
     if (typeof entry !== "function") return undefined
-    let loaded = definitions.get(name)
+    let loaded = fresh ? undefined : definitions.get(name)
     if (!loaded) {
       loaded = entry().then((module) => {
         if (isConnectionModule(module)) return module
@@ -263,30 +252,35 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     return await loaded
   }
 
-  async function definition(name: string): Promise<ConnectionDefinition> {
+  async function definition(name: string, fresh = false): Promise<ConnectionDefinition> {
     if (name !== name.trim()) {
       throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_NAME({ problem: "whitespace" })
     }
     if (name.length > CONNECTION_NAME_MAX_LENGTH) {
       throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_NAME({ problem: "length" })
     }
-    const loaded = await loadDefinition(name)
+    const loaded = await loadDefinition(name, fresh)
     if (loaded && isConnectionInstances(loaded)) {
       throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ connection: name, instances: loaded.instances, problem: "instances" })
     }
     if (loaded) return loaded
     const separator = name.lastIndexOf(":")
-    const group = separator > 0 ? await loadDefinition(name.slice(0, separator)) : undefined
+    const group = separator > 0 ? await loadDefinition(name.slice(0, separator), fresh) : undefined
     const instance = name.slice(separator + 1)
     if (!group || !isConnectionInstances(group) || !group.instances.includes(instance)) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_FOUND({ connection: name })
-    let resolved = instanceDefinitions.get(name)
+    let resolved = fresh ? undefined : instanceDefinitions.get(name)
     if (!resolved) {
       const candidate: unknown = group.definition(instance)
       if (!isConnectionDefinition(candidate)) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_DEFINITION({ connection: name, problem: "instance" })
       resolved = candidate
-      instanceDefinitions.set(name, resolved)
+      if (!fresh) instanceDefinitions.set(name, resolved)
     }
     return resolved
+  }
+
+  async function currentDefinition(name: string) {
+    instanceDefinitions.delete(name)
+    return await definition(name, true)
   }
 
   async function connectionNames(): Promise<string[]> {
@@ -337,20 +331,21 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   const authorizationServers = new Map<string, Promise<AuthorizationServer>>()
   const registrations = clientRegistrations({ now, request, secrets: async () => (await getStore()).secrets })
 
-  function authorizationServer(mcp: string, name: string): Promise<AuthorizationServer> {
-    let pending = authorizationServers.get(mcp)
+  function authorizationServer(mcp: string, name: string, issuer?: string): Promise<AuthorizationServer> {
+    const key = JSON.stringify([mcp, issuer])
+    let pending = authorizationServers.get(key)
     if (!pending) {
-      pending = discoverAuthorizationServer(mcp, request, name)
-      authorizationServers.set(mcp, pending)
+      pending = getStore().then(store => authorizationServerFor(mcp, request, name, store.secrets, issuer))
+      authorizationServers.set(key, pending)
       pending.catch(() => {
-        if (authorizationServers.get(mcp) === pending) authorizationServers.delete(mcp)
+        if (authorizationServers.get(key) === pending) authorizationServers.delete(key)
       })
     }
     return pending
   }
 
   async function oauthEndpoints(provider: ConnectionProvider, name: string, discover = false): Promise<{ authorizationEndpoint: string, revocationEndpoint?: string, server?: AuthorizationServer, tokenEndpoint: string }> {
-    const server = provider.mcp && (discover || !provider.authorizationEndpoint || !provider.tokenEndpoint) ? await authorizationServer(provider.mcp, name) : undefined
+    const server = provider.mcp && (discover || !provider.authorizationEndpoint || !provider.tokenEndpoint) ? await authorizationServer(provider.mcp, name, provider.issuer) : undefined
     const revocationEndpoint = provider.revocationEndpoint ?? server?.revocationEndpoint
     return {
       // SAFETY: the definition check requires both endpoints, or an `mcp` endpoint whose metadata lists them.
@@ -429,7 +424,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       if (provider.chatgpt) throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ problem: "token-request", provider: "chatgpt" })
       throw error
     })
-    const body: unknown = await response.json().catch(() => undefined)
+    const body: unknown = await readBody(response, { maxBytes: 1024 * 1024 }).then(text => JSON.parse(text)).catch(() => undefined)
     const parsedError = v.safeParse(v.object({ error: v.string() }), body)
     const error = parsedError.success ? parsedError.output.error : undefined
     if (!response.ok || error) {
@@ -709,39 +704,6 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     return key === undefined ? undefined : { connections, key }
   }
 
-  async function dispatch(context: CallContext, providerRequest: ProviderRequest, init: SendInit, token?: { accessToken: string, tokenType: string }, startAttempt?: StartProviderAttempt): Promise<Response> {
-    const execution = providerRequest.write ? context.providerExecution : undefined
-    const markDispatched = () => {
-      if (execution) {
-        execution.dispatched = true
-        execution.rejected = false
-      }
-    }
-    if (!startAttempt) markDispatched()
-    const response = await context.transport.send(providerRequest.url, token, {
-      body: providerRequest.binary?.bytes ?? providerRequest.body,
-      json: providerRequest.json,
-      headers: providerRequest.binary ? { ...init.headers, "content-type": providerRequest.binary.type } : init.headers,
-      method: providerRequest.method,
-      prepared: true,
-      redirect: init.redirect,
-      signal: init.signal,
-    }, startAttempt && ((start, signal) => startAttempt(() => {
-      markDispatched()
-      return start()
-    }, signal)))
-    if (execution) {
-      execution.rejected = response.status >= 400 && response.status < 500 && response.status !== 408
-    }
-    return response
-  }
-
-  async function checkResponse(providerRequest: ProviderRequest, response: Response): Promise<Response> {
-    if (response.ok || providerRequest.action === "fetch") return response
-    const message = await providerMessage(response)
-    throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: providerRequest.action, message, status: response.status })
-  }
-
   async function sendWithFallback(context: CallContext, providerRequest: ProviderRequest, init: SendInit, fallback: { connections?: ConnectionStore, key: string }): Promise<Response> {
     const connections = fallback.connections
     const leases = connections?.refreshLeases
@@ -787,7 +749,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     await record("started")
     let response: Response
     try {
-      response = await checkResponse(providerRequest, await run())
+      response = await checkResponse(context, providerRequest, await run())
     }
     catch (error) {
       await record("failed").catch(() => undefined)
@@ -804,7 +766,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       if (isConnectionError(error, ["CONNECTIONS_NOT_CONFIGURED"])) return undefined
       throw error
     })
-    return await recordUse(context, providerRequest, connections, grant, () => dispatch(context, providerRequest, init, undefined, start => start()))
+    return await recordUse(context, providerRequest, connections, grant, () => dispatch(context, providerRequest, init))
   }
 
   async function useConnectedToken<T>(
@@ -831,7 +793,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     catch (error) { throw failure !== undefined ? failure : error }
   }
 
-  async function send(context: CallContext, providerRequest: ProviderRequest, init: SendInit = {}): Promise<Response> {
+  async function send(context: CallContext, providerRequest: ProviderRequest, init: SendInit): Promise<Response> {
     const provider = context.definition.provider
     if (isFederatedProvider(provider)) return await sendFederated(context, provider, providerRequest, init)
     const fallback = await fallbackFor(context)
@@ -854,12 +816,22 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           return await dispatch(context, providerRequest, init, current)
         }
         let response = await call(token)
-        if (await credentialExpired(context.definition, response)) {
+        if (!providerRequest.redirected && await credentialExpired(context.definition, response)) {
+          if (providerRequest.write) {
+            try {
+              await refresh(context.name, context.definition, token.accessToken, true)
+            }
+            catch (error) {
+              void response.body?.cancel().catch(() => undefined)
+              throw error
+            }
+            return await checkResponse(context, providerRequest, response)
+          }
           void response.body?.cancel().catch(() => undefined)
           const rejected = token.accessToken
           token = await refresh(context.name, context.definition, rejected, true)
           response = await call(token)
-          if (token.accessToken !== rejected && !scheduler.wasRedirected(response) && rejectsCredential(context.definition, providerRequest.url, response)) {
+          if (token.accessToken !== rejected && !providerRequest.redirected && !scheduler.wasRedirected(response) && rejectsCredential(context.definition, providerRequest.url, response)) {
             const message = await providerMessage(response)
             if (await requireReconnect(context.name, token)) {
               void response.body?.cancel().catch(() => undefined)
@@ -867,7 +839,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
             }
           }
         }
-        return await checkResponse(providerRequest, response)
+        return await checkResponse(context, providerRequest, response)
       })
     }
     catch (error) {
@@ -896,20 +868,27 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   async function governed(context: CallContext, providerRequest: ProviderRequest, approvalInput: ApprovalInput, init: SendInit = {}): Promise<Response | undefined> {
     envActor(context.actor)
     for (const parent of context.inherited ?? []) envActor(parent)
-    const decision = decide({
+    const mcp = isMcpEndpoint(context.definition.provider.mcp, providerRequest.url)
+    const access = mcp ? mcpAccess(context.definition, context.actor, context.inherited, providerRequest.method, providerRequest.body, approvalInput.kind) : {}
+    const decision = access.decision ?? decide({
       action: providerRequest.action,
       actor: context.actor,
       approved: context.approved,
       definition: context.definition,
       highRisk: providerRequest.highRisk,
       inherited: context.inherited,
-      mcp: providerRequest.action === "fetch" && isMcpEndpoint(context.definition.provider.mcp, providerRequest.url),
+      mcp,
       write: providerRequest.write,
     })
     if (decision === "deny") {
       await recordDenied(context.name, context.actor, providerRequest.action, context.options).catch(() => undefined)
       throw connectionsErrorDiagnostics.CONNECTIONS_DENIED({ action: providerRequest.action, actor: context.actor, connection: context.name })
     }
+    if (access.body && (access.decision || decision === "approve" || context.approved) && approvalInput.kind === "fetch") {
+      providerRequest.body = access.body
+      approvalInput.body = access.body
+    }
+    const { tool, schemaHash } = await approvalTool(access, decision, providerRequest.body, context.approvedTool, now)
     if (providerRequest.write && context.options.dryRun) {
       context.options.onEffect?.({
         kind: providerRequest.action,
@@ -924,7 +903,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       })
       return undefined
     }
-    if (decision === "approve") {
+    if (decision === "approve" && !context.approved) {
       if (context.options.rejectApprovals || providerRequest.binary) {
         await recordDenied(context.name, context.actor, providerRequest.action, context.options).catch(() => undefined)
         throw connectionsErrorDiagnostics.CONNECTIONS_DENIED({ action: providerRequest.action, actor: context.actor, connection: context.name, immediate: true })
@@ -935,7 +914,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         actor: context.actor,
         createdAt: new Date(now()),
         id: `approval_${randomToken().slice(0, 20)}`,
-        input: { ...approvalInput, grantId, ...(context.inherited?.length ? { inherited: [...context.inherited] } : {}) },
+        input: { ...approvalInput, ...(tool ? { tool, schemaHash } : {}), grantId, ...(context.inherited?.length ? { inherited: [...context.inherited] } : {}) },
         name: context.name,
         status: "pending",
         traceId: context.options.traceId,
@@ -944,14 +923,32 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       await (await getStore()).approvals.create(approval)
       throw connectionsErrorDiagnostics.CONNECTIONS_APPROVAL_REQUIRED({ action: providerRequest.action, approval: approval.id, connection: context.name })
     }
-    return await send(context, providerRequest, init)
+    if (isMcpEndpoint(context.definition.provider.mcp, providerRequest.url) && isMcpRead(providerRequest.method, providerRequest.body)) {
+      return await send(context, { ...providerRequest, write: false }, init)
+    }
+    if (!providerRequest.write || context.approved) return await send(context, providerRequest, init)
+    const providerExecution = { dispatched: false, rejected: false }
+    try {
+      return await send({ ...context, providerExecution }, providerRequest, init)
+    }
+    catch (error) {
+      if (providerExecution.dispatched && !providerExecution.rejected) throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
+      throw error
+    }
   }
 
   async function callMethod(context: CallContext, action: string, input: unknown, signal?: AbortSignal): Promise<unknown> {
     const prepared = prepareConnectionMethod(context.name, context.definition, action, input)
     context.transport.prepare(prepared.url)
     const response = await governed(context, { ...prepared, input, json: true }, { input, kind: "method" }, { signal })
-    return response ? await readResponse(response) : undefined
+    if (!response) return undefined
+    try {
+      return await readResponse(response)
+    }
+    catch (error) {
+      if (prepared.write) throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
+      throw error
+    }
   }
 
   async function callFetch(context: CallContext, input: string | URL, init: ConnectionFetchInit = {}): Promise<Response | undefined> {
@@ -972,14 +969,13 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   }
 
   function buildClient(name: string, options: UseConnectionOptions): ConnectionRuntimeClient {
-    let context: Promise<CallContext> | undefined
-    const resolveContext = () => (context ??= (async () => {
+    async function resolveContext() {
       const actor = callerActor(options)
       const inherited = callerInheritedActors(options)
-      const loaded = await definition(name)
+      const loaded = await currentDefinition(name)
       if (isChatGPTProvider(loaded.provider)) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_CLIENT()
       return { actor, definition: loaded, inherited, name, options, transport: createConnectionTransport(name, loaded, fetchProvider, scheduler) }
-    })())
+    }
     return {
       async call(action: string, input?: unknown, callOptions?: { signal?: AbortSignal }): Promise<unknown> {
         return await callMethod(await resolveContext(), action, input, callOptions?.signal)
@@ -1277,7 +1273,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       })
       if (response.ok) {
         uncertain = false
-        await response.arrayBuffer()
+        await response.body?.cancel()
       }
       else {
         if (response.status === 400 && endpoint === "https://oauth2.googleapis.com/revoke") {
@@ -1501,12 +1497,14 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const providerExecution = { dispatched: false, rejected: false }
     try {
       const stored = v.parse(approvalInputSchema, approval.input)
-      const loaded = await definition(approval.name)
+      const loaded = await currentDefinition(approval.name)
       const context: CallContext = {
         transport: createConnectionTransport(approval.name, loaded, fetchProvider, scheduler),
         actor: approval.actor,
         approved: true,
         approvedGrantId: stored.grantId,
+        checkDeadline: stored.kind === "fetch" && stored.tool ? () => checkToolDeadline(approval.createdAt, now) : undefined,
+        approvedTool: stored.kind === "fetch" ? { createdAt: approval.createdAt, schemaHash: stored.schemaHash, tool: stored.tool } : undefined,
         inherited: stored.inherited,
         providerExecution,
         definition: loaded,
@@ -1532,9 +1530,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       }
       const executed = await connections.approvals.transition(input.id, "approved", "executed")
       if (!executed) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "lease-lost" })
-      const output: { approval: ConnectionApproval; result?: unknown } = {
-        approval: executed,
-      }
+      const output: { approval: ConnectionApproval; result?: unknown } = { approval: executed }
       if (result !== undefined) output.result = result
       return output
     }

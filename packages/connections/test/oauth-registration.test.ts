@@ -9,7 +9,7 @@ import type { ConnectionStore } from "../src/store.ts"
 
 const REDIRECT = "https://app.example.com/_vitehub/connections/callback"
 
-function authorizationServer(options: { challengeOnly?: boolean, now?: () => number, registration?: boolean, secretTtl?: number } = {}) {
+function authorizationServer(options: { challengeOnly?: boolean, separateOrigin?: string, issuer?: string, resource?: string, now?: () => number, registration?: boolean, secretTtl?: number } = {}) {
   const log: string[] = []
   const registrations: Array<Record<string, unknown>> = []
   const tokenRequests: URLSearchParams[] = []
@@ -20,12 +20,12 @@ function authorizationServer(options: { challengeOnly?: boolean, now?: () => num
     const url = new URL(input instanceof Request ? input.url : input.toString())
     const method = init?.method ?? "GET"
     log.push(`${method} ${url.href}`)
-    const issuer = `${url.origin}/api/auth`
+    const issuer = options.issuer ?? `${url.origin}/api/auth`
     if (options.challengeOnly && url.pathname === "/mcp") {
       return new Response(null, { headers: { "www-authenticate": `Bearer resource_metadata="${url.origin}/auth/metadata"` }, status: 401 })
     }
     if (url.pathname === (options.challengeOnly ? "/auth/metadata" : "/.well-known/oauth-protected-resource/mcp")) {
-      return Response.json({ resource: `${url.origin}/mcp`, authorization_servers: [issuer] })
+      return Response.json({ resource: options.resource ?? `${url.origin}/mcp`, authorization_servers: [options.separateOrigin === "issuer" ? "https://login.example.org/api/auth" : issuer] })
     }
     if (url.pathname === "/.well-known/oauth-authorization-server/api/auth") {
       return Response.json({
@@ -34,6 +34,7 @@ function authorizationServer(options: { challengeOnly?: boolean, now?: () => num
         token_endpoint: `${issuer}/oauth2/token`,
         revocation_endpoint: `${issuer}/oauth2/revoke`,
         ...(options.registration === false ? {} : { registration_endpoint: `${issuer}/oauth2/register` }),
+        ...(options.separateOrigin && { [options.separateOrigin]: "https://login.example.org/oauth2" }),
       })
     }
     if (url.pathname === "/api/auth/oauth2/register" && method === "POST") {
@@ -46,7 +47,7 @@ function authorizationServer(options: { challengeOnly?: boolean, now?: () => num
     if (url.pathname === "/api/auth/oauth2/token") {
       const form = new URLSearchParams(String(init?.body))
       tokenRequests.push(form)
-      if (form.get("resource") !== `${url.origin}/mcp`) return Response.json({ error: "invalid_target" }, { status: 400 })
+      if (form.get("resource") !== (options.resource ?? `${url.origin}/mcp`)) return Response.json({ error: "invalid_target" }, { status: 400 })
       const next = tokenResponses.shift() ?? { body: { access_token: "access-1", expires_in: 3600, refresh_token: "refresh-1", token_type: "Bearer" } }
       return Response.json(next.body, { status: next.status ?? 200 })
     }
@@ -78,6 +79,63 @@ async function connect(runtime: ReturnType<typeof runtimeOf>, name: string): Pro
 }
 
 describe("client registration", () => {
+  it("registers on the declared issuer for a resource shared by several routes", async () => {
+    const issuer = "https://login.example.org/api/auth"
+    const resource = "https://acme.example.com"
+    const server = authorizationServer({ issuer, resource })
+    const store = createStore()
+    const open = (expected: string) => createConnectionsRuntime({
+      definitions: { portal: defineConnection({ provider: { id: "portal", issuer: expected, mcp: `${resource}/mcp` }, scopes: [] }) },
+      fetch: server.fetch,
+      store,
+    })
+    expect((await connect(open(issuer), "portal")).origin).toBe("https://login.example.org")
+    expect(server.tokenRequests[0]?.get("resource")).toBe(resource)
+    await expect(open(issuer + "/").authorize({ actor: "user:owner", name: "portal", redirectUri: REDIRECT })).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED" })
+    expect(server.registrations).toHaveLength(1)
+  })
+
+  it.each(["https://acme.example.com/m", "https://acme.example.com/mcp/sub", "https://other.example.com"])("requires a matching resource path for %s", async (resource) => {
+    const server = authorizationServer({ resource })
+    await expect(runtimeOf(server, createStore()).authorize({ actor: "user:owner", name: "portal:acme", redirectUri: REDIRECT })).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED" })
+    expect(server.registrations).toHaveLength(0)
+  })
+
+  it("uses the same server after a restart during sign-in", async () => {
+    const server = authorizationServer()
+    const store = createStore()
+    const name = "portal:acme"
+    const { state } = await runtimeOf(server, store).authorize({ actor: "user:owner", name, redirectUri: REDIRECT })
+    server.log.length = 0
+    await runtimeOf(server, store).complete({ actor: "user:owner", code: "code-1", state })
+    expect(server.log).toEqual(["POST https://acme.example.com/api/auth/oauth2/token"])
+  })
+
+  it.each(["issuer", "token_endpoint", "registration_endpoint", "authorization_endpoint", "revocation_endpoint"])("requires an explicit configuration for a separate %s origin", async (field) => {
+    const server = authorizationServer({ separateOrigin: field })
+    const runtime = runtimeOf(server, createStore())
+    await expect(runtime.authorize({ actor: "user:owner", name: "portal:acme", redirectUri: REDIRECT })).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED" })
+    expect(server.registrations).toHaveLength(0)
+  })
+
+  it("limits the MCP response stream and supplies a deadline", async () => {
+    const server = authorizationServer()
+    const runtimeStore = createStore()
+    const runtime = runtimeOf(server, runtimeStore)
+    await connect(runtime, "portal:acme")
+    const original = server.fetch
+    let deadline: AbortSignal | undefined
+    server.fetch = async (input, init) => {
+      if (String(input) !== "https://acme.example.com/mcp") return original(input, init)
+      deadline = init?.signal ?? undefined
+      return new Response(new Uint8Array(8 * 1024 * 1024 + 1))
+    }
+    const client = runtimeOf(server, runtimeStore).client("portal:acme", {})
+    const response = await client.fetch("https://acme.example.com/mcp")
+    expect(deadline).toBeDefined()
+    await expect(response.arrayBuffer()).rejects.toBeDefined()
+  })
+
   it("replaces a pending Console link when its registered client expires", async () => {
     const now = { value: Date.now() }
     const server = authorizationServer({ now: () => now.value, secretTtl: 120 })

@@ -88,6 +88,7 @@ export interface ConnectionRequestPolicy {
 }
 
 interface ConnectionProviderOptions<TApis extends object> {
+  readonly issuer?: string
   readonly id: string
   readonly revocationEndpoint?: string
   readonly clientSecret?: ConnectionValue
@@ -143,6 +144,8 @@ export type ConnectionActionPattern<TApis> =
  */
 export interface ConnectionAccessRule<TPattern extends string = string> {
   read?: boolean
+  /** MCP tool names and permissions. For approval, supply the current tool schema fingerprint. */
+  mcpTools?: Readonly<Record<string, "allow" | { approve: string }>>
   /**
    * Allowed writes. `true` allows every write that is not high risk. `"approve"` allows the same writes after
    * approval. `false`, the default, denies every write.
