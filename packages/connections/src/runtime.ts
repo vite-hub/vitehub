@@ -1524,7 +1524,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       if (stored.kind === "fetch") {
         const { body, headers, method, redirect } = stored
         const response = await callFetch(context, stored.url, { body, headers, method, redirect, signal })
-        result = response ? { status: response.status } : undefined
+        result = stored.tool ? context.approvedTool?.result : response && { status: response.status }
       }
       else result = await callMethod(context, approval.action, stored.input, signal)
       const executed = await connections.approvals.transition(input.id, "approved", "executed")
