@@ -81,3 +81,20 @@ it("rejects unsafe integer arguments before dispatch or approval", async () => {
   expect((await test.runtime.approvals()).approvals).toHaveLength(0)
   expect(test.provider.calls.filter(call => call.url === mcp)).toHaveLength(0)
 })
+
+it("reloads the tool fingerprint before replay in the same runtime", async () => {
+  let fingerprint = "version-1"
+  const test = await connectMail(async () => connection(fingerprint))
+  await expect(test.runtime.client("mail", {}).fetch(mcp, write)).rejects.toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
+  const { approvals } = await test.runtime.approvals()
+  fingerprint = "version-2"
+  await expect(test.runtime.approve({ actor: "user:owner", id: approvals[0]!.id })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_APPROVAL" })
+  expect(test.provider.calls.filter(call => call.url === mcp)).toHaveLength(0)
+})
+
+it("preserves decimal arguments during normalization", async () => {
+  const test = await connectMail(connection())
+  const body = tool("list").replace("42", "9007199254740990.5")
+  await test.runtime.client("mail", {}).fetch(mcp, { method: "POST", body })
+  expect(test.provider.calls.filter(call => call.url === mcp)).toMatchObject([{ body }])
+})

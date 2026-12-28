@@ -83,10 +83,13 @@ export function mcpAccess(definition: ConnectionDefinition, actor: string, inher
   if (method !== "POST" || !body) return other
   let message: unknown
   try {
+    // SAFETY: Node 24 supports raw JSON primitives, which the ES2023 types omit.
+    const json = JSON as JSON & { rawJSON: (source: string) => unknown }
     let unsafeNumber = false
-    message = JSON.parse(body, (_key, value: unknown) => {
-      if (typeof value === "number" && Math.abs(value) > Number.MAX_SAFE_INTEGER) unsafeNumber = true
-      return value
+    message = JSON.parse(body, (_key, value: unknown, context?: { source?: string }) => {
+      if (typeof value !== "number") return value
+      if (Math.abs(value) > Number.MAX_SAFE_INTEGER) unsafeNumber = true
+      return context?.source && context.source !== String(value) ? json.rawJSON(context.source) : value
     })
     if (unsafeNumber) return { decision: "deny" }
   }

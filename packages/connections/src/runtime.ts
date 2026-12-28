@@ -1486,6 +1486,12 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const providerExecution = { dispatched: false, rejected: false }
     try {
       const stored = v.parse(approvalInputSchema, approval.input)
+      if (stored.kind === "fetch" && stored.tool) {
+        definitions.delete(approval.name)
+        const separator = approval.name.lastIndexOf(":")
+        if (separator > 0) definitions.delete(approval.name.slice(0, separator))
+        instanceDefinitions.delete(approval.name)
+      }
       const loaded = await definition(approval.name)
       const context: CallContext = {
         transport: createConnectionTransport(approval.name, loaded, fetchProvider, scheduler),
