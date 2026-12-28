@@ -81,7 +81,8 @@ export interface McpOAuthAuth {
       findOne: (input: { model: string, where: Array<{ field: string, value: string }> }) => Promise<unknown>
       findMany: (input: {
         model: string
-        where: Array<{ field: string, operator?: "lt", value: Date } | { field: string, operator: "in", value: string[] }>
+        where: Array<{ field: string, operator?: "lt", value: Date } | { field: string, operator: "gt", value: string } | { field: string, operator: "in", value: string[] }>
+        sortBy?: { field: string, direction: "asc" }
         select?: string[]
         limit?: number
       }) => Promise<unknown[]>
@@ -397,8 +398,12 @@ export interface DeleteUnusedMcpClientsOptions {
   auth?: McpOAuthAuth
   /** Age in milliseconds after which a client that never got a consent or a token is deleted. Defaults to 24 hours. */
   olderThan?: number
-  /** Clients checked in one call. Defaults to 500. */
+  /** Maximum unused clients deleted in one call. Defaults to 500. */
   limit?: number
+  /** Stop after this many pages of 450 clients. By default, scan until the deletion limit or the end. */
+  maxPages?: number
+  /** Resume after the client ID returned by a previous scan. */
+  cursor?: string
 }
 
 function chunkIds(ids: readonly string[]): string[][] {
@@ -439,31 +444,44 @@ async function findUsedClientIds(
  * token, and no refresh token. Open registration lets anyone add clients, so run it from a schedule. Returns the number
  * of deleted clients.
  */
-export async function deleteUnusedMcpClients(options: DeleteUnusedMcpClientsOptions = {}): Promise<Result<{ deleted: number }, "AUTH_MCP_CLEANUP_FAILED">> {
+export async function deleteUnusedMcpClients(options: DeleteUnusedMcpClientsOptions = {}): Promise<Result<{ deleted: number, cursor?: string }, "AUTH_MCP_CLEANUP_FAILED">> {
   const auth = options.auth ?? appAuth(new Request("http://localhost/"))
   try {
     const { adapter } = await auth.$context
     const cutoff = new Date(Date.now() - (options.olderThan ?? 24 * 60 * 60 * 1000))
-    const clients = await adapter.findMany({ limit: options.limit ?? 500, model: "oauthClient", where: [{ field: "createdAt", operator: "lt", value: cutoff }] })
-    const clientIds = [...new Set(clients.flatMap(client => isRecord(client) && typeof client.clientId === "string" ? [client.clientId] : []))]
-    if (!clientIds.length) return [undefined, { deleted: 0 }]
+    const limit = options.limit ?? 500
+    const pageSize = 450
+    let deleted = 0
+    let cursor = options.cursor
+    for (let page = 1; deleted < limit; page++) {
+      const clients = await adapter.findMany({
+        model: "oauthClient",
+        select: ["clientId"],
+        sortBy: { field: "clientId", direction: "asc" },
+        limit: pageSize,
+        where: [
+          { field: "createdAt", operator: "lt", value: cutoff },
+          ...(cursor === undefined ? [] : [{ field: "clientId", operator: "gt" as const, value: cursor }]),
+        ],
+      })
+      const clientIds = clients.flatMap(client => isRecord(client) && typeof client.clientId === "string" ? [client.clientId] : [])
+      if (!clientIds.length) break
 
-    const usageModels = ["oauthConsent", "oauthAccessToken", "oauthRefreshToken"] as const
-    const queries = chunkIds(clientIds).flatMap(batch => usageModels.map(model => ({ batch, model })))
-    const usedSets = await mapWithLimit(queries, mcpCleanupConcurrency, ({ batch, model }) => findUsedClientIds(adapter, model, batch))
-    const used = new Set<string>()
-    for (const set of usedSets) for (const id of set) used.add(id)
-
-    const unusedBatches = chunkIds(clientIds.filter(id => !used.has(id)))
-    if (!unusedBatches.length) return [undefined, { deleted: 0 }]
-
-    await mapWithLimit(unusedBatches, mcpCleanupConcurrency, batch =>
-      adapter.deleteMany({ model: "oauthClientResource", where: [{ field: "clientId", operator: "in", value: batch }] }),
-    )
-    const counts = await mapWithLimit(unusedBatches, mcpCleanupConcurrency, batch =>
-      adapter.deleteMany({ model: "oauthClient", where: [{ field: "clientId", operator: "in", value: batch }] }),
-    )
-    const deleted = counts.reduce((sum, count) => sum + count, 0)
+      const usageModels = ["oauthConsent", "oauthAccessToken", "oauthRefreshToken"]
+      const queries = chunkIds(clientIds).flatMap(batch => usageModels.map(model => ({ batch, model })))
+      const usedSets = await mapWithLimit(queries, mcpCleanupConcurrency, ({ batch, model }) => findUsedClientIds(adapter, model, batch))
+      const used = new Set<string>()
+      for (const set of usedSets) for (const id of set) used.add(id)
+      const unused = clientIds.filter(id => !used.has(id)).slice(0, limit - deleted)
+      const counts = await mapWithLimit(chunkIds(unused), mcpCleanupConcurrency, async (batch) => {
+        await adapter.deleteMany({ model: "oauthClientResource", where: [{ field: "clientId", operator: "in", value: batch }] })
+        return adapter.deleteMany({ model: "oauthClient", where: [{ field: "clientId", operator: "in", value: batch }] })
+      })
+      deleted += counts.reduce((sum, count) => sum + count, 0)
+      if (deleted >= limit || clients.length < pageSize) break
+      cursor = clientIds.at(-1)
+      if (page >= (options.maxPages ?? Infinity)) return [undefined, { deleted, cursor }]
+    }
     return [undefined, { deleted }]
   }
   catch (error) {
