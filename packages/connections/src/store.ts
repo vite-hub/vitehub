@@ -657,7 +657,6 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         const [lease] = await db.all(sql`SELECT owner FROM ${leaseTable} WHERE ${scope}name = ${name} AND (owner LIKE 'finished:%' OR expires_at <= ${now})`)
         if (!lease) return
         const { owner } = v.parse(v.object({ owner: identifier }), lease)
-        if (owner.startsWith("disconnect:")) return
         const key = `connection/${name}`
         const token = await secrets.read(key)
         if (!token?.revision || token.value !== JSON.stringify({ revoked: true })) return

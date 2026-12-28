@@ -58,15 +58,18 @@ it("keeps an unresolved token exchange fenced", async () => {
   expect(await store.secrets.read("connection/mail")).toEqual(token)
 })
 
-it("leaves an active removal lease with its holder", async () => {
-  const { store, now } = await connectMail()
+it("recovers an interrupted disconnect only after its lease expires", async () => {
+  const { store, now, runtime } = await connectMail()
   const key = "connection/mail"
   const { revision } = (await store.secrets.read(key))!
-  const lease = { expiresAt: now.value + 60_000, name: "mail", now: now.value, owner: "first", revision: revision! }
+  const lease = { expiresAt: now.value + 60_000, name: "mail", now: now.value, owner: "disconnect:first", revision: revision! }
   expect(await store.refreshLeases.claim(lease)).toBe("acquired")
   await store.secrets.replace({ key, value: JSON.stringify({ revoked: true }), expectedRevision: lease.revision })
   await store.removal!.recoverRevocation("mail", now.value)
   expect(await store.refreshLeases.claim({ ...lease, owner: "second" })).toBe("busy")
+  now.value = lease.expiresAt
+  expect(await runtime.forget({ actor: "user:owner", name: "mail" })).toEqual({ confirmed: false })
+  expect(await store.secrets.inspect(key)).toBeUndefined()
 })
 
 it("checks for atomic removal before disconnecting a service", async () => {
