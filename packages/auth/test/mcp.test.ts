@@ -576,6 +576,20 @@ describe("deleteUnusedMcpClients", () => {
     expect(names.map(row => row.name)).toEqual(["Claude Code", "Fresh"])
   })
 
+  it("pages past clients in use and limits the number deleted on each call", async () => {
+    const auth = await setup()
+    const old = new Date(Date.now() - 2 * 86_400_000).toISOString()
+    const insert = auth.database.prepare("insert into oauthClient (id, clientId, redirectUris, createdAt) values (?, ?, ?, ?)")
+    for (const id of ["a", "b", "c", "d", "e"]) insert.run(id, id, JSON.stringify([redirect]), old)
+    const token = auth.database.prepare("insert into oauthAccessToken (id, token, clientId, scopes, createdAt, expiresAt) values (?, ?, ?, ?, ?, ?)")
+    for (const id of ["a", "b"]) token.run(id, id, id, "openid", old, new Date(Date.now() + 86_400_000).toISOString())
+
+    for (const deleted of [2, 1, 0]) {
+      expect(await deleteUnusedMcpClients({ auth: auth.auth, limit: 2 })).toEqual([undefined, { deleted }])
+    }
+    expect(auth.database.prepare("select clientId from oauthClient order by clientId").all()).toEqual([{ clientId: "a" }, { clientId: "b" }])
+  })
+
   it("batches >100 clients within D1 parameter limits without deleting used clients", async () => {
     const auth = await setup()
     const ctx = await auth.auth.$context

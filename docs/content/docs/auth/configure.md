@@ -829,7 +829,7 @@ export default defineSchedule({
 })
 ```
 
-`olderThan` sets the age in milliseconds. `limit` sets how many clients one call checks, 500 by default.
+`olderThan` sets the age in milliseconds. `limit` sets the maximum number of unused clients one call deletes, 500 by default.
 
 ## Storage adapters
 
