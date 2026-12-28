@@ -397,14 +397,22 @@ function toMcpResource(name: string, definition: McpResourceDefinition, scope: M
   }
 }
 
-function resolveServerInfo(info: McpServerInfo, request: Request): McpServerInfo {
+function resolveServerInfo(info: McpServerInfo, request: Request, previous?: McpServerInfo): McpServerInfo {
   const relative = (value: string | undefined) => value?.startsWith("/") && !value.startsWith("//")
   if (!relative(info.websiteUrl) && !info.icons?.some(icon => relative(icon.src))) return info
   const origin = applicationRequestOrigin(request)
   const absolute = (value: string) => relative(value) ? `${origin}${value}` : value
+  const websiteUrl = info.websiteUrl && absolute(info.websiteUrl)
+  if (previous && previous.websiteUrl === websiteUrl && previous.icons?.length === info.icons?.length) {
+    const sameIcons = info.icons?.every((icon, index) => {
+      const last = previous.icons?.[index]
+      return last?.src === absolute(icon.src) && last.mimeType === icon.mimeType && last.theme === icon.theme && last.sizes === icon.sizes
+    })
+    if (!info.icons || sameIcons) return previous
+  }
   return {
     ...info,
-    ...(info.websiteUrl ? { websiteUrl: absolute(info.websiteUrl) } : {}),
+    ...(websiteUrl ? { websiteUrl } : {}),
     ...(info.icons ? { icons: info.icons.map(icon => ({ ...icon, src: absolute(icon.src) })) } : {}),
   }
 }
@@ -555,6 +563,7 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
   const onRequest = hooks?.onRequest?.bind(hooks)
   const perRequest = options.verify || resolveTools || hooks?.resolveCaller
   const cache = options.cacheTtlMs ? { cacheScope: perRequest ? "private" as const : "public" as const, ttlMs: options.cacheTtlMs } : undefined
+  let resolvedInfo: McpServerInfo | undefined
   const serve = async (event: H3Event, inProcess?: McpServeAs): Promise<Response> => {
     const request = event.req
     const website = request.method === "GET" && acceptsHtml(request) ? resolveServerInfo(serverInfo, request).websiteUrl : undefined
@@ -596,11 +605,12 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
     }
     const onlyPublic = anonymous || publicOnly
     const filterPublicTools = publicOnly || Boolean(inProcess && anonymous)
+    resolvedInfo = resolveServerInfo(serverInfo, request, resolvedInfo)
     return serveMcp(request, {
       instructions,
       ...(options.allowedOrigins ? { allowedOrigins: options.allowedOrigins } : {}),
       ...(onRequest ? { observe: (observed: McpObservedRequest) => onRequest({ ...observed, event, caller: hooks?.resolveCaller ? resolved?.caller : caller }) } : {}),
-      serverInfo: resolveServerInfo(serverInfo, request),
+      serverInfo: resolvedInfo,
       ...(cache ? { cache } : {}),
       ...(caller ? { principal: JSON.stringify([caller.user.id, caller.clientId]) } : {}),
       tools: [],
