@@ -1737,6 +1737,17 @@ describe("@vite-hub/runtime", () => {
     })
   })
 
+  it("merges distinct metrics and keeps the latest values across a long step", () => {
+    const events = bulkRunEvents(5_000, index => ({
+      attributes: { "step.id": "task", [`metric.${index}`]: index, count: index },
+      name: "agent.task.progress",
+    }))
+
+    const step = deriveTraceRuns(events)[0]!.steps[0]!
+    expect(step.attributes).toMatchObject({ "metric.0": 0, "metric.4999": 4999, count: 4999 })
+    expect(Object.keys(step.attributes!)).toHaveLength(5_003)
+  })
+
   it("keeps provider activity open through progress and fails terminal task errors", () => {
     const events = [
       { attributes: { "step.id": "task-1" }, name: "agent.task.started", sequence: 1, timestamp: "2026-01-01T00:00:00.000Z", trace: { id: "run-1" }, type: "run" as const },
