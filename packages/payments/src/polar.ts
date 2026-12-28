@@ -48,9 +48,13 @@ async function verified(request: Request) {
   const secret = requiredEnv("POLAR_WEBHOOK_SECRET")
   const key = secret.startsWith("whsec_") ? decodeViteHubBase64Key(secret.slice(6)) : secret
   if (!key) return
-  const expected = btoa(String.fromCharCode(...await viteHubHmacSha256(key, `${id}.${time}.${body}`)))
+  // Legacy Polar endpoints sign with the entire prefixed secret.
+  const message = `${id}.${time}.${body}`
   let matched = false
-  for (const candidate of candidates) matched = isViteHubSecretEqual(candidate, expected) || matched
+  for (const signingKey of typeof key === "string" ? [key] : [key, secret]) {
+    const expected = btoa(String.fromCharCode(...await viteHubHmacSha256(signingKey, message)))
+    for (const candidate of candidates) matched = isViteHubSecretEqual(candidate, expected) || matched
+  }
   if (!matched) return
   const parsed = v.safeParse(notificationJson, body)
   return parsed.success ? parsed.output : undefined

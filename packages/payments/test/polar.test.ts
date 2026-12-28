@@ -56,14 +56,18 @@ it("waits for confirmation and only releases the order after a terminal failure"
   expect(onPaid).not.toHaveBeenCalled()
 })
 
-it("verifies standard Polar webhooks with the decoded key only", async () => {
+it.each(["standard", "legacy"])("verifies %s Polar webhooks with a prefixed secret", async (format) => {
   const { runtime, current, onPaid } = await shop()
   const secret = `whsec_${btoa("polar_secret")}`
   vi.stubEnv("POLAR_WEBHOOK_SECRET", secret)
-  expect((await runtime.fetch(notification("order.paid", 0, secret))).status).toBe(400)
+  expect((await runtime.fetch(notification("order.paid", 0, "wrong"))).status).toBe(400)
   current(paid)
-  expect((await runtime.fetch(notification())).status).toBe(200)
+  expect((await runtime.fetch(notification("order.paid", 0, format === "legacy" ? secret : "polar_secret"))).status).toBe(200)
   expect(onPaid).toHaveBeenCalledOnce()
+})
+
+it("rejects malformed prefixed Polar secrets", async () => {
+  const { runtime } = await shop()
   vi.stubEnv("POLAR_WEBHOOK_SECRET", "whsec_invalid!")
   expect((await runtime.fetch(notification("order.paid", 0, "whsec_invalid!"))).status).toBe(400)
 })
