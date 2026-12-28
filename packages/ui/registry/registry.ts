@@ -125,8 +125,9 @@ export function importsOf(content: string): string[] {
 }
 
 const selfName = "@vite-hub/ui";
+const commentsCore = `${selfName}@>0.18.0 <1.0.0`;
 const engineImports = new Set([`${selfName}/diffs`, `${selfName}/file-tree`, `${selfName}/highlight`, `${selfName}/markdown`, `${selfName}/editor`, `${selfName}/message-parts`]);
-const coreImports = new Set([`${selfName}/comments/core`, `${selfName}/diffs/core`, `${selfName}/editor/core`, `${selfName}/file-tree/core`, `${selfName}/highlight/core`, `${selfName}/markdown/core`, `${selfName}/markdown/string-core`]);
+const coreImports = new Set([`${selfName}/diffs/core`, `${selfName}/editor/core`, `${selfName}/file-tree/core`, `${selfName}/highlight/core`, `${selfName}/markdown/core`, `${selfName}/markdown/string-core`]);
 const uiRanges = ["^0.6.1", ">=0.6.2 <1.0.0", ">0.17.1 <1.0.0"];
 const rangeThatFitsNextToCoreEntries = ">=0.6.1 <1.0.0";
 
@@ -134,7 +135,8 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
   const registry = new Set<string>();
   const packages = new Set<string>();
   let uiLevel = -1;
-  for (const specifier of contents.flatMap(importsOf)) {
+  const imports = contents.flatMap(importsOf);
+  for (const specifier of imports) {
     if (specifier.startsWith("./")) continue;
     if (specifier.startsWith("../")) {
       const name = /^\.\.\/([\w-]+)(?:\/|$)/.exec(specifier)?.[1];
@@ -158,7 +160,10 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
       for (const peer of requiredPeers.get(name) ?? []) packages.add(peer);
     }
   }
-  if (uiLevel >= 0) packages.add(`${selfName}@${uiLevel === 0 && implicit !== frameworks.vue.implicit ? rangeThatFitsNextToCoreEntries : uiRanges[uiLevel]}`);
+  if (uiLevel >= 0) {
+    if (imports.includes(`${selfName}/comments/core`) || registry.has(`${scope}/comments`)) packages.add(commentsCore);
+    else packages.add(`${selfName}@${uiLevel === 0 && implicit !== frameworks.vue.implicit ? rangeThatFitsNextToCoreEntries : uiRanges[uiLevel]}`);
+  }
   return { registry: [...registry].sort(), packages: [...packages].sort() };
 }
 
@@ -234,11 +239,17 @@ export function registryItems({ list, read }: RegistrySource, framework: Framewo
     const derived = dependenciesOf(item.name, files.filter((file) => !file.target).map((file) => file.content ?? ""), versions, frameworks[framework].implicit);
     const registryDependencies = [...new Set([...(item.registryDependencies ?? []), ...derived.registry])];
     const explicit = port ? [...(item.dependencies ?? []).filter((name) => !vueOnly.test(name)), ...(item.portDependencies?.[port] ?? [])] : (item.dependencies ?? []);
-    const dependencies = [...new Set([...explicit, ...derived.packages])];
+    const dependencies = new Set([...explicit, ...derived.packages]);
+    if (port && item.name === "comments") {
+      dependencies.delete(commentsCore);
+      items.push({ name: "comments-core", type: "registry:lib", dependencies: [commentsCore] });
+      if (port === "react") registryDependencies.unshift(`${scope}/comments-core`);
+      else registryDependencies.push(`${scope}/comments-core`);
+    }
     const { portDependencies: _portDependencies, ...published } = item;
     items.push({
       ...published,
-      ...(dependencies.length ? { dependencies } : {}),
+      ...(dependencies.size ? { dependencies: [...dependencies] } : {}),
       ...(registryDependencies.length ? { registryDependencies } : {}),
       ...(item.type === "registry:theme" ? { cssVars: tokensToCssVars(tokens) } : {}),
       ...(files.length ? { files } : {}),
