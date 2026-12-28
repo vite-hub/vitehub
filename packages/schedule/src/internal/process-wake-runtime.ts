@@ -75,6 +75,7 @@ export function createProcessWakeDriver(options: ProcessWakeDriverOptions, conte
 
   let schedules = new Map<string, ProcessScheduleEntry>()
   const queued = new Map<string, ProcessScheduleWake>()
+  let pending = queued.entries()
   const active = new Set<string>()
   let dispatched = new Set<string>()
   let occurrenceMinute: number | undefined
@@ -104,11 +105,12 @@ export function createProcessWakeDriver(options: ProcessWakeDriverOptions, conte
   }
 
   function take(): ProcessScheduleWake | undefined {
-    for (const [key, input] of queued) {
+    for (const [key, input] of pending) {
       queued.delete(key)
       if (floorUTCMinute(now()) > (input.startBy ?? input.scheduledAt.getTime() + catchUpMs)) continue
       return input
     }
+    pending = queued.entries()
     return undefined
   }
 
