@@ -7,6 +7,7 @@ import type { EnvStoreDatabase } from "@vite-hub/env/database"
 
 /** Maximum name length that fits the Env Bridge `connection/<name>` key. */
 export const CONNECTION_NAME_MAX_LENGTH = 501
+export const TOOL_APPROVAL_TTL_MS = 15 * 60_000
 
 /** A Connection name: 1 to 501 characters, without leading or trailing whitespace. */
 export const connectionNameSchema: v.GenericSchema<string> = v.pipe(v.string(), v.minLength(1), v.maxLength(CONNECTION_NAME_MAX_LENGTH), v.check(value => value === value.trim(), "Connection names cannot start or end with whitespace."))

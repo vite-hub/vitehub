@@ -20,6 +20,7 @@ import { registerConnectedUse, type ConnectedUseInput, type ConnectedUseResult }
 
 import type { EnvAccessStore, EnvActivity, EnvBridge, EnvSecretStore } from "@vite-hub/env/bridge"
 import type { EnvStoreDatabase } from "@vite-hub/env/database"
+import { TOOL_APPROVAL_TTL_MS } from "./types.ts"
 import type { ConnectionActivityRetention, ConnectionApproval, ConnectionApprovalPage, ConnectionApprovalStatus } from "./types.ts"
 
 const sql = drizzle.sql
@@ -848,7 +849,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         await initialize()
         const createdAt = approval.createdAt.toISOString()
         const expiresAt = isRecord(approval.input) && approval.input.kind === "fetch" && typeof approval.input.tool === "string"
-          ? new Date(approval.createdAt.getTime() + 15 * 60_000).toISOString()
+          ? new Date(approval.createdAt.getTime() + TOOL_APPROVAL_TTL_MS).toISOString()
           : null
         await db.batch([
           { kind: "run", query: pruneApprovals(createdAt) },

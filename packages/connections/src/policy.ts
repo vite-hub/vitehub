@@ -8,6 +8,7 @@ import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 
 import { codeChallenge } from "./internal/oauth-crypto.ts"
 import { matchesPattern } from "./catalog.ts"
+import { TOOL_APPROVAL_TTL_MS } from "./types.ts"
 import type { ConnectionAccessPreset, ConnectionAccessRule, ConnectionDefinition, UseConnectionOptions } from "./types.ts"
 
 export type ConnectionDecision = "allow" | "approve" | "deny"
@@ -113,7 +114,7 @@ export function mcpAccess(definition: ConnectionDefinition, actor: string, inher
 }
 
 export function checkToolDeadline(createdAt: Date, now: () => number) {
-  if (now() - createdAt.getTime() >= 15 * 60_000) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "tool" })
+  if (now() - createdAt.getTime() >= TOOL_APPROVAL_TTL_MS) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "tool" })
 }
 
 export async function approvalTool(access: ReturnType<typeof mcpAccess>, decision: ConnectionDecision, body: string | undefined, approved: { createdAt: Date, schemaHash?: string, tool?: string } | undefined, now: () => number) {
