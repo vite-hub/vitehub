@@ -1,3 +1,4 @@
+import { agentInvocationStatuses } from "../agent-invocation.ts"
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 
 import { applyAgentInvocationStoreUpdateWithBudget, markAtomicTerminalReleaseStore, markBatchObservationUpdatesStore, markInstanceLocalAgentInvocationStore, serializedObservationsByteLength, terminalStatus } from "../invocations.ts"
@@ -972,6 +973,12 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         filters.push("search LIKE ? ESCAPE '\\'")
         args.push(`%${escapeLike(search.toLowerCase())}%`)
       }
+      let pageLimit = "?"
+      if (updatedSince !== undefined && !statuses.length) {
+        pageLimit = `CASE WHEN EXISTS (SELECT 1 FROM ${table}
+          WHERE status IN (${agentInvocationStatuses.map(() => "?").join(", ")}) AND updated_at >= ?) THEN ? ELSE 0 END`
+        args.push(...agentInvocationStatuses, updatedSince)
+      }
       args.push(limit + 1)
       const where = filters.length ? ` WHERE ${filters.join(" AND ")}` : ""
       const selectedTable = capabilityId && !agentName && !listOptions.conversation && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
@@ -980,7 +987,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         sql: `SELECT sequence, summary${listOptions.includeInputTokens ? `, ${inputTokensProjection(table)}` : ""}
           FROM ${selectedTable}${updatedSince === undefined
             ? `${where} ORDER BY sequence DESC LIMIT ?`
-            : ` WHERE sequence IN (SELECT sequence FROM ${table}${where} ORDER BY sequence DESC LIMIT ?) ORDER BY sequence DESC`}`,
+            : ` WHERE sequence IN (SELECT sequence FROM ${table}${where} ORDER BY sequence DESC LIMIT ${pageLimit}) ORDER BY sequence DESC`}`,
       })
       const records = result.rows
         .map(row => {
