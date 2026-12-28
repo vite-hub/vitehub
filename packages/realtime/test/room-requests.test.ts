@@ -163,6 +163,28 @@ describe("room.request()", () => {
     await expect(pending).resolves.toEqual([undefined, "after hibernation"])
   })
 
+  it("settles only the outstanding requests of a restored socket when it closes", async () => {
+    const server = createTestServer(pages, { durable: new FakeSql() })
+    const page = await server.connect("page-1")
+    const other = await server.connect("page-2")
+    await settle()
+    const room = useRealtime("docs").room("page-1")
+    const first = room.request("first")
+    const second = room.request("second")
+    const third = room.request("third")
+    const unrelated = useRealtime("docs").room("page-2").request("other")
+    await settle()
+    expect(page.requests).toMatchObject([{ body: "first" }, { body: "second" }, { body: "third" }])
+    answer(page, { ok: true, body: "early" })
+    const restored = await server.handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page-1")) as Response & { crossws: { close(peer: object): void } }
+    restored.crossws.close(page.peer)
+    answer(other, { ok: true, body: "late" })
+    expect((await first)[0]?.code).toBe("REALTIME_ROOM_EMPTY")
+    expect((await second)[0]?.code).toBe("REALTIME_ROOM_EMPTY")
+    await expect(third).resolves.toEqual([undefined, "early"])
+    await expect(unrelated).resolves.toEqual([undefined, "late"])
+  })
+
   it("lists no person for a socket that outlived hibernation until the browser reconnects", async () => {
     const before = createTestServer(pages)
     const page = await before.connect("page-1")

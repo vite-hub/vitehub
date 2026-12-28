@@ -178,6 +178,7 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
   let sweepFailing = false
   let utf8: boolean | undefined
   let keyOrder = `"key"`
+  let prefixColumn = `"key"`
 
   /**
    * Prefix ranges compare bytes, so Postgres needs an index in that order. It only makes lists faster, so an app role
@@ -186,13 +187,28 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
   async function preparePostgres(client: KVSqlClient): Promise<void> {
     const name = `${table}_key_bytes`
     const expiryIndex = `${table}_namespace_expires_at`
-    const [state] = await client.query(`select to_regclass('${name}') as found, to_regclass('${expiryIndex}') as expiry_found, pg_encoding_to_char(d.encoding) as encoding, to_jsonb(d)->>'datlocprovider' as provider, d.datcollate as collation from pg_database d where d.datname = current_database()`, [])
+    const [state] = await client.query(`
+      select to_regclass('${name}') as found, to_regclass('${expiryIndex}') as expiry_found,
+        pg_encoding_to_char(d.encoding) as encoding, to_jsonb(d)->>'datlocprovider' as provider, d.datcollate as collation,
+        exists (
+          select 1 from pg_index i
+          join pg_attribute n on n.attrelid = i.indrelid and n.attnum = i.indkey[0]
+          join pg_attribute k on k.attrelid = i.indrelid and k.attnum = i.indkey[1]
+          join pg_collation c on c.oid = k.attcollation
+          join pg_opclass op on op.oid = i.indclass[1]
+          where i.indrelid = '${table}'::regclass and i.indisprimary and i.indisvalid
+            and n.attname = 'namespace' and i.indcollation[0] = n.attcollation
+            and k.attname = 'key' and k.atttypid = 'text'::regtype and i.indcollation[1] = k.attcollation
+            and c.collprovider = 'd' and op.opcdefault
+        ) as default_key
+      from pg_database d where d.datname = current_database()`, [])
     utf8 = state?.encoding === "UTF8"
-    if (utf8) {
-      const provider = state?.provider ?? "c"
-      if (provider === "b" || (provider === "c" && /^(?:C|POSIX|C\.UTF-?8)$/i.test(String(state?.collation)))) keyOrder = `"key" collate "C"`
-    }
-    const missingKey = utf8 && !state?.found
+    const provider = state?.provider ?? "c"
+    const byteOrder = provider === "b" || (provider === "c" && /^(?:C|POSIX|C\.UTF-?8)$/i.test(String(state?.collation)))
+    const primary = provider === "c" && (state?.collation === "C" || state?.collation === "POSIX") && state.default_key === true
+    prefixColumn = utf8 && !primary ? `"key" collate "C"` : `"key"`
+    keyOrder = byteOrder ? prefixColumn : `"key"`
+    const missingKey = utf8 && !primary && !state?.found
     const missingExpiry = !state?.expiry_found
     if (!missingKey && !missingExpiry) return
     const statements = [
@@ -324,11 +340,10 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
     if (!prefix) return ["", []]
     utf8 ??= (await client.query("select length(cast('a' as blob)) as bytes", []))[0]?.bytes === 1
     if (!utf8) return [` and substr("key", 1, ?) = ?`, [[...prefix].length, prefix]]
-    const column = postgresql ? `"key" collate "C"` : `"key"`
     const end = prefixEnd(prefix)
-    const upper: [string, KVSqlParam[]] = end === undefined ? ["", []] : [` and ${column} < ?`, [end]]
+    const upper: [string, KVSqlParam[]] = end === undefined ? ["", []] : [` and ${prefixColumn} < ?`, [end]]
     if (!postgresql && after?.startsWith(prefix)) return upper
-    return [` and ${column} >= ?${upper[0]}`, [prefix, ...upper[1]]]
+    return [` and ${prefixColumn} >= ?${upper[0]}`, [prefix, ...upper[1]]]
   }
 
   async function keys(prefix: string | undefined): Promise<string[]> {

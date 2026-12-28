@@ -28,7 +28,7 @@ describe.skipIf(!url)("database KV on a Postgres table from an earlier version",
     const schema = `kv_upgrade_${randomUUID().replaceAll("-", "")}`
     await admin!.unsafe(`
       create schema ${schema};
-      create table ${schema}.vitehub_kv (namespace text not null, "key" text not null, value text not null, expires_at bigint, metadata text, primary key (namespace, "key"));
+      create table ${schema}.vitehub_kv (namespace text not null, "key" text collate "POSIX" not null, value text not null, expires_at bigint, metadata text, primary key (namespace, "key"));
       create index vitehub_kv_expires_at on ${schema}.vitehub_kv (expires_at);
       insert into ${schema}.vitehub_kv (namespace, "key", value) values ('default', 'rare-1', '1'), ('default', 'rare-2', '1'), ('default', 'other', '1');
     `)

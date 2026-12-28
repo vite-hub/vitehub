@@ -523,7 +523,7 @@ export class PullRequestInbox {
   }
   async setMeta(key: string, value: unknown, signal?: AbortSignal): Promise<void> { await this.transaction(tx => this.setMetaIn(tx, key, value), signal) }
   async setMetaMany(entries: readonly (readonly [string, unknown])[], signal?: AbortSignal): Promise<void> { if (entries.length) await this.transaction(tx => writeMetaRows(tx, this.tables.meta, this.scope, entries, signal), signal) }
-  private async enqueueStatusResult(tx: PullRequestInboxExecutor, snapshot: Snapshot, claim?: Claim, resultHead?: string): Promise<void> {
+  private async enqueueStatusResult(tx: PullRequestInboxExecutor, snapshot: Snapshot, claim?: Claim, resultHead?: string, retryAt?: number): Promise<void> {
     if (!this.activityAuthors.size || !snapshot.lastResult?.trim()) return
     const head = resultHead ?? snapshot.pr?.head?.sha
     if (!head || claim && !resultHead && claim.snapshot.pr?.head?.sha !== head) return
@@ -538,7 +538,7 @@ export class PullRequestInbox {
     const now = this.clock()
     const delivery: StatusDelivery = {
       version: randomUUID(), contentKey, repository: snapshot.repository, number: snapshot.number,
-      head, generation: snapshot.generation, text: snapshot.lastResult, attempts: 0, nextAt: now,
+      head, generation: snapshot.generation, text: snapshot.lastResult, attempts: 0, nextAt: now, ...retryAt === undefined ? {} : { retryAt },
       activity: {
         runId: statusRunId,
         status: snapshot.status === 'waiting' ? 'waiting' : snapshot.status === 'ready' ? 'failed' : 'completed',
@@ -685,7 +685,7 @@ export class PullRequestInbox {
           await this.reconcileStatusWriterIn(tx, observed)
           return false
         }
-        await this.setMetaIn(tx, `${statusSentPrefix}${statusTargetKey(observed)}`, { contentKey: observed.contentKey, generation: observed.generation, runId: observed.activity.runId, status: observed.activity.status, head: observed.head, deliveredAt: this.clock() })
+        await this.setMetaIn(tx, `${statusSentPrefix}${statusTargetKey(observed)}`, { contentKey: observed.contentKey, generation: observed.generation, runId: observed.activity.runId, status: observed.activity.status, head: observed.head, deliveredAt: this.clock(), ...released.retryAt === undefined ? {} : { retryAt: released.retryAt } })
       }
       if (writers.length) {
         if (outcome === 'discarded') await this.reconcileStatusWriterIn(tx, observed)
@@ -752,7 +752,7 @@ export class PullRequestInbox {
       return true
     }
     await tx.execute(`DELETE FROM ${this.tables.meta} WHERE scope=? AND key=?`, [this.scope, `${statusSentPrefix}${target}`])
-    await this.enqueueStatusResult(tx, current, undefined, current.wait?.headSha)
+    await this.enqueueStatusResult(tx, current, undefined, current.wait?.headSha, current.status === 'ready' && sent.success && sent.output.generation === current.generation && sent.output.contentKey === contentKey ? sent.output.retryAt : undefined)
     const pending = v.safeParse(statusDeliverySchema, await this.metaIn(tx, key))
     if (!pending.success) return false
     await this.setMetaIn(tx, key, { ...pending.output, activity: {
@@ -1474,7 +1474,7 @@ export class PullRequestInbox {
         if (s.wait) s.wait.retryAt = Math.min(s.wait.retryAt ?? due, due)
       }
       await this.put(tx, s)
-      if (s.generation === claim.generation) await this.enqueueStatusResult(tx, s, claim)
+      if (s.generation === claim.generation) await this.enqueueStatusResult(tx, s, claim, undefined, result.retry && !result.progress && s.status === 'ready' ? s.nextAt : undefined)
       return true
     })
   }

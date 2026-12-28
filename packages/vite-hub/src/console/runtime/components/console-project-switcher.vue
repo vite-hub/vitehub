@@ -157,22 +157,26 @@ function reveal(): void {
 }
 
 function nearestRow(down: boolean): number {
-  const options = [...results.value?.querySelectorAll<HTMLElement>("[role='option']") ?? []];
-  const from = options[active.value]?.getBoundingClientRect();
+  const from = activeId.value && document.getElementById(activeId.value)?.getBoundingClientRect();
   if (!from) return active.value;
   const middle = from.left + from.width / 2;
+  const step = down ? 1 : -1;
   let best = active.value;
   let bestScore = Number.POSITIVE_INFINITY;
-  options.forEach((option, index) => {
-    const box = option.getBoundingClientRect();
+  let rowTop: number | undefined;
+  for (let index = active.value + step; index >= 0 && index < apps.value.length; index += step) {
+    const box = document.getElementById(optionId(apps.value[index]!))?.getBoundingClientRect();
+    if (!box) continue;
     const gap = down ? box.top - from.bottom : from.top - box.bottom;
-    if (gap < -1) return;
+    if (gap < -1) continue;
+    if (rowTop !== undefined && box.top !== rowTop) break;
+    rowTop = box.top;
     const score = gap * 1000 + Math.abs(box.left + box.width / 2 - middle);
-    if (score < bestScore) {
+    if (score < bestScore || (score === bestScore && index < best)) {
       best = index;
       bestScore = score;
     }
-  });
+  }
   return best;
 }
 
@@ -182,8 +186,10 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
     if (active.value < 0) activate(event.key === "ArrowDown" ? 0 : -1);
-    else if (event.key === "ArrowUp" && nearestRow(false) === active.value) activate(-1);
-    else activate(nearestRow(event.key === "ArrowDown"));
+    else {
+      const next = nearestRow(event.key === "ArrowDown");
+      activate(event.key === "ArrowUp" && next === active.value ? -1 : next);
+    }
     reveal();
   }
   else if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && active.value >= 0) {
@@ -400,10 +406,10 @@ const label = computed(() => props.app
             </header>
 
             <div id="vitehub-switcher-results" ref="results" role="listbox" aria-label="Apps" class="vitehub-switcher__results">
-              <div v-for="group in groups" :key="group.id" role="group" :aria-label="group.label ?? 'Apps'" class="vitehub-switcher__group">
+              <div v-for="group in groups" :key="group.id" v-memo="[group, group.apps.find(item => item.project.id === activeApp)]" role="group" :aria-label="group.label ?? 'Apps'" class="vitehub-switcher__group">
                 <p v-if="group.label" class="vitehub-switcher__label" aria-hidden="true">{{ group.label }}</p>
                 <div class="vitehub-switcher__grid">
-                  <div v-for="item in group.apps" :key="item.project.id" class="vitehub-switcher__cell" :data-favorite="item.favorite || undefined">
+                  <div v-for="item in group.apps" :key="item.project.id" v-memo="[item, item.project.id === activeApp]" class="vitehub-switcher__cell" :data-favorite="item.favorite || undefined">
                     <div
                       :id="optionId(item)"
                       role="option"

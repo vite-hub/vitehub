@@ -131,6 +131,28 @@ describe("app MCP server", () => {
     expect(rejected.response.headers.get("www-authenticate")).toBe("Bearer resource_metadata=\"https://app.example.com/.well-known/oauth-protected-resource/mcp\", error=\"invalid_token\", error_description=\"The access token is not valid: 'exp' claim failed\"")
   })
 
+  it("sends a browser that opens the route to the website of the server", async () => {
+    const verify = async () => [{ code: "AUTH_MCP_TOKEN_MISSING", message: "The request has no access token." }, undefined] as const
+    const open = (options: Partial<McpHandlerOptions>, accept: string) => {
+      const req = new Request("https://app.example.com/mcp", { headers: { accept } })
+      return createMcpHandler({ name: "fixture", route: "/mcp", tools: { add }, ...options })({ req, url: new URL(req.url) } as unknown as H3Event)
+    }
+    const page = await open({ serverInfo: { websiteUrl: "/about" }, verify }, "text/html,application/xhtml+xml,*/*;q=0.8")
+    expect(page.status).toBe(302)
+    expect(page.headers.get("location")).toBe("https://app.example.com/about")
+    expect(page.headers.get("vary")).toBe("accept")
+    const unicode = await open({ serverInfo: { websiteUrl: "/東京" } }, "text/html")
+    expect(unicode.status).toBe(302)
+    expect(unicode.headers.get("location")).toBe("https://app.example.com/%E6%9D%B1%E4%BA%AC")
+    const options = { serverInfo: { websiteUrl: "/about" } }
+    expect((await open(options, "Text/HTML;q=0.5")).status).toBe(302)
+    for (const accept of ["text/event-stream", "text/event-stream, text/html;q=0", "text/html-extra"]) {
+      expect((await open(options, accept)).status).toBe(405)
+    }
+    expect((await open({ verify }, "text/html")).status).toBe(401)
+    expect((await open({}, "text/html")).status).toBe(405)
+  })
+
   it("rejects a tool that sets access when the server has no publicRoute", () => {
     const secret = { add, secret: defineMcpTool({ description: "Secret.", access: "public", handler: () => "secret" }) }
     expect(() => createMcpHandler({ name: "fixture", route: "/mcp", tools: secret })).toThrow(expect.objectContaining({ name: "MCP_R0001" }))

@@ -154,7 +154,21 @@ setConnectionsRuntimeConfig({
 });
 ```
 
-`encryptionKeys` is a keyring: the first key seals new tokens, and the other keys only decrypt older tokens.
+`encryptionKeys` is a keyring: the first key seals new tokens, approval inputs and sign-in verifiers. Older keys remain available for reads. Existing plaintext inputs and verifiers can still be read. Rotate the key to seal those rows too.
+
+### Share a database between owners
+
+Create a runtime for the signed-in user and pass their stable ID to the store. Read the ID from the authenticated session on the server, including when you complete an OAuth callback. Keep this runtime local to that owner. The actor records who made a call and can differ from the owner.
+
+```ts fragment
+import { createConnectionsRuntime, createDatabaseConnectionStore } from "@vite-hub/connections/server";
+
+const store = createDatabaseConnectionStore({ db, encryptionKeys: [currentKey], owner: session.user.id });
+const connections = createConnectionsRuntime({ definitions, store });
+const accounts = await connections.list();
+```
+
+Each owner has separate credentials, sign-ins, approvals and activity. Run `connections.rotateKey()` for each owner when you change keys. Omitting `owner` keeps the original single-owner data separate. Passing a blank or undefined ID throws.
 
 ## Rotate the encryption key
 
@@ -162,7 +176,7 @@ Each stored token records the id of the key that sealed it. `VITEHUB_CONNECTIONS
 
 1. Create a new key with `openssl rand -base64 32`.
 2. Set `VITEHUB_CONNECTIONS_KEYS=<new key>,<old key>` and deploy. New tokens use the new key. Old tokens still read with the old key.
-3. Run `vitehub connections rotate-key --url <app>`. It re-encrypts every stored token with the new key and prints how many it changed. The token revisions stay the same. A token that a refresh replaces during the rotation keeps the refresh. In code, call `getConnectionsRuntime().rotateKey()`.
+3. Run `vitehub connections rotate-key --url <app>`. It re-encrypts stored tokens, approval inputs and sign-in verifiers with the new key and prints how many it changed. The token revisions stay the same. A token that a refresh replaces during the rotation keeps the refresh. In code, call `getConnectionsRuntime().rotateKey()`.
 4. Set `VITEHUB_CONNECTIONS_KEYS=<new key>`, remove `VITEHUB_CONNECTIONS_KEY`, and deploy.
 
 If you remove the old key before step 3 is done, the tokens that it sealed fail with `SEAL_INVALID`. Add the key back to the list to read them again.
