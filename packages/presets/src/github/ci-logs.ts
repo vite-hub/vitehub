@@ -23,8 +23,15 @@ export function compactCiLog(log: string, limit: number = compactLimit): string 
   return [`[${omitted} earlier log lines omitted]\n${partial ? "…" : ""}`, compact.slice(start)].join("")
 }
 
+function countLines(log: string): number {
+  let total = 1
+  for (let i = log.indexOf("\n"); i !== -1; i = log.indexOf("\n", i + 1)) total++
+  return total
+}
+
 /** Bound log context explicitly; the full fetched log remains in the local cache. */
 export function diagnosticExcerpt(log: string, limit: number = 16_000, failedSteps: string[] = []): { excerpt: string, complete: boolean, totalLines: number, includedLineRanges: number[][], partialLines: number[] } {
+  if (limit === 0 && log) return { excerpt: "", complete: false, totalLines: countLines(log), includedLineRanges: [], partialLines: [] }
   const lines = log.split("\n")
   if (log.length <= limit) return { excerpt: log, complete: true, totalLines: lines.length, includedLineRanges: [[1, lines.length]], partialLines: [] }
   const selected = new Map<number, string>(), included: number[] = [], partialLines: number[] = []
@@ -96,15 +103,29 @@ export function checkLogExcerpt(log: string, limit: number, selection: CheckLogS
     const excerpt = diagnosticExcerpt(log, limit)
     return { text: excerpt.excerpt, truncated: !excerpt.complete, totalLines: excerpt.totalLines, includedLineRanges: excerpt.includedLineRanges }
   }
-  const lines = log.split("\n")
-  const start = selection.tailLines === undefined ? selection.startLine! : Math.max(1, lines.length - selection.tailLines + 1)
-  if (start > lines.length) throw presetsErrorDiagnostics.PRESETS_CHECK_LOG_START_PAST_END({ startLine: start, totalLines: lines.length })
-  const end = selection.tailLines === undefined ? Math.min(lines.length, selection.endLine ?? start + maxRangeLines - 1) : lines.length
+  const totalLines = countLines(log)
+  const start = selection.tailLines === undefined ? selection.startLine! : Math.max(1, totalLines - selection.tailLines + 1)
+  if (start > totalLines) throw presetsErrorDiagnostics.PRESETS_CHECK_LOG_START_PAST_END({ startLine: start, totalLines })
+  const end = selection.tailLines === undefined ? Math.min(totalLines, selection.endLine ?? start + maxRangeLines - 1) : totalLines
+  const truncated = start > 1 || end < totalLines
+  let from = 0, to = log.length
+  if (selection.tailLines !== undefined && truncated) {
+    from = log.length
+    for (let n = totalLines; n >= start; n--) from = log.lastIndexOf("\n", from - 1)
+    from++
+  } else {
+    for (let n = 1; n < start; n++) from = log.indexOf("\n", from) + 1
+    if (end < totalLines) {
+      to = from - 1
+      for (let n = start; n <= end; n++) to = log.indexOf("\n", to + 1)
+    }
+  }
+  // Copy partial ranges so a short excerpt cannot keep the full log alive.
   return {
-    text: lines.slice(start - 1, end).join("\n"),
-    truncated: start > 1 || end < lines.length,
-    totalLines: lines.length,
+    text: truncated ? structuredClone(log.slice(from, to)) : log,
+    truncated,
+    totalLines,
     includedLineRanges: [[start, end]],
-    ...end < lines.length ? { nextLine: end + 1 } : {},
+    ...end < totalLines ? { nextLine: end + 1 } : {},
   }
 }
