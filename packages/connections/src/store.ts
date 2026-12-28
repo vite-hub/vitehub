@@ -9,6 +9,7 @@ import {
   sanitizeEnvBridgeError,
   validateEnvOperation,
 } from "@vite-hub/env/internal/connections"
+import { importSealKey, sealKeyId, sealWithKey, unsealWithKey, type SealKey } from "@vite-hub/env/seal"
 import { isRecord } from "@vite-hub/internal/object"
 import * as drizzle from "drizzle-orm"
 import * as v from "valibot"
@@ -120,7 +121,7 @@ const authorizationRow = v.object({
   redirect_uri: v.string(),
   state: identifier,
   url: v.nullable(v.string()),
-  verifier: identifier,
+  verifier: v.string(),
 })
 const approvalRow = v.object({
   action: identifier,
@@ -146,34 +147,11 @@ function parseJson(value: string): unknown {
   }
 }
 
-function authorizationFromRow(row: unknown): ConnectionAuthorization {
-  const stored = v.parse(authorizationRow, row)
-  return { ...(stored.chatgpt ? { chatgpt: v.parse(chatgptAuthorizationSchema, parseJson(stored.chatgpt)) } : {}), ...(stored.client ? { client: v.parse(authorizationClientSchema, parseJson(stored.client)) } : {}), ...(stored.url ? { url: stored.url } : {}), actor: stored.actor, expiresAt: stored.expires_at, name: stored.name, redirectUri: stored.redirect_uri, state: stored.state, verifier: stored.verifier }
-}
-
 function stringArray(value: string): string[] {
   const parsed = parseJson(value)
   const result = v.safeParse(v.array(v.string()), parsed)
   if (!result.success) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_STORED_DATA({ problem: "scopes" })
   return result.output
-}
-
-function toApproval(row: unknown): ConnectionApproval {
-  const stored = v.parse(approvalRow, row)
-  return {
-    action: stored.action,
-    actor: stored.actor,
-    createdAt: new Date(stored.created_at),
-    id: stored.id,
-    input: parseJson(stored.input),
-    name: stored.name,
-    status: stored.status,
-    ...(stored.decided_at ? { decidedAt: new Date(stored.decided_at) } : {}),
-    ...(stored.decided_by ? { decidedBy: stored.decided_by } : {}),
-    ...(stored.error ? { error: stored.error } : {}),
-    ...(stored.invocation_id ? { invocationId: stored.invocation_id } : {}),
-    ...(stored.trace_id ? { traceId: stored.trace_id } : {}),
-  }
 }
 
 const activityPruneBatchLimit = 500
@@ -385,6 +363,83 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
   const stateValues = (state: ConnectionState) => sql`${state.name}, ${state.status}, ${state.accountId ?? null}, ${state.accountEmail ?? null}, ${JSON.stringify(state.scopes)}, ${state.connectedAt ?? null}, ${state.refreshedAt ?? null}, ${state.updatedAt}, ${state.chatgpt ? JSON.stringify(state.chatgpt) : null}`
   const authorizationColumns = sql`state, name, actor, verifier, redirect_uri, expires_at, chatgpt, client, url`
   const approvalColumns = sql`id, name, actor, action, input, status, trace_id, invocation_id, created_at, decided_at, decided_by, error`
+  const encoder = new TextEncoder()
+  let keyring: Promise<{ id: string, key: SealKey }[]> | undefined
+  function keys() {
+    return keyring ??= Promise.all(options.encryptionKeys.map(async raw => ({ id: await sealKeyId(raw), key: await importSealKey(raw) })))
+  }
+  function authorizationData(row: Pick<ConnectionAuthorization, "state" | "actor" | "name">) {
+    return encoder.encode(JSON.stringify([namespace, "verifier", row.state, row.actor, row.name]))
+  }
+  function approvalData(row: Pick<ConnectionApproval, "id" | "actor" | "name" | "action">, createdAt: string) {
+    return encoder.encode(JSON.stringify([namespace, "input", row.id, row.actor, row.name, row.action, createdAt]))
+  }
+  async function seal(data: Uint8Array<ArrayBuffer>, value: string) {
+    const current = (await keys())[0]!
+    return `v1:${current.id}:${await sealWithKey(current.key, data, value)}`
+  }
+  async function unseal(data: Uint8Array<ArrayBuffer>, value: string) {
+    if (!value.startsWith("v1:")) return value
+    const match = (await keys()).find(key => key.id === value.slice(3, 19))
+    if (!match) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_STORED_DATA({ problem: "data" })
+    return await unsealWithKey(match.key, data, value.slice(20))
+  }
+
+  async function authorizationFromRow(row: unknown): Promise<ConnectionAuthorization> {
+    const stored = v.parse(authorizationRow, row)
+    return { ...(stored.chatgpt ? { chatgpt: v.parse(chatgptAuthorizationSchema, parseJson(stored.chatgpt)) } : {}), ...(stored.client ? { client: v.parse(authorizationClientSchema, parseJson(stored.client)) } : {}), ...(stored.url ? { url: stored.url } : {}), actor: stored.actor, expiresAt: stored.expires_at, name: stored.name, redirectUri: stored.redirect_uri, state: stored.state, verifier: v.parse(identifier, await unseal(authorizationData(stored), stored.verifier)) }
+  }
+
+  async function toApproval(row: unknown): Promise<ConnectionApproval> {
+    const stored = v.parse(approvalRow, row)
+    return {
+      action: stored.action,
+      actor: stored.actor,
+      createdAt: new Date(stored.created_at),
+      id: stored.id,
+      input: parseJson(await unseal(approvalData(stored, stored.created_at), stored.input)),
+      name: stored.name,
+      status: stored.status,
+      ...(stored.decided_at ? { decidedAt: new Date(stored.decided_at) } : {}),
+      ...(stored.decided_by ? { decidedBy: stored.decided_by } : {}),
+      ...(stored.error ? { error: stored.error } : {}),
+      ...(stored.invocation_id ? { invocationId: stored.invocation_id } : {}),
+      ...(stored.trace_id ? { traceId: stored.trace_id } : {}),
+    }
+  }
+
+  async function rotate() {
+    const counts = await envStore.rotate()
+    const prefix = `v1:${(await keys())[0]!.id}:`
+    for (const kind of ["verifier", "input"]) {
+      const verifier = kind === "verifier"
+      const source = verifier ? authorizationTable : approvalTable
+      const columns = verifier ? authorizationColumns : approvalColumns
+      const idColumn = verifier ? sql`state` : sql`id`
+      const payload = sql.identifier(kind)
+      let cursor = ""
+      for (;;) {
+        const rows = await db.all(sql`SELECT ${columns} FROM ${source} WHERE ${scope}${idColumn} > ${cursor} ORDER BY ${idColumn} LIMIT 100`)
+        for (const row of rows) {
+          const stored = verifier ? v.parse(authorizationRow, row) : v.parse(approvalRow, row)
+          cursor = "state" in stored ? stored.state : stored.id
+          const value = "verifier" in stored ? stored.verifier : stored.input
+          if (value.startsWith(prefix)) {
+            counts.skipped++
+            continue
+          }
+          const data = "state" in stored ? authorizationData(stored) : approvalData(stored, stored.created_at)
+          const renewed = await seal(data, await unseal(data, value))
+          const updated = await db.all(sql`UPDATE ${source} SET ${payload} = ${renewed} WHERE ${scope}${idColumn} = ${cursor} AND ${payload} = ${value} RETURNING ${idColumn}`)
+          if (updated.length) counts.rotated++
+          else counts.skipped++
+        }
+        if (rows.length < 100) break
+      }
+    }
+    return counts
+  }
+
   const secrets: EnvSecretStore = {
     inspect: withInit((key: string) => envStore.secrets.inspect(key)),
     read: withInit((key: string) => envStore.secrets.read(key)),
@@ -508,7 +563,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
   const store: ConnectionStore = {
     ...envStore,
     access,
-    rotate: withInit(() => envStore.rotate()),
+    rotate: withInit(rotate),
     secrets,
     bridge,
     refreshLeases: {
@@ -578,7 +633,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         await initialize()
         await db.batch([
           { kind: "run", query: sql`DELETE FROM ${authorizationTable} WHERE ${scope}expires_at <= ${Date.now()}` },
-          { kind: "run", query: sql`INSERT INTO ${authorizationTable} (${ownerColumn}${authorizationColumns}) VALUES (${ownerValue}${authorization.state}, ${authorization.name}, ${authorization.actor}, ${authorization.verifier}, ${authorization.redirectUri}, ${authorization.expiresAt}, ${authorization.chatgpt ? JSON.stringify(authorization.chatgpt) : null}, ${authorization.client ? JSON.stringify(authorization.client) : null}, ${authorization.url ?? null})` },
+          { kind: "run", query: sql`INSERT INTO ${authorizationTable} (${ownerColumn}${authorizationColumns}) VALUES (${ownerValue}${authorization.state}, ${authorization.name}, ${authorization.actor}, ${await seal(authorizationData(authorization), authorization.verifier)}, ${authorization.redirectUri}, ${authorization.expiresAt}, ${authorization.chatgpt ? JSON.stringify(authorization.chatgpt) : null}, ${authorization.client ? JSON.stringify(authorization.client) : null}, ${authorization.url ?? null})` },
         ])
       },
       async pending(input) {
@@ -608,7 +663,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       },
       async create(approval) {
         await initialize()
-        await db.run(sql`INSERT INTO ${approvalTable} (${ownerColumn}id, name, actor, action, input, status, trace_id, invocation_id, created_at) VALUES (${ownerValue}${approval.id}, ${approval.name}, ${approval.actor}, ${approval.action}, ${JSON.stringify(approval.input ?? null)}, ${approval.status}, ${approval.traceId ?? null}, ${approval.invocationId ?? null}, ${approval.createdAt.toISOString()})`)
+        await db.run(sql`INSERT INTO ${approvalTable} (${ownerColumn}id, name, actor, action, input, status, trace_id, invocation_id, created_at) VALUES (${ownerValue}${approval.id}, ${approval.name}, ${approval.actor}, ${approval.action}, ${await seal(approvalData(approval, approval.createdAt.toISOString()), JSON.stringify(approval.input ?? null))}, ${approval.status}, ${approval.traceId ?? null}, ${approval.invocationId ?? null}, ${approval.createdAt.toISOString()})`)
       },
       async get(id) {
         await initialize()
@@ -618,7 +673,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       async list({ before, name, status }) {
         await initialize()
         const rows = await db.all(sql`SELECT ${approvalColumns} FROM ${approvalTable} WHERE ${scope}1 = 1 ${name ? sql`AND name = ${name}` : sql``} ${status ? sql`AND status = ${status}` : sql``} ${before ? sql`AND sequence < (SELECT sequence FROM ${approvalTable} WHERE ${scope}id = ${before})` : sql``} ORDER BY sequence DESC LIMIT 101`)
-        const approvals = rows.slice(0, 100).map(toApproval)
+        const approvals = await Promise.all(rows.slice(0, 100).map(toApproval))
         const nextCursor = rows.length > 100 ? approvals.at(-1)?.id : undefined
         return nextCursor ? { approvals, nextCursor } : { approvals }
       },
