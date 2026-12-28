@@ -1246,22 +1246,62 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     if (isFederatedProvider(loaded.provider)) throw federatedRefusal(input.name, loaded.provider)
     const connections = await getStore()
     const key = tokenKey(input.name)
-    const bluesky = isBlueskyProvider(loaded.provider)
-    const revocationEndpoint = isChatGPTProvider(loaded.provider)
-      ? await chatgptRevocationEndpoint(request)
-      : isBlueskyProvider(loaded.provider) || isApiKeyProvider(loaded.provider) ? undefined : (await oauthEndpoints(loaded.provider, input.name, isDiscovered(loaded.provider))).revocationEndpoint
     const owner = await claimMutationLease(input.name)
     let releaseLease = true
     let providerFailure: Error | undefined
-    let providerRevoked = false
+    let uncertain = false
     let leasedRevision: string | undefined
+
+    async function revokeProvider(token: StoredToken) {
+      const provider = loaded.provider
+      if (isApiKeyProvider(provider) || isFederatedProvider(provider)) return
+      const revocationEndpoint = isChatGPTProvider(provider)
+        ? await chatgptRevocationEndpoint(request)
+        : isBlueskyProvider(provider) ? undefined : (await oauthEndpoints(provider, input.name, isDiscovered(provider))).revocationEndpoint
+      let providerRevoked = false
+      const service = token.bluesky?.service
+      const endpoint = service ? `${service}/xrpc/com.atproto.server.deleteSession` : token.bluesky ? undefined : revocationEndpoint
+      if (!endpoint) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_DEFINITION({ problem: "revocation", provider: provider.id })
+      uncertain = true
+      const response = await request(endpoint, service ? {
+        headers: { authorization: `Bearer ${token.refreshToken ?? ""}` },
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(REFRESH_WAIT_MS),
+      } : {
+        body: new URLSearchParams({ token: token.refreshToken ?? token.accessToken, ...(token.chatgpt ? { client_id: token.chatgpt.clientId, token_type_hint: "refresh_token" } : {}), ...(token.client ? { client_id: token.client.id, ...(token.client.secret ? { client_secret: token.client.secret } : {}) } : {}) }),
+        redirect: "error",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        method: "POST",
+        signal: AbortSignal.timeout(REFRESH_WAIT_MS),
+      })
+      if (response.ok) {
+        uncertain = false
+        await response.arrayBuffer()
+      }
+      else {
+        if (response.status === 400 && endpoint === "https://oauth2.googleapis.com/revoke") {
+          const body: unknown = await response.json().catch(() => undefined)
+          providerRevoked = v.is(v.object({ error: v.literal("invalid_token") }), body)
+        }
+        else if (service && await blueskySessionEnded(response)) {
+          providerRevoked = true
+        }
+        else {
+          await response.body?.cancel().catch(() => undefined)
+        }
+        if (!providerRevoked) {
+          uncertain = response.status < 400 || response.status >= 500 || response.status === 408
+          throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: "revoke", status: response.status })
+        }
+      }
+      uncertain = false
+    }
+
     try {
       const stored = await connections.secrets.inspect(key)
       let revision: string | null = null
       if (stored) {
-        if (!revocationEndpoint && !bluesky && !isApiKeyProvider(loaded.provider)) {
-          throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_DEFINITION({ problem: "revocation", provider: loaded.provider.id })
-        }
         revision = await connections.bridge.use(envContext(connections, input.name, "use", actor), key, "revoke", async (secret, metadata) => {
           if (!metadata?.revision) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "bridge-revision" })
           leasedRevision = metadata.revision
@@ -1272,44 +1312,13 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           catch {
             // Unparseable stored token still allows deleting the local connection record.
           }
-          const service = token?.bluesky?.service
-          const endpoint = service ? `${service}/xrpc/com.atproto.server.deleteSession` : token?.bluesky ? undefined : revocationEndpoint
-          if (token && endpoint) {
-            releaseLease = false
-            const response = await request(endpoint, service ? {
-              headers: { authorization: `Bearer ${token.refreshToken ?? ""}` },
-              method: "POST",
-              redirect: "error",
-              signal: AbortSignal.timeout(REFRESH_WAIT_MS),
-            } : {
-              body: new URLSearchParams({ token: token.refreshToken ?? token.accessToken, ...(token.chatgpt ? { client_id: token.chatgpt.clientId, token_type_hint: "refresh_token" } : {}), ...(token.client ? { client_id: token.client.id, ...(token.client.secret ? { client_secret: token.client.secret } : {}) } : {}) }),
-              redirect: "error",
-              headers: { "content-type": "application/x-www-form-urlencoded" },
-              method: "POST",
-              signal: AbortSignal.timeout(REFRESH_WAIT_MS),
-            })
-            if (response.ok) {
-              providerRevoked = true
-              await response.arrayBuffer()
+          if (token) {
+            try {
+              await revokeProvider(token)
             }
-            else {
-              if (response.status === 400 && endpoint === "https://oauth2.googleapis.com/revoke") {
-                const body: unknown = await response.json().catch(() => undefined)
-                providerRevoked = v.is(v.object({ error: v.literal("invalid_token") }), body)
-              }
-              else if (service && await blueskySessionEnded(response)) {
-                providerRevoked = true
-              }
-              else {
-                await response.body?.cancel().catch(() => undefined)
-              }
-              if (!providerRevoked) {
-                releaseLease = response.status >= 400 && response.status < 500 && response.status !== 408
-                providerFailure = connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: "revoke", status: response.status })
-                throw providerFailure
-              }
+            catch (error) {
+              providerFailure = isConnectionError(error) ? error : connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: "revoke" })
             }
-            releaseLease = true
           }
           releaseLease = false
           const replacement = await replaceToken(connections, input.name, actor, metadata.revision, { revoked: true })
@@ -1317,11 +1326,12 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         })
       }
       if (!await setStatus(input.name, { status: "revoked" }, revision)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
-      releaseLease = true
+      releaseLease = !uncertain
+      if (providerFailure) throw providerFailure
       return await inspect(input.name)
     }
     catch (error) {
-      if (providerRevoked) {
+      if (leasedRevision && error !== providerFailure) {
         await (async () => {
           const current = await connections.secrets.read(key)
           if (!current?.revision) return
@@ -1329,10 +1339,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           const revoked = v.is(v.object({ revoked: v.literal(true) }), value)
           if (!revoked && current.revision !== leasedRevision) return
           const persisted = await setStatus(input.name, { status: revoked ? "revoked" : "reauth_required" }, current.revision)
-          if (revoked && persisted) releaseLease = true
+          if (revoked && persisted) releaseLease = !uncertain
         })().catch(() => undefined)
       }
-      throw providerFailure ?? error
+      throw error
     }
     finally {
       if (releaseLease) await releaseOwnedLease(connections.refreshLeases, input.name, owner)
