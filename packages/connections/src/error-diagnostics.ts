@@ -116,9 +116,11 @@ const codes = {
     fix: "Check the provider for the result before you send the call again.",
   },
   CONNECTIONS_INVALID_APPROVAL: {
-    why: ({ problem }: { problem: "lease-lost" | "previous-grant" }): string => problem === "lease-lost"
-      ? "Approval execution lease was lost."
-      : "Approval belongs to a previous Connection grant.",
+    why: ({ problem }: { problem: "lease-lost" | "previous-grant" | "tool" }): string => {
+      if (problem === "tool") return "The tool approval expired or its definition changed."
+      if (problem === "lease-lost") return "Approval execution lease was lost."
+      return "Approval belongs to a previous Connection grant."
+    },
     fix: "Request the action again, so that ViteHub creates a new approval for the current grant.",
   },
   CONNECTIONS_KEY_REJECTED: {

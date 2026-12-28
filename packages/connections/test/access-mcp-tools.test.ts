@@ -1,0 +1,72 @@
+import { expect, it } from "vitest"
+
+import { defineConnection } from "../src/definition.ts"
+import { testProvider } from "./helpers.ts"
+import { connectMail, runtimeWith } from "./support/runtime.ts"
+
+const mcp = "https://mail.example.com/mcp"
+function connection(approve = "version-1") {
+  return defineConnection<object>({
+    access: { server: { mcpTools: { list: "allow", save: { approve } } } },
+    provider: { ...testProvider(), mcp },
+    scopes: [],
+  })
+}
+function tool(name: string) {
+  return JSON.stringify({ jsonrpc: "2.0", method: "tools/call", id: 1, params: { name, arguments: { id: 42 } } })
+}
+const write = { method: "POST", body: tool("save") }
+
+async function pending() {
+  const test = await connectMail(connection())
+  await expect(test.runtime.client("mail", {}).fetch(mcp, write)).rejects.toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
+  const { approvals } = await test.runtime.approvals()
+  expect(approvals[0]?.input).toMatchObject({ body: write.body, schemaHash: "version-1", tool: "save" })
+  return { ...test, id: approvals[0]!.id }
+}
+
+it("allows only listed MCP calls", async () => {
+  const test = await connectMail(connection())
+  const client = test.runtime.client("mail", {})
+  await client.fetch(mcp, { method: "POST", body: tool("list") })
+  const calls = test.provider.calls.length
+  for (const body of [tool("other"), tool("constructor"), "{}", "[]", "invalid"]) {
+    await expect(client.fetch(mcp, { method: "POST", body })).rejects.toMatchObject({ code: "CONNECTIONS_DENIED" })
+  }
+  expect(test.provider.calls).toHaveLength(calls)
+})
+
+it("sends the approved arguments once before the deadline", async () => {
+  const test = await pending()
+  test.now.value += 899_999
+  const approve = () => test.runtime.approve({ actor: "user:owner", id: test.id })
+  const results = await Promise.allSettled([approve(), approve()])
+  expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1)
+  expect(test.provider.calls.filter(call => call.url === mcp)).toMatchObject([{ body: write.body }])
+})
+
+it.each(["expired", "changed"])("requires a fresh approval when the request is %s", async (reason) => {
+  const test = await pending()
+  if (reason === "expired") test.now.value += 900_000
+  const runtime = runtimeWith(test, { definition: connection(reason === "changed" ? "version-2" : "version-1") })
+  await expect(runtime.approve({ actor: "user:owner", id: test.id })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_APPROVAL" })
+  expect(test.provider.calls.filter(call => call.url === mcp)).toHaveLength(0)
+})
+
+it("sends the message it checked", async () => {
+  const test = await connectMail(connection())
+  const client = test.runtime.client("mail", {})
+  await client.fetch(mcp, { method: "POST", body: JSON.stringify(JSON.parse(tool("list")), null, 2) })
+  await expect(client.fetch(mcp, { method: "POST", body: " " + write.body })).rejects.toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
+  const { approvals } = await test.runtime.approvals()
+  expect(approvals[0]?.input).toMatchObject({ body: write.body })
+  await test.runtime.approve({ actor: "user:owner", id: approvals[0]!.id })
+  expect(test.provider.calls.filter(call => call.url === mcp)).toMatchObject([{ body: tool("list") }, { body: write.body }])
+})
+
+it("lets the caller cancel a request", async () => {
+  const test = await connectMail(connection())
+  const body = JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } })
+  await test.runtime.client("mail", {}).fetch(mcp, { body, method: "POST" })
+  expect(test.provider.calls.filter(call => call.url === mcp)).toMatchObject([{ body }])
+})

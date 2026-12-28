@@ -48,7 +48,7 @@ import {
 } from "./internal/runtime-helpers.ts"
 import type { ConnectionModule, OAuthClient, StoredToken } from "./internal/runtime-helpers.ts"
 import { CONNECTION_NAME_MAX_LENGTH, isConnectionReadMethod } from "./types.ts"
-import { callerActor, callerInheritedActors, decide, decisionActor, envActor } from "./policy.ts"
+import { approvalTool, callerActor, callerInheritedActors, decide, decisionActor, envActor, mcpAccess } from "./policy.ts"
 import { connectionActions, prepareConnectionMethod } from "./catalog.ts"
 import { checkResponse, dispatch } from "./internal/provider-request.ts"
 import type { DispatchContext, ProviderRequest, SendInit } from "./internal/provider-request.ts"
@@ -103,6 +103,7 @@ interface CallContext extends DispatchContext {
   actor: string
   approved?: boolean
   approvedGrantId?: string
+  approvedTool?: { createdAt: Date, schemaHash?: string, tool?: string }
   definition: ConnectionDefinition
   inherited?: readonly string[]
   name: string
@@ -858,20 +859,27 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   async function governed(context: CallContext, providerRequest: ProviderRequest, approvalInput: ApprovalInput, init: SendInit = {}): Promise<Response | undefined> {
     envActor(context.actor)
     for (const parent of context.inherited ?? []) envActor(parent)
-    const decision = decide({
+    const mcp = providerRequest.action === "fetch" && isMcpEndpoint(context.definition.provider.mcp, providerRequest.url)
+    const access = mcp ? mcpAccess(context.definition, context.actor, context.inherited, providerRequest.method, providerRequest.body) : {}
+    const decision = access.decision ?? decide({
       action: providerRequest.action,
       actor: context.actor,
       approved: context.approved,
       definition: context.definition,
       highRisk: providerRequest.highRisk,
       inherited: context.inherited,
-      mcp: providerRequest.action === "fetch" && isMcpEndpoint(context.definition.provider.mcp, providerRequest.url),
+      mcp,
       write: providerRequest.write,
     })
     if (decision === "deny") {
       await recordDenied(context.name, context.actor, providerRequest.action, context.options).catch(() => undefined)
       throw connectionsErrorDiagnostics.CONNECTIONS_DENIED({ action: providerRequest.action, actor: context.actor, connection: context.name })
     }
+    if (access.body && (access.decision || decision === "approve" || context.approved) && approvalInput.kind === "fetch") {
+      providerRequest.body = access.body
+      approvalInput.body = access.body
+    }
+    const { tool, schemaHash } = await approvalTool(access, decision, providerRequest.body, context.approvedTool, now)
     if (providerRequest.write && context.options.dryRun) {
       context.options.onEffect?.({
         kind: providerRequest.action,
@@ -886,7 +894,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       })
       return undefined
     }
-    if (decision === "approve") {
+    if (decision === "approve" && !context.approved) {
       if (context.options.rejectApprovals || providerRequest.binary) {
         await recordDenied(context.name, context.actor, providerRequest.action, context.options).catch(() => undefined)
         throw connectionsErrorDiagnostics.CONNECTIONS_DENIED({ action: providerRequest.action, actor: context.actor, connection: context.name, immediate: true })
@@ -897,7 +905,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         actor: context.actor,
         createdAt: new Date(now()),
         id: `approval_${randomToken().slice(0, 20)}`,
-        input: { ...approvalInput, grantId, ...(context.inherited?.length ? { inherited: [...context.inherited] } : {}) },
+        input: { ...approvalInput, ...(tool ? { tool, schemaHash } : {}), grantId, ...(context.inherited?.length ? { inherited: [...context.inherited] } : {}) },
         name: context.name,
         status: "pending",
         traceId: context.options.traceId,
@@ -1484,6 +1492,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         actor: approval.actor,
         approved: true,
         approvedGrantId: stored.grantId,
+        approvedTool: stored.kind === "fetch" ? { createdAt: approval.createdAt, schemaHash: stored.schemaHash, tool: stored.tool } : undefined,
         inherited: stored.inherited,
         providerExecution,
         definition: loaded,
