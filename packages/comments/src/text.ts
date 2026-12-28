@@ -58,12 +58,18 @@ export function createCommentText() {
     if (!anchor.exact) return
     let best: QuoteMatch | undefined
     let count = 0
+    let repeatedEnd = -1
     for (let at = text.indexOf(anchor.exact); at !== -1; at = text.indexOf(anchor.exact, at + 1)) {
       if (accepts && !accepts(at)) continue
       let head = 0
       while (head < anchor.prefix.length && text[at - 1 - head] === anchor.prefix.at(-1 - head)) head++
       let tail = 0
       while (tail < anchor.suffix.length && text[at + anchor.exact.length + tail] === anchor.suffix[tail]) tail++
+      const repeated = repeatedEnd >= 0 && at >= repeatedEnd && !text.slice(repeatedEnd, at).trim()
+      if (repeated && tail === anchor.suffix.length && (anchor.prefix || anchor.suffix)) {
+        return { start: at, end: at + anchor.exact.length, score: anchor.prefix.length + tail, ambiguous: true, context: "whole-side" }
+      }
+      repeatedEnd = repeated || head === anchor.prefix.length ? at + anchor.exact.length : -1
       count++
       const score = head + tail
       if (!best || score > best.score) {
@@ -109,18 +115,6 @@ export function createCommentText() {
     let match: QuoteMatch | undefined
     for (let at = text.indexOf(prefix); at !== -1; at = text.indexOf(prefix, at + 1)) {
       const start = at + prefix.length
-      if (text.startsWith(exact, start)) {
-        const end = start + exact.length
-        let next = end
-        while (next < text.length) {
-          while (next < text.length && /\s/u.test(text[next]!)) next++
-          if (!text.startsWith(exact, next)) break
-          next += exact.length
-          if (text.startsWith(suffix, next)) {
-            return { start, end, score: prefix.length + suffix.length, ambiguous: true, context: "whole-side" }
-          }
-        }
-      }
       const window = text.slice(start + shortest, start + longest + suffix.length)
       for (let tail = window.indexOf(suffix); tail !== -1; tail = window.indexOf(suffix, tail + 1)) {
         const end = start + shortest + tail
@@ -285,7 +279,13 @@ export function createCommentText() {
       const suffix = rendered ? plain(anchor.suffix) : anchor.suffix
       const contextLength = prefix.length + suffix.length
       const exact = search(scope, anchor, options)
-      if (exact?.result.score === contextLength) return exact.result
+      if (exact?.result.score === contextLength) {
+        if (fallback && contextLength && Math.max(prefix.length, suffix.length) < minimumContext) {
+          const { range } = exact.result
+          if (!element?.contains(range.startContainer) || !element.contains(range.endContainer)) return undefined
+        }
+        return exact.result
+      }
 
       const edited = search(scope, anchor, options, true)
       if (edited) return edited.result

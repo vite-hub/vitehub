@@ -142,8 +142,10 @@ describe("text locator", () => {
 
     it.each([false, true])("reports duplicated words as ambiguous (rendered %s)", (rendered) => {
       for (const exact of ["very", "really"]) {
-        const anchor = { exact, prefix: "This is ", suffix: " easy." }
-        expect(resolve(`This is ${exact} ${exact} easy.`, anchor, { rendered })?.ambiguous).toBe(true)
+        for (const [prefix, suffix] of [["This is ", " easy."], ["This is ", "."], ["A ", " easy."], ["", " easy."], ["This is ", ""]] as const) {
+          const anchor = { exact, prefix, suffix }
+          expect(resolve(`${prefix}${exact} ${exact}${suffix}`, anchor, { rendered })?.ambiguous).toBe(true)
+        }
       }
     })
 
@@ -213,6 +215,9 @@ describe("text locator", () => {
       const options = { rendered, fallback: document.body }
       expect(current.locate(document.body.lastElementChild, anchor, options)?.range.toString()).toBe(anchor.exact)
       expect(current.locate(document.body.firstElementChild, anchor, options)).toBeUndefined()
+      document.body.lastElementChild!.textContent = "A blue button."
+      expect(current.locate(document.body.firstElementChild, anchor, options)).toBeUndefined()
+      expect(current.locate(document.body.lastElementChild, anchor, options)?.range.toString()).toBe(anchor.exact)
     })
 
     it("recovers a small edit when both sides still identify the passage", () => {
