@@ -15,7 +15,7 @@ async function open() {
   const state = startConsoleProjects({ base: "", home: "/", mode: "account", navigate, pageOrigin: "https://console.example.com", storage: memoryProjectStorage() })
   const teams = ["Personal", "Shop", "Studio"].map(name => ({ name, id: name, slug: name.toLowerCase() }))
   state.account.value = { user: { id: "ada", name: "Ada", email: "ada@example.com" }, hasEmail: true, teams, teamId: "Personal", roles: ["owner"], projects: [] }
-  const wrapper = mount(Switcher, { global: { stubs: {
+  const wrapper = mount(Switcher, { attachTo: document.body, global: { stubs: {
     ConsoleTooltip: { inheritAttrs: false, template: "<slot />" }, Icon: true, ConsoleAccountLink: true,
     Dialog: { props: ["open"], template: "<div v-if='open'><slot /></div>" },
     DialogContent: { template: "<section><slot /></section>" }, DialogTitle: true, DialogDescription: true, DialogBackdrop: true, DialogClose: true,
@@ -40,6 +40,30 @@ afterEach(async () => {
   await setDeviceAccount(null)
   vi.unstubAllGlobals()
   localStorage.clear()
+})
+
+it("moves to the nearest row without measuring distant apps and keeps the selected status fresh", async () => {
+  const { wrapper, state } = await open()
+  state.projects.value = Array.from({ length: 20 }, (_, index) => ({ id: String(index), label: `App ${String(index).padStart(2, "0")}`, url: `https://app${index}.example.com` }))
+  await flushPromises()
+  const input = wrapper.get("input")
+  const options = wrapper.findAll("[role=option]")
+  const measure = vi.fn((index: number) => new DOMRect(index % 3 * 200, Math.floor(index / 3) * 50, 196, 46))
+  for (const [index, option] of options.entries()) option.element.getBoundingClientRect = () => measure(index)
+  await options[1]!.trigger("pointermove")
+  await input.trigger("keydown", { key: "ArrowDown" })
+  expect(input.attributes("aria-activedescendant")).toBe(options[4]!.attributes("id"))
+  expect(measure).not.toHaveBeenCalledWith(19)
+  state.statuses.value = { 4: "unreachable" }
+  await flushPromises()
+  expect(wrapper.get('[aria-selected="true"]').attributes("aria-label")).toContain("Unreachable")
+  await input.trigger("keydown", { key: "ArrowUp" })
+  expect(wrapper.findAll('[aria-selected="true"]').map(option => option.attributes("id"))).toEqual([options[1]!.attributes("id")])
+  await input.trigger("keydown", { key: "ArrowUp" })
+  expect(input.attributes("aria-activedescendant")).toBeUndefined()
+  await input.setValue("App 19")
+  expect(wrapper.get('[aria-selected="true"]').text()).toContain("App 19")
+  wrapper.unmount()
 })
 
 it("browses teams in one dialog and refreshes the selected team's apps without changing the session", async () => {
