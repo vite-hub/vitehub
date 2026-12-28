@@ -32,8 +32,9 @@ export async function dispatch(context: DispatchContext, providerRequest: Provid
       execution.rejected = false
     }
   }
+  const writeState = providerRequest.write ? { approved: !!context.approved, redirected: false } : undefined
   const response = await context.transport.send(providerRequest.url, token, {
-    approvedWrite: context.approved && providerRequest.write,
+    writeState,
     body: providerRequest.binary?.bytes ?? providerRequest.body,
     json: providerRequest.json,
     headers: providerRequest.binary ? { ...init.headers, "content-type": providerRequest.binary.type } : init.headers,
@@ -49,7 +50,7 @@ export async function dispatch(context: DispatchContext, providerRequest: Provid
     return startAttempt ? startAttempt(begin, signal) : begin()
   })
   if (execution) {
-    execution.rejected = response.status >= 400 && response.status < 500 && response.status !== 408
+    execution.rejected = !writeState?.redirected && response.status >= 400 && response.status < 500 && response.status !== 408
   }
   return response
 }

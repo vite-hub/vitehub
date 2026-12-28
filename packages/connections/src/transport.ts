@@ -90,8 +90,8 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
     return Object.fromEntries(headers)
   }
 
-  async function send(url: string, token: { accessToken: string, tokenType: string } | undefined, init: RequestInit & { approvedWrite?: boolean, json?: boolean, prepared?: boolean }, startAttempt?: StartProviderAttempt): Promise<Response> {
-    const { approvedWrite, json, prepared, ...requestInit } = init
+  async function send(url: string, token: { accessToken: string, tokenType: string } | undefined, init: RequestInit & { writeState?: { approved: boolean, redirected: boolean }, json?: boolean, prepared?: boolean }, startAttempt?: StartProviderAttempt): Promise<Response> {
+    const { writeState, json, prepared, ...requestInit } = init
     const headers = new Headers(prepared ? requestInit.headers : prepare(url, requestInit.headers))
     if (!headers.has("accept")) headers.set("accept", "application/json")
     if (token) {
@@ -100,6 +100,7 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
     }
     if (json && init.body !== undefined && !headers.has("content-type")) headers.set("content-type", "application/json")
     const write = !isConnectionReadMethod(requestInit.method ?? "GET")
+    const state = writeState ?? (write ? { approved: false, redirected: false } : undefined)
     const authenticated = { ...requestInit, headers }
     const isMcp = matchesParsedMcp(mcpEndpoint, url)
     const dispatch = async (attempt: RequestInit) => {
@@ -108,10 +109,10 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
         : undefined
       const start = () => isMcp
         ? sendMcp(url, attempt, signed ?? request)
-        : write || signed || isApiKeyProvider(provider) || isBlueskyProvider(provider) ? followRedirects(url, attempt, signed) : request(url, attempt)
+        : write || signed || isApiKeyProvider(provider) || isBlueskyProvider(provider) ? followRedirects(url, attempt, state, signed) : request(url, attempt)
       return await (startAttempt ? startAttempt(start, attempt.signal) : start())
     }
-    return await (policy && !isMcp ? scheduler.send(approvedWrite ? { ...policy, methods: [] } : policy, authenticated, dispatch) : dispatch(authenticated))
+    return await (policy && !isMcp ? scheduler.send(state?.approved ? { ...policy, methods: [] } : policy, authenticated, dispatch, state) : dispatch(authenticated))
   }
 
   async function sendMcp(url: string, init: RequestInit, sendOwn: SendRequest): Promise<Response> {
@@ -158,7 +159,7 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
     }
   }
 
-  async function followRedirects(url: string, init: RequestInit, sendOwn: SendRequest = request): Promise<Response> {
+  async function followRedirects(url: string, init: RequestInit, state: { redirected: boolean } | undefined, sendOwn: SendRequest = request): Promise<Response> {
     if (init.redirect && init.redirect !== "follow") return await sendOwn(url, init)
     const origin = new URL(url).origin
     let target = new URL(url)
@@ -181,6 +182,7 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
       if (!nextMethod) return response
       await response.body?.cancel().catch(() => undefined)
       if (nextMethod !== method) {
+        if (state) state.redirected = true
         headers.delete("content-type")
         headers.delete("content-length")
         current = { ...current, body: undefined, headers, method: "GET" }

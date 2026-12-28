@@ -813,7 +813,13 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         let response = await call(token)
         if (await credentialExpired(context.definition, response)) {
           if (providerRequest.write && !(isMcpEndpoint(provider.mcp, providerRequest.url) && isMcpRead(providerRequest.method, providerRequest.body))) {
-            await refresh(context.name, context.definition, token.accessToken, true)
+            try {
+              await refresh(context.name, context.definition, token.accessToken, true)
+            }
+            catch (error) {
+              void response.body?.cancel().catch(() => undefined)
+              throw error
+            }
             return await checkResponse(providerRequest, response, context.approved)
           }
           void response.body?.cancel().catch(() => undefined)
