@@ -282,10 +282,10 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
       return { backgroundColor, borderRadius, boxShadow }
     })
     assert.deepEqual(surface, { backgroundColor: "rgb(17, 17, 17)", borderRadius: "12px", boxShadow: "rgba(0, 0, 0, 0.25) 0px 8px 24px 0px" })
-    const hide = account.getByRole("menuitemcheckbox", { name: /Hide comments/ })
+    const hide = await menuItem(page, "Hide comments")
     assert.equal(await hide.getAttribute("aria-keyshortcuts"), "Shift+C")
     await hide.click()
-    await tool.getByRole("button", { name: "Hide comments", pressed: true }).click()
+    await (await menuItem(page, "Show comments")).click()
     await (await menuItem(page, "All comments")).click()
     await panel.getByRole("radio", { name: /Resolved/ }).click({ timeout: 5000 })
     await panel.getByText("Fix the bus count").waitFor({ timeout: 5000 })
