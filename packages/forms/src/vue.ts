@@ -175,13 +175,14 @@ const AutoFormControl = defineComponent({
   props: {
     field: { type: Object as PropType<AutoFormField>, required: true },
     id: { type: String, required: true },
-    value: { type: null as unknown as PropType<unknown>, required: false },
+    values: { type: Object as PropType<Record<string, unknown>>, required: true },
     error: { type: String, default: undefined },
   },
   emits: { edit: (_value: unknown) => true },
   setup(props, { emit }) {
     return () => {
-      const { field, id, value, error } = props
+      const { field, id, error } = props
+      const value = props.values[field.key]
       const errorId = `${id}-error`
       const helpId = `${id}-help`
       const described = [field.description ? helpId : undefined, error ? errorId : undefined].filter(Boolean).join(" ") || undefined
@@ -367,7 +368,7 @@ export const AutoForm = defineComponent({
       if (run === checks) show(failure)
     }
     function edit(key: string, value: unknown) {
-      values.value = { ...values.value, [key]: value }
+      values.value[key] = value
       edits++
       clear(key)
       if (submitted && formElement.value) void checkAgain(formElement.value)
@@ -404,7 +405,7 @@ export const AutoForm = defineComponent({
         key: field.key,
         field,
         id: `${prefix}-${field.key}`,
-        value: values.value[field.key],
+        values: values.value,
         error: checkErrors.value[field.key] ?? serverErrors.value[field.key],
         onEdit: (value: unknown) => edit(field.key, value),
       })),

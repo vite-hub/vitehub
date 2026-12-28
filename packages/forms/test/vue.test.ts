@@ -75,6 +75,21 @@ describe("AutoForm", () => {
     return { app, root, store, sent, element, type, submit }
   }
 
+  it("updates the edited control without rendering the whole form again", async () => {
+    const updated = vi.fn()
+    const root = document.createElement("div")
+    const app = createApp(AutoForm, { name: "contact", schema: ContactSchema, onVnodeUpdated: updated })
+    app.mount(root)
+    await nextTick()
+    updated.mockClear()
+    const input = root.querySelector<HTMLInputElement>("input[name=email]")!
+    input.value = "ada@example.com"
+    input.dispatchEvent(new Event("input"))
+    await nextTick()
+    expect(updated).not.toHaveBeenCalled()
+    app.unmount()
+  })
+
   it("initializes and restores defaults inside optional wrappers", async () => {
     const schema = v.object({ topic: v.optional(v.nullable(v.picklist(["bug", "idea"]), "idea")) })
     const html = await renderToString(createSSRApp(AutoForm, { name: "contact", schema }))
