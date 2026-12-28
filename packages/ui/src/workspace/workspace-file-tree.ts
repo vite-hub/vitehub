@@ -49,7 +49,10 @@ export const WorkspaceFileTree = defineComponent({
       },
     });
     watch(() => edited.value.join("\n"), () => model.setGitStatus(gitStatus(edited.value)));
-    watch(() => props.paths, paths => model.resetPaths(paths));
+    watch(() => [...props.paths], (paths, previous) => {
+      if (paths.length === previous.length && paths.every((path, index) => path === previous[index])) return;
+      model.resetPaths(paths);
+    });
     watch(() => props.selected, (path) => {
       if (path && model.getSelectedPaths().at(-1) !== path) model.getItem(path)?.select();
     });
