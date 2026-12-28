@@ -51,7 +51,6 @@ import { CONNECTION_NAME_MAX_LENGTH, isConnectionReadMethod } from "./types.ts"
 import { approvalTool, callerActor, callerInheritedActors, checkToolDeadline, decide, decisionActor, envActor, mcpAccess } from "./policy.ts"
 import { connectionActions, prepareConnectionMethod } from "./catalog.ts"
 import { checkResponse, dispatch } from "./internal/provider-request.ts"
-import { approvedFetchResult } from "./internal/tool-response.ts"
 import type { DispatchContext, ProviderRequest, SendInit } from "./internal/provider-request.ts"
 
 import type { EnvAccessContext, EnvActivity } from "@vite-hub/env/bridge"
@@ -103,7 +102,6 @@ export interface ConnectionsRuntimeOptions {
 interface CallContext extends DispatchContext {
   actor: string
   approvedGrantId?: string
-  approvedTool?: { createdAt: Date, schemaHash?: string, tool?: string }
   definition: ConnectionDefinition
   inherited?: readonly string[]
   name: string
@@ -754,7 +752,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     await record("started")
     let response: Response
     try {
-      response = await checkResponse(providerRequest, await run(), context.approved)
+      response = await checkResponse(context, providerRequest, await run())
     }
     catch (error) {
       await record("failed").catch(() => undefined)
@@ -830,7 +828,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
               void response.body?.cancel().catch(() => undefined)
               throw error
             }
-            return await checkResponse(providerRequest, response, context.approved)
+            return await checkResponse(context, providerRequest, response)
           }
           void response.body?.cancel().catch(() => undefined)
           const rejected = token.accessToken
@@ -844,7 +842,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
             }
           }
         }
-        return await checkResponse(providerRequest, response, context.approved)
+        return await checkResponse(context, providerRequest, response)
       })
     }
     catch (error) {
@@ -1528,7 +1526,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           redirect: stored.redirect,
           signal,
         })
-        result = await approvedFetchResult(stored, response, providerExecution)
+        result = response ? { status: response.status } : undefined
       }
       else {
         result = await callMethod(context, approval.action, stored.input, signal)

@@ -107,7 +107,7 @@ it("preserves cancellation before an MCP write starts", async () => {
   expect(calls()).toBe(0)
 })
 
-it("does not refresh after a redirected MCP read returns 401", async () => {
+it.each([303, 307, 308] as const)("does not refresh after an MCP read follows %i and returns 401", async (status) => {
   const test = createTestRuntime(definition)
   await connect(test)
   test.provider.tokenResponses.push({ body: { access_token: "access-2", expires_in: 3600 } })
@@ -117,11 +117,11 @@ it("does not refresh after a redirected MCP read returns 401", async () => {
     fetch: async (input, init) => {
       if (String(input) !== mcp) return test.provider.fetch(input, init)
       methods.push(init?.method ?? "GET")
-      return methods.length === 1 ? Response.redirect(mcp, 303) : new Response(null, { status: 401 })
+      return methods.length === 1 ? Response.redirect(mcp, status) : new Response(null, { status: 401 })
     },
   })
   const body = JSON.stringify({ jsonrpc: "2.0", method: "tools/list", id: 1 })
   expect((await runtime.client("mail", {}).fetch(mcp, { method: "POST", body })).status).toBe(401)
-  expect(methods).toEqual(["POST", "GET"])
+  expect(methods).toEqual(["POST", status === 303 ? "GET" : "POST"])
   expect(test.provider.tokenResponses).toHaveLength(1)
 })

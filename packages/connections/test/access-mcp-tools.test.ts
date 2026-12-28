@@ -155,6 +155,7 @@ it.each([
         : Response.json(message),
     })
     await expect(runtime.approve({ actor: "user:owner", id: test.id })).rejects.toMatchObject({ code })
+    expect(await runtime.activity({ name: "mail" })).toContainEqual(expect.objectContaining({ action: "use", operation: "fetch", outcome: "failed" }))
     expect((await runtime.approvals({ status: "failed" })).approvals).toMatchObject([{ id: test.id, error: code }])
   }
 })

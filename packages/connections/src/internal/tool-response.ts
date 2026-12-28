@@ -55,14 +55,11 @@ async function toolOutcome(body: string | undefined, response: Response | undefi
   return "unknown"
 }
 
-export async function approvedFetchResult(stored: { body?: string, tool?: string }, response: Response | undefined, execution: { rejected: boolean }) {
-  if (stored.tool) {
-    const outcome = await toolOutcome(stored.body, response)
-    if (outcome === "failed") {
-      execution.rejected = true
-      throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: stored.tool, problem: "tool" })
-    }
-    if (outcome === "unknown") throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
+export async function checkToolResponse(tool: string, body: string | undefined, response: Response, execution: { rejected: boolean }) {
+  const outcome = await toolOutcome(body, response)
+  if (outcome === "failed") {
+    execution.rejected = true
+    throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: tool, problem: "tool" })
   }
-  return response ? { status: response.status } : undefined
+  if (outcome === "unknown") throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
 }
