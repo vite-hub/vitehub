@@ -2815,7 +2815,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 },
               });
               const { readCheckLogs, readBaseCheckEvidence, readBaseCheckLogs } = operations;
-              operations.readCheckLogs = runId => readOperation.run(true, () => readCheckLogs(runId));
+              operations.readCheckLogs = (...args) => readOperation.run(true, () => readCheckLogs(...args));
               operations.readBaseCheckEvidence = () => readOperation.run(true, () => readBaseCheckEvidence());
               operations.readBaseCheckLogs = runId => readOperation.run(true, () => readBaseCheckLogs(runId));
               const resolveThread = operations.resolveThread;
