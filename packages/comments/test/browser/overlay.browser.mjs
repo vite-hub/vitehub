@@ -772,8 +772,7 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     const eye = page.locator("vitehub-tool button.eye")
     assert.equal(await eye.count(), 0)
     await page.keyboard.press("Shift+c")
-    assert.equal(await eye.getAttribute("aria-label"), "Show comments")
-    assert.equal(await eye.getAttribute("title"), "Comments are hidden. Show comments (Shift+C)")
+    assert.equal(await eye.count(), 0)
     await page.waitForFunction(() => document.querySelectorAll("vitehub-comments").length && !document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-layer-item']"), undefined, { timeout: 5000 })
     assert.equal(await areas(), 0)
     assert.equal((await highlights(page))["vh-comment"] ?? 0, 0)
@@ -784,6 +783,8 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
 
     await page.keyboard.press("c")
     await page.locator("vitehub-comments [data-slot='comment-layer-overlay']").waitFor()
+    assert.equal(await eye.getAttribute("aria-label"), "Show comments")
+    assert.equal(await eye.getAttribute("title"), "Show comments (Shift+C)")
     assert.equal(await island.getAttribute("data-state"), "compose", "comment mode still offers the whole page while comments are hidden")
     const liveCard = island.locator("[data-slot='comment-page-island-card']:not([data-motion=none])")
     assert.equal(await liveCard.locator("[data-slot='comment-page-island-faces']").count(), 0)
@@ -829,8 +830,8 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     assert.equal(await eye.getAttribute("aria-label"), "Show comments")
     if (evidence) await page.screenshot({ path: `${evidence}/hidden-4-after.png` })
 
-    await page.keyboard.press("Escape")
     await eye.click()
+    await page.keyboard.press("Escape")
     await page.waitForFunction(count => document.querySelector("vitehub-comments").shadowRoot.querySelectorAll("[data-slot='comment-layer-item']").length === count, all + 1, { timeout: 5000 })
     assert.equal(await island.getAttribute("data-state"), "count", "the island comes back with the comments")
     assert.equal(await page.evaluate(() => localStorage.getItem("vitehub-comments-visibility")), null)

@@ -1,7 +1,6 @@
 import { appearEffect, createSpring, installMotion, pressEffect, springs, writeMotionStyle } from "@vite-hub/ui/motion/core"
 
 import { invariant } from "../invariant.ts"
-import { viteHubPageExitMenu } from "./page-account.ts"
 import { mountViteHubPageActions } from "./page-actions.ts"
 import { closeViteHubPagePill, dragViteHubPageDock, mountViteHubPagePill, noteViteHubPagePill, storedViteHubPageDock, viteHubPageHexagonSize, viteHubPageMarkPath, viteHubPagePillStyles, viteHubPageSvgIcon, viteHubPillMotion, watchViteHubPageTone } from "./page-pill.ts"
 import { readViteHubPageSession, viteHubPageToolsQuery, viteHubPillAttribute, viteHubPillButtonStyles } from "./page-tools-shared.ts"
@@ -337,7 +336,6 @@ export async function mountViteHubPageTools(input: MountViteHubPageToolsInput): 
       }, keyboard, folded && !matchMedia("(prefers-reduced-motion: reduce)").matches ? folded : undefined)
     })
   }
-  const account = session.account
   const pill = mountViteHubPagePill({
     name: controls.name,
     label: controls.label,
@@ -345,11 +343,6 @@ export async function mountViteHubPageTools(input: MountViteHubPageToolsInput): 
     slots: [actionsSlot, ...session.tools.map(tool => tool.id), accountSlot],
     storage: { collapsed: controls.collapsed, dock: controls.dock },
     ...(controls.initialDock ? { initial: { dock: controls.initialDock } } : {}),
-    exit: {
-      label: `Turn off ${controls.label}`,
-      press: exit,
-      ...(account && !account.guest ? { menu: (button: HTMLButtonElement) => viteHubPageExitMenu({ account, button, turnOff: { label: `Turn off ${controls.label}`, press: exit }, canExit, signal: pillController.signal }) } : {}),
-    },
     onPlace: dockViteHubPageWindows,
     windows: { shown: viteHubPageWindowShown, hide: hideViteHubPageWindows, watch: watchViteHubPageWindows },
     ...(isDefaultPill ? { markOnly: { active: pageAsksForMark, watch: watchPageAsk, opened: turnedOn } } : {}),
@@ -363,6 +356,7 @@ export async function mountViteHubPageTools(input: MountViteHubPageToolsInput): 
   menuBar.slot = accountSlot
   pill.append(actionsBar, menuBar)
   const menu = mountViteHubPageActions({
+    turnOff: { label: `Turn off ${controls.label}`, press: exit, canExit },
     ...(session.account ? { account: session.account } : {}),
     bar: actionsBar,
     menu: menuBar,

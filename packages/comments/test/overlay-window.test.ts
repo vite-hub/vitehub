@@ -49,7 +49,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   vi.mocked(window.confirm).mockReturnValue(true)
-  document.querySelector("vitehub-pill")?.shadowRoot?.querySelector<HTMLButtonElement>("button.exit")?.click()
+  document.querySelector("vitehub-pill")?.querySelector("vitehub-account")?.shadowRoot?.querySelector<HTMLButtonElement>("button[data-turn-off]")?.click()
   await new Promise(resolve => setTimeout(resolve, 0))
   stopViteHubPageTools()
   for (const element of document.querySelectorAll("vitehub-pill, vitehub-comments, vitehub-window, vitehub-tools-off")) element.remove()
@@ -113,7 +113,7 @@ describe("the Comments list in the pill's window", () => {
     expect(panel.querySelector('textarea[aria-label="Reply"]')).toBe(input)
     expect(input.value).toBe("Unsent reply")
     vi.mocked(window.confirm).mockReturnValue(false)
-    document.querySelector("vitehub-pill")!.shadowRoot!.querySelector<HTMLButtonElement>("button[aria-label=\"Turn off ViteHub tools\"]")!.click()
+    document.querySelector("vitehub-pill")!.querySelector("vitehub-account")!.shadowRoot!.querySelector<HTMLButtonElement>("button[data-turn-off]")!.click()
     expect(window.confirm).toHaveBeenCalledOnce()
     expect(document.querySelector("vitehub-comments")).not.toBeNull()
   })
@@ -131,7 +131,7 @@ describe("the Comments list in the pill's window", () => {
     await vi.waitFor(() => expect(panel.querySelectorAll('[data-slot="comment-reply"]')).toHaveLength(2))
     await vi.waitFor(async () => expect((await comments.get(thread!.id))[1]!.messages.map(message => message.body)).toEqual(["Original comment", "Sent reply"]))
     await vi.waitFor(() => expect(panel.querySelector<HTMLTextAreaElement>('textarea[aria-label="Reply"]')!.value).toBe(""))
-    document.querySelector("vitehub-pill")!.shadowRoot!.querySelector<HTMLButtonElement>("button[aria-label=\"Turn off ViteHub tools\"]")!.click()
+    document.querySelector("vitehub-pill")!.querySelector("vitehub-account")!.shadowRoot!.querySelector<HTMLButtonElement>("button[data-turn-off]")!.click()
     expect(window.confirm).not.toHaveBeenCalled()
   })
 
