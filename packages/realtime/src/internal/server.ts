@@ -1735,7 +1735,8 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
   }
   localRefreshers().add(new WeakRef(refreshOpenRoom))
 
-  const pendingRequests = new Map<string, { peer: string, settle: (result: RealtimeRoomRequestResult) => void }>()
+  type SettleRequest = (result: RealtimeRoomRequestResult) => void
+  const requestsByPeer = new Map<string, Map<string, SettleRequest>>()
   const peerSeen = new Map<string, number>()
   const upgradeRooms = new WeakMap<object, string>()
 
@@ -1766,17 +1767,21 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     const target = targets[0]
     if (!target) return roomRequestError(options.bus ? "REALTIME_ROOM_ELSEWHERE" : "REALTIME_ROOM_EMPTY")
     const id = crypto.randomUUID()
+    const peerId = target.id
+    const requests = requestsByPeer.get(peerId) ?? new Map<string, SettleRequest>()
     return await new Promise<RealtimeRoomRequestResult>((resolve) => {
       const finish = (result: RealtimeRoomRequestResult) => {
         clearTimeout(timer)
         ask.signal?.removeEventListener("abort", abort)
-        pendingRequests.delete(id)
+        requests.delete(id)
+        if (!requests.size) requestsByPeer.delete(peerId)
         resolve(result)
       }
       const abort = () => finish(roomRequestError("REALTIME_ROOM_ABORTED"))
       const timer = setTimeout(() => finish(roomRequestError("REALTIME_ROOM_TIMEOUT", { timeout: ask.timeout })), ask.timeout)
       ask.signal?.addEventListener("abort", abort, { once: true })
-      pendingRequests.set(id, { peer: target.id, settle: finish })
+      requests.set(id, finish)
+      requestsByPeer.set(peerId, requests)
       try {
         target.send(encodeRealtimeRequestFrame({ kind: "request", id, body }))
       }
@@ -1877,9 +1882,8 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       return
     }
     if (frame?.kind !== "answer") return
-    const pending = pendingRequests.get(frame.id)
-    if (!pending || pending.peer !== peer.id) return
-    pending.settle(frame.ok ? [undefined, frame.body] : roomRequestError("REALTIME_ROOM_REFUSED", { reason: frame.why }))
+    const settle = requestsByPeer.get(peer.id)?.get(frame.id)
+    settle?.(frame.ok ? [undefined, frame.body] : roomRequestError("REALTIME_ROOM_REFUSED", { reason: frame.why }))
   }
 
   const restoredPeerHandler = defineWebSocketHandler({
@@ -1889,15 +1893,14 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       if (data[0] === messageRealtimeRequest && data.byteLength <= maxMessageBytes) settleRequest(peer, data)
     },
     close(peer) {
-      peerSeen.delete(peer.id)
+      disconnectPeer(peer)
       invalidatePeer(peer.id)
     },
   })
 
-  function settleRequestsOf(peer: WebSocketPeer): void {
-    for (const pending of pendingRequests.values()) {
-      if (pending.peer === peer.id) pending.settle(roomRequestError("REALTIME_ROOM_EMPTY"))
-    }
+  function disconnectPeer(peer: WebSocketPeer): void {
+    peerSeen.delete(peer.id)
+    for (const settle of requestsByPeer.get(peer.id)?.values() ?? []) settle(roomRequestError("REALTIME_ROOM_EMPTY"))
   }
 
   async function checkpointRoom(room: DocumentRoom, user: RealtimeUser | null): Promise<RealtimeCheckpoint> {
@@ -2040,8 +2043,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     }
 
     function leave(peer: WebSocketPeer) {
-      peerSeen.delete(peer.id)
-      settleRequestsOf(peer)
+      disconnectPeer(peer)
       if (terminalPeers.has(peer)) clearHeldUpdates(peer)
       else applyHeldUpdates(peer)
       if (!room.peers.delete(peer)) return
