@@ -220,12 +220,13 @@ const codes = {
     fix: "Reconnect the Connection. If the error stays, check that one app version writes the Connections tables.",
   },
   CONNECTIONS_NOT_CONFIGURED: {
-    why: ({ missing }: { missing: "bridge-revision" | "chatgpt-runtime" | "database" | "invalid-key" | "key" | "leases" | "revisions" | "rotation" }): string => {
+    why: ({ missing }: { missing: "bridge-revision" | "chatgpt-runtime" | "database" | "invalid-key" | "key" | "leases" | "removal" | "revisions" | "rotation" }): string => {
       if (missing === "chatgpt-runtime") return "This Connections runtime does not support ChatGPT plan usage or credential transfer."
       if (missing === "bridge-revision") return "Connection revocation requires the Env Bridge to provide the leased token revision."
       if (missing === "key") return "Connections have no encryption key in `VITEHUB_CONNECTIONS_KEY` or `VITEHUB_CONNECTIONS_KEYS`."
       if (missing === "invalid-key") return "An entry in `VITEHUB_CONNECTIONS_KEY` or `VITEHUB_CONNECTIONS_KEYS` does not decode to 32 bytes."
       if (missing === "database") return "Connections have no Database."
+      if (missing === "removal") return "The Connection store cannot remove saved connections."
       if (missing === "rotation") return "The Connection store cannot re-encrypt stored tokens."
       if (missing === "leases") return "The Connection store must provide atomic token mutation leases."
       return "The Connection secret store must return token revisions."

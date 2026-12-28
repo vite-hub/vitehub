@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest"
 import { defineConnection } from "../src/definition.ts"
 import { isConnectionError } from "../src/errors.ts"
 import { createConnectionsRuntime } from "../src/runtime.ts"
+import { createDatabaseConnectionStore } from "../src/store.ts"
 import { createStore } from "./helpers.ts"
+import { openSqliteStore, TEST_KEY } from "./support/store.ts"
 
 import type { ConnectionStore } from "../src/store.ts"
 
@@ -79,6 +81,43 @@ async function connect(runtime: ReturnType<typeof runtimeOf>, name: string): Pro
 }
 
 describe("client registration", () => {
+  it("forgets a connection and keeps registrations until their last user leaves", async () => {
+    const { db, client } = openSqliteStore()
+    const server = authorizationServer()
+    const definition = defineConnection({ provider: { id: "portal", mcp: "https://acme.example.com/mcp" }, scopes: [] })
+    const open = (owner: string) => createConnectionsRuntime({
+      definitions: { first: definition, second: definition },
+      fetch: server.fetch,
+      store: createDatabaseConnectionStore({ db, owner, encryptionKeys: [TEST_KEY] }),
+    })
+    const actor = "user:owner"
+    const runtime = open("one")
+    await connect(runtime, "first")
+    await connect(runtime, "second")
+    await connect(open("two"), "first")
+    const keys = async () => (await client.execute("SELECT key FROM vitehub_env_secrets WHERE namespace = 'connections:one' ORDER BY key")).rows.map(row => String(row.key).split("/")[0])
+    expect(await keys()).toEqual(["connection", "connection", "connections-client", "connections-server"])
+    expect(await open("one").forget({ actor, name: "first" })).toEqual({ confirmed: true })
+    expect(await keys()).toEqual(["connection", "connections-client", "connections-server"])
+    expect((await runtime.status("second")).status).toBe("connected")
+    expect((await open("two").status("first")).status).toBe("connected")
+    const pending = await runtime.authorize({ actor, name: "second", redirectUri: REDIRECT + "/other" })
+    expect(await runtime.forget({ actor, name: "second" })).toEqual({ confirmed: true })
+    expect(await keys()).toEqual([])
+    await expect(runtime.complete({ actor, code: "code-2", state: pending.state })).rejects.toBeDefined()
+    await connect(runtime, "second")
+    expect(await keys()).toEqual(["connection", "connections-client", "connections-server"])
+  })
+
+  it("forgets an unfinished registration without reporting a remote revocation", async () => {
+    const { store, client } = openSqliteStore()
+    const runtime = runtimeOf(authorizationServer(), store)
+    const input = { actor: "user:owner", name: "portal:acme" }
+    await runtime.authorize({ ...input, redirectUri: REDIRECT })
+    expect(await runtime.forget(input)).toEqual({ confirmed: false })
+    expect((await client.execute("SELECT key FROM vitehub_env_secrets")).rows).toEqual([])
+  })
+
   it("registers on the declared issuer for a resource shared by several routes", async () => {
     const issuer = "https://login.example.org/api/auth"
     const resource = "https://acme.example.com"

@@ -133,7 +133,7 @@ export interface ConnectionCallback {
 
 /**
  * The Connections runtime. Every method that decides something (`approve`, `deny`, `authorize`,
- * `complete`, `revoke`, `setKey`) requires `actor`, such as `user:<id>`, and records it. There is no default actor.
+ * `complete`, `forget`, `revoke`, `setKey`) requires `actor`, such as `user:<id>`, and records it. There is no default actor.
  */
 export interface ConnectionsRuntime {
   activity: (input: { before?: string, name: string }) => Promise<readonly EnvActivity[]>
@@ -153,6 +153,8 @@ export interface ConnectionsRuntime {
   complete: (input: ConnectionCallback) => Promise<ConnectionInspection>
   definition: (name: string) => Promise<ConnectionDefinition>
   deny: (input: { actor: string, id: string }) => Promise<ConnectionApproval>
+  /** Remove local credentials and pending requests. Only a confirmed provider revocation returns true. */
+  forget: (input: { actor: string, name: string }) => Promise<{ confirmed: boolean }>
   inspect: (name: string) => Promise<ConnectionInspection>
   list: () => Promise<ConnectionInspection[]>
   /** Count pending approvals for every configured Connection without loading call inputs. */
@@ -328,24 +330,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     await (await getStore()).access.append(event)
   }
 
-  const authorizationServers = new Map<string, Promise<AuthorizationServer>>()
-  const registrations = clientRegistrations({ now, request, secrets: async () => (await getStore()).secrets })
-
-  function authorizationServer(mcp: string, name: string, issuer?: string): Promise<AuthorizationServer> {
-    const key = JSON.stringify([mcp, issuer])
-    let pending = authorizationServers.get(key)
-    if (!pending) {
-      pending = getStore().then(store => authorizationServerFor(mcp, request, name, store.secrets, issuer))
-      authorizationServers.set(key, pending)
-      pending.catch(() => {
-        if (authorizationServers.get(key) === pending) authorizationServers.delete(key)
-      })
-    }
-    return pending
-  }
+  const registrations = clientRegistrations({ now, request, getStore })
 
   async function oauthEndpoints(provider: ConnectionProvider, name: string, discover = false): Promise<{ authorizationEndpoint: string, revocationEndpoint?: string, server?: AuthorizationServer, tokenEndpoint: string }> {
-    const server = provider.mcp && (discover || !provider.authorizationEndpoint || !provider.tokenEndpoint) ? await authorizationServer(provider.mcp, name, provider.issuer) : undefined
+    const server = provider.mcp && (discover || !provider.authorizationEndpoint || !provider.tokenEndpoint) ? await authorizationServerFor(provider.mcp, request, name, await getStore(), provider.issuer) : undefined
     const revocationEndpoint = provider.revocationEndpoint ?? server?.revocationEndpoint
     return {
       // SAFETY: the definition check requires both endpoints, or an `mcp` endpoint whose metadata lists them.
@@ -1236,14 +1224,18 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
   }
 
-  async function revoke(input: { actor: string, name: string }): Promise<ConnectionInspection> {
+  async function disconnect(input: { actor: string, name: string }, action: "forget" | "revoke"): Promise<boolean> {
     const actor = decisionActor(input.actor)
     const loaded = await definition(input.name)
     if (isFederatedProvider(loaded.provider)) throw federatedRefusal(input.name, loaded.provider)
     const connections = await getStore()
     const key = tokenKey(input.name)
+    const removal = action === "forget" ? connections.removal : undefined
+    if (action === "forget" && !removal) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "removal" })
+    await removal?.recoverRevocation(input.name)
     const owner = await claimMutationLease(input.name)
     let releaseLease = true
+    let confirmed = false
     let providerFailure: Error | undefined
     let uncertain = false
     let leasedRevision: string | undefined
@@ -1292,6 +1284,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         }
       }
       uncertain = false
+      confirmed = true
     }
 
     try {
@@ -1321,10 +1314,16 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           return replacement.revision
         })
       }
+      if (removal) {
+        const keepRevoked = isApiKeyProvider(loaded.provider) && !!loaded.provider.fallback
+        await removal.forget(input.name, revision, keepRevoked)
+        releaseLease = true
+        return confirmed
+      }
       if (!await setStatus(input.name, { status: "revoked" }, revision)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
       releaseLease = !uncertain
       if (providerFailure) throw providerFailure
-      return await inspect(input.name)
+      return confirmed
     }
     catch (error) {
       if (leasedRevision && error !== providerFailure) {
@@ -1678,7 +1677,13 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     list,
     pendingCounts,
     pendingSignIn,
-    revoke,
+    async forget(input) {
+      return { confirmed: await disconnect(input, "forget") }
+    },
+    async revoke(input) {
+      await disconnect(input, "revoke")
+      return await inspect(input.name)
+    },
     async rotateKey() {
       const store = await getStore()
       if (!store.rotate) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "rotation" })

@@ -79,6 +79,12 @@ export interface ConnectionStore {
     release: (name: string, owner: string) => Promise<void>
   }
   bridge: EnvBridge
+  /** Track shared OAuth records and remove a single Connection under its mutation lease. */
+  removal?: {
+    retain: (name: string, key: string) => Promise<void>
+    recoverRevocation: (name: string) => Promise<void>
+    forget: (name: string, revision: string | null, keepRevoked: boolean) => Promise<void>
+  }
   /** Re-encrypt stored tokens with the current key. `createDatabaseConnectionStore()` provides it. */
   rotate?: () => Promise<EnvStoreRotation>
   secrets: EnvSecretStore
@@ -565,12 +571,56 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     return { handled: true, value }
   }
 
+  let referencesReady: Promise<void> | undefined
+  async function prepareReferences() {
+    await initialize()
+    await (referencesReady ??= db.define(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_oauth_refs (namespace TEXT NOT NULL, name TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (namespace, key, name))`).catch((error: unknown) => {
+      referencesReady = undefined
+      throw error
+    }))
+  }
+
   const store: ConnectionStore = {
     ...envStore,
     access,
     rotate: withInit(rotate),
     secrets,
     bridge,
+    removal: {
+      async retain(name, key) {
+        await prepareReferences()
+        await db.run(sql`INSERT INTO vitehub_connection_oauth_refs (namespace, name, key) VALUES (${namespace}, ${name}, ${key}) ON CONFLICT DO NOTHING`)
+      },
+      async recoverRevocation(name) {
+        await initialize()
+        const lease = await db.all(sql`SELECT revision FROM ${leaseTable} WHERE ${scope}name = ${name}`)
+        if (!lease.length) return
+        const key = `connection/${name}`
+        const token = await secrets.read(key)
+        if (!token?.revision || token.value !== JSON.stringify({ revoked: true })) return
+        const revoked = await envStore.revisionCondition(key, token.revision)
+        await db.run(sql`DELETE FROM ${leaseTable} WHERE ${scope}name = ${name} AND revision <> ${token.revision} AND ${revoked}`)
+      },
+      async forget(name, revision, keepRevoked) {
+        await prepareReferences()
+        const key = `connection/${name}`
+        const current = await envStore.revisionCondition(key, revision)
+        const owned = sql`namespace = ${namespace} AND name = ${name}`
+        const tables = [authorizationTable, approvalTable]
+        if (keepRevoked) {
+          await store.state.putForToken({ name, scopes: [], status: "revoked", updatedAt: new Date().toISOString() }, revision)
+        }
+        else tables.push(stateTable)
+        const queries = [
+          ...tables.map(table => sql`DELETE FROM ${table} WHERE ${scope}name = ${name} AND ${current}`),
+          sql`DELETE FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key IN (SELECT key FROM vitehub_connection_oauth_refs WHERE ${owned}) AND key NOT IN (SELECT key FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name <> ${name}) AND ${current}`,
+          sql`DELETE FROM vitehub_connection_oauth_refs WHERE ${owned} AND ${current}`,
+          sql`DELETE FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key = ${key} AND ${current}`,
+        ]
+        await db.batch(queries.map(query => ({ kind: "run", query })))
+        if (await secrets.inspect(key)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
+      },
+    },
     refreshLeases: {
       async claim(input) {
         await initialize()
