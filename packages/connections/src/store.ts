@@ -14,7 +14,6 @@ import { isRecord } from "@vite-hub/internal/object"
 import * as drizzle from "drizzle-orm"
 import * as v from "valibot"
 
-import { isConnectionError } from "./errors.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { resolveActivityRetention, type ResolvedActivityRetention } from "./internal/activity-retention.ts"
 import { registerConnectedUse, type ConnectedUseInput, type ConnectedUseResult } from "./internal/store-fast-path.ts"
@@ -85,6 +84,7 @@ export interface ConnectionStore {
     retain: (name: string, key: string) => Promise<void>
     authorizationName: (state: string) => Promise<string | undefined>
     reconcile: (target: string, now: number, serverKey: (name: string) => Promise<string | undefined>) => Promise<{ preserveDiscovery: boolean }>
+    finishRevocation: (name: string, owner: string) => Promise<void>
     recoverRevocation: (name: string) => Promise<void>
     forget: (name: string, revision: string | null, keepRevoked: boolean, preserveDiscovery: boolean) => Promise<void>
   }
@@ -609,7 +609,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         const unresolved = new Set<string>()
         async function restore(name: string, client?: { key: string }) {
           const server = await serverKey(name).catch((error: unknown) => {
-            if (!isConnectionError(error, ["CONNECTIONS_NOT_FOUND"])) throw error
+            if (name === target) throw error
             unresolved.add(name)
             return undefined
           })
@@ -639,15 +639,21 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         }
         return { preserveDiscovery: unresolved.size > 0 }
       },
+      async finishRevocation(name, owner) {
+        await initialize()
+        await db.run(sql`UPDATE ${leaseTable} SET owner = ${"finished:" + owner} WHERE ${scope}name = ${name} AND owner = ${owner}`)
+      },
       async recoverRevocation(name) {
         await initialize()
-        const lease = await db.all(sql`SELECT revision FROM ${leaseTable} WHERE ${scope}name = ${name}`)
-        if (!lease.length) return
+        const [lease] = await db.all(sql`SELECT owner FROM ${leaseTable} WHERE ${scope}name = ${name}`)
+        if (!lease) return
+        const { owner } = v.parse(v.object({ owner: identifier }), lease)
+        if (owner.startsWith("disconnect:")) return
         const key = `connection/${name}`
         const token = await secrets.read(key)
         if (!token?.revision || token.value !== JSON.stringify({ revoked: true })) return
         const revoked = await envStore.revisionCondition(key, token.revision)
-        await db.run(sql`DELETE FROM ${leaseTable} WHERE ${scope}name = ${name} AND revision <> ${token.revision} AND ${revoked}`)
+        await db.run(sql`DELETE FROM ${leaseTable} WHERE ${scope}name = ${name} AND owner = ${owner} AND revision <> ${token.revision} AND ${revoked}`)
       },
       async forget(name, revision, keepRevoked, preserveDiscovery) {
         await prepareReferences()

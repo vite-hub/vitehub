@@ -1210,10 +1210,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     return connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name, problem: "mutation" })
   }
 
-  async function claimMutationLease(name: string): Promise<string> {
+  async function claimMutationLease(name: string, prefix = ""): Promise<string> {
     const connections = await getStore()
     if (!connections.refreshLeases) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "leases" })
-    const owner = randomToken()
+    const owner = prefix + randomToken()
     const deadline = Date.now() + REFRESH_WAIT_MS
     let busyAttempts = 0
     while (true) {
@@ -1239,7 +1239,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const removal = action === "forget" ? connections.removal : undefined
     if (action === "forget" && !removal) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "removal" })
     await removal?.recoverRevocation(input.name)
-    const owner = await claimMutationLease(input.name)
+    const owner = await claimMutationLease(input.name, "disconnect:")
     let releaseLease = true
     let confirmed = false
     let providerFailure: Error | undefined
@@ -1299,6 +1299,12 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         return await authorizationServerKey(provider.mcp, provider.issuer)
       })
       const stored = await connections.secrets.inspect(key)
+      const keepRevoked = isApiKeyProvider(loaded.provider) && !!loaded.provider.fallback
+      async function remove(revision: string | null) {
+        if (!removal) return
+        await removal.forget(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true)
+        releaseLease = true
+      }
       let revision: string | null = null
       if (stored) {
         revision = await connections.bridge.use(envContext(connections, input.name, "use", actor), key, action, async (secret, metadata) => {
@@ -1322,14 +1328,15 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           }
           releaseLease = false
           const replacement = await replaceToken(connections, input.name, actor, metadata.revision, { revoked: true })
+          await remove(replacement.revision)
           return replacement.revision
         })
       }
       if (removal) {
-        const keepRevoked = isApiKeyProvider(loaded.provider) && !!loaded.provider.fallback
-        await removal.forget(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true)
-        if (!stored) await recordActivity(input.name, actor, "forget", {}, "succeeded")
-        releaseLease = true
+        if (!stored) {
+          await remove(null)
+          await recordActivity(input.name, actor, "forget", {}, "succeeded")
+        }
         return confirmed
       }
       if (!await setStatus(input.name, { status: "revoked" }, revision)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
@@ -1353,6 +1360,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
     finally {
       if (releaseLease) await releaseOwnedLease(connections.refreshLeases, input.name, owner)
+      else await connections.removal?.finishRevocation(input.name, owner)
     }
   }
 
@@ -1677,18 +1685,9 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   }
 
   const runtime: ConnectionsRuntime = {
-    activity,
-    approvals,
-    approve,
-    authorize,
-    client: buildClient,
-    complete,
-    definition,
-    deny,
-    inspect,
-    list,
-    pendingCounts,
-    pendingSignIn,
+    activity, approvals, approve, authorize,
+    client: buildClient, complete, definition, deny,
+    inspect, list, pendingCounts, pendingSignIn,
     async forget(input) {
       return { confirmed: await disconnect(input, "forget") }
     },

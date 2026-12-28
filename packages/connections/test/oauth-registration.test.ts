@@ -195,6 +195,24 @@ describe("client registration", () => {
     expect(await partial.activity({ name: "first" })).toContainEqual(expect.objectContaining({ operation: "forget", outcome: "succeeded" }))
   })
 
+  it("keeps the active lease through cleanup and reports failed removal", async () => {
+    const { store } = openSqliteStore()
+    const runtime = runtimeOf(authorizationServer(), store)
+    const input = { actor: "user:owner", name: "portal:acme" }
+    await connect(runtime, input.name)
+    const removal = store.removal!
+    let acquired = false
+    removal.forget = async (name, revision) => {
+      await removal.recoverRevocation(name)
+      const now = Date.now()
+      acquired = await store.refreshLeases.claim({ name, owner: "other", revision: revision!, now, expiresAt: now + 1000 }) === "acquired"
+      throw new Error("Cleanup failed")
+    }
+    await expect(runtime.forget(input)).rejects.toBeDefined()
+    expect(acquired).toBe(false)
+    expect(await runtime.activity({ name: input.name })).not.toContainEqual(expect.objectContaining({ operation: "forget", outcome: "succeeded" }))
+  })
+
   it("forgets an unfinished registration without reporting a remote revocation", async () => {
     const { store, client } = openSqliteStore()
     const runtime = runtimeOf(authorizationServer(), store)
