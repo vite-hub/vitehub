@@ -90,8 +90,8 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
     return Object.fromEntries(headers)
   }
 
-  async function send(url: string, token: { accessToken: string, tokenType: string } | undefined, init: RequestInit & { json?: boolean, prepared?: boolean }, startAttempt?: StartProviderAttempt): Promise<Response> {
-    const { json, prepared, ...requestInit } = init
+  async function send(url: string, token: { accessToken: string, tokenType: string } | undefined, init: RequestInit & { approvedWrite?: boolean, json?: boolean, prepared?: boolean }, startAttempt?: StartProviderAttempt): Promise<Response> {
+    const { approvedWrite, json, prepared, ...requestInit } = init
     const headers = new Headers(prepared ? requestInit.headers : prepare(url, requestInit.headers))
     if (!headers.has("accept")) headers.set("accept", "application/json")
     if (token) {
@@ -108,10 +108,10 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
         : undefined
       const start = () => isMcp
         ? sendMcp(url, attempt, signed ?? request)
-        : signed || isApiKeyProvider(provider) || isBlueskyProvider(provider) ? sendKey(url, attempt, signed) : request(url, write && (!attempt.redirect || attempt.redirect === "follow") ? { ...attempt, redirect: "manual" } : attempt)
+        : write || signed || isApiKeyProvider(provider) || isBlueskyProvider(provider) ? followRedirects(url, attempt, signed) : request(url, attempt)
       return await (startAttempt ? startAttempt(start, attempt.signal) : start())
     }
-    return await (policy && !isMcp ? scheduler.send(policy, authenticated, dispatch) : dispatch(authenticated))
+    return await (policy && !isMcp ? scheduler.send(approvedWrite ? { ...policy, methods: [] } : policy, authenticated, dispatch) : dispatch(authenticated))
   }
 
   async function sendMcp(url: string, init: RequestInit, sendOwn: SendRequest): Promise<Response> {
@@ -158,7 +158,7 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
     }
   }
 
-  async function sendKey(url: string, init: RequestInit, sendOwn: SendRequest = request): Promise<Response> {
+  async function followRedirects(url: string, init: RequestInit, sendOwn: SendRequest = request): Promise<Response> {
     if (init.redirect && init.redirect !== "follow") return await sendOwn(url, init)
     const origin = new URL(url).origin
     let target = new URL(url)

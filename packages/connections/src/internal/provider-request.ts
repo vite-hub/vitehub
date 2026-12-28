@@ -5,6 +5,7 @@ import type { createConnectionTransport, StartProviderAttempt } from "../transpo
 import { providerMessage } from "./runtime-helpers.ts"
 
 export interface DispatchContext {
+  approved?: boolean
   transport: ReturnType<typeof createConnectionTransport>
   providerExecution?: { dispatched: boolean, rejected: boolean }
 }
@@ -31,8 +32,8 @@ export async function dispatch(context: DispatchContext, providerRequest: Provid
       execution.rejected = false
     }
   }
-  if (!startAttempt) markDispatched()
   const response = await context.transport.send(providerRequest.url, token, {
+    approvedWrite: context.approved && providerRequest.write,
     body: providerRequest.binary?.bytes ?? providerRequest.body,
     json: providerRequest.json,
     headers: providerRequest.binary ? { ...init.headers, "content-type": providerRequest.binary.type } : init.headers,
@@ -40,10 +41,13 @@ export async function dispatch(context: DispatchContext, providerRequest: Provid
     prepared: true,
     redirect: init.redirect,
     signal: init.signal,
-  }, startAttempt && ((start, signal) => startAttempt(() => {
-    markDispatched()
-    return start()
-  }, signal)))
+  }, (start, signal) => {
+    const begin = () => {
+      markDispatched()
+      return start()
+    }
+    return startAttempt ? startAttempt(begin, signal) : begin()
+  })
   if (execution) {
     execution.rejected = response.status >= 400 && response.status < 500 && response.status !== 408
   }

@@ -1,8 +1,8 @@
 import { expect, it } from "vitest"
 
 import { defineConnection } from "../src/definition.ts"
-import { connect, createTestRuntime, testProvider } from "./helpers.ts"
-import { runtimeWith } from "./support/runtime.ts"
+import { connect, createTestRuntime, mailConnection, testProvider } from "./helpers.ts"
+import { MAIL_MODIFY_URL, runtimeWith } from "./support/runtime.ts"
 
 const mcp = "https://mail.example.com/mcp"
 const definition = defineConnection<object>({
@@ -63,4 +63,24 @@ it.each([408, 503])("keeps the raw write response for a %i", async (status) => {
   expect(response.status).toBe(status)
   expect(await response.text()).toBe("Try later")
   expect(calls()).toBe(1)
+})
+
+it.each([301, 302, 303, 307, 308] as const)("follows an OAuth POST redirect only as a GET for %i", async (status) => {
+  const oauth = mailConnection({ server: { read: true, write: ["fetch"] } })
+  const test = createTestRuntime(oauth)
+  await connect(test)
+  const methods: string[] = []
+  const runtime = runtimeWith(test, {
+    definition: oauth,
+    fetch: async (_input, init) => {
+      methods.push(init?.method ?? "GET")
+      if (methods.length === 1) return Response.redirect("https://result.example.com/", status)
+      expect(init?.body).toBeUndefined()
+      expect(new Headers(init?.headers).has("authorization")).toBe(false)
+      return Response.json({ ok: true })
+    },
+  })
+  const response = await runtime.client("mail", {}).fetch(MAIL_MODIFY_URL, write)
+  expect(response.status).toBe(status <= 303 ? 200 : status)
+  expect(methods).toEqual(status <= 303 ? ["POST", "GET"] : ["POST"])
 })

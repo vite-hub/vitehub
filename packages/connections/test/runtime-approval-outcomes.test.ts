@@ -16,6 +16,7 @@ it.each([
   { kind: "method", stage: "server error" },
 ])("records an uncertain approved $kind write after $stage failure", async ({ kind, stage }) => {
   const definition = mailConnection({ "agent:writer": { read: true, write: ["mail.messages.modify", "fetch"] } })
+  definition.provider = { ...definition.provider, requests: { retry: { attempts: 2, delay: "0ms", methods: ["POST"] } } }
   const test = await connectMail(definition)
   const client = test.runtime.client("mail", { access: agentEnvAccess({ name: "writer" }) })
   await expect(kind === "method"

@@ -101,7 +101,6 @@ export interface ConnectionsRuntimeOptions {
 
 interface CallContext extends DispatchContext {
   actor: string
-  approved?: boolean
   approvedGrantId?: string
   definition: ConnectionDefinition
   inherited?: readonly string[]
@@ -762,7 +761,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       if (isConnectionError(error, ["CONNECTIONS_NOT_CONFIGURED"])) return undefined
       throw error
     })
-    return await recordUse(context, providerRequest, connections, grant, () => dispatch(context, providerRequest, init, undefined, start => start()))
+    return await recordUse(context, providerRequest, connections, grant, () => dispatch(context, providerRequest, init))
   }
 
   async function useConnectedToken<T>(
