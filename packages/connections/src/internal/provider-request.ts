@@ -1,10 +1,11 @@
-/** Dispatch provider requests and check the provider response. */
+/** Dispatch provider requests and distinguish a definitive rejection from an unknown write outcome. */
 import type { BinaryBody } from "../catalog.ts"
 import { connectionsErrorDiagnostics } from "../error-diagnostics.ts"
 import type { createConnectionTransport, StartProviderAttempt } from "../transport.ts"
 import { providerMessage } from "./runtime-helpers.ts"
 
 export interface DispatchContext {
+  approved?: boolean
   transport: ReturnType<typeof createConnectionTransport>
   providerExecution?: { dispatched: boolean, rejected: boolean }
 }
@@ -31,8 +32,9 @@ export async function dispatch(context: DispatchContext, providerRequest: Provid
       execution.rejected = false
     }
   }
-  if (!startAttempt) markDispatched()
+  const writeState = providerRequest.write ? { approved: !!context.approved, redirected: false } : undefined
   const response = await context.transport.send(providerRequest.url, token, {
+    writeState,
     body: providerRequest.binary?.bytes ?? providerRequest.body,
     json: providerRequest.json,
     headers: providerRequest.binary ? { ...init.headers, "content-type": providerRequest.binary.type } : init.headers,
@@ -40,18 +42,23 @@ export async function dispatch(context: DispatchContext, providerRequest: Provid
     prepared: true,
     redirect: init.redirect,
     signal: init.signal,
-  }, startAttempt && ((start, signal) => startAttempt(() => {
-    markDispatched()
-    return start()
-  }, signal)))
+  }, (start, signal) => {
+    const begin = () => {
+      markDispatched()
+      return start()
+    }
+    return startAttempt ? startAttempt(begin, signal) : begin()
+  })
   if (execution) {
-    execution.rejected = response.status >= 400 && response.status < 500 && response.status !== 408
+    execution.rejected = !writeState?.redirected && response.status >= 400 && response.status < 500 && response.status !== 408
   }
   return response
 }
 
-export async function checkResponse(providerRequest: ProviderRequest, response: Response): Promise<Response> {
-  if (response.ok || providerRequest.action === "fetch") return response
+export async function checkResponse(providerRequest: ProviderRequest, response: Response, approved = false): Promise<Response> {
+  if (!approved && providerRequest.action === "fetch") return response
+  if (providerRequest.write && (response.status === 408 || response.status >= 500)) throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
+  if (response.ok) return response
   const message = await providerMessage(response)
   throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: providerRequest.action, message, status: response.status })
 }

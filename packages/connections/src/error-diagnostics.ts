@@ -112,7 +112,7 @@ const codes = {
 
   // Approval errors.
   CONNECTIONS_EXECUTION_UNKNOWN: {
-    why: ({ approval }: { approval: string }): string => `The provider may have completed this write. Check the provider before requesting another approval. Approval: ${approval}.`,
+    why: ({ approval }: { approval?: string }): string => !approval ? "The provider may have completed this write." : `The provider may have completed this write. Check the provider before requesting another approval. Approval: ${approval}.`,
     fix: "Check the provider for the result before you send the call again.",
   },
   CONNECTIONS_INVALID_APPROVAL: {

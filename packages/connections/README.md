@@ -140,7 +140,7 @@ apiKey({
 });
 ```
 
-`retry.attempts` defaults to `3`. Network errors and `5xx` responses are retried with exponential backoff from `delay` (default `"250ms"`), only for `methods` (default `GET`, `HEAD`, `OPTIONS`). A `429` is retried for every method after `Retry-After`, at least `on429.minDelay`, and pauses the whole bucket. The last attempt returns its response as is. A caller abort stops at once and is not retried. The schedule is in memory, per server process or isolate. Each time is a Duration string. A number fails with `RUNTIME_DURATION_INVALID`.
+`retry.attempts` defaults to `3`. Network errors and `5xx` responses are retried with exponential backoff from `delay` (default `"250ms"`), only for `methods` (default `GET`, `HEAD`, `OPTIONS`). Approved writes do not retry network errors or `5xx` responses. A `429` is retried for every method after `Retry-After`, at least `on429.minDelay`, and pauses the whole bucket. The last attempt returns its response as is. A caller abort stops at once and is not retried. The schedule is in memory, per server process or isolate. Each time is a Duration string. A number fails with `RUNTIME_DURATION_INVALID`.
 The `fallback` key applies only when no key was ever set for the Connection, or when the store cannot open, for example without `VITEHUB_CONNECTIONS_KEY`. A key set in the Console or with `set-key` always wins, and so does a revoke: a revoked Connection does not fall back. The fallback key must pass the stored key format check. Requests with it use the same access rules and approvals and are recorded as activity while the store is open. An approval requested with the fallback key does not run after an admin sets a key. `inspect()` reports `keySource: "fallback"` or `"stored"` for a connected API key Connection. When the fallback throws, `inspect()` reports `keySource: "fallback"`, the error code in `keyError`, and `"disconnected"`.
 
 ## Use a custom store
@@ -257,6 +257,8 @@ The OAuth callback is reached by a browser redirect from the provider. It comple
 See the [Connections documentation](https://vitehub.dev/docs/connections).
 
 Connection stores must implement `state.putForToken(state, revision)` as an atomic write that succeeds only while the encrypted token has that revision. A `null` revision requires the token to be absent. OAuth, refresh, and revocation use this check so older work cannot replace newer Connection metadata.
+
+After a 401, Connections refreshes for the next call. Only reads repeat automatically with the new token, including known MCP reads and setup messages. Raw `fetch` returns the provider’s response even on a server error. A redirect that would repeat a write returns to the caller. If a write has an unknown outcome, check the provider before trying again.
 
 An approved write that was sent to the provider can have an uncertain outcome after a lost response, a provider server error, or a local persistence failure. The runtime reports `CONNECTIONS_EXECUTION_UNKNOWN` and never replays that approval. Check the provider before requesting another approval. The management HTTP handler returns status 409 for this error.
 
