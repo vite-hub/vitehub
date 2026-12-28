@@ -88,7 +88,7 @@ export function createCommentText() {
     if (!best) return
     if (duplicate && (!anchor.prefix || !anchor.suffix || duplicate.score > best.score)) return duplicate
     if (count === 1) {
-      if (!best.context && anchor.prefix.length < minimumContext && anchor.suffix.length < minimumContext) {
+      if (!best.context && !hasContext(anchor.prefix) && !hasContext(anchor.suffix)) {
         const before = text.slice(0, best.start)
         const after = text.slice(best.end)
         if ((anchor.prefix.trim() && before.endsWith(anchor.prefix)) || (anchor.suffix.trim() && after.startsWith(anchor.suffix))) best.context = "local"
@@ -296,6 +296,7 @@ export function createCommentText() {
           const { range } = contextual.result
           if (!element?.contains(range.startContainer) || !element.contains(range.endContainer)) return undefined
         }
+        if (exact?.result.ambiguous && exact.result.score === contextual.result.score) return exact.result
         return contextual.result
       }
 

@@ -253,6 +253,18 @@ describe("text locator", () => {
       expect(current.locate(document.body.lastElementChild, anchor, options)?.range.toString()).toBe("blue baton")
     })
 
+    it.each([false, true])("keeps a unique local quote with one short side intact (rendered %s)", (rendered) => {
+      document.body.innerHTML = "<p>The blue button later</p>"
+      const anchor = { exact: "blue button", prefix: "The ", suffix: " now" }
+      const match = current.locate(document.body.firstElementChild, anchor, { rendered, fallback: document.body })
+      expect(match?.range.toString()).toBe(anchor.exact)
+    })
+
+    it.each([false, true])("keeps a duplicate tied with a separate typo ambiguous (rendered %s)", (rendered) => {
+      const anchor = { exact: "really", prefix: "This is ", suffix: " easy." }
+      expect(resolve("This is really really easy. This is realy easy.", anchor, { rendered })?.ambiguous).toBe(true)
+    })
+
     it("counts a single range once when the saved suffix repeats", () => {
       const anchor = { exact: "very bright shiny blue button", prefix: "Please select the ", suffix: " now!" }
       const match = resolve("Please select the very bright shiny blue button! now! now!", anchor, { rendered: true })
