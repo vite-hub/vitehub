@@ -101,7 +101,6 @@ export interface ConnectionsRuntimeOptions {
 
 interface CallContext extends DispatchContext {
   actor: string
-  approved?: boolean
   approvedGrantId?: string
   approvedTool?: { createdAt: Date, schemaHash?: string, tool?: string }
   definition: ConnectionDefinition
@@ -773,7 +772,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       if (isConnectionError(error, ["CONNECTIONS_NOT_CONFIGURED"])) return undefined
       throw error
     })
-    return await recordUse(context, providerRequest, connections, grant, () => dispatch(context, providerRequest, init, undefined, start => start()))
+    return await recordUse(context, providerRequest, connections, grant, () => dispatch(context, providerRequest, init))
   }
 
   async function useConnectedToken<T>(
@@ -825,7 +824,13 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         let response = await call(token)
         if (await credentialExpired(context.definition, response)) {
           if (providerRequest.write && !(isMcpEndpoint(provider.mcp, providerRequest.url) && isMcpRead(providerRequest.method, providerRequest.body))) {
-            await refresh(context.name, context.definition, token.accessToken, true)
+            try {
+              await refresh(context.name, context.definition, token.accessToken, true)
+            }
+            catch (error) {
+              void response.body?.cancel().catch(() => undefined)
+              throw error
+            }
             return await checkResponse(providerRequest, response, context.approved)
           }
           void response.body?.cancel().catch(() => undefined)
