@@ -13,6 +13,12 @@ The tables list the state on 2026-12-10.
 
 The upstream issue or pull request is still open.
 
+### SQLite
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/search/src/database.ts` | `sqliteMatch` | [SQLite unary +](https://www.sqlite.org/optoverview.html#disqualifying_where_clause_terms_using_unary_) | Remove unary `+` from the index name when supported SQLite engines start with FTS5 and use primary keys for both the mapping and app rows without the hint. |
+
 ### Node.js
 
 | File | Symbol | Upstream | Remove when |
