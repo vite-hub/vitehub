@@ -396,9 +396,9 @@ function authRoutePattern(route: string): string {
 const authApplicationBaseURLName = "__VITEHUB_AUTH_APP_BASE_URL__"
 const authDevName = "__VITEHUB_AUTH_DEV__"
 
-function nitroApplicationBaseURL(value: unknown, viteBase?: string): string | undefined {
+function nitroApplicationBaseURL(value: unknown, fallback: string): string | undefined {
   const nitro = cloneNitroConfig(value)
-  const baseURL = typeof nitro.baseURL === "string" ? nitro.baseURL : viteHubNitroBase({ base: viteBase })
+  const baseURL = typeof nitro.baseURL === "string" ? nitro.baseURL : fallback
   return baseURL.split("/").some(Boolean) ? baseURL : undefined
 }
 
@@ -409,12 +409,11 @@ const memoryDatabaseGuard = {
   },
 }
 
-function mergeNitroAuthHandler(value: unknown, config: ResolvedAuthViteConfig | undefined, dev: boolean, viteBase?: string): NitroConfig {
+function mergeNitroAuthHandler(value: unknown, config: ResolvedAuthViteConfig | undefined, dev: boolean, applicationBaseURL?: string): NitroConfig {
   const nitro = cloneNitroConfig(value)
   if (!config) return nitro
   nitro.replace = { ...cloneNitroConfig(nitro.replace), [authDevName]: JSON.stringify(dev) }
 
-  const applicationBaseURL = nitroApplicationBaseURL(nitro, viteBase)
   if (applicationBaseURL) {
     nitro.replace = { ...cloneNitroConfig(nitro.replace), [authApplicationBaseURLName]: JSON.stringify(applicationBaseURL) }
   }
@@ -583,10 +582,11 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       const appBase: unknown = Reflect.get(config, VITEHUB_APP_BASE_URL)
       resolvedBase = undefined
       useNitroBase = Boolean(authConfig) && typeof appBase !== "string"
-      const viteBase = typeof appBase === "string" ? appBase : config.base
-      const nitro = mergeNitroAuthHandler("nitro" in config ? config.nitro : undefined, authConfig, dev, viteBase)
+      const fallback = typeof appBase === "string" ? viteHubNitroBase({ base: appBase }, {}) : viteHubNitroBase(config)
+      const input = "nitro" in config ? config.nitro : undefined
+      const applicationBaseURL = authConfig ? nitroApplicationBaseURL(input, fallback) : undefined
+      const nitro = mergeNitroAuthHandler(input, authConfig, dev, applicationBaseURL)
       const hasNitroHandlers = Boolean(authConfig && (authConfig.route !== false || authConfig.access.routes.length > 0))
-      const applicationBaseURL = authConfig ? nitroApplicationBaseURL(nitro, viteBase) : undefined
       const hasMemoryDatabaseGuard = Boolean(authConfig?.implicitMemory && !dev)
       if (hasNitroHandlers || applicationBaseURL || hasMemoryDatabaseGuard) {
         Object.assign(config, { nitro })

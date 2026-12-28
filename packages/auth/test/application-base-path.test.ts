@@ -17,6 +17,7 @@ const secret = "abcdefghijklmnopqrstuvwxyz0123456789"
 afterEach(() => {
   resetAuth()
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
   vi.resetModules()
 })
 
@@ -182,7 +183,6 @@ describe("Auth below an application base path", () => {
     vi.stubEnv("NITRO_APP_BASE_URL", "/env/")
     const fromEnv = (hubAuth().config as unknown as (config: { base: string, root: string }) => { define?: Record<string, string> })({ base: "/app/", root })
     const fromNitro = (hubAuth().config as unknown as (config: { base: string, nitro: { baseURL: string }, root: string }) => { define?: Record<string, string> })({ base: "/app/", nitro: { baseURL: "/nitro/" }, root })
-    vi.unstubAllEnvs()
 
     expect(fromEnv.define?.__VITEHUB_AUTH_APP_BASE_URL__).toBe(JSON.stringify("/env"))
     expect(fromNitro.define?.__VITEHUB_AUTH_APP_BASE_URL__).toBe(JSON.stringify("/nitro/"))
@@ -198,6 +198,7 @@ describe("Auth below an application base path", () => {
   it("keeps the Nuxt application base when Nuxt hands the asset base to Vite as base", async () => {
     const root = await createProject()
     const run = (input: { base: string, root: string, __vitehubAppBaseURL: string }) => (hubAuth().config as unknown as (config: typeof input) => { define?: Record<string, string> })(input).define
+    vi.stubEnv("NITRO_APP_BASE_URL", "/env/")
     const rootApp = run({ base: "/_nuxt/", root, __vitehubAppBaseURL: "/" })
     const nestedApp = run({ base: "/app/_nuxt/", root, __vitehubAppBaseURL: "/app/" })
 
