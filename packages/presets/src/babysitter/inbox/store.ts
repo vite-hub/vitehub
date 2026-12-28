@@ -685,7 +685,7 @@ export class PullRequestInbox {
           await this.reconcileStatusWriterIn(tx, observed)
           return false
         }
-        await this.setMetaIn(tx, `${statusSentPrefix}${statusTargetKey(observed)}`, { contentKey: observed.contentKey, generation: observed.generation, runId: observed.activity.runId, status: observed.activity.status, head: observed.head, deliveredAt: this.clock() })
+        await this.setMetaIn(tx, `${statusSentPrefix}${statusTargetKey(observed)}`, { contentKey: observed.contentKey, generation: observed.generation, runId: observed.activity.runId, status: observed.activity.status, head: observed.head, deliveredAt: this.clock(), ...released.retryAt === undefined ? {} : { retryAt: released.retryAt } })
       }
       if (writers.length) {
         if (outcome === 'discarded') await this.reconcileStatusWriterIn(tx, observed)
@@ -752,7 +752,7 @@ export class PullRequestInbox {
       return true
     }
     await tx.execute(`DELETE FROM ${this.tables.meta} WHERE scope=? AND key=?`, [this.scope, `${statusSentPrefix}${target}`])
-    await this.enqueueStatusResult(tx, current, undefined, current.wait?.headSha)
+    await this.enqueueStatusResult(tx, current, undefined, current.wait?.headSha, current.status === 'ready' && sent.success && sent.output.generation === current.generation && sent.output.contentKey === contentKey ? sent.output.retryAt : undefined)
     const pending = v.safeParse(statusDeliverySchema, await this.metaIn(tx, key))
     if (!pending.success) return false
     await this.setMetaIn(tx, key, { ...pending.output, activity: {
