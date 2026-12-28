@@ -1,30 +1,22 @@
 import { createServer } from "node:http"
 import type { RequestListener } from "node:http"
 import type { AddressInfo } from "node:net"
-import { mkdtemp, readdir, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 
 import { databaseErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { exportDatabase } from "../src/internal/export.ts"
+import { deferred, tempDir } from "./support/temp.ts"
 
 import type { ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
-
-const tempDirs: string[] = []
-const closeTasks: Array<() => Promise<void>> = []
-
-afterEach(async () => {
-  await Promise.all(closeTasks.splice(0).map(close => close()))
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
 
 async function startStub(handler: RequestListener) {
   const server = createServer(handler)
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", () => resolve()))
   const { port } = server.address() as AddressInfo
-  closeTasks.push(async () => {
+  onTestFinished(async () => {
     server.closeAllConnections()
     await new Promise<void>(resolve => server.close(() => resolve()))
   })
@@ -56,8 +48,7 @@ function rewriteCloudflareFetch(baseUrl: string): typeof fetch {
 describe("D1 export deadline", () => {
   it("aborts a stalled status JSON body, throws a phase-specific diagnostic, and leaves no output file", async () => {
     let statusAborted = false
-    let markAborted!: () => void
-    const aborted = new Promise<void>((resolve) => { markAborted = resolve })
+    const aborted = deferred()
 
     const baseUrl = await startStub((req, res) => {
       if (req.url?.endsWith("/d1/database/db-uuid/export")) {
@@ -66,7 +57,7 @@ describe("D1 export deadline", () => {
         res.on("close", () => {
           if (!res.writableEnded) {
             statusAborted = true
-            markAborted()
+            aborted.resolve()
           }
         })
         return
@@ -74,8 +65,7 @@ describe("D1 export deadline", () => {
       res.writeHead(404).end()
     })
 
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-d1-export-status-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempDir("vitehub-d1-export-status-")
     const output = join(rootDir, "d1.sql")
 
     const error = await exportDatabase(createDatabaseConfig(rootDir), {
@@ -91,15 +81,14 @@ describe("D1 export deadline", () => {
     expect(databaseErrorDiagnostics.DATABASE_EXPORT_FAILED.is(error)).toBe(true)
     if (!databaseErrorDiagnostics.DATABASE_EXPORT_FAILED.is(error)) throw new Error("expected DATABASE_EXPORT_FAILED")
     expect(error.message).toMatch(/timed out during status polling/i)
-    await aborted
+    await aborted.promise
     expect(statusAborted).toBe(true)
     await expect(readdir(rootDir)).resolves.toEqual([])
   })
 
   it("aborts a stalled export download stream, throws a phase-specific diagnostic, and cleans up partial files", async () => {
     let downloadAborted = false
-    let markAborted!: () => void
-    const aborted = new Promise<void>((resolve) => { markAborted = resolve })
+    const aborted = deferred()
 
     let baseUrl = ""
     baseUrl = await startStub((req, res) => {
@@ -117,7 +106,7 @@ describe("D1 export deadline", () => {
         res.on("close", () => {
           if (!res.writableEnded) {
             downloadAborted = true
-            markAborted()
+            aborted.resolve()
           }
         })
         return
@@ -125,8 +114,7 @@ describe("D1 export deadline", () => {
       res.writeHead(404).end()
     })
 
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-d1-export-download-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempDir("vitehub-d1-export-download-")
     const output = join(rootDir, "d1.sql")
 
     const error = await exportDatabase(createDatabaseConfig(rootDir), {
@@ -142,7 +130,7 @@ describe("D1 export deadline", () => {
     expect(databaseErrorDiagnostics.DATABASE_EXPORT_FAILED.is(error)).toBe(true)
     if (!databaseErrorDiagnostics.DATABASE_EXPORT_FAILED.is(error)) throw new Error("expected DATABASE_EXPORT_FAILED")
     expect(error.message).toMatch(/timed out during export download/i)
-    await aborted
+    await aborted.promise
     expect(downloadAborted).toBe(true)
     await expect(readdir(rootDir)).resolves.toEqual([])
   })

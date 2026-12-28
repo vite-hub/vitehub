@@ -1,31 +1,21 @@
-import { createClient } from "@libsql/client";
 import { sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/libsql";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { createEnvBridge } from "../src/bridge.ts";
-import { createDatabaseEnvStore } from "../src/database.ts";
+import { describe, expect, it, vi } from "vitest";
 import { env } from "../src/core/declarations.ts";
 import { createRuntimeRegistry } from "../src/core/resolve.ts";
 import { loadServerEnv } from "../src/server.ts";
 import { SecretEnv } from "../src/secret.ts";
 import { agentEnvAccess } from "./agent-access.ts";
 import { adminContext, agentTokenContext } from "./helpers.ts";
+import { createTestBridge, openTestDb } from "./support/database.ts";
 
 const admin = await adminContext();
 const agent = agentEnvAccess({ name: "runner" }, { traceId: "trace-request", invocationId: "invocation-request" });
-const cleanup: Array<() => void> = [];
-afterEach(() => {
-  for (const close of cleanup.splice(0)) close();
-});
 
 function setup() {
-  const client = createClient({ url: ":memory:" });
-  cleanup.push(() => client.close());
-  const db = drizzle({ client: client });
+  const { db } = openTestDb();
   const runtimeAttribution = vi.fn(() => undefined);
   function namespace(name: string, encryptionKey = new Uint8Array(32).fill(8)) {
-    const store = createDatabaseEnvStore({ db, namespace: name, encryptionKeys: [encryptionKey] });
-    return { store, bridge: createEnvBridge({ ...store, runtimeActor: { kind: "service", id: "runtime" }, runtimeAttribution }) };
+    return createTestBridge({ db, encryptionKey, namespace: name, runtimeAttribution });
   }
   return { db, namespace, runtimeAttribution };
 }

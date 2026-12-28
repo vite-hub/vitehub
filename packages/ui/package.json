@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/ui",
-  "version": "0.16.0",
+  "version": "0.18.0",
   "description": "AI interface primitives for Vue and Nuxt.",
   "keywords": [
     "ai",
@@ -42,10 +42,20 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./comments/core": {
+      "types": "./dist/comments/core.d.ts",
+      "import": "./dist/comments/core.js",
+      "default": "./dist/comments/core.js"
+    },
     "./diffs": {
       "types": "./dist/diffs.d.ts",
       "import": "./dist/diffs.js",
       "default": "./dist/diffs.js"
+    },
+    "./diffs/core": {
+      "types": "./dist/diffs/core.d.ts",
+      "import": "./dist/diffs/core.js",
+      "default": "./dist/diffs/core.js"
     },
     "./editor": {
       "types": "./dist/editor.d.ts",
@@ -57,10 +67,20 @@
       "import": "./dist/editor-preview.js",
       "default": "./dist/editor-preview.js"
     },
+    "./editor/core": {
+      "types": "./dist/editor/core.d.ts",
+      "import": "./dist/editor/core.js",
+      "default": "./dist/editor/core.js"
+    },
     "./file-tree": {
       "types": "./dist/file-tree.d.ts",
       "import": "./dist/file-tree.js",
       "default": "./dist/file-tree.js"
+    },
+    "./file-tree/core": {
+      "types": "./dist/file-tree/core.d.ts",
+      "import": "./dist/file-tree/core.js",
+      "default": "./dist/file-tree/core.js"
     },
     "./headless": {
       "types": "./dist/headless.d.ts",
@@ -72,6 +92,11 @@
       "import": "./dist/highlight.js",
       "default": "./dist/highlight.js"
     },
+    "./highlight/core": {
+      "types": "./dist/highlight/core.d.ts",
+      "import": "./dist/highlight/core.js",
+      "default": "./dist/highlight/core.js"
+    },
     "./markdown": {
       "types": "./dist/markdown.d.ts",
       "import": "./dist/markdown.js",
@@ -81,6 +106,16 @@
       "types": "./dist/markdown-editor.d.ts",
       "import": "./dist/markdown-editor.js",
       "default": "./dist/markdown-editor.js"
+    },
+    "./markdown/core": {
+      "types": "./dist/markdown/core.d.ts",
+      "import": "./dist/markdown/core.js",
+      "default": "./dist/markdown/core.js"
+    },
+    "./markdown/string-core": {
+      "types": "./dist/markdown/string-core.d.ts",
+      "import": "./dist/markdown/string-core.js",
+      "default": "./dist/markdown/string-core.js"
     },
     "./message-parts": {
       "types": "./dist/message-parts.d.ts",
@@ -139,7 +174,7 @@
     "dev": "vp pack --watch",
     "typecheck": "vp run --cache -t @vite-hub/ui#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json && vue-tsc --noEmit -p ./tsconfig.vue.json",
     "test": "vp run --cache -t @vite-hub/runtime#build && vp run --cache -t @vite-hub/ui#build && vp test",
-    "test:browser": "vp run --cache -t @vite-hub/ui#build && node --test test/browser/primitive-rail.browser.mjs test/browser/workspace.browser.mjs",
+    "test:browser": "vp run --cache -t @vite-hub/ui#build && node --test test/browser/page-pill.browser.mjs test/browser/primitive-rail.browser.mjs test/browser/workspace.browser.mjs",
     "test:kit-parts": "node --test test/browser/kit-parts.browser.mjs",
     "test:form-parts": "node --test test/browser/form-parts.browser.mjs",
     "test:parity": "node --test test/browser/parity.browser.mjs",
@@ -152,7 +187,8 @@
   "dependencies": {
     "@comark/vue": "0.10.1",
     "@nuxt/kit": "4.6.4",
-    "@shikijs/langs": "4.6.0",
+    "@shikijs/core": "^4.6.0",
+    "@shikijs/engine-oniguruma": "^4.6.0",
     "@shikijs/themes": "4.6.0",
     "@types/node": "catalog:tooling",
     "@vite-hub/comments": "workspace:*",
@@ -163,8 +199,8 @@
     "linkifyjs": "4.3.3",
     "shiki": "^4.6.0",
     "comark": "catalog:markdown-ui",
+    "unlogo": "catalog:",
     "valibot": "catalog:runtime",
-    "vega-loader": "^5.1.3",
     "@codemirror/autocomplete": "6.20.4",
     "@codemirror/commands": "6.11.1",
     "@codemirror/lang-css": "6.3.1",
@@ -207,7 +243,6 @@
     "publint": "catalog:tooling",
     "tailwindcss": "^4.3.5",
     "typescript": "catalog:tooling",
-    "vega-canvas": "^2.0.0",
     "vite": "catalog:vite",
     "vite-plus": "catalog:tooling",
     "vitest": "catalog:tooling",
@@ -215,7 +250,7 @@
     "vue-component-meta": "3.4.1",
     "vue-tsc": "catalog:tooling",
     "@types/markdown-it": "^14.2.0",
-    "comark-ui": "catalog:markdown-ui",
+    "comark-ui": "^0.19.4",
     "@vite-hub/content": "workspace:*",
     "playwright-core": "catalog:browser",
     "@tiptap/core": "catalog:realtime",

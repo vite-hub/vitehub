@@ -1,3 +1,4 @@
+import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { PGlite } from "@electric-sql/pglite"
 import { createClient } from "@libsql/client"
 import { sql } from "drizzle-orm"
@@ -6,12 +7,13 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
 import pg from "pg"
 import postgres from "postgres"
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
-import { afterAll, describe, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { afterCommit, joinTransaction } from "../src/runtime/after-commit.ts"
 import { createDrizzleSqliteAdapter } from "../src/runtime/drizzle-adapter.ts"
 import { createLibsqlDrizzle } from "../src/runtime/libsql-drizzle.ts"
 import { createOutbox, defaultOutboxMaxAttempts } from "../src/runtime/outbox.ts"
+import { createDriverPostgresDatabase } from "../src/runtime/postgres-database.ts"
 import { trackPostgresTransactionScopes } from "../src/runtime/postgres-transaction.ts"
 
 import type { RuntimeDrizzleDatabaseConfig } from "../src/types.ts"
@@ -133,15 +135,22 @@ describe("caught statement error on node-postgres", () => {
   })
 })
 
+async function openOutbox(open: () => Promise<TestDatabase> = async () => sqlite()) {
+  const db = await open()
+  await reset(db)
+  const outbox = createOutbox(db as never)
+  const stage = (input: Parameters<typeof outbox.stage>[1], onCommit: Parameters<typeof outbox.stage>[2] = () => {}) =>
+    db.transaction(tx => outbox.stage(tx, input, onCommit))
+  return { db, outbox, stage }
+}
+
 describe.each(databases)("outbox on %s", (_, open) => {
   it.each([
     ["events:billing:notify", "events", "events:billing"],
     ["📬:notify", "📬", "events"],
   ])("matches the first topic segment of %s", async (topic, namespace, otherNamespace) => {
-    const db = await open()
-    await reset(db)
-    const outbox = createOutbox(db as never)
-    const { id } = await db.transaction(tx => outbox.stage(tx, { payload: 1, topic }, () => {}))
+    const { outbox, stage } = await openOutbox(open)
+    const { id } = await stage({ payload: 1, topic })
 
     expect(await outbox.claim({ id, namespace: otherNamespace })).toEqual([])
     expect(await outbox.list({ namespace })).toMatchObject([{ id, topic }])
@@ -149,13 +158,10 @@ describe.each(databases)("outbox on %s", (_, open) => {
   })
 
   it("isolates claims, inspection, retries and cleanup by topic namespace", async () => {
-    const db = await open()
-    await reset(db)
-    const outbox = createOutbox(db as never)
-    const stage = (topic: string) => db.transaction(tx => outbox.stage(tx, { idempotencyKey: "same", payload: 1, topic }, () => {}))
-    const queue = await stage("mail")
-    const event = await stage("events:mail")
-    await stage("events-extra:mail")
+    const { outbox, stage } = await openOutbox(open)
+    const queue = await stage({ idempotencyKey: "same", payload: 1, topic: "mail" })
+    const event = await stage({ idempotencyKey: "same", payload: 1, topic: "events:mail" })
+    await stage({ idempotencyKey: "same", payload: 1, topic: "events-extra:mail" })
     const events = { namespace: "events" }
 
     expect(await outbox.list({ id: event.id })).toEqual([])
@@ -177,10 +183,46 @@ describe.each(databases)("outbox on %s", (_, open) => {
     expect(await outbox.list({ namespace: "events-extra" })).toHaveLength(1)
   })
 
+  it("prunes a group marker only when no delivery of its namespace has its ID, with or without a suffix", async () => {
+    const { db, outbox } = await openOutbox(open)
+    const put = async (topic: string, idempotencyKey: string, id?: string) => {
+      await db.transaction(tx => outbox.stage(tx, { idempotencyKey, payload: null, topic }, () => {}, id === undefined ? {} : { id }))
+    }
+    const groups = ["evt_a", "evt_b", "evt_c", "evt_d", "evt_e", "x:y", "x:z", "x:w"]
+    for (const id of groups) await put("keys:key", `hash-${id}`, id)
+    await put("events:one", "evt_a")
+    await put("events:two", "evt_b:replay:7f")
+    await put("events:one", "evt_cc")
+    await put("events-extra:one", "evt_d")
+    await put("events:one", ":evt_e")
+    await put("events:one", "x:y:replay:1")
+    await put("events:two", "x:w")
+
+    await outbox.pruneGroups("keys:key", "events")
+
+    expect((await outbox.list({ namespace: "keys" })).map(entry => entry.id).sort()).toEqual(["evt_a", "evt_b", "x:w", "x:y"])
+    expect(await outbox.list({ namespace: "events" })).toHaveLength(6)
+    expect(await outbox.list({ namespace: "events-extra" })).toHaveLength(1)
+  })
+
+  it.runIf(_ === "libSQL")("reads the deliveries once to prune group markers", async () => {
+    const { db, outbox: seeded } = await openOutbox(open)
+    await db.transaction(tx => seeded.stage(tx, { payload: null, topic: "events:one" }, () => {}))
+    const statements: unknown[] = []
+    const all = db.all!.bind(db)
+    const outbox = createOutbox(new Proxy(db, { get: (target, key) => key === "all" ? (statement: unknown) => (statements.push(statement), all(statement as never)) : Reflect.get(target, key) }) as never)
+    await outbox.pruneGroups("keys:key", "events")
+    const { dialect } = db as unknown as { dialect: { sqlToQuery: (query: unknown) => { sql: string, params: string[] } } }
+    const plans = await Promise.all(statements.map(async (statement) => {
+      const { sql: text, params } = dialect.sqlToQuery(statement)
+      return await all(sql.raw(`EXPLAIN QUERY PLAN ${text.replace(/\?/g, () => `'${params.shift()}'`)}`))
+    }))
+    expect(plans).toHaveLength(2)
+    expect(JSON.stringify(plans[0])).not.toContain("CORRELATED")
+  })
+
   it("keeps a staged message only when the transaction commits", async () => {
-    const db = await open()
-    await reset(db)
-    const outbox = createOutbox(db as never)
+    const { db, outbox, stage } = await openOutbox(open)
     const committed: string[] = []
     await expect(db.transaction(async (tx) => {
       await outbox.stage(tx, { payload: { n: 1 }, topic: "jobs" }, id => committed.push(id))
@@ -188,45 +230,41 @@ describe.each(databases)("outbox on %s", (_, open) => {
     })).rejects.toThrow("abort")
     expect(committed).toEqual([])
 
-    const staged = await db.transaction(async tx => await outbox.stage(tx, { options: { delay: 5 }, payload: { n: 2 }, topic: "jobs" }, id => committed.push(id)))
+    const staged = await stage({ options: { delay: 5 }, payload: { n: 2 }, topic: "jobs" }, id => committed.push(id))
     expect(committed).toEqual([staged.id])
     expect(await outbox.list()).toEqual([expect.objectContaining({ attempts: 0, id: staged.id, idempotencyKey: staged.id, options: { delay: 5 }, payload: { n: 2 }, state: "pending", topic: "jobs" })])
   })
 
   it("suppresses a second message with the same key", async () => {
-    const db = await open()
-    await reset(db)
-    const outbox = createOutbox(db as never)
+    const { stage } = await openOutbox(open)
     const committed: string[] = []
-    const first = await db.transaction(async tx => await outbox.stage(tx, { idempotencyKey: "k", payload: 1, topic: "jobs" }, id => committed.push(id)))
-    const second = await db.transaction(async tx => await outbox.stage(tx, { idempotencyKey: "k", payload: 2, topic: "jobs" }, id => committed.push(id)))
+    const first = await stage({ idempotencyKey: "k", payload: 1, topic: "jobs" }, id => committed.push(id))
+    const second = await stage({ idempotencyKey: "k", payload: 2, topic: "jobs" }, id => committed.push(id))
     expect(second).toEqual({ duplicate: true, id: first.id })
     expect(committed).toEqual([first.id])
-    const other = await db.transaction(async tx => await outbox.stage(tx, { idempotencyKey: "k", payload: 3, topic: "other" }, () => {}))
+    const other = await stage({ idempotencyKey: "k", payload: 3, topic: "other" })
     expect(other.duplicate).toBe(false)
   })
 
   it("holds a sent key until its dedupeUntil, then lets a new message replace it", async () => {
-    const db = await open()
-    await reset(db)
-    const outbox = createOutbox(db as never)
+    const { outbox, stage } = await openOutbox(open)
     const now = Date.now()
-    const stage = async (payload: number, dedupeUntil?: number) => await db.transaction(async tx => await outbox.stage(tx, { idempotencyKey: "k", ...(dedupeUntil === undefined ? {} : { options: { dedupeUntil } }), payload, topic: "jobs" }, () => {}))
-    const first = await stage(1, now + 60_000)
+    const stageJob = (payload: number, dedupeUntil?: number) => stage({ idempotencyKey: "k", ...(dedupeUntil === undefined ? {} : { options: { dedupeUntil } }), payload, topic: "jobs" })
+    const first = await stageJob(1, now + 60_000)
     await outbox.settle((await outbox.claim({ id: first.id }))[0]!)
     expect(await outbox.prune(now + 1_000)).toBe(0)
-    expect(await stage(2)).toEqual({ duplicate: true, id: first.id })
+    expect(await stageJob(2)).toEqual({ duplicate: true, id: first.id })
 
     const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000)
     try {
       expect(await outbox.prune(now + 1_000)).toBe(1)
-      const second = await stage(3, now + 120_000)
+      const second = await stageJob(3, now + 120_000)
       expect(second.duplicate).toBe(false)
       expect(second.id).not.toBe(first.id)
       expect(await outbox.list()).toEqual([expect.objectContaining({ id: second.id, payload: 3, state: "pending" })])
       await outbox.settle((await outbox.claim({ id: second.id }))[0]!)
       clock.mockReturnValue(now + 121_000)
-      expect((await stage(4)).duplicate).toBe(false)
+      expect((await stageJob(4)).duplicate).toBe(false)
     }
     finally {
       clock.mockRestore()
@@ -234,24 +272,57 @@ describe.each(databases)("outbox on %s", (_, open) => {
   })
 
   it("prunes sent rows without a valid top-level dedupe deadline", async () => {
-    const db = await open()
-    await reset(db)
-    const outbox = createOutbox(db as never)
+    const { outbox, stage } = await openOutbox(open)
     const now = Date.now()
     const options = [{ label: "dedupeUntil" }, { nested: { dedupeUntil: now + 60_000 } }, { dedupeUntil: "later" }, { dedupeUntil: now - 1 }, { dedupeUntil: now + 60_000 }]
     for (const value of options) {
-      const { id } = await db.transaction(tx => outbox.stage(tx, { options: value, payload: {}, topic: "jobs" }, () => {}))
+      const { id } = await stage({ options: value, payload: {}, topic: "jobs" })
       await outbox.settle((await outbox.claim({ id }))[0]!, { now })
     }
     expect(await outbox.prune(now + 1)).toBe(4)
     expect(await outbox.list()).toMatchObject([{ options: options.at(-1), state: "sent" }])
   })
 
+  it("prunes expired held rows in batched DELETE statements instead of one query per row", async () => {
+    const { db, stage } = await openOutbox(open)
+    const now = Date.now()
+    const run = (query: ReturnType<typeof sql>) => db.execute ? db.execute(query) : db.all?.(query)
+    await stage({ payload: 1, topic: "init" })
+    const expiredOptions = JSON.stringify({ dedupeUntil: now - 10_000 })
+    const activeOptions = JSON.stringify({ dedupeUntil: now + 60_000 })
+    const values = Array.from({ length: 150 }, (_, index) =>
+      sql`(${`held-${index}`}, 'jobs', ${`k-${index}`}, '{}', ${expiredOptions}, 'sent', 1, ${now - 60_000}, ${now - 60_000}, ${now - 60_000})`)
+    values.push(sql`('kept', 'jobs', 'k-kept', '{}', ${activeOptions}, 'sent', 1, ${now - 60_000}, ${now - 60_000}, ${now - 60_000})`)
+    await run(sql`INSERT INTO vitehub_outbox (id, topic, idempotency_key, payload, options, state, attempts, next_attempt_at, created_at, sent_at) VALUES ${sql.join(values, sql`, `)}`)
+
+    let calls = 0
+    const execute = db.execute?.bind(db)
+    const all = db.all?.bind(db)
+    const tracked = execute
+      ? {
+          execute: (statement: ReturnType<typeof sql>) => {
+            calls++
+            return execute(statement)
+          },
+        }
+      : {
+          all: (statement: ReturnType<typeof sql>) => {
+            calls++
+            return all ? all(statement) : Promise.resolve([])
+          },
+        }
+    const trackedOutbox = createOutbox(tracked)
+    await trackedOutbox.list({ limit: 1 })
+    calls = 0
+
+    expect(await trackedOutbox.prune(now)).toBe(150)
+    expect(calls).toBeLessThanOrEqual(db.execute ? 4 : 5)
+    expect(await trackedOutbox.list({ topic: "jobs" })).toMatchObject([{ id: "kept", state: "sent" }])
+  })
+
   it("claims a message once, retries with backoff, and stops at the attempt cap", async () => {
-    const db = await open()
-    await reset(db)
-    const outbox = createOutbox(db as never)
-    const { id } = await db.transaction(async tx => await outbox.stage(tx, { payload: "x", topic: "jobs" }, () => {}))
+    const { outbox, stage } = await openOutbox(open)
+    const { id } = await stage({ payload: "x", topic: "jobs" })
     const now = Date.now()
     const [claimed] = await outbox.claim({ id, now })
     expect(claimed).toMatchObject({ attempts: 1, id })
@@ -278,10 +349,8 @@ describe.each(databases)("outbox on %s", (_, open) => {
   })
 
   it("takes a claimed message again after the claim of a dead process expires", async () => {
-    const db = await open()
-    await reset(db)
-    const outbox = createOutbox(db as never)
-    const { id } = await db.transaction(async tx => await outbox.stage(tx, { payload: "x", topic: "jobs" }, () => {}))
+    const { outbox, stage } = await openOutbox(open)
+    const { id } = await stage({ payload: "x", topic: "jobs" })
     const now = Date.now()
     const [expired] = await outbox.claim({ now })
     expect(expired).toBeDefined()
@@ -296,9 +365,7 @@ describe.each(databases)("outbox on %s", (_, open) => {
 
 describe("outbox batch statement", () => {
   it("runs its hook after a libSQL batch commits, as on D1", async () => {
-    const db = sqlite()
-    await reset(db)
-    const outbox = createOutbox(db as never)
+    const { db, outbox } = await openOutbox()
     const committed: string[] = []
     const { id, statement } = await outbox.statement({ payload: "batched", topic: "jobs" }, id => committed.push(id))
     const insert: unknown = Reflect.apply(Reflect.get(db, "run"), db, [sql`INSERT INTO notes (title) VALUES ('a')`])
@@ -308,14 +375,237 @@ describe("outbox batch statement", () => {
   })
 
   it("keeps the first row when two provisional batch IDs share a key", async () => {
-    const db = sqlite()
-    await reset(db)
-    const outbox = createOutbox(db as never)
+    const { db, outbox } = await openOutbox()
     const message = { idempotencyKey: "same-job", payload: "first", topic: "jobs" }
     const first = await outbox.statement(message, () => {})
     const second = await outbox.statement({ ...message, payload: "second" }, () => {})
     await db.batch([first.statement, second.statement])
     expect(second.id).not.toBe(first.id)
     expect(await outbox.list()).toEqual([expect.objectContaining({ id: first.id, payload: "first" })])
+  })
+
+  it("prunes more than 100 expired held rows in chunked DELETE statements and batches DDL", async () => {
+    const baseClient = createClient({ url: ":memory:" })
+    let roundTrips = 0
+    const instrumentedClient = new Proxy(baseClient, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target)
+        if ((prop === "execute" || prop === "batch") && typeof value === "function") {
+          return (...args: unknown[]) => {
+            roundTrips++
+            return Reflect.apply(value, target, args)
+          }
+        }
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    })
+    const config = { cloudflare: { binding: "DB" }, connection: { url: ":memory:" }, dialect: "sqlite", localLimits: "d1", name: "default" } as RuntimeDrizzleDatabaseConfig
+    const db = createDrizzleSqliteAdapter(config, {}, {
+      libsql: { createClient: () => instrumentedClient, drizzle: createLibsqlDrizzle },
+      missingConnection: "a URL",
+      requireRemoteUrl: false,
+    }) as unknown as TestDatabase
+    const outbox = createOutbox(db as never)
+
+    roundTrips = 0
+    await outbox.statement({ payload: "init", topic: "jobs" }, () => {})
+    expect(roundTrips).toBe(1)
+
+    const now = Date.now()
+    const expiredAt = now - 60_000
+    const stagedStatements: unknown[] = []
+    for (let index = 0; index < 105; index++) {
+      const staged = await outbox.statement({
+        idempotencyKey: `expired-${index}`,
+        options: { dedupeUntil: expiredAt },
+        payload: index,
+        topic: "jobs",
+      }, () => {}, { createdAt: expiredAt })
+      stagedStatements.push(staged.statement)
+    }
+    const kept = await outbox.statement({
+      idempotencyKey: "still-held",
+      options: { dedupeUntil: now + 60_000 },
+      payload: "keep",
+      topic: "jobs",
+    }, () => {}, { createdAt: expiredAt })
+    stagedStatements.push(kept.statement)
+    await db.batch(stagedStatements)
+    for (let batch = 0; batch < 3; batch++) {
+      const claimed = await outbox.claim({ limit: 50, now: expiredAt })
+      if (claimed.length) await outbox.settleMany!(claimed.map(entry => ({ entry, options: { now: expiredAt } })))
+    }
+
+    roundTrips = 0
+    expect(await outbox.prune(now)).toBe(105)
+    expect(roundTrips).toBe(3)
+    expect(await outbox.list()).toMatchObject([{ idempotencyKey: "still-held", state: "sent" }])
+
+    const sentPlan = await baseClient.execute({
+      sql: "EXPLAIN QUERY PLAN SELECT id FROM vitehub_outbox WHERE state = 'sent' AND sent_at < ? AND topic >= ? AND topic < ?",
+      args: [now, "events:", "events;"],
+    })
+    expect(sentPlan.rows.map(row => String(row.detail)).join(" ")).toContain("vitehub_outbox_state_sent_at")
+    const failedPlan = await baseClient.execute({
+      sql: "EXPLAIN QUERY PLAN SELECT id FROM vitehub_outbox WHERE state = 'failed' AND created_at < ? AND topic >= ? AND topic < ?",
+      args: [now, "events:", "events;"],
+    })
+    expect(failedPlan.rows.map(row => String(row.detail)).join(" ")).toContain("vitehub_outbox_created_at")
+    baseClient.close()
+  })
+})
+
+describe("Cloudflare Postgres outbox", () => {
+  let primaryBackend: PGlite
+  let secondaryBackend: PGlite
+
+  beforeAll(async () => {
+    primaryBackend = new PGlite()
+    secondaryBackend = new PGlite()
+    await Promise.all([primaryBackend.waitReady, secondaryBackend.waitReady])
+  }, 30_000)
+
+  afterAll(async () => {
+    await Promise.all([primaryBackend.close(), secondaryBackend.close()])
+  })
+
+  it("reuses outbox schema readiness across Cloudflare Postgres requests on the same connection", async () => {
+    const counts = { advisory: 0, ddl: 0 }
+    const wrapBackend = (backend: PGlite) => {
+      const origTransaction = backend.transaction.bind(backend)
+      backend.transaction = (async (callback: Parameters<PGlite["transaction"]>[0]) =>
+        await origTransaction(async (tx) => {
+          const origTxQuery = tx.query.bind(tx)
+          tx.query = (async (query: string, params?: unknown[], options?: unknown) => {
+            if (query.includes("pg_advisory_xact_lock")) counts.advisory++
+            if (/^\s*CREATE\s+(?:TABLE|UNIQUE\s+INDEX|INDEX)/i.test(query)) counts.ddl++
+            return await origTxQuery(query, params, options as never)
+          }) as typeof tx.query
+          return await callback(tx)
+        })) as typeof backend.transaction
+    }
+    wrapBackend(primaryBackend)
+    wrapBackend(secondaryBackend)
+
+    const db = createDriverPostgresDatabase(
+      ({ url }) => ({
+        db: drizzlePglite({ client: url === "postgres://hyperdrive/secondary" ? secondaryBackend : primaryBackend }) as never,
+        end: async () => {},
+      }),
+      { dialect: "postgresql", name: "default", relations: {} as never, schema: {} },
+      { binding: "HYPERDRIVE" },
+    )
+    const outbox = createOutbox(db as never)
+    const primaryEnv = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/primary" } }
+    const secondaryEnv = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/secondary" } }
+
+    for (let index = 0; index < 10; index++) {
+      await runWithActiveCloudflareEnv(primaryEnv, async () => {
+        await db.transaction(tx => outbox.stage(tx, { payload: { index }, topic: "jobs" }, () => {}))
+      })
+    }
+    expect(counts).toEqual({ advisory: 1, ddl: 7 })
+    await runWithActiveCloudflareEnv(primaryEnv, async () => {
+      expect(await outbox.list()).toHaveLength(10)
+    })
+
+    await runWithActiveCloudflareEnv(secondaryEnv, async () => {
+      await db.transaction(tx => outbox.stage(tx, { payload: { secondary: true }, topic: "jobs" }, () => {}))
+    })
+    expect(counts).toEqual({ advisory: 2, ddl: 14 })
+  })
+})
+
+describe("outbox marker state and list query plans", () => {
+  it("isolates marker rows from claim and stays compatible with legacy pending marker rows", async () => {
+    const { db, outbox } = await openOutbox()
+    const now = Date.now()
+    const freshMarker = await db.transaction(tx =>
+      outbox.stage(tx, { idempotencyKey: "hash-new", payload: null, topic: "vitehub-event-keys:key" }, () => {}, { id: "evt_new" }),
+    )
+    await db.all!(sql`INSERT INTO vitehub_outbox (id, topic, idempotency_key, payload, options, state, attempts, next_attempt_at, created_at)
+      VALUES ('evt_legacy', 'vitehub-event-keys:key', 'hash-legacy', 'null', NULL, 'pending', 0, ${now}, ${now})`)
+    await db.all!(sql`INSERT INTO vitehub_outbox (id, topic, idempotency_key, payload, options, state, attempts, next_attempt_at, created_at)
+      VALUES ('evt_legacy_used', 'vitehub-event-keys:key', 'hash-legacy-used', 'null', NULL, 'pending', 0, ${now}, ${now})`)
+    await db.transaction(tx =>
+      outbox.stage(tx, { idempotencyKey: "evt_legacy_used", payload: { ok: true }, topic: "vitehub-events:audit" }, () => {}),
+    )
+
+    const states = await db.all!(sql`SELECT id, state FROM vitehub_outbox WHERE topic = 'vitehub-event-keys:key' ORDER BY id`)
+    expect(states).toEqual([
+      { id: "evt_legacy", state: "pending" },
+      { id: "evt_legacy_used", state: "pending" },
+      { id: freshMarker.id, state: "marker" },
+    ])
+
+    const filter = { namespace: "vitehub-event-keys", id: freshMarker.id }
+    expect(await outbox.list(filter)).toMatchObject([{ state: "pending" }])
+    expect(await outbox.list({ ...filter, state: "pending" })).toMatchObject([{ id: freshMarker.id }])
+
+    expect(await outbox.claim({ namespace: "vitehub-event-keys", now: now + 1000 })).toEqual([
+      expect.objectContaining({ id: "evt_legacy" }),
+      expect.objectContaining({ id: "evt_legacy_used" }),
+    ])
+
+    const dupFresh = await db.transaction(tx =>
+      outbox.stage(tx, { idempotencyKey: "hash-new", payload: null, topic: "vitehub-event-keys:key" }, () => {}),
+    )
+    const dupLegacy = await db.transaction(tx =>
+      outbox.stage(tx, { idempotencyKey: "hash-legacy", payload: null, topic: "vitehub-event-keys:key" }, () => {}),
+    )
+    expect(dupFresh).toEqual({ duplicate: true, id: "evt_new" })
+    expect(dupLegacy).toEqual({ duplicate: true, id: "evt_legacy" })
+
+    await outbox.pruneGroups("vitehub-event-keys:key", "vitehub-events")
+    expect((await outbox.list({ namespace: "vitehub-event-keys" })).map(entry => entry.id)).toEqual(["evt_legacy_used"])
+  })
+
+  it("uses topic_created and idempotency_key indexes for topic and keyFamily queries on SQLite", async () => {
+    const client = createClient({ url: ":memory:" })
+    const config = { connection: { url: ":memory:" }, dialect: "sqlite", name: "default" } as RuntimeDrizzleDatabaseConfig
+    const db = createDrizzleSqliteAdapter(config, {}, {
+      libsql: { createClient: () => client, drizzle: createLibsqlDrizzle },
+      missingConnection: "a URL",
+      requireRemoteUrl: false,
+    }) as unknown as TestDatabase
+    const outbox = createOutbox(db as never)
+    const staged = await db.transaction(tx => outbox.stage(tx, { idempotencyKey: "evt_1", payload: 1, topic: "vitehub-events:audit" }, () => {}))
+    await db.transaction(tx => outbox.stage(tx, { idempotencyKey: "evt_1:replay:1", payload: 2, topic: "vitehub-events:audit" }, () => {}))
+    await db.transaction(tx => outbox.stage(tx, { idempotencyKey: "evt_10", payload: 3, topic: "vitehub-events:audit" }, () => {}))
+    expect(staged.duplicate).toBe(false)
+
+    const statements: Array<{ label: string, statement: unknown }> = []
+    let label = ""
+    const origAll = db.all!.bind(db)
+    const traced = createOutbox(new Proxy(db, {
+      get: (target, key) => key === "all"
+        ? (statement: unknown) => {
+            if (label) statements.push({ label, statement })
+            return origAll(statement as never)
+          }
+        : Reflect.get(target, key),
+    }) as never)
+    await traced.list({ limit: 1 })
+    label = "topic"
+    expect(await traced.list({ namespace: "vitehub-events", topic: "vitehub-events:audit", limit: 10 })).toHaveLength(3)
+    label = "keyFamily"
+    expect((await traced.list({ namespace: "vitehub-events", keyFamily: "evt_1", limit: 10 })).map(entry => entry.idempotencyKey).sort()).toEqual(["evt_1", "evt_1:replay:1"])
+    label = ""
+
+    const { dialect } = db as unknown as { dialect: { sqlToQuery: (query: unknown) => { sql: string, params: unknown[] } } }
+    for (const item of statements) {
+      const { sql: text, params } = dialect.sqlToQuery(item.statement)
+      const plan = await client.execute({ sql: `EXPLAIN QUERY PLAN ${text}`, args: params as never })
+      const details = plan.rows.map(row => String(row.detail)).join(" | ")
+      if (item.label === "topic") {
+        expect(details).toContain("vitehub_outbox_topic_created")
+        expect(details).not.toContain("TEMP B-TREE")
+      }
+      else {
+        expect(details).toContain("vitehub_outbox_idempotency_key")
+        expect(details).not.toContain("vitehub_outbox_topic_key")
+      }
+    }
+    client.close()
   })
 })

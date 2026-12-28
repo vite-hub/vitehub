@@ -1,14 +1,15 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { resolveConfig } from "vite"
 
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 
 import { normalizeBlobOptions } from "../src/config.ts"
 import { cloudflareImagesBinding } from "../src/internal/nitro-runtime.ts"
 import { responsiveImage } from "../src/media/responsive.ts"
 import { hubBlob } from "../src/vite.ts"
+import { stubEnv } from "./support/storage.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
 describe("blob.images configuration", () => {
   it("is absent unless set, and normalizes sizes", () => {
@@ -52,12 +53,15 @@ describe("generated Nitro plugin", () => {
   let root: string
 
   beforeEach(async () => {
-    root = await mkdtemp(join(tmpdir(), "vitehub-blob-sharp-"))
+    root = await tempRoot("vitehub-blob-sharp-")
   })
 
-  afterEach(async () => {
-    await rm(root, { force: true, recursive: true })
-  })
+  async function installPackage(name: string, manifest: Record<string, unknown> = { name }, entry?: string) {
+    const dir = join(root, "node_modules", name)
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, "package.json"), JSON.stringify(manifest))
+    if (entry !== undefined) await writeFile(join(dir, "index.js"), entry)
+  }
 
   async function generatePlugin(options: Parameters<typeof hubBlob>[0], alias?: Record<string, string>) {
     const plugin = hubBlob(options)
@@ -69,8 +73,7 @@ describe("generated Nitro plugin", () => {
   it("imports sharp with a literal specifier when the project installs it", async () => {
     expect(await generatePlugin({ driver: "fs" })).not.toContain("sharp")
     await expect(generatePlugin({ driver: "fs", images: { transformer: "sharp" } })).rejects.toThrow("cannot resolve sharp")
-    await mkdir(join(root, "node_modules/sharp"), { recursive: true })
-    await writeFile(join(root, "node_modules/sharp/package.json"), "{\"name\":\"sharp\"}")
+    await installPackage("sharp")
     const source = await generatePlugin({ driver: "fs" })
     expect(source).toContain("import * as vitehubSharp from 'sharp'")
     expect(source).toContain("setBlobSharpModule(vitehubSharp)")
@@ -80,33 +83,22 @@ describe("generated Nitro plugin", () => {
 
   it("registers a lazy Photon loader on every host when the photon transformer is set", async () => {
     await expect(generatePlugin({ driver: "fs", images: { transformer: "photon" } })).rejects.toMatchObject({ code: "BLOB_B0007" })
-    await mkdir(join(root, "node_modules/@cf-wasm/photon"), { recursive: true })
-    await writeFile(join(root, "node_modules/@cf-wasm/photon/package.json"), "{\"name\":\"@cf-wasm/photon\"}")
-    await writeFile(join(root, "node_modules/@cf-wasm/photon/index.js"), "export {}")
+    await installPackage("@cf-wasm/photon", { name: "@cf-wasm/photon" }, "export {}")
     expect(await generatePlugin({ driver: "fs" })).not.toContain("photon")
     const node = await generatePlugin({ driver: "fs", images: { transformer: "photon" } })
     expect(node).toContain("setBlobPhotonLoader(() => import('@cf-wasm/photon'))")
     expect(node).not.toContain("sharp")
-    const previousHost = process.env.VITEHUB_HOST
-    process.env.VITEHUB_HOST = "cloudflare"
+    stubEnv({ VITEHUB_HOST: "cloudflare" })
     const worker = await generatePlugin({ bucketName: "assets", driver: "cloudflare", images: { transformer: "photon" } })
-      .finally(() => previousHost === undefined ? Reflect.deleteProperty(process.env, "VITEHUB_HOST") : process.env.VITEHUB_HOST = previousHost)
     expect(worker).toContain("setBlobPhotonLoader(() => loadWorkerPhoton(import('@cf-wasm/photon/others'), import('@cf-wasm/photon/photon.wasm')))")
     expect(worker).not.toContain("sharp")
   })
 
   it("registers Photon for the auto transformer on Workers when it is installed", async () => {
-    const previousHost = process.env.VITEHUB_HOST
-    process.env.VITEHUB_HOST = "cloudflare"
-    onTestFinished(() => {
-      if (previousHost === undefined) Reflect.deleteProperty(process.env, "VITEHUB_HOST")
-      else process.env.VITEHUB_HOST = previousHost
-    })
+    stubEnv({ VITEHUB_HOST: "cloudflare" })
     const worker = () => generatePlugin({ bucketName: "assets", driver: "cloudflare" })
     expect(await worker()).not.toContain("photon")
-    await mkdir(join(root, "node_modules/@cf-wasm/photon"), { recursive: true })
-    await writeFile(join(root, "node_modules/@cf-wasm/photon/package.json"), "{\"name\":\"@cf-wasm/photon\"}")
-    await writeFile(join(root, "node_modules/@cf-wasm/photon/index.js"), "export {}")
+    await installPackage("@cf-wasm/photon", { name: "@cf-wasm/photon" }, "export {}")
     expect(await generatePlugin({ bucketName: "assets", driver: "cloudflare", images: { transformer: "passthrough" } })).not.toContain("photon")
     expect(await worker()).toContain("setBlobPhotonLoader(() => loadWorkerPhoton(import('@cf-wasm/photon/others'), import('@cf-wasm/photon/photon.wasm')))")
   })
@@ -119,8 +111,7 @@ describe("generated Nitro plugin", () => {
       return await readFile(join(root, ".vitehub/nitro/blob/plugin.ts"), "utf8")
     }
     await expect(replay()).rejects.toMatchObject({ code: "BLOB_B0007" })
-    await mkdir(join(root, "node_modules/@cf-wasm/photon"), { recursive: true })
-    await writeFile(join(root, "node_modules/@cf-wasm/photon/package.json"), "{\"name\":\"@cf-wasm/photon\"}")
+    await installPackage("@cf-wasm/photon")
     expect(await replay()).toContain("setBlobPhotonLoader(() => import('@cf-wasm/photon'))")
   })
 
@@ -135,8 +126,7 @@ describe("generated Nitro plugin", () => {
   })
 
   it("reports BLOB_B0007 when Photon has no resolvable entry", async () => {
-    await mkdir(join(root, "node_modules/@cf-wasm/photon"), { recursive: true })
-    await writeFile(join(root, "node_modules/@cf-wasm/photon/package.json"), JSON.stringify({ name: "@cf-wasm/photon", exports: "./missing.js" }))
+    await installPackage("@cf-wasm/photon", { name: "@cf-wasm/photon", exports: "./missing.js" })
     await expect(generatePlugin({ driver: "fs", images: { transformer: "photon" } })).rejects.toMatchObject({ code: "BLOB_B0007" })
   })
 

@@ -1,0 +1,26 @@
+{
+  "name": "@vite-hub/search-example-nitro",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vp build",
+    "dev": "vp dev --host 127.0.0.1",
+    "e2e": "node ./e2e.mjs",
+    "vitehub": "node ./vitehub.mjs"
+  },
+  "dependencies": {
+    "@libsql/client": "catalog:database",
+    "@vite-hub/database": "workspace:*",
+    "@vite-hub/search": "workspace:*",
+    "drizzle-orm": "catalog:database",
+    "nitro": "catalog:unjs",
+    "vite": "catalog:vite",
+    "vite-hub": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:tooling",
+    "@vite-hub/cli": "workspace:*",
+    "drizzle-kit": "catalog:database",
+    "vite-plus": "catalog:tooling"
+  }
+}

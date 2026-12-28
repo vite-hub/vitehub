@@ -1,5 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import sharp from "sharp"
@@ -8,18 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { operationRpcStatus } from "../../internal/test-utils/operation-rpc.ts"
 import { blob } from "../src/index.ts"
-import { blobOperations } from "../src/operations.ts"
+import { blobOperations, createStandaloneOperationHandler } from "../src/operations.ts"
 import { blobDevMaximumUploadBytes } from "../src/results.ts"
 import { listBlobDevStores } from "../src/runtime/operations.ts"
 import { setBlobRuntimeConfig, setBlobRuntimeStorage } from "../src/runtime/state.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
 vi.mock("@vite-hub/blob", async () => await import("../src/index.ts"))
 vi.mock("@vite-hub/blob/runtime/state", async () => await import("../src/runtime/state.ts"))
 
-let base: string
-
 beforeEach(async () => {
-  base = await mkdtemp(join(tmpdir(), "vitehub-blob-ops-"))
+  const base = await tempRoot("vitehub-blob-ops-")
   setBlobRuntimeConfig({
     store: { base: join(base, "default"), driver: "fs" },
     stores: {
@@ -30,14 +27,15 @@ beforeEach(async () => {
   })
 })
 
-afterEach(async () => {
+afterEach(() => {
+  vi.restoreAllMocks()
   setBlobRuntimeConfig(undefined)
   setBlobRuntimeStorage(undefined)
-  await rm(base, { force: true, recursive: true })
 })
 
 const registry = createOperationRegistry([{ operations: blobOperations }])
 const access = { mode: "local", sections: "all" } as const
+const b64 = (value: string | Uint8Array) => Buffer.from(value).toString("base64")
 
 async function run(body: Record<string, unknown>): Promise<{ body: Record<string, unknown>, status: number }> {
   const { operation, ...input } = body
@@ -74,13 +72,11 @@ describe("blob operations", () => {
   })
 
   it("reports the pre-write metadata result even when it is stale", async () => {
-    await run({ operation: "put", pathname: "recent.txt", data: Buffer.from("original").toString("base64") })
+    await run({ operation: "put", pathname: "recent.txt", data: b64("original") })
     const missing = await blob.head("absent.txt")
     const head = vi.spyOn(blob, "head").mockResolvedValue(missing)
-    try {
-      expect(await run({ operation: "put", pathname: "recent.txt", data: Buffer.from("replacement").toString("base64") })).toMatchObject({ status: 200, body: { created: true } })
-    }
-    finally { head.mockRestore() }
+    expect(await run({ operation: "put", pathname: "recent.txt", data: b64("replacement") })).toMatchObject({ status: 200, body: { created: true } })
+    head.mockRestore()
     const [error, file] = await blob.get("recent.txt")
     expect(error).toBeUndefined()
     expect(await file?.text()).toBe("replacement")
@@ -88,26 +84,21 @@ describe("blob operations", () => {
 
   it("keeps a concurrent upload when overwrite is false and the metadata is stale", async () => {
     const pathname = "recent.txt"
-    const data = Buffer.from("original").toString("base64")
+    const data = b64("original")
     await run({ operation: "put", pathname, data })
-    const head = vi.spyOn(blob, "head").mockResolvedValueOnce(await blob.head("absent.txt"))
-    try {
-      expect(await run({ operation: "put", pathname, data: "bmV3", overwrite: false })).toMatchObject({ status: 409 })
-    }
-    finally { head.mockRestore() }
+    vi.spyOn(blob, "head").mockResolvedValueOnce(await blob.head("absent.txt"))
+    expect(await run({ operation: "put", pathname, data: "bmV3", overwrite: false })).toMatchObject({ status: 409 })
     expect(await run({ operation: "get", pathname })).toMatchObject({ body: { data } })
   })
 
   it("deletes even when metadata temporarily reports a missing blob", async () => {
-    await run({ operation: "put", pathname: "recent.txt", data: Buffer.from("recent").toString("base64") })
+    await run({ operation: "put", pathname: "recent.txt", data: b64("recent") })
     const missing = await blob.head("absent.txt")
     const head = vi.spyOn(blob, "head").mockResolvedValue(missing)
     const del = vi.spyOn(blob, "delete")
-    try {
-      expect(await run({ operation: "delete", pathname: "recent.txt" })).toMatchObject({ status: 200, body: { deleted: false } })
-      expect(del).toHaveBeenCalledWith("recent.txt")
-    }
-    finally { head.mockRestore(); del.mockRestore() }
+    expect(await run({ operation: "delete", pathname: "recent.txt" })).toMatchObject({ status: 200, body: { deleted: false } })
+    expect(del).toHaveBeenCalledWith("recent.txt")
+    head.mockRestore()
     expect(await blob.head("recent.txt")).toEqual([undefined, null])
   })
 
@@ -139,6 +130,13 @@ describe("blob operations", () => {
 
     const replaced = await run({ data: "", operation: "put", pathname: "files/raw.bin" })
     expect(replaced.body).toMatchObject({ created: false, object: { pathname: "files/raw.bin", size: 0 } })
+  })
+
+  it("round-trips every byte value across multiple base64 chunks with padding", async () => {
+    const data = b64(Uint8Array.from({ length: 65_537 }, (_, index) => index % 256))
+    const pathname = "files/large.bin"
+    expect((await run({ data, operation: "put", pathname })).status).toBe(200)
+    expect((await run({ operation: "get", pathname })).body.data).toBe(data)
   })
 
   it("shows media records and cached variants", async () => {
@@ -212,24 +210,18 @@ describe("blob operations", () => {
     await blob.put("big.bin", new Uint8Array(blobDevMaximumUploadBytes + 1))
     const head = vi.spyOn(blob, "head")
     const get = vi.spyOn(blob, "get")
-    try {
-      await expect(run({ operation: "get", pathname: "small.bin" })).resolves.toMatchObject({
-        body: { data: Buffer.from([1, 2, 3]).toString("base64"), size: 3 },
-        status: 200,
-      })
-      expect(head).not.toHaveBeenCalled()
-      expect(get).toHaveBeenCalledWith("small.bin", { maxBytes: blobDevMaximumUploadBytes })
-      await expect(run({ operation: "get", pathname: "big.bin" })).resolves.toMatchObject({ body: { error: { code: "BLOB_DOWNLOAD_TOO_LARGE" } }, status: 413 })
-      expect(head).not.toHaveBeenCalled()
-    }
-    finally {
-      head.mockRestore()
-      get.mockRestore()
-    }
+    await expect(run({ operation: "get", pathname: "small.bin" })).resolves.toMatchObject({
+      body: { data: b64(new Uint8Array([1, 2, 3])), size: 3 },
+      status: 200,
+    })
+    expect(head).not.toHaveBeenCalled()
+    expect(get).toHaveBeenCalledWith("small.bin", { maxBytes: blobDevMaximumUploadBytes })
+    await expect(run({ operation: "get", pathname: "big.bin" })).resolves.toMatchObject({ body: { error: { code: "BLOB_DOWNLOAD_TOO_LARGE" } }, status: 413 })
+    expect(head).not.toHaveBeenCalled()
   })
 
   it("replaces a blob by default and refuses to when overwrite is false", async () => {
-    const data = Buffer.from("one").toString("base64")
+    const data = b64("one")
     await expect(run({ data, operation: "put", pathname: "twice.txt" })).resolves.toMatchObject({ body: { created: true } })
     await expect(run({ data, operation: "put", overwrite: false, pathname: "twice.txt" })).resolves.toMatchObject({ body: { error: { code: "BLOB_EXISTS" } }, status: 409 })
     await expect(run({ data, operation: "put", pathname: "twice.txt" })).resolves.toMatchObject({ body: { created: false } })
@@ -237,21 +229,15 @@ describe("blob operations", () => {
   })
 
   it("rejects an oversized Blob before buffering when storage returns one past maxBytes", async () => {
-    await run({ data: Buffer.from("x").toString("base64"), operation: "put", pathname: "grown.bin" })
+    await run({ data: b64("x"), operation: "put", pathname: "grown.bin" })
     const file = new File([new Uint8Array(blobDevMaximumUploadBytes + 1)], "grown.bin")
     const arrayBuffer = vi.spyOn(file, "arrayBuffer")
     const head = vi.spyOn(blob, "head")
     const get = vi.spyOn(blob, "get").mockResolvedValue([undefined, file])
-    try {
-      await expect(run({ operation: "get", pathname: "grown.bin" })).resolves.toMatchObject({ body: { error: { code: "BLOB_DOWNLOAD_TOO_LARGE" } }, status: 413 })
-      expect(head).not.toHaveBeenCalled()
-      expect(get).toHaveBeenCalledWith("grown.bin", { maxBytes: blobDevMaximumUploadBytes })
-      expect(arrayBuffer).not.toHaveBeenCalled()
-    }
-    finally {
-      head.mockRestore()
-      get.mockRestore()
-    }
+    await expect(run({ operation: "get", pathname: "grown.bin" })).resolves.toMatchObject({ body: { error: { code: "BLOB_DOWNLOAD_TOO_LARGE" } }, status: 413 })
+    expect(head).not.toHaveBeenCalled()
+    expect(get).toHaveBeenCalledWith("grown.bin", { maxBytes: blobDevMaximumUploadBytes })
+    expect(arrayBuffer).not.toHaveBeenCalled()
   })
 
   it("refuses to write or delete the paths that ViteHub owns, and still reads them", async () => {
@@ -286,27 +272,21 @@ describe("blob operations", () => {
     const folders = withFile ? ["docs/"] : ["docs/", "images/"]
     const list = vi.spyOn(blob, "list").mockResolvedValue([undefined, {
       items: withFile ? [object!] : [], cursor: "next-page", folders, }])
-    try {
-      const result = await run({ folded: true, limit: 2, operation: "list" })
-      expect(result).toMatchObject({ status: 200, body: { cursor: "next-page", folders: folders.map(folder => folder.slice(0, -1)), limit: 2 } })
-      expect(result.body.items).toHaveLength(withFile ? 1 : 0)
-      expect(list).toHaveBeenCalledExactlyOnceWith({ folded: true, limit: 2, prefix: "" })
-    }
-    finally { list.mockRestore() }
+    const result = await run({ folded: true, limit: 2, operation: "list" })
+    expect(result).toMatchObject({ status: 200, body: { cursor: "next-page", folders: folders.map(folder => folder.slice(0, -1)), limit: 2 } })
+    expect(result.body.items).toHaveLength(withFile ? 1 : 0)
+    expect(list).toHaveBeenCalledExactlyOnceWith({ folded: true, limit: 2, prefix: "" })
   })
 
   it("refills only the remaining entries after hiding a provider folder", async () => {
     const list = vi.spyOn(blob, "list")
       .mockResolvedValueOnce([undefined, { items: [], cursor: "page-2", folders: ["_vitehub/", "docs/"] }])
       .mockResolvedValue([undefined, { items: [], cursor: "page-3", folders: ["images/"] }])
-    try {
-      await expect(run({ folded: true, limit: 2, operation: "list" })).resolves.toMatchObject({
-        status: 200, body: { items: [], cursor: "page-3", folders: ["docs", "images"], limit: 2 },
-      })
-      expect(list).toHaveBeenCalledTimes(2)
-      expect(list).toHaveBeenNthCalledWith(2, { cursor: "page-2", folded: true, limit: 1, prefix: "" })
-    }
-    finally { list.mockRestore() }
+    await expect(run({ folded: true, limit: 2, operation: "list" })).resolves.toMatchObject({
+      status: 200, body: { items: [], cursor: "page-3", folders: ["docs", "images"], limit: 2 },
+    })
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(list).toHaveBeenNthCalledWith(2, { cursor: "page-2", folded: true, limit: 1, prefix: "" })
   })
 
   it("answers only to a call whose access includes the blob section", async () => {
@@ -325,5 +305,54 @@ describe("blob operations", () => {
   it("reports a disabled Blob runtime", async () => {
     setBlobRuntimeConfig(false)
     await expect(run({ operation: "list" })).resolves.toMatchObject({ body: { error: { code: "BLOB_DISABLED", fix: expect.stringContaining("`vitehub()`") } }, status: 409 })
+    await expect(run({ operation: "delete", pathnames: ["a.txt"] })).resolves.toMatchObject({ body: { error: { code: "BLOB_DISABLED" } }, status: 409 })
+  })
+
+  it("accepts 100 long pathnames over HTTP beyond the default 64 KiB limit", async () => {
+    const handler = createStandaloneOperationHandler([{ operations: blobOperations, plugin: "blob" }], "/project")
+    const pathnames = Array.from({ length: 100 }, (_, index) => `${"directory/".repeat(70)}${index}.txt`)
+    const request = Object.assign(new Request("http://localhost/_vitehub/rpc/blob.delete", {
+      body: JSON.stringify({ pathnames }),
+      headers: { "content-type": "application/json", "x-vitehub-console": "1" },
+      method: "POST",
+    }), { ip: "127.0.0.1" })
+    const response = await handler.fetch(request)
+    expect(await response.json()).toMatchObject({ ok: true, output: { processed: 100, pathnames } })
+  })
+
+  it("deletes multiple blobs in one batch and validates input, reserved paths, and store scope", async () => {
+    await run({ data: b64("a"), operation: "put", pathname: "batch/a.txt", store: "media" })
+    await run({ data: b64("b"), operation: "put", pathname: "batch/b.txt", store: "media" })
+    await run({ data: b64("c"), operation: "put", pathname: "batch/c.txt", store: "default" })
+    await blob.put("_vitehub/internal.json", "{}")
+
+    await expect(run({ operation: "delete" })).resolves.toMatchObject({ body: { error: { code: "WHOCALLS_INVALID_INPUT" } }, status: 400 })
+    await expect(run({ operation: "delete", pathname: "batch/a.txt", pathnames: ["batch/b.txt"] })).resolves.toMatchObject({ body: { error: { code: "WHOCALLS_INVALID_INPUT" } }, status: 400 })
+    await expect(run({ operation: "delete", pathnames: [] })).resolves.toMatchObject({ body: { error: { code: "WHOCALLS_INVALID_INPUT" } }, status: 400 })
+    await expect(run({ operation: "delete", pathnames: Array.from({ length: 101 }, (_, index) => `f-${index}.txt`) })).resolves.toMatchObject({ body: { error: { code: "WHOCALLS_INVALID_INPUT" } }, status: 400 })
+    await expect(run({ operation: "delete", pathnames: ["batch/a.txt", "_vitehub/internal.json"], store: "media" })).resolves.toMatchObject({ body: { error: { code: "BLOB_RESERVED_PATH" } }, status: 403 })
+    await expect(run({ operation: "delete", pathnames: ["batch/a.txt"], store: "nope" })).resolves.toMatchObject({ body: { error: { code: "BLOB_STORE_NOT_FOUND" } }, status: 404 })
+
+    const mediaEditor = { access: { mode: "auth", sections: ["blob:media"] }, user: null } as const
+    expect(await registry.call("blob.delete", { pathnames: ["batch/c.txt"], store: "default" }, { app: mediaEditor, caller: "ui" })).toMatchObject({
+      failure: { code: "WHOCALLS_NOT_ALLOWED" },
+      ok: false,
+    })
+
+    const del = vi.spyOn(blob, "store")
+    const batch = await run({ operation: "delete", pathnames: ["batch/a.txt", "batch/b.txt"], store: "media" })
+    expect(batch).toEqual({
+      body: { processed: 2, pathnames: ["batch/a.txt", "batch/b.txt"], store: "media" },
+      status: 200,
+    })
+    expect(del).toHaveBeenCalledWith("media")
+    const missing = ["batch/a.txt", "batch/a.txt"]
+    await expect(run({ operation: "delete", pathnames: missing, store: "media" })).resolves.toEqual({
+      body: { processed: 2, pathnames: missing, store: "media" },
+      status: 200,
+    })
+    expect((await run({ operation: "list", store: "media" })).body.items).toEqual([])
+    expect((await run({ operation: "get", pathname: "batch/c.txt", store: "default" })).status).toBe(200)
+    expect((await blob.head("_vitehub/internal.json"))[1]).not.toBeNull()
   })
 })

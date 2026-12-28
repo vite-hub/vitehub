@@ -1,20 +1,10 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
 
-import { createDriver } from "../src/drivers/fs.ts"
+import { fsDriver } from "./support/storage.ts"
 
-const directories: string[] = []
-
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(path => rm(path, { force: true, recursive: true })))
-})
-
-async function fixture() {
-  const base = await mkdtemp(join(import.meta.dirname, ".binary-read-"))
-  directories.push(base)
-  return { base, driver: createDriver({ base, driver: "fs" }) }
-}
+const fixture = () => fsDriver(".binary-read-", import.meta.dirname)
 
 it("treats directories as absent blobs for every read form", async () => {
   const { base, driver } = await fixture()

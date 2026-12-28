@@ -221,12 +221,17 @@ export const tagsInputPrimitive: TagsInputPrimitive = definePrimitive({
       if (disabled) return { accepted: false, remaining: texts };
       const max = options().max;
       const next = [...value];
+      const seen = texts.length > 1 || value.length > 16 ? new Set(value) : undefined;
       const remaining: string[] = [];
       for (const text of texts) {
         const tag = text.trim();
         if (!tag) continue;
-        if (next.includes(tag) || (max !== undefined && next.length >= max)) remaining.push(text);
-        else next.push(tag);
+        if ((seen ? seen.has(tag) : next.includes(tag)) || (max !== undefined && next.length >= max)) {
+          remaining.push(text);
+        } else {
+          next.push(tag);
+          seen?.add(tag);
+        }
       }
       if (remaining.length) store.set({ invalid: true });
       const accepted = next.length > value.length && set(next, details);

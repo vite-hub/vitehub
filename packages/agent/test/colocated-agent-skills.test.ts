@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { codexDriver, defineAgent } from "../src/index.ts"
 import { agentWithSkills, colocatedAgentSkillsSymbol, decodeColocatedAgentSkills, withColocatedAgentSkills } from "../src/internal/colocated-agent-skills.ts"
@@ -11,16 +11,11 @@ import { workspaceAgentWithSourceRoot } from "../src/workspace-agent.ts"
 import { syncWorkspaceDefinition } from "../../workspace/src/lifecycle.ts"
 import { materializeWorkspaceSources } from "../../workspace/src/sources/materialization.ts"
 import { createLocalWorkspaceStore } from "../../workspace/src/storage/local.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { WorkspaceDefinition } from "../../workspace/src/core/types.ts"
 
-const roots: string[] = []
-
 describe("colocated Agent Skills", () => {
-  afterEach(async () => {
-    await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-  })
-
   it("bounds repeated discovery and replaces or clears local Skills", () => {
     const parent = defineAgent({ runtime: false, driver: { run: () => "ok" } })
     const inherited = { base: { content: "Base", workspacePath: ".agents/skills/base/SKILL.md" } }
@@ -37,8 +32,7 @@ describe("colocated Agent Skills", () => {
   })
 
   it("recursively embeds files as binary-safe build sources", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-skills-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-agent-skills-")
     const handler = join(root, "agent.ts")
     const binary = Uint8Array.from([0, 255, 128, 13, 10, 42])
     await mkdir(join(root, "skills", "review", "assets"), { recursive: true })
@@ -108,8 +102,7 @@ describe("colocated Agent Skills", () => {
   })
 
   it("only discovers skills owned by folder Agent Definitions", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-skills-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-agent-skills-")
     await mkdir(join(root, "review", "skills", "review"), { recursive: true })
     await writeFile(join(root, "review.ts"), "export default {}\n", "utf8")
     await writeFile(join(root, "review", "skills", "review", "SKILL.md"), "# Review\n", "utf8")
@@ -123,8 +116,7 @@ describe("colocated Agent Skills", () => {
   })
 
   it("preserves support for a symlinked Skills root", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-skills-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-agent-skills-")
     await mkdir(join(root, "shared", "review"), { recursive: true })
     await writeFile(join(root, "agent.ts"), "export default {}\n", "utf8")
     await writeFile(join(root, "shared", "review", "SKILL.md"), "# Review\n", "utf8")
@@ -152,8 +144,7 @@ describe("colocated Agent Skills", () => {
   })
 
   it("retires copies that an earlier release stored before a provider Driver stopped declaring them", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-skills-retire-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-agent-skills-retire-")
     const storeRoot = join(root, "store")
     const key = "__vitehubAgentSkill:.agents/skills/review/SKILL.md"
     const skill = { content: "# Review\n", materialize: "startup" as const, mount: "" as const, workspacePath: ".agents/skills/review/SKILL.md" }
@@ -191,8 +182,7 @@ describe("colocated Agent Skills", () => {
   })
 
   it("does not treat a sibling Agent named skills as Skills owned by a flat Agent named agent", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-skills-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-agent-skills-")
     const agentsRoot = join(root, "server", "agents")
     await mkdir(join(agentsRoot, "skills", "skills", "review"), { recursive: true })
     await writeFile(join(agentsRoot, "agent.ts"), "export default {}\n", "utf8")

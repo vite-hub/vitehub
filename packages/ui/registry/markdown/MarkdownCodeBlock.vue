@@ -10,16 +10,22 @@ import {
   CodeBlockTitle,
   type CodeBlockLineKind,
 } from "../code-block/index.ts";
+import { codeLineKind } from "./content.ts";
 import type { MarkdownCodeBlockProps } from "./types.ts";
 
 defineOptions({ name: "MarkdownCodeBlock", inheritAttrs: false });
 const { language, filename, numbers, wrap = false, frame } = defineProps<MarkdownCodeBlockProps>();
-const slots = defineSlots<{ default?: () => VNode[] }>();
+defineSlots<{ default?: () => VNode[] }>();
 
 type Child = VNode | string;
 
 const title = computed(() => filename || (frame === "terminal" ? "" : language) || "");
-let copied = "";
+let latestChildren: Child[] = [];
+let cachedCopied: string | undefined;
+
+function getCopied(): string {
+  return (cachedCopied ??= latestChildren.map(textOf).join("").replace(/\n$/, ""));
+}
 
 function flatten(children: unknown): Child[] {
   if (typeof children === "string" || typeof children === "number") return [String(children)];
@@ -32,64 +38,77 @@ function flatten(children: unknown): Child[] {
   });
 }
 
+function lineClassesOfVNode(child: VNode): string[] | undefined {
+  if (child.type !== "span") return undefined;
+  const raw = normalizeClass(child.props?.class);
+  if (!raw.includes("line")) return undefined;
+  const classes = raw.split(/\s+/);
+  return classes.includes("line") ? classes : undefined;
+}
+
+function lineClasses(child: Child): string[] | undefined {
+  return typeof child === "string" ? undefined : lineClassesOfVNode(child);
+}
+
 function textOf(child: Child): string {
   if (typeof child === "string") return child;
   if (child.type === Text) return String(child.children ?? "");
-  if (child.type === "summary" || (isLine(child) && kindOf(child) === "removed")) return "";
+  if (child.type === "summary") return "";
+  const classes = lineClassesOfVNode(child);
+  if (classes && codeLineKind(classes) === "removed") return "";
   return flatten(child.children).map(textOf).join("");
-}
-
-function classesOf(node: VNode): string[] {
-  return normalizeClass(node.props?.class).split(/\s+/);
-}
-
-function isLine(child: Child): child is VNode & { type: "span" } {
-  return typeof child !== "string" && child.type === "span" && classesOf(child).includes("line");
 }
 
 function isText(child: Child): boolean {
   return typeof child === "string" || child.type === Text;
 }
 
-function kindOf(line: VNode): CodeBlockLineKind | undefined {
-  const classes = classesOf(line);
-  const diff = classes.includes("diff");
-  if (classes.includes("ck-del") || (diff && classes.includes("remove"))) return "removed";
-  if (classes.includes("ck-ins") || (diff && classes.includes("add"))) return "added";
-  if (classes.includes("highlight") || classes.includes("ck-mark")) return "highlighted";
-  return undefined;
-}
-
 function vnodeOf(child: Child): VNodeChild {
   return typeof child === "string" ? createTextVNode(child) : child;
 }
 
-function lineOf(line: VNode): VNode {
+function lineOf(line: VNode, classes: string[]): VNode {
   const parts = flatten(line.children);
   const last = parts.at(-1);
   if (last !== undefined && isText(last) && textOf(last).endsWith("\n")) {
     const rest = textOf(last).slice(0, -1);
     parts.splice(-1, 1, ...(rest ? [rest] : []));
   }
-  return h(CodeBlockLine, { kind: kindOf(line), "data-line": line.props?.["data-line"] }, () => parts.map(vnodeOf));
+  return h(CodeBlockLine, { kind: codeLineKind(classes), "data-line": line.props?.["data-line"] }, () => parts.map(vnodeOf));
 }
 
 function linesOf(children: Child[]): VNodeChild[] {
-  if (!children.some(child => isLine(child) || (typeof child !== "string" && child.type === "details"))) {
-    return children.map(textOf).join("").replace(/\n$/, "").split("\n").map(line => h(CodeBlockLine, null, () => line));
+  if (!children.some(child => Boolean(lineClasses(child)) || (typeof child !== "string" && child.type === "details"))) {
+    const plain = children.map(textOf).join("").replace(/\n$/, "");
+    cachedCopied = plain;
+    return plain.split("\n").map(line => h(CodeBlockLine, null, () => line));
   }
-  return children.flatMap((child): VNodeChild[] => {
-    if (isLine(child)) return [lineOf(child)];
-    if (typeof child === "string" || isText(child)) return [];
-    if (child.type === "details") return [h("details", child.props, flatten(child.children).filter(inner => !isText(inner)).map(inner => (isLine(inner) ? lineOf(inner) : vnodeOf(inner))))];
-    return [child];
-  });
+  const result: VNodeChild[] = [];
+  for (const child of children) {
+    if (typeof child === "string" || isText(child)) continue;
+    const classes = lineClassesOfVNode(child);
+    if (classes) {
+      result.push(lineOf(child, classes));
+      continue;
+    }
+    if (child.type === "details") {
+      result.push(h("details", child.props, flatten(child.children).filter(inner => !isText(inner)).map((inner) => {
+        if (typeof inner === "string") return vnodeOf(inner);
+        const innerClasses = lineClassesOfVNode(inner);
+        return innerClasses ? lineOf(inner, innerClasses) : inner;
+      })));
+      continue;
+    }
+    result.push(child);
+  }
+  return result;
 }
 
 function firstLine(children: Child[]): VNode | undefined {
   for (const child of children) {
-    if (isLine(child)) return child;
-    if (typeof child !== "string" && child.type === "details") {
+    if (typeof child === "string") continue;
+    if (lineClassesOfVNode(child)) return child;
+    if (child.type === "details") {
       const inner = firstLine(flatten(child.children));
       if (inner) return inner;
     }
@@ -97,11 +116,12 @@ function firstLine(children: Child[]): VNode | undefined {
   return undefined;
 }
 
-function Body() {
+function Body(_props: Record<string, never>, { slots }: { slots: { default?: () => VNode[] } }) {
   const nodes = flatten(slots.default?.() ?? []);
   const code = nodes.find((node): node is VNode => typeof node !== "string" && node.type === "code");
   const children = code ? flatten(code.children) : nodes;
-  copied = children.map(textOf).join("").replace(/\n$/, "");
+  latestChildren = children;
+  cachedCopied = undefined;
   const numbered = numbers !== undefined && numbers !== "";
   const start = Number(firstLine(children)?.props?.["data-line"] ?? 1);
   return h(CodeBlockContent, { lineNumbers: numbered, startLine: Number.isFinite(start) ? start : 1, wrap }, () => linesOf(children));
@@ -113,12 +133,12 @@ function Body() {
     <CodeBlockHeader v-if="title">
       <CodeBlockTitle>{{ title }}</CodeBlockTitle>
       <CodeBlockActions>
-        <CodeBlockCopyButton :value="() => copied" copy-label="Copy code" />
+        <CodeBlockCopyButton :value="getCopied" copy-label="Copy code" />
       </CodeBlockActions>
     </CodeBlockHeader>
     <CodeBlockActions v-else>
-      <CodeBlockCopyButton :value="() => copied" copy-label="Copy code" />
+      <CodeBlockCopyButton :value="getCopied" copy-label="Copy code" />
     </CodeBlockActions>
-    <Body />
+    <Body><slot /></Body>
   </CodeBlock>
 </template>

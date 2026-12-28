@@ -1,16 +1,11 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
-import { afterAll, beforeAll, expect, it } from "vitest"
+import { expect, it } from "vitest"
 
 import { blobBrowserDiagnostics } from "../src/browser-diagnostics.ts"
 import { createMultipartUploader } from "../src/client.ts"
 import { blobErrorDiagnostics, blobErrors } from "../src/error-diagnostics.ts"
 import { parseImageVariant } from "../src/media/variant.ts"
 import { image } from "../src/reference.ts"
-import { createBlobStorage } from "../src/storage.ts"
-import { createDriver as createFsDriver } from "../src/drivers/fs.ts"
+import { fsStorage } from "./support/storage.ts"
 
 const codes = {
   BLOB_DISABLED: blobErrorDiagnostics.BLOB_DISABLED(),
@@ -33,16 +28,6 @@ const codes = {
   BLOB_UPLOAD_TOO_LARGE: blobErrorDiagnostics.BLOB_UPLOAD_TOO_LARGE({ limit: 1, size: 2 }),
 }
 
-let root: string
-
-beforeAll(async () => {
-  root = await mkdtemp(join(tmpdir(), "vitehub-blob-error-classes-"))
-})
-
-afterAll(async () => {
-  await rm(root, { force: true, recursive: true })
-})
-
 it("gives each code that replaced a plain error a fix and its own docs page", () => {
   for (const [code, error] of Object.entries(codes)) {
     expect(error.code, code).toBe(code)
@@ -53,7 +38,7 @@ it("gives each code that replaced a plain error a fix and its own docs page", ()
 })
 
 it("returns BLOB_INVALID_CURSOR from list() for a cursor that the store did not return", async () => {
-  const storage = createBlobStorage(createFsDriver({ base: root, driver: "fs" }), "default")
+  const { storage } = await fsStorage("vitehub-blob-error-classes-", {})
   const [error] = await storage.list({ cursor: "not a cursor" })
   expect(error).toMatchObject({ code: "BLOB_INVALID_CURSOR", fix: expect.stringContaining("`cursor` of the last `list()` result") })
 })

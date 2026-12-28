@@ -1,11 +1,10 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { defineDriverCapabilities, unsupportedOperation } from "../../runtime/src/capabilities.ts"
 import { capabilityCases, defineCapabilityConformance, expectDocsMatrix, readDocsMatrix } from "../test-utils/conformance.ts"
+import { tempDir, writeText } from "./support/temp.ts"
 
 import type { CapabilityCall, CapabilityConformance } from "../test-utils/conformance.ts"
 import type { CapabilityFlags } from "../../runtime/src/capabilities.ts"
@@ -83,19 +82,8 @@ describe("expectDocsMatrix()", () => {
     "| --- | --- | --- |",
     "| `queued` | Yes | No |",
   ].join("\n")
-  let folder: string
-
-  beforeAll(async () => {
-    folder = await mkdtemp(join(tmpdir(), "vitehub-conformance-"))
-  })
-  afterAll(async () => {
-    await rm(folder, { force: true, recursive: true })
-  })
-
   async function write(markdown: string): Promise<string> {
-    const file = join(folder, `${Math.random().toString(36).slice(2)}.md`)
-    await writeFile(file, markdown)
-    return file
+    return await writeText(join(await tempDir("vitehub-conformance-"), "hosts.md"), markdown)
   }
 
   it("reads the rows of the capability table and stops at its end", () => {

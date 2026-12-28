@@ -1,25 +1,16 @@
 import { vi } from "vitest"
 
-import { installChannelKV } from "../../src/server/internal.ts"
-import { trackedHandler } from "./spec.ts"
+import { createChannel, defineChannel } from "../../src/index.ts"
+import { installChannelKV, withChatSend } from "../../src/server/internal.ts"
+import { createFakeKV } from "../support/runtime.ts"
+import { defineChannelConformanceSuite, defineChannelInboundConformanceSuite, trackedHandler } from "./spec.ts"
 
+import type { ChatConnector, TeamsChatMessage } from "../../src/adapters/chat.ts"
+import type { ChannelCapabilities } from "../../src/capabilities.ts"
 import type { ChannelConformanceHost } from "./spec.ts"
 
 export function installFakeKV(): void {
-  const store = new Map<string, unknown>()
-  installChannelKV({
-    kv: {
-      delete: async (key: string) => {
-        store.delete(key)
-        return [null, undefined]
-      },
-      get: async (key: string) => [null, store.get(key) ?? null],
-      set: async (key: string, value: unknown) => {
-        store.set(key, value)
-        return [null, undefined]
-      },
-    },
-  } as never)
+  installChannelKV(createFakeKV().module as never)
 }
 
 export interface FakeChatThreads {
@@ -27,16 +18,21 @@ export interface FakeChatThreads {
   decode: (threadId: string) => unknown
 }
 
-export function fakeChat(threads: FakeChatThreads) {
+const defaultThreads: FakeChatThreads = {
+  decode: (threadId: string) => ({ threadId }),
+  encode: ({ channel }: { channel: string }) => channel,
+}
+
+export function fakeChat(threads: FakeChatThreads = defaultThreads) {
   const state = { calls: 0, failing: false, missing: false, next: 100 }
   const enter = () => {
     state.calls++
     if (!state.failing) return
     state.failing = false
-    throw new Error("The platform failed.")
+    throw new Error("The chat platform is unavailable.")
   }
   const adapter = {
-    addReaction: vi.fn(async (_threadId: string, _messageId: string, _emoji: string) => {
+    addReaction: vi.fn(async () => {
       enter()
     }),
     decodeThreadId: vi.fn(threads.decode),
@@ -70,4 +66,40 @@ export function fakeChat(threads: FakeChatThreads) {
 
 export function chatHostParts(fake: ReturnType<typeof fakeChat>): Pick<ChannelConformanceHost, "calls" | "failure" | "missing"> & { tracked: ReturnType<typeof trackedHandler> } {
   return { calls: fake.calls, failure: fake.failure, missing: fake.missing, tracked: trackedHandler() }
+}
+
+export function defineChatConformance(options: {
+  capabilities: ChannelCapabilities
+  connector: (adapter: ReturnType<typeof fakeChat>["adapter"]) => ChatConnector | ChatConnector<TeamsChatMessage>
+  name: string
+  recipient: string
+  threads?: FakeChatThreads
+}): void {
+  installFakeKV()
+  const fake = fakeChat(options.threads)
+  const tracked = trackedHandler()
+  const channel = createChannel(
+    options.name,
+    defineChannel({
+      adapter: withChatSend({ kind: options.name }, options.capabilities, () => options.connector(fake.adapter) as ChatConnector<TeamsChatMessage>),
+      on: { mention: tracked.handler },
+    }),
+  )
+  defineChannelConformanceSuite({
+    calls: fake.calls,
+    capabilities: options.capabilities,
+    channel,
+    failure: fake.failure,
+    missing: fake.missing,
+    name: options.name,
+    recipient: options.recipient,
+  })
+  defineChannelInboundConformanceSuite({
+    channel,
+    event: id => ({ data: { id }, id, name: "mention" }),
+    failure: tracked.failure,
+    handled: tracked.handled,
+    invalid: { data: {}, id: "", name: "mention" },
+    name: options.name,
+  })
 }

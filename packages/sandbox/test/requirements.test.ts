@@ -119,6 +119,37 @@ describe("Sandbox requirement failures", () => {
     expect(diagnostic.endsWith("…")).toBe(true);
   });
 
+  it("drains the stream after a split secret fills the diagnostic", async () => {
+    const chunks = ["x".repeat(3_990) + "setup-", "secret!" + "y".repeat(32), "more", "output"];
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const chunk = chunks.shift();
+        if (chunk === undefined) controller.close();
+        else controller.enqueue(new TextEncoder().encode(chunk));
+      },
+    });
+
+    const output = await collectSandboxRequirementOutput(stream, ["setup-secret"]);
+
+    expect(output).toBe("x".repeat(3_990) + "[redacted…");
+    expect(chunks).toHaveLength(0);
+    expect(stream.locked).toBe(false);
+  });
+
+  it("propagates read failures after truncating the diagnostic", async () => {
+    let first = true;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (first) controller.enqueue(new Uint8Array(8_192));
+        else controller.error(new Error("disconnected"));
+        first = false;
+      },
+    });
+
+    await expect(collectSandboxRequirementOutput(stream, [])).rejects.toThrow("disconnected");
+    expect(stream.locked).toBe(false);
+  });
+
   it("bounds collected output while redacting secrets across chunks", async () => {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({

@@ -7,17 +7,15 @@ import { detectHost } from "@vite-hub/internal/deployment"
 import { defineOperation } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
-import { resolveCompressPlan } from "./plan.ts"
+import { compressHosts, resolveCompressPlan } from "./plan.ts"
 
 import type { AnyOperation } from "@vite-hub/internal/operations"
 import type { CompressHost } from "./plan.ts"
 import type { CompressOption } from "./types.ts"
 
-const hosts = ["node", "cloudflare", "vercel", "netlify", "deno"] as const
-
 const planInput = v.object({
   dev: v.optional(v.boolean()),
-  host: v.optional(v.picklist(hosts)),
+  host: v.optional(v.picklist(compressHosts)),
 })
 
 /** Builds the `compress.*` operations for the options that the app configured. */

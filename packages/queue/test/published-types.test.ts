@@ -1,12 +1,13 @@
 import { execFile } from "node:child_process"
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { cp, mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 
 import { object, optional, parse, parseJson, pipe, safeParse, string } from "valibot"
 import { it } from "vitest"
+
+import { tempDir } from "./support/temp.ts"
 
 const execFileAsync = promisify(execFile)
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
@@ -15,23 +16,18 @@ const fixtureRoot = join(packageRoot, "fixtures", "published-types")
 const tsc = resolve(workspaceRoot, "node_modules/typescript/bin/tsc")
 
 it("publishes the Queue result, error code and option types without Vite", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-queue-types-"))
+  const root = await tempDir("vitehub-queue-types-")
 
-  try {
-    await cp(fixtureRoot, root, { recursive: true })
-    const packDir = join(root, "packs")
-    await mkdir(packDir)
-    const specs = await packWorkspacePackages(packDir, ["@vite-hub/runtime", "@vite-hub/queue"])
-    await writeFile(join(root, "pnpm-workspace.yaml"), workspaceConfig(specs), "utf8")
-    await run("vp", ["exec", "pnpm", "install", "--prefer-offline", "--ignore-scripts", "--strict-peer-dependencies", "--config.auto-install-peers=false"], root)
+  await cp(fixtureRoot, root, { recursive: true })
+  const packDir = join(root, "packs")
+  await mkdir(packDir)
+  const specs = await packWorkspacePackages(packDir, ["@vite-hub/runtime", "@vite-hub/queue"])
+  await writeFile(join(root, "pnpm-workspace.yaml"), workspaceConfig(specs), "utf8")
+  await run("vp", ["exec", "pnpm", "install", "--prefer-offline", "--ignore-scripts", "--strict-peer-dependencies", "--config.auto-install-peers=false"], root)
 
-    await run(process.execPath, ["--input-type=module", "-e", "try { import.meta.resolve('vite'); process.exit(1) } catch (error) { if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error }"], root)
+  await run(process.execPath, ["--input-type=module", "-e", "try { import.meta.resolve('vite'); process.exit(1) } catch (error) { if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error }"], root)
 
-    await run(process.execPath, [tsc, "--noEmit", "-p", root], root)
-  }
-  finally {
-    await rm(root, { force: true, recursive: true })
-  }
+  await run(process.execPath, [tsc, "--noEmit", "-p", root], root)
 }, 30_000)
 
 async function run(command: string, args: string[], cwd: string) {

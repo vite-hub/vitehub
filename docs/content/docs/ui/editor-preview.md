@@ -13,6 +13,13 @@ icon: i-lucide-columns-2
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="editor-preview"}
+::
+
+### Vue package
+
 Install the Tiptap packages as [Markdown Editor](/docs/ui/markdown-editor) shows. The component has its own entry, so pages without it never load Tiptap.
 
 ```ts
@@ -95,7 +102,7 @@ const pair = useTemplateRef("pair");
 </template>
 ```
 
-`sourceBlock()`, `sourcePathAt()`, `sourcePathOfText()`, and `sourceElement()` are the functions the link uses, for an editor or a preview of your own.
+`sourceBlock()`, `sourcePathAt()`, `sourcePathOfText()`, and `sourceElement()` are the functions the link uses, for an editor or a preview of your own. `sourceLinkPlugin()` outlines a block in a Tiptap editor, `markSourceBlock(editor, path)` sets that block, and `focusSourceBlock(editor, path)` puts the caret in it.
 
 ## Replace a side
 

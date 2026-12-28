@@ -26,14 +26,13 @@ import type { AgentChatMessageTriggerInput } from "../chat-trigger.ts"
 import { chatTriggerHistoryImages, chatTriggerHistoryLimit, resolveChatTriggerHistory, type UIMessageLike } from "../chat-message-input.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { type AttachmentPart, isArrayBufferValue, isAttachmentBlob, isAttachmentData, isAttachmentPart, isUint8ArrayValue, type MessagePart } from "../messages.ts"
-import { chatMessageHeaderPartType, formatChatHeaderTime, formatChatMessageHeader, formatChatReplyLine, isChatReplyPartType } from "../internal/chat-message-header.ts"
+import { chatMessageHeaderPartType, formatChatHeaderTime, formatChatMessageHeader, formatChatReplyLine, isChatReplyPartType, isValidChatHeaderTimeZone } from "../internal/chat-message-header.ts"
 import type { ChatOmittedAttachment } from "../internal/input-attachments.ts"
 import type { AgentChatMessage, AgentChatOptions } from "../types.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { firstString } from "./route-support.ts"
 
-export function firstString(...values: unknown[]): string | undefined {
-  return values.find((value): value is string => typeof value === "string" && value.length > 0)
-}
+export { firstString }
 
 export function objectWithoutUndefined<T extends Record<string, unknown>>(value: T): T {
   // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
@@ -250,15 +249,12 @@ async function chatMessageParts(message: ChatSdkMessage, options: ChatMessagePar
   if (message.text) {
     parts.push({ id: "text-0", text: message.text, type: "text" })
   }
-  for (const [index, source] of message.attachments.entries()) {
+  const attachmentParts = await Promise.all(message.attachments.map(async (source, index) => {
     const attachment = options.rehydrateAttachment ? options.rehydrateAttachment(source) : source
-    const textPart = await textPartFromAttachment(attachment, index, options)
-    if (textPart) {
-      parts.push(textPart)
-      continue
-    }
-    const attachmentPart = attachmentPartFromAttachment(attachment, index)
-    if (attachmentPart) parts.push(attachmentPart)
+    return await textPartFromAttachment(attachment, index, options) ?? attachmentPartFromAttachment(attachment, index)
+  }))
+  for (const part of attachmentParts) {
+    if (part) parts.push(part)
   }
   if (!parts.length) {
     const text = attachmentFallbackText(message.attachments)
@@ -393,12 +389,7 @@ function chatMessageTime(value: unknown): number | undefined {
 
 function chatHeaderTimeZone(options: AgentChatOptions | undefined): string {
   const timeZone = typeof options?.timeZone === "string" && options.timeZone ? options.timeZone : "UTC"
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone })
-    return timeZone
-  } catch {
-    return "UTC"
-  }
+  return isValidChatHeaderTimeZone(timeZone) ? timeZone : "UTC"
 }
 
 function chatHeaderMessageId(id: unknown): string | undefined {
@@ -608,59 +599,104 @@ async function selectChatTriggerMessages(
   if (!limit) return retained
   const history = chatHistoryPartOptions(thread, options)
 
-  const fetchedNewestFirst: UIMessageLike[] = []
+  const durablePromise = durableChatThreadMessages(thread, limit)
+  const fetchedRawNewestFirst: ChatSdkMessage[] = []
   const boundHistory = historyThroughCurrent || options?.concurrency === "steer"
-  const unindexedNewestFirst: UIMessageLike[] = []
+  const unindexedRawNewestFirst: ChatSdkMessage[] = []
   let reachedCurrent = !boundHistory || !message.id
+  const currentTime = chatMessageTime(message.metadata.dateSent)
+  const maxUnindexedScan = Math.max(limit * 2, 50)
+  const clockSkewGraceMs = 5 * 60_000
+  let hitScanLimit = false
+  let scannedBeforeCurrent = 0
+  let olderBeforeCurrent = 0
   try {
     for await (const item of thread.messages) {
       if (!reachedCurrent) {
         if (item.id !== message.id) {
-          if (!historyThroughCurrent && unindexedNewestFirst.length < limit) {
-            unindexedNewestFirst.push(await chatSdkMessageToUiMessage(item, undefined, history))
+          scannedBeforeCurrent++
+          if (!historyThroughCurrent && unindexedRawNewestFirst.length < limit) {
+            unindexedRawNewestFirst.push(item)
+          }
+          const itemTime = chatMessageTime(item.metadata.dateSent)
+          if (currentTime !== undefined && itemTime !== undefined && itemTime < currentTime - clockSkewGraceMs) {
+            olderBeforeCurrent++
+          }
+          if (scannedBeforeCurrent >= maxUnindexedScan) {
+            hitScanLimit = true
+            break
+          }
+          if (historyThroughCurrent ? olderBeforeCurrent >= Math.min(limit, 5) : unindexedRawNewestFirst.length >= limit && olderBeforeCurrent > 0) {
+            break
           }
           continue
         }
         reachedCurrent = true
       }
-      fetchedNewestFirst.push(item.id && message.id && item.id === message.id ? current : await chatSdkMessageToUiMessage(item, undefined, history))
-      if (fetchedNewestFirst.length >= limit) break
+      fetchedRawNewestFirst.push(item)
+      if (fetchedRawNewestFirst.length >= limit) break
     }
   } catch {
     console.warn("[vitehub] Could not read the full Channel thread history. Using the available messages.")
   }
-  if (!reachedCurrent && !historyThroughCurrent) fetchedNewestFirst.push(...unindexedNewestFirst)
+  if (!reachedCurrent && !historyThroughCurrent) {
+    for (const item of unindexedRawNewestFirst) {
+      const time = chatMessageTime(item.metadata.dateSent)
+      if (!hitScanLimit || (currentTime !== undefined && time !== undefined && time < currentTime)) fetchedRawNewestFirst.push(item)
+    }
+  }
 
-  let durable = await durableChatThreadMessages(thread, limit)
+  let durable = await durablePromise
   if (boundHistory && message.id) {
     const currentIndex = durable.findIndex(item => item.id === message.id)
     durable = currentIndex >= 0 ? durable.slice(0, currentIndex + 1) : []
   }
-  let messages = [
-    ...(await Promise.all(durable.map((item) => (item.id && message.id && item.id === message.id ? current : chatSdkMessageToUiMessage(item, undefined, history))))),
-    ...fetchedNewestFirst.slice().reverse(),
-  ].reduce<UIMessageLike[]>((deduped, item) => {
-    if (!item.id) {
-      deduped.push(item)
-      return deduped
-    }
-    const existing = deduped.findIndex((message) => message.id === item.id)
-    if (existing === -1) deduped.push(item)
-    else deduped[existing] = item
-    return deduped
-  }, [])
 
-  if (historyThroughCurrent && current.id) {
-    const currentIndex = messages.findIndex((item) => item.id === current.id)
-    const previousIndex = previousMessages?.findIndex((item) => item.id === current.id) ?? -1
-    messages = currentIndex >= 0
-      ? messages.slice(0, currentIndex + 1)
-      : previousMessages && previousIndex >= 0 ? previousMessages.slice(0, previousIndex + 1) : [current]
-  } else if (!current.id || !messages.some((item) => item.id === current.id)) {
-    messages.push(current)
-  } else if (boundHistory) {
-    messages = messages.slice(0, messages.findIndex((item) => item.id === current.id) + 1)
+  const dedupedRaw: ChatSdkMessage[] = []
+  const rawIndexById = new Map<string, number>()
+  for (const item of [...durable, ...fetchedRawNewestFirst.slice().reverse()]) {
+    if (!item.id) {
+      dedupedRaw.push(item)
+      continue
+    }
+    const existing = rawIndexById.get(item.id)
+    if (existing === undefined) {
+      rawIndexById.set(item.id, dedupedRaw.length)
+      dedupedRaw.push(item)
+    } else {
+      dedupedRaw[existing] = item
+    }
   }
+
+  let selectedRaw: ChatSdkMessage[] | undefined = dedupedRaw
+  let messages: UIMessageLike[] = []
+  const currentRawIndex = current.id ? dedupedRaw.findIndex(item => item.id === current.id) : -1
+  if (historyThroughCurrent && current.id) {
+    if (currentRawIndex >= 0) {
+      selectedRaw = dedupedRaw.slice(0, currentRawIndex + 1)
+    } else {
+      selectedRaw = undefined
+      const previousIndex = previousMessages?.findIndex(item => item.id === current.id) ?? -1
+      messages = previousMessages && previousIndex >= 0 ? previousMessages.slice(0, previousIndex + 1) : [current]
+    }
+  } else if (current.id && currentRawIndex >= 0 && boundHistory) {
+    selectedRaw = dedupedRaw.slice(0, currentRawIndex + 1)
+  }
+
+  if (selectedRaw) {
+    const needsAppendCurrent = !(historyThroughCurrent && current.id) && (!current.id || currentRawIndex < 0)
+    const sliceCount = needsAppendCurrent ? Math.max(0, limit - 1) : limit
+    const windowedRaw = sliceCount ? selectedRaw.slice(-sliceCount) : []
+    const retainedById = new Map<string, UIMessageLike>()
+    for (const item of retained) {
+      if (item.id) retainedById.set(item.id, item)
+    }
+    const converted = await Promise.all(windowedRaw.map(item =>
+      (item.id ? retainedById.get(item.id) : undefined) ?? chatSdkMessageToUiMessage(item, undefined, history),
+    ))
+    messages = needsAppendCurrent ? [...converted, current] : converted
+  }
+
   if (!queued.length) return messages.slice(-limit)
   const retainedIds = new Set(retained.map(item => item.id))
   return [...messages.slice(-limit).filter(item => !retainedIds.has(item.id)), ...retained]

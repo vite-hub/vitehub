@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process"
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { chmod, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
@@ -21,6 +20,7 @@ import { pushedBranches, workspaceHooksNamespace } from "../src/hooks-cli.ts"
 import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { workspaceOperations } from "../src/operations.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { tempDir } from "./support/temp.ts"
 
 const opened = vi.hoisted((): string[] => [])
 
@@ -47,8 +47,7 @@ afterEach(async () => {
 })
 
 async function repository(project = "docs") {
-  const top = await mkdtemp(join(tmpdir(), "vitehub-hooks-"))
-  cleanup.push(() => rm(top, { force: true, recursive: true }))
+  const top = await tempDir("vitehub-hooks-")
   await exec("git", ["init", "-q", "-b", "main", top], { env: { ...process.env, LC_ALL: "C" } })
   const rootDir = join(top, project)
   await mkdir(rootDir, { recursive: true })
@@ -56,8 +55,7 @@ async function repository(project = "docs") {
 }
 
 async function app() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-hooks-app-"))
-  cleanup.push(() => rm(root, { force: true, recursive: true }))
+  const root = await tempDir("vitehub-hooks-app-")
   const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
   cleanup.push(async () => client.close())
   const database = drizzle({ client: client })
@@ -208,12 +206,12 @@ describe("vitehub hooks", () => {
     expect(blocked.stderr).toContain("a checkout folder has conflicts, so Git stops this commit")
   })
 
-  it.each(["", "docs site/it's"])("checks the staged checkout files when the working tree is resolved, in project %j", async (project) => {
+  it.each([["", ""], ["docs site/it's", ""], ["", "\uFEFF"]])("checks staged conflicts in project %j with prefix %j after resolving the working tree", async (project, prefix) => {
     const { rootDir } = await repository(project)
     await writeFile(join(rootDir, "vitehub.lock"), JSON.stringify({ version: 1, workspaces: { site: { dir: "content", files: {}, head: "r1", ref: "draft" } } }))
     await mkdir(join(rootDir, "content/posts"), { recursive: true })
     const path = "content/posts/guide with space.md"
-    const conflict = "<<<<<<< local\na\n=======\nb\n>>>>>>> draft r2\n"
+    const conflict = `${prefix}<<<<<<< local\na\n=======\nb\n>>>>>>> draft r2\n`
     await writeFile(join(rootDir, path), conflict)
     await exec("git", ["add", "--", path], { cwd: rootDir })
     await writeFile(join(rootDir, path), "Resolved\n")

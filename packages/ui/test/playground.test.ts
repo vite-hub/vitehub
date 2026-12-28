@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
@@ -12,6 +11,7 @@ import {
   readPlaygroundHash,
   zipFiles,
 } from "../src/playground.ts";
+import { tempDir } from "./support/dom.ts";
 
 const template = { id: "kv", files: { "package.json": "{}\n", "server/api/health.get.ts": "export default () => 'ok'\n", "tsconfig.json": "{}\n" } };
 
@@ -56,20 +56,15 @@ describe("playground links", () => {
 
 describe("zipFiles", () => {
   it("writes a zip that unzip reads", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "vitehub-playground-zip-"));
-    try {
-      const files = { "package.json": "{}\n", "server/api/é.get.ts": "export default () => 'ü'\n" };
-      const zip = zipFiles(files, "vitehub-kv");
-      const directoryOffset = new DataView(zip.buffer).getUint32(zip.length - 6, true);
-      expect(zip[directoryOffset + 5]).toBe(3);
-      await writeFile(join(dir, "app.zip"), zip);
-      execFileSync("unzip", ["-q", "app.zip"], { cwd: dir });
-      expect(await readFile(join(dir, "vitehub-kv/server/api/é.get.ts"), "utf8")).toBe(files["server/api/é.get.ts"]);
-      expect(await readFile(join(dir, "vitehub-kv/package.json"), "utf8")).toBe("{}\n");
-      expect(zipFiles(files, "a")).toEqual(zipFiles({ ...files }, "a"));
-    }
-    finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+    const dir = await tempDir("vitehub-playground-zip-");
+    const files = { "package.json": "{}\n", "server/api/é.get.ts": "export default () => 'ü'\n" };
+    const zip = zipFiles(files, "vitehub-kv");
+    const directoryOffset = new DataView(zip.buffer).getUint32(zip.length - 6, true);
+    expect(zip[directoryOffset + 5]).toBe(3);
+    await writeFile(join(dir, "app.zip"), zip);
+    execFileSync("unzip", ["-q", "app.zip"], { cwd: dir });
+    expect(await readFile(join(dir, "vitehub-kv/server/api/é.get.ts"), "utf8")).toBe(files["server/api/é.get.ts"]);
+    expect(await readFile(join(dir, "vitehub-kv/package.json"), "utf8")).toBe("{}\n");
+    expect(zipFiles(files, "a")).toEqual(zipFiles({ ...files }, "a"));
   });
 });

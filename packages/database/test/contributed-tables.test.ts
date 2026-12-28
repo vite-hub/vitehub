@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises"
-import { dirname, join, resolve } from "node:path"
+import { mkdir, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 
 import { createServer as createViteServer } from "vite"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 
 import { resolveDBViteConfig } from "../src/config.ts"
 import { collectDatabaseContributions, resolveDatabaseContributionTargets, resolveDefaultDatabase } from "../src/contributions.ts"
@@ -12,15 +12,11 @@ import { inspectDatabaseDefinitions } from "../src/inspect.ts"
 import { assertContributedTablesGenerated } from "../src/internal/contributed-tables-check.ts"
 import { writeGeneratedDatabaseArtifacts } from "../src/internal/generated.ts"
 import { DB_VIRTUAL_SCHEMA_ID, hubDatabase } from "../src/vite.ts"
+import { tempDir, testDir, writeProjectFile as writeFileInProject } from "./support/temp.ts"
 
 import type { CollectedDatabaseContribution, DatabaseContribution } from "../src/contributions.ts"
 
 const execFileAsync = promisify(execFile)
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
 
 const historyPackage = [
   "import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'",
@@ -31,16 +27,10 @@ const historyPackage = [
   "",
 ].join("\n")
 
-async function writeProjectFile(rootDir: string, path: string, contents: string) {
-  const file = join(rootDir, path)
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, contents)
-  return file
-}
+const writeProjectFile = (rootDir: string, path: string, contents: string) => writeFileInProject(join(rootDir, path), contents)
 
 async function createProject(definitions: Record<string, string[]> = { "server/databases/default.ts": ["export default defineDatabase({ schema: { notes } })"] }) {
-  const rootDir = await mkdtemp(join(import.meta.dirname, ".contributed-tables-"))
-  tempDirs.push(rootDir)
+  const rootDir = await tempDir(".contributed-tables-", testDir)
   await writeProjectFile(rootDir, "node_modules/history-tables/package.json", JSON.stringify({ exports: { "./schema": "./schema.mjs" }, name: "history-tables", type: "module" }))
   await writeProjectFile(rootDir, "node_modules/history-tables/schema.mjs", historyPackage)
   for (const [path, body] of Object.entries(definitions)) {
@@ -514,28 +504,23 @@ describe("contributed tables at runtime", () => {
       server: { middlewareMode: true, watch: null },
       ...(discovery ? { vitehubCliDiscovery: true } : {}),
     })
-    try {
-      await server.environments.ssr.pluginContainer.load(`\0${DB_VIRTUAL_SCHEMA_ID}`)
-      const schema = plugin.api.getConfig()!.generatedSchemaFilesByDatabase.default!
-      expect(await readFile(schema, "utf8")).toContain(" as audits }")
-      expect(server.moduleGraph.getModuleById(entry)).toBeUndefined()
-      await writeFile(tables, `${tablesSource}export const auditEvents = sqliteTable('audit_events', { id: text('id') })\n`)
+    onTestFinished(() => server.close())
+    await server.environments.ssr.pluginContainer.load(`\0${DB_VIRTUAL_SCHEMA_ID}`)
+    const schema = plugin.api.getConfig()!.generatedSchemaFilesByDatabase.default!
+    expect(await readFile(schema, "utf8")).toContain(" as audits }")
+    expect(server.moduleGraph.getModuleById(entry)).toBeUndefined()
+    await writeFile(tables, `${tablesSource}export const auditEvents = sqliteTable('audit_events', { id: text('id') })\n`)
 
-      const hotUpdate = plugin.handleHotUpdate
-      if (typeof hotUpdate !== "function") throw new Error("Expected a handleHotUpdate hook handler.")
-      await Reflect.apply(hotUpdate, undefined, [{ file: tables, modules: [], server }])
+    const hotUpdate = plugin.handleHotUpdate
+    if (typeof hotUpdate !== "function") throw new Error("Expected a handleHotUpdate hook handler.")
+    await Reflect.apply(hotUpdate, undefined, [{ file: tables, modules: [], server }])
 
-      const generated = await readFile(schema, "utf8")
-      expect(generated.includes(" as auditEvents }")).toBe(!discovery)
-    }
-    finally {
-      await server.close()
-    }
+    const generated = await readFile(schema, "utf8")
+    expect(generated.includes(" as auditEvents }")).toBe(!discovery)
   }, 30_000)
 
   it("adds contributed tables to `useDatabase().schema` and the Drizzle relational API", async () => {
-    const rootDir = await mkdtemp(join(import.meta.dirname, ".contributed-tables-runtime-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempDir(".contributed-tables-runtime-", testDir)
     await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(rootDir, "node_modules"), "dir")
     const tables = await writeProjectFile(rootDir, "vendor/history.ts", historyPackage)
     await writeProjectFile(rootDir, "server/databases/default.ts", [
@@ -558,16 +543,12 @@ describe("contributed tables at runtime", () => {
     ].join("\n"))
     const contributor = { name: "history-owner/vite", vitehub: { databases: [{ definition: { export: "historySchema", module: tables }, name: "history" }] } }
     const server = await createViteServer({ configFile: false, logLevel: "silent", plugins: [hubDatabase(), contributor], root: rootDir, server: { middlewareMode: true, watch: null } })
-    try {
-      const module = await server.ssrLoadModule(queryFile) as { query: () => Promise<{ keys: string[], refs: unknown[] }> }
-      await expect(module.query()).resolves.toEqual({
-        keys: ["historyRefs", "historyRevisions", "notes"],
-        refs: [{ head: "r1", workspace: "docs" }],
-      })
-    }
-    finally {
-      await server.close()
-    }
+    onTestFinished(() => server.close())
+    const module = await server.ssrLoadModule(queryFile) as { query: () => Promise<{ keys: string[], refs: unknown[] }> }
+    await expect(module.query()).resolves.toEqual({
+      keys: ["historyRefs", "historyRevisions", "notes"],
+      refs: [{ head: "r1", workspace: "docs" }],
+    })
   }, 30_000)
 })
 

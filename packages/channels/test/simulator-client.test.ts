@@ -5,6 +5,7 @@ import { discordSkin } from "../src/simulator/discord.ts"
 import { slackSkin } from "../src/simulator/slack.ts"
 import { teamsSkin } from "../src/simulator/teams.ts"
 import { telegramSkin } from "../src/simulator/telegram.ts"
+import { useFakeTimers } from "./support/runtime.ts"
 
 import type { SimulatorDocument, SimulatorEvent, SimulatorForm, SimulatorSkin, SimulatorTextArea, SimulatorView } from "../src/simulator/types.ts"
 
@@ -54,7 +55,6 @@ function openPage(messages: { at: string, role: "assistant" | "user", text: stri
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  vi.useRealTimers()
 })
 
 it.each(["finish", "[DONE]"])("does not cancel a successful reply after %s while its body is still open", async (lastFrame) => {
@@ -133,7 +133,7 @@ it("posts the whole conversation in order, so an AI SDK chat route sees the earl
 })
 
 it.each([discordSkin, slackSkin, teamsSkin, telegramSkin])("labels the days of $platform messages from their dates", (skin: SimulatorSkin) => {
-  vi.useFakeTimers({ now: new Date(2026, 10, 29, 12) })
+  useFakeTimers({ now: new Date(2026, 10, 29, 12) })
   const day = new Element()
   const elements = new Map([["day", day], ["input", new Element()], ["form", new Element()], ["list", new Element()], ["scroll", new Element()]])
   let view!: SimulatorView

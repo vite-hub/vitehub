@@ -7,6 +7,7 @@ export function hasAuthMembers(context: Pick<AuthContext, "options">): boolean {
   return Boolean(findAccessPolicyPlugin(context.options.plugins)?.members)
 }
 
+export { browserSession } from "./browser-session.ts"
 export {
   AbilityError,
   aggregateAuthEvents,

@@ -29,7 +29,8 @@ interface DiagnosticLike {
   docs?: string
 }
 
-function isDiagnostic(error: unknown): error is DiagnosticLike {
+/** Whether `error` is a diagnostic, with a `code` and a `why`. */
+export function isDiagnostic(error: unknown): error is DiagnosticLike {
   return error instanceof Error && typeof Reflect.get(error, "code") === "string" && typeof Reflect.get(error, "why") === "string"
 }
 

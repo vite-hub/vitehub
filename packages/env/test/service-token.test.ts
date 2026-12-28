@@ -4,20 +4,16 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { checkServiceToken, requireServiceToken } from "../src/service-token.ts"
 import { runWithCloudflareEnv } from "../src/server.ts"
 import { cloudflareRequest } from "./cloudflare-request.ts"
+import { captureError } from "./support/env.ts"
 
 function request(authorization?: string): Request {
   return new Request("https://example.test/api/ingest", { headers: authorization ? { authorization } : {} })
 }
 
 function thrown(callback: () => void): HTTPError {
-  try {
-    callback()
-  }
-  catch (error) {
-    if (HTTPError.isError(error)) return error
-    throw error
-  }
-  throw new Error("Expected an HTTPError.")
+  const error = captureError<unknown>(callback)
+  if (HTTPError.isError(error)) return error
+  throw error
 }
 
 afterEach(() => {
@@ -70,6 +66,13 @@ describe("checkServiceToken()", () => {
     vi.stubEnv("INGEST_TOKEN", "runner-token-2026")
     const event = { context: {}, req: request("Bearer runner-token-2026"), res: { headers: new Headers() } }
     expect(checkServiceToken(event, "INGEST_TOKEN")[0]).toBeUndefined()
+  })
+
+  it("lets explicit undefined Cloudflare binding override process.env", () => {
+    vi.stubEnv("INGEST_TOKEN", "host-token-2026")
+    const event = cloudflareRequest({ INGEST_TOKEN: undefined })
+    event["~standard"].req.headers.set("authorization", "Bearer host-token-2026")
+    expect(checkServiceToken(event, "INGEST_TOKEN")[0]?.code).toBe("ENV_SERVICE_TOKEN_UNSET")
   })
 })
 

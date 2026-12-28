@@ -1,20 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
 
 import { discoverOperationModules } from "../src/operations-vite.ts"
-
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
+import { tempProject } from "./support/temp.ts"
 
 it("finds each module in server/operations and its section folders of every server directory", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-operation-modules-"))
-  roots.push(root)
   const files = [
     "server/operations/reports.ts",
     "server/operations/billing.mjs",
@@ -26,10 +17,7 @@ it("finds each module in server/operations and its section folders of every serv
     "server/operations/.draft.ts",
     "layer/server/operations/audit.ts",
   ]
-  for (const file of files) {
-    await mkdir(dirname(join(root, file)), { recursive: true })
-    await writeFile(join(root, file), "export default []\n")
-  }
+  const root = await tempProject("vitehub-operation-modules-", Object.fromEntries(files.map(file => [file, "export default []\n"])))
 
   expect(discoverOperationModules([join(root, "server"), join(root, "layer/server"), join(root, "empty/server")])).toEqual([
     { export: "default", module: join(root, "server/operations/billing.mjs"), path: "billing" },

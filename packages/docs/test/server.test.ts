@@ -201,6 +201,7 @@ describe("docs resources below an application base", () => {
     .get("/portal/raw/**", raw)
     .get("/portal/sitemap.xml", sitemap)
     .get("/portal/llms.txt", llms)
+    .get("/portal/sitemap.md", llms)
 
   it("serves page JSON and search while keeping page paths app-relative", async () => {
     docsConfig.appBase = "/portal/"
@@ -221,5 +222,10 @@ describe("docs resources below an application base", () => {
     const xml = await based.fetch(new Request("https://docs.example.com/portal/sitemap.xml"))
     expect(await xml.text()).toContain("https://docs.example.com/portal/docs/kv")
     expect(await (await based.fetch(new Request("https://docs.example.com/portal/llms.txt"))).text()).toContain("](https://docs.example.com/portal/raw/docs/kv.md)")
+    const sitemapMd = await (await based.fetch(new Request("https://docs.example.com/portal/sitemap.md"))).text()
+    expect(sitemapMd).toContain("> Markdown index of every page on docs.example.com. Follow the links below to read each page as Markdown.")
+    expect(sitemapMd).toContain("](https://docs.example.com/portal/raw/docs/kv.md)")
+    expect(sitemapMd).not.toContain("Accept: text/markdown")
+    expect((await based.fetch(new Request("https://docs.example.com/portal/docs/kv.md"))).status).toBe(404)
   })
 })

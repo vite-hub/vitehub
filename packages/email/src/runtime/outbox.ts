@@ -1,4 +1,3 @@
-import * as v from "valibot"
 import { redactInspectionText, redactInspectionValue } from "@vite-hub/internal/inspect"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
 
@@ -151,19 +150,15 @@ export function emailOutboxCapture(): boolean | "build" | undefined {
 }
 
 function attachmentSize(content: EmailAttachment["content"]): number {
-  return v.is(v.string(), content) ? new TextEncoder().encode(content).byteLength : content.byteLength
+  return typeof content === "string" ? new TextEncoder().encode(content).byteLength : content.byteLength
 }
 
 function redactHeaders(headers: Record<string, string> | undefined): Record<string, string> {
   if (!headers) return {}
   return Object.fromEntries(Object.entries(headers).map(([name, value]) => {
     const redacted = redactInspectionValue(value, name)
-    return [name, v.is(v.string(), redacted) ? redactInspectionText(redacted) : String(redacted)]
+    return [name, typeof redacted === "string" ? redactInspectionText(redacted) : String(redacted)]
   }))
-}
-
-function redactMetadata(metadata: Record<string, string>): Record<string, string> {
-  return redactHeaders(metadata)
 }
 
 function optional<TKey extends string, TValue>(key: TKey, value: TValue | undefined): Partial<Record<TKey, TValue>> {
@@ -192,7 +187,7 @@ export function summarizeEmailOutboxMessage(
     headers: redactHeaders(message.headers),
     ...optional("html", message.html),
     id: options.id,
-    ...optional("metadata", message.metadata ? redactMetadata(message.metadata) : undefined),
+    ...optional("metadata", message.metadata ? redactHeaders(message.metadata) : undefined),
     provider: options.provider,
     ...optional("replyTo", addressList(message.replyTo)),
     ...optional("delay", message.delay),
@@ -216,8 +211,10 @@ function inspectQuietly<T>(read: () => T): T | undefined {
 
 function failedDelivery(error: unknown): EmailOutboxDelivery {
   const code = getViteHubErrorShape(error)?.code ?? inspectQuietly(() => {
-    const coded = v.safeParse(v.object({ code: v.optional(v.string()) }), error)
-    return coded.success ? coded.output.code : undefined
+    if (typeof error !== "object" || error === null) return undefined
+    // SAFETY: Reading an optional unknown code field on a non-null object inside inspectQuietly.
+    const candidate = (error as { code?: unknown }).code
+    return typeof candidate === "string" ? candidate : undefined
   })
   const message = inspectQuietly(() => redactInspectionText(error instanceof Error ? error.message : String(error))) ?? uninspectableFailure
   return { error: { ...optional("code", code), message }, status: "failed" }
@@ -293,7 +290,7 @@ export async function createEmailDevOutboxDriver(options: EmailDevOutboxDriverOp
       if (failure) {
         captured.delivery = failedDelivery(failure)
       }
-      else if (v.safeParse(v.pipe(v.string(), v.check(id => id.trim().length > 0)), sent.id).success) {
+      else if (typeof sent.id === "string" && sent.id.trim().length > 0) {
         captured.delivery = { id: sent.id, status: "sent" }
       }
       else {

@@ -86,16 +86,20 @@ export function listD1Migrations(migrationsDir: string): D1MigrationFile[] {
   const folders = entries
     .filter(entry => entry.isDirectory() && existsSync(join(migrationsDir, entry.name, "migration.sql")))
     .map(entry => entry.name)
-    .sort((a, b) => a.localeCompare(b))
   const files: D1MigrationFile[] = numberMigrationFolders(folders, recorded, flat).map(file => ({ ...file, source: join(migrationsDir, file.tag, "migration.sql") }))
+  const folderByName = new Map<string, D1MigrationFile>()
+  let duplicate: D1MigrationFile | undefined
+  for (const file of files) {
+    if (folderByName.has(file.name)) duplicate ??= file
+    else folderByName.set(file.name, file)
+  }
   for (const name of flat) {
-    const folder = files.find(file => file.name === name)
+    const folder = folderByName.get(name)
     if (folder) {
       throw databaseErrorDiagnostics.DATABASE_D1_MIGRATION_INVALID({ problem: `${join(migrationsDir, name)} has the Wrangler name of the migration folder ${folder.tag}. Rename the file, for example with the next free number.` })
     }
     files.push({ name, source: join(migrationsDir, name), tag: name.slice(0, -".sql".length) })
   }
-  const duplicate = files.find((file, index) => files.findIndex(other => other.name === file.name) !== index)
   if (duplicate) throw databaseErrorDiagnostics.DATABASE_D1_MIGRATION_INVALID({ problem: `${join(migrationsDir, d1MigrationNamesFile)} gives two migrations the Wrangler name ${duplicate.name}. Give one of them the next free number.` })
   return files.sort((a, b) => {
     const aNumber = Number.parseInt(a.name.split("_")[0]!, 10)

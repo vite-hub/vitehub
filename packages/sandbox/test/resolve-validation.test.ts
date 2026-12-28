@@ -1,32 +1,9 @@
 import { describe, expect, it } from "vitest"
 
 import { resolveSandbox } from "../src/internal/resolve.ts"
-import { type SandboxRuntime } from "../src/index.ts"
+import { probeRuntime } from "./support/sandbox.ts"
 
-const runtime: SandboxRuntime = {
-  name: "probe",
-  async prepare(input) {
-    return {
-      cache: { state: "disposable" },
-      environment: { env: {} },
-      executionAuthority: {
-        credentials: "none",
-        environment: "selected",
-        filesystem: { access: "none", scope: "sandbox" },
-        isolation: "container",
-        network: "none",
-        processes: "none",
-      },
-      identity: input.identity,
-      requirements: input.requirements,
-      runtime: "probe",
-      workspace: { state: "disposable" },
-    }
-  },
-  async open() {
-    throw new Error("unused")
-  },
-}
+const runtime = probeRuntime()
 
 describe("Sandbox definition validation", () => {
   it("rejects requirement args that are not arrays", async () => {

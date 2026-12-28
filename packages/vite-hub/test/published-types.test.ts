@@ -111,6 +111,73 @@ it("keeps installed Console sections independent of optional Auth packages", asy
   }
 }, 60_000)
 
+it("publishes Agent Plugins on both sides: the plugin of an app, and the agent that loads it", async () => {
+  const consumerRoot = await mkdtemp(resolve(tmpdir(), "vite-hub-agent-plugins-types-"))
+  const installedRoot = resolve(consumerRoot, "node_modules/vite-hub")
+  try {
+    await mkdir(installedRoot, { recursive: true })
+    await copyFile(resolve(packageRoot, "package.json"), resolve(installedRoot, "package.json"))
+    await cp(resolve(packageRoot, "dist"), resolve(installedRoot, "dist"), { recursive: true })
+    const manifest = JSON.parse(await readFile(resolve(packageRoot, "package.json"), "utf8")) as {
+      dependencies: Record<string, string>
+    }
+    for (const name of [...Object.keys(manifest.dependencies), "@vite-hub/agent"]) {
+      const target = resolve(consumerRoot, "node_modules", name)
+      await mkdir(dirname(target), { recursive: true })
+      await symlink(resolve(packageRoot, "node_modules", name), target, "dir")
+    }
+    await writeFile(resolve(consumerRoot, "consumer.ts"), `
+      import { claudeCodeDriver, codexDriver } from "vite-hub/agent"
+      import { agentPlugins, getPluginReports, pluginArchive, type AgentPluginReport } from "vite-hub/agent/capabilities"
+      import { definePlugin, handlePluginHook, pluginDigest, remoteHook, servePlugin, type Plugin } from "vite-hub/agent-plugins"
+      import { defineSkills } from "vite-hub/skills"
+      const plugin: Plugin = definePlugin({
+        name: "release-tools",
+        skills: defineSkills({ "release/SKILL.md": "---\\nname: release\\ndescription: Ship a release.\\n---\\n" }),
+        mcp: {},
+        hooks: { PreToolUse: [remoteHook()] },
+      })
+      const request = new Request("https://app.example.com/.well-known/agent-plugin/index.json")
+      const served: Response | undefined = await servePlugin(request, plugin)
+      await handlePluginHook(request, plugin, { PreToolUse: input => input.tool_name === "deploy" ? { decision: "deny", reason: "Deploy from CI." } : undefined })
+      // @ts-expect-error PreToolUse cannot add context.
+      await handlePluginHook(request, plugin, { PreToolUse: () => ({ additional_context: "x" }) })
+      const integrity: string = await pluginDigest(plugin, { origin: "https://app.example.com" })
+      agentPlugins({ plugins: { app: { source: pluginArchive({ integrity, url: "https://app.example.com/.well-known/agent-plugin/release-tools.tar.gz" }), components: { hooks: false } } } })
+      codexDriver({ plugins: ["app"] })
+      claudeCodeDriver({ plugins: ["app"] })
+      const reports: AgentPluginReport[] = getPluginReports({ prompt: "x" })
+      void [served, reports]
+    `)
+    await writeFile(resolve(consumerRoot, "package.json"), JSON.stringify({ private: true, type: "module" }))
+    await writeFile(resolve(consumerRoot, "tsconfig.json"), JSON.stringify({
+      compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2022", noEmit: true, strict: true, skipLibCheck: false, types: [] },
+      files: ["consumer.ts"],
+    }))
+    const result = await execFileAsync(process.execPath, [tsc, "--noEmit", "-p", consumerRoot]).catch((error: unknown) => {
+      if (error instanceof Error && "stdout" in error) return { stdout: String(error.stdout) }
+      throw error
+    })
+    const ownDiagnostics = result.stdout.split("\n").filter(line => line.includes("error TS") && (
+      line.includes("consumer.ts(") || line.includes(`${consumerRoot.split("/").at(-1)}/node_modules/vite-hub/`)
+    ))
+    expect(ownDiagnostics).toEqual([])
+    const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "-e", `
+      import { pluginArchive } from "vite-hub/agent/capabilities"
+      import { definePlugin, pluginDigest, servePlugin } from "vite-hub/agent-plugins"
+      const plugin = definePlugin({ name: "release-tools", mcp: {} })
+      const index = await (await servePlugin(new Request("https://app.example.com/.well-known/agent-plugin/index.json"), plugin)).json()
+      const digest = await pluginDigest(plugin, { origin: "https://app.example.com" })
+      if (index.digest !== digest) throw new Error("index.json does not list the digest of the archive")
+      process.stdout.write(pluginArchive({ integrity: digest, url: "https://app.example.com/a.tar.gz" }).integrity)
+    `], { cwd: consumerRoot })
+    expect(stdout).toMatch(/^sha256:[0-9a-f]{64}$/)
+  }
+  finally {
+    await rm(consumerRoot, { recursive: true, force: true })
+  }
+}, 60_000)
+
 it("publishes Env's Vite config augmentation from the framework root", async () => {
   await execFileAsync(process.execPath, [tsc, "--noEmit", "-p", resolve(packageRoot, "fixtures/published-types")])
 }, 10_000)

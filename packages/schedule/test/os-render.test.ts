@@ -1,15 +1,15 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { describe, expect, it, onTestFinished } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { parseCronFields } from "../src/os/cron.ts"
 import { launchdIntervals, parseLaunchdPlist, renderLaunchdPlist } from "../src/os/launchd.ts"
 import { renderSystemdService, renderSystemdTimer } from "../src/os/systemd.ts"
 import { parseTaskWrapperLog, renderTaskWrapper, renderTaskXml, taskDescriptionHash, taskOwnerScope, taskTriggers } from "../src/os/task-scheduler.ts"
 import { clockChanges } from "../src/os/time-zone.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
 import type { OsTimerSpec } from "../src/os/host.ts"
 
@@ -49,6 +49,12 @@ function triggers(cron: string) {
   return result
 }
 
+function intervalsOf(job: OsTimerSpec) {
+  const intervals = launchdIntervals(job.fields)
+  if (typeof intervals === "string") throw new Error(intervals)
+  return intervals
+}
+
 describe("systemd units", () => {
   it("writes a user timer for weekdays in a time zone", async () => {
     await expect(renderSystemdService(skync)).toMatchFileSnapshot(join(fixtures, "skync.service"))
@@ -60,9 +66,8 @@ describe("systemd units", () => {
     await expect(renderSystemdTimer(backup)).toMatchFileSnapshot(join(fixtures, "backup-db.timer"))
   })
 
-  it.skipIf(!systemdAnalyze)("passes systemd-analyze verify", () => {
-    const directory = mkdtempSync(join(tmpdir(), "vitehub-os-render-"))
-    onTestFinished(() => rmSync(directory, { recursive: true, force: true }))
+  it.skipIf(!systemdAnalyze)("passes systemd-analyze verify", async () => {
+    const directory = await tempRoot("vitehub-os-render-")
     const files: string[] = []
     for (const unit of [skync, backup]) {
       const runnable = { ...unit, name: `vitehub-verify-${unit.name}`, command: ["/bin/sh", "-c", "echo \"$HOME\" 50%"], ...(unit.cwd ? { cwd: directory, logDir: directory } : {}) }
@@ -80,8 +85,7 @@ describe("systemd units", () => {
 
 describe("launchd plist", () => {
   it("writes a LaunchAgent", async () => {
-    const intervals = launchdIntervals(skync.fields)
-    if (typeof intervals === "string") throw new Error(intervals)
+    const intervals = intervalsOf(skync)
     const plist = renderLaunchdPlist(skync, intervals, "/Users/me/Library/Logs/skync/skync.log")
     await expect(plist).toMatchFileSnapshot(join(fixtures, "skync.plist"))
     expect(parseLaunchdPlist(plist)).toEqual({ intervals, logFile: "/Users/me/Library/Logs/skync/skync.log" })
@@ -89,8 +93,7 @@ describe("launchd plist", () => {
 
   it("writes environment, a working directory, and the day and weekday dicts", async () => {
     const job = spec("0 3 1 * 1", { name: "backup-db", env: { PATH: "/usr/bin:/bin", TOKEN: "a&b<c>" }, cwd: "/Users/me/Backups & Co" })
-    const intervals = launchdIntervals(job.fields)
-    if (typeof intervals === "string") throw new Error(intervals)
+    const intervals = intervalsOf(job)
     const plist = renderLaunchdPlist(job, intervals, "/Users/me/Backups & Co/backup-db.log")
     await expect(plist).toMatchFileSnapshot(join(fixtures, "backup-db.plist"))
     expect(parseLaunchdPlist(plist)).toEqual({ intervals, logFile: "/Users/me/Backups & Co/backup-db.log" })
@@ -98,8 +101,7 @@ describe("launchd plist", () => {
 
   it("escapes every XML character in the environment and log file and reads the log file back", () => {
     const job = spec("0 3 * * *", { name: "quote-job", env: { NOTE: "it's \"quoted\" <a&b>" } })
-    const intervals = launchdIntervals(job.fields)
-    if (typeof intervals === "string") throw new Error(intervals)
+    const intervals = intervalsOf(job)
     const logFile = "/Users/me/Logs/it's \"x\" & <y>.log"
     const plist = renderLaunchdPlist(job, intervals, logFile)
     expect(plist).toContain("<string>it&apos;s &quot;quoted&quot; &lt;a&amp;b&gt;</string>")
@@ -107,13 +109,10 @@ describe("launchd plist", () => {
     expect(parseLaunchdPlist(plist)).toEqual({ intervals, logFile })
   })
 
-  it.skipIf(spawnSync("plutil", ["-help"]).error !== undefined)("passes plutil -lint", () => {
-    const directory = mkdtempSync(join(tmpdir(), "vitehub-os-plist-"))
-    onTestFinished(() => rmSync(directory, { recursive: true, force: true }))
+  it.skipIf(spawnSync("plutil", ["-help"]).error !== undefined)("passes plutil -lint", async () => {
+    const directory = await tempRoot("vitehub-os-plist-")
     const file = join(directory, "backup-db.plist")
-    const intervals = launchdIntervals(backup.fields)
-    if (typeof intervals === "string") throw new Error(intervals)
-    writeFileSync(file, renderLaunchdPlist(backup, intervals, "/tmp/backup-db.log"))
+    writeFileSync(file, renderLaunchdPlist(backup, intervalsOf(backup), "/tmp/backup-db.log"))
     expect(execFileSync("plutil", ["-lint", file], { encoding: "utf8" })).toContain("OK")
   })
 })

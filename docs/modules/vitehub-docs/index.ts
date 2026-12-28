@@ -8,6 +8,7 @@ import { capabilityReferences } from "./capability-references.ts";
 import { createDocsRedirectRouteRules } from "./redirects.ts";
 import { releases } from "./release-data.ts";
 import { templateArchive } from "./templates.ts";
+import { uiRegistry } from "./ui-registry.ts";
 
 type RedirectRouteRules = ReturnType<typeof createDocsRedirectRouteRules>;
 
@@ -106,6 +107,11 @@ export default defineNuxtModule({
   },
   async setup(_options, nuxt) {
     execFileSync(process.execPath, [resolve(nuxt.options.rootDir, "../packages/ui/registry/build.ts")], { stdio: "inherit" });
+    nuxt.options.alias["#vitehub-ui-registry"] = addTemplate({
+      filename: "vitehub/ui-registry.mjs",
+      write: true,
+      getContents: () => `export default ${JSON.stringify(uiRegistry(nuxt.options.rootDir))};\n`,
+    }).dst;
     if (cmsAvailability(nuxt.options.dev) !== "preview") {
       const archives = resolve(nuxt.options.rootDir, "node_modules/.cache/template-archives");
       await mkdir(archives, { recursive: true });

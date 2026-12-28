@@ -26,10 +26,11 @@ const operations = [
   fixture("kv.set", "kv", "write"),
   fixture("site.pages", "site"),
 ]
+const reveal = defineOperation({ description: "Fixture.", exclude: { mcp: "A secret stays out of the model's context." }, input: v.object({}), kind: "read", name: "kv.reveal", run: () => null, section: "kv" })
 let key: ConsoleSigningKey
 
-async function call(operation: string, caller: ConsoleCaller): Promise<{ status: number, value?: unknown }> {
-  const response = await handleConsoleRpcRequest(await signedRpcRequest({ caller, key, operation }))
+async function call(operation: string, caller: ConsoleCaller, input?: Record<string, unknown>): Promise<{ status: number, value?: unknown }> {
+  const response = await handleConsoleRpcRequest(await signedRpcRequest({ caller, key, operation, ...(input ? { input } : {}) }))
   const result = await operationRpcResponseResult(response) as { value?: unknown }
   return { status: response.status, value: result.value }
 }
@@ -107,6 +108,20 @@ describe("sections of a signed Console caller", () => {
     await expect(call("comments.resolve", caller)).resolves.toMatchObject({ status: 200 })
     await expect(call("kv.set", caller)).resolves.toMatchObject({ status: 403 })
     await expect(call("site.pages", caller)).resolves.toMatchObject({ status: 403 })
+  })
+
+  it("describes only the operations that the caller may call and an Agent may run, on request", async () => {
+    installConsoleOperations([{ operations: [...operations, reveal] }])
+    token(() => ({ sections: ["kv:read"] }))
+    expect((await project(member())).value).not.toHaveProperty("reference")
+
+    const { value } = await call("project.get", member(), { reference: true }) as { value: ConsoleProject }
+
+    expect(value.operations).toContain("kv.reveal")
+    const names = value.reference?.map(operation => operation.name)
+    expect(names).toContain("kv.list")
+    expect(names).not.toContain("kv.reveal")
+    expect(names).not.toContain("kv.set")
   })
 
   it("refuses a caller whose sections do not overlap the app grant", async () => {

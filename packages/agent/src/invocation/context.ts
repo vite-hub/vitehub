@@ -3,6 +3,7 @@
  * code read, and the adapters from it to the Driver run context and the trace context.
  * This module holds types and pure converters. It does not create the context.
  */
+import { preparePluginReminder } from "../internal/plugin-hooks.ts"
 import { agentHostCapabilities } from "../internal/host-capabilities.ts"
 import { loadAgentHost } from "#vitehub/agent/registry"
 import { createExecutionBudget } from "@vite-hub/runtime/internal/execution-budget"
@@ -12,21 +13,22 @@ import { type Message, createMessage } from "../messages.ts"
 import type {
   AgentCapabilityRegistries,
   AgentFinishDeliveryReminder,
+  SettleAgentQuota,
   ResolvedAgentFinishExtensionProvider,
   ResolvedAgentOutputExtensionProvider,
 } from "../capability-runtime.ts"
 import { isResponse } from "../internal/response.ts"
-import { isUIMessageStreamResult } from "../stream-output.ts"
+import { isUIMessageStreamResult } from "../internal/stream-result.ts"
 import type { AgentTraceContext } from "../trace.ts"
 import type {
   AgentRuntimeConfig,
+  AgentUsageRecord,
   AgentRuntimeContext,
   AgentInput,
   AgentDefinition,
   AgentRunContext,
   AgentChannels,
   AgentChannelDeliveryEffectIntent,
-  AgentToolStepItem,
   AgentDriverContribution,
   AgentChannelDeliveryFinishEffect,
   AgentErrorHookEvent,
@@ -45,6 +47,7 @@ import type {
 } from "../types.ts"
 import type { ReadonlyWorkspaceFacade, WorkspaceName, WritableWorkspaceFacade, WorkspaceDefinition } from "@vite-hub/workspace"
 import { syntheticWorkspaceRun } from "../definition/base-agent-keys.ts"
+import type { AgentToolResults } from "./stream-results.ts"
 import type { ActiveAgentActivity } from "./activity.ts"
 import type { AgentTelemetryScheduler } from "./telemetry.ts"
 import { hasAgentDefinition } from "./workflow-binding.ts"
@@ -78,6 +81,7 @@ export function deliveryReminderTranscript<TRuntimeConfig extends AgentRuntimeCo
   const messages = transcript ?? (invocation.messages.length ? [...invocation.messages] : invocation.prompt ? [createMessage({ role: "user", text: invocation.prompt })] : [])
   if (previousText) messages.push(createMessage({ role: "assistant", text: previousText }))
   messages.push(createMessage({ role: "user", text: instruction }))
+  preparePluginReminder(invocation.context, messages, Boolean(previousText))
   return messages
 }
 
@@ -92,51 +96,74 @@ export function deliveryReminderUsageAttributes(result: unknown): Record<string,
   return attributes
 }
 
-export type AgentInvocationContext<
-  TRuntimeConfig extends AgentRuntimeConfig,
-  CALL_OPTIONS,
-> = AgentRunContext<TRuntimeConfig, CALL_OPTIONS> & {
-  executionBudget?: ReturnType<typeof createExecutionBudget>
-  executionBudgetActive: boolean
+type SharedInvocationContext<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPTIONS> = {
+  reserveQuota?: AgentCapabilityRegistries["reserveQuota"]
+  settleQuota?: SettleAgentQuota
   activity?: ActiveAgentActivity
   channels?: AgentChannels<TRuntimeConfig>
   close: () => Promise<void>
-  deliveryEffectIntents: AgentChannelDeliveryEffectIntent[]
-  toolStepReporter?: AgentRuntimeContext<TRuntimeConfig>["toolStepReporter"]
-  toolResults: AgentToolStepItem[]
-  driverContributions: AgentDriverContribution[]
+  toolResults: AgentToolResults
   finalOutputRenderers: AgentCapabilityRegistries["finalOutputRenderers"]
   finishDeliveryEffectProviders: AgentChannelDeliveryFinishEffect[]
   finishDeliveryReminderProviders: AgentFinishDeliveryReminder[]
+  pendingReminderUsage?: AgentUsageRecord
   deliveryReminderRunner?: (result: unknown) => Promise<unknown>
   finishExtensionProviders: ResolvedAgentFinishExtensionProvider[]
   errorHook?: (event: AgentErrorHookEvent<TRuntimeConfig, CALL_OPTIONS>) => MaybePromise<void | AgentChannelDeliveryFinishEffectResult>
   finishHook?: (event: AgentFinishHookEvent<TRuntimeConfig, CALL_OPTIONS>) => MaybePromise<void | AgentChannelDeliveryFinishEffectResult>
-  hasCapabilityCleanup: boolean
   hooks?: AgentHookObserverHooks
-  modelExecutionInstrumentation: AgentCapabilityRegistries["modelExecutionInstrumentation"]
   outputExtensionProviders: ResolvedAgentOutputExtensionProvider[]
   output?: AgentOutputDefinition
-  outputRenderers: AgentCapabilityRegistries["outputRenderers"]
   runtimeContext: ResolvedAgentRuntimeContext<TRuntimeConfig>
+  startAfterQuota?: () => Promise<void>
   startTask?: Promise<void>
   telemetry: AgentCapabilityRegistries["telemetry"]
   telemetryAgent: { name?: string, version?: string }
   telemetryInvocationId: string
   telemetryScheduler: AgentTelemetryScheduler
-  instructions?: string
   startedAt: number
   invoker: AgentInvoker
+  workspaceAutoCommit?: boolean | string
+  workspaceDefinition?: WorkspaceDefinition
+  workspaceMode: AgentCapabilityMode
+  invocationJournal?: AgentInvocationJournal<TRuntimeConfig>
+}
+
+export type AgentInvocationContext<
+  TRuntimeConfig extends AgentRuntimeConfig,
+  CALL_OPTIONS,
+> = AgentRunContext<TRuntimeConfig, CALL_OPTIONS> & SharedInvocationContext<TRuntimeConfig, CALL_OPTIONS> & {
+  executionBudget?: ReturnType<typeof createExecutionBudget>
+  executionBudgetActive: boolean
+  deliveryEffectIntents: AgentChannelDeliveryEffectIntent[]
+  toolStepReporter?: AgentRuntimeContext<TRuntimeConfig>["toolStepReporter"]
+  driverContributions: AgentDriverContribution[]
+  hasCapabilityCleanup: boolean
+  modelExecutionInstrumentation: AgentCapabilityRegistries["modelExecutionInstrumentation"]
+  outputRenderers: AgentCapabilityRegistries["outputRenderers"]
+  instructions?: string
+  instructionParts?: AgentAdapterRunContext["instructionParts"]
   handledResponse?: Response
   /** Output returned by `defineAgent({ intercept })`. The Driver does not run. */
   intercepted?: { value: unknown }
   workspace?: ReadonlyWorkspaceFacade<WorkspaceName> | WritableWorkspaceFacade<WorkspaceName>
-  workspaceAutoCommit?: boolean | string
-  workspaceDefinition?: WorkspaceDefinition
   workspaceInstructionBindings?: Record<string, unknown>
   workspaceMaterializationPaths: readonly string[]
-  workspaceMode: AgentCapabilityMode
-  invocationJournal?: AgentInvocationJournal<TRuntimeConfig>
+}
+
+export type InvocationRunContext<
+  TRuntimeConfig extends AgentRuntimeConfig,
+  CALL_OPTIONS,
+> = SharedInvocationContext<TRuntimeConfig, CALL_OPTIONS> & {
+  context: AgentInvocationContextStore
+  deliveryEffectIntents?: readonly AgentChannelDeliveryEffectIntent[]
+  driverContributions?: AgentDriverContribution[]
+  durableErrorFallbackTimeout?: number
+  input: AgentRunInput<CALL_OPTIONS>
+  intercepted?: { value: unknown }
+  run?: AgentRunContext<TRuntimeConfig, CALL_OPTIONS>["run"]
+  tools?: AgentToolSet
+  workspace?: ReadonlyWorkspaceFacade | WritableWorkspaceFacade
 }
 
 export function executionBudgetHasConstraints(input: { executionBudget?: { deadlineAt?: number, maxInputBytes?: number, maxOutputBytes?: number, maxRetries?: number, maxToolCalls?: number }, timeout?: number }): boolean {
@@ -165,47 +192,6 @@ export function toAgentAdapterRunContext<
     // SAFETY: The invocation workspace matches the declared WorkspaceName facade.
     workspace: context.workspace as ReadonlyWorkspaceFacade<WorkspaceName> | undefined,
   }
-}
-
-export type InvocationRunContext<
-  TRuntimeConfig extends AgentRuntimeConfig,
-  CALL_OPTIONS,
-> = {
-  activity?: ActiveAgentActivity
-  channels?: AgentChannels<TRuntimeConfig>
-  close: () => Promise<void>
-  context: AgentInvocationContextStore
-  deliveryEffectIntents?: readonly AgentChannelDeliveryEffectIntent[]
-  driverContributions?: AgentDriverContribution[]
-  durableErrorFallbackTimeout?: number
-  finishDeliveryEffectProviders: AgentChannelDeliveryFinishEffect[]
-  finishDeliveryReminderProviders: AgentFinishDeliveryReminder[]
-  deliveryReminderRunner?: (result: unknown) => Promise<unknown>
-  finishExtensionProviders: ResolvedAgentFinishExtensionProvider[]
-  finalOutputRenderers: AgentCapabilityRegistries["finalOutputRenderers"]
-  errorHook?: (event: AgentErrorHookEvent<TRuntimeConfig, CALL_OPTIONS>) => MaybePromise<void | AgentChannelDeliveryFinishEffectResult>
-  finishHook?: (event: AgentFinishHookEvent<TRuntimeConfig, CALL_OPTIONS>) => MaybePromise<void | AgentChannelDeliveryFinishEffectResult>
-  hooks?: AgentHookObserverHooks
-  input: AgentRunInput<CALL_OPTIONS>
-  intercepted?: { value: unknown }
-  invocationJournal?: AgentInvocationJournal<TRuntimeConfig>
-  output?: AgentOutputDefinition
-  outputExtensionProviders: ResolvedAgentOutputExtensionProvider[]
-  startTask?: Promise<void>
-  invoker: AgentInvoker
-  runtimeContext: ResolvedAgentRuntimeContext<TRuntimeConfig>
-  run?: AgentRunContext<TRuntimeConfig, CALL_OPTIONS>["run"]
-  startedAt: number
-  telemetry: AgentCapabilityRegistries["telemetry"]
-  telemetryAgent: { name?: string, version?: string }
-  telemetryInvocationId: string
-  telemetryScheduler: AgentTelemetryScheduler
-  tools?: AgentToolSet
-  toolResults: AgentToolStepItem[]
-  workspace?: ReadonlyWorkspaceFacade | WritableWorkspaceFacade
-  workspaceAutoCommit?: boolean | string
-  workspaceDefinition?: WorkspaceDefinition
-  workspaceMode: AgentCapabilityMode
 }
 
 export function toTraceContext<

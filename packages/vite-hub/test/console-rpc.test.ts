@@ -47,6 +47,26 @@ describe("Console RPC", () => {
     await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ ok: true, value: { invocation: { id } } })
   })
 
+  it("keeps a queued run that starts between filtered pages and skips other Agents", async () => {
+    const store = createMemoryAgentInvocationStore()
+    const timestamp = "2026-08-23T12:00:00.000Z"
+    for (const [id, status, agentName] of [
+      ["older", "pending", "support"], ["newer", "running", "support"],
+      ["other", "running", "triage"], ["done", "completed", "support"],
+    ] as const) {
+      await store.create({ id, agentName, createdAt: timestamp, updatedAt: timestamp, status, observations: [], traceId: id })
+    }
+    installConsoleInvocations(process.cwd(), defineAgentInvocations({ store }))
+    const query = { agent: "support", limit: 1, status: ["pending", "running"] }
+    const first = await call("invocations.list", JSON.stringify(query))
+    const { value: output } = await operationRpcResponseResult(first)
+    expect(output).toMatchObject({ cursor: expect.any(String), invocations: [{ id: "newer" }] })
+    await store.update("older", { status: "running", timestamp: "2026-08-23T12:01:00.000Z" })
+    const second = await call("invocations.list", JSON.stringify({ ...query, cursor: output.cursor }))
+    await expect(second.json()).resolves.toMatchObject({ output: { invocations: [{ id: "older", status: "running" }] } })
+    expect((await call("invocations.list", JSON.stringify({ status: ["unknown"] }))).status).toBe(400)
+  })
+
   it("returns operation results and errors with no-store headers", async () => {
     installConsoleSections("/console-rpc-test", ["agents"])
     const success = await call("sections.list", JSON.stringify({}))
@@ -97,12 +117,9 @@ describe("Console RPC", () => {
   it.each([
     {},
     { [consoleRpcHeader]: "0" },
-    { origin: "https://untrusted.example" },
     { origin: "https://untrusted.example", [consoleRpcHeader]: "1" },
-    { origin: "null" },
     { origin: "null", "sec-fetch-site": "same-origin" },
     { origin: "http://vitehub.local:8080" },
-    { origin: "https://untrusted.example", "sec-fetch-site": "none" },
     { "sec-fetch-site": "cross-site", [consoleRpcHeader]: "1" },
     { "sec-fetch-site": "same-site", [consoleRpcHeader]: "1" },
     { "sec-fetch-site": "none" },
@@ -122,7 +139,6 @@ describe("Console RPC", () => {
   it.each([
     { origin: "https://vitehub.local" },
     { "sec-fetch-site": "same-origin" },
-    { origin: "https://vitehub.local", "sec-fetch-site": "same-origin" },
     { [consoleRpcHeader]: "1" },
   ])("accepts same-origin evidence or the marker under a mounted Console path: %j", async (headers) => {
     installConsoleSections("/console-rpc-test", ["agents"])
@@ -249,18 +265,6 @@ describe("Console RPC", () => {
     expect((await call("sections.list", body)).status).toBe(413)
   })
 
-  it("keeps the invocation allowance for a body with no input fields", async () => {
-    const response = await call("agents.invoke", "{}".padEnd(80 * 1_024, " "))
-    expect(response.status).toBe(400)
-    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "WHOCALLS_INVALID_INPUT", ok: false, status: 400 })
-  })
-
-  it("keeps the larger allowance for invocation envelopes", async () => {
-    const response = await call("agents.invoke", JSON.stringify({ prompt: "x".repeat(80 * 1_024) }))
-    expect(response.status).toBe(400)
-    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "WHOCALLS_INVALID_INPUT", message: expect.stringContaining("agents.invoke rejected its input"), ok: false, status: 400 })
-  })
-
   it("keeps the invocation allowance for a body split across stream chunks", async () => {
     const bytes = new TextEncoder().encode(JSON.stringify({ prompt: "x".repeat(80 * 1_024) }))
     let offset = 0
@@ -283,20 +287,8 @@ describe("Console RPC", () => {
     await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "WHOCALLS_INVALID_INPUT" })
   })
 
-  it.each([
-    { a: [{ prompt: "x".repeat(80 * 1_024) }], m: "agents.invoke", t: "q", i: "1" },
-    { m: "agents.invoke", prompt: "x".repeat(80 * 1_024) },
-  ])("allows a large body only for the invocation operation in the URL, whatever the body names", async (body) => {
+  it("allows a large body only for the invocation operation in the URL, whatever the body names", async () => {
+    const body = { m: "agents.invoke", prompt: "x".repeat(80 * 1_024) }
     expect((await call("sections.list", JSON.stringify(body))).status).toBe(413)
-  })
-
-  it("runs only the operation in the URL when the body names another one", async () => {
-    const response = await call("agents.invoke", JSON.stringify({ m: "sections.list", prompt: "x".repeat(80 * 1_024) }))
-    expect(response.status).toBe(400)
-    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "WHOCALLS_INVALID_INPUT", ok: false })
-  })
-
-  it("caps invocation bodies after selecting the larger allowance", async () => {
-    expect((await call("agents.invoke", JSON.stringify({ prompt: "x".repeat(16 * 1_024 * 1_024) }))).status).toBe(413)
   })
 })

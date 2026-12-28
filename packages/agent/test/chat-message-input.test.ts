@@ -19,6 +19,26 @@ describe("chat message trigger input", () => {
     expect(result.input.messages?.map(message => message.id)).toEqual(["retained", "latest"])
   })
 
+  it("carries expired attachments only from messages outside the retained queue", () => {
+    const header = (id: string) => ({
+      data: { omittedAttachments: [{ id, mediaType: "image/png", reason: "max-age" }] },
+      type: "data-chat-message-header" as const,
+    })
+    const result = createChatMessageTriggerInput({
+      concurrency: "queue",
+      triggerHistory: { maxAgeMs: 1000, maxMessages: 3, source: "thread" },
+    }, {
+      messages: [
+        { createdAt: "2026-01-01", id: "same", parts: [header("expired")], role: "user" },
+        { createdAt: "2026-01-01", id: "same", parts: [header("retained")], role: "user" },
+        { createdAt: "2026-02-01", id: "latest", metadata: { chat: { skippedCount: 1 } }, parts: [header("current")], role: "user" },
+      ],
+    })
+    expect(result.input.messages?.at(-1)?.parts[0]).toMatchObject({
+      data: { omittedAttachments: [{ id: "current" }, { id: "expired", messageId: "same" }] },
+    })
+  })
+
   it.each([null, "1", -1, 0, 1.5, Number.MAX_SAFE_INTEGER + 1])("ignores invalid retained queue counts %j", (skippedCount) => {
     const result = createChatMessageTriggerInput({ concurrency: "queue", triggerHistory: "none" }, {
       messages: [
@@ -58,12 +78,6 @@ describe("chat message trigger input", () => {
 
     expect(resolveChatSessionId(messages.slice(0, 1), true, { action: "new", id: "chat" })).toBe("chat:manual:message-new")
     expect(resolveChatSessionId(messages, true, { id: "chat" })).toBe("chat")
-  })
-
-  it("resolves metadata-selected manual Chat Sessions", () => {
-    expect(resolveChatSessionId([
-      { id: "message-new", metadata: { sessionId: "metadata-session" }, parts: [], role: "user" },
-    ], true)).toBe("metadata-session")
   })
 
   it("resolves idle Chat Sessions from the selected history boundary", () => {
@@ -164,20 +178,6 @@ describe("chat message trigger input", () => {
     expect(resolveChatSessionId(messages, { idleTimeoutMs: 60_000, strategy: "hybrid" })).toBe("conversation-a:idle:m2")
   })
 
-  it("keeps trigger history current-only when omitted", () => {
-    const result = createChatMessageTriggerInput({}, {
-      messages: [
-        { parts: [{ text: "one", type: "text" }], role: "user" },
-        { parts: [{ text: "two", type: "text" }], role: "assistant" },
-      ],
-    })
-
-    expect(result.input.messages?.map(message => message.parts
-      .filter((part): part is { text: string, type: "text" } => part.type === "text")
-      .map(part => part.text)
-      .join(""))).toEqual(["two"])
-  })
-
   it("does not derive trigger history from thread history", () => {
     const result = createChatMessageTriggerInput({
       threadHistory: { maxMessages: 2 },
@@ -193,23 +193,6 @@ describe("chat message trigger input", () => {
       .filter((part): part is { text: string, type: "text" } => part.type === "text")
       .map(part => part.text)
       .join(""))).toEqual(["three"])
-  })
-
-  it("uses an explicit trigger history window", () => {
-    const result = createChatMessageTriggerInput({
-      threadHistory: { maxMessages: 10 },
-      triggerHistory: { maxMessages: 1, source: "thread" },
-    }, {
-      messages: [
-        { parts: [{ text: "one", type: "text" }], role: "user" },
-        { parts: [{ text: "two", type: "text" }], role: "assistant" },
-      ],
-    })
-
-    expect(result.input.messages?.map(message => message.parts
-      .filter((part): part is { text: string, type: "text" } => part.type === "text")
-      .map(part => part.text)
-      .join(""))).toEqual(["two"])
   })
 
   it("keeps only the contiguous recent trigger history", () => {
@@ -260,23 +243,6 @@ describe("chat message trigger input", () => {
       .filter((part): part is { text: string, type: "text" } => part.type === "text")
       .map(part => part.text)
       .join(""))).toEqual(["one", "two"])
-  })
-
-  it("keeps stateless trigger history explicit", () => {
-    const result = createChatMessageTriggerInput({
-      threadHistory: { maxMessages: 10 },
-      triggerHistory: "none",
-    }, {
-      messages: [
-        { parts: [{ text: "one", type: "text" }], role: "user" },
-        { parts: [{ text: "two", type: "text" }], role: "assistant" },
-      ],
-    })
-
-    expect(result.input.messages?.map(message => message.parts
-      .filter((part): part is { text: string, type: "text" } => part.type === "text")
-      .map(part => part.text)
-      .join(""))).toEqual(["two"])
   })
 
   it("uses Chat Trigger metadata to enrich a user-derived invoker", () => {

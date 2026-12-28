@@ -1,11 +1,11 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createClient } from "@libsql/client"
 import { defineRelations, eq, sql } from "drizzle-orm"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
-import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
+
+import { tempDir } from "./support/temp.ts"
 
 vi.mock("@vite-hub/web-container/env", () => ({ isWebContainer: () => true }))
 
@@ -16,18 +16,12 @@ const schema = {
   }),
 }
 
-let dir: string
-
-beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "vitehub-database-web-container-"))
-})
-
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks()
-  await rm(dir, { force: true, recursive: true })
 })
 
 it("opens a local file with SQLite WASM in a WebContainer and logs it once", async () => {
+  const dir = await tempDir("vitehub-database-web-container-")
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
   const path = join(dir, "data", "sqlite.db")
   const { createDefinitionRuntime } = await import("../src/runtime/definition-local.ts")

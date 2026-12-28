@@ -1,5 +1,5 @@
 import { createWriteStream, existsSync } from "node:fs"
-import { link, mkdir, mkdtemp, open, rm } from "node:fs/promises"
+import { link, mkdir, mkdtemp, open, readdir, readFile, rm } from "node:fs/promises"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -10,10 +10,12 @@ import { basename, dirname, join, resolve } from "pathe"
 
 import { resolveConfigValue } from "../config-value.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
-import { resolveLocalSqlitePath } from "../runtime/local-path.ts"
+import { localSqliteUrl, resolveLocalSqlitePath } from "../runtime/local-path.ts"
 import { createD1Query } from "./d1-migrations.ts"
 import { resolvePostgresTarget, withoutCredentials } from "./migration-plan.ts"
 import { quoteIdentifier } from "./migration-sql.ts"
+
+import type { FileHandle } from "node:fs/promises"
 
 import type { ResolvedDrizzleDatabaseConfig } from "../types.ts"
 import type { D1Query } from "./d1-migrations.ts"
@@ -49,8 +51,7 @@ export function resolveExportTarget(database: ResolvedDrizzleDatabaseConfig, { e
   if (cloudflare?.http && typeof cloudflare.http === "object") {
     return { kind: "d1-proxy", token: resolveConfigValue(cloudflare.http.authToken, env)?.trim() || undefined, url: resolveConfigValue(cloudflare.http.url, env)?.trim() || undefined }
   }
-  const defaultUrl = database.name === "default" ? "file:.vitehub/data/database/sqlite.db" : `file:.vitehub/data/database/${database.name}.sqlite.db`
-  const url = resolveConfigValue(database.connection?.url, env)?.trim() || defaultUrl
+  const url = resolveConfigValue(database.connection?.url, env)?.trim() || localSqliteUrl(database.name)
   const isLibsql = /^(?:libsql:|https?:|wss?:)/i.test(url)
   if (cloudflare && (cloudflare.http || (remote && !isLibsql))) {
     return {
@@ -118,7 +119,7 @@ export async function exportDatabase(database: ResolvedDrizzleDatabaseConfig, op
         await writeSqliteDump(createD1Query({ proxy: { token: target.token, url: target.url } }, fail, options.fetch), partial, fail)
         break
       case "d1":
-        await exportD1(target, partial, options, fail)
+        await exportD1(target, partial, options, fail, await createsVirtualTables(database.migrationsDir))
         break
       case "postgres":
         await exportPostgres(target, partial, options, fail)
@@ -156,12 +157,48 @@ async function dumpLibsql(config: { authToken?: string, url: string }, file: str
 }
 
 const pageSize = 500
+const writeBufferChars = 64 * 1024
+
+interface BufferedWriter {
+  flush: () => Promise<void>
+  push: (text: string) => boolean
+  write: (text: string) => Promise<void>
+}
+
+function createBufferedWriter(handle: FileHandle): BufferedWriter {
+  let chunks: string[] = []
+  let bufferedChars = 0
+
+  const flush = async () => {
+    if (chunks.length === 0) return
+    const data = Buffer.from(chunks.join(""), "utf8")
+    chunks = []
+    bufferedChars = 0
+    let written = 0
+    while (written < data.byteLength) {
+      const { bytesWritten } = await handle.write(data, written, data.byteLength - written)
+      written += bytesWritten
+    }
+  }
+
+  const push = (text: string) => {
+    chunks.push(text)
+    bufferedChars += text.length
+    return bufferedChars >= writeBufferChars
+  }
+
+  const write = async (text: string) => {
+    if (push(text)) await flush()
+  }
+
+  return { flush, push, write }
+}
 
 async function writeSqliteDump(query: D1Query, file: string, fail: ExportFailure, inTransaction = false): Promise<void> {
   const handle = await open(file, "wx")
   try {
-    const write = async (text: string) => { await handle.write(text) }
-    await write("PRAGMA defer_foreign_keys=TRUE;\n")
+    const writer = createBufferedWriter(handle)
+    await writer.write("PRAGMA defer_foreign_keys=TRUE;\n")
     const tableList = await query("PRAGMA table_list")
     const kinds = new Map(tableList
       .filter(row => field(row, "schema", 0) === "main")
@@ -174,34 +211,43 @@ async function writeSqliteDump(query: D1Query, file: string, fail: ExportFailure
       if (kinds.get(object.name)?.type === "virtual" && isContentlessFts5(object.sql)) {
         throw fail(`Cannot export contentless FTS5 table ${quoteIdentifier(object.name)} without losing its search index. Use a SQLite backup that preserves FTS shadow tables.`)
       }
-      await write(`${object.sql};\n`)
-      await writeRows(query, object.name, kinds.get(object.name), write, inTransaction)
+      await writer.write(`${object.sql};\n`)
+      await writeRows(query, object.name, kinds.get(object.name), isFts5(object.sql), writer, inTransaction)
     }
     if (objects.some(object => object.type === "table" && object.name === "sqlite_sequence")) {
-      await write("DELETE FROM sqlite_sequence;\n")
+      await writer.write("DELETE FROM sqlite_sequence;\n")
       for (const row of await query("SELECT quote(name), quote(seq) FROM sqlite_sequence")) {
-        await write(`INSERT INTO "sqlite_sequence" VALUES(${field(row, "quote(name)", 0)},${field(row, "quote(seq)", 1)});\n`)
+        await writer.write(`INSERT INTO "sqlite_sequence" VALUES(${field(row, "quote(name)", 0)},${field(row, "quote(seq)", 1)});\n`)
       }
     }
     for (const object of objects) {
       if (object.type === "table" || skipped(object.table)) continue
-      await write(`${object.sql};\n`)
+      await writer.write(`${object.sql};\n`)
     }
+    await writer.flush()
   }
   finally {
     await handle.close()
   }
 }
 
-function isContentlessFts5(sql: string): boolean {
-  const tokens = (sql.match(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/|\w+|[^\s]/g) ?? [])
+function sqlTokens(sql: string): string[] {
+  return (sql.match(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/|\w+|[^\s]/g) ?? [])
     .filter(token => !token.startsWith("--") && !token.startsWith("/*"))
     .map(token => (/^['"`[]/.test(token) ? token.slice(1, -1) : token).toLowerCase())
-  return tokens.some((token, index) => token === "using" && tokens[index + 1] === "fts5")
-    && tokens.some((token, index) => token === "content" && tokens[index + 1] === "=" && tokens[index + 2] === "")
 }
 
-async function writeRows(query: D1Query, table: string, kind: { type: string, withoutRowid: boolean } | undefined, write: (text: string) => Promise<void>, inTransaction: boolean) {
+function isFts5(sql: string): boolean {
+  const tokens = sqlTokens(sql)
+  return tokens.some((token, index) => token === "using" && tokens[index + 1] === "fts5")
+}
+
+function isContentlessFts5(sql: string): boolean {
+  const tokens = sqlTokens(sql)
+  return isFts5(sql) && tokens.some((token, index) => token === "content" && tokens[index + 1] === "=" && tokens[index + 2] === "")
+}
+
+async function writeRows(query: D1Query, table: string, kind: { type: string, withoutRowid: boolean } | undefined, fts5: boolean, writer: BufferedWriter, inTransaction: boolean) {
   const info = await query(`PRAGMA table_xinfo(${quoteIdentifier(table)})`)
   const columns = info.filter(row => Number(field(row, "hidden", 6)) === 0).map(row => String(field(row, "name", 1)))
   if (!columns.length) return
@@ -216,11 +262,35 @@ async function writeRows(query: D1Query, table: string, kind: { type: string, wi
     const name = quoteIdentifier(column)
     return `CASE WHEN typeof(${name}) = 'text' AND instr(${name}, char(0)) > 0 THEN 'CAST(X''' || hex(${name}) || ''' AS TEXT)' WHEN typeof(${name}) = 'real' AND ${name} = 1e999 THEN '1e999' WHEN typeof(${name}) = 'real' AND ${name} = -1e999 THEN '-1e999' ELSE quote(${name}) END AS c${index}`
   }).join(", ")
+  const columnCount = columns.length
+  const columnKeys = columns.map((_, index) => `c${index}`)
   const insert = `INSERT INTO ${quoteIdentifier(table)} (${columns.map(quoteIdentifier).join(",")}) VALUES(`
   const writePage = async (rows: unknown[], offset: number) => {
-    for (const row of rows) await write(`${insert}${columns.map((_, index) => field(row, `c${index}`, index + offset)).join(",")});\n`)
+    for (const row of rows) {
+      let line = insert
+      if (Array.isArray(row)) {
+        for (let index = 0; index < columnCount; index++) {
+          if (index > 0) line += ","
+          const value = row[index + offset]
+          if (value !== null && value !== undefined) line += String(value)
+        }
+      }
+      else if (isRecord(row)) {
+        for (let index = 0; index < columnCount; index++) {
+          if (index > 0) line += ","
+          const key = columnKeys[index]!
+          const value = Object.hasOwn(row, key) ? row[key] : undefined
+          if (value !== null && value !== undefined) line += String(value)
+        }
+      }
+      else {
+        for (let index = 1; index < columnCount; index++) line += ","
+      }
+      line += ");\n"
+      if (writer.push(line)) await writer.flush()
+    }
   }
-  const pageRowid = kind?.type === "table" ? rowid : undefined
+  const pageRowid = kind?.type === "table" || fts5 ? rowid : undefined
   if (!pageRowid && !inTransaction) {
     await writePage(await query(`SELECT ${values} FROM ${quoteIdentifier(table)}`), 0)
     return
@@ -326,7 +396,15 @@ export function missingD1Credentials(target: Extract<ExportTarget, { kind: "d1" 
   ].filter(value => typeof value === "string")
 }
 
-async function exportD1(target: Extract<ExportTarget, { kind: "d1" }>, file: string, options: ExportOptions, fail: ExportFailure) {
+async function createsVirtualTables(migrationsDir: string): Promise<boolean> {
+  if (!existsSync(migrationsDir)) return false
+  for (const file of await readdir(migrationsDir, { recursive: true })) {
+    if (file.endsWith(".sql") && /\bCREATE\s+VIRTUAL\s+TABLE\b/i.test(await readFile(join(migrationsDir, file), "utf8"))) return true
+  }
+  return false
+}
+
+async function exportD1(target: Extract<ExportTarget, { kind: "d1" }>, file: string, options: ExportOptions, fail: ExportFailure, virtualTables: boolean) {
   const missing = missingD1Credentials(target)
   if (missing.length) throw fail(`ViteHub exports D1 with the Cloudflare API, which needs ${missing.join(" and ")}.`)
   const timeoutMs = options.timeoutMs ?? defaultD1ExportTimeoutMs
@@ -345,11 +423,16 @@ async function exportD1(target: Extract<ExportTarget, { kind: "d1" }>, file: str
   else options.signal?.addEventListener("abort", onCallerAbort, { once: true })
 
   const signal = controller.signal
-  let phase: "database lookup" | "status polling" | "export download" = "database lookup"
+  let phase: "database lookup" | "status polling" | "export download" | "table dump" = "database lookup"
   try {
     const request = options.fetch ?? fetch
     const api = cloudflareApi(target, request, fail, signal)
     const databaseId = await resolveD1DatabaseId(target, api, fail)
+    if (virtualTables) {
+      phase = "table dump"
+      await writeSqliteDump(createD1Query({ accountId: target.accountId, databaseId, token: target.token }, fail, (input, init) => request(input, { ...init, signal })), file, fail)
+      return
+    }
     phase = "status polling"
     let bookmark: string | undefined
     let signedUrl: string | undefined

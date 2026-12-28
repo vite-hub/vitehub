@@ -1,12 +1,12 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { readFile } from "node:fs/promises"
+import { resolve } from "node:path"
 
 import { createWorkspace } from "@vite-hub/workspace"
 import { expect, it, vi } from "vitest"
 
 import { docsFilesModule } from "../src/files.ts"
 import { createDocsManifest } from "../src/manifest.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { WorkspaceDefinition } from "@vite-hub/workspace"
 import type { DocsPackedFiles } from "../src/files.ts"
@@ -33,11 +33,10 @@ async function packedFiles(...stores: Parameters<typeof docsFilesModule>[0]) {
   return files
 }
 
-it("indexes a manifest snapshot once and sees mounted pages from a development reload", async ({ onTestFinished }) => {
-  const dir = await mkdtemp(join(tmpdir(), "docs-assistant-mount-"))
-  onTestFinished(() => rm(dir, { recursive: true, force: true }))
-  await mkdir(join(dir, "guide"))
-  await writeFile(join(dir, "guide/added.md"), "# Added\n\nA page that the server read after the Workspace was created.\n")
+it("indexes a manifest snapshot once and sees mounted pages from a development reload", async () => {
+  const dir = await tempDir("docs-assistant-mount-", {
+    "guide/added.md": "# Added\n\nA page that the server read after the Workspace was created.\n",
+  })
   const manifest = await createDocsManifest({ dir: fixtures, base: "/docs" })
   const pages = vi.fn(() => manifest.pages)
   state.manifest = { ...manifest, get pages() { return pages() } }
@@ -57,12 +56,11 @@ it("indexes a manifest snapshot once and sees mounted pages from a development r
   expect(await workspace.readFile("pages/docs/zoom/added.md")).toContain("A page that the server read")
 })
 
-it("skips manifest pages absent from the packed file store", async ({ onTestFinished }) => {
-  const dir = await mkdtemp(join(tmpdir(), "docs-assistant-hidden-"))
-  onTestFinished(() => rm(dir, { recursive: true, force: true }))
-  await mkdir(join(dir, "docs/guide"), { recursive: true })
-  await writeFile(join(dir, "docs/guide/.notes.md"), "---\ntitle: Notes\n---\n# Notes\n")
-  await writeFile(join(dir, "docs/guide/setup.md"), "---\ntitle: Setup\n---\n# Setup\n")
+it("skips manifest pages absent from the packed file store", async () => {
+  const dir = await tempDir("docs-assistant-hidden-", {
+    "docs/guide/.notes.md": "---\ntitle: Notes\n---\n# Notes\n",
+    "docs/guide/setup.md": "---\ntitle: Setup\n---\n# Setup\n",
+  })
   state.manifest = await createDocsManifest({ dir, base: "/docs" })
   state.files = await packedFiles({ name: "docs", dir })
   vi.resetModules()

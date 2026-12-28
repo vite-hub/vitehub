@@ -37,6 +37,17 @@ export function contentLiveRoom(collection: string, id: string): string {
   return `${collection}/${id}`
 }
 
+/** The room of a tenant's document: `@<tenant>/` before the room of the base content, which no collection name starts with. */
+export function contentTenantRoom(tenant: string | null | undefined, room: string): string {
+  return tenant ? `@${tenant}/${room}` : room
+}
+
+/** The tenant of a room, or null for the base content, and the room without the tenant. */
+export function contentRoomTenant(room: string): { tenant: string | null, room: string } {
+  const slash = room.indexOf("/")
+  return room.startsWith("@") && slash !== -1 ? { tenant: room.slice(1, slash), room: room.slice(slash + 1) } : { tenant: null, room }
+}
+
 /**
  * The `content.sessions` token that a live room holds the lease with. It depends only on the document, so a room that
  * restarts, such as a Durable Object that woke up, takes over its own lease.

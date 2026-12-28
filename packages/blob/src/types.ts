@@ -355,11 +355,11 @@ export interface BlobServeResponseOptions {
    */
   download?: boolean | string
   /**
-   * On Cloudflare, keep the object in the cache of the location that runs the Worker for `maxAge` seconds, and answer
-   * the next `GET` requests there from that cache, without reading storage. A later write to the pathname is not seen
-   * until the entry expires, so give a long `maxAge` only to pathnames that are never written again. Call `serve()` after
-   * your own authorization: a cached object is served to whoever reaches the call. Other hosts, `HEAD` requests,
-   * `variant`, and `transform` read storage each time.
+   * On Cloudflare, keep the object or image variant in the cache of the location that runs the Worker for `maxAge`
+   * seconds, and answer the next `GET` requests there from that cache, without reading storage. A later write to the
+   * pathname is not seen until the entry expires, so give a long `maxAge` only to pathnames that are never written
+   * again. Call `serve()` after your own authorization: a cached object is served to whoever reaches the call. Other
+   * hosts, `HEAD` requests, and `transform` read storage each time.
    */
   edgeCache?: { maxAge: number }
   /** More headers for a response that serves the object, including `206`, `304`, and `416`. Error responses do not get them. */
@@ -620,6 +620,18 @@ export interface VercelBlobStoreConfig extends HostedBlobStoreConfig {
   token?: string
 }
 
+/** Supabase Storage via its S3 API. Uses the project's server-side S3 credentials, which bypass RLS. */
+export interface SupabaseBlobStoreConfig extends HostedBlobStoreConfig {
+  bucket: string
+  defaultUrlExpiresIn?: number
+  driver: "supabase"
+  /** Supabase S3 endpoint. Defaults to SUPABASE_S3_ENDPOINT or the hosted project in SUPABASE_URL. */
+  endpoint?: string
+  publicBaseUrl?: string
+  /** Project region from Storage settings. Defaults to SUPABASE_S3_REGION. */
+  region?: string
+}
+
 export interface S3BlobStoreConfig extends HostedBlobStoreConfig {
   /**
    * On Cloudflare, the name of a `federated_credentials` binding with `provider: "aws"`. The binding signs each request
@@ -666,13 +678,28 @@ export interface GcsBlobStoreConfig extends HostedBlobStoreConfig {
 export interface AzureBlobStoreConfig extends HostedBlobStoreConfig {
   accountKey?: string
   accountName?: string
+  /**
+   * With `managedIdentity`, the client ID of a user-assigned identity. With `tenantId`, the client ID of the app
+   * registration that trusts the Vercel OIDC issuer.
+   */
+  clientId?: string
   connectionString?: string
   container: string
   defaultUrlExpiresIn?: number
   driver: "azure"
   endpoint?: string
+  /**
+   * On an Azure host, use its managed identity instead of a stored key. The identity needs the Storage Blob Data
+   * Contributor role. Without `clientId`, the store uses the system-assigned identity.
+   */
+  managedIdentity?: boolean
   publicBaseUrl?: string
   sasToken?: string
+  /**
+   * On Vercel, the Microsoft Entra tenant of the app registration in `clientId`. ViteHub exchanges the OIDC token of
+   * the Function for an access token.
+   */
+  tenantId?: string
 }
 
 export interface NetlifyBlobsStoreConfig extends HostedBlobStoreConfig {
@@ -692,6 +719,7 @@ export type BlobStoreConfig =
   | MinioBlobStoreConfig
   | NetlifyBlobsStoreConfig
   | S3BlobStoreConfig
+  | SupabaseBlobStoreConfig
   | VercelBlobStoreConfig
 
 export interface MinioBlobStoreConfig extends HostedBlobStoreConfig {
@@ -737,7 +765,7 @@ export interface ResolvedBlobStoreSecrets {
 }
 
 export type ResolvedBlobStoreConfig = ResolvedBlobStoreSecrets & (
-  | Exclude<BlobStoreConfig, CloudflareR2BlobStoreConfig | FsBlobStoreConfig | MinioBlobStoreConfig | VercelBlobStoreConfig>
+  | Exclude<BlobStoreConfig, CloudflareR2BlobStoreConfig | FsBlobStoreConfig | MinioBlobStoreConfig | SupabaseBlobStoreConfig | VercelBlobStoreConfig>
   | ResolvedCloudflareR2BlobStoreConfig
   | ResolvedFsBlobStoreConfig
   | ResolvedMinioBlobStoreConfig

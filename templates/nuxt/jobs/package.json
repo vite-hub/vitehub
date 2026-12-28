@@ -44,6 +44,7 @@
     "workflow": "^5.7.1"
   },
   "devDependencies": {
+    "@types/node": "^24.19.5",
     "typescript": "^6.0.3",
     "vue-tsc": "^3.3.14"
   }

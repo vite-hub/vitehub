@@ -3,7 +3,7 @@ import { Validator } from "@cfworker/json-schema";
 import type { Schema } from "@cfworker/json-schema";
 import { describe, expect, it } from "vitest";
 
-import { buildRegistry, dependenciesOf, importsOf, tokensToCssVars } from "../registry/registry.ts";
+import { buildRegistry, dependenciesOf, importsOf, ports, registryItems, tokensToCssVars } from "../registry/registry.ts";
 import type { RegistryItem, RegistrySource } from "../registry/registry.ts";
 
 const ui = new URL("../", import.meta.url);
@@ -78,11 +78,11 @@ describe("@vitehub registry", () => {
     expect(item("file-tree")?.dependencies).toEqual([ui]);
     expect(item("example-code-block")?.dependencies).toEqual([ui]);
     expect(item("comments")?.registryDependencies).toEqual(["@vitehub/avatar-stack", "@vitehub/core", "@vitehub/motion", "@vitehub/relative-time"]);
-    expect(item("comments")?.dependencies).toEqual(["@lucide/vue", "@vite-hub/comments", "@vite-hub/ui@^0.6.1"]);
+    expect(item("comments")?.dependencies).toEqual(["@lucide/vue", "@vite-hub/comments", "@vite-hub/ui@>0.17.1 <1.0.0"]);
     expect(dependenciesOf("mixed", ['import "@vite-hub/ui/motion"; import("@vite-hub/ui/diffs");'], {}).packages).toEqual([ui]);
     expect(item("markdown")?.registryDependencies).toEqual(["@vitehub/code-block", "@vitehub/core"]);
     expect(item("markdown")?.dependencies).toEqual(["@lucide/vue", `@ui-sdk/vue@${pins["@ui-sdk/vue"]}`, ui]);
-    expect(item("markdown-editor")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/markdown"]);
+    expect(item("markdown-editor")?.registryDependencies).toEqual(["@vitehub/button", "@vitehub/core", "@vitehub/markdown"]);
     expect(item("markdown-editor")?.dependencies).toEqual(expect.arrayContaining(["@tiptap/vue-3", "@floating-ui/dom", ui]));
     expect(item("trace")?.registryDependencies).toEqual(["@vitehub/core"]);
     expect(item("trace")?.dependencies).toEqual(["@lucide/vue", `@ui-sdk/vue@${pins["@ui-sdk/vue"]}`]);
@@ -95,6 +95,7 @@ describe("@vitehub registry", () => {
     expect(item("workbench")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/dropdown-menu"]);
     expect(item("pull-request-view")?.registryDependencies).toEqual(["@vitehub/avatar", "@vitehub/avatar-stack", "@vitehub/badge", "@vitehub/button", "@vitehub/core", "@vitehub/relative-time", "@vitehub/skeleton", "@vitehub/textarea"]);
     expect(item("ticket-view")?.registryDependencies).toEqual(["@vitehub/avatar", "@vitehub/avatar-stack", "@vitehub/core", "@vitehub/skeleton"]);
+    expect(item("line-chart")?.registryDependencies).toEqual(["@vitehub/core"]);
     expect(item("activity-timeline")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/empty", "@vitehub/relative-time", "@vitehub/skeleton"]);
   });
 
@@ -161,8 +162,94 @@ import { ref } from "vue";
     expect(item("core")?.css).toEqual({ "@layer components": { ":where([data-slot])": { "box-sizing": "border-box" } } });
   });
 
+  it("starts each item stylesheet with the layer order, so a sheet that loads before the core stylesheet cannot put components before base", () => {
+    const order = "@layer theme, base, comark, components, utilities;";
+    expect(read("registry/core/vitehub.css")).toContain(`\n${order}\n`);
+    const sheets = [...items, ...ports.flatMap((port) => registryItems(source, port).items)].flatMap((entry) => entry.files ?? []).filter((file) => file.path.endsWith(".css") && file.content?.includes("@layer components"));
+    expect(sheets.length).toBeGreaterThan(70);
+    for (const sheet of sheets) expect(sheet.content?.startsWith(`${order}\n`), sheet.path).toBe(true);
+  });
+
+  it("loads the core stylesheet before an item stylesheet, so the item's layer cannot come before base", () => {
+    const late = items.filter((entry) => entry.name !== "motion").flatMap((entry) => (entry.files ?? []).filter((file) => file.path.endsWith(".vue")).flatMap((file) => {
+      const imports = importsOf(file.content ?? "").filter((specifier) => specifier.endsWith(".css"));
+      const own = imports.findIndex((specifier) => specifier.startsWith("./") && entry.files?.some((sheet) => sheet.path.endsWith(specifier.slice(1)) && sheet.content?.includes("@layer")));
+      return own !== -1 && !imports.slice(0, own).includes("../core/vitehub.css") ? [file.path] : [];
+    }));
+    expect(late).toEqual([]);
+  });
+
   it("inlines every item stylesheet that styles.css imports, and the core stylesheet is not one of them", () => {
     const imports = [...read("styles.css").matchAll(/^@import "\.\/registry\/([\w-]+)\/[\w-]+\.css";$/gm)].map(([, name]) => name);
-    expect(imports).toEqual(["status", "copy-button", "message", "bubble", "attachment", "prompt-input", "motion", "sync-status", "connection-status", "progress", "drop-field", "hold-to-delete", "inline-edit", "avatar-stack", "marker", "tooltip", "relative-time", "sidebar", "empty", "filter-search", "device-frame", "browser-frame", "code-block", "code-view", "review-diff", "file-tree", "markdown", "markdown-editor", "editor-preview", "comments", "chat", "message-parts", "chat-message", "chat-session", "tool-list", "trace", "trace-run", "agent-session", "document-header", "document-editor", "workbench", "avatar", "badge", "skeleton", "pull-request-view", "ticket-view", "activity-timeline"]);
+    expect(imports).toEqual(["status", "copy-button", "message", "bubble", "attachment", "prompt-input", "motion", "sync-status", "connection-status", "progress", "drop-field", "hold-to-delete", "inline-edit", "avatar-stack", "marker", "tooltip", "relative-time", "sidebar", "empty", "filter-search", "device-frame", "browser-frame", "code-block", "code-view", "review-diff", "file-tree", "markdown", "markdown-editor", "editor-preview", "comments", "chat", "message-parts", "chat-message", "chat-session", "tool-list", "trace", "trace-run", "agent-session", "document-header", "document-editor", "workbench", "avatar", "badge", "skeleton", "pull-request-view", "ticket-view", "activity-timeline", "line-chart"]);
+  });
+});
+
+describe.each(ports)("@vitehub registry for %s", (port) => {
+  const output = buildRegistry(source, port);
+  const ported = registryItems(source, port).items;
+  const built = (name: string): Record<string, unknown> => JSON.parse(output[`${port}/${name}.json`] ?? "null");
+
+  it("validates every item against the schema of its CLI", () => {
+    const validator = port === "react" ? new Validator(schema("registry-item.json"), "7", false) : new Validator(schema("shadcn-svelte-registry-item.json"), "2020-12", false);
+    for (const entry of ported) expect(validator.validate(built(entry.name)), entry.name).toMatchObject({ valid: true });
+  });
+
+  it("ships the port folder and the files shared with Vue, flat, with no Vue file or Vue import", () => {
+    const button = ported.find((entry) => entry.name === "button");
+    const paths = button?.files?.map((file) => file.path) ?? [];
+    expect(paths).toEqual(expect.arrayContaining(["components/vitehub/button/button.css", "components/vitehub/button/types.ts", "components/vitehub/button/index.ts", "components/vitehub/button/link.ts"]));
+    for (const entry of ported) {
+      const specifiers = entry.files?.flatMap((file) => importsOf(file.content ?? "")) ?? [];
+      if (port === "react") expect(specifiers.filter((specifier) => /^\..*\.tsx?$/.test(specifier)), entry.name).toEqual([]);
+      expect((entry.files ?? []).filter((file) => file.path.endsWith(".vue")), entry.name).toEqual([]);
+      expect(specifiers.filter((specifier) => (specifier.startsWith(".") && specifier.includes(`/${port}/`)) || /(?:^|[/@])vue(?:$|[/-])|\.vue$/.test(specifier)), entry.name).toEqual([]);
+    }
+    expect(button?.dependencies).toContain(`@ui-sdk/${port}@${pins["@ui-sdk/vue"]}`);
+    expect(button?.registryDependencies).toEqual(["@vitehub/core"]);
+  });
+
+  it("writes the items below the port folder, in the format of its CLI", () => {
+    expect(Object.keys(output).every((name) => name.startsWith(`${port}/`))).toBe(true);
+    expect(built("registry").items).toHaveLength(ported.length);
+    expect(built("button").$schema).toMatch(port === "react" ? "ui.shadcn.com" : "shadcn-svelte.com");
+    expect(built("button").registryDependencies).toEqual([port === "react" ? "@vitehub/core" : "./core.json"]);
+    expect(built("button").files).toContainEqual(expect.objectContaining(port === "react" ? { path: "components/vitehub/button/index.ts" } : { target: "vitehub/button/index.ts" }));
+    expect(built("theme").devDependencies).toEqual(port === "react" ? undefined : ["shadcn-svelte"]);
+    expect(built("base").config).toEqual(port === "react" ? { iconLibrary: "lucide", registries: { "@vitehub": "https://vitehub.dev/r/react/{name}.json" } } : { iconLibrary: "lucide" });
+  });
+
+  it("asks for @vite-hub/ui in ranges that one version meets, so items installed together do not pull an old package", () => {
+    const ranges = new Set(ported.flatMap((entry) => (built(entry.name).dependencies as string[] | undefined) ?? []).filter((dependency) => dependency.startsWith("@vite-hub/ui@")));
+    expect([...ranges].sort()).toEqual(["@vite-hub/ui@>0.17.1 <1.0.0", "@vite-hub/ui@>=0.6.1 <1.0.0", "@vite-hub/ui@>=0.6.2 <1.0.0"].filter((range) => ranges.has(range)));
+    expect(built("motion").dependencies).toEqual(["@vite-hub/ui@>=0.6.1 <1.0.0"]);
+    expect(built("code-block").dependencies).toContain("@vite-hub/ui@>0.17.1 <1.0.0");
+  });
+
+  it("requires the comark-ui release with shared styles and includes its peers", () => {
+    for (const name of ["markdown", "message-parts"]) expect(built(name).dependencies, name).toEqual(expect.arrayContaining(["comark-ui@^0.19.4", "comark", "markshape"]));
+  });
+
+  it("has the example of each ported item that has one in Vue, so the parity check covers the item", () => {
+    const missing = ported.map((entry) => `example-${entry.name}`).filter((name) => item(name) && !ported.some((entry) => entry.name === name));
+    expect(missing).toEqual([]);
+  });
+
+  it("ships the comment layer and example", () => {
+    expect(ported.find(entry => entry.name === "comments")?.files?.map(file => file.path)).toContain(`components/vitehub/comments/${port === "react" ? "layer.tsx" : "CommentLayer.svelte"}`);
+    expect(built("example-comments").registryDependencies).toContain(port === "react" ? "@vitehub/comments" : "./comments.json");
+  });
+
+  it("stops when a shipped file imports a file that is for Vue only", () => {
+    const broken: RegistrySource = { list, read: (path) => (path.endsWith(`/button/${port}/index.ts`) ? `export { default } from "../Button.vue";\n` : read(path)) };
+    expect(() => buildRegistry(broken, port)).toThrow(`The ${port} item "button" ships "registry/button/${port}/index.ts", which imports "../Button.vue". That file is for Vue only.`);
+  });
+
+  it("stops when an item needs an item that has no port", () => {
+    const broken: RegistrySource = {
+      list: (directory) => (directory === `registry/status/${port}/` ? [] : list(directory)),
+      read: (path) => (path.endsWith(`/button/${port}/index.ts`) ? `export * from "../../status/index.ts";\n` : read(path)),
+    };
+    expect(() => buildRegistry(broken, port)).toThrow(`The ${port} item "button" needs @vitehub/status, which has no ${port} port. Add registry/status/${port}/.`);
   });
 });

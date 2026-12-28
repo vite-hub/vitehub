@@ -109,9 +109,10 @@ function renderItem(
             title,
           ]
         : [h("span", { class: "vh-invocation-list__headline" }, [title, state])]),
-      item.context || harnessSlot || item.channel
+      item.context || harnessSlot || item.channel || item.harness
         ? h("span", { class: "vh-invocation-list__meta" }, [
             item.context ? h("span", { class: "vh-invocation-list__branch", title: item.context }, item.context) : null,
+            item.harness ? h("span", { class: "vh-invocation-list__badge", title: "Ingested run" }, item.harness) : null,
             harnessSlot ? h("span", { class: "vh-invocation-list__harness" }, harnessSlot({ item })) : null,
             item.channel ? channelIcon(item.channel) : null,
           ])

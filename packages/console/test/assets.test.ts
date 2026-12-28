@@ -2,14 +2,15 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { brotliDecompressSync, gunzipSync } from "node:zlib"
 
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { serveConsolePageAsset, serveHostedComments } from "../src/assets.ts"
 import { consolePageAssetFiles, readConsoleAssets, viteHubPackageRoot } from "../src/assets-build.ts"
+import { consoleExampleOrigin } from "./support/database.ts"
 
 const assets = readConsoleAssets()
 const root = viteHubPackageRoot()
-const get = (path: string, method = "GET", headers?: Record<string, string>) => new Request(`https://console.example.com${path}`, { headers, method })
+const get = (path: string, method = "GET", headers?: Record<string, string>) => new Request(`${consoleExampleOrigin}${path}`, { headers, method })
 
 describe("the Console page tools files", () => {
   it.each(Object.keys(consolePageAssetFiles))("serve %s at a URL of its content, cached for a year", async (file) => {
@@ -140,20 +141,16 @@ describe("hosted Comments asset compression and caching", () => {
   it("falls back to uncompressed responses with ETag when node:zlib is unavailable", async () => {
     const freshAssets = { ...assets }
     const spy = vi.spyOn(process, "getBuiltinModule").mockReturnValue(undefined)
-    try {
-      const response = serveHostedComments(get("/hosted-comments.js", "GET", { "accept-encoding": "br, gzip" }), freshAssets)
-      expect(response.status).toBe(200)
-      expect(response.headers.get("content-encoding")).toBeNull()
-      expect(response.headers.get("vary")).toBe("Accept-Encoding")
-      const etag = response.headers.get("etag")
-      expect(etag).toMatch(/^"[0-9a-f]{16}"$/)
-      expect(await response.text()).toBe(assets.hostedComments["hosted-comments.js"])
+    onTestFinished(() => spy.mockRestore())
+    const response = serveHostedComments(get("/hosted-comments.js", "GET", { "accept-encoding": "br, gzip" }), freshAssets)
+    expect(response.status).toBe(200)
+    expect(response.headers.get("content-encoding")).toBeNull()
+    expect(response.headers.get("vary")).toBe("Accept-Encoding")
+    const etag = response.headers.get("etag")
+    expect(etag).toMatch(/^"[0-9a-f]{16}"$/)
+    expect(await response.text()).toBe(assets.hostedComments["hosted-comments.js"])
 
-      const cached = serveHostedComments(get("/hosted-comments.js", "GET", { "accept-encoding": "br", "if-none-match": etag ?? "" }), freshAssets)
-      expect(cached.status).toBe(304)
-    }
-    finally {
-      spy.mockRestore()
-    }
+    const cached = serveHostedComments(get("/hosted-comments.js", "GET", { "accept-encoding": "br", "if-none-match": etag ?? "" }), freshAssets)
+    expect(cached.status).toBe(304)
   })
 })

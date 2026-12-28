@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 
-import { createSSRApp, defineComponent, h } from "vue";
-import { renderToString } from "@vue/server-renderer";
+import { defineComponent, h } from "vue";
 import { describe, expect, it, vi } from "vitest";
+import { renderSSR } from "./support/dom.ts";
 
 vi.mock("../src/internal/pierre-code-view.ts", () => ({
   PierreCodeView: defineComponent({ render: () => h("div", "code view loaded") }),
@@ -20,11 +20,7 @@ import { PatchDiff } from "../src/components/code-view.ts";
 
 describe("lazy code views", () => {
   it("resolves the same adapter while rendering on the server", async () => {
-    const app = createSSRApp({
-      render: () => h(PatchDiff, { patch: "server.patch" }),
-    });
-
-    const html = await renderToString(app);
+    const html = await renderSSR(() => h(PatchDiff, { patch: "server.patch" }));
     expect(html).toContain("server.patch");
     expect(html).toContain("data-pierre-diff");
   });

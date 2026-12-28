@@ -99,12 +99,43 @@ export interface HostEnvContext {
   secrets: readonly string[]
 }
 
+/** One variable to create or update on a host target. */
+export interface HostEnvSecret {
+  name: string
+  value: string
+  secret: boolean
+}
+
 /** The variables of one host target. Values go over stdin or in a request body, never in argv. */
 export interface HostEnv {
   /** The variable names that the host has for the target. Hosts do not return secret values, so this never reads one. */
   listSecretNames: () => Promise<string[]>
   /** Creates or replaces one variable. `secret` asks the host to never show the value again, where the host can. */
   setSecret: (name: string, value: string, options: { secret: boolean }) => Promise<void>
+  /** Creates or replaces several variables in bulk or with bounded concurrency. */
+  setSecrets?: (items: readonly HostEnvSecret[]) => Promise<void>
+}
+
+/** Runs `worker` over `items` with bounded concurrency, stopping new launches after the first failure. */
+export async function runBoundedHostWork<T>(items: readonly T[], concurrency: number, worker: (item: T) => Promise<void>): Promise<void> {
+  if (!items.length) return
+  let next = 0
+  let firstError: { value: unknown } | undefined
+  const run = async () => {
+    while (!firstError) {
+      const index = next++
+      if (index >= items.length) return
+      try {
+        await worker(items[index]!)
+      }
+      catch (error: unknown) {
+        firstError ??= { value: error }
+        return
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, run))
+  if (firstError) throw firstError.value
 }
 
 /** A failed host CLI that may print values on stdout, such as `vercel env ls --json`: only stderr goes into the reason. */

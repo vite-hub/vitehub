@@ -20,6 +20,8 @@ export function agentInvocationScope<
   const journal = invocation.invocationJournal
   return {
     ...(invocation.telemetryAgent.name ? { agentName: invocation.telemetryAgent.name } : {}),
+    invocationId: invocation.telemetryInvocationId,
+    ...(invocation.runtimeContext.trace?.id ? { traceId: invocation.runtimeContext.trace.id } : {}),
     ...(journal
       ? {
           journal: {

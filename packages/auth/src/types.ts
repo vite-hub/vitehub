@@ -26,6 +26,7 @@ export type AuthReservedOption =
   | "database"
   | "deleteAccount"
   | "firstUserAdmin"
+  | "signUpMode"
   | "preset"
   | "route"
   | "runtime"
@@ -202,6 +203,8 @@ export interface AuthViteHubOptions {
    * `VITEHUB_ADMIN_CLAIM`, or `admin({ adminUserIds })` names the admins. Without `admin()`, Auth fails with `AUTH_C0051`.
    */
   firstUserAdmin?: true
+  /** Keep sign-ups open in code, or let admins choose in the Console (the default). Both respect VITEHUB_MEMBERS. */
+  signUpMode?: "open" | "console"
   /** Opt in to durable auth events with an explicit store. */
   events?: AuthEventsConfiguration | false
   console?: AuthConsoleOptions;
@@ -251,6 +254,8 @@ export type AuthDefinitionInput = AuthDefinitionOptions | AuthDefinitionResolver
 
 export interface AuthDefinition<TOptions extends AuthDefinitionInput = AuthDefinitionInput> {
   options: TOptions
+  /** The callback depends only on environment and origin and receives no request. */
+  cacheByInput?: true
 }
 
 /** One file of the resolved source list, with what it adds. `vitehub inspect definitions` lists them. */
@@ -334,6 +339,7 @@ export type AuthBetterAuthRuntimeOptions<
       | "database"
       | "deleteAccount"
       | "firstUserAdmin"
+      | "signUpMode"
       | "preset"
       | "route"
       | "runtime"
@@ -350,6 +356,7 @@ export type AuthBetterAuthRuntimeOptions<
       | "database"
       | "deleteAccount"
       | "firstUserAdmin"
+      | "signUpMode"
       | "preset"
       | "route"
       | "runtime"

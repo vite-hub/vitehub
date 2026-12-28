@@ -1,6 +1,6 @@
 import { createClient } from "@libsql/client"
 import { defineRelations, sql } from "drizzle-orm"
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, onTestFinished } from "vitest"
 import { canStageHubEvent, emitHubEvent, installHubEventEmitter, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
 import { db as deferred } from "@vite-hub/database/runtime/registry"
 
@@ -128,6 +128,7 @@ it("retries a failed transfer without retrying its business write or changing it
 it("guards and resumes D1 HTTP batches with one source registration on the Default Database", async () => {
   function d1(name: string) {
     const client = createClient({ url: ":memory:" })
+    onTestFinished(() => client.close())
     const request: typeof fetch = async (_, init) => {
       type Query = { sql: string, params: (string | number | null)[] }
       const body = JSON.parse(String(init?.body)) as Query | { batch: Query[] }
@@ -140,28 +141,22 @@ it("guards and resumes D1 HTTP batches with one source registration on the Defau
       cloudflare: { databaseId: name, http: { authToken: "token", url: "https://d1.example.com/raw" } },
       name,
     }, defineRelations({}), request)()
-    return { client, db }
+    return { db }
   }
 
   const primary = d1("default")
   const source = d1("comments")
-  try {
-    const seen: string[] = []
-    installEvents({ audit: on("comments.comment", ({ data }) => { seen.push(data.message) }) })
-    await source.db.run(sql`CREATE TABLE messages (id TEXT PRIMARY KEY)`)
-    for (const id of ["m1", "m2"]) {
-      register({ default: new Proxy(primary.db, {}), comments: source.db })
-      const stage = () => stageHubEvent("comments.comment", { thread: "1", message: id }, { database: source.db, ifChanged: true, key: id })
-      await source.db.batch([source.db.run(sql`UPDATE messages SET id = 'ignored' WHERE id = 'absent'`), ...batchItems(await stage())])
-      expect(await source.db.all(sql`SELECT id FROM vitehub_outbox WHERE state = 'pending'`)).toEqual([])
-      await source.db.batch([source.db.run(sql`INSERT INTO messages VALUES (${id}) RETURNING id`), ...batchItems(await stage())])
-      await useEvents().sweep()
-    }
-    expect(seen).toEqual(["m1", "m2"])
-    expect(await primary.db.all(sql`SELECT id FROM vitehub_outbox WHERE topic = 'vitehub-event-sources:database'`)).toHaveLength(1)
+  const seen: string[] = []
+  installEvents({ audit: on("comments.comment", ({ data }) => { seen.push(data.message) }) })
+  await source.db.run(sql`CREATE TABLE messages (id TEXT PRIMARY KEY)`)
+  for (const id of ["m1", "m2"]) {
+    register({ default: new Proxy(primary.db, {}), comments: source.db })
+    const stage = () => stageHubEvent("comments.comment", { thread: "1", message: id }, { database: source.db, ifChanged: true, key: id })
+    await source.db.batch([source.db.run(sql`UPDATE messages SET id = 'ignored' WHERE id = 'absent'`), ...batchItems(await stage())])
+    expect(await source.db.all(sql`SELECT id FROM vitehub_outbox WHERE state = 'pending'`)).toEqual([])
+    await source.db.batch([source.db.run(sql`INSERT INTO messages VALUES (${id}) RETURNING id`), ...batchItems(await stage())])
+    await useEvents().sweep()
   }
-  finally {
-    primary.client.close()
-    source.client.close()
-  }
+  expect(seen).toEqual(["m1", "m2"])
+  expect(await primary.db.all(sql`SELECT id FROM vitehub_outbox WHERE topic = 'vitehub-event-sources:database'`)).toHaveLength(1)
 })

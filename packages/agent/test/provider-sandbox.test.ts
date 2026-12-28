@@ -2,11 +2,10 @@ import { fixtureSession, type OpenFixtureOptions } from "./fixtures/harness-sess
 import { execFile, spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { promisify } from "node:util"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 const relayServers = vi.hoisted(() => [] as import("node:net").Server[])
 vi.mock("node:net", async (importOriginal) => {
@@ -58,9 +57,9 @@ import { defineAgent, type AgentSandboxDefinition, type AgentRuntimeConfig, code
 import { resolveAgentHealth } from "../src/health.ts"
 import { sandboxSharesHostNetwork, providerSandboxEnvironment, startProviderSandboxRelay, type ProviderSandboxSession } from "../src/internal/provider-sandbox.ts"
 import { createProviderAgentAdapter } from "../src/provider-agent.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const execFileAsync = promisify(execFile)
-const roots: string[] = []
 
 afterEach(async () => {
   await Promise.all(relayServers.splice(0).map(server => new Promise<void>(resolve => server.close(() => resolve()))))
@@ -68,7 +67,6 @@ afterEach(async () => {
   vi.unstubAllEnvs()
   sandboxCloseFailure.error = undefined
   openedSandboxSession.current = undefined
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 interface PullRequestOptions {
@@ -165,9 +163,7 @@ async function runLauncher(path: string, args: string[], options: { cwd: string,
 }
 
 async function temporaryRoot() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-agent-sandbox-"))
-  roots.push(root)
-  return root
+  return tempDir("vitehub-agent-sandbox-")
 }
 
 async function gitRepository(root: string) {
@@ -601,17 +597,19 @@ describe("Agent Sandbox provider execution", () => {
       plusSibling = `${cwd}+archive/config`
       const options = openSession.mock.lastCall?.[0]
       const script = "let input = ''; process.stdin.setEncoding('utf8'); process.stdin.on('data', chunk => input += chunk); process.stdin.on('end', () => process.stdout.write(JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(1), input, readme: require('node:fs').readFileSync('README.md', 'utf8'), mapped: process.env.PROVIDER_PATH, sibling: process.env.PROVIDER_SIBLING, text: process.env.PROVIDER_TEXT, embeddedPrefix: process.env.PROVIDER_EMBEDDED_PREFIX, url: process.env.PROVIDER_URL, command: process.env.PROVIDER_COMMAND, atReference: process.env.PROVIDER_AT_REFERENCE, quotedPath: process.env.PROVIDER_QUOTED_PATH, unicodeSibling: process.env.PROVIDER_UNICODE_SIBLING, plusSibling: process.env.PROVIDER_PLUS_SIBLING })))"
-      launched = await runLauncher(String(options?.settings?.binaryPath), ["-e", script, join(cwd, "notes.txt"), sibling], {
+      const largeArgument = "界".repeat(24 * 1024)
+      const longLine = "🌍".repeat(64 * 1024)
+      launched = await runLauncher(String(options?.settings?.binaryPath), ["-e", script, join(cwd, "notes.txt"), sibling, largeArgument], {
         cwd,
         env: { ...options?.environment, PROVIDER_PATH: join(cwd, "notes.txt"), PROVIDER_SIBLING: sibling, PROVIDER_TEXT: embedded, PROVIDER_EMBEDDED_PREFIX: embeddedPrefix, PROVIDER_URL: url, PROVIDER_COMMAND: command, PROVIDER_AT_REFERENCE: atReference, PROVIDER_QUOTED_PATH: quotedPath, PROVIDER_UNICODE_SIBLING: unicodeSibling, PROVIDER_PLUS_SIBLING: plusSibling },
-        stdin: `${cwd}/notes.txt\n${sibling}\n${unicodeSibling}\n${plusSibling}\n${embeddedPrefix}\n${url}\n${command}\n${atReference}\n${quotedPath}\n`,
+        stdin: `${cwd}/notes.txt\n${sibling}\n${unicodeSibling}\n${plusSibling}\n${embeddedPrefix}\n${url}\n${command}\n${atReference}\n${quotedPath}\n${longLine} ${cwd}/notes.txt\nlast`,
       })
       expect(launched).toMatchObject({ code: 0 })
       const sandboxCwd = openedSandboxSession.current!.cwd
       expect(JSON.parse(launched.stdout)).toMatchObject({
-        argv: [`${sandboxCwd}/notes.txt`, sibling],
+        argv: [`${sandboxCwd}/notes.txt`, sibling, largeArgument],
         cwd: await realpath(sandboxCwd),
-        input: `${sandboxCwd}/notes.txt\n${sibling}\n${unicodeSibling}\n${plusSibling}\n${embeddedPrefix}\nURL=file://${sandboxCwd}#section\nCMD=${sandboxCwd}&pwd\n@${sandboxCwd}/notes.txt\n\`${sandboxCwd}/notes.txt\`\n`,
+        input: `${sandboxCwd}/notes.txt\n${sibling}\n${unicodeSibling}\n${plusSibling}\n${embeddedPrefix}\nURL=file://${sandboxCwd}#section\nCMD=${sandboxCwd}&pwd\n@${sandboxCwd}/notes.txt\n\`${sandboxCwd}/notes.txt\`\n${longLine} ${sandboxCwd}/notes.txt\nlast`,
         mapped: `${sandboxCwd}/notes.txt`,
         readme: "independent checkout\n",
         sibling,
@@ -698,10 +696,11 @@ describe("Agent Sandbox provider execution", () => {
     const root = await temporaryRoot()
     const { first, repository } = await gitRepository(root)
     const threadId = "sandbox-failure"
+    const prefix = "x".repeat(160 * 1024)
     let launched: LauncherResult | undefined
     providerRuntime(threadId, async ({ cwd }) => {
       const options = openSession.mock.lastCall?.[0]
-      launched = await runLauncher(String(options?.settings?.binaryPath), ["-e", "process.stderr.write(process.env.SANDBOX_TOKEN + '\\n'); process.exit(7)"], {
+      launched = await runLauncher(String(options?.settings?.binaryPath), ["-e", "process.stderr.write('x'.repeat(160 * 1024) + process.env.SANDBOX_TOKEN + '\\n', () => process.exit(7))"], {
         cwd,
         env: { ...options?.environment },
         stdin: "",
@@ -715,9 +714,9 @@ describe("Agent Sandbox provider execution", () => {
       providerSettings: { binaryPath: process.execPath },
     }).generate(invocationContext(threadId, { prompt: "review", options: { ref: "refs/heads/first", sha: first, token: "token" } }) as never)).rejects.toMatchObject({
       code: "PROVIDER_LAUNCH_FAILED",
-      details: { exitCode: 7, stderr: "[REDACTED]" },
+      details: { exitCode: 7, stderr: (prefix + "[REDACTED]").slice(-16_384), stderrBytes: prefix.length + 6, stderrTruncated: true },
     })
-    expect(launched).toMatchObject({ code: 7, stderr: "token\n" })
+    expect(launched).toMatchObject({ code: 7, stderr: prefix + "token\n" })
   })
 
   it.each(["contents", "from", "seed"] as const)("omits launch diagnostics containing Sandbox Home %s credentials", async (source) => {
@@ -725,7 +724,7 @@ describe("Agent Sandbox provider execution", () => {
     const { first, repository } = await gitRepository(root)
     const secret = "private-home-credential"
     const sourceRoot = await mkdtemp(join(process.cwd(), ".sandbox-home-test-"))
-    roots.push(sourceRoot)
+    onTestFinished(() => rm(sourceRoot, { force: true, recursive: true }))
     const sourcePath = join(sourceRoot, "credentials")
     await writeFile(sourcePath, secret)
     const file = source === "from" ? { from: relative(process.cwd(), sourcePath) } : { contents: async () => secret }

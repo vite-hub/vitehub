@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto"
 
+import { isSupabaseTransactionPooler } from "@vite-hub/internal/supabase"
+
 import { decodeRealtimeBusMessage, encodeRealtimeBusMessage } from "./bus-protocol.ts"
 import {
   beginTrackedRealtimeBus,
@@ -324,14 +326,34 @@ function createLimit(limit: number) {
 
 const postgresChannel = "vitehub_realtime"
 const maxNotifyPayload = 7_900
+const maxInlineMessageBytes = Math.floor((maxNotifyPayload - 1) / 4) * 3
 const postgresMessageRetentionSeconds = 300
+const postgresMessageRetentionBatchSize = 500
 const postgresConnections = 6
 const postgresLockedSaves = 3
 const postgresSetupLock = 0x76687274
 
-interface PostgresClient {
-  <T extends readonly object[] = Array<Record<string, unknown>>>(strings: TemplateStringsArray, ...values: unknown[]): Promise<T & { count: number }>
-  begin<T>(task: (transaction: PostgresClient) => Promise<T>): Promise<T>
+function isPostgresPermissionError(error: unknown): boolean {
+  let current: unknown = error
+  const seen = new Set<unknown>()
+  while (typeof current === "object" && current !== null && !seen.has(current)) {
+    seen.add(current)
+    if (Reflect.get(current, "code") === "42501") return true
+    current = Reflect.get(current, "cause")
+  }
+  return false
+}
+
+interface PostgresQuery {
+  (strings: TemplateStringsArray, ...values: unknown[]): Promise<Array<Record<string, unknown>> & { count: number }>
+}
+
+interface PostgresTransaction extends PostgresQuery {
+  savepoint(task: (inner: PostgresQuery) => Promise<void>): Promise<void>
+}
+
+interface PostgresClient extends PostgresQuery {
+  begin<T>(task: (transaction: PostgresTransaction) => Promise<T>): Promise<T>
   listen(channel: string, onnotify: (payload: string) => void, onlisten?: () => void): Promise<{ unlisten(): Promise<void> }>
   end(options?: { timeout?: number }): Promise<void>
   readonly options: import("postgres").ParsedOptions
@@ -352,6 +374,11 @@ function toRecord(row: Record<string, unknown> | undefined): RealtimeRoomRecord 
   return { epoch: row.epoch, digest: typeof row.digest === "string" ? row.digest : null, state, pending: row.pending === true }
 }
 
+/** The options of a bus that opens its own client. A Supabase transaction pooler cannot keep prepared statements. */
+export function postgresBusOptions(url: string) {
+  return { max: postgresConnections, onnotice: () => {}, ...isSupabaseTransactionPooler(url) && { prepare: false } }
+}
+
 /**
  * Shares rooms through Postgres: `LISTEN`/`NOTIFY` carries room traffic, `vitehub_realtime_rooms` holds the shared
  * room records, and a transaction-scoped advisory lock orders saves. Creates its two tables when it connects. With
@@ -366,32 +393,47 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
   if ("url" in connection) {
     const { default: postgres } = await import("postgres")
     // SAFETY: postgres.js returns a tagged-template client with these methods; the interface names the part used here.
-    sql = postgres(connection.url, { max: postgresConnections, onnotice: () => {} }) as unknown as PostgresClient
+    sql = postgres(connection.url, postgresBusOptions(connection.url)) as unknown as PostgresClient
   }
   else if (isPostgresClient(connection.client)) sql = connection.client
   else throw realtimeErrorDiagnostics.REALTIME_MISSING_BUS_CONNECTION({ driver: "postgres" })
   const { default: postgres } = await import("postgres")
   // SAFETY: postgres.js accepts its own parsed options through their internal `shared` field, preserving resolved
   // hosts, credentials and socket hooks. Its constructor types describe only unparsed options.
-  const locks = postgres({ ...sql.options, max: postgresLockedSaves, onnotice: () => {} } as unknown as import("postgres").Options<{}>)
+  const connect = (options: { max: number, port?: number[] }) => postgres({ ...sql.options, onnotice: () => {}, ...options } as unknown as import("postgres").Options<{}>)
+  const locks = connect({ max: postgresLockedSaves })
+  const sessionListener = isSupabaseTransactionPooler(`postgres://${sql.options.host[0]}:${sql.options.port[0]}`)
+    ? connect({ max: 1, port: [5432] })
+    : undefined
   const end = async () => {
-    await locks.end({ timeout: 5 })
+    await Promise.all([locks.end({ timeout: 5 }), sessionListener?.end({ timeout: 5 })])
     if (owned) await sql.end({ timeout: 5 })
   }
   try {
     await sql.begin(async (transaction) => {
       await transaction`select pg_advisory_xact_lock(${postgresSetupLock})`
-      await transaction`create table if not exists vitehub_realtime_rooms (namespace text not null, room_key text not null, epoch text not null, digest text, state bytea not null, pending boolean not null default false, updated_at timestamptz not null default now(), primary key (namespace, room_key))`
-      await transaction`create table if not exists vitehub_realtime_messages (id bigserial primary key, payload bytea not null, created_at timestamptz not null default now())`
+      const [tables] = await transaction`select to_regclass('vitehub_realtime_rooms') is not null as rooms, to_regclass('vitehub_realtime_messages') is not null as messages`
+      if (!tables?.rooms) await transaction`create table if not exists vitehub_realtime_rooms (namespace text not null, room_key text not null, epoch text not null, digest text, state bytea not null, pending boolean not null default false, updated_at timestamptz not null default now(), primary key (namespace, room_key))`
+      if (!tables?.messages) await transaction`create table if not exists vitehub_realtime_messages (id bigserial primary key, payload bytea not null, created_at timestamptz not null default now())`
+      try {
+        await transaction.savepoint(async (inner) => {
+          await inner`create index if not exists vitehub_realtime_messages_created_at on vitehub_realtime_messages (created_at)`
+        })
+      }
+      catch (error) {
+        if (!isPostgresPermissionError(error)) throw error
+      }
     })
   }
   catch (error) {
-    await locks.end({ timeout: 1 }).catch(() => {})
+    await Promise.all([locks.end({ timeout: 1 }), sessionListener?.end({ timeout: 1 })]).catch(() => {})
     if (owned) await sql.end({ timeout: 1 }).catch(() => {})
     throw error
   }
   const base = createBusBase()
   let published = 0
+  let cleaning: Promise<unknown> | undefined
+  let closed = false
   let listening: { unlisten(): Promise<void> } | undefined
   const send = createSendQueue()
   const locked = createLimit(postgresLockedSaves)
@@ -403,7 +445,7 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
     return bytes(row?.payload)
   }, async (resubscribed) => {
     let started = false
-    listening = await sql.listen(channel, payload => delivery.push(payload), () => {
+    listening = await (sessionListener ?? sql).listen(channel, payload => delivery.push(payload), () => {
       if (started) resubscribed()
       started = true
     })
@@ -415,21 +457,28 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
     onClose: base.onClose,
     publish: message => send(async () => {
       const encoded = encodeRealtimeBusMessage({ ...message, instance: base.instance })
-      const inline = `m${Buffer.from(encoded).toString("base64")}`
-      if (inline.length <= maxNotifyPayload) {
+      const payload = Buffer.from(encoded.buffer, encoded.byteOffset, encoded.byteLength)
+      if (payload.byteLength <= maxInlineMessageBytes) {
+        const inline = `m${payload.toString("base64")}`
         await sql`select pg_notify(${channel}, ${inline})`
         return
       }
-      const [row] = await sql`insert into vitehub_realtime_messages (payload) values (${Buffer.from(encoded)}) returning id`
+      const [row] = await sql`insert into vitehub_realtime_messages (payload) values (${payload}) returning id`
       await sql`select pg_notify(${channel}, ${`r${String(row?.id)}`})`
-      if (++published % 100 === 1) {
-        await sql`delete from vitehub_realtime_messages where created_at < now() - make_interval(secs => ${postgresMessageRetentionSeconds})`
+      if (++published % 100 === 1 && !cleaning && !closed) {
+        cleaning = sql`delete from vitehub_realtime_messages where id = any(array(select id from vitehub_realtime_messages where created_at < now() - make_interval(secs => ${postgresMessageRetentionSeconds}) limit ${postgresMessageRetentionBatchSize}))`
+          .catch(() => undefined)
+          .finally(() => { cleaning = undefined })
       }
     }),
     subscribe: (listener, resubscribed) => delivery.subscribe(listener, resubscribed),
     async readRoom(room) {
       const [row] = await sql`select epoch, digest, state, pending from vitehub_realtime_rooms where namespace = ${namespace} and room_key = ${room}`
       return toRecord(row)
+    },
+    async readRoomEpoch(room) {
+      const [row] = await sql`select epoch from vitehub_realtime_rooms where namespace = ${namespace} and room_key = ${room}`
+      return typeof row?.epoch === "string" ? row.epoch : undefined
     },
     async writeRoom(room, record, ifEpoch) {
       const state = Buffer.from(record.state)
@@ -446,8 +495,10 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
       return result.value
     }),
     close: () => base.close(async () => {
+      closed = true
       delivery.stop()
       await listening?.unlisten().catch(() => {})
+      await cleaning
       await end()
     }),
   }
@@ -501,7 +552,6 @@ export async function createRedisRealtimeBus(url: string, options: { namespace?:
     throw error
   }
   const base = createBusBase()
-  const send = createSendQueue()
   const delivery = createDelivery(base.instance, async raw => typeof raw === "string" ? undefined : raw, async (resubscribed) => {
     subscriber.on("messageBuffer", (_channel: Buffer, message: Buffer) => delivery.push(Uint8Array.from(message)))
     await subscriber.subscribe(redisChannel)
@@ -512,9 +562,9 @@ export async function createRedisRealtimeBus(url: string, options: { namespace?:
     authority: "redis",
     instance: base.instance,
     onClose: base.onClose,
-    publish: message => send(async () => {
+    async publish(message) {
       await client.publish(redisChannel, Buffer.from(encodeRealtimeBusMessage({ ...message, instance: base.instance })))
-    }),
+    },
     subscribe: (listener, resubscribed) => delivery.subscribe(listener, resubscribed),
     async readRoom(room) {
       const fields = await client.hgetallBuffer(`${redisRoomPrefix}${room}`)
@@ -525,6 +575,10 @@ export async function createRedisRealtimeBus(url: string, options: { namespace?:
         state: Uint8Array.from(fields.state),
         pending: fields.pending?.toString() === "1",
       }
+    },
+    async readRoomEpoch(room) {
+      const epoch = await client.hget(`${redisRoomPrefix}${room}`, "epoch")
+      return epoch ?? undefined
     },
     async writeRoom(room, record, ifEpoch) {
       const written = await client.eval(

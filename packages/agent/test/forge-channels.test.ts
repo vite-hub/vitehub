@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { fixtureFetch, signDelivery } from "forges/testing"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { defineAgent } from "../src/index.ts"
@@ -11,20 +8,15 @@ import type { ForgejoChannelOptions } from "@vite-hub/channels/adapters"
 import type { AgentChannelDeliveryEffectContext, AgentRunInput } from "../src/types.ts"
 import { defineCapability } from "../src/capability-runtime.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
-import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 import { forgeActivityComments, forgeDeliveryEffects } from "../src/internal/forge-channel.ts"
 import { isRuntimeRecord } from "../src/internal/runtime-type.ts"
 import { forgeProvider } from "@vite-hub/forge"
 import { createAgentRuntimeContext } from "../src/runtime/context.ts"
+import { tempState } from "./support/temp-state.ts"
 
-const fixtures: Array<{ directory: string, state: ReturnType<typeof createLibsqlAgentState> }> = []
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
-  for (const { directory, state } of fixtures.splice(0)) {
-    await state.disconnect()
-    await rm(directory, { recursive: true, force: true })
-  }
 })
 
 const kinds = ["gitlab", "forgejo"] as const
@@ -90,9 +82,7 @@ function transport(kind: typeof kinds[number]) {
 }
 
 async function harness(kind: typeof kinds[number], options: ForgejoChannelOptions = {}) {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-forge-channels-"))
-  const state = createLibsqlAgentState({ url: `file:${join(directory, "state.db")}` })
-  fixtures.push({ directory, state })
+  const state = await tempState("vitehub-forge-channels-", "state.db")
   const inputs: AgentRunInput[] = []
   const run = vi.fn(({ input }: { input: AgentRunInput }) => { inputs.push(input); return { text: "Reviewed" } })
   const settings: ForgejoChannelOptions = {

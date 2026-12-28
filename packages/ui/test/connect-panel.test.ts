@@ -1,16 +1,13 @@
 // @vitest-environment happy-dom
 
-import { mount } from "@vue/test-utils";
 import { defineConnect } from "@vite-hub/web-container/connect";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectPanel, useConnectStore } from "../src/workspace.ts";
+import { mountTest } from "./support/dom.ts";
 
 beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
-});
-afterEach(() => {
-  vi.unstubAllGlobals();
 });
 
 describe("ConnectPanel", () => {
@@ -37,7 +34,7 @@ describe("ConnectPanel", () => {
   it.each([{ vercel: { clientId: "client" } }, { github: { app: "my-app" } }])("emits OAuth metadata for %j", async (config) => {
     const connect = defineConnect(config);
     const provider = connect.providers[0]!;
-    const wrapper = mount(ConnectPanel, { props: { connect } });
+    const wrapper = mountTest(ConnectPanel, { props: { connect } });
     await wrapper.get(`[aria-label='Connect ${provider.name === "github" ? "GitHub" : "Vercel"}']`).trigger("click");
     expect(wrapper.emitted("oauth")).toEqual([[provider]]);
     expect(wrapper.find("input[type=password]").exists()).toBe(false);
@@ -46,13 +43,12 @@ describe("ConnectPanel", () => {
     expect(wrapper.text()).toContain("Sign in again");
     await wrapper.get(`[aria-label='Connect ${provider.name === "github" ? "GitHub" : "Vercel"}']`).trigger("click");
     expect(wrapper.emitted("oauth")).toEqual([[provider], [provider]]);
-    wrapper.unmount();
   });
 
   const connect = defineConnect({ anthropic: true, cloudflare: { relay: "reader" }, github: true, openai: true, vercel: true });
 
   it("groups providers and shows one status line and one action per state", async () => {
-    const wrapper = mount(ConnectPanel, {
+    const wrapper = mountTest(ConnectPanel, {
       props: {
         connect,
         relayUrl: "https://vitehub.dev/docs/relay",
@@ -82,13 +78,13 @@ describe("ConnectPanel", () => {
   });
 
   it("says when a page needs no accounts", () => {
-    const wrapper = mount(ConnectPanel, { props: { connect: defineConnect({}), empty: "No accounts needed for this step." } });
+    const wrapper = mountTest(ConnectPanel, { props: { connect: defineConnect({}), empty: "No accounts needed for this step." } });
     expect(wrapper.text()).toBe("No accounts needed for this step.");
     expect(wrapper.find("footer").exists()).toBe(false);
   });
 
   it("asks for a token in a labeled password input", async () => {
-    const wrapper = mount(ConnectPanel, { attachTo: document.body, props: { connect } });
+    const wrapper = mountTest(ConnectPanel, { attachTo: document.body, props: { connect } });
     await wrapper.get("[aria-label='Connect Anthropic']").trigger("click");
     await vi.waitFor(() => expect(document.activeElement).toBe(wrapper.find("input").element), { timeout: 5_000 });
     const input = wrapper.get("input");
@@ -99,7 +95,6 @@ describe("ConnectPanel", () => {
     await wrapper.get("form").trigger("submit");
     expect(wrapper.emitted("connect")).toEqual([["anthropic", "sk-ant-1"]]);
     expect(wrapper.find("input").exists()).toBe(false);
-    wrapper.unmount();
   });
 
   it("keeps tokens in sessionStorage and maps them to env", () => {

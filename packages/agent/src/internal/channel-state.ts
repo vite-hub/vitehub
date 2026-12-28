@@ -14,10 +14,10 @@ import type {
 } from "../types.ts"
 import type { ReplayChannelResult } from "../channel-replay.ts"
 import type { AgentStateCacheMutation } from "./state-lock.ts"
-import type { WebhookQueue, WebhookQueueDelivery, WebhookQueueRegistration } from "@vite-hub/channels/server/internal"
-import { hasWebhookQueue } from "@vite-hub/channels/server/internal"
+import type { WebhookQueue, WebhookQueueDelivery, WebhookQueueRegistration } from "@vite-hub/channels/server/internal/inbound"
+import { hasWebhookQueue } from "@vite-hub/channels/server/internal/inbound"
 import { isResponse } from "./response.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 
 export const channelStateLockTtlMs: number = 60_000
 export const channelStateLockWaitMs: number = 10_000

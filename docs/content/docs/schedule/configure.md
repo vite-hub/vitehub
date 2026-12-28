@@ -57,7 +57,7 @@ export default defineConfig({
 | `cron` | `Record<string, string>` | Each Schedule's own cron | Cron per Schedule name for this build's host. See [Run a Schedule on another cron on one host](#run-a-schedule-on-another-cron-on-one-host). |
 | `providerOutput` | `ScheduleOptions['providerOutput']` | `auto` | Controls generated provider cron output for the build's host. Values: `auto`, `standalone`, `nitro`, `false`. |
 | `projectRoot` | `string` | ViteHub project root | Resolves discovered schedule files and generated registry output from a custom project root. |
-| `retention` | `Duration` | `"30 days"` | How long the Process Runtime keeps a run in KV after a newer run of the same Schedule replaces it. The newest run of each Schedule stays. Must not be shorter than `runtime.catchUp`. See [Keep run history for a limited time](#keep-run-history-for-a-limited-time). |
+| `retention` | `Duration` | `"30 days"` | How long the run store keeps a run in KV or the Default Database after a newer run of the same Schedule replaces it. The newest run of each Schedule stays. Must not be shorter than `runtime.catchUp`. See [Keep run history for a limited time](#keep-run-history-for-a-limited-time). |
 | `timers` | `boolean` | `true` | Set to `false` on a host that only runs cron jobs. ViteHub skips Definitions without a cron and omits the timer Workflow. |
 | `runtime` | `ScheduleProcessRuntimeOptions` | `{ driver: 'process' }` on the `node` host when `providerOutput` is `auto`. None on other hosts. | Installs the generated Nitro Process Runtime. Set it on Node to change its options. Accepts `driver: 'process'`, plus optional `prefix` (default `vitehub:schedule`), `interval` (default `"1m"`), `concurrency` (default `1`), `catchUp` (default `"1h"`), and `leaseTtl` (default `"1m"`). The three durations are strings, such as `"30s"`. A bare number fails with `RUNTIME_DURATION_INVALID`. |
 
@@ -65,7 +65,7 @@ Use `createScheduleNitroConfig()` when your Nitro integration merges config and 
 
 The Process Runtime loads the discovered registry and runs each Static Schedule Definition on its cron inside the Node.js process.
 
-- It records Schedule Runs in memory when KV is off, or under the prefix in the default KV store when KV is on. In-memory history is lost on restart. The runtime reports errors through Nitro and stops on Nitro shutdown.
+- It records Schedule Runs under `runtime.prefix` in the default KV store when KV is on, in the Default Database (`vitehub_schedule_kv`) when KV is off and a Default Database is configured, and in memory otherwise. In-memory history is lost on restart. See [Run history](/docs/schedule/limits-and-errors#run-history). The runtime reports errors through Nitro and stops on Nitro shutdown.
 - By default it checks once per minute, with one run at a time. `interval` cannot be more than `"1m"`.
 - Each check covers the minutes since the last one that are still inside `catchUp`, plus the current minute.
 - After a restart, it runs due minutes that no process checked, such as during a deploy, for each schedule that already has a run. It looks back at most one hour (`installProcessScheduleRuntime({ catchUp })`, `"0s"` turns it off).
@@ -74,7 +74,7 @@ The Process Runtime loads the discovered registry and runs each Static Schedule 
 
 ### Keep run history for a limited time
 
-The KV store starts the `retention` TTL (set with `schedule: { retention: '7 days' }` as above) after a run finishes and a newer run of the same Schedule and source replaces it, in either order. For `useSchedule(name).start({ at })`, the TTL starts when the one-shot run finishes. Pending and running records do not expire. The newest run of each repeating Schedule and source stays available, and the Process Runtime can find the newest cron run without listing history keys.
+The KV and Default Database run stores start the `retention` TTL (set with `schedule: { retention: '7 days' }` as above) after a run finishes and a newer run of the same Schedule and source replaces it, in either order. For `useSchedule(name).start({ at })`, the TTL starts when the one-shot run finishes. Pending and running records do not expire. The newest run of each repeating Schedule and source stays available, and the Process Runtime can find the newest cron run without listing history keys.
 
 `retention` defaults to 30 days or `runtime.catchUp`, whichever is longer. An explicit value must be longer than zero and not shorter than `runtime.catchUp`, or the build fails with `SCHEDULE_RETENTION_TOO_SHORT`. A new value applies to runs whose TTL starts after the change. A custom `ScheduleKVStorage` that ignores the `ttl` option of `set()` keeps every run.
 
@@ -104,7 +104,7 @@ Every server checks every Schedule. While the holder keeps its lease, one server
 | A started Schedule is due | Each occurrence takes the same lease, so one server runs it. |
 | A manual run | The server that gets the request runs it once. Each manual run has its own run id. |
 
-Without a Database, the leases stay in the memory of each server, and the build reports the hint [`SCHEDULE_PROCESS_CLAIMS_IN_MEMORY`](/docs/schedule/diagnostics/schedule_process_claims_in_memory) in its output and in `.vitehub/hints.json`. Then each server runs every occurrence, so run one server only. With a shared Database, use a KV store that all servers share, such as Upstash, so catch-up, `vitehub schedule runs list`, and the Console see the runs of every server.
+Without a Database, the leases stay in the memory of each server, and the build reports the hint [`SCHEDULE_PROCESS_CLAIMS_IN_MEMORY`](/docs/schedule/diagnostics/schedule_process_claims_in_memory) in its output and in `.vitehub/hints.json`. Then each server runs every occurrence, so run one server only. With a shared Default Database and no KV, every server shares run history in that Database. If you also enable KV, use a KV store that all servers share, such as Upstash, so catch-up, `vitehub schedule runs list`, and the Console see the runs of every server.
 
 Inspect the leases with SQL, for example `select "key", owner, expires_at from vitehub_leases where "key" like 'vitehub:schedule/schedule/%'`. Replace `vitehub:schedule` with the app's prefix. `owner` is the `VITEHUB_INSTANCE_ID` of the server, or its host name, process ID, and a random part when that variable is not set.
 
@@ -284,7 +284,7 @@ Build errors:
 
 ## Storage
 
-Manual runs and Process Runtime runs are recorded as Schedule Runs. Nitro-owned cron wakes on Cloudflare and Vercel also record runs when the app has a Default Database. Other host cron wakes run `run` without a record.
+Manual runs and Process Runtime runs are recorded as Schedule Runs. Nitro-owned cron wakes on Cloudflare and Vercel also record runs in `vitehub_schedule_kv` when the app has a Default Database. Other host cron wakes run `run` without a record. See [Run history](/docs/schedule/limits-and-errors#run-history) for each host's storage order.
 
 | Store | Configure with | Nuance |
 | --- | --- | --- |

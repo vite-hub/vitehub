@@ -1,14 +1,18 @@
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
+import type { IncomingMessage } from "node:http"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 
+import { nitro } from "nitro/vite"
 import { createBuilder } from "vite"
 import { expect, it, onTestFinished } from "vitest"
 
 import { hubBlob } from "../src/vite.ts"
+import { stubEnv } from "./support/storage.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
 import type { AddressInfo } from "node:net"
 import type { BlobOptions } from "../src/types.ts"
@@ -16,8 +20,24 @@ import type { BlobOptions } from "../src/types.ts"
 const execFileAsync = promisify(execFile)
 const workspaceRoot = resolve(import.meta.dirname, "../../..")
 
+async function cacheRoot(prefix: string) {
+  const cacheDir = join(workspaceRoot, ".cache")
+  await mkdir(cacheDir, { recursive: true })
+  return tempRoot(prefix, cacheDir)
+}
+
+async function xmlServer(body: string, onRequest: (request: IncomingMessage) => void) {
+  const server = createServer((request, response) => {
+    onRequest(request)
+    response.setHeader("content-type", "application/xml")
+    response.end(body)
+  })
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+  onTestFinished(() => { server.closeAllConnections(); server.close() })
+  return (server.address() as AddressInfo).port
+}
+
 async function buildNitroApp(root: string, blob: BlobOptions) {
-  const { nitro }: { nitro: () => unknown } = await import("nitro/vite" as string)
   await mkdir(join(root, "server/routes"), { recursive: true })
   await symlink(join(workspaceRoot, "node_modules"), join(root, "node_modules"), "dir")
   await writeFile(join(root, "package.json"), JSON.stringify({ type: "module" }))
@@ -32,7 +52,7 @@ async function buildNitroApp(root: string, blob: BlobOptions) {
   const builder = await createBuilder({
     logLevel: "silent",
     nitro: { preset: "node-middleware", serverDir: "server" },
-    plugins: [hubBlob(blob), nitro() as never],
+    plugins: [hubBlob(blob), nitro()],
     root,
   } as Parameters<typeof createBuilder>[0])
   await builder.buildApp()
@@ -71,32 +91,22 @@ it("keeps S3 credentials from env out of the server bundle and reads them at run
   const accessKeyId = `TESTKEY${randomUUID().replaceAll("-", "").slice(0, 12).toUpperCase()}`
   const secretAccessKey = `test-secret-${randomUUID()}`
   const authorizations: string[] = []
-  const s3 = createServer((request, response) => {
-    authorizations.push(String(request.headers.authorization))
-    response.setHeader("content-type", "application/xml")
-    response.end("<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Name>assets</Name><KeyCount>0</KeyCount><MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated></ListBucketResult>")
-  })
-  await new Promise<void>(resolve => s3.listen(0, "127.0.0.1", resolve))
-  await mkdir(join(workspaceRoot, ".cache"), { recursive: true })
-  const root = await mkdtemp(join(workspaceRoot, ".cache", "blob-build-secrets-"))
+  const port = await xmlServer(
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Name>assets</Name><KeyCount>0</KeyCount><MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated></ListBucketResult>",
+    request => authorizations.push(String(request.headers.authorization)),
+  )
+  const root = await cacheRoot("blob-build-secrets-")
   const env = { VITEHUB_TEST_S3_KEY: accessKeyId, VITEHUB_TEST_S3_SECRET: secretAccessKey }
-  Object.assign(process.env, env)
+  stubEnv(env)
 
-  onTestFinished(async () => {
-    for (const name of Object.keys(env)) delete process.env[name]
-    s3.closeAllConnections()
-    s3.close()
-    await rm(root, { force: true, recursive: true })
-  })
   await buildNitroApp(root, {
     bucket: "assets",
     credentials: { accessKeyId: process.env.VITEHUB_TEST_S3_KEY!, secretAccessKey: process.env.VITEHUB_TEST_S3_SECRET! },
     driver: "s3",
-    endpoint: `http://127.0.0.1:${(s3.address() as AddressInfo).port}`,
+    endpoint: `http://127.0.0.1:${port}`,
     forcePathStyle: true,
     region: "us-east-1",
   })
-  for (const name of Object.keys(env)) delete process.env[name]
 
   expect(await filesContaining(join(root, ".output"), [accessKeyId, secretAccessKey])).toEqual([])
   expect(await filesContaining(join(root, ".vitehub"), [accessKeyId, secretAccessKey])).toEqual([])
@@ -108,10 +118,8 @@ it("keeps S3 credentials from env out of the server bundle and reads them at run
 }, 120_000)
 
 it("fails the build when a store has a literal credential", async () => {
-  await mkdir(join(workspaceRoot, ".cache"), { recursive: true })
-  const root = await mkdtemp(join(workspaceRoot, ".cache", "blob-build-literal-"))
+  const root = await cacheRoot("blob-build-literal-")
 
-  onTestFinished(() => rm(root, { force: true, recursive: true }))
   await expect(buildNitroApp(root, {
     bucket: "assets",
     credentials: { accessKeyId: "TESTLITERALKEY", secretAccessKey: "test-literal-secret" },
@@ -122,25 +130,15 @@ it("fails the build when a store has a literal credential", async () => {
 it("keeps an Azure endpoint with a SAS query out of the server bundle and reads it at runtime", async () => {
   const signature = `test-signature-${randomUUID()}`
   const requests: string[] = []
-  const azure = createServer((request, response) => {
-    requests.push(String(request.url))
-    response.setHeader("content-type", "application/xml")
-    response.end("<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults ContainerName=\"assets\"><Blobs /><NextMarker /></EnumerationResults>")
-  })
-  await new Promise<void>(resolve => azure.listen(0, "127.0.0.1", resolve))
-  await mkdir(join(workspaceRoot, ".cache"), { recursive: true })
-  const root = await mkdtemp(join(workspaceRoot, ".cache", "blob-build-azure-"))
-  const env = { VITEHUB_TEST_AZURE_ENDPOINT: `http://127.0.0.1:${(azure.address() as AddressInfo).port}/acct?sv=2024-01-01&sig=${signature}` }
-  Object.assign(process.env, env)
+  const port = await xmlServer(
+    "<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults ContainerName=\"assets\"><Blobs /><NextMarker /></EnumerationResults>",
+    request => requests.push(String(request.url)),
+  )
+  const root = await cacheRoot("blob-build-azure-")
+  const env = { VITEHUB_TEST_AZURE_ENDPOINT: `http://127.0.0.1:${port}/acct?sv=2024-01-01&sig=${signature}` }
+  stubEnv(env)
 
-  onTestFinished(async () => {
-    for (const name of Object.keys(env)) delete process.env[name]
-    azure.closeAllConnections()
-    azure.close()
-    await rm(root, { force: true, recursive: true })
-  })
   await buildNitroApp(root, { accountName: "acct", container: "assets", driver: "azure", endpoint: process.env.VITEHUB_TEST_AZURE_ENDPOINT! })
-  for (const name of Object.keys(env)) delete process.env[name]
 
   expect(await filesContaining(join(root, ".output"), [signature])).toEqual([])
   expect(await filesContaining(join(root, ".vitehub"), [signature])).toEqual([])

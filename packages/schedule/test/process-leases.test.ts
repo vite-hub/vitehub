@@ -1,13 +1,12 @@
-import { mkdir, readFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { markViteConfigPlugin } from "@vite-hub/internal/build/vite"
 import { resolveConfig } from "vite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { tempRoot } from "./support/temp-root.ts"
 import { createScheduleNitroConfig, hubSchedule } from "../src/vite.ts"
+import { scheduleProject } from "./support/setup.ts"
 
 import type { Plugin, PluginOption } from "vite"
 
@@ -15,10 +14,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function projectRoot(): Promise<string> {
-  const root = await tempRoot("vitehub-schedule-leases-", tmpdir())
-  await mkdir(join(root, "server"), { recursive: true })
-  return root
+function projectRoot(): Promise<string> {
+  return scheduleProject("vitehub-schedule-leases-", {}, ["server"])
 }
 
 function storagePlugin(name: string, apply?: Plugin["apply"]): Plugin {

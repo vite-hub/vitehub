@@ -1,11 +1,36 @@
 import { describe, expect, it, vi } from "vitest";
 import { babysitterRepositories } from "../src/babysitter/repositories.ts";
-import { PullRequestInbox } from "../src/babysitter/inbox/store.ts";
 import { deferred } from "./fixtures/deferred.ts";
+import { createTestBabysitterRuntime, openInbox } from "./support/inbox.ts";
 
 const installed = (repository: string, archived = false) => ({ repository, installationId: 1, archived });
 
 describe("Babysitter repositories", () => {
+  it("reads bootstrap deadlines together and only lists repositories that are due", async () => {
+    const prefix = "bootstrap-rest-v1:";
+    const repositories = Array.from({ length: 58 }, (_, i) => `acme/app-${i}`);
+    const { runtime, calls } = await createTestBabysitterRuntime({
+      runtime: { repositories: [...repositories, "acme/new", "ACME/NEW"], stallMs: 10_000 },
+      route: call => call.path === "/repos/acme/app-1/pulls" ? undefined : [],
+    });
+    const now = Date.now();
+    for (const repository of repositories) await runtime.inbox.setMeta(prefix + repository, { at: new Date(now).toISOString() });
+    await runtime.inbox.setMeta(prefix + "acme/app-1", { at: new Date(now - 31 * 60_000).toISOString() });
+    await runtime.inbox.setMeta(prefix + "acme/app-2", { at: new Date(now - 31 * 60_000).toISOString() });
+    await runtime.inbox.setMeta(prefix + "acme/app-2:next", now + 60_000);
+    await runtime.inbox.setMeta(prefix + "acme/removed", { at: new Date(0).toISOString() });
+    await runtime.inbox.setMeta("change-detect-next", now + 60_000);
+    const reads = vi.spyOn(runtime.inbox, "meta");
+    const groups = vi.spyOn(runtime.inbox, "metaEntries");
+    await runtime.reconcile("poll", { track: async work => await work });
+    const listed = () => calls.filter(call => call.path.endsWith("/pulls")).map(call => call.path);
+    expect(listed()).toEqual(["/repos/acme/app-1/pulls", "/repos/acme/new/pulls"]);
+    expect(reads.mock.calls.filter(([key]) => key.startsWith(prefix))).toHaveLength(0);
+    expect(groups.mock.calls.filter(([key]) => key === prefix)).toHaveLength(1);
+    await runtime.reconcile("poll", { track: async work => await work });
+    expect(listed()).toEqual(["/repos/acme/app-1/pulls", "/repos/acme/new/pulls"]);
+  });
+
   it("keeps an explicit allow list and never reads installations", async () => {
     const read = vi.fn(async () => [installed("acme/other")]);
     const repositories = babysitterRepositories({ repository: { allow: ["Acme/App"] } }, read);
@@ -85,15 +110,11 @@ describe("Babysitter repositories", () => {
 
   it("lets the inbox admit deliveries from a repository that joins later", async () => {
     const repositories = babysitterRepositories({}, async () => []);
-    const inbox = new PullRequestInbox({ path: ":memory:", repositories: () => repositories.known() });
-    try {
-      const delivery = { action: "opened", repository: { full_name: "acme/app" }, installation: { id: 1 }, pull_request: { number: 7, state: "open", head: { sha: "a".repeat(40), ref: "fix" }, base: { ref: "main" }, user: { login: "octocat" } } };
-      await expect(inbox.ingest("before", "pull_request", delivery)).resolves.toMatchObject({ ignored: true, reason: "repository not configured" });
-      repositories.observe("pull_request", delivery);
-      await expect(inbox.ingest("after", "pull_request", delivery)).resolves.toMatchObject({ queued: [7] });
-      expect((await inbox.all()).map(snapshot => `${snapshot.repository}#${snapshot.number}`)).toEqual(["acme/app#7"]);
-    } finally {
-      await inbox.close();
-    }
+    const inbox = openInbox({ repositories: () => repositories.known() });
+    const delivery = { action: "opened", repository: { full_name: "acme/app" }, installation: { id: 1 }, pull_request: { number: 7, state: "open", head: { sha: "a".repeat(40), ref: "fix" }, base: { ref: "main" }, user: { login: "octocat" } } };
+    await expect(inbox.ingest("before", "pull_request", delivery)).resolves.toMatchObject({ ignored: true, reason: "repository not configured" });
+    repositories.observe("pull_request", delivery);
+    await expect(inbox.ingest("after", "pull_request", delivery)).resolves.toMatchObject({ queued: [7] });
+    expect((await inbox.all()).map(snapshot => `${snapshot.repository}#${snapshot.number}`)).toEqual(["acme/app#7"]);
   });
 });

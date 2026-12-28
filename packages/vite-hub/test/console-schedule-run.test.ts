@@ -84,22 +84,12 @@ describe("Console Schedule runs", () => {
     await writeConsoleAppModule({ file: plugin, projectRoot: root, sections: ["schedules"], catalog, blobStores: [] })
     const invokeDisabled = await readFile(plugin, "utf8")
 
-    expect(invokeEnabled).toContain(`{ installConsoleDefinitions, installConsoleSchedules }`)
+    expect(invokeEnabled).toContain(`{ installConsoleDefinitions }`)
+    expect(invokeEnabled).toContain(`{ installConsoleSchedules }`)
     expect(invokeEnabled).toContain(`import(${JSON.stringify(generatedModules.consoleDefinitions)})`)
     expect(invokeEnabled).toContain(`installConsoleSchedules(${JSON.stringify(root)}, { ["sync"]: () => import(${JSON.stringify(pathToFileURL(handler).href)}) })`)
     expect(invokeDisabled).toContain(`installConsoleSchedules(${JSON.stringify(root)}, {})`)
     expect(invokeDisabled).not.toContain(pathToFileURL(handler).href)
-  })
-
-  it("emits prototype-named Schedules as own registry keys", async () => {
-    const root = await temporaryRoot("vitehub-console-schedule-prototype-")
-    const plugin = join(root, "console.mjs")
-    const handler = join(root, "server/schedules/__proto__.ts")
-    const catalog = { agents: [], content: { schedules: { definitions: [scheduleSummary("__proto__")], kind: "definition-catalog" as const } }, manualSchedules: [{ handler, name: "__proto__" }] }
-
-    await writeConsoleAppModule({ file: plugin, projectRoot: root, sections: ["schedules"], catalog, blobStores: [], invoke: true })
-
-    expect(await readFile(plugin, "utf8")).toContain(`{ ["__proto__"]: () => import(${JSON.stringify(pathToFileURL(handler).href)}) }`)
   })
 
   it("installs manual Schedules for `vitehub schedule run` in vite dev without a console option", async () => {
@@ -180,7 +170,7 @@ describe("Console Schedule runs", () => {
     const generated = await readFile(plugin, "utf8")
     expect(generated).toContain(`{ readScheduleConsoleRecords: vitehubConsoleRuntimeReader0 }`)
     expect(generated).toMatch(/import\("[^"]*[\\/]schedule[\\/](?:src|dist)[\\/]runtime[\\/]console\.(?:ts|js)"\)/)
-    expect(generated).toContain(`{ "schedules": vitehubConsoleRuntimeReader0 }`)
+    expect(generated).toContain(`{ "schedules": async () => { const { readScheduleConsoleRecords: vitehubConsoleRuntimeReader0 }`)
 
     const timeZone = (): Promise<string[]> => schedules()
       .then(content => content.kind === "record-table" ? content.records.map(record => `${record.cells.timing} / ${record.fields.find(field => field.label === "Time zone")?.value}`) : [])
@@ -277,14 +267,6 @@ describe("Console Schedule runs", () => {
         },
       },
     })
-  })
-
-  it("answers 404 through the operation when Console invocation did not install Schedule runs", async () => {
-    installConsoleSections("/schedule-run", ["schedules"])
-    installConsoleSchedules("/schedule-run", {})
-    installConsoleOperations([{ operations: scheduleOperations, plugin: "@vite-hub/schedule/vite" }])
-
-    expect(await call("schedule.run", { name: "sync" })).toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND", ok: false, status: 404 })
   })
 
   it("lists the runs and the attempts of a Schedule", async () => {

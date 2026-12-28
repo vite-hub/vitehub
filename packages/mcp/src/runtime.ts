@@ -1,5 +1,5 @@
-import { readElicitation, toElicitation } from "@vite-hub/forms"
-import { mcpArgumentsInvalid, mcpElicitationMissing, mcpMethodFailed, mcpMethodRpcCode, serveMcp } from "@vite-hub/internal/runtime/mcp-server"
+import { bytesToBase64 } from "@vite-hub/internal/base64"
+import { matchMcpUriTemplate, mcpArgumentsInvalid, mcpElicitationMissing, mcpMethodFailed, mcpMethodRpcCode, serveMcp } from "@vite-hub/internal/runtime/mcp-server"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { standardIssueText, standardJsonSchema } from "@vite-hub/internal/standard-schema"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
@@ -127,24 +127,62 @@ function issuesText(name: string, issues: Parameters<typeof issueLines>[0]): str
   return `Invalid arguments for ${name}: ${issueLines(issues)}`
 }
 
+const inputJsonSchemas = new WeakMap<McpToolInput, Record<string, unknown>>()
+const outputJsonSchemas = new WeakMap<McpToolInput, Record<string, unknown>>()
+const emptyObjectSchema = { type: "object" }
+
+const unlistedToolHandler: McpTool["handler"] = async () => toolError("Listed MCP tools cannot be called directly.")
+const unlistedPromptGet: McpPrompt["get"] = async () => ({ messages: [] })
+const unlistedResourceRead: McpResource["read"] = async () => undefined
+const emptyResourceSentinel: readonly McpResource[] = [{ name: "", read: unlistedResourceRead }]
+
+let formsModule: Promise<typeof import("@vite-hub/forms")> | undefined
+
+function loadForms(): Promise<typeof import("@vite-hub/forms")> {
+  return formsModule ??= import("@vite-hub/forms")
+}
+
+function toolJsonSchema(schema: McpToolInput, direction: "input" | "output"): Record<string, unknown> {
+  const cache = direction === "input" ? inputJsonSchemas : outputJsonSchemas
+  const cached = cache.get(schema)
+  if (cached) return cached
+  const projected = { ...standardJsonSchema(schema, direction), type: "object" }
+  cache.set(schema, projected)
+  return projected
+}
+
 function securitySchemes(definition: McpToolDefinition, optional: boolean): McpSecurityScheme[] {
   const oauth2: McpSecurityScheme = { type: "oauth2", ...(definition.scopes?.length ? { scopes: definition.scopes } : {}) }
   return optional && definition.access === "public" ? [{ type: "noauth" }, oauth2] : [oauth2]
 }
 
-function listedTool(name: string, definition: McpToolDefinition, schemes: McpSecurityScheme[] | undefined): Omit<McpTool, "handler"> {
+function listedTool(name: string, definition: McpToolDefinition, schemes: McpSecurityScheme[] | undefined): McpTool {
   const meta = schemes ? { ...definition._meta, securitySchemes: schemes } : definition._meta
   return {
     name,
     ...(definition.title ? { title: definition.title } : {}),
     description: definition.description,
-    inputSchema: { ...(definition.input ? standardJsonSchema(definition.input, "input") : undefined), type: "object" },
-    ...(definition.output ? { outputSchema: { ...standardJsonSchema(definition.output, "output"), type: "object" } } : {}),
+    inputSchema: definition.input ? toolJsonSchema(definition.input, "input") : emptyObjectSchema,
+    ...(definition.output ? { outputSchema: toolJsonSchema(definition.output, "output") } : {}),
     ...(definition.annotations ? { annotations: definition.annotations } : {}),
     ...(meta ? { _meta: meta } : {}),
     ...(schemes ? { securitySchemes: schemes } : {}),
     ...(definition.scopes?.length ? { scopes: definition.scopes } : {}),
+    handler: unlistedToolHandler,
   }
+}
+
+interface CachedListedTool {
+  name: string
+  title: string | undefined
+  description: string
+  input: McpToolInput | undefined
+  output: McpToolInput | undefined
+  annotations: McpToolDefinition["annotations"]
+  _meta: McpToolDefinition["_meta"]
+  access: McpToolDefinition["access"]
+  scopes: McpToolDefinition["scopes"]
+  tool: McpTool
 }
 
 interface McpRequestScope {
@@ -152,13 +190,14 @@ interface McpRequestScope {
   context: () => Promise<McpToolContext>
   hooks: McpHooks<unknown> | undefined
   elicitationUnsupportedHost: string | undefined
-  refuse?: (tool: string, definition: McpToolDefinition) => McpToolResult | undefined
+  refuse?: (tool: string, definition: McpToolDefinition) => (() => McpToolResult) | undefined
 }
 
 function elicitFor(name: string, call: McpToolCallContext, unsupportedHost: string | undefined): McpToolHandlerContext["elicit"] {
   return async (form, { message }) => {
     if (unsupportedHost && !call.anyInstance) throw mcpErrorDiagnostics.MCP_ELICITATION_HOST_UNSUPPORTED({ host: unsupportedHost, tool: name })
     if (!call.canElicit) throw mcpErrorDiagnostics.MCP_ELICITATION_CLIENT_UNSUPPORTED({ tool: name })
+    const { readElicitation, toElicitation } = await loadForms()
     return await readElicitation(form, await call.elicit(toElicitation(form, { message })))
   }
 }
@@ -186,29 +225,38 @@ async function runTool(name: string, definition: McpToolDefinition, input: unkno
   }
 }
 
-function toMcpTool(listed: Omit<McpTool, "handler">, definition: McpToolDefinition, scope: McpRequestScope): McpTool {
-  const { name } = listed
+function toCallableTool(name: string, definition: McpToolDefinition, scope: McpRequestScope): McpTool {
+  const base = {
+    name,
+    description: definition.description,
+    inputSchema: emptyObjectSchema,
+    ...(definition.scopes?.length ? { scopes: definition.scopes } : {}),
+  }
   const refused = scope.refuse?.(name, definition)
-  if (refused) return { ...listed, handler: async () => refused }
-  let input: unknown
+  if (refused) return { ...base, handler: async () => refused() }
+  let validatedInput: unknown
   let validationFailure: { error: unknown } | undefined
+  const inputSchema = definition.input
   return {
-    ...listed,
-    async validate(arguments_) {
-      input = arguments_
-      try {
-        if (definition.input) {
-          const result = await definition.input["~standard"].validate(arguments_)
-          if (result.issues) return issuesText(name, result.issues)
-          input = result.value
+    ...base,
+    ...(inputSchema
+      ? {
+          async validate(arguments_) {
+            validatedInput = arguments_
+            try {
+              const result = await inputSchema["~standard"].validate(arguments_)
+              if (result.issues) return issuesText(name, result.issues)
+              validatedInput = result.value
+            }
+            catch (error) {
+              validationFailure = { error }
+            }
+          },
         }
-      }
-      catch (error) {
-        validationFailure = { error }
-      }
-    },
-    async handler(_input, toolCall) {
+      : {}),
+    async handler(rawInput, toolCall) {
       if (validationFailure) return failure(name, validationFailure.error)
+      const input = inputSchema ? validatedInput : rawInput
       const call = await runTool(name, definition, input, scope, toolCall)
       if (toolCall.inputRequired()) return call.result
       if (scope.hooks?.onToolCall) {
@@ -293,18 +341,24 @@ function toMcpPrompt(listed: Omit<McpPrompt, "get">, definition: McpPromptDefini
   }
 }
 
-function base64(bytes: Uint8Array): string {
-  let binary = ""
-  for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
-  return btoa(binary)
-}
-
 function toMcpResourceContents(uri: string, definition: McpResourceDefinition, value: McpResourceValue): McpResourceContents[] | undefined {
   if (value === undefined || value === null) return undefined
   const fields = { ...(definition.mimeType ? { mimeType: definition.mimeType } : {}), ...(definition._meta ? { _meta: definition._meta } : {}) }
   if (typeof value === "string") return [{ uri, ...fields, text: value }]
-  if (value instanceof Uint8Array) return [{ uri, ...fields, blob: base64(value) }]
+  if (value instanceof Uint8Array) return [{ uri, ...fields, blob: bytesToBase64(value) }]
   return value.contents
+}
+
+function listedResource(name: string, definition: McpResourceDefinition): McpResource {
+  return {
+    name,
+    ...(definition.title ? { title: definition.title } : {}),
+    ...(definition.description ? { description: definition.description } : {}),
+    ...(definition.mimeType ? { mimeType: definition.mimeType } : {}),
+    ...(definition._meta ? { _meta: definition._meta } : {}),
+    ...(definition.uri === undefined ? { uriTemplate: definition.uriTemplate } : { uri: definition.uri }),
+    read: unlistedResourceRead,
+  }
 }
 
 function toMcpResource(name: string, definition: McpResourceDefinition, scope: McpRequestScope): McpResource {
@@ -370,12 +424,12 @@ function signInResult(request: Request, route: string, text: string, scopes: rea
   return { content: [{ type: "text", text }], isError: true, _meta: { "mcp/www_authenticate": [scopeChallenge(request, route, text, scopes)] } }
 }
 
-function refusal(request: Request, route: string, caller: McpToolCaller | undefined, tool: string, definition: McpToolDefinition): McpToolResult | undefined {
+function refusal(request: Request, route: string, caller: McpToolCaller | undefined, tool: string, definition: McpToolDefinition): (() => McpToolResult) | undefined {
   if (definition.access === "public") return undefined
   const scopes = definition.scopes ?? []
-  if (!caller) return signInResult(request, route, `Sign in to call ${tool}. Ask the user to connect their account.`, scopes)
+  if (!caller) return () => signInResult(request, route, `Sign in to call ${tool}. Ask the user to connect their account.`, scopes)
   const missing = scopes.filter(entry => !caller.scopes.includes(entry))
-  if (missing.length) return signInResult(request, route, `Sign in again and approve ${missing.join(" ")} to call ${tool}. Ask the user to reconnect their account.`, scopes)
+  if (missing.length) return () => signInResult(request, route, `Sign in again and approve ${missing.join(" ")} to call ${tool}. Ask the user to reconnect their account.`, scopes)
   return undefined
 }
 
@@ -436,16 +490,72 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
   const name = info.name ?? options.name
   const serverInfo: McpServerInfo = { ...info, name, title: info.title ?? name, version: info.version ?? "1", ...(icons?.length ? { icons } : {}) }
   const instructions = options.instructions ?? defaultInstructions
-  const toolEntries = (definitions: Record<string, McpToolDefinition>) => Object.entries(definitions).map(([name, definition]) => ({ definition, listed: listedTool(name, definition, options.verify ? securitySchemes(definition, optional) : undefined) }))
-  const tools = toolEntries(options.tools)
-  const prompts = Object.entries(options.prompts ?? {}).map(([name, definition]) => ({ definition, listed: listedPrompt(name, definition) }))
-  const resources = Object.entries(options.resources ?? {}).map(([name, definition]) => ({ definition, name }))
-  const declaredScopes = [...new Set(tools.flatMap(tool => tool.definition.scopes ?? []))]
-  const perRequest = options.verify || options.hooks?.resolveTools || options.hooks?.resolveCaller
+  const listedCache = new WeakMap<McpToolDefinition, CachedListedTool>()
+  const cachedListedTool = (name: string, definition: McpToolDefinition): McpTool => {
+    const cached = listedCache.get(definition)
+    if (
+      cached
+      && cached.name === name
+      && cached.title === definition.title
+      && cached.description === definition.description
+      && cached.input === definition.input
+      && cached.output === definition.output
+      && cached.annotations === definition.annotations
+      && cached._meta === definition._meta
+      && cached.access === definition.access
+      && cached.scopes === definition.scopes
+      && Boolean(cached.tool.scopes) === Boolean(definition.scopes?.length)
+    ) {
+      const schemes = cached.tool.securitySchemes
+      if (schemes && definition._meta) return { ...cached.tool, _meta: { ...definition._meta, securitySchemes: schemes } }
+      return cached.tool
+    }
+    const tool = listedTool(name, definition, options.verify ? securitySchemes(definition, optional) : undefined)
+    listedCache.set(definition, {
+      name,
+      title: definition.title,
+      description: definition.description,
+      input: definition.input,
+      output: definition.output,
+      annotations: definition.annotations,
+      _meta: definition._meta,
+      access: definition.access,
+      scopes: definition.scopes,
+      tool,
+    })
+    return tool
+  }
+  const isPublic = (entry: { definition: { access?: "public" } }) => entry.definition.access === "public"
+  const staticTools = Object.entries(options.tools).map(([name, definition]) => ({ definition, name }))
+  const staticToolMap = new Map(staticTools.map(entry => [entry.name, entry.definition]))
+  const allPrompts = Object.entries(options.prompts ?? {}).map(([name, definition]) => ({ definition, listed: listedPrompt(name, definition) }))
+  const allPromptsMap = new Map(allPrompts.map(entry => [entry.listed.name, entry]))
+  const allListedPrompts: readonly McpPrompt[] = allPrompts.map(entry => ({ ...entry.listed, get: unlistedPromptGet }))
+  const allResources = Object.entries(options.resources ?? {}).map(([name, definition]) => ({ definition, name }))
+  const fixedResources = new Map<string, Array<typeof allResources[number]>>()
+  const templateResources: Array<typeof allResources[number]> = []
+  const allListedResources: McpResource[] = []
+  let hasDynamicResourceList = false
+  for (const entry of allResources) {
+    if (entry.definition.uri !== undefined) {
+      const bucket = fixedResources.get(entry.definition.uri)
+      if (bucket) bucket.push(entry)
+      else fixedResources.set(entry.definition.uri, [entry])
+    }
+    else {
+      templateResources.push(entry)
+    }
+    if (entry.definition.list) hasDynamicResourceList = true
+    allListedResources.push(listedResource(entry.name, entry.definition))
+  }
+  const declaredScopes = [...new Set(staticTools.flatMap(tool => tool.definition.scopes ?? []))]
+  const hooks = options.hooks
+  const resolveTools = hooks?.resolveTools?.bind(hooks)
+  const onRequest = hooks?.onRequest?.bind(hooks)
+  const perRequest = options.verify || resolveTools || hooks?.resolveCaller
   const cache = options.cacheTtlMs ? { cacheScope: perRequest ? "private" as const : "public" as const, ttlMs: options.cacheTtlMs } : undefined
   const serve = async (event: H3Event, inProcess?: McpServeAs): Promise<Response> => {
     const request = event.req
-    const hooks = options.hooks
     let caller: McpToolCaller | undefined
     let anonymous = false
     if (inProcess) {
@@ -481,31 +591,110 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
       })(),
       ...(optional && !inProcess ? { refuse: (tool: string, definition: McpToolDefinition) => refusal(request, options.route, signedIn, tool, definition) } : {}),
     }
-    const visible = <T extends { definition: { access?: "public" } }>(entries: T[]) => anonymous || publicOnly ? entries.filter(entry => entry.definition.access === "public") : entries
-    const servedTools = (entries: typeof tools) => (inProcess || publicOnly ? visible(entries) : entries).map(tool => toMcpTool(tool.listed, tool.definition, scope))
-    const resolveTools = hooks?.resolveTools?.bind(hooks)
-    const requestTools: McpToolsResolver | ReturnType<typeof servedTools> = resolveTools
-      ? async (method) => {
-          try {
-            const { caller: resolved } = await scope.context()
-            return servedTools(toolEntries(await resolveTools({ caller: resolved, event, method, tools: options.tools })))
-          }
-          catch (error) {
-            throw isClientError(error) ? mcpArgumentsInvalid(error.message, error) : error
-          }
-        }
-      : servedTools(tools)
-    const onRequest = hooks?.onRequest?.bind(hooks)
+    const onlyPublic = anonymous || publicOnly
+    const filterPublicTools = publicOnly || Boolean(inProcess && anonymous)
     return serveMcp(request, {
       instructions,
       ...(options.allowedOrigins ? { allowedOrigins: options.allowedOrigins } : {}),
       ...(onRequest ? { observe: (observed: McpObservedRequest) => onRequest({ ...observed, event, caller: hooks?.resolveCaller ? resolved?.caller : caller }) } : {}),
       serverInfo: resolveServerInfo(serverInfo, request),
       ...(cache ? { cache } : {}),
-      tools: requestTools,
       ...(caller ? { principal: JSON.stringify([caller.user.id, caller.clientId]) } : {}),
-      prompts: visible(prompts).map(prompt => toMcpPrompt(prompt.listed, prompt.definition, scope)),
-      resources: visible(resources).map(({ name, definition }) => toMcpResource(name, definition, scope)),
+      tools: [],
+      resolveCatalog(rpc) {
+        const calledToolName = rpc.method === "tools/call" && typeof rpc.params.name === "string" ? rpc.params.name : undefined
+        const requestTools: McpToolsResolver = resolveTools
+          ? async (method) => {
+              try {
+                const { caller: resolved } = await scope.context()
+                const definitions = await resolveTools({ caller: resolved, event, method, tools: options.tools })
+                if (method === "tools/call" && calledToolName !== undefined) {
+                  if (!Object.hasOwn(definitions, calledToolName)) return []
+                  const definition = definitions[calledToolName]!
+                  if (filterPublicTools && definition.access !== "public") return []
+                  return [toCallableTool(calledToolName, definition, scope)]
+                }
+                const result: McpTool[] = []
+                for (const [name, definition] of Object.entries(definitions)) {
+                  if (filterPublicTools && definition.access !== "public") continue
+                  result.push(method === "tools/list" ? cachedListedTool(name, definition) : toCallableTool(name, definition, scope))
+                }
+                return result
+              }
+              catch (error) {
+                throw isClientError(error) ? mcpArgumentsInvalid(error.message, error) : error
+              }
+            }
+          : async (method) => {
+              if (method === "tools/call" && calledToolName !== undefined) {
+                const definition = staticToolMap.get(calledToolName)
+                if (!definition || (filterPublicTools && definition.access !== "public")) return []
+                return [toCallableTool(calledToolName, definition, scope)]
+              }
+              const selected = filterPublicTools ? staticTools.filter(isPublic) : staticTools
+              return method === "tools/list"
+                ? selected.map(({ name, definition }) => cachedListedTool(name, definition))
+                : selected.map(({ name, definition }) => toCallableTool(name, definition, scope))
+            }
+        let requestPrompts: readonly McpPrompt[] | undefined
+        if (allPrompts.length) {
+          if (rpc.method === "prompts/get") {
+            const promptName = typeof rpc.params.name === "string" ? rpc.params.name : undefined
+            const candidate = promptName !== undefined ? allPromptsMap.get(promptName) : undefined
+            const match = candidate && (!onlyPublic || candidate.definition.access === "public") ? candidate : undefined
+            if (match) {
+              requestPrompts = [toMcpPrompt(match.listed, match.definition, scope)]
+            }
+            else if (!onlyPublic || allPrompts.some(isPublic)) {
+              requestPrompts = [{ get: unlistedPromptGet, name: `${promptName ?? ""}\0` }]
+            }
+          }
+          else {
+            const listed = onlyPublic ? allListedPrompts.filter((_, index) => allPrompts[index]!.definition.access === "public") : allListedPrompts
+            if (listed.length) requestPrompts = listed
+          }
+        }
+        let requestResources: readonly McpResource[] | undefined
+        if (allResources.length) {
+          if (rpc.method === "resources/read") {
+            const uri = typeof rpc.params.uri === "string" ? rpc.params.uri : undefined
+            const fixedCandidates = uri !== undefined ? fixedResources.get(uri) : undefined
+            let match = fixedCandidates?.find(entry => !onlyPublic || entry.definition.access === "public")
+            if (!match && uri !== undefined) {
+              match = templateResources.find(entry => (!onlyPublic || entry.definition.access === "public") && matchMcpUriTemplate(entry.definition.uriTemplate!, uri) !== undefined)
+            }
+            if (match) {
+              requestResources = [toMcpResource(match.name, match.definition, scope)]
+            }
+            else if (!onlyPublic || allResources.some(isPublic)) {
+              requestResources = emptyResourceSentinel
+            }
+          }
+          else if (rpc.method === "resources/list") {
+            if (!onlyPublic && !hasDynamicResourceList) {
+              requestResources = allListedResources
+            }
+            else {
+              const listed: McpResource[] = []
+              for (let index = 0; index < allResources.length; index += 1) {
+                const entry = allResources[index]!
+                if (onlyPublic && entry.definition.access !== "public") continue
+                listed.push(entry.definition.list ? toMcpResource(entry.name, entry.definition, scope) : allListedResources[index]!)
+              }
+              if (listed.length) requestResources = listed
+            }
+          }
+          else {
+            const listed = onlyPublic ? allListedResources.filter((_, index) => allResources[index]!.definition.access === "public") : allListedResources
+            if (listed.length) requestResources = listed
+          }
+        }
+        return {
+          tools: requestTools,
+          ...(requestPrompts ? { prompts: requestPrompts } : {}),
+          ...(requestResources ? { resources: requestResources } : {}),
+        }
+      },
       ...(hooks?.skills ? { skills: hooks.skills } : {}),
       ...(caller && !optional && !inProcess ? { scopes: caller.scopes, challenge: async (missing: readonly string[]) => scopeChallenge(request, options.route, `Sign in again and approve ${missing.join(" ")}.`, missing) } : {}),
     })

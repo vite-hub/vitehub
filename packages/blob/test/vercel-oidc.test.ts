@@ -1,10 +1,10 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterEach, expect, it, vi } from "vitest"
 
 import { createDriver } from "@vite-hub/blob/drivers/vercel"
+import { tempRoot } from "./support/temp-root.ts"
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -31,7 +31,7 @@ it("authenticates the published Vercel driver with OIDC without a read-write tok
 
 it("reads the OIDC token of a Vercel Daemon from VERCEL_OIDC_TOKEN_FILE for each call", async () => {
   const payload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url")
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-blob-oidc-"))
+  const directory = await tempRoot("vitehub-blob-oidc-")
   const tokenFile = join(directory, "token")
   await writeFile(tokenFile, `e30.${payload}.first\n`)
   vi.stubEnv("VERCEL_OIDC_TOKEN", undefined)
@@ -47,5 +47,4 @@ it("reads the OIDC token of a Vercel Daemon from VERCEL_OIDC_TOKEN_FILE for each
   await driver.list({})
 
   expect(fetchImpl.mock.calls.map(call => new Headers(call[1]?.headers).get("authorization"))).toEqual([`Bearer e30.${payload}.first`, `Bearer e30.${payload}.second`])
-  await rm(directory, { force: true, recursive: true })
 })

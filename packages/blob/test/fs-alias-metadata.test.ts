@@ -1,23 +1,11 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { describe, expect, it } from "vitest"
 
-import { afterEach, describe, expect, it } from "vitest"
-
-import { createDriver } from "../src/drivers/fs.ts"
 import { generationSidecars } from "./fs-sidecars.ts"
-
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
+import { fsDriver } from "./support/storage.ts"
 
 describe("fs Blob path aliases", () => {
   it.each(["./notes/hello.txt", "notes//hello.txt", "drafts/../notes/hello.txt"])("shares metadata for %s and its canonical path", async (alias) => {
-    const base = await mkdtemp(join(tmpdir(), "vitehub-blob-alias-"))
-    tempDirs.push(base)
-    const driver = createDriver({ base, driver: "fs" })
+    const { base, driver } = await fsDriver("vitehub-blob-alias-")
     const metadata = { contentType: "text/markdown", metadata: { owner: "docs" } }
 
     await driver.put(alias, "hello", metadata)

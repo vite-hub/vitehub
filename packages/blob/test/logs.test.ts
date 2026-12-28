@@ -1,13 +1,12 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 
 import { setEvlogBridge } from "@vite-hub/internal/runtime/request-log"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { createDriver } from "../src/drivers/fs.ts"
+import type { createDriver } from "../src/drivers/fs.ts"
 import { sidecarFolder } from "./fs-sidecars.ts"
-import { createBlobStorage } from "../src/storage.ts"
+import { fsStorage } from "./support/storage.ts"
 
 import type { BlobStorage } from "../src/types.ts"
 
@@ -41,25 +40,22 @@ describe("Blob failures in logs", () => {
   const options = { cacheControl: "public, max-age=300", transform: { key: "public-v1", run } }
 
   beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "vitehub-blob-logs-"))
-    driver = createDriver({ driver: "fs", base: directory })
-    storage = createBlobStorage(driver, "photos")
+    ;({ base: directory, driver, storage } = await fsStorage("vitehub-blob-logs-", {}, "photos"))
     await storage.put(pathname, "photo", { contentType: "text/plain" })
   })
 
-  afterEach(async () => {
+  afterEach(() => {
     setEvlogBridge(undefined)
     vi.restoreAllMocks()
-    await rm(directory, { recursive: true, force: true })
   })
 
   it("puts a transform cache read failure on the request's wide event, without the pathname", async () => {
     setEvlogBridge(evlogStub())
     const console = vi.spyOn(globalThis.console, "error").mockImplementation(() => {})
-    const get = driver.get.bind(driver)
-    vi.spyOn(driver, "get").mockImplementation(async (path) => {
+    const getStream = driver.getStream!.bind(driver)
+    vi.spyOn(driver, "getStream").mockImplementation(async (path, streamOptions) => {
       if (path.startsWith("_vitehub/derived/")) throw leakyError("ECONNRESET")
-      return get(path)
+      return getStream(path, streamOptions)
     })
     const log = { set: vi.fn(), warn: vi.fn(), error: vi.fn() }
     const request = Object.assign(new Request(`https://photos.example/${pathname}`), { context: { log } })

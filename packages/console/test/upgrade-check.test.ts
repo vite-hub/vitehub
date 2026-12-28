@@ -9,9 +9,11 @@ import { drizzle } from "drizzle-orm/node-sqlite"
 import { migrate } from "drizzle-orm/node-sqlite/migrator"
 import { afterAll, beforeAll, expect, it } from "vitest"
 
+import { consoleMigrationsFolder } from "./support/database.ts"
+
 const root = mkdtempSync(resolve(tmpdir(), "console-upgrade-check-"))
 const command = resolve(root, "upgrade-check.mjs")
-const migrations = resolve(import.meta.dirname, "../server/databases/default/migrations")
+const migrations = consoleMigrationsFolder
 const sections = "20261212120000_member_app_sections"
 const perUser = "20261212180000_mcp_client_per_user"
 const signing = "20261111144000_sign_project_calls"

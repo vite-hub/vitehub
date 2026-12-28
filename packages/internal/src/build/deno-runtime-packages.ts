@@ -11,10 +11,10 @@ import type { Rolldown } from "vite"
 import type { ViteAlias } from "./bundle-options.ts"
 import { bundleEsmEntry } from "./rolldown.ts"
 import { publishProviderSourcesToDeploymentOutputs } from "./provider-output-sources.ts"
-import { copyRuntimePackageFiles } from "./runtime-package-files.ts"
+import { copyRuntimePackageFiles, runBounded } from "./runtime-package-files.ts"
 import { scanModule, walk } from "./scan-module.ts"
 import type { CallExpression, Expression, NewExpression, Node, ScannedModule } from "./scan-module.ts"
-import { internalErrorDiagnostics } from "../error-diagnostics.ts"
+import { buildDiagnostics } from "../build-diagnostics.ts"
 import { invariant, invariantError } from "../invariant.ts"
 import { isPlainObject } from "../object.ts"
 import { denoDeployRunnerSource } from "./deno-deploy-runner.injected.ts"
@@ -58,6 +58,7 @@ interface FinalizeDenoDeploymentOutputOptions {
   outputDir?: string
   preserveSymlinks?: boolean
   rootDir: string
+  serverDir?: string
   serverPackages: DenoServerPackages
 }
 
@@ -540,7 +541,7 @@ function runtimePackageResolutionPlugin(
 function recordRuntimePackageResolution(packageJsonPaths: Map<string, string>, name: string, packageJsonPath: string): void {
   const existing = packageJsonPaths.get(name)
   if (existing && existing !== packageJsonPath) {
-    throw internalErrorDiagnostics.INTERNAL_B0015({ message: `Deno output imports ${JSON.stringify(name)} from multiple package installations. Bundle one version before deployment.` })
+    throw buildDiagnostics.INTERNAL_B0015({ message: `Deno output imports ${JSON.stringify(name)} from multiple package installations. Bundle one version before deployment.` })
   }
   packageJsonPaths.set(name, packageJsonPath)
 }
@@ -627,26 +628,26 @@ interface RuntimePackageJson {
 
 function parseRuntimePackageJson(source: string): RuntimePackageJson {
   const value: unknown = JSON.parse(source)
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw internalErrorDiagnostics.INTERNAL_B0016({ message: "Expected package.json to contain an object." })
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw buildDiagnostics.INTERNAL_B0016({ message: "Expected package.json to contain an object." })
   // SAFETY: The preceding runtime validation proves the parsed value is a non-null, non-array object.
   const record = value as Record<string, unknown>
   const stringList = (key: string): string[] | undefined => {
     const property = record[key]
     if (property === undefined) return
     if (typeof property === "string") return [property]
-    if (!Array.isArray(property) || !property.every(item => typeof item === "string")) throw internalErrorDiagnostics.INTERNAL_B0017({ message: `Expected package.json ${key} to contain strings.` })
+    if (!Array.isArray(property) || !property.every(item => typeof item === "string")) throw buildDiagnostics.INTERNAL_B0017({ message: `Expected package.json ${key} to contain strings.` })
     return property
   }
   const stringRecord = (key: string): Record<string, string> | undefined => {
     const property = record[key]
     if (property === undefined) return
-    if (!property || typeof property !== "object" || Array.isArray(property) || !Object.values(property).every(item => typeof item === "string")) throw internalErrorDiagnostics.INTERNAL_B0018({ message: `Expected package.json ${key} to contain string values.` })
+    if (!property || typeof property !== "object" || Array.isArray(property) || !Object.values(property).every(item => typeof item === "string")) throw buildDiagnostics.INTERNAL_B0018({ message: `Expected package.json ${key} to contain string values.` })
     // SAFETY: The preceding validation proves every property value is a string.
     return property as Record<string, string>
   }
   const peerMeta = record.peerDependenciesMeta
-  if (peerMeta !== undefined && (!peerMeta || typeof peerMeta !== "object" || Array.isArray(peerMeta))) throw internalErrorDiagnostics.INTERNAL_B0019({ message: "Expected package.json peerDependenciesMeta to contain an object." })
-  if (record.name !== undefined && typeof record.name !== "string") throw internalErrorDiagnostics.INTERNAL_B0020({ message: "Expected package.json name to contain a string." })
+  if (peerMeta !== undefined && (!peerMeta || typeof peerMeta !== "object" || Array.isArray(peerMeta))) throw buildDiagnostics.INTERNAL_B0019({ message: "Expected package.json peerDependenciesMeta to contain an object." })
+  if (record.name !== undefined && typeof record.name !== "string") throw buildDiagnostics.INTERNAL_B0020({ message: "Expected package.json name to contain a string." })
   return {
     cpu: stringList("cpu"),
     dependencies: stringRecord("dependencies"),
@@ -661,57 +662,78 @@ function parseRuntimePackageJson(source: string): RuntimePackageJson {
   }
 }
 
-async function loadSemver() {
-  const [{ default: satisfies }, { default: validRange }] = await Promise.all([
-    import("semver/functions/satisfies.js"),
-    import("semver/ranges/valid.js"),
-  ])
-  return { satisfies, validRange }
-}
+let semverPromise: Promise<{ satisfies: (version: string, range: string) => boolean, validRange: (range: string) => string | null }> | undefined
+const loadSemver = () => semverPromise ??= Promise.all([
+  import("semver/functions/satisfies.js"),
+  import("semver/ranges/valid.js"),
+]).then(([{ default: satisfies }, { default: validRange }]) => ({ satisfies, validRange }))
 
 function normalizePeerRange(range: string, validRange: (range: string) => string | null): string | null {
   if (validRange(range)) return range
   if (range === "workspace:" || range === "workspace:*") return "*"
   const workspaceRange = range.startsWith("workspace:") ? range.slice("workspace:".length) : undefined
-  if (workspaceRange && validRange(workspaceRange)) return workspaceRange
-  return null
+  return workspaceRange && validRange(workspaceRange) ? workspaceRange : null
+}
+
+interface DenoCopyContext {
+  copyTasks: Map<string, string>
+  manifests: Map<string, RuntimePackageJson>
+  realpaths: Map<string, string>
+  stagedManifests: Map<string, string>
+}
+
+async function resolveRealpath(path: string, cache: Map<string, string>): Promise<string> {
+  const cached = cache.get(path)
+  if (cached) return cached
+  const resolved = await realpath(path)
+  cache.set(path, resolved)
+  return resolved
+}
+
+async function readCachedRuntimePackageJson(resolvedPath: string, cache: Map<string, RuntimePackageJson>): Promise<RuntimePackageJson> {
+  const cached = cache.get(resolvedPath)
+  if (cached) return cached
+  const manifest = parseRuntimePackageJson(await readFile(resolvedPath, "utf8"))
+  cache.set(resolvedPath, manifest)
+  return manifest
 }
 
 async function copyRuntimePackagesToNodeModules(options: { outputNodeModules: string, packages: RuntimePackage[], rootDir: string }): Promise<void> {
   const copied = new Set<string>()
-  const staged = new Set<string>()
-  const stagedTargets = new Set<string>()
   const ownedTargets = new Set<string>()
   const rootPackagePaths = new Map<string, { hoistedPeer: boolean, path: string, peerRanges: (string | null)[], version?: string }>()
+  const context: DenoCopyContext = { copyTasks: new Map(), manifests: new Map(), realpaths: new Map(), stagedManifests: new Map() }
   const resolver = createRequire(join(options.rootDir, "package.json"))
   const packages = options.packages.toSorted((a, b) => Number(Boolean(b.packageJsonPath)) - Number(Boolean(a.packageJsonPath)))
   for (const runtimePackage of packages) {
     if (!runtimePackage.packageJsonPath) continue
-    const packageJsonPath = await realpath(runtimePackage.packageJsonPath)
-    const packageJson = parseRuntimePackageJson(await readFile(packageJsonPath, "utf8"))
-    rootPackagePaths.set(runtimePackage.name, {
-      hoistedPeer: false,
-      path: packageJsonPath,
-      peerRanges: [],
-      version: packageJson.version,
-    })
+    const packageJsonPath = await resolveRealpath(runtimePackage.packageJsonPath, context.realpaths)
+    const packageJson = await readCachedRuntimePackageJson(packageJsonPath, context.manifests)
+    rootPackagePaths.set(runtimePackage.name, { hoistedPeer: false, path: packageJsonPath, peerRanges: [], version: packageJson.version })
   }
   for (const runtimePackage of packages) {
     const targetDir = join(options.outputNodeModules, ...runtimePackage.name.split("/"))
-    let selectedPackage = runtimePackage
-    if (!runtimePackage.packageJsonPath && stagedTargets.has(targetDir)) {
-      const stagedPackageJsonPath = await resolvePackageJson(
-        runtimePackage.name,
-        createRequire(join(options.outputNodeModules, "package.json")),
-        options.outputNodeModules,
-      )
-      if (stagedPackageJsonPath) selectedPackage = { ...runtimePackage, packageJsonPath: stagedPackageJsonPath }
-    }
-    await copyPackageToNodeModules(runtimePackage.name, resolver, options.rootDir, options.outputNodeModules, options.outputNodeModules, copied, staged, stagedTargets, ownedTargets, rootPackagePaths, selectedPackage)
+    const stagedPath = context.stagedManifests.get(targetDir)
+    const selectedPackage = !runtimePackage.packageJsonPath && stagedPath ? { ...runtimePackage, packageJsonPath: stagedPath } : runtimePackage
+    await copyPackageToNodeModules(runtimePackage.name, resolver, options.rootDir, options.outputNodeModules, options.outputNodeModules, copied, ownedTargets, rootPackagePaths, context, selectedPackage)
+  }
+  const byDepth = new Map<number, Array<[string, string]>>()
+  const marker = `${sep}node_modules${sep}`
+  for (const entry of context.copyTasks) {
+    const depth = entry[0].slice(options.outputNodeModules.length).split(marker).length - 1
+    const level = byDepth.get(depth) ?? []
+    level.push(entry)
+    byDepth.set(depth, level)
+  }
+  for (const depth of [...byDepth.keys()].sort((a, b) => a - b)) {
+    await runBounded(byDepth.get(depth)!, 8, async ([targetDir, packageDir]) => {
+      await rm(targetDir, { force: true, recursive: true })
+      await copyRuntimePackageFiles(packageDir, targetDir)
+    })
   }
 }
 
-async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, fromDir: string, outputNodeModules: string, rootOutputNodeModules: string, copied: Set<string>, staged: Set<string>, stagedTargets: Set<string>, ownedTargets: Set<string>, rootPackagePaths: Map<string, { hoistedPeer: boolean, path: string, peerRanges: (string | null)[], version?: string }>, options: RuntimePackage): Promise<void> {
+async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, fromDir: string, outputNodeModules: string, rootOutputNodeModules: string, copied: Set<string>, ownedTargets: Set<string>, rootPackagePaths: Map<string, { hoistedPeer: boolean, path: string, peerRanges: (string | null)[], version?: string }>, context: DenoCopyContext, options: RuntimePackage): Promise<void> {
   let packageJsonPath = options.packageJsonPath
   if (packageJsonPath) {
     try {
@@ -722,14 +744,15 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
       packageJsonPath = undefined
     }
   }
+  const targetDir = join(outputNodeModules, ...name.split("/"))
   packageJsonPath ??= await resolvePackageJson(name, resolver, fromDir)
-  packageJsonPath ??= await resolvePackageJson(name, createRequire(join(outputNodeModules, "package.json")), outputNodeModules)
+  packageJsonPath ??= context.stagedManifests.get(targetDir) ?? await resolvePackageJson(name, createRequire(join(outputNodeModules, "package.json")), outputNodeModules)
   if (!packageJsonPath) {
     if (options.optional) return
-    throw internalErrorDiagnostics.INTERNAL_B0021({ message: "Could not resolve package.json for " + name + "." })
+    throw buildDiagnostics.INTERNAL_B0021({ message: "Could not resolve package.json for " + name + "." })
   }
-  let resolvedPackageJsonPath = await realpath(packageJsonPath)
-  let packageJson = parseRuntimePackageJson(await readFile(resolvedPackageJsonPath, "utf8"))
+  let resolvedPackageJsonPath = await resolveRealpath(packageJsonPath, context.realpaths)
+  let packageJson = await readCachedRuntimePackageJson(resolvedPackageJsonPath, context.manifests)
   if (outputNodeModules === rootOutputNodeModules) {
     const { satisfies, validRange } = await loadSemver()
     const existingPath = rootPackagePaths.get(name)
@@ -738,9 +761,9 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
     if (existingPath && existingPath.path !== resolvedPackageJsonPath && (existingPath.hoistedPeer || options.hoistedPeer)) {
       if (existingPath.version && satisfiesPeerRanges(existingPath.version)) {
         resolvedPackageJsonPath = existingPath.path
-        packageJson = parseRuntimePackageJson(await readFile(resolvedPackageJsonPath, "utf8"))
+        packageJson = await readCachedRuntimePackageJson(resolvedPackageJsonPath, context.manifests)
       } else if (!existingPath.hoistedPeer || !packageJson.version || !satisfiesPeerRanges(packageJson.version)) {
-        throw internalErrorDiagnostics.INTERNAL_B0022({ message: `Conflicting runtime package installations for ${name}: ${existingPath.path} and ${resolvedPackageJsonPath}.` })
+        throw buildDiagnostics.INTERNAL_B0022({ message: `Conflicting runtime package installations for ${name}: ${existingPath.path} and ${resolvedPackageJsonPath}.` })
       }
     }
     rootPackagePaths.set(name, {
@@ -753,18 +776,24 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
   const packageDir = dirname(resolvedPackageJsonPath)
   const packageKey = name + "\0" + resolvedPackageJsonPath
   if (copied.has(packageKey)) return
-  const targetDir = join(outputNodeModules, ...name.split("/"))
   if (!options.ownsTarget && ownedTargets.has(targetDir)) return
   if (options.ownsTarget) ownedTargets.add(targetDir)
-  const stagedKey = packageKey + "\0" + targetDir
-  if (staged.has(stagedKey)) return
+  const previous = context.stagedManifests.get(targetDir)
+  if (previous === resolvedPackageJsonPath) return
+  if (previous) {
+    context.copyTasks.delete(targetDir)
+    for (const child of context.stagedManifests.keys()) {
+      if (!child.startsWith(targetDir + sep)) continue
+      context.copyTasks.delete(child)
+      context.stagedManifests.delete(child)
+      ownedTargets.delete(child)
+    }
+  }
   copied.add(packageKey)
   if (resolve(packageDir) !== resolve(targetDir)) {
-    await rm(targetDir, { force: true, recursive: true })
-    await copyRuntimePackageFiles(packageDir, targetDir)
+    context.copyTasks.set(targetDir, packageDir)
   }
-  staged.add(stagedKey)
-  stagedTargets.add(targetDir)
+  context.stagedManifests.set(targetDir, resolvedPackageJsonPath)
   const packageRequire = createRequire(resolvedPackageJsonPath)
   const optionalDependencyNames = new Set(Object.keys(packageJson.optionalDependencies || {}))
   const dependencyNames = new Set(
@@ -774,7 +803,7 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
     for (const dependencyName of Object.keys(packageJson.optionalDependencies || {})) {
       const dependencyPackageJsonPath = await resolvePackageJson(dependencyName, packageRequire, packageDir)
       if (!dependencyPackageJsonPath) continue
-      const dependencyPackageJson = parseRuntimePackageJson(await readFile(dependencyPackageJsonPath, "utf8"))
+      const dependencyPackageJson = await readCachedRuntimePackageJson(await resolveRealpath(dependencyPackageJsonPath, context.realpaths), context.manifests)
       if (supportsDenoRuntime(dependencyPackageJson)) dependencyNames.add(dependencyName)
     }
   }
@@ -784,7 +813,7 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
     const dependencyNodeModules = hoistOptionalDependency
       ? outputNodeModules
       : join(targetDir, "node_modules")
-    await copyPackageToNodeModules(dependencyName, packageRequire, packageDir, dependencyNodeModules, rootOutputNodeModules, copied, staged, stagedTargets, ownedTargets, rootPackagePaths, {
+    await copyPackageToNodeModules(dependencyName, packageRequire, packageDir, dependencyNodeModules, rootOutputNodeModules, copied, ownedTargets, rootPackagePaths, context, {
       hoistOptionalDependencies: hoistOptionalDependency,
       includeOptionalDependencies: options.includeOptionalDependencies,
       includePeerDependencies: options.includePeerDependencies,
@@ -796,7 +825,7 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
   if (options.includePeerDependencies) {
     for (const dependencyName of Object.keys(packageJson.peerDependencies || {})) {
       if (packageJson.peerDependenciesMeta?.[dependencyName]?.optional) continue
-      await copyPackageToNodeModules(dependencyName, packageRequire, packageDir, rootOutputNodeModules, rootOutputNodeModules, copied, staged, stagedTargets, ownedTargets, rootPackagePaths, {
+      await copyPackageToNodeModules(dependencyName, packageRequire, packageDir, rootOutputNodeModules, rootOutputNodeModules, copied, ownedTargets, rootPackagePaths, context, {
         hoistedPeer: true,
         includeOptionalDependencies: options.includeOptionalDependencies,
         includePeerDependencies: true,
@@ -831,7 +860,7 @@ export function assertSupportedRelocatedImports(source: string, outputName: stri
   for (const match of executableSource.matchAll(/new URL\(\s*(["'`])(\.[^"'`]*)\1\s*,\s*import\.meta\.url\s*\)/g)) {
     const specifier = cookImportSpecifier(match[2]!)
     if (allowedLocalImports.includes(specifier)) continue
-    throw internalErrorDiagnostics.INTERNAL_B0025({ message: `Deno ${outputName} contains an unsupported computed local import ${JSON.stringify(specifier)}. Use a static import so ViteHub can bundle its dependency.` })
+    throw buildDiagnostics.INTERNAL_B0025({ message: `Deno ${outputName} contains an unsupported computed local import ${JSON.stringify(specifier)}. Use a static import so ViteHub can bundle its dependency.` })
   }
   let remaining = executableSource
     .replaceAll(/import\s*\(\s*new URL\(\s*(["'`])([^"'`]+)\1\s*,\s*import\.meta\.url\s*\)\.href\s*\)/g, (expression, _quote: string, rawSpecifier: string) => allowedLocalImports.includes(cookImportSpecifier(rawSpecifier)) ? "" : expression)
@@ -840,14 +869,14 @@ export function assertSupportedRelocatedImports(source: string, outputName: stri
   }
   for (const match of remaining.matchAll(/\bimport\s*\(/g)) {
     if (isStandaloneCall(remaining, match.index!)) {
-      throw internalErrorDiagnostics.INTERNAL_B0026({ message: `Deno ${outputName} contains an unsupported computed import. Use a static import so ViteHub can bundle its dependency.` })
+      throw buildDiagnostics.INTERNAL_B0026({ message: `Deno ${outputName} contains an unsupported computed import. Use a static import so ViteHub can bundle its dependency.` })
     }
   }
   const requireNames = ["__require", "require", ...createRequireAliases].map(escapeRegExp).join("|")
   const computedRequire = new RegExp(String.raw`\b(?:` + requireNames + String.raw`)(?:\s*\.\s*resolve)?\s*(?:\?\.)?\s*\(\s*(?=[^)\s])(?!["'\x60])`, "g")
   for (const match of remaining.matchAll(computedRequire)) {
     if (isStandaloneCall(remaining, match.index!)) {
-      throw internalErrorDiagnostics.INTERNAL_B0027({ message: `Deno ${outputName} contains an unsupported computed require. Use a static import so ViteHub can bundle its dependency.` })
+      throw buildDiagnostics.INTERNAL_B0027({ message: `Deno ${outputName} contains an unsupported computed require. Use a static import so ViteHub can bundle its dependency.` })
     }
   }
 }
@@ -890,6 +919,9 @@ export async function finalizeDenoDeploymentOutput(
   options: FinalizeDenoDeploymentOutputOptions,
 ): Promise<void> {
   const outputDir = resolve(options.rootDir, options.outputDir ?? ".output")
+  const expected = join(outputDir, "server")
+  if (options.serverDir && resolve(options.serverDir) !== expected)
+    throw buildDiagnostics.INTERNAL_DENO_SERVER_DIR_UNSUPPORTED({ expected, serverDir: resolve(options.serverDir) })
   const releaseLock = await acquireDenoDeploymentLock(outputDir)
   try {
     await recoverInterruptedDenoDeploymentOutput(outputDir)
@@ -952,7 +984,7 @@ export async function acquireDenoDeploymentLock(outputDir: string): Promise<() =
           else throw signalError
         }
       }
-      if (ownerAlive) throw internalErrorDiagnostics.INTERNAL_B0028({ message: `Deno deployment output ${JSON.stringify(outputDir)} is already being finalized by process ${owner}.` })
+      if (ownerAlive) throw buildDiagnostics.INTERNAL_B0028({ message: `Deno deployment output ${JSON.stringify(outputDir)} is already being finalized by process ${owner}.` })
 
       const claimedLockPath = `${lockPath}.orphan.${process.pid}.${randomUUID()}`
       try {
@@ -973,7 +1005,7 @@ export async function acquireDenoDeploymentLock(outputDir: string): Promise<() =
       await rm(claimedLockPath, { force: true, recursive: true })
     }
   }
-  throw internalErrorDiagnostics.INTERNAL_B0029({ message: `Could not acquire the Deno deployment output lock for ${JSON.stringify(outputDir)}.` })
+  throw buildDiagnostics.INTERNAL_B0029({ message: `Could not acquire the Deno deployment output lock for ${JSON.stringify(outputDir)}.` })
 }
 
 async function recoverInterruptedDenoDeploymentOutput(outputDir: string): Promise<void> {
@@ -1099,11 +1131,11 @@ async function finalizeStagedDenoDeploymentOutput(
       )
       if (!hasTopLevelRelocatableDynamicImport(applicationBundle, "./schedule/deno-cron.mjs")
         && !hasRelocatableStaticImport(applicationBundle, "./schedule/deno-cron.mjs")) {
-        throw internalErrorDiagnostics.INTERNAL_B0031({ message: 'Deno Schedule output requires the project-root "main.ts" application entrypoint to import "./schedule/deno-cron.mjs".' })
+        throw buildDiagnostics.INTERNAL_B0031({ message: 'Deno Schedule output requires the project-root "main.ts" application entrypoint to import "./schedule/deno-cron.mjs".' })
       }
       if (!hasTopLevelRelocatableDynamicImport(applicationBundle, "./server/index.mjs")
         && !hasRelocatableStaticImport(applicationBundle, "./server/index.mjs")) {
-        throw internalErrorDiagnostics.INTERNAL_B0032({ message: 'Deno Schedule output requires the project-root "main.ts" application entrypoint to import "./server/index.mjs".' })
+        throw buildDiagnostics.INTERNAL_B0032({ message: 'Deno Schedule output requires the project-root "main.ts" application entrypoint to import "./server/index.mjs".' })
       }
       await rename(temporaryApplicationOutput, applicationOutput)
       await rename(temporaryScheduleOutput, scheduleOutput)

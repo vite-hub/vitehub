@@ -1,4 +1,4 @@
-import { docsManifestPages, docsPanelOf, docsPanelPages, isDocsPath, isDocsWorkspaceLayout } from "./navigation.ts"
+import { docsManifestPages, docsPageNavigation, isDocsPath, isDocsWorkspaceLayout } from "./navigation.ts"
 
 import type { DocsDocument } from "./markdown.ts"
 import type { DocsPageFrontmatter } from "./schema.ts"
@@ -24,9 +24,7 @@ export interface DocsPageResponse {
 
 /** Previous and next follow the sidebar order of the page's section, or of its panel for a page inside one. */
 export function docsPageResponse(manifest: DocsManifest, found: { page: DocsPage, section: DocsSection | null }, document: DocsDocument, credits: DocsDocument | null = null): DocsPageResponse {
-  const section = found.section
-  const pages = section ? docsPanelPages(section, docsPanelOf(section, found.page)).filter(page => page.navigation) : []
-  const index = pages.findIndex(page => page.path === found.page.path)
+  const { pages, index } = docsPageNavigation(found)
   const link = (page: DocsPage | undefined): DocsPageLink | null => page ? { path: page.path, title: page.title, description: page.description } : null
   return {
     page: found.page,

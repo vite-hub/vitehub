@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
+import { writeFiles } from "./support/fs.ts";
 import { tempRoot } from "./support/temp-root.ts";
 import { listCommandFiles } from "../src/internal/file-listing.ts";
 
@@ -17,12 +17,13 @@ function listingFailure(result: { stderr: string }) {
 
 describe("command-backed Sandbox file listing", () => {
   it("owns recursive traversal, entry types, ordering, and literal paths", async () => {
-    const root = await tempRoot("vitehub-listing-", tmpdir());
+    const root = await tempRoot("vitehub-listing-");
     const directory = join(root, "with 'quote");
     const file = join(directory, "with\ttab\nand newline");
-    await mkdir(join(directory, "nested"), { recursive: true });
-    await writeFile(file, "payload");
-    await writeFile(join(directory, "nested", "child"), "child");
+    await writeFiles(directory, {
+      "with\ttab\nand newline": "payload",
+      "nested/child": "child",
+    });
     await symlink(file, join(directory, "link"));
     const run = async (options: { abortSignal?: AbortSignal; command: string }) => {
       const result = await execFileAsync("sh", ["-c", options.command], { signal: options.abortSignal });
@@ -60,5 +61,81 @@ describe("command-backed Sandbox file listing", () => {
       { path: "/workspace" },
       listingFailure,
     )).rejects.toThrow("invalid file entry");
+  });
+
+  it("prunes excluded nested, relative, space, symlink, and wildcard-named paths in one find command", async () => {
+    const root = await tempRoot("vitehub-listing-prune-");
+    await writeFiles(root, {
+      ".git/objects/pack": "pack",
+      "node_modules/pkg/index.js": "export {}",
+      "dir [1]/secret.txt": "secret",
+      "dir 1": "keep-literal",
+      "dir with space/nested/skip/deep.txt": "deep",
+      "dir with space/nested/keep.txt": "keep",
+      "a*b/hidden.txt": "hidden",
+      "axb/visible.txt": "visible",
+    });
+    await symlink(join(root, ".git"), join(root, "link-to-git"));
+
+    let calls = 0;
+    const run = async (options: { abortSignal?: AbortSignal; command: string; workingDirectory?: string }) => {
+      calls++;
+      const result = await execFileAsync("sh", ["-c", options.command], {
+        cwd: options.workingDirectory,
+        signal: options.abortSignal,
+      });
+      return { ...result, exitCode: 0 };
+    };
+
+    const listed = await listCommandFiles(run, {
+      exclude: [
+        join(root, ".git"),
+        `${join(root, "node_modules")}/`,
+        join(root, "dir [1]"),
+        join(root, "dir with space/nested/skip"),
+        join(root, "a*b"),
+      ],
+      path: root,
+      recursive: true,
+    }, listingFailure);
+
+    expect(calls).toBe(1);
+    const paths = listed.map(entry => entry.path);
+    expect(paths).toContain(join(root, "dir 1"));
+    expect(paths).toContain(join(root, "dir with space/nested/keep.txt"));
+    expect(paths).toContain(join(root, "axb/visible.txt"));
+    expect(paths).toContain(join(root, "link-to-git"));
+    expect(paths.some(path => path.includes(".git"))).toBe(false);
+    expect(paths.some(path => path.includes("node_modules"))).toBe(false);
+    expect(paths.some(path => path.includes("dir [1]"))).toBe(false);
+    expect(paths.some(path => path.includes("nested/skip"))).toBe(false);
+    expect(paths.some(path => path.includes("a*b"))).toBe(false);
+
+    calls = 0;
+    const relativeRun = async (options: { abortSignal?: AbortSignal; command: string }) => {
+      calls++;
+      const result = await execFileAsync("sh", ["-c", options.command], {
+        cwd: root,
+        signal: options.abortSignal,
+      });
+      return { ...result, exitCode: 0 };
+    };
+    const relative = await listCommandFiles(relativeRun, {
+      exclude: [".git", "node_modules", "dir [1]", "a*b", "dir with space/nested/skip"],
+      path: ".",
+      recursive: true,
+    }, listingFailure);
+    expect(calls).toBe(1);
+    expect(relative.map(entry => entry.path)).toContain("./dir 1");
+    expect(relative.map(entry => entry.path)).toContain("./axb/visible.txt");
+    expect(relative.map(entry => entry.path).some(path => path.includes(".git") || path.includes("node_modules") || path.includes("dir [1]") || path.includes("a*b"))).toBe(false);
+
+    calls = 0;
+    await expect(listCommandFiles(run, {
+      exclude: ["/"],
+      path: root,
+      recursive: true,
+    }, listingFailure)).resolves.toEqual([]);
+    expect(calls).toBe(0);
   });
 });

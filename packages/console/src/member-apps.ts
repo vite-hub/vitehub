@@ -65,7 +65,8 @@ export function memberPolicyFor(roles: readonly string[], row: MemberAppRow | nu
 /** The section limits of the apps in `projectIds`, each list without repeats. `null` when no app in the list has limits. */
 export function projectSectionsIn(sections: Readonly<ConsoleProjectSections> | null | undefined, projectIds: readonly string[] | null): ConsoleProjectSections | null {
   if (!sections || !projectIds) return null
-  const kept = Object.entries(sections).filter(([id]) => projectIds.includes(id)).map<[string, string[]]>(([id, list]) => [id, [...new Set(list)]])
+  const allowed = new Set(projectIds)
+  const kept = Object.entries(sections).filter(([id]) => allowed.has(id)).map<[string, string[]]>(([id, list]) => [id, [...new Set(list)]])
   return kept.length ? Object.fromEntries(kept) : null
 }
 
@@ -88,7 +89,8 @@ export function memberSectionMode(policy: { readOnly?: boolean, projectSections?
 /** The apps that both lists allow. `null` in a list is every app. */
 export function bothProjectLists(first: readonly string[] | null, second: readonly string[] | null): string[] | null {
   if (!first || !second) return first ? [...first] : second ? [...second] : null
-  return first.filter(id => second.includes(id))
+  const allowed = new Set(second)
+  return first.filter(id => allowed.has(id))
 }
 
 /** The columns of the member row that {@link memberPolicyFor} reads, for a query that joins `console_member_apps`. */

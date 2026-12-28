@@ -25,7 +25,7 @@ export interface ConsoleProjectBuild {
 }
 
 /** The names that the Console shows for the host and the framework of a build. */
-export const consoleHostLabels = { cloudflare: "Cloudflare", deno: "Deno", netlify: "Netlify", node: "Node", vercel: "Vercel" } as const
+export const consoleHostLabels = { "aws-lambda": "AWS Lambda", cloudflare: "Cloudflare", deno: "Deno", netlify: "Netlify", node: "Node", vercel: "Vercel" } as const
 export const consoleFrameworkLabels = { nitro: "Nitro", nuxt: "Nuxt" } as const
 export type ConsoleProjectHostName = keyof typeof consoleHostLabels
 export type ConsoleProjectFrameworkName = keyof typeof consoleFrameworkLabels

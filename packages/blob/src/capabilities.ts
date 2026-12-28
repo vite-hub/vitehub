@@ -118,6 +118,6 @@ export const s3Capabilities: BlobCapabilities = filesSdkCapabilities("s3", true)
 
 export const minioCapabilities: BlobCapabilities = filesSdkCapabilities("minio", false)
 
-export const gcsCapabilities: BlobCapabilities = filesSdkCapabilities("gcs", false)
+export const gcsCapabilities: BlobCapabilities = filesSdkCapabilities("gcs", true)
 
-export const azureCapabilities: BlobCapabilities = filesSdkCapabilities("azure", false)
+export const azureCapabilities: BlobCapabilities = filesSdkCapabilities("azure", true)

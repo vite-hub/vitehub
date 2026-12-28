@@ -56,20 +56,23 @@ export function sameActionFailure(own: FailedActionOutput | undefined, base: Fai
 }
 
 const infrastructureFailurePatterns = [
-  /The runner has received a shutdown signal/,
-  /lost communication with the server/i,
-  /The hosted runner encountered an error/i,
-  /An error occurred while provisioning resources/i,
-  /ERR_PNPM_META_FETCH_FAIL/,
-  /ERR_PNPM_FETCH_(?:429|5\d\d)\b/,
-  /\bnpm (?:ERR!|error) code (?:ECONNRESET|ETIMEDOUT|EAI_AGAIN)\b/,
-  /getaddrinfo EAI_AGAIN/,
-  /fatal: unable to access 'https:\/\/github\.com\/[^']*': (?:The requested URL returned error: 5\d\d|Could not resolve host|Failed to connect)/,
-  /\bRPC failed; HTTP 5\d\d\b/,
-  /toomanyrequests: You have reached your pull rate limit/,
-  /net\/http: TLS handshake timeout/,
-  /^##\[error\]Error: Unexpected HTTP response: 5\d\d$/,
-];
+  [/received a shutdown/, /The runner has received a shutdown signal/],
+  [/communication with/, /lost communication with the server/i],
+  [/encountered an error/, /The hosted runner encountered an error/i],
+  [/provisioning resources/, /An error occurred while provisioning resources/i],
+  [/ERR_PNPM/, /ERR_PNPM_META_FETCH_FAIL/],
+  [/ERR_PNPM/, /ERR_PNPM_FETCH_(?:429|5\d\d)\b/],
+  [/ECONNRESET|ETIMEDOUT|EAI_AGAIN/, /\bnpm (?:ERR!|error) code (?:ECONNRESET|ETIMEDOUT|EAI_AGAIN)\b/],
+  [/EAI_AGAIN/, /getaddrinfo EAI_AGAIN/],
+  [/unable to access/, /fatal: unable to access 'https:\/\/github\.com\/[^']*': (?:The requested URL returned error: 5\d\d|Could not resolve host|Failed to connect)/],
+  [/RPC failed/, /\bRPC failed; HTTP 5\d\d\b/],
+  [/pull rate limit/, /toomanyrequests: You have reached your pull rate limit/],
+  [/TLS handshake/, /net\/http: TLS handshake timeout/],
+  [/Unexpected HTTP response/, /^##\[error\]Error: Unexpected HTTP response: 5\d\d$/],
+] as const;
+
+const candidateFragments = new Set(infrastructureFailurePatterns.map(([fragment]) => fragment.source));
+const candidatePattern = [String.raw`\x1b|\x9b`, ...candidateFragments, String.raw`##\[`].join("|");
 
 /** What a failed Actions job log shows. */
 export interface JobFailureFacts {
@@ -79,20 +82,42 @@ export interface JobFailureFacts {
   gate: boolean;
 }
 
-export function jobFailureFacts(log: string): JobFailureFacts {
-  const output = parseFailedActionOutput(log);
+export function parseJobFailure(log: string) {
   let infrastructure: string | undefined;
-  for (const raw of log.split("\n")) {
-    const line = strip(raw).trim();
-    if (infrastructureFailurePatterns.some(pattern => pattern.test(line))) {
-      infrastructure = line.replace(/^##\[error\]/, "").slice(0, 200);
-      break;
+  let stepStart: number | undefined;
+  let failureEnd: number | undefined;
+  const candidates = new RegExp(candidatePattern, "gi");
+  for (let match; (match = candidates.exec(log));) {
+    const start = log.lastIndexOf("\n", match.index) + 1;
+    const newline = log.indexOf("\n", match.index);
+    const end = newline < 0 ? log.length : newline;
+    candidates.lastIndex = end + 1;
+    const line = strip(log.slice(start, end)).trimEnd();
+    if (failureEnd === undefined) {
+      if (line.startsWith("##[group]Run ")) stepStart = start;
+      if (line.startsWith("##[error]Process completed with exit code")) failureEnd = end;
     }
+    const trimmed = line.trimStart();
+    if (infrastructure === undefined && infrastructureFailurePatterns.some(([, pattern]) => pattern.test(trimmed))) {
+      infrastructure = trimmed.replace(/^##\[error\]/, "").slice(0, 200);
+    }
+    if (failureEnd !== undefined && infrastructure) break;
   }
-  return {
+  const output = stepStart !== undefined && failureEnd !== undefined ? parseFailedActionOutput(log.slice(stepStart, failureEnd)) : undefined;
+  const facts: JobFailureFacts = {
     ...infrastructure ? { infrastructure } : {},
     gate: Boolean(output?.lines.size) && [...output!.lines].every(line => /^[\w.-]+: (?:failure|cancelled|timed_out|skipped)$/.test(line)),
   };
+  const result = { facts, output };
+  const copyLimit = Math.min(log.length / 2, 256 * 1024);
+  let characters = (output?.step.length ?? 0) + (facts.infrastructure?.length ?? 0);
+  if (output) {
+    for (const line of output.lines) {
+      characters += line.length;
+      if (characters >= copyLimit) return result;
+    }
+  }
+  return characters < copyLimit ? structuredClone(result) : result;
 }
 
 /**

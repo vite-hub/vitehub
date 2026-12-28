@@ -34,9 +34,23 @@ function typingDelays(from: string, to: string): number[] {
   return spy.mock.calls.map(([, delay]) => Number(delay)).filter(delay => delay > 0);
 }
 
+function glyphs(): Array<string | undefined> {
+  return [...label!.querySelectorAll<HTMLElement>("[data-motion-glyph]")].map(glyph => glyph.dataset.motionGlyph);
+}
+
 describe("morphText typing pace", () => {
   it("keeps the 55 ms step between letters of a short label", () => {
     expect(typingDelays("Go", "Go now")).toEqual([30, 85, 140, 195]);
+  });
+
+  it("types a Thai consonant with its marks as one letter", () => {
+    expect(typingDelays("Go", "Go ส่วนตัว")).toHaveLength(6);
+    expect(glyphs()).toEqual(["G", "o", " ", "ส่", "ว", "น", "ตั", "ว"]);
+  });
+
+  it("types an emoji joined with ZWJ as one letter", () => {
+    expect(typingDelays("Hi", "Hi 👨‍👩‍👧")).toHaveLength(2);
+    expect(glyphs()).toEqual(["H", "i", " ", "👨‍👩‍👧"]);
   });
 
   it("types a long label in at most 240 ms after the first letter", () => {

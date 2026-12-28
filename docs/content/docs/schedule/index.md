@@ -37,7 +37,7 @@ Run recurring server jobs with cron.
 
 ## Limits
 
-- Process Runtime defaults to one-minute polling and 30-day KV retention, keeping the latest repeating run per schedule and source. `list()` returns 1–100 items per page.
+- Process Runtime polls every minute. KV and Default Database [retention](/docs/schedule/configure#keep-run-history-for-a-limited-time) defaults to 30 days, keeping the latest repeating run. `list()` returns 1–100 items per page.
 - Started schedules require `@vite-hub/workflow`, run cron schedules in 6-hour windows, and are unsupported on Netlify and Deno.
 - Vercel requires `CRON_SECRET`; Hobby runs crons at most once a day. Retries wait inside one host invocation.
 

@@ -4,7 +4,7 @@ import { boolean, check, object, optional, parse, pipe, record, string, unknown 
 
 import { assertWorkspaceDigest, workspaceConflict, workspaceError } from "../../core/errors.ts"
 import { copyJsonFileMetadata } from "../../core/file-metadata.ts"
-import { contentToBytes, isExcludedWorkspacePath, normalizeSafeWorkspacePath, normalizeSafeWorkspacePattern, normalizeWorkspacePath, sha256 } from "../../core/path.ts"
+import { contentToBytes, createWorkspaceExclusionMatcher, normalizeSafeWorkspacePath, normalizeSafeWorkspacePattern, normalizeWorkspacePath, sha256 } from "../../core/path.ts"
 import { createWorkspaceGlobMatcher } from "../../core/glob.ts"
 import { workspaceStoreDiscard } from "../../storage/discard.ts"
 import { MemoryFS } from "../../storage/memory-fs.ts"
@@ -218,13 +218,14 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
     const normalizedPrefix = normalizeSafeWorkspacePath(prefix, { allowEmpty: true })
     const entries: WorkspaceEntry[] = []
 
+    const isExcluded = createWorkspaceExclusionMatcher(options.exclude)
     for (const [absolute, entry] of this.#fs!.entries) {
       if (absolute === dir || !absolute.startsWith(`${dir}/`)) continue
       const path = normalizeWorkspacePath(absolute.slice(`${dir}/`.length))
       const root = path.split("/")[0]?.toLowerCase()
       if (!path || root === ".git" || root === ".vitehub") continue
       if (matches && (entry.kind !== "file" || !matches(path))) continue
-      if (isExcludedWorkspacePath(path, options.exclude)) continue
+      if (isExcluded(path)) continue
       if (normalizedPrefix) {
         if (path === normalizedPrefix) continue
         if (!path.startsWith(`${normalizedPrefix}/`)) continue
@@ -311,8 +312,8 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
           for (const directory of directories) await this.#fs.promises.mkdir(this.#absolute(directory), { recursive: true })
           this.#staged = true
         }
-        for (const file of files) await this.#writeFile(file.path, file)
-        if (!files.length) await this.#writeFileMetadata()
+        for (const file of files) await this.#writeFile(file.path, file, false)
+        await this.#writeFileMetadata()
       }
       catch (error) {
         this.#fs = previous
@@ -430,13 +431,13 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
         if (remoteChanges.has(change.path) && takeRemote.has(change.path)) continue
         replayed++
         const file = local.get(change.path)
-        if (file) await this.#writeFile(change.path, file)
+        if (file) await this.#writeFile(change.path, file, false)
         else {
           this.#fs!.deleteTree(this.#absolute(change.path))
           this.#files.delete(change.path)
-          await this.#writeFileMetadata()
         }
       }
+      if (replayed > 0) await this.#writeFileMetadata()
       for (const [path, bytes] of previous.stagedMeta) {
         if (bytes.byteLength) await this.#fs!.promises.writeFile(path, bytes)
         else this.#fs!.deleteTree(path)
@@ -545,20 +546,24 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
     })
   }
 
-  async #writeFile(path: string, file: WorkspaceFile): Promise<void> {
+  async #writeFile(path: string, file: WorkspaceFile, flushMetadata = true): Promise<void> {
     file = { ...file, metadata: copyJsonFileMetadata(path, file.metadata) }
-    const existed = await this.#fs!.promises.stat(this.#absolute(path)).then(stat => stat.isFile()).catch(() => false)
     const content = contentToBytes(file.content)
-    const digest = await sha256(content)
-    await this.#fs!.promises.writeFile(this.#internalAbsolute(fileMetadataJournalPath), JSON.stringify({ path, existed, digest, metadata: { mediaType: file.mediaType, metadata: file.metadata } }))
+    if (flushMetadata) {
+      const existed = await this.#fs!.promises.stat(this.#absolute(path)).then(stat => stat.isFile()).catch(() => false)
+      const digest = await sha256(content)
+      await this.#fs!.promises.writeFile(this.#internalAbsolute(fileMetadataJournalPath), JSON.stringify({ path, existed, digest, metadata: { mediaType: file.mediaType, metadata: file.metadata } }))
+    }
     await this.#fs!.promises.writeFile(this.#absolute(path), content)
     this.#staged = true
     if (file.mediaType !== undefined || file.metadata !== undefined) {
       this.#files.set(path, { mediaType: file.mediaType, metadata: file.metadata })
     }
     else this.#files.delete(path)
-    await this.#writeFileMetadata()
-    this.#fs!.deleteTree(this.#internalAbsolute(fileMetadataJournalPath))
+    if (flushMetadata) {
+      await this.#writeFileMetadata()
+      this.#fs!.deleteTree(this.#internalAbsolute(fileMetadataJournalPath))
+    }
   }
 
   #absolute(path: string) {

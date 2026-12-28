@@ -1,12 +1,6 @@
-import { createHmac } from "node:crypto"
-import { resolve } from "node:path"
-
-import { createClient } from "@libsql/client"
 import { betterAuth } from "better-auth"
 import { drizzleAdapter } from "better-auth/adapters/drizzle"
 import { and, eq } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
-import { migrate } from "drizzle-orm/libsql/migrator"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 import * as authServer from "vite-hub/auth/server"
 import { SecretEnv } from "vite-hub/env"
@@ -20,13 +14,16 @@ import { consoleOrganization } from "../src/invitation-apps.ts"
 import { keepInvitationEmailPrivate } from "../src/invitation-privacy.ts"
 import { consoleMemberApps } from "../src/member-apps.ts"
 import { createConsoleProjectStore } from "../src/projects.ts"
+import { jsonPost, signedSessionCookie } from "./support/auth.ts"
+import { consoleExampleOrigin, consoleTestSecret, openConsoleDatabase } from "./support/database.ts"
 
+import type { drizzle } from "drizzle-orm/libsql"
 import type { ConsoleOperationIdentity } from "../server/console-operations/index.ts"
 
 const state = vi.hoisted(() => ({ db: undefined as unknown }))
 vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: state.db }) }))
 
-const origin = "https://console.example.com"
+const origin = consoleExampleOrigin
 const request = new Request(origin)
 const { account, invitation, member, organization, user } = authSqliteSchema
 const db = () => state.db as ReturnType<typeof drizzle>
@@ -62,21 +59,20 @@ function stubGitHubSignIn(enabled: boolean) {
 }
 
 beforeEach(async () => {
-  process.env.VITEHUB_CONSOLE_SECRET = "s".repeat(64)
-  const client = createClient({ url: ":memory:" })
-  state.db = drizzle({ client })
-  await migrate(db(), { migrationsFolder: resolve(import.meta.dirname, "../server/databases/default/migrations") })
+  process.env.VITEHUB_CONSOLE_SECRET = consoleTestSecret
+  const { db: opened } = await openConsoleDatabase({ foreignKeys: false })
+  state.db = opened
   const now = new Date()
   const email = (person: Person) => person === "passkey" ? "passkey@passkey.invalid" : `${person}@example.com`
-  await db().insert(user).values(people.map(id => ({ createdAt: now, email: email(id), emailVerified: true, id, name: id, updatedAt: now })))
-  await db().insert(organization).values([{ createdAt: now, id: "t1", name: "Acme", slug: "acme" }, { createdAt: now, id: "t2", name: "Beta", slug: "beta" }])
-  await db().insert(member).values([
+  await opened.insert(user).values(people.map(id => ({ createdAt: now, email: email(id), emailVerified: true, id, name: id, updatedAt: now })))
+  await opened.insert(organization).values([{ createdAt: now, id: "t1", name: "Acme", slug: "acme" }, { createdAt: now, id: "t2", name: "Beta", slug: "beta" }])
+  await opened.insert(member).values([
     { createdAt: now, id: "m-owner", organizationId: "t1", role: "owner", userId: "owner" },
     { createdAt: now, id: "m-admin", organizationId: "t1", role: "admin", userId: "admin" },
     { createdAt: now, id: "m-member", organizationId: "t1", role: "member", userId: "member" },
     { createdAt: now, id: "m-outsider", organizationId: "t2", role: "owner", userId: "outsider" },
   ])
-  await db().insert(account).values([
+  await opened.insert(account).values([
     { accountId: "583231", createdAt: now, id: "a1", providerId: "github", updatedAt: now, userId: "invitee" },
     { accountId: "9", createdAt: now, id: "a2", providerId: "github", updatedAt: now, userId: "passkey" },
   ])
@@ -90,11 +86,12 @@ afterEach(() => {
 function browserAs(person: Person) {
   const secret = "console-invitation-test-secret-1234567890"
   const auth = betterAuth({ baseURL: origin, secret, logger: { disabled: true }, database: drizzleAdapter(db(), { provider: "sqlite", schema: authSqliteSchema }), plugins: [consoleOrganization({ database: db }), keepInvitationEmailPrivate()] })
-  return async (path: string, body: Record<string, unknown>) => {
+  return async (path: string, body?: Record<string, unknown>) => {
     const session = await (await auth.$context).internalAdapter.createSession(person)
-    const signature = createHmac("sha256", secret).update(session.token).digest("base64")
-    const cookie = `__Secure-better-auth.session_token=${encodeURIComponent(`${session.token}.${signature}`)}`
-    return auth.handler(new Request(`${origin}/api/auth/organization/${path}`, { method: "POST", headers: { cookie, "content-type": "application/json", origin }, body: JSON.stringify(body) }))
+    const cookie = signedSessionCookie(session.token, secret, true)
+    return auth.handler(body
+      ? jsonPost(`${origin}/api/auth/organization/${path}`, body, { cookie, origin })
+      : new Request(`${origin}/api/auth/organization/${path}`, { headers: { cookie } }))
   }
 }
 
@@ -289,15 +286,9 @@ describe("the member and invitation operations", () => {
       const emailId = await invite("other@example.com")
       const [stored] = await db().select().from(invitation).where(eq(invitation.email, "invitee@example.com"))
       if (!stored) throw new Error("Missing GitHub invitation")
-      const secret = "console-invitation-test-secret-1234567890"
-      const auth = betterAuth({ baseURL: origin, secret, logger: { disabled: true }, database: drizzleAdapter(db(), { provider: "sqlite", schema: authSqliteSchema }), plugins: [consoleOrganization({ database: db }), keepInvitationEmailPrivate()] })
-      const session = await (await auth.$context).internalAdapter.createSession("owner")
-      const signature = createHmac("sha256", secret).update(session.token).digest("base64")
-      const headers = { cookie: `__Secure-better-auth.session_token=${encodeURIComponent(`${session.token}.${signature}`)}` }
+      const browser = browserAs("owner")
       const request = async (path: string, body?: Record<string, unknown>, status = 200) => {
-        const response = await auth.handler(new Request(`${origin}/api/auth/organization/${path}`, body
-          ? { method: "POST", headers: { ...headers, "content-type": "application/json", origin }, body: JSON.stringify(body) }
-          : { headers }))
+        const response = await browser(path, body)
         expect(response.status, path).toBe(status)
         const result: unknown = await response.json()
         expect(JSON.stringify(result)).not.toContain(stored.email)
@@ -416,7 +407,7 @@ describe("the member and invitation operations", () => {
 
   describe("app lists in invitations", () => {
     async function apps() {
-      const store = createConsoleProjectStore(db(), "s".repeat(64), "t1")
+      const store = createConsoleProjectStore(db(), consoleTestSecret, "t1")
       const docs = (await store.create({ createdBy: "owner", label: "Docs", url: "https://docs.example.com" }))!
       const shop = (await store.create({ createdBy: "owner", label: "Shop", url: "https://shop.example.com" }))!
       return { docs: docs.id, shop: shop.id }
@@ -489,7 +480,7 @@ describe("the member and invitation operations", () => {
     it("refuses a list for a role other than member, and an app of another team", async () => {
       const { docs } = await apps()
       expect(await refusal(run("invitations.create", { email: "new@example.com", projectIds: [docs], role: "admin" }, "owner"))).toMatchObject({ code: "CONSOLE_MEMBER_APPS_ROLE_INVALID", status: 400 })
-      const other = (await createConsoleProjectStore(db(), "s".repeat(64), "t2").create({ createdBy: "outsider", url: "https://elsewhere.example.com" }))!
+      const other = (await createConsoleProjectStore(db(), consoleTestSecret, "t2").create({ createdBy: "outsider", url: "https://elsewhere.example.com" }))!
       expect(await refusal(run("invitations.create", { email: "new@example.com", projectIds: [other.id] }, "owner"))).toMatchObject({ code: "CONSOLE_API_KEY_PROJECT_UNKNOWN", status: 400 })
       expect(await db().select().from(invitation)).toEqual([])
     })

@@ -1,6 +1,5 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { realpathSync } from "node:fs"
+import { access, mkdir, readFile, writeFile } from "node:fs/promises"
 import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -12,6 +11,7 @@ import { hubEnv } from "@vite-hub/env/vite"
 import type { NuxtVueImportContext } from "@vite-hub/internal/build/vite"
 
 import hubAuthNuxt from "../src/nuxt.ts"
+import { tempDir, tempDirSync, writeAuthSourceSync, writeFiles } from "./support/temp-dir.ts"
 
 function createNuxt() {
   type Hook = ((config: Record<string, unknown>) => Promise<void>) | ((context: NuxtVueImportContext) => Promise<void>) | (() => void)
@@ -111,17 +111,11 @@ describe("Auth Nuxt integration", () => {
   })
 
   function guardAccessPages(pages: Record<string, unknown>, routeRules: Record<string, Record<string, unknown>> = {}) {
-    const rootDir = mkdtempSync(join(tmpdir(), "vitehub-auth-nuxt-pages-"))
-    try {
-      mkdirSync(join(rootDir, "server"))
-      writeFileSync(join(rootDir, "server/auth.ts"), `import { defineAuth } from '@vite-hub/auth'\nexport default defineAuth({ access: { pages: ${JSON.stringify(pages)} } })\n`)
-      const nuxt = { options: { rootDir, routeRules: structuredClone(routeRules) } }
-      hubAuthNuxt({ env: false }, nuxt)
-      return nuxt.options.routeRules
-    }
-    finally {
-      rmSync(rootDir, { force: true, recursive: true })
-    }
+    const rootDir = tempDirSync("vitehub-auth-nuxt-pages-")
+    writeAuthSourceSync(rootDir, `export default defineAuth({ access: { pages: ${JSON.stringify(pages)} } })`)
+    const nuxt = { options: { rootDir, routeRules: structuredClone(routeRules) } }
+    hubAuthNuxt({ env: false }, nuxt)
+    return nuxt.options.routeRules
   }
 
   it("attaches the page guard to the pages of access.pages through appMiddleware route rules", () => {
@@ -150,18 +144,12 @@ describe("Auth Nuxt integration", () => {
   })
 
   function runModule(source: string) {
-    const rootDir = mkdtempSync(join(tmpdir(), "vitehub-auth-nuxt-pages-"))
-    try {
-      mkdirSync(join(rootDir, "server"))
-      writeFileSync(join(rootDir, "server/auth.ts"), `import { defineAuth } from '@vite-hub/auth'\n${source}\n`)
-      const nuxt: NonNullable<Parameters<typeof hubAuthNuxt>[1]> = { options: { rootDir, runtimeConfig: {} } }
-      hubAuthNuxt({ env: false, nitro: false }, nuxt)
-      hubAuthNuxt({ env: false, nitro: false }, nuxt)
-      return nuxt.options
-    }
-    finally {
-      rmSync(rootDir, { force: true, recursive: true })
-    }
+    const rootDir = tempDirSync("vitehub-auth-nuxt-pages-")
+    writeAuthSourceSync(rootDir, source)
+    const nuxt: NonNullable<Parameters<typeof hubAuthNuxt>[1]> = { options: { rootDir, runtimeConfig: {} } }
+    hubAuthNuxt({ env: false, nitro: false }, nuxt)
+    hubAuthNuxt({ env: false, nitro: false }, nuxt)
+    return nuxt.options
   }
 
   it("adds no server middleware to an app without access.pages, so a public page needs no Env", () => {
@@ -227,20 +215,14 @@ describe("Auth Nuxt integration", () => {
   }
 
   async function resolveInlineRouteRules(auth: string, routeRules: Record<string, Rule>, pages: InlinePage[]) {
-    const rootDir = mkdtempSync(join(tmpdir(), "vitehub-auth-nuxt-inline-"))
-    try {
-      mkdirSync(join(rootDir, "server"))
-      writeFileSync(join(rootDir, "server/auth.ts"), `import { defineAuth } from '@vite-hub/auth'\nexport default defineAuth(${auth})\n`)
-      const resolved: Array<(pages: unknown[]) => unknown> = []
-      const nuxt = { options: { rootDir, routeRules }, hook: (name: string, handler: (pages: unknown[]) => unknown) => { if (name === "pages:resolved") resolved.push(handler) } }
-      hubAuthNuxt({ env: false }, nuxt as never)
-      for (const handler of resolved) await handler(pages)
-      await mergeInlineRouteRules(pages, routeRules)
-      return middlewareOf(routeRules)
-    }
-    finally {
-      rmSync(rootDir, { force: true, recursive: true })
-    }
+    const rootDir = tempDirSync("vitehub-auth-nuxt-inline-")
+    writeAuthSourceSync(rootDir, `export default defineAuth(${auth})`)
+    const resolved: Array<(pages: unknown[]) => unknown> = []
+    const nuxt = { options: { rootDir, routeRules }, hook: (name: string, handler: (pages: unknown[]) => unknown) => { if (name === "pages:resolved") resolved.push(handler) } }
+    hubAuthNuxt({ env: false }, nuxt as never)
+    for (const handler of resolved) await handler(pages)
+    await mergeInlineRouteRules(pages, routeRules)
+    return middlewareOf(routeRules)
   }
 
   it.each([
@@ -355,22 +337,14 @@ describe("Auth Nuxt integration", () => {
   })
 
   async function registeredComponents(files: Record<string, string>, options: Parameters<typeof hubAuthNuxt>[0] = {}, existing: Array<Record<string, unknown>> = []) {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-auth-nuxt-components-"))
-    try {
-      for (const [path, contents] of Object.entries({ "server/auth.ts": "export default defineAuth({})\n", ...files })) {
-        await mkdir(join(root, path, ".."), { recursive: true })
-        await writeFile(join(root, path), contents)
-      }
-      const hooks = new Map<string, (components: Array<Record<string, unknown>>) => void>()
-      const nuxt = { hook: (name: string, handler: (components: Array<Record<string, unknown>>) => void) => hooks.set(name, handler), options: { rootDir: root } }
-      hubAuthNuxt({ env: false, importsFrom: "vite-hub/auth/vue", ...options }, nuxt as never)
-      const components = [...existing]
-      hooks.get("components:extend")?.(components)
-      return { components, hooks: [...hooks.keys()] }
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const root = await tempDir("vitehub-auth-nuxt-components-")
+    await writeFiles(root, { "server/auth.ts": "export default defineAuth({})\n", ...files })
+    const hooks = new Map<string, (components: Array<Record<string, unknown>>) => void>()
+    const nuxt = { hook: (name: string, handler: (components: Array<Record<string, unknown>>) => void) => hooks.set(name, handler), options: { rootDir: root } }
+    hubAuthNuxt({ env: false, importsFrom: "vite-hub/auth/vue", ...options }, nuxt as never)
+    const components = [...existing]
+    hooks.get("components:extend")?.(components)
+    return { components, hooks: [...hooks.keys()] }
   }
 
   it("registers no <AuthPermission> when the app has no abilities", async () => {
@@ -429,32 +403,27 @@ describe("Auth Nuxt integration", () => {
   })
 
   it("restarts Nuxt when app or layer abilities are added or removed", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-auth-nuxt-watch-"))
-    try {
-      const hooks = new Map<string, (event: string, path: string) => Promise<void>>()
-      const nuxt = {
-        callHook: vi.fn(async (_name: "restart") => {}),
-        hook: (name: string, handler: (event: string, path: string) => Promise<void>) => hooks.set(name, handler),
-        options: {
-          dev: true,
-          rootDir: root,
-          _layers: [{ cwd: join(root, "layers/base"), config: { rootDir: join(root, "layers/base") } }],
-        },
-      }
-      hubAuthNuxt({ env: false }, nuxt as never)
-      expect(Reflect.get(nuxt.options, "watch")).toEqual([join(root, "shared"), join(root, "layers/base/shared")])
-      const watch = hooks.get("builder:watch")!
-      await watch("change", "shared/abilities.ts")
-      await watch("add", "shared/other.ts")
-      expect(nuxt.callHook).not.toHaveBeenCalled()
+    const root = await tempDir("vitehub-auth-nuxt-watch-")
+    const hooks = new Map<string, (event: string, path: string) => Promise<void>>()
+    const nuxt = {
+      callHook: vi.fn(async (_name: "restart") => {}),
+      hook: (name: string, handler: (event: string, path: string) => Promise<void>) => hooks.set(name, handler),
+      options: {
+        dev: true,
+        rootDir: root,
+        _layers: [{ cwd: join(root, "layers/base"), config: { rootDir: join(root, "layers/base") } }],
+      },
+    }
+    hubAuthNuxt({ env: false }, nuxt as never)
+    expect(Reflect.get(nuxt.options, "watch")).toEqual([join(root, "shared"), join(root, "layers/base/shared")])
+    const watch = hooks.get("builder:watch")!
+    await watch("change", "shared/abilities.ts")
+    await watch("add", "shared/other.ts")
+    expect(nuxt.callHook).not.toHaveBeenCalled()
 
-      await watch("add", "shared/abilities.ts")
-      await watch("unlink", join(root, "layers/base/shared/abilities.mjs"))
-      expect(nuxt.callHook.mock.calls).toEqual([["restart"], ["restart"]])
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    await watch("add", "shared/abilities.ts")
+    await watch("unlink", join(root, "layers/base/shared/abilities.mjs"))
+    expect(nuxt.callHook.mock.calls).toEqual([["restart"], ["restart"]])
   })
 
   it("keeps Auth enabled when Env is disabled", () => {
@@ -502,21 +471,16 @@ describe("Auth Nuxt integration", () => {
   })
 
   it("preserves automatic Env project-root detection", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-auth-nuxt-root-"))
+    const root = await tempDir("vitehub-auth-nuxt-root-")
     const appRoot = join(root, "app")
     await mkdir(appRoot)
     await writeFile(join(root, "package.json"), JSON.stringify({ name: "auth-nuxt-root" }))
-    try {
-      const nuxt = createNuxt()
-      ;(nuxt.options as typeof nuxt.options & { vite: { root: string } }).vite = { root: appRoot }
+    const nuxt = createNuxt()
+    ;(nuxt.options as typeof nuxt.options & { vite: { root: string } }).vite = { root: appRoot }
 
-      hubAuthNuxt({}, nuxt)
+    hubAuthNuxt({}, nuxt)
 
-      expect((nuxt.options.alias as Record<string, string>)["#vitehub/env/server"]).toBe(join(root, ".vitehub/env/server.mjs"))
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    expect((nuxt.options.alias as Record<string, string>)["#vitehub/env/server"]).toBe(join(root, ".vitehub/env/server.mjs"))
   })
 
   it("reuses the installed Env plugin project root", () => {

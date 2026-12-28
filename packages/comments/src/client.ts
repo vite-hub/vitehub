@@ -23,7 +23,7 @@ import type { CommentsClientFiles, CommentsOutbox, CommentsOutboxOptions } from 
 
 export { commentsAgentPrompt, commentsAgentPrompt as commentsPagePrompt } from "./agent-prompt.ts"
 export type { CommentsAgentAccess, CommentsAgentPromptInput, CommentsAgentPromptThread } from "./agent-prompt.ts"
-export { anchorRange, createAnchor, resolveAnchor, selectorFor } from "./client-anchor.ts"
+export { anchorRange, createAnchor, resolveAnchor, resolveAnchors, selectorFor } from "./client-anchor.ts"
 export type {
   AnchorPoint,
   AnchorPosition,
@@ -34,12 +34,12 @@ export type {
   ResolvedAnchor,
 } from "./client-anchor.ts"
 export { randomUUID as commentRequestId } from "@vite-hub/internal/browser-environment"
-export { commentDelivery, commentNeedsAttention, indexCommentDeliveries, type CommentDeliveryClock } from "./client-delivery.ts"
+export { commentDelivery, commentNeedsAttention, indexCommentDeliveries, indexCommentsOutbox, type CommentDeliveryClock } from "./client-delivery.ts"
 export { retryAfterOf } from "./client-files.ts"
 export { commentsErrorDiagnostics } from "./client-errors.ts"
-export { createIndexedDBOutboxStore, createMemoryOutboxStore, indexCommentsOutbox } from "./client-outbox.ts"
+export { createIndexedDBOutboxStore, createMemoryOutboxStore } from "./client-outbox.ts"
 export type { CommentsClientFiles, CommentsOutbox, CommentsOutboxEntry, CommentsOutboxEnvironment, CommentsOutboxMessage, CommentsOutboxOptions, CommentsOutboxStore } from "./client-outbox.ts"
-export { foldName, rankMentionName } from "./fold-name.ts"
+export { foldName, hasMention, rankMentionName } from "./fold-name.ts"
 export { appCommentsBase, commentsApiCan } from "./api-can.ts"
 export type { CommentsPageCan } from "./api-can.ts"
 export { commentsGuestUser, onCommentsGuestSaved, readCommentsGuest, saveCommentsGuest } from "./guest.ts"

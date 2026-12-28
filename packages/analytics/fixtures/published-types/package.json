@@ -1,0 +1,12 @@
+{
+  "name": "analytics-published-types-consumer",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@vite-hub/analytics": "file:./vite-hub-analytics-0.0.1.tgz",
+    "vite": "^8.3.8"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2"
+  }
+}

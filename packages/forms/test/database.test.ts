@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 
 import { createClient } from "@libsql/client"
 import { PGlite } from "@electric-sql/pglite"
@@ -448,4 +449,78 @@ describe("stuck pending reservation recovery", () => {
     expect(await secondAttempt).toBe(true)
     expect(await store.get(key)).toMatchObject({ id: key, status: "open", createdAt: 12_000 })
   })
+})
+
+it("uses composite indexes without temporary sorting for SQLite inbox list queries", () => {
+  const sqlite = new DatabaseSync(":memory:")
+  try {
+    for (const statement of formsTables) sqlite.exec(statement)
+    const plan = (query: string, ...params: string[]) => (sqlite.prepare(`EXPLAIN QUERY PLAN ${query}`).all(...params) as Array<{ detail: string }>).map(row => row.detail)
+
+    const defaultPlan = plan("SELECT * FROM vitehub_form_submissions WHERE status <> 'pending' ORDER BY created_at DESC, id DESC LIMIT 100")
+    expect(defaultPlan.join(" | ")).toContain("vitehub_form_submissions_created")
+    expect(defaultPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+    const formPlan = plan("SELECT * FROM vitehub_form_submissions WHERE status <> 'pending' AND form = ? ORDER BY created_at DESC, id DESC LIMIT 100", "contact")
+    expect(formPlan.join(" | ")).toContain("vitehub_form_submissions_form")
+    expect(formPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+    const statusPlan = plan("SELECT * FROM vitehub_form_submissions WHERE status <> 'pending' AND status = ? ORDER BY created_at DESC, id DESC LIMIT 100", "open")
+    expect(statusPlan.join(" | ")).toContain("vitehub_form_submissions_status")
+    expect(statusPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+    const formStatusPlan = plan("SELECT * FROM vitehub_form_submissions WHERE status <> 'pending' AND form = ? AND status = ? ORDER BY created_at DESC, id DESC LIMIT 100", "contact", "open")
+    expect(formStatusPlan.join(" | ")).toContain("vitehub_form_submissions_form_status")
+    expect(formStatusPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+    const reservationPlan = plan("SELECT * FROM vitehub_form_submissions WHERE status = 'pending' AND form = ? ORDER BY created_at ASC, id ASC LIMIT 100", "contact")
+    expect(reservationPlan.join(" | ")).toContain("vitehub_form_submissions_form_status")
+    expect(reservationPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+    const agedReservationPlan = plan("SELECT * FROM vitehub_form_submissions WHERE status = 'pending' AND form = ? AND created_at <= ? ORDER BY created_at ASC, id ASC LIMIT 100", "contact", "1000")
+    expect(agedReservationPlan.join(" | ")).toContain("vitehub_form_submissions_form_status")
+    expect(agedReservationPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+    const deleteUserPlan = plan("DELETE FROM vitehub_form_submissions WHERE user IS NOT NULL AND json_extract(user, '$.id') = ?", "u1")
+    expect(deleteUserPlan.join(" | ")).toContain("vitehub_form_submissions_user_id")
+  }
+  finally {
+    sqlite.close()
+  }
+})
+
+it("uses the (form, status, created_at, id) composite index for Postgres inbox and reservation queries", async () => {
+  const client = new PGlite()
+  try {
+    await client.exec(`${formsPostgresTables.join(";\n")};`)
+    await client.exec("SET enable_seqscan = off;")
+
+    const explain = async (sql: string, params: unknown[]) => {
+      const result = await client.query<{ "QUERY PLAN": string }>(`EXPLAIN ${sql}`, params)
+      return result.rows.map(row => row["QUERY PLAN"]).join("\n")
+    }
+
+    const formStatusPlan = await explain(
+      "SELECT * FROM vitehub_form_submissions WHERE status <> 'pending' AND form = $1 AND status = $2 ORDER BY created_at DESC, id DESC LIMIT 20",
+      ["contact", "open"],
+    )
+    expect(formStatusPlan).toContain("vitehub_form_submissions_form_status")
+    expect(formStatusPlan).not.toContain("Sort")
+
+    const reservationPlan = await explain(
+      "SELECT * FROM vitehub_form_submissions WHERE status = 'pending' AND form = $1 ORDER BY created_at ASC, id ASC LIMIT 20",
+      ["contact"],
+    )
+    expect(reservationPlan).toContain("vitehub_form_submissions_form_status")
+    expect(reservationPlan).not.toContain("Sort")
+
+    const deleteUserPlan = await explain(
+      "DELETE FROM vitehub_form_submissions WHERE \"user\" IS NOT NULL AND ((\"user\")::jsonb ->> 'id') = $1",
+      ["u1"],
+    )
+    expect(deleteUserPlan).toContain("vitehub_form_submissions_user_id")
+  }
+  finally {
+    await client.close()
+  }
 })

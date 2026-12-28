@@ -9,7 +9,8 @@ import { getCurrentInstance, onScopeDispose, ref, toRaw, watch } from "vue"
 import type { Ref } from "vue"
 
 import { compressErrors } from "./errors.ts"
-import { decodeUrlState, encodeUrlState } from "./url.ts"
+import { decodeUrlState } from "./url.ts"
+import { encodeUrlStateJson } from "./url-encode.ts"
 
 export { decodeUrlState, encodeUrlState } from "./url.ts"
 
@@ -111,11 +112,13 @@ function routePath(route: UrlStateRoute): string {
   return ""
 }
 
+function stripHash(hash: string | undefined): string {
+  return hash?.startsWith("#") ? hash.slice(1) : hash ?? ""
+}
+
 function readHashParam(hash: string | undefined, key: string): string | undefined {
-  if (!hash) return undefined
-  const raw = hash.startsWith("#") ? hash.slice(1) : hash
-  if (!raw) return undefined
-  return new URLSearchParams(raw).get(key) ?? undefined
+  const raw = stripHash(hash)
+  return raw ? new URLSearchParams(raw).get(key) ?? undefined : undefined
 }
 
 function readQueryParam(query: Record<string, unknown> | undefined, key: string): string | undefined {
@@ -163,8 +166,7 @@ function readRawFromLocation(key: string, useHash: boolean): string | undefined 
 }
 
 function updateHashString(currentHash: string | undefined, key: string, encoded: string | undefined): string {
-  const raw = currentHash ? (currentHash.startsWith("#") ? currentHash.slice(1) : currentHash) : ""
-  const params = new URLSearchParams(raw)
+  const params = new URLSearchParams(stripHash(currentHash))
   if (encoded === undefined) params.delete(key)
   else params.set(key, encoded)
   const serialized = params.toString()
@@ -301,9 +303,21 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
   async function writeToUrl(rewriteMigration = false): Promise<void> {
     if (disposed) return
     const value = state.value
-    const currentJson = JSON.stringify(value)
+    let currentJson: string | undefined
+    try {
+      currentJson = JSON.stringify(value)
+    }
+    catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      throw compressErrors.COMPRESS_URL_STATE_UNSERIALIZABLE({ reason })
+    }
+    if (!rewriteMigration && currentJson === syncedJson) return
     if (rewriteMigration && currentJson === undefined) return
-    const encoded = !rewriteMigration && currentJson === initialJson ? undefined : encodeUrlState(value)
+    const encoded = !rewriteMigration && currentJson === initialJson
+      ? undefined
+      : currentJson === undefined
+        ? (() => { throw compressErrors.COMPRESS_URL_STATE_UNSERIALIZABLE({ reason: "value is not JSON-serializable" }) })()
+        : encodeUrlStateJson(currentJson)
     const mode = rewriteMigration ? "replace" : historyMode
 
     if (router) {
@@ -374,12 +388,7 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
     const currentUrl = `${location.pathname}${location.search}${location.hash}`
     syncedJson = currentJson
     if (nextUrl === currentUrl) return
-    if (mode === "push") {
-      history.pushState(history.state, "", nextUrl)
-    }
-    else {
-      history.replaceState(history.state, "", nextUrl)
-    }
+    history[mode === "push" ? "pushState" : "replaceState"](history.state, "", nextUrl)
   }
 
   watch(
@@ -387,8 +396,6 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
     () => {
       if (disposed) return
       clearPendingWrite()
-      const currentJson = JSON.stringify(state.value)
-      if (currentJson === syncedJson) return
       const version = writeVersion
       timer = setTimeout(() => {
         timer = undefined
@@ -417,7 +424,7 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
         const path = routePath(router.currentRoute.value)
         if (boundPath === undefined) boundPath = path
         else if (path !== boundPath) return
-        if (timer !== undefined || JSON.stringify(state.value) !== syncedJson) return
+        if (JSON.stringify(state.value) !== syncedJson) return
         syncFromUrl()
       }).catch(() => {})
     }

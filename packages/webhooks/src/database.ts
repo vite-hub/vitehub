@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, not, or, sql } from "drizzle-orm"
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
+import { index, integer, sqliteTable, text, unionAll, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 import { webhooksErrors } from "./errors.ts"
 
@@ -35,8 +35,15 @@ export const webhookDeliveries = sqliteTable("vitehub_webhook_deliveries", {
   sentAt: integer("sent_at"),
 }, table => [
   uniqueIndex("vitehub_webhook_deliveries_pending").on(table.webhook, table.key).where(sql`state = 'pending'`),
+  index("vitehub_webhook_deliveries_created").on(table.createdAt, table.id),
+  index("vitehub_webhook_deliveries_webhook_created").on(table.webhook, table.createdAt, table.id),
   index("vitehub_webhook_deliveries_webhook").on(table.webhook, table.createdAt),
+  index("vitehub_webhook_deliveries_webhook_state_created").on(table.webhook, table.state, table.createdAt),
+  index("vitehub_webhook_deliveries_webhook_key").on(table.webhook, table.key, desc(table.createdAt)).where(sql`key IS NOT NULL`),
   index("vitehub_webhook_deliveries_state").on(table.state, table.dueAt),
+  index("vitehub_webhook_deliveries_state_updated").on(table.state, table.updatedAt),
+  index("vitehub_webhook_deliveries_live_state").on(table.state, table.updatedAt, table.dueAt).where(sql`body <> ''`),
+  index("vitehub_webhook_deliveries_state_created").on(table.state, table.createdAt, table.id).where(sql`body <> ''`),
   index("vitehub_webhook_deliveries_owner").on(table.owner, table.createdAt, table.id).where(sql`owner IS NOT NULL`),
 ])
 
@@ -67,6 +74,7 @@ export const webhookEndpoints = sqliteTable("vitehub_webhook_endpoints", {
 }, table => [
   uniqueIndex("vitehub_webhook_endpoints_owner").on(table.owner, table.address),
   index("vitehub_webhook_endpoints_created").on(table.createdAt, table.id),
+  index("vitehub_webhook_endpoints_agent_disabled_created").on(table.agent, table.disabledAt, table.createdAt, table.id),
 ])
 
 /** The table of Webhooks, for `defineDatabase({ schema })` or a Database contribution. */
@@ -93,6 +101,7 @@ export const webhookPairings = sqliteTable("vitehub_webhook_pairings", {
   createdAt: integer("created_at").notNull(),
 }, table => [
   index("vitehub_webhook_pairings_owner").on(table.owner),
+  index("vitehub_webhook_pairings_expires").on(table.expiresAt),
 ])
 
 /** The tables of member endpoints and their pairing codes. Webhooks adds them only when a feature of the app uses member endpoints. */
@@ -104,14 +113,23 @@ export { webhookEndpointsTableNames, webhooksTableNames } from "./table-names.ts
 export const webhooksTables: readonly string[] = [
   "CREATE TABLE IF NOT EXISTS `vitehub_webhook_deliveries` (`id` text PRIMARY KEY NOT NULL, `webhook` text NOT NULL, `owner` text, `key` text, `event` text NOT NULL, `body` text NOT NULL, `revision` integer NOT NULL, `count` integer NOT NULL, `state` text NOT NULL, `attempts` integer NOT NULL, `last_status` integer, `last_error` text, `due_at` integer NOT NULL, `created_at` integer NOT NULL, `updated_at` integer NOT NULL, `sent_at` integer)",
   "CREATE UNIQUE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_pending` ON `vitehub_webhook_deliveries` (`webhook`,`key`) WHERE state = 'pending'",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_created` ON `vitehub_webhook_deliveries` (`created_at`,`id`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_webhook_created` ON `vitehub_webhook_deliveries` (`webhook`,`created_at`,`id`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_webhook` ON `vitehub_webhook_deliveries` (`webhook`,`created_at`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_webhook_state_created` ON `vitehub_webhook_deliveries` (`webhook`,`state`,`created_at`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_webhook_key` ON `vitehub_webhook_deliveries` (`webhook`,`key`,`created_at` DESC) WHERE key IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_state` ON `vitehub_webhook_deliveries` (`state`,`due_at`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_state_updated` ON `vitehub_webhook_deliveries` (`state`,`updated_at`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_live_state` ON `vitehub_webhook_deliveries` (`state`,`updated_at`,`due_at`) WHERE body <> ''",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_state_created` ON `vitehub_webhook_deliveries` (`state`,`created_at`,`id`) WHERE body <> ''",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_owner` ON `vitehub_webhook_deliveries` (`owner`,`created_at`,`id`) WHERE owner IS NOT NULL",
   "CREATE TABLE IF NOT EXISTS `vitehub_webhook_endpoints` (`id` text PRIMARY KEY NOT NULL, `owner` text NOT NULL, `owner_name` text, `owner_email` text, `name` text NOT NULL, `address` text DEFAULT '' NOT NULL, `kind` text NOT NULL, `agent` text, `host` text, `sealed` text, `disabled_at` integer, `disabled_by` text, `created_at` integer NOT NULL, `updated_at` integer NOT NULL)",
   "CREATE UNIQUE INDEX IF NOT EXISTS `vitehub_webhook_endpoints_owner` ON `vitehub_webhook_endpoints` (`owner`,`address`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_endpoints_created` ON `vitehub_webhook_endpoints` (`created_at`,`id`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_endpoints_agent_disabled_created` ON `vitehub_webhook_endpoints` (`agent`,`disabled_at`,`created_at`,`id`)",
   "CREATE TABLE IF NOT EXISTS `vitehub_webhook_pairings` (`id` text PRIMARY KEY NOT NULL, `owner` text NOT NULL, `state` text NOT NULL, `agent` text, `host` text, `address` text, `sealed` text NOT NULL, `expires_at` integer NOT NULL, `created_at` integer NOT NULL)",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_pairings_owner` ON `vitehub_webhook_pairings` (`owner`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_pairings_expires` ON `vitehub_webhook_pairings` (`expires_at`)",
 ]
 
 /** A Drizzle SQLite Database: libSQL, D1, or the Database of a ViteHub app. */
@@ -236,7 +254,7 @@ export interface WebhookDeliveryStore {
    * the delivery from history. Sent and cancelled deliveries expire at `sentBefore`, dead ones at `deadBefore`, and
    * `null` keeps that kind. Returns how many deliveries it pruned.
    */
-  prune: (options: { sentBefore: number | null, deadBefore: number | null, limit: number }) => Promise<number>
+  prune: (options: { sentBefore: number | null, deadBefore: number | null, limit: number, memberEndpoints?: boolean }) => Promise<number>
   /** The newest delivery of each member endpoint, by its `webhook` value `@<endpoint id>`. */
   memberResults: (webhooks: readonly string[]) => Promise<Map<string, MemberLastDelivery>>
 }
@@ -254,6 +272,10 @@ export interface MemberLastDelivery {
   failures: number
 }
 
+function clampLimit(limit: number | undefined, fallback: number): number {
+  return Math.min(Math.max(limit ?? fallback, 1), 500)
+}
+
 async function guarded<T>(action: string, run: () => Promise<T>): Promise<T> {
   try {
     return await run()
@@ -266,11 +288,18 @@ async function guarded<T>(action: string, run: () => Promise<T>): Promise<T> {
 
 /**
  * Deliveries in a Drizzle SQLite Database. Pass a function when the Database connects per request, as D1 does on
- * Cloudflare.
+ * Cloudflare. A delivery is claimed only at or after its due time, so a sent or dead delivery is never due after its
+ * last change. `prune` uses this to find old ones through the `(state, due_at)` index.
  */
 export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => WebhooksDatabase)): WebhookDeliveryStore {
   const db = typeof database === "function" ? database : () => database
   const t = webhookDeliveries
+  let noLiveMemberRows = false
+  const claimedWhere = (claim: WebhookDelivery) => and(eq(t.id, claim.id), eq(t.revision, claim.revision), eq(t.state, "sending"), eq(t.attempts, claim.attempts))
+  const updatePending = (id: string, action: string, set: Partial<typeof t.$inferInsert>) => guarded(action, async () => {
+    const [row] = await db().update(t).set(set).where(and(eq(t.id, id), eq(t.state, "pending"))).returning()
+    return row ? toDelivery(row) : undefined
+  })
   const claimDelivery = (id: string, revision: number, now: number, staleBefore: number, includePending: boolean, mode?: "flush") => guarded("claim a delivery", async () => {
     const expired = and(eq(t.state, "sending"), lt(t.updatedAt, staleBefore))
     const due = and(eq(t.state, "pending"), lte(t.dueAt, now))
@@ -342,24 +371,22 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
       return row ? toDelivery(row) : undefined
     }),
     list: (options = {}) => guarded("list deliveries", async () => {
-      const limit = Math.min(Math.max(options.limit ?? 100, 1), 500)
       const { before } = options
       const where = and(
-        ne(t.body, expiredBody),
+        sql`${t.body} <> ''`,
         options.webhook ? eq(t.webhook, options.webhook) : undefined,
         options.owner !== undefined ? eq(t.owner, options.owner) : undefined,
         options.state ? eq(t.state, options.state) : undefined,
         before ? or(lt(t.createdAt, before.createdAt), and(eq(t.createdAt, before.createdAt), lt(t.id, before.id))) : undefined,
       )
-      const rows = await db().select().from(t).where(where).orderBy(desc(t.createdAt), desc(t.id)).limit(limit)
+      const rows = await db().select().from(t).where(where).orderBy(desc(t.createdAt), desc(t.id)).limit(clampLimit(options.limit, 100))
       return rows.map(toDelivery)
     }),
     pending: (options = {}) => guarded("list pending deliveries", async () => {
-      const limit = Math.min(Math.max(options.limit ?? 100, 1), 500)
       const rows = await db().select().from(t)
         .where(and(eq(t.state, "pending"), options.webhook ? eq(t.webhook, options.webhook) : undefined))
         .orderBy(asc(t.dueAt), asc(t.id))
-        .limit(limit)
+        .limit(clampLimit(options.limit, 100))
       return rows.map(toDelivery)
     }),
     claim: (id, revision, now, staleBefore, mode) => claimDelivery(id, revision, now, staleBefore, true, mode),
@@ -367,7 +394,7 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
     sent: (claim, result, now) => guarded("mark a delivery sent", async () => {
       await db().update(t)
         .set({ state: "sent", lastStatus: result.status, lastError: null, sentAt: now, updatedAt: now })
-        .where(and(eq(t.id, claim.id), eq(t.revision, claim.revision), eq(t.state, "sending"), eq(t.attempts, claim.attempts)))
+        .where(claimedWhere(claim))
     }),
     failed: (claim, result, now, dead) => guarded("mark a failed attempt", async () => {
       const next = dead
@@ -375,7 +402,7 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
         : sql<WebhookDeliveryState>`CASE WHEN ${t.key} IS NOT NULL AND EXISTS (SELECT 1 FROM vitehub_webhook_deliveries AS newer WHERE newer.webhook = ${t.webhook} AND newer.key = ${t.key} AND newer.state = 'pending') THEN 'cancelled' ELSE 'pending' END`
       const [row] = await db().update(t)
         .set({ state: next, lastStatus: result.status, lastError: result.error, dueAt: dead ? undefined : result.retryAt, updatedAt: now })
-        .where(and(eq(t.id, claim.id), eq(t.revision, claim.revision), eq(t.state, "sending"), eq(t.attempts, claim.attempts)))
+        .where(claimedWhere(claim))
         .returning({ state: t.state })
       if (row?.state === "cancelled") {
         await db().update(t).set({ count: sql`${t.count} + ${claim.count}` }).where(and(eq(t.webhook, claim.webhook), eq(t.key, claim.key ?? ""), eq(t.state, "pending")))
@@ -385,51 +412,76 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
     release: (claim, dueAt, now) => guarded("defer a delivery", async () => {
       const rows = await db().update(t)
         .set({ state: "pending", attempts: sql`${t.attempts} - 1`, dueAt, updatedAt: now })
-        .where(and(eq(t.id, claim.id), eq(t.revision, claim.revision), eq(t.state, "sending"), eq(t.attempts, claim.attempts)))
+        .where(claimedWhere(claim))
         .returning({ id: t.id })
       return rows.length > 0
     }),
     cancelClaimed: (claim, reason, now) => guarded("cancel a claimed delivery", async () => {
       const rows = await db().update(t)
         .set({ state: "cancelled", lastStatus: null, lastError: reason, updatedAt: now })
-        .where(and(eq(t.id, claim.id), eq(t.revision, claim.revision), eq(t.state, "sending"), eq(t.attempts, claim.attempts)))
+        .where(claimedWhere(claim))
         .returning({ id: t.id })
       return rows.length > 0
     }),
-    due: (id, now) => guarded("flush a delivery", async () => {
-      const [row] = await db().update(t).set({ dueAt: now, updatedAt: now }).where(and(eq(t.id, id), eq(t.state, "pending"))).returning()
-      return row ? toDelivery(row) : undefined
-    }),
-    cancel: (id, now) => guarded("cancel a delivery", async () => {
-      const [row] = await db().update(t).set({ state: "cancelled", updatedAt: now }).where(and(eq(t.id, id), eq(t.state, "pending"))).returning()
-      return row ? toDelivery(row) : undefined
-    }),
-    prune: ({ sentBefore, deadBefore, limit }) => guarded("prune old deliveries", async () => {
-      const finished = or(
-        sentBefore === null ? undefined : and(inArray(t.state, ["sent", "cancelled"]), lt(t.updatedAt, sentBefore)),
-        deadBefore === null ? undefined : and(eq(t.state, "dead"), lt(t.updatedAt, deadBefore)),
-      )
-      if (!finished) return 0
+    due: (id, now) => updatePending(id, "flush a delivery", { dueAt: now, updatedAt: now }),
+    cancel: (id, now) => updatePending(id, "cancel a delivery", { state: "cancelled", updatedAt: now }),
+    prune: ({ sentBefore, deadBefore, limit, memberEndpoints = true }) => guarded("prune old deliveries", async () => {
+      const claimedBefore = (state: "sent" | "dead", before: number | null) => before === null ? undefined : and(eq(t.state, state), lt(t.dueAt, before), lt(t.updatedAt, before))
+      const sent = claimedBefore("sent", sentBefore)
+      const dead = claimedBefore("dead", deadBefore)
+      if (!sent && !dead) return 0
       const connection = db()
-      const keepResult = sql`${t.state} = 'sent' AND ${t.key} IS NOT NULL AND ${t.webhook} LIKE '@%'`
-      const expired = and(finished, ne(t.body, expiredBody))
-      const retained = sentBefore === null ? [] : await connection.update(t).set({ body: expiredBody }).where(inArray(t.id,
-        connection.select({ id: t.id }).from(t).where(and(expired, keepResult)).limit(limit),
+      const memberWebhook = sql`${t.webhook} >= '@' AND ${t.webhook} < 'A'`
+      const keepResult = sql`${t.key} IS NOT NULL AND ${memberWebhook}`
+      const live = sql`${t.body} <> ''`
+      if (memberEndpoints) noLiveMemberRows = false
+      let runMemberRedact = sentBefore !== null
+      if (runMemberRedact && !memberEndpoints) {
+        if (noLiveMemberRows) {
+          runMemberRedact = false
+        }
+        else {
+          const existing = await connection.select({ id: t.id }).from(t).where(and(memberWebhook, live)).limit(1)
+          if (existing.length === 0) {
+            noLiveMemberRows = true
+            runMemberRedact = false
+          }
+        }
+      }
+      const retained = !runMemberRedact ? [] : await connection.update(t).set({ body: expiredBody }).where(inArray(t.id,
+        connection.select({ id: t.id }).from(t).where(and(sent, live, keepResult)).limit(limit),
       )).returning({ id: t.id })
       if (retained.length === limit) return limit
-      const old = connection.select({ id: t.id }).from(t).where(and(expired, not(keepResult))).limit(limit - retained.length)
+      const remaining = limit - retained.length
+      const old = sent && sentBefore !== null
+        ? unionAll(
+            connection.select({ id: t.id }).from(t).where(and(sent, live, not(keepResult))),
+            connection.select({ id: t.id }).from(t).where(and(eq(t.state, "cancelled"), lt(t.updatedAt, sentBefore), live)),
+            ...dead ? [connection.select({ id: t.id }).from(t).where(and(dead, live))] : [],
+          ).limit(remaining)
+        : connection.select({ id: t.id }).from(t).where(and(dead, live)).limit(remaining)
       const rows = await connection.delete(t).where(inArray(t.id, old)).returning({ id: t.id })
       return retained.length + rows.length
     }),
     memberResults: webhooks => guarded("read the member deliveries", async () => {
       if (!webhooks.length) return new Map()
       const rows = await db().all<{ webhook: string, state: WebhookDeliveryState, status: number | null, error: string | null, at: number, failures: number }>(sql`
+        WITH latest(id) AS (
+          SELECT (
+            SELECT n.id FROM vitehub_webhook_deliveries AS n
+            WHERE n.webhook = w.value
+            ORDER BY n.created_at DESC, n.id DESC
+            LIMIT 1
+          )
+          FROM (SELECT DISTINCT value FROM json_each(${JSON.stringify(webhooks)})) AS w
+        )
         SELECT d.webhook AS webhook, d.state AS state, d.last_status AS status, d.last_error AS error, d.updated_at AS at,
-          (SELECT count(*) FROM vitehub_webhook_deliveries AS f WHERE f.webhook = d.webhook AND f.state = 'dead'
-            AND f.created_at > coalesce((SELECT max(s.created_at) FROM vitehub_webhook_deliveries AS s WHERE s.webhook = d.webhook AND s.state <> 'dead'), -1)) AS failures
-        FROM vitehub_webhook_deliveries AS d
-        WHERE d.webhook IN (SELECT value FROM json_each(${JSON.stringify(webhooks)}))
-          AND NOT EXISTS (SELECT 1 FROM vitehub_webhook_deliveries AS n WHERE n.webhook = d.webhook AND (n.created_at > d.created_at OR (n.created_at = d.created_at AND n.id > d.id)))`)
+          CASE WHEN d.state = 'dead' THEN
+            (SELECT count(*) FROM vitehub_webhook_deliveries AS f WHERE f.webhook = d.webhook AND f.state = 'dead'
+              AND f.created_at > coalesce((SELECT s.created_at FROM vitehub_webhook_deliveries AS s WHERE s.webhook = d.webhook AND s.state <> 'dead' ORDER BY s.created_at DESC LIMIT 1), -1))
+          ELSE 0 END AS failures
+        FROM latest
+        JOIN vitehub_webhook_deliveries AS d ON d.id = latest.id`)
       return new Map(rows.map(({ webhook, ...result }) => [webhook, { ...result, failures: Number(result.failures) }]))
     }),
   }
@@ -474,6 +526,8 @@ export interface ListMemberEndpointsOptions {
   owner?: string
   /** Only the endpoints of this agent. */
   agent?: string
+  /** Only enabled endpoints (`disabled_at IS NULL`). */
+  enabledOnly?: boolean
   limit?: number
   after?: { createdAt: number, id: string }
 }
@@ -566,8 +620,13 @@ export function createDrizzleWebhookEndpointStore(database: WebhooksDatabase | (
     list: (options = {}) => guarded("list the member endpoints", async () => {
       const { after } = options
       const afterRow = after && or(gt(t.createdAt, after.createdAt), and(eq(t.createdAt, after.createdAt), gt(t.id, after.id)))
-      const where = and(afterRow, options.owner === undefined ? undefined : eq(t.owner, options.owner), options.agent === undefined ? undefined : eq(t.agent, options.agent))
-      return await db().select().from(t).where(where).orderBy(asc(t.createdAt), asc(t.id)).limit(Math.min(Math.max(options.limit ?? 500, 1), 500))
+      const where = and(
+        afterRow,
+        options.owner === undefined ? undefined : eq(t.owner, options.owner),
+        options.agent === undefined ? undefined : eq(t.agent, options.agent),
+        options.enabledOnly ? isNull(t.disabledAt) : undefined,
+      )
+      return await db().select().from(t).where(where).orderBy(asc(t.createdAt), asc(t.id)).limit(clampLimit(options.limit, 500))
     }),
     disable: (id, now, by) => guarded("disable a member endpoint", async () => {
       const [row] = await db().update(t)

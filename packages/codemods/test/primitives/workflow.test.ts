@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest"
 
-import { runCodemod } from "../../src/index.ts"
 import { planRenames } from "../../src/primitives/index.ts"
 
 import { renames } from "@vite-hub/internal/renames"
 
-import { scratchApps } from "./helpers.ts"
-
-const createApp = scratchApps("workflow")
+import { runPrimitives } from "./helpers.ts"
 
 const workflow = [
   "import { defineWorkflow as define, startWorkflow } from \"vite-hub/workflow\"",
@@ -30,8 +27,7 @@ const workflow = [
 
 describe("primitives: workflow", () => {
   it("turns the number durations of the Workflow table into strings", async () => {
-    const cwd = await createApp({ "server/workflows/a/index.ts": workflow, "server/other.ts": "export const wait = (step: { sleep: (a: string, b: number) => void }) => step.sleep(\"x\", 1000)\n" })
-    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    const run = await runPrimitives({ "server/workflows/a/index.ts": workflow, "server/other.ts": "export const wait = (step: { sleep: (a: string, b: number) => void }) => step.sleep(\"x\", 1000)\n" })
     const edit = run.result.edits.find(entry => entry.path === "server/workflows/a/index.ts")
     expect(edit?.after).toContain("workflowStep.sleep(\"cool down\", \"1s\")")
     expect(edit?.after).toContain("workflowStep.sleep('later', \"90s\")")
@@ -45,15 +41,14 @@ describe("primitives: workflow", () => {
   })
 
   it("lists the removed names that it cannot rewrite", async () => {
-    const cwd = await createApp({ "server/workflows/a/index.ts": workflow })
-    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    const run = await runPrimitives({ "server/workflows/a/index.ts": workflow })
     const messages = run.result.followUps.map(followUp => followUp.message).join("\n")
     expect(messages).toContain("`startWorkflow` no longer exists")
     expect(messages).toContain("`defineWorkflow()` no longer reads `handler`")
   })
 
   it("lists renamed result fields without rewriting them", async () => {
-    const cwd = await createApp({
+    const run = await runPrimitives({
       "server/api/runs.ts": [
         "import { useWorkflow } from \"vite-hub/workflow\"",
         "export const list = async () => {",
@@ -72,7 +67,6 @@ describe("primitives: workflow", () => {
         "",
       ].join("\n"),
     })
-    const run = await runCodemod("primitives", { cwd, dryRun: true })
     expect(run.result.edits).toEqual([])
     expect(run.result.followUps.map(followUp => followUp.message)).toEqual([
       "The result of `useWorkflow()` no longer has `runs`. Read `items` instead.",

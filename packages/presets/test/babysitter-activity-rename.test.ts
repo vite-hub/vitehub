@@ -1,6 +1,8 @@
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
+import { createNodeSqliteInboxStorage } from '../src/babysitter/inbox/storage.ts'
 import { PullRequestInbox } from '../src/babysitter/inbox/store.ts'
+import { issueCommentEvent, openInbox } from './support/inbox.ts'
 
 const repository = 'acme/app'
 const appId = 4698907
@@ -12,16 +14,15 @@ const marker = '<!-- vitehub-agent-activity:eyJoaXN0b3J5IjpbXSwicHJldmlvdXNSdW5J
 const comment = (id: number, login = newLogin, sourceApp = appId, body = `${marker}\n\nNew pull request evidence is queued.`) =>
   ({ id, body, user: { login, type: 'Bot' }, performed_via_github_app: { id: sourceApp }, updated_at: id === 10 ? '2026-10-28T13:00:00Z' : '2026-10-28T18:00:00Z' })
 
-test('renamed App activity webhooks do not wake a waiting PR, while real feedback does', async t => {
-  const inbox = new PullRequestInbox({ path: ':memory:', repositories: [repository], activityAuthors: [oldLogin], activityAppId: appId })
-  t.onTestFinished(() => inbox.close())
+test('renamed App activity webhooks do not wake a waiting PR, while real feedback does', async () => {
+  const inbox = openInbox({ repositories: [repository], activityAuthors: [oldLogin], activityAppId: appId })
   await inbox.seed(repository, pr)
   const [claim] = await inbox.claim(1)
   assert.ok(claim)
   await inbox.finish(claim, { text: 'Waiting for parent.', wait: { kind: 'external', headSha: head, reason: 'Parent is open.', evidenceKey: 'parent' } })
   const before = await inbox.get(repository, 64)
   const deliver = (id: string, item: ReturnType<typeof comment>) => inbox.ingest(id, 'issue_comment', {
-    repository: { full_name: repository }, action: 'edited', issue: { number: 64, pull_request: {} }, comment: item, sender: item.user,
+    ...issueCommentEvent(repository, 64, item, 'edited'), sender: item.user,
   })
   for (const id of ['first', 'retry']) {
     const result = await deliver(id, comment(10))
@@ -37,13 +38,11 @@ test('renamed App activity webhooks do not wake a waiting PR, while real feedbac
   assert.deepEqual((await deliver('real-feedback', comment(12, newLogin, appId, 'P2: handle the empty case.'))).updated, [64])
 })
 
-test('a repaired inbox removes persisted App activity and keeps ordinary feedback', async t => {
-  const { createNodeSqliteInboxStorage } = await import('../src/babysitter/inbox/storage.ts')
+test('a repaired inbox removes persisted App activity and keeps ordinary feedback', async () => {
   const storage = createNodeSqliteInboxStorage(':memory:')
-  t.onTestFinished(() => storage.close?.())
-  const old = new PullRequestInbox({ storage, repositories: [repository], activityAuthors: [oldLogin] })
+  const old = openInbox({ storage, repositories: [repository], activityAuthors: [oldLogin] })
   await old.seed(repository, pr)
-  await old.ingest('polluted', 'issue_comment', { repository: { full_name: repository }, action: 'created', issue: { number: 64, pull_request: {} }, comment: comment(10) })
+  await old.ingest('polluted', 'issue_comment', issueCommentEvent(repository, 64, comment(10)))
   const repaired = new PullRequestInbox({ storage, repositories: [repository], activityAuthors: [oldLogin], activityAppId: appId })
   assert.deepEqual((await repaired.get(repository, 64))?.comments, {})
   assert.deepEqual((await repaired.all())[0]?.comments, {})
@@ -54,9 +53,8 @@ test('a repaired inbox removes persisted App activity and keeps ordinary feedbac
   assert.deepEqual(Object.keys((await repaired.get(repository, 64))!.comments), ['11'])
 })
 
-test('authenticated outcome replies do not change a claim or wake a waiting PR', async t => {
-  const inbox = new PullRequestInbox({ path: ':memory:', repositories: [repository], activityAuthors: [oldLogin], activityAppId: appId })
-  t.onTestFinished(() => inbox.close())
+test('authenticated outcome replies do not change a claim or wake a waiting PR', async () => {
+  const inbox = openInbox({ repositories: [repository], activityAuthors: [oldLogin], activityAppId: appId })
   await inbox.seed(repository, pr)
   const claim = (await inbox.claim(1))[0]!
   const body = '<!-- vitehub-babysitter-repair:repair -->\n<!-- vitehub-babysitter-outcome:fixed -->\n**Fixed.**'

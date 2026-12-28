@@ -8,12 +8,11 @@ import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 import { sourceSnapshotMetaKey } from "../src/sources/materialization.ts"
 import { createWorkspaceSourceView } from "../src/sources/view.ts"
+import { createMemoryStore } from "./support/store.ts"
 import type { WorkspaceDefinition, WorkspaceStore } from "../src/core/types.ts"
 
 it.each([false, true])("invalidates startup snapshots after durable build overwrites, explicit=%s", async (explicit) => {
-  const store = createMemoryWorkspaceStore()
-  const write = store.writeFile.bind(store)
-  store.writeFile = (path, file) => write(path, { ...file, metadata: undefined })
+  const store = createMemoryStore({ dropMetadata: true })
   const name = `build-overwrite-${crypto.randomUUID()}`
   const definition: WorkspaceDefinition = {
     name,
@@ -34,9 +33,7 @@ it.each([false, true])("invalidates startup snapshots after durable build overwr
 })
 
 it.each([false, true])("preserves external replacements after durable build ownership is recorded, explicit=%s", async (explicit) => {
-  const store = createMemoryWorkspaceStore()
-  const write = store.writeFile.bind(store)
-  store.writeFile = (path, file) => write(path, { ...file, metadata: undefined })
+  const store = createMemoryStore({ dropMetadata: true })
   const name = `build-overwrite-${crypto.randomUUID()}`
   const definition: WorkspaceDefinition = {
     name,
@@ -189,9 +186,7 @@ for (const mount of ["", "docs"]) {
 
 
 it("preserves a same-byte startup overwrite when the Store drops file metadata", async () => {
-  const store = createMemoryWorkspaceStore()
-  const write = store.writeFile.bind(store)
-  store.writeFile = (path, file) => write(path, { ...file, metadata: undefined })
+  const store = createMemoryStore({ dropMetadata: true })
   await syncWorkspaceDefinition({ name: "build-owner", sources: {
     docs: custom({ materialize: "build", mount: "", files: [{ path: "shared.md", content: "same" }] }),
   } }, store)
@@ -290,11 +285,7 @@ it.each(["writeFile", "writeFileConditional", "writeFileStream"] as const)("chec
 })
 
 it.each([false, true])("shares empty build mount ownership between Workspaces, volatile=%s", async (volatile) => {
-  const store: WorkspaceStore = createMemoryWorkspaceStore()
-  if (volatile) {
-    store.getMeta = undefined
-    store.setMeta = undefined
-  }
+  const store = createMemoryStore({ volatile })
   const definition = (name: string): WorkspaceDefinition => ({ name, sources: {
     docs: custom({ materialize: "build", mount: "parent/docs", files: [] }),
   } })
@@ -312,11 +303,7 @@ it.each([
   { volatile: true, removed: "first", retained: "second" },
   { volatile: true, removed: "second", retained: "first" },
 ])("shares concurrently registered empty build mount ownership between Workspaces, volatile=$volatile, removed=$removed", async ({ volatile, removed, retained }) => {
-  const store: WorkspaceStore = createMemoryWorkspaceStore()
-  if (volatile) {
-    store.getMeta = undefined
-    store.setMeta = undefined
-  }
+  const store = createMemoryStore({ volatile })
   const stat = store.stat.bind(store)
   store.stat = async (path) => {
     const result = await stat(path)

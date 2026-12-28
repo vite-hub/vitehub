@@ -22,6 +22,7 @@ export interface DatabaseContributionFields {
   /**
    * Absolute path of a folder of `.sql` migration files for the target Database. `vitehub database generate` adds each
    * file that is not there yet to the migrations folder of the Database, after its own migrations, in file name order.
+   * A Postgres file that only creates extensions, and schemas for them, goes before its own migrations.
    * A file named `<name>.<dialect>.sql` applies only to a Database of that dialect.
    */
   migrations?: string

@@ -1,9 +1,8 @@
 import { createServer as createHttpServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { execFile, spawnSync } from "node:child_process"
-import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
 import { dirname, join, parse, relative, resolve } from "node:path"
-import { tmpdir } from "node:os"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
@@ -24,23 +23,16 @@ import {
   DB_VIRTUAL_SCHEMA_ID,
   hubDatabase,
 } from "../src/vite.ts"
+import { tempDir, vitestTmpDir, writeProjectFile } from "./support/temp.ts"
 
 const execFileAsync = promisify(execFile)
-const tempDirs: string[] = []
-
-async function createTempProject() {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-db-vite-"))
-  tempDirs.push(rootDir)
-  return rootDir
-}
+const createTempProject = () => tempDir("vitehub-db-vite-")
 
 async function writeDefinition(rootDir: string, path: string, table = "notes", options: { cloudflare?: string, connection?: string } = {}) {
-  const file = join(rootDir, path)
   const name = /(?:^|\/)src\/([^/]+)\.database\./.exec(path)?.[1]
     ?? /(?:^|\/)server\/databases\/([^/]+)\/index\./.exec(path)?.[1]
     ?? "default"
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, [
+  return await writeProjectFile(join(rootDir, path), [
     "import { defineDatabase } from '@vite-hub/database'",
     "import { sqliteTable, text } from 'drizzle-orm/sqlite-core'",
     `const ${table} = sqliteTable('${table}', { title: text('title') })`,
@@ -50,9 +42,7 @@ async function writeDefinition(rootDir: string, path: string, table = "notes", o
     ...(options.connection ? ["  connection: {", options.connection, "  },"] : []),
     `  schema: { ${table} },`,
     "})",
-    "",
-  ].join("\n"))
-  return file
+  ])
 }
 
 async function resolveCliContributor(plugin: ReturnType<typeof hubDatabase>) {
@@ -184,11 +174,10 @@ async function createCloudflareNitro(rootDir: string) {
   return nitro
 }
 
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
 describe("hubDatabase", () => {
@@ -570,12 +559,66 @@ describe("hubDatabase", () => {
     expect(buildStart).not.toThrow()
   })
 
+  async function buildStartForNetlify(rootDir: string, options?: Parameters<typeof hubDatabase>[0]) {
+    const plugin = hubDatabase(options)
+    await resolveConfigResolved(plugin)({ build: { outDir: "dist" }, command: "build", nitro: { preset: "netlify" }, plugins: [{ name: "nitro:main" }], root: rootDir })
+    return () => Reflect.apply(plugin.buildStart as () => void, { environment: {} }, [])
+  }
+
+  it("uses the hosted SQLite adapter for runtime URLs on Netlify", async () => {
+    const root = await createTempProject()
+    await writeDefinition(root, "server/databases/default.ts")
+    const plugin = hubDatabase()
+    await resolveConfigResolved(plugin)({ build: { outDir: "dist" }, command: "build", nitro: { preset: "netlify" }, plugins: [{ name: "nitro:main" }], root })
+    const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined }).handler
+    expect(resolveId("#vitehub/database/definition-runtime")).toMatch(/definition-hosted\.(?:js|ts)$/)
+  })
+
+  it("rejects a SQLite Definition without a remote connection when Vite builds for Netlify", async () => {
+    const rootDir = await createTempProject()
+    await writeDefinition(rootDir, "server/databases/default.ts")
+    const buildStart = await buildStartForNetlify(rootDir)
+
+    expect(buildStart).toThrow(expect.objectContaining({
+      code: "DATABASE_MISSING_HOSTED_CONNECTION",
+      why: expect.stringContaining("Netlify output needs a hosted connection for \"default\""),
+    }))
+  })
+
+  it.each([
+    { name: "remote libSQL", cloudflare: undefined, connection: "url: 'libsql://database.example'," },
+    { name: "D1 HTTP", cloudflare: "databaseId: 'database-id', http: true,", connection: undefined },
+  ])("builds a Netlify Definition with $name", async ({ cloudflare, connection }) => {
+    const rootDir = await createTempProject()
+    await writeDefinition(rootDir, "server/databases/default.ts", "notes", { cloudflare, connection })
+    const buildStart = await buildStartForNetlify(rootDir)
+
+    expect(buildStart).not.toThrow()
+  })
+
+  it("builds a Netlify app that enables Database and has no Definition", async () => {
+    const rootDir = await createTempProject()
+    const buildStart = await buildStartForNetlify(rootDir, {})
+
+    expect(buildStart).not.toThrow()
+  })
+
   async function buildStartWithNitroPreset(rootDir: string, preset: string) {
     const plugin = hubDatabase()
     plugin.nitro.setup({ hooks: { hook: () => {} }, options: { output: { serverDir: join(rootDir, "deploy-output", "server") }, preset } })
     await resolveConfigResolved(plugin)({ build: { outDir: "dist" }, command: "build", plugins: [{ name: "nitro:main" }], root: rootDir })
     return () => Reflect.apply(plugin.buildStart as () => void, { environment: {} }, [])
   }
+
+  it("requires a remote connection for implicit and explicit SQLite on AWS Lambda", async () => {
+    const rootDir = await createTempProject()
+    const error = expect.objectContaining({ code: "DATABASE_MISSING_HOSTED_CONNECTION", why: expect.stringContaining("AWS Lambda") })
+    expect(await buildStartWithNitroPreset(rootDir, "aws-lambda")).toThrow(error)
+    await writeDefinition(rootDir, "server/databases/default.ts")
+    expect(await buildStartWithNitroPreset(rootDir, "aws-lambda")).toThrow(error)
+    await writeDefinition(rootDir, "server/databases/default.ts", "notes", { connection: "url: 'libsql://database.example'," })
+    expect(await buildStartWithNitroPreset(rootDir, "aws-lambda")).not.toThrow()
+  })
 
   it("uses the preset that Nitro resolved when Vite builds", async () => {
     const rootDir = await createTempProject()
@@ -584,6 +627,7 @@ describe("hubDatabase", () => {
 
     vi.stubEnv("VERCEL", "1")
     expect(await buildStartWithNitroPreset(rootDir, "node-server")).not.toThrow()
+    expect(await buildStartWithNitroPreset(rootDir, "netlify")).toThrow(expect.objectContaining({ code: "DATABASE_MISSING_HOSTED_CONNECTION" }))
   })
 
   it.each([
@@ -1281,9 +1325,7 @@ describe("hubDatabase", () => {
   })
 
   it("writes snake_case columns of snakeCase tables into migration folders and queries", async () => {
-    await mkdir(join(import.meta.dirname, "../../../.vitest-tmp"), { recursive: true })
-    const rootDir = await mkdtemp(join(import.meta.dirname, "../../../.vitest-tmp/drizzle-casing-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempDir("drizzle-casing-", vitestTmpDir)
     await mkdir(join(rootDir, "server/databases/default"), { recursive: true })
     await writeFile(join(rootDir, "server/databases/default/schema.ts"), [
       "import { integer, snakeCase, text } from 'drizzle-orm/sqlite-core'",
@@ -1322,9 +1364,7 @@ describe("hubDatabase", () => {
   })
 
   it("routes several databases to their own Drizzle configs", async () => {
-    await mkdir(join(import.meta.dirname, "../../../.vitest-tmp"), { recursive: true })
-    const rootDir = await mkdtemp(join(import.meta.dirname, "../../../.vitest-tmp/drizzle-several-databases-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempDir("drizzle-several-databases-", vitestTmpDir)
     for (const name of ["accounts", "billing"] as const) {
       await mkdir(join(rootDir, "server/databases", name), { recursive: true })
       await writeFile(join(rootDir, "server/databases", name, "index.ts"), [
@@ -1510,5 +1550,20 @@ describe("hubDatabase", () => {
     await handleHotUpdate({ file: definition, server: virtualModuleServer(invalidated) })
 
     expect(invalidated).toEqual([`\0${DB_VIRTUAL_SCHEMA_ID}`, `\0${DB_VIRTUAL_DATABASES_ID}`])
+  })
+
+  it("skips Nitro request-stats middleware when Nuxt manages the host resource", async () => {
+    const rootDir = await createTempProject()
+    await writeDefinition(rootDir, "server/databases/default.ts")
+    const options = {
+      output: { serverDir: join(rootDir, ".output/server") },
+      preset: "node-server",
+      handlers: [] as Array<{ handler: string, middleware?: boolean, route?: string }>,
+    }
+    const plugin = hubDatabase({ nuxtHostResource: true } as never)
+    plugin.nitro.setup({ hooks: { hook: () => {} }, options })
+    await resolveConfigResolved(plugin)({ root: rootDir })
+
+    expect(options.handlers.some(item => item.handler.endsWith("/.vitehub/nitro/database/request-stats.mjs"))).toBe(false)
   })
 })

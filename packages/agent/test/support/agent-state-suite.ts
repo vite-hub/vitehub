@@ -14,6 +14,7 @@ export interface AgentStateFixture {
 export interface AgentStateStore {
   name: string
   fakeTimers?: Parameters<typeof vi.useFakeTimers>[0]
+  explain: string
   create(tablePrefix?: string): Promise<AgentStateFixture>
   cleanup(): Promise<void>
 }
@@ -232,6 +233,43 @@ export function describeAgentStateBehavior(store: AgentStateStore): void {
       await expect(state.dequeue("thread")).resolves.toMatchObject({ message: { text: "last" } })
       await expect(state.dequeue("thread")).resolves.toBeNull()
       await state.disconnect()
+    })
+
+    it("keeps handled webhook deliveries out of the reads of an idle queue, also after an upgrade from schema version 5", async () => {
+      const { reopen, sql, state: previous } = await store.create()
+      const table = "test_agent_state_webhook_queue"
+      const scope = "webhook:review:github:"
+      await previous.connect()
+      await previous.disconnect()
+      await sql(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+        INSERT INTO ${table} (scope, delivery_id, value, concurrency_group, concurrency_limit, lease_ttl_ms, status, enqueued_at, available_at)
+        SELECT '${scope}', 'handled-' || i, '{}', 'review', 2, 1000, 'completed', 1, 1 FROM n`)
+      await sql(`DROP INDEX idx_${table}_unsettled`)
+      await sql(`CREATE INDEX idx_${table}_active_scope ON ${table}(scope) WHERE status != 'completed'`)
+      await sql("DELETE FROM test_agent_state_schema_version")
+      await sql("INSERT INTO test_agent_state_schema_version (version) VALUES (5)")
+
+      const queue = reopen()
+      await queue.connect()
+      await expect(sql("SELECT MAX(version) AS version FROM test_agent_state_schema_version")).resolves.toMatchObject([{ version: 7 }])
+      await sql(`ANALYZE ${table}`)
+
+      const statements = vi.spyOn(queue as unknown as { sql(executor: unknown, statement: string, args?: unknown[]): Promise<unknown> }, "sql")
+      const plan = async (statement: RegExp) => {
+        const [, text, args] = statements.mock.calls.find(call => statement.test(call[1]))!
+        return (await sql(`${store.explain} ${text}`, args)).map(row => Object.values(row).join(" ")).join("\n")
+      }
+      await expect(queue.webhookDeliveryScopes()).resolves.toEqual([])
+      await expect(queue.pendingWebhookDeliverySettlements(scope)).resolves.toEqual([])
+      await expect(queue.claimWebhookDelivery(scope)).resolves.toBeNull()
+      await expect(queue.enqueueWebhookDelivery(webhookDelivery("handled-1", undefined, "pr-1"))).resolves.toBe(false)
+      await expect(queue.enqueueWebhookDelivery(webhookDelivery("debounced", undefined, "pr-1"))).resolves.toBe(true)
+
+      for (const statement of [/^SELECT DISTINCT scope/, /^SELECT delivery_id, /, /^UPDATE .* AS candidate/, /^SELECT candidate\.delivery_id/, /SET status = 'completed'[^]*delivery_id != \?/]) {
+        const lines = (await plan(statement)).split("\n")
+        expect(lines.filter(line => /scan|search/i.test(line) && (line.includes(table) || line.includes("candidate"))).every(line => /_unsettled|_debounce|_group|_key|SEARCH candidate .*_claim .*status=/.test(line)), lines.join("\n")).toBe(true)
+      }
+      await queue.disconnect()
     })
 
     it("does not claim superseded debounced deliveries with concurrent capacity", async () => {
@@ -602,6 +640,20 @@ export function describeAgentStateBehavior(store: AgentStateStore): void {
       await state.disconnect()
     })
 
+    it("runs one bounded expiry sweep for concurrent reads and still honors explicit cleanup", async () => {
+      const { sql, state } = await store.create()
+      fakeClock()
+      await state.connect()
+      const rows = Array.from({ length: 1001 }, (_, i) => `('expired-${i}', '1', 1)`)
+      await sql(`INSERT INTO test_agent_state_cache (key, value, expires_at) VALUES ${rows.join(",")}`)
+      vi.setSystemTime(Date.now() + 6 * 60_000)
+      await Promise.all([state.get("first"), state.get("second"), state.get("third")])
+      expect(await sql("SELECT key FROM test_agent_state_cache")).toHaveLength(1)
+      await state.cleanupExpiredState()
+      expect(await sql("SELECT key FROM test_agent_state_cache")).toHaveLength(0)
+      await state.disconnect()
+    })
+
     it("periodically removes expired durable rows", async () => {
       const tablePrefix = "cleanup_agent_state_"
       const { sql, state } = await store.create(tablePrefix)
@@ -616,6 +668,47 @@ export function describeAgentStateBehavior(store: AgentStateStore): void {
 
       expect((await sql(`SELECT key FROM ${tablePrefix}cache ORDER BY key`)).map(row => row.key)).toEqual(["fresh-cache"])
       expect(await sql(`SELECT key FROM ${tablePrefix}lists ORDER BY key`)).toEqual([])
+      await state.disconnect()
+    })
+
+    it("pages live lists and filters expired lists in getListPage and getLists", async () => {
+      fakeClock()
+      vi.setSystemTime(new Date("2026-06-02T10:00:00.000Z"))
+      const { state } = await store.create()
+      await state.connect()
+
+      await state.appendToList("live", "a", { ttlMs: 100 })
+      vi.setSystemTime(new Date("2026-06-02T10:00:00.050Z"))
+      await state.appendToList("live", "b", { ttlMs: 500 })
+      await state.appendToList("live", "c")
+
+      await state.appendToList("expired", "old-unexpiring")
+      await state.appendToList("expired", "new-short", { ttlMs: 100 })
+
+      vi.setSystemTime(new Date("2026-06-02T10:00:00.200Z"))
+
+      const page1 = await state.getListPage("live", 0, 2)
+      expect(page1.map(entry => entry.value)).toEqual(["a", "b"])
+      const page2 = await state.getListPage("live", page1.at(-1)!.cursor, 2)
+      expect(page2.map(entry => entry.value)).toEqual(["c"])
+      await expect(state.getListPage("expired", 0, 10)).resolves.toEqual([])
+
+      await expect(state.getLists([])).resolves.toEqual([])
+      const batched = await state.getLists(["live", "expired", "missing", "live"])
+      expect(batched).toEqual([["a", "b", "c"], [], [], ["a", "b", "c"]])
+      expect(batched[0]).not.toBe(batched[3])
+
+      const manyKeys = Array.from({ length: 120 }, (_, index) => `batch-list:${index}`)
+      for (const [index, key] of manyKeys.entries()) {
+        await state.appendToList(key, `v-${index}`, index % 10 === 0 ? { ttlMs: 100 } : { ttlMs: 60_000 })
+      }
+      vi.setSystemTime(new Date("2026-06-02T10:00:00.400Z"))
+      const manyResults = await state.getLists(manyKeys)
+      expect(manyResults).toHaveLength(120)
+      expect(manyResults[0]).toEqual([])
+      expect(manyResults[1]).toEqual(["v-1"])
+      expect(manyResults[10]).toEqual([])
+      expect(manyResults[119]).toEqual(["v-119"])
       await state.disconnect()
     })
   })

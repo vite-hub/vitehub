@@ -1,33 +1,24 @@
-import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
-import { runInNewContext } from "node:vm"
-
 import { components as lazyBlocks } from "comark-ui/vue/lazy"
-import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
 import { describe, expect, it } from "vitest"
 import * as vue from "vue"
 
 import { comarkCssLinks, comarkCssTiers, type DocsComarkCssManifest } from "../runtime/app/utils/comark-css.ts"
-
-const kitSource = readFileSync(resolve(import.meta.dirname, "../runtime/app/composables/kit-css.ts"), "utf8")
+import { loadRuntimeModule } from "./support/vue-vm.ts"
 
 function runKitCss(enabled: boolean | (() => boolean)) {
-  const { outputText } = transpileModule(kitSource, { compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext } })
   const heads: Array<() => { link: Array<Record<string, string>> }> = []
-  const exports: { useDocsKitCss?: (value?: boolean | (() => boolean)) => void } = {}
-  runInNewContext(outputText, {
-    exports,
-    require: (id: string) => {
-      if (id === "vue") return vue
-      if (id === "#docs/kit-css") return { __esModule: true, default: "kit-0123456789.css" }
-      if (id === "#imports") return {
+  const { useDocsKitCss } = loadRuntimeModule<{ useDocsKitCss: (value?: boolean | (() => boolean)) => void }>(
+    "composables/kit-css.ts",
+    {
+      vue,
+      "#docs/kit-css": { __esModule: true, default: "kit-0123456789.css" },
+      "#imports": {
         useHead: (input: () => { link: Array<Record<string, string>> }) => heads.push(input),
         useRuntimeConfig: () => ({ app: { baseURL: "/docs", cdnURL: "" } }),
-      }
-      throw new Error(`Unexpected composable import: ${id}`)
+      },
     },
-  })
-  exports.useDocsKitCss!(enabled)
+  )
+  useDocsKitCss(enabled)
   return heads[0]!().link
 }
 

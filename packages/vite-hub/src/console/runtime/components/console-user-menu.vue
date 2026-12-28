@@ -2,6 +2,7 @@
 import { computed, inject } from "vue";
 
 import { consoleAppearanceKey, consoleAppearanceOptions, consoleAppearances } from "../client/appearance";
+import { consoleExportItem } from "../client/download";
 import { consoleDocsItem } from "../client/sidebar";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
 import ConsoleMenu from "./console-menu.vue";
@@ -21,7 +22,7 @@ const items = computed<ConsoleMenuItem[][]>(() => [
         })),
       ]
     : [],
-  [consoleDocsItem],
+  [consoleExportItem, consoleDocsItem],
 ].filter(group => group.length));
 </script>
 

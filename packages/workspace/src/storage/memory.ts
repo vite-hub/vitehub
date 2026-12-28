@@ -2,9 +2,10 @@ import { memoryStoreCapabilities } from "../core/capabilities.ts"
 import { assertWorkspaceDigest, workspaceConflictError, workspaceError } from "../core/errors.ts"
 import { copyJsonFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
-import { compareWorkspacePaths, isExcludedWorkspacePath, isWorkspaceBytes, normalizeWorkspacePath, sha256 } from "../core/path.ts"
+import { compareWorkspacePaths, createWorkspaceExclusionMatcher, isWorkspaceBytes, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { provideWorkspaceStoreTarget } from "./target.ts"
 import { replaceStorePath, type WorkspaceReplacement } from "./replacement.ts"
+import { diffSnapshots } from "./utils.ts"
 
 import type {
   DiffOptions,
@@ -13,7 +14,6 @@ import type {
   MkdirOptions,
   RmOptions,
   SnapshotOptions,
-  WorkspaceDiff,
   WorkspaceEntry,
   WorkspaceFile,
   WorkspaceSnapshot,
@@ -49,9 +49,9 @@ class MemoryWorkspaceStore implements WorkspaceStore {
 
   fork(): MemoryWorkspaceStore {
     const fork = new MemoryWorkspaceStore()
-    fork.#nodes = structuredClone(this.#nodes)
-    fork.#meta = structuredClone(this.#meta)
-    fork.#baseline = structuredClone(this.#baseline)
+    fork.#nodes = new Map(this.#nodes)
+    fork.#meta = new Map(this.#meta)
+    fork.#baseline = this.#baseline
     return fork
   }
 
@@ -82,8 +82,9 @@ class MemoryWorkspaceStore implements WorkspaceStore {
 
   async list(prefix = "", options: ListOptions = {}): Promise<WorkspaceEntry[]> {
     const normalizedPrefix = normalizeWorkspacePath(prefix)
+    const isExcluded = createWorkspaceExclusionMatcher(options.exclude)
     return await this.#entries((path) => {
-      if (path === normalizedPrefix || isExcludedWorkspacePath(path, options.exclude)) return false
+      if (path === normalizedPrefix || isExcluded(path)) return false
       if (normalizedPrefix && !path.startsWith(`${normalizedPrefix}/`)) return false
       return options.recursive || !normalizeWorkspacePath(path.slice(normalizedPrefix.length)).includes("/")
     })
@@ -198,22 +199,8 @@ class MemoryWorkspaceStore implements WorkspaceStore {
     return snapshot
   }
 
-  async diff(options: DiffOptions = {}): Promise<WorkspaceDiff> {
-    const from = options.from || this.#baseline
-    const to = await this.#createSnapshot()
-    const entries: WorkspaceDiff["entries"] = []
-    const keys = new Set([...Object.keys(from?.entries || {}), ...Object.keys(to.entries)])
-
-    for (const path of [...keys].sort()) {
-      const before = from && Object.hasOwn(from.entries, path) ? from.entries[path] : undefined
-      const after = Object.hasOwn(to.entries, path) ? to.entries[path] : undefined
-      if (!before && after) entries.push({ path, type: "added", after })
-      else if (before && !after) entries.push({ path, type: "removed", before })
-      else if (before && after && (before.digest !== after.digest || before.type !== after.type || before.size !== after.size || JSON.stringify(before.metadata) !== JSON.stringify(after.metadata))) {
-        entries.push({ path, type: "modified", before, after })
-      }
-    }
-    return { from: from?.id, to: to.id, entries }
+  async diff(options: DiffOptions = {}) {
+    return diffSnapshots(options.from || this.#baseline, await this.#createSnapshot(), { compareMissingDigests: true })
   }
 
   async getMeta(key: string): Promise<unknown> {
@@ -234,6 +221,25 @@ class MemoryWorkspaceStore implements WorkspaceStore {
       if (json === undefined) this.#meta.delete(key)
       else this.#meta.set(key, JSON.parse(json))
     }
+  }
+
+  seedFile(path: string, file: WorkspaceFile, verified: { digest: string, size: number }): void {
+    const metadata = copyJsonFileMetadata(path, file.metadata)
+    const normalized = normalizeWorkspacePath(path)
+    if (this.#nodes.get(normalized)?.type === "directory") {
+      throw workspaceError(`[vitehub] Cannot write a file over directory: ${normalized}.`)
+    }
+    this.#ensureParents(normalized)
+    this.#nodes.set(normalized, {
+      type: "file",
+      content: isWorkspaceBytes(file.content) ? new Uint8Array(file.content) : file.content,
+      digest: verified.digest,
+      size: verified.size,
+      revision: crypto.randomUUID(),
+      mediaType: file.mediaType,
+      metadata: structuredClone(metadata),
+      mtime: now(),
+    })
   }
 
   #writeFile(path: string, file: WorkspaceFile): void {
@@ -308,8 +314,21 @@ export function createMemoryWorkspaceStore(): WorkspaceStore {
   return new MemoryWorkspaceStore()
 }
 
-/** Internal copy for Store adapters that publish draft mutations only after validation. */
+/**
+ * Internal copy for Store adapters that publish draft mutations only after validation. Both Stores share file contents
+ * and metadata: a write replaces a node, and never changes one in place.
+ */
 export function forkMemoryWorkspaceStore(store: WorkspaceStore): WorkspaceStore {
   if (!(store instanceof MemoryWorkspaceStore)) throw workspaceError("[vitehub] Only memory Workspace Stores can be forked.")
   return store.fork()
+}
+
+export function seedMemoryWorkspaceFile(
+  store: WorkspaceStore,
+  path: string,
+  file: WorkspaceFile,
+  verified: { digest: string, size: number },
+): void {
+  if (!(store instanceof MemoryWorkspaceStore)) throw workspaceError("[vitehub] Only memory Workspace Stores can be seeded.")
+  store.seedFile(path, file, verified)
 }

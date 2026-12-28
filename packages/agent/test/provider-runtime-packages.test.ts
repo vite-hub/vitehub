@@ -1,6 +1,5 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, symlink, writeFile } from "node:fs/promises"
 import Module, { createRequire, registerHooks } from "node:module"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -32,10 +31,9 @@ vi.mock("node:module", async () => {
 })
 
 import { resolveInstalledProviderExecutable, resolveProviderRuntimePackages } from "../src/internal/provider-runtime-packages.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const nodeMajor = Number(process.versions.node.split(".")[0])
-
-const tempDirs: string[] = []
 
 async function createProject(options: {
   claude?: boolean
@@ -43,8 +41,7 @@ async function createProject(options: {
   codex?: boolean
   codexTarget?: string
 } = {}) {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-runtime-"))
-  tempDirs.push(rootDir)
+  const rootDir = await tempDir("vitehub-provider-runtime-")
   await writeFile(join(rootDir, "package.json"), "{}\n")
   const codexPackageDir = join(rootDir, "node_modules", "@openai", "codex")
   if (options.codex) {
@@ -89,7 +86,6 @@ async function createProject(options: {
 afterEach(async () => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
 describe("Provider runtime packages", () => {
@@ -130,8 +126,7 @@ describe("Provider runtime packages", () => {
   it("ignores provider packages that only NODE_PATH reaches", async () => {
     const target = "@anthropic-ai/claude-agent-sdk-linux-x64"
     const store = await createProject({ claude: true, claudeTarget: target, codex: true, codexTarget: "@openai/codex-linux-x64" })
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-runtime-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempDir("vitehub-provider-runtime-")
     await writeFile(join(rootDir, "package.json"), "{}\n")
     const ambientModules = join(rootDir, "ambient-modules")
     await symlink(join(store.rootDir, "node_modules"), ambientModules, "junction")
@@ -167,8 +162,7 @@ describe("Provider runtime packages", () => {
     const claudeTarget = "@anthropic-ai/claude-agent-sdk-linux-x64"
     const codexTarget = "@openai/codex-linux-x64"
     const store = await createProject({ claude: true, claudeTarget, codex: true, codexTarget })
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provider-runtime-"))
-    tempDirs.push(rootDir)
+    const rootDir = await tempDir("vitehub-provider-runtime-")
     const resolveFrom = join(rootDir, "package.json")
     await writeFile(resolveFrom, "{}\n")
     const resolver = createRequire(join(store.rootDir, "package.json"))

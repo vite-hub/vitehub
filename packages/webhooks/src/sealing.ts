@@ -60,8 +60,7 @@ export async function sealEndpoint(endpoint: { id: string, owner: string }, targ
   return [undefined, await sealWithKey(key, additionalData(endpoint), JSON.stringify({ url: target.url, secret: target.secret, ...subscription ? { subscription } : {} }))]
 }
 
-/** Opens the sealed URL, secret, and subscription meta of a user subscription. */
-export async function unsealSubscription(endpoint: { id: string, owner: string, sealed: string }, developmentKey: string | undefined): Promise<[KeyError, undefined] | [undefined, EndpointTarget & { subscription: SubscriptionMeta }]> {
+async function unsealEndpointRecord(endpoint: { id: string, owner: string, sealed: string }, developmentKey: string | undefined): Promise<[KeyError, undefined] | [undefined, Record<string, unknown>]> {
   const [error, key] = await endpointKey(developmentKey)
   if (error) return [error, undefined]
   let value: unknown
@@ -71,24 +70,23 @@ export async function unsealSubscription(endpoint: { id: string, owner: string, 
   catch {
     return [webhooksErrors.WEBHOOKS_KEY_INVALID({ problem: "it is not the key that sealed this endpoint" }), undefined]
   }
-  const { url, secret, subscription } = isPlainObject(value) ? value : {}
+  return [undefined, isPlainObject(value) ? value : {}]
+}
+
+/** Opens the sealed URL, secret, and subscription meta of a user subscription. */
+export async function unsealSubscription(endpoint: { id: string, owner: string, sealed: string }, developmentKey: string | undefined): Promise<[KeyError, undefined] | [undefined, EndpointTarget & { subscription: SubscriptionMeta }]> {
+  const [error, record] = await unsealEndpointRecord(endpoint, developmentKey)
+  if (error) return [error, undefined]
+  const { url, secret, subscription } = record
   if (typeof url !== "string" || typeof secret !== "string" || typeof subscription !== "object" || subscription === null) return [webhooksErrors.WEBHOOKS_KEY_INVALID({ problem: "the sealed endpoint is not a subscription" }), undefined]
   // SAFETY: only sealEndpoint() writes this sealed text, with a SubscriptionMeta.
   return [undefined, { url, secret, subscription: subscription as SubscriptionMeta }]
 }
 
 export async function unsealEndpoint(endpoint: { id: string, owner: string, sealed: string }, developmentKey: string | undefined): Promise<[KeyError, undefined] | [undefined, EndpointTarget]> {
-  const [error, key] = await endpointKey(developmentKey)
+  const [error, record] = await unsealEndpointRecord(endpoint, developmentKey)
   if (error) return [error, undefined]
-  let text: string
-  try {
-    text = await unsealWithKey(key, additionalData(endpoint), endpoint.sealed)
-  }
-  catch {
-    return [webhooksErrors.WEBHOOKS_KEY_INVALID({ problem: "it is not the key that sealed this endpoint" }), undefined]
-  }
-  const value: unknown = JSON.parse(text)
-  const { url, secret } = isPlainObject(value) ? value : {}
+  const { url, secret } = record
   if (typeof url !== "string" || typeof secret !== "string") return [webhooksErrors.WEBHOOKS_KEY_INVALID({ problem: "the sealed endpoint has no URL or secret" }), undefined]
   return [undefined, { url, secret }]
 }

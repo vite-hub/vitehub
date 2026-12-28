@@ -1,55 +1,34 @@
-import { fileURLToPath } from "node:url"
-
-import { createClient } from "@libsql/client"
-import { drizzle } from "drizzle-orm/libsql"
-import { migrate } from "drizzle-orm/libsql/migrator"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { ConsoleDatabase } from "../src/projects.ts"
+import { consoleOrigin, consoleTestSecret, openConsoleDatabase } from "./support/database.ts"
 
 const state = vi.hoisted(() => ({ db: undefined as unknown }))
 
 vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: state.db }) }))
 
 const { createConsoleApiKey } = await import("../src/api-keys.ts")
-const { createConsoleProjectStore } = await import("../src/projects.ts")
+const { createConsoleProjectStore, moveConsoleProject } = await import("../src/projects.ts")
 const { runConsoleOperation } = await import("../server/console-operations/index.ts")
 
-const secret = "c".repeat(64)
-const clients: ReturnType<typeof createClient>[] = []
-
-beforeEach(() => vi.stubEnv("VITEHUB_CONSOLE_SECRET", secret))
-afterEach(() => {
-  vi.unstubAllEnvs()
-  clients.splice(0).forEach(client => client.close())
-})
+beforeEach(() => vi.stubEnv("VITEHUB_CONSOLE_SECRET", consoleTestSecret))
+afterEach(() => vi.unstubAllEnvs())
 
 async function setup() {
-  const client = createClient({ url: ":memory:" })
-  clients.push(client)
-  await client.execute("PRAGMA foreign_keys = ON")
-  const db = drizzle({ client })
-  await migrate(db, { migrationsFolder: fileURLToPath(new URL("../server/databases/default/migrations/", import.meta.url)) })
+  const { client, db, rows } = await openConsoleDatabase({
+    seed: {
+      users: [["u-ada", "Ada"], ["u-bob", "Bob"]],
+      teams: [["t-old", "T-OLD", "t-old"], ["t-new", "T-NEW", "t-new"], ["t-member", "T-MEMBER", "t-member"]],
+      members: [["m1", "t-old", "u-ada", "owner"], ["m2", "t-new", "u-ada", "admin"], ["m3", "t-member", "u-ada", "member"], ["m4", "t-old", "u-bob", "member"]],
+    },
+  })
   state.db = db
-  const now = Date.now()
-  for (const [id, name] of [["u-ada", "Ada"], ["u-bob", "Bob"]]) {
-    await client.execute({ sql: "insert into user (id, name, email, email_verified, created_at, updated_at) values (?, ?, ?, 0, ?, ?)", args: [id!, name!, `${name!.toLowerCase()}@example.com`, now, now] })
-  }
-  for (const team of ["t-old", "t-new", "t-member"]) {
-    await client.execute({ sql: "insert into organization (id, name, slug, created_at) values (?, ?, ?, ?)", args: [team, team.toUpperCase(), team, now] })
-  }
-  for (const [id, team, user, role] of [["m1", "t-old", "u-ada", "owner"], ["m2", "t-new", "u-ada", "admin"], ["m3", "t-member", "u-ada", "member"], ["m4", "t-old", "u-bob", "member"]]) {
-    await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values (?, ?, ?, ?, ?)", args: [id!, team!, user!, role!, now] })
-  }
-  const database = db as ConsoleDatabase
-  const old = createConsoleProjectStore(database, secret, "t-old")
+  const old = createConsoleProjectStore(db, consoleTestSecret, "t-old")
   const app = (await old.create({ createdBy: "u-ada", url: "https://app.example.com" }))!
   const other = (await old.create({ createdBy: "u-ada", url: "https://other.example.com" }))!
-  const key = async (userId: string, projectIds: string[]) => (await createConsoleApiKey(database, { name: "CI", projectIds, teamId: "t-old", userId }))!.apiKey.id
+  const key = async (userId: string, projectIds: string[]) => (await createConsoleApiKey(db, { name: "CI", projectIds, teamId: "t-old", userId }))!.apiKey.id
   const run = (name: string, input: Record<string, unknown>, userId = "u-ada") =>
-    runConsoleOperation(name, input, { identity: { user: { id: userId }, team: "t-old" }, request: new Request("https://console.test"), surface: "cli" })
-  const rows = async (sql: string) => (await client.execute(sql)).rows
-  return { app, client, key, other, rows, run }
+    runConsoleOperation(name, input, { identity: { user: { id: userId }, team: "t-old" }, request: new Request(consoleOrigin), surface: "cli" })
+  return { app, client, db, key, other, rows, run }
 }
 
 describe("apps.rename", () => {
@@ -85,8 +64,8 @@ describe("apps.move", () => {
   })
 
   it("answers 409 when the target team already linked the URL", async () => {
-    const { app, rows, run } = await setup()
-    await createConsoleProjectStore(state.db as ConsoleDatabase, secret, "t-new").create({ createdBy: "u-ada", url: app.url })
+    const { app, db, rows, run } = await setup()
+    await createConsoleProjectStore(db, consoleTestSecret, "t-new").create({ createdBy: "u-ada", url: app.url })
     await expect(run("apps.move", { confirm: true, id: app.id, to: "t-new" })).rejects.toMatchObject({ code: "CONSOLE_PROJECT_EXISTS", message: expect.stringContaining(app.url), status: 409 })
     expect(await rows(`select team_id from console_projects where id = '${app.id}'`)).toMatchObject([{ team_id: "t-old" }])
   })
@@ -116,5 +95,45 @@ describe("apps.move", () => {
     expect(await listOf()).toBe("[]")
     await run("apps.move", { confirm: true, id: app.id, team: "t-new", to: "t-old" })
     expect(await bobApps()).toEqual([])
+  })
+
+  it("updates and revokes scoped API keys in one batch while preserving order, duplicates, unscoped keys, and other teams", async () => {
+    const { app, client, db, key, other, rows } = await setup()
+    const third = (await createConsoleProjectStore(db, consoleTestSecret, "t-old").create({ createdBy: "u-ada", url: "https://third.example.com" }))!
+    const singleIds = await Promise.all(Array.from({ length: 5 }, () => key("u-ada", [app.id])))
+    const duplicateOnly = await key("u-bob", [app.id])
+    await client.execute({ sql: "update console_api_keys set project_ids = ? where id = ?", args: [JSON.stringify([app.id, app.id]), duplicateOnly] })
+    const orderedMulti = await key("u-ada", [other.id, app.id, third.id])
+    const duplicateMulti = await key("u-ada", [other.id])
+    await client.execute({ sql: "update console_api_keys set project_ids = ? where id = ?", args: [JSON.stringify([app.id, third.id, app.id, other.id]), duplicateMulti] })
+    const unscoped = (await createConsoleApiKey(db, { name: "All", teamId: "t-old", userId: "u-ada" }))!.apiKey.id
+    const unrelated = await key("u-ada", [other.id])
+    const otherTeamKey = (await createConsoleApiKey(db, { name: "Target", projectIds: [app.id], teamId: "t-new", userId: "u-ada" }))!.apiKey.id
+
+    const statementSql = (stmt: string | { sql: string } | [string, ...unknown[]]) => typeof stmt === "string" ? stmt : Array.isArray(stmt) ? stmt[0] : stmt.sql
+    const executed: string[] = []
+    const origExecute = client.execute.bind(client)
+    const origBatch = client.batch.bind(client)
+    vi.spyOn(client, "execute").mockImplementation((stmt) => {
+      executed.push(statementSql(stmt))
+      return origExecute(stmt)
+    })
+    vi.spyOn(client, "batch").mockImplementation((stmts, mode) => {
+      executed.push(`BATCH:${stmts.map(statementSql).join(";")}`)
+      return origBatch(stmts, mode)
+    })
+
+    const moved = await moveConsoleProject(db, app.id, "t-old", "t-new")
+    expect(moved).toMatchObject({ project: { id: app.id, teamId: "t-new" }, revokedKeys: singleIds.length + 1 })
+    expect(executed.filter(sql => sql.includes("console_api_keys"))).toHaveLength(1)
+
+    const left = await rows("select id, project_ids from console_api_keys")
+    const byId = new Map(left.map(row => [String(row.id), row.project_ids]))
+    for (const id of [...singleIds, duplicateOnly]) expect(byId.has(id)).toBe(false)
+    expect(byId.get(orderedMulti)).toBe(JSON.stringify([other.id, third.id]))
+    expect(byId.get(duplicateMulti)).toBe(JSON.stringify([third.id, other.id]))
+    expect(byId.get(unscoped)).toBeNull()
+    expect(byId.get(unrelated)).toBe(JSON.stringify([other.id]))
+    expect(byId.get(otherTeamKey)).toBe(JSON.stringify([app.id]))
   })
 })

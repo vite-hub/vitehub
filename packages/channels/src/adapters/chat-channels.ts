@@ -109,18 +109,14 @@ function isResolvable<T>(value: ChatAdapterValue<T>): value is { resolve: (conte
 }
 
 function isAdapterInput(value: unknown): value is ChatAdapterInput {
-  return typeof value === "function" || isChatAdapter(value) || (isRecord(value) && typeof value.resolve === "function")
+  return typeof value === "function" || isChatAdapter(value) || isResolvable(value)
 }
 
 function sendAdapter(adapter: ChatAdapterInput | undefined): ChatConnectorAdapter | undefined {
   if (adapter === undefined) return undefined
-  if (isResolvable(adapter)) return () => adapter.resolve(emptyContext())
-  if (typeof adapter === "function") return () => adapter(emptyContext())
+  if (isResolvable(adapter)) return () => adapter.resolve({})
+  if (typeof adapter === "function") return () => adapter({})
   return adapter
-}
-
-function emptyContext(): ChatAdapterContext {
-  return {}
 }
 
 function isCallback<T>(value: ChatAdapterValue<T>): value is (context: ChatAdapterContext) => MaybePromise<T> {
@@ -131,6 +127,13 @@ async function resolveRuntimeValue<T>(value: ChatAdapterValue<T>, context: ChatA
   if (isCallback(value)) return await value(context)
   if (isResolvable(value)) return await value.resolve(context)
   return value
+}
+
+function splitAdapterInput<TOptions extends object>(input: true | TOptions | ChatAdapterInput | undefined): { custom: ChatAdapterInput | undefined, adapterOptions: TOptions } {
+  const custom = input !== undefined && input !== true && isAdapterInput(input) ? input : undefined
+  // SAFETY: when input is not undefined, true, or a ChatAdapterInput, it is a TOptions object.
+  const adapterOptions = (input === undefined || input === true || custom ? {} : input) as TOptions
+  return { custom, adapterOptions }
 }
 
 /**
@@ -147,24 +150,20 @@ export function slack(options: SlackChannelOptions = {}): object {
 /** The Discord adapter. An Agent that lists the Channel answers its messages, and `useChannel(name).send()` posts to Discord. */
 export function discord<TData = unknown, const TMethods = Record<never, never>, THistoryItem = unknown>(options?: DiscordChannelOptions<TData, TMethods, THistoryItem>): ChatChannelAdapter<ChatAdapterDefinitionOf<"discord", TData, TMethods>>
 export function discord(options: DiscordChannelOptions = {}): object {
-  const input = options.adapter
-  const custom = input !== undefined && input !== true && isAdapterInput(input) ? input : undefined
-  const adapterOptions: DiscordAdapterOptions = input === undefined || input === true || isAdapterInput(input) ? {} : input
-  const adapter: ChatAdapterInput | undefined = input === undefined ? undefined : custom ?? (context => createDiscordAdapterFromEnv(adapterOptions, context))
+  const { custom, adapterOptions } = splitAdapterInput(options.adapter)
+  const adapter: ChatAdapterInput | undefined = options.adapter === undefined ? undefined : custom ?? (context => createDiscordAdapterFromEnv(adapterOptions, context))
   return withChatChannelDefaults(withChatSend({ ...options, kind: "discord", adapter }, discordCapabilities, () => discordConnector({ adapter: custom ? sendAdapter(custom) : adapterOptions })), {})
 }
 
 /** The Microsoft Teams adapter. An Agent that lists the Channel answers its messages, and `useChannel(name).send()` posts to Teams. */
 export function teams<TData = unknown, const TMethods = Record<never, never>, THistoryItem = unknown>(options?: TeamsChannelOptions<TData, TMethods, THistoryItem>): ChatChannelAdapter<ChatAdapterDefinitionOf<"teams", TData, TMethods>, TeamsChatMessage>
 export function teams(options: TeamsChannelOptions = {}): object {
-  const input = options.adapter
-  const custom = input !== undefined && input !== true && isAdapterInput(input) ? input : undefined
-  const adapterOptions: TeamsAdapterOptions = input === undefined || input === true || isAdapterInput(input) ? {} : input
+  const { custom, adapterOptions } = splitAdapterInput(options.adapter)
   const adapter: ChatAdapterInput = custom ?? (async (context) => {
     const appId = adapterOptions.appId === undefined ? undefined : await resolveRuntimeValue(adapterOptions.appId, context)
     return createTeamsAdapterFromEnv({ ...adapterOptions, appId }, context)
   })
-  const sendOptions: TeamsConnectorAdapterOptions = { ...adapterOptions, appId: adapterOptions.appId === undefined ? undefined : () => resolveRuntimeValue(adapterOptions.appId!, emptyContext()) }
+  const sendOptions: TeamsConnectorAdapterOptions = { ...adapterOptions, appId: adapterOptions.appId === undefined ? undefined : () => resolveRuntimeValue(adapterOptions.appId!, {}) }
   const channel = withChatSend({ ...options, kind: "teams", adapter }, teamsCapabilities, () => teamsConnector({ adapter: custom ? sendAdapter(custom) : sendOptions }))
   return withChatChannelDefaults(channel, { instructions: "Write formulas for Microsoft Teams as readable plain text, using words, Unicode symbols, or inline code. Teams does not render LaTeX math delimiters or Mermaid diagrams. Explain variables in short bullets; use a numbered flow instead of diagram syntax. Cite sources with descriptive Markdown links to verified URLs. Never emit native citation markers or internal source IDs. If a source URL is unavailable, name the source without inventing a link." })
 }
@@ -245,12 +244,11 @@ export function telegram(options: TelegramChannelOptions = {}): object {
     adapter: options.adapter
       ? sendAdapter(options.adapter)
       : async () => {
-          const context = emptyContext()
           const [apiBaseUrl, apiUrl, botToken, userName] = await Promise.all([
-            resolveRuntimeValue(options.apiBaseUrl, context),
-            resolveRuntimeValue(options.apiUrl, context),
-            resolveRuntimeValue(options.botToken, context),
-            resolveRuntimeValue(options.userName, context),
+            resolveRuntimeValue(options.apiBaseUrl, {}),
+            resolveRuntimeValue(options.apiUrl, {}),
+            resolveRuntimeValue(options.botToken, {}),
+            resolveRuntimeValue(options.userName, {}),
           ])
           return createTelegramAdapterFromEnv({ apiBaseUrl, apiUrl, botToken, userName })
         },

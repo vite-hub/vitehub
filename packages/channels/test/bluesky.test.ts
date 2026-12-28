@@ -1,31 +1,21 @@
 import { AtpAgent, BlobRef, RichText } from "@atproto/api"
-import { createClient } from "@libsql/client"
-import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { bluesky as blueskyProvider } from "../../connections/src/bluesky.ts"
-import { defineConnection } from "../../connections/src/definition.ts"
-import { createDatabaseConnectionStore } from "../../connections/src/store.ts"
 import { getConnectionsRuntime, setConnectionsRuntimeConfig } from "../../connections/src/runtime/state.ts"
 import { bluesky } from "../src/adapters.ts"
 import { detectFacets } from "../src/bluesky-facets.ts"
 import { createChannel, defineChannel } from "../src/index.ts"
 
+import { setupBlueskyConnection, useFakeTimers } from "./support/runtime.ts"
 import { CREATED_AT, DID, HANDLE, OWNER, PASSWORD, STRANGER, fakePds, postCid } from "./conformance/fake-pds.ts"
 
 import type { ChannelHandler, ChannelStore } from "../src/index.ts"
 
 let pds: ReturnType<typeof fakePds>
 
-function useConnections(): void {
-  const store = createDatabaseConnectionStore({ activityRetention: false, db: drizzle({ client: createClient({ url: ":memory:" }) }), encryptionKeys: [new Uint8Array(32).fill(3)] })
-  setConnectionsRuntimeConfig({ definitions: { bluesky: defineConnection({ provider: blueskyProvider({ handle: HANDLE, service: pds.origin }) }) }, store, fetch: pds.fetch })
-}
-
 beforeEach(async () => {
   pds = fakePds()
-  useConnections()
-  await getConnectionsRuntime().setKey({ actor: "user:admin", key: PASSWORD, name: "bluesky" })
+  await setupBlueskyConnection(pds)
   pds.hits.length = 0
 })
 
@@ -284,25 +274,20 @@ describe("receive()", () => {
   })
 
   it("ignores firehose mentions while the Connection has no account, and warns once with the fix", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] })
+    useFakeTimers({ toFake: ["Date"] })
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-    try {
-      useConnections()
-      const mentions = channel({}, { mention: () => {} })
-      for (let index = 0; index < 3; index++) {
-        expect(await mentions.receive(mentionFixtures().jetstream)).toEqual([undefined, { channel: "bluesky", status: "ignored" }])
-      }
-      expect(warn).toHaveBeenCalledTimes(1)
-      expect(String(warn.mock.calls[0]?.[0])).toContain("vitehub connections set-key bluesky")
+    await setupBlueskyConnection(pds, false)
+    const mentions = channel({}, { mention: () => {} })
+    for (let index = 0; index < 3; index++) {
+      expect(await mentions.receive(mentionFixtures().jetstream)).toEqual([undefined, { channel: "bluesky", status: "ignored" }])
+    }
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0]?.[0])).toContain("vitehub connections set-key bluesky")
 
-      await getConnectionsRuntime().setKey({ actor: "user:admin", key: PASSWORD, name: "bluesky" })
-      vi.advanceTimersByTime(60_000)
-      expect((await mentions.receive(mentionFixtures().jetstream))[1]).toMatchObject({ name: "mention", status: "handled" })
-      expect(warn).toHaveBeenCalledTimes(1)
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await getConnectionsRuntime().setKey({ actor: "user:admin", key: PASSWORD, name: "bluesky" })
+    vi.advanceTimersByTime(60_000)
+    expect((await mentions.receive(mentionFixtures().jetstream))[1]).toMatchObject({ name: "mention", status: "handled" })
+    expect(warn).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -311,11 +296,7 @@ describe("pull()", () => {
   const listed = () => pds.hits.filter(hit => hit.path === "app.bsky.notification.listNotifications")
 
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-06T10:10:00.000Z") })
-  })
-
-  afterEach(() => {
-    vi.useRealTimers()
+    useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-06T10:10:00.000Z") })
   })
 
   it("starts at now on the first pull and keeps the cursor for the next one", async () => {

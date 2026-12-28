@@ -1,34 +1,22 @@
-import { createHmac } from "node:crypto"
-import { fileURLToPath } from "node:url"
-
-import { createClient } from "@libsql/client"
 import { authSqliteSchema } from "@vite-hub/auth/schema"
 import { betterAuth } from "better-auth"
 import { drizzleAdapter } from "better-auth/adapters/drizzle"
 import { organization } from "better-auth/plugins"
-import { drizzle } from "drizzle-orm/libsql"
-import { migrate } from "drizzle-orm/libsql/migrator"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { hashConsoleApiKey, verifyConsoleApiKey } from "../src/api-keys.ts"
 import { renderDevicePage } from "../src/device-page.ts"
 import { consoleCliDeviceFlow, consoleDeviceDisabledPaths } from "../src/device.ts"
 import { consoleSchema } from "../src/projects.ts"
+import { signedSessionCookie } from "./support/auth.ts"
+import { openConsoleDatabase } from "./support/database.ts"
 
 const origin = "http://localhost:3000"
 const secret = "console-device-flow-tests-secret-1234567890"
-const clients: ReturnType<typeof createClient>[] = []
-afterEach(() => {
-  vi.useRealTimers()
-  clients.splice(0).forEach(client => client.close())
-})
+afterEach(() => vi.useRealTimers())
 
 async function setup() {
-  const client = createClient({ url: ":memory:" })
-  clients.push(client)
-  await client.execute("PRAGMA foreign_keys = ON")
-  const db = drizzle({ client })
-  await migrate(db, { migrationsFolder: fileURLToPath(new URL("../server/databases/default/migrations/", import.meta.url)) })
+  const { client, db } = await openConsoleDatabase()
   const auth = betterAuth({
     baseURL: origin,
     secret,
@@ -44,8 +32,7 @@ async function setup() {
     const team = await context.adapter.create<{ id: string }>({ model: "organization", data: { name: `${name}'s team`, slug: name.toLowerCase(), createdAt: new Date() } })
     await context.adapter.create({ model: "member", data: { organizationId: team.id, userId: user.id, role: "owner", createdAt: new Date() } })
     const session = await context.internalAdapter.createSession(user.id)
-    const signed = `${session.token}.${createHmac("sha256", secret).update(session.token).digest("base64")}`
-    return { user, team, cookie: `better-auth.session_token=${encodeURIComponent(signed)}` }
+    return { user, team, cookie: signedSessionCookie(session.token, secret) }
   }
   const call = (path: string, init: { body?: unknown, cookie?: string, method?: string } = {}) => auth.handler(new Request(`${origin}/api/auth${path}`, {
     method: init.method ?? (init.body ? "POST" : "GET"),

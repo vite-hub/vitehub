@@ -672,16 +672,19 @@ function removeIndentation(line: string, columns: number) {
   return line.slice(index);
 }
 
-function listIndentAtOffset(source: string, offset: number) {
-  const state: MarkdownListState = { indent: null, quotePrefix: "" };
-  const prefix = source.slice(0, offset);
-  for (const line of prefix.split("\n")) updateMarkdownListState(line, state);
-  return activeListIndent(source.slice(offset).split("\n", 1)[0]!, state);
-}
-
 function cardList(source: string, links: RawLinkBase) {
+  const state: MarkdownListState = { indent: null, quotePrefix: "" };
+  let cursor = 0;
   return source.replace(/^([ \t]*)::u-page-grid[^\n]*\n([\s\S]*?)^\1::\s*$/gm, (grid, indent: string, cards: string, offset: number) => {
-    const listIndent = listIndentAtOffset(source, offset);
+    while (cursor < offset) {
+      const newline = source.indexOf("\n", cursor);
+      if (newline === -1 || newline >= offset) break;
+      updateMarkdownListState(source.slice(cursor, newline), state);
+      cursor = newline + 1;
+    }
+    const lineEnd = source.indexOf("\n", offset);
+    const openingLine = lineEnd === -1 ? source.slice(offset) : source.slice(offset, lineEnd);
+    const listIndent = activeListIndent(openingLine, state);
     const codeIndent = (listIndent ?? 0) + 4;
     if (indentationColumns(indent) >= codeIndent) return grid;
     const items: string[] = [];

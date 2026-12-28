@@ -12,8 +12,8 @@ import { containerBrokerAddon, containerBrokerCaPath, containerBrokerEntrypoint 
 import { listCommandFiles } from "./file-listing.ts";
 import { openRemoteSandbox, remoteSandboxPlan, resolveRemoteEnvironment } from "./remote.ts";
 import { markBuiltInSandboxRuntime } from "./runtime.ts";
-import { collectProcessWithInput, failureMessage, type RuntimeProcess, type RuntimeSession } from "./session.ts";
-import { shellQuote } from "./shell-quote.ts";
+import { collectProcessWithInput, failureMessage, resolveRealPathWithShell, type RuntimeProcess, type RuntimeSession } from "./session.ts";
+import { shellQuote } from "@vite-hub/internal/shell-quote";
 import { credentialPlaceholder, type SandboxCredential, type SandboxNetworkPolicy, type SandboxSettings } from "./network-policy.ts";
 
 /**
@@ -243,7 +243,7 @@ async function startContainer(
   };
 
   try {
-    await assertContainerDaemon(options, signal);
+    await assertContainerDaemon(options, signal, "startup");
     await sweepStaleSandboxes(options.docker, docker);
     await required(docker([
       "network", "create",
@@ -307,6 +307,7 @@ async function startContainer(
       await startSandboxContainer(options, docker, name, network, [label, owner], signal);
     }
   } catch (error) {
+    invalidateDaemonCheck(options.docker);
     try {
       await cleanup();
     } catch (cleanupError) {
@@ -418,30 +419,57 @@ interface CommandResult {
   stdout: string;
 }
 
-async function assertContainerDaemon(options: NormalizedContainerOptions, signal?: AbortSignal) {
-  const docker = (args: readonly string[]) => dockerCommand({ docker: options.docker, signal }, args);
-  const version = await dockerReachable(docker(["version", "--format", "{{.Server.Version}}"]));
-  const major = /^v?(\d+)\./.exec(version.stdout.trim());
-  if (!major || Number(major[1]) < 28)
-    throw invalid("Container Sandbox requires Docker Engine 28 or newer for isolated bridge gateway mode.");
-  if (options.egress.policy === "direct") return;
+const daemonCheckTtlMs = 30_000;
+const directDaemonChecks = new Map<string, number>();
 
-  const details = await required(docker(["info", "--format", "{{json .}}"]), "check the Docker daemon platform");
-  const unsupportedPlatform = () => invalid("Container Sandbox with a networkPolicy other than \"allow-all\", or with credentials, requires rootful Docker Engine on native Linux. Docker Desktop, OrbStack, WSL, and rootless Docker are not supported because their host routes bypass isolated bridge gateway mode. networkPolicy \"allow-all\" allows unrestricted access, including to the Docker host, and does not use isolated bridge gateway mode.");
-  let platform: { OSType?: unknown; OperatingSystem?: unknown; KernelVersion?: unknown; SecurityOptions?: unknown };
-  try {
-    platform = JSON.parse(details.stdout);
-  } catch {
-    throw unsupportedPlatform();
+function daemonCheckKey(docker: string) {
+  const path = docker.includes("/") || docker.includes("\\") ? "" : process.env.PATH ?? "";
+  return `${docker}\0${path}\0${process.env.DOCKER_HOST ?? ""}\0${process.env.DOCKER_CONTEXT ?? ""}\0${process.env.DOCKER_CONFIG ?? ""}`;
+}
+
+function invalidateDaemonCheck(docker: string) {
+  const prefix = `${docker}\0`;
+  for (const key of directDaemonChecks.keys()) {
+    if (key.startsWith(prefix)) directDaemonChecks.delete(key);
   }
-  if (!platform || platform.OSType !== "linux"
-    || typeof platform.OperatingSystem !== "string" || !platform.OperatingSystem.trim()
-    || typeof platform.KernelVersion !== "string" || !platform.KernelVersion.trim()
-    || /docker desktop|orbstack|rancher desktop|colima|linuxkit/i.test(`${platform.OperatingSystem} ${platform.KernelVersion}`)
-    || /microsoft|wsl/i.test(platform.KernelVersion)
-    || !Array.isArray(platform.SecurityOptions)
-    || platform.SecurityOptions.some(option => typeof option !== "string" || /rootless/i.test(option)))
-    throw unsupportedPlatform();
+}
+
+async function assertContainerDaemon(options: NormalizedContainerOptions, signal?: AbortSignal, purpose: "startup" | "readiness" = "readiness") {
+  signal?.throwIfAborted();
+  const isolated = options.egress.policy !== "direct";
+  const key = daemonCheckKey(options.docker);
+  if (purpose === "startup" && !isolated && Date.now() < (directDaemonChecks.get(key) ?? 0)) return;
+  try {
+    const docker = (args: readonly string[]) => dockerCommand({ docker: options.docker, signal }, args);
+    const version = await dockerReachable(docker(["version", "--format", "{{.Server.Version}}"]));
+    const major = /^v?(\d+)\./.exec(version.stdout.trim());
+    if (!major || Number(major[1]) < 28)
+      throw invalid("Container Sandbox requires Docker Engine 28 or newer for isolated bridge gateway mode.");
+    if (!isolated) {
+      directDaemonChecks.set(key, Date.now() + daemonCheckTtlMs);
+      return;
+    }
+
+    const details = await required(docker(["info", "--format", "{{json .}}"]), "check the Docker daemon platform");
+    const unsupportedPlatform = () => invalid("Container Sandbox with a networkPolicy other than \"allow-all\", or with credentials, requires rootful Docker Engine on native Linux. Docker Desktop, OrbStack, WSL, and rootless Docker are not supported because their host routes bypass isolated bridge gateway mode. networkPolicy \"allow-all\" allows unrestricted access, including to the Docker host, and does not use isolated bridge gateway mode.");
+    let platform: { OSType?: unknown; OperatingSystem?: unknown; KernelVersion?: unknown; SecurityOptions?: unknown };
+    try {
+      platform = JSON.parse(details.stdout);
+    } catch {
+      throw unsupportedPlatform();
+    }
+    if (!platform || platform.OSType !== "linux"
+      || typeof platform.OperatingSystem !== "string" || !platform.OperatingSystem.trim()
+      || typeof platform.KernelVersion !== "string" || !platform.KernelVersion.trim()
+      || /docker desktop|orbstack|rancher desktop|colima|linuxkit/i.test(`${platform.OperatingSystem} ${platform.KernelVersion}`)
+      || /microsoft|wsl/i.test(platform.KernelVersion)
+      || !Array.isArray(platform.SecurityOptions)
+      || platform.SecurityOptions.some(option => typeof option !== "string" || /rootless/i.test(option)))
+      throw unsupportedPlatform();
+  } catch (error) {
+    invalidateDaemonCheck(options.docker);
+    throw error;
+  }
 }
 
 async function dockerReachable(result: Promise<CommandResult>) {
@@ -640,14 +668,19 @@ function createContainerSession(state: {
   return {
     defaultWorkingDirectory: sandboxWorkspace,
     id: state.id,
+    supportsListExclude: true,
     destroy,
     async existsFile({ abortSignal, path: input }) {
       const path = sandboxPath(input);
       return (await run({ abortSignal, command: `test -e ${shellQuote(path)} || test -L ${shellQuote(path)}` })).exitCode === 0;
     },
-    async listFiles({ abortSignal, path: input, recursive }) {
+    async listFiles({ abortSignal, exclude, path: input, recursive }) {
       const path = sandboxPath(input);
-      return await listCommandFiles(run, { abortSignal, path, recursive }, result => sandboxErrorDiagnostics.SANDBOX_R0163({ message: `[vitehub] Container Sandbox could not list ${path}: ${result.stderr.trim()}` }));
+      return await listCommandFiles(
+        run,
+        { abortSignal, exclude: exclude?.map(sandboxPath), path, recursive },
+        result => sandboxErrorDiagnostics.SANDBOX_R0163({ message: `[vitehub] Container Sandbox could not list ${path}: ${result.stderr.trim()}` }),
+      );
     },
     async makeDirectory({ abortSignal, path: input, recursive }) {
       const path = sandboxPath(input);
@@ -658,6 +691,9 @@ function createContainerSession(state: {
     },
     async readBinaryFile({ abortSignal, path }) {
       return await readFile(sandboxPath(path), abortSignal);
+    },
+    async resolveRealPath({ abortSignal, path }) {
+      return await resolveRealPathWithShell(run, sandboxPath(path), { abortSignal });
     },
     async removeFile({ abortSignal, path: input, recursive }) {
       const path = sandboxPath(input);

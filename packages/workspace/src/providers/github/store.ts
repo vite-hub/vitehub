@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency";
 import { githubStoreCapabilities } from "../../core/capabilities.ts"
 import { posix } from "node:path";
 
@@ -6,10 +7,11 @@ import { createWorkspaceGlobMatcher } from "../../core/glob.ts";
 import {
   contentStreamToBytes,
   contentToBytes,
-  isExcludedWorkspacePath,
+  createWorkspaceExclusionMatcher,
   normalizeSafeWorkspacePath,
   normalizeSafeWorkspacePattern,
   normalizeWorkspacePath,
+  pathInWorkspaceRoots,
 } from "../../core/path.ts";
 import { createSnapshotFromEntries, diffSnapshots } from "../../storage/utils.ts";
 import { workspaceStoreDiscard } from "../../storage/discard.ts";
@@ -23,9 +25,12 @@ import {
   gitBlobSha,
   gitFileMode,
   joinGitPath,
+  preloadGitHubFiles,
+  readCurrentHead,
   readGitHubArchive,
   readGitHubBranchState,
   readGitHubFile,
+  readGitHubTree,
   requireGitHubOption,
   resolveGitHubBranchOption,
   resolveGitHubRefsOption,
@@ -69,6 +74,7 @@ interface GitHubWorkspaceStoreFile {
 }
 
 const fileMetadataPrefix = ".vitehub/file-metadata/";
+const githubMetadataReadConcurrency = 16;
 
 function isFileMetadataPath(path: string): boolean {
   return path.startsWith(fileMetadataPrefix) && path.endsWith(".json");
@@ -268,6 +274,8 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     await this.#mutate(async () => {
       this.#dirty = false;
       this.#ready = undefined;
+      this.#baseline = undefined;
+      this.#baselineRefSha = undefined;
     });
   }
 
@@ -295,9 +303,11 @@ class GitHubWorkspaceStore implements WorkspaceStore {
       );
       const revision = this.#baselineRefSha!;
       const paths = options?.paths;
-      const files = [...this.#remoteFiles.keys()].filter(path =>
-        !isReservedWorkspacePath(path) && (!paths || paths.some(root => path === root || path.startsWith(`${root}/`))),
-      ).length;
+      const roots = paths && new Set(paths);
+      let files = 0;
+      for (const path of this.#remoteFiles.keys()) {
+        if (!isReservedWorkspacePath(path) && (!roots || pathInWorkspaceRoots(path, roots))) files++;
+      }
       const archive = !this.#dirty && paths === undefined
         ? await waitForGitHubOperation(this.#readSessionArchive(revision), options?.abortSignal)
         : undefined;
@@ -424,7 +434,7 @@ class GitHubWorkspaceStore implements WorkspaceStore {
       await this.#ensure({ refresh: true });
       const file = this.#files.get(normalized);
       if (file && !isReservedWorkspacePath(normalized)) return this.#fileEntry(file);
-      if (this.#directoryExists(normalized)) return { path: normalized, type: "directory" };
+      if (!this.#publicDescendants(normalized).next().done) return { path: normalized, type: "directory" };
     });
   }
 
@@ -468,18 +478,14 @@ class GitHubWorkspaceStore implements WorkspaceStore {
         if (!options.recursive) return;
       }
 
-      const children = this.#publicDescendants(normalized);
-      const hasDirectory = children.length > 0;
-      if (!hasDirectory) {
-        if (removedFile || options.force) return;
-        throw workspaceError(`[vitehub] Workspace path does not exist: ${path}.`);
+      let removedChildren = false;
+      for (const child of this.#publicDescendants(normalized)) {
+        if (!options.recursive) throw workspaceError(`[vitehub] Workspace directory is not empty: ${path}.`);
+        this.#files.delete(child);
+        removedChildren = true;
       }
-      if (children.length && !options.recursive) {
-        throw workspaceError(`[vitehub] Workspace directory is not empty: ${path}.`);
-      }
-
-      for (const child of children) this.#files.delete(child);
-      this.#dirty = true;
+      if (removedChildren) this.#dirty = true;
+      else if (!removedFile && !options.force) throw workspaceError(`[vitehub] Workspace path does not exist: ${path}.`);
     });
   }
 
@@ -502,15 +508,9 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     });
     const remoteFiles = new Map([...remote.files].filter(([path]) => !isFileMetadataPath(path)));
     const remoteMetadataFiles = new Map([...remote.files].filter(([path]) => isFileMetadataPath(path)));
-    const remoteAttributes = new Map<string, { mediaType?: string; metadata?: Record<string, unknown> }>();
-    await Promise.all([...remoteMetadataFiles].map(async ([path, entry]) => {
-      const bytes = await readGitHubFile(this.#client, entry, remote.refSha);
-      remoteAttributes.set(filePathFromMetadataPath(path), parseFileAttributes(bytes));
-    }));
-    const takeRemote = options.takeRemote || [];
-    const shouldTakeRemote = (path: string) => takeRemote.some(
-      root => path === root || path.startsWith(`${root}/`),
-    );
+    const remoteAttributes = await this.#readRemoteFileAttributes(remote.refSha, remoteMetadataFiles);
+    const takeRemote = new Set(options.takeRemote);
+    const shouldTakeRemote = (path: string) => takeRemote.size > 0 && pathInWorkspaceRoots(path, takeRemote);
     const local = new Map(this.#files);
     const previousRemoteFiles = this.#remoteFiles;
     const previousRemoteMetadataFiles = this.#remoteMetadataFiles;
@@ -751,22 +751,49 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     return false;
   }
 
+  async #readRemoteFileAttributes(
+    refSha: string,
+    remoteMetadataFiles: ReadonlyMap<string, GitHubTreeEntry>,
+  ): Promise<Map<string, { mediaType?: string; metadata?: Record<string, unknown> }>> {
+    const attributes = new Map<string, { mediaType?: string; metadata?: Record<string, unknown> }>();
+    if (!remoteMetadataFiles.size) return attributes;
+    await preloadGitHubFiles(this.#client, refSha, [...remoteMetadataFiles.values()]);
+    const entries = [...remoteMetadataFiles];
+    const parsed = await mapWithLimit(entries, githubMetadataReadConcurrency, async ([path, entry]) => {
+      const bytes = await readGitHubFile(this.#client, entry, refSha);
+      return [filePathFromMetadataPath(path), parseFileAttributes(bytes)] as const;
+    });
+    for (const [path, fileAttributes] of parsed) attributes.set(path, fileAttributes);
+    return attributes;
+  }
+
   async #load(): Promise<void> {
     const previousFiles = this.#files;
-    const remote = await readGitHubBranchState({
-      branch: this.#branch,
-      repository: this.#client,
-      root: this.#root,
-    });
-    this.#baselineRefSha = remote.refSha;
-    this.#loadedAt = Date.now();
+    let remote: GitHubBranchState;
+    if (this.#baselineRefSha && this.#baseline) {
+      const currentHead = await readCurrentHead(this.#client, this.#branch);
+      if (currentHead === this.#baselineRefSha) {
+        this.#loadedAt = Date.now();
+        return;
+      }
+      remote = currentHead
+        ? { branchExists: true, files: await readGitHubTree(this.#client, currentHead, this.#root), refSha: currentHead }
+        : await readGitHubBranchState({
+          branch: this.#branch,
+          repository: this.#client,
+          root: this.#root,
+        });
+    }
+    else {
+      remote = await readGitHubBranchState({
+        branch: this.#branch,
+        repository: this.#client,
+        root: this.#root,
+      });
+    }
     const remoteFiles = new Map([...remote.files].filter(([path]) => !isFileMetadataPath(path)));
     const remoteMetadataFiles = new Map([...remote.files].filter(([path]) => isFileMetadataPath(path)));
-    const attributes = new Map<string, { mediaType?: string; metadata?: Record<string, unknown> }>();
-    await Promise.all([...remoteMetadataFiles].map(async ([path, entry]) => {
-      const bytes = await readGitHubFile(this.#client, entry, remote.refSha);
-      attributes.set(filePathFromMetadataPath(path), parseFileAttributes(bytes));
-    }));
+    const attributes = await this.#readRemoteFileAttributes(remote.refSha, remoteMetadataFiles);
     this.#remoteFiles = remoteFiles;
     this.#remoteMetadataFiles = remoteMetadataFiles;
     if (!this.#dirty) {
@@ -787,6 +814,8 @@ class GitHubWorkspaceStore implements WorkspaceStore {
         "github-workspace-store-load",
       );
     }
+    this.#baselineRefSha = remote.refSha;
+    this.#loadedAt = Date.now();
   }
 
   async #readWorkspaceFile(
@@ -845,14 +874,15 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     options: ListOptions & { matches?: (path: string) => boolean },
     resolveSymlinks = true,
   ): Promise<WorkspaceEntry[]> {
+    const isExcluded = createWorkspaceExclusionMatcher(options.exclude);
     const entries = new Map<string, WorkspaceEntry>();
     for (const file of this.#files.values()) {
-      if (isReservedWorkspacePath(file.path) || isExcludedWorkspacePath(file.path, options.exclude)) continue;
+      if (isReservedWorkspacePath(file.path) || isExcluded(file.path)) continue;
       if (options.matches) {
         if (!options.matches(file.path)) continue;
       } else {
         for (const dir of parentDirectories(file.path)) {
-          if (isExcludedWorkspacePath(dir, options.exclude)) continue;
+          if (isExcluded(dir)) continue;
           if (this.#entryInPrefix(dir, prefix, options))
             entries.set(dir, { path: dir, type: "directory" });
         }
@@ -881,14 +911,11 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     };
   }
 
-  #directoryExists(path: string): boolean {
-    return this.#publicDescendants(path).length > 0;
-  }
-
-  #publicDescendants(path: string): string[] {
-    return [...this.#files.keys()].filter(
-      (key) => !isReservedWorkspacePath(key) && key.startsWith(`${path}/`),
-    );
+  *#publicDescendants(path: string) {
+    const prefix = `${path}/`;
+    for (const key of this.#files.keys()) {
+      if (key.startsWith(prefix) && !isReservedWorkspacePath(key)) yield key;
+    }
   }
 
   #metaPath(key: string): string {

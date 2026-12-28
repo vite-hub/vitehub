@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
 
 import { env } from "../src/index.ts"
-import { createSourceContext, resolveEnvEntries } from "../src/core/resolve.ts"
+import { createSourceContext } from "../src/core/resolve.ts"
+import { resolvePublicEnv } from "./support/env.ts"
 
 const passthrough = { safeParse: (data: unknown) => ({ data, success: true as const }) }
 
@@ -10,14 +11,9 @@ describe("package.json source paths", () => {
     const context = createSourceContext({ env: {}, mode: "build", rootDir: "/tmp" })
     context.packageJson = async () => JSON.parse('{"name":"app"}')
 
-    const result = await resolveEnvEntries({
+    const result = await resolvePublicEnv({
       value: env({ optional: true, schema: passthrough, source: env.packageJson(path) }),
-    }, {
-      context,
-      exposure: "build public",
-      section: "env.public",
-      timing: "test",
-    })
+    }, {}, { context })
 
     expect(result.entries[0]).toMatchObject({ key: "value", source: `package.json:${path}`, value: undefined })
     expect(result.diagnostics[0]).toMatchObject({ key: "env.public.value", source: `package.json:${path}`, status: "missing" })

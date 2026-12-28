@@ -1,6 +1,6 @@
 ---
 title: Installation
-description: "Install the AI components of ViteHub UI in a Nuxt or Vue with Vite application, set the theme, and verify the setup."
+description: "Install ViteHub UI in Vue, React or Svelte, or use the Vue package in Nuxt."
 seo.title: Install the ViteHub UI AI components
 navigation.title: Installation
 navigation.order: 7
@@ -8,10 +8,102 @@ navigation.group: AI components
 icon: i-lucide-package
 ---
 
-Add `@vite-hub/ui` to a Nuxt or Vue app, then render a short Markdown message
-to check it works. You need Node.js 24.15 or newer.
+Choose how you want to install a component. The registry copies source files into a Vue, React or Svelte app. For the Vue package and Nuxt auto-imports, skip to [Dependencies](#dependencies).
 
-The package is pre-1.0. Pin its version and read the changes before you upgrade.
+## Install from the registry
+
+Start with a TypeScript app that uses Tailwind CSS 4 and has a shadcn `components.json`. Run the commands from the app root. The theme sets global colors and radii. If you already have a shadcn theme, keep it and omit the theme item.
+
+::ui-registry
+:::ui-setup{name="vue"}
+Add this entry to `registries` in `components.json`:
+
+```json
+{ "@vitehub": "https://vitehub.dev/r/{name}.json" }
+```
+
+```bash
+pnpm dlx shadcn-vue@2.9.0 add @vitehub/theme @vitehub/example-button
+```
+
+```vue [src/App.vue]
+<script setup lang="ts">
+import ButtonExample from "@/components/vitehub/example-button/ButtonExample.vue"
+</script>
+
+<template>
+  <ButtonExample />
+</template>
+```
+:::
+
+:::ui-setup{name="react"}
+Add this entry to `registries` in `components.json`:
+
+```json
+{ "@vitehub": "https://vitehub.dev/r/react/{name}.json" }
+```
+
+```bash
+pnpm dlx shadcn@4.24.1 add @vitehub/theme @vitehub/example-button
+```
+
+```tsx [src/App.tsx] fragment
+import { ButtonExample } from "@/components/vitehub/example-button/ButtonExample"
+
+export default function App() {
+  return <ButtonExample />
+}
+```
+:::
+
+:::ui-setup{name="svelte"}
+Use the item URLs directly. Accept the stylesheet changes when the CLI prompts you. For SvelteKit 3, create `components.json` by hand if the CLI cannot detect the project:
+
+```json [components.json]
+{
+  "$schema": "https://shadcn-svelte.com/schema.json",
+  "tailwind": { "css": "src/app.css", "baseColor": "neutral" },
+  "aliases": {
+    "components": "$lib/components",
+    "utils": "$lib/utils",
+    "ui": "$lib/components/ui",
+    "hooks": "$lib/hooks",
+    "lib": "$lib"
+  },
+  "typescript": true,
+  "registry": "https://shadcn-svelte.com/registry"
+}
+```
+
+```bash
+pnpm dlx shadcn-svelte@1.8.2 add https://vitehub.dev/r/svelte/theme.json https://vitehub.dev/r/svelte/example-button.json
+```
+
+```svelte [src/routes/+page.svelte]
+<script lang="ts">
+  import ButtonExample from "$lib/components/vitehub/example-button/ButtonExample.svelte"
+</script>
+
+<ButtonExample />
+```
+:::
+
+Use your app's components alias in the import. You should see a row of buttons, including **Deploy** and a loading **Saving** button. Each component imports the core styles. The theme sets variables. To color the page itself, add this rule to your global stylesheet:
+
+```css
+@layer base {
+  body { background: var(--background); color: var(--foreground); }
+}
+```
+
+### Registry examples
+
+Select a component to see its installed files and, where available, API names. To install just the component, remove `example-` from the last item in the command.
+
+::
+
+The rest of this page covers the Vue package and Nuxt module. You need Node.js 24.15 or newer. The package is pre-1.0. Pin its version and read the changes before you upgrade.
 
 ## Dependencies
 
@@ -146,6 +238,8 @@ The parts render ui-sdk components, not Nuxt UI components. They do not use comp
 ```
 
 `tokens.css` is global, not scoped. It sets the shadcn/ui names and the `--ui-*` text, background, border, and status tokens on `:root`, so Nuxt UI's colors take the ViteHub values on the whole page. Only the component rules of the kit family stay inside the scope root.
+
+If only one lazy page uses the parts, set `vitehub: { ui: false }` in `nuxt.config.ts`. This skips the global UI plugin, component auto-imports, and styles. For the support page above, add `import { Chat } from '@vite-hub/ui'` to its `<script setup>` block. Keep the layer order line first in the app stylesheet. Move the tokens and scoped kit imports into the page’s `<style>` block and import `@vite-hub/ui/styles/core.css` there in place of the global `vite-hub/ui/styles.css` import.
 
 Put no Nuxt UI component inside a scope root. Write the layer order line first, or the kit styles win over the utility classes. A dialog, menu, or tooltip of a part stays inside its scope root.
 

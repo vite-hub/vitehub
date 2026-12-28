@@ -100,6 +100,7 @@ function invocationAttributes(
   includeInput = false,
 ) {
   const replayProvenance = agentInvokerInputReplayProvenance(context.input)
+  const matchedTriggerMessage = includeInput ? triggerMessage(context) : undefined
   return {
     "agent.invoker.id": context.invoker.id,
     "agent.invoker.profile.id": context.context.get("agent.invoker.profile.id"),
@@ -124,7 +125,7 @@ function invocationAttributes(
     "input.hasPrompt": Boolean(context.input.prompt),
     ...(includeInput && context.input.data !== undefined ? { "input.data": context.input.data } : {}),
     ...(includeInput && context.input.messages?.length ? { "input.messages": traceMessages(context.input.messages) } : {}),
-    ...(includeInput && triggerMessage(context) ? { "input.trigger.message": traceMessages([triggerMessage(context)!])[0] } : {}),
+    ...(matchedTriggerMessage ? { "input.trigger.message": traceMessages([matchedTriggerMessage])[0] } : {}),
     ...(includeInput && context.input.prompt ? { "input.prompt": context.input.prompt } : {}),
     "runtime.name": context.runtime.runtime,
     ...extra,
@@ -185,6 +186,7 @@ function eventAttributes(event: StreamEvent): Record<string, unknown> {
       "approval.id": event.id,
       ...(event.input !== undefined ? { "approval.input": event.input } : {}),
       "approval.name": event.name,
+      ...(event.toolCallId ? { "gen_ai.tool.call.id": event.toolCallId } : {}),
       "approval.reason": event.reason,
       "approval.hasInput": event.input !== undefined,
       "approval.input": event.input,
@@ -412,6 +414,7 @@ export async function traceAgentEvent<TRuntimeConfig extends AgentRuntimeConfig>
   context: AgentTraceContext<TRuntimeConfig>,
   event: TraceEvent,
 ): Promise<void> {
+  if (!hasAgentTraceLog(context)) return
   try {
     const invocationId = context.context.get(agentInvocationTraceIdContextKey)
     const capabilityId = toolCapabilityId(context.driverContributions, event.attributes?.["tool.name"])
@@ -447,6 +450,7 @@ export async function traceAgentInvocationStart<TRuntimeConfig extends AgentRunt
   replayHasAbortSignal: boolean | undefined,
   extra: Record<string, unknown> = {},
 ): Promise<void> {
+  if (!hasAgentTraceLog(context)) return
   await traceAgentEvent(context, {
     attributes: invocationAttributes({ ...context, input: replayInput }, {
       ...extra,
@@ -477,14 +481,12 @@ export async function traceAgentInvocationFinish<TRuntimeConfig extends AgentRun
   context: AgentTraceContext<TRuntimeConfig>,
   attributes: Record<string, unknown> = {},
 ): Promise<void> {
+  if (!hasAgentTraceLog(context)) return
   const usage = attributes["usage.record"]
   const safeAttributes = isRuntimeRecord(usage)
     ? {
         ...attributes,
-        "usage.record": {
-          ...safeUsageMetadata(usage),
-          ...(Array.isArray(usage["calls"]) ? { calls: usage["calls"].map(call => isRuntimeRecord(call) ? safeUsageMetadata(call) : call) } : {}),
-        },
+        "usage.record": safeUsageMetadata(usage),
       }
     : attributes
   await traceAgentEvent(context, {
@@ -508,6 +510,7 @@ export function rememberProviderUsage(context: AgentInvocationContextStore, { mo
 export async function traceAgentInvocationCancelled<TRuntimeConfig extends AgentRuntimeConfig>(
   context: AgentTraceContext<TRuntimeConfig>,
 ): Promise<void> {
+  if (!hasAgentTraceLog(context)) return
   await traceAgentEvent(context, {
     attributes: invocationAttributes(context, providerSnapshots.get(context.context)),
     name: "agent.invocation.cancelled",
@@ -520,6 +523,7 @@ export async function traceAgentInvocationError<TRuntimeConfig extends AgentRunt
   error: unknown,
   activity?: TraceActivityContext,
 ): Promise<void> {
+  if (!hasAgentTraceLog(context)) return
   const details = agentErrorDetails(error)
   await traceAgentEvent(context, {
     ...(activity ? { activity } : {}),
@@ -538,6 +542,7 @@ export async function traceAgentChannelDeliveryEffect<TRuntimeConfig extends Age
   effect: AgentChannelDeliveryEffectIntent,
   attributes: Record<string, unknown> = {},
 ): Promise<void> {
+  if (!hasAgentTraceLog(context)) return
   const content = channelEffectContent(effect)
   await traceAgentEvent(context, {
     attributes: invocationAttributes(context, {
@@ -563,7 +568,7 @@ export async function traceAgentInputAttachments<TRuntimeConfig extends AgentRun
   context: AgentTraceContext<TRuntimeConfig>,
   report: InputAttachmentsReport,
 ): Promise<void> {
-  if (!report.sent.length && !report.skipped.length) return
+  if (!hasAgentTraceLog(context) || (!report.sent.length && !report.skipped.length)) return
   await traceAgentEvent(context, {
     attributes: {
       "input.attachments.sent": report.sent,
@@ -583,6 +588,7 @@ export async function traceAgentChannelDeliveryReminder<TRuntimeConfig extends A
   context: AgentTraceContext<TRuntimeConfig>,
   attributes: Record<string, unknown>,
 ): Promise<void> {
+  if (!hasAgentTraceLog(context)) return
   await traceAgentEvent(context, {
     attributes: invocationAttributes(context, attributes),
     name: "agent.channel.delivery.reminder",
@@ -594,6 +600,7 @@ export async function traceAgentStreamEvent<TRuntimeConfig extends AgentRuntimeC
   context: AgentTraceContext<TRuntimeConfig>,
   event: unknown,
 ): Promise<void> {
+  if (!hasAgentTraceLog(context)) return
   if (!event || typeof event !== "object" || typeof (event as { type?: unknown }).type !== "string") return
   const streamEvent = event as StreamEvent
   const title = streamTitle(streamEvent)
@@ -760,16 +767,24 @@ export function aiSdkTelemetryIntegration<TRuntimeConfig extends AgentRuntimeCon
   context: AgentTraceContext<TRuntimeConfig>,
   toolDefaults?: ReadonlyMap<string, Pick<AgentToolDefinition, "activity" | "title">>,
 ): Telemetry {
-  const modelAttributes = (event: unknown) => ({
-    "model.id": firstString(valueFromPath(event, ["model", "modelId"]), valueFromPath(event, ["model", "id"]), valueFromPath(event, ["modelId"])),
-    "model.provider": firstString(valueFromPath(event, ["model", "provider"]), valueFromPath(event, ["provider"])),
-    "model.call.id": firstString(valueFromPath(event, ["id"]), valueFromPath(event, ["callId"]), valueFromPath(event, ["requestId"])) || "model",
-  })
+  const modelCalls = new Map<string, number>()
+  const modelAttributes = (event: unknown, started = false) => {
+    const generationId = firstString(valueFromPath(event, ["id"]), valueFromPath(event, ["callId"]), valueFromPath(event, ["requestId"])) || "model"
+    const call = (modelCalls.get(generationId) || 0) + (started ? 1 : 0)
+    modelCalls.set(generationId, call)
+    return {
+      "model.id": firstString(valueFromPath(event, ["model", "modelId"]), valueFromPath(event, ["model", "id"]), valueFromPath(event, ["modelId"])),
+      "model.provider": firstString(valueFromPath(event, ["model", "provider"]), valueFromPath(event, ["provider"])),
+      "model.call.id": `${generationId}:${call}`,
+    }
+  }
   const toolAttributes = (event: unknown) => {
     const name = firstString(valueFromPath(event, ["toolCall", "toolName"]), valueFromPath(event, ["toolName"]), valueFromPath(event, ["name"]), valueFromPath(event, ["tool", "name"]))
     const defaults = name ? toolDefaults?.get(name) : undefined
     const activity = defaults?.activity
     return {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": name,
       "step.id": firstString(valueFromPath(event, ["toolCall", "toolCallId"]), valueFromPath(event, ["toolCallId"]), valueFromPath(event, ["id"]), valueFromPath(event, ["tool", "id"])) || "tool",
       "tool.id": firstString(valueFromPath(event, ["toolCall", "toolCallId"]), valueFromPath(event, ["toolCallId"]), valueFromPath(event, ["id"]), valueFromPath(event, ["tool", "id"])),
       "tool.name": name,
@@ -781,15 +796,32 @@ export function aiSdkTelemetryIntegration<TRuntimeConfig extends AgentRuntimeCon
 
   return {
     async onLanguageModelCallEnd(event) {
+      const attributes = modelAttributes(event)
+      const finishReason = valueFromPath(event, ["finishReason"])
       await traceAgentEvent(context, {
-        attributes: modelAttributes(event),
+        attributes: {
+          ...attributes,
+          "gen_ai.response.finish_reasons": typeof finishReason === "string" ? [finishReason] : undefined,
+          "gen_ai.response.id": valueFromPath(event, ["responseId"]),
+          "gen_ai.response.model": attributes["model.id"],
+          "gen_ai.usage.cache_creation.input_tokens": valueFromPath(event, ["usage", "inputTokenDetails", "cacheWriteTokens"]),
+          "gen_ai.usage.cache_read.input_tokens": valueFromPath(event, ["usage", "inputTokenDetails", "cacheReadTokens"]),
+          "gen_ai.usage.input_tokens": valueFromPath(event, ["usage", "inputTokens"]),
+          "gen_ai.usage.output_tokens": valueFromPath(event, ["usage", "outputTokens"]),
+        },
         name: "agent.model.call.finish",
         type: "run",
       })
     },
     async onLanguageModelCallStart(event) {
+      const attributes = modelAttributes(event, true)
       await traceAgentEvent(context, {
-        attributes: modelAttributes(event),
+        attributes: {
+          ...attributes,
+          "gen_ai.operation.name": "chat",
+          "gen_ai.provider.name": attributes["model.provider"],
+          "gen_ai.request.model": attributes["model.id"],
+        },
         name: "agent.model.call.start",
         type: "run",
       })
@@ -801,6 +833,8 @@ export function aiSdkTelemetryIntegration<TRuntimeConfig extends AgentRuntimeCon
       await traceAgentEvent(context, {
         attributes: {
           ...toolAttributes(event),
+          "tool.output": valueFromPath(event, ["toolOutput", "output"]),
+          "error.stack": error instanceof Error ? error.stack : undefined,
           "error.message": error instanceof Error ? error.message : typeof error === "string" ? error : undefined,
         },
         name: failed ? "agent.tool.error" : "agent.tool.finish",
@@ -809,7 +843,7 @@ export function aiSdkTelemetryIntegration<TRuntimeConfig extends AgentRuntimeCon
     },
     async onToolExecutionStart(event) {
       await traceAgentEvent(context, {
-        attributes: toolAttributes(event),
+        attributes: { ...toolAttributes(event), "tool.input": valueFromPath(event, ["toolCall", "input"]) },
         name: "agent.tool.start",
         type: "run",
       })

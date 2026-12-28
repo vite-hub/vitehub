@@ -130,7 +130,7 @@
     translate: 0 -100%;
   }
 
-  [data-slot="comment-pin"] [data-slot="avatar-stack"] {
+  [data-slot="comment-pin"] [data-slot="avatar-stack"][data-size] {
     --vh-avatar-size: var(--vh-comment-pin-size);
     border-radius: inherit;
   }
@@ -344,7 +344,7 @@
     display: flex;
     flex: none;
 
-    & [data-slot="avatar-stack"] {
+    & [data-slot="avatar-stack"][data-size] {
       --vh-avatar-size: 1.125rem;
     }
   }
@@ -857,6 +857,19 @@
     align-items: center;
     display: flex;
     gap: 0.5rem;
+  }
+
+  [data-slot="comment-composer-mention-label"] {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  [data-slot="comment-composer-mention-username"],
+  [data-slot="comment-composer-mention-kind"] {
+    color: var(--vh-muted);
+    font-size: 0.75rem;
   }
 
   [data-slot="comment-composer-mention"] [data-slot="avatar-stack"] {

@@ -9,6 +9,7 @@ import type { EnvVitePlugin } from "@vite-hub/env/vite"
 import evlog from "evlog/nitro/v3"
 import { vitehub } from "../src/index.ts"
 import { hostManagedAuthorize } from "./support/console-authorize.ts"
+import { tempDir } from "./support/slice-b/temp-dir.ts"
 
 vi.mock("evlog/nitro/v3", async (importOriginal) => {
   const module = await importOriginal<typeof import("evlog/nitro/v3")>()
@@ -30,54 +31,44 @@ function observabilityPlugin(options: Parameters<typeof vitehub>[0]): Plugin {
 
 describe("vitehub({ observability })", () => {
   it("declares the PostHog key, registers evlog, and generates the host plugin", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-observability-"))
-    try {
-      const apiKey = env({ optional: true, secret: true, source: env.source("POSTHOG_API_KEY") })
-      const options: Parameters<typeof vitehub>[0] = {
-        host: "node",
-        agent: true,
-        console: { auth: false, authorize: hostManagedAuthorize },
-        observability: { service: "support", environment: "production", posthog: { apiKey, host: "https://eu.i.posthog.com" }, evlog: { pretty: false, env: { service: "other", environment: "staging", version: "1.2.3" } }, papercuts: { eventPrefix: "acme.papercut" } },
-      }
-      const plugin = observabilityPlugin(options)
-      const envPlugin = findPlugin(options, "@vite-hub/env/vite") as Plugin & EnvVitePlugin
-      const config: ObservabilityConfig = { root }
-      const hook = plugin.config as (config: ObservabilityConfig) => Promise<void>
-      await hook(config)
-      await hook(config)
+    const root = await tempDir("vitehub-observability-")
+    const apiKey = env({ optional: true, secret: true, source: env.source("POSTHOG_API_KEY") })
+    const options: Parameters<typeof vitehub>[0] = {
+      host: "node",
+      agent: true,
+      console: { auth: false, authorize: hostManagedAuthorize },
+      observability: { service: "support", environment: "production", posthog: { apiKey, host: "https://eu.i.posthog.com" }, evlog: { pretty: false, env: { service: "other", environment: "staging", version: "1.2.3" } }, papercuts: { eventPrefix: "acme.papercut" } },
+    }
+    const plugin = observabilityPlugin(options)
+    const envPlugin = findPlugin(options, "@vite-hub/env/vite") as Plugin & EnvVitePlugin
+    const config: ObservabilityConfig = { root }
+    const hook = plugin.config as (config: ObservabilityConfig) => Promise<void>
+    await hook(config)
+    await hook(config)
 
-      expect(envPlugin.api.resolveDeclarations(config)?.server?.observability).toEqual({ posthog: { apiKey } })
-      expect(config.nitro?.modules).toEqual([expect.objectContaining({ name: "evlog" })])
-      expect(evlog).toHaveBeenLastCalledWith(expect.objectContaining({ env: { service: "support", environment: "production", version: "1.2.3" } }))
-      const generated = join(root, ".vitehub/nitro/observability/plugin.mjs")
-      expect(config.nitro?.plugins).toEqual([generated])
-      const source = await readFile(generated, "utf8")
-      expect(source).toContain(`import { installObservability } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/agent/observability/host")))}`)
-      expect(source).toContain(`import { posthog } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/agent/observability/posthog")))}`)
-      expect(source).toContain("loadServerEnv()")
-      expect(source).toContain(`papercuts: { ...{"eventPrefix":"acme.papercut"}, invocations: loadConsoleInvocations }`)
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    expect(envPlugin.api.resolveDeclarations(config)?.server?.observability).toEqual({ posthog: { apiKey } })
+    expect(config.nitro?.modules).toEqual([expect.objectContaining({ name: "evlog" })])
+    expect(evlog).toHaveBeenLastCalledWith(expect.objectContaining({ env: { service: "support", environment: "production", version: "1.2.3" } }))
+    const generated = join(root, ".vitehub/nitro/observability/plugin.mjs")
+    expect(config.nitro?.plugins).toEqual([generated])
+    const source = await readFile(generated, "utf8")
+    expect(source).toContain(`import { installObservability } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/agent/observability/host")))}`)
+    expect(source).toContain(`import { posthog } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/agent/observability/posthog")))}`)
+    expect(source).toContain("loadServerEnv()")
+    expect(source).toContain(`papercuts: { ...{"eventPrefix":"acme.papercut"}, invocations: loadConsoleInvocations }`)
   })
 
   it("registers only evlog without a service", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-observability-plain-"))
-    try {
-      const options: Parameters<typeof vitehub>[0] = { host: "node", observability: true }
-      const names = vitehub(options).flatMap(plugin => plugin && typeof plugin === "object" && "name" in plugin ? [plugin.name] : [])
-      expect(names).toContain("vite-hub/observability")
-      expect(names).not.toContain("vite-hub/error-log")
-      const config: ObservabilityConfig = { root }
-      const hook = observabilityPlugin(options).config as (config: ObservabilityConfig) => Promise<void>
-      await hook(config)
-      expect(config.nitro?.modules).toEqual([expect.objectContaining({ name: "evlog" })])
-      expect(config.nitro?.plugins ?? []).toEqual([])
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const root = await tempDir("vitehub-observability-plain-")
+    const options: Parameters<typeof vitehub>[0] = { host: "node", observability: true }
+    const names = vitehub(options).flatMap(plugin => plugin && typeof plugin === "object" && "name" in plugin ? [plugin.name] : [])
+    expect(names).toContain("vite-hub/observability")
+    expect(names).not.toContain("vite-hub/error-log")
+    const config: ObservabilityConfig = { root }
+    const hook = observabilityPlugin(options).config as (config: ObservabilityConfig) => Promise<void>
+    await hook(config)
+    expect(config.nitro?.modules).toEqual([expect.objectContaining({ name: "evlog" })])
+    expect(config.nitro?.plugins ?? []).toEqual([])
   })
 
   it("uses normalized identity tags for request and Agent telemetry", async () => {

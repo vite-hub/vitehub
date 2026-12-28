@@ -3,19 +3,17 @@
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, resolve } from "node:path"
-import { runInNewContext } from "node:vm"
 
 import * as menu from "@ui-sdk/vue/menu"
 import { Button, CopyButton, Icon, useCopy } from "@vite-hub/ui"
 import * as vueuse from "@vueuse/core"
-import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, expect, it, onTestFinished, vi } from "vitest"
 import * as vue from "vue"
-import { compileScript, parse } from "vue/compiler-sfc"
 import { renderToString } from "vue/server-renderer"
 
 import * as navigation from "../src/navigation.ts"
 import type { DocsPublicConfig } from "../src/nuxt.ts"
+import { evalTsModule, loadRuntimeComponent, NuxtLinkStub } from "./support/vue-vm.ts"
 
 const { idleCallbacks } = vi.hoisted(() => {
   const idleCallbacks: Array<() => void> = []
@@ -24,76 +22,56 @@ const { idleCallbacks } = vi.hoisted(() => {
   return { idleCallbacks }
 })
 
-function evaluate(source: string, imports: Record<string, unknown>, globals = {}) {
-  const { outputText } = transpileModule(source, { compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext } })
-  const exports: Record<string, unknown> = {}
-  runInNewContext(outputText, {
-    ...vue, Element, MouseEvent, KeyboardEvent, ...globals, exports,
-    require: (name: string) => {
-      if (name in imports) return imports[name]
-      throw new Error(`Unexpected import: ${name}`)
-    },
-  })
-  return exports
-}
-
-const filename = resolve(import.meta.dirname, "../runtime/app/components/DocsPageHeaderLinks.vue")
-const { descriptor } = parse(readFileSync(filename, "utf8"), { filename })
-const source = compileScript(descriptor, { id: "page-actions", inlineTemplate: true }).content
+const domGlobals = { Element, MouseEvent, KeyboardEvent }
 const site = { name: "Docs", url: "https://docs.example.com" }
 const server = { name: "docs", url: `${site.url}/portal/mcp`, guide: "/docs/mcp" }
 const page = navigation.docsMarkdownLinks(site, "/docs/page", "/portal/")
 const useDocsConfig = vi.fn()
 const fetchMarkdown = vi.fn()
 const addToast = vi.fn()
-const Header = evaluate(source, {
-  vue,
+const Header = loadRuntimeComponent("components/DocsPageHeaderLinks.vue", {
   "@vite-hub/ui": { Button, CopyButton },
   "#docs/navigation": navigation,
 }, {
+  ...domGlobals,
   $fetch: fetchMarkdown,
   useRoute: () => ({ path: "/docs/page" }),
   useDocsToaster: () => ({ error: addToast }),
   window,
   useDocsManifest: () => ({ sections: [{ pages: [{ path: "/docs/page" }] }] }),
   useDocsConfig,
-}).default as vue.Component
+}, { id: "page-actions" })
 
 const require = createRequire(import.meta.url)
 const lazyRuntime = readFileSync(resolve(dirname(require.resolve("nuxt/package.json")), "dist/components/runtime/lazy-hydrated-component.js"), "utf8")
-const { createLazyIdleComponent } = evaluate(lazyRuntime.replaceAll("import.meta.server", "false"), {
+const { createLazyIdleComponent } = evalTsModule<{
+  createLazyIdleComponent: (id: string, loader: () => Promise<vue.Component>) => vue.Component
+}>(lazyRuntime.replaceAll("import.meta.server", "false"), {
   vue,
   "#app/nuxt": {},
   "#app/composables/lazy-hydration": {},
-}) as { createLazyIdleComponent: (id: string, loader: () => Promise<vue.Component>) => vue.Component }
+}, { ...vue, ...domGlobals })
 
 const menuMounted = vi.fn()
-const menuPath = resolve(import.meta.dirname, "../runtime/app/components/DocsPageMenu.vue")
-const menuScript = compileScript(parse(readFileSync(menuPath, "utf8"), { filename: menuPath }).descriptor, { id: "page-menu", inlineTemplate: true })
-const Menu = evaluate(menuScript.content, {
-  vue,
+const Menu = loadRuntimeComponent("components/DocsPageMenu.vue", {
   "@ui-sdk/vue/menu": menu,
   "@vite-hub/ui": { Icon, useCopy },
   "@vueuse/core": vueuse,
   "#docs/navigation": navigation,
 }, {
+  ...domGlobals,
   useDocsConfig,
   useDocsToaster: () => ({ error: addToast, success: addToast }),
-}).default as vue.Component
+}, { id: "page-menu" })
 
 function app(loader: () => Promise<vue.Component>) {
   return vue.createSSRApp(Header)
-    .component("NuxtLink", vue.defineComponent({
-      props: { to: String },
-      setup: (props, { slots }) => () => vue.h("a", { href: props.to }, slots.default?.()),
-    }))
+    .component("NuxtLink", NuxtLinkStub)
     .component("LazyDocsPageMenu", createLazyIdleComponent("test-menu", loader))
     .mixin({ mounted() { if (this.$options.__name === "DocsPageMenu") menuMounted() } })
 }
 
-const cleanups: Array<() => void> = []
 afterEach(() => {
-  cleanups.splice(0).forEach(cleanup => cleanup())
   idleCallbacks.length = 0
   menuMounted.mockClear()
   addToast.mockClear()
@@ -110,7 +88,7 @@ async function mount(mcp: DocsPublicConfig["mcp"] = false) {
   const load = vi.fn(() => chunk.promise)
   const client = app(load)
   client.mount(container)
-  cleanups.push(() => { client.unmount(); container.remove() })
+  onTestFinished(() => { client.unmount(); container.remove() })
   await vi.waitFor(() => expect(idleCallbacks).toHaveLength(1))
   const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
   return { container, chunk, load, items, trigger: container.querySelector<HTMLButtonElement>('[aria-label="More page actions"]')! }

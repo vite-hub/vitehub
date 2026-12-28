@@ -6,7 +6,7 @@ navigation.group: Use the Console
 icon: i-lucide-panels-top-left
 ---
 
-A Console app is a Vue page or a group of pages in your project's `console/` folder. Use it to manage orders, review sign-ups or change settings. The Console supplies the sidebar and the connection to your project. Your server runs the [operations](/docs/console/operations) that read and change data.
+A Console app is one or more Vue pages in your project's `console/` folder. Use it to manage orders, review sign-ups or change settings. The Console supplies the sidebar and the connection to your project. Your server runs the [operations](/docs/console/operations) that read and change data.
 
 ## Add a page
 
@@ -46,20 +46,26 @@ Run `pnpm vitehub types prepare` after adding or renaming operations. ViteHub in
 
 ## Open the page
 
-Start your dev server. In the [local Console](/docs/console/development), open **Shop → Orders**. You should see **Two boxes of tea**. The local Console loads project code automatically. Refresh it after editing a page.
+Start your dev server. In the [local Console](/docs/console/development), open **Shop**. You should see **Two boxes of tea**. The local Console loads project code automatically. Refresh it after editing a page.
 
-For a [linked deployment](/docs/console/get-started#link-a-deployed-app), open **Shop → Orders** in the hosted Console, select **Enable project code**, verify the project address, and choose **Trust project**. See [Open a viewer](/docs/console/plugin-sections#open-a-viewer) for the security scope and how to disable project code.
+For a [linked deployment](/docs/console/get-started#link-a-deployed-app), open **Shop** in the hosted Console, select **Enable project code**, verify the project address, and choose **Trust project**. See [Open a viewer](/docs/console/plugin-sections#open-a-viewer) for the security scope and how to disable project code.
 
-## Group pages
+## Add more pages
 
-Add `console/shop/stock.vue` to put **Stock** next to **Orders**. The folder name gives the group its label and its section ID, `shop`. You can add more groups in other folders.
+Each app has one entry in the Console sidebar. The folder name gives the entry its label and its section ID, `shop`. Add `console/shop/stock.vue`, and the app opens a second sidebar with **Orders** and **Stock**. An app with one page has no second sidebar.
 
-- The group opens `index.vue`, labeled **Overview**, or the first page in alphabetical order. Add `index.vue` to keep the start page fixed.
+- The app opens `index.vue`, labeled **Overview**, or the first page in alphabetical order. Add `index.vue` to keep the start page fixed.
 - Under the Console root, `/shop` opens the start page and `/shop/-/stock` opens **Stock**.
-- A single file such as `console/customers.vue` appears under **Apps**. Its section ID is `customers`.
+- A single file such as `console/customers.vue` is an app with one page. Its section ID is `customers`.
 - Start names with a lowercase letter. Use lowercase letters, digits and hyphens. Choose a section ID that no built-in section, route or plugin uses.
 
 ViteHub builds each page separately. Import Vue helpers explicitly and use `<style scoped>` for page styles. Each `.vue` file in `console/` or in one of its folders becomes a page. Put shared components one folder deeper, such as `console/shop/parts/order-row.vue`, or outside `console/`. Keep each page's JavaScript and CSS together under 1 MiB.
+
+## Add a logo
+
+The closed sidebar shows only the logo of each app. The open sidebar shows the logo and the name. Save the logo as `console/shop/icon.svg`, or as `console/customers.svg` next to a single file. Without a logo, the Console shows the first letter of the name.
+
+Use a square SVG smaller than 32 KB. A logo that uses `currentColor` takes the text color of the sidebar, so it works in light and dark mode. Any other logo keeps its own colors.
 
 ## Allow changes
 

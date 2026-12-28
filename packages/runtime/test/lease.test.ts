@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { getInstanceId, instanceIdEnv } from "../src/instance.ts"
 import { createMemoryLeaseStore, createSqlLeaseStore, leaseTable } from "../src/lease.ts"
+import { stubEnv } from "./support/lifecycle.ts"
 
 import type { LeaseSqlClient, LeaseStore } from "../src/lease.ts"
 
@@ -191,14 +192,26 @@ describe.each(targets)("$name lease store", (target) => {
 })
 
 describe.skipIf(!postgresUrl)("Postgres lease lock waits", () => {
-  it("does not renew a lease that expires while waiting for an unchanged row", async () => {
+  async function openLockWaitFixture() {
     const options = { max: 1, onnotice: () => {} }
     const sql = postgres(postgresUrl!, options)
     const blocker = postgres(postgresUrl!, options)
-    cleanups.push(() => sql.end(), () => blocker.end())
+    const observer = postgres(postgresUrl!, options)
+    cleanups.push(() => sql.end(), () => blocker.end(), () => observer.end())
     await sql.unsafe(`drop table if exists ${leaseTable}`)
     const store = createSqlLeaseStore({ dialect: "postgresql", query: async (text, params) => await sql.unsafe(text, params) })
     const [connection] = await sql.unsafe("select pg_backend_pid() as pid")
+    const waitUntilBlocked = async (client: postgres.Sql) => {
+      await expect.poll(async () => {
+        const [row] = await client.unsafe("select cardinality(pg_blocking_pids($1)) > 0 as blocked", [connection!.pid])
+        return row!.blocked
+      }).toBe(true)
+    }
+    return { blocker, observer, sql, store, waitUntilBlocked }
+  }
+
+  it("does not renew a lease that expires while waiting for an unchanged row", async () => {
+    const { blocker, sql, store, waitUntilBlocked } = await openLockWaitFixture()
     const original = ok(await store.acquire("blocked-job", { ttl: "5s" }))!
     const expiresAt = original.expiresAt.getTime()
     await blocker.unsafe("begin")
@@ -206,10 +219,7 @@ describe.skipIf(!postgresUrl)("Postgres lease lock waits", () => {
     try {
       await blocker.unsafe(`select "key" from ${leaseTable} where "key" = 'blocked-job' for update`)
       pending = original.renew({ ttl: "60s" })
-      await expect.poll(async () => {
-        const [row] = await blocker.unsafe("select cardinality(pg_blocking_pids($1)) > 0 as blocked", [connection!.pid])
-        return row!.blocked
-      }).toBe(true)
+      await waitUntilBlocked(blocker)
       await blocker.unsafe("select pg_sleep_until(to_timestamp(cast($1 as double precision) / 1000))", [expiresAt])
       await blocker.unsafe("commit")
 
@@ -224,16 +234,9 @@ describe.skipIf(!postgresUrl)("Postgres lease lock waits", () => {
   }, 15_000)
 
   it.each(["acquire", "renew"] as const)("starts the %s TTL after obtaining the row lock", async (operation) => {
-    const options = { max: 1, onnotice: () => {} }
-    const sql = postgres(postgresUrl!, options)
-    const blocker = postgres(postgresUrl!, options)
-    const observer = postgres(postgresUrl!, options)
-    cleanups.push(() => sql.end(), () => blocker.end(), () => observer.end())
-    await sql.unsafe(`drop table if exists ${leaseTable}`)
-    const store = createSqlLeaseStore({ dialect: "postgresql", query: async (text, params) => await sql.unsafe(text, params) })
+    const { blocker, observer, sql, store, waitUntilBlocked } = await openLockWaitFixture()
     const original = ok(await store.acquire("blocked-job", { ttl: "30s" }))!
     if (operation === "acquire") await sql.unsafe(`update ${leaseTable} set expires_at = 0 where "key" = 'blocked-job'`)
-    const [connection] = await sql.unsafe("select pg_backend_pid() as pid")
     await blocker.unsafe("begin")
     let pending: Promise<unknown> | undefined
     try {
@@ -245,10 +248,7 @@ describe.skipIf(!postgresUrl)("Postgres lease lock waits", () => {
         return original
       })()
       pending = result
-      await expect.poll(async () => {
-        const [row] = await observer.unsafe("select cardinality(pg_blocking_pids($1)) > 0 as blocked", [connection!.pid])
-        return row!.blocked
-      }).toBe(true)
+      await waitUntilBlocked(observer)
       await observer.unsafe("select pg_sleep(0.7)")
       const [released] = await blocker.unsafe("select (extract(epoch from clock_timestamp()) * 1000)::bigint as now")
       await blocker.unsafe("commit")
@@ -366,23 +366,88 @@ describe("SQL lease store", () => {
     expect(insert.sql).toContain("values ($1, $2, $3, (extract(epoch from clock_timestamp()) * 1000)::bigint + cast($4 as bigint))")
     expect(insert.sql).not.toContain("?")
     expect(insert.params).toEqual(["job", lease.id, "a", 1500, 1500])
+
+    const sweeps = statements.filter(statement => statement.sql.startsWith("delete"))
+    expect(sweeps).toHaveLength(1)
+    expect(sweeps[0]!.sql).toContain("ctid = any(array(select ctid from vitehub_leases where expires_at <= (select (extract(epoch from clock_timestamp()) * 1000)::bigint) order by expires_at limit 500 for update skip locked))")
+  })
+
+  it("bounds each periodic expiry sweep to 500 rows on SQLite and preserves live leases", async () => {
+    const db = new DatabaseSync(":memory:")
+    const statements: string[] = []
+    const store = createSqlLeaseStore({
+      dialect: "sqlite",
+      async query(sql, params) {
+        statements.push(sql)
+        return db.prepare(sql).all(...params)
+      },
+    })
+
+    ok(await store.acquire("live-init", { ttl: "5m" }))
+    const now = Date.now()
+    db.exec("begin")
+    const insert = db.prepare(`insert into ${leaseTable} ("key", id, owner, expires_at) values (?, ?, ?, ?)`)
+    for (let i = 0; i < 600; i++) insert.run(`expired-${i}`, `eid-${i}`, "old", now - 60_000 - i)
+    for (let i = 0; i < 5; i++) insert.run(`live-${i}`, `lid-${i}`, "active", now + 300_000)
+    db.exec("commit")
+
+    statements.length = 0
+    const sweeper = createSqlLeaseStore({
+      dialect: "sqlite",
+      async query(sql, params) {
+        statements.push(sql)
+        return db.prepare(sql).all(...params)
+      },
+    })
+    ok(await sweeper.acquire("fresh", { ttl: "5m" }))
+
+    const sweepSql = statements.find(sql => sql.startsWith("delete"))
+    expect(sweepSql).toContain("rowid in (select rowid from vitehub_leases where expires_at <=")
+    expect(sweepSql).toContain("order by expires_at limit 500")
+    const remainingExpired = (db.prepare(`select count(*) as count from ${leaseTable} where "key" like 'expired-%'`).get() as { count: number }).count
+    const remainingLive = (db.prepare(`select count(*) as count from ${leaseTable} where "key" like 'live-%'`).get() as { count: number }).count
+    expect(remainingExpired).toBe(100)
+    expect(remainingLive).toBe(6)
+    ok(await sweeper.acquire("next", { ttl: "5m" }))
+    expect(db.prepare(`select count(*) as count from ${leaseTable} where "key" like 'expired-%'`).get()).toMatchObject({ count: 0 })
+    ok(await sweeper.acquire("throttled", { ttl: "5m" }))
+    expect(statements.filter(sql => sql.startsWith("delete"))).toHaveLength(2)
+    expect(ok(await sweeper.get("live-0"))).toMatchObject({ key: "live-0", id: "lid-0", owner: "active" })
+  })
+
+  it("retries a failed expiry sweep on the next acquire", async () => {
+    const db = new DatabaseSync(":memory:")
+    const seed = createSqlLeaseStore({ dialect: "sqlite", query: async (sql, params) => db.prepare(sql).all(...params) })
+    ok(await seed.acquire("init", { ttl: "5m" }))
+    db.prepare(`insert into ${leaseTable} ("key", id, owner, expires_at) values (?, ?, ?, ?)`).run("stale", "sid", "old", Date.now() - 60_000)
+
+    let failDelete = true
+    const store = createSqlLeaseStore({
+      dialect: "sqlite",
+      async query(sql, params) {
+        if (failDelete && sql.startsWith("delete")) {
+          failDelete = false
+          throw new Error("transient sweep failure")
+        }
+        return db.prepare(sql).all(...params)
+      },
+    })
+
+    const [firstError] = await store.acquire("job", { ttl: "30s" })
+    expect(firstError).toMatchObject({ code: "RUNTIME_LEASE_FAILED" })
+    expect(ok(await store.acquire("job", { ttl: "30s" }))).not.toBeNull()
+    const staleCount = (db.prepare(`select count(*) as count from ${leaseTable} where "key" = 'stale'`).get() as { count: number }).count
+    expect(staleCount).toBe(0)
   })
 })
 
 describe("getInstanceId", () => {
   it("reads VITEHUB_INSTANCE_ID, else keeps one generated id for the process", () => {
-    const configured = process.env[instanceIdEnv]
-    try {
-      delete process.env[instanceIdEnv]
-      const generated = getInstanceId()
-      expect(generated).toMatch(new RegExp(`:${process.pid}:[0-9a-f]{8}$`))
-      expect(getInstanceId()).toBe(generated)
-      process.env[instanceIdEnv] = " web-1 "
-      expect(getInstanceId()).toBe("web-1")
-    }
-    finally {
-      if (configured === undefined) delete process.env[instanceIdEnv]
-      else process.env[instanceIdEnv] = configured
-    }
+    stubEnv(instanceIdEnv, undefined)
+    const generated = getInstanceId()
+    expect(generated).toMatch(new RegExp(`:${process.pid}:[0-9a-f]{8}$`))
+    expect(getInstanceId()).toBe(generated)
+    stubEnv(instanceIdEnv, " web-1 ")
+    expect(getInstanceId()).toBe("web-1")
   })
 })

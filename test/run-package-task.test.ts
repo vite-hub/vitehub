@@ -57,9 +57,13 @@ async function runFixture(packages: string[], env: NodeJS.ProcessEnv = {}) {
   }
 }
 
-async function runAffected(changedFiles: string[], args: string[] = ["--list"]) {
+async function runAffected(changedFiles: string[], args: string[] = ["--list"], baseFiles: Record<string, string> = {}) {
   const workspace = await tempFile("workspace")
   await cp(fixtureRoot, workspace, { recursive: true })
+  for (const [file, contents] of Object.entries(baseFiles)) {
+    await mkdir(join(workspace, file, ".."), { recursive: true })
+    await writeFile(join(workspace, file), contents)
+  }
   const git = (...gitArgs: string[]) => execFileAsync("git", ["-c", "user.name=CI", "-c", "user.email=ci@example.com", ...gitArgs], { cwd: workspace })
   await git("init", "--quiet", "--initial-branch=main")
   await git("add", ".")
@@ -92,6 +96,18 @@ describe("package task runner", { timeout: 60_000 }, () => {
     },
   ])("selects the packages that $files change, with their dependents", async ({ files, packages }) => {
     expect(await runAffected(files)).toBe(packages)
+  })
+
+  it("selects a package whose tests change, without its dependents", async () => {
+    expect(await runAffected(["packages/core/test/index.test.ts"])).toBe("@fixture/core")
+  })
+
+  it("selects a package whose tests read the changed test file, and the dependents of a package whose config does", async () => {
+    const readers = {
+      "packages/other/test/shared.test.ts": 'import "../../core/test/helper.ts"\n',
+      "packages/left/vitest.config.ts": 'export default "../other/test/shared.test.ts"\n',
+    }
+    expect(await runAffected(["packages/core/test/helper.ts"], ["--list"], readers)).toBe("@fixture/app,@fixture/core,@vite-hub/env,@vite-hub/runtime")
   })
 
   it("keeps a shard selection when it selects changed packages", async () => {
@@ -175,7 +191,7 @@ describe("package task runner", { timeout: 60_000 }, () => {
     expect(result.stdout).toContain("FAIL @fixture/compound")
   })
 
-  it("builds through the Vite+ task cache without concurrent writers", async () => {
+  it("builds through the Vite+ task cache without concurrent writers, and passes the test arguments to each test command", async () => {
     const log = await tempFile("events.log")
     const workspace = join(log, "..")
     const binDir = join(workspace, "node_modules/.bin")
@@ -185,7 +201,7 @@ describe("package task runner", { timeout: 60_000 }, () => {
     for (const [name, manifest] of Object.entries({
       shared: { name: "@fixture/shared", scripts: { build: "vp pack shared" } },
       sibling: { name: "@fixture/sibling", scripts: { build: "vp pack sibling" } },
-      app: { name: "@fixture/app", dependencies: { "@fixture/shared": "workspace:*", "@fixture/sibling": "workspace:*" }, scripts: { build: "vp pack app", test: "vp test" } },
+      app: { name: "@fixture/app", dependencies: { "@fixture/shared": "workspace:*", "@fixture/sibling": "workspace:*" }, scripts: { build: "vp pack app", test: "vp test && vp test --config workerd.config.ts" } },
     })) {
       await mkdir(join(workspace, "packages", name), { recursive: true })
       await writeFile(join(workspace, "packages", name, "package.json"), JSON.stringify(manifest))
@@ -204,7 +220,7 @@ describe("package task runner", { timeout: 60_000 }, () => {
     await chmod(fakeVp, 0o755)
     await writeFile(`${fakeVp}.cmd`, `@node "${fakeVp}" %*`)
 
-    await execFileAsync(process.execPath, [runner, "test", "--cache", "--packages", "@fixture/app", "--workspace", workspace], {
+    await execFileAsync(process.execPath, [runner, "test", "--cache", "--packages", "@fixture/app", "--test-args", "--shard=1/2 --bail=1", "--workspace", workspace], {
       env: { ...process.env, VITEHUB_FIXTURE_LOG: log },
       timeout: 45_000,
     })
@@ -213,7 +229,8 @@ describe("package task runner", { timeout: 60_000 }, () => {
       '["run","--cache","--filter","@fixture/shared","build"]',
       '["run","--cache","--filter","@fixture/sibling","build"]',
       '["run","--cache","--filter","@fixture/app","build"]',
-      '["test"]',
+      '["test","--shard=1/2","--bail=1"]',
+      '["test","--shard=1/2","--bail=1","--config","workerd.config.ts"]',
       "",
     ].join("\n"))
   })

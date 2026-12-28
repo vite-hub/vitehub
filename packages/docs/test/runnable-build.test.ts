@@ -1,21 +1,15 @@
 import { readFileSync } from "node:fs"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, resolve } from "node:path"
+import { rm } from "node:fs/promises"
+import { resolve } from "node:path"
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 
 import { buildRunnableTutorial, frameworkView, noWorkspaceVersions, readWorkspaceVersions, resolveManifest, workspacePackageDirs } from "../src/runnable/build.ts"
 import { tutorialStepFiles } from "../src/runnable/steps.ts"
+import { tempDir, writeFileAt, writeFiles } from "./support/temp.ts"
 
 let dir: string
-beforeEach(async () => { dir = await mkdtemp(resolve(tmpdir(), "runnable-build-")) })
-afterEach(() => rm(dir, { recursive: true, force: true }))
-
-async function write(path: string, contents: string) {
-  await mkdir(dirname(resolve(dir, path)), { recursive: true })
-  await writeFile(resolve(dir, path), contents)
-}
+beforeEach(async () => { dir = await tempDir("runnable-build-") })
 
 const fence = "```"
 const lesson = `---
@@ -39,14 +33,14 @@ ${fence}
 ::
 `
 
-async function app() {
-  await write("content/docs/lesson.md", lesson)
-  await write("content/docs/start.md", `${fence}ts [vite.config.ts]\nexport default {}\n${fence}\n`)
-  await write("fixtures/hello/package.json", JSON.stringify({ name: "hello", dependencies: { "vite-hub": "^1.0.0" } }))
-  await write("fixtures/hello/server/api/hello.get.ts", "export default () => \"hello\"\n")
-  await write("fixtures/hello/vite.config.ts", "export default { server: true }\n")
-  await write("fixtures/hello/node_modules/ignored/index.js", "ignored\n")
-}
+const app = () => writeFiles(dir, {
+  "content/docs/lesson.md": lesson,
+  "content/docs/start.md": `${fence}ts [vite.config.ts]\nexport default {}\n${fence}\n`,
+  "fixtures/hello/package.json": JSON.stringify({ name: "hello", dependencies: { "vite-hub": "^1.0.0" } }),
+  "fixtures/hello/server/api/hello.get.ts": "export default () => \"hello\"\n",
+  "fixtures/hello/vite.config.ts": "export default { server: true }\n",
+  "fixtures/hello/node_modules/ignored/index.js": "ignored\n",
+})
 
 const source = { slug: "hello", page: "/docs/lesson", fixture: "hello" }
 function readPage(path: string): string | undefined {
@@ -82,15 +76,17 @@ describe("runnable lessons", () => {
   it("builds the same lesson from LF and CRLF Markdown", async () => {
     await app()
     const lf = await build("/docs/start")
-    await write("content/docs/lesson.md", lesson.replaceAll("\n", "\r\n"))
-    await write("content/docs/start.md", `${fence}ts [vite.config.ts]\r\nexport default {}\r\n${fence}\r\n`)
+    await writeFiles(dir, {
+      "content/docs/lesson.md": lesson.replaceAll("\n", "\r\n"),
+      "content/docs/start.md": `${fence}ts [vite.config.ts]\r\nexport default {}\r\n${fence}\r\n`,
+    })
     expect(await build("/docs/start")).toEqual(lf)
   })
 
   it("reads a lesson page that is the index of its folder", async () => {
     await app()
     await rm(resolve(dir, "content/docs/lesson.md"))
-    await write("content/docs/lesson/index.md", lesson)
+    await writeFileAt(dir, "content/docs/lesson/index.md", lesson)
     expect((await build()).steps).toHaveLength(2)
   })
 
@@ -114,7 +110,7 @@ describe("runnable lessons", () => {
 
   it("rejects a page without steps", async () => {
     await app()
-    await write("content/docs/lesson.md", "---\ntitle: Empty\n---\n")
+    await writeFileAt(dir, "content/docs/lesson.md", "---\ntitle: Empty\n---\n")
     await expect(build()).rejects.toThrow("/docs/lesson has no ::tutorial-step blocks, so docs.runnable cannot build its lesson.")
   })
 
@@ -135,8 +131,8 @@ describe("runnable lessons", () => {
 })
 
 describe("pnpm workspace versions", () => {
-  async function workspace() {
-    await write("pnpm-workspace.yaml", [
+  const workspace = () => writeFiles(dir, {
+    "pnpm-workspace.yaml": [
       "packages:",
       "  - \"packages/*\"",
       "  - \"integrations/**\"",
@@ -148,18 +144,18 @@ describe("pnpm workspace versions", () => {
       "catalogs:",
       "  ui:",
       "    vue: 3.6.0",
-    ].join("\n"))
-    await write("packages/kv/package.json", JSON.stringify({ name: "@vite-hub/kv", version: "0.4.0" }))
-    await write("packages/vite-hub/package.json", JSON.stringify({ name: "vite-hub", version: "0.1.0" }))
-    await write("packages/notes/README.md", "no manifest\n")
-    await write("packages/private/package.json", JSON.stringify({ name: "private", version: "9.9.9" }))
-    await write("integrations/nuxt/app/package.json", JSON.stringify({ name: "@vite-hub/nuxt-app", version: "0.2.0" }))
-    await write("integrations/nuxt/test/package.json", JSON.stringify({ name: "nuxt-test", version: "0.0.1" }))
-    await write("docs/package.json", JSON.stringify({ name: "docs", private: true }))
-    await write("packages/node_modules/.keep", "")
-    await write("packages/kv/node_modules/dep/package.json", JSON.stringify({ name: "dep", version: "1.0.0" }))
-    await write("package.json", JSON.stringify({ name: "root", version: "1.2.3" }))
-  }
+    ].join("\n"),
+    "packages/kv/package.json": JSON.stringify({ name: "@vite-hub/kv", version: "0.4.0" }),
+    "packages/vite-hub/package.json": JSON.stringify({ name: "vite-hub", version: "0.1.0" }),
+    "packages/notes/README.md": "no manifest\n",
+    "packages/private/package.json": JSON.stringify({ name: "private", version: "9.9.9" }),
+    "integrations/nuxt/app/package.json": JSON.stringify({ name: "@vite-hub/nuxt-app", version: "0.2.0" }),
+    "integrations/nuxt/test/package.json": JSON.stringify({ name: "nuxt-test", version: "0.0.1" }),
+    "docs/package.json": JSON.stringify({ name: "docs", private: true }),
+    "packages/node_modules/.keep": "",
+    "packages/kv/node_modules/dep/package.json": JSON.stringify({ name: "dep", version: "1.0.0" }),
+    "package.json": JSON.stringify({ name: "root", version: "1.2.3" }),
+  })
 
   it("lists the package folders of pnpm-workspace.yaml as pnpm does", async () => {
     await workspace()

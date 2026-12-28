@@ -550,16 +550,39 @@ A store without a `driver` uses `s3` when the build has NuxtHub's variables: `S3
 
 An `s3` or `gcs` store can reach its bucket without an access key or a service account key. Each request runs with a short-lived credential from the host.
 
-On Cloudflare Workers, add a [`federated_credentials` binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/federated-credentials/) to the Wrangler config, and set `binding` on the store to its name. The binding signs each request outside the Worker. ViteHub does not add the binding for you.
+On Cloudflare Workers, add a [`federated_credentials` binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/federated-credentials/) in `nitro.cloudflare.wrangler`, and set `binding` on the store to its name. The binding signs each request outside the Worker. ViteHub does not add the binding for you.
 
-```jsonc [wrangler.jsonc]
-{
-  "federated_credentials": [
-    { "binding": "MEDIA_AWS", "provider": "aws", "role_arn": "arn:aws:iam::123456789012:role/media", "region": "eu-west-1" },
-    { "binding": "MEDIA_GCP", "provider": "gcp", "workload_identity_provider": "projects/123456789012/locations/global/workloadIdentityPools/workers/providers/cloudflare" }
-  ]
-}
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts] fragment
+nitro: {
+  cloudflare: {
+    wrangler: {
+      federated_credentials: [
+        { binding: 'MEDIA_AWS', provider: 'aws', role_arn: 'arn:aws:iam::123456789012:role/media', region: 'eu-west-1' },
+        { binding: 'MEDIA_GCP', provider: 'gcp', workload_identity_provider: 'projects/123456789012/locations/global/workloadIdentityPools/workers/providers/cloudflare' },
+      ],
+    },
+  },
+},
 ```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts] fragment
+nitro: {
+  cloudflare: {
+    wrangler: {
+      federated_credentials: [
+        { binding: 'MEDIA_AWS', provider: 'aws', role_arn: 'arn:aws:iam::123456789012:role/media', region: 'eu-west-1' },
+        { binding: 'MEDIA_GCP', provider: 'gcp', workload_identity_provider: 'projects/123456789012/locations/global/workloadIdentityPools/workers/providers/cloudflare' },
+      ],
+    },
+  },
+},
+```
+:::
+::
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -678,5 +701,76 @@ When the store cannot reach the provider, the call returns `BLOB_OPERATION_FAILE
 | `connectionString` | `string` | No | Azure connection string. Sets auth and the endpoint. |
 | `sasToken` | `string` | No | Shared access signature. |
 | `endpoint` | `string` | No | Overrides the Blob service endpoint. |
+| `managedIdentity` | `boolean` | No | Uses the managed identity of the Azure host. See [Azure without a stored key](#azure-without-a-stored-key). |
+| `tenantId` | `string` | No | Microsoft Entra tenant of the app registration that trusts the Vercel OIDC issuer. Needs `clientId`. |
+| `clientId` | `string` | No | Client ID of the user-assigned managed identity, or of the app registration in `tenantId`. |
 | `defaultUrlExpiresIn` | `number` | No | Default signed URL lifetime in seconds. |
 | `publicBaseUrl` | `string` | No | Public or CDN base URL for objects. |
+
+#### Azure without a stored key
+
+An `azure` store can use a Microsoft Entra identity instead of an account key, connection string, or SAS token. Give the identity the **Storage Blob Data Contributor** role on the storage account. The store needs `accountName`, and it never falls back to a stored key, even when the `AZURE_STORAGE_*` variables have one.
+
+On App Service, Azure Functions, Container Apps, AKS, or a virtual machine, turn on the managed identity of the host and set `managedIdentity`. For a user-assigned identity, also set `clientId` to its client ID.
+
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    blob: { driver: 'azure', accountName: 'mystorage', container: 'media', managedIdentity: true },
+  },
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      blob: { driver: 'azure', accountName: 'mystorage', container: 'media', managedIdentity: true },
+    }),
+  ],
+})
+```
+:::
+::
+
+On Vercel, turn on [OIDC Federation](https://vercel.com/docs/oidc/azure), and add a federated credential for your project to an app registration in Microsoft Entra. Set its audience to the default of Vercel, `https://vercel.com/<team>`. Then set `tenantId` and `clientId` from the app registration:
+
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    blob: { driver: 'azure', accountName: 'mystorage', container: 'media', tenantId: '<tenant-id>', clientId: '<client-id>' },
+  },
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      blob: { driver: 'azure', accountName: 'mystorage', container: 'media', tenantId: '<tenant-id>', clientId: '<client-id>' },
+    }),
+  ],
+})
+```
+:::
+::
+
+Reads, writes, multipart uploads, and `blob.sign()` work as with an account key. A signed URL uses a user delegation SAS. The SDK starts the 7-day delegation key one minute early to allow for clock differences. Set `expiresIn` and `defaultUrlExpiresIn` to at most 604740 seconds. If the role covers only the container, also give the identity the **Storage Blob Delegator** role on the storage account, or signing fails.
+
+A store that mixes an identity with a stored key fails the build with [`BLOB_KEYLESS_OPTIONS_INVALID`](/docs/blob/diagnostics/blob_keyless_options_invalid). On Vercel, a missing or refused token gives the same [`BLOB_OIDC_TOKEN_MISSING`](/docs/blob/diagnostics/blob_oidc_token_missing) and [`BLOB_OIDC_EXCHANGE_FAILED`](/docs/blob/diagnostics/blob_oidc_exchange_failed) causes as S3 and GCS. Cloudflare has no `federated_credentials` provider for Azure, so a Worker still needs a stored key.

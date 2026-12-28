@@ -672,6 +672,10 @@
   width: 2.75rem;
 }
 
+.session-code-preview .line[data-line]::before {
+  content: attr(data-line);
+}
+
 .session-code-preview[data-wrap="true"]
   :is(.session-code-preview__html, .shiki, .session-code-preview__plain) {
   min-width: 0;
@@ -719,10 +723,27 @@
 .session-trace__waterfall {
   display: grid;
   flex: 1;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   min-height: 0;
   min-width: 0;
   overflow: hidden;
+}
+
+.session-trace__strip {
+  border-bottom: 1px solid var(--border);
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.75rem 0.75rem 0.6rem;
+}
+
+.session-trace__strip > p {
+  font-size: 0.8125rem;
+  margin: 0;
+}
+
+.session-trace__strip > small {
+  color: var(--ui-text-dimmed);
+  font-size: 0.75rem;
 }
 
 .session-trace__search {
@@ -800,6 +821,7 @@
 }
 
 .session-trace__rows {
+  align-content: start;
   display: grid;
   gap: 0.15rem;
   padding-block: 0.25rem 0.5rem;
@@ -816,6 +838,7 @@
   min-height: 2.6rem;
   padding: 0;
   text-align: start;
+  width: 100%;
 }
 
 .session-trace__row:hover {
@@ -854,6 +877,23 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.session-trace__title {
+  align-items: center;
+  display: flex;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.session-trace__title em {
+  background: color-mix(in oklab, var(--ui-warning) 18%, transparent);
+  border-radius: 999px;
+  color: var(--ui-text-highlighted);
+  flex: 0 0 auto;
+  font-size: 0.6875rem;
+  font-style: normal;
+  padding: 0.05rem 0.4rem;
 }
 
 .session-trace__name small {

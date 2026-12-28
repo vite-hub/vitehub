@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { memory } from "files-sdk/memory"
 import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { r2Config } from "./support/storage.ts"
 import { tempRoot } from "./support/temp-root.ts"
 import { createDriver as createCloudflareDriver } from "../src/drivers/cloudflare.ts"
 import { createFilesSdkDriver } from "../src/drivers/files-sdk.ts"
@@ -112,7 +112,7 @@ describe("signed requests on files-sdk drivers", () => {
   })
 
   it("returns unsupported for GCS user credentials without a signing identity", async () => {
-    const dir = await tempRoot("blob-gcs-credentials-", tmpdir())
+    const dir = await tempRoot("blob-gcs-credentials-")
     const keyFilename = join(dir, "credentials.json")
     await writeFile(keyFilename, JSON.stringify({ type: "authorized_user", client_id: "client", client_secret: "secret", refresh_token: "token" }))
     const storage = createBlobStorage(createGcsDriver({ bucket: "private-audio", driver: "gcs", keyFilename, projectId: "project" }))
@@ -134,14 +134,7 @@ describe("signed requests on files-sdk drivers", () => {
 })
 
 describe("signed requests on the R2 HTTP driver", () => {
-  const storage = () => createBlobStorage(createCloudflareDriver({
-    accountId: "account",
-    accessKeyId: "access-key",
-    binding: "BLOB",
-    bucketName: "private-audio",
-    driver: "cloudflare",
-    secretAccessKey: "secret-key",
-  }))
+  const storage = () => createBlobStorage(createCloudflareDriver(r2Config))
 
   it("signs the exact size of an upload, so R2 rejects a body of another size", async () => {
     const [error, signed] = await storage().sign("users/a/source.mp3", { contentLength: 1_048_576, contentType: "audio/mpeg", createOnly: true, expiresIn: 900, method: "PUT" })

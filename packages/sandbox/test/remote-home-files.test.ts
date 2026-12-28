@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { SandboxRuntimeInput } from "../src/index.ts";
 import { openRemoteSandbox } from "../src/internal/remote.ts";
 import type { RuntimeSession } from "../src/internal/session.ts";
+import { deferred } from "./support/fs.ts";
 
 const authority = {
   credentials: "unknown",
@@ -62,14 +63,6 @@ function fixture(count = 20) {
   return { events, files, initialize, input, open, runtime };
 }
 
-function createDeferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>(done => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 describe("remote Sandbox Home files", () => {
   it("overlaps independent uploads within a bounded batch before checking requirements", async () => {
     const { events, files, open, runtime } = fixture();
@@ -102,8 +95,8 @@ describe("remote Sandbox Home files", () => {
 
   it("waits for active uploads before cleaning up a failed boot", async () => {
     const { events, initialize, open, runtime } = fixture();
-    const entered = createDeferred();
-    const release = createDeferred();
+    const entered = deferred();
+    const release = deferred();
     const failed = new Error("upload failed");
     let active = 0;
     runtime.writeBinaryFile = async ({ path }) => {
@@ -129,8 +122,8 @@ describe("remote Sandbox Home files", () => {
 
   it("settles uploads and preserves the caller's abort reason before cleanup", async () => {
     const { events, initialize, open, runtime } = fixture();
-    const entered = createDeferred();
-    const release = createDeferred();
+    const entered = deferred();
+    const release = deferred();
     const controller = new AbortController();
     const reason = new Error("cancel Sandbox startup");
     let active = 0;

@@ -142,6 +142,10 @@ describe("snapshots", () => {
     const damaged = await fetchSnapshot(["https://docs.test/a.0.bin"], { cache: "app", sha256 }).catch((error: unknown) => error)
     expect(damaged).toMatchObject({ code: "WEB_CONTAINER_SNAPSHOT_DAMAGED", cause: undefined, message: expect.stringContaining(`not ${sha256}`) })
     expect(stored.size).toBe(0)
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new TextEncoder().encode("not-gzip-bytes"))))
+    const corrupt = await fetchSnapshot(["https://docs.test/a.0.bin"], { cache: "app", sha256 }).catch((error: unknown) => error)
+    expect(corrupt).toMatchObject({ code: "WEB_CONTAINER_SNAPSHOT_DAMAGED", cause: undefined, message: expect.stringContaining(`not ${sha256}`) })
+    expect(stored.size).toBe(0)
     vi.stubGlobal("fetch", vi.fn(async () => new Response(parts[0])))
     await expect(fetchSnapshot(["https://docs.test/a.0.bin"], { cache: "app", sha256 })).resolves.toBeInstanceOf(Uint8Array)
     expect(stored.size).toBe(1)
@@ -188,6 +192,20 @@ describe("snapshots", () => {
     await failed
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 503 })))
     expect(await fetchSnapshot(urls, options)).toEqual(data)
+  })
+
+  it("only reads Cache Storage on request and still loads when access is denied", async () => {
+    const data = new Uint8Array([1, 2, 3])
+    const [part] = packSnapshot(data)
+    const get = vi.fn(() => { throw new DOMException("Access denied", "SecurityError") })
+    vi.stubGlobal("caches", undefined)
+    Object.defineProperty(globalThis, "caches", { configurable: true, get })
+    vi.stubGlobal("fetch", async () => new Response(part))
+    const urls = ["https://docs.test/a.0.bin"]
+    expect(await fetchSnapshot(urls)).toEqual(data)
+    expect(get).not.toHaveBeenCalled()
+    expect(await fetchSnapshot(urls, { cache: "app" })).toEqual(data)
+    expect(get).toHaveBeenCalledOnce()
   })
 
   it.each(["match", "keys", "delete", "put"] as const)("loads the snapshot when Cache Storage %s() throws", async (method) => {

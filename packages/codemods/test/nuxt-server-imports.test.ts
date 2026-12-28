@@ -1,47 +1,25 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { describe, expect, it } from "vitest"
 
-import { afterAll, describe, expect, it } from "vitest"
-
-import { formatReport, runCodemod } from "../src/index.ts"
+import { runCodemod } from "../src/index.ts"
 import { nuxtServerImports } from "../src/nuxt-server-imports/index.ts"
+import { dryRun, expectFixtureSnapshot } from "./support/codemod.ts"
+import { createApp as makeApp } from "./support/temp.ts"
 
-const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url))
-const scratch = fileURLToPath(new URL("../.tmp/nuxt-server-imports-test/", import.meta.url))
 const config = "export default defineNuxtConfig({ modules: [\"vite-hub/nuxt\"] })\n"
 
-afterAll(() => rm(scratch, { recursive: true, force: true }))
-
-async function createApp(files: Record<string, string>) {
-  await mkdir(scratch, { recursive: true })
-  const cwd = await mkdtemp(join(scratch, "app-"))
-  for (const [file, code] of Object.entries({ "nuxt.config.ts": config, ...files })) {
-    const path = join(cwd, file)
-    await mkdir(dirname(path), { recursive: true })
-    await writeFile(path, code)
-  }
-  return cwd
+function createApp(files: Record<string, string>) {
+  return makeApp({ "nuxt.config.ts": config, ...files })
 }
 
 async function migrate(files: Record<string, string>) {
-  const cwd = await createApp(files)
-  const run = await runCodemod("nuxt-server-imports", { cwd, dryRun: true })
-  return { cwd, run, after: (path: string) => run.result.edits.find(edit => edit.path === path)?.after }
+  return dryRun("nuxt-server-imports", await createApp(files))
 }
 
 describe("nuxt-server-imports", () => {
   it("imports the ViteHub helpers of an app", async () => {
-    const name = "nuxt-server-imports"
-    const input = join(fixtures, name, "input")
-    const run = await runCodemod(name, { cwd: input, dryRun: true })
-    for (const edit of run.result.edits) {
-      expect(edit.before).toBe(await readFile(join(input, edit.path), "utf8"))
-      await expect(edit.after).toMatchFileSnapshot(join(fixtures, name, "output", edit.path))
-    }
+    const run = await expectFixtureSnapshot("nuxt-server-imports", "nuxt-server-imports", { versionPlaceholder: false })
     expect(run.result.edits.map(edit => edit.path)).not.toContain("server/schedules/cleanup.ts")
     expect(run.result.edits.map(edit => edit.path)).not.toContain("server/routes/shadow.ts")
-    await expect(formatReport(run)).toMatchFileSnapshot(join(fixtures, name, "output", "report.txt"))
   })
 
   it.each([

@@ -1,6 +1,5 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { cliproxy } from "@vite-hub/gateways"
 import { expect, it } from "vitest"
@@ -9,9 +8,10 @@ import { driverHarness } from "../src/internal/driver-harness.ts"
 import { openProviderSessionStore } from "../src/internal/provider-session-store.ts"
 import { providerNativeThreadId } from "../src/internal/provider-session-cursor.ts"
 import { readAgentSession } from "../src/sessions.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 it.skipIf(process.platform === "win32")("runs Codex through a launcher and keeps the final answer and response partitions in the session log", async () => {
-  const root = await mkdtemp(join(tmpdir(), "native-codex-"))
+  const root = await tempDir("native-codex-")
   const sessionLog = join(root, "events.jsonl")
   const command = join(root, "runner.cjs")
   try {
@@ -72,12 +72,11 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
     })
   }
   finally {
-    await rm(root, { force: true, recursive: true })
   }
 })
 
 it.runIf(Boolean(process.env.VITEHUB_TEST_REAL_CODEX))("resumes a SQLite cursor across a legacy and a native snapshot", async () => {
-  const root = await mkdtemp(join(tmpdir(), "codex-resume-"))
+  const root = await tempDir("codex-resume-")
   const server = createServer((request, response) => {
     request.resume()
     response.writeHead(200, { "content-type": "text/event-stream" })
@@ -126,12 +125,11 @@ it.runIf(Boolean(process.env.VITEHUB_TEST_REAL_CODEX))("resumes a SQLite cursor 
   }
   finally {
     server.close()
-    await rm(root, { force: true, recursive: true })
   }
 }, 60_000)
 
 it.runIf(Boolean(process.env.VITEHUB_TEST_REAL_CODEX))("resumes the thread of a turn after Codex was killed in that turn", async () => {
-  const root = await mkdtemp(join(tmpdir(), "codex-killed-"))
+  const root = await tempDir("codex-killed-")
   const pidFile = join(root, "pid")
   const launcher = join(root, "codex.sh")
   await writeFile(launcher, `#!/bin/sh\necho $$ > ${pidFile}\nexec codex "$@"\n`, { mode: 0o700 })
@@ -193,6 +191,5 @@ it.runIf(Boolean(process.env.VITEHUB_TEST_REAL_CODEX))("resumes the thread of a 
   finally {
     server.closeAllConnections()
     server.close()
-    await rm(root, { force: true, recursive: true })
   }
 }, 60_000)

@@ -1,30 +1,30 @@
 import type { CommentsClient, CommentStatus, CommentSubject, CommentThread as CommentThreadModel, CommentUser } from "@vite-hub/comments/client";
-import { type Component, computed, defineComponent, h, nextTick, type PropType, ref, type SlotsType, type VNode, watch } from "vue";
+import { type Component, computed, defineComponent, h, nextTick, type PropType, type Ref, ref, type SlotsType, type VNode, watch } from "vue";
 import { RollNumber } from "./motion.ts";
 import { type CommentCan, type CommentsState, provideComments, useComments, useCommentsContext } from "../headless/comments.ts";
-import { uiErrorDiagnostics } from "../error-diagnostics.ts";
+import type { CommentUpload } from "../internal/comment-attachments-core.ts";
 import { useCommentAttachments } from "../internal/comment-attachments.ts";
 import { shakeDirtyComposers } from "../internal/comment-outside.ts";
 import CommentRow from "../../registry/comments/CommentRow.vue";
 import { rowSlotScope } from "../../registry/comments/row.ts";
-import type { CommentRowSlots } from "../../registry/comments/types.ts";
+import type { CommentRowSlots } from "../../registry/comments/index.ts";
+import type { CommentGroup, CommentGroupSlotScope, CommentSource as CommentSourceContract } from "../../registry/comments/types.ts";
 import { commentThreadKey, useSelectedComment } from "../internal/comment-selection.ts";
 import { commentTitle, deliveryAttributes } from "../../registry/comments/status.ts";
 import { injectComments } from "../internal/comments-context.ts";
+import { commentPanelEmpty, commentPanelFocusTarget, commentPanelGroups, commentPanelRowIndex, commentPanelRows, createCommentPanelSend, isCommentPanelArrow, missingCommentPanelState, toggledCommentSources } from "../internal/comment-panel-core.ts";
 import { CommentComposer, type CommentComposerSubmit } from "./comment-composer.ts";
 import { type CommentAttachmentUrl, CommentThread, type CommentThreadSlots } from "./comment-thread.ts";
 import { ViteHubButton } from "../ui-sdk/components.ts";
 
 export type CommentPanelVariant = "docked" | "floating";
 
-/** Turns files into attachment keys, such as Blob keys, before a comment or a reply is sent. */
-export type CommentUpload = (files: File[]) => Promise<string[]>;
+export type { CommentUpload };
 
-/** The scope of the `group-header` slot: the label that `group` gave, and the threads under it. */
-export interface CommentGroupSlotScope {
-  group: string;
-  threads: CommentThreadModel[];
-}
+export type { CommentGroup, CommentGroupSlotScope } from "../../registry/comments/types.ts";
+
+/** A place that comments come from, such as an app or a service. The panel shows it as a chip that turns on and off. */
+export type CommentSource = CommentSourceContract<Component>;
 
 export type CommentPanelSlots = CommentThreadSlots & CommentRowSlots & {
   /** The heading of a group of rows. Replaces the label that `group` gave. */
@@ -33,24 +33,51 @@ export type CommentPanelSlots = CommentThreadSlots & CommentRowSlots & {
   "list-actions"?: () => VNode[];
 };
 
-/** Puts a thread under a heading of the list, such as `"From earlier versions"`. `undefined` keeps it in the first, unnamed group. */
-export type CommentGroup = (thread: CommentThreadModel) => string | undefined;
-
-/** A place that comments come from, such as an app or a service. The panel shows it as a chip that turns on and off. */
-export interface CommentSource {
-  id: string;
-  label: string;
-  /** An icon name, or a component that draws the icon. */
-  icon?: string | Component;
-}
-
 const listSlots = new Set(["row", "preview", "group-header", "list-actions"]);
 
-function reason(error: unknown): string {
-  return error instanceof Error ? error.message : "The comment could not be sent. Try again.";
+interface PanelDraftState {
+  body: Ref<string>;
+  busy: Ref<boolean>;
+  failure: Ref<string | undefined>;
+  files: Ref<File[]>;
+  mentions: Ref<string[]>;
+  send: (submit: CommentComposerSubmit) => Promise<void>;
 }
 
-const sameSubject = (a: CommentSubject, b: CommentSubject) => a.kind === b.kind && a.id === b.id;
+const PanelComposer = defineComponent({
+  name: "CommentPanelComposer",
+  props: {
+    accept: { type: String },
+    allowEmpty: { default: false, type: Boolean },
+    attachments: { default: true, type: Boolean },
+    draft: { required: true, type: Object as PropType<PanelDraftState> },
+    people: { required: true, type: Array as PropType<CommentUser[]> },
+    state: { required: true, type: Object as PropType<CommentsState> },
+  },
+  setup(props, { slots }) {
+    return () =>
+      h(CommentComposer, {
+        accept: props.accept,
+        allowEmpty: props.allowEmpty,
+        attachments: props.attachments,
+        autofocus: false,
+        busy: props.draft.busy.value,
+        error: props.draft.failure.value,
+        files: props.draft.files.value,
+        guard: false,
+        layout: "row",
+        mentions: props.draft.mentions.value,
+        modelValue: props.draft.body.value,
+        onSubmit: props.draft.send,
+        "onUpdate:files": (value: File[]) => (props.draft.files.value = value),
+        "onUpdate:mentions": (value: string[]) => (props.draft.mentions.value = value),
+        "onUpdate:modelValue": (value: string) => (props.draft.body.value = value),
+        people: props.people,
+        placeholder: "Comment on this page",
+        user: props.state.user.value,
+      }, slots);
+  },
+});
 
 export const CommentPanel = defineComponent({
   name: "CommentPanel",
@@ -93,9 +120,7 @@ export const CommentPanel = defineComponent({
   setup(props, { emit, slots }) {
     const inherited = props.comments ?? injectComments();
     if (!inherited && !props.subject) {
-      throw uiErrorDiagnostics.UI_R0002({
-        message: "CommentPanel needs a comments state: put it inside CommentLayer, pass `comments`, or pass a `subject`.",
-      });
+      throw missingCommentPanelState();
     }
     // SAFETY: the check above leaves `subject` defined whenever no state was found.
     // A panel of its own has no comment mode, so it takes no hotkey.
@@ -109,13 +134,10 @@ export const CommentPanel = defineComponent({
     const status = computed(() => props.status ?? localStatus.value);
     const localSources = ref(props.defaultActiveSources);
     const activeSources = computed(() => props.activeSources ?? localSources.value ?? props.sources?.map((source) => source.id) ?? []);
-    const scoped = computed(() =>
-      state.threads.value.filter((thread) => state.scope.value === "site" || sameSubject(thread.subject, state.subject.value)),
-    );
     const opened = useSelectedComment(state.threads, threadId);
     const pinned = computed(() => (props.inline ? opened.value : undefined));
     const rows = computed(() =>
-      scoped.value.filter((thread) => thread.status === status.value || thread.id === pinned.value?.id),
+      commentPanelRows(state.threads.value, { pinned: pinned.value?.id, scope: state.scope.value, status: status.value, subject: state.subject.value }),
     );
     const single = computed(() => (props.inline ? undefined : opened.value));
 
@@ -129,12 +151,6 @@ export const CommentPanel = defineComponent({
         close(previous.id, focused);
       }
     });
-
-    const body = ref("");
-    const mentions = ref<string[]>([]);
-    const files = ref<File[]>([]);
-    const busy = ref(false);
-    const failure = ref<string | undefined>();
 
     function setThread(id: string | null) {
       localThread.value = id;
@@ -154,7 +170,7 @@ export const CommentPanel = defineComponent({
     }
     function toggleSource(id: string) {
       if (expandedHasDraft()) return;
-      const next = (props.sources ?? []).map((source) => source.id).filter((item) => (item === id) !== activeSources.value.includes(item));
+      const next = toggledCommentSources(props.sources, activeSources.value, id);
       localSources.value = next;
       emit("update:activeSources", next);
     }
@@ -164,83 +180,44 @@ export const CommentPanel = defineComponent({
       setThread(thread.id);
       void nextTick(() => root.value?.querySelector<HTMLElement>("[data-slot='comment-thread']")?.focus());
     }
-    const indexOf = (id: string | undefined) =>
-      [...(root.value?.querySelectorAll<HTMLElement>("[data-slot='comment-panel-items'] > li") ?? [])].findIndex((item) => item.dataset.threadId === id);
+    const indexOf = (id: string | undefined) => commentPanelRowIndex(root.value, id);
     function close(id = opened.value?.id, focus = true, at = indexOf(id)) {
       if (threadId.value !== null) setThread(null);
       if (!focus) return;
-      void nextTick(() => {
-        const rowsOf = [...(root.value?.querySelectorAll<HTMLElement>("[data-slot='comment-panel-item']") ?? [])];
-        const target = rowsOf.find((row) => row.dataset.threadId === id)
-          ?? rowsOf[Math.min(Math.max(at, 0), rowsOf.length - 1)]
-          ?? root.value?.querySelector<HTMLElement>("[data-slot='comment-panel-filter'][aria-checked='true']");
-        target?.focus();
-      });
+      void nextTick(() => commentPanelFocusTarget(root.value, id, at)?.focus());
     }
     const { enabled: attachmentsOn, prepare, queued } = useCommentAttachments(state, props);
-
+    const body = ref("");
+    const mentions = ref<string[]>([]);
+    const files = ref<File[]>([]);
+    const busy = ref(false);
+    const failure = ref<string | undefined>();
     const subjectKey = () => `${state.subject.value.kind}\u0000${state.subject.value.id}`;
-    let sending = 0;
-    watch(subjectKey, () => {
-      sending++;
-      body.value = "";
-      mentions.value = [];
-      files.value = [];
-      failure.value = undefined;
-      busy.value = false;
+    const sender = createCommentPanelSend({
+      attachments: { prepare, queued },
+      busy: () => busy.value,
+      create: (input) => state.create(input),
+      draft: () => ({ body: body.value, files: files.value, mentions: mentions.value }),
+      setBusy: (value) => (busy.value = value),
+      setDraft: (draft) => {
+        body.value = draft.body;
+        mentions.value = draft.mentions;
+        files.value = draft.files;
+      },
+      setFailure: (value) => (failure.value = value),
     });
-
-    async function send(submit: CommentComposerSubmit) {
-      if (busy.value) return;
-      const run = ++sending;
-      failure.value = undefined;
-      const submitted = { body: body.value, files: files.value, mentions: mentions.value };
-      const queuedFiles = queued(submit.files);
-      if (queuedFiles) {
-        body.value = "";
-        mentions.value = [];
-        files.value = [];
-        try {
-          await state.create({ files: queuedFiles, body: submit.body, mentions: submit.mentions });
-        } catch (cause) {
-          if (run !== sending) return;
-          failure.value = reason(cause);
-          if (!body.value && !files.value.length) {
-            body.value = submitted.body;
-            mentions.value = submitted.mentions;
-            files.value = submitted.files;
-          }
-        }
-        return;
-      }
-      busy.value = true;
-      try {
-        const attached = await prepare(submit.files);
-        if (run !== sending) return;
-        await state.create({ ...attached, body: submit.body, mentions: submit.mentions });
-        if (run === sending && body.value === submitted.body && files.value === submitted.files && mentions.value === submitted.mentions) {
-          body.value = "";
-          mentions.value = [];
-          files.value = [];
-        }
-      } catch (cause) {
-        if (run === sending) failure.value = reason(cause);
-      } finally {
-        if (run === sending) busy.value = false;
-      }
-    }
+    watch(subjectKey, sender.reset);
+    const draftState: PanelDraftState = {
+      body,
+      busy,
+      failure,
+      files,
+      mentions,
+      send: (submit: CommentComposerSubmit) => sender.send(submit),
+    };
 
     const threadSlots = () => Object.fromEntries(Object.entries(slots).filter(([name, slot]) => slot !== undefined && !listSlots.has(name)));
-    const groups = computed(() => {
-      const found: Array<{ label: string | undefined; threads: CommentThreadModel[] }> = [];
-      for (const thread of rows.value) {
-        const label = props.group?.(thread);
-        let entry = found.find((group) => group.label === label);
-        if (!entry) found.push((entry = { label, threads: [] }));
-        entry.threads.push(thread);
-      }
-      return found.sort((a, b) => Number(a.label !== undefined) - Number(b.label !== undefined));
-    });
+    const groups = computed(() => commentPanelGroups(rows.value, props.group));
     const row = (thread: CommentThreadModel) =>
       h("li", { ...(props.inline ? { "data-thread-id": thread.id } : {}), key: commentThreadKey(thread) }, [
         pinned.value?.id === thread.id ? threadView(thread) : h(
@@ -284,7 +261,7 @@ export const CommentPanel = defineComponent({
           "data-state": status.value === value ? "on" : "off",
           onClick: () => setStatus(value),
           onKeydown: (event: KeyboardEvent) => {
-            if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+            if (!isCommentPanelArrow(event.key)) return;
             event.preventDefault();
             const group = (event.currentTarget as HTMLElement).closest("[role=radiogroup]");
             setStatus(value === "open" ? "resolved" : "open");
@@ -295,11 +272,7 @@ export const CommentPanel = defineComponent({
           tabindex: status.value === value ? 0 : -1,
           variant: status.value === value ? "soft" : "ghost",
         }, { default: () => [`${label} `, h(RollNumber, { value: count })] });
-      const empty = state.status.value === "loading" && state.threads.value.length === 0
-        ? "Loading comments."
-        : state.status.value === "error"
-          ? "The comments could not load."
-          : status.value === "open" ? "No open comments." : "No resolved comments.";
+      const empty = commentPanelEmpty({ failed: state.status.value === "error", loading: state.status.value === "loading" && state.threads.value.length === 0, status: status.value });
       return [
         h("header", { "data-slot": "comment-panel-header" }, [
           props.heading ? h("h2", { "data-slot": "comment-panel-title" }, props.title) : null,
@@ -334,25 +307,13 @@ export const CommentPanel = defineComponent({
         props.readOnly || !props.composer
           ? null
           : h("div", { "data-slot": "comment-panel-composer" }, [
-              h(CommentComposer, {
+              h(PanelComposer, {
                 accept: props.accept,
                 allowEmpty: props.allowEmpty,
                 attachments: attachmentsOn.value,
-                autofocus: false,
-                busy: busy.value,
-                error: failure.value,
-                files: files.value,
-                guard: false,
-                layout: "row",
-                mentions: mentions.value,
-                modelValue: body.value,
-                onSubmit: send,
-                "onUpdate:files": (value: File[]) => (files.value = value),
-                "onUpdate:mentions": (value: string[]) => (mentions.value = value),
-                "onUpdate:modelValue": (value: string) => (body.value = value),
+                draft: draftState,
                 people: props.people,
-                placeholder: "Comment on this page",
-                user: state.user.value,
+                state,
               }, {
                 ...(slots.extra ? { extra: slots.extra } : {}),
                 ...(slots["mention-item"] ? { "mention-item": slots["mention-item"] } : {}),
@@ -375,7 +336,7 @@ export const CommentPanel = defineComponent({
         onClose: () => close(),
         onDelete: async (messageId: string) => {
           const at = indexOf(thread.id);
-          if (!(await state.remove(thread.id, messageId))) close(thread.id, true, at);
+          if (!(await state.remove(thread.id, messageId)) && threadId.value === thread.id) close(thread.id, true, at);
         },
         onEdit: (messageId: string, text: string, ids: string[]) => state.edit(thread.id, messageId, text, ids),
         onReopen: () => state.reopen(thread.id),

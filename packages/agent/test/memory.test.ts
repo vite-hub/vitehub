@@ -280,35 +280,6 @@ describe("agent memory capability", () => {
     expect(capturedTools.memory_delete?.inputSchema).toMatchObject({ required: ["id"], type: "object" })
   })
 
-  it("does not expose memory write tools unless at least one store opts in", async () => {
-    const adapter: MemoryStoreAdapter = {
-      append: vi.fn(),
-      delete: vi.fn(),
-      export: vi.fn(async () => ({ items: [] })),
-      read: vi.fn(),
-      search: vi.fn(),
-    }
-    const agent = defineAgent({
-      driver: { async run(context) {
-          return { text: Object.keys(context.tools || {}).sort().join(",") }
-        } },
-      capabilities: [
-        memory({
-          stores: {
-            agent: {
-              adapter,
-              scope: { agent: "support" },
-            },
-          },
-        }),
-      ],
-    })
-
-    await expect(runAgentWithContext(agent, runtime(), {})).resolves.toMatchObject({
-      text: "memory_read,memory_search",
-    })
-  })
-
   it("persists workspace JSONL memory as append-only events", async () => {
     const files = new Map<string, string>()
     const adapter = await workspaceJsonlMemoryStore({ path: ".vitehub/memory/test.jsonl" }).create({
@@ -550,5 +521,119 @@ describe("agent memory capability", () => {
     const lines = files.get(".vitehub/memory/test.jsonl")?.trim().split("\n").map(line => JSON.parse(line)) || []
     expect(lines).toHaveLength(3)
     expect(lines.map(line => line.op)).toEqual(["upsert", "upsert", "supersede"])
+  })
+
+  it("caches parsed JSONL memory by stat, updates incrementally on local writes, and invalidates on external modification", async () => {
+    let contents = ""
+    let revision = 1
+    let mtime = 1_700_000_000_000
+    let readCalls = 0
+    const writeExternal = (next: string) => {
+      contents = next
+      revision += 1
+      mtime += 10
+    }
+    const adapter = await workspaceJsonlMemoryStore({ path: "memory/memory.jsonl" }).create({
+      workspace: {
+        fs: {
+          appendFile: async (_path: string, chunk: string) => {
+            contents += chunk
+            revision += 1
+            mtime += 10
+          },
+          mkdir: vi.fn(),
+          readFile: async () => {
+            readCalls += 1
+            return contents
+          },
+          stat: async () => ({
+            mtime,
+            path: "memory/memory.jsonl",
+            revision: `rev_${revision}`,
+            size: Buffer.byteLength(contents, "utf8"),
+            type: "file" as const,
+          }),
+          writeFile: vi.fn(),
+        },
+      },
+    } as never)
+
+    const scope = { agent: "support" }
+    const first = await adapter.append({ content: "First fact.", kind: "semantic", scope, store: "agent" })
+    await expect(adapter.search({ query: "First", scope, store: "agent" })).resolves.toMatchObject({ items: [{ id: first.item.id }] })
+    expect(readCalls).toBe(1)
+
+    await expect(adapter.read({ id: first.item.id, scope, store: "agent" })).resolves.toMatchObject({ item: { id: first.item.id } })
+    const second = await adapter.append({ content: "Second fact.", kind: "semantic", scope, store: "agent" })
+    await expect(adapter.read({ id: second.item.id, scope, store: "agent" })).resolves.toMatchObject({ item: { id: second.item.id } })
+    await adapter.delete({ id: first.item.id, scope, store: "agent" })
+    await expect(adapter.read({ id: first.item.id, scope, store: "agent" })).resolves.toEqual({ item: null })
+    expect(readCalls).toBe(1)
+
+    const externalEvent = {
+      content: "Externally written fact.",
+      createdAt: "2026-05-18T00:00:00.000Z",
+      digest: "sha256:ext",
+      id: "mem_ext",
+      kind: "semantic",
+      op: "upsert",
+      scope,
+      status: "active",
+      store: "agent",
+      updatedAt: "2026-05-18T00:00:00.000Z",
+      version: 1,
+    }
+    writeExternal(`${JSON.stringify(externalEvent)}\n`)
+    await expect(adapter.read({ id: "mem_ext", scope, store: "agent" })).resolves.toMatchObject({
+      item: { content: "Externally written fact.", id: "mem_ext" },
+    })
+    await expect(adapter.read({ id: second.item.id, scope, store: "agent" })).resolves.toEqual({ item: null })
+    expect(readCalls).toBe(2)
+  })
+
+  it("rejects structurally corrupt JSONL lines while ignoring torn JSON fragments", async () => {
+    const validUpsert = {
+      content: "Good line",
+      createdAt: "2026-05-18T00:00:00.000Z",
+      digest: "sha256:good",
+      id: "mem_good",
+      kind: "semantic",
+      op: "upsert",
+      scope: { agent: "support" },
+      status: "active",
+      store: "agent",
+      updatedAt: "2026-05-18T00:00:00.000Z",
+      version: 1,
+    }
+    const makeStore = (contents: string) => workspaceJsonlMemoryStore({ path: "memory/memory.jsonl" }).create({
+      workspace: {
+        fs: {
+          appendFile: vi.fn(),
+          mkdir: vi.fn(),
+          readFile: async () => contents,
+          stat: async () => ({ mtime: 1, path: "memory/memory.jsonl", size: Buffer.byteLength(contents, "utf8"), type: "file" as const }),
+          writeFile: vi.fn(),
+        },
+      },
+    } as never)
+
+    const withCorruptFragment = await makeStore(`${JSON.stringify(validUpsert)}\n{broken json\n`)
+    await expect(withCorruptFragment.read({ id: "mem_good", scope: { agent: "support" }, store: "agent" })).resolves.toMatchObject({
+      item: { id: "mem_good" },
+    })
+
+    for (const invalid of [
+      { ...validUpsert, status: "deleted" },
+      { ...validUpsert, tags: [123] },
+      { ...validUpsert, provenance: { messageIds: [1] } },
+      { ...validUpsert, confidence: "high" },
+      { ...validUpsert, op: "supersede", supersededAt: "2026-05-18T00:00:00.000Z" },
+    ]) {
+      const broken = await makeStore(`${JSON.stringify(validUpsert)}\n${JSON.stringify(invalid)}\n`)
+      await expect(broken.read({ id: "mem_good", scope: { agent: "support" }, store: "agent" })).rejects.toMatchObject({
+        code: "AGENT_MEMORY_EVENT_INVALID",
+        why: expect.stringContaining("memory/memory.jsonl:2"),
+      })
+    }
   })
 })

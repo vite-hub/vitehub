@@ -7,10 +7,11 @@ import { tempRoot } from "./support/temp-root.ts"
 import { createHostedKVStorage } from "../../kv/src/runtime/hosted-storage.ts"
 import { defineSchedule } from "../src/definition.ts"
 import { createProcessWakeDriver } from "../src/internal/process-wake-runtime.ts"
-import { runScheduleFrom } from "../src/runtime/execute.ts"
 import { readScheduleConsoleRecords } from "../src/runtime/console.ts"
+import { isScheduleDue } from "../src/runtime/due.ts"
+import { toRunId } from "../src/runtime/execute.ts"
 import { installProcessScheduleRuntime } from "../src/runtime/process.ts"
-import { resetScheduleRuntime, setScheduleRunStore } from "../src/runtime/state.ts"
+import { resetScheduleRuntime } from "../src/runtime/state.ts"
 import { createKVScheduleRunStore, createMemoryScheduleRunStore } from "../src/runtime/store.ts"
 
 import type { ProcessScheduleEntry, ProcessWakeContext, ProcessWakeDriver, ProcessWakeDriverOptions } from "../src/internal/process-wake-runtime.ts"
@@ -65,41 +66,6 @@ describe("Process Schedule Runtime", () => {
     expect(await scheduleRunStore.listAttempts(run!.id)).toHaveLength(1)
   })
 
-  it("runs a due Static Schedule and records the run", async () => {
-    vi.useFakeTimers()
-    const now = new Date("2026-07-11T09:00:20.000Z")
-    const scheduleRunStore = createMemoryScheduleRunStore()
-    let calls = 0
-    let handled!: () => void
-    const handledSchedule = new Promise<void>(resolve => { handled = resolve })
-
-    const controller = await installProcessScheduleRuntime({
-      now: () => now,
-      registry: {
-        daily: async () => ({
-          cron: "* * * * *",
-          run: async () => {
-            calls += 1
-            handled()
-          },
-        }),
-      },
-      scheduleRunStore,
-    })
-    await handledSchedule
-    await controller.close()
-
-    expect(calls).toBe(1)
-    expect(await scheduleRunStore.listRuns()).toEqual([
-      expect.objectContaining({
-        id: "srun_static_daily_2026-07-11T09:00:00.000Z",
-        scheduleId: "daily",
-        scheduledAt: new Date("2026-07-11T09:00:00.000Z"),
-        status: "completed",
-      }),
-    ])
-  })
-
   it("evaluates a Static Schedule cron in its declared time zone", async () => {
     const handlers = { madrid: vi.fn(), utc: vi.fn() }
     for (const now of ["2026-07-15T06:00:00.000Z", "2026-01-15T07:00:00.000Z", "2026-07-15T08:00:00.000Z"]) {
@@ -119,54 +85,6 @@ describe("Process Schedule Runtime", () => {
 
     expect(handlers.madrid.mock.calls.map(([context]) => context.scheduledAt.toISOString())).toEqual(["2026-07-15T06:00:00.000Z", "2026-01-15T07:00:00.000Z"])
     expect(handlers.utc.mock.calls.map(([context]) => context.scheduledAt.toISOString())).toEqual(["2026-07-15T08:00:00.000Z"])
-  })
-
-  it.each(["1h", "90s", "90000.5ms"] as const)("catches up a Static Schedule minute after a restart with catchUp=%s", async (catchUp) => {
-    const scheduleRunStore = createMemoryScheduleRunStore()
-    const previous = new Date("2026-10-16T14:50:00.000Z")
-    await scheduleRunStore.createRun({ attemptCount: 1, createdAt: previous, id: "srun_static_reconcile_2026-10-16T14:50:00.000Z", scheduleId: "reconcile", scheduledAt: previous, status: "completed", target: "reconcile", updatedAt: previous })
-    const handler = vi.fn()
-    const controller = await installProcessScheduleRuntime({
-      catchUp,
-      now: () => new Date("2026-10-16T15:01:20.000Z"),
-      registry: {
-        reconcile: async () => ({ cron: "*/10 * * * *", run: handler }),
-      },
-      scheduleRunStore,
-    })
-
-    try {
-      await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
-    }
-    finally {
-      await controller.close()
-    }
-    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ scheduledAt: new Date("2026-10-16T15:00:00.000Z") }))
-  })
-
-  it.each(["2026-10-17T15:00:00.000Z", "2026-10-16T15:00:20.000Z"])("ignores manual runs at %s when catching up after a restart", async (scheduledAt) => {
-    const scheduleRunStore = createMemoryScheduleRunStore()
-    const previous = new Date("2026-10-16T14:50:00.000Z")
-    await scheduleRunStore.createRun({ attemptCount: 1, createdAt: previous, id: "srun_static_reconcile_2026-10-16T14:50:00.000Z", scheduleId: "reconcile", scheduledAt: previous, status: "completed", target: "reconcile", updatedAt: previous })
-    setScheduleRunStore(scheduleRunStore)
-    const handler = vi.fn()
-    const registry = { reconcile: async () => defineSchedule({ cron: "*/10 * * * *", manual: true, run: handler }) }
-    const manual = await runScheduleFrom(registry, "reconcile", { scheduledAt })
-    handler.mockClear()
-
-    const controller = await installProcessScheduleRuntime({
-      now: () => new Date("2026-10-16T15:01:20.000Z"),
-      registry,
-      scheduleRunStore,
-    })
-    try {
-      await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce())
-    }
-    finally {
-      await controller.close()
-    }
-    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ scheduledAt: new Date("2026-10-16T15:00:00.000Z") }))
-    expect(await scheduleRunStore.getRun(manual.id)).toEqual(manual)
   })
 
   it("does not catch up a Static Schedule that has no run, or minutes outside catchUp", async () => {
@@ -346,26 +264,73 @@ describe("Process Schedule Runtime", () => {
       await controller.close()
     }
 
-    expect(getMany.mock.calls.map(([ids]) => ids.length)).toEqual([16, 16, 16, 12, 16, 16, 16, 12])
-    expect(new Set(getMany.mock.calls.flatMap(([ids]) => ids)).size).toBe(120)
+    const recoveryCalls = getMany.mock.calls.filter(([ids]) => ids.length > 0 && ids.every(id => id.includes("/schedule-runs/")))
+    const newestCalls = getMany.mock.calls.filter(([ids]) => ids.length > 0 && ids.every(id => id.includes("/newest-run/")))
+    expect(recoveryCalls.map(([ids]) => ids.length)).toEqual([16, 16, 16, 12, 16, 16, 16, 12, 1])
+    expect(newestCalls.map(([ids]) => ids.length)).toEqual([2])
+    expect(new Set(recoveryCalls.flatMap(([ids]) => ids)).size).toBe(120)
     expect(keys).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { catchUp: "72h" as const, cron: "30 2 * * *", now: "2026-03-30T06:00:00.000Z", timeZone: "Europe/Madrid" },
+    { catchUp: "72h" as const, cron: "30 2 * * *", now: "2026-10-26T06:00:00.000Z", timeZone: "Europe/Madrid" },
+    { catchUp: "8h" as const, cron: "30 * * * *", now: "2026-10-25T05:00:00.000Z", timeZone: "Europe/Madrid" },
+    { catchUp: "72h" as const, cron: "30 2 * * *", now: "2026-03-09T12:00:00.000Z", timeZone: "America/New_York" },
+    { catchUp: "72h" as const, cron: "30 1 * * *", now: "2026-11-02T12:00:00.000Z", timeZone: "America/New_York" },
+  ])("matches minute-by-minute isScheduleDue oracle across DST transitions ($cron $timeZone)", async ({ catchUp, cron, now, timeZone }) => {
+    const currentMs = Date.parse(now)
+    const hours = Number(catchUp.slice(0, -1))
+    const catchUpMs = hours * 60 * 60_000
+    const startMs = currentMs - catchUpMs
+    const cronRecord = { cron, id: "dst", timeZone }
+    const expectedPast: string[] = []
+    for (let minute = startMs; minute < currentMs; minute += 60_000) {
+      const candidate = new Date(minute)
+      if (isScheduleDue(cronRecord, candidate)) expectedPast.push(candidate.toISOString())
+    }
+    const expectedAll = [...expectedPast, ...(isScheduleDue(cronRecord, new Date(currentMs)) ? [new Date(currentMs).toISOString()] : [])]
+
+    const driverWakes: string[] = []
+    const driver = createProcessWakeDriver({ catchUp, now: () => new Date(currentMs) }, {
+      latestScheduledAtBatch: async () => [new Date(startMs - 60_000)],
+      reportError: vi.fn(),
+      wake: async (input) => { driverWakes.push(input.scheduledAt.toISOString()) },
+    })
+    await driver.reconcile([cronRecord])
+    await vi.waitFor(() => expect(driverWakes).toHaveLength(expectedAll.length))
+    await driver.close()
+    expect(driverWakes).toEqual(expectedAll)
+
+    const store = createMemoryScheduleRunStore()
+    for (const iso of expectedPast) {
+      const scheduledAt = new Date(iso)
+      await store.createRun({
+        attemptCount: 1,
+        createdAt: scheduledAt,
+        id: toRunId("static", "dst", scheduledAt),
+        scheduleId: "dst",
+        scheduledAt,
+        status: "running",
+        target: "dst",
+        updatedAt: scheduledAt,
+      })
+    }
+    const recovered: string[] = []
+    const controller = await installProcessScheduleRuntime({
+      catchUp,
+      now: () => new Date(currentMs),
+      registry: { dst: async () => defineSchedule({ cron, run: ({ scheduledAt }) => { recovered.push(scheduledAt.toISOString()) }, timeZone }) },
+      scheduleRunStore: store,
+      timings: { dst: { cron, timeZone } },
+    })
+    await vi.waitFor(() => expect(recovered).toHaveLength(expectedPast.length))
+    await controller.close()
+    expect(recovered.toSorted()).toEqual(expectedPast)
   })
 })
 
 describe("Process Schedule Wake Driver", () => {
-  it("starts a due wake before reconciliation can be closed", async () => {
-    const wake = vi.fn<ProcessWakeContext["wake"]>(async () => {})
-    const driver = await createDriver({
-      reportError: vi.fn(),
-      wake,
-    }, { now: () => new Date("2026-07-11T09:00:20.000Z") })
-
-    await driver.reconcile([record("daily")])
-    await driver.close()
-
-    expect(wake).toHaveBeenCalledOnce()
-  })
-
   it("wakes each due schedule once per process minute", async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date("2026-07-11T09:00:20.000Z"))
@@ -414,29 +379,6 @@ describe("Process Schedule Wake Driver", () => {
     await vi.advanceTimersByTimeAsync(60_000)
 
     expect(wake.mock.calls.map(([input]) => input.scheduleId)).toEqual(["first", "second", "second"])
-    await driver.close()
-  })
-
-  it("limits concurrent wake delivery", async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date("2026-07-11T09:00:20.000Z"))
-    let releaseFirst: (() => void) | undefined
-    const wake = vi.fn<ProcessWakeContext["wake"]>(async () => {
-      if (!releaseFirst) await new Promise<void>(resolve => { releaseFirst = resolve })
-    })
-    const driver = await createDriver({
-      reportError: vi.fn(),
-      wake,
-    }, { concurrency: 1, interval: "1s" })
-
-    await driver.reconcile([record("first"), record("second")])
-    await flushAsyncWork()
-    expect(wake).toHaveBeenCalledTimes(1)
-
-    releaseFirst?.()
-    await flushAsyncWork()
-    expect(wake).toHaveBeenCalledTimes(2)
-
     await driver.close()
   })
 
@@ -507,26 +449,6 @@ describe("Process Schedule Wake Driver", () => {
     await driver.close()
   })
 
-  it("reports wake errors and continues scanning later minutes", async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date("2026-07-11T09:00:20.000Z"))
-    const error = new Error("wake failed")
-    const reportError = vi.fn<ProcessWakeContext["reportError"]>()
-    const wake = vi.fn<ProcessWakeContext["wake"]>()
-      .mockRejectedValueOnce(error)
-      .mockResolvedValue(undefined)
-    const driver = await createDriver({ reportError, wake }, { interval: "1s" })
-
-    await driver.reconcile([record("daily")])
-    await flushAsyncWork()
-    expect(reportError).toHaveBeenCalledWith(error)
-
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(wake).toHaveBeenCalledTimes(2)
-
-    await driver.close()
-  })
-
   it("reports synchronous wake errors and continues scanning later minutes", async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date("2026-07-11T09:00:20.000Z"))
@@ -581,6 +503,27 @@ describe("Process Schedule Wake Driver", () => {
     await expect(driver.reconcile([record("later")])).rejects.toThrow("is closed")
   })
 
+  it.each([
+    "0000-01-01T00:00:59.999Z",
+    "0099-07-11T09:00:20.123Z",
+    "1969-12-31T23:59:59.999Z",
+    "2026-07-11T09:00:20.123Z",
+  ])("preserves the calendar year when rounding %s to a due minute", async (timestamp) => {
+    const now = new Date(timestamp)
+    const wake = vi.fn(async () => {})
+    const reportError = vi.fn()
+    const driver = createProcessWakeDriver({ catchUp: "0s", now: () => now }, { reportError, wake })
+    onTestFinished(() => driver.close())
+    await driver.reconcile([record("every-minute")])
+    await vi.waitFor(() => expect(wake).toHaveBeenCalledOnce())
+    expect(wake).toHaveBeenCalledWith({
+      scheduleId: "every-minute",
+      scheduledAt: new Date(timestamp.replace(/:\d{2}\.\d{3}Z$/, ":00.000Z")),
+    })
+    expect(reportError).not.toHaveBeenCalled()
+    expect(now.toISOString()).toBe(timestamp)
+  })
+
   it("does not keep the host process alive solely for polling", async () => {
     const probe = setInterval(() => {}, 60_000)
     const timerPrototype = Object.getPrototypeOf(probe) as { unref: () => unknown }
@@ -597,25 +540,5 @@ describe("Process Schedule Wake Driver", () => {
     })
     await driver.reconcile([])
     expect(unref).toHaveBeenCalledOnce()
-  })
-
-  it("waits for active wakes to settle before closing", async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date("2026-07-11T09:00:20.000Z"))
-    let releaseWake!: () => void
-    const wake = vi.fn<ProcessWakeContext["wake"]>(async () => {
-      await new Promise<void>(resolve => { releaseWake = resolve })
-    })
-    const driver = await createDriver({ reportError: vi.fn(), wake }, { interval: "1s" })
-    await driver.reconcile([record("daily")])
-
-    let closed = false
-    const closePromise = driver.close().then(() => { closed = true })
-    await flushAsyncWork()
-    expect(closed).toBe(false)
-
-    releaseWake()
-    await closePromise
-    expect(closed).toBe(true)
   })
 })

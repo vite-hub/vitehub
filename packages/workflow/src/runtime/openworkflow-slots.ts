@@ -39,8 +39,8 @@ export function isPostgresConnection(value: unknown): value is PostgresConnectio
   return typeof value === "function" && typeof Reflect.get(value, "begin") === "function"
 }
 
-function readCount(row: unknown): number {
-  const count: unknown = typeof row === "object" && row !== null ? Reflect.get(row, "count") : undefined
+function readColumnCount(row: unknown, column: string): number {
+  const count: unknown = typeof row === "object" && row !== null ? Reflect.get(row, column) : undefined
   return Number(count ?? 0)
 }
 
@@ -76,10 +76,15 @@ function createSqliteSlots(db: SqliteConnection, namespaceId: string, leaseMs: n
   return (workflow, run) => ({
     lease: leaseMs,
     acquire: async limit => transaction(() => {
-      db.prepare(`DELETE FROM "${table}" WHERE "namespace_id" = ? AND "workflow_name" = ? AND NOT EXISTS (SELECT 1 FROM "workflow_runs" WHERE "workflow_runs"."namespace_id" = "${table}"."namespace_id" AND "workflow_runs"."id" = "${table}"."workflow_run_id" AND ("workflow_runs"."status" NOT IN (${ended}) OR ("workflow_runs"."status" = 'canceled' AND "${table}"."lease_until" > ?)))`)
-        .run(namespaceId, workflow, new Date().toISOString())
       if (db.prepare(`SELECT 1 AS "held" FROM "${table}" WHERE "namespace_id" = ? AND "workflow_name" = ? AND "workflow_run_id" = ?`).get(namespaceId, workflow, run)) return true
-      if (readCount(db.prepare(`SELECT COUNT(*) AS "count" FROM "${table}" WHERE "namespace_id" = ? AND "workflow_name" = ? AND "released_at" IS NULL`).get(namespaceId, workflow)) >= limit) return false
+      const counts = db.prepare(`SELECT COALESCE(SUM(CASE WHEN "released_at" IS NULL THEN 1 ELSE 0 END), 0) AS "count", COUNT(*) AS "total" FROM "${table}" WHERE "namespace_id" = ? AND "workflow_name" = ?`).get(namespaceId, workflow)
+      const active = readColumnCount(counts, "count")
+      const released = readColumnCount(counts, "total") - active
+      if (active >= limit || released >= Math.max(limit, 16)) {
+        db.prepare(`DELETE FROM "${table}" WHERE "namespace_id" = ? AND "workflow_name" = ? AND NOT EXISTS (SELECT 1 FROM "workflow_runs" WHERE "workflow_runs"."namespace_id" = "${table}"."namespace_id" AND "workflow_runs"."id" = "${table}"."workflow_run_id" AND ("workflow_runs"."status" NOT IN (${ended}) OR ("workflow_runs"."status" = 'canceled' AND "${table}"."lease_until" > ?)))`)
+          .run(namespaceId, workflow, new Date().toISOString())
+        if (active >= limit && readColumnCount(db.prepare(`SELECT COUNT(*) AS "count" FROM "${table}" WHERE "namespace_id" = ? AND "workflow_name" = ? AND "released_at" IS NULL`).get(namespaceId, workflow), "count") >= limit) return false
+      }
       db.prepare(`INSERT INTO "${table}" ("namespace_id", "workflow_name", "workflow_run_id", "acquired_at") VALUES (?, ?, ?, ?)`).run(namespaceId, workflow, run, new Date().toISOString())
       return true
     }),
@@ -121,11 +126,18 @@ function createPostgresSlots(sql: PostgresConnection, namespaceId: string, schem
       await prepare()
       return await sql.begin(async (tx) => {
         await tx`SELECT pg_advisory_xact_lock(hashtext(${`${schema}.${table}:${namespaceId}:${workflow}`}))`
-        await tx`DELETE FROM ${slots()}.${slotTable()} AS "slot" WHERE "namespace_id" = ${namespaceId} AND "workflow_name" = ${workflow} AND NOT EXISTS (SELECT 1 FROM ${slots()}.${runs()} AS "run" WHERE "run"."namespace_id" = "slot"."namespace_id" AND "run"."id"::text = "slot"."workflow_run_id" AND ("run"."status"::text <> ALL(${endedStatuses}::text[]) OR ("run"."status"::text = 'canceled' AND "slot"."lease_until" > now())))`
         const [held] = await tx`SELECT 1 AS "held" FROM ${slots()}.${slotTable()} WHERE "namespace_id" = ${namespaceId} AND "workflow_name" = ${workflow} AND "workflow_run_id" = ${run}`
         if (held) return true
-        const [row] = await tx`SELECT COUNT(*) AS "count" FROM ${slots()}.${slotTable()} WHERE "namespace_id" = ${namespaceId} AND "workflow_name" = ${workflow} AND "released_at" IS NULL`
-        if (readCount(row) >= limit) return false
+        const [counts] = await tx`SELECT COALESCE(SUM(CASE WHEN "released_at" IS NULL THEN 1 ELSE 0 END), 0) AS "count", COUNT(*) AS "total" FROM ${slots()}.${slotTable()} WHERE "namespace_id" = ${namespaceId} AND "workflow_name" = ${workflow}`
+        const active = readColumnCount(counts, "count")
+        const released = readColumnCount(counts, "total") - active
+        if (active >= limit || released >= Math.max(limit, 16)) {
+          await tx`DELETE FROM ${slots()}.${slotTable()} AS "slot" WHERE "namespace_id" = ${namespaceId} AND "workflow_name" = ${workflow} AND NOT EXISTS (SELECT 1 FROM ${slots()}.${runs()} AS "run" WHERE "run"."namespace_id" = "slot"."namespace_id" AND "run"."id"::text = "slot"."workflow_run_id" AND ("run"."status"::text <> ALL(${endedStatuses}::text[]) OR ("run"."status"::text = 'canceled' AND "slot"."lease_until" > now())))`
+          if (active >= limit) {
+            const [row] = await tx`SELECT COUNT(*) AS "count" FROM ${slots()}.${slotTable()} WHERE "namespace_id" = ${namespaceId} AND "workflow_name" = ${workflow} AND "released_at" IS NULL`
+            if (readColumnCount(row, "count") >= limit) return false
+          }
+        }
         await tx`INSERT INTO ${slots()}.${slotTable()} ("namespace_id", "workflow_name", "workflow_run_id") VALUES (${namespaceId}, ${workflow}, ${run})`
         return true
       })

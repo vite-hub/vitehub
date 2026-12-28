@@ -15,6 +15,9 @@ import {
   type CloudflareContainerExecProcess,
   type CloudflareSandboxFiles,
 } from "../src/internal/cloudflare-durable-object.ts";
+import { deferred } from "./support/fs.ts";
+import { createDurableObjectSandbox, FakeDurableObject } from "./support/providers.ts";
+import { openSession } from "./support/sandbox.ts";
 
 afterEach(() => vi.useRealTimers());
 
@@ -48,10 +51,6 @@ class FileError extends Error {
   constructor(readonly code: string) {
     super(code);
   }
-}
-
-class FakeDurableObject {
-  constructor(readonly ctx: unknown, readonly env: unknown) {}
 }
 
 interface Execution {
@@ -263,15 +262,16 @@ describe("Cloudflare Sandbox Durable Object", () => {
   it("reads the idle policy again at the next start after a failed read", async () => {
     const { container, timeouts } = fakeContainer();
     const { Files } = fakeFiles();
-    const Sandbox = createCloudflareSandboxDurableObject({
-      DurableObject: FakeDurableObject,
-      Files,
-      SandboxFileError: { is: (cause): cause is FileError => cause instanceof FileError },
-    });
     const get = vi.fn()
       .mockRejectedValueOnce(new Error("transient storage failure"))
       .mockResolvedValue({ sleepAfter: "30s" });
-    const sandbox = new Sandbox({ container, id: { name: "a", toString: () => "a" }, storage: { get, put: async () => {} } }, {});
+    const sandbox = createDurableObjectSandbox({
+      container,
+      Files,
+      id: "a",
+      SandboxFileError: { is: (cause): cause is FileError => cause instanceof FileError },
+      storage: { get, put: async () => {} },
+    });
 
     await expect(sandbox.mkdir("/workspace/a")).rejects.toThrow("transient storage failure");
     (container as { running: boolean }).running = false;
@@ -282,7 +282,7 @@ describe("Cloudflare Sandbox Durable Object", () => {
   it("retries a completed deletion after its response is lost", async () => {
     vi.useFakeTimers();
     const { files, objects, runtime } = setup();
-    const session = await (await resolveSandbox({ runtime }, {})).open();
+    const session = await openSession({ runtime });
     await session.fs.writeFile("/workspace/output", new TextEncoder().encode("data"));
     const object = objects.get("Task-1")!;
     const remove = object.deleteFile.bind(object);
@@ -295,12 +295,11 @@ describe("Cloudflare Sandbox Durable Object", () => {
     await Promise.all([result, vi.runAllTimersAsync()]);
     expect(request).toHaveBeenCalledTimes(2);
     expect(files.has("/workspace/output")).toBe(false);
-    await session.close();
   });
 
   it("resolves relative file operations against /workspace", async () => {
     const { files, runtime, timeouts } = setup();
-    const session = await (await resolveSandbox({ runtime }, {})).open();
+    const session = await openSession({ runtime });
     expect(timeouts).toEqual([600_000]);
     await session.fs.mkdir("input", { recursive: true });
     await expect(session.fs.exists("input")).resolves.toBe(true);
@@ -313,12 +312,11 @@ describe("Cloudflare Sandbox Durable Object", () => {
     await session.fs.rename!("/workspace/input/b.txt", "input/c.txt");
     await session.fs.rm("input/c.txt");
     await expect(session.fs.exists("input/c.txt")).resolves.toBe(false);
-    await session.close();
   });
 
   it("replays stdout and stderr when a process exits before log attachment", async () => {
     const { objects, runtime } = setup();
-    const session = await (await resolveSandbox({ runtime }, {})).open();
+    const session = await openSession({ runtime });
     const object = objects.get("Task-1")!;
     const command = await object.startProcess("short-command");
     await expect(command.waitForExit()).resolves.toEqual({ exitCode: 0 });
@@ -331,12 +329,11 @@ describe("Cloudflare Sandbox Durable Object", () => {
     await expect(new Response(process.stdout).text()).resolves.toContain("short-command");
     await expect(new Response(process.stderr).text()).resolves.toBe("warning\n");
     await expect(process.wait()).resolves.toEqual({ code: 0 });
-    await session.close();
   });
 
   it.each(["stdout", "stderr"] as const)("propagates a Container %s read failure through process logs", async (type) => {
     const { container, objects, runtime } = setup();
-    const session = await (await resolveSandbox({ runtime }, {})).open();
+    const session = await openSession({ runtime });
     const exec = container.exec.bind(container);
     container.exec = async (...args) => ({
       ...await exec(...args),
@@ -344,7 +341,6 @@ describe("Cloudflare Sandbox Durable Object", () => {
         start(controller) { controller.error(new Error(`${type} read failed`)); },
       }),
     });
-    onTestFinished(() => session.close());
     const object = objects.get("Task-1")!;
     const command = await object.startProcess("short-command");
     const events = await new Response(await object.streamProcessLogs(command.id)).text();
@@ -480,8 +476,7 @@ describe("Cloudflare Sandbox Durable Object", () => {
 
   it("streams spawned output live, forwards stdin and reports the exit code", async () => {
     const { executions, runtime } = setup();
-    const sandbox = await resolveSandbox({ runtime }, {});
-    const session = await sandbox.open();
+    const session = await openSession({ runtime });
     const process = await session.spawn!("long-running", [], { stdin: true });
     const execution = executions.at(-1)!;
     expect(execution.options).toMatchObject({ stdin: "pipe" });
@@ -505,13 +500,11 @@ describe("Cloudflare Sandbox Durable Object", () => {
     expect((await reader.read()).done).toBe(true);
     await expect(stderr).resolves.toBe("warning\n");
     await expect(process.wait()).resolves.toEqual({ code: 4 });
-    await session.close();
   });
 
   it("does not open stdin unless the caller asks, and maps signal names", async () => {
     const { executions, runtime, timeouts } = setup({ keepAlive: true });
-    const sandbox = await resolveSandbox({ runtime }, {});
-    const session = await sandbox.open();
+    const session = await openSession({ runtime });
     const process = await session.spawn!("long-running");
     const execution = executions.at(-1)!;
 
@@ -521,13 +514,11 @@ describe("Cloudflare Sandbox Durable Object", () => {
     await process.kill("SIGINT");
     expect(groupKills(executions)).toEqual([["2", groupFile(execution)]]);
     execution.exit(130);
-    await session.close();
   });
 
   it("feeds stdin to the native exec RPC and collects both output channels", async () => {
     const { executions, runtime } = setup();
-    const session = await (await resolveSandbox({ runtime }, {})).open();
-    onTestFinished(() => session.close());
+    const session = await openSession({ runtime });
     const result = session.exec("long-running", [], { stdin: Uint8Array.of(0, 65) });
     const running = () => executions.find(execution => execution.command.at(-1) === "long-running");
     await vi.waitFor(() => expect(running()).toBeDefined());
@@ -544,7 +535,7 @@ describe("Cloudflare Sandbox Durable Object", () => {
 
   it("stops only the aborted command when exec times out or is cancelled", async () => {
     const { container, executions, runtime } = setup();
-    const session = await (await resolveSandbox({ runtime }, {})).open();
+    const session = await openSession({ runtime });
     const controller = new AbortController();
 
     const running = () => executions.filter(execution => execution.command.at(-1) === "long-running");
@@ -571,7 +562,7 @@ describe("Cloudflare Sandbox Durable Object", () => {
 
   it("cancels an exec whose cancellation arrives before the command starts", async () => {
     const { executions, objects, runtime } = setup();
-    await (await resolveSandbox({ runtime }, {})).open();
+    await openSession({ runtime });
     const object = objects.get("Task-1")!;
 
     const before = executions.length;
@@ -582,7 +573,7 @@ describe("Cloudflare Sandbox Durable Object", () => {
 
   it("kills a spawned process when its signal aborts or its timeout elapses", async () => {
     const { container, executions, runtime } = setup();
-    const session = await (await resolveSandbox({ runtime }, {})).open();
+    const session = await openSession({ runtime });
     const controller = new AbortController();
     const reason = new Error("cancel spawn");
 
@@ -600,7 +591,6 @@ describe("Cloudflare Sandbox Durable Object", () => {
     await expect(timed.wait()).rejects.toMatchObject({ name: "TimeoutError" });
 
     expect(container.destroyed).toBe(0);
-    await session.close();
   });
 
   it("starts the Container without internet for networkPolicy deny-all", async () => {
@@ -644,26 +634,21 @@ describe("Cloudflare Sandbox Durable Object", () => {
   it("holds commands until the intercepts of a starting Container exist", async () => {
     const { container, executions } = fakeContainer();
     const { Files } = fakeFiles();
-    const Sandbox = createCloudflareSandboxDurableObject({
-      DurableObject: FakeDurableObject,
-      Files,
-      outboundEntrypoint: "SandboxOutbound",
-      SandboxFileError: { is: (cause): cause is FileError => cause instanceof FileError },
-    });
-    let release!: () => void;
-    const registered = new Promise<void>(resolve => release = resolve);
+    const registered = deferred();
     const intercept = container.interceptOutboundHttp!.bind(container);
     container.interceptOutboundHttp = async (target, handler) => {
-      await registered;
+      await registered.promise;
       await intercept(target, handler);
     };
     const configuration = { networkPolicy: { allow: ["example.com"] } };
-    const sandbox = new Sandbox({
+    const sandbox = createDurableObjectSandbox({
       container,
       exports: { SandboxOutbound: outbound },
-      id: { name: "a", toString: () => "a" },
+      Files,
+      id: "a",
+      SandboxFileError: { is: (cause): cause is FileError => cause instanceof FileError },
       storage: { get: async <T>() => configuration as T, put: async () => {} },
-    }, {});
+    });
 
     const first = sandbox.exec("true");
     await vi.waitFor(() => expect(container.running).toBe(true));
@@ -671,7 +656,7 @@ describe("Cloudflare Sandbox Durable Object", () => {
     await new Promise(resolve => setTimeout(resolve, 10));
     expect(executions).toEqual([]);
 
-    release();
+    registered.resolve();
     await Promise.all([first, second]);
     expect(container.starts).toHaveLength(1);
     expect(container.intercepts.map(([protocol]) => protocol)).toEqual(["http", "https"]);
@@ -739,14 +724,14 @@ describe("Cloudflare Sandbox Durable Object", () => {
   it("does not start a Container for an allowlist when the Worker does not export the outbound entrypoint", async () => {
     const { container } = fakeContainer();
     const { Files } = fakeFiles();
-    const Sandbox = createCloudflareSandboxDurableObject({
-      DurableObject: FakeDurableObject,
-      Files,
-      outboundEntrypoint: "SandboxOutbound",
-      SandboxFileError: { is: (cause): cause is FileError => cause instanceof FileError },
-    });
     const configuration = { networkPolicy: { allow: ["api.example.com"] } };
-    const sandbox = new Sandbox({ container, id: { name: "a", toString: () => "a" }, storage: { get: async <T>() => configuration as T, put: async () => {} } }, {});
+    const sandbox = createDurableObjectSandbox({
+      container,
+      Files,
+      id: "a",
+      SandboxFileError: { is: (cause): cause is FileError => cause instanceof FileError },
+      storage: { get: async <T>() => configuration as T, put: async () => {} },
+    });
 
     await expect(sandbox.exec("true")).rejects.toThrow("needs the \"SandboxOutbound\" entrypoint in ctx.exports");
     expect(container.starts).toEqual([]);
@@ -758,5 +743,179 @@ describe("Cloudflare Sandbox Durable Object", () => {
     expect(parseDuration("1h")).toBe(3_600_000);
     expect(parseDuration("250ms")).toBe(250);
     expect(() => parseDuration("soon")).toThrow("Invalid Cloudflare sleepAfter");
+  });
+
+  it("evicts old finished processes by count, retained bytes, and retention ttl", async () => {
+    vi.useFakeTimers();
+    const { objects, runtime } = setup();
+    await openSession({ runtime });
+    const object = objects.get("Task-1")!;
+
+    const ids: string[] = [];
+    for (let index = 0; index < 24; index++) {
+      const command = await object.startProcess(`short-${index}`);
+      await command.waitForExit();
+      ids.push(command.id);
+    }
+    await vi.advanceTimersByTimeAsync(0);
+
+    await expect(object.streamProcessLogs(ids[0]!)).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_PROCESS_NOT_FOUND" });
+    await expect(object.streamProcessLogs(ids[7]!)).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_PROCESS_NOT_FOUND" });
+    const newest = await object.streamProcessLogs(ids.at(-1)!);
+    await expect(new Response(newest).text()).resolves.toContain("short-23");
+    await expect(object.streamProcessLogs(ids.at(-1)!)).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_PROCESS_NOT_FOUND" });
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect(object.streamProcessLogs(ids.at(-2)!)).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_PROCESS_NOT_FOUND" });
+  });
+
+  it("evicts finished processes when buffered output exceeds the 16 MiB retention budget", async () => {
+    const encoder = new TextEncoder();
+    const payload = encoder.encode("x".repeat(4 * 1024 * 1024));
+    const { container, objects, runtime } = setup();
+    await openSession({ runtime });
+    const object = objects.get("Task-1")!;
+    container.exec = async () => ({
+      exitCode: Promise.resolve(0),
+      stderr: new ReadableStream({ start(controller) { controller.close(); } }),
+      stdin: null,
+      stdout: new ReadableStream({
+        start(controller) {
+          controller.enqueue(payload);
+          controller.close();
+        },
+      }),
+      kill() {},
+      async output() {
+        return { exitCode: 0, stderr: new ArrayBuffer(0), stdout: new ArrayBuffer(0) };
+      },
+    });
+
+    const ids: string[] = [];
+    for (let index = 0; index < 5; index++) {
+      const command = await object.startProcess(`big-${index}`);
+      await command.waitForExit();
+      ids.push(command.id);
+    }
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    let retained = 0;
+    for (const id of ids) {
+      const outcome = await object.streamProcessLogs(id).then(
+        async (stream) => {
+          await stream.cancel();
+          return "retained";
+        },
+        (error: unknown) => (error && typeof error === "object" && "code" in error ? String(error.code) : String(error)),
+      );
+      if (outcome === "retained") retained++;
+      else expect(outcome).toBe("SANDBOX_CLOUDFLARE_PROCESS_NOT_FOUND");
+    }
+    expect(retained).toBeLessThanOrEqual(2);
+  });
+
+  it("preserves the exact 8 MiB stdout tail and 16 MiB event buffer cap across high-volume chunks", async () => {
+    const encoder = new TextEncoder();
+    const { container, objects, runtime } = setup();
+    await openSession({ runtime });
+    const object = objects.get("Task-1")!;
+    const chunkSize = 8193;
+    const totalChunks = 2500;
+    const chunks = Array.from({ length: totalChunks }, (_, index) => {
+      const label = `${String(index).padStart(6, "0")}:`;
+      return `${label}${"x".repeat(chunkSize - label.length)}`;
+    });
+    container.exec = async () => {
+      let sent = 0;
+      let finish!: (code: number) => void;
+      const exitCode = new Promise<number>(resolve => { finish = resolve; });
+      return {
+        exitCode,
+        stderr: new ReadableStream({ start(controller) { controller.close(); } }),
+        stdin: null,
+        stdout: new ReadableStream({
+          pull(controller) {
+            if (sent < chunks.length) controller.enqueue(encoder.encode(chunks[sent++]!));
+            else {
+              controller.close();
+              finish(0);
+            }
+          },
+        }),
+        kill() {},
+        async output() {
+          return { exitCode: 0, stderr: new ArrayBuffer(0), stdout: new ArrayBuffer(0) };
+        },
+      };
+    };
+
+    const command = await object.startProcess("noisy");
+    await command.waitForExit();
+    const stream = await object.streamProcessLogs(command.id);
+    const sseText = await new Response(stream).text();
+    const logs = await command.getLogs();
+
+    const maxOutput = 8 * 1024 * 1024;
+    const expectedTail = chunks.slice(-Math.ceil(maxOutput / chunkSize)).join("").slice(-maxOutput);
+    expect(logs.stdout.length).toBe(maxOutput);
+    expect(logs.stdout).toBe(expectedTail);
+
+    const parsedEvents = sseText.trim().split("\n\n").map(block => JSON.parse(block.replace(/^data: /, "")) as { data?: string; type: string });
+    const stdoutEvents = parsedEvents.filter(event => event.type === "stdout");
+    const bufferedChars = stdoutEvents.reduce((sum, event) => sum + (event.data?.length ?? 0), 0);
+    expect(bufferedChars).toBeLessThanOrEqual(2 * maxOutput);
+    expect(stdoutEvents.at(-1)?.data).toBe(chunks.at(-1));
+    expect(parsedEvents.at(-1)).toEqual({ exitCode: 0, type: "exit" });
+  });
+
+  it("parses SSE log streams when CRLF and LF delimiters are split across chunks", async () => {
+    const encoder = new TextEncoder();
+    const fragments = [
+      'data: {"type":"stdout","data":"one"}\r',
+      '\n\r\ndata: {"type":"stderr","data":"two"}\r\n',
+      '\r\ndata: {"type":"stdout","data":"thr',
+      'ee"}\r\n\r',
+      '\ndata: {"type":"stdout","data":"four"}\n',
+      '\ndata: {"type":"stdout","data":"five"}\n\r',
+      '\ndata: {"type":"exit","exitCode":0}\r\n\r\n',
+    ];
+    const stub = {
+      async cancelExec() {},
+      async destroy() {},
+      async exec() { return { exitCode: 0, stderr: "", stdout: "", success: true }; },
+      async readFile() { return { content: "", success: true }; },
+      async startProcess() {
+        return {
+          id: "split-sse",
+          async getLogs() { return { stderr: "", stdout: "" }; },
+          async kill() {},
+          async waitForExit() { return { exitCode: 0 }; },
+        };
+      },
+      async streamProcessLogs() {
+        let index = 0;
+        return new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (index >= fragments.length) return controller.close();
+            controller.enqueue(encoder.encode(fragments[index++]!));
+          },
+        });
+      },
+      async writeFile() { return { success: true }; },
+    };
+    const runtime = createCloudflareRuntime({
+      getSandbox: () => stub,
+      namespace: { get: () => stub, idFromName: name => name },
+    });
+    const session = await openSession({ runtime });
+    const proc = await session.spawn!("split");
+    const [stdout, stderr] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    await expect(proc.wait()).resolves.toEqual({ code: 0 });
+    expect(stdout).toBe("onethreefourfive");
+    expect(stderr).toBe("two");
+    await session.close();
   });
 });

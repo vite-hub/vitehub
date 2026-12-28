@@ -1,18 +1,16 @@
 import { cp, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { evlogBridgeKey } from "@vite-hub/internal/runtime/request-log"
-import { build, createNitro, prepare } from "nitro/builder"
-import { nitro as nitroPlugin } from "nitro/vite"
-import { createBuilder } from "vite"
+import { createNitro } from "nitro/builder"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { Nitro, NitroConfig, NitroModule } from "nitro/types"
 
-import { tempRoot } from "./support/temp-root.ts"
-import { createScheduleNitroConfig, hubSchedule } from "../src/vite.ts"
+import { createScheduleNitroConfig } from "../src/vite.ts"
+import { buildScheduleNitroApp } from "./support/nitro.ts"
+import { deferred, scheduleProject } from "./support/setup.ts"
 
 const scheduleGlobal = globalThis as typeof globalThis & {
   vitehubNetlifyScheduleRun?: { id: string, nitroPlugin: unknown, scheduledAt: unknown }
@@ -36,40 +34,39 @@ describe("Netlify scheduled functions in a Nitro build", () => {
     { integration: "vite", layout: "legacy" },
     { integration: "nitro", layout: "frameworks-api" },
     { integration: "vite", layout: "frameworks-api" },
-  ])("publishes the final server bundle and runs after Nitro's plugins through $integration ($layout)", { timeout: 60_000 }, async ({ integration, layout }) => {
-    const root = await tempRoot("vitehub-schedule-nitro-netlify-", tmpdir())
-    const functionsDir = join(root, ".netlify", ...(layout === "legacy" ? ["functions-internal"] : ["v1", "functions"]))
-    const removedFunctionDir = join(functionsDir, "vitehub-schedule-removed")
-    await mkdir(removedFunctionDir, { recursive: true })
-    await writeFile(join(removedFunctionDir, "vitehub-schedule-removed.mjs"), "export const config = { schedule: '0 * * * *' }\n")
-    await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "package.json"), "{\"type\":\"module\"}\n")
+  ] as const)("publishes the final server bundle and runs after Nitro's plugins through $integration ($layout)", { timeout: 60_000 }, async ({ integration, layout }) => {
+    const startup = deferred()
+    scheduleGlobal.vitehubNetlifyStartup = startup.promise
+    const functionsSubdir = layout === "legacy" ? ".netlify/functions-internal" : ".netlify/v1/functions"
+    const root = await scheduleProject("vitehub-schedule-nitro-netlify-", {
+      [`${functionsSubdir}/vitehub-schedule-removed/vitehub-schedule-removed.mjs`]: "export const config = { schedule: '0 * * * *' }\n",
+      "package.json": "{\"type\":\"module\"}\n",
+      "configure.mjs": [
+        "export default async () => {",
+        "  await globalThis.vitehubNetlifyStartup",
+        "  globalThis.vitehubNetlifyNitroPlugin = 'configured'",
+        `  globalThis[Symbol.for(${JSON.stringify(evlogBridgeKey)})] = {`,
+        "    createLogger: fields => ({ info() {}, emit: () => fields }),",
+        "    async drain(event) {",
+        "      await new Promise(resolve => setImmediate(resolve))",
+        "      globalThis.vitehubNetlifyDrained = event.schedule",
+        "    },",
+        "  }",
+        "}",
+      ].join("\n"),
+      "server/schedules/cleanup.ts": [
+        `import { defineSchedule } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/schedule")))}`,
+        "export default defineSchedule({",
+        "  cron: '0 * * * *',",
+        "  run({ id, scheduledAt }) {",
+        "    globalThis.vitehubNetlifyScheduleRun = { id, nitroPlugin: globalThis.vitehubNetlifyNitroPlugin, scheduledAt }",
+        "  },",
+        "})",
+        "",
+      ].join("\n"),
+    })
+    const functionsDir = join(root, functionsSubdir)
     await symlink(fileURLToPath(new URL("../../../node_modules", import.meta.url)), join(root, "node_modules"), "dir")
-    let finishStartup!: () => void
-    scheduleGlobal.vitehubNetlifyStartup = new Promise<void>(resolve => { finishStartup = resolve })
-    await writeFile(join(root, "configure.mjs"), [
-      "export default async () => {",
-      "  await globalThis.vitehubNetlifyStartup",
-      "  globalThis.vitehubNetlifyNitroPlugin = 'configured'",
-      `  globalThis[Symbol.for(${JSON.stringify(evlogBridgeKey)})] = {`,
-      "    createLogger: fields => ({ info() {}, emit: () => fields }),",
-      "    async drain(event) {",
-      "      await new Promise(resolve => setImmediate(resolve))",
-      "      globalThis.vitehubNetlifyDrained = event.schedule",
-      "    },",
-      "  }",
-      "}",
-    ].join("\n"))
-    await writeFile(join(root, "server", "schedules", "cleanup.ts"), [
-      `import { defineSchedule } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/schedule")))}`,
-      "export default defineSchedule({",
-      "  cron: '0 * * * *',",
-      "  run({ id, scheduledAt }) {",
-      "    globalThis.vitehubNetlifyScheduleRun = { id, nitroPlugin: globalThis.vitehubNetlifyNitroPlugin, scheduledAt }",
-      "  },",
-      "})",
-      "",
-    ].join("\n"))
 
     const scheduleOptions = {
       command: "build",
@@ -92,40 +89,22 @@ describe("Netlify scheduled functions in a Nitro build", () => {
         })
       },
     }
-    const nitroOptions: NitroConfig = {
-      compatibilityDate: "2026-10-01",
-      dev: false,
-      logLevel: 0,
-      ...(layout === "legacy" ? { output: { dir: functionsDir } } : {}),
-      plugins: [join(root, "configure.mjs")],
-      preset: "netlify",
-      rootDir: root,
-    }
-    if (integration === "vite") {
-      const builder = await createBuilder({
-        configFile: false,
-        logLevel: "silent",
-        plugins: [hubSchedule(scheduleOptions), { name: "later-writer", nitro: laterWriter }, nitroPlugin(nitroOptions)],
-        root,
-      })
-      await builder.buildApp()
-    }
-    else {
-      const config = await createScheduleNitroConfig(scheduleOptions)
-      expect(config).not.toBeNull()
-      const nitro = await createNitro({
-        ...nitroOptions,
-        modules: [...config!.modules as NonNullable<NitroConfig["modules"]>, laterWriter],
-        plugins: [...config!.plugins as string[], ...nitroOptions.plugins!],
-      })
-      try {
-        await prepare(nitro)
-        await build(nitro)
-      }
-      finally {
-        await nitro.close()
-      }
-    }
+    await buildScheduleNitroApp({
+      extraModules: [laterWriter],
+      extraPlugins: [{ name: "later-writer", nitro: laterWriter }],
+      integration,
+      nitroOptions: {
+        compatibilityDate: "2026-10-01",
+        dev: false,
+        logLevel: 0,
+        ...(layout === "legacy" ? { output: { dir: functionsDir } } : {}),
+        plugins: [join(root, "configure.mjs")],
+        preset: "netlify",
+        rootDir: root,
+      },
+      root,
+      scheduleOptions,
+    })
     const nitro = instance!
 
     const functionName = "vitehub-schedule-cleanup"
@@ -148,7 +127,7 @@ describe("Netlify scheduled functions in a Nitro build", () => {
     expect(typeof (await import(pathToFileURL(join(deployed, "main.mjs")).href) as { default: unknown }).default).toBe("function")
     expect(scheduled.config).toEqual({ includedFiles: ["**"], nodeBundler: "none", schedule: "0 0 * * *" })
     const response = scheduled.default(new Request("https://app.netlify.app/", { body: "{\"next_run\":\"\"}", method: "POST" }))
-    setImmediate(finishStartup)
+    setImmediate(startup.resolve)
     expect((await response).status).toBe(204)
     expect(scheduleGlobal.vitehubNetlifyScheduleRun).toMatchObject({ id: expect.stringMatching(/^srun_static_cleanup_/), nitroPlugin: "configured" })
     expect(scheduleGlobal.vitehubNetlifyScheduleRun?.scheduledAt).toBeInstanceOf(Date)
@@ -164,11 +143,10 @@ describe("Netlify scheduled functions in a Nitro build", () => {
     vi.stubEnv("NITRO_PRESET", undefined)
     vi.stubEnv("SERVER_PRESET", undefined)
     vi.stubEnv("VITEHUB_HOST", undefined)
-    const root = await tempRoot("vitehub-schedule-nitro-names-", tmpdir())
-    await mkdir(join(root, "server", "schedules"), { recursive: true })
-    for (const name of ["foo.bar", "foo_bar"]) {
-      await writeFile(join(root, "server", "schedules", `${name}.ts`), "export default defineSchedule({ cron: '0 * * * *', run() {} })\n")
-    }
+    const root = await scheduleProject("vitehub-schedule-nitro-names-", {
+      "server/schedules/foo.bar.ts": "export default defineSchedule({ cron: '0 * * * *', run() {} })\n",
+      "server/schedules/foo_bar.ts": "export default defineSchedule({ cron: '0 * * * *', run() {} })\n",
+    })
     const config = await createScheduleNitroConfig({ command, nitroOwnsPaths: true, root })
     expect(config).not.toBeNull()
     const create = () => createNitro({

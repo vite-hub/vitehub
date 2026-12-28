@@ -1,4 +1,5 @@
 import { defineOperation, operationRpcBase, operationRpcPath } from "@vite-hub/internal/operations"
+import { shellQuote } from "@vite-hub/internal/shell-quote"
 import { resolvePublicUrl } from "@vite-hub/runtime"
 import * as v from "valibot"
 
@@ -63,11 +64,12 @@ const credentialLabels = new Map<ConnectionInspection["credential"], string>([
   ["api-key", "API key"],
   ["app-password", "App password"],
   ["chatgpt", "ChatGPT"],
+  ["federated", "Signed by the host"],
   ["oauth2", "OAuth 2.0"],
 ])
 
 function setupCommand(connection: ConnectionInspection): string {
-  const name = `'${connection.name.replaceAll("'", `'"'"'`)}'`
+  const name = shellQuote(connection.name)
   if (connection.credential === "chatgpt") return `vitehub connections connect ${name}`
   const variable = connection.credential === "app-password" ? "$APP_PASSWORD" : "$KEY"
   return `printf %s "${variable}" | vitehub connections set-key ${name}`
@@ -80,7 +82,8 @@ function item(connection: ConnectionInspection): ConnectionsConsoleItem {
   const credentialLabel = connection.keySource === "fallback" ? "Fallback API key" : credentialLabels.get(credential)
   return {
     id: connection.name,
-    ...(account ? { account } : { credentialLabel: needsSetup && credential === "oauth2" ? "—" : credentialLabel }),
+    ...(account ? { account } : {}),
+    ...(!account || credential === "federated" ? { credentialLabel: needsSetup && credential === "oauth2" ? "—" : credentialLabel } : {}),
     ...(connection.connectedAt ? { connectedAt: time(connection.connectedAt) } : {}),
     credential,
     ...(connection.expiresAt ? { expiresAt: time(connection.expiresAt) } : {}),

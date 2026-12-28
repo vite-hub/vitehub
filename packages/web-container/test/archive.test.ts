@@ -31,6 +31,16 @@ describe("unpackArchive", () => {
     expect(files["server/copy.mjs"]).toEqual(text("ok"))
   })
 
+  it("reads only the selected bytes and keeps the files when the caller reuses the buffer", async () => {
+    const tar = await archive()
+    const buffer = new Uint8Array(tar.length + 2)
+    buffer.set(tar, 1)
+    const files = await unpackArchive(buffer.subarray(1, -1))
+    buffer.fill(0)
+    expect(files["server/index.mjs"]).toEqual(text("ok"))
+    expect(files["server/copy.mjs"]).toEqual(text("ok"))
+  })
+
   it("reads a tar.gz from a Response, an ArrayBuffer, and a Uint8Array", async () => {
     const zipped = await gzip(await archive())
     const expected = Object.keys(await unpackArchive(await archive())).sort()

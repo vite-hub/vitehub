@@ -1,7 +1,8 @@
 import { isRecord } from "@vite-hub/internal/object"
+import { shellQuote } from "@vite-hub/internal/shell-quote"
 import type { WorkspaceSession } from "@vite-hub/workspace"
 
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 
 export interface PullRequestCheckoutPlan {
   baseRef?: string
@@ -56,10 +57,6 @@ function remoteRef(ref: string): string {
 
 function branchName(ref: string): string {
   return ref.replace(/^refs\/heads\//, "")
-}
-
-export function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, "'\\''")}'`
 }
 
 /** Read the GitHub pull request checkout that the github() Channel requested for this invocation. */
@@ -124,6 +121,64 @@ export function pullRequestRepositories(context: ContextStore): { headRepository
   return headRepository && headRepository.toLowerCase() !== repository.toLowerCase() ? { headRepository, repository } : { repository }
 }
 
+function buildCheckoutInspectScript(plan: PullRequestCheckoutPlan, marker: string): string {
+  const quotedMarker = shellQuote(marker)
+  const lines = [
+    "set +e",
+    "if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then exit 0; fi",
+    `run() { k=$1; shift; out=$("$@" 2>/dev/null); rc=$?; printf '%s:%s:%s\\n%s\\n' ${quotedMarker} "$k" "$rc" "$out"; }`,
+    `printf '%s:inside:0\\n\\n' ${quotedMarker}`,
+    "run head git rev-parse HEAD",
+    "run origin git remote get-url origin",
+  ]
+  if (plan.headBranch) {
+    lines.push(
+      "run branch git branch --show-current",
+      `run remote git config --get ${shellQuote(`branch.${plan.headBranch}.remote`)}`,
+      `run merge git config --get ${shellQuote(`branch.${plan.headBranch}.merge`)}`,
+      `run branchPushRemote git config --get ${shellQuote(`branch.${plan.headBranch}.pushRemote`)}`,
+      "run defaultPushRemote git config --get remote.pushDefault",
+      "run pushDefault git config --get push.default",
+      "run headRemote git remote get-url head",
+      "run originPushUrls git remote get-url --push --all origin",
+      "run headPushUrls git remote get-url --push --all head",
+      "run originPush git config --get-all remote.origin.push",
+      "run headPush git config --get-all remote.head.push",
+      "run originMirror git config --bool --get remote.origin.mirror",
+      "run headMirror git config --bool --get remote.head.mirror",
+    )
+  }
+  return lines.join("\n")
+}
+
+function parseCheckoutInspectOutput(stdout: string, marker: string): Map<string, { exitCode: number, stdout: string }> {
+  const results = new Map<string, { exitCode: number, stdout: string }>()
+  const prefix = `${marker}:`
+  const lines = stdout.replace(/\r?\n$/, "").split(/\r?\n/)
+  let currentKey: string | undefined
+  let currentCode = 1
+  let currentLines: string[] = []
+  const flush = () => {
+    if (currentKey !== undefined) {
+      results.set(currentKey, { exitCode: currentCode, stdout: currentLines.join("\n") })
+    }
+  }
+  for (const line of lines) {
+    if (line.startsWith(prefix)) {
+      flush()
+      const rest = line.slice(prefix.length)
+      const separator = rest.lastIndexOf(":")
+      currentKey = separator >= 0 ? rest.slice(0, separator) : rest
+      currentCode = separator >= 0 ? Number(rest.slice(separator + 1)) : 1
+      currentLines = []
+      continue
+    }
+    if (currentKey !== undefined) currentLines.push(line)
+  }
+  flush()
+  return results
+}
+
 /**
  * Turn the pull request mount into a real Git checkout of the exact head SHA.
  * The checkout has `origin`, the fetched base branch, and a local branch that tracks the head branch.
@@ -137,29 +192,30 @@ export async function preparePullRequestCheckout(
 ): Promise<boolean> {
   const cwd = plan.mount ? `/workspace/${plan.mount}` : "/workspace"
   const execOptions = { abortSignal: options.abortSignal, cwd, env: gitEnv, timeout: options.timeout }
-  const existing = await session.exec("git", ["rev-parse", "--is-inside-work-tree"], execOptions)
-  if (existing.exitCode === 0) {
-    const head = await session.exec("git", ["rev-parse", "HEAD"], execOptions)
+  const marker = `__VH_PR_INSPECT_${crypto.randomUUID().replaceAll("-", "")}__`
+  const inspectResult = await session.exec("sh", ["-c", buildCheckoutInspectScript(plan, marker)], execOptions)
+  const inspected = inspectResult.exitCode === 0 ? parseCheckoutInspectOutput(inspectResult.stdout, marker) : undefined
+  if (inspected?.get("inside")?.exitCode === 0) {
+    const read = (key: string) => inspected.get(key) ?? { exitCode: 1, stdout: "" }
+    const config = (key: string) => {
+      const entry = read(key)
+      return entry.exitCode === 0 ? entry.stdout.trim() : undefined
+    }
+    const head = read("head")
     if (head.exitCode !== 0 || head.stdout.trim().toLowerCase() !== plan.headSha) {
       throw agentDiagnostics.AGENT_R0070({ message: "[vitehub] existing pull request checkout does not match the expected SHA." })
     }
-    const origin = await session.exec("git", ["remote", "get-url", "origin"], execOptions)
+    const origin = read("origin")
     const expectedOrigin = `https://github.com/${plan.repository}.git`
     if (origin.exitCode !== 0 || normalizeGitRemote(origin.stdout) !== normalizeGitRemote(expectedOrigin)) {
       throw agentDiagnostics.AGENT_R0070({ message: "[vitehub] existing pull request checkout has the wrong origin remote." })
     }
     if (plan.headBranch) {
-      const config = async (key: string) => {
-        const result = await session.exec("git", ["config", "--get", key], execOptions)
-        return result.exitCode === 0 ? result.stdout.trim() : undefined
-      }
-      const [branch, remote, merge, branchPushRemote, defaultPushRemote] = await Promise.all([
-        session.exec("git", ["branch", "--show-current"], execOptions),
-        config(`branch.${plan.headBranch}.remote`),
-        config(`branch.${plan.headBranch}.merge`),
-        config(`branch.${plan.headBranch}.pushRemote`),
-        config("remote.pushDefault"),
-      ])
+      const branch = read("branch")
+      const remote = config("remote")
+      const merge = config("merge")
+      const branchPushRemote = config("branchPushRemote")
+      const defaultPushRemote = config("defaultPushRemote")
       const expectedRemote = plan.headRepository ? "head" : "origin"
       const expectedBranch = `refs/heads/${plan.headBranch}`
       if (branch.exitCode !== 0 || branch.stdout.trim() !== plan.headBranch
@@ -172,12 +228,12 @@ export async function preparePullRequestCheckout(
         throw agentDiagnostics.AGENT_R0070({ message: "[vitehub] existing pull request checkout has the wrong push remote." })
       }
       if (remote === "head" || pushRemote === "head") {
-        const headRemote = await session.exec("git", ["remote", "get-url", "head"], execOptions)
+        const headRemote = read("headRemote")
         if (headRemote.exitCode !== 0 || normalizeGitRemote(headRemote.stdout) !== normalizeGitRemote(`https://github.com/${plan.headRepository}.git`)) {
           throw agentDiagnostics.AGENT_R0070({ message: "[vitehub] existing pull request checkout has the wrong head remote." })
         }
       }
-      const pushUrls = await session.exec("git", ["remote", "get-url", "--push", "--all", pushRemote], execOptions)
+      const pushUrls = read(pushRemote === "head" ? "headPushUrls" : "originPushUrls")
       const expectedPushUrl = normalizeGitRemote(`https://github.com/${plan.headRepository || plan.repository}.git`)
       const destinations = pushUrls.stdout.trim().split(/\r?\n/)
       const pushDisabled = !plan.headRepository && pushRemote === "origin" && destinations.length === 1
@@ -187,8 +243,8 @@ export async function preparePullRequestCheckout(
         throw agentDiagnostics.AGENT_R0070({ message: "[vitehub] existing pull request checkout has the wrong push destination." })
       }
       if (pushDisabled) return false
-      const push = await session.exec("git", ["config", "--get-all", `remote.${pushRemote}.push`], execOptions)
-      const mirror = await session.exec("git", ["config", "--bool", "--get", `remote.${pushRemote}.mirror`], execOptions)
+      const push = read(pushRemote === "head" ? "headPush" : "originPush")
+      const mirror = read(pushRemote === "head" ? "headMirror" : "originMirror")
       if (mirror.exitCode === 0 && mirror.stdout.trim() === "true") {
         throw agentDiagnostics.AGENT_R0070({ message: "[vitehub] existing pull request checkout has the wrong push refspec." })
       }
@@ -200,7 +256,7 @@ export async function preparePullRequestCheckout(
         }
       }
       else {
-        const mode = await config("push.default")
+        const mode = config("pushDefault")
         if (remote === undefined || (mode !== undefined && !["simple", "upstream", "current"].includes(mode))) {
           throw agentDiagnostics.AGENT_R0070({ message: "[vitehub] existing pull request checkout has the wrong default push configuration." })
         }

@@ -13,9 +13,10 @@ import { commandOf } from "@vite-hub/internal/operations"
 import { runSetup } from "../../cli/test/setup-helpers.ts"
 import { consoleOperationHandler, consoleRegistry, serveConsoleOperation } from "../server/console-operations/index.ts"
 import { consoleUiActions } from "./console-ui-actions/index.ts"
+import { jsonPost } from "./support/auth.ts"
+import { consoleExampleOrigin } from "./support/database.ts"
+import { callMcpJsonRpc, loadConsoleMcpTools } from "./support/mcp.ts"
 
-import type { H3Event } from "h3"
-import type { McpToolDefinition } from "vite-hub/mcp"
 import type { Result } from "whocalls"
 import type { BoundaryAdapter, McpTool, SurfaceEntry } from "whocalls/check"
 import type { ConsoleOperationCall } from "../server/console-operations/index.ts"
@@ -30,10 +31,9 @@ const mcpOnly: Record<string, string> = {
   "run_operation": passthrough,
 }
 
-const origin = "https://console.example.com"
+const origin = consoleExampleOrigin
 const person = { email: "ada@example.com", id: "u-ada", name: "Ada" }
-const tools = Object.fromEntries(Object.entries(import.meta.glob<McpToolDefinition>("../server/mcp/tools/*.ts", { eager: true, import: "default" }))
-  .map(([file, tool]) => [file.replace(/^.*\/(.*)\.ts$/, "$1"), tool]))
+const tools = loadConsoleMcpTools()
 const mcpServer = createMcpHandler({
   name: "ViteHub",
   publicRoute: "/mcp",
@@ -48,17 +48,11 @@ interface McpAnswer {
 }
 
 async function mcp(method: string, params?: unknown): Promise<McpAnswer> {
-  const req = new Request(`${origin}/mcp/account`, {
-    body: JSON.stringify({ id: 1, jsonrpc: "2.0", method, params }),
-    headers: { "accept": "application/json, text/event-stream", "content-type": "application/json", "mcp-protocol-version": "2025-11-25" },
-    method: "POST",
-  })
-  return await (await mcpServer({ req, url: new URL(req.url) } as unknown as H3Event)).json() as McpAnswer
+  return (await callMcpJsonRpc<McpAnswer>(mcpServer, `${origin}/mcp/account`, method, params)).body!
 }
 
 function httpCall(name: string, input: unknown): ConsoleOperationCall {
-  const request = new Request(`${origin}/api/operations/${name}`, { body: JSON.stringify(input), headers: { "content-type": "application/json", origin }, method: "POST" })
-  return { identity: { user: person }, request, surface: "console" }
+  return { identity: { user: person }, request: jsonPost(`${origin}/api/operations/${name}`, input, { origin }), surface: "console" }
 }
 
 async function servedTools(): Promise<McpTool[]> {

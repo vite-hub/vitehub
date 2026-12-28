@@ -1,33 +1,22 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { writeFile } from "node:fs/promises"
+import { join } from "node:path"
 
 import { build } from "esbuild"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { usesRemoteLibsql } from "../src/internal/vite-build.ts"
 import { DB_VIRTUAL_SCHEMA_ID, hubDatabase } from "../src/vite.ts"
-
-const packageRoot = resolve(import.meta.dirname, "..")
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
+import { packageRoot, tempDir, writeProjectFile } from "./support/temp.ts"
 
 const d1 = "cloudflare: { databaseId: 'database-id', databaseName: 'app' },"
 
 async function createProject(definition: string) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-db-libsql-build-"))
-  tempDirs.push(root)
-  const file = join(root, "server/databases/default.ts")
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, [
+  const root = await tempDir("vitehub-db-libsql-build-")
+  await writeProjectFile(join(root, "server/databases/default.ts"), [
     "import { defineDatabase } from '@vite-hub/database'",
     "const options = { schema: {} }",
     definition,
-    "",
-  ].join("\n"))
+  ])
   return root
 }
 
@@ -43,8 +32,7 @@ async function resolveLibsql(root: string, preset: string, command: "build" | "s
 }
 
 async function bundledPackages(libsqlModule: string | undefined) {
-  const dir = await mkdtemp(join(tmpdir(), "vitehub-db-libsql-bundle-"))
-  tempDirs.push(dir)
+  const dir = await tempDir("vitehub-db-libsql-bundle-")
   const stub = join(dir, "stub.mjs")
   await writeFile(stub, "export default {}\n", "utf8")
   const { metafile } = await build({
@@ -103,6 +91,15 @@ describe("libSQL in a Cloudflare build", () => {
 
     expect((await resolveLibsql(root, preset, command)).id).toBeUndefined()
   })
+
+  it("leaves libSQL and SQLite WASM out of a pure-Postgres Node production build", async () => {
+    const root = await createProject("export default defineDatabase({ dialect: 'postgresql', connection: { url: process.env.DATABASE_URL }, schema: {} })")
+    const { id } = await resolveLibsql(root, "node-server", "build")
+
+    expect(id).toMatch(/runtime\/libsql-disabled\.(?:js|ts)$/)
+    const packages = await bundledPackages(id)
+    expect([...packages].filter(name => name.startsWith("@libsql/") || name === "@sqlite.org/sqlite-wasm")).toEqual([])
+  }, 60_000)
 
   it("bundles libSQL when the build keeps it", async () => {
     const packages = await bundledPackages(undefined)

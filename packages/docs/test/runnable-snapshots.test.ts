@@ -1,25 +1,25 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile, readdir, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 
 import { noWorkspaceVersions, resolveDependencies } from "../src/runnable/build.ts"
 import { buildTutorialSnapshots, localDependencies, missingSnapshotDevServer, readManifest, readTutorialSnapshots, snapshotDependencies, sortPackedManifest, tutorialLockfile, tutorialSnapshotInputs } from "../src/runnable/snapshots.ts"
 import { dependencyKey } from "../src/runnable/steps.ts"
+import { tempDir, writeFileAt, writeFiles } from "./support/temp.ts"
 
 let dir: string
-beforeEach(async () => { dir = await mkdtemp(resolve(tmpdir(), "runnable-snapshots-")) })
-afterEach(() => rm(dir, { recursive: true, force: true }))
+beforeEach(async () => { dir = await tempDir("runnable-snapshots-") })
 
 const tutorials = { "first-agent": { parts: ["first-agent.abc.0.bin"], sha256: "abc" } }
 
 describe("reading tutorial snapshots", () => {
   it("disables cached snapshots and their public assets when explicitly requested", async () => {
-    await mkdir(resolve(dir, "snapshots"))
-    await writeFile(resolve(dir, "snapshots/old.0.bin"), "stale dependencies")
-    await writeFile(resolve(dir, "snapshots.json"), JSON.stringify({ inputs: "current", tutorials }))
-    await writeFile(resolve(dir, "first-agent-starter.zip"), "starter")
+    await writeFiles(dir, {
+      "snapshots/old.0.bin": "stale dependencies",
+      "snapshots.json": JSON.stringify({ inputs: "current", tutorials }),
+      "first-agent-starter.zip": "starter",
+    })
 
     expect(await readTutorialSnapshots(dir, { inputs: "current" })).toEqual(tutorials)
     expect(await readTutorialSnapshots(dir, { inputs: "current", disabled: true })).toBeUndefined()
@@ -40,15 +40,13 @@ describe("tutorial snapshot inputs", () => {
   const source = { slug: "first-agent", page: "/docs/getting-started/first-agent", fixture: "first-agent" }
   const versions = { catalogs: { default: { zod: "4.6.5" } }, packages: { "vite-hub": "0.1.0" } }
 
-  async function layout() {
-    await mkdir(resolve(dir, "fixtures/first-agent"), { recursive: true })
-    await mkdir(resolve(dir, "packages/vite-hub"), { recursive: true })
-    await writeFile(resolve(dir, "pnpm-workspace.yaml"), "packages:\n  - \"packages/*\"\n")
-    await writeFile(resolve(dir, "fixtures/first-agent/package.json"), JSON.stringify({ dependencies: { "vite-hub": "workspace:*" } }))
-    await writeFile(resolve(dir, "packages/vite-hub/package.json"), JSON.stringify({ name: "vite-hub", dependencies: { zod: "catalog:" } }))
-    await writeFile(resolve(dir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
-    await writeFile(tutorialLockfile(resolve(dir, "fixtures"), "first-agent"), "{}\n")
-  }
+  const layout = () => writeFiles(dir, {
+    "pnpm-workspace.yaml": "packages:\n  - \"packages/*\"\n",
+    "fixtures/first-agent/package.json": JSON.stringify({ dependencies: { "vite-hub": "workspace:*" } }),
+    "packages/vite-hub/package.json": JSON.stringify({ name: "vite-hub", dependencies: { zod: "catalog:" } }),
+    "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+    "fixtures/first-agent.package-lock.json": "{}\n",
+  })
   const inputs = (catalogs = versions, workspace = true) => tutorialSnapshotInputs({
     tutorials: [source],
     workspaceRoot: workspace ? dir : undefined,
@@ -151,8 +149,7 @@ describe("devDependencies in a snapshot", () => {
   it("fails the build when include names a package that is not in devDependencies", async () => {
     expect(() => snapshotDependencies(manifest, { fixture: "agent", include: ["nuxt"] })).toThrow(expect.objectContaining({ code: "DOCS_RUNNABLE_INCLUDE_MISSING" }))
     expect(() => snapshotDependencies(manifest, { fixture: "agent", include: ["constructor"] })).toThrow(expect.objectContaining({ code: "DOCS_RUNNABLE_INCLUDE_MISSING" }))
-    await mkdir(resolve(dir, "fixtures/agent"), { recursive: true })
-    await writeFile(resolve(dir, "fixtures/agent/package.json"), JSON.stringify({ scripts: { dev: "nuxt dev" }, dependencies: { nuxt: "^4.7.0" }, devDependencies: { typescript: "^6.0.3" } }))
+    await writeFileAt(dir, "fixtures/agent/package.json", JSON.stringify({ scripts: { dev: "nuxt dev" }, dependencies: { nuxt: "^4.7.0" }, devDependencies: { typescript: "^6.0.3" } }))
     await expect(buildTutorialSnapshots({
       tutorials: [{ slug: "agent", page: "/templates/agent", fixture: "agent", include: ["@emulators/ai"] }],
       fixturesDir: resolve(dir, "fixtures"),
@@ -165,8 +162,7 @@ describe("devDependencies in a snapshot", () => {
 
 describe("building tutorial snapshots", () => {
   it("builds no snapshot for a fixture without dependencies, which has no node_modules", async () => {
-    await mkdir(resolve(dir, "fixtures/first-server"), { recursive: true })
-    await writeFile(resolve(dir, "fixtures/first-server/package.json"), JSON.stringify({ type: "module", scripts: { dev: "node server.mjs" } }))
+    await writeFileAt(dir, "fixtures/first-server/package.json", JSON.stringify({ type: "module", scripts: { dev: "node server.mjs" } }))
     const snapshots = await buildTutorialSnapshots({
       tutorials: [{ slug: "first-server", page: "/docs/try/first-server", fixture: "first-server" }],
       fixturesDir: resolve(dir, "fixtures"),

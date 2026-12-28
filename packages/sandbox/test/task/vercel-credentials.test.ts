@@ -1,6 +1,5 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
 
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
@@ -34,8 +33,9 @@ vi.mock("#vitehub-sandbox-task-provider-loader", async () => {
 
 import { loadVercelSandbox } from "../../src/vercel.ts"
 import { useSandboxTask } from "../../src/task/runtime/runtime.ts"
-import { resetSandboxTaskRuntimeState, setSandboxTaskRuntimeConfig, setSandboxTaskRuntimeRegistry } from "../../src/task/runtime/state.ts"
 import { lacksVercelCredentialsAtBuild } from "../../src/task/vercel-credentials.ts"
+import { writeFiles } from "../support/fs.ts"
+import { clearVercelEnv, createTaskApp, registerSandboxTask, taskBundle } from "../support/task.ts"
 
 function oidcContextError(name: string) {
   const error = new Error("Could not get credentials from OIDC context.")
@@ -44,24 +44,13 @@ function oidcContextError(name: string) {
 }
 
 function registerTask() {
-  setSandboxTaskRuntimeConfig({ driver: "vercel" })
-  setSandboxTaskRuntimeRegistry({
-    hello: {
-      bundle: { entry: "index.mjs", modules: { "index.mjs": "export default () => 'hello'" } },
-      options: {},
-    },
-  })
+  registerSandboxTask({ driver: "vercel" }, { hello: taskBundle("export default () => 'hello'", {}) })
 }
 
-const credentialEnvNames = ["VERCEL", "VERCEL_OIDC_TOKEN", "VERCEL_OIDC_TOKEN_FILE", "VERCEL_TOKEN", "VITE_SANDBOX_TOKEN", "VERCEL_TEAM_ID", "VITE_SANDBOX_TEAM_ID", "VERCEL_PROJECT_ID", "VITE_SANDBOX_PROJECT_ID"]
-const tempDirs: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   vercel.failure = undefined
   envDebug.mockReset()
-  resetSandboxTaskRuntimeState()
   vi.unstubAllEnvs()
-  await Promise.all(tempDirs.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
 describe("Vercel Sandbox with no credentials", () => {
@@ -122,21 +111,17 @@ describe("lacksVercelCredentialsAtBuild", () => {
 })
 
 async function createVercelApp() {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-sandbox-vercel-credentials-"))
-  tempDirs.push(rootDir)
-  await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "vercel-credentials-fixture", private: true, type: "module" }))
-  await symlink(resolve(import.meta.dirname, "../../../../node_modules"), join(rootDir, "node_modules"), "dir")
-  await mkdir(join(rootDir, "src"), { recursive: true })
-  await writeFile(join(rootDir, "src/hello.sandbox-task.ts"), [
-    `import { defineSandboxTask } from "@vite-hub/sandbox/task"`,
-    `export default defineSandboxTask({ run: async () => "hello" })`,
-    ``,
-  ].join("\n"))
-  return rootDir
+  return await createTaskApp("vitehub-sandbox-vercel-credentials-", {
+    "src/hello.sandbox-task.ts": [
+      `import { defineSandboxTask } from "@vite-hub/sandbox/task"`,
+      `export default defineSandboxTask({ run: async () => "hello" })`,
+      ``,
+    ].join("\n"),
+  }, { name: "vercel-credentials-fixture" })
 }
 
 async function buildHints(rootDir: string, files: Record<string, string> = {}, replay = false) {
-  for (const [file, contents] of Object.entries(files)) await writeFile(join(rootDir, file), contents)
+  await writeFiles(rootDir, files)
   const { hubSandboxTask } = await import("../../src/task/vite.ts")
   const plugin = hubSandboxTask({ driver: "vercel" })
   const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build", mode: string }) => Promise<unknown>
@@ -153,7 +138,7 @@ async function buildHints(rootDir: string, files: Record<string, string> = {}, r
 
 describe("Vercel credentials build hint", () => {
   it("reports SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD when a build sees no credentials", async () => {
-    for (const name of credentialEnvNames) vi.stubEnv(name, undefined)
+    clearVercelEnv()
     const { codes, warnings } = await buildHints(await createVercelApp())
 
     expect(codes).toEqual(["SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD"])
@@ -161,14 +146,14 @@ describe("Vercel credentials build hint", () => {
   })
 
   it.each(["VERCEL_OIDC_TOKEN", "VERCEL_OIDC_TOKEN_FILE"])("reports nothing when .env.local has %s", async (name) => {
-    for (const name of credentialEnvNames) vi.stubEnv(name, undefined)
+    clearVercelEnv()
     const { codes } = await buildHints(await createVercelApp(), { ".env.local": `${name}=oidc-source\n` })
 
     expect(codes).toEqual([])
   })
 
   it("defers the hint during Nuxt's Nitro-only replay", async () => {
-    for (const name of credentialEnvNames) vi.stubEnv(name, undefined)
+    clearVercelEnv()
     const { codes, warnings } = await buildHints(await createVercelApp(), {}, true)
 
     expect(codes).toEqual(["SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD"])
@@ -176,7 +161,7 @@ describe("Vercel credentials build hint", () => {
   })
 
   it("uses the build mode from Nuxt's Nitro-only replay to read env files", async () => {
-    for (const name of credentialEnvNames) vi.stubEnv(name, undefined)
+    clearVercelEnv()
     const { codes } = await buildHints(await createVercelApp(), { ".env.production.local": "VERCEL_OIDC_TOKEN=jwt\n" }, true)
 
     expect(codes).toEqual([])

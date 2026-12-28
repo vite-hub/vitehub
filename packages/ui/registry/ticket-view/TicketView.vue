@@ -6,7 +6,8 @@ import { computed, useId } from "vue";
 import { Avatar } from "../avatar/index.ts";
 import { initials } from "../avatar-stack/initials.ts";
 import { Skeleton } from "../skeleton/index.ts";
-import type { TicketViewChecklistItem, TicketViewEmits, TicketViewProps, TicketViewPullRequest, TicketViewSlots } from "./types.ts";
+import { pullName, pullStateLabel } from "./core.ts";
+import type { TicketViewChecklistItem, TicketViewEmits, TicketViewProps, TicketViewSlots } from "./types.ts";
 
 defineOptions({ name: "TicketView" });
 
@@ -14,11 +15,8 @@ const props = withDefaults(defineProps<TicketViewProps>(), { stateLabel: "Ticket
 const emit = defineEmits<TicketViewEmits>();
 defineSlots<TicketViewSlots>();
 
-const pullStates: Record<TicketViewPullRequest["state"], string> = { open: "Open", closed: "Closed", merged: "Merged", unknown: "" };
-
 const titleId = useId();
 const states = computed(() => props.ticket?.states?.length ? props.ticket.states : props.ticket ? [props.ticket.state] : []);
-const pullName = ({ ref }: TicketViewPullRequest) => ref?.number && `${ref.repo.owner}/${ref.repo.name} #${ref.displayNumber ?? ref.number}`;
 
 function check(item: TicketViewChecklistItem, event: Event) {
   if (!(event.target instanceof HTMLInputElement)) return;
@@ -132,7 +130,7 @@ function check(item: TicketViewChecklistItem, event: Event) {
                     <span v-if="pullName(pullRequest)" data-slot="ticket-view-pull-request-name">{{ pullName(pullRequest) }}</span>
                     <span data-slot="ticket-view-pull-request-title">{{ pullRequest.title }}</span>
                   </component>
-                  <span v-if="pullStates[pullRequest.state]" data-slot="ticket-view-pull-request-state">{{ pullStates[pullRequest.state] }}</span>
+                  <span v-if="pullStateLabel(pullRequest.state)" data-slot="ticket-view-pull-request-state">{{ pullStateLabel(pullRequest.state) }}</span>
                 </li>
               </ul>
             </dd>

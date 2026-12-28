@@ -19,7 +19,7 @@ import type { ScheduleDefinition, StartedSchedule, StartScheduleOptions } from "
 const optionKeys = new Set(["at", "cron", "payload", "timeZone"])
 
 function isString(value: unknown): value is string {
-  return String(value) === value
+  return typeof value === "string"
 }
 
 function isJsonValue(value: unknown, ancestors = new Set<object>()): boolean {
@@ -68,7 +68,7 @@ function isFiveFieldCron(cron: string): boolean {
 function parseOptions(name: string, options: unknown): Result<StartedSchedule, StartedScheduleErrorCode> {
   if (!isPlainObject(options)) return invalid("pass an object with `at` or `cron`.")
   const unknownKey = Object.keys(options).find(key => !optionKeys.has(key))
-  if (unknownKey) return invalid(`\`${unknownKey}\` is not an option.`)
+  if (unknownKey !== undefined) return invalid(`\`${unknownKey}\` is not an option.`)
   const { at, cron, payload, timeZone } = options
   if ((at === undefined) === (cron === undefined)) return invalid("pass `at` for one run or `cron` for a repeating Schedule, not both and not neither.")
 
@@ -112,7 +112,8 @@ function requireRuntime(): Result<StartedScheduleRuntime, StartedScheduleErrorCo
   return runtime ? [undefined, runtime] : [startedScheduleErrors.SCHEDULE_STORE_MISSING(), undefined]
 }
 
-const aliveStatuses: ReadonlySet<WorkflowRun["status"]> = new Set(["paused", "queued", "running", "waiting"])
+const aliveStatusList = ["queued", "running", "waiting", "paused"] as const
+const aliveStatuses: ReadonlySet<WorkflowRun["status"]> = new Set(aliveStatusList)
 
 function codeOf(error: unknown): unknown {
   return error && typeof error === "object" ? Reflect.get(error, "code") : undefined
@@ -225,20 +226,26 @@ async function collectAliveCandidates(
   options: { after?: { id: string, time: number }, name?: string },
 ): Promise<Result<StartedScheduleCandidate[], string>> {
   const alive = new Map<string, StartedScheduleCandidate>()
-  let cursor: string | undefined
-  do {
-    const [listError, page] = await client.list({ limit: 100, ...(cursor ? { cursor } : {}) })
+  const statuses = await Promise.all(aliveStatusList.map(async (status): Promise<Result<void, string>> => {
+    let cursor: string | undefined
+    do {
+      const [listError, page] = await client.list({ limit: 100, status, ...(cursor ? { cursor } : {}) })
+      if (listError) return [listError, undefined]
+      for (const item of page.items) {
+        const id = startedScheduleIdOfInstance(item.id)
+        const createdAt = startedScheduleIdTime(id)
+        if (!aliveStatuses.has(item.status) || createdAt === undefined) continue
+        if (options.name !== undefined && !isStartedScheduleIdOf(id, options.name)) continue
+        if (options.after && !(createdAt > options.after.time || (createdAt === options.after.time && id > options.after.id))) continue
+        if (!alive.has(id)) alive.set(id, { createdAt, id, instanceId: item.id })
+      }
+      cursor = page.cursor ?? undefined
+    } while (cursor)
+    return [undefined, undefined]
+  }))
+  for (const [listError] of statuses) {
     if (listError) return [listError, undefined]
-    for (const item of page.items) {
-      const id = startedScheduleIdOfInstance(item.id)
-      const createdAt = startedScheduleIdTime(id)
-      if (!aliveStatuses.has(item.status) || createdAt === undefined) continue
-      if (options.name !== undefined && !isStartedScheduleIdOf(id, options.name)) continue
-      if (options.after && !(createdAt > options.after.time || (createdAt === options.after.time && id > options.after.id))) continue
-      if (!alive.has(id)) alive.set(id, { createdAt, id, instanceId: item.id })
-    }
-    cursor = page.cursor ?? undefined
-  } while (cursor)
+  }
   return [undefined, [...alive.values()].sort(compareCandidates)]
 }
 

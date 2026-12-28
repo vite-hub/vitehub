@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button, CopyButton, Icon } from "@vite-hub/ui";
+import { Button, Icon } from "@vite-hub/ui";
 import { examples, type Example } from "~/data/examples";
 
 const props = defineProps<{
@@ -8,7 +8,7 @@ const props = defineProps<{
 }>();
 
 const items = computed(() => examples.filter(example => example.kind === props.kind));
-const available = computed(() => items.value.filter(example => example.status === "published"));
+const available = computed(() => items.value.filter((example): example is Extract<Example, { status: "published" }> => example.status === "published"));
 const upcoming = computed(() => items.value.filter(example => example.status === "pending"));
 </script>
 
@@ -23,28 +23,61 @@ const upcoming = computed(() => items.value.filter(example => example.status ===
         class="grid items-center gap-5 py-7 @2xl:grid-cols-[minmax(0,1fr)_40%] @2xl:gap-8"
       >
         <div class="min-w-0">
-          <h2 class="text-xl font-semibold text-highlighted">{{ example.name }}</h2>
+          <h2 class="text-xl font-semibold text-highlighted">
+            <NuxtLink
+              v-if="example.kind === 'template'"
+              :to="`/templates/${example.slug}`"
+              :external="example.browser"
+              class="underline-offset-4 hover:underline"
+            >
+              {{ example.name }}
+            </NuxtLink>
+            <template v-else>{{ example.name }}</template>
+          </h2>
           <p class="mt-1 max-w-prose text-pretty text-sm leading-6 text-muted">{{ example.description }}</p>
-          <div class="mt-4 flex flex-wrap items-center gap-2">
+          <TemplateCommand v-if="example.kind === 'template'" class="mt-4" :template="example">
+            <div class="-ml-2.5 flex flex-wrap items-center">
+              <Button
+                v-if="example.browser"
+                :to="`/templates/${example.slug}`"
+                external
+                class="pointer-coarse:min-h-11"
+                label="Open in browser"
+                :aria-label="`Open in browser for ${example.name}`"
+                variant="ghost"
+                size="sm"
+              />
+              <Button
+                :to="example.source"
+                target="_blank"
+                class="pointer-coarse:min-h-11"
+                rel="noopener noreferrer"
+                label="View source"
+                :aria-label="`View source for ${example.name}`"
+                variant="ghost"
+                size="sm"
+              />
+              <Button
+                v-if="example.website"
+                :to="example.website"
+                target="_blank"
+                class="pointer-coarse:min-h-11"
+                rel="noopener noreferrer"
+                label="Open app"
+                :aria-label="`Open app for ${example.name}`"
+                variant="ghost"
+                size="sm"
+              />
+            </div>
+          </TemplateCommand>
+          <div v-else class="mt-4 flex flex-wrap items-center gap-2">
             <Button
               :to="example.action.to"
-              external
-              :target="example.action.kind === 'open' ? undefined : '_blank'"
+              target="_blank"
               class="pointer-coarse:min-h-11"
               rel="noopener noreferrer"
               :label="example.action.label"
               :aria-label="`${example.action.label} for ${example.name}`"
-              :variant="example.kind === 'template' ? 'outline' : undefined"
-            />
-            <Button
-              v-if="example.kind === 'template'"
-              :to="'source' in example ? example.source : example.action.to.replace(/\/generate$/, '')"
-              target="_blank"
-              class="pointer-coarse:min-h-11"
-              rel="noopener noreferrer"
-              label="View source"
-              :aria-label="`View source for ${example.name}`"
-              variant="ghost"
             />
             <Button
               v-if="example.website"
@@ -58,10 +91,6 @@ const upcoming = computed(() => items.value.filter(example => example.status ===
             >
               <template #trailing><Icon name="i-lucide-arrow-up-right" /></template>
             </Button>
-          </div>
-          <div v-if="'command' in example" class="mt-4 flex items-center justify-between gap-2 rounded-md bg-elevated py-1 pr-1 pl-3">
-            <code class="font-mono text-xs leading-5 wrap-anywhere">{{ example.command }}</code>
-            <CopyButton class="pointer-coarse:size-11" :value="example.command" :copy-label="`Copy ${example.name} command`" />
           </div>
           <dl class="mt-4 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs leading-5 text-muted">
             <template v-if="example.kind === 'template'">

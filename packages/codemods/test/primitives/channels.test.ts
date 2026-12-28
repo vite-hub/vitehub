@@ -1,13 +1,9 @@
 import { expect, it } from "vitest"
 
-import { runCodemod } from "../../src/index.ts"
-
-import { scratchApps } from "./helpers.ts"
-
-const createApp = scratchApps("channels")
+import { runPrimitives } from "./helpers.ts"
 
 it("migrates webhook timeouts from the public adapter import in one run", async () => {
-  const cwd = await createApp({
+  const run = await runPrimitives({
     "server/channels/hooks.ts": [
       'import { webhook as hook } from "vite-hub/channels/adapters"',
       "hook({ ackTimeoutMs: 2000 })",
@@ -16,7 +12,6 @@ it("migrates webhook timeouts from the public adapter import in one run", async 
       "",
     ].join("\n"),
   })
-  const run = await runCodemod("primitives", { cwd, dryRun: true })
   expect(run.result.edits).toHaveLength(1)
   expect(run.result.edits[0]?.after).toContain([
     'hook({ ackTimeout: "2s" })',

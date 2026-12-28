@@ -1,15 +1,14 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { effectScope } from "vue";
 import { createAttachmentList, useAgentAttachments } from "../src/composables/attachments.ts";
+import { inScope, stubGlobalValue } from "./support/dom.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
 });
 
 it("filters a standalone frame's attachments and releases only the removed previews", () => {
   const create = new Function(`return (${createAttachmentList.toString()})`)() as typeof createAttachmentList;
-  vi.stubGlobal("crypto", {});
+  stubGlobalValue("crypto", {});
   vi.spyOn(Date, "now").mockReturnValue(100);
   const revoke = vi.spyOn(URL, "revokeObjectURL");
   const reasons: string[] = [];
@@ -33,10 +32,9 @@ it("filters a standalone frame's attachments and releases only the removed previ
 });
 
 it("applies the file input accept rules and releases the remaining preview with the Vue scope", () => {
-  const scope = effectScope();
   const reject = vi.fn();
   const revoke = vi.spyOn(URL, "revokeObjectURL");
-  const queue = scope.run(() => useAgentAttachments({ accept: "image/*", onReject: reject }))!;
+  const { scope, value: queue } = inScope(() => useAgentAttachments({ accept: "image/*", onReject: reject }));
   const text = new File(["a"], "note.txt", { type: "text/plain" });
   queue.add([text, new File(["a"], "ok.png", { type: "image/png" })]);
   expect(reject).toHaveBeenCalledWith(text, "type");

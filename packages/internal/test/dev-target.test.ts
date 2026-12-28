@@ -1,7 +1,7 @@
-import { createServer, IncomingMessage, request } from "node:http"
+import { IncomingMessage, request } from "node:http"
 import { Socket } from "node:net"
 import { resolveConfig } from "vite"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import {
   discoverViteHubDevServer,
@@ -12,8 +12,9 @@ import {
 } from "../src/cli.ts"
 import { assertViteHubDevRequestGrant, isViteHubDevHostAllowed, registerViteHubDevEndpoint, validateViteHubDevRequest } from "../src/dev-endpoint.ts"
 import { isViteHubSecretEqual } from "../src/secret.ts"
+import { startHttpServer } from "./support/http.ts"
 
-import type { Server, ServerResponse } from "node:http"
+import type { ServerResponse } from "node:http"
 import type { ViteHubDevTargetArgs } from "../src/cli.ts"
 import type { ViteHubDevEndpointOptions, ViteHubDevEndpointServer } from "../src/dev-endpoint.ts"
 
@@ -182,13 +183,6 @@ describe("dev server discovery", () => {
 })
 
 describe("guarded dev endpoint", () => {
-  let http: Server | undefined
-
-  afterEach(async () => {
-    await new Promise<void>(resolve => http ? http.close(() => resolve()) : resolve())
-    http = undefined
-  })
-
   async function listen(options: { authorize?: ViteHubDevEndpointOptions["authorize"], methods?: readonly string[], server?: ViteHubDevEndpointServer["config"]["server"] }): Promise<{ handled: string[], url: string }> {
     const handlers: Array<(req: IncomingMessage, res: ServerResponse, next: () => void) => void> = []
     const handled: string[] = []
@@ -215,16 +209,13 @@ describe("guarded dev endpoint", () => {
       ...(options.methods ? { methods: options.methods } : {}),
       route: endpoint.route,
     })
-    http = createServer((req, res) => {
+    const { url } = await startHttpServer((req, res) => {
       handlers[0]!(req, res, () => {
         res.statusCode = 404
         res.end("next")
       })
     })
-    await new Promise<void>(resolve => http!.listen(0, "127.0.0.1", () => resolve()))
-    const address = http.address()
-    if (!address || typeof address === "string") throw new Error("Test server has no port.")
-    return { handled, url: `http://127.0.0.1:${address.port}` }
+    return { handled, url }
   }
 
   it("passes other routes to the next middleware", async () => {
@@ -336,7 +327,6 @@ describe("guarded dev endpoint", () => {
     expect(await requestWithHost(configured.url, `app.test:${port}`)).toEqual([200, "handled"])
     expect(await requestWithHost(configured.url, `dev.tunnel.test:${port}`)).toEqual([200, "handled"])
     expect(await requestWithHost(configured.url, `attacker.example:${port}`)).toEqual([403, "Forbidden Test Dev host."])
-    await new Promise<void>(resolve => http!.close(() => resolve()))
     const all = await listen({ server: { allowedHosts: true } })
     expect(await requestWithHost(all.url, `attacker.example:${new URL(all.url).port}`)).toEqual([200, "handled"])
   })

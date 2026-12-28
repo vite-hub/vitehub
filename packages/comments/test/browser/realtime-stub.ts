@@ -17,14 +17,17 @@ window.vitehubTestPresence = (next) => {
   for (const listener of listeners) listener()
 }
 
-export function connectRealtimeRoom(): Pick<RealtimeRoom, "clientId" | "people" | "states" | "status" | "setLocal" | "onUpdate" | "destroy"> {
-  window.vitehubTestRoomJoined = true
+export function connectRealtimeRoom(): Pick<RealtimeRoom, "clientId" | "people" | "states" | "status" | "setLocal" | "onUpdate" | "onNotice" | "destroy"> {
   return {
     clientId: 1,
     people: () => people,
     states: () => new Map(),
     status: () => "connected",
     setLocal() {},
+    onNotice() {
+      window.vitehubTestRoomJoined = true
+      return () => {}
+    },
     onUpdate(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)

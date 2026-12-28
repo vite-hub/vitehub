@@ -10,6 +10,8 @@ export interface ConsoleCommand {
   suffix?: string;
   /** An Iconify name, such as `i-lucide-plus`. */
   icon?: string;
+  /** Fallback initial for a Console app without a logo. */
+  letter?: string;
   /** Keys shown at the end of the row, such as `["g", "o"]`. The command list does not bind them. */
   kbds?: string[];
   /** Extra words that find the command, such as `images` for Media. */
@@ -58,6 +60,50 @@ export interface ConsoleCommandFilterOptions {
 /** At most this many matches in all, and this many items in each group. */
 export const consoleCommandResultLimit = 12;
 
+interface SearchableCommandEntry<Item extends ConsoleSearchableCommand> {
+  group: string;
+  item: Item;
+}
+
+const fuseCache = new WeakMap<
+  readonly ConsoleCommandGroup<ConsoleSearchableCommand>[],
+  Map<string, Fuse<SearchableCommandEntry<ConsoleSearchableCommand>>>
+>();
+
+function cachedCommandFuse<Item extends ConsoleSearchableCommand>(
+  groups: readonly ConsoleCommandGroup<Item>[],
+  options: ConsoleCommandFilterOptions,
+): Fuse<SearchableCommandEntry<Item>> {
+  let byOptions = fuseCache.get(groups);
+  if (!byOptions) {
+    byOptions = new Map();
+    fuseCache.set(groups, byOptions);
+  }
+  const cacheKey = `${options.keywords ? 1 : 0}:${options.tokens ? 1 : 0}`;
+  let fuse = byOptions.get(cacheKey);
+  if (!fuse) {
+    const searchable: SearchableCommandEntry<ConsoleSearchableCommand>[] = [];
+    for (const group of groups) {
+      if (group.ignoreFilter) continue;
+      for (const item of group.items) searchable.push({ group: group.id, item });
+    }
+    fuse = new Fuse(searchable, {
+      ignoreLocation: true,
+      keys: [
+        { name: ["item", "label"], weight: 2 },
+        { name: ["item", "description"], weight: 2 },
+        { name: ["item", "suffix"], weight: 2 },
+        ...(options.keywords ? [{ name: ["item", "keywords"], weight: 1 }] : []),
+      ],
+      threshold: 0.1,
+      useTokenSearch: options.tokens ?? false,
+    });
+    byOptions.set(cacheKey, fuse);
+  }
+  // SAFETY: `fuse` was built from entries whose `item` elements come from `groups`, so every returned entry holds an `Item`.
+  return fuse as unknown as Fuse<SearchableCommandEntry<Item>>;
+}
+
 /**
  * The groups and items that a query shows, with the ranking of the Nuxt UI command palette that the Console used
  * before: Fuse.js with a 0.1 threshold anywhere in the text, at most 12 matches in all, the best match first in each
@@ -68,28 +114,52 @@ export function filterConsoleCommandGroups<Item extends ConsoleSearchableCommand
   query: string,
   options: ConsoleCommandFilterOptions = {},
 ): ConsoleCommandGroup<Item>[] {
-  const searchable = groups.filter(group => !group.ignoreFilter).flatMap(group => group.items.map(item => ({ group: group.id, item })));
-  const matches = query
-    ? new Fuse(searchable, {
-        ignoreLocation: true,
-        keys: [
-          { name: ["item", "label"], weight: 2 },
-          { name: ["item", "description"], weight: 2 },
-          { name: ["item", "suffix"], weight: 2 },
-          ...(options.keywords ? [{ name: ["item", "keywords"], weight: 1 }] : []),
-        ],
-        threshold: 0.1,
-        useTokenSearch: options.tokens ?? false,
-      }).search(query, { limit: consoleCommandResultLimit }).map(result => result.item)
-    : searchable;
+  const normalized = query.trim();
+  if (!normalized) {
+    const result: ConsoleCommandGroup<Item>[] = [];
+    for (const group of groups) {
+      if (group.items.length === 0) continue;
+      result.push({ ...group, items: group.items.slice(0, consoleCommandResultLimit) });
+    }
+    return result;
+  }
+  const fuse = cachedCommandFuse(groups, options);
   const byGroup = new Map<string, Item[]>();
-  for (const { group, item } of matches) byGroup.set(group, [...byGroup.get(group) ?? [], item]);
+  for (const match of fuse.search(normalized, { limit: consoleCommandResultLimit })) {
+    const { group, item } = match.item;
+    let items = byGroup.get(group);
+    if (!items) {
+      items = [item];
+      byGroup.set(group, items);
+    }
+    else if (items.length < consoleCommandResultLimit) {
+      items.push(item);
+    }
+  }
   const shown = (group: ConsoleCommandGroup<Item>): ConsoleCommandGroup<Item> | undefined => {
-    const items = (group.ignoreFilter ? group.items : byGroup.get(group.id) ?? []).slice(0, consoleCommandResultLimit);
+    const items = group.ignoreFilter
+      ? group.items.slice(0, consoleCommandResultLimit)
+      : byGroup.get(group.id) ?? [];
     return items.length ? { ...group, items } : undefined;
   };
-  if (options.preserveGroupOrder) return groups.flatMap(group => shown(group) ?? []);
-  const result = [...byGroup.keys()].flatMap(id => shown(groups.find(group => group.id === id)!) ?? []);
+  if (options.preserveGroupOrder) {
+    const ordered: ConsoleCommandGroup<Item>[] = [];
+    for (const group of groups) {
+      const entry = shown(group);
+      if (entry) ordered.push(entry);
+    }
+    return ordered;
+  }
+  const groupById = new Map<string, ConsoleCommandGroup<Item>>();
+  for (const group of groups) {
+    if (!groupById.has(group.id)) groupById.set(group.id, group);
+  }
+  const result: ConsoleCommandGroup<Item>[] = [];
+  for (const id of byGroup.keys()) {
+    const group = groupById.get(id);
+    const entry = group ? shown(group) : undefined;
+    if (entry) result.push(entry);
+  }
   for (const [index, group] of groups.entries()) {
     const entry = group.ignoreFilter ? shown(group) : undefined;
     if (!entry) continue;

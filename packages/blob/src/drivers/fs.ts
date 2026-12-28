@@ -1,16 +1,16 @@
 import type { BigIntStats, Dirent } from "node:fs"
 import { createHash, randomUUID } from "node:crypto"
-import { constants, createReadStream } from "node:fs"
+import { constants } from "node:fs"
 import { copyFile, lstat, mkdir, open, opendir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, relative, resolve, sep } from "node:path"
 import { number, object, optional, parse, record, safeParse, string } from "valibot"
 
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
-import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobListOptions, BlobListResult, BlobMultipartOptions, BlobObject, BlobPutBody, BlobPutOptions, ResolvedFsBlobStoreConfig } from "../types.ts"
+import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverStreamOptions, BlobListOptions, BlobListResult, BlobMultipartOptions, BlobObject, BlobPutBody, BlobPutOptions, ResolvedFsBlobStoreConfig } from "../types.ts"
 import { fsCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
-import { checkBlobReadSize, readBlobBytes } from "../internal/bounded-read.ts"
+import { fileVersion, readBoundedPayload, sha256File, streamPayload } from "../internal/fs-read.ts"
 import { bareETag } from "../internal/etag.ts"
 import { collectFoldedFolderBatch, createFolderPresenceCheck, invalidateFolderWitnesses, recordFolderWitnesses } from "../internal/fs-folder-index.ts"
 import isBlob from "../internal/is-blob.ts"
@@ -188,21 +188,6 @@ function ignoreNotFound(error: unknown): undefined {
   throw error
 }
 
-async function readBoundedPayload(path: string, pathname: string, maxBytes: number, stats: BigIntStats) {
-  checkBlobReadSize(pathname, maxBytes, Number(stats.size))
-  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | noFollow)
-  try {
-    const opened = await file.stat({ bigint: true })
-    if (fileVersion(opened) !== fileVersion(stats)) return
-    const body = file.readableWebStream()
-    // SAFETY: Node and DOM declare different method types for the same Web stream used by Response.
-    return await readBlobBytes(pathname, maxBytes, body as typeof body & ReadableStream)
-  }
-  finally {
-    await file.close()
-  }
-}
-
 async function currentVersion(path: string): Promise<string | undefined> {
   const stats = await stat(path, { bigint: true }).catch(ignoreNotFound)
   return stats && fileVersion(stats)
@@ -222,10 +207,6 @@ function isDirectoryError(error: unknown): boolean {
 
 async function bodyToBytes(body: BlobPutBody) {
   return new Uint8Array(await new Response(body as any).arrayBuffer())
-}
-
-function fileVersion(stats: BigIntStats) {
-  return `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`
 }
 
 function sidecarFolderOf(root: string, hash: string) {
@@ -313,12 +294,6 @@ async function generationSidecars(sidecars: Sidecars): Promise<string[]> {
 
 function sha256(bytes: Uint8Array) {
   return createHash("sha256").update(bytes).digest("hex")
-}
-
-async function sha256File(path: string) {
-  const hash = createHash("sha256")
-  for await (const chunk of createReadStream(path)) hash.update(chunk)
-  return hash.digest("hex")
 }
 
 function metadataKey(metadata: FsBlobMetadata) {
@@ -528,10 +503,10 @@ function toBlobObject(entry: FsBlobEntry): BlobObject {
   }
 }
 
-async function readEntry(root: string, pathname: string): Promise<FsBlobEntry | null> {
+async function readEntry(root: string, pathname: string, resolvedPayload?: { path: string, stats: BigIntStats }): Promise<FsBlobEntry | null> {
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const payload = await resolvePayload(root, pathname)
+      const payload = attempt === 0 && resolvedPayload ? resolvedPayload : await resolvePayload(root, pathname)
       if (!payload) return null
       const { path, stats } = payload
       const version = fileVersion(stats)
@@ -539,9 +514,9 @@ async function readEntry(root: string, pathname: string): Promise<FsBlobEntry | 
       const cached = await readHash(sidecars)
       let contentHash = cached?.fileVersion === version ? cached.contentHash : undefined
       if (!contentHash) {
-        const bytes = await readFile(path).catch(ignoreNotFound)
-        if (!bytes || version !== await currentVersion(path)) continue
-        contentHash = sha256(bytes)
+        const hashed = await sha256File(path, Number(stats.size)).catch(ignoreNotFound)
+        if (!hashed || version !== await currentVersion(path)) continue
+        contentHash = hashed
         await writeHash(root, pathname, { contentHash, fileVersion: version }).catch((error) => {
           logFsFailure("fs-hash-cache-write", "Blob filesystem hash cache write failed", error, () => console.error("[vitehub/blob] Filesystem hash cache write failed", error))
         })
@@ -956,6 +931,24 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
         throw error
       }
     },
+    async getStream(pathname, { etag, range }: BlobDriverStreamOptions = {}) {
+      try {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const payload = await resolvePayload(root, pathname)
+          const entry = payload && await readEntry(root, pathname, payload)
+          if (!payload || !entry) return null
+          const object = toBlobObject(entry)
+          if (etag && object.etag !== etag) return false
+          const body = await streamPayload(payload.path, payload.stats, range).catch(ignoreNotFound)
+          if (body) return { body, object: { ...object, size: Number(payload.stats.size) } }
+        }
+        throw blobErrorDiagnostics.BLOB_OBJECT_CHANGED_DURING_READ({ step: "contents" })
+      }
+      catch (error) {
+        if (isNotFound(error)) return null
+        throw error
+      }
+    },
     async head(pathname) {
       const entry = await readEntry(root, pathname)
       return entry ? toBlobObject(entry) : null
@@ -984,12 +977,12 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
     }),
     copy: (from, to) => oneWriteAtATime(to, async () => {
       await ready()
-      const source = await readEntry(root, from)
-      const sourcePath = source && (await resolvePayload(root, from))?.path
-      if (!source || !sourcePath) return null
+      const resolved = await resolvePayload(root, from)
+      const source = resolved && await readEntry(root, from, resolved)
+      if (!resolved || !source) return null
       return publish(to, async (temporary) => {
         const payload = await resolvePayload(root, from)
-        await copyFile(payload?.path ?? sourcePath, temporary, constants.COPYFILE_EXCL)
+        await copyFile(payload?.path ?? resolved.path, temporary, constants.COPYFILE_EXCL)
         return sha256File(temporary)
       }, source.meta)
     }),

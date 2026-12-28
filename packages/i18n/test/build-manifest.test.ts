@@ -5,6 +5,9 @@ import { fileURLToPath } from "node:url"
 import { build } from "vite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { createLinguiConfig } from "../src/lingui.ts"
+import { resolveI18nLocaleConfig } from "../src/locales.ts"
+import { mayContainMessages } from "../src/manifest.ts"
 import { messageId, messageSegment } from "../src/records.ts"
 import { hubI18n } from "../src/vite.ts"
 
@@ -197,4 +200,58 @@ describe("build message snapshots", () => {
       await watcher.close()
     }
   }, 30_000)
+
+  it("identifies files that can contain extractable messages", () => {
+    const config = createLinguiConfig({
+      rootDir: "/app",
+      locale: resolveI18nLocaleConfig({ locales: ["en", "es"] }),
+      importBase: "custom-messages",
+    })
+    expect(mayContainMessages("util.ts", "export const sum = (a: number, b: number) => a + b", config)).toBe(false)
+    expect(mayContainMessages("Plain.vue", "<script setup lang=\"ts\">const n = 1</script><template><div>{{ n }}</div></template>", config)).toBe(false)
+    expect(mayContainMessages("a.ts", "import { t } from 'vite-hub/i18n'; t`Hi`", config)).toBe(true)
+    expect(mayContainMessages("b.ts", "import { t } from 'custom-messages'; t`Hi`", config)).toBe(true)
+    expect(mayContainMessages("c.ts", "export const x = i18n._('hello')", config)).toBe(true)
+    expect(mayContainMessages("d.ts", "export const x = /* i18n */ 'hello'", config)).toBe(true)
+    expect(mayContainMessages("e.tsx", "import { Trans } from '@lingui/vue'", config)).toBe(true)
+    expect(mayContainMessages("A.vue", "<template><Trans>Hello</Trans></template>", config)).toBe(true)
+    expect(mayContainMessages("B.vue", "<template><select-ordinal :value='n' other='#' /></template>", config)).toBe(true)
+    expect(mayContainMessages("C.vue", "<template>{{ t`Hello` }}</template>", config)).toBe(true)
+    expect(mayContainMessages("D.vue", "<template>{{ t({ message: 'Hello' }) }}</template>", config)).toBe(true)
+  })
+
+  it("reuses cached extraction across environments and re-extracts when file content changes", async () => {
+    const root = await project()
+    const plugin = hubI18n({ locales: ["en", "es"], projectRoot: root })
+    await hook(plugin.config!).call({} as never, { root }, { command: "build", mode: "production" } as never)
+    const shared = join(root, "shared.ts")
+    const plain = join(root, "plain.ts")
+    const firstCode = "import { t } from '@vite-hub/i18n'; export const title = t`First version`"
+    const plainCode = "export const value = 42"
+    await writeFile(shared, firstCode)
+    await writeFile(plain, plainCode)
+
+    const client = { environment: { name: "client", config: { consumer: "client" } }, getModuleIds: () => [shared, plain] }
+    const ssr = { environment: { name: "ssr", config: { consumer: "server" } }, getModuleIds: () => [shared, plain] }
+    await hook(plugin.transform!).call(client as never, firstCode, shared, {} as never)
+    await hook(plugin.transform!).call(client as never, plainCode, plain, {} as never)
+    await hook(plugin.transform!).call(ssr as never, firstCode, shared, {} as never)
+    await hook(plugin.transform!).call(ssr as never, plainCode, plain, {} as never)
+    await hook(plugin.renderStart!)?.call(client as never, {} as never, {} as never)
+    await hook(plugin.renderStart!)?.call(ssr as never, {} as never, {} as never)
+    await hook(plugin.writeBundle!).call(ssr as never, {} as never, {})
+
+    const initial = JSON.parse(await readFile(join(root, ".vitehub/i18n/manifest.json"), "utf8")) as I18nManifest
+    expect(Object.values(initial.environments.client!).map(m => m.message)).toEqual(["First version"])
+    expect(Object.values(initial.environments.ssr!).map(m => m.message)).toEqual(["First version"])
+
+    const secondCode = "import { t } from '@vite-hub/i18n'; export const title = t`Second version`"
+    await writeFile(shared, secondCode)
+    await hook(plugin.transform!).call(client as never, secondCode, shared, {} as never)
+    await hook(plugin.renderStart!)?.call(client as never, {} as never, {} as never)
+    await hook(plugin.writeBundle!).call(client as never, {} as never, {})
+
+    const updated = JSON.parse(await readFile(join(root, ".vitehub/i18n/manifest.json"), "utf8")) as I18nManifest
+    expect(Object.values(updated.environments.client!).map(m => m.message)).toEqual(["Second version"])
+  })
 })

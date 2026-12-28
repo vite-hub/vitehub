@@ -9,6 +9,10 @@ export const authClientErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/auth/diagnostics",
   codes: {
     // Page guard and component config errors. `defineAuth()`, `hubAuth()`, and the Nuxt module throw them.
+    AUTH_CLIENT_SESSION_MISSING: {
+      why: "The Auth client has no session store.",
+      fix: "Pass the client returned by `createAuthClient()` to the Auth provider.",
+    },
     AUTH_DUPLICATE_PLUGIN: {
       why: ({ plugin, files }: { plugin: string, files: string[] }) => files[0] === files[1]
         ? `${files[0]} adds the Better Auth plugin "${plugin}" twice.`

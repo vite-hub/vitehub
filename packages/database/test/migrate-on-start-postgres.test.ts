@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
@@ -17,13 +17,13 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { createDbCliContributor } from "../src/cli.ts"
 import { readStartMigrations } from "../src/internal/migrate-on-start.ts"
 import { readMigrationPlan } from "../src/internal/migration-plan.ts"
-import { hubDatabase } from "../src/nuxt.ts"
 import { ensureDatabaseMigrations, migrateOnStart, migratePostgres, postgresMigrationLock } from "../src/runtime/migrate-on-start.ts"
+import { setupNuxtDatabase } from "./support/nuxt.ts"
+import { deferred, packageRoot, tempDir, writeMigrations as writeMigrationFiles, writeProjectFile } from "./support/temp.ts"
 
 import type { DatabaseNuxtIntegrationOptions, ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
 
 const execFileAsync = promisify(execFile)
-const packageRoot = fileURLToPath(new URL("..", import.meta.url))
 const adminUrl = process.env.VITEHUB_TEST_POSTGRES_URL
 const socketDir = process.env.VITEHUB_TEST_POSTGRES_SOCKET_DIR
 const cleanups: Array<() => Promise<unknown>> = []
@@ -66,11 +66,9 @@ async function createConnectedDatabase() {
 }
 
 async function createProject(migrations: Array<{ sql: string, tag: string, when: number }>, definition: string[] = []) {
-  const root = await mkdtemp(join(packageRoot, ".vitest-migrate-on-start-pg-"))
-  cleanups.push(() => rm(root, { force: true, recursive: true }))
+  const root = await tempDir(".vitest-migrate-on-start-pg-", packageRoot)
   await writeFile(join(root, "package.json"), '{"private":true,"type":"module"}')
-  await mkdir(join(root, "server/databases"), { recursive: true })
-  await writeFile(join(root, "server/databases/default.ts"), [
+  await writeProjectFile(join(root, "server/databases/default.ts"), [
     'import { defineDatabase } from "@vite-hub/database"',
     'import { integer, pgTable, text } from "drizzle-orm/pg-core"',
     "export default defineDatabase({",
@@ -79,7 +77,7 @@ async function createProject(migrations: Array<{ sql: string, tag: string, when:
     '  schema: { users: pgTable("users", { id: integer("id").primaryKey(), name: text("name").notNull() }) },',
     ...definition,
     "})",
-  ].join("\n"))
+  ])
   const migrationsDir = await writeMigrations(root, migrations)
   return { migrationsDir, root }
 }
@@ -87,23 +85,13 @@ async function createProject(migrations: Array<{ sql: string, tag: string, when:
 async function writeMigrations(root: string, migrations: Array<{ sql: string, tag: string, when: number }>) {
   const dir = join(root, "server/databases/default/migrations")
   await rm(dir, { force: true, recursive: true })
-  for (const migration of migrations) {
-    await mkdir(join(dir, migration.tag), { recursive: true })
-    await writeFile(join(dir, migration.tag, "migration.sql"), migration.sql)
-  }
+  await writeMigrationFiles(dir, Object.fromEntries(migrations.map(migration => [migration.tag, migration.sql])))
   return dir
 }
 
 async function buildNodeServer(root: string, options: DatabaseNuxtIntegrationOptions, before: string[] = []) {
-  const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
-  await hubDatabase(options)(undefined, {
-    hook: (event: string, callback: (config: Record<string, unknown>) => Promise<void> | void) => {
-      if (event === "nitro:config") hooks.push(callback)
-    },
-    options: { buildDir: join(root, ".nuxt"), dev: false, nitro: { preset: "node-server" }, rootDir: root },
-  })
-  const config: Record<string, unknown> & { alias: Record<string, string>, plugins?: string[] } = { alias: {} }
-  for (const hook of hooks) await hook(config)
+  const nuxt = await setupNuxtDatabase({ buildDir: join(root, ".nuxt"), dev: false, nitro: { preset: "node-server" }, rootDir: root }, options)
+  const config = await nuxt.runNitroConfig<Record<string, unknown> & { alias: Record<string, string>, plugins?: string[] }>({ alias: {} })
   const { entry: nitroEntry } = await loadOptions({ compatibilityDate: "2026-10-01", preset: "node-server", rootDir: packageRoot })
   const nitroOptions: { entry?: string, plugins?: string[], preset: string } = { entry: nitroEntry, plugins: config.plugins, preset: "node-server" }
   for (const module of Array.isArray(config.modules) ? config.modules : []) {
@@ -157,22 +145,20 @@ async function buildNodeServer(root: string, options: DatabaseNuxtIntegrationOpt
 }
 
 async function holdLock(sql: postgres.Sql) {
-  let release!: () => void
-  const released = new Promise<void>(resolve => release = resolve)
-  let locked!: () => void
-  const held = new Promise<void>(resolve => locked = resolve)
+  const released = deferred()
+  const held = deferred()
   const done = sql.begin(async (tx) => {
     await tx`select pg_advisory_xact_lock(hashtext(${postgresMigrationLock}))`
-    locked()
-    await released
+    held.resolve()
+    await released.promise
   })
   cleanups.push(async () => {
-    release()
+    released.resolve()
     await done
   })
-  await held
+  await held.promise
   return { release: async () => {
-    release()
+    released.resolve()
     await done
   } }
 }

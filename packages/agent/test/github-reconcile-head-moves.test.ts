@@ -1,20 +1,11 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { sendChannelTrigger } from "@vite-hub/channels"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { githubPullRequestTrigger } from "../src/channels.ts"
 import { github } from "@vite-hub/channels/adapters"
 import { defineAgent } from "../src/index.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
-import { createLibsqlAgentState } from "../src/state/sqlite.ts"
-
-const cleanups: Array<() => Promise<void>> = []
-
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
-})
+import { tempLibsqlState } from "./support/libsql-state-g.ts"
 
 interface Run {
   prompt: string
@@ -23,8 +14,7 @@ interface Run {
 }
 
 async function setup(headMoves?: "notify" | "cancel", events: readonly string[] = [], config: { concurrencyLimit?: number, actorFilter?: boolean, name?: string, trigger?: boolean } = {}) {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-reconcile-head-moves-"))
-  const state = createLibsqlAgentState({ url: `file:${join(directory, "state.sqlite")}` })
+  const state = await tempLibsqlState("vitehub-reconcile-head-moves-")
   let headSha = "author-sha"
   let metadataGate: Promise<void> | undefined
   let metadataPending = false
@@ -81,11 +71,9 @@ async function setup(headMoves?: "notify" | "cancel", events: readonly string[] 
   const handler = createChannelWebhookRouteHandler(agent as never)
   const routeOptions = { agentName: config.name ?? "reviewer", webhookState: state }
   const stop = handler.resume(routeOptions)
-  cleanups.push(async () => {
+  onTestFinished(async () => {
     for (const item of runs) item.finish()
     await stop()
-    await state.disconnect()
-    await rm(directory, { force: true, recursive: true })
   })
   const send = (deliveryId: string, event: string, body: unknown) => handler(new Request("https://example.com/api/github/webhook", {
     body: JSON.stringify(body),

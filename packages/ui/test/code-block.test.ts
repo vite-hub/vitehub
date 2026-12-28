@@ -1,9 +1,8 @@
 // @vitest-environment happy-dom
 
 import { flushPromises, mount } from "@vue/test-utils";
-import { renderToString } from "@vue/server-renderer";
 import { createSSRApp, defineComponent, h } from "vue";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   CodeBlock,
   CodeBlockActions,
@@ -14,6 +13,7 @@ import {
   CodeBlockTitle,
   useHighlightedCode,
 } from "../src/index.ts";
+import { mountTest, renderSSR, stubClipboard } from "./support/dom.ts";
 
 describe("CodeBlock", () => {
   it("renders the shadcn/ui slots, tone, and size", () => {
@@ -60,8 +60,8 @@ describe("CodeBlock", () => {
 
   it("copies the value through CopyButton and announces it", async () => {
     const writeText = vi.fn(() => Promise.resolve());
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    const wrapper = mount(() => h(CodeBlockCopyButton, { value: "pnpm test" }), { attachTo: document.body });
+    stubClipboard(writeText);
+    const wrapper = mountTest(() => h(CodeBlockCopyButton, { value: "pnpm test" }), { attachTo: document.body });
 
     const button = wrapper.get("button[data-slot=copy-button]");
     expect(button.attributes()).toMatchObject({ "aria-label": "Copy", "data-size": "xs", "data-variant": "ghost" });
@@ -71,7 +71,6 @@ describe("CodeBlock", () => {
     expect(wrapper.get("[data-slot=copy-button]").attributes("data-copied")).toBe("");
     expect(wrapper.findAll("[data-slot=copy-button-icon]").at(-1)?.classes()).toContain("lucide-check");
     await vi.waitFor(() => expect(document.querySelector("[data-slot=live-announcer]")?.textContent).toBe("Copied"));
-    wrapper.unmount();
   });
 });
 
@@ -86,12 +85,18 @@ describe("useHighlightedCode", () => {
 
   async function hydrate(code: string, language: string) {
     const app = () => h(Highlighted, { code, language });
-    const html = await renderToString(createSSRApp(app));
+    const html = await renderSSR(app);
     const container = document.createElement("div");
     container.innerHTML = html;
     document.body.append(container);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    createSSRApp(app).mount(container);
+    const client = createSSRApp(app);
+    client.mount(container);
+    onTestFinished(() => {
+      client.unmount();
+      warn.mockRestore();
+      container.remove();
+    });
     return { container, html, warn };
   }
 
@@ -102,8 +107,6 @@ describe("useHighlightedCode", () => {
     await vi.waitFor(() => expect(container.innerHTML).toContain("--shiki-light:"), { timeout: 5_000 });
     expect(container.innerHTML).toContain("--shiki-dark:");
     expect(warn.mock.calls.flat().join(" ")).not.toMatch(/hydration/i);
-    warn.mockRestore();
-    container.remove();
   });
 
   it("starts with plain lines in the browser and renders unknown languages as text", async () => {
@@ -114,10 +117,9 @@ describe("useHighlightedCode", () => {
   });
 
   it("preserves output after an ST-terminated OSC sequence", async () => {
-    const { html, container } = await hydrate("\u001b]0;title\u001b\\visible output\u0007", "ansi");
+    const { html } = await hydrate("\u001b]0;title\u001b\\visible output\u0007", "ansi");
     expect(html).toContain("visible output");
     expect(html).not.toContain("title");
-    container.remove();
   });
 
   it("drops ANSI escape codes from plain text and renders their colors after mount", async () => {
@@ -127,7 +129,5 @@ describe("useHighlightedCode", () => {
     await vi.waitFor(() => expect(container.innerHTML).toContain("--shiki-light:"), { timeout: 5_000 });
     expect(container.textContent).toBe("failed");
     expect(warn.mock.calls.flat().join(" ")).not.toMatch(/hydration/i);
-    warn.mockRestore();
-    container.remove();
   });
 });

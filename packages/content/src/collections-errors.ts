@@ -1,6 +1,7 @@
 import { ViteHubError } from "@vite-hub/runtime"
 
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
+import { withStatus } from "./operation-helpers.ts"
 
 import type { ViteHubErrorDetails } from "@vite-hub/runtime"
 import type { ContentRef } from "./collections-runtime.ts"
@@ -13,9 +14,10 @@ export function contentConflict(message: string, details: ViteHubErrorDetails): 
 }
 
 export function contentNotFound(collection: string, id: string): ViteHubError {
-  return new ViteHubError("CONTENT_NOT_FOUND", `[vitehub] Content document ${JSON.stringify(`${collection}/${id}`)} does not exist.`, {
+  const error = new ViteHubError("CONTENT_NOT_FOUND", `[vitehub] Content document ${JSON.stringify(`${collection}/${id}`)} does not exist.`, {
     details: { collection, id },
   })
+  return withStatus(error, 404, `List the ids of the collection with \`vitehub content status ${collection}\`. On stores with trash, check \`trash()\` and use \`restore(id)\`. On GitHub, find a revision in \`revisions()\` and use \`restore(id, revision)\`.`)
 }
 
 export function conflictRef(error: unknown): unknown {

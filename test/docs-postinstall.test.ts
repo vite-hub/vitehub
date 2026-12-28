@@ -49,13 +49,12 @@ describe("docs postinstall", () => {
     expect(result.stdout).toContain("Skipping the docs build and nuxi prepare")
   })
 
-  it("keeps a local install green when a package build fails, and says how to retry", async () => {
-    const tools = await fakeTools({ nuxi: 0, vp: 1 })
+  it("skips the docs build and nuxi prepare on a local install", async () => {
+    const tools = await fakeTools({ nuxi: 1, vp: 1 })
     const result = postinstall({ npm_command: "install", PATH: tools.path })
     expect(result.status, result.stderr).toBe(0)
-    expect(result.stderr).toContain("failed (exit code 1)")
-    expect(result.stderr).toContain("corepack pnpm --dir docs run postinstall")
-    expect(await tools.calls()).toEqual(["vp"])
+    expect(result.stdout).toContain("The docs scripts")
+    expect(await tools.calls()).toEqual([])
   })
 
   it("fails the install in CI when a package build fails", async () => {
@@ -65,7 +64,7 @@ describe("docs postinstall", () => {
     expect(await tools.calls()).toEqual(["vp"])
   })
 
-  it("propagates a failed nuxi prepare when explicitly retried outside CI", async () => {
+  it("propagates a failed nuxi prepare when a docs script runs it outside CI", async () => {
     const tools = await fakeTools({ nuxi: 7, vp: 0 })
     const result = postinstall({ npm_command: "run-script", PATH: tools.path })
     expect(result.status, result.stderr).toBe(7)

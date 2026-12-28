@@ -11,6 +11,7 @@ import { rankMentionName } from "../src/fold-name.ts"
 import { installComments } from "../src/install.ts"
 import { commentsOperations } from "../src/operations-core/operations.ts"
 import { createAuthUsers, installCommentsRuntime } from "../src/operations-core/server.ts"
+import { tenantCommentsStore } from "../src/operations-core/tenant-store.ts"
 import { createCommentsStore } from "../src/operations-core/store.ts"
 import { createRpcTransport } from "../src/rpc.ts"
 import { createMemoryTransport } from "../src/testing.ts"
@@ -103,6 +104,26 @@ it("refuses ownership-based deletion when another author replies after authoriza
   resume()
   expect(await deleting).toMatchObject({ failure: { status: 403 }, ok: false })
   expect((await store.getById(thread.id))?.messages).toHaveLength(2)
+})
+
+it("reads reply history only for access, the comment hook and the final response", async () => {
+  const store = createCommentsStore(drizzle({ client }))
+  const tenant = tenantCommentsStore(store, { tenant: "team" })
+  const onComment = vi.fn()
+  installCommentsRuntime({ definition: defineComments({ authorize: () => true, onComment }).options, store: tenant })
+  const thread = await create()
+  const draft = { body: "Reply", requestId: "reply-1", threadId: thread.id }
+  const batch = vi.spyOn(client, "batch")
+  const execute = vi.spyOn(client, "execute")
+  const result = await call("comments.reply", draft)
+  expect(result).toMatchObject({ ok: true, output: { messages: [{ body: input.body }, { body: draft.body }] } })
+  const results = [...(await Promise.all(batch.mock.results.map(entry => entry.value))).flat(), ...await Promise.all(execute.mock.results.map(entry => entry.value))]
+  expect(results.filter(result => result.columns.includes("body")).map(result => result.rows.length)).toEqual([1, 2, 2])
+  expect(await call("comments.reply", draft)).toEqual(result)
+  expect(onComment).toHaveBeenCalledTimes(2)
+  const other = tenantCommentsStore(store, { tenant: "other" })
+  await expect(other.addMessage(thread.id, { attachments: [], author: member, body: "Hidden", id: "hidden", mentions: [], now: Date.now() })).rejects.toMatchObject({ code: "COMMENTS_R0002" })
+  expect(await tenant.getById(thread.id)).toEqual(result.ok ? result.output : null)
 })
 
 it("keeps insertion order and deletes only the reply when timestamps collide", async () => {
@@ -358,19 +379,15 @@ it.each([
   const [, thread] = await comments.create({ page: "/pricing", body: "Review this page.", author: member })
   onComment.mockClear()
 
-  const batch = client.batch.bind(client)
-  let reads = 0
-  const intercepted = vi.spyOn(client, "batch").mockImplementation(async (statements, mode) => {
-    const first = statements[0]
-    const query = typeof first === "string" ? first : Array.isArray(first) ? first[0] : first?.sql
-    if (!query?.startsWith("select") || ++reads !== 2) return batch(statements, mode)
+  const execute = client.execute.bind(client)
+  const intercepted = vi.spyOn(client, "execute").mockImplementation(async (statement) => {
     intercepted.mockRestore()
-    const snapshot = timing === "after" ? await batch(statements, mode) : undefined
+    const snapshot = timing === "after" ? await execute(statement) : undefined
     const [writeError] = await comments.reply(thread!.id, { body: "Winner", author: member, requestId: "reply-1" })
     expect(writeError).toBeUndefined()
     const [resolveError] = await comments.resolve(thread!.id, { by: member })
     expect(resolveError).toBeUndefined()
-    return snapshot ?? batch(statements, mode)
+    return snapshot ?? execute(statement)
   })
 
   const [replyError, message] = await comments.reply(thread!.id, { body: "Overlapping reply", author, requestId })
@@ -599,6 +616,37 @@ it.each([false, true])("scans past repeated authors for mention suggestions (hid
   })
 })
 
+it("suggests the right agent by username even when two names match", async () => {
+  const agent = { id: "session", kind: "agent" as const, name: "Reviewer", username: "review-2" }
+  const people = [agent, { id: "person", name: "Reviewer", username: "review" }]
+  setup(defineComments({ authorize: () => true, people: { byIds: () => [], search: () => people } }))
+  expect(await call("comments.users", { query: "review-2" })).toEqual({ ok: true, output: [agent] })
+})
+
+it("binds a username to its recipient on create, reply, list and edit across renames", async () => {
+  const agent = { id: "session", kind: "agent" as const, name: "Reviewer", username: "review-2" }
+  const person = { id: "person", name: "Reviewer", username: "review" }
+  const users = [agent, person]
+  const onMention = vi.fn()
+  setup(defineComments({ authorize: () => true, onMention, people: { byIds: ids => users.filter(user => ids.includes(user.id)), search: () => users } }))
+  for (const body of ["@review-2", "@Reviewer", "text@review"]) {
+    expect(await call("comments.create", { ...input, body, mentions: [person.id] })).toMatchObject({ ok: false, failure: { code: "COMMENTS_R0007" } })
+  }
+  const thread = await create(member, { ...input, body: "Hi @review!", mentions: [person.id] })
+  const message = thread.messages[0]!
+  expect(message).toMatchObject({ mentions: ["person"], mentionNames: { person: "review" } })
+  expect(await call("comments.reply", { threadId: thread.id, body: "@review-2", mentions: [agent.id] })).toMatchObject({ ok: true })
+  expect(await call("comments.list", { mentions: true }, agent)).toMatchObject({ ok: true, output: [{ messages: [{ id: message.id }, { mentionNames: { session: "review-2" } }] }] })
+  person.username = "renamed"
+  agent.username = "review"
+  expect(await call("comments.reply", { threadId: thread.id, body: "@review", mentions: [person.id] })).toMatchObject({ ok: false, failure: { code: "COMMENTS_R0007" } })
+  const edit = { threadId: thread.id, messageId: message.id, body: "Hi @review! Thanks.", mentions: [person.id] }
+  expect(await call("comments.edit", edit)).toMatchObject({ ok: true, output: { messages: [{ mentions: ["person"], mentionNames: { person: "review" } }, {}] } })
+  expect(await call("comments.edit", { ...edit, mentions: [person.id, agent.id] })).toMatchObject({ ok: false, failure: { code: "COMMENTS_R0007" } })
+  await Promise.all(pending)
+  expect(onMention).toHaveBeenCalledTimes(2)
+})
+
 it("uses Auth user fields to authorize mentions and keeps suggestions public", async () => {
   const ben = { id: "ben", name: "Ben", role: "member", email: "ben@example.com" }
   const guest = { id: "guest", name: "Guest", role: "guest", email: "guest@example.com" }
@@ -623,11 +671,11 @@ it("reports thread actions independently of writing, including ownership and roo
   installCommentsRuntime({ definition: defineComments({ authorize: ({ action, thread }) => Boolean(thread) && (action === "read" || action === "resolve") }).options, store })
   expect(await call("comments.session", { threadId: thread.id })).toMatchObject({ ok: true, output: {
     canWrite: false,
-    capabilities: { reply: false, resolve: true, deleteThread: false, edit: [thread.messages[0]!.id, "own-reply"], delete: [] },
+    capabilities: { reply: false, resolve: true, deleteThread: false, edit: [], delete: [] },
   } })
   expect(await call("comments.resolve", { threadId: thread.id })).toMatchObject({ ok: true })
   expect(await call("comments.reply", { body: "Denied", threadId: thread.id })).toMatchObject({ failure: { status: 403 }, ok: false })
-  expect(await call("comments.edit", { body: "Allowed", messageId: thread.messages[0]!.id, threadId: thread.id })).toMatchObject({ ok: true })
+  expect(await call("comments.edit", { body: "Denied", messageId: thread.messages[0]!.id, threadId: thread.id })).toMatchObject({ failure: { status: 403 }, ok: false })
   expect(await call("comments.delete", { messageId: "own-reply", threadId: thread.id })).toMatchObject({ failure: { status: 403 }, ok: false })
   expect(await call("comments.delete", { messageId: thread.messages[0]!.id, threadId: thread.id })).toMatchObject({ failure: { status: 403 }, ok: false })
   expect((await store.getById(mixed.id))?.messages).toHaveLength(3)

@@ -225,6 +225,12 @@ export interface SandboxFiles {
   list(path: string, options?: SandboxListFilesOptions): Promise<readonly SandboxFileEntry[]>;
   mkdir(path: string, options?: SandboxFileOptions & { recursive?: boolean }): Promise<void>;
   readFile(path: string, options?: SandboxFileOptions): Promise<Uint8Array | null>;
+  /**
+   * Returns the absolute path with every symlink resolved, also when a symlink points outside the session folder.
+   * Throws `SANDBOX_FILE_NOT_FOUND` when the path or a symlink target does not exist.
+   * Missing when the runtime has no native call and no shell.
+   */
+  realpath?(path: string, options?: SandboxFileOptions): Promise<string>;
   rename?(source: string, destination: string, options?: SandboxFileOptions): Promise<void>;
   rm(path: string, options?: SandboxRemoveFileOptions): Promise<void>;
   writeFile(path: string, contents: Uint8Array, options?: SandboxFileOptions): Promise<void>;
@@ -241,6 +247,7 @@ export interface SandboxSession {
   readonly fs: SandboxFiles;
   readonly id: string;
   readonly inspectionConcurrency?: number;
+  readonly materializationConcurrency?: number;
   readonly ports?: SandboxPorts;
   /** Provisioned toolchain, when the Sandbox declares one. */
   readonly toolchain?: SandboxResolvedToolchain;

@@ -1,4 +1,3 @@
-import { decodeJwt } from "jose"
 import * as v from "valibot"
 
 import { blueskySessionSchema, isBlueskyProvider, normalizeHandle } from "../bluesky.ts"
@@ -56,8 +55,9 @@ export async function credentialExpired(definition: ConnectionDefinition, respon
   return xrpcError(await response.clone().json().catch(() => undefined)) === "ExpiredToken"
 }
 
-function claims(jwt: string): unknown {
+async function claims(jwt: string): Promise<unknown> {
   try {
+    const { decodeJwt } = await import("jose")
     return decodeJwt(jwt)
   }
   catch (error) {
@@ -66,8 +66,8 @@ function claims(jwt: string): unknown {
 }
 
 /** The session as an OAuth token response. `expires_in` comes from the `exp` claim of the access token. */
-export function blueskyTokenResponse(session: BlueskySession, now: number): ConnectionTokenResponse {
-  const exp = v.safeParse(v.object({ exp: v.number() }), claims(session.accessJwt))
+export async function blueskyTokenResponse(session: BlueskySession, now: number): Promise<ConnectionTokenResponse> {
+  const exp = v.safeParse(v.object({ exp: v.number() }), await claims(session.accessJwt))
   return {
     access_token: session.accessJwt,
     refresh_token: session.refreshJwt,
@@ -137,7 +137,7 @@ export async function refreshBlueskySession(
   const session = v.safeParse(blueskySessionSchema, body)
   if (!session.success) throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ problem: "no-token", provider: "bluesky" })
   if (session.output.did !== token.accountId) throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ apiKey: true, connection: name })
-  return blueskyTokenResponse(session.output, context.now())
+  return await blueskyTokenResponse(session.output, context.now())
 }
 
 /** Whether a failed `deleteSession` means the session had already ended, for example after its refresh token expired. */

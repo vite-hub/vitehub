@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises } from "@vue/test-utils";
 import { uploadKey } from "comark-ui/editor";
 import { defineComponent, h, inject, ref, shallowRef, type ComputedRef } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,8 @@ import { Editor, EditorContent } from "@tiptap/vue-3";
 import StarterKit from "@tiptap/starter-kit";
 import { blobUpload, MarkdownEditor } from "../src/markdown-editor.ts";
 import { EditorDragHandle, EditorSuggestionMenu, EditorToolbar, editorHandlersKey, useMarkdownEditor, type EditorHandlers } from "../src/editor.ts";
+import { mountTest, stubGlobalValue, useBodyCleanup } from "./support/dom.ts";
+import { createTestEditor, editorGlobal } from "./support/stubs.ts";
 
 interface Handler { execute: (editor: Editor) => { run: () => unknown }, isDisabled?: () => boolean }
 interface Item { kind?: string, label?: string }
@@ -23,11 +25,11 @@ const SuggestionMenu = defineComponent({
     };
   },
 });
-const Stub = defineComponent({ props: { editor: Object, items: Array, layout: String }, setup: () => () => null });
-const global = { stubs: { EditorDragHandle: Stub, EditorSuggestionMenu: SuggestionMenu, EditorToolbar: Stub } };
+const global = editorGlobal({ EditorSuggestionMenu: SuggestionMenu });
 
 async function mounted(props: Record<string, unknown>, bound = true) {
-  const wrapper = mount(MarkdownEditor, { attachTo: document.body, global, props: bound ? { modelValue: "Hello\n", ...props } : props });
+  useBodyCleanup();
+  const wrapper = mountTest(MarkdownEditor, { attachTo: document.body, global, props: bound ? { modelValue: "Hello\n", ...props } : props });
   await vi.waitFor(() => expect(wrapper.find(".ProseMirror").exists()).toBe(true));
   await flushPromises();
   return wrapper;
@@ -48,15 +50,13 @@ function pickFile(file: File) {
 }
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  document.body.innerHTML = "";
 });
 
 it("renders icons on toolbar actions and menu triggers alongside formatting toggles", async () => {
-  const editor = new Editor({ extensions: [StarterKit] });
+  const editor = createTestEditor({ extensions: [StarterKit] });
   const link = vi.fn();
-  const toolbar = mount(EditorToolbar, {
+  const toolbar = mountTest(EditorToolbar, {
     props: {
       editor,
       items: [
@@ -66,18 +66,14 @@ it("renders icons on toolbar actions and menu triggers alongside formatting togg
       ],
     },
   });
-  try {
-    for (const label of ["Bold", "Link", "Blocks"]) expect(toolbar.find(`[aria-label="${label}"] svg`).exists()).toBe(true);
-    await toolbar.get('[aria-label="Link"]').trigger("click");
-    expect(link).toHaveBeenCalledOnce();
-  } finally {
-    toolbar.unmount();
-    editor.destroy();
-  }
+  for (const label of ["Bold", "Link", "Blocks"]) expect(toolbar.find(`[aria-label="${label}"] svg`).exists()).toBe(true);
+  await toolbar.get('[aria-label="Link"]').trigger("click");
+  expect(link).toHaveBeenCalledOnce();
 });
 
 it("skips bubble toolbar handler checks while hidden and renders controls when shown", async () => {
-  const editor = new Editor({ extensions: [StarterKit], content: "<p>Hello world</p>" });
+  useBodyCleanup();
+  const editor = createTestEditor({ extensions: [StarterKit], content: "<p>Hello world</p>" });
   const isActive = vi.fn(() => false);
   const canExecute = vi.fn(() => true);
   const customHandlers = ref<EditorHandlers>({
@@ -85,7 +81,7 @@ it("skips bubble toolbar handler checks while hidden and renders controls when s
   });
   let showMenu: (() => void) | undefined;
   let hideMenu: (() => void) | undefined;
-  const toolbar = mount(EditorToolbar, {
+  mountTest(EditorToolbar, {
     attachTo: document.body,
     global: { provide: { [editorHandlersKey]: customHandlers } },
     props: {
@@ -100,36 +96,31 @@ it("skips bubble toolbar handler checks while hidden and renders controls when s
       updateDelay: 0,
     },
   });
-  try {
-    await flushPromises();
-    editor.commands.insertContent(" typing");
-    await flushPromises();
-    expect(isActive).not.toHaveBeenCalled();
-    expect(canExecute).not.toHaveBeenCalled();
+  await flushPromises();
+  editor.commands.insertContent(" typing");
+  await flushPromises();
+  expect(isActive).not.toHaveBeenCalled();
+  expect(canExecute).not.toHaveBeenCalled();
 
-    const shown = new Promise<void>(resolve => { showMenu = resolve; });
-    editor.commands.setTextSelection({ from: 1, to: 6 });
-    await shown;
-    await flushPromises();
-    expect(isActive).toHaveBeenCalled();
-    expect(canExecute).toHaveBeenCalled();
+  const shown = new Promise<void>(resolve => { showMenu = resolve; });
+  editor.commands.setTextSelection({ from: 1, to: 6 });
+  await shown;
+  await flushPromises();
+  expect(isActive).toHaveBeenCalled();
+  expect(canExecute).toHaveBeenCalled();
 
-    const callsWhileVisible = canExecute.mock.calls.length;
-    const hidden = new Promise<void>(resolve => { hideMenu = resolve; });
-    editor.commands.setTextSelection(1);
-    await hidden;
-    await flushPromises();
-    editor.commands.insertContent(" more");
-    await flushPromises();
-    expect(canExecute.mock.calls.length).toBe(callsWhileVisible);
-  } finally {
-    toolbar.unmount();
-    editor.destroy();
-  }
+  const callsWhileVisible = canExecute.mock.calls.length;
+  const hidden = new Promise<void>(resolve => { hideMenu = resolve; });
+  editor.commands.setTextSelection(1);
+  await hidden;
+  await flushPromises();
+  editor.commands.insertContent(" more");
+  await flushPromises();
+  expect(canExecute.mock.calls.length).toBe(callsWhileVisible);
 });
 
 it("filters ASCII and accented suggestion items accurately", async () => {
-  const editor = new Editor({ extensions: [StarterKit], content: "<p></p>" });
+  const editor = createTestEditor({ extensions: [StarterKit], content: "<p></p>" });
   let onQueryChange: ((q: string) => void) | undefined;
   const TriggerMenuStub = defineComponent({
     props: { onQueryChange: Function },
@@ -143,7 +134,7 @@ it("filters ASCII and accented suggestion items accurately", async () => {
     props: { label: String },
     setup: stubProps => () => h("span", { "data-item": stubProps.label }),
   });
-  const wrapper = mount(EditorSuggestionMenu, {
+  const wrapper = mountTest(EditorSuggestionMenu, {
     global: {
       stubs: {
         TriggerMenu: TriggerMenuStub,
@@ -165,27 +156,22 @@ it("filters ASCII and accented suggestion items accurately", async () => {
       ],
     },
   });
-  try {
-    const search = new Intl.Collator(undefined, { sensitivity: "base", usage: "search" });
-    onQueryChange?.("image");
-    await flushPromises();
-    expect(wrapper.findAll("[data-item]").map(node => node.attributes("data-item"))).toEqual(search.compare("Image", "image") === 0 ? ["Image"] : []);
+  const search = new Intl.Collator(undefined, { sensitivity: "base", usage: "search" });
+  onQueryChange?.("image");
+  await flushPromises();
+  expect(wrapper.findAll("[data-item]").map(node => node.attributes("data-item"))).toEqual(search.compare("Image", "image") === 0 ? ["Image"] : []);
 
-    onQueryChange?.("cafe");
-    await flushPromises();
-    expect(wrapper.findAll("[data-item]").map(node => node.attributes("data-item"))).toEqual(["Café note"]);
+  onQueryChange?.("cafe");
+  await flushPromises();
+  expect(wrapper.findAll("[data-item]").map(node => node.attributes("data-item"))).toEqual(["Café note"]);
 
-    onQueryChange?.("codeblock");
-    await flushPromises();
-    expect(wrapper.findAll("[data-item]").map(node => node.attributes("data-item"))).toEqual(["Code block"]);
-  } finally {
-    wrapper.unmount();
-    editor.destroy();
-  }
+  onQueryChange?.("codeblock");
+  await flushPromises();
+  expect(wrapper.findAll("[data-item]").map(node => node.attributes("data-item"))).toEqual(["Code block"]);
 });
 
 it("skips drag handle node serialization on hover unless a hover listener is bound", async () => {
-  const editor = new Editor({ extensions: [StarterKit], content: "<p>First block</p>" });
+  const editor = createTestEditor({ extensions: [StarterKit], content: "<p>First block</p>" });
   let triggerNodeChange: ((payload: { pos: number }) => void) | undefined;
   const HandleStub = defineComponent({
     props: { onNodeChange: Function },
@@ -195,36 +181,29 @@ it("skips drag handle node serialization on hover unless a hover listener is bou
     },
   });
   const nodeAtSpy = vi.spyOn(editor.state.doc, "nodeAt");
-  const withoutHover = mount(EditorDragHandle, {
+  const withoutHover = mountTest(EditorDragHandle, {
     global: { stubs: { DragHandleVue: HandleStub } },
     props: { editor },
   });
-  try {
-    expect(triggerNodeChange).toBeTypeOf("function");
-    triggerNodeChange!({ pos: 0 });
-    expect(nodeAtSpy).not.toHaveBeenCalled();
-  } finally {
-    withoutHover.unmount();
-  }
+  expect(triggerNodeChange).toBeTypeOf("function");
+  triggerNodeChange!({ pos: 0 });
+  expect(nodeAtSpy).not.toHaveBeenCalled();
+  withoutHover.unmount();
 
   triggerNodeChange = undefined;
   const onHover = vi.fn();
-  const withHover = mount(EditorDragHandle, {
+  mountTest(EditorDragHandle, {
     global: { stubs: { DragHandleVue: HandleStub } },
     props: { editor, onHover },
   });
-  try {
-    expect(triggerNodeChange).toBeTypeOf("function");
-    triggerNodeChange!({ pos: 0 });
-    expect(nodeAtSpy).toHaveBeenCalledWith(0);
-    expect(onHover).toHaveBeenCalledWith(expect.objectContaining({ pos: 0 }));
-  } finally {
-    withHover.unmount();
-    editor.destroy();
-  }
+  expect(triggerNodeChange).toBeTypeOf("function");
+  triggerNodeChange!({ pos: 0 });
+  expect(nodeAtSpy).toHaveBeenCalledWith(0);
+  expect(onHover).toHaveBeenCalledWith(expect.objectContaining({ pos: 0 }));
 });
 
 it.each(["direct", "ref"])("calls %s upload and accept callbacks only with a selected file", async (mode) => {
+  useBodyCleanup();
   const markdown = ref("Hello\n");
   const upload = vi.fn(async (file: File) => `/f/${file.name}`);
   const accept = vi.fn((file: File) => file.type.startsWith("image/"));
@@ -237,48 +216,39 @@ it.each(["direct", "ref"])("calls %s upload and accept callbacks only with a sel
       return () => [h(EditorContent, { editor: editor.value }), h(SuggestionMenu, { editor: editor.value, items: menuItems.value })];
     },
   });
-  const wrapper = mount(Host, { attachTo: document.body });
-  try {
-    await vi.waitFor(() => expect(wrapper.findComponent(SuggestionMenu).props("editor")).toBeInstanceOf(Editor));
-    expect(accept).not.toHaveBeenCalled();
-    expect(upload).not.toHaveBeenCalled();
-    pickFile(png);
-    const editor = wrapper.findComponent(SuggestionMenu).props("editor");
-    if (!(editor instanceof Editor)) throw new Error("Missing editor");
-    seen.handlers!.value.image!.execute(editor).run();
-    await vi.waitFor(() => expect(markdown.value).toContain("![shot.png](/f/shot.png)"));
-    expect(accept).toHaveBeenCalledWith(png);
-    expect(upload).toHaveBeenCalledWith(png, expect.any(Function));
-  } finally {
-    wrapper.unmount();
-  }
+  const wrapper = mountTest(Host, { attachTo: document.body });
+  await vi.waitFor(() => expect(wrapper.findComponent(SuggestionMenu).props("editor")).toBeInstanceOf(Editor));
+  expect(accept).not.toHaveBeenCalled();
+  expect(upload).not.toHaveBeenCalled();
+  pickFile(png);
+  const editor = wrapper.findComponent(SuggestionMenu).props("editor");
+  if (!(editor instanceof Editor)) throw new Error("Missing editor");
+  seen.handlers!.value.image!.execute(editor).run();
+  await vi.waitFor(() => expect(markdown.value).toContain("![shot.png](/f/shot.png)"));
+  expect(accept).toHaveBeenCalledWith(png);
+  expect(upload).toHaveBeenCalledWith(png, expect.any(Function));
 });
 
 describe("MarkdownEditor", () => {
   it.each(["owned", "external"])("keeps the initial %s editor when the prop changes or clears", async (mode) => {
-    const external = new Editor({ extensions: [StarterKit], content: "<p>Shared document</p>" });
-    const replacement = new Editor({ extensions: [StarterKit], content: "<p>Another document</p>" });
+    useBodyCleanup();
+    const external = createTestEditor({ extensions: [StarterKit], content: "<p>Shared document</p>" });
+    const replacement = createTestEditor({ extensions: [StarterKit], content: "<p>Another document</p>" });
     const editor = shallowRef<Editor | undefined>(mode === "external" ? external : undefined);
     const Host = defineComponent({ setup: () => () => h(MarkdownEditor, { modelValue: "Hello\n", editor: editor.value }) });
-    const wrapper = mount(Host, { attachTo: document.body, global });
+    const wrapper = mountTest(Host, { attachTo: document.body, global });
     await vi.waitFor(() => expect(wrapper.find(".ProseMirror").exists()).toBe(true));
     await flushPromises();
     const initial = wrapper.findComponent(SuggestionMenu).props("editor");
-    try {
-      expect(wrapper.find(".ProseMirror").element.closest(".vh-typeset")).not.toBeNull();
-      expect(wrapper.find(".ProseMirror").text()).toBe(mode === "external" ? "Shared document" : "Hello");
-      editor.value = replacement;
-      await flushPromises();
-      expect(wrapper.findComponent(SuggestionMenu).props("editor") === initial).toBe(true);
-      editor.value = undefined;
-      await flushPromises();
-      expect(wrapper.findComponent(SuggestionMenu).props("editor") === initial).toBe(true);
-      expect(wrapper.find(".ProseMirror").text()).toBe(mode === "external" ? "Shared document" : "Hello");
-    } finally {
-      wrapper.unmount();
-      external.destroy();
-      replacement.destroy();
-    }
+    expect(wrapper.find(".ProseMirror").element.closest(".vh-typeset")).not.toBeNull();
+    expect(wrapper.find(".ProseMirror").text()).toBe(mode === "external" ? "Shared document" : "Hello");
+    editor.value = replacement;
+    await flushPromises();
+    expect(wrapper.findComponent(SuggestionMenu).props("editor") === initial).toBe(true);
+    editor.value = undefined;
+    await flushPromises();
+    expect(wrapper.findComponent(SuggestionMenu).props("editor") === initial).toBe(true);
+    expect(wrapper.find(".ProseMirror").text()).toBe(mode === "external" ? "Shared document" : "Hello");
   });
 
   it("edits the bound Markdown without an upload, and offers no Image item", async () => {
@@ -286,7 +256,6 @@ describe("MarkdownEditor", () => {
     expect(wrapper.find(".ProseMirror").text()).toBe("Hello");
     expect(seen.items?.map((item) => item.kind)).not.toContain("image");
     expect(seen.handlers?.value.image?.isDisabled?.()).toBe(true);
-    wrapper.unmount();
   });
 
   it("turns on paste, drop, and the Image item with an upload", async () => {
@@ -300,8 +269,6 @@ describe("MarkdownEditor", () => {
     seen.handlers!.value.image!.execute(editor).run();
     await vi.waitFor(() => expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual(["![shot.png](/f/shot.png)Hello\n"]));
     expect(upload).toHaveBeenCalledWith(png, expect.any(Function));
-    vi.restoreAllMocks();
-    wrapper.unmount();
   });
 
   it("emits error with the error and the file when an upload fails", async () => {
@@ -311,15 +278,12 @@ describe("MarkdownEditor", () => {
     const editor = (wrapper.find(".ProseMirror").element as HTMLElement & { editor: Editor }).editor;
     seen.handlers!.value.image!.execute(editor).run();
     await vi.waitFor(() => expect(wrapper.emitted("error")).toEqual([[{ error: failure, file: png }]]));
-    vi.restoreAllMocks();
-    wrapper.unmount();
   });
 
   it("starts from defaultValue without v-model", async () => {
     const wrapper = await mounted({ defaultValue: "Draft\n" }, false);
     expect(wrapper.find(".ProseMirror").text()).toBe("Draft");
     expect(wrapper.find("[data-slot=markdown-editor]").exists()).toBe(true);
-    wrapper.unmount();
   });
 });
 
@@ -342,7 +306,7 @@ describe("blobUpload", () => {
         for (const listener of this.load) listener();
       }
     }
-    vi.stubGlobal("XMLHttpRequest", FakeXhr);
+    stubGlobalValue("XMLHttpRequest", FakeXhr);
   }
   const stored = { metadata: {}, pathname: "shot.png", uploadedAt: "2026-11-05T00:00:00.000Z" };
   const file = new File(["x"], "shot.png", { type: "image/png" });

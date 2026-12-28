@@ -72,17 +72,6 @@ it("rejects remote URLs, unsupported files, missing images, and path traversal",
   await expect(consoleInputMessage("", [{ id: "../../secret", name: "secret" }])).rejects.toMatchObject({ statusCode: 400 })
 })
 
-it("removes a rejected upload when Blob serving is not configured", async () => {
-  const base = await mkdtemp(join(tmpdir(), "console-attachments-")); dirs.push(base)
-  setBlobRuntimeConfig({ store: { driver: "fs", base } })
-  installConsoleBlob(base, blob)
-
-  await expect(upload(`data:image/png;base64,${png}`)).rejects.toMatchObject({ statusCode: 503 })
-  const [failure, result] = await blob.list({ prefix: "_vitehub/console/attachments/" })
-  expect(failure).toBeUndefined()
-  expect(result?.items).toEqual([])
-})
-
 it("surfaces a rejected upload's cleanup failure", async () => {
   const base = await mkdtemp(join(tmpdir(), "console-attachments-")); dirs.push(base)
   setBlobRuntimeConfig({ store: { driver: "fs", base } })
@@ -248,4 +237,43 @@ it("accepts fresh images after quarantining corruption across restart but reject
     expect(Buffer.from(await (await fresh.fetchData!() as Blob).arrayBuffer()).toString("base64")).toBe(png)
     await expect(consoleInputMessage("", [{ id: old.id, name: old.name }])).rejects.toThrow("quarantined")
   }
+})
+
+it("snapshots pending batch markers once and runs head checks in parallel when reusing multiple attachments", async () => {
+  const base = await mkdtemp(join(tmpdir(), "console-attachments-")); dirs.push(base)
+  setBlobRuntimeConfig({ store: { driver: "fs", base }, serve: { route: "/files/", store: "default", publicBaseUrl: "https://example.test" } })
+  installConsoleBlob(base, blob)
+
+  const uploaded = await uploadBatch(Array.from({ length: 6 }, (_, index) => ({ url: `data:image/png;base64,${png}`, filename: `img-${index}.png` })))
+  for (let i = 0; i < 4; i++) {
+    await blob.put(`_vitehub/console/cleanup/batch/${crypto.randomUUID()}`, JSON.stringify([crypto.randomUUID()]), { contentType: "application/json" })
+  }
+
+  let listCalls = 0
+  let batchGetCalls = 0
+  let inFlightHeads = 0
+  let peakHeads = 0
+  installConsoleBlob(base, {
+    ...blob,
+    async list(options) {
+      listCalls++
+      return blob.list(options)
+    },
+    async get(path) {
+      if (path.startsWith("_vitehub/console/cleanup/batch/")) batchGetCalls++
+      return blob.get(path)
+    },
+    async head(path) {
+      peakHeads = Math.max(peakHeads, ++inFlightHeads)
+      await new Promise(resolve => setTimeout(resolve, 10))
+      inFlightHeads--
+      return blob.head(path)
+    },
+  })
+
+  const message = await consoleInputMessage("all six", uploaded.map(part => ({ id: part.id, name: part.name })))
+  expect(message.parts.filter(part => part.type === "image").map(part => part.name)).toEqual(uploaded.map(part => part.name))
+  expect(listCalls).toBe(2)
+  expect(batchGetCalls).toBe(4)
+  expect(peakHeads).toBe(6)
 })

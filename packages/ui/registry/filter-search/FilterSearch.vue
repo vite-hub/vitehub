@@ -4,7 +4,8 @@ import "./filter-search.css";
 import { LoaderCircle, X } from "@lucide/vue";
 import { ChoicesInput, ChoicesInputClear, ChoicesInputError, ChoicesInputField, ChoicesInputStatus } from "../../src/headless/choices-input.ts";
 import { computed, useSlots, useTemplateRef } from "vue";
-import type { FilterSearchProps, FilterSearchSlots } from "./types.ts";
+import type { FilterSearchProps } from "./props.ts";
+import type { FilterSearchSlots } from "./types.ts";
 
 const { choices, label = "Search", clearLabel = "Clear", placeholder, size = "md" } = defineProps<FilterSearchProps>();
 defineSlots<FilterSearchSlots>();

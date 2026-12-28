@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -9,12 +8,10 @@ import { isNonRetryableQueueError } from "../../queue/src/internal/delivery-erro
 
 import { discoverAgentChannelEnv } from "../src/channel-env-discovery.ts"
 import { warnChatSendPrerequisites } from "../src/vite.ts"
-
-const roots: string[] = []
+import { tempDir } from "./support/temp.ts"
 
 async function app(files: Record<string, string>) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-send-prerequisites-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-send-prerequisites-")
   for (const [path, source] of Object.entries(files)) {
     await mkdir(dirname(join(root, path)), { recursive: true })
     await writeFile(join(root, path), source)
@@ -30,7 +27,6 @@ export default defineChannel({ adapter: discord(), on: { mention: () => {} } })
 afterEach(async () => {
   vi.doUnmock("@vite-hub/kv")
   vi.resetModules()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 describe("Discord Channel send prerequisites", () => {

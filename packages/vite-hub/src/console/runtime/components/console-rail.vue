@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useShortcut } from "@ui-sdk/vue/shortcuts";
 import { SidebarFooter } from "@vite-hub/ui";
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import type { ConsoleNavigation } from "../client/sections";
@@ -15,9 +15,9 @@ import { isConsoleSignInRequired, requestConsoleOperation } from "../client/requ
 import { consoleNavigationError, loadConsoleNavigation, resolveConsoleSectionDetails, subscribeConsoleNavigation } from "../client/sections";
 import { openConsoleAddPrimitive } from "../client/add-primitive";
 import { consoleSiteAccessProject } from "../client/site-access";
-import { closeConsoleSidebarDrawer, consoleAddPrimitiveOpen, consoleSidebarLabels, openConsoleSearch } from "../client/sidebar";
+import { closeConsoleSidebarDrawer, consoleAddPrimitiveOpen, consoleSidebarDrawer, consoleSidebarLabels, consoleSidebarOpen, openConsoleSearch } from "../client/sidebar";
 import { decodeAgentRouteParam, resolveConsoleRouteName } from "../console-route";
-import { consoleGoToKey, consoleOverviewShortcut, consoleSectionGroupLabels, consoleSectionPageRouteName, consoleSectionShortcut, groupConsoleSections, resolveConsoleSectionGroup } from "../sections";
+import { consoleGoToKey, consoleOverviewShortcut, consoleSectionGroupLabels, consoleSectionShortcut, groupConsoleSections, resolveConsoleSectionGroup } from "../sections";
 import ConsoleProjectSwitcher from "./console-project-switcher.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
 import ConsoleSidebar from "./console-sidebar.vue";
@@ -55,31 +55,19 @@ const setup = computed(() => sections.value.find(section => section.id === "setu
 const groups = computed(() => {
   const standard = [];
   const apps = [];
-  const groups = [];
   for (const section of sections.value) {
     if (section.id === "setup") continue;
-    const details = navigation.value?.contributions[section.id];
     const current = section.id === props.active;
-    if (details?.view.kind !== "console-app") standard.push({ ...section, current });
-    else if (!details.pages) apps.push({ ...section, current });
-    else groups.push({
-      key: `app-${section.id}`,
-      label: section.label,
-      items: details.pages.map(page => ({
-        ...section,
-        label: page.label,
-        icon: page.icon,
-        current: current && (page.index ? !route.meta.consolePage : route.meta.consolePage === page.id),
-        routeName: page.index ? section.routeName : consoleSectionPageRouteName(section.id, page.id),
-      })),
-    });
+    if (navigation.value?.contributions[section.id]?.view.kind === "console-app") apps.push({ ...section, current });
+    else standard.push({ ...section, current });
   }
-  if (apps.length) groups.push({ key: "apps", label: "Apps", items: apps });
-  for (const items of groupConsoleSections(standard)) {
-    const key = resolveConsoleSectionGroup(items[0]!.id);
-    groups.push({ key, label: consoleSectionGroupLabels[key], items });
-  }
-  return groups;
+  return [
+    ...(apps.length ? [{ key: "apps", label: "Apps", items: apps }] : []),
+    ...groupConsoleSections(standard).map((items) => {
+      const key = resolveConsoleSectionGroup(items[0]!.id);
+      return { key, label: consoleSectionGroupLabels[key], items };
+    }),
+  ];
 });
 
 const settingsOpen = computed(() => route.name === resolveConsoleRouteName(route.name, "vitehub-console-app-settings"));
@@ -87,7 +75,9 @@ const settingsOpen = computed(() => route.name === resolveConsoleRouteName(route
 async function open(routeName: string): Promise<void> {
   const name = resolveConsoleRouteName(route.name, routeName);
   const agent = decodeAgentRouteParam(route.params.agent);
+  const drawer = consoleSidebarDrawer.value && consoleSidebarOpen.value;
   closeConsoleSidebarDrawer();
+  if (drawer) void nextTick(() => document.getElementById("vitehub-console-content")?.focus());
   await router.push({
     name,
     ...(name === resolveConsoleRouteName(route.name, "vitehub-console-usage") && agent ? { query: { returnAgent: agent } } : {}),
@@ -222,7 +212,7 @@ onBeforeUnmount(() => {
         badge-label="open"
         @click="open(section.routeName)"
       >
-        <template #icon><ConsoleSectionIcon :icon="section.icon" /></template>
+        <template #icon><ConsoleSectionIcon :icon="section.icon" :letter="section.letter" /></template>
       </ConsoleSidebarItem>
     </div>
 

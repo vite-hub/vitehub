@@ -111,13 +111,17 @@ it("shows the deployed commit subject in the deployment widget", async () => {
       commit: { branch: "main", sha: "1234567890abcdef", message: subject },
     },
   }
-  mocks.requestConsole.mockResolvedValue({ sections: ["kv"] })
+  mocks.requestConsole.mockResolvedValue({
+    sections: ["kv", "shop"],
+    contributions: [{ id: "shop", label: "Shop", icon: "i-lucide-panels-top-left", description: "Shop", view: { kind: "console-app", notice: "" } }],
+  })
   const { app, root } = mount(ConsoleHome, {
     agentsBase: "/agents", definitionsBase: "/definitions", kvBase: "/kv", searchBase: "/search", sectionsBase: "/build/sections",
   })
   try {
     await vi.waitFor(() => expect(root.querySelector("[aria-label=Primitives]")).not.toBeNull())
     expect(root.querySelector("main h1")?.textContent).toBe("Demo")
+    expect([...root.querySelectorAll("[aria-label=Primitives] .vh-section-letter")].map(letter => letter.textContent)).toEqual(["S"])
     expect(root.querySelector(".vitehub-page-header")).toBeNull()
     expect(root.querySelector('[aria-labelledby="console-home-deployment"]')?.textContent).toContain(subject)
     expect(root.querySelector(".vitehub-overview__kpis")?.textContent).not.toContain(subject)

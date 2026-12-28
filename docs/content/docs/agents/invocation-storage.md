@@ -384,6 +384,22 @@ await invocations.prune() // applies the store's maxAge, maxRecords, and maxSize
 
 The SQLite, D1, Postgres, and memory stores support both operations. Custom stores need `store.delete()` and `store.prune()`. Your app owns retention of files that a Capability (a tool or behavior add-on) writes to Blob storage, because they are not keyed by the journal record.
 
+## Delete the records of a user
+
+When a user deletes the account with Auth [`deleteAccount`](/docs/auth/configure#let-users-delete-their-account), ViteHub deletes the Invocation records of that user. It does this in the app-wide journal and in the journal of each Agent. You can also call it yourself:
+
+```ts fragment
+const ids = await invocations.deleteUser(userId)
+```
+
+- A record belongs to a user through `authUserId`. The journal sets it when the Invoker is an `authUser`, or when `invoker.meta.authUserId` names the user. Other Invokers, such as a chat platform user or a tenant, own no record here.
+- `deleteUser()` deletes pending and running records too, with their claims and step logs. Agent signals cancellation in this process immediately and in another process at the next claim renewal. A custom `run` Driver must honor `input.abortSignal` to stop. A late result does not restore the record.
+- A turn that still waits in a hosted Workflow has no `authUserId` yet. `deleteUser()` does not find it, and the turn runs later and keeps its record. After it finishes, call `deleteUser()` again.
+- Records written before ViteHub stored `authUserId` have no owner, so `deleteUser()` cannot find them. Delete them with `prune()`.
+- A custom store needs `store.deleteUser(userId)`, which returns the deleted IDs. Without it, `deleteUser()` fails with `AGENT_R0932`, and Auth keeps the account.
+- The app owns the stores of the [memory Capability](/docs/agents/capabilities/memory). Delete their entries in the Auth `beforeDelete` callback.
+- Chat transcripts are keyed by the chat platform user, not by the Auth user, so they stay.
+
 ## Rerun a recorded prompt
 
 To run a finished Invocation again, read its recorded prompt:
@@ -639,7 +655,7 @@ vitehub agent invocations compact --database /data/agent-invocations.sqlite --js
 
 - Only a local SQLite file works. A remote libSQL URL or in-memory database fails with `AGENT_INVOCATIONS_COMPACT_FILE_REQUIRED`.
 - `VACUUM` writes a copy of the live data to the SQLite temporary directory, then a journal or WAL of about the same size next to the database. Compact refuses when a volume lacks 1.1 times the live data per file, plus the current WAL, counting both files on a shared volume. Set `SQLITE_TMPDIR` to put the copy elsewhere.
-- `VACUUM` holds the write lock until done, so server writes wait. Stop the server or run it when quiet. If another process holds the lock over 5 seconds, compact fails without changes.
+- `VACUUM` holds the write lock until done, so server writes wait up to 5 seconds and then fail. Stop the server or run it when quiet. If another process holds the lock over 5 seconds, compact fails without changes.
 
 `--database` reads another SQLite journal file in the same way, for example inside a running container:
 
@@ -730,8 +746,8 @@ Know these limits before you set `stepLog`:
 - **Stores.** The memory, libSQL, D1, and Database stores keep steps. With a custom store that has no `putStep()` and `getSteps()`, `defineAgentInvocations()` throws `AGENT_INVOCATION_STEP_LOG_UNSUPPORTED`.
 - **Only a `running` record continues.** When the record already ended, for example because the recovery run closed it, the retry does not start the Driver.
 - **An interrupted call can still be in progress.** An expired claim does not prove that the stopped attempt is dead. The store rejects its later steps, so it stops when its next model call returns. But a tool call that it already started can finish after the retry reported it as interrupted.
-- **An unconfirmed step stops the turn.** A model response, or the start of a `'never'` tool call, that the store does not confirm fails the turn with `AGENT_INVOCATION_STORE_UNCONFIRMED`, for each value of `enforcement`. A step that was not recorded could run a second time. When the store does not confirm the first step, the turn logs one warning and runs without a step log.
-- **Large steps.** A step of more than 1,048,576 characters is not stored. The turn continues without a step log, and a retry fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`.
+- **An unconfirmed step stops the turn.** A model response, or the start of a `'never'` tool call, that the store does not confirm fails the turn with `AGENT_INVOCATION_STORE_UNCONFIRMED`, for each value of `enforcement`. A step that was not recorded could run a second time. When the store did not open or refuses the first step, the turn logs one warning and runs without a step log. If the first write times out after `storeTimeoutMs` or the store loses the connection before it confirms the write, the turn fails before the model runs. The store could still have saved the step.
+- **Large steps.** A step of more than 1,048,576 UTF-8 bytes is not stored. The turn continues without a step log, and a retry fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`.
 - **After the last step.** A retry of an attempt that stopped after its last model step ends the turn from the log. It calls no model and runs no tool, and the record ends `completed` with the recorded text, tool results, and usage. The log holds only the loop. The work after the loop runs in the retry also when the stopped attempt did it, such as a correction call for a structured output, the `workspaceFallback` answer, a Channel delivery, and the `agent:finish` hook.
 - **Approval.** An interrupted `'safe'` call that needs approval asks for approval again.
 - **A changed Agent.** The first step of the log holds a fingerprint of the model and of the name and input schema of each tool. When a deploy between the two attempts changes one of them, the retry does not continue and fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`, because a recorded tool call can be invalid for the new tools. The result is the same when the tool list is different in each attempt, for example when an MCP server adds a tool. The fingerprint does not cover the instructions, the description or the code of a tool, or the `execution` settings of the Driver. After a change of these, the turn continues with the recorded steps and the new definition. A log that an earlier ViteHub version wrote has no fingerprint, and its retry continues too.
@@ -813,7 +829,7 @@ const record = await invocations.appendObservation(invocationId, {
 
 The observation ID is required, at most 512 characters, and stored once per Invocation, so retries are idempotent. The store assigns the sequence atomically. The append keeps the status and lease, applies the content policy, and returns the stored record, or `undefined` for a missing Invocation. A failed write or full capacity throws. If `redact` drops or fails, it returns the existing record without appending. Confirm your observation ID in the returned record.
 
-Appends use the limits saved with the record, also after a restart. If count, byte, or row capacity would drop evidence, the append rejects without changes. Accepted appends survive later trace pressure until retention removes the Invocation. Retry an unknown result with the same ID. Custom stores must implement `appendObservation` on `AgentInvocationStoreUpdateInput`, or fail explicitly.
+Appends use the limits saved with the record, also after a restart. If count, byte, or row capacity would drop evidence, the append rejects without changes. Accepted appends survive later trace pressure until retention removes the Invocation. Retry an unknown result with the same ID. Custom stores must implement `appendObservation` on `AgentInvocationStoreUpdateInput`, or fail explicitly. Trace ingest sends all observations of a trace as `appendObservations` in one update. `applyAgentInvocationStoreUpdate()` applies them in order and stops at the first one that does not fit. A store that ignores the field still works: ingest appends each observation missing from the returned record with `appendObservation`.
 
 ## Cancel an invocation
 

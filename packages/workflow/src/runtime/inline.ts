@@ -1,16 +1,16 @@
 import { resolveWaitUntil } from "@vite-hub/internal/runtime/cloudflare-env"
 import { inlineWorkflowCapabilities } from "../capabilities.ts"
-import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/internal/response"
+import { tryDeserializeResponse } from "@vite-hub/runtime/internal/response"
 
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 
 import { getWorkflowDevRecorder } from "./dev-recorder.ts"
-import { resolveDispatchObserver, toWorkflowRunSummary } from "./driver.ts"
+import { resolveDispatchObserver } from "./driver.ts"
 import { runSerializedWorkflowHandler, runWithWorkflowRetries, waitInMemory } from "./execute.ts"
 import { emitWorkflowFailed } from "./run-failed.ts"
 import { toWorkflowRunError } from "./run-error.ts"
 
-import type { WorkflowDefinition, WorkflowDriver, WorkflowEvent, WorkflowProviderStep, WorkflowRun, WorkflowRunList, WorkflowRunStatus } from "../types.ts"
+import type { WorkflowDefinition, WorkflowDriver, WorkflowEvent, WorkflowProviderStep, WorkflowRun, WorkflowRunList, WorkflowRunStatus, WorkflowRunSummary } from "../types.ts"
 import type { WorkflowDriverListOptions, WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeDriver } from "./driver.ts"
 
 const finishedRunLimit = 1024
@@ -48,9 +48,10 @@ interface InlineRun {
 
 const runs = new Map<string, InlineRun>()
 let nextOrder = 0
+let endedCount = 0
 
 function runKey(name: string, id: string): string {
-  return JSON.stringify([name, id])
+  return `${name.length}:${name}:${id}`
 }
 
 function pruneRuns(): void {
@@ -67,6 +68,18 @@ function pruneRuns(): void {
     runs.delete(key)
     ended--
   }
+  endedCount = ended
+}
+
+function markEnded(run: InlineRun): void {
+  const wasEnded = run.expiresAt !== undefined
+  run.completedAt = new Date()
+  run.expiresAt = Date.now() + finishedRunTtl
+  run.waiters = []
+  if (!wasEnded) {
+    endedCount++
+    if (endedCount > finishedRunLimit) pruneRuns()
+  }
 }
 
 /** @internal Forgets every inline run and stops the ones that run. Tests call it between cases. */
@@ -76,11 +89,19 @@ export function resetInlineWorkflowRuns(): void {
     run.controller.abort(new Error("The Workflow runtime was reset."))
   }
   runs.clear()
+  endedCount = 0
 }
 
 function findRun(name: string, id: string): InlineRun | undefined {
-  pruneRuns()
-  return runs.get(runKey(name, id))
+  const key = runKey(name, id)
+  const run = runs.get(key)
+  if (!run) return undefined
+  if (run.expiresAt !== undefined && run.expiresAt <= Date.now()) {
+    runs.delete(key)
+    endedCount--
+    return undefined
+  }
+  return run
 }
 
 function listRuns(driver: WorkflowDriver, name: string, { cursor, limit, status }: WorkflowDriverListOptions): WorkflowRunList {
@@ -89,34 +110,42 @@ function listRuns(driver: WorkflowDriver, name: string, { cursor, limit, status 
   if (Number.isNaN(before)) throw workflowErrorDiagnostics.WORKFLOW_LIST_OPTIONS_INVALID({ option: "cursor", value: JSON.stringify(cursor) })
   const matches = [...runs.values()]
     .filter(run => run.name === name && run.order < before)
-    .map(run => ({ order: run.order, run: toRun(run, driver) }))
-    .filter(({ run }) => status === undefined || run.status === status)
+    .filter(run => status === undefined || runStatus(run) === status)
     .sort((left, right) => right.order - left.order)
   const page = matches.slice(0, limit)
   return {
     cursor: matches.length > limit ? String(page.at(-1)!.order) : null,
-    items: page.map(({ run }) => toWorkflowRunSummary(run)),
+    items: page.map(run => toSummary(run, driver)),
   }
 }
 
 function toResult(value: unknown): unknown {
-  return isSerializedResponse(value) ? deserializeResponse(value) : value
+  return tryDeserializeResponse(value) ?? value
 }
 
-function toRun(run: InlineRun, driver: WorkflowDriver): WorkflowRun {
-  const status = run.paused && !finished.has(run.status) ? "paused" : run.status
+function runStatus(run: InlineRun): WorkflowRunStatus {
+  return run.paused && !finished.has(run.status) ? "paused" : run.status
+}
+
+function toSummary(run: InlineRun, driver: WorkflowDriver): WorkflowRunSummary {
   return {
     ...(run.completedAt ? { completedAt: run.completedAt } : {}),
     createdAt: run.createdAt,
-    ...(run.status === "failed" ? { error: toWorkflowRunError(run.error) } : {}),
     driver,
     id: run.id,
-    metadata: { mode: "inline" },
     name: run.name,
+    ...(run.startedAt ? { startedAt: run.startedAt } : {}),
+    status: runStatus(run),
+  }
+}
+
+function toRun(run: InlineRun, driver: WorkflowDriver): WorkflowRun {
+  return {
+    ...toSummary(run, driver),
+    ...(run.status === "failed" ? { error: toWorkflowRunError(run.error) } : {}),
+    metadata: { mode: "inline" },
     payload: run.payload,
     ...(run.status === "completed" ? { result: toResult(run.result) } : {}),
-    ...(run.startedAt ? { startedAt: run.startedAt } : {}),
-    status,
   }
 }
 
@@ -260,9 +289,7 @@ function execute(run: InlineRun, driver: WorkflowDriver): void {
     await emitWorkflowFailed(run.name, run.id, error, run.definition)
   }).finally(() => {
     if (!live()) return
-    run.completedAt = new Date()
-    run.expiresAt = Date.now() + finishedRunTtl
-    run.waiters = []
+    markEnded(run)
   })
   resolveWaitUntil(run.runtimeEvent)?.(promise)
 }
@@ -354,9 +381,7 @@ export function createInlineWorkflowDriver(driverName: WorkflowDriver): Workflow
       run.paused = false
       wake(run)
       run.status = "cancelled"
-      run.completedAt = new Date()
-      run.expiresAt = Date.now() + finishedRunTtl
-      run.waiters = []
+      markEnded(run)
       return toRun(run, driverName)
     },
     async pause(target) {
@@ -381,6 +406,7 @@ export function createInlineWorkflowDriver(driverName: WorkflowDriver): Workflow
       run.waiters = []
       run.createdAt = new Date()
       run.order = nextOrder++
+      if (run.expiresAt !== undefined) endedCount--
       for (const key of ["completedAt", "error", "expiresAt", "result", "startAt", "startedAt"] as const) delete run[key]
       run.status = "queued"
       execute(run, driverName)

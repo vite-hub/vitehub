@@ -258,6 +258,7 @@ function name(app: ConsoleAccountProject): string {
         class="py-16"
         icon="i-lucide-search"
         title="No matching apps"
+        data-export-omit
         :description="`No app name or address contains “${filter.trim()}”.`"
         :actions="[{ label: 'Clear filter', color: 'neutral', variant: 'outline', onClick: () => { filter = ''; } }]"
        />

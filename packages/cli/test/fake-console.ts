@@ -7,8 +7,10 @@ import { fakeKeys } from "./fake-console/keys.ts"
 import { fakeMembers } from "./fake-console/members.ts"
 import { fakeProjectsRoutes } from "./fake-console/projects-routes.ts"
 import { fakeTeams } from "./fake-console/teams.ts"
+import { createProject, runOperationCommand } from "./setup-helpers.ts"
 
 import type { FakeConsoleOptions } from "./fake-console/context.ts"
+import type { SetupRunOptions } from "./setup-helpers.ts"
 
 export type { FakeApp } from "./fake-console/context.ts"
 
@@ -49,4 +51,12 @@ export function fakeConsole(options: FakeConsoleOptions = {}) {
     return handler ? handler({ body, options, origin: url.origin, role, team: { id: chosen.id, name: chosen.name } }) : failure(404, "CONSOLE_OPERATION_UNKNOWN", `There is no operation ${name}.`)
   }) as typeof globalThis.fetch
   return { apps: groups.apps.state.apps, fetch, requests, state: Object.fromEntries(Object.entries(groups).map(([name, group]) => [name, group.state])) as { [Name in keyof typeof groups]: (typeof groups)[Name]["state"] } }
+}
+
+export async function consoleSession(options: FakeConsoleOptions = {}) {
+  const home = await createProject()
+  const console = fakeConsole(options)
+  const run = <T = Record<string, unknown>>(args: string[], extraEnv?: NodeJS.ProcessEnv, runOptions?: SetupRunOptions) =>
+    runOperationCommand<T>(args, home, extraEnv ?? consoleEnv(home), { fetch: console.fetch, ...runOptions })
+  return { console, home, run }
 }

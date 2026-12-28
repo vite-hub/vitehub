@@ -36,7 +36,7 @@ import type { TraceRunView } from "@vite-hub/runtime"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 import { getRunMessages } from "./capability-runtime.ts"
 import { isWorkspaceAgentDefinition } from "./internal/agent-definition-options.ts"
-import { isProviderHarness } from "./internal/provider-profiles.ts"
+import { isProviderHarness, providerHarnessProfile } from "./internal/provider-profiles.ts"
 import { materializeAgentModel } from "./internal/agent-model.ts"
 import { loadAiSdk } from "./internal/ai-sdk-runtime.ts"
 
@@ -88,7 +88,7 @@ export interface AgentEvalVariant {
   name: string
   /**
    * The reasoning effort of the model. A model-backed Driver sends it as the AI SDK 7 `reasoning` call setting,
-   * and a Codex Driver as `reasoningEffort`. Other provider Drivers do not support it.
+   * and a Codex or Claude Code Driver as `reasoningEffort`. Other provider Drivers do not support it.
    * Remove native reasoning settings that take precedence over `reasoning`.
    */
   reasoningEffort?: CodexReasoningEffort
@@ -191,7 +191,7 @@ function applyVariantToExplicitDriver(
   if (!("model" in driver) && !provider) {
     throw agentDiagnostics.AGENT_R0404({ message: "[vitehub] Agent Evaluation variants with model, instructions, or reasoningEffort require a model-backed Agent Driver." })
   }
-  if (variant.reasoningEffort !== undefined && provider && driver.kind !== "codex") {
+  if (variant.reasoningEffort !== undefined && isProviderHarness(driver.kind) && !providerHarnessProfile(driver.kind).reasoningEfforts) {
     throw agentDiagnostics.AGENT_EVAL_VARIANT_REASONING_UNSUPPORTED({ driver: String(driver.kind), variant: variant.name })
   }
   if (variant.reasoningEffort !== undefined && !provider) {

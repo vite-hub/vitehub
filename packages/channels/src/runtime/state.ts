@@ -9,7 +9,7 @@ import { defineChannel, isChannelDefinition, validateChannelDefinition } from ".
 import { blueskyCapabilities, stripeCapabilities, webhookCapabilities } from "../capabilities.ts"
 import type { ChannelCapabilities } from "../capabilities.ts"
 import type { CreateChannelOptions } from "../client.ts"
-import type { AgentChannelLoader, ChannelClient, ChannelDefinition, ChannelDefinitionRegistry, ChannelDeliveryOptions, ChannelEventJob, ChannelFirehoseOptions, ChannelMessageHandle, ChannelMessageOutcome, ChannelPullOptions, KnownChannelAdapter } from "../types.ts"
+import type { AgentChannelLoader, ChannelClient, ChannelDefinition, ChannelDefinitionRegistry, ChannelDeliveryOptions, ChannelEventJob, ChannelFirehoseOptions, ChannelPullOptions, KnownChannelAdapter } from "../types.ts"
 import type { ChannelDefinitionClient, ChannelDefinitionName, ChannelRegistryDefinition } from "../registry-types.ts"
 import { channelErrors, channelsErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -68,13 +68,9 @@ function createRuntime(registry: ChannelDefinitionRegistry, agentChannel: AgentC
   return { registry, agentChannel, options, channels: new Map(), loaded: new Map() }
 }
 
-function isRuntimeConfiguration(value: unknown): value is RuntimeConfiguration {
-  return isPlainObject(value) && (value.override === undefined || isPlainObject(value.override))
-}
-
 function runtimeConfiguration(): RuntimeConfiguration {
   const value: unknown = Reflect.get(globalThis, runtimeKey)
-  if (isRuntimeConfiguration(value)) return value
+  if (isPlainObject(value) && (value.override === undefined || isPlainObject(value.override))) return value
   const configuration: RuntimeConfiguration = {}
   Reflect.set(globalThis, runtimeKey, configuration)
   return configuration
@@ -135,11 +131,6 @@ async function resolveDefinition(name: string, runtime: ChannelRuntime): Promise
   return definition
 }
 
-async function resolveChannel(name: string, runtime: ChannelRuntime): Promise<RuntimeClient> {
-  // SAFETY: A discovered Channel has one adapter; useChannel() types its message and send options from the registry.
-  return createChannel(name, await resolveDefinition(name, runtime), runtime.options) as RuntimeClient
-}
-
 /**
  * Runs the `on` handler of one event that `receive()` queued. The generated `vitehub-channels` Queue calls it. It
  * throws when the handler throws or returns a failed `Result`, so the Queue retries the job.
@@ -152,7 +143,9 @@ function resolveCachedChannel(name: string): Promise<RuntimeClient> {
   const runtime = getRuntime()
   const existing = runtime.channels.get(name)
   if (existing) return existing
-  const pending = resolveChannel(name, runtime).then((channel) => {
+  const pending = resolveDefinition(name, runtime).then((definition) => {
+    // SAFETY: A discovered Channel has one adapter; useChannel() types its message and send options from the registry.
+    const channel = createChannel(name, definition, runtime.options) as RuntimeClient
     runtime.loaded.set(name, channel)
     return channel
   }, (cause: unknown) => {
@@ -208,15 +201,15 @@ export function useChannel(name: string): ChannelClient<unknown, unknown, unknow
     throw channelsErrorDiagnostics.CHANNELS_R0003({ message: "`useChannel()` requires a non-empty channel name." })
   }
 
-  const onMessage = async (id: string, options: unknown, run: (message: ChannelMessageHandle<unknown>) => Promise<ChannelMessageOutcome>): Promise<ChannelMessageOutcome> => {
-    let channel: ChannelClient<unknown, unknown, unknown, unknown>
+  const withChannel = async <TResult extends [unknown, unknown]>(run: (channel: RuntimeClient) => Promise<TResult> | TResult): Promise<TResult | [ReturnType<typeof channelErrors.CHANNEL_DEFINITION_FAILED>, undefined]> => {
+    let channel: RuntimeClient
     try {
       channel = await resolveCachedChannel(name)
     }
     catch (cause) {
       return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
     }
-    return await run(channel.message(id, options))
+    return await run(channel)
   }
 
   return {
@@ -229,61 +222,18 @@ export function useChannel(name: string): ChannelClient<unknown, unknown, unknow
       const runtime = getRuntime()
       return runtime.loaded.has(name) || peekCapabilities(name, runtime) !== undefined
     },
-    async loadCapabilities() {
-      try {
-        return [undefined, (await resolveCachedChannel(name)).capabilities]
-      }
-      catch (cause) {
-        return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
-      }
-    },
+    loadCapabilities: () => withChannel(channel => [undefined, channel.capabilities]),
     message(id: string, options?: unknown) {
       return {
         id,
-        update: async (message: unknown) => await onMessage(id, options, handle => handle.update(message)),
-        delete: async () => await onMessage(id, options, handle => handle.delete()),
-        react: async (emoji: string) => await onMessage(id, options, handle => handle.react(emoji)),
+        update: (message: unknown) => withChannel(channel => channel.message(id, options).update(message)),
+        delete: () => withChannel(channel => channel.message(id, options).delete()),
+        react: (emoji: string) => withChannel(channel => channel.message(id, options).react(emoji)),
       }
     },
-    async send(message: unknown, options?: ChannelDeliveryOptions) {
-      let channel: ChannelClient<unknown, unknown, unknown, unknown>
-      try {
-        channel = await resolveCachedChannel(name)
-      }
-      catch (cause) {
-        return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
-      }
-      return await channel.send(message, options)
-    },
-    async receive(event: unknown) {
-      let channel: ChannelClient<unknown, unknown, unknown, unknown>
-      try {
-        channel = await resolveCachedChannel(name)
-      }
-      catch (cause) {
-        return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
-      }
-      return await channel.receive(event)
-    },
-    async pull(options?: ChannelPullOptions) {
-      let channel: ChannelClient<unknown, unknown, unknown, unknown>
-      try {
-        channel = await resolveCachedChannel(name)
-      }
-      catch (cause) {
-        return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
-      }
-      return await channel.pull(options)
-    },
-    async firehose(options: ChannelFirehoseOptions) {
-      let channel: ChannelClient<unknown, unknown, unknown, unknown>
-      try {
-        channel = await resolveCachedChannel(name)
-      }
-      catch (cause) {
-        return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
-      }
-      return await channel.firehose(options)
-    },
+    send: (message: unknown, options?: ChannelDeliveryOptions) => withChannel(channel => channel.send(message, options)),
+    receive: (event: unknown) => withChannel(channel => channel.receive(event)),
+    pull: (options?: ChannelPullOptions) => withChannel(channel => channel.pull(options)),
+    firehose: (options: ChannelFirehoseOptions) => withChannel(channel => channel.firehose(options)),
   }
 }

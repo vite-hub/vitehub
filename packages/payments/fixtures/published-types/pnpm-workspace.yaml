@@ -1,0 +1,2 @@
+overrides:
+  "@vite-hub/payments": "file:./vite-hub-payments-0.0.1.tgz"

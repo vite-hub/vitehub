@@ -158,7 +158,7 @@ afterAll(async () => {
 beforeAll(async () => {
   await execFileAsync(process.execPath, [vp, "run", "--cache", "--filter", "vite-hub...", ...workspacePackages.flatMap(name => ["--filter", `@vite-hub/${name}...`]), "build"], {
     cwd: repoRoot,
-    env: process.env,
+    env: { ...process.env, NODE_ENV: "production" },
     maxBuffer: execMaxBuffer,
   })
 }, 240_000)

@@ -2,12 +2,13 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { defineComponent, h, Suspense } from "vue";
-import { mount, flushPromises } from "@vue/test-utils";
+import { flushPromises } from "@vue/test-utils";
 import { Markdown } from "../src/components/markdown.ts";
 import { Markdown as ComarkMarkdown } from "@comark/vue";
+import { mountTest } from "./support/dom.ts";
 
 async function render(value: string) {
-  const wrapper = mount(defineComponent({
+  const wrapper = mountTest(defineComponent({
     props: { value: String, streaming: Boolean },
     setup(props) { return () => h(Suspense, null, { default: () => h(Markdown, props) }); },
   }), { props: { value } });
@@ -20,7 +21,7 @@ describe("Markdown math", () => {
   it("registers caller plugins once alongside math", async () => {
     const topLevelPlugin = vi.fn();
     const secondPlugin = vi.fn();
-    const wrapper = mount(defineComponent({
+    const wrapper = mountTest(defineComponent({
       setup() {
         return () => h(Suspense, null, { default: () => h(Markdown, {
           value: "Plugin registration $x^2$",
@@ -36,12 +37,11 @@ describe("Markdown math", () => {
     expect(topLevelPlugin).toHaveBeenCalledTimes(1);
     expect(secondPlugin).toHaveBeenCalledTimes(1);
     expect(wrapper.findAllComponents(ComarkMarkdown).at(-1)!.props("options")).not.toHaveProperty("plugins");
-    wrapper.unmount();
   });
 
   it("replaces built-in plugins by name", async () => {
     const customTaskList = { name: "task-list", markdownItPlugins: [vi.fn()] };
-    const wrapper = mount(defineComponent({
+    const wrapper = mountTest(defineComponent({
       setup() {
         return () => h(Suspense, null, { default: () => h(Markdown, {
           value: "- [x] replaced",
@@ -52,7 +52,6 @@ describe("Markdown math", () => {
     await vi.waitFor(() => expect(wrapper.findAllComponents(ComarkMarkdown).at(-1)!.exists()).toBe(true));
     const plugins = wrapper.findAllComponents(ComarkMarkdown).at(-1)!.props("plugins") as Array<{ name: string }>;
     expect(plugins.filter(plugin => plugin.name === "task-list")).toEqual([customTaskList]);
-    wrapper.unmount();
   });
 
   it("renders dollar and backslash inline/display formulas", async () => {

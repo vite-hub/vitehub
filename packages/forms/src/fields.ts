@@ -45,10 +45,12 @@ interface ListField {
 }
 
 interface CollectedFields {
-  fields: FormField[]
-  lists: ListField[]
-  problems: FieldProblem[]
+  readonly fields: readonly FormField[]
+  readonly lists: readonly ListField[]
+  readonly problems: readonly FieldProblem[]
 }
+
+const collectedFieldsCache = new WeakMap<object, Readonly<CollectedFields>>()
 
 const formats = new Set(["email", "uri", "date", "date-time"])
 const longTextKeys = /^(message|details|description|text|body|comment|feedback|workflow|notes?)$/i
@@ -129,41 +131,43 @@ function fromJsonSchema(schema: unknown, recovered = false): CollectedFields {
   const properties = read(schema, "properties")
   const required = read(schema, "required")
   const names = Array.isArray(required) ? required : []
-  const collected: CollectedFields = { fields: [], lists: [], problems: [] }
+  const fields: FormField[] = []
+  const lists: ListField[] = []
+  const problems: FieldProblem[] = []
   for (const [name, property] of Object.entries(properties && typeof properties === "object" ? properties : {})) {
     if (!property || typeof property !== "object") continue
     if (recovered && hasUnrepresentableSchema(property)) {
-      collected.problems.push({ field: name, found: "a field with no JSON Schema" })
+      problems.push({ field: name, found: "a field with no JSON Schema" })
       continue
     }
     const base = { name, label: readNonEmptyString(property, "title") ?? humanize(name), required: names.includes(name), ...optional({ description: readNonEmptyString(property, "description") }) }
     const field = jsonField(property, base)
     if (field) {
-      collected.fields.push(field)
+      fields.push(field)
       continue
     }
     const items = read(property, "type") === "array" && !Array.isArray(read(property, "prefixItems")) ? read(property, "items") : undefined
     const item = items && typeof items === "object" ? jsonField(items, { ...base, required: true }) : undefined
-    if (item) collected.lists.push({ name, required: base.required, item })
-    collected.problems.push({ field: name, found: describeJsonType(property) })
+    if (item) lists.push({ name, required: base.required, item })
+    problems.push({ field: name, found: describeJsonType(property) })
   }
-  return collected
+  return { fields, lists, problems }
 }
 
-const valibotKinds: Record<string, string> = {
-  object: "a nested object",
-  strict_object: "a nested object",
-  loose_object: "a nested object",
-  object_with_rest: "a nested object",
-  record: "a record",
-  array: "a list",
-  tuple: "a list",
-  union: "a union of types",
-  variant: "a union of types",
-  date: "a Date object",
-  file: "a file",
-  blob: "a file",
-}
+const valibotKinds = new Map<string, string>([
+  ["object", "a nested object"],
+  ["strict_object", "a nested object"],
+  ["loose_object", "a nested object"],
+  ["object_with_rest", "a nested object"],
+  ["record", "a record"],
+  ["array", "a list"],
+  ["tuple", "a list"],
+  ["union", "a union of types"],
+  ["variant", "a union of types"],
+  ["date", "a Date object"],
+  ["file", "a file"],
+  ["blob", "a file"],
+])
 
 const valibotObjects = new Set(["object", "strict_object", "loose_object", "object_with_rest"])
 const valibotOmittableKeys = new Set(["optional", "exact_optional", "nullish"])
@@ -191,26 +195,26 @@ function valibotField(name: string, entry: SchemaNode): FormField | undefined {
 }
 
 function fromValibot(root: SchemaNode): CollectedFields {
-  if (!valibotObjects.has(root.type) || !root.entries) return { fields: [], lists: [], problems: [{ field: "", found: valibotKinds[root.type] ?? `a ${root.type} schema` }] }
-  const collected: CollectedFields = { fields: [], lists: [], problems: [] }
+  if (!valibotObjects.has(root.type) || !root.entries) return { fields: [], lists: [], problems: [{ field: "", found: valibotKinds.get(root.type) ?? `a ${root.type} schema` }] }
+  const fields: FormField[] = []
+  const lists: ListField[] = []
+  const problems: FieldProblem[] = []
   for (const [name, entry] of Object.entries(root.entries)) {
     const field = valibotField(name, entry)
     if (field) {
-      collected.fields.push(field)
+      fields.push(field)
       continue
     }
     const { node } = unwrap(entry)
     const item = node.type === "array" && node.item ? valibotField(name, node.item) : undefined
     const required = !valibotOmittableKeys.has(entry.type) && entry.fallback === undefined
-    if (item) collected.lists.push({ name, required, item: { ...item, required: true } })
-    collected.problems.push({ field: name, found: valibotKinds[node.type] ?? `a ${node.type} schema` })
+    if (item) lists.push({ name, required, item: { ...item, required: true } })
+    problems.push({ field: name, found: valibotKinds.get(node.type) ?? `a ${node.type} schema` })
   }
-  return collected
+  return { fields, lists, problems }
 }
 
-/** The fields that a surface can draw, and the fields that it cannot. */
-export function collectFields(source: FormSource): CollectedFields {
-  const schema = schemaOf(source)
+function computeCollectedFields(schema: StandardSchemaV1): Readonly<CollectedFields> {
   const standard: StandardSchemaV1.Props & Partial<StandardJSONSchemaV1.Props> = schema["~standard"]
   if (standard.jsonSchema) {
     let json: unknown
@@ -237,9 +241,23 @@ export function collectFields(source: FormSource): CollectedFields {
   return { fields: [], lists: [], problems: [{ field: "", found: `a ${standard.vendor} schema with no JSON Schema` }] }
 }
 
+/** The fields that a surface can draw, and the fields that it cannot. */
+export function collectFields(source: FormSource): Readonly<CollectedFields> {
+  const schema = schemaOf(source)
+  const cached = collectedFieldsCache.get(schema)
+  if (cached) return cached
+  const collected = computeCollectedFields(schema)
+  collectedFieldsCache.set(schema, collected)
+  return collected
+}
+
 /** Throws `FORMS_FIELD_NOT_DRAWABLE` for a field that `surface` cannot draw. */
 export function unsupportedField(problem: FieldProblem, surface: string, takes: string): Error {
   return formsDiagnostics.FORMS_FIELD_NOT_DRAWABLE({ field: problem.field, found: problem.found, surface, takes })
+}
+
+function cloneField(field: FormField): FormField {
+  return field.options ? { ...field, options: [...field.options] } : { ...field }
 }
 
 /**
@@ -252,7 +270,7 @@ export function formFields(source: FormSource): FormField[] {
   const { fields, problems } = collectFields(source)
   const [problem] = problems
   if (problem) throw unsupportedField(problem, "A form", "a flat object of text, numbers, true or false, and choices")
-  return fields
+  return fields.map(cloneField)
 }
 
 /**
@@ -296,21 +314,25 @@ export function coerceFormFields(schema: StandardSchemaV1, values: Record<string
   }
 }
 
+export function isJsonValue(
+  value: unknown,
+  isAllowedObject: (candidate: unknown) => boolean = isPlainRecord,
+  ancestors = new Set<object>(),
+): boolean {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true
+  if (typeof value === "number") return Number.isFinite(value)
+  if (typeof value !== "object" || ancestors.has(value)) return false
+  if (!Array.isArray(value) && !isAllowedObject(value)) return false
+  ancestors.add(value)
+  const accepted = (Array.isArray(value) ? Array.from(value) : Object.values(value)).every(entry => isJsonValue(entry, isAllowedObject, ancestors))
+  ancestors.delete(value)
+  return accepted
+}
+
 function jsonData<T>(value: T): { value: T } | undefined {
-  const ancestors = new Set<object>()
-  const valid = (value: unknown): boolean => {
-    if (value === null || typeof value === "string" || typeof value === "boolean") return true
-    if (typeof value === "number") return Number.isFinite(value)
-    if (typeof value !== "object" || ancestors.has(value)) return false
-    if (!Array.isArray(value) && !isPlainRecord(value)) return false
-    ancestors.add(value)
-    const values: unknown[] = Array.isArray(value) ? Array.from(value) : Object.values(value)
-    const accepted = values.every(valid)
-    ancestors.delete(value)
-    return accepted
-  }
   try {
-    return valid(value) ? { value: JSON.parse(JSON.stringify(value)) as T } : undefined
+    // SAFETY: The schema produced T, and isJsonValue checks its nested values before the JSON round trip.
+    return isJsonValue(value) ? { value: JSON.parse(JSON.stringify(value)) as T } : undefined
   }
   catch {
     return undefined

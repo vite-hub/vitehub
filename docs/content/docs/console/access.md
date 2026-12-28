@@ -104,6 +104,8 @@ Section ids are the ids in the Console URL, such as `env`, `agents`, `usage`, `c
 
 The Console hides sections that you may not use, but the server check is the security boundary.
 
+The `databases` section includes row values with no redaction. A `databases` or `databases:read` grant can read every column of every table, so grant it only to callers who may read that data.
+
 ## Read-only grants
 
 ::copy-prompt

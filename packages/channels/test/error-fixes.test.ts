@@ -1,13 +1,10 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { expect, it } from "vitest"
 
 import { channelsErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { webhook } from "../src/adapters.ts"
 import { defineChannel } from "../src/index.ts"
 import { discoverInboundChannels } from "../src/vite.ts"
+import { tempDir, writeChannel } from "./support/fs.ts"
 
 const fixedCodes = [
   "CHANNELS_C0001",
@@ -40,16 +37,10 @@ it("names signature and secret when a webhook adapter cannot verify requests", (
 })
 
 it("names the literal rule when a webhook path is not a literal", async () => {
-  const root = await mkdtemp(join(tmpdir(), "channels-error-fixes-"))
-  try {
-    await mkdir(join(root, "server/channels"), { recursive: true })
-    await writeFile(join(root, "server/channels/payments.ts"), "import { defineChannel } from 'vite-hub/channels'\nimport { stripe } from 'vite-hub/channels/adapters'\nexport default defineChannel({ adapter: stripe({ path: process.env.STRIPE_PATH }) })")
-    expect(() => discoverInboundChannels(root)).toThrow(expect.objectContaining({
-      code: "CHANNELS_ROUTE_UNREADABLE",
-      fix: expect.stringContaining("string literals"),
-    }))
-  }
-  finally {
-    await rm(root, { recursive: true, force: true })
-  }
+  const root = await tempDir()
+  await writeChannel(root, "server/channels/payments.ts", "import { defineChannel } from 'vite-hub/channels'\nimport { stripe } from 'vite-hub/channels/adapters'\nexport default defineChannel({ adapter: stripe({ path: process.env.STRIPE_PATH }) })")
+  expect(() => discoverInboundChannels(root)).toThrow(expect.objectContaining({
+    code: "CHANNELS_ROUTE_UNREADABLE",
+    fix: expect.stringContaining("string literals"),
+  }))
 })

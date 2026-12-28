@@ -20,7 +20,7 @@ import { getVercelQueueTopicName } from "../integrations/vercel.ts"
 import { namedQueueJobs, namedQueueStats } from "./jobs.ts"
 import { queueOutboxStore, sendInTransaction, stageForBatch, sweepQueueOutbox } from "./outbox.ts"
 import { createTestQueueClient } from "./test-client.ts"
-import { getOrCreateQueueClient, getQueueRuntimeClientFactory, getQueueRuntimeIdempotency, getQueueRuntimeConfig, hasQueueRuntimeOutbox, getQueueRuntimeEvent, loadQueueDefinition, runWithQueueRuntimeEvent } from "../internal/runtime/state.ts"
+import { getOrCreateCloudflareQueueClient, getOrCreateQueueClient, getQueueRuntimeClientFactory, getQueueRuntimeIdempotency, getQueueRuntimeConfig, hasQueueRuntimeOutbox, getQueueRuntimeEvent, loadQueueDefinition, runWithQueueRuntimeEvent } from "../internal/runtime/state.ts"
 
 import { toResultError, withRetryable } from "@vite-hub/runtime"
 
@@ -28,7 +28,7 @@ import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { QueueCapabilities } from "../internal/capabilities.ts"
 import type { QueueOutboxSender } from "./outbox.ts"
-import type { CloudflareQueueClient, CloudflareQueueDriverOptions, LocalQueueDriverOptions, NamedQueueHandle, NetlifyQueueDriverOptions, PostgresQueueDriverOptions, QueueClient, QueueDeferOptions, QueueDriver, QueueEnqueueOptions, QueueErrorCode, QueueHandle, QueueName, QueueOutbox, QueueSendBatchItem, QueueSendBatchOptions, QueueSendBatchResult, QueueSendResult, QueueStagedJob, VercelQueueDriverOptions } from "../types.ts"
+import type { CloudflareQueueClient, CloudflareQueueDriverOptions, LocalQueueDriverOptions, NamedQueueHandle, NetlifyQueueDriverOptions, PostgresQueueDriverOptions, QueueClient, QueueDeferOptions, QueueDefinition, QueueDriver, QueueEnqueueOptions, QueueErrorCode, QueueHandle, QueueName, QueueOutbox, QueueOutboxStore, QueueSendBatchItem, QueueSendBatchOptions, QueueSendBatchResult, QueueSendResult, QueueStagedJob, VercelQueueDriverOptions } from "../types.ts"
 import type { QueueRuntimeOptions, QueueRuntimeDriverOptions } from "../internal/runtime/types.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -51,11 +51,11 @@ function resolveCloudflareBinding(binding: string | CloudflareQueueClient["bindi
   return resolved || bindingName
 }
 
-function toDriverOptions(name: string, config: QueueRuntimeOptions): QueueRuntimeDriverOptions {
+function toDriverOptions(name: string, config: QueueRuntimeOptions, resolvedBinding?: string | CloudflareQueueClient["binding"]): QueueRuntimeDriverOptions {
   if (config.driver === "cloudflare") {
     return {
       ...config,
-      binding: resolveCloudflareBinding(config.binding, name),
+      binding: resolvedBinding ?? resolveCloudflareBinding(config.binding, name),
       idempotency: getQueueRuntimeIdempotency(),
       queue: name,
     } satisfies CloudflareQueueDriverOptions
@@ -93,13 +93,13 @@ function hasDefaultQueueDatabase(config: QueueRuntimeOptions, test: boolean): bo
   return config.driver === "local" ? !!config.defaultDatabase : !!getQueueRuntimeIdempotency()
 }
 
-async function createNamedQueueClient(name: string): Promise<QueueClient> {
-  const config = getActiveQueueConfig()
+async function createNamedQueueClient(name: string, resolvedConfig?: QueueRuntimeOptions, resolvedBinding?: string | CloudflareQueueClient["binding"]): Promise<QueueClient> {
+  const config = resolvedConfig ?? getActiveQueueConfig()
   if (config === false) {
     throw queueErrorDiagnostics.QUEUE_DISABLED()
   }
 
-  const driverOptions = toDriverOptions(name, config)
+  const driverOptions = toDriverOptions(name, config, resolvedBinding)
   const createClient = getQueueRuntimeClientFactory()
   if (!createClient) {
     throw queueErrorDiagnostics.QUEUE_RUNTIME_NOT_INSTALLED()
@@ -113,8 +113,7 @@ async function createNamedQueueClient(name: string): Promise<QueueClient> {
   }
 }
 
-/** Loads the provider QueueClient of a Queue Definition. Config errors, for example an unknown name, throw. */
-export async function loadQueueClient(name: string): Promise<QueueClient> {
+async function loadQueueClientWithDefinition(name: string): Promise<{ client: QueueClient, definition: QueueDefinition }> {
   const config = getActiveQueueConfig()
   if (config === false) {
     throw queueErrorDiagnostics.QUEUE_DISABLED()
@@ -126,19 +125,32 @@ export async function loadQueueClient(name: string): Promise<QueueClient> {
   }
 
   const test = getViteHubTestMode()
-  if (test) return createTestQueueClient(test, name, config.driver === "local" ? config.rules ?? "local" : config.driver, hasDefaultQueueDatabase(config, true))
+  if (test) return { client: createTestQueueClient(test, name, config.driver === "local" ? config.rules ?? "local" : config.driver, hasDefaultQueueDatabase(config, true)), definition }
 
-  const bypassCache = definition.cache === false || config.cache === false || config.driver === "cloudflare" || (config.driver === "vercel" && resolveVercelQueueRegion(config.region).requestScoped)
-  if (bypassCache) {
-    return await createNamedQueueClient(name)
+  const cacheDisabled = definition.cache === false || config.cache === false
+  if (config.driver === "cloudflare") {
+    const binding = resolveCloudflareBinding(config.binding, name)
+    if (!cacheDisabled && binding && typeof binding === "object") {
+      return { client: await getOrCreateCloudflareQueueClient(binding, name, () => createNamedQueueClient(name, config, binding)), definition }
+    }
+    return { client: await createNamedQueueClient(name, config, binding), definition }
   }
 
-  return await getOrCreateQueueClient(name, () => createNamedQueueClient(name))
+  if (cacheDisabled || (config.driver === "vercel" && resolveVercelQueueRegion(config.region).requestScoped)) {
+    return { client: await createNamedQueueClient(name, config), definition }
+  }
+
+  return { client: await getOrCreateQueueClient(name, () => createNamedQueueClient(name, config)), definition }
 }
 
-async function loadQueueClientForSend(name: string): Promise<Result<QueueClient, "QUEUE_PROVIDER_FAILED">> {
+/** Loads the provider QueueClient of a Queue Definition. Config errors, for example an unknown name, throw. */
+export async function loadQueueClient(name: string): Promise<QueueClient> {
+  return (await loadQueueClientWithDefinition(name)).client
+}
+
+async function loadQueueClientForSend(name: string): Promise<Result<{ client: QueueClient, definition: QueueDefinition }, "QUEUE_PROVIDER_FAILED">> {
   try {
-    return [undefined, await loadQueueClient(name)]
+    return [undefined, await loadQueueClientWithDefinition(name)]
   }
   catch (error) {
     if (isQueueError(error, ["QUEUE_PROVIDER_FAILED"])) return [error, undefined]
@@ -174,18 +186,20 @@ async function sendQueueJob(name: string, payload: unknown, options?: QueueEnque
 }
 
 async function dispatchQueueJob(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
-  const [error, queue] = await loadQueueClientForSend(name)
+  const [error, loaded] = await loadQueueClientForSend(name)
   if (error) return [error, undefined]
-  const [invalid, value] = await validateQueuePayload(name, (await loadNamedQueueDefinition(name))?.schema, payload)
+  const { client: queue, definition } = loaded
+  const [invalid, value] = await validateQueuePayload(name, definition.schema, payload)
   if (invalid) return [invalid, undefined]
   const { rules } = activeQueueRules()
-  const delayError = queueDelayError({ delay: options?.delay }, activeQueueCapabilities(), name, rules)
+  const capabilities = activeQueueCapabilities()
+  const delayError = queueDelayError({ delay: options?.delay }, capabilities, name, rules)
   if (delayError) return [delayError, undefined]
   const transaction = options?.transaction
   const native = queue.driver === "postgres" && typeof transaction?.$query === "function"
-  const store = transaction === undefined || native ? undefined : queueOutboxStore()
+  const store = transaction === undefined || native ? undefined : await queueOutboxStore()
   if (!store || !transaction) return await queue.send(value, options)
-  const unsupported = queueUnsupportedOptionsError({ ...options, transaction: undefined }, rules, activeQueueCapabilities())
+  const unsupported = queueUnsupportedOptionsError({ ...options, transaction: undefined }, rules, capabilities)
   if (unsupported) return [unsupported, undefined]
   return await sendInTransaction(store, queueOutboxSender, name, value, { ...options, transaction })
 }
@@ -198,7 +212,7 @@ export const queueOutboxSender: QueueOutboxSender = {
 }
 
 async function stageForNamedQueue(name: string, payload: unknown, options: QueueDeferOptions = {}): Promise<Result<QueueStagedJob, QueueErrorCode | "QUEUE_OUTBOX_UNAVAILABLE">> {
-  const store = queueOutboxStore()
+  const store = await queueOutboxStore()
   if (!store) return [toResultError(queueErrorDiagnostics.QUEUE_OUTBOX_UNAVAILABLE()), undefined]
   const [invalid, value] = await validateQueuePayload(name, (await loadNamedQueueDefinition(name))?.schema, payload)
   if (invalid) return [invalid, undefined]
@@ -235,8 +249,9 @@ function batchError(index: number, error: ResultError<QueueErrorCode>): BatchErr
 }
 
 async function sendBatchToNamedQueue(name: string, items: QueueSendBatchItem[], options?: QueueSendBatchOptions): Promise<Result<QueueSendBatchResult, QueueErrorCode>> {
-  const [error, queue] = await loadQueueClientForSend(name)
+  const [error, loaded] = await loadQueueClientForSend(name)
   if (error) return [error, undefined]
+  const { client: queue, definition } = loaded
   const { rules } = activeQueueRules()
   const capabilities = activeQueueCapabilities()
   const optionError = (entry: QueueSendBatchItem | QueueSendBatchOptions | undefined, scope: "call" | "item") =>
@@ -246,7 +261,7 @@ async function sendBatchToNamedQueue(name: string, items: QueueSendBatchItem[], 
     ?? readQueueTimes({ retention: entry?.retention })[0]
   const callError = optionError(options, "call")
   if (callError) return [callError, undefined]
-  const schema = (await loadNamedQueueDefinition(name))?.schema
+  const schema = definition.schema
   const errors: BatchError[] = []
   const accepted: Array<{ index: number, item: QueueSendBatchItem }> = []
   for (const [index, item] of items.entries()) {
@@ -296,12 +311,17 @@ function activeQueueRules(): ActiveQueueRules {
   return { defaultDatabase: hasDefaultQueueDatabase(active, test), driver: test ? "local" : active.driver, local: test || active.driver === "local", rules, test }
 }
 
+const activeCapabilitiesCache = new Map<string, QueueCapabilities>()
+
 function activeQueueCapabilities(): QueueCapabilities {
   const { defaultDatabase, driver, local, rules, test } = activeQueueRules()
   const flags = queueCapabilities(rules, local)
   const needsDatabase = rules === "cloudflare" && !defaultDatabase
   const outbox = !flags.transaction && hasQueueRuntimeOutbox()
   if (!needsDatabase && !test && !outbox) return flags
+  const cacheKey = `${driver}:${rules}:${local ? 1 : 0}:${defaultDatabase ? 1 : 0}:${test ? 1 : 0}:${outbox ? 1 : 0}`
+  const cached = activeCapabilitiesCache.get(cacheKey)
+  if (cached) return cached
   const testReason = "Test mode records sends but does not keep a job store."
   // SAFETY: The host provides a reason for each false flag, and the overrides cover each flag disabled here.
   const reasons = {
@@ -309,7 +329,7 @@ function activeQueueCapabilities(): QueueCapabilities {
     ...(needsDatabase ? { idempotency: "Cloudflare idempotency requires a Default Database." } : {}),
     ...(test ? { jobClaims: testReason, jobs: testReason, stats: testReason } : {}),
   } as Record<Exclude<keyof QueueCapabilities, "delay">, string>
-  return defineDriverCapabilities(driver, {
+  const computed = defineDriverCapabilities(driver, {
     ...flags,
     idempotency: flags.idempotency && !needsDatabase,
     jobClaims: flags.jobClaims && !test,
@@ -317,6 +337,8 @@ function activeQueueCapabilities(): QueueCapabilities {
     stats: flags.stats && !test,
     transaction: flags.transaction || outbox,
   }, reasons)
+  activeCapabilitiesCache.set(cacheKey, computed)
+  return computed
 }
 
 const unavailableQueueCapabilities: QueueCapabilities = unavailableCapabilities({
@@ -383,10 +405,10 @@ export function useQueue<TName extends QueueName>(name: TName): NamedQueueHandle
   return namedQueueHandle(name) as NamedQueueHandle<TName>
 }
 
-function outboxResult<T>(run: (store: NonNullable<ReturnType<typeof queueOutboxStore>>) => Promise<T>): Promise<Result<T, "QUEUE_OUTBOX_UNAVAILABLE">> {
-  const store = queueOutboxStore()
-  if (!store) return Promise.resolve([toResultError(queueErrorDiagnostics.QUEUE_OUTBOX_UNAVAILABLE()), undefined])
-  return run(store).then(value => [undefined, value])
+async function outboxResult<T>(run: (store: QueueOutboxStore) => Promise<T>): Promise<Result<T, "QUEUE_OUTBOX_UNAVAILABLE">> {
+  const store = await queueOutboxStore()
+  if (!store) return [toResultError(queueErrorDiagnostics.QUEUE_OUTBOX_UNAVAILABLE()), undefined]
+  return [undefined, await run(store)]
 }
 
 /**

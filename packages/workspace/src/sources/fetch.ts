@@ -1,4 +1,3 @@
-import { executeHttpRequest, parseStandardSchema } from "@vite-hub/internal/http-request"
 import { posix } from "node:path"
 
 import { isWorkspaceBytes, normalizeSafeWorkspacePath } from "../core/path.ts"
@@ -157,6 +156,7 @@ function createFetchSource<TResponse = unknown, TOutput = TResponse>(options: Fe
         throw workspaceErrorDiagnostics.WORKSPACE_R0047({ message: `[vitehub] Fetch source item does not exist: ${sourcePath}.` })
       }
       const request = await defaultFetchSourceRequest(options, method, ctx, undefined, callbackReceiver)
+      const { executeHttpRequest } = await import("@vite-hub/internal/http-request")
       const result = await executeHttpRequest({
         ...request,
         method,
@@ -347,6 +347,7 @@ async function defaultFetchSourceRequest(
   overrides: { body?: unknown, query?: Record<string, unknown> } = {},
   callbackReceiver: FetchSourceOptions<any, any> = options,
 ) {
+  const { parseStandardSchema } = await import("@vite-hub/internal/http-request")
   const defaultQuery = overrides.query !== undefined
     ? undefined
     : options.query !== undefined || concreteQueryFromOptions(options)
@@ -420,6 +421,7 @@ async function executeFetchSourceRequest(
   const query = await validateFetchRequestQuery(options, input.url)
   const body = await validateFetchRequestBody(options, input.body)
   const request = await defaultFetchSourceRequest(options, method, ctx, { body, query }, callbackReceiver)
+  const { executeHttpRequest } = await import("@vite-hub/internal/http-request")
   const result = await executeHttpRequest({
     ...request,
     method,
@@ -455,6 +457,7 @@ async function validateFetchRequestQuery(
 
   const requestedQuery = queryFromParams(requested.searchParams)
   if (options.querySchema) {
+    const { parseStandardSchema } = await import("@vite-hub/internal/http-request")
     return await parseStandardSchema(options.querySchema, requestedQuery ?? {}, "HTTP request query")
   }
 
@@ -470,6 +473,7 @@ async function validateFetchRequestBody(
   body: unknown,
 ): Promise<unknown> {
   if (options.bodySchema) {
+    const { parseStandardSchema } = await import("@vite-hub/internal/http-request")
     return await parseStandardSchema(options.bodySchema, typeof body === "undefined" ? {} : body, "HTTP request body")
   }
   if (typeof options.body !== "undefined") {

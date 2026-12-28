@@ -1,14 +1,16 @@
 // @vitest-environment happy-dom
 
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises } from "@vue/test-utils";
 import type { WebContainerStep } from "@vite-hub/web-container";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { h, nextTick } from "vue";
 import { BrowserSupportNotice, detectUnsupportedBrowser } from "../src/workspace/browser-support-notice.ts";
 import { bootChecklist, formatElapsed, WorkspaceBootStatus } from "../src/workspace.ts";
 import { WorkspacePreview, workspacePreviewScript } from "../src/workspace/workspace-preview.ts";
 import { WorkspaceShell } from "../src/workspace/workspace-shell.ts";
 import { WorkspaceTerminal } from "../src/workspace/workspace-terminal.ts";
+import { fakeTimers, mountTest, renderSSR, stubResizeObserver } from "./support/dom.ts";
+import { previewHandshake } from "./support/stubs.ts";
 
 const terminal = vi.hoisted(() => ({ reset: vi.fn(), write: vi.fn(), options: {} as { theme?: { background?: string } } }));
 vi.mock("@xterm/xterm", () => ({
@@ -31,17 +33,13 @@ beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
 });
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-});
 
 describe("WorkspaceTerminal", () => {
   it("appends ordinary arrays and resets when they are replaced or cleared", async () => {
-    vi.stubGlobal("ResizeObserver", class { observe = vi.fn(); disconnect = vi.fn(); });
+    stubResizeObserver();
     terminal.reset.mockClear();
     terminal.write.mockClear();
-    const wrapper = mount(WorkspaceTerminal, { props: { output: ["first"] } });
+    const wrapper = mountTest(WorkspaceTerminal, { props: { output: ["first"] } });
     await flushPromises();
     expect(terminal.write.mock.calls).toEqual([["first"]]);
     terminal.write.mockClear();
@@ -54,26 +52,22 @@ describe("WorkspaceTerminal", () => {
     expect(terminal.reset).toHaveBeenCalledTimes(1);
     await wrapper.setProps({ output: [] });
     expect(terminal.reset).toHaveBeenCalledTimes(2);
-    wrapper.unmount();
   });
 
   it("takes the new colors when the page changes color mode", async () => {
-    vi.stubGlobal("ResizeObserver", class { observe = vi.fn(); disconnect = vi.fn(); });
-    const wrapper = mount(WorkspaceTerminal, { attachTo: document.body });
+    stubResizeObserver();
+    onTestFinished(() => {
+      document.documentElement.classList.remove("dark");
+    });
+    const wrapper = mountTest(WorkspaceTerminal, { attachTo: document.body });
     const host = wrapper.element as HTMLElement;
     host.style.setProperty("--vh-ws-terminal-bg", "#fafafa");
-    try {
-      await flushPromises();
-      expect(terminal.options.theme?.background).toBe("#fafafa");
-      host.style.setProperty("--vh-ws-terminal-bg", "#0a0a0a");
-      document.documentElement.classList.add("dark");
-      await flushPromises();
-      expect(terminal.options.theme?.background).toBe("#0a0a0a");
-    }
-    finally {
-      wrapper.unmount();
-      document.documentElement.classList.remove("dark");
-    }
+    await flushPromises();
+    expect(terminal.options.theme?.background).toBe("#fafafa");
+    host.style.setProperty("--vh-ws-terminal-bg", "#0a0a0a");
+    document.documentElement.classList.add("dark");
+    await flushPromises();
+    expect(terminal.options.theme?.background).toBe("#0a0a0a");
   });
 });
 
@@ -111,9 +105,9 @@ describe("WorkspaceBootStatus", () => {
   });
 
   it("shows the slow install hint after 20 seconds, with no progress bar", async () => {
-    vi.useFakeTimers();
+    fakeTimers();
     const startedAt = performance.now();
-    const wrapper = mount(WorkspaceBootStatus, {
+    const wrapper = mountTest(WorkspaceBootStatus, {
       props: { status: "installing", steps: [{ stage: "installing", startedAt }] },
     });
     expect(wrapper.text()).not.toContain("First install downloads packages");
@@ -121,11 +115,10 @@ describe("WorkspaceBootStatus", () => {
     expect(wrapper.text()).toContain("First install downloads packages. Later steps reuse them.");
     expect(wrapper.find("progress, [role='progressbar']").exists()).toBe(false);
     expect(wrapper.get("[data-stage='installing']").attributes("data-state")).toBe("running");
-    wrapper.unmount();
   });
 
   it("offers the recovery action for each failure", async () => {
-    const wrapper = mount(WorkspaceBootStatus, {
+    const wrapper = mountTest(WorkspaceBootStatus, {
       props: { failure: { error: new Error("x"), exitCode: 1, kind: "install" }, status: "error", steps: [] },
     });
     expect(wrapper.text()).toContain("Install failed");
@@ -149,7 +142,7 @@ describe("WorkspaceBootStatus", () => {
 
 describe("BrowserSupportNotice", () => {
   it("renders nothing until the check says the browser is not supported", async () => {
-    const wrapper = mount(BrowserSupportNotice, { props: { supported: undefined } });
+    const wrapper = mountTest(BrowserSupportNotice, { props: { supported: undefined } });
     expect(wrapper.find("aside").exists()).toBe(false);
     await wrapper.setProps({ supported: true });
     expect(wrapper.find("aside").exists()).toBe(false);
@@ -171,17 +164,14 @@ describe("BrowserSupportNotice", () => {
   });
 
   it("explains missing page isolation without recommending another browser", async () => {
-    const wrapper = mount(BrowserSupportNotice, { props: { supported: false, reason: "The page is not cross-origin isolated." } });
+    const wrapper = mountTest(BrowserSupportNotice, { props: { supported: false, reason: "The page is not cross-origin isolated." } });
     await nextTick();
     expect(wrapper.text()).toContain("This page needs workspace setup");
     expect(wrapper.text()).not.toContain("open this page in Chrome");
-    wrapper.unmount();
   });
 
   it("renders nothing on the server, so a supported browser never sees it flash", async () => {
-    const { renderToString } = await import("@vue/server-renderer");
-    const { createSSRApp } = await import("vue");
-    expect(await renderToString(createSSRApp(BrowserSupportNotice, { supported: false }))).toBe("<!---->");
+    expect(await renderSSR(() => h(BrowserSupportNotice, { supported: false }))).toBe("<!---->");
   });
 
   it("detects Safari and iOS browsers", () => {
@@ -193,7 +183,7 @@ describe("BrowserSupportNotice", () => {
 
 describe("WorkspaceShell", () => {
   it("shows one tab panel, makes the others inert, and remembers split sizes", async () => {
-    const wrapper = mount(WorkspaceShell, {
+    const wrapper = mountTest(WorkspaceShell, {
       attachTo: document.body,
       props: { layout: "guide-top" },
       slots: {
@@ -221,14 +211,14 @@ describe("WorkspaceShell", () => {
     expect(JSON.parse(localStorage.getItem("vitehub:workspace:guide-top") ?? "{}")).toMatchObject({ guide: 51 });
     wrapper.unmount();
 
-    const again = mount(WorkspaceShell, { props: { layout: "guide-top" }, slots: { editor: () => h("p", "editor"), guide: () => h("p", "guide") } });
+    const again = mountTest(WorkspaceShell, { props: { layout: "guide-top" }, slots: { editor: () => h("p", "editor"), guide: () => h("p", "guide") } });
     await nextTick();
     expect(again.get("[data-split='guide']").attributes("aria-valuenow")).toBe("51");
   });
 
   it("puts the output at the side of the code, and the guide over the code or in a column", async () => {
     const slots = { editor: () => h("p", "editor"), guide: () => h("p", "guide"), preview: () => h("p", "preview"), terminal: () => h("p", "terminal") };
-    const side = mount(WorkspaceShell, { props: { layout: "side", storageKey: false }, slots });
+    const side = mountTest(WorkspaceShell, { props: { layout: "side", storageKey: false }, slots });
     await vi.waitFor(() => expect(side.findAll("[role='tab']").map(tab => tab.text())).toEqual(["Preview", "Terminal"]), { timeout: 5_000 });
     expect(side.findAll(".vh-ws-body > *").map(element => element.classes())).toEqual([
       expect.arrayContaining(["vh-ws-code"]),
@@ -237,17 +227,17 @@ describe("WorkspaceShell", () => {
     ]);
     expect(side.find(".vh-ws-guide").exists()).toBe(false);
 
-    const top = mount(WorkspaceShell, { props: { layout: "guide-top", storageKey: false }, slots });
+    const top = mountTest(WorkspaceShell, { props: { layout: "guide-top", storageKey: false }, slots });
     expect(top.findAll(".vh-ws-column > *").map(element => element.attributes("data-split") ?? element.classes().at(-1))).toEqual(["vh-ws-guide", "guide", "vh-ws-code"]);
 
-    const column = mount(WorkspaceShell, { props: { layout: "guide-side", storageKey: false }, slots });
+    const column = mountTest(WorkspaceShell, { props: { layout: "guide-side", storageKey: false }, slots });
     expect(column.findAll(".vh-ws-body > *").map(element => element.classes().at(-1))).toEqual(["vh-ws-guide", "vh-ws-stack"]);
     expect(column.findAll(".vh-ws-stack > *").map(element => element.classes().at(-1))).toEqual(["vh-ws-pane--output", "vh-ws-code"]);
     expect(column.findAll("[role='separator']")).toHaveLength(0);
   });
 
   it("shows the tabs of the page, in order, with their badges", async () => {
-    const wrapper = mount(WorkspaceShell, {
+    const wrapper = mountTest(WorkspaceShell, {
       props: { layout: "side", storageKey: false, tabs: [{ label: "Console", value: "terminal" }, { badge: 2, label: "Messages", value: "messages" }] },
       slots: { editor: () => h("p", "editor"), messages: () => h("p", "messages"), terminal: () => h("p", "terminal") },
     });
@@ -256,7 +246,7 @@ describe("WorkspaceShell", () => {
   });
 
   it("keeps layout slots separate from tabs with the same value", async () => {
-    const wrapper = mount(WorkspaceShell, {
+    const wrapper = mountTest(WorkspaceShell, {
       props: { layout: "guide-top", storageKey: false, tabs: [{ label: "Guide", value: "guide" }, { label: "Status", value: "status" }] },
       slots: {
         guide: () => h("p", "Layout guide"),
@@ -270,21 +260,13 @@ describe("WorkspaceShell", () => {
     expect(wrapper.get("[data-tab='status']").text()).toBe("");
     await wrapper.setProps({ tab: "status" });
     expect(wrapper.get("[data-tab='guide']").attributes()).toHaveProperty("inert");
-    wrapper.unmount();
   });
 
   it("shows one pane at a time when it is narrow, with a tab for each pane", async () => {
-    const observers: ((entries: { contentRect: { width: number } }[]) => void)[] = [];
-    const resize = (width: number) => observers.forEach(callback => callback([{ contentRect: { width } }]));
-    vi.stubGlobal("ResizeObserver", class {
-      constructor(callback: (typeof observers)[number]) {
-        observers.push(callback);
-      }
-
-      observe() {}
-      disconnect() {}
-    });
-    const wrapper = mount(WorkspaceShell, {
+    const observers: ((entries: { contentRect: { width: number; height: number } }[]) => void)[] = [];
+    const resize = (width: number) => observers.forEach(callback => callback([{ contentRect: { width, height: 0 } }]));
+    stubResizeObserver((callback) => observers.push(callback));
+    const wrapper = mountTest(WorkspaceShell, {
       attachTo: document.body,
       props: { layout: "guide-top", storageKey: false, tabs: [{ label: "Preview", value: "preview" }, { label: "Notes", value: "guide" }] },
       slots: {
@@ -326,13 +308,12 @@ describe("WorkspaceShell", () => {
     expect(wrapper.attributes()).not.toHaveProperty("data-compact");
     expect(wrapper.findAll("[inert]").map(pane => pane.attributes("data-tab"))).toEqual(["preview"]);
     expect(wrapper.get(".vh-ws-pane--editor").element).toBe(editor);
-    wrapper.unmount();
   });
 });
 
 describe("WorkspacePreview", () => {
   it("shows an empty state, then the preview in an iframe with a path bar", async () => {
-    const wrapper = mount(WorkspacePreview);
+    const wrapper = mountTest(WorkspacePreview);
     expect(wrapper.text()).toContain("No preview yet");
     expect(wrapper.get("[aria-label='Reload preview']").attributes()).toHaveProperty("disabled");
 
@@ -352,31 +333,23 @@ describe("WorkspacePreview", () => {
 
   it("delivers the note once to the preview origin", async () => {
     const url = "https://abc.webcontainer.io";
-    const wrapper = mount(WorkspacePreview, { props: { url, initialState: "Lisbon" }, attachTo: document.body });
+    const wrapper = mountTest(WorkspacePreview, { props: { url, initialState: "Lisbon" }, attachTo: document.body });
     const frame = wrapper.get("iframe").element as HTMLIFrameElement;
     Object.defineProperty(frame, "contentWindow", { value: { parent: window } });
-    const initial = (origin: string) => {
-      const { port1, port2 } = new MessageChannel();
-      const received = new Promise(resolve => { port1.onmessage = ({ data }) => resolve(data.state); });
-      window.dispatchEvent(new MessageEvent("message", {
-        data: { type: "vitehub:preview", initial: true }, origin, ports: [port2], source: frame.contentWindow,
-      }));
-      return received.finally(() => port1.close());
-    };
-    expect(await initial("https://elsewhere.example")).toBeUndefined();
-    expect(await initial(url)).toBe("Lisbon");
-    expect(await initial(url)).toBeUndefined();
-    wrapper.unmount();
+    expect(await previewHandshake(frame, "https://elsewhere.example")).toBeUndefined();
+    expect(await previewHandshake(frame, url)).toBe("Lisbon");
+    expect(await previewHandshake(frame, url)).toBeUndefined();
   });
 
   it("follows the page address and goes Back and Forward through the preview script", async () => {
-    const wrapper = mount(WorkspacePreview, { props: { path: "/", url: "https://abc.webcontainer.io" }, attachTo: document.body });
+    const wrapper = mountTest(WorkspacePreview, { props: { path: "/", url: "https://abc.webcontainer.io" }, attachTo: document.body });
     expect(wrapper.get("[aria-label='Go back']").attributes()).toHaveProperty("disabled");
     const frame = wrapper.get("iframe").element as HTMLIFrameElement;
     const outer = { parent: window };
     Object.defineProperty(frame, "contentWindow", { value: outer });
     const inner = { parent: outer } as unknown as Window;
     const { port1: app, port2 } = new MessageChannel();
+    onTestFinished(() => app.close());
     const sent: unknown[] = [];
     app.onmessage = ({ data }) => { sent.push(data); };
     window.dispatchEvent(new MessageEvent("message", { data: { type: "vitehub:preview" }, source: window, ports: [new MessageChannel().port2] }));
@@ -391,13 +364,11 @@ describe("WorkspacePreview", () => {
     await wrapper.get("[aria-label='Reload preview']").trigger("click");
     await vi.waitFor(() => expect(sent).toEqual(["back", "reload"]));
     expect(wrapper.get("iframe").element).toBe(frame);
-    app.close();
-    wrapper.unmount();
   });
 
   it("shows the page at a device width and keeps the choice", async () => {
-    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-    const wrapper = mount(WorkspacePreview, { props: { url: "https://abc.webcontainer.io" } });
+    stubResizeObserver();
+    const wrapper = mountTest(WorkspacePreview, { props: { url: "https://abc.webcontainer.io" } });
     const frame = wrapper.get("iframe").element;
     expect(wrapper.get("[aria-label='Desktop']").attributes("aria-pressed")).toBe("true");
     expect(wrapper.find('[data-slot="device-frame"][data-on]').exists()).toBe(false);
@@ -410,16 +381,15 @@ describe("WorkspacePreview", () => {
     expect(localStorage.getItem("vitehub:workspace-preview:device")).toBe("phone");
     wrapper.unmount();
 
-    const next = mount(WorkspacePreview, { props: { url: "https://abc.webcontainer.io" } });
+    const next = mountTest(WorkspacePreview, { props: { url: "https://abc.webcontainer.io" } });
     await nextTick();
     expect(next.get("[aria-label='Phone']").attributes("aria-pressed")).toBe("true");
     await next.setProps({ device: "tablet" });
     expect(next.get('[data-slot="device-frame-page"]').attributes("style")).toContain("width: 768px");
-    next.unmount();
   });
 
   it.each([false, true])("keeps navigation on the outer app when the child announces first: %s", async (childFirst) => {
-    const wrapper = mount(WorkspacePreview, { props: { url: "https://abc.webcontainer.io" }, attachTo: document.body });
+    const wrapper = mountTest(WorkspacePreview, { props: { url: "https://abc.webcontainer.io" }, attachTo: document.body });
     const frame = wrapper.get("iframe").element as HTMLIFrameElement;
     const shell = { parent: window };
     const appWindow = { parent: shell } as unknown as Window;
@@ -427,6 +397,10 @@ describe("WorkspacePreview", () => {
     Object.defineProperty(frame, "contentWindow", { value: shell });
     const app = new MessageChannel();
     const child = new MessageChannel();
+    onTestFinished(() => {
+      app.port1.close();
+      child.port1.close();
+    });
     const appCommands: unknown[] = [];
     const childCommands: unknown[] = [];
     app.port1.onmessage = ({ data }) => appCommands.push(data);
@@ -445,9 +419,6 @@ describe("WorkspacePreview", () => {
     await vi.waitFor(() => expect(appCommands).toEqual(["reload", "back", "forward"]));
     expect(childCommands).toEqual([]);
     expect(wrapper.get("a[aria-label='Open preview in a new tab']").attributes("href")).toBe("https://abc.webcontainer.io/app");
-    wrapper.unmount();
-    app.port1.close();
-    child.port1.close();
   });
 
   it("ships a preview script that parses", () => {

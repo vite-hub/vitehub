@@ -6,9 +6,10 @@ import type {
 } from "../babysitter.ts";
 import type { AutomatedReviewClass } from "./inbox/budgets.ts";
 import { parseCounterpartRequest } from "./counterpart.ts";
+import { parseCodeReviewReport } from "./code-review.ts";
 
 export interface BabysitterResultDiagnostic {
-  code: "invalid-wait" | "invalid-wake" | "invalid-reviewed-head" | "invalid-counterpart";
+  code: "invalid-wait" | "invalid-wake" | "invalid-reviewed-head" | "invalid-counterpart" | "invalid-code-review";
   field: string;
 }
 
@@ -102,6 +103,9 @@ export function createBabysitterPassResultSchema(
           delete normalized.reviewedHead;
         }
         if (counterpart) normalized.counterpart = counterpart;
+        const codeReview = parseCodeReviewReport(value.codeReview);
+        if (value.codeReview !== undefined && !codeReview) report?.({ code: "invalid-code-review", field: "codeReview" });
+        if (codeReview) normalized.codeReview = codeReview;
         return { value: normalized };
       },
     },

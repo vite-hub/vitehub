@@ -1,15 +1,14 @@
 <script setup lang="ts">
+import { AgentInvocationList } from "./invocation/agent-invocation-list";
 import {
-  AgentInvocation,
-  AgentInvocationList,
   agentInvocationContext,
   agentInvocationExternalUrl,
   agentInvocationProject,
   agentInvocationTitle,
-} from "./invocation";
+} from "./invocation/invocation-display";
 import { Button } from "@ui-sdk/vue/button";
 import { useAgentInvocation, useAgentInvocations } from "vite-hub/agent/vue";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   resolveConsoleAgentInvocation,
@@ -30,11 +29,13 @@ import type {
   AgentInvocationView,
 } from "./invocation";
 import {
+  routableAgentName,
   decodeAgentRouteParam,
   encodeAgentRouteParam,
   resolveConsoleRouteName,
   resolveUsageSessionsAgent,
 } from "../console-route";
+import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
 import { isConsoleSignInRequired, isRetryableConsoleRequestError, requestConsole } from "../client/request";
 import { queryChoice, querySelection, queryText, useConsoleQuery, writeConsoleQuery } from "../client/route-query";
 import { useConsoleConnectionUnavailable } from "./console-connection";
@@ -44,21 +45,20 @@ import ConsoleState from "./console-state.vue";
 import ConsoleInvocationComposer from "./console-invocation-composer.vue";
 import ConsoleMark from "./console-mark.vue";
 import ConsoleSessionLoading from "./console-session-loading.vue";
+import { inspectorView, sessionView } from "./invocation/session-views";
 import ConsoleSessionNavbar from "./console-session-navbar.vue";
 import { createConsoleInvocationDeletion } from "../client/invocation-deletion";
 import ConsoleSessionCancel from "./console-session-cancel.vue";
 import ConsoleSessionActions from "./console-session-actions.vue";
 import type { ConsoleSessionRerun } from "./console-session-actions.vue";
-import ConsoleSessionInspector from "./console-session-inspector.vue";
-import ConsoleAgentSession from "./console-agent-session.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleSearch from "./console-search.vue";
-import ConsoleUsage from "./console-usage.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsolePopover from "./console-popover.vue";
 import ConsoleCommandList from "./console-command-list.vue";
-import { formatConsoleUsageCost } from "./console-usage-model";
+import { createSessionFilterHandler, sessionFilterGroups as buildSessionFilterGroups, sessionAgentScope } from "./console-session-filters";
+import { formatConsoleUsageCost, formatConsoleUsageTokens } from "./console-usage-model";
 import { refreshCapabilityFilteredInvocations, useConsoleSessionBootstrap } from "./console-session-bootstrap";
 import { hasActiveConsoleInvocations, resolveConsoleInvocationListPollInterval } from "./console-polling";
 import "./console-session.css";
@@ -67,6 +67,17 @@ import "./invocation/invocation.css";
 import ConsoleDialog from "./console-dialog.vue";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 import ConsoleDashboardSidebar from "./console-dashboard-sidebar.vue";
+
+const AgentInvocation = defineAsyncComponent({
+  ...sessionView,
+  loader: () => import("./invocation/agent-invocation").then(module => module.AgentInvocation),
+});
+const ConsoleAgentSession = defineAsyncComponent({
+  ...sessionView,
+  loader: () => import("./console-agent-session.vue"),
+});
+const ConsoleSessionInspector = defineAsyncComponent({ ...inspectorView, loader: () => import("./console-session-inspector.vue") });
+const ConsoleUsage = defineAsyncComponent(() => import("./console-usage.vue"));
 
 const route = useRoute();
 const router = useRouter();
@@ -89,6 +100,7 @@ const sessionQuery = {
   capability: querySelection({ history: "replace" }),
   details: queryChoice(["closed", "open", "max"], "closed", { history: "push" }),
   file: querySelection(),
+  origin: querySelection({ history: "replace" }),
   q: queryText(),
   tab: queryChoice(inspectorViewNames, "details", { history: "push" }),
   triggeredBy: querySelection({ history: "replace" }),
@@ -97,6 +109,7 @@ const {
   capability: selectedCapabilityId,
   details: detailsView,
   file: inspectorSelectedPath,
+  origin: selectedOrigin,
   q: sessionSearch,
   tab: inspectorTab,
   triggeredBy: selectedTriggeredBy,
@@ -113,18 +126,20 @@ function currentSessionQuery() {
     capability: selectedCapabilityId.value,
     details: detailsView.value,
     file: inspectorSelectedPath.value,
+    origin: selectedOrigin.value,
     q: sessionSearch.value,
     tab: inspectorTab.value,
     triggeredBy: selectedTriggeredBy.value,
-  }, route.query);
+  }, { ...route.query, scope: sessionScopeQuery.value });
 }
 function keptSessionQuery(options: { closeDetails?: boolean } = {}) {
   return writeConsoleQuery(sessionQuery, {
     capability: selectedCapabilityId.value,
+    origin: selectedOrigin.value,
     q: sessionSearch.value,
     triggeredBy: selectedTriggeredBy.value,
     ...(options.closeDetails ? {} : { details: detailsView.value, tab: inspectorTab.value }),
-  }, {});
+  }, { scope: sessionScopeQuery.value });
 }
 const filterOpen = ref(false);
 const capabilityIds = ref<string[]>([]);
@@ -199,19 +214,19 @@ const isUsageRoute = computed(
 
 async function openSessionsFromUsage(): Promise<void> {
   const agent = resolveUsageSessionsAgent(route.query, selectedAgentName.value);
-  if (agent) {
-    await router.push({
-      name: resolveConsoleRouteName(route.name, "vitehub-console-agent"),
-      params: { agent: encodeAgentRouteParam(agent) },
-      query: { sessions: "open" },
-    });
-    sessionsOpen.value = true;
-    return;
-  }
-  await router.push({ name: resolveConsoleRouteName(route.name, "vitehub-console-agents"), query: { sessions: "open" } });
+  if (agent === "") selectedAgentName.value = undefined;
+  await router.push({
+    name: resolveConsoleRouteName(route.name, agent ? "vitehub-console-agent" : "vitehub-console-agents"),
+    ...(agent ? { params: { agent: encodeAgentRouteParam(agent) } } : {}),
+    query: { sessions: "open", scope: agent === "" ? "unnamed" : undefined },
+  });
   sessionsOpen.value = true;
 }
 
+const sessionScope = computed(() => sessionAgentScope(decodeAgentRouteParam(route.params.agent), route.query.scope));
+const sessionScopeQuery = computed(() => sessionScope.value === "" ? "unnamed" : sessionScope.value ? undefined : "all");
+const matchesSessionAgent = (name?: string) => sessionScope.value === undefined || (name ?? "") === sessionScope.value;
+watch(sessionScope, scheduleInvocationListRefresh);
 const list = useAgentInvocations({
   baseURL: props.apiBase,
   immediate: pageVisible.value && !isUsageRoute.value,
@@ -221,7 +236,7 @@ const list = useAgentInvocations({
   watch: false,
   query: computed(() => {
     const query: { agent?: string; capability?: string; limit: number; triggeredBy?: string } = { limit: 50 };
-    if (selectedAgentName.value) query.agent = selectedAgentName.value;
+    if (sessionScope.value) query.agent = sessionScope.value;
     if (selectedCapabilityId.value) query.capability = selectedCapabilityId.value;
     if (selectedTriggeredBy.value) query.triggeredBy = selectedTriggeredBy.value;
     return query;
@@ -230,9 +245,21 @@ const list = useAgentInvocations({
 const selectedSummary = computed(() =>
   list.invocations.value.find((invocation) => invocation.id === selectedInvocationId.value),
 );
+const deletedInvocations = createConsoleInvocationDeletion();
+const matchesOrigin = (origin?: string) => !selectedOrigin.value || selectedOrigin.value === (origin === "otlp" ? "otlp" : "native");
+const firstMatchingInvocation = computed(() => {
+  const first = list.invocations.value.find(item => matchesSessionAgent(item.agentName) && matchesOrigin(item.origin) && !deletedInvocations.has(item.id) && matchesSessionSearch({ id: item.id, title: agentInvocationTitle(item) }));
+  return first?.origin === "otlp" && !routableAgentName(first.agentName) ? { ...first, agentName: undefined } : first;
+});
+const unscopedInvocation = computed(() => !route.params.agent && typeof route.query.invocation === "string" ? route.query.invocation : undefined);
+const bootstrapNames = computed(() => {
+  const first = firstMatchingInvocation.value;
+  return sessionScope.value === "" || unscopedInvocation.value || (!route.params.agent && !selectedAgentName.value && first?.origin === "otlp" && !first.agentName)
+    ? [] : sessionAgentNames.value;
+});
 const { selectAgentName } = useConsoleSessionBootstrap({
-  agentNames: sessionAgentNames,
-  firstInvocation: computed(() => list.invocations.value[0]),
+  agentNames: bootstrapNames,
+  firstInvocation: firstMatchingInvocation,
   initialBootstrapPending,
   isUsageRoute,
   isLoading: list.isLoading,
@@ -240,6 +267,7 @@ const { selectAgentName } = useConsoleSessionBootstrap({
   selectedAgentName,
 });
 const selectedDetailStatus = ref<{
+  origin?: string;
   id: string;
   status: AgentInvocationListItem["status"];
 }>();
@@ -256,6 +284,7 @@ const detailPollInterval = computed(() => {
     return isRetryableConsoleRequestError(selectedDetailError.value) ? 3_000 : false;
   }
   const detailStatus = selectedDetailStatus.value;
+  if (detailStatus?.id === selectedInvocationId.value && detailStatus.origin === "otlp") return 3_000;
   const status = detailStatus?.id === selectedInvocationId.value ? detailStatus.status : undefined;
   return status === "completed" || status === "failed" || status === "cancelled" ? false : 3_000;
 });
@@ -288,14 +317,16 @@ const sessionsPanelError = computed(() =>
 );
 
 const invocationItems = computed<AgentInvocationListItem[]>(() =>
-  list.invocations.value.map((invocation) => ({
+  list.invocations.value.map<AgentInvocationListItem>((invocation) => ({
     agent: invocation.agentName,
     channel: invocation.channelId ? invocation.origin || invocation.channelId : undefined,
     context:
       [invocationCostDisplay(invocation), invocationListContext(invocation)]
         .filter((value): value is string => Boolean(value))
         .join(" · ") || undefined,
+    harness: invocation.origin === "otlp" ? stringValue(invocation.annotations?.["otlp.harness"]) || "otlp" : undefined,
     id: invocation.id,
+    origin: invocation.origin === "otlp" ? "otlp" : "native",
     project: agentInvocationProject(invocation) === invocation.agentName ? undefined : agentInvocationProject(invocation),
     provider:
       stringValue(invocation.annotations?.["agent.model.provider"]) ||
@@ -307,12 +338,15 @@ const invocationItems = computed<AgentInvocationListItem[]>(() =>
     status: invocation.status,
     title: agentInvocationTitle(invocation),
     updatedAt: invocation.updatedAt || invocation.startedAt || invocation.createdAt,
-  })).filter(item => matchesSessionSearch(item)),
+  })).filter(item => matchesSessionAgent(item.agent) && matchesSessionSearch(item) && matchesOrigin(item.origin)),
 );
 function matchesSessionSearch(item: Pick<AgentInvocationListItem, "id" | "title">): boolean {
   const query = sessionSearch.value.trim().toLowerCase();
   return !query || `${item.title ?? ""} ${item.id}`.toLowerCase().includes(query);
 }
+const needsFirstAgent = computed(() =>
+  !agentsLoading.value && !agentsError.value && !sessionAgentNames.value.length && !invocationItems.value.length,
+);
 const hasMultipleAgents = computed(() => agentNames.value.length > 1);
 const selectedAgentInvocation = computed(() =>
   resolveConsoleAgentInvocation(selectedAgentName.value, agentInvocationOptions.value),
@@ -335,35 +369,23 @@ const searchActions = computed<ConsoleCommand[]>(() =>
       }]
     : [],
 );
-const activeFilterCount = computed(() => Number(Boolean(selectedCapabilityId.value)) + Number(Boolean(selectedTriggeredBy.value)));
-interface SessionFilterItem {
-  id: string;
-  kind: "capability" | "triggeredBy";
-  label: string;
-  value: string;
-}
+const activeFilterCount = computed(() => Number(Boolean(selectedCapabilityId.value)) + Number(Boolean(selectedTriggeredBy.value)) + Number(Boolean(selectedOrigin.value)));
 const sessionFilterGroups = computed(() =>
-  [
-    {
-      id: "capability",
-      label: "Used capability",
-      items: capabilityIds.value.map((id): SessionFilterItem => ({ id: `capability:${id}`, kind: "capability", label: capabilityLabel(id), value: id })),
-    },
-    {
-      id: "triggeredBy",
-      label: "Triggered by",
-      items: triggeredByValues.value.map((name): SessionFilterItem => ({ id: `triggeredBy:${name}`, kind: "triggeredBy", label: name, value: name })),
-    },
-  ].filter((group) => group.items.length),
+  buildSessionFilterGroups(capabilityIds.value, triggeredByValues.value),
 );
+const selectedFilterValues = computed(() => ({
+  capability: selectedCapabilityId.value,
+  origin: selectedOrigin.value,
+  triggeredBy: selectedTriggeredBy.value,
+}));
 const selectedSessionFilters = computed(() =>
   sessionFilterGroups.value
     .flatMap((group) => group.items)
-    .filter((item) => item.value === (item.kind === "capability" ? selectedCapabilityId.value : selectedTriggeredBy.value)),
+    .filter((item) => item.value === selectedFilterValues.value[item.kind]),
 );
 const selectedSessionFilterIds = computed(() => selectedSessionFilters.value.map((item) => item.id));
 const routeInvocation = computed(() => {
-  const value = route.params.invocation;
+  const value = route.params.invocation || unscopedInvocation.value;
   return Array.isArray(value) ? value[0] : value;
 });
 const routeAgent = computed(() => {
@@ -392,17 +414,17 @@ const invocationView = computed<AgentInvocationView | undefined>(() => {
 });
 const selectedDisplay = computed(() => invocationView.value ?? selectedSummary.value);
 const selectedRefreshable = computed(() =>
-  selectedDisplay.value?.status === "pending" || selectedDisplay.value?.status === "running",
+  selectedDisplay.value?.origin === "otlp" || selectedDisplay.value?.status === "pending" || selectedDisplay.value?.status === "running",
 );
 const selectedActions = computed(() => {
   const invocation = invocationView.value;
   const actions = record(record(detail.invocation.value)?.actions);
-  if (!invocation?.agentName || !actions) return;
+  if (!invocation || (!invocation.agentName && invocation.origin !== "otlp") || !actions) return;
   const rerun = record(actions.rerun);
   const prompt = stringValue(rerun?.prompt);
   const invokerProfileId = stringValue(rerun?.invokerProfileId);
   return {
-    agent: invocation.agentName,
+    agent: invocation.agentName ?? "",
     deletable: record(actions.delete)?.available === true,
     deleteUnavailableReason: stringValue(record(actions.delete)?.reason),
     id: invocation.id,
@@ -486,7 +508,7 @@ async function loadCapabilityIds(): Promise<void> {
   try {
     const value = record(
       await requestConsole(props.capabilitiesBase, {
-        query: selectedAgentName.value ? { agent: selectedAgentName.value } : undefined,
+        query: sessionScope.value ? { agent: sessionScope.value } : undefined,
         signal: controller.signal,
       }),
     );
@@ -530,16 +552,6 @@ function stringValue(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-function capabilityLabel(id: string): string {
-  const packageSuffix = id.match(/(?:^|_)s([a-z][a-z0-9-]*)$/i)?.[1];
-  const source = packageSuffix || id.split(/[/:]/).at(-1) || id;
-  return source
-    .replace(/^@/, "")
-    .replace(/[_-]+/g, " ")
-    .replace(/\b(api|github|mcp|ui)\b/gi, value => value.toLowerCase() === "github" ? "GitHub" : value.toUpperCase())
-    .replace(/(^|\s)\p{Ll}/gu, value => value.toUpperCase());
-}
-
 function numericValue(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
@@ -561,14 +573,7 @@ function invocationCostDisplay(value: unknown): string | undefined {
 
 function invocationTokenDisplay(value: unknown): string | undefined {
   const total = numericValue(invocationUsage(value)?.totalTokens);
-  return total === undefined ? undefined : formatTokens(total);
-}
-
-function formatTokens(value: number): string {
-  return new Intl.NumberFormat("en", {
-    maximumFractionDigits: 1,
-    notation: value >= 10_000 ? "compact" : "standard",
-  }).format(value);
+  return total === undefined ? undefined : formatConsoleUsageTokens(total);
 }
 
 function invocationConfiguration(value: unknown): AgentInvocationConfiguration | undefined {
@@ -589,12 +594,21 @@ function observedConfiguration(
   }
 }
 
+function agentsLocation(invocation?: string) {
+  const name = resolveConsoleRouteName(route.name, "vitehub-console-agents");
+  return { name, query: { ...keptSessionQuery({ closeDetails: !invocation }), invocation } };
+}
+
 async function selectInvocation(
-  invocation: Pick<AgentInvocationListItem, "agent" | "id">,
+  invocation: Pick<AgentInvocationListItem, "agent" | "id" | "origin">,
 ): Promise<void> {
-  const agentName = invocation.agent?.trim() || selectedAgentName.value;
-  if (!agentName) return;
+  const agentName = invocation.origin === "otlp" ? routableAgentName(invocation.agent) : invocation.agent?.trim() || selectedAgentName.value;
+  if (!agentName && invocation.origin !== "otlp") return;
   sessionsOpen.value = false;
+  if (!agentName) {
+    await router.push(agentsLocation(invocation.id));
+    return;
+  }
   newChatAgentName.value = undefined;
   updateSelectedAgentName(agentName);
   await router.push({
@@ -609,8 +623,6 @@ async function selectStartedInvocation(invocation: { agent: string; id: string }
   scheduleInvocationListRefresh();
 }
 
-const deletedInvocations = createConsoleInvocationDeletion();
-
 async function removeDeletedInvocation(id: string): Promise<void> {
   const agentName = selectedAgentName.value;
   const selected = selectedInvocationId.value === id || routeInvocation.value === id;
@@ -622,6 +634,7 @@ async function removeDeletedInvocation(id: string): Promise<void> {
       }
     },
     async navigate() {
+      if (selected && !agentName) await router.replace(agentsLocation());
       if (selected && agentName) {
         await router.replace({
           name: resolveConsoleRouteName(route.name, "vitehub-console-agent"),
@@ -642,25 +655,26 @@ async function startNewChat(): Promise<void> {
   if (!agentName) return;
   sessionsOpen.value = false;
   newChatAgentName.value = agentName;
-  updateSelectedAgentName(agentName);
   selectedInvocationId.value = undefined;
   closeDetails();
   await router.push({
     name: resolveConsoleRouteName(route.name, "vitehub-console-agent"),
     params: { agent: encodeAgentRouteParam(agentName) },
-    query: keptSessionQuery({ closeDetails: true }),
+    query: { ...keptSessionQuery({ closeDetails: true }), scope: sessionScope.value === "" ? undefined : sessionScopeQuery.value },
   });
+  updateSelectedAgentName(agentName);
   await nextTick();
   document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Test this Agent"]')?.focus();
 }
 
 async function selectAgent(name: string): Promise<void> {
-  if (name === selectedAgentName.value) return;
+  if (name === sessionScope.value && name === selectedAgentName.value) return;
   newChatAgentName.value = undefined;
   updateSelectedAgentName(name);
   selectedInvocationId.value = undefined;
   selectedCapabilityId.value = undefined;
   selectedTriggeredBy.value = undefined;
+  selectedOrigin.value = undefined;
   await router.push({
     name: resolveConsoleRouteName(route.name, "vitehub-console-agent"),
     params: { agent: encodeAgentRouteParam(name) },
@@ -679,32 +693,16 @@ async function applySessionFilters(): Promise<void> {
             params: { agent: encodeAgentRouteParam(selectedAgentName.value) },
             query: keptSessionQuery({ closeDetails: true }),
           })
-        : Promise.resolve(),
+        : router.replace(agentsLocation()),
     refresh: () => list.refresh(),
   });
 }
 
-function selectCapability(capabilityId?: string): void {
-  if (selectedCapabilityId.value === capabilityId) return;
-  selectedCapabilityId.value = capabilityId;
-  void applySessionFilters();
-}
-
-function selectTriggeredBy(triggeredBy?: string): void {
-  if (selectedTriggeredBy.value === triggeredBy) return;
-  selectedTriggeredBy.value = triggeredBy;
-  void applySessionFilters();
-}
-
-function updateSessionFilters(ids: string[]): void {
-  const items = sessionFilterGroups.value.flatMap((group) => group.items).filter((item) => ids.includes(item.id));
-  const previous = new Set(selectedSessionFilters.value.map((item) => item.id));
-  const added = items.find((item) => !previous.has(item.id));
-  if (added?.kind === "capability") return selectCapability(added.value);
-  if (added?.kind === "triggeredBy") return selectTriggeredBy(added.value);
-  if (selectedCapabilityId.value && !items.some((item) => item.kind === "capability")) selectCapability(undefined);
-  if (selectedTriggeredBy.value && !items.some((item) => item.kind === "triggeredBy")) selectTriggeredBy(undefined);
-}
+const updateSessionFilters = createSessionFilterHandler(
+  { capability: selectedCapabilityId, triggeredBy: selectedTriggeredBy, origin: selectedOrigin },
+  () => sessionFilterGroups.value,
+  applySessionFilters,
+);
 
 function toggleAgentList(): void {
   agentListOpen.value = !agentListOpen.value;
@@ -720,6 +718,7 @@ function resetSessionFilters(): void {
   if (!activeFilterCount.value) return;
   selectedCapabilityId.value = undefined;
   selectedTriggeredBy.value = undefined;
+  selectedOrigin.value = undefined;
   void applySessionFilters();
 }
 
@@ -865,7 +864,7 @@ function updatePageVisibility(): void {
 }
 
 watch(
-  [routeInvocation, routeAgent, () => list.invocations.value.find(invocation => !deletedInvocations.has(invocation.id)), selectedAgentName, isUsageRoute],
+  [routeInvocation, routeAgent, firstMatchingInvocation, selectedAgentName, isUsageRoute],
   async (
     [requestedInvocation, requestedAgent, firstInvocation, agentName, usageRoute],
   ) => {
@@ -883,9 +882,18 @@ watch(
     if (requestedInvocation || requestedAgent) {
       initialBootstrapPending.value = false;
     }
-    if (!requestedAgent && !agentName) {
-      if (!firstInvocation) return;
+    if (unscopedInvocation.value) {
+      selectedAgentName.value = undefined;
+      selectedInvocationId.value = unscopedInvocation.value;
+      return;
+    }
+    if (!requestedInvocation && !sessionScope.value && !newChatAgentName.value) {
+      if (!firstInvocation) {
+        selectedInvocationId.value = undefined;
+        return;
+      }
       if (!firstInvocation.agentName) {
+        if (firstInvocation.origin === "otlp") await router.replace(agentsLocation(firstInvocation.id));
         initialBootstrapPending.value = false;
         return;
       }
@@ -926,9 +934,13 @@ watch(
 );
 
 watch(
-  [routeAgent, sessionAgentNames, isUsageRoute, initialBootstrapPending],
-  async ([requestedAgent, names, usageRoute, bootstrapPending]) => {
+  [routeAgent, bootstrapNames, isUsageRoute, initialBootstrapPending, routeInvocation],
+  async ([requestedAgent, names, usageRoute, bootstrapPending, invocationId]) => {
     if (usageRoute) return;
+    if (requestedAgent && invocationId) {
+      updateSelectedAgentName(requestedAgent);
+      return;
+    }
     if (!names.length) return;
     if (!requestedAgent && bootstrapPending) return;
     const currentAgent = selectedAgentName.value;
@@ -963,14 +975,22 @@ watch([() => list.isLoading.value, () => list.error.value], ([loading, error]) =
 watch(
   [selectedAgentName, () => detail.invocation.value, isUsageRoute],
   async ([agentName, invocation, usageRoute]) => {
-    if (
-      usageRoute ||
-      !agentName ||
-      !invocation ||
-      invocation.id !== selectedInvocationId.value ||
-      invocation.agentName === agentName
-    )
+    if (usageRoute || !agentName || !invocation || invocation.id !== selectedInvocationId.value) return;
+    if (routeAgent.value !== agentName || routeInvocation.value !== invocation.id) return;
+    if (invocation.agentName === agentName) return;
+    if (invocation.origin === "otlp") {
+      const target = routableAgentName(invocation.agentName);
+      if (!target) {
+        await router.replace(agentsLocation(invocation.id));
+        return;
+      }
+      await router.replace({
+        name: resolveConsoleRouteName(route.name, "vitehub-console-invocation"),
+        params: { agent: encodeAgentRouteParam(target), invocation: invocation.id },
+        query: route.query,
+      });
       return;
+    }
     selectedInvocationId.value = undefined;
     await router.replace({
       name: resolveConsoleRouteName(route.name, "vitehub-console-agent"),
@@ -995,7 +1015,7 @@ watch(selectedInvocationId, () => {
 watch(
   [() => detail.invocation.value?.id, () => detail.invocation.value?.status],
   ([id, status]) => {
-    selectedDetailStatus.value = id && status ? { id, status } : undefined;
+    selectedDetailStatus.value = id && status ? { id, status, origin: detail.invocation.value?.origin } : undefined;
   },
 );
 
@@ -1014,7 +1034,7 @@ watch(
 );
 
 watch(
-  selectedAgentName,
+  sessionScope,
   () => {
     if (filterOpen.value || selectedCapabilityId.value || selectedTriggeredBy.value) void loadCapabilityIds();
   },
@@ -1197,9 +1217,8 @@ onBeforeUnmount(() => {
         </section>
         <h2 v-if="!connectionUnavailable || invocationItems.length" class="vitehub-console__section-label vitehub-console__sessions-label m-0 shrink-0">
           <span>Sessions</span>
-          <span v-if="selectedAgentName" class="vitehub-console__sessions-agent" :title="selectedAgentName">{{
-            selectedAgentName
-          }}</span>
+          <button v-if="sessionScope !== undefined" type="button" class="vitehub-console__sessions-agent" title="Show all agents" @click="router.push({ query: { ...route.query, scope: 'all' } })">{{ sessionScope || 'Unknown agent' }} ×</button>
+          <span v-else class="vitehub-console__sessions-agent">All agents</span>
           <span v-if="activeFilterCount" class="vitehub-console__section-count">{{
             activeFilterCount === 1 ? "1 filter" : `${activeFilterCount} filters`
           }}</span>
@@ -1296,7 +1315,7 @@ onBeforeUnmount(() => {
               title="No matching sessions"
               :actions="[{ label: 'Clear filters', onClick: clearSessionSearchAndFilters }]"
              /><ConsoleState
-              v-else
+              v-else-if="!needsFirstAgent"
               section="agents"
               icon="i-lucide-message-square-more"
               title="No sessions yet"
@@ -1418,6 +1437,14 @@ onBeforeUnmount(() => {
               :error="sessionsPanelError"
               :title="sessionsSignInError ? 'Sign in to see Agent sessions' : 'Could not load Agents or sessions'"
               :retry="refresh"
+            />
+            <ConsoleState
+              v-else-if="!selectedInvocationId && needsFirstAgent"
+              icon="i-vitehub-agent"
+              title="Add your first Agent"
+              description="Create `server/agents/greeting.ts` to try a local Agent without a model key."
+              :prompt="consoleEmptyPrompt('agents')"
+              :docs="consoleEmptyDocs('agents')"
             />
             <div v-else-if="!selectedInvocationId" class="min-h-0 flex-1" />
             <ConsoleState

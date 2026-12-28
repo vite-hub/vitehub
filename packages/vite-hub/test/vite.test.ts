@@ -175,7 +175,7 @@ function ownerPackageImportSpecifier(name: string): string {
   return `${name}/${subpath.slice(2)}`
 }
 
-const pluginContext = {} as never
+const pluginContext = { resolve: (id: string) => id } as never
 const pluginResolveOptions = {} as never
 
 function pluginNames(plugins: PluginOption[]): string[] {
@@ -253,21 +253,9 @@ function providerAliasesFromCall(call: readonly unknown[] | undefined, index = 0
   return aliases as Record<string, string>
 }
 
-function pluginAliasEntries(plugin: Plugin): { find: RegExp, replacement: string }[] {
-  const config = callHook(plugin.config, [{}])
-  if (!isRuntimeRecord(config) || !("resolve" in config)) throw new TypeError("Expected plugin resolve configuration.")
-  const resolve = config.resolve
-  if (!isRuntimeRecord(resolve) || !("alias" in resolve) || !Array.isArray(resolve.alias)) throw new TypeError("Expected plugin aliases.")
-  return resolve.alias.map((entry: unknown) => {
-    if (!isRuntimeRecord(entry) || !(entry.find instanceof RegExp) || typeof entry.replacement !== "string") {
-      throw new TypeError("Expected each plugin alias to be an exact pattern and a path.")
-    }
-    return { find: entry.find, replacement: entry.replacement }
-  })
-}
-
-function pluginAliases(plugin: Plugin): Record<string, string> {
-  return Object.fromEntries(pluginAliasEntries(plugin).map(({ find, replacement }) => [find.source.slice(1, -1).replace(/\\(.)/g, "$1"), replacement]))
+function resolveFacade(plugin: Plugin, id: string, importer = "/app/server.ts"): string | undefined {
+  const result = filteredResolveId(plugin).call(pluginContext, id, importer, pluginResolveOptions)
+  return typeof result === "string" ? result : undefined
 }
 
 type ProviderImportPlugin = Plugin & {
@@ -694,8 +682,16 @@ describe("vitehub", () => {
   })
 
   it("keeps coherent defaults and opt-in integrations", () => {
-    expect(pluginNames(vitehub({ host: "node" }))).toEqual(expect.arrayContaining(["@vite-hub/database/vite", "@vite-hub/blob/vite", "@vite-hub/workspace/vite"]))
+    expect(pluginNames(vitehub({ host: "node" }))).toEqual(expect.arrayContaining([
+      "vite-hub/cms-store-features/pre",
+      "vite-hub/cms-store-features/normal",
+      "vite-hub/cms-store-features/post",
+    ]))
+    expect(pluginNames(vitehub({ host: "node" }))).not.toEqual(expect.arrayContaining(["@vite-hub/database/vite", "@vite-hub/blob/vite", "@vite-hub/workspace/vite"]))
     expect(appliedPluginNames(vitehub({ host: "node" }))).toEqual([
+      "vite-hub/shared-runtime",
+      "vite-hub/framework-entry",
+      "vite-hub/database-owner",
       "vite-hub/nuxt-layers",
       "vite-hub/doctor",
       "vite-hub/hints",
@@ -725,7 +721,11 @@ describe("vitehub", () => {
       "@vite-hub/kv/optional-peers",
       "@vite-hub/source/vite",
       "@vite-hub/content/vite",
+      "@vite-hub/flags/vite",
       "@vite-hub/forms/vite",
+      "@vite-hub/payments/vite",
+      "@vite-hub/quotas/vite",
+      "@vite-hub/search/vite",
       "@vite-hub/sync/vite",
       "@vite-hub/cms/vite",
       "@vite-hub/comments/vite",
@@ -742,7 +742,6 @@ describe("vitehub", () => {
       "@vite-hub/env/vite",
       "vite-hub/nitro-order",
       "vite-hub/nitro-order/run",
-      "vite-hub/database-owner",
       "vite-hub/definition-features-root",
       "vite-hub/config-file",
     ])
@@ -762,6 +761,8 @@ describe("vitehub", () => {
       workflow: true,
       workspace: true,
     }))).toEqual([
+      "vite-hub/shared-runtime",
+      "vite-hub/framework-entry",
       "vite-hub/nitro-host",
       "vite-hub/nuxt-layers",
       "vite-hub/doctor",
@@ -814,7 +815,11 @@ describe("vitehub", () => {
       "@vite-hub/workspace/vite",
       "@vite-hub/source/vite",
       "@vite-hub/content/vite",
+      "@vite-hub/flags/vite",
       "@vite-hub/forms/vite",
+      "@vite-hub/payments/vite",
+      "@vite-hub/quotas/vite",
+      "@vite-hub/search/vite",
       "@vite-hub/sync/vite",
       "@vite-hub/cms/vite",
       "@vite-hub/comments/vite",
@@ -830,6 +835,7 @@ describe("vitehub", () => {
       "vite-hub/database-owner",
       "vite-hub/definition-features-root",
       "vite-hub/config-file",
+      "vite-hub/config-file-loader/isolate",
       "vite-hub/config-file-loader",
     ])
     expect((vitehub({ host: "node" }).flat() as Plugin[]).filter(isIncludedNitroPlugin).map(plugin => plugin.name)).toContain("nitro:main")
@@ -892,8 +898,7 @@ describe("vitehub", () => {
       runtimeEnvImport: expect.stringMatching(/[\\/]env[\\/]dist[\\/]server\.js$/),
     })
     expect(integrationMocks.hubChannels).toHaveBeenLastCalledWith(undefined, { databaseImport: "vite-hub/database", operationsImport: "vite-hub/channels/operations", queueImport: "vite-hub/queue", serverImport: "vite-hub/channels/server" })
-    expect(integrationMocks.hubKV).toHaveBeenCalledWith(undefined, { databaseImport: "@vite-hub/database/runtime/registry", hosting: "cloudflare-module" })
-    expect(integrationMocks.hubKV).toHaveBeenLastCalledWith(undefined, { databaseImport: "@vite-hub/database/runtime/registry", hosting: "node-server" })
+    expect(integrationMocks.hubKV).toHaveBeenLastCalledWith(undefined, { databaseImport: "@vite-hub/database/runtime/registry", hosting: "cloudflare-module" })
     expect(integrationMocks.hubSandboxTask).toHaveBeenLastCalledWith({
       driver: "cloudflare",
       providerImportAliases: expect.any(Object),
@@ -1284,7 +1289,9 @@ describe("vitehub", () => {
   it("resolves only package-owned imports from generated modules", async () => {
     const resolveId = dependencyResolver()
 
-    expect(await resolveId.call(pluginContext, "vite-hub/auth/server", "/app/server.ts", pluginResolveOptions)).toBeUndefined()
+    expect(await resolveId.call(pluginContext, "vite-hub", "/app/server.ts", pluginResolveOptions)).toBeUndefined()
+    expect(await resolveId.call(pluginContext, "vite-hub/nonexistent", "/app/server.ts", pluginResolveOptions)).toBeUndefined()
+    expect(await resolveId.call(pluginContext, "vite-hub/auth/server", "/app/server.ts", pluginResolveOptions)).toMatch(/\/vite-hub\/dist\/auth\/server\.js$/)
     expect(await resolveId.call(pluginContext, "@vite-hub/agent", "/app/server.ts", pluginResolveOptions)).toBeUndefined()
     expect(await resolveId.call(pluginContext, "@vite-hub/agent", "\0virtual:third-party", pluginResolveOptions)).toBeUndefined()
     expect(await resolveId.call(pluginContext, "@vite-hub/agent", "/app/.vitehub-other/agent.ts", pluginResolveOptions)).toBeUndefined()
@@ -1358,7 +1365,8 @@ describe("vitehub", () => {
 
   it("resolves provider facades after framework aliasing", async () => {
     const plugin = dependencyPlugin({ host: "vercel", sandbox: { tasks: true } })
-    const frameworkSandboxTaskFacade = pluginAliases(plugin)["vite-hub/sandbox/task"]
+    const frameworkSandboxTaskFacade = resolveFacade(plugin, "vite-hub/sandbox/task")
+    expect(frameworkSandboxTaskFacade).toBeDefined()
     const sandboxTaskAliases = providerAliasesFromCall(integrationMocks.hubSandboxTask.mock.calls.at(-1))
     const providerSandboxTaskFacade = "/app/.vitehub/sandbox-task/provider.mjs"
 
@@ -1368,18 +1376,22 @@ describe("vitehub", () => {
     const resolveId = filteredResolveId(plugin)
     expect(await resolveId.call(pluginContext, "vite-hub/sandbox/task", "/app/server.ts", pluginResolveOptions)).toBe(providerSandboxTaskFacade)
     expect(await resolveId.call(pluginContext, "@vite-hub/sandbox/task", "/app/server.ts", pluginResolveOptions)).toBe(providerSandboxTaskFacade)
-    expect(await resolveId.call(pluginContext, frameworkSandboxTaskFacade, "/app/server.ts", pluginResolveOptions)).toBe(providerSandboxTaskFacade)
+    expect(await resolveId.call(pluginContext, frameworkSandboxTaskFacade!, "/app/server.ts", pluginResolveOptions)).toBe(providerSandboxTaskFacade)
     expect(await resolveId.call(pluginContext, "@vite-hub/kv/runtime/upstash-driver", "/app/server.ts", pluginResolveOptions)).toBeUndefined()
   })
 
-  it("skips relative, virtual, and app file ids before the dependency resolver runs", () => {
+  it("skips relative, virtual, third-party bare, and app file ids before the dependency resolver runs", () => {
     const plugin = dependencyPlugin()
-    const frameworkKVFacade = pluginAliases(plugin)["vite-hub/kv"]
+    const frameworkKVFacade = resolveFacade(plugin, "vite-hub/kv")!
+    expect(plugin.config).toBeUndefined()
     expect(matchesIdFilter(plugin.resolveId, "./server.ts")).toBe(false)
     expect(matchesIdFilter(plugin.resolveId, "\0virtual:vitehub-agent-cloudflare-state-exports")).toBe(false)
     expect(matchesIdFilter(plugin.resolveId, "/app/server/api.ts")).toBe(false)
+    expect(matchesIdFilter(plugin.resolveId, "vue")).toBe(false)
+    expect(matchesIdFilter(plugin.resolveId, "valibot")).toBe(false)
     expect(matchesIdFilter(plugin.resolveId, "#vitehub/env/server")).toBe(true)
     expect(matchesIdFilter(plugin.resolveId, "nitro/app")).toBe(true)
+    expect(matchesIdFilter(plugin.resolveId, "vite-hub/kv")).toBe(true)
     expect(matchesIdFilter(plugin.resolveId, frameworkKVFacade)).toBe(true)
   })
 
@@ -1390,46 +1402,46 @@ describe("vitehub", () => {
     else expect(resolved).toBe(fileURLToPath(import.meta.resolve(specifier)))
   })
 
-  it("keeps third-party driver fallbacks out of the global alias map", async () => {
+  it("keeps third-party driver fallbacks out of the framework facade map", async () => {
     const plugin = dependencyPlugin()
-    const aliases = pluginAliases(plugin)
 
-    expect(aliases).not.toHaveProperty("vite-hub")
-    expect(aliases).not.toHaveProperty("unstorage/drivers/upstash")
-    expect(aliases).not.toHaveProperty("@vite-hub/kv/runtime/upstash-driver")
-    expect(Object.keys(aliases).filter(specifier => specifier.startsWith("vite-hub/_internal"))).toEqual([])
-    expect(aliases["vite-hub/shell/workspace"]).toMatch(/packages\/vite-hub\/dist\/shell\/workspace\.js$/)
+    expect(plugin.config).toBeUndefined()
+    expect(resolveFacade(plugin, "vite-hub")).toBeUndefined()
+    expect(resolveFacade(plugin, "unstorage/drivers/upstash")).toBeUndefined()
+    expect(resolveFacade(plugin, "@vite-hub/kv/runtime/upstash-driver")).toBeUndefined()
+    expect(resolveFacade(plugin, "vite-hub/_internal")).toBeUndefined()
+    expect(resolveFacade(plugin, "vite-hub/shell/workspace")).toMatch(/packages\/vite-hub\/dist\/shell\/workspace\.js$/)
   })
 
   it("aliases non-JavaScript exports, such as vite-hub/ui/styles.css, on their own", () => {
-    const aliases = pluginAliases(dependencyPlugin())
+    const plugin = dependencyPlugin()
 
-    expect(aliases["vite-hub/ui/styles.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\.css$/)
-    expect(aliases["vite-hub/ui/styles/core.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/core\.css$/)
-    expect(aliases["vite-hub/ui/styles/primitive-rail.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/primitive-rail\.css$/)
-    expect(aliases["vite-hub/ui/primitive-rail"]).toMatch(/packages\/vite-hub\/dist\/ui\/primitive-rail\.js$/)
-    expect(aliases["vite-hub/ui/styles/review.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/review\.css$/)
-    expect(aliases["vite-hub/ui/styles/comments.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/comments\.css$/)
-    expect(aliases["vite-hub/ui/styles/chat.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/chat\.css$/)
-    expect(aliases["vite-hub/ui/styles/workspace.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/workspace\.css$/)
-    expect(aliases["vite-hub/ui"]).toMatch(/packages\/vite-hub\/dist\/ui\.js$/)
+    expect(resolveFacade(plugin, "vite-hub/ui/styles.css")).toMatch(/packages\/vite-hub\/dist\/ui\/styles\.css$/)
+    expect(resolveFacade(plugin, "vite-hub/ui/styles/core.css")).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/core\.css$/)
+    expect(resolveFacade(plugin, "vite-hub/ui/styles/primitive-rail.css")).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/primitive-rail\.css$/)
+    expect(resolveFacade(plugin, "vite-hub/ui/primitive-rail")).toMatch(/packages\/vite-hub\/dist\/ui\/primitive-rail\.js$/)
+    expect(resolveFacade(plugin, "vite-hub/ui/styles/review.css")).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/review\.css$/)
+    expect(resolveFacade(plugin, "vite-hub/ui/styles/comments.css")).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/comments\.css$/)
+    expect(resolveFacade(plugin, "vite-hub/ui/styles/chat.css")).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/chat\.css$/)
+    expect(resolveFacade(plugin, "vite-hub/ui/styles/workspace.css")).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/workspace\.css$/)
+    expect(resolveFacade(plugin, "vite-hub/ui")).toMatch(/packages\/vite-hub\/dist\/ui\.js$/)
   })
 
   it("matches each facade alone, so a subpath the package doesn't export isn't rewritten into a facade's file", () => {
-    const entries = pluginAliasEntries(dependencyPlugin())
-    const matching = (id: string) => entries.filter(({ find }) => find.test(id)).map(({ replacement }) => replacement)
+    const plugin = dependencyPlugin()
 
-    expect(matching("vite-hub/realtime")).toEqual([expect.stringMatching(/packages\/vite-hub\/dist\/realtime\.js$/)])
-    expect(matching("vite-hub/realtime/client")).toEqual([expect.stringMatching(/packages\/vite-hub\/dist\/realtime\/client\.js$/)])
-    expect(matching("vite-hub/realtime/nope")).toEqual([])
-    expect(matching("vite-hub/ui/styles.css")).toEqual([expect.stringMatching(/packages\/vite-hub\/dist\/ui\/styles\.css$/)])
+    expect(resolveFacade(plugin, "vite-hub/realtime")).toMatch(/packages\/vite-hub\/dist\/realtime\.js$/)
+    expect(resolveFacade(plugin, "vite-hub/realtime/client")).toMatch(/packages\/vite-hub\/dist\/realtime\/client\.js$/)
+    expect(resolveFacade(plugin, "vite-hub/realtime/nope")).toBeUndefined()
+    expect(resolveFacade(plugin, "vite-hub/ui/styles.css")).toMatch(/packages\/vite-hub\/dist\/ui\/styles\.css$/)
   })
 
   it("leaves facades of an absent owner package unaliased so their import names the package to install", () => {
     vi.mocked(isPackageInstalled).withImplementation(name => name !== "@vite-hub/ui", () => {
-      const aliases = pluginAliases(dependencyPlugin())
-      expect(Object.keys(aliases).filter(specifier => /^vite-hub\/ui(?:\/|$)/.test(specifier))).toEqual([])
-      expect(aliases["vite-hub/shell"]).toMatch(/packages\/vite-hub\/dist\/shell\.js$/)
+      const plugin = dependencyPlugin()
+      expect(resolveFacade(plugin, "vite-hub/ui")).toBeUndefined()
+      expect(resolveFacade(plugin, "vite-hub/ui/styles.css")).toBeUndefined()
+      expect(resolveFacade(plugin, "vite-hub/shell")).toMatch(/packages\/vite-hub\/dist\/shell\.js$/)
     })
     const imports = dependencyPluginByName(vitehub({ host: "node" }), "vite-hub/optional-owner-imports")
     vi.mocked(assertFeaturePackages).mockClear()
@@ -1437,9 +1449,9 @@ describe("vitehub", () => {
     expect(assertFeaturePackages).toHaveBeenCalledExactlyOnceWith(["ui"])
   })
 
-  it("looks up the packages of the owner facades one time when Nuxt and Vite both run the config hook", () => {
+  it("looks up the packages of the owner facades one time across repeated resolves", () => {
     const plugin = dependencyPlugin()
-    pluginAliases(plugin)
+    resolveFacade(plugin, "vite-hub/kv")
     const lookups: string[] = []
     const hooks = registerHooks({
       resolve(specifier, context, nextResolve) {
@@ -1448,7 +1460,7 @@ describe("vitehub", () => {
       },
     })
     onTestFinished(() => { hooks.deregister() })
-    pluginAliases(plugin)
+    resolveFacade(plugin, "vite-hub/database")
     expect(lookups).toEqual([])
   })
 
@@ -1706,6 +1718,8 @@ describe("vitehub", () => {
     config: Record<string, unknown>,
     serverDir = "/app/.output/server",
     rootDir = "/app",
+    dir = join(rootDir, ".output"),
+    publicDir = join(dir, "public"),
   ) {
     const plugins = vitehub(options)
     const preset = dependencyPluginByName(plugins, "vite-hub/deployment-host")
@@ -1714,11 +1728,12 @@ describe("vitehub", () => {
     const nitroConfig = config.nitro as { cloudflare?: { deployConfig?: boolean }, commands?: Record<string, unknown>, modules: unknown[] }
     callHook(output.configResolved, [{ command: "build", nitro: nitroConfig }])
     const nitro = {
-      hooks: { beforeEach: vi.fn(), hook: vi.fn() },
+      hooks: { afterEach: vi.fn(), beforeEach: vi.fn(), hook: vi.fn(), hookOnce: vi.fn() },
       options: {
+        baseURL: "/",
         cloudflare: nitroConfig.cloudflare,
         commands: { deploy: "npx wrangler --cwd ./ deploy", preview: "npx wrangler --cwd ./ dev", ...nitroConfig.commands },
-        output: { dir: join(rootDir, ".output"), serverDir },
+        output: { dir, publicDir, serverDir },
         preset: "cloudflare_module",
         rootDir,
       },
@@ -1727,6 +1742,85 @@ describe("vitehub", () => {
     module(nitro)
     return { commands: nitro.options.commands, modules: nitroConfig.modules, nitro }
   }
+
+  function runBuildBefore(nitro: Awaited<ReturnType<typeof cloudflareCommands>>["nitro"]) {
+    const { beforeEach, hook, hookOnce } = nitro.hooks
+    for (const [callback] of beforeEach.mock.calls) callback({ name: "build:before" })
+    for (const [name, callback] of [...hook.mock.calls, ...hookOnce.mock.calls]) if (name === "build:before") callback()
+    for (const [callback] of nitro.hooks.afterEach.mock.calls) callback({ name: "build:before" })
+  }
+
+  it("points D1 migrations at the final Wrangler config", async () => {
+    const { installMigrateOnDeploy } = await import("../../database/src/internal/migrate-on-deploy.ts")
+    const { resolveDBViteConfig } = await import("../../database/src/config.ts")
+    const root = await tempRoot("vitehub-d1-layout-")
+    const config = resolveDBViteConfig({ driver: "cloudflare", databaseId: "database-id", databaseName: "app" }, root, { implicitDefault: true })
+    const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {}, "/app/dist/_worker.js", "/app", "/app/dist", "/app/dist")
+    const update = installMigrateOnDeploy(nitro, () => ({ bindings: ["DB"], config }))
+    update()
+    runBuildBefore(nitro)
+    update()
+
+    expect(nitro.options.commands.deploy).toBe("npx wrangler d1 migrations apply DB --remote --config ./server/wrangler.json && npx wrangler deploy --config ./server/wrangler.json")
+  })
+
+  it("uses the final Wrangler path when a later hook separates the Cloudflare folders", async () => {
+    const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {}, "/app/dist/_worker.js", "/app", "/app/dist", "/app/dist")
+    nitro.hooks.hook("build:before", () => {
+      nitro.options.output = { dir: "/app/build", publicDir: "/app/build/public", serverDir: "/app/build/worker" }
+    })
+
+    runBuildBefore(nitro)
+
+    expect(nitro.options.commands.deploy).toBe("npx wrangler deploy --config ./worker/wrangler.json")
+  })
+
+  it("updates the Sandbox deploy command when the Cloudflare server starts inside the public folder", async () => {
+    const { nitro } = await cloudflareCommands(
+      { host: "cloudflare", sandbox: { tasks: true } },
+      {},
+      "/app/dist/_worker.js",
+      "/app",
+      "/app/dist",
+      "/app/dist",
+    )
+
+    runBuildBefore(nitro)
+
+    expect(nitro.options.commands.deploy).toBe("npx wrangler deploy --config ./server/wrangler.json --containers-rollout=gradual")
+  })
+
+  it("moves a Cloudflare server folder that another plugin put inside the public folder to the standard layout", async () => {
+    const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {})
+    nitro.hooks.hook("build:before", () => {
+      nitro.options.output = { dir: "/app/dist", publicDir: "/app/dist", serverDir: "/app/dist/_worker.js" }
+    })
+
+    runBuildBefore(nitro)
+
+    expect(nitro.options.output).toEqual({ dir: "/app/.output", publicDir: "/app/.output/public", serverDir: "/app/.output/server" })
+    expect(nitro.options.commands.deploy).toBe("npx wrangler deploy --config ./server/wrangler.json")
+  })
+
+  it.each(["/app/dist", "/app/dist/docs/app"])("keeps Wrangler assets under public when relocating %s with a base URL", async incomingPublicDir => {
+    const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {}, "/app/dist/_worker.js", "/app", "/app/dist", incomingPublicDir)
+    nitro.options.baseURL = "/docs/app/"
+
+    runBuildBefore(nitro)
+
+    const { publicDir, serverDir } = nitro.options.output
+    expect(publicDir).toBe("/app/.output/public/docs/app")
+    expect(join(publicDir, "..", "..")).toBe(join(serverDir, "../public"))
+  })
+
+  it("keeps a Cloudflare layout whose server folder is outside the public folder", async () => {
+    const { nitro } = await cloudflareCommands({ host: "cloudflare" }, {}, "/app/.output/cloudflare worker")
+    const output = { ...nitro.options.output }
+
+    runBuildBefore(nitro)
+
+    expect(nitro.options.output).toEqual(output)
+  })
 
   it.each([undefined, true])("deploys Cloudflare builds with the generated Wrangler config when deployConfig is %s", async deployConfig => {
     const { commands } = await cloudflareCommands(
@@ -1783,6 +1877,8 @@ describe("vitehub", () => {
     })
     expect(modules[1]).toBe(userModule)
     userModule(nitro)
+    nitro.options.output.publicDir = nitro.options.output.dir
+    runBuildBefore(nitro)
     expect(commands.deploy).toBe("node ./deploy.mjs")
   })
 
@@ -2116,9 +2212,8 @@ describe("vitehub", () => {
     expect(() => callHook(deployment.resolveId, ["vite-hub/blob/client", "/app/server/api.ts"])).not.toThrow()
 
     const dependency = dependencyPlugin({ host: "deno" })
-    const aliases = pluginAliases(dependency)
-    expect(aliases["vite-hub/blob"]).toBeUndefined()
-    expect(aliases["vite-hub/blob/client"]).toEqual(expect.any(String))
+    expect(resolveFacade(dependency, "vite-hub/blob")).toBeUndefined()
+    expect(resolveFacade(dependency, "vite-hub/blob/client")).toEqual(expect.any(String))
     expect(() => callHook(dependency.resolveId, ["@vite-hub/blob", "/app/.vitehub/agents.mjs"])).toThrow("Blob is unavailable")
   })
 

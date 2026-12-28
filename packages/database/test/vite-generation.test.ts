@@ -1,6 +1,5 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { readFile, rm, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 
 import { afterEach, expect, it, vi } from "vitest"
 import * as definitionCatalog from "@vite-hub/internal/definition-catalog"
@@ -8,32 +7,21 @@ import * as definitionCatalog from "@vite-hub/internal/definition-catalog"
 import { resolveDBViteConfig } from "../src/config.ts"
 import { writeGeneratedDatabaseArtifacts } from "../src/internal/generated.ts"
 import { DB_VIRTUAL_DATABASES_ID, DB_VIRTUAL_SCHEMA_ID, hubDatabase } from "../src/vite.ts"
+import { deferred, tempDir, writeProjectFile } from "./support/temp.ts"
 
 vi.mock("../src/internal/generated.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/internal/generated.ts")>(),
   writeGeneratedDatabaseArtifacts: vi.fn(),
 }))
 
-const tempDirs: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks()
   vi.resetAllMocks()
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
-function deferred() {
-  let resolve!: () => void
-  const promise = new Promise<void>((done) => { resolve = done })
-  return { promise, resolve }
-}
-
 async function createProject() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-db-generation-"))
-  tempDirs.push(root)
-  const definition = join(root, "server/databases/default.ts")
-  await mkdir(dirname(definition), { recursive: true })
-  await writeFile(definition, "export default { schema: { notes: {} } }\n")
+  const root = await tempDir("vitehub-db-generation-")
+  const definition = await writeProjectFile(join(root, "server/databases/default.ts"), "export default { schema: { notes: {} } }\n")
   return { definition, root }
 }
 
@@ -55,8 +43,7 @@ it("serializes startup and hot-update writes and waits for the latest artifacts 
     started[index]!.resolve()
     await release[index]!.promise
     const schema = config.generatedSchemaFilesByDatabase.default!
-    await mkdir(dirname(schema), { recursive: true })
-    await writeFile(schema, `export const ${index === 0 ? "notes" : "tasks"} = {}\n`)
+    await writeProjectFile(schema, `export const ${index === 0 ? "notes" : "tasks"} = {}\n`)
   })
 
   const plugin = hubDatabase()
@@ -115,9 +102,7 @@ it.each(["schema", "config"] as const)("finishes sibling %s writes before reject
   const { definition, root } = await createProject()
   await rm(definition)
   for (const name of ["first", "second"]) {
-    const file = join(root, `server/databases/${name}/index.ts`)
-    await mkdir(dirname(file), { recursive: true })
-    await writeFile(file, `function defineDatabase(value) { return value }\nexport default defineDatabase({ name: '${name}', schema: {} })\n`)
+    await writeProjectFile(join(root, `server/databases/${name}/index.ts`), `function defineDatabase(value) { return value }\nexport default defineDatabase({ name: '${name}', schema: {} })\n`)
   }
   const config = resolveDBViteConfig(undefined, root)!
   const paths = phase === "schema" ? config.generatedSchemaFilesByDatabase : config.generatedDrizzleConfigFilesByDatabase

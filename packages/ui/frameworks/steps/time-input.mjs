@@ -1,0 +1,15 @@
+export default [
+  { name: "Tab to the run time", run: page => page.keyboard.press("Tab") },
+  { name: "ArrowUp raises the hour", run: page => page.keyboard.press("ArrowUp") },
+  { name: "ArrowRight moves to the minutes", run: page => page.keyboard.press("ArrowRight") },
+  { name: "typing sets the minutes", run: page => page.keyboard.type("45") },
+  { name: "ArrowLeft moves back to the hour", run: page => page.keyboard.press("ArrowLeft") },
+  { name: "Backspace clears the hour", run: page => page.keyboard.press("Backspace") },
+  { name: "typing sets the hour", run: page => page.keyboard.type("7") },
+  { name: "End moves to the last part", run: page => page.keyboard.press("End") },
+  { name: "Home moves to the first part", run: page => page.keyboard.press("Home") },
+  { name: "Tab to the timeout", run: page => page.keyboard.press("Tab") },
+  { name: "typing a whole time", run: page => page.keyboard.type("113059") },
+  { name: "ArrowDown lowers the last part", run: page => page.keyboard.press("ArrowDown") },
+  { name: "Tab leaves the time", run: page => page.keyboard.press("Tab") },
+];

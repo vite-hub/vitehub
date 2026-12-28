@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 
 import { flushPromises, mount } from "@vue/test-utils";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createViteHubUI } from "../src/config.ts";
 import { createCodeEditor } from "../src/workspace/codemirror.ts";
 import { WorkspaceEditor } from "../src/workspace/workspace-editor.ts";
 import { WorkspaceEditorHead } from "../src/workspace/workspace-editor-head.ts";
 import { WorkspaceFileTree } from "../src/workspace/workspace-file-tree.ts";
 import { WorkspaceStatus, workspaceLanguage } from "../src/workspace/workspace-status.ts";
+import { mountTest } from "./support/dom.ts";
 
 const global = { plugins: [createViteHubUI()] };
 
@@ -23,32 +24,30 @@ describe("line wrapping", () => {
     document.body.append(parent);
     const onToggleWrap = vi.fn();
     const editor = createCodeEditor({ doc: "const a = 1", onChange: () => {}, onCursor: () => {}, onToggleWrap, parent, path: "a.ts", readonly: false, wrap: true });
-    try {
-      const content = parent.querySelector(".cm-content")!;
-      expect(content.classList.contains("cm-lineWrapping")).toBe(true);
-      editor.setWrap(false);
-      expect(content.classList.contains("cm-lineWrapping")).toBe(false);
-
-      pressAltZ(content);
-      expect(onToggleWrap).toHaveBeenCalledTimes(1);
-      expect(content.classList.contains("cm-lineWrapping")).toBe(false);
-
-      expect(pressAltZ(content, "Ω").defaultPrevented).toBe(true);
-      expect(onToggleWrap).toHaveBeenCalledTimes(2);
-      expect(pressAltZ(content, "‹").defaultPrevented).toBe(false);
-      expect(onToggleWrap).toHaveBeenCalledTimes(2);
-      pressAltZ(content, "w");
-      pressAltZ(content, "z", "KeyW");
-      expect(onToggleWrap).toHaveBeenCalledTimes(3);
-    }
-    finally {
+    onTestFinished(() => {
       editor.destroy();
       parent.remove();
-    }
+    });
+    const content = parent.querySelector(".cm-content")!;
+    expect(content.classList.contains("cm-lineWrapping")).toBe(true);
+    editor.setWrap(false);
+    expect(content.classList.contains("cm-lineWrapping")).toBe(false);
+
+    pressAltZ(content);
+    expect(onToggleWrap).toHaveBeenCalledTimes(1);
+    expect(content.classList.contains("cm-lineWrapping")).toBe(false);
+
+    expect(pressAltZ(content, "Ω").defaultPrevented).toBe(true);
+    expect(onToggleWrap).toHaveBeenCalledTimes(2);
+    expect(pressAltZ(content, "‹").defaultPrevented).toBe(false);
+    expect(onToggleWrap).toHaveBeenCalledTimes(2);
+    pressAltZ(content, "w");
+    pressAltZ(content, "z", "KeyW");
+    expect(onToggleWrap).toHaveBeenCalledTimes(3);
   });
 
   it("toggles WorkspaceEditor with Alt+Z and follows v-model:wrap", async () => {
-    const wrapper = mount(WorkspaceEditor, {
+    const wrapper = mountTest(WorkspaceEditor, {
       attachTo: document.body,
       props: { modelValue: "const a = 1", path: "a.ts", wrap: false, "onUpdate:wrap": (wrap: boolean) => wrapper.setProps({ wrap }) },
     });
@@ -65,7 +64,6 @@ describe("line wrapping", () => {
     await wrapper.setProps({ wrap: false });
     expect(wrapper.attributes("data-wrap")).toBeUndefined();
     expect(content().classList.contains("cm-lineWrapping")).toBe(false);
-    wrapper.unmount();
   });
 
   it("toggles from the button of WorkspaceEditorHead", async () => {
@@ -128,7 +126,7 @@ describe("WorkspaceFileTree", () => {
     .querySelectorAll<HTMLElement>("[data-item-git-status='modified']")].map(row => row.dataset.itemPath);
 
   it("draws a dot on each edited file, from a list or a set", async () => {
-    const wrapper = mount(WorkspaceFileTree, { attachTo: document.body, props: { edited: ["data/train.jsonl"], paths } });
+    const wrapper = mountTest(WorkspaceFileTree, { attachTo: document.body, props: { edited: ["data/train.jsonl"], paths } });
     await vi.waitFor(() => expect(editedRows(wrapper)).toEqual(["data/train.jsonl"]));
 
     await wrapper.setProps({ edited: new Set(["name-tagger.model.ts", "data/dev.jsonl"]) });
@@ -136,11 +134,10 @@ describe("WorkspaceFileTree", () => {
 
     await wrapper.setProps({ edited: [] });
     await vi.waitFor(() => expect(editedRows(wrapper)).toEqual([]));
-    wrapper.unmount();
   });
 
   it("gives each file type its icon", async () => {
-    const wrapper = mount(WorkspaceFileTree, { attachTo: document.body, props: { paths: ["a.ts", "b.vue", "c.json", "d.bin", "style.css", "index.html"] } });
+    const wrapper = mountTest(WorkspaceFileTree, { attachTo: document.body, props: { paths: ["a.ts", "b.vue", "c.json", "d.bin", "style.css", "index.html"] } });
     const root = wrapper.get("file-tree-container").element.shadowRoot!;
     const icon = (path: string) => root.querySelector(`[data-item-path='${path}'] [data-item-section='icon'] use`)?.getAttribute("href");
     await vi.waitFor(() => expect(icon("a.ts")).toBe("#vh-ws-file-ts"));
@@ -149,7 +146,6 @@ describe("WorkspaceFileTree", () => {
     expect(icon("style.css")).toBe("#vh-ws-file-css");
     expect(icon("index.html")).toBe("#vh-ws-file-html");
     expect(icon("d.bin")).toBe("#vh-ws-file-other");
-    wrapper.unmount();
   });
 });
 
@@ -167,11 +163,10 @@ describe("WorkspaceStatus", () => {
   });
 
   it("follows the cursor of WorkspaceEditor", async () => {
-    const wrapper = mount(WorkspaceEditor, { attachTo: document.body, props: { modelValue: "one\ntwo", path: "a.ts" } });
+    const wrapper = mountTest(WorkspaceEditor, { attachTo: document.body, props: { modelValue: "one\ntwo", path: "a.ts" } });
     await vi.waitFor(() => expect(wrapper.find(".cm-content").exists()).toBe(true));
     await wrapper.setProps({ modelValue: "first\nsecond line", path: "b.ts" });
     expect(wrapper.emitted("cursor")?.at(-1)).toEqual([{ column: 1, line: 1 }]);
-    wrapper.unmount();
   });
 
   it("names the language from the extension", () => {

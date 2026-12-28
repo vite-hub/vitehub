@@ -59,6 +59,34 @@ function rememberInvalidated(cursor: string): void {
   }
 }
 
+function deleteTracked(map: Map<string, Continuation>, owners: Map<string, Set<string>>, token: string): void {
+  map.delete(token)
+  owners.get(token)?.delete(token)
+  owners.delete(token)
+}
+
+function trackEntry(map: Map<string, Continuation>, owners: Map<string, Set<string>>, owned: Set<string>, token: string, continuation: Continuation, evict = true): void {
+  map.set(token, continuation)
+  owned.add(token)
+  owners.set(token, owned)
+  if (!evict) return
+  while (map.size > MAX_CURSOR_HISTORIES) {
+    const oldest = map.keys().next().value as string | undefined
+    if (oldest === undefined) break
+    deleteTracked(map, owners, oldest)
+    rememberInvalidated(oldest)
+  }
+}
+
+function clearTracked(map: Map<string, Continuation>, owners: Map<string, Set<string>>, owned: Set<string>): void {
+  for (const token of owned) {
+    map.delete(token)
+    owners.delete(token)
+    rememberInvalidated(token)
+  }
+  owned.clear()
+}
+
 /** Keeps continuation history tied to an opaque, traversal-owned token. */
 export function createCursorHistory(namespace = "default") {
   const ownedContinuations = new Set<string>()
@@ -86,66 +114,26 @@ export function createCursorHistory(namespace = "default") {
         return { providerCursor: cursor, history: new Set([cursor]), namespace }
       }
     }
-    continuations.delete(cursor)
-    continuationOwners.get(cursor)?.delete(cursor)
-    continuationOwners.delete(cursor)
-    consumedContinuations.set(cursor, continuation)
-    ownedConsumedContinuations.add(cursor)
-    consumedOwners.set(cursor, ownedConsumedContinuations)
-    while (consumedContinuations.size > MAX_CURSOR_HISTORIES) {
-      const oldest = consumedContinuations.keys().next().value as string | undefined
-      if (oldest === undefined) break
-      consumedContinuations.delete(oldest)
-      consumedOwners.get(oldest)?.delete(oldest)
-      consumedOwners.delete(oldest)
-      rememberInvalidated(oldest)
-    }
+    deleteTracked(continuations, continuationOwners, cursor)
+    trackEntry(consumedContinuations, consumedOwners, ownedConsumedContinuations, cursor, continuation)
     return continuation
   }
   function store(providerCursor: string, history: CursorHistory, requestedNamespace = namespace): string {
     const token = encodeContinuation(providerCursor, history)
-    continuations.set(token, { providerCursor, history, namespace: requestedNamespace })
-    ownedContinuations.add(token)
-    continuationOwners.set(token, ownedContinuations)
-    while (continuations.size > MAX_CURSOR_HISTORIES) {
-      const oldest = continuations.keys().next().value as string | undefined
-      if (oldest === undefined) break
-      continuations.delete(oldest)
-      continuationOwners.get(oldest)?.delete(oldest)
-      continuationOwners.delete(oldest)
-      rememberInvalidated(oldest)
-    }
+    trackEntry(continuations, continuationOwners, ownedContinuations, token, { providerCursor, history, namespace: requestedNamespace })
     return token
   }
   function restore(cursor: string, continuation: Continuation): void {
     if (consumedContinuations.get(cursor) !== continuation) return
-    continuations.set(cursor, continuation)
-    ownedContinuations.add(cursor)
-    continuationOwners.set(cursor, ownedContinuations)
-    consumedContinuations.delete(cursor)
-    consumedOwners.delete(cursor)
-    ownedConsumedContinuations.delete(cursor)
+    trackEntry(continuations, continuationOwners, ownedContinuations, cursor, continuation, false)
+    deleteTracked(consumedContinuations, consumedOwners, cursor)
   }
   function complete(cursor: string | undefined): void {
-    if (cursor && ownedConsumedContinuations.has(cursor)) {
-      consumedContinuations.delete(cursor)
-      consumedOwners.delete(cursor)
-      ownedConsumedContinuations.delete(cursor)
-    }
+    if (cursor && ownedConsumedContinuations.has(cursor)) deleteTracked(consumedContinuations, consumedOwners, cursor)
   }
   function clear(): void {
-    for (const token of ownedContinuations) {
-      continuations.delete(token)
-      continuationOwners.delete(token)
-      rememberInvalidated(token)
-    }
-    ownedContinuations.clear()
-    for (const token of ownedConsumedContinuations) {
-      consumedContinuations.delete(token)
-      consumedOwners.delete(token)
-      rememberInvalidated(token)
-    }
-    ownedConsumedContinuations.clear()
+    clearTracked(continuations, continuationOwners, ownedContinuations)
+    clearTracked(consumedContinuations, consumedOwners, ownedConsumedContinuations)
   }
   return { take, store, restore, complete, clear }
 }

@@ -57,8 +57,9 @@ export const cloudflareHttpCapabilities: BlobCapabilities = defineDriverCapabili
 })
 
 export const s3CompatibleCapabilities: BlobCapabilities = filesSdkCapabilities("s3", false)
-export const azureUnsignedCapabilities: BlobCapabilities = filesSdkCapabilities("azure", false, "This Azure store has no credential that can sign new URLs.")
-export const gcsUnsignedCapabilities: BlobCapabilities = filesSdkCapabilities("gcs", false, "This GCS store has no Google Cloud signing identity.")
+export const supabaseCapabilities: BlobCapabilities = filesSdkCapabilities("supabase", false)
+export const azureUnsignedCapabilities: BlobCapabilities = filesSdkCapabilities("azure", true, "This Azure store has no credential that can sign new URLs.")
+export const gcsUnsignedCapabilities: BlobCapabilities = filesSdkCapabilities("gcs", true, "This GCS store has no Google Cloud signing identity.")
 
 export function azureStoreCapabilities(store: Extract<ResolvedBlobStoreConfig, { driver: "azure" }>): BlobCapabilities {
   return (store.sasToken || store.secretEnv?.sasToken)

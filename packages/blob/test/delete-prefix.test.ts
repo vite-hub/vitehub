@@ -1,34 +1,26 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createDriver as createCloudflareDriver } from "../src/drivers/cloudflare-native.ts"
-import { createDriver as createFsDriver } from "../src/drivers/fs.ts"
 import { createBlobStorage } from "../src/storage.ts"
+import { fsStorage as createFsStorage, sha256 } from "./support/storage.ts"
 
-const tempDirs: string[] = []
+import type { BlobStorage } from "../src/types.ts"
 
-afterEach(async () => {
+afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
-async function fsStorage() {
-  const base = await mkdtemp(join(tmpdir(), "vitehub-blob-delete-prefix-"))
-  tempDirs.push(base)
-  return createBlobStorage(createFsDriver({ base, driver: "fs" }), "default")
-}
+const fsStorage = () => createFsStorage("vitehub-blob-delete-prefix-", {})
 
-async function pathnames(storage: Awaited<ReturnType<typeof fsStorage>>) {
+async function pathnames(storage: BlobStorage) {
   const [, page] = await storage.list()
   return page!.items.map(object => object.pathname).sort()
 }
 
 describe("blob.delete({ prefix }) on fs", () => {
   it("deletes every object under the prefix and returns the count", async () => {
-    const storage = await fsStorage()
+    const { storage } = await fsStorage()
     for (const pathname of ["runs/1/a.json", "runs/1/b.json", "runs/1/deep/c.json", "runs/10/a.json", "keep.txt"]) {
       await storage.put(pathname, "x")
     }
@@ -40,7 +32,7 @@ describe("blob.delete({ prefix }) on fs", () => {
   })
 
   it("matches a prefix that is not a whole folder, as list() does", async () => {
-    const storage = await fsStorage()
+    const { storage } = await fsStorage()
     for (const pathname of ["runs/1/a.json", "runs/10/a.json", "rundown.txt"]) await storage.put(pathname, "x")
 
     const [, result] = await storage.delete({ prefix: "runs/1" })
@@ -49,16 +41,15 @@ describe("blob.delete({ prefix }) on fs", () => {
   })
 
   it("returns zero for a prefix without objects", async () => {
-    const storage = await fsStorage()
+    const { storage } = await fsStorage()
     await storage.put("a.txt", "x")
     expect(await storage.delete({ prefix: "missing/" })).toEqual([undefined, { deleted: 0 }])
   })
 
   it("clears the cached image variants of each deleted object", async () => {
-    const storage = await fsStorage()
+    const { driver, storage } = await fsStorage()
     await storage.put("photos/a.txt", "x")
-    const driver = createFsDriver({ base: tempDirs[0]!, driver: "fs" })
-    await driver.put(`_vitehub/derived/${await sha256(JSON.stringify("photos/a.txt"))}/variant`, "cached")
+    await driver.put(`_vitehub/derived/${sha256(JSON.stringify("photos/a.txt"))}/variant`, "cached")
 
     const [, result] = await storage.delete({ prefix: "photos/" })
     expect(result).toEqual({ deleted: 1 })
@@ -66,9 +57,32 @@ describe("blob.delete({ prefix }) on fs", () => {
     expect(after!.items).toEqual([])
   })
 
+  it.each(["array", "prefix"])("clears variants when the cache check fails during %s deletion", async (kind) => {
+    const { driver, storage } = await fsStorage()
+    const paths = ["photos/a.png", "photos/b.png"]
+    const variant = (path: string) => `_vitehub/derived/${sha256(JSON.stringify(path))}/small`
+    for (const path of paths) {
+      await driver.put(path, "original")
+      await driver.put(variant(path), "cached")
+    }
+    await driver.put(variant("other.png"), "keep")
+    const list = driver.list.bind(driver)
+    const failure = new Error("Cache check failed")
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    vi.spyOn(driver, "list").mockImplementation(async (options) => {
+      if (options?.prefix === "_vitehub/derived/") throw failure
+      return list(options)
+    })
+
+    const [error] = kind === "array" ? await storage.delete(paths) : await storage.delete({ prefix: "photos/" })
+
+    expect(error).toBeUndefined()
+    expect(log).toHaveBeenCalledWith("[vitehub/blob] Derived cache cleanup failed", failure)
+    expect(await pathnames(storage)).toEqual([variant("other.png")])
+  })
+
   it("keeps reserved ViteHub objects unless the prefix names them", async () => {
-    const storage = await fsStorage()
-    const driver = createFsDriver({ base: tempDirs[0]!, driver: "fs" })
+    const { driver, storage } = await fsStorage()
     await storage.put("_vitehub-notes.txt", "x")
     await driver.put("_vitehub/media/records/a.json", "{}")
 
@@ -81,7 +95,7 @@ describe("blob.delete({ prefix }) on fs", () => {
   })
 
   it("rejects an empty or unsafe prefix before it lists anything", async () => {
-    const storage = await fsStorage()
+    const { storage } = await fsStorage()
     await storage.put("a.txt", "x")
     expect((await storage.delete({ prefix: "" }))[0]).toMatchObject({ code: "BLOB_DELETE_PREFIX_EMPTY", status: 400 })
     expect((await storage.delete({} as { prefix: string }))[0]).toMatchObject({ code: "BLOB_DELETE_PREFIX_EMPTY" })
@@ -100,9 +114,11 @@ describe("blob.delete({ prefix }) on Cloudflare R2", () => {
     const deletedWhileListing: string[] = []
     let listing = false
     const bucket = {
-      delete: vi.fn(async (key: string) => {
-        if (listing) deletedWhileListing.push(key)
-        keys.delete(key)
+      delete: vi.fn(async (keyOrKeys: string | string[]) => {
+        for (const key of Array.isArray(keyOrKeys) ? keyOrKeys : [keyOrKeys]) {
+          if (listing) deletedWhileListing.push(key)
+          keys.delete(key)
+        }
       }),
       list: vi.fn(async ({ cursor, limit = 1000, prefix = "" }: { cursor?: string, limit?: number, prefix?: string }) => {
         listing = true
@@ -130,6 +146,40 @@ describe("blob.delete({ prefix }) on Cloudflare R2", () => {
     expect(deletedWhileListing).toEqual([])
     const userBatches = deleteBatch.mock.calls.map(([batch]) => batch).filter(batch => Array.isArray(batch) && batch[0]?.startsWith("logs/"))
     expect(userBatches.map(batch => batch.length)).toEqual([100, 100, 50])
+    expect(bucket.delete).toHaveBeenCalledTimes(3)
+    expect(bucket.list.mock.calls.filter(([options]) => options?.prefix?.startsWith("_vitehub/derived/"))).toEqual([[expect.objectContaining({ limit: 1, prefix: "_vitehub/derived/" })]])
+  })
+
+  it("batches R2 bucket deletes up to 1000 keys per subrequest and clears derived entries when present", async () => {
+    const keys = new Set(Array.from({ length: 1200 }, (_, index) => `bulk/${index}.txt`))
+    const derivedKey = `_vitehub/derived/${sha256(JSON.stringify("bulk/0.txt"))}/v1`
+    keys.add(derivedKey)
+    const bucket = {
+      delete: vi.fn(async (keyOrKeys: string | string[]) => {
+        for (const key of Array.isArray(keyOrKeys) ? keyOrKeys : [keyOrKeys]) keys.delete(key)
+      }),
+      list: vi.fn(async ({ limit = 1000, prefix = "" }: { limit?: number, prefix?: string }) => {
+        const page = [...keys].filter(key => key.startsWith(prefix)).sort().slice(0, limit)
+        return {
+          objects: page.map(key => ({ metadata: {}, key, size: 1, uploaded: new Date(0) })),
+          truncated: false,
+        }
+      }),
+    }
+    vi.stubGlobal("BUCKET", bucket)
+    const driver = createCloudflareDriver({ binding: "BUCKET", driver: "cloudflare" })
+    await driver.delete(Array.from({ length: 1200 }, (_, index) => `bulk/${index}.txt`))
+    expect(bucket.delete).toHaveBeenCalledTimes(2)
+    expect((bucket.delete.mock.calls[0]![0] as string[]).length).toBe(1000)
+    expect((bucket.delete.mock.calls[1]![0] as string[]).length).toBe(200)
+
+    keys.add("item/a.txt")
+    keys.add("item/b.txt")
+    const derivedA = `_vitehub/derived/${sha256(JSON.stringify("item/a.txt"))}/v1`
+    keys.add(derivedA)
+    const storage = createBlobStorage(driver, "default", { images: false })
+    expect(await storage.delete(["item/a.txt", "item/b.txt"])).toEqual([undefined, undefined])
+    expect(keys.has(derivedA)).toBe(false)
   })
 
   it("returns BLOB_OPERATION_FAILED when the provider fails", async () => {
@@ -140,8 +190,3 @@ describe("blob.delete({ prefix }) on Cloudflare R2", () => {
     expect(error?.code).toBe("BLOB_OPERATION_FAILED")
   })
 })
-
-async function sha256(value: string) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))
-  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("")
-}

@@ -31,17 +31,19 @@ export function realtimeRoomLabel(documentId: string, presence: boolean): string
   return `#${(hash >>> 0).toString(16).padStart(8, "0")}`
 }
 
-/** The definition and room of a room key from `realtimeRoomKey()`. Workspace event rooms have no room id. */
-export function realtimeRoomFields(key: string, presence: boolean): RealtimeLogFields {
-  let parts: unknown
+export function parseRoomKey(key: string): unknown[] {
   try {
-    parts = JSON.parse(key)
+    const parts: unknown = JSON.parse(key)
+    return Array.isArray(parts) ? parts : []
   }
   catch {
-    return {}
+    return []
   }
-  if (!Array.isArray(parts)) return {}
-  const [definition, documentId] = parts
+}
+
+/** The definition and room of a room key from `realtimeRoomKey()`. Workspace event rooms have no room id. */
+export function realtimeRoomFields(key: string, presence: boolean): RealtimeLogFields {
+  const [definition, documentId] = parseRoomKey(key)
   return {
     ...typeof definition === "string" ? { definition } : {},
     ...typeof documentId === "string" ? { room: realtimeRoomLabel(documentId, presence) } : {},

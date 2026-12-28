@@ -1,28 +1,20 @@
 import { execFileSync } from "node:child_process"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { fileURLToPath, pathToFileURL } from "node:url"
+import { pathToFileURL } from "node:url"
 
 import ts from "typescript"
-import { afterAll, expect, it } from "vitest"
+import { expect, it } from "vitest"
 
 import { runCodemod } from "../src/index.ts"
 import { knownExports, tupleMethods } from "../src/nuxthub/sources.ts"
 import { planWrangler } from "../src/nuxthub/wrangler.ts"
 import { blobBindings, readLocalKV, serveMigratedRoute } from "./nuxthub-runtime.mjs"
+import { editAfter } from "./support/codemod.ts"
+import { createApp, packageRoot, readText, scratchDir } from "./support/temp.ts"
 
-const scratch = fileURLToPath(new URL("../.tmp/nuxthub-contracts/", import.meta.url))
-afterAll(() => rm(scratch, { recursive: true, force: true }))
-
-async function app(name: string, hub: string, files: Record<string, string>) {
-  const directory = join(scratch, name)
-  await rm(directory, { recursive: true, force: true })
-  const inputs = { "nuxt.config.ts": `export default defineNuxtConfig({ modules: ['@nuxthub/core'], hub: ${hub} })\n`, ...files }
-  for (const [path, content] of Object.entries(inputs)) {
-    await mkdir(join(directory, path, ".."), { recursive: true })
-    await writeFile(join(directory, path), content)
-  }
-  return directory
+function app(_name: string, hub: string, files: Record<string, string>) {
+  return createApp({ "nuxt.config.ts": `export default defineNuxtConfig({ modules: ['@nuxthub/core'], hub: ${hub} })\n`, ...files })
 }
 
 it("executes a migrated Blob serving route with bytes and a missing object", async () => {
@@ -31,7 +23,7 @@ it("executes a migrated Blob serving route with bytes and a missing object", asy
     [file]: "export default defineEventHandler(async (event) => {\n  return blob.serve(event, event.url.pathname.slice(1))\n})\n",
   })
   const run = await runCodemod("nuxthub", { cwd: directory, dryRun: true })
-  const code = run.result.edits.find(edit => edit.path === file)?.after
+  const code = editAfter(run, file)
   expect(code).toContain("import { blob } from \"vite-hub/blob\"")
   expect(code).toContain("blob.serve(event.req,")
   const { response, missing } = await serveMigratedRoute(code!, directory)
@@ -52,10 +44,10 @@ it("reports the Request and Response contracts when a Blob event cannot be ident
 })
 
 async function typeErrors(name: string, code: string): Promise<string[]> {
-  const file = join(scratch, "types", name)
-  await mkdir(join(file, ".."), { recursive: true })
+  const dir = await scratchDir("nuxthub-types-")
+  const file = join(dir, name)
   await writeFile(file, code)
-  const packages = fileURLToPath(new URL("../..", import.meta.url))
+  const packages = join(packageRoot, "..")
   const program = ts.createProgram([file], {
     allowImportingTsExtensions: true,
     module: ts.ModuleKind.ESNext,
@@ -77,7 +69,7 @@ it("turns NuxtHub del() and delete() into delete() calls that type-check against
     [file]: "export async function remove() {\n  await blob.delete('a.txt')\n  await blob.del('b.txt')\n  await kv.del('key')\n  return blob['del'](['c.txt'])\n}\n",
   })
   const run = await runCodemod("nuxthub", { cwd: directory, dryRun: true })
-  const code = run.result.edits.find(edit => edit.path === file)?.after
+  const code = editAfter(run, file)
   expect(code).toBe([
     "import { blob } from 'vite-hub/blob'",
     "import { kv } from 'vite-hub/kv'",
@@ -116,7 +108,7 @@ it("preserves computed Blob delete keys in statements, returns, and expressions"
     [file]: "export async function remove() {\n  await blob['del']('a')\n  if (true) await blob['del']('b')\n  return blob['del']('c')\n}\nexport const later = () => blob['del']('d')\n",
   })
   const run = await runCodemod("nuxthub", { cwd: directory, dryRun: true })
-  const code = run.result.edits.find(edit => edit.path === file)?.after
+  const code = editAfter(run, file)
   expect(code).not.toContain("[delete]")
   expect(code?.match(/blob\['delete'\]/g)).toHaveLength(4)
   const deleted: string[] = []
@@ -219,5 +211,5 @@ it.each(["KV", "APP_KV"])("copies a local key to the effective Cloudflare develo
   expect(command).toBeDefined()
   execFileSync("sh", ["-c", command!], { cwd: directory })
   expect(await readLocalKV(directory, binding)).toBe('"dark"')
-  expect(await readFile(join(directory, ".data/kv/theme"), "utf8")).toBe('"dark"')
+  expect(await readText(directory, ".data/kv/theme")).toBe('"dark"')
 })

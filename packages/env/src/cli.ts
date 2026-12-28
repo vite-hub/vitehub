@@ -9,7 +9,7 @@ import { collectDeploymentEnv, mergeDeploymentEnv } from "@vite-hub/internal/bui
 import { getDeploymentHost, viteHubEnvServerModulePath, viteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 import { hostFromNitroPreset, resolveBuildHost } from "@vite-hub/internal/deployment"
 import { appUrlError, createCliDiscoveryNitroCloser, writeCliFailure } from "@vite-hub/internal/cli"
-import { callOperationFromCli } from "@vite-hub/internal/operations"
+import { callOperationFromCli, table } from "@vite-hub/internal/operations"
 import { loadAllEnv, withViteStageServer } from "@vite-hub/internal/vite-stage"
 import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 
@@ -247,43 +247,39 @@ async function inspectStage(input: EnvCliInspectInput): Promise<ServerEnvInspect
   })
 }
 
-function displayPath(entry: ServerEnvInspectionEntry): string {
-  return entry.path?.replace(/^env\.server\./, "") ?? "(undisclosed name)"
+interface EnvReportEntry {
+  blocking: boolean
+  path?: string
+  provider?: string
+  required: boolean
+  secret: boolean
+  source: "env" | "literal" | "provider"
+  status: string
 }
 
-function displaySource(entry: ServerEnvInspectionEntry): string {
-  if (entry.source === "provider") return `provider:${entry.provider ?? "unknown"}`
-  return entry.source === "env" ? "host env" : "literal"
-}
-
-function formatTable(rows: string[][]): string[] {
-  const widths = rows[0]!.map((_, column) => Math.max(...rows.map(row => row[column]!.length)))
-  return rows.map(row => row.map((cell, column) => column === row.length - 1 ? cell : cell.padEnd(widths[column]!)).join("  "))
-}
-
-function writeReport(command: EnvCliCommand, report: EnvCliReport, context: ViteHubCliContext): void {
-  const lines = [`Server Env (stage: ${report.stage})`, ""]
-  if (!report.entries.length) {
+function formatEnvReport(header: string, entries: readonly EnvReportEntry[], footer?: string): string {
+  const lines = [header, ""]
+  if (!entries.length) {
     lines.push("No Server Env variables declared.")
   }
   else {
-    lines.push(...formatTable([
+    lines.push(table([
       ["VARIABLE", "STATUS", "SOURCE", "REQUIRED", "SECRET"],
-      ...report.entries.map(entry => [
-        displayPath(entry),
-        isBlockingServerEnvEntry(entry) ? `${entry.status} !` : entry.status,
-        displaySource(entry),
+      ...entries.map(entry => [
+        entry.path?.replace(/^env\.server\./, "") ?? "(undisclosed name)",
+        entry.blocking ? `${entry.status} !` : entry.status,
+        entry.source === "provider" ? `provider:${entry.provider ?? "unknown"}` : entry.source === "env" ? "host env" : "literal",
         entry.required ? "yes" : "no",
         entry.secret ? "yes" : "no",
       ]),
     ]))
   }
-  const blocking = report.entries.filter(isBlockingServerEnvEntry).length
+  const blocking = entries.filter(entry => entry.blocking).length
   lines.push("", blocking
-    ? `${blocking} of ${report.entries.length} variables would make loadServerEnv() fail.`
-    : `${report.entries.length} variables checked. Values are not shown.`)
-  if (command === "check") lines.push(report.ok ? "Server Env check passed." : "Server Env check failed.")
-  context.stdout.write(`${lines.join("\n")}\n`)
+    ? `${blocking} of ${entries.length} variables would make loadServerEnv() fail.`
+    : `${entries.length} variables checked. Values are not shown.`)
+  if (footer) lines.push(footer)
+  return `${lines.join("\n")}\n`
 }
 
 const appEnvResult = v.looseObject({
@@ -298,28 +294,9 @@ async function listAppEnv(url: string, json: boolean, context: ViteHubCliContext
   if (!result.ok) return writeCliFailure(json, context, { code: result.failure.code, ...(result.failure.fix ? { fix: result.failure.fix } : {}), message: result.failure.why })
   const parsed = v.safeParse(appEnvResult, result.output)
   if (!parsed.success) return writeCliFailure(json, context, { message: `The app at ${url} returned an env report that this CLI cannot read.` })
-  if (json) {
-    context.stdout.write(`${JSON.stringify(parsed.output, null, 2)}\n`)
-    return 0
-  }
-  const { entries } = parsed.output
-  const lines = [`Server Env (app: ${url})`, ""]
-  if (!entries.length) lines.push("No Server Env variables declared.")
-  else {
-    lines.push(...formatTable([
-      ["VARIABLE", "STATUS", "SOURCE", "REQUIRED", "SECRET"],
-      ...entries.map(entry => [
-        entry.path?.replace(/^env\.server\./, "") ?? "(undisclosed name)",
-        entry.blocking ? `${entry.status} !` : entry.status,
-        entry.source === "provider" ? `provider:${entry.provider ?? "unknown"}` : entry.source === "env" ? "host env" : "literal",
-        entry.required ? "yes" : "no",
-        entry.secret ? "yes" : "no",
-      ]),
-    ]))
-  }
-  const blocking = entries.filter(entry => entry.blocking).length
-  lines.push("", blocking ? `${blocking} of ${entries.length} variables would make loadServerEnv() fail.` : `${entries.length} variables checked. Values are not shown.`)
-  context.stdout.write(`${lines.join("\n")}\n`)
+  context.stdout.write(json
+    ? `${JSON.stringify(parsed.output, null, 2)}\n`
+    : formatEnvReport(`Server Env (app: ${url})`, parsed.output.entries))
   return 0
 }
 
@@ -353,7 +330,13 @@ async function runEnvCli(command: EnvCliCommand, args: string[], context: ViteHu
     stage: input.stage,
   }
   if (parsed.json) context.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
-  else writeReport(command, report, context)
+  else {
+    context.stdout.write(formatEnvReport(
+      `Server Env (stage: ${report.stage})`,
+      report.entries.map(entry => ({ ...entry, blocking: isBlockingServerEnvEntry(entry) })),
+      command === "check" ? (report.ok ? "Server Env check passed." : "Server Env check failed.") : undefined,
+    ))
+  }
   return command === "check" && !report.ok ? 1 : 0
 }
 

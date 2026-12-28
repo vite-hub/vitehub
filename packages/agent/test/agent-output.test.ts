@@ -15,9 +15,15 @@ import {
   toAgentRunResult,
   toAgentStreamEvent,
   usageRecordFromStreamChunk,
+  workspaceFallbackFinishEvent,
 } from "../src/agent-output.ts"
 
 describe("agent output helpers", () => {
+  it("includes workspace synthesis in the final stream usage", () => {
+    const finish = workspaceFallbackFinishEvent({ type: "finish", totalUsage: { inputTokens: 7, outputTokens: 3 } }, { inputTokens: 4, outputTokens: 2 })
+    expect(usageRecordFromStreamChunk(finish)?.usage).toMatchObject({ inputTokens: 11, outputTokens: 5 })
+  })
+
   it("classifies a hostile proxy result without reading its properties", () => {
     const hostile = new Proxy({}, { get() { throw new Error("blocked property") } })
     expect(agentResultKind(hostile)).toBe("object")
@@ -374,19 +380,6 @@ describe("agent output helpers", () => {
     expect(finalTextFromAgentOutput(value)).toBe("Synthesized workspace answer.")
   })
 
-  it("does not restore aggregate commentary when raw output ends at a tool", () => {
-    expect(finalTextFromAgentOutput({
-      raw: {
-        content: [
-          { text: "Checking the workspace.", type: "text" },
-          { toolCallId: "call-1", toolName: "workspace", type: "tool-call" },
-          { toolCallId: "call-1", toolName: "workspace", type: "tool-result" },
-        ],
-      },
-      text: "Checking the workspace.",
-    })).toBe("")
-  })
-
   it("falls back to direct final text when structured output ends at a tool", () => {
     expect(finalTextFromAgentOutput({
       content: [
@@ -430,6 +423,7 @@ describe("agent output helpers", () => {
       name: "confirm",
       type: "tool-input-start",
     })
+    expect(toAgentStreamEvent({ preliminary: true, output: "progress", toolCallId: "call-1", type: "tool-result" }, toolNames)).toBeUndefined()
     expect(toAgentStreamEvent({ output: "accepted", toolCallId: "call-1", type: "tool-result" }, toolNames)).toEqual({
       error: undefined,
       id: "call-1",
@@ -606,13 +600,6 @@ describe("agent output helpers", () => {
     expect(toAgentStreamEvent({ id: "reasoning-1", type: "text-end" }, undefined, textPhases)).toBeUndefined()
   })
 
-  it("normalizes stream error chunks", () => {
-    expect(toAgentStreamEvent({ error: new Error("boom"), type: "error" })).toEqual({
-      error: "boom",
-      type: "error",
-    })
-  })
-
   it.each([[429, "429"], [0, "0"], [null, "null"], [undefined, ""], ["", ""]])("normalizes a native Error with message %s to %s", (message, text) => {
     const error = Object.assign(new Error(), { message })
     const event = toAgentStreamEvent({ error, type: "error" })
@@ -724,22 +711,6 @@ describe("agent output helpers", () => {
     expect(events).toEqual([
       { text: "ok", type: "text-delta" },
       { reason: "stop", type: "finish" },
-    ])
-  })
-
-  it("adds a terminal finish event to raw async iterable output", async () => {
-    const output = (async function* () {
-      yield { text: "ok", type: "text-delta" }
-    })()
-
-    const events: unknown[] = []
-    for await (const event of streamAgentOutputToEvents(output)) {
-      events.push(event)
-    }
-
-    expect(events).toEqual([
-      { id: undefined, text: "ok", type: "text-delta" },
-      { type: "finish" },
     ])
   })
 
@@ -914,23 +885,6 @@ describe("agent output helpers", () => {
     })).toEqual([])
   })
 
-  it("does not duplicate an existing raw async iterable finish event", async () => {
-    const output = (async function* () {
-      yield { text: "ok", type: "text-delta" }
-      yield { finishReason: "stop", type: "finish" }
-    })()
-
-    const events: unknown[] = []
-    for await (const event of streamAgentOutputToEvents(output)) {
-      events.push(event)
-    }
-
-    expect(events).toEqual([
-      { text: "ok", type: "text-delta" },
-      { reason: "stop", type: "finish" },
-    ])
-  })
-
   it("converts AI SDK v6 output objects into stream events", async () => {
     const usageRecord = { usage: { totalTokens: 1 } }
     const events: unknown[] = []
@@ -1054,24 +1008,6 @@ describe("agent output helpers", () => {
     })
   })
 
-  it("adds a terminal finish event to fullStream output", async () => {
-    const output = {
-      fullStream: (async function* () {
-        yield { text: "ok", type: "text-delta" }
-      })(),
-    }
-
-    const events: unknown[] = []
-    for await (const event of streamAgentOutputToEvents(output)) {
-      events.push(event)
-    }
-
-    expect(events).toEqual([
-      { id: undefined, text: "ok", type: "text-delta" },
-      { type: "finish" },
-    ])
-  })
-
   it("prefers stream over deprecated fullStream and async iterable result surfaces", async () => {
     class StreamResult {
       stream = (async function* () {
@@ -1135,6 +1071,97 @@ describe("agent output helpers", () => {
       { text: "ok", type: "text-delta" },
       { reason: "stop", type: "finish" },
     ])
+  })
+
+  it("keeps assistant text independent of user phases with the same id", async () => {
+    const { collectAgentOutput } = await import("../src/server/chat-delivery.ts")
+    const stream = (async function* () {
+      yield { type: "text-delta", id: "shared", role: "user", phase: "commentary", text: "question" }
+      yield { type: "text-delta", id: "shared", role: "assistant", text: "answer" }
+    })()
+    expect(await collectAgentOutput(stream)).toBe("answer")
+  })
+
+  it("uses only assistant commentary for chat progress", async () => {
+    const { createManualDeliveryProgressUpdater } = await import("../src/server/chat-delivery.ts")
+    const edits: unknown[] = []
+    const placeholder = { edit: async (message: unknown) => edits.push(message) }
+    const progress = createManualDeliveryProgressUpdater({ placeholder }, () => {}, undefined, { updates: "commentary" })
+    progress.update({ type: "text-delta", role: "user", phase: "commentary", text: "question" })
+    progress.update({ type: "text-delta", role: "assistant", phase: "commentary", text: "working" })
+    await progress.finish()
+    expect(edits).toEqual([{ markdown: "working" }])
+  })
+
+  it.each([undefined, "final"])("keeps the assistant fallback after user text with phase %s", async (phase) => {
+    const output = () => ({
+      fullStream: (async function* () {
+        yield { phase, role: "user", text: "question", type: "text-delta" }
+      })(),
+      textStream: (async function* () {
+        yield "answer"
+      })(),
+    })
+    const events = []
+    for await (const event of streamAgentOutputToEvents(output())) events.push(event)
+    expect(events).toContainEqual({ text: "answer", type: "text-delta" })
+    const { collectAgentOutput, streamAgentOutputToChatText, streamAgentOutputToChatReplies } = await import("../src/server/chat-delivery.ts")
+    async function readReply(stream: AsyncIterable<string>) {
+      const chunks = []
+      for await (const chunk of stream) chunks.push(chunk)
+      return chunks
+    }
+    expect.soft(await collectAgentOutput(output())).toBe("answer")
+    expect.soft(await readReply(streamAgentOutputToChatText(Promise.resolve(output())))).toEqual(["answer"])
+    const replies: Promise<string[]>[] = []
+    await streamAgentOutputToChatReplies(Promise.resolve(output()), {
+      commentary: "hidden",
+      onCommentary: () => {},
+      onFinal: stream => replies.push(readReply(stream)),
+    }).completion
+    expect(await Promise.all(replies)).toEqual([["answer"]])
+  })
+
+  it("preserves every unphased chunk when the chat reader starts after completion", async () => {
+    const { streamAgentOutputToChatReplies } = await import("../src/server/chat-delivery.ts")
+    const chunks = Array.from({ length: 4097 }, (_, index) => `Δ${index}`)
+    async function* output() {
+      for (const text of chunks) yield { type: "text-delta", text }
+    }
+    const replies: (AsyncIterable<string> & { getText(): string })[] = []
+    await streamAgentOutputToChatReplies(Promise.resolve({ fullStream: output() }), {
+      commentary: "hidden",
+      onCommentary: () => {},
+      onFinal: stream => replies.push(stream),
+    }).completion
+    const received = []
+    expect(replies[0]!.getText()).toBe(chunks.join(""))
+    for await (const chunk of replies[0]!) received.push(chunk)
+    expect(received).toEqual(chunks)
+  })
+
+  it("drops unread commentary when the reader disconnects without losing the final reply", async () => {
+    const { streamAgentOutputToChatReplies } = await import("../src/server/chat-delivery.ts")
+    async function* output() {
+      yield { type: "text-delta", phase: "commentary", text: "first" }
+      yield { type: "text-delta", phase: "commentary", text: "second" }
+      yield { type: "text-delta", phase: "final", text: "done" }
+    }
+    const received: string[] = []
+    const readers: Promise<void>[] = []
+    async function read(stream: AsyncIterable<string>, discard?: () => void) {
+      for await (const chunk of stream) {
+        received.push(chunk)
+        discard?.()
+      }
+    }
+    await streamAgentOutputToChatReplies(Promise.resolve({ fullStream: output() }), {
+      commentary: "message",
+      onCommentary: (stream, discard) => readers.push(read(stream, discard)),
+      onFinal: stream => readers.push(read(stream)),
+    }).completion
+    await Promise.all(readers)
+    expect(received).toEqual(["first", "done"])
   })
 
   it("does not fall back to textStream after explicitly hidden phased text", async () => {

@@ -20,9 +20,8 @@ A personal assistant that chats on the web, in Slack and in Discord, reads your 
 ## Setup
 
 ```sh
-npx giget@latest gh:vite-hub/vitehub/templates/nuxt/agent my-agent
+pnpm create vitehub@latest my-agent --template agent --yes
 cd my-agent
-pnpm install
 pnpm dev
 ```
 

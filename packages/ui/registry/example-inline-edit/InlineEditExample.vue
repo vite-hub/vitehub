@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "./inline-edit-example.css";
 import { ref } from "vue";
 import { InlineEdit } from "../inline-edit/index.ts";
 
@@ -29,22 +30,6 @@ async function save(value: string) {
       placeholder="Add a summary"
       class="example-inline-edit-summary"
     />
+    <InlineEdit model-value="Owned by the parent" label="Owner" @update:model-value="() => {}" />
   </div>
 </template>
-
-<style scoped>
-.example-inline-edit {
-  display: grid;
-  gap: 0.75rem;
-  max-width: 32rem;
-}
-
-.example-inline-edit-title {
-  font-size: 1.5rem;
-  font-weight: 600;
-}
-
-.example-inline-edit-summary {
-  color: var(--vh-muted);
-}
-</style>

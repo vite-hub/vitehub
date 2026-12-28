@@ -3,7 +3,9 @@ import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqli
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
 import { teamNotInTrash } from "./archived-teams.ts"
+import { consoleMemberApps, memberAppColumns, memberPolicyFor } from "./member-apps.ts"
 
+import type { MemberAppPolicy } from "./member-apps.ts"
 import type { ConsoleDatabase } from "./projects.ts"
 
 const { member, organization, user } = authSqliteSchema
@@ -30,6 +32,7 @@ export const consoleApiKeys = sqliteTable("console_api_keys", {
 }, table => [
   uniqueIndex("console_api_keys_key_hash_uidx").on(table.keyHash),
   index("console_api_keys_user_idx").on(table.userId),
+  index("console_api_keys_team_idx").on(table.teamId),
 ])
 
 /**
@@ -172,6 +175,7 @@ export interface ConsoleApiKeyCaller {
   projectIds: string[] | null
   accountWide: boolean
   expiresAt: number
+  memberPolicy?: MemberAppPolicy
 }
 
 /** The API key of a request: `Authorization: Bearer vhk_...`. Other bearer tokens are not API keys. */
@@ -186,22 +190,33 @@ export function consoleApiKeyOf(request: Request): string | undefined {
  */
 export async function verifyConsoleApiKey(db: ConsoleDatabase, key: string, now = Date.now()): Promise<ConsoleApiKeyCaller | undefined> {
   if (!key.startsWith(consoleApiKeyPrefix)) return undefined
-  const [found] = await db.select({ key: consoleApiKeys, role: member.role, name: user.name, email: user.email, emailVerified: user.emailVerified, teamName: organization.name }).from(consoleApiKeys)
+  const [found] = await db.select({
+    key: consoleApiKeys,
+    role: member.role,
+    name: user.name,
+    email: user.email,
+    emailVerified: user.emailVerified,
+    teamName: organization.name,
+    ...memberAppColumns,
+  }).from(consoleApiKeys)
     .leftJoin(member, and(eq(member.organizationId, consoleApiKeys.teamId), eq(member.userId, consoleApiKeys.userId), teamNotInTrash(consoleApiKeys.teamId)))
+    .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id))
     .innerJoin(organization, eq(organization.id, consoleApiKeys.teamId))
     .innerJoin(user, eq(user.id, consoleApiKeys.userId))
     .where(eq(consoleApiKeys.keyHash, await hashConsoleApiKey(key)))
     .limit(1)
   if (!found || found.key.expiresAt <= now || (found.role === null && !found.key.accountWide)) return undefined
   if (!found.key.lastUsedAt || now - found.key.lastUsedAt > 60_000) await db.update(consoleApiKeys).set({ lastUsedAt: now }).where(eq(consoleApiKeys.id, found.key.id))
+  const roles = found.role === null ? [] : String(found.role).split(",").map(role => role.trim())
   return {
     keyId: found.key.id,
     user: { id: found.key.userId, name: String(found.name), email: String(found.email), emailVerified: found.emailVerified === true },
     teamId: found.key.teamId,
     teamName: String(found.teamName),
-    roles: found.role === null ? [] : String(found.role).split(",").map(role => role.trim()),
+    roles,
     projectIds: found.key.projectIds ?? null,
     accountWide: found.key.accountWide,
     expiresAt: found.key.expiresAt,
+    ...(found.role === null ? {} : { memberPolicy: memberPolicyFor(roles, found) }),
   }
 }

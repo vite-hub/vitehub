@@ -7,7 +7,7 @@ import type {
   MaybePromise,
   PublishedAgentDeliveryArtifact,
 } from "./types.ts"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 
 export interface AgentDeliveryArtifactPublishInput {
   artifact: AgentDeliveryArtifact

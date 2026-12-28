@@ -172,11 +172,41 @@ export interface ConsoleUsageModelTotals extends ConsoleUsageEvidence {
   reasoningTokensAvailable: boolean;
 }
 
+/** One Agent of the overview: its totals, the models its sessions used, and how many of them failed. */
+export interface ConsoleUsageAgentRow extends ConsoleUsageEvidence {
+  agent: string;
+  errors: number;
+  models: string[];
+}
+
+/** Uses loaded sessions only for servers without per-Agent model and failure totals. Busiest Agent first. */
+export function consoleUsageAgentOverview(
+  agents: readonly (ConsoleUsageEvidence & { agent: string; errors?: number; models?: string[] })[],
+  sessions: readonly { agent: string; models: readonly string[]; status: string }[],
+): ConsoleUsageAgentRow[] {
+  return agents
+    .map((row) => {
+      const own = sessions.filter((session) => session.agent === row.agent);
+      return {
+        ...row,
+        errors: row.errors ?? own.filter((session) => session.status === "failed").length,
+        models: row.models ?? [...new Set(own.flatMap((session) => session.models))].sort(),
+      };
+    })
+    .sort((left, right) => right.invocations - left.invocations || left.agent.localeCompare(right.agent));
+}
+
+let tokenFormat: Intl.NumberFormat | undefined;
+let compactTokenFormat: Intl.NumberFormat | undefined;
+let costFormat: Intl.NumberFormat | undefined;
+let dayFormat: Intl.DateTimeFormat | undefined;
+let hourFormat: Intl.DateTimeFormat | undefined;
+
 export function formatConsoleUsageTokens(value: number): string {
-  return new Intl.NumberFormat("en", {
-    maximumFractionDigits: 1,
-    notation: value >= 10_000 ? "compact" : "standard",
-  }).format(value);
+  const format = value >= 10_000
+    ? (compactTokenFormat ??= new Intl.NumberFormat("en", { maximumFractionDigits: 1, notation: "compact" }))
+    : (tokenFormat ??= new Intl.NumberFormat("en", { maximumFractionDigits: 1 }));
+  return format.format(value);
 }
 
 /** Keeps sub-cent decimal strings exact, so a small recorded cost does not show as $0.00. */
@@ -185,12 +215,13 @@ export function formatConsoleUsageCost(value: string, estimated = false): string
   if (resolved > 0 && resolved < 0.01 && /^0\.\d+$/.test(value)) {
     return `${estimated ? "~" : ""}$${value}`;
   }
-  const display = new Intl.NumberFormat("en", {
+  costFormat ??= new Intl.NumberFormat("en", {
     currency: "USD",
     maximumFractionDigits: 2,
     minimumFractionDigits: 2,
     style: "currency",
-  }).format(resolved);
+  });
+  const display = costFormat.format(resolved);
   return estimated ? `~${display}` : display;
 }
 
@@ -213,12 +244,10 @@ export function formatConsoleUsageCostEvidence(
 
 /** The server groups usage into UTC days and hours, so period labels use UTC as well. */
 export function formatConsoleUsagePeriod(value: string, resolution: "day" | "hour"): string {
-  return new Intl.DateTimeFormat(
-    "en",
-    resolution === "hour"
-      ? { day: "numeric", hour: "numeric", month: "short", timeZone: "UTC" }
-      : { day: "numeric", month: "short", timeZone: "UTC" },
-  ).format(new Date(value));
+  const format = resolution === "hour"
+    ? (hourFormat ??= new Intl.DateTimeFormat("en", { day: "numeric", hour: "numeric", month: "short", timeZone: "UTC" }))
+    : (dayFormat ??= new Intl.DateTimeFormat("en", { day: "numeric", month: "short", timeZone: "UTC" }));
+  return format.format(new Date(value));
 }
 
 /** The selected metric for one totals row, with the same evidence wording. */
@@ -292,20 +321,6 @@ export function consoleUsageModelChartPoints(
     metric,
     resolution,
   ));
-}
-
-/**
- * Axis ticks from zero with a 1, 2, or 5 step, so labels read as round values.
- * Uses at most `count` steps. The last tick is the axis maximum.
- */
-export function consoleUsageChartTicks(peak: number, count = 4): number[] {
-  if (!(peak > 0) || !Number.isFinite(peak)) return [0];
-  const rough = peak / count;
-  const magnitude = 10 ** Math.floor(Math.log10(rough));
-  const normalized = rough / magnitude;
-  const step = (normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10) * magnitude;
-  const digits = Math.max(0, -Math.floor(Math.log10(step)));
-  return Array.from({ length: Math.ceil(peak / step - 1e-9) + 1 }, (_, index) => Number((index * step).toFixed(digits)));
 }
 
 /** A period without evidence is unknown, not zero. A period with some evidence is partial. */

@@ -15,6 +15,7 @@ export { noInternalImports, noServerImportsInClient, preferViteHubImports } from
 export { destructureResultTuples } from "./doctor/rules/results.ts"
 
 const rules = [...importRules, ...resultRules, ...envAndGuardRules, ...definitionRules, ...integrationRules, ...builtInRules]
+const ruleIds = rules.map(rule => rule.meta.id)
 
 const vitehubDoctorExtension: DoctorExtension = defineDoctorExtension({
   name: "vite-hub",
@@ -24,7 +25,7 @@ const vitehubDoctorExtension: DoctorExtension = defineDoctorExtension({
       version: readViteHubVersion(),
       rules,
       diagnostics: viteHubDoctorDiagnostics,
-      presets: { recommended: rules.map(rule => rule.meta.id) },
+      presets: { recommended: ruleIds, strict: ruleIds },
     }),
   ],
   setup(api) {

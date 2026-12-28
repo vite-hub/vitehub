@@ -18,7 +18,7 @@ import type {
   CreateBrowserOptions,
 } from "./types.ts"
 import { parseDuration } from "@vite-hub/runtime"
-import type { Duration, Result, TraceEvent } from "@vite-hub/runtime"
+import type { Duration, Result } from "@vite-hub/runtime"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import {
@@ -132,18 +132,22 @@ function mergedFeatures(
   return { ...defaultFeatures, ...driver, ...session }
 }
 
-function traceEvent(name: string, attributes: Record<string, unknown>): TraceEvent {
-  return {
-    attributes,
-    name,
-    type: "lifecycle",
-  }
+function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
+  if (typeof timer === "object" && "unref" in timer) timer.unref()
 }
 
-async function releaseResource<TConnection>(record: {
-  providerSession: BrowserDriverSession<TConnection>
-}): Promise<void> {
-  await record.providerSession.close()
+async function releaseOrAggregate(
+  error: unknown,
+  release: () => unknown,
+  aggregateMessage: string,
+): Promise<never> {
+  try {
+    await release()
+  }
+  catch (closeError) {
+    throw new AggregateError([error, closeError], aggregateMessage)
+  }
+  throw error
 }
 
 class BrowserSessionImpl<TConnection> implements BrowserSession<TConnection> {
@@ -334,7 +338,7 @@ class BrowserSessionImpl<TConnection> implements BrowserSession<TConnection> {
           await rollback.release()
         }
         if (!this.resourceReleased) {
-          await releaseResource({ providerSession: this.providerSession })
+          await this.providerSession.close()
           this.resourceReleased = true
         }
         this.state = "closed"
@@ -379,11 +383,15 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     session: BrowserSessionImpl<TConnection>,
     attributes: Record<string, unknown> = {},
   ): Promise<void> {
-    await this.options.trace?.(traceEvent(name, {
-      ...attributes,
-      "browser.driver": this.driver.name,
-      "browser.session.id": session.id,
-    }))
+    await this.options.trace?.({
+      attributes: {
+        ...attributes,
+        "browser.driver": this.driver.name,
+        "browser.session.id": session.id,
+      },
+      name,
+      type: "lifecycle",
+    })
   }
 
   open(options: BrowserOpenOptions = {}): BrowserSessionResult<BrowserSession<TConnection>> {
@@ -434,13 +442,7 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     features.extensions = loadExtensions && this.capabilities.extensions && providerSession.features?.extensions === true
     if (loadExtensions && extensions.required !== false && !features.extensions) {
       const error = unsupportedOperation("BROWSER", this.capabilities, "extensions", `The "${this.driver.name}" Browser driver did not confirm that all requested extensions loaded.`)
-      try {
-        await releaseResource({ providerSession })
-      }
-      catch (closeError) {
-        throw new AggregateError([error, closeError], "[vitehub:browser] Browser extension loading failed and cleanup also failed.")
-      }
-      throw error
+      await releaseOrAggregate(error, () => providerSession.close(), "[vitehub:browser] Browser extension loading failed and cleanup also failed.")
     }
     const session = new BrowserSessionImpl(this, providerSession, features)
     await this.emitAcquisition("browser.session.acquire", session, { providerSession })
@@ -462,7 +464,7 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
         void this.expireHandoff(id, record)
       }, ttl),
     }
-    if (typeof record.timer === "object" && "unref" in record.timer) record.timer.unref()
+    unrefTimer(record.timer)
     this.handoffs.set(id, record)
     return Object.freeze({
       audience: input.audience,
@@ -494,7 +496,7 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     this.handoffs.delete(ref.id)
     clearTimeout(record.timer)
     if (record.audience !== options.audience) {
-      await releaseResource(record).catch(() => {})
+      await Promise.resolve().then(() => record.providerSession.close()).catch(() => {})
       throw browserSessionRefError("audience")
     }
     const session = new BrowserSessionImpl(
@@ -517,35 +519,27 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
       await this.emit(name, session, attributes)
     }
     catch (error) {
-      try {
-        await releaseResource(resource)
-      }
-      catch (closeError) {
-        throw new AggregateError(
-          [error, closeError],
-          "[vitehub:browser] Browser Session tracing failed and cleanup also failed.",
-        )
-      }
-      throw error
+      await releaseOrAggregate(error, () => resource.providerSession.close(), "[vitehub:browser] Browser Session tracing failed and cleanup also failed.")
     }
   }
 
   private expireHandoff(id: string, record: HandoffRecord<TConnection>): Promise<void> {
     if (this.handoffs.get(id) !== record) return Promise.resolve()
     if (record.cleanup) return record.cleanup
-    record.cleanup = releaseResource(record)
+    const cleanup = Promise.resolve().then(() => record.providerSession.close())
       .then(() => {
         if (this.handoffs.get(id) === record) this.handoffs.delete(id)
       })
       .catch(() => {
         if (this.handoffs.get(id) !== record) return
         record.timer = setTimeout(() => void this.expireHandoff(id, record), 1_000)
-        if (typeof record.timer === "object" && "unref" in record.timer) record.timer.unref()
+        unrefTimer(record.timer)
       })
       .finally(() => {
         record.cleanup = undefined
       })
-    return record.cleanup
+    record.cleanup = cleanup
+    return cleanup
   }
 }
 

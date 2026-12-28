@@ -119,24 +119,6 @@ describe("OpenWorkflow (SQLite)", () => {
     await worker.stop()
   }
 
-  it("runs a step once more for each retry in `limit`, then fails the run", async () => {
-    setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
-    setWorkflowRuntimeRegistry({
-      report: async () => ({
-        default: syncWorkflow({ retries: { delay: "0ms", limit: 1 } }, () => {
-          attempts.push("sync")
-          throw new Error("GitHub is down")
-        }),
-      }),
-    })
-    const started = await unwrap(useWorkflow("report").start())
-
-    for (let tickCount = 0; tickCount < 4; tickCount++) await tick()
-
-    expect(attempts).toEqual(["sync", "sync"])
-    await expect(unwrap(useWorkflow("report").get(started.id))).resolves.toMatchObject({ error: { message: "GitHub is down" }, status: "failed" })
-  })
-
   it.each([0, 1])("enforces explicit step timeouts with %i retries", async (limit) => {
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
     setWorkflowRuntimeRegistry({

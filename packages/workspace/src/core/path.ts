@@ -1,6 +1,5 @@
 import { isAbsolute, relative, resolve, sep } from "node:path"
 import { createHash } from "node:crypto"
-import { minimatch } from "minimatch"
 
 import { workspacePathError } from "./errors.ts"
 import { normalizeSafeWorkspacePath } from "../internal/path.ts"
@@ -12,6 +11,21 @@ import type { ReadFileOptions, ReadFileResult, WorkspaceContent, WorkspaceConten
 
 export function normalizeWorkspacePath(path = ""): string {
   return path.replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/+$/, "")
+}
+
+export function pathInWorkspaceRoots(path: string, roots: ReadonlySet<string>): boolean {
+  if (roots.has(path)) return true
+  for (let end = path.lastIndexOf("/"); end > 0; end = path.lastIndexOf("/", end - 1)) {
+    if (roots.has(path.slice(0, end))) return true
+  }
+  return false
+}
+
+export function createWorkspaceExclusionMatcher(excluded: readonly string[] = []) {
+  if (!excluded.length) return () => false
+  const roots = new Set(excluded.map(path => normalizeWorkspacePath(path)))
+  if (roots.has("")) return () => true
+  return (path: string) => pathInWorkspaceRoots(normalizeWorkspacePath(path), roots)
 }
 
 export function isExcludedWorkspacePath(path: string, excluded: readonly string[] = []): boolean {
@@ -43,13 +57,6 @@ export function resolveInside(root: string, path = ""): string {
 
 export function compareWorkspacePaths(left: string, right: string): number {
   return left.localeCompare(right) || (left < right ? -1 : left > right ? 1 : 0)
-}
-
-export function matchesAny(path: string, patterns?: string | string[]): boolean {
-  if (!patterns) return true
-  const list = Array.isArray(patterns) ? patterns : [patterns]
-  const normalizedPath = normalizeWorkspacePath(path)
-  return list.some(pattern => minimatch(normalizedPath, normalizeWorkspacePath(pattern), { dot: true }))
 }
 
 const typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get

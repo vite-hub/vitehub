@@ -1,7 +1,7 @@
 import type { Driver, TransactionOptions } from "unstorage"
 
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
-import { assertKVKeyLength, kvBytesAbove, kvMaxKeyBytes } from "../errors.ts"
+import { assertKVKeyLength, kvBytesAbove, kvMaxKeyBytes, markDriverKeyLengthChecked } from "../errors.ts"
 
 export const cloudflareKVLimits = {
   keyBytes: kvMaxKeyBytes,
@@ -24,7 +24,7 @@ export function cloudflareTTLSeconds(ttl: number): number {
   return Math.max(cloudflareKVLimits.minExpirationTtl, Math.ceil(ttl))
 }
 
-function cloudflareKVSetOptions(options: TransactionOptions): TransactionOptions {
+export function cloudflareKVSetOptions(options: TransactionOptions): TransactionOptions {
   const ttl: unknown = options?.ttl
   return typeof ttl === "number" ? { ...options, ttl: cloudflareTTLSeconds(ttl) } : options
 }
@@ -36,6 +36,7 @@ export function installCloudflareKVLimits(driver: Driver): void {
   driver.hasItem = (key, options) => { assertCloudflareKVKey(key); return hasItem.call(driver, key, options) }
   if (removeItem) driver.removeItem = (key, options) => { assertCloudflareKVKey(key); return removeItem.call(driver, key, options) }
   if (setItem) driver.setItem = (key, value, options) => { assertCloudflareKVWrite(key, value); return setItem.call(driver, key, value, cloudflareKVSetOptions(options)) }
+  markDriverKeyLengthChecked(driver)
 }
 
 /** Preflight serialized writes and deletion keys before either branch starts. */

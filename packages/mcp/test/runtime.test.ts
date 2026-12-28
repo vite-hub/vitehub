@@ -1,6 +1,9 @@
 import { runInNewContext } from "node:vm"
 
+import { toStandardJsonSchema } from "@valibot/to-json-schema"
+import { setApplicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { HTTPError } from "h3"
+import * as v from "valibot"
 import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
@@ -24,8 +27,8 @@ const whoami = defineMcpTool({
   handler: (_input, { caller }) => caller ? `Hello ${caller.user.name}` : "Hello stranger",
 })
 
-function event(body: unknown, headers: Record<string, string> = {}): H3Event {
-  const req = new Request("https://app.example.com/mcp", { body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers }, method: "POST" })
+function event(body: unknown, headers: Record<string, string> = {}, url = "https://app.example.com/mcp"): H3Event {
+  const req = new Request(url, { body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers }, method: "POST" })
   return { req, url: new URL(req.url) } as unknown as H3Event
 }
 
@@ -252,7 +255,7 @@ describe("app MCP prompts, resources, and server info", () => {
     list: () => Object.keys(files).map(file => ({ uri: `skill://${file}` })),
     handler: (_uri, { variables }) => files[`${variables.name}/${variables.path}`],
   } satisfies McpResourceDefinition
-  const logo = { uri: "assets://logo", mimeType: "image/png", handler: () => new Uint8Array([137, 80, 78, 71]) } satisfies McpResourceDefinition
+  const logo = { uri: "assets://logo", mimeType: "image/png", handler: () => new Uint8Array([0, 137, 80, 78, 71, 0]).subarray(1, 5) } satisfies McpResourceDefinition
   const options = { prompts: { review }, resources: { changelog, logo, skill_file: skillFile } }
 
   it("advertises prompts and resources only when the app has them", async () => {
@@ -263,6 +266,21 @@ describe("app MCP prompts, resources, and server info", () => {
       tools: { listChanged: false },
     })
     expect((await rpc({}, "prompts/list")).body.error?.code).toBe(-32601)
+  })
+
+  it("rejects foreign origins before consuming the body", async () => {
+    const handler = createMcpHandler({ name: "fixture", route: "/mcp", tools: { add } })
+    const incoming = event({ id: 1, jsonrpc: "2.0", method: "tools/list" }, { origin: "https://other.example.com" })
+    expect((await handler(incoming)).status).toBe(403)
+    expect(incoming.req.bodyUsed).toBe(false)
+  })
+
+  it("preserves the configured browser origin when forwarding a POST behind a proxy", async () => {
+    const handler = createMcpHandler({ name: "fixture", route: "/mcp", tools: { add } })
+    const origin = "https://app.example.com"
+    const incoming = event({ id: 1, jsonrpc: "2.0", method: "tools/list" }, { origin }, "http://upstream/mcp")
+    setApplicationRequestOrigin(incoming.req, origin)
+    expect((await handler(incoming)).status).toBe(200)
   })
 
   it("sends the configured instructions and server info, with icons on the request origin", async () => {
@@ -948,11 +966,256 @@ describe("in-process calls", () => {
   })
 })
 
+describe("tool schema caching", () => {
+  function spiedValibotSchema<TSchema extends v.BaseSchema<unknown, unknown, v.BaseIssue<unknown>>>(schema: TSchema) {
+    const standard = toStandardJsonSchema(schema)
+    const input = vi.fn(standard["~standard"].jsonSchema.input)
+    const output = vi.fn(standard["~standard"].jsonSchema.output)
+    return {
+      input,
+      output,
+      schema: {
+        ...standard,
+        "~standard": {
+          ...standard["~standard"],
+          jsonSchema: { input, output },
+        },
+      },
+    }
+  }
+
+  const callRpc = async (handler: ReturnType<typeof createMcpHandler>, method: string, params?: unknown) => {
+    const response = await handler(event({ id: 1, jsonrpc: "2.0", method, ...(params ? { params } : {}) }, { "mcp-protocol-version": "2025-11-25" }))
+    return await response.json() as Answer
+  }
+
+  it("stops serving static entries when public access is revoked", async () => {
+    const tool: McpToolDefinition = { access: "public", description: "Info.", handler: () => "info" }
+    const prompt: McpPromptDefinition<undefined> = { access: "public", handler: () => "brief" }
+    const resource: McpResourceDefinition = { access: "public", uri: "docs://info", handler: () => "docs" }
+    const handler = createMcpHandler({
+      name: "fixture",
+      route: "/mcp",
+      publicRoute: "/mcp",
+      tools: { tool },
+      prompts: { prompt },
+      resources: { resource },
+    })
+    const requests = () => Promise.all([
+      callRpc(handler, "tools/call", { name: "tool" }),
+      callRpc(handler, "prompts/get", { name: "prompt" }),
+      callRpc(handler, "resources/read", { uri: resource.uri }),
+    ])
+    for (const response of await requests()) expect(response.result).toBeDefined()
+    tool.access = undefined
+    prompt.access = undefined
+    resource.access = undefined
+    for (const response of await requests()) expect.soft(response.error).toBeDefined()
+  })
+
+  it("converts schemas once when resolveTools reuses tool definitions or shared schema objects", async () => {
+    const input = spiedValibotSchema(v.object({ query: v.string() }))
+    const output = spiedValibotSchema(v.object({ count: v.number() }))
+    const search = defineMcpTool({
+      title: "Search",
+      description: "Search items.",
+      input: input.schema,
+      output: output.schema,
+      handler: () => ({ count: 1 }),
+    })
+
+    let request = 0
+    const reused = createMcpHandler({
+      name: "fixture",
+      route: "/mcp",
+      tools: { search },
+      hooks: { resolveTools: ({ tools: all }) => ({ ...all }) },
+    })
+    for (let i = 0; i < 3; i++) {
+      const body = await callRpc(reused, "tools/list")
+      expect(body.result.tools).toEqual([expect.objectContaining({
+        name: "search",
+        title: "Search",
+        description: "Search items.",
+        inputSchema: expect.objectContaining({ properties: { query: { type: "string" } }, required: ["query"], type: "object" }),
+        outputSchema: expect.objectContaining({ properties: { count: { type: "number" } }, required: ["count"], type: "object" }),
+      })])
+    }
+    expect(input.input).toHaveBeenCalledTimes(1)
+    expect(output.output).toHaveBeenCalledTimes(1)
+
+    const wrapped = createMcpHandler({
+      name: "fixture",
+      route: "/mcp",
+      tools: { search },
+      hooks: {
+        resolveTools: ({ tools: all }) => ({
+          search: { ...all.search!, description: `Search #${++request}`, title: `Search ${request}` },
+        }),
+      },
+    })
+    for (let i = 1; i <= 3; i++) {
+      const body = await callRpc(wrapped, "tools/list")
+      expect(body.result.tools).toEqual([expect.objectContaining({
+        name: "search",
+        title: `Search ${i}`,
+        description: `Search #${i}`,
+        inputSchema: expect.objectContaining({ properties: { query: { type: "string" } }, type: "object" }),
+      })])
+    }
+    expect(input.input).toHaveBeenCalledTimes(1)
+    expect(output.output).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not generate JSON Schemas on tools/call for static or resolved tools", async () => {
+    const input = spiedValibotSchema(v.object({ query: v.string() }))
+    const output = spiedValibotSchema(v.object({ query: v.string() }))
+    const search = defineMcpTool({
+      description: "Search items.",
+      input: input.schema,
+      output: output.schema,
+      handler: ({ query }) => ({ query }),
+    })
+
+    const staticHandler = createMcpHandler({ name: "fixture", route: "/mcp", tools: { search } })
+    const staticCall = await callRpc(staticHandler, "tools/call", { name: "search", arguments: { query: "abc" } })
+    expect(staticCall.result).toEqual({ content: [{ text: "{\"query\":\"abc\"}", type: "text" }], isError: false, structuredContent: { query: "abc" } })
+
+    const resolvedHandler = createMcpHandler({
+      name: "fixture",
+      route: "/mcp",
+      tools: { search },
+      hooks: { resolveTools: ({ tools: all }) => ({ search: { ...all.search! } }) },
+    })
+    const resolvedCall = await callRpc(resolvedHandler, "tools/call", { name: "search", arguments: { query: "xyz" } })
+    expect(resolvedCall.result).toEqual({ content: [{ text: "{\"query\":\"xyz\"}", type: "text" }], isError: false, structuredContent: { query: "xyz" } })
+
+    const invalidCall = await callRpc(resolvedHandler, "tools/call", { name: "search", arguments: { query: 42 } })
+    expect(invalidCall.result.isError).toBe(true)
+    expect(input.input).not.toHaveBeenCalled()
+    expect(output.output).not.toHaveBeenCalled()
+  })
+
+  it("reflects changes to description, title, metadata, schema, and auth mode immediately", async () => {
+    const firstInput = spiedValibotSchema(v.object({ a: v.string() }))
+    const secondInput = spiedValibotSchema(v.object({ b: v.number() }))
+    const mutable: McpToolDefinition = {
+      title: "V1",
+      description: "First version.",
+      input: firstInput.schema,
+      annotations: { readOnlyHint: true },
+      _meta: { version: 1 },
+      access: "public",
+      scopes: ["items:read"],
+      handler: () => "ok",
+    }
+
+    const signedIn: McpToolCaller = { clientId: "client", clientName: "Test", scopes: ["items:read", "items:write"], user: { id: "u1" } }
+    const verify = async (): Promise<McpVerifyResult> => [undefined, signedIn]
+    const optionalHandler = createMcpHandler({
+      name: "fixture",
+      route: "/mcp",
+      optional: true,
+      verify,
+      tools: { item: mutable },
+      hooks: { resolveTools: ({ tools: all }) => all },
+    })
+
+    const before = await callRpc(optionalHandler, "tools/list")
+    expect(before.result.tools).toEqual([expect.objectContaining({
+      name: "item",
+      title: "V1",
+      description: "First version.",
+      annotations: { readOnlyHint: true },
+      _meta: { version: 1, securitySchemes: [{ type: "noauth" }, { type: "oauth2", scopes: ["items:read"] }] },
+      securitySchemes: [{ type: "noauth" }, { type: "oauth2", scopes: ["items:read"] }],
+      inputSchema: expect.objectContaining({ properties: { a: { type: "string" } }, type: "object" }),
+    })])
+
+    mutable._meta!.version = 3
+    const updated = await callRpc(optionalHandler, "tools/list")
+    expect(updated.result.tools[0]).toMatchObject({
+      _meta: { version: 3, securitySchemes: [{ type: "noauth" }, { type: "oauth2", scopes: ["items:read"] }] },
+    })
+
+    mutable.title = "V2"
+    mutable.description = "Second version."
+    mutable.input = secondInput.schema
+    mutable.annotations = { destructiveHint: true }
+    mutable._meta = { version: 2 }
+    mutable.access = undefined
+    mutable.scopes = ["items:write"]
+
+    const after = await callRpc(optionalHandler, "tools/list")
+    expect(after.result.tools).toEqual([expect.objectContaining({
+      name: "item",
+      title: "V2",
+      description: "Second version.",
+      annotations: { destructiveHint: true },
+      _meta: { version: 2, securitySchemes: [{ type: "oauth2", scopes: ["items:write"] }] },
+      securitySchemes: [{ type: "oauth2", scopes: ["items:write"] }],
+      inputSchema: expect.objectContaining({ properties: { b: { type: "number" } }, type: "object" }),
+    })])
+
+    const openHandler = createMcpHandler({ name: "fixture", route: "/mcp", tools: { item: mutable } })
+    const openListed = await callRpc(openHandler, "tools/list")
+    expect(openListed.result.tools).toEqual([expect.objectContaining({
+      name: "item",
+      _meta: { version: 2 },
+    })])
+    expect(openListed.result.tools[0]).not.toHaveProperty("securitySchemes")
+    expect(firstInput.input).toHaveBeenCalledTimes(1)
+    expect(secondInput.input).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe("toMcpToolResult", () => {
   it("sends a string as text and keeps a result that has content blocks", () => {
     expect(toMcpToolResult("hi")).toEqual({ content: [{ text: "hi", type: "text" }], isError: false })
     const image = { content: [{ data: "AAAA", mimeType: "image/png", type: "image" }], isError: false }
     expect(toMcpToolResult(image)).toEqual(image)
     expect(toMcpToolResult([1, 2])).toEqual({ content: [{ text: "[1,2]", type: "text" }], isError: false })
+  })
+})
+
+describe("lazy resolution for large MCP catalogs", () => {
+  it("resolves only the requested tool, prompt, or resource and preserves unknown-item error codes", async () => {
+    const tools: Record<string, McpToolDefinition> = {}
+    for (let index = 0; index < 100; index += 1) {
+      tools[`tool_${index}`] = defineMcpTool({
+        description: `Tool ${index}.`,
+        input: z.object({ n: z.number() }),
+        handler: ({ n }) => ({ index, n }),
+      })
+    }
+    const prompts: Record<string, McpPromptDefinition> = {
+      greet: { description: "Greet.", handler: () => "Hello" },
+    }
+    const resources: Record<string, McpResourceDefinition> = {
+      doc: { uri: "docs://guide", handler: () => "Guide" },
+      item: {
+        uriTemplate: "items://{id}",
+        list: () => [{ uri: "items://1" }],
+        handler: (_uri, { variables }) => `Item ${variables.id}`,
+      },
+    }
+    const handler = createMcpHandler({ name: "large", route: "/mcp", tools, prompts, resources })
+    const call = async (method: string, params?: unknown) => {
+      const response = await handler(event({ id: 1, jsonrpc: "2.0", method, ...(params ? { params } : {}) }))
+      return await response.json() as Answer
+    }
+
+    expect((await call("tools/call", { arguments: { n: 7 }, name: "tool_99" })).result.content).toEqual([{ text: '{"index":99,"n":7}', type: "text" }])
+    expect((await call("tools/call", { name: "missing_tool" })).error?.code).toBe(-32602)
+    expect((await call("prompts/get", { name: "greet" })).result.messages).toEqual([{ content: { text: "Hello", type: "text" }, role: "user" }])
+    expect((await call("prompts/get", { name: "missing_prompt" })).error?.code).toBe(-32602)
+    expect((await call("prompts/get", { name: "" })).error?.code).toBe(-32602)
+    expect((await call("resources/read", { uri: "docs://guide" })).result.contents).toEqual([{ text: "Guide", uri: "docs://guide" }])
+    expect((await call("resources/read", { uri: "items://42" })).result.contents).toEqual([{ text: "Item 42", uri: "items://42" }])
+    expect((await call("resources/read", { uri: "items://missing/extra" })).error?.code).toBe(-32002)
+    expect((await call("resources/list")).result.resources).toEqual([
+      { name: "doc", uri: "docs://guide" },
+      { name: "items://1", uri: "items://1" },
+    ])
   })
 })

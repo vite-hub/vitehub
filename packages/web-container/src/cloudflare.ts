@@ -23,9 +23,10 @@ export function cloudflareWebContainerHeaders(routes: readonly string[], nitroPa
   })
 
   return (nitro) => {
-    const { baseURL, dev, output, preset } = nitro.options
+    const { dev, preset } = nitro.options
     if (dev || !/^cloudflare(?:[-_]|$)/.test(preset ?? "")) return
     nitro.hooks.hook("compiled", async () => {
+      const { baseURL, output } = nitro.options
       const base = baseURL.replace(/\/+$/, "")
       const publicDir = output.publicDir.replace(/\/+$/, "")
       const directory = /^cloudflare[-_]pages/.test(preset!) ? output.dir : base && publicDir.endsWith(base) ? publicDir.slice(0, -base.length) : publicDir

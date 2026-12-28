@@ -1,6 +1,6 @@
 # ViteHub Sitemap
 
-> Markdown index of every page on vitehub.dev. Links point at the raw markdown; append `.md` to any page URL (or set `Accept: text/markdown`) to get it from the page URL instead.
+> Markdown index of every page on vitehub.dev. Follow the links below to read each page as Markdown.
 
 ## Pages
 

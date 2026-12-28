@@ -326,7 +326,7 @@ onBeforeUnmount(() => {
                 <ul v-else aria-label="Primitives" class="vitehub-overview__tiles">
                   <li v-for="section in primitiveRows" :key="section.id" class="min-w-0">
                     <RouterLink :to="{ name: resolveConsoleRouteName(route.name, section.routeName) }" class="vitehub-overview__tile" data-focus-inset>
-                      <ConsoleSectionIcon :icon="section.icon" class="vitehub-console__overview-icon" />
+                      <ConsoleSectionIcon :icon="section.icon" :letter="section.letter" class="vitehub-console__overview-icon" />
                       <span class="min-w-0 flex-1 truncate font-medium text-highlighted">{{ section.label }}</span>
                       <span v-if="section.metric" class="shrink-0 text-xs tabular-nums text-muted">{{ section.metric }}</span>
                     </RouterLink>

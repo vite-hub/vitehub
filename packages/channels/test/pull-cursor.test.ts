@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
 import { createChannel, defineChannel } from "../src/index.ts"
+import { cursorStore } from "./support/runtime.ts"
 
 import type { ChannelPullOptions, ChannelStore } from "../src/index.ts"
 
@@ -14,14 +15,6 @@ function counter() {
     },
   }
   return { adapter, pulls }
-}
-
-function cursorStore(values = new Map<string, unknown>()): ChannelStore & { values: Map<string, unknown> } {
-  return {
-    values,
-    withIdempotency: async (_key, fn) => [undefined, await fn()],
-    cursors: { get: async key => values.get(key), set: async (key, value) => void values.set(key, value) },
-  }
 }
 
 describe("pull() cursor", () => {

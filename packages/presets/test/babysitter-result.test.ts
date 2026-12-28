@@ -13,6 +13,18 @@ describe("Babysitter provider result", () => {
     expect(validate({ disposition: "park", text: "Assessed", automatedReview: "high" })).toEqual({ value: { disposition: "park", text: "Assessed" } });
   });
 
+  it("keeps a valid code review report and reports a malformed one", () => {
+    const diagnostics: BabysitterResultDiagnostic[] = [];
+    const { validate } = createBabysitterPassResultSchema(value => diagnostics.push(value))["~standard"];
+    const codeReview = { head: "b".repeat(40), rounds: 2, verdict: "blocking", findings: { P0: 0, P1: 1, P2: 3 } };
+    expect(validate({ disposition: "park", text: "Reviewed", codeReview })).toEqual({ value: { disposition: "park", text: "Reviewed", codeReview } });
+    expect(diagnostics).toEqual([]);
+    for (const invalid of [{ ...codeReview, head: "HEAD" }, { ...codeReview, rounds: 0 }, { ...codeReview, verdict: "approved" }, { ...codeReview, findings: { P0: 0, P1: -1, P2: 0 } }]) {
+      expect(validate({ disposition: "park", text: "Reviewed", codeReview: invalid })).toEqual({ value: { disposition: "park", text: "Reviewed" } });
+    }
+    expect(diagnostics).toEqual(Array.from({ length: 4 }, () => ({ code: "invalid-code-review", field: "codeReview" })));
+  });
+
   it("accepts an explicit human action only without a dependency and rejects a conflicting assessment", () => {
     const { validate } = babysitterPassResultSchema["~standard"];
     const result = { disposition: "park", text: "Waiting" };

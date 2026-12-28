@@ -4,13 +4,14 @@ import { agentForgeChannel } from '@vite-hub/agent/channels'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
-import { lstat, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises"
+import { lstat, mkdir, mkdtemp, readdir, realpath } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 
 import { invariant } from "@vite-hub/internal/invariant"
 import { presetsErrorDiagnostics } from "../error-diagnostics.ts"
+import { removeTrees } from "../internal/remove-tree.ts"
 import { hasRuntimeType } from "../internal/runtime-type.ts"
 import { forgeErrorStatus, forgeGitAuthHeader, forgeGitCredentials, forgeProvider, githubAppCredentials, githubInstallationFor, isForgeResponseError, type GitHubAppCredentials, type GitHubAppDelivery, type GitHubAppRepository, type GitHubProvider } from "@vite-hub/forge"
 import { prepareGitHubPullRequestWorkspace, preparePersistentGitHubPullRequestWorkspace, type GitHubWorkspaceReuse } from "./checkout.ts"
@@ -70,6 +71,8 @@ export interface GitHubHostAccess {
 export interface GitHubHostPullRequest {
   /** Base branch. With it, `push()` tells `beforePush` whether every new commit outside the base is the host's. */
   baseRef?: string
+  /** Ensure this commit is available for a diff even when reusing the clone. */
+  baseSha?: string
   headRef?: string
   headRepository?: string
   headSha: string
@@ -466,7 +469,8 @@ export function createGitHubHost(options: GitHubHostOptions): GitHubHost {
     run: (checkout: GitHubHostCheckout) => Promise<T>,
     options: GitHubHostCheckoutOptions = {},
   ): Promise<T> {
-    if (!/^[a-f0-9]{40}$/i.test(pullRequest.headSha)) throw presetsErrorDiagnostics.PRESETS_PULL_REQUEST_HEAD_SHA_INVALID()
+    const commit = /^[a-f0-9]{40}$/i
+    if (!commit.test(pullRequest.headSha) || (pullRequest.baseSha !== undefined && !commit.test(pullRequest.baseSha))) throw presetsErrorDiagnostics.PRESETS_PULL_REQUEST_HEAD_SHA_INVALID()
     for (const repository of [pullRequest.repository, pullRequest.headRepository]) {
       if (repository !== undefined && !/^[\w.-]+\/[\w.-]+$/.test(repository)) {
         throw presetsErrorDiagnostics.PRESETS_GITHUB_REPOSITORY_INVALID()
@@ -543,8 +547,11 @@ export function createGitHubHost(options: GitHubHostOptions): GitHubHost {
       for (;;) {
         try {
           if (!reuseClone) {
-            if (persistent) await Promise.all((await readdir(checkout)).map(entry => rm(join(checkout, entry), { recursive: true, force: true, maxRetries: 3 })))
-            await exec("git", ["clone", "--no-checkout", "--", cloneUrl, checkout], commandOptions)
+            if (persistent) await removeTrees((await readdir(checkout)).map(entry => join(checkout, entry)))
+            await exec("git", ["clone", "--no-checkout", "--no-tags", "--single-branch", "--", cloneUrl, checkout], commandOptions)
+          }
+          if (pullRequest.baseRef) {
+            await exec("git", ["-C", checkout, ...fetchConfig, "fetch", "--no-tags", "--", "origin", `+refs/heads/${pullRequest.baseRef}:refs/remotes/origin/${pullRequest.baseRef}`], commandOptions)
           }
           if (pullRequest.headRef) {
             const sourceRepository = pullRequest.headRepository ?? pullRequest.repository
@@ -575,6 +582,11 @@ export function createGitHubHost(options: GitHubHostOptions): GitHubHost {
       }
       const fetched = (await exec("git", ["-C", checkout, "rev-parse", "HEAD"], commandOptions)).stdout.trim()
       if (fetched !== pullRequest.headSha) throw presetsErrorDiagnostics.PRESETS_PULL_REQUEST_HEAD_CHANGED({ expected: pullRequest.headSha, actual: fetched })
+      if (pullRequest.baseSha) {
+        const base = pullRequest.baseSha
+        const present = await exec("git", ["-C", checkout, "cat-file", "-e", base], commandOptions).then(() => true, () => false)
+        if (!present) await exec("git", ["-C", checkout, ...fetchConfig, "fetch", "--no-tags", "--", "origin", base], commandOptions)
+      }
       operation.signal.throwIfAborted()
       const prepareWorkspace = async (target: string, options: { restoreInstructions?: boolean, reuse?: boolean, reason?: string, complete?: boolean } = {}) => options.complete || persistent && resolve(target) === resolve(persistent.work)
         ? await preparePersistentGitHubPullRequestWorkspace(checkout, target, { reuse: options.reuse, reason: options.reason, signal: operation.signal })

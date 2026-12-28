@@ -6,9 +6,10 @@ import { join, relative } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 
 import { sql } from "drizzle-orm"
-import { afterAll, describe, expect, it, vi } from "vitest"
+import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createLocalSqliteClient, localLibsql } from "../src/runtime/local-client.ts"
+import { deferred } from "./support/temp.ts"
 
 import type { AddressInfo } from "node:net"
 import type { LibSQLDatabase } from "drizzle-orm/libsql"
@@ -154,70 +155,61 @@ describe("local SQLite write queue", () => {
     const { client: peer } = await openDatabase(file)
     const held = await client.transaction()
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
-    try {
-      const insert = "INSERT INTO visits (source) VALUES ('queued')"
-      const failures: unknown[] = []
-      void client.execute(insert).catch((error: unknown) => failures.push(error))
-      await vi.advanceTimersByTimeAsync(1)
-      const next = peer.execute(insert)
-      await vi.advanceTimersByTimeAsync(4_999)
-      expect(failures).toEqual([expect.objectContaining({ code: "SQLITE_BUSY" })])
-      expect((await peer.execute("SELECT source FROM visits")).rows).toHaveLength(0)
-      await held.commit()
-      await next
-      expect((await peer.execute("SELECT source FROM visits")).rows).toHaveLength(1)
-    }
-    finally {
+    onTestFinished(() => {
       vi.useRealTimers()
       held.close()
-    }
+    })
+    const insert = "INSERT INTO visits (source) VALUES ('queued')"
+    const failures: unknown[] = []
+    void client.execute(insert).catch((error: unknown) => failures.push(error))
+    await vi.advanceTimersByTimeAsync(1)
+    const next = peer.execute(insert)
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(failures).toEqual([expect.objectContaining({ code: "SQLITE_BUSY" })])
+    expect((await peer.execute("SELECT source FROM visits")).rows).toHaveLength(0)
+    await held.commit()
+    await next
+    expect((await peer.execute("SELECT source FROM visits")).rows).toHaveLength(1)
   })
 
   it("breaks a wait cycle between transactions on two files", async () => {
     const { client: first, db: firstDb } = await openDatabase()
     const { client: second, db: secondDb } = await openDatabase()
-    let signalBothOpen!: () => void
-    const bothOpen = new Promise<void>(resolve => (signalBothOpen = resolve))
+    const bothOpen = deferred()
     let open = 0
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
-    try {
-      const failures: unknown[] = []
-      const attempts = [[firstDb, second], [secondDb, first]] as const
-      const finished = attempts.map(([db, peer]) => db.transaction(async () => {
-        if (++open === 2) signalBothOpen()
-        await bothOpen
-        await peer.execute("INSERT INTO visits (source) VALUES ('cross-file')")
-      }).catch((error: unknown) => failures.push(error)))
-      await bothOpen
-      await vi.advanceTimersByTimeAsync(5_000)
-      expect(failures).toContainEqual(expect.objectContaining({ code: "SQLITE_BUSY" }))
-      await Promise.all(finished)
-      expect(await count(firstDb) + await count(secondDb)).toBeLessThan(2)
-    }
-    finally {
+    onTestFinished(() => {
       vi.useRealTimers()
       first.close()
       second.close()
-    }
+    })
+    const failures: unknown[] = []
+    const attempts = [[firstDb, second], [secondDb, first]] as const
+    const finished = attempts.map(([db, peer]) => db.transaction(async () => {
+      if (++open === 2) bothOpen.resolve()
+      await bothOpen.promise
+      await peer.execute("INSERT INTO visits (source) VALUES ('cross-file')")
+    }).catch((error: unknown) => failures.push(error)))
+    await bothOpen.promise
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(failures).toContainEqual(expect.objectContaining({ code: "SQLITE_BUSY" }))
+    await Promise.all(finished)
+    expect(await count(firstDb) + await count(secondDb)).toBeLessThan(2)
   })
 
   it.each(["close", "reconnect"] as const)("releases native transaction leases on client %s", async (operation) => {
     const { client, file } = await openDatabase()
     const { client: peer } = await openDatabase(file)
     const tx = await client.transaction()
+    onTestFinished(() => tx.close())
     await tx.execute("INSERT INTO visits (source) VALUES ('rolled back')")
-    try {
-      await client[operation]()
-      expect(tx.closed).toBe(true)
-      await expect(Promise.race([
-        peer.execute("INSERT INTO visits (source) VALUES ('peer')").then(result => result.rowsAffected),
-        sleep(500, "still waiting", { ref: false }),
-      ])).resolves.toBe(1)
-      expect((await peer.execute("SELECT source FROM visits")).rows.map(row => row.source)).toEqual(["peer"])
-    }
-    finally {
-      tx.close()
-    }
+    await client[operation]()
+    expect(tx.closed).toBe(true)
+    await expect(Promise.race([
+      peer.execute("INSERT INTO visits (source) VALUES ('peer')").then(result => result.rowsAffected),
+      sleep(500, "still waiting", { ref: false }),
+    ])).resolves.toBe(1)
+    expect((await peer.execute("SELECT source FROM visits")).rows.map(row => row.source)).toEqual(["peer"])
   })
 
   it("throws a coded error for a db write inside a transaction, and rolls the transaction back", async () => {

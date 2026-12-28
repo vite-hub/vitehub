@@ -1,5 +1,5 @@
 import { validateViteHubNitroDevRequest } from "./dev-endpoint.ts"
-import { isViteHubLoopbackPeer } from "./dev-peer.ts"
+import { isViteHubLoopbackHost, isViteHubLoopbackPeer } from "./dev-peer.ts"
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { assertOperationProject, createOperationRegistry, operationRootHeader, operationRpcBase, operationRpcHeader, operationsOf, projectRootHash, toOperationFailure } from "./operations.ts"
 import { createHttpHandler } from "whocalls/http"
@@ -26,14 +26,6 @@ function requestWaitUntil(request: Request): ((task: Promise<unknown>) => void) 
   return undefined
 }
 
-function localHost(host: string): boolean {
-  try {
-    const name = new URL(`http://${host}`).hostname
-    return name === "localhost" || name.endsWith(".localhost") || name === "127.0.0.1" || name === "[::1]"
-  }
-  catch { return false }
-}
-
 function reject(status: number, message: string): never {
   throw Object.assign(new Error(message), { code: "OPERATION_DEV_REQUEST", status })
 }
@@ -52,7 +44,7 @@ export function createStandaloneOperationHandler(sources: { operations: unknown,
       try {
         const address = [readPath(request, "ip"), readPath(request, "context", "clientAddress"), readPath(request, "runtime", "node", "req", "socket", "remoteAddress")].find((value): value is string => typeof value === "string" && value !== "")
         const forwarded = request.headers.get("x-forwarded-host")
-        if (!localHost(request.headers.get("host") ?? new URL(request.url).host) || (forwarded && !localHost(forwarded)) || !await isViteHubLoopbackPeer(request, address)) reject(403, "Standalone development operations accept only local requests.")
+        if (!isViteHubLoopbackHost(request.headers.get("host") ?? new URL(request.url).host) || (forwarded && !isViteHubLoopbackHost(forwarded)) || !await isViteHubLoopbackPeer(request, address)) reject(403, "Standalone development operations accept only local requests.")
         const site = request.headers.get("sec-fetch-site")
         if (site === "cross-site" || site === "same-site") reject(403, "Cross-origin operation requests are not allowed.")
         const checked = await validateViteHubNitroDevRequest(request, { header: operationRpcHeader, headerValue: "1", label: "Operation RPC" })

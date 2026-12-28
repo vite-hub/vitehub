@@ -1,20 +1,18 @@
-import * as decoding from "lib0/decoding"
-import * as encoding from "lib0/encoding"
-import * as awarenessProtocol from "y-protocols/awareness"
+import type * as decoding from "lib0/decoding"
+import type * as awarenessProtocol from "y-protocols/awareness"
 import { WebsocketProvider } from "y-websocket"
 import * as Y from "yjs"
 
 import { resolveRealtimeApplicationPath } from "./application-path.ts"
 import { createWorkspaceConnection } from "./client/workspace.ts"
 import { keepRealtimeSocketAlive } from "./keepalive.ts"
-import { onRoomStatus, showPeersAfterReconnect } from "./reconnect.ts"
+import { onRoomStatus, sendOwnAwarenessUpdates, showPeersAfterReconnect } from "./reconnect.ts"
 import { readRealtimeStatus, realtimeDocumentLayout } from "./layout.ts"
 import { createRealtimeIdentity, getRealtimePeople } from "./presence.ts"
 import {
   decodeRealtimeControlPayload,
   decodeRealtimeRequestFramePayload,
   encodeRealtimeRequestFrame,
-  messageAwareness,
   messageRealtimeControl,
   messageRealtimeRequest,
 } from "./protocol.ts"
@@ -138,16 +136,7 @@ export function connectRealtimeRoom(definition: string, documentId: string, opti
         for (const listener of noticeListeners) listener(frame.body)
       }
     }
-    current.awareness.off("update", current._awarenessUpdateHandler)
-    current.awareness.on("update", ({ added, removed, updated }: { added: number[], removed: number[], updated: number[] }) => {
-      const own = [...added, ...updated, ...removed].filter(client => client === current.doc.clientID)
-      const socket = current.ws
-      if (!own.length || !current.wsconnected || !socket || socket.readyState !== socket.OPEN) return
-      const encoder = encoding.createEncoder()
-      encoding.writeVarUint(encoder, messageAwareness)
-      encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(current.awareness, own))
-      socket.send(encoding.toUint8Array(encoder))
-    })
+    sendOwnAwarenessUpdates(current)
     const identity = options.identity ?? { id: `guest:${document.clientID}` }
     showPeersAfterReconnect(current)
     current.awareness.setLocalState({ ...localState, user: createRealtimeIdentity({ ...identity, id: identity.id || `guest:${document.clientID}` }) })
@@ -175,6 +164,11 @@ export function connectRealtimeRoom(definition: string, documentId: string, opti
     }
     const socket = current.ws
     if (current.wsconnected && socket && socket.readyState === socket.OPEN) socket.send(Uint8Array.from(frame))
+  }
+
+  const listenTo = <T extends (...args: never[]) => void>(listeners: Set<T>) => (listener: T) => {
+    listeners.add(listener)
+    return () => { listeners.delete(listener) }
   }
 
   return {
@@ -207,24 +201,15 @@ export function connectRealtimeRoom(definition: string, documentId: string, opti
     notify(change) {
       if (!destroyed) changes?.notify(change)
     },
-    onUpdate(listener) {
-      updateListeners.add(listener)
-      return () => updateListeners.delete(listener)
-    },
-    onChange(listener) {
-      changeListeners.add(listener)
-      return () => changeListeners.delete(listener)
-    },
+    onUpdate: listenTo(updateListeners),
+    onChange: listenTo(changeListeners),
     onRequest(handler) {
       requestHandler = handler
       return () => {
         if (requestHandler === handler) requestHandler = undefined
       }
     },
-    onNotice(listener) {
-      noticeListeners.add(listener)
-      return () => noticeListeners.delete(listener)
-    },
+    onNotice: listenTo(noticeListeners),
     destroy() {
       destroyed = true
       provider.destroy()

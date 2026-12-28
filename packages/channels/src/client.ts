@@ -13,6 +13,7 @@ import { isReceiveData } from "./receive-data.ts"
 const idempotencyTtl = "365d"
 const reconnectMin = 1_000
 const reconnectMax = 30_000
+const cursorPersistInterval = 30_000
 
 /** The cursors that a Channel keeps in its store. */
 export interface ChannelKeptCursors {
@@ -207,17 +208,19 @@ function adapterCapabilities(adapter: ChannelAdapter<never, never, never>): Chan
 
 type MessageOperation = "update" | "delete" | "react"
 
+function unsupportedAdapterOperation(capabilities: ChannelCapabilities, adapter: ChannelAdapter<never, never, never>, operation: "send" | "pull" | "firehose" | MessageOperation) {
+  if (!capabilities[operation]) return unsupportedOperation("CHANNEL", capabilities, operation)
+  if (typeof adapter[operation] !== "function") return unsupportedOperation("CHANNEL", capabilities, operation, `The "${adapter.kind}" adapter has no \`${operation}()\`.`)
+}
+
 function messageHandle(name: string, adapter: ChannelAdapter<never, never, never>, capabilities: ChannelCapabilities, id: string, options: unknown): ChannelMessageHandle<unknown> {
   const { kind } = adapter
   const invalid = (detail: string): ChannelMessageOutcome => [channelErrors.CHANNEL_INVALID_MESSAGE({ detail }), undefined]
-  const run = async (operation: MessageOperation, call: (() => unknown) | undefined, input?: () => string | undefined): Promise<ChannelMessageOutcome> => {
+  const run = async (operation: MessageOperation, call: () => unknown, problem?: string): Promise<ChannelMessageOutcome> => {
     if (typeof id !== "string" || !id) return invalid(`Channel "${name}" \`message(id)\` needs a non-empty message ID.`)
-    if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options))) {
-      return invalid(`Channel "${name}" \`message(id, options)\` options must be an object.`)
-    }
-    if (!capabilities[operation]) return [unsupportedOperation("CHANNEL", capabilities, operation), undefined]
-    if (!call) return [unsupportedOperation("CHANNEL", capabilities, operation, `The "${kind}" adapter has no \`${operation}()\`.`), undefined]
-    const problem = input?.()
+    if (options !== undefined && !isRecord(options)) return invalid(`Channel "${name}" \`message(id, options)\` options must be an object.`)
+    const unsupported = unsupportedAdapterOperation(capabilities, adapter, operation)
+    if (unsupported) return [unsupported, undefined]
     if (problem) return invalid(problem)
     try {
       const result = await call()
@@ -228,18 +231,15 @@ function messageHandle(name: string, adapter: ChannelAdapter<never, never, never
       return [channelErrors.CHANNEL_MESSAGE_FAILED({ cause: toError(thrown), channel: name, kind, operation }), undefined]
     }
   }
-  const { delete: remove, react, update } = adapter
   // SAFETY: ChannelClient types the message and the options as the arguments of the adapter's methods.
   const adapterOptions = (options ?? {}) as never
   // SAFETY: ChannelClient types the update message as the message of the adapter's `update()`.
   return {
     id,
-    update: async message => await run("update", update && (() => update.call(adapter, id, message as never, adapterOptions)), () =>
-      (typeof message === "string" ? message.trim().length === 0 : (!message || typeof message !== "object" || Array.isArray(message)))
-        ? `Channel "${name}" \`message(id).update()\` needs non-empty text or an object that the adapter accepts.`
-        : undefined),
-    delete: async () => await run("delete", remove && (() => remove.call(adapter, id, adapterOptions))),
-    react: async emoji => await run("react", react && (() => react.call(adapter, id, emoji, adapterOptions)), () =>
+    update: message => run("update", () => adapter.update!.call(adapter, id, message as never, adapterOptions),
+      (typeof message === "string" ? message.trim().length > 0 : isRecord(message)) ? undefined : `Channel "${name}" \`message(id).update()\` needs non-empty text or an object that the adapter accepts.`),
+    delete: () => run("delete", () => adapter.delete!.call(adapter, id, adapterOptions)),
+    react: emoji => run("react", () => adapter.react!.call(adapter, id, emoji, adapterOptions),
       typeof emoji === "string" && emoji.trim() ? undefined : `Channel "${name}" \`message(id).react()\` needs a non-empty emoji.`),
   }
 }
@@ -256,6 +256,7 @@ export interface CreateChannelOptions {
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<undefined> {
+  if (signal?.aborted) return Promise.resolve(undefined)
   return new Promise((resolve) => {
     const done = () => {
       clearTimeout(timer)
@@ -350,9 +351,9 @@ export function createChannel(
       }
     },
     async pull(options: ChannelPullOptions = {}): Promise<ChannelPullOutcome> {
-      const { pull } = adapter
-      if (!capabilities.pull) return [unsupportedOperation("CHANNEL", capabilities, "pull"), undefined]
-      if (typeof pull !== "function") return [unsupportedOperation("CHANNEL", capabilities, "pull", `The "${adapter.kind}" adapter has no \`pull()\`.`), undefined]
+      const unsupported = unsupportedAdapterOperation(capabilities, adapter, "pull")
+      if (unsupported) return [unsupported, undefined]
+      const pull = adapter.pull!
       let kept: unknown
       if (options.cursor === undefined) {
         try {
@@ -387,9 +388,9 @@ export function createChannel(
       return [undefined, { channel: name, ...(page.cursor === undefined ? {} : { cursor: page.cursor }), results }]
     },
     async firehose(options: ChannelFirehoseOptions): Promise<ChannelFirehoseOutcome> {
-      const { firehose } = adapter
-      if (!capabilities.firehose) return [unsupportedOperation("CHANNEL", capabilities, "firehose"), undefined]
-      if (typeof firehose !== "function") return [unsupportedOperation("CHANNEL", capabilities, "firehose", `The "${adapter.kind}" adapter has no \`firehose()\`.`), undefined]
+      const unsupported = unsupportedAdapterOperation(capabilities, adapter, "firehose")
+      if (unsupported) return [unsupported, undefined]
+      const firehose = adapter.firehose!
       const { collections, onEvents, signal = new AbortController().signal, batchSize = 100 } = options
       const invalid = (detail: string): ChannelFirehoseOutcome => [channelErrors.CHANNEL_INVALID_FIREHOSE({ detail }), undefined]
       if (collections.length === 0) return invalid(`The firehose of Channel "${name}" needs at least one collection in \`collections\`.`)
@@ -403,54 +404,165 @@ export function createChannel(
       catch (cause) {
         return [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
       }
+      let persistedCursor = cursor
+      let lastPersistedAt = Date.now()
+      const persistCursor = async (force = false): Promise<ChannelFirehoseOutcome | undefined> => {
+        if (cursor === undefined || cursor === persistedCursor) return
+        const now = Date.now()
+        if (!force && persistedCursor !== undefined && now - lastPersistedAt < cursorPersistInterval) return
+        try {
+          await cursors.set(firehoseKey, cursor)
+        }
+        catch (cause) {
+          return [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
+        }
+        persistedCursor = cursor
+        lastPersistedAt = now
+      }
+      const flushCursorOnError = async (): Promise<void> => {
+        if (cursor === undefined || cursor === persistedCursor) return
+        try {
+          await cursors.set(firehoseKey, cursor)
+          persistedCursor = cursor
+          lastPersistedAt = Date.now()
+        }
+        catch (cause) {
+          console.warn(`[vitehub] Could not keep the firehose cursor of Channel "${name}" after a handler failure.`, cause)
+        }
+      }
 
+      const startedAt = Date.now()
       let backoff = reconnectMin
+      type FirehoseReadResult = { step: IteratorResult<ChannelFirehoseItem>, error?: undefined } | { error: unknown, step: undefined }
       while (!signal.aborted) {
         const connection = new AbortController()
-        const close = () => connection.abort()
+        let batchTimer: ReturnType<typeof setTimeout> | undefined
+        let checkpointTimer: ReturnType<typeof setTimeout> | undefined
+        let batchDue = false
+        let nextResult: FirehoseReadResult | undefined
+        let nextWake: ((result: FirehoseReadResult | undefined) => void) | undefined
+        const clearBatchTimer = () => {
+          if (batchTimer !== undefined) {
+            clearTimeout(batchTimer)
+            batchTimer = undefined
+          }
+          batchDue = false
+        }
+        const clearCheckpointTimer = () => {
+          if (checkpointTimer !== undefined) {
+            clearTimeout(checkpointTimer)
+            checkpointTimer = undefined
+          }
+        }
+        const close = () => {
+          const wake = nextWake
+          clearBatchTimer()
+          clearCheckpointTimer()
+          nextWake = undefined
+          wake?.(undefined)
+          connection.abort()
+        }
         signal.addEventListener("abort", close, { once: true })
         let iterator: AsyncIterator<ChannelFirehoseItem> | undefined
-        let batch: Array<{ cursor: string, event: unknown }> = []
-        const keep = async (next: string): Promise<ChannelFirehoseOutcome | undefined> => {
-          try {
-            await cursors.set(firehoseKey, next)
-          }
-          catch (cause) {
-            return [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
-          }
-          cursor = next
-        }
+        let batch: unknown[] = []
+        let batchCursor: string | undefined
         const flush = async (): Promise<ChannelFirehoseOutcome | undefined> => {
-          const last = batch.at(-1)
-          if (!last) return
-          const events = batch.map(item => item.event)
+          if (batch.length === 0 || batchCursor === undefined) return
+          clearCheckpointTimer()
+          const events = batch
+          const nextCursor = batchCursor
           batch = []
+          batchCursor = undefined
+          let checkpoint: ReturnType<typeof persistCursor> | undefined
+          const timer = cursor === persistedCursor ? undefined : setTimeout(() => {
+            checkpoint = persistCursor(true)
+          }, Math.max(0, lastPersistedAt + cursorPersistInterval - Date.now()))
           try {
             await onEvents(events)
           }
           catch (cause) {
+            clearTimeout(timer)
+            if (checkpoint) await checkpoint
+            await flushCursorOnError()
             return [channelErrors.CHANNEL_FIREHOSE_HANDLER_FAILED({ cause, channel: name }), undefined]
           }
-          return await keep(last.cursor)
+          clearTimeout(timer)
+          if (checkpoint) {
+            const failed = await checkpoint
+            if (failed) return failed
+          }
+          cursor = nextCursor
+          return await persistCursor()
         }
-        const read = async () => {
+        const startRead = () => {
+          nextResult = undefined
+          let pending: Promise<IteratorResult<ChannelFirehoseItem>>
           try {
-            iterator ??= firehose.call(adapter, { collections, ...(cursor === undefined ? {} : { cursor }), signal: connection.signal })[Symbol.asyncIterator]()
-            return { step: await iterator.next() }
+            iterator ??= firehose.call(adapter, { collections, startedAt, ...(cursor === undefined ? {} : { cursor }), signal: connection.signal })[Symbol.asyncIterator]()
+            pending = iterator.next()
           }
           catch (error) {
-            return { error, step: undefined }
+            nextResult = { error, step: undefined }
+            return
           }
+          pending.then(
+            (step) => {
+              const result: FirehoseReadResult = { step }
+              if (nextWake) {
+                const wake = nextWake
+                nextWake = undefined
+                wake(result)
+              }
+              else nextResult = result
+            },
+            (error: unknown) => {
+              const result: FirehoseReadResult = { error, step: undefined }
+              if (nextWake) {
+                const wake = nextWake
+                nextWake = undefined
+                wake(result)
+              }
+              else nextResult = result
+            },
+          )
         }
         let dropped: unknown
         try {
-          let next = read()
-          let due: Promise<undefined> | undefined
+          startRead()
           while (!signal.aborted) {
-            const result = due ? await Promise.race([next, due]) : await next
+            if (cursor !== persistedCursor && checkpointTimer === undefined && !batchDue) {
+              const deadline = lastPersistedAt + cursorPersistInterval
+              const remaining = deadline - Date.now()
+              if (remaining <= 0) {
+                const failed = await persistCursor(true)
+                if (failed) return failed
+                continue
+              }
+              if (nextResult === undefined) {
+                checkpointTimer = setTimeout(() => {
+                  checkpointTimer = undefined
+                  const wake = nextWake
+                  nextWake = undefined
+                  wake?.(undefined)
+                }, remaining)
+              }
+            }
+            let result: FirehoseReadResult | undefined
+            if (!batchDue) {
+              if (nextResult !== undefined) {
+                result = nextResult
+                nextResult = undefined
+              }
+              else {
+                result = await new Promise<FirehoseReadResult | undefined>((resolve) => {
+                  nextWake = resolve
+                })
+              }
+            }
             if (signal.aborted) break
             if (result === undefined) {
-              due = undefined
+              if (!batchDue) continue
+              batchDue = false
               const failed = await flush()
               if (failed) return failed
               continue
@@ -461,25 +573,40 @@ export function createChannel(
               break
             }
             if (step.done) break
-            next = read()
+            startRead()
             const item = step.value
             if (!("event" in item)) {
               if (batch.length > 0 || item.cursor === cursor) continue
-              const failed = await keep(item.cursor)
+              cursor = item.cursor
+              const failed = await persistCursor()
               if (failed) return failed
+              if (cursor === persistedCursor) clearCheckpointTimer()
               continue
             }
-            batch.push({ cursor: item.cursor, event: item.event })
+            batch.push(item.event)
+            batchCursor = item.cursor
             backoff = reconnectMin
-            due ??= sleep(batchWait)
             if (batch.length >= batchSize) {
-              due = undefined
+              clearBatchTimer()
               const failed = await flush()
               if (failed) return failed
+            }
+            else if (batchTimer === undefined) {
+              batchDue = false
+              batchTimer = setTimeout(() => {
+                batchTimer = undefined
+                batchDue = true
+                const wake = nextWake
+                nextWake = undefined
+                wake?.(undefined)
+              }, batchWait)
             }
           }
         }
         finally {
+          clearBatchTimer()
+          clearCheckpointTimer()
+          nextWake = undefined
           signal.removeEventListener("abort", close)
           connection.abort()
           try {
@@ -492,23 +619,28 @@ export function createChannel(
         if (signal.aborted) break
         const failed = await flush()
         if (failed) return failed
+        const persistFailed = await persistCursor(true)
+        if (persistFailed) return persistFailed
+        if (signal.aborted) break
         console.warn(`[vitehub] The firehose of Channel "${name}" closed. It reconnects in ${backoff} ms.`, ...(dropped === undefined ? [] : [dropped]))
         await sleep(backoff, signal)
         backoff = Math.min(backoff * 2, reconnectMax)
       }
+      const persistFailed = await persistCursor(true)
+      if (persistFailed) return persistFailed
       return [undefined, { channel: name, ...(cursor === undefined ? {} : { cursor }) }]
     },
     async send(message: unknown, options?: unknown): Promise<ChannelSendOutcome> {
       const invalid = (detail: string): ChannelSendOutcome => [channelErrors.CHANNEL_INVALID_SEND({ detail }), undefined]
-      if (typeof message === "string" ? message.trim().length === 0 : (!message || typeof message !== "object" || Array.isArray(message))) {
+      if (!(typeof message === "string" ? message.trim().length > 0 : isRecord(message))) {
         return invalid("Channel message must be non-empty text or an object that the adapter accepts.")
       }
-      if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options))) {
+      if (options !== undefined && !isRecord(options)) {
         return invalid(`Channel "${name}" send options must be an object.`)
       }
-      const send = adapter.send
-      if (!capabilities.send) return [unsupportedOperation("CHANNEL", capabilities, "send"), undefined]
-      if (typeof send !== "function") return [unsupportedOperation("CHANNEL", capabilities, "send", `The "${adapter.kind}" adapter has no \`send()\`.`), undefined]
+      const unsupported = unsupportedAdapterOperation(capabilities, adapter, "send")
+      if (unsupported) return [unsupported, undefined]
+      const send = adapter.send!
       const thread: unknown = options === undefined ? undefined : Reflect.get(options, "thread")
       if (thread !== undefined && !capabilities.thread) return [unsupportedOperation("CHANNEL", capabilities, "thread"), undefined]
       const idempotencyKey: unknown = options === undefined ? undefined : Reflect.get(options, "idempotencyKey")

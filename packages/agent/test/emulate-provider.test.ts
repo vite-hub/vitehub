@@ -1,12 +1,12 @@
 import { fixtureSession, type OpenFixtureOptions } from "./fixtures/harness-session.ts"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { chatgpt, defineAiGateway } from "@vite-hub/gateways"
 import { sshLaunch } from "@vite-hub/sandbox/ssh"
 import { glob } from "@vite-hub/workspace"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
+import { tempDir } from "./support/temp.ts"
 
 const openSession = vi.hoisted(() => vi.fn<(options: OpenFixtureOptions) => Promise<import("ai-harnesses").Session>>())
 const seen: { catalog?: string } = {}
@@ -194,36 +194,31 @@ describe("provider Drivers with VITEHUB_MODELS=emulate", () => {
   })
 
   it("runs an isolated Codex eval Agent with a Workspace and a Skill on the emulator", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-emulated-codex-eval-"))
-    try {
-      await mkdir(join(root, ".agents", "skills", "codewords"), { recursive: true })
-      await writeFile(join(root, "notes.md"), "Workspace word: ORCHID\n")
-      await writeFile(join(root, ".agents", "skills", "codewords", "SKILL.md"), "---\nname: codewords\ndescription: Code words for the eval.\n---\nSkill word: TANGO\n")
-      const started: { approvalPolicy?: string, notes?: string, skill?: string } = {}
-      providerRuntime(undefined, async input => {
-        started.approvalPolicy = input.approvalPolicy
-        started.notes = await readFile(join(input.cwd, "notes.md"), "utf8")
-        started.skill = await readFile(join(input.cwd, ".agents", "skills", "codewords", "SKILL.md"), "utf8")
-      })
-      const agent = defineAgent({
-        capabilities: [skills({ path: ".agents/skills/codewords" })],
-        driver: codexDriver({ isolated: true, model: "gpt-5.5", permissions: "allow-edits-unattended" }),
-        workspace: { sourceRootDir: root, sources: { files: { mount: "", source: glob({ include: ["**/*", ".agents/**/*"] }) } } },
-      })
+    const root = await tempDir("vitehub-emulated-codex-eval-")
+    await mkdir(join(root, ".agents", "skills", "codewords"), { recursive: true })
+    await writeFile(join(root, "notes.md"), "Workspace word: ORCHID\n")
+    await writeFile(join(root, ".agents", "skills", "codewords", "SKILL.md"), "---\nname: codewords\ndescription: Code words for the eval.\n---\nSkill word: TANGO\n")
+    const started: { approvalPolicy?: string, notes?: string, skill?: string } = {}
+    providerRuntime(undefined, async input => {
+      started.approvalPolicy = input.approvalPolicy
+      started.notes = await readFile(join(input.cwd, "notes.md"), "utf8")
+      started.skill = await readFile(join(input.cwd, ".agents", "skills", "codewords", "SKILL.md"), "utf8")
+    })
+    const agent = defineAgent({
+      capabilities: [skills({ path: ".agents/skills/codewords" })],
+      driver: codexDriver({ isolated: true, model: "gpt-5.5", permissions: "allow-edits-unattended" }),
+      workspace: { sourceRootDir: root, sources: { files: { mount: "", source: glob({ include: ["**/*", ".agents/**/*"] }) } } },
+    })
 
-      await runAgentForTest(agent, { runtime: "vite", runtimeConfig: {} }, { prompt: "Which code words do you see?" })
+    await runAgentForTest(agent, { runtime: "vite", runtimeConfig: {} }, { prompt: "Which code words do you see?" })
 
-      const launch = openSession.mock.lastCall![0]
-      const launchArgs = String(launch.settings?.launchArgs)
-      expect(launchArgs).toContain(codexConfigArg("model_providers.vitehub.base_url", JSON.stringify(`${emulatorUrl}/v1`)))
-      expect(launchArgs).toContain(codexConfigArg("mcp_servers", "{}"))
-      expect(launchArgs).toContain(codexConfigArg("skills.bundled.enabled", "false"))
-      expect(launch.environment?.HOME).not.toBe(originalEnv.HOME)
-      expect(started).toEqual({ approvalPolicy: "never", notes: "Workspace word: ORCHID\n", skill: expect.stringContaining("Skill word: TANGO") })
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const launch = openSession.mock.lastCall![0]
+    const launchArgs = String(launch.settings?.launchArgs)
+    expect(launchArgs).toContain(codexConfigArg("model_providers.vitehub.base_url", JSON.stringify(`${emulatorUrl}/v1`)))
+    expect(launchArgs).toContain(codexConfigArg("mcp_servers", "{}"))
+    expect(launchArgs).toContain(codexConfigArg("skills.bundled.enabled", "false"))
+    expect(launch.environment?.HOME).not.toBe(originalEnv.HOME)
+    expect(started).toEqual({ approvalPolicy: "never", notes: "Workspace word: ORCHID\n", skill: expect.stringContaining("Skill word: TANGO") })
   })
 
   it.each([

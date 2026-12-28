@@ -1,5 +1,5 @@
 import { defineDoctorDiagnostics } from "vite-doctor/extension"
-import type { DoctorDiagnosticRegistry } from "vite-doctor/extension"
+import type { DoctorDiagnosticRegistry, RuleMeta } from "vite-doctor/extension"
 
 const entries = [
   { code: "VHUB0001", ruleId: "vitehub/no-internal-imports" },
@@ -51,3 +51,7 @@ export const viteHubDoctorDiagnostics: DoctorDiagnosticRegistry<Entry["code"], E
 )
 
 export const diagnostics: typeof viteHubDoctorDiagnostics.diagnostics = viteHubDoctorDiagnostics.diagnostics
+
+export function scriptMeta(id: Entry["ruleId"], title: string, severity: RuleMeta["severity"], category = "correctness"): RuleMeta {
+  return { id, title, category, severity, requires: { script: true } }
+}

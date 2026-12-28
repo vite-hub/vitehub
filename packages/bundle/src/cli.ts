@@ -5,10 +5,10 @@ import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { formatBytes } from "./bytes.ts"
 import { compareBundleReports, readSavedBundleReport } from "./compare.ts"
 import { readBundleReportRoot, readEnvironmentReports } from "./files.ts"
-import { createBundleReport, explainBundle, explainBundleRoute } from "./report.ts"
+import { createBundleReport, explainBundle } from "./report-core.ts"
 
 import type { ViteHubCliContext, ViteHubCliContributor, ViteHubCliFeature } from "@vite-hub/internal/cli"
-import type { BundleComparison, BundleFinding, BundleSide, BundleSideComparison } from "./types.ts"
+import type { BundleComparison, BundleFinding, BundleRouteExplanation, BundleSide, BundleSideComparison } from "./types.ts"
 
 const reportUsage = "vitehub bundle [--against <report>] [--json]"
 const whyUsage = "vitehub bundle why <package|file|/route> [--json]"
@@ -72,7 +72,7 @@ function fileCount(count: number): string {
   return `${count} ${count === 1 ? "file" : "files"}`
 }
 
-function routeLines(explanation: NonNullable<ReturnType<typeof explainBundleRoute>>): string[] {
+function routeLines(explanation: BundleRouteExplanation): string[] {
   const { route } = explanation
   const js = route.files.filter(file => !file.file.endsWith(".css"))
   const startup = js.filter(file => file.startup)
@@ -213,7 +213,45 @@ function runReport(args: string[], context: ViteHubCliContext): number {
   return exitCode(report.findings)
 }
 
-function runWhy(args: string[], context: ViteHubCliContext): number {
+function finishWhy(
+  reports: ReturnType<typeof readEnvironmentReports>,
+  target: string,
+  parsed: ParsedArgs,
+  context: ViteHubCliContext,
+  route: BundleRouteExplanation | undefined,
+): number {
+  if (route) {
+    context.stdout.write(parsed.json ? `${JSON.stringify(route, null, 2)}\n` : routeLines(route).join("\n"))
+    return 0
+  }
+  const explanations = explainBundle(reports, target)
+  const unavailable = !explanations.length && target.startsWith("/") ? createBundleReport(reports)?.client?.routesUnavailable : undefined
+  if (unavailable) {
+    context.stdout.write(parsed.json ? `${JSON.stringify({ target, unavailable }, null, 2)}\n` : `Routes unavailable: ${unavailable}\n`)
+    return 1
+  }
+  if (parsed.json) {
+    context.stdout.write(`${JSON.stringify({ target, explanations }, null, 2)}\n`)
+    return 0
+  }
+  if (!explanations.length) {
+    context.stdout.write(target.startsWith("/") ? `No page route of the last build renders ${target}. Routes need a Nuxt app with pages.\n` : `${target} is not in the last build.\n`)
+    return 0
+  }
+  const lines: string[] = []
+  for (const explanation of explanations) {
+    lines.push(`${explanation.side === "server" ? "Server" : "Client"}: ${formatBytes(explanation.bytes)} in ${explanation.group}${explanation.startup ? ", loads at startup" : ", loads on demand"}.`)
+    if (explanation.chain.length) {
+      for (const [index, step] of explanation.chain.entries()) lines.push(`  ${index === 0 ? "" : "→ "}${step.id}${index === 0 || step.environment !== explanation.chain[index - 1]!.environment ? `  [${step.environment}]` : ""}`)
+    }
+    else lines.push("  No import chain from an entry. A plugin or the bundler added it.")
+    lines.push("")
+  }
+  context.stdout.write(lines.join("\n"))
+  return 0
+}
+
+function runWhy(args: string[], context: ViteHubCliContext): number | Promise<number> {
   const parsed = parse(args)
   if (parsed.help) {
     context.stdout.write([
@@ -248,36 +286,10 @@ function runWhy(args: string[], context: ViteHubCliContext): number {
     context.stderr.write(missingReport)
     return 1
   }
-  const route = target.startsWith("/") ? explainBundleRoute(reports, target) : undefined
-  if (route) {
-    context.stdout.write(parsed.json ? `${JSON.stringify(route, null, 2)}\n` : routeLines(route).join("\n"))
-    return 0
+  if (target.startsWith("/")) {
+    return import("./explain-route.ts").then(({ explainBundleRoute }) => finishWhy(reports, target, parsed, context, explainBundleRoute(reports, target)))
   }
-  const explanations = explainBundle(reports, target)
-  const unavailable = !explanations.length && target.startsWith("/") ? createBundleReport(reports)?.client?.routesUnavailable : undefined
-  if (unavailable) {
-    context.stdout.write(parsed.json ? `${JSON.stringify({ target, unavailable }, null, 2)}\n` : `Routes unavailable: ${unavailable}\n`)
-    return 1
-  }
-  if (parsed.json) {
-    context.stdout.write(`${JSON.stringify({ target, explanations }, null, 2)}\n`)
-    return 0
-  }
-  if (!explanations.length) {
-    context.stdout.write(target.startsWith("/") ? `No page route of the last build renders ${target}. Routes need a Nuxt app with pages.\n` : `${target} is not in the last build.\n`)
-    return 0
-  }
-  const lines: string[] = []
-  for (const explanation of explanations) {
-    lines.push(`${explanation.side === "server" ? "Server" : "Client"}: ${formatBytes(explanation.bytes)} in ${explanation.group}${explanation.startup ? ", loads at startup" : ", loads on demand"}.`)
-    if (explanation.chain.length) {
-      for (const [index, step] of explanation.chain.entries()) lines.push(`  ${index === 0 ? "" : "→ "}${step.id}${index === 0 || step.environment !== explanation.chain[index - 1]!.environment ? `  [${step.environment}]` : ""}`)
-    }
-    else lines.push("  No import chain from an entry. A plugin or the bundler added it.")
-    lines.push("")
-  }
-  context.stdout.write(lines.join("\n"))
-  return 0
+  return finishWhy(reports, target, parsed, context, undefined)
 }
 
 const features: ViteHubCliFeature[] = [

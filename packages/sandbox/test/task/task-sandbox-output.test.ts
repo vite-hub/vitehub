@@ -5,6 +5,7 @@ import type { SandboxProcess, SandboxSession } from "@vite-hub/sandbox"
 import { EXEC_STDIO_OUTPUT_MARKER } from "../../src/task/runtime/entry-script.injected.ts"
 import { createTaskSandbox } from "../../src/task/runtime/task-sandbox.ts"
 import type { SandboxTaskOutputLine } from "../../src/task/module-types.ts"
+import { deferred } from "../support/fs.ts"
 
 function streamOf(chunks: string[]) {
   const encoder = new TextEncoder()
@@ -81,15 +82,14 @@ describe("Sandbox Task output lines", () => {
 
   it("cancels the other stream and waits for command exit when a stream fails", async () => {
     const failure = new Error("stdout failed")
-    let finish!: (exit: { code: number }) => void
-    const exit = new Promise<{ code: number }>((resolve) => { finish = resolve })
+    const exit = deferred<{ code: number }>()
     const cancel = vi.fn()
     const kill = vi.fn(async () => { throw new Error("kill failed") })
     const process = {
       kill,
       stderr: new ReadableStream<Uint8Array>({ cancel }),
       stdout: new ReadableStream<Uint8Array>({ start: controller => controller.error(failure) }),
-      wait: () => exit,
+      wait: () => exit.promise,
     }
     const sandbox = createTaskSandbox(sessionWith({ spawn: async () => process }), "cloudflare", true)
     const settled = vi.fn()
@@ -100,7 +100,7 @@ describe("Sandbox Task output lines", () => {
       expect(settled).not.toHaveBeenCalled()
     }
     finally {
-      finish({ code: 137 })
+      exit.resolve({ code: 137 })
       await run
     }
     expect(settled).toHaveBeenCalledWith(expect.objectContaining({ cause: failure }))
@@ -117,9 +117,9 @@ describe("Sandbox Task output lines", () => {
   })
 
   it("stops the process when the signal aborts", async () => {
-    let finish!: () => void
-    const process = { ...processOf(["a\nb\n"], []), wait: () => new Promise<{ code: number }>((resolve) => { finish = () => resolve({ code: 137 }) }) }
-    process.kill.mockImplementation(async () => finish())
+    const exit = deferred<{ code: number }>()
+    const process = { ...processOf(["a\nb\n"], []), wait: () => exit.promise }
+    process.kill.mockImplementation(async () => exit.resolve({ code: 137 }))
     const onOutput = vi.fn(() => new Promise<void>(() => {}))
     const controller = new AbortController()
     const run = createTaskSandbox(sessionWith({ spawn: async () => process }), "container", false)

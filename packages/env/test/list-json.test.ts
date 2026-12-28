@@ -1,21 +1,12 @@
 import { describe, expect, it } from "vitest"
 import * as v from "valibot"
 
-import { createSourceContext, createRuntimeRegistry, resolveEnvEntries } from "../src/core/resolve.ts"
+import { createRuntimeRegistry } from "../src/core/resolve.ts"
 import { env } from "../src/core/declarations.ts"
 import { SecretEnv } from "../src/secret.ts"
 import { bindServerEnvSchemas, describeServerEnv, inspectServerEnv, resolveServerEnv } from "../src/server.ts"
 import { cloudflareRequest } from "./cloudflare-request.ts"
-
-function capture(operation: () => unknown): unknown {
-  try {
-    operation()
-  }
-  catch (error) {
-    return error
-  }
-  throw new Error("Expected operation to throw")
-}
+import { captureError as capture, resolvePublicEnv } from "./support/env.ts"
 
 function listRegistry() {
   return createRuntimeRegistry({
@@ -152,12 +143,10 @@ describe("env.json()", () => {
       settings: env.json(Settings, { source: env.source("SETTINGS") }),
       origins: env.list({ source: env.source("ORIGINS") }),
     }
-    const context = createSourceContext({ env: { ORIGINS: "a, b", SETTINGS: "{\"labels\":[\"x\"],\"threshold\":2}" }, mode: "build", rootDir: process.cwd() })
-    const { entries } = await resolveEnvEntries(declarations, { context, exposure: "build public", section: "env.public", timing: "build" })
+    const { entries } = await resolvePublicEnv(declarations, { ORIGINS: "a, b", SETTINGS: "{\"labels\":[\"x\"],\"threshold\":2}" }, { timing: "build" })
     expect(Object.fromEntries(entries.map(entry => [entry.key, entry.value]))).toEqual({ origins: ["a", "b"], settings: { labels: ["x"], threshold: 2 } })
 
-    const invalid = createSourceContext({ env: { ORIGINS: "a", SETTINGS: "not json" }, mode: "build", rootDir: process.cwd() })
-    await expect(resolveEnvEntries(declarations, { context: invalid, exposure: "build public", section: "env.public", timing: "build" }))
+    await expect(resolvePublicEnv(declarations, { ORIGINS: "a", SETTINGS: "not json" }, { timing: "build" }))
       .rejects.toMatchObject({ code: "ENV_R0015" })
   })
 })

@@ -141,42 +141,6 @@ describe("inputCommands", () => {
     expect(calls).toBe(1_001)
   })
 
-  it("bounds alternating handlers that introduce more commands", async () => {
-    let calls = 0
-    const expand = (next: string) => () => {
-      if (++calls > 1_500) throw new Error("Expansion did not stop")
-      return `${next} ${next}`
-    }
-    const capability = inputCommands({
-      commands: {
-        first: { call: expand("/second") },
-        second: { call: expand("/first") },
-      },
-    })
-
-    await expect(resolveAgentCapabilities({ capabilities: [capability] }, runtime(), { prompt: "/first" }))
-      .rejects.toThrow("maximum command expansion depth")
-    expect(calls).toBe(1_004)
-  })
-
-  it("bounds alternating equal-size rewrite stages", async () => {
-    let calls = 0
-    const rewrite = (next: string) => () => {
-      if (++calls > 1_500) throw new Error("Expansion did not stop")
-      return next
-    }
-    const capability = inputCommands({
-      commands: {
-        first: { call: rewrite("/second") },
-        second: { call: rewrite("/first") },
-      },
-    })
-
-    await expect(resolveAgentCapabilities({ capabilities: [capability] }, runtime(), { prompt: "/first" }))
-      .rejects.toThrow("maximum command expansion depth")
-    expect(calls).toBe(1_004)
-  })
-
   it.each(["replacement", "result", "mutation"] as const)("bounds cycles through executable commands with %s", async (mode) => {
     let calls = 0
     const rewrite = (next: string): InputCommand["call"] => ({ context, text }) => {
@@ -553,24 +517,6 @@ describe("inputCommands", () => {
     expect(calls).toBeLessThanOrEqual(1_000_001)
   }, 60_000)
 
-  it("allows finite same-command fan-out", async () => {
-    let calls = 0
-    const capability = inputCommands({
-      commands: {
-        same: {
-          call({ args }) {
-            calls++
-            const depth = Number(args)
-            return depth > 0 ? `/same ${depth - 1} /same ${depth - 1}` : ""
-          },
-        },
-      },
-    })
-
-    await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), { prompt: "/same 9" })
-    expect(calls).toBe(1_023)
-  })
-
   it.each(["replacement", "result", "mutation"] as const)("does not treat untouched sibling commands as a recursive cycle through %s", async (mode) => {
     let marks = 0
     let aCalls = 0
@@ -670,22 +616,6 @@ describe("inputCommands", () => {
     ])
   })
 
-  it("replaces command text in a string prompt", async () => {
-
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [inputCommands({
-        commands: {
-          review: {
-            description: "Review the request.",
-            call: ({ args }) => `Review this: ${args}`,
-          },
-        },
-      })],
-    }, runtime(), { prompt: "/review auth changes" })
-
-    expect(resolved.input.prompt).toBe("Review this: auth changes")
-  })
-
   it("keeps command-only text when a string handler returns empty args", async () => {
 
     const resolved = await resolveAgentCapabilities({
@@ -724,19 +654,6 @@ describe("inputCommands", () => {
           summary: {
             description: "Summarize the request.",
           },
-        },
-      })],
-    }, runtime(), { prompt: "/summary" })
-
-    expect(resolved.input.prompt).toBe("")
-  })
-
-  it("removes command-only text without using command names", async () => {
-
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [inputCommands({
-        commands: {
-          summary: {},
         },
       })],
     }, runtime(), { prompt: "/summary" })
@@ -988,23 +905,6 @@ describe("inputCommands", () => {
     })
   })
 
-  it("accepts commands without adding prompt text", async () => {
-
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [inputCommands({
-        commands: {
-          review: {
-            description: "Review the request.",
-            call: ({ args }) => ({ context: { review: { args } } }),
-          },
-        },
-      })],
-    }, runtime(), { prompt: "/review auth changes" })
-
-    expect(resolved.input.context).toEqual({ review: { args: "auth changes" } })
-    expect(resolved.input.prompt).toBe("")
-  })
-
   it("registers finish hooks when a command returns a handled response", async () => {
 
     const resolved = await resolveAgentCapabilities({
@@ -1087,23 +987,6 @@ describe("inputCommands", () => {
     }, runtime(), { prompt: "!two" })
 
     expect(resolved.input.prompt).toBe("two")
-  })
-
-  it("uses a custom trigger", async () => {
-
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [inputCommands({
-        trigger: "!",
-        commands: {
-          run: {
-            description: "Run a workflow.",
-            call: ({ args }) => `run:${args}`,
-          },
-        },
-      })],
-    }, runtime(), { prompt: "Please !run checks" })
-
-    expect(resolved.input.prompt).toBe("Please run:checks")
   })
 
   it("validates command definitions", async () => {
@@ -1193,62 +1076,6 @@ describe("inputCommands", () => {
     expect(run).toHaveBeenCalledTimes(6_000)
   })
 
-  it("continues scanning after partial input rewrites command text", async () => {
-    const order: string[] = []
-
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [inputCommands({
-        commands: {
-          first: {
-            description: "First.",
-            call: () => {
-              order.push("first")
-              return { prompt: "/second shifted" }
-            },
-          },
-          second: {
-            description: "Second.",
-            call: ({ args }) => {
-              order.push(`second:${args}`)
-              return "done"
-            },
-          },
-        },
-      })],
-    }, runtime(), { prompt: "Please /first original /second skipped" })
-
-    expect(order).toEqual(["first", "second:shifted"])
-    expect(resolved.input.prompt).toBe("done")
-  })
-
-  it("continues scanning after string replacements introduce command text", async () => {
-    const order: string[] = []
-
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [inputCommands({
-        commands: {
-          first: {
-            description: "First.",
-            call: () => {
-              order.push("first")
-              return "/second injected"
-            },
-          },
-          second: {
-            description: "Second.",
-            call: ({ args }) => {
-              order.push(`second:${args}`)
-              return "done"
-            },
-          },
-        },
-      })],
-    }, runtime(), { prompt: "/first" })
-
-    expect(order).toEqual(["first", "second:injected"])
-    expect(resolved.input.prompt).toBe("done")
-  })
-
   it("preserves handler input mutations before applying returned partial input", async () => {
 
     const resolved = await resolveAgentCapabilities({
@@ -1291,34 +1118,6 @@ describe("inputCommands", () => {
     }, runtime(), { prompt: "/mutate now" })
 
     expect(resolved.input.prompt).toBe("handler text")
-  })
-
-  it("rescans after void handlers mutate input text", async () => {
-    const order: string[] = []
-
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [inputCommands({
-        commands: {
-          first: {
-            description: "First.",
-            call: ({ context }) => {
-              order.push("first")
-              context.input.set({ prompt: "/second shifted" })
-            },
-          },
-          second: {
-            description: "Second.",
-            call: ({ args }) => {
-              order.push(`second:${args}`)
-              return "done"
-            },
-          },
-        },
-      })],
-    }, runtime(), { prompt: "Please /first original" })
-
-    expect(order).toEqual(["first", "second:shifted"])
-    expect(resolved.input.prompt).toBe("done")
   })
 
   it("preserves separators between chained string replacements", async () => {

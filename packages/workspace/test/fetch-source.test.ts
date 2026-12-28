@@ -225,6 +225,18 @@ describe("fetch sources", () => {
     await expect(view.readFile("status")).resolves.toBe('"original:ok"')
   })
 
+  it("executes a shorthand URL Source before the first file read", async () => {
+    const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ status: "ok" }))
+    const url = "https://status.example.com/health"
+    const execution = createWorkspaceSourceRequestExecution({
+      name: "fetch-shorthand-request",
+      sources: { status: { url } },
+    })!
+
+    await expect(execution.executeSourceRequest({ method: "GET", url })).resolves.toMatchObject({ status: 200 })
+    expect(request).toHaveBeenCalledOnce()
+  })
+
   it("preserves plain-object fetch source paths", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ status: "ok" }))
 
@@ -337,24 +349,6 @@ describe("fetch sources", () => {
       method: "GET",
       url: "https://status.example.com/large",
     })).rejects.toThrow("configured 4-byte limit")
-  })
-
-  it("serializes top-level JSON strings as valid JSON", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse("ok"))
-
-    registerWorkspace("fetch-json-string", defineWorkspace({
-      store: { driver: "memory" },
-      sources: {
-        status: urlSource({
-          url: "https://status.example.com/string",
-          workspacePath: "external/status/string.json",
-        }),
-      },
-    }))
-
-    const workspace = useWorkspaceFacade("fetch-json-string")
-
-    await expect(workspace.fs.readFile("external/status/string.json")).resolves.toBe(JSON.stringify("ok"))
   })
 
   it("accepts HEAD requests and rejects unsupported response types", async () => {

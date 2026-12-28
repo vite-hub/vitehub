@@ -21,7 +21,7 @@ export interface BlobImageVariant {
   crop?: string
   /** Defaults to `cover` when both `width` and `height` are set, otherwise `inside`. */
   fit?: BlobImageFit
-  /** Defaults to `webp`. */
+  /** Defaults to `webp`, or to `jpeg` for a JPEG source when the transformer writes WebP without loss. */
   format?: BlobImageFormat
   /** Snaps up to the nearest allowed size. */
   height?: number

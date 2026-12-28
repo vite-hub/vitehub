@@ -1,20 +1,14 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { createBabysitterProcessHost, ensureBabysitterLabels, readGitHubAppEnvironment } from "../src/babysitter/host.ts";
+import { tempDir, testPrivateKey } from "./support/git.ts";
 
-const roots: string[] = [];
-
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })));
 });
 
 it("normalizes escaped PEM newlines from host environment secrets", async () => {
-  const { privateKey } = await import("node:crypto").then(({ generateKeyPairSync }) => generateKeyPairSync("rsa", { modulusLength: 2048 }));
-  const pem = privateKey.export({ format: "pem", type: "pkcs1" }).toString();
+  const pem = testPrivateKey("pkcs1");
   vi.stubEnv("VITEHUB_GITHUB_APP_ID", "123");
   vi.stubEnv("VITEHUB_GITHUB_INSTALLATION_ID", "456");
   vi.stubEnv("VITEHUB_GITHUB_APP_OWNER", "acme");
@@ -67,8 +61,7 @@ it("creates the filter labels that a repository lacks", async () => {
 });
 
 it("starts without a repository allow list and reaches the GitHub App setup", async () => {
-  const dataDir = await mkdtemp(join(tmpdir(), "vitehub-babysitter-installations-"));
-  roots.push(dataDir);
+  const dataDir = await tempDir("vitehub-babysitter-installations-");
   vi.stubEnv("VITEHUB_GITHUB_APP_ID", "");
   vi.stubEnv("VITEHUB_GITHUB_PRIVATE_KEY", "");
   vi.stubEnv("VITEHUB_GITHUB_PRIVATE_KEY_PATH", "");

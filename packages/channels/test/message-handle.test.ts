@@ -1,10 +1,10 @@
 import { inspectCapabilities } from "@vite-hub/runtime/capabilities"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import * as capabilities from "../src/capabilities.ts"
 import { bluesky, stripe, webhook } from "../src/adapters.ts"
 import { createChannel, defineChannel, useChannel } from "../src/index.ts"
-import { setChannelRuntimeRegistry } from "../src/runtime/state.ts"
+import { useRegistry } from "./support/runtime.ts"
 
 function chatAdapter() {
   return {
@@ -21,8 +21,6 @@ declare global {
     chat: { default: { adapter: ReturnType<typeof chatAdapter> } }
   }
 }
-
-afterEach(() => setChannelRuntimeRegistry(undefined))
 
 describe("capabilities", () => {
   it("gives a reason for each false flag of each adapter", () => {
@@ -58,7 +56,7 @@ describe("capabilities", () => {
   it("resolves the adapter flags before the first send", async () => {
     const adapter = chatAdapter()
     const load = vi.fn(async () => defineChannel({ adapter }))
-    setChannelRuntimeRegistry({ chat: load })
+    useRegistry({ chat: load })
     const channel = useChannel("chat")
     expect(channel.capabilitiesLoaded).toBe(false)
     expect(channel.capabilities.send).toBe(false)
@@ -133,7 +131,7 @@ describe("message(id)", () => {
 
   it("loads a discovered Channel before it calls the adapter", async () => {
     const adapter = chatAdapter()
-    setChannelRuntimeRegistry({ chat: async () => defineChannel({ adapter }) })
+    useRegistry({ chat: async () => defineChannel({ adapter }) })
     expect(await useChannel("chat").message("m-1", { recipient: "general" }).update("Done")).toEqual([undefined, { channel: "chat", id: "m-1" }])
     const [error] = await useChannel("missing" as "chat").message("m-1").delete()
     expect(error).toMatchObject({ code: "CHANNEL_DEFINITION_FAILED" })

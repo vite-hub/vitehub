@@ -1,5 +1,4 @@
-import { chmod, mkdtemp, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -28,15 +27,17 @@ import { resolveLocalTaskSandbox } from "../../src/task/runtime/providers/local.
 import { resolveVercelTaskSandbox } from "../../src/task/runtime/providers/vercel.ts"
 import { toSandboxTaskError } from "../../src/task/runtime/error-normalization.ts"
 import { resetSandboxTaskRuntimeState, setSandboxTaskRuntimeConfig, setSandboxTaskRuntimeRegistry } from "../../src/task/runtime/state.ts"
+import { writeExecutable } from "../support/fs.ts"
+import { clearVercelEnv, taskBundle } from "../support/task.ts"
+import { tempRoot } from "../support/temp-root.ts"
 
-const vercelEnv = ["VERCEL", "VERCEL_URL", "VERCEL_OIDC_TOKEN", "VERCEL_OIDC_TOKEN_FILE", "VERCEL_TOKEN", "VERCEL_TEAM_ID", "VERCEL_PROJECT_ID", "VITE_SANDBOX_TOKEN", "VITE_SANDBOX_TEAM_ID", "VITE_SANDBOX_PROJECT_ID"]
 const cloudflareNamespace = { idFromName: vi.fn((name: string) => name), get: vi.fn() }
 
 beforeEach(() => {
   providerMocks.check.mockReset()
   providerMocks.open.mockReset()
   setSandboxTaskRuntimeConfig({ driver: "cloudflare" })
-  setSandboxTaskRuntimeRegistry({ review: { bundle: { entry: "index.mjs", modules: { "index.mjs": "export default async () => 1" } } } })
+  setSandboxTaskRuntimeRegistry({ review: taskBundle("export default async () => 1") })
 })
 
 afterEach(() => {
@@ -85,13 +86,9 @@ describe("provider checks", () => {
   })
 
   it("container: fails with SANDBOX_TASK_DOCKER_UNAVAILABLE when the Docker CLI cannot reach a daemon", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "vitehub-docker-check-"))
-    const down = join(dir, "docker-down")
-    const up = join(dir, "docker-up")
-    await writeFile(down, "#!/bin/sh\necho 'Cannot connect to the Docker daemon' >&2\nexit 1\n")
-    await writeFile(up, `#!/bin/sh\ncase "$1" in\nversion) echo 28.0.0 ;;\ninfo) echo '{"OSType":"linux","OperatingSystem":"Docker Desktop","KernelVersion":"linuxkit","SecurityOptions":[]}' ;;\n*) exit 1 ;;\nesac\n`)
-    await chmod(down, 0o755)
-    await chmod(up, 0o755)
+    const dir = await tempRoot("vitehub-docker-check-")
+    const down = await writeExecutable(dir, "docker-down", "echo 'Cannot connect to the Docker daemon' >&2\nexit 1")
+    const up = await writeExecutable(dir, "docker-up", `case "$1" in\nversion) echo 28.0.0 ;;\ninfo) echo '{"OSType":"linux","OperatingSystem":"Docker Desktop","KernelVersion":"linuxkit","SecurityOptions":[]}' ;;\n*) exit 1 ;;\nesac`)
 
     const missing = await resolveContainerTaskSandbox({ provider: { driver: "container", docker: join(dir, "absent") } })
     await expect(missing.check!()).rejects.toMatchObject({ code: "SANDBOX_TASK_DOCKER_UNAVAILABLE", message: expect.stringContaining("not installed") })
@@ -111,7 +108,7 @@ describe("provider checks", () => {
   })
 
   it("vercel: needs credentials or the deployment OIDC token", async () => {
-    for (const name of vercelEnv) vi.stubEnv(name, "")
+    clearVercelEnv("")
     vi.stubEnv("VERCEL", "1")
     const without = await resolveVercelTaskSandbox({ local: {}, provider: { driver: "vercel" } })
     const error = await without.check!().catch((value: unknown) => value)
@@ -126,7 +123,7 @@ describe("provider checks", () => {
     vi.stubEnv("VERCEL_OIDC_TOKEN", oidc)
     await expect(without.check!()).resolves.toBeUndefined()
     vi.stubEnv("VERCEL_OIDC_TOKEN", "")
-    const tokenFile = join(await mkdtemp(join(tmpdir(), "vitehub-oidc-check-")), "token")
+    const tokenFile = join(await tempRoot("vitehub-oidc-check-"), "token")
     await writeFile(tokenFile, oidc)
     vi.stubEnv("VERCEL_OIDC_TOKEN_FILE", tokenFile)
     await expect(without.check!()).resolves.toBeUndefined()

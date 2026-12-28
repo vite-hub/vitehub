@@ -113,6 +113,23 @@ const writableAccess: ConsoleMediaAccess = { manage: true, read: true, write: tr
 const readOnlyAccess: ConsoleMediaAccess = { manage: false, read: true, write: false }
 
 const maximumUploadBytes = 8 * 1024 * 1024
+const deleteBatchSize = 100
+const deleteFallbackConcurrency = 8
+
+function isBatchUnsupportedError(error: unknown): boolean {
+  return error instanceof ConsoleRequestError
+    && (error.code === "WHOCALLS_INVALID_INPUT" || error.failureCode === "WHOCALLS_INVALID_INPUT")
+}
+
+function isBatchAbortError(error: unknown): boolean {
+  return error instanceof ConsoleRequestError
+    && (error.status === 401
+      || error.code === "WHOCALLS_NOT_ALLOWED"
+      || (error.status === 403 && error.code !== "BLOB_RESERVED_PATH")
+      || error.code === "CONSOLE_ACCESS_DENIED"
+      || error.code === "BLOB_STORE_NOT_FOUND"
+      || error.code === "BLOB_DISABLED")
+}
 
 function unsupportedError(): Promise<never> {
   return Promise.reject(new ConsoleRequestError(405, "A Blob Store has no folders to create or move. Delete the object and upload it again."))
@@ -146,6 +163,44 @@ export interface ConsoleBlobMediaClient extends ConsoleMediaClient {
 export function createConsoleBlobMediaClient(base: string, options: ConsoleBlobMediaOptions): ConsoleBlobMediaClient {
   const objects = new Map<string, ConsoleBlobObject>()
   const blobAccess = options.readOnly ? readOnlyAccess : writableAccess
+  let batchDeleteSupported = true
+
+  async function removeIndividually(
+    batch: readonly string[],
+    removed: string[],
+    failed: Array<{ message: string, pathname: string }>,
+  ): Promise<string | undefined> {
+    let abortMessage: string | undefined
+    const outcomes = Array.from<{ message: string, ok: false } | { ok: true }>({ length: batch.length })
+    let nextIndex = 0
+    const workerCount = Math.min(deleteFallbackConcurrency, batch.length)
+    await Promise.all(Array.from({ length: workerCount }, async () => {
+      while (abortMessage === undefined && nextIndex < batch.length) {
+        const index = nextIndex++
+        const pathname = batch[index]!
+        try {
+          await requestConsole(base, { body: { action: "delete", pathname, store: options.store }, method: "POST" })
+          objects.delete(pathname)
+          outcomes[index] = { ok: true }
+        }
+        catch (error) {
+          const message = error instanceof Error ? error.message : "The object could not be deleted."
+          if (isBatchAbortError(error)) abortMessage ??= message
+          outcomes[index] = { message, ok: false }
+        }
+      }
+    }))
+    for (let index = 0; index < nextIndex; index++) {
+      const pathname = batch[index]!
+      const outcome = outcomes[index]!
+      if (outcome.ok) removed.push(pathname)
+      else failed.push({ message: outcome.message, pathname })
+    }
+    if (abortMessage !== undefined) {
+      for (const pathname of batch.slice(nextIndex)) failed.push({ message: abortMessage, pathname })
+    }
+    return abortMessage
+  }
 
   async function page(query: { cursor?: string, folded: boolean, limit?: number, prefix: string }, signal?: AbortSignal): Promise<ConsoleBlobPage> {
     const request: Parameters<typeof requestConsole>[1] = {
@@ -206,18 +261,47 @@ export function createConsoleBlobMediaClient(base: string, options: ConsoleBlobM
     async remove(pathnames) {
       const removed: string[] = []
       const failed: Array<{ message: string, pathname: string }> = []
+      const deletable: string[] = []
       for (const pathname of pathnames) {
         if (isVitehubOwnedPath(pathname)) {
           failed.push({ message: "ViteHub keeps this file for itself, so it cannot be deleted here.", pathname })
           continue
         }
+        deletable.push(pathname)
+      }
+      if (deletable.length === 0) return { failed, removed }
+      if (deletable.length === 1 || !batchDeleteSupported) {
+        await removeIndividually(deletable, removed, failed)
+        return { failed, removed }
+      }
+      for (let start = 0; start < deletable.length; start += deleteBatchSize) {
+        const chunk = deletable.slice(start, start + deleteBatchSize)
+        if (!batchDeleteSupported || chunk.length === 1) {
+          await removeIndividually(deletable.slice(start), removed, failed)
+          break
+        }
         try {
-          await requestConsole(base, { body: { action: "delete", pathname, store: options.store }, method: "POST" })
-          objects.delete(pathname)
-          removed.push(pathname)
+          await requestConsole(base, { body: { action: "delete", pathnames: chunk, store: options.store }, method: "POST" })
+          for (const pathname of chunk) {
+            objects.delete(pathname)
+            removed.push(pathname)
+          }
         }
         catch (error) {
-          failed.push({ message: error instanceof Error ? error.message : "The object could not be deleted.", pathname })
+          const unsupported = isBatchUnsupportedError(error)
+          const rejectedPath = error instanceof ConsoleRequestError
+            && (error.code === "BLOB_INVALID_INPUT" || error.code === "BLOB_RESERVED_PATH" || error.code === "BLOB_PATHNAME_INVALID" || error.code === "BLOB_PATHNAME_TOO_LONG")
+          if (isBatchAbortError(error) || (!unsupported && !rejectedPath)) {
+            const message = error instanceof Error ? error.message : "The object could not be deleted."
+            for (const pathname of deletable.slice(start)) failed.push({ message, pathname })
+            break
+          }
+          if (unsupported) batchDeleteSupported = false
+          const message = await removeIndividually(chunk, removed, failed)
+          if (message !== undefined) {
+            for (const pathname of deletable.slice(start + chunk.length)) failed.push({ message, pathname })
+            break
+          }
         }
       }
       return { failed, removed }

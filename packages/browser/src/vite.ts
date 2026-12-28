@@ -105,11 +105,11 @@ function resolveOptions(options: BrowserOptions | false | undefined): Required<B
 
 /**
  * Browser Run on a Cloudflare build, and in Cloudflare dev with `remote: true`. A remote Chromium at `BROWSER_CDP_URL`
- * on a Vercel, Deno, or Netlify build, where a function cannot start Chromium. A local Chromium in every other case.
+ * on an AWS Lambda, Vercel, Deno, or Netlify build, where a function cannot start Chromium. A local Chromium in every other case.
  */
 export function selectBrowserDriver(host: string | undefined, build: boolean, remote: boolean): BrowserHostDriver {
   if (host === "cloudflare") return build || remote ? "cloudflare" : "local"
-  if (build && (host === "vercel" || host === "deno" || host === "netlify")) return "cdp"
+  if (build && (host === "aws-lambda" || host === "vercel" || host === "deno" || host === "netlify")) return "cdp"
   return "local"
 }
 

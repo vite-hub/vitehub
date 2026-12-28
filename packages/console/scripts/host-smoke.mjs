@@ -168,7 +168,7 @@ const hosts = {
     const inside = (args, env) => exec("docker", ["exec", ...Object.keys(env ?? {}).flatMap(key => ["--env", key]), container, ...args], env)
     return {
       async start(vars, { from = image, volume = name } = {}) {
-        const env = { ...secrets, BETTER_AUTH_URL: base, PORT: String(port), VITEHUB_PUBLIC_URL: base, ...vars }
+        const env = { ...secrets, PORT: String(port), VITEHUB_PUBLIC_URL: base, ...vars }
         container = `${name}-${++starts}`
         const current = container
         cleanups.unshift(() => spawnSync("docker", ["rm", "--force", current], { stdio: "ignore" }))

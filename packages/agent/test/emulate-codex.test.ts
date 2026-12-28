@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { createEmulator } from "emulate"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { codexDriver, defineAgent, runAgent } from "../src/index.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { Emulator } from "emulate"
 
@@ -45,8 +46,7 @@ async function startEmulator(): Promise<string> {
 
 async function projectRoot(): Promise<string> {
   await mkdir(".vitest-tmp", { recursive: true })
-  const root = await mkdtemp(resolve(".vitest-tmp", "emulate-codex-"))
-  cleanup.push(() => rm(root, { force: true, recursive: true }))
+  const root = await tempDir("emulate-codex-", resolve(".vitest-tmp"))
   await writeFile(resolve(root, "README.md"), "Emulated Codex run.\n")
   return root
 }

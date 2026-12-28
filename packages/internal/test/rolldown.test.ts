@@ -22,6 +22,22 @@ async function createBundleDir() {
   return { entry: resolve(rootDir, "entry.mjs"), outfile: resolve(rootDir, "output.mjs"), rootDir }
 }
 
+async function writePackageAliasFixture(
+  entry: string,
+  source: { name: string; exports?: string | Record<string, string>; sourcePath: string },
+  replacement: string,
+  replacementValue = "replacement",
+) {
+  const packageDir = resolve(dirname(entry), "node_modules", source.name)
+  const original = resolve(packageDir, source.sourcePath)
+  await writeFiles([
+    [resolve(packageDir, "package.json"), `${JSON.stringify({ exports: source.exports, name: source.name, type: "module" })}\n`],
+    [original, "export const value = 'original'\n"],
+    [replacement, `export const value = '${replacementValue}'\n`],
+    [entry, `export { value } from ${JSON.stringify(original)}\n`],
+  ])
+}
+
 describe("bundleEsmEntry", () => {
   it("preserves a handled missing dynamic import without tolerating required imports", async () => {
     const rootDir = await createTempDir()
@@ -367,15 +383,8 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
 
   it("applies exact alias replacement tokens to the public specifier after resolution", async () => {
     const { entry, outfile, rootDir } = await createBundleDir()
-    const packageDir = resolve(rootDir, "node_modules/example")
-    const original = resolve(packageDir, "index.mjs")
     const replacement = resolve(rootDir, "replacement/example")
-    await writeFiles([
-      [resolve(packageDir, "package.json"), `${JSON.stringify({ exports: "./index.mjs", name: "example", type: "module" })}\n`],
-      [original, "export const value = 'original'\n"],
-      [replacement, "export const value = 'replacement-token'\n"],
-      [entry, `export { value } from ${JSON.stringify(original)}\n`],
-    ])
+    await writePackageAliasFixture(entry, { name: "example", exports: "./index.mjs", sourcePath: "index.mjs" }, replacement, "replacement-token")
 
     await bundleEsmEntry(entry, outfile, {
       alias: { example: `${resolve(rootDir, "replacement")}/$&` },
@@ -389,15 +398,13 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   it("applies exact aliases to package roots with conditional exports", async () => {
     const { entry, outfile, rootDir } = await createBundleDir()
     const packageDir = resolve(rootDir, "node_modules/example")
-    const original = resolve(packageDir, "index.mjs")
     const replacement = resolve(rootDir, "replacement.mjs")
     await mkdir(packageDir, { recursive: true })
-    await writeFiles([
-      [resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { import: "./index.mjs", default: "./fallback.mjs" }, name: "example", type: "module" })}\n`],
-      [original, "export const value = 'original'\n"],
-      [replacement, "export const value = 'conditional-replacement'\n"],
-      [entry, `export { value } from ${JSON.stringify(original)}\n`],
-    ])
+    await writePackageAliasFixture(entry, {
+      name: "example",
+      exports: { import: "./index.mjs", default: "./fallback.mjs" },
+      sourcePath: "index.mjs",
+    }, replacement, "conditional-replacement")
 
     await bundleEsmEntry(entry, outfile, {
       alias: { example: replacement },
@@ -635,16 +642,12 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
 
   it("matches scope aliases after scoped package imports become absolute", async () => {
     const { entry, outfile, rootDir } = await createBundleDir()
-    const packageDir = resolve(rootDir, "node_modules/@scope/example")
-    const original = resolve(packageDir, "dist/vite.mjs")
     const replacementDir = resolve(rootDir, "replacement")
-    const replacement = resolve(replacementDir, "example/vite")
-    await writeFiles([
-      [resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { "./vite": "./dist/vite.mjs" }, name: "@scope/example", type: "module" })}\n`],
-      [original, "export const value = 'original'\n"],
-      [replacement, "export const value = 'replacement'\n"],
-      [entry, `export { value } from ${JSON.stringify(original)}\n`],
-    ])
+    await writePackageAliasFixture(entry, {
+      name: "@scope/example",
+      exports: { "./vite": "./dist/vite.mjs" },
+      sourcePath: "dist/vite.mjs",
+    }, resolve(replacementDir, "example/vite"))
 
     await bundleEsmEntry(entry, outfile, {
       alias: encodeProviderOutputAliases([{ find: "@scope", replacement: replacementDir }]),
@@ -663,16 +666,9 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     { exportTarget: "./src/*/generated/*.mjs", replacementPath: "jobs/task", sourcePath: "src/task/generated/task.mjs" },
   ])("matches bare package prefix aliases after $exportTarget imports become absolute", async ({ exportTarget, replacementPath, sourcePath }) => {
     const { entry, outfile, rootDir } = await createBundleDir()
-    const packageDir = resolve(rootDir, "node_modules/example")
-    const original = resolve(packageDir, sourcePath)
     const replacementDir = resolve(rootDir, "replacement")
     const replacement = resolve(replacementDir, replacementPath)
-    await writeFiles([
-      [resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { "./jobs/*": exportTarget }, name: "example", type: "module" })}\n`],
-      [original, "export const value = 'original'\n"],
-      [replacement, "export const value = 'replacement'\n"],
-      [entry, `export { value } from ${JSON.stringify(original)}\n`],
-    ])
+    await writePackageAliasFixture(entry, { name: "example", exports: { "./jobs/*": exportTarget }, sourcePath }, replacement)
 
     await bundleEsmEntry(entry, outfile, {
       alias: encodeProviderOutputAliases([{ find: "example", replacement: replacementDir }]),
@@ -686,16 +682,9 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
 
   it("does not guess a legacy public suffix after imports become absolute", async () => {
     const { entry, outfile, rootDir } = await createBundleDir()
-    const packageDir = resolve(rootDir, "node_modules/example")
-    const original = resolve(packageDir, "jobs/task.mjs")
     const replacementDir = resolve(rootDir, "replacement")
     const replacement = resolve(replacementDir, "jobs/task")
-    await writeFiles([
-      [resolve(packageDir, "package.json"), `${JSON.stringify({ name: "example", type: "module" })}\n`],
-      [original, "export const value = 'original'\n"],
-      [replacement, "export const value = 'replacement'\n"],
-      [entry, `export { value } from ${JSON.stringify(original)}\n`],
-    ])
+    await writePackageAliasFixture(entry, { name: "example", sourcePath: "jobs/task.mjs" }, replacement)
 
     await bundleEsmEntry(entry, outfile, {
       alias: encodeProviderOutputAliases([{ find: "example", replacement: replacementDir }]),
@@ -736,18 +725,17 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
   it("does not reverse aliases through duplicate package exports", async () => {
     const { entry, outfile, rootDir } = await createBundleDir()
     const packageDir = resolve(rootDir, "node_modules/example")
-    const original = resolve(packageDir, "shared.mjs")
     const replacementDir = resolve(rootDir, "replacement")
+    const replacement = resolve(replacementDir, "foo")
     await Promise.all([mkdir(packageDir, { recursive: true }), mkdir(replacementDir)])
-    await writeFiles([
-      [resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { "./foo": "./shared.mjs", "./bar": "./shared.mjs" }, name: "example", type: "module" })}\n`],
-      [original, "export const value = 'original'\n"],
-      [resolve(replacementDir, "foo"), "export const value = 'replacement'\n"],
-      [entry, `export { value } from ${JSON.stringify(original)}\n`],
-    ])
+    await writePackageAliasFixture(entry, {
+      name: "example",
+      exports: { "./foo": "./shared.mjs", "./bar": "./shared.mjs" },
+      sourcePath: "shared.mjs",
+    }, replacement)
 
     await bundleEsmEntry(entry, outfile, {
-      alias: encodeProviderOutputAliases([{ find: "example/foo", replacement: resolve(replacementDir, "foo") }]),
+      alias: encodeProviderOutputAliases([{ find: "example/foo", replacement }]),
       format: "esm",
       platform: "node",
     })
@@ -758,15 +746,8 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
 
   it("does not match exact aliases against sibling export prefixes", async () => {
     const { entry, outfile, rootDir } = await createBundleDir()
-    const packageDir = resolve(rootDir, "node_modules/example")
-    const original = resolve(packageDir, "jobs/task.mjs")
     const replacement = resolve(rootDir, "replacement.mjs")
-    await writeFiles([
-      [resolve(packageDir, "package.json"), `${JSON.stringify({ exports: { "./jobs/task": "./jobs/task.mjs" }, name: "example", type: "module" })}\n`],
-      [original, "export const value = 'original'\n"],
-      [replacement, "export const value = 'replacement'\n"],
-      [entry, `export { value } from ${JSON.stringify(original)}\n`],
-    ])
+    await writePackageAliasFixture(entry, { name: "example", exports: { "./jobs/task": "./jobs/task.mjs" }, sourcePath: "jobs/task.mjs" }, replacement)
 
     await bundleEsmEntry(entry, outfile, {
       alias: { "example/job": replacement },

@@ -1,11 +1,11 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import memoryDriver from "unstorage/drivers/memory"
 
 import type { KVStorage } from "../src/types.ts"
+import { pluginHook, tempDir } from "./fixtures/setup.ts"
 
 const deletes: string[] = []
 const puts: Array<{ key: string, options: unknown }> = []
@@ -31,10 +31,6 @@ vi.mock("unstorage/drivers/fs-lite", () => ({ default: vi.fn(() => memoryDriver(
 
 const mib = 1024 * 1024
 
-function hook<T>(value: unknown): T {
-  return (Reflect.has(Object(value), "handler") ? Reflect.get(Object(value), "handler") : value) as T
-}
-
 describe("Cloudflare KV limits", () => {
   beforeEach(() => {
     vi.resetModules()
@@ -54,19 +50,14 @@ describe("Cloudflare KV limits", () => {
 
   async function cloudflareBuildRuntimeKV(): Promise<KVStorage> {
     const { hubKV } = await import("../src/vite.ts")
-    const directory = await mkdtemp(join(process.env.TMPDIR || tmpdir(), "vitehub-kv-cloudflare-runtime-"))
-    try {
-      const plugin = hubKV(undefined, { hosting: "cloudflare-module" })
-      await hook<(config: object, env: { command: string }) => unknown>(plugin.config)({ nitro: {}, root: directory }, { command: "build" })
-      await hook<(config: object) => unknown>(plugin.configResolved)({ build: { outDir: "dist" }, command: "build", nitro: {}, root: directory })
-      const load = hook<(id: string, options: { ssr: boolean }) => Promise<string>>(plugin.load)
-      const file = join(directory, "runtime.mjs")
-      await writeFile(file, await load("\0#vitehub/kv/runtime", { ssr: true }))
-      return (await import(/* @vite-ignore */ file)).kv as KVStorage
-    }
-    finally {
-      await rm(directory, { force: true, recursive: true })
-    }
+    const directory = await tempDir("vitehub-kv-cloudflare-runtime-")
+    const plugin = hubKV(undefined, { hosting: "cloudflare-module" })
+    await pluginHook<(config: object, env: { command: string }) => unknown>(plugin.config)({ nitro: {}, root: directory }, { command: "build" })
+    await pluginHook<(config: object) => unknown>(plugin.configResolved)({ build: { outDir: "dist" }, command: "build", nitro: {}, root: directory })
+    const load = pluginHook<(id: string, options: { ssr: boolean }) => Promise<string>>(plugin.load)
+    const file = join(directory, "runtime.mjs")
+    await writeFile(file, await load("\0#vitehub/kv/runtime", { ssr: true }))
+    return (await import(/* @vite-ignore */ file)).kv as KVStorage
   }
 
   it("returns KV_KEY_TOO_LONG for a key above 512 UTF-8 bytes, before the provider call", async () => {

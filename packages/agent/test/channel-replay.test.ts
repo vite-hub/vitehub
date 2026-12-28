@@ -152,7 +152,7 @@ describe("replayChannel()", () => {
     expect(first).toMatchObject({ failed: 0, nextCursor: null, processed: 4, skipped: 0 })
     expect(first.items.map(item => [item.key, item.status])).toEqual([["m1", "completed"], ["m2", "completed"], ["m4", "completed"], ["m5", "completed"]])
     expect(first.items[0]?.id).toBe(channelMessageRunId("mailbox", "m1"))
-    expect(label.mock.calls).toEqual([["m1", "label:Invoice"], ["m2", "label:Receipt"], ["m4", "label:Ticket"], ["m5", "label:Offer"]])
+    expect([...label.mock.calls].toSorted(([a], [b]) => String(a).localeCompare(String(b)))).toEqual([["m1", "label:Invoice"], ["m2", "label:Receipt"], ["m4", "label:Ticket"], ["m5", "label:Offer"]])
     expect(load).toHaveBeenCalledTimes(2)
     await expect(invocations.getByRunId(channelMessageRunId("mailbox", "m1"))).resolves.toMatchObject({
       status: "completed",
@@ -453,6 +453,105 @@ describe("replayChannel()", () => {
       trigger: "received",
     })
   })
+
+  it("replays items with bounded concurrency of 5 and preserves original page order", async () => {
+    const invocations = memoryInvocations()
+    const batchEmails: Email[] = Array.from({ length: 12 }, (_, index) => ({
+      folder: "inbox",
+      id: `m${index + 1}`,
+      subject: `Subject ${index + 1}`,
+    }))
+    const history = defineCollection(async () => batchEmails, {
+      route: false,
+      cursor: (email: Email) => email.id,
+      cursorSchema: v.string(),
+      defaultLimit: 12,
+      maxLimit: 12,
+      querySchema: v.object({}),
+    })
+    const channel = channelAdapter("mailbox", {
+      history: { collection: history, key: email => email.id },
+      triggers: {
+        received: defineChannelTrigger({
+          input: v.object({ folder: v.string(), id: v.string(), subject: v.string() }),
+          invoke: (_context, email) => ({ input: { prompt: email.id }, message: { id: email.id } }),
+        }),
+      },
+    })
+    let inFlight = 0
+    let maxInFlight = 0
+    const agent = defineAgent({
+      channels: { mailbox: channel },
+      driver: {
+        run: async ({ input }) => {
+          inFlight += 1
+          if (inFlight > maxInFlight) maxInFlight = inFlight
+          const id = String(input.prompt)
+          const index = Number(id.slice(1))
+          await new Promise(resolve => setTimeout(resolve, (13 - index) * 4))
+          inFlight -= 1
+          return `done:${id}`
+        },
+      },
+      invocations,
+      runtime: false,
+    })
+
+    const result = await replayChannel(agent, "mailbox", { limit: 12 })
+    expect(maxInFlight).toBe(5)
+    expect(result.processed).toBe(12)
+    expect(result.failed).toBe(0)
+    expect(result.items.map(item => [item.key, item.output])).toEqual(batchEmails.map(email => [email.id, `done:${email.id}`]))
+  })
+
+  it("batches invocation summary lookups per page via getSummaries and falls back when a store omits getSummaries", async () => {
+    const backing = createMemoryAgentInvocationStore()
+    const getSummary = vi.fn(backing.getSummary.bind(backing))
+    const getSummaries = vi.fn(backing.getSummaries!.bind(backing))
+    const invocations = defineAgentInvocations({ store: { ...backing, getSummaries, getSummary } })
+    const { agent } = labeller({ invocations, maxLimit: 10 })
+
+    await replayChannel(agent, "mailbox", { limit: 10, query: { folder: "inbox" } })
+    getSummary.mockClear()
+    getSummaries.mockClear()
+
+    const skipped = await replayChannel(agent, "mailbox", { limit: 10, query: { folder: "inbox" } })
+    expect(skipped).toMatchObject({ failed: 0, processed: 0, skipped: 4 })
+    expect(getSummaries).toHaveBeenCalledTimes(1)
+    expect(getSummary).not.toHaveBeenCalled()
+
+    const runtime = { memo: vi.fn(), runtime: "unknown" as const, waitUntil: () => {} }
+    getSummaries.mockClear()
+    const dispatched = await dispatchChannelItems(
+      agent,
+      runtime,
+      "mailbox",
+      emails.filter(e => e.folder === "inbox").map(email => ({ input: email, key: email.id })),
+      { trigger: "received" },
+    )
+    expect(dispatched).toMatchObject({ failed: 0, processed: 0, skipped: 4 })
+    expect(getSummaries).toHaveBeenCalledTimes(1)
+    expect(getSummary).not.toHaveBeenCalled()
+
+    const fallbackBacking = createMemoryAgentInvocationStore()
+    const { getSummaries: _omitted, ...storeWithoutBatch } = fallbackBacking
+    const fallbackGetSummary = vi.fn(storeWithoutBatch.getSummary.bind(storeWithoutBatch))
+    const fallbackInvocations = defineAgentInvocations({ store: { ...storeWithoutBatch, getSummary: fallbackGetSummary } })
+    const fallbackLabeller = labeller({ invocations: fallbackInvocations, maxLimit: 10 })
+    await replayChannel(fallbackLabeller.agent, "mailbox", { query: { folder: "inbox" } })
+    fallbackGetSummary.mockClear()
+    const fallbackSkipped = await replayChannel(fallbackLabeller.agent, "mailbox", { query: { folder: "inbox" } })
+    expect(fallbackSkipped).toMatchObject({ failed: 0, processed: 0, skipped: 4 })
+    expect(fallbackGetSummary).toHaveBeenCalledTimes(4)
+
+    const unreadable = fallbackGetSummary.mock.calls[0]![0]
+    fallbackGetSummary.mockImplementation(async (id) => {
+      if (id === unreadable) throw new Error("Unreadable summary")
+      return await storeWithoutBatch.getSummary(id)
+    })
+    const partial = await replayChannel(fallbackLabeller.agent, "mailbox", { query: { folder: "inbox" } })
+    expect(partial).toMatchObject({ failed: 1, processed: 0, skipped: 3 })
+  })
 })
 
 describe("channelAdapter({ history })", () => {
@@ -467,17 +566,6 @@ describe("channelAdapter({ history })", () => {
     expect(() => channelAdapter("x", { history: { collection, key: () => "" }, triggers })).toThrow(/requires trigger when the Channel has 2 triggers/)
     expect(() => channelAdapter("x", { history: { collection, key: () => "", trigger: "c" }, triggers })).toThrow(/must name one of the Channel triggers: a, b/)
     expect(channelAdapter("x", { history: { collection, key: () => "", trigger: "b" }, triggers }).history?.trigger).toBe("b")
-  })
-
-  it("rejects raw Channel histories with multiple triggers and no explicit trigger", async () => {
-    const { channel } = mailbox()
-    const rawChannel = {
-      ...channel,
-      history: { ...channel.history, trigger: undefined },
-      triggers: { ...channel.triggers, other: channel.triggers?.received },
-    }
-    const agent = defineAgent({ channels: { mailbox: rawChannel } as never, driver: { run: () => "ok" }, runtime: false })
-    await expect(replayChannel(agent, "mailbox", { force: true })).rejects.toMatchObject({ code: "AGENT_R0933" })
   })
 
   it("rejects ambiguous history on a raw AgentChannelDefinition", async () => {

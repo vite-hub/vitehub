@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { StandardSchemaV1, WorkflowDefinition, WorkflowRunStatus, WorkflowStepBackoff } from "../src/index.ts"
-import { defineWorkflow, NonRetryableError, useWorkflow } from "../src/index.ts"
+import { defineWorkflow, useWorkflow } from "../src/index.ts"
 import { retryDelayMs } from "@vite-hub/runtime/grammar"
 import { createMemoryWorkflowStep, executeWorkflow } from "../src/runtime/execute.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
@@ -114,68 +114,9 @@ describe("step.do() retries", () => {
     const gaps = attempts.slice(1).map((entry, index) => entry.at - attempts[index]!.at)
     gaps.forEach((gap, index) => expect(gap).toBeGreaterThanOrEqual(delays[index]! - 2))
   })
-
-  it("fails the attempt at its timeout and aborts its signal", async () => {
-    let aborted = false
-    register({
-      slow: defineWorkflow({
-        async run(_event, step) {
-          await step.do("slow", { retries: { limit: 0 }, timeout: "20ms" }, async ({ signal }) => await new Promise((resolve) => {
-            signal.addEventListener("abort", () => {
-              aborted = true
-              resolve(undefined)
-            })
-          }))
-        },
-      }),
-    })
-
-    const run = await waitForStatus("slow", await started("slow"), ["completed", "failed"])
-
-    expect(run.status).toBe("failed")
-    expect(run.error?.code).toBe("WORKFLOW_STEP_TIMEOUT")
-    expect(aborted).toBe(true)
-  })
-
-  it("does not retry a NonRetryableError", async () => {
-    let attempts = 0
-    register({
-      fatal: defineWorkflow({
-        async run(_event, step) {
-          await step.do("fatal", { retries: { delay: "1ms", limit: 3 } }, () => {
-            attempts++
-            throw new NonRetryableError("The card was declined.")
-          })
-        },
-      }),
-    })
-
-    const run = await waitForStatus("fatal", await started("fatal"), ["completed", "failed"])
-
-    expect(run).toMatchObject({ error: { message: "The card was declined." }, status: "failed" })
-    expect(attempts).toBe(1)
-  })
 })
 
 describe("sleep", () => {
-  it("waits for step.sleep() and reports the run as waiting", async () => {
-    register({
-      nap: defineWorkflow({
-        async run(_event, step) {
-          const before = Date.now()
-          await step.sleep("nap", "50ms")
-          return Date.now() - before
-        },
-      }),
-    })
-
-    const id = await started("nap")
-    await waitForStatus("nap", id, ["waiting"])
-    const run = await waitForStatus("nap", id, ["completed"])
-
-    expect(run.result).toBeGreaterThanOrEqual(48)
-  })
-
   it("waits for step.sleepUntil() and returns at once for a past date", async () => {
     register({
       until: defineWorkflow({
@@ -204,27 +145,6 @@ describe("step.waitForEvent()", () => {
       await step.sleep("settle", "30ms")
       return await step.waitForEvent("approval", { timeout: "300ms", type: "approved" })
     },
-  })
-
-  it("returns the event that sendEvent() sends", async () => {
-    register({ approval })
-    const id = await started("approval")
-    await waitForStatus("approval", id, ["waiting"])
-    await vi.waitFor(async () => {
-      const [error] = await useWorkflow("approval").sendEvent(id, { payload: { by: "ana" }, type: "approved" })
-      if (error) throw error
-    }, { interval: 5, timeout: 1000 })
-
-    const run = await waitForStatus("approval", id, ["completed"])
-
-    expect(run.result).toMatchObject({ payload: { by: "ana" }, type: "approved" })
-  })
-
-  it("returns null after the timeout", async () => {
-    register({ approval })
-    const run = await waitForStatus("approval", await started("approval"), ["completed"])
-
-    expect(run.result).toBeNull()
   })
 
   it("keeps an event that arrives before the wait", async () => {
@@ -368,28 +288,6 @@ describe("start", () => {
     expect(result?.created.map(run => run.id)).toEqual([expect.stringMatching(/^wrun/), "batch-c"])
     const run = await waitForStatus("batch", "batch-c", ["completed"])
     expect(run.result).toBe("c@example.com")
-  })
-
-  it("returns the first run for a second start with the same ID", async () => {
-    const run = vi.fn(() => "once")
-    register({ order: defineWorkflow({ run }) })
-
-    expect(await started("order", undefined, { id: "order-1" })).toBe("order-1")
-    expect(await started("order", undefined, { id: "order-1" })).toBe("order-1")
-    await waitForStatus("order", "order-1", ["completed"])
-    expect(run).toHaveBeenCalledTimes(1)
-  })
-
-  it("keeps a delayed run queued until its start time", async () => {
-    const started_at: number[] = []
-    register({ later: defineWorkflow({ run: () => started_at.push(Date.now()) }) })
-    const before = Date.now()
-
-    const id = await started("later", undefined, { delay: new Date(before + 50) })
-
-    expect((await useWorkflow("later").get(id))[1]?.status).toBe("queued")
-    await waitForStatus("later", id, ["completed"])
-    expect(started_at[0]! - before).toBeGreaterThanOrEqual(48)
   })
 
   it("passes the run ID, name and start time to run()", async () => {

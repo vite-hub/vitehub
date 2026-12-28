@@ -1,17 +1,14 @@
 import { describe, expect, it } from "vitest"
 
-import { runCodemod } from "../../src/index.ts"
 import { planRenames } from "../../src/primitives/index.ts"
 
 import { renames } from "@vite-hub/internal/renames"
 
-import { scratchApps } from "./helpers.ts"
-
-const createApp = scratchApps("browser")
+import { runPrimitives } from "./helpers.ts"
 
 describe("primitives: browser", () => {
   it("reports the Browser table", async () => {
-    const cwd = await createApp({
+    const run = await runPrimitives({
       "server/browsers/page.ts": [
         "import { defineBrowser, runBrowserAction } from \"vite-hub/browser\"",
         "export default defineBrowser({ handler: async (input, { browser }) => browser.run(\"pdf\", input) })",
@@ -23,7 +20,6 @@ describe("primitives: browser", () => {
       "server/api/run.ts": "import { runBrowser, runBrowserContent } from \"vite-hub/browser\"\nexport const a = () => runBrowser(\"page\", {})\nexport const b = () => runBrowserContent(\"https://example.com\")\n",
       "server/api/unrelated.ts": "import { useBrowser } from \"vite-hub/browser\"\nexport const go = (browser: { run(): void }) => browser.run()\nexport const shot = () => useBrowser().pdf(\"https://example.com\")\n",
     })
-    const run = await runCodemod("primitives", { cwd, dryRun: true })
     const messages = run.result.followUps.map(followUp => followUp.message).join("\n")
     expect(messages).toContain("`runBrowserAction` no longer exists in `vite-hub/browser`")
     expect(messages).toContain("useBrowser(name).run(input)")

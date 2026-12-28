@@ -1,15 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { deferred } from "./fixtures/deferred.ts";
-import { createForgeQuota, createProviderQuota, providerBlockedKey, providerStrikesKey, type QuotaStore } from "../src/babysitter/provider-quota.ts";
-
-function store(): QuotaStore & { values: Map<string, unknown> } {
-  const values = new Map<string, unknown>();
-  return {
-    values,
-    async metaNumber(key) { const value = values.get(key); return typeof value === "number" ? value : undefined; },
-    async setMeta(key, value) { values.set(key, value); },
-  };
-}
+import { createForgeQuota, createProviderQuota, providerBlockedKey, providerStrikesKey } from "../src/babysitter/provider-quota.ts";
+import { memoryMetaStore as store } from "./support/inbox.ts";
 
 describe("Babysitter provider quota", () => {
   it("doubles each cooldown from the base up to one hour", async () => {

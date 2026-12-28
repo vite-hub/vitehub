@@ -1,23 +1,18 @@
 import { execFile } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
 
 import { moveSchema } from "../../codemods/src/nuxthub/database.ts"
+import { tempDir, testDir, writeProjectFile } from "./support/temp.ts"
 
 const execFileAsync = promisify(execFile)
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
 
 async function queryDefinition(env: Record<string, string>, connection?: { url: string }) {
-  const cwd = await mkdtemp(join(import.meta.dirname, ".ignored-url-variable-"))
-  tempDirs.push(cwd)
+  const cwd = await tempDir(".ignored-url-variable-", testDir)
   const { stderr } = await execFileAsync(process.execPath, ["--input-type=module", "--eval", [
     "import { defineRelations, sql } from 'drizzle-orm'",
     `import { createDefinitionRuntime } from ${JSON.stringify(new URL("../src/runtime/definition-local.ts", import.meta.url).href)}`,
@@ -38,8 +33,7 @@ it.each(["TURSO_DATABASE_URL", "LIBSQL_URL", "DATABASE_URL"])("warns once when %
 })
 
 it("does not warn when the Definition sets a connection or the variable holds a Postgres URL", async () => {
-  const dir = await mkdtemp(join(import.meta.dirname, ".ignored-url-variable-"))
-  tempDirs.push(dir)
+  const dir = await tempDir(".ignored-url-variable-", testDir)
   const explicit = await queryDefinition({ TURSO_DATABASE_URL: "libsql://example.invalid" }, { url: `file:${join(dir, "app.db")}` })
   const postgres = await queryDefinition({ DATABASE_URL: "postgres://user@localhost/app" })
 
@@ -48,19 +42,16 @@ it("does not warn when the Definition sets a connection or the variable holds a 
 })
 
 it("queries local SQLite after migrating empty Turso placeholders", async () => {
-  const cwd = await mkdtemp(join(import.meta.dirname, ".ignored-url-variable-"))
-  tempDirs.push(cwd)
-  await mkdir(join(cwd, "server/db"), { recursive: true })
-  await writeFile(join(cwd, "server/db/schema.ts"), "export {}\n")
+  const cwd = await tempDir(".ignored-url-variable-", testDir)
+  await writeProjectFile(join(cwd, "server/db/schema.ts"), "export {}\n")
   await writeFile(join(cwd, ".env"), "TURSO_DATABASE_URL=\nTURSO_AUTH_TOKEN=\n")
   const migration = await moveSchema(cwd, "sqlite")
   for (const edit of migration.edits) {
     if (edit.after == null) continue
-    await mkdir(join(cwd, edit.path, ".."), { recursive: true })
     const code = edit.path.endsWith("/index.ts")
       ? edit.after.replace('"vite-hub/database"', JSON.stringify(new URL("../src/definition.ts", import.meta.url).href)).replace('"./schema"', '"./schema.ts"')
       : edit.after
-    await writeFile(join(cwd, edit.path), code)
+    await writeProjectFile(join(cwd, edit.path), code)
   }
   const env = { ...process.env }
   delete env.TURSO_DATABASE_URL

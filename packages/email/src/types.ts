@@ -55,7 +55,7 @@ export interface EmailEnvelope {
 }
 
 /**
- * A message that ViteHub Email sends. `tags`, `metadata`, and `delay` are sent only by the Resend driver.
+ * A message that ViteHub Email sends. The Resend and PostHog drivers send `tags` and `delay`, and only the Resend driver sends `metadata`.
  * `idempotencyKey` works on every driver when the app has a Database. Read `email.capabilities` to see what the driver
  * accepts.
  */
@@ -168,6 +168,7 @@ export interface EmailDriver {
   /** What the driver can do. A driver without it is treated as one that supports every option. */
   readonly capabilities?: EmailCapabilities
   initialize?: () => MaybePromise<void>
+  close?: () => MaybePromise<void>
   send: (message: EmailMessage, context: EmailDriverContext) => MaybePromise<EmailDriverResult>
   /** Maximum number of messages per `sendBatch()` call. Set a positive integer or omit it for one batch. */
   readonly batchSize?: number

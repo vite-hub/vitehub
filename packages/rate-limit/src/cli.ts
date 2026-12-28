@@ -150,22 +150,13 @@ const resetSchema = v.variant("status", [v.object({ ...targetFields, scope: scop
 const manifestSchema = v.object({ rateLimits: v.array(v.object({ name: v.string() })) })
 
 function readDeclaredRateLimitIds(rootDir: string): string[] | undefined {
-  let source: string
   try {
-    source = readFileSync(resolve(rootDir, ".vitehub/rate-limit/manifest.json"), "utf8")
+    const parsed = v.safeParse(manifestSchema, JSON.parse(readFileSync(resolve(rootDir, ".vitehub/rate-limit/manifest.json"), "utf8")))
+    return parsed.success ? parsed.output.rateLimits.map(entry => entry.name) : undefined
   }
   catch {
     return undefined
   }
-  let value: unknown
-  try {
-    value = JSON.parse(source)
-  }
-  catch {
-    return undefined
-  }
-  const parsed = v.safeParse(manifestSchema, value)
-  return parsed.success ? parsed.output.rateLimits.map(entry => entry.name) : undefined
 }
 
 function undeclaredNotice(name: string, declared: string[]): string {

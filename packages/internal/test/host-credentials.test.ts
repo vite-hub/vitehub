@@ -1,13 +1,13 @@
 import { execFileSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 
 import { describeHostCredentials, resolveHostCredentials, runHostCli } from "../src/host-credentials.ts"
 import { resolveCloudflareProvisionConfig, resolveVercelProvisionConfig } from "../src/provision.ts"
+import { tempDirSync, writeFilesSync } from "./support/temp.ts"
 
 const fakeWrangler = fileURLToPath(new URL("./fixtures/wrangler/fake-wrangler.mjs", import.meta.url))
 
@@ -18,13 +18,9 @@ describe.skipIf(process.platform === "win32")("host credentials", () => {
   let log: string
 
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "vitehub-host-credentials-"))
+    dir = tempDirSync("vitehub-host-credentials-")
     log = join(dir, "wrangler.log")
     writeFileSync(log, "")
-  })
-
-  afterEach(() => {
-    rmSync(dir, { force: true, recursive: true })
   })
 
   function installFakeWrangler() {
@@ -35,10 +31,10 @@ describe.skipIf(process.platform === "win32")("host credentials", () => {
   }
 
   function installLocalWrangler() {
-    const pkg = join(dir, "node_modules", "wrangler")
-    mkdirSync(pkg, { recursive: true })
-    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "wrangler", bin: { wrangler: "cli.mjs" } }))
-    writeFileSync(join(pkg, "cli.mjs"), `import ${JSON.stringify(pathToFileURL(fakeWrangler).href)}\n`)
+    writeFilesSync(join(dir, "node_modules", "wrangler"), {
+      "package.json": JSON.stringify({ name: "wrangler", bin: { wrangler: "cli.mjs" } }),
+      "cli.mjs": `import ${JSON.stringify(pathToFileURL(fakeWrangler).href)}\n`,
+    })
   }
 
   function env(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
@@ -99,13 +95,13 @@ describe.skipIf(process.platform === "win32")("host credentials", () => {
   })
 
   it("uses a hoisted, symlinked project Wrangler", async () => {
-    const pkg = join(dir, "store", "wrangler")
+    const pkg = writeFilesSync(join(dir, "store", "wrangler"), {
+      "package.json": JSON.stringify({ name: "wrangler", bin: "cli.mjs" }),
+      "cli.mjs": `import ${JSON.stringify(pathToFileURL(fakeWrangler).href)}\n`,
+    })
     const app = join(dir, "packages", "app")
-    mkdirSync(pkg, { recursive: true })
     mkdirSync(app, { recursive: true })
     mkdirSync(join(dir, "node_modules"))
-    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "wrangler", bin: "cli.mjs" }))
-    writeFileSync(join(pkg, "cli.mjs"), `import ${JSON.stringify(pathToFileURL(fakeWrangler).href)}\n`)
     symlinkSync(pkg, join(dir, "node_modules", "wrangler"), "dir")
 
     const result = await resolveHostCredentials("cloudflare", { cwd: app, env: env() })
@@ -186,11 +182,11 @@ describe.skipIf(process.platform === "win32")("host credentials", () => {
   it("preserves an ancestor's Wrangler profile while ignoring project env and config", async () => {
     installFakeWrangler()
     const project = join(dir, "project")
-    const cwd = join(project, "nested")
-    mkdirSync(cwd, { recursive: true })
-    writeFileSync(join(cwd, ".env"), "CLOUDFLARE_API_TOKEN=project-token\n")
-    writeFileSync(join(cwd, ".env.local"), "CLOUDFLARE_API_TOKEN=project-token\n")
-    writeFileSync(join(cwd, "wrangler.json"), "invalid project config")
+    const cwd = writeFilesSync(join(project, "nested"), {
+      ".env": "CLOUDFLARE_API_TOKEN=project-token\n",
+      ".env.local": "CLOUDFLARE_API_TOKEN=project-token\n",
+      "wrangler.json": "invalid project config",
+    })
 
     const result = await resolveHostCredentials("cloudflare", {
       cwd,

@@ -1,27 +1,17 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { createClient } from "@libsql/client";
-import { drizzle } from "drizzle-orm/libsql";
+import { describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { SQLiteDialect } from "drizzle-orm/sqlite-core";
 import type { SQL } from "drizzle-orm";
 import { createDatabaseEnvStore } from "../src/database.ts";
 import type { EnvDatabase } from "../src/database.ts";
 import { importSealKey, sealKeyId, sealWithKey } from "../src/seal.ts";
+import { openTestDb } from "./support/database.ts";
 
 const keyA = new Uint8Array(32).fill(1);
 const keyB = new Uint8Array(32).fill(2);
 const keyC = new Uint8Array(32).fill(3);
 const dialect = new SQLiteDialect();
-const cleanup: Array<() => void> = [];
-afterEach(() => {
-  for (const close of cleanup.splice(0)) close();
-});
-
-function database() {
-  const client = createClient({ url: ":memory:" });
-  cleanup.push(() => client.close());
-  return drizzle({ client });
-}
+const database = () => openTestDb().db;
 
 async function payload(db: ReturnType<typeof database>, key: string): Promise<string> {
   const [row] = (await db.all(sql`SELECT payload FROM vitehub_env_secrets WHERE key = ${key}`)) as Array<{ payload: string }>;
@@ -123,5 +113,58 @@ describe("database Env store keyring", () => {
     expect(() => createDatabaseEnvStore({ db: database(), encryptionKeys: [keyA, new Uint8Array(16)] })).toThrow(
       expect.objectContaining({ code: "ENV_BRIDGE_INVALID" }),
     );
+  });
+
+  it("batches optimistic UPDATE statements during rotate() and skips concurrently modified rows", async () => {
+    const db = database();
+    const withA = createDatabaseEnvStore({ db, encryptionKeys: [keyA] });
+    const revisions = new Map<string, string>();
+    for (let i = 0; i < 65; i++) {
+      const key = `K_${String(i).padStart(3, "0")}`;
+      const res = await withA.secrets.replace({ key, value: `secret-${i}`, expectedRevision: null });
+      revisions.set(key, res.revision);
+    }
+
+    let batchCalls = 0;
+    let racePending = false;
+    const rawTargets = new WeakMap<object, unknown>();
+    const rawBatch = (db as unknown as { batch: (items: unknown[]) => Promise<unknown[]> }).batch.bind(db);
+    const wrapLazy = <T extends PromiseLike<unknown>>(stmt: T): T => {
+      const proxy = new Proxy(stmt as object, {
+        get(target, prop, receiver) {
+          const value: unknown = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }) as T;
+      rawTargets.set(proxy as object, stmt);
+      return proxy;
+    };
+    const metered = {
+      all: (q: SQL) => wrapLazy(db.all(q)),
+      run: (q: SQL) => wrapLazy(db.run(q)),
+      async batch(items: unknown[]) {
+        batchCalls++;
+        if (racePending) {
+          racePending = false;
+          await createDatabaseEnvStore({ db, encryptionKeys: [keyB, keyA] }).secrets.replace({
+            key: "K_010",
+            value: "concurrently-updated",
+            expectedRevision: revisions.get("K_010")!,
+          });
+        }
+        return await rawBatch(items.map((item) => (item && typeof item === "object" ? (rawTargets.get(item) ?? item) : item)));
+      },
+    };
+
+    const withBA = createDatabaseEnvStore({ db: metered, encryptionKeys: [keyB, keyA] });
+    await withBA.secrets.inspect("K_000");
+    racePending = true;
+    batchCalls = 0;
+    expect(await withBA.rotate()).toEqual({ rotated: 64, skipped: 1 });
+    expect(batchCalls).toBe(2);
+
+    const withB = createDatabaseEnvStore({ db, encryptionKeys: [keyB] });
+    expect((await withB.secrets.read("K_010"))?.value).toBe("concurrently-updated");
+    expect((await withB.secrets.read("K_064"))?.value).toBe("secret-64");
   });
 });

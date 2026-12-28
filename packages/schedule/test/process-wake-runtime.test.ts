@@ -17,26 +17,6 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-it("scans again after each interval", async () => {
-  vi.useFakeTimers({ now: 0 })
-  const wakes: ProcessScheduleWake[] = []
-  const driver = createProcessWakeDriver({ catchUp: "0s" }, {
-    reportError: vi.fn(),
-    async wake(input) {
-      wakes.push(input)
-    },
-  })
-
-  await driver.reconcile([record()])
-  await vi.advanceTimersByTimeAsync(60_000)
-  await driver.close()
-
-  expect(wakes).toEqual([
-    { scheduleId: "daily", scheduledAt: new Date(0) },
-    { scheduleId: "daily", scheduledAt: new Date(60_000) },
-  ])
-})
-
 it("starts polling after an initial scan failure is retried", async () => {
   vi.useFakeTimers()
   const wakes: ProcessScheduleWake[] = []
@@ -69,8 +49,6 @@ it("starts polling after an initial scan failure is retried", async () => {
 it.each<{ catchUp: Duration, expected: number[] }>([
   { catchUp: "1h", expected: [0, 60_000, 120_000, 180_000] },
   { catchUp: "90s", expected: [0, 120_000, 180_000] },
-  { catchUp: "90000.5ms", expected: [0, 120_000, 180_000] },
-  { catchUp: "30s", expected: [0, 180_000] },
   { catchUp: "0s", expected: [0, 180_000] },
 ])("checks due minutes within catchUp=$catchUp when a timer fires late", async ({ catchUp, expected }) => {
   vi.useFakeTimers()

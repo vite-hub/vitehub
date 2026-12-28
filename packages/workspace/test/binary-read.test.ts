@@ -1,7 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { afterEach, describe, expect, it } from "vitest"
 import { createWritableWorkspaceFs } from "@vite-hub/shell/workspace"
 
@@ -11,18 +7,16 @@ import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.
 import { createWorkspace } from "../src/core/workspace.ts"
 import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createWorkspaceSourceResolutionFacade } from "../src/sources/resolution.ts"
+import { tempDir } from "./support/temp.ts"
 
-const roots: string[] = []
 
 afterEach(async () => {
   resetWorkspaceRegistry()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 describe.each(["memory", "local"] as const)("%s Store binary reads", (driver) => {
   it("returns bytes for a file written as text", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-binary-read-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-binary-read-")
     const workspace = createWorkspace(registerWorkspace("binary-read", defineWorkspace({
       store: driver === "local" ? { driver, root, locks: "process" } : { driver },
     })))

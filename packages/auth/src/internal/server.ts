@@ -21,7 +21,7 @@ import { withSessionMarker } from "../session-marker.ts"
 import { readSetCookies } from "../set-cookie.ts"
 import { eventClientAddress, setRequestClientAddress, withClientAddress } from "../client-address.ts"
 import { withEndpointRateLimits } from "../rate-limit-endpoints.ts"
-import { createAuthAccessRouteMatcher } from "../runtime/server.ts"
+import { createAuthAccessRouteMatcher, runMatchedAccessHandler, type AuthAccessRouteMatch } from "../runtime/server.ts"
 import { checkAbility } from "../ability-check.ts"
 import { runWithAuthEvent, setAuthOutcome, setAuthRequestIdentity, setAuthResponseOutcome } from "../request-log.ts"
 import { AbilityError } from "../ability-error.ts"
@@ -32,6 +32,7 @@ import {
   getAuthForDefinition,
   requestProvider,
   resolveDefaultDefinition,
+  resolveRequestAuthOptions,
 } from "../auth-instance.ts"
 
 import type { AbilityArgs, AbilityAuthorization, AbilityName } from "../abilities.ts"
@@ -46,9 +47,7 @@ import type {
   AuthAnonymousAuthorize,
   AuthAnonymousGuardedHandler,
   AuthAuthorization,
-  AuthBetterAuthRuntimeOptions,
   AuthDefinition,
-  AuthFor,
   AuthGuardedHandler,
   AuthRequest,
   AuthRequestInput,
@@ -143,7 +142,7 @@ export function handleAuthRequest(
 ): Promise<Response> {
   const request = unwrapAuthRequest(input)
   const address = eventClientAddress(event)
-  const resolved = resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })
+  const resolved = resolveRequestAuthOptions(definition, request, event)
   const auth = requestProvider(definition, resolved, request)
   return runWithAuthEvent(event, async () => {
     const response = await (handleSignInRoute(auth, resolved.options, request, address)
@@ -415,7 +414,12 @@ async function createSignInResponse(
   return new Response(null, { headers, status: 302 })
 }
 
-const sessionReads = new WeakMap<object, WeakMap<AuthDefinition, Promise<RequestSessionRead>>>()
+interface RequestSessionReads {
+  cached?: Promise<RequestSessionRead>
+  live?: Promise<RequestSessionRead>
+}
+
+const sessionReads = new WeakMap<object, WeakMap<AuthDefinition, RequestSessionReads>>()
 
 interface RequestSessionRead {
   refusal?: AuthenticationRefusal
@@ -437,18 +441,31 @@ function cachesSessions(options: Record<string, unknown>): boolean {
   return options.preset === undefined && isRecord(session) && isRecord(session.cookieCache) && session.cookieCache.enabled === true
 }
 
-async function readRequestSession(input: AuthRequestInput, definition: AuthDefinition, logSession = true) {
+async function readRequestSession(input: AuthRequestInput, definition: AuthDefinition, routeIndexes?: number[]) {
   const request = unwrapAuthRequest(input)
   const event = authRequestEvent(input)
-  const resolved = resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })
+  const resolved = resolveRequestAuthOptions(definition, request, event)
   const auth = requestProvider(definition, resolved, request)
   let reads = sessionReads.get(request)
   if (!reads) sessionReads.set(request, reads = new WeakMap())
-  let read = reads.get(definition)
-  if (!read) reads.set(definition, read = readSession(input, auth, request.headers))
+  let entry = reads.get(definition)
+  if (!entry) reads.set(definition, entry = {})
+  const routes = routeIndexes && accessConfiguration(resolved.options)?.routes
+  const hasRoleRoute = routeIndexes?.some((index) => {
+    const route = routes?.[index]
+    return typeof route === "object" && route !== null && route.role !== undefined
+  })
+  let read: Promise<RequestSessionRead>
+  if (hasRoleRoute && cachesSessions(resolved.options)) {
+    read = entry.live ??= readSession(input, auth, request.headers, { disableCookieCache: true })
+    entry.cached = read
+  }
+  else {
+    read = entry.cached ??= readSession(input, auth, request.headers)
+  }
   const result = await read
-  if (logSession) setSessionUser(input, result)
-  return { auth, event, options: resolved.options, request, read: result, ...result }
+  if (routeIndexes === undefined) setSessionUser(input, result)
+  return { auth, event, hasRoleRoute, options: resolved.options, request, read: result, ...result }
 }
 
 type CoreAuthorization = AuthAuthorization<unknown>
@@ -513,7 +530,7 @@ async function checkAuthRequest(
   signInURLs?: AuthSignInURLs,
   requiredRoleRouteIndexes: number[] = [],
 ): Promise<AuthCheck> {
-  const { auth, event, options, read, refusal: providerRefusal, request, session } = await readRequestSession(input, definition, routeIndexes === undefined)
+  const { auth, event, hasRoleRoute, options, read, refusal: providerRefusal, request, session } = await readRequestSession(input, definition, routeIndexes)
   if (providerRefusal) return reject(input, createProviderRefusalResponse(providerRefusal))
   const identity = await resolveIdentity?.(toRequest(request), input, Boolean(session))
   if (isRuntimeResponse(identity)) {
@@ -528,15 +545,9 @@ async function checkAuthRequest(
     const requiredAuthorizeRoutes = new Set(requiredAuthorizeRouteIndexes)
     const requiredRoleRoutes = new Set(requiredRoleRouteIndexes)
     const routes = authAccessRoutes(options, routeIndexes)
-    let selected = read
-    const checksSessionRole = !identity && routes.some(route => typeof route === "object" && route.role !== undefined)
-    if (checksSessionRole && cachesSessions(options)) {
-      selected = await readSession(input, auth, request.headers, { disableCookieCache: true })
-    }
-    setSessionUser(input, selected, checksSessionRole)
-    if (selected.refusal) return reject(input, createProviderRefusalResponse(selected.refusal))
-    if (!identity && !selected.session) return reject(input, createRefusalResponse("SIGNED_OUT"))
-    const authorization = checkedAuthorization(request, identity ? {} : selected.session!.session, identity ?? selected.session!.user)
+    const checksSessionRole = !identity && hasRoleRoute
+    setSessionUser(input, read, checksSessionRole)
+    const authorization = checkedAuthorization(request, identity ? {} : read.session!.session, identity ?? read.session!.user)
     for (const [index, route] of routes.entries()) {
       const authorize = typeof route === "object" && route !== null ? route.authorize : undefined
       const role = typeof route === "object" && route !== null ? route.role : undefined
@@ -551,6 +562,8 @@ async function checkAuthRequest(
     }
     return { authorization }
   }
+
+  if (hasRoleRoute) setSessionUser(input, read, true)
 
   if (!wantsHtml(request)) {
     return reject(input, createRefusalResponse("SIGNED_OUT"))
@@ -942,13 +955,15 @@ async function checkAuthAccessRequest(
   requiredAuthorizeRouteIndexes: number[],
   options: { redirectToSignIn?: boolean, requiredRoleRouteIndexes?: number[], reuse?: boolean, remember?: boolean, signIn?: AuthSignInURLs } = {},
 ): Promise<Response | undefined> {
-  const key = JSON.stringify([routeIndexes, requiredAuthorizeRouteIndexes, options.requiredRoleRouteIndexes ?? []])
+  const key = `${routeIndexes.join(",")}|${requiredAuthorizeRouteIndexes.join(",")}|${options.requiredRoleRouteIndexes?.join(",") ?? ""}`
   const request = unwrapAuthRequest(input)
   let definitions = reusableAccessChecks.get(request)
   let accepted = definitions?.get(definition)
   const reusable = accepted?.get(key)
   if (reusable === true || (options.reuse && reusable === false)) return
-  const { response } = await checkAuthRequest(input, definition, routeIndexes, requiredAuthorizeRouteIndexes, options.redirectToSignIn !== false, getAuthRuntimeState().accessIdentityResolvers?.get(new URL(request.url).pathname), options.signIn, options.requiredRoleRouteIndexes)
+  const resolvers = getAuthRuntimeState().accessIdentityResolvers
+  const resolveIdentity = resolvers?.size ? resolvers.get(new URL(request.url).pathname) : undefined
+  const { response } = await checkAuthRequest(input, definition, routeIndexes, requiredAuthorizeRouteIndexes, options.redirectToSignIn !== false, resolveIdentity, options.signIn, options.requiredRoleRouteIndexes)
   if (response) return sendSessionCookies(input, response)
   if (options.reuse || options.remember) {
     if (!definitions) reusableAccessChecks.set(request, definitions = new WeakMap())
@@ -963,20 +978,22 @@ export function createAuthAccessHandler(
   definition?: AuthDefinition,
   publicRoutes: readonly string[] = [],
 ): (input: AuthRequestInput) => Promise<Response | undefined> {
-  const match = createAuthAccessRouteMatcher(routes, publicRoutes)
-
-  return async (input) => {
-    const matched = match(input)
+  let match: ReturnType<typeof createAuthAccessRouteMatcher> | undefined
+  const runMatched = async (input: AuthRequestInput, matched: readonly AuthAccessRouteMatch[]) => {
     if (matched.length === 0) return
-
-    return await checkAuthAccessRequest(
-      input,
-      definition ?? resolveDefaultDefinition(),
-      matched.map(rule => rule.index),
-      matched.filter(rule => rule.authorize).map(rule => rule.index),
-      { remember: true, requiredRoleRouteIndexes: matched.filter(rule => rule.role).map(rule => rule.index) },
-    )
+    const routeIndexes: number[] = []
+    const authorizeIndexes: number[] = []
+    const roleIndexes: number[] = []
+    for (const rule of matched) {
+      routeIndexes.push(rule.index)
+      if (rule.authorize) authorizeIndexes.push(rule.index)
+      if (rule.role) roleIndexes.push(rule.index)
+    }
+    return await checkAuthAccessRequest(input, definition ?? resolveDefaultDefinition(), routeIndexes, authorizeIndexes, { remember: true, requiredRoleRouteIndexes: roleIndexes })
   }
+  const handler = (input: AuthRequestInput) => runMatched(input, (match ??= createAuthAccessRouteMatcher(routes, publicRoutes))(input))
+  Object.defineProperty(handler, runMatchedAccessHandler, { value: runMatched })
+  return handler
 }
 
 export async function requireAuthAccessRoutes(
@@ -1066,11 +1083,7 @@ export function aggregateAuthEvents(window: AuthEventWindow, definition?: AuthDe
  */
 export function getAuthConsoleForRequest(request: Request, event?: ViteHubContext, host?: AuthConsoleHostOptions): AuthConsole {
   const definition = resolveDefaultDefinition()
-  const resolved = resolveAuthOptions(definition, {
-    request,
-    event,
-    env: envResolverFor(definition),
-  });
+  const resolved = resolveRequestAuthOptions(definition, request, event);
   return createAuthConsole(
     requestProvider(definition, resolved, request),
     resolved.options.console as AuthConsoleOptions | undefined,

@@ -5,9 +5,10 @@ import { fileURLToPath } from "node:url"
 
 import { Miniflare } from "miniflare"
 import { build } from "vite"
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { seal, unseal } from "../src/index.ts"
+import { stubEnv } from "./support/env.ts"
 
 const root = "workers-seal-root-secret-at-least-32-characters"
 async function bundleWorker(): Promise<string> {
@@ -75,7 +76,7 @@ describe("seal across Node and Workers", () => {
   }
 
   it("opens on Workers what Node sealed, and the other way round", async () => {
-    vi.stubEnv("VITEHUB_SECRET", root)
+    stubEnv("VITEHUB_SECRET", root)
     const value = { userId: "u_1", note: "Café 🌍" }
 
     const fromNode = await seal("app:upload", value, { ttl: "1m" })
@@ -85,6 +86,5 @@ describe("seal across Node and Workers", () => {
     expect(await unseal("app:upload", fromWorkers!)).toEqual([undefined, value])
 
     expect(await call({ action: "unseal", purpose: "app:choice", sealed: fromNode })).toEqual({ code: "ENV_SEAL_WRONG_PURPOSE" })
-    vi.unstubAllEnvs()
   }, 30_000)
 })

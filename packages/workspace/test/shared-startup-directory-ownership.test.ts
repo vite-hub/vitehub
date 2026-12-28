@@ -1,7 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { expect, it, vi } from "vitest"
 
 import { custom } from "../src/index.ts"
@@ -10,31 +6,25 @@ import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { materializeWorkspaceSources, reconcileRemovedStartupSources } from "../src/sources/materialization.ts"
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
+import { tempDir } from "./support/temp.ts"
 
 it.each(["memory", "volatile", "local"] as const)("preserves a retained empty startup mount until its last owner is removed (%s)", async (backend) => {
-  const root = backend === "local" ? await mkdtemp(join(tmpdir(), "vitehub-empty-shared-directory-")) : undefined
+  const root = backend === "local" ? await tempDir("vitehub-empty-shared-directory-") : undefined
   const store = root ? createLocalWorkspaceStore(root) : createMemoryWorkspaceStore()
   if (backend === "volatile") {
     store.getMeta = undefined
     store.setMeta = undefined
   }
   const source = () => custom({ files: [], materialize: "startup", mount: "shared/nested" })
-  try {
-    await materializeWorkspaceSources({ name: "first", sources: { docs: source() } }, store)
-    await materializeWorkspaceSources({ name: "second", sources: { docs: source() } }, store)
-    const cleanupStore = root ? createLocalWorkspaceStore(root) : store
-    await reconcileRemovedStartupSources("first", cleanupStore, [])
-    await expect(cleanupStore.stat("shared/nested")).resolves.toMatchObject({ type: "directory" })
-    await expect(cleanupStore.list("shared/nested")).resolves.toEqual([])
-    await reconcileRemovedStartupSources("second", cleanupStore, [])
-    await expect(cleanupStore.stat("shared/nested")).resolves.toBeUndefined()
-    await expect(cleanupStore.stat("shared")).resolves.toBeUndefined()
-  }
-  finally {
-    if (root) {
-      await rm(root, { recursive: true, force: true })
-    }
-  }
+  await materializeWorkspaceSources({ name: "first", sources: { docs: source() } }, store)
+  await materializeWorkspaceSources({ name: "second", sources: { docs: source() } }, store)
+  const cleanupStore = root ? createLocalWorkspaceStore(root) : store
+  await reconcileRemovedStartupSources("first", cleanupStore, [])
+  await expect(cleanupStore.stat("shared/nested")).resolves.toMatchObject({ type: "directory" })
+  await expect(cleanupStore.list("shared/nested")).resolves.toEqual([])
+  await reconcileRemovedStartupSources("second", cleanupStore, [])
+  await expect(cleanupStore.stat("shared/nested")).resolves.toBeUndefined()
+  await expect(cleanupStore.stat("shared")).resolves.toBeUndefined()
 })
 
 it.each([false, true])("cleans nested mount ancestors while preserving existing parents (%j)", async (existingParent) => {
@@ -129,25 +119,20 @@ it("preserves pre-existing shared directories after both Workspaces remove their
 })
 
 it("transfers shared directory ownership after reopening a persistent Store", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-shared-directory-"))
+  const root = await tempDir("vitehub-shared-directory-")
   const source = (name: string) => custom({
     files: [{ path: `nested/${name}.md`, content: name }],
     materialize: "startup",
     mount: "shared",
   })
-  try {
-    const firstStore = createLocalWorkspaceStore(root)
-    await materializeWorkspaceSources({ name: "first", sources: { docs: source("first") } }, firstStore)
-    await materializeWorkspaceSources({ name: "second", sources: { docs: source("second") } }, firstStore)
-    await reconcileRemovedStartupSources("first", createLocalWorkspaceStore(root), [])
-    await expect(createLocalWorkspaceStore(root).stat("shared/nested/second.md")).resolves.toMatchObject({ type: "file" })
-    const reopened = createLocalWorkspaceStore(root)
-    await reconcileRemovedStartupSources("second", reopened, [])
-    await expect(reopened.stat("shared")).resolves.toBeUndefined()
-  }
-  finally {
-    await rm(root, { recursive: true, force: true })
-  }
+  const firstStore = createLocalWorkspaceStore(root)
+  await materializeWorkspaceSources({ name: "first", sources: { docs: source("first") } }, firstStore)
+  await materializeWorkspaceSources({ name: "second", sources: { docs: source("second") } }, firstStore)
+  await reconcileRemovedStartupSources("first", createLocalWorkspaceStore(root), [])
+  await expect(createLocalWorkspaceStore(root).stat("shared/nested/second.md")).resolves.toMatchObject({ type: "file" })
+  const reopened = createLocalWorkspaceStore(root)
+  await reconcileRemovedStartupSources("second", reopened, [])
+  await expect(reopened.stat("shared")).resolves.toBeUndefined()
 })
 
 

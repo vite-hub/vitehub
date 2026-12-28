@@ -1,7 +1,6 @@
 import { ok } from "node:assert/strict"
 import { execFile } from "node:child_process"
-import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { lstat, mkdir, readFile, readdir, readlink, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { join, posix } from "node:path"
 import { promisify } from "node:util"
 import { unknownExecutionAuthority } from "@vite-hub/runtime"
@@ -15,20 +14,15 @@ import { readWorkspaceFileOwner } from "../src/sources/file-ownership.ts"
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
 
 import type { WorkspaceSessionHost, WorkspaceSessionHostFileEntry } from "../src/core/types.ts"
+import { tempDir } from "./support/temp.ts"
 
 const execFileAsync = promisify(execFile)
-const roots: string[] = []
 
 afterEach(async () => {
   vi.restoreAllMocks()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
-async function tempRoot() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-batch-writes-"))
-  roots.push(root)
-  return root
-}
+const tempRoot = () => tempDir("vitehub-batch-writes-")
 
 function sourceFiles(count: number) {
   return Array.from({ length: count }, (_, index) => ({ content: `file ${index}\n`, path: `dir${index % 4}/file-${index}.md` }))

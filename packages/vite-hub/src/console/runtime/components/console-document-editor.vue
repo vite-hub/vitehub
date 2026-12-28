@@ -77,7 +77,7 @@ import type { RouteLocationRaw } from "vue-router";
 import type { ConsoleDocument, ConsoleDocumentCollection, ConsoleDocumentLink, ConsoleDocumentPublished, ConsoleDocumentPublishExpectation, ConsoleDocumentRevision, ConsoleDocumentSchedule, ConsoleDocumentsClient, ConsoleDocumentState, ConsoleDocumentTranslationState, ConsoleRawDocument } from "../client/documents";
 import type { ConsoleDocumentSetup } from "../definitions";
 import type { ConsoleLivePerson, ConsoleLiveReset } from "../client/live";
-import type { ConsoleLocalVersion, ConsolePreviewView, ConsolePreviewViewport } from "../client/preview";
+import type { ConsoleBlockTarget, ConsoleLocalVersion, ConsolePreviewView, ConsolePreviewViewport } from "../client/preview";
 import ConsoleConfirm from "./console-confirm.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleField from "./console-field.vue";
@@ -338,7 +338,7 @@ if (live) {
   watch(live.document, () => liveEpoch.value++);
   watch(() => live.fields.value, (fields) => {
     if (!fields || !liveActive.value) return;
-    if (stableConsoleJSON(compact(fields)) === stableConsoleJSON(compact(draft.value.data))) return;
+    if (stableConsoleJSON(compact(fields)) === draftDataKey.value) return;
     draft.value = { ...draft.value, data: clone(fields) };
   });
   watch(() => live.saveStatus.value?.savedAt?.toISOString(), (at, before) => {
@@ -437,21 +437,26 @@ const folderIndex = ref(0);
 const folderPrefix = computed(() => folders.value[folderIndex.value]?.prefix ?? "");
 const id = computed(() => (creating.value ? (newId.value.trim() ? `${folderPrefix.value}${newId.value.trim()}` : "") : props.documentId!));
 const savedVersion = computed<Version>(() => (base.value ? { body: base.value.body, data: base.value.data } : untranslated.value ?? { body: "", data: consoleSchemaDefaults(props.collection.schema) }));
+const draftDataKey = computed(() => stableConsoleJSON(compact(draft.value.data)));
+const baseDataKey = computed(() => (base.value ? stableConsoleJSON(compact(base.value.data)) : undefined));
+const untranslatedDataKey = computed(() => (untranslated.value ? stableConsoleJSON(compact(untranslated.value.data)) : undefined));
+const savedDataKey = computed(() => (base.value ? baseDataKey.value! : untranslated.value ? untranslatedDataKey.value! : stableConsoleJSON(compact(savedVersion.value.data))));
+const localStartDataKey = computed(() => (localStart.value ? stableConsoleJSON(compact(localStart.value.data)) : undefined));
+const dataDirty = computed(() => Boolean(base.value) && draftDataKey.value !== baseDataKey.value);
 const dirty = computed(() => {
   if (liveRoom.value || local.value) return false;
-  if (creating.value) return Boolean(newId.value.trim()) || stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(compact(savedVersion.value.data)) || Boolean(draft.value.body.trim());
-  if (!base.value && untranslated.value) return draft.value.body.trimEnd() !== untranslated.value.body.trimEnd() || stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(compact(untranslated.value.data));
-  if (!base.value) return single.value && state.value !== "deleted" && stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(compact(savedVersion.value.data));
+  if (creating.value) return Boolean(newId.value.trim()) || draftDataKey.value !== savedDataKey.value || Boolean(draft.value.body.trim());
+  if (!base.value && untranslated.value) return draft.value.body.trimEnd() !== untranslated.value.body.trimEnd() || draftDataKey.value !== untranslatedDataKey.value;
+  if (!base.value) return single.value && state.value !== "deleted" && draftDataKey.value !== savedDataKey.value;
   return draft.value.body.trimEnd() !== base.value.body.trimEnd() || dataDirty.value;
 });
 const sharedGone = computed(() => local.value && !loading.value && !base.value && !loadError.value);
 const localChanged = computed(() => {
   const start = localStart.value;
   if (!local.value || !start) return false;
-  return draft.value.body.trimEnd() !== start.body.trimEnd() || stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(compact(start.data));
+  return draft.value.body.trimEnd() !== start.body.trimEnd() || draftDataKey.value !== localStartDataKey.value;
 });
 const sharedMoved = computed(() => local.value && !loading.value && Boolean(base.value) && base.value!.digest !== localBase.value);
-const dataDirty = computed(() => Boolean(base.value) && stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(compact(base.value!.data)));
 const deleted = computed(() => !creating.value && !loading.value && !base.value && !local.value && state.value === "deleted");
 const missing = computed(() => !single.value && !creating.value && !loading.value && !base.value && !untranslated.value && !local.value && !loadError.value && state.value !== "deleted");
 watch(() => dirty.value || localChanged.value || sharedGone.value, value => {
@@ -1758,12 +1763,12 @@ const previewView = ref<ConsolePreviewView>("draft");
 const previewViewport = ref<ConsolePreviewViewport>("desktop");
 const previewReloads = ref(0);
 const previewHighlight = ref<string>();
-const previewBlock = shallowRef<string[]>();
-function showInLive(text: string[]): void {
+const previewBlock = shallowRef<ConsoleBlockTarget>();
+function showInLive(target: ConsoleBlockTarget): void {
   userClosedPanel.value = false;
   previewView.value = "draft";
   workbench.value?.openSurface("browser");
-  previewBlock.value = text;
+  previewBlock.value = target;
 }
 const liveBody = ref<string>();
 let liveBodyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1933,7 +1938,7 @@ const menuItems = computed(() => [[
 
 <template>
   <!-- On phones, keep a compact top bar for section navigation. Desktop opens straight into the document header. -->
-  <ConsolePageHeader class="sm:hidden" :title="title" :back="back" :trail="[]" />
+  <ConsolePageHeader class="sm:hidden" :data-export-omit="!single && titleField ? true : undefined" :title="title" :back="back" :trail="[]" />
 
   <p class="sr-only" role="status">{{ loading ? 'Loading document…' : '' }}</p>
   <ConsoleLoading v-if="loading" label="Loading document…" />
@@ -2094,7 +2099,7 @@ const menuItems = computed(() => [[
           </template>
 
           <template #title>
-            <h1 v-if="single || mode === 'source'" data-slot="document-header-title">{{ single ? collection.label : title }}</h1>
+            <h1 v-if="single || mode === 'source'" data-slot="document-header-title" :data-export-omit="!single && titleField ? true : undefined">{{ single ? collection.label : title }}</h1>
             <div v-else-if="titleField">
               <label :for="`field-${titleField.name}`" class="sr-only">{{ titleField.label }}</label>
               <textarea
@@ -2214,7 +2219,7 @@ const menuItems = computed(() => [[
                 :aria-describedby="idError ? 'field-id-error' : 'field-id-hint'"
                 @update:model-value="idEdited = true"
               />
-              <p id="field-id-hint" class="px-2.5 pt-0.5 pb-1.5 text-xs wrap-anywhere text-dimmed">{{ `${folders[folderIndex]?.folder ?? ''}${newId || 'hello-world'}${fileExtension}` }}</p>
+              <p id="field-id-hint" data-export-omit class="px-2.5 pt-0.5 pb-1.5 text-xs wrap-anywhere text-dimmed">{{ `${folders[folderIndex]?.folder ?? ''}${newId || 'hello-world'}${fileExtension}` }}</p>
             </ConsolePropertyRow>
 
             <ConsoleSchemaForm
@@ -2326,7 +2331,7 @@ const menuItems = computed(() => [[
                 <ConsoleTabs v-model="pageTab" segmented :items="[{ value: 'content', label: 'Content' }, { value: 'seo', label: 'SEO' }]" aria-label="Page editor" class="mb-5 w-fit" />
                 <section v-if="pageTab === 'seo'" class="vitehub-document-seo" aria-label="Page SEO">
                   <p class="mb-4 text-sm text-muted">Leave a field empty to use the page default.</p>
-                  <ConsoleSeoPanel v-bind="seoPanel" embedded @update:model-value="updateSeo" />
+                  <ConsoleSeoPanel v-bind="seoPanel" data-export-omit embedded @update:model-value="updateSeo" />
                 </section>
               </template>
               <ConsoleSchemaForm
@@ -2398,6 +2403,7 @@ const menuItems = computed(() => [[
             <pre
               v-if="hasBody && mode === 'source' && liveActive"
               class="min-h-80 overflow-x-auto font-mono text-[13px] leading-6 whitespace-pre-wrap text-muted select-text"
+              :data-export-omit="sourceParts?.body == null ? true : undefined"
               aria-label="Markdown body as last saved, read-only"
             >{{ sourceParts?.body ?? draft.body }}</pre>
             <ConsoleTextarea
@@ -2453,16 +2459,18 @@ const menuItems = computed(() => [[
         embedded
         @close="onPanelOpenChange(false)"
         @select="onPreviewSelect"
+        @hover-block="bodyEditor?.markBlock($event)"
+        @focus-block="bodyEditor?.focusBlock($event)"
         @edit="onPreviewEdit"
       />
     </template>
 
     <template #surface-social>
-      <ConsoleSeoPanel v-if="seoPanel" v-bind="seoPanel" social />
+      <ConsoleSeoPanel v-if="seoPanel" v-bind="seoPanel" data-export-omit social />
     </template>
 
     <template #surface-outline>
-      <ConsoleDocumentOutline :outline="outline" @select="showOutlineEntry" />
+      <ConsoleDocumentOutline data-export-omit :outline="outline" @select="showOutlineEntry" />
     </template>
 
     <template #surface-history>

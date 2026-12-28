@@ -12,12 +12,24 @@ export interface TextDiff {
   typed: string;
 }
 
-/** Splits a change of label into the shared start, the old letters after it, and the new letters after it. */
-export function diffText(from: string, to: string): TextDiff {
-  const a = [...from];
-  const b = [...to];
+let graphemes: Intl.Segmenter | undefined;
+
+function splitLetters(text: string): string[] {
+  graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  return Array.from(graphemes.segment(text), part => part.segment);
+}
+
+function sharedStart(a: readonly string[], b: readonly string[]): number {
   let index = 0;
   while (index < a.length && index < b.length && a[index] === b[index]) index++;
+  return index;
+}
+
+/** Splits a change of label into the shared start, the old letters after it, and the new letters after it. */
+export function diffText(from: string, to: string): TextDiff {
+  const a = splitLetters(from);
+  const b = splitLetters(to);
+  const index = sharedStart(a, b);
   return { kept: a.slice(0, index).join(""), gone: a.slice(index).join(""), typed: b.slice(index).join("") };
 }
 
@@ -133,7 +145,7 @@ export function morph(element: HTMLElement, text: string, from: string | undefin
       const running = morphs.get(element);
       if (running) finishIfIdle(element, running);
     });
-    const letters = [...before].map((char): Letter => ({ node: letterNode(char), char, shown: 1, waiting: false }));
+    const letters = splitLetters(before).map((char): Letter => ({ node: letterNode(char), char, shown: 1, waiting: false }));
     frame.holder.append(...letters.map(letter => letter.node));
     frame.width.set(frame.natural());
     current = { frame, text: before, letters, leaving: new Set(), timers: new Set() };
@@ -149,7 +161,7 @@ export function morph(element: HTMLElement, text: string, from: string | undefin
 
   if (reducedMotion) {
     leaveLetters(state, state.letters, true);
-    state.letters = [...text].map((char): Letter => {
+    state.letters = splitLetters(text).map((char): Letter => {
       const letter: Letter = { node: letterNode(char), char, shown: 0, waiting: false };
       paint(letter, 0, true);
       state.frame.holder.append(letter.node);
@@ -160,13 +172,12 @@ export function morph(element: HTMLElement, text: string, from: string | undefin
     return;
   }
 
-  const shownText = state.letters.map(letter => letter.char).join("");
-  const diff = diffText(shownText, text);
-  const keptCount = [...diff.kept].length;
+  const next = splitLetters(text);
+  const keptCount = sharedStart(state.letters.map(letter => letter.char), next);
   const kept = state.letters.slice(0, keptCount);
   leaveLetters(state, state.letters.slice(keptCount), false);
 
-  const typing = [...kept.filter(letter => letter.waiting), ...[...diff.typed].map((char): Letter => {
+  const typing = [...kept.filter(letter => letter.waiting), ...next.slice(keptCount).map((char): Letter => {
     const letter: Letter = { node: letterNode(char), char, shown: 0, waiting: true };
     paint(letter, 0, false);
     state.frame.holder.append(letter.node);

@@ -1,4 +1,4 @@
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 
 const maxTablePrefixLength = 25
 export const defaultAgentJournalPostgresPrefix = "vitehub_default_agent_"

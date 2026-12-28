@@ -236,6 +236,10 @@ export interface AgentCapabilityRuntimeContext<
     provide: (value: unknown | AgentOutputExtensionProvider) => void
     render: (renderer: AgentOutputRenderer) => void
   }
+  instructions: {
+    /** Add text to the Agent instructions, for every Driver. */
+    add: (text: string) => void
+  }
   providerTools: {
     add: (tool: AgentProviderToolContribution) => void
   }

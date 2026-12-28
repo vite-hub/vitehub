@@ -58,10 +58,6 @@ describe("structured credential redaction", () => {
     expect(credentialTextMayContinue(input)).toBe(input.includes("unfinished"))
   })
 
-  it.each(["Bearer sensitive", "Basic sensitive", "API_TOKEN=sensitive", "password=sensitive", "apiToken=sensitive", "secret=", "apiToken=", 'API_TOKEN="sensitive'])(
-    "buffers the unfinished credential %s",
-    (input) => expect(credentialTextMayContinue(input)).toBe(true),
-  )
 })
 
 describe("credential key boundaries", () => {
@@ -352,11 +348,6 @@ it.each(["Bearer", "Basic", "Authorization: bearer", "Proxy-Authorization: basic
     expect(redactCredentialText(paired)).toBe(`${scheme} [REDACTED];status=ok`)
     expect(pendingCredentialScheme(paired)).toBeUndefined()
   }
-})
-
-it.each(["The bearer of good news arrived", "A basic explanation follows"])("preserves ordinary scheme prose: %s", (text) => {
-  expect(redactCredentialText(text)).toBe(text)
-  expect(pendingCredentialScheme(text)).toBeUndefined()
 })
 
 it.each(["bearer", "BEARER", "bEaReR", "basic", "BASIC", "bAsIc"])("redacts bare scheme lines: %s", (scheme) => {

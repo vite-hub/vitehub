@@ -1,26 +1,23 @@
-import { chmod, chown, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { chmod, chown, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
+import { tempDir } from "./support/temp.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>()
   return { ...actual, chown: vi.fn(actual.chown), stat: vi.fn(actual.stat) }
 })
 
-const roots: string[] = []
 
 afterEach(async () => {
   vi.resetAllMocks()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 async function createStore() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-file-mode-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-file-mode-")
   return { root, store: createLocalWorkspaceStore(root) }
 }
 

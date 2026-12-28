@@ -5,6 +5,7 @@ import {
   evaluateGitHubRequiredChecks,
   type GitHubRequiredCheckPolicy,
 } from "../src/github/required-checks.ts";
+import { deferred } from "./fixtures/deferred.ts";
 
 const branch = { name: "main", protected: true, protection: { enabled: true, required_status_checks: { enforcement_level: "everyone", contexts: ["CI"], checks: [{ context: "CI", app_id: 42 }] } } };
 const rules = (overrides: Partial<BranchRules> = {}, active: unknown[] = []): BranchRules => ({
@@ -16,6 +17,8 @@ const rules = (overrides: Partial<BranchRules> = {}, active: unknown[] = []): Br
 function reader(value: BranchRules = rules()) {
   return vi.fn(async (_repository: string, _branch: string) => structuredClone(value));
 }
+const readPolicy = (overrides?: Partial<BranchRules>, active?: unknown[]) =>
+  createGitHubRequiredCheckPolicyReader(reader(rules(overrides, active))).read("acme/app", "main");
 const policy: GitHubRequiredCheckPolicy = {
   repository: "acme/app",
   branch: "main",
@@ -54,20 +57,16 @@ describe("required check policy", () => {
     expect(read).toHaveBeenCalledWith("acme/app", "release/v1");
   });
   it("treats unreadable rules and required workflows as unknown", async () => {
-    expect((await createGitHubRequiredCheckPolicyReader(reader(rules({ requiredChecks: [] }))).read("acme/app", "main")).status).toBe("known");
-    expect(await createGitHubRequiredCheckPolicyReader(reader(rules({}, [{ type: "workflows", parameters: { workflows: [{ path: ".github/workflows/ci.yml" }] } }]))).read("acme/app", "main"))
+    expect((await readPolicy({ requiredChecks: [] })).status).toBe("known");
+    expect(await readPolicy({}, [{ type: "workflows", parameters: { workflows: [{ path: ".github/workflows/ci.yml" }] } }]))
       .toMatchObject({ status: "unknown", required: [], reason: "Required workflow rules cannot be reduced to check contexts" });
-    expect(await createGitHubRequiredCheckPolicyReader(reader(rules({}, [{ type: "workflows" }]))).read("acme/app", "main"))
-      .toMatchObject({ status: "unknown", required: [] });
-    expect(await createGitHubRequiredCheckPolicyReader(reader(rules({ requiredChecks: [{ name: "CI", appId: "-3" }] }))).read("acme/app", "main"))
-      .toMatchObject({ status: "unknown", required: [] });
-    expect(await createGitHubRequiredCheckPolicyReader(reader(rules({ requiredChecks: [{ name: "CI", appId: "" }] }))).read("acme/app", "main"))
-      .toMatchObject({ status: "unknown", required: [] });
+    expect(await readPolicy({}, [{ type: "workflows" }])).toMatchObject({ status: "unknown", required: [] });
+    expect(await readPolicy({ requiredChecks: [{ name: "CI", appId: "-3" }] })).toMatchObject({ status: "unknown", required: [] });
+    expect(await readPolicy({ requiredChecks: [{ name: "CI", appId: "" }] })).toMatchObject({ status: "unknown", required: [] });
     for (const name of ["", "   ", 42]) {
-      expect(await createGitHubRequiredCheckPolicyReader(reader(rules({ requiredChecks: [{ name } as never] }))).read("acme/app", "main"))
-        .toMatchObject({ status: "unknown", required: [] });
+      expect(await readPolicy({ requiredChecks: [{ name } as never] })).toMatchObject({ status: "unknown", required: [] });
     }
-    expect(await createGitHubRequiredCheckPolicyReader(reader(rules())).read("acme/app", "main")).toMatchObject({ classicSource: "protection-endpoint" });
+    expect(await readPolicy()).toMatchObject({ classicSource: "protection-endpoint" });
     const failing = reader();
     failing.mockRejectedValue(new Error("Active branch rules unavailable (HTTP 403)."));
     expect(await createGitHubRequiredCheckPolicyReader(failing).read("acme/app", "main"))
@@ -110,19 +109,14 @@ describe("required check policy", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
   it("does not repopulate the cache from an invalidated in-flight request", async () => {
-    let release!: (value: BranchRules) => void;
+    const pending = deferred<BranchRules>();
     const read = reader();
-    read.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          release = resolve;
-        }),
-    );
+    read.mockImplementationOnce(() => pending.promise);
     const cache = createGitHubRequiredCheckPolicyReader(read);
     const old = cache.read("acme/app", "main");
     cache.invalidate();
     await cache.read("acme/app", "main");
-    release(rules({ requiredChecks: [] }));
+    pending.resolve(rules({ requiredChecks: [] }));
     await old;
     expect((await cache.read("acme/app", "main")).required).toHaveLength(1);
   });
