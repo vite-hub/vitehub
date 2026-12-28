@@ -38,6 +38,7 @@ import {
   providerMessage,
   readResponse,
   rejectsCredential,
+  releaseOwnedLease,
   resolveValue,
   sealedValueSchema,
   splitScopes,
@@ -74,7 +75,6 @@ import type {
 
 const REFRESH_WINDOW_MS = 60_000
 const REFRESH_LEASE_MS = 60_000
-const RELEASE_ATTEMPTS = 3
 const REFRESH_WAIT_MS = 30_000
 const AUTHORIZATION_TTL_MS = 10 * 60_000
 const APPROVAL_EXECUTION_TTL_MS = 5 * 60_000
@@ -196,15 +196,6 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   const hostId = options.chatgptHostId ?? (async () => (await import("./internal/chatgpt-host.ts")).chatgptHostId((await getStore()).secrets))
   const now = options.now ?? Date.now
   const isoNow = (offsetMs = 0) => new Date(now() + offsetMs).toISOString()
-
-  async function releaseOwnedLease(leases: ConnectionStore["refreshLeases"], name: string, owner: string): Promise<void> {
-    for (let attempt = 0; attempt < RELEASE_ATTEMPTS; attempt++) {
-      try { return await leases.release(name, owner) }
-      catch {
-        // A settled operation retries, so one failed delete cannot leave a lease that later quarantines a healthy Connection.
-      }
-    }
-  }
   const blueskyContext = { now, request }
   const refreshing = new Map<string, Promise<StoredToken>>()
   const tokenMutations = new Map<string, Promise<void>>()

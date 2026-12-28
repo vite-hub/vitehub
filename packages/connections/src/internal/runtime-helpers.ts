@@ -8,6 +8,7 @@ import { isMcpEndpoint } from "../transport.ts"
 import { blueskyGrantSchema } from "./bluesky-session.ts"
 import { chatgptTokenMetadata } from "./chatgpt-flow.ts"
 
+import type { ConnectionStore } from "../store.ts"
 import type { ConnectionDefinition, ConnectionInstancesDefinition, ConnectionProvider, ConnectionValue } from "../types.ts"
 
 const STANDARD_FETCH_METHODS = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"])
@@ -162,6 +163,17 @@ export function isConnectionModule(value: unknown): value is ConnectionModule {
 
 const LEASE_BACKOFF_INITIAL_MS = 50
 const LEASE_BACKOFF_MAX_MS = 500
+
+const RELEASE_ATTEMPTS = 3
+
+export async function releaseOwnedLease(leases: ConnectionStore["refreshLeases"], name: string, owner: string): Promise<void> {
+  for (let attempt = 0; attempt < RELEASE_ATTEMPTS; attempt++) {
+    try { return await leases.release(name, owner) }
+    catch {
+      // A settled operation retries, so one failed delete cannot leave a lease that later quarantines a healthy Connection.
+    }
+  }
+}
 
 export function leaseBackoffMs(attempt: number, remainingMs: number): number {
   const base = Math.min(LEASE_BACKOFF_MAX_MS, LEASE_BACKOFF_INITIAL_MS * 2 ** Math.min(attempt, 4))
