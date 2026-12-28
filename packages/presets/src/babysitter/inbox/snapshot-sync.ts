@@ -378,7 +378,12 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
   for (const repository of repositories.map(r => r.toLowerCase())) {
     const [owner, name] = repository.split('/')
     if (!owner || !name) continue
-    byOwner.set(owner, [...byOwner.get(owner) ?? [], { repository, owner, name, open: new Map(), cursors: new Set(), after: null }])
+    let reads = byOwner.get(owner)
+    if (!reads) {
+      reads = []
+      byOwner.set(owner, reads)
+    }
+    reads.push({ repository, owner, name, open: new Map(), cursors: new Set(), after: null })
   }
   const solo = soloRepositories.get(inbox) ?? new Set<string>()
   soloRepositories.set(inbox, solo)
