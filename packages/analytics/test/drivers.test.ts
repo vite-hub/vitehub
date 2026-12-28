@@ -140,6 +140,25 @@ describe.each(Object.keys(drivers))("%s driver", (name) => {
     expect(values).toEqual([[{ value: 5 }], [{ value: 2 }], [{ value: 1 }], [{ value: 3 }]])
   })
 
+  it("keeps the whole visitor session when filtering by user", async () => {
+    const minute = 60_000
+    await target.driver.write([
+      event({ time: since, visitor: "a", user: "u1", path: "/" }),
+      event({ time: since + 20 * minute, visitor: "a", name: "click" }),
+      event({ time: since + 40 * minute, visitor: "a", user: "u1", path: "/" }),
+      event({ time: since + 70 * minute, visitor: "a", user: "u1", path: "/" }),
+      event({ time: since, visitor: "b", user: "u1", path: "/" }),
+      event({ time: since, visitor: "c", user: "u2", path: "/other" }),
+      event({ time: since, user: "u1", path: "/" }),
+    ])
+    const input = query({ metric: "sessions", event: "pageview", where: [["user", "u1"]], by: "path", every: "hour" })
+    const rows = await target.driver.query!(input)
+    expect(rows.toSorted((left, right) => String(left.time).localeCompare(String(right.time)))).toEqual([
+      { group: "/", time: new Date(since).toISOString(), value: 2 },
+      { group: "/", time: new Date(since + 60 * minute).toISOString(), value: 1 },
+    ])
+  })
+
   it("starts weeks on Monday in UTC", async () => {
     await target.driver.write([event({ time: Date.parse("2026-12-20T23:59:59Z") }), event({ time: Date.parse("2026-12-21T00:00:00Z") })])
     const rows = await target.driver.query!(query({ every: "week" }))

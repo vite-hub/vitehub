@@ -54,7 +54,7 @@ export const statusDeliverySchema: v.GenericSchema<unknown, StatusDelivery> = v.
   }),
 });
 
-export const statusAcknowledgementSchema: v.GenericSchema<unknown, { contentKey: string; generation?: number; runId: string; status: StatusDelivery["activity"]["status"] }> = v.object({ contentKey: v.string(), generation: v.optional(v.number()), runId: v.string(), status: v.picklist(["queued", "running", "failed", "completed", "waiting"]) });
+export const statusAcknowledgementSchema: v.GenericSchema<unknown, { contentKey: string; generation?: number; runId: string; status: StatusDelivery["activity"]["status"]; retryAt?: number }> = v.object({ contentKey: v.string(), generation: v.optional(v.number()), runId: v.string(), status: v.picklist(["queued", "running", "failed", "completed", "waiting"]), retryAt: v.optional(v.number()) });
 
 /** Project only the current head's scheduler decision and verified repair into the managed comment. */
 export function babysitterActivity(pending: StatusDelivery, snapshot: Snapshot): StatusDelivery["activity"] & { notice: NonNullable<AgentActivityUpdate["notice"]> } {
