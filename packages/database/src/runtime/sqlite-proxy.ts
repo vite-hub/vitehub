@@ -26,10 +26,17 @@ export type SqlRow = unknown[] | Record<string, unknown>
 /** `run` returns `[]`, `all` returns the rows, and `get` returns the first row or undefined. */
 export type SqlResult = SqlRow[] | SqlRow | undefined
 
-/** Builds a row of `rowMode` from the column names and values of one result row. */
-export function toSqlRow(columns: readonly string[], values: ArrayLike<unknown>, rowMode: SqlRowMode | undefined): SqlRow {
-  if (rowMode === "object") return Object.fromEntries(columns.map((column, index) => [column, values[index]]))
-  return Array.from({ length: columns.length }, (_, index) => values[index])
+/** Convert only the rows the caller reads. Each object starts with own properties for all names, including __proto__. */
+export function toSqlResult(columns: readonly string[], rows: ArrayLike<unknown>[], query: SqlQuery): SqlResult {
+  const shape = query.rowMode === "object" ? Object.fromEntries(columns.map(name => [name, undefined])) : undefined
+  function convert(values: ArrayLike<unknown>): SqlRow {
+    if (!shape) return Array.from({ length: columns.length }, (_, index) => values[index])
+    const row: Record<string, unknown> = { ...shape }
+    for (let i = 0; i < columns.length; i++) row[columns[i]!] = values[i]
+    return row
+  }
+  if (query.method === "get") return rows[0] && convert(rows[0])
+  return rows.map(convert)
 }
 
 /**
