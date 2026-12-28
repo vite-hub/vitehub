@@ -1,6 +1,7 @@
 import { setImmediate } from "node:timers/promises"
 
 import { describe, expect, it, vi } from "vitest"
+import { createExecutionBudget } from "@vite-hub/runtime/internal/execution-budget"
 import { InMemoryFs } from "just-bash"
 
 import {
@@ -281,6 +282,19 @@ describe("@vite-hub/shell just-bash runtime", () => {
     })
     expect(stdout.join("")).toBe("abcd")
     expect(stderr.join("")).toBe("1234")
+  })
+
+  it("charges the full UTF-8 output of both streams before truncation", async () => {
+    const budget = createExecutionBudget()
+    const runtime = useShell({
+      policy: { maxOutputLength: 1 },
+      driver: createTestDriver({
+        async exec() { return { ...stoppedProcessObservation("é"), stdout: "a😀", stderr: "\uD800" } },
+      }),
+    })
+
+    await expect(unwrap(runtime.exec("é", { budget }))).resolves.toMatchObject({ outputTruncated: true })
+    expect(budget.snapshot().usage).toMatchObject({ inputBytes: 2, outputBytes: 8 })
   })
 
   it.each([

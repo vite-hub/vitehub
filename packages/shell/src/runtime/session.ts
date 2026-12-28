@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer"
+
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import { analyzeShellCommand } from "../command/analyze.ts"
@@ -13,10 +15,8 @@ import type {
 } from "./types.ts"
 import { shellErrorDiagnostics } from "../error-diagnostics.ts"
 
-const textEncoder = new TextEncoder()
-
 export function utf8ByteLength(value: string): number {
-  return textEncoder.encode(value).byteLength
+  return Buffer.byteLength(value)
 }
 
 export function combineSignals(first: AbortSignal | undefined, second: AbortSignal | undefined): AbortSignal | undefined {
