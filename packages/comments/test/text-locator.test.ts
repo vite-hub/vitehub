@@ -194,6 +194,12 @@ describe("text locator", () => {
       expect(resolve("<p><em>very</em> <strong>very</strong> easy.</p>", anchor, { rendered })?.ambiguous).toBe(true)
     })
 
+    it.each([false, true])("ignores word fragments in duplicate runs (rendered %s)", (rendered) => {
+      const match = resolve("Put the button on the table.", { exact: "on", prefix: "", suffix: " the table." }, { rendered })
+      expect(match?.ambiguous).toBe(false)
+      expect(match?.range.startOffset).toBe(15)
+    })
+
     it.each([false, true])("reports duplicated words as ambiguous (rendered %s)", (rendered) => {
       for (const exact of ["very", "really"]) {
         for (const [prefix, suffix] of [["This is ", " easy."], ["This is ", "."], ["A ", " easy."], ["", " easy."], ["This is ", ""]] as const) {

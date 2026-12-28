@@ -72,6 +72,7 @@ export function createCommentText() {
     let best: QuoteMatch | undefined
     let count = 0
     let duplicate: QuoteMatch | undefined
+    const word = /^[\p{L}\p{N}]+$/u.test(anchor.exact)
     let repeatedEnd = -1
     const intact: QuoteMatch[] = []
     for (let at = text.indexOf(anchor.exact); at !== -1; at = text.indexOf(anchor.exact, at + 1)) {
@@ -80,13 +81,18 @@ export function createCommentText() {
       while (head < anchor.prefix.length && text[at - 1 - head] === anchor.prefix.at(-1 - head)) head++
       let tail = 0
       while (tail < anchor.suffix.length && text[at + anchor.exact.length + tail] === anchor.suffix[tail]) tail++
-      const repeated = repeatedEnd >= 0 && at >= repeatedEnd && !text.slice(repeatedEnd, at).trim()
-        && samePassage(index, folded?.ends[repeatedEnd - 1] ?? repeatedEnd, folded?.starts[at] ?? at)
+      const start = folded?.starts[at] ?? at
+      const end = folded?.ends[at + anchor.exact.length - 1] ?? at + anchor.exact.length
+      const insideLeft = word && /[\p{L}\p{N}]$/u.test(index.text.slice(Math.max(0, start - 2), start)) && samePassage(index, start, start)
+      const insideRight = word && /^[\p{L}\p{N}]/u.test(index.text.slice(end, end + 2)) && samePassage(index, end, end)
+      const standalone = !insideLeft && !insideRight
+      const repeated = standalone && repeatedEnd >= 0 && at >= repeatedEnd && !text.slice(repeatedEnd, at).trim()
+        && samePassage(index, folded?.ends[repeatedEnd - 1] ?? repeatedEnd, start)
       if (repeated && tail === anchor.suffix.length && (anchor.prefix || anchor.suffix)) {
         duplicate = { start: at, end: at + anchor.exact.length, score: anchor.prefix.length + tail - 0.5, ambiguous: true, context: "whole-side" }
       }
       if (repeated && !anchor.suffix && intact.at(-1)?.end === repeatedEnd) intact.pop()
-      repeatedEnd = repeated || head === anchor.prefix.length ? at + anchor.exact.length : -1
+      repeatedEnd = standalone && (repeated || head === anchor.prefix.length) ? at + anchor.exact.length : -1
       count++
       const score = head + tail
       if ((!anchor.prefix || !anchor.suffix) && score && score === anchor.prefix.length + anchor.suffix.length && !repeated) {
