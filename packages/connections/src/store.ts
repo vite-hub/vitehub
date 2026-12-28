@@ -392,12 +392,16 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
 
   async function toApproval(row: unknown): Promise<ConnectionApproval> {
     const stored = v.parse(approvalRow, row)
+    return approvalWithInput(stored, parseJson(await unseal(approvalData(stored, stored.created_at), stored.input)))
+  }
+
+  function approvalWithInput(stored: v.InferOutput<typeof approvalRow>, input: unknown): ConnectionApproval {
     return {
       action: stored.action,
       actor: stored.actor,
       createdAt: new Date(stored.created_at),
       id: stored.id,
-      input: parseJson(await unseal(approvalData(stored, stored.created_at), stored.input)),
+      input,
       name: stored.name,
       status: stored.status,
       ...(stored.decided_at ? { decidedAt: new Date(stored.decided_at) } : {}),
@@ -643,8 +647,14 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       },
       async take(state) {
         await initialize()
-        const row = (await db.all(sql`DELETE FROM ${authorizationTable} WHERE ${scope}state = ${state} RETURNING ${authorizationColumns}`))[0]
-        return row === undefined ? undefined : authorizationFromRow(row)
+        for (;;) {
+          const row = (await db.all(sql`SELECT ${authorizationColumns} FROM ${authorizationTable} WHERE ${scope}state = ${state}`))[0]
+          if (row === undefined) return undefined
+          const stored = v.parse(authorizationRow, row)
+          const authorization = await authorizationFromRow(stored)
+          const deleted = await db.all(sql`DELETE FROM ${authorizationTable} WHERE ${scope}state = ${state} AND verifier = ${stored.verifier} RETURNING state`)
+          if (deleted.length) return authorization
+        }
       },
     },
     approvals: {
@@ -701,8 +711,14 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       },
       async transition(id, from, to, patch = {}) {
         await initialize()
-        const row = (await db.all(sql`UPDATE ${approvalTable} SET status = ${to}, decided_at = COALESCE(${patch.decidedAt ?? null}, decided_at), decided_by = COALESCE(${patch.decidedBy ?? null}, decided_by), error = COALESCE(${patch.error ?? null}, error), execution_expires_at = COALESCE(${patch.executionExpiresAt ?? null}, execution_expires_at) WHERE ${scope}id = ${id} AND status = ${from} RETURNING ${approvalColumns}`))[0]
-        return row === undefined ? undefined : toApproval(row)
+        for (;;) {
+          const current = (await db.all(sql`SELECT ${approvalColumns} FROM ${approvalTable} WHERE ${scope}id = ${id} AND status = ${from}`))[0]
+          if (current === undefined) return undefined
+          const stored = v.parse(approvalRow, current)
+          const approval = await toApproval(stored)
+          const row = (await db.all(sql`UPDATE ${approvalTable} SET status = ${to}, decided_at = COALESCE(${patch.decidedAt ?? null}, decided_at), decided_by = COALESCE(${patch.decidedBy ?? null}, decided_by), error = COALESCE(${patch.error ?? null}, error), execution_expires_at = COALESCE(${patch.executionExpiresAt ?? null}, execution_expires_at) WHERE ${scope}id = ${id} AND status = ${from} AND input = ${stored.input} RETURNING ${approvalColumns}`))[0]
+          if (row !== undefined) return approvalWithInput(v.parse(approvalRow, row), approval.input)
+        }
       },
     },
   }

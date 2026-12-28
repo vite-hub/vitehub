@@ -28,3 +28,16 @@ it("reads pending approvals written before sealing", async () => {
   await client.execute({ sql: "UPDATE vitehub_connection_approvals SET input = ?", args: [JSON.stringify(approval.input)] })
   expect((await store.approvals.list({})).approvals).toEqual([approval])
 })
+
+it("keeps sign-ins and approvals pending when a worker lacks the sealing key", async () => {
+  const { db, store } = openSqliteStore()
+  const worker = createDatabaseConnectionStore({ db, encryptionKeys: [new Uint8Array(32).fill(8)] })
+  const approval = pendingApproval()
+  const authorization = { actor: "user:owner", expiresAt: Date.now() + 60_000, name: "mail", redirectUri: "https://app.example/callback", state: "pending", verifier: "pending-verifier" }
+  await store.approvals.create(approval)
+  await store.authorizations.put(authorization)
+  await expect(worker.approvals.transition(approval.id, "pending", "approved")).rejects.toThrow()
+  await expect(worker.authorizations.take(authorization.state)).rejects.toThrow()
+  expect(await store.approvals.transition(approval.id, "pending", "approved")).toEqual({ ...approval, status: "approved" })
+  expect(await store.authorizations.take(authorization.state)).toEqual(authorization)
+})
