@@ -31,6 +31,14 @@ export interface BabysitterRepositories {
   observe(event: string, payload: unknown): boolean;
 }
 
+export function mainRepairWatchFilter(source: BabysitterRepositories, repositories?: readonly string[]): (repository: string) => boolean {
+  const watched = repositories && new Set(repositories.map(repository => repository.toLowerCase()));
+  return (repository) => {
+    const name = repository.toLowerCase();
+    return (!watched || watched.has(name)) && hasRepository(source.known(), name);
+  };
+}
+
 function lowercaseNames(values: unknown): string[] {
   return Array.isArray(values) ? values.filter((value): value is string => hasRuntimeType(value, "string")).map(value => value.toLowerCase()) : [];
 }
