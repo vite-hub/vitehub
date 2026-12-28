@@ -58,8 +58,17 @@ export function createCommentText() {
     return value.replace(/\s/g, "").length >= minimumContext
   }
 
-  function findQuote(text: string, anchor: Quote, accepts?: (offset: number) => boolean): QuoteMatch | undefined {
+  function samePassage(index: TextIndex, end: number, start: number) {
+    const left = boundary(index, end, true)?.node
+    const right = boundary(index, start, false)?.node
+    if (left === right) return true
+    const blocks = "p,li,div,section,article,blockquote,pre,td,th,dt,dd,h1,h2,h3,h4,h5,h6"
+    return left?.parentElement?.closest(blocks) === right?.parentElement?.closest(blocks)
+  }
+
+  function findQuote(index: TextIndex, anchor: Quote, folded?: FoldedText, accepts?: (offset: number) => boolean): QuoteMatch | undefined {
     if (!anchor.exact) return
+    const text = folded?.text ?? index.text
     let best: QuoteMatch | undefined
     let count = 0
     let duplicate: QuoteMatch | undefined
@@ -72,6 +81,7 @@ export function createCommentText() {
       let tail = 0
       while (tail < anchor.suffix.length && text[at + anchor.exact.length + tail] === anchor.suffix[tail]) tail++
       const repeated = repeatedEnd >= 0 && at >= repeatedEnd && !text.slice(repeatedEnd, at).trim()
+        && samePassage(index, folded?.ends[repeatedEnd - 1] ?? repeatedEnd, folded?.starts[at] ?? at)
       if (repeated && tail === anchor.suffix.length && (anchor.prefix || anchor.suffix)) {
         duplicate = { start: at, end: at + anchor.exact.length, score: anchor.prefix.length + tail - 0.5, ambiguous: true, context: "whole-side" }
       }
@@ -133,6 +143,7 @@ export function createCommentText() {
       const window = text.slice(start + shortest, start + longest + suffix.length)
       for (let tail = window.indexOf(suffix); tail !== -1; tail = window.indexOf(suffix, tail + 1)) {
         const end = start + shortest + tail
+        if (end - start < exact.length && (text.startsWith(exact, start) || text.endsWith(exact, end))) continue
         const candidate = text.slice(start, end)
         const offset = candidate.indexOf(exact)
         if (offset < 0 && !similarQuote(exact, candidate)) continue
@@ -256,7 +267,7 @@ export function createCommentText() {
       return boundary(index, from, false)?.node.parentElement?.closest("math") ? undefined : index.text.slice(from, ends[position])
     }
     const quote = { exact, prefix: plain(anchor.prefix), suffix: plain(anchor.suffix) }
-    const match = edited ? editedQuote(text, quote) : findQuote(text, quote, (at) => {
+    const match = edited ? editedQuote(text, quote) : findQuote(index, quote, index.folded, (at) => {
       for (const [offset, original] of required) {
         const char = proseAt(at + offset)
         if (char && char !== original) return false
@@ -267,7 +278,7 @@ export function createCommentText() {
   }
 
   function matchIn(index: TextIndex, element: Element, anchor: Quote, rendered: boolean, edited: boolean) {
-    const match = rendered ? renderedMatch(index, anchor, edited) : edited ? editedQuote(index.text, anchor) : findQuote(index.text, anchor)
+    const match = rendered ? renderedMatch(index, anchor, edited) : edited ? editedQuote(index.text, anchor) : findQuote(index, anchor)
     if (!match) return
     const from = boundary(index, match.start, false)
     const to = boundary(index, match.end, true)

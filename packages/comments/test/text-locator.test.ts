@@ -185,6 +185,15 @@ describe("text locator", () => {
       expect(current.locate(document.body.firstElementChild, anchor, { rendered: true, fallback: document.body })).toBeUndefined()
     })
 
+    it.each([false, true])("limits duplicate runs to one paragraph (rendered %s)", (rendered) => {
+      const anchor = { exact: "very", prefix: "", suffix: " easy." }
+      document.body.innerHTML = "<p>very</p><p>very easy.</p>"
+      const match = current.locate(document.body.lastElementChild, anchor, { rendered, fallback: document.body })
+      expect(match?.ambiguous).toBe(false)
+      expect(match?.range.startContainer.parentElement).toBe(document.body.lastElementChild)
+      expect(resolve("<p><em>very</em> <strong>very</strong> easy.</p>", anchor, { rendered })?.ambiguous).toBe(true)
+    })
+
     it.each([false, true])("reports duplicated words as ambiguous (rendered %s)", (rendered) => {
       for (const exact of ["very", "really"]) {
         for (const [prefix, suffix] of [["This is ", " easy."], ["This is ", "."], ["A ", " easy."], ["", " easy."], ["This is ", ""]] as const) {
@@ -299,6 +308,7 @@ describe("text locator", () => {
 
     it.each([false, true])("prefers an unchanged quote over a shorter edit at an internal suffix (rendered %s)", (rendered) => {
       const anchor = { exact: "red, orange, yellow, green, purple and blue", prefix: "Pick ", suffix: " and " }
+      expect(resolve(`Pick ${anchor.exact} or black`, anchor, { rendered })?.range.toString()).toBe(anchor.exact)
       const match = resolve(`Pick ${anchor.exact}! and black`, anchor, { rendered })
       expect(match?.ambiguous).toBe(false)
       expect(match?.range.toString()).toBe(anchor.exact)
