@@ -770,6 +770,12 @@
       "description": "A document page: the document header with its title, actions and properties, a switch between the visual editor and the Markdown source, and your editor below."
     },
     {
+      "name": "example-document-editor",
+      "type": "registry:block",
+      "title": "Document editor example",
+      "description": "Edit release notes and switch to Markdown source."
+    },
+    {
       "name": "example-markdown",
       "type": "registry:block",
       "title": "Markdown example",
@@ -860,6 +866,12 @@
       "description": "A chat screen: a list of sessions next to the open session and a prompt input."
     },
     {
+      "name": "example-chat-app",
+      "type": "registry:block",
+      "title": "Chat app example",
+      "description": "Switch sessions and send messages with simulated replies."
+    },
+    {
       "name": "trace",
       "type": "registry:component",
       "title": "Trace",
@@ -878,10 +890,22 @@
       "description": "A document title, actions and metadata, with secondary fields that expand on request."
     },
     {
+      "name": "example-document-header",
+      "type": "registry:block",
+      "title": "Document header example",
+      "description": "Show the author and expand the document properties."
+    },
+    {
       "name": "pull-request-view",
       "type": "registry:component",
       "title": "Pull request view",
       "description": "A pull request: title, state, branches, checks, reviewers and labels, with a review box that emits the verdict."
+    },
+    {
+      "name": "example-pull-request-view",
+      "type": "registry:block",
+      "title": "Pull request view example",
+      "description": "Review a change and inspect its checks."
     },
     {
       "name": "ticket-view",
@@ -890,16 +914,34 @@
       "description": "A ticket of any tracker: its state among the ordered states, people, labels, linked pull requests and a checklist."
     },
     {
+      "name": "example-ticket-view",
+      "type": "registry:block",
+      "title": "Ticket view example",
+      "description": "Move a ticket and update its checklist."
+    },
+    {
       "name": "activity-timeline",
       "type": "registry:component",
       "title": "Activity timeline",
       "description": "Events from several sources in one list, merged by time and grouped by day."
     },
     {
+      "name": "example-activity-timeline",
+      "type": "registry:block",
+      "title": "Activity timeline example",
+      "description": "Merge ticket and pull request events in time order."
+    },
+    {
       "name": "line-chart",
       "type": "registry:component",
       "title": "Line chart",
       "description": "Lines over time with a tooltip, projections, shaded ranges and markers."
+    },
+    {
+      "name": "example-line-chart",
+      "type": "registry:block",
+      "title": "Line chart example",
+      "description": "Plot remaining storage with a projection and a reset."
     },
     {
       "name": "workbench",
