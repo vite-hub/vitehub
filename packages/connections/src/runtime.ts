@@ -229,12 +229,12 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     throw error
   }))
 
-  async function loadDefinition(name: string): Promise<ConnectionModule | undefined> {
+  async function loadDefinition(name: string, fresh = false): Promise<ConnectionModule | undefined> {
     const entry = Object.hasOwn(options.definitions, name) ? options.definitions[name] : undefined
     if (!entry) return undefined
     if (isConnectionModule(entry)) return entry
     if (typeof entry !== "function") return undefined
-    let loaded = definitions.get(name)
+    let loaded = fresh ? undefined : definitions.get(name)
     if (!loaded) {
       loaded = entry().then((module) => {
         if (isConnectionModule(module)) return module
@@ -252,38 +252,35 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     return await loaded
   }
 
-  async function definition(name: string): Promise<ConnectionDefinition> {
+  async function definition(name: string, fresh = false): Promise<ConnectionDefinition> {
     if (name !== name.trim()) {
       throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_NAME({ problem: "whitespace" })
     }
     if (name.length > CONNECTION_NAME_MAX_LENGTH) {
       throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_NAME({ problem: "length" })
     }
-    const loaded = await loadDefinition(name)
+    const loaded = await loadDefinition(name, fresh)
     if (loaded && isConnectionInstances(loaded)) {
       throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ connection: name, instances: loaded.instances, problem: "instances" })
     }
     if (loaded) return loaded
     const separator = name.lastIndexOf(":")
-    const group = separator > 0 ? await loadDefinition(name.slice(0, separator)) : undefined
+    const group = separator > 0 ? await loadDefinition(name.slice(0, separator), fresh) : undefined
     const instance = name.slice(separator + 1)
     if (!group || !isConnectionInstances(group) || !group.instances.includes(instance)) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_FOUND({ connection: name })
-    let resolved = instanceDefinitions.get(name)
+    let resolved = fresh ? undefined : instanceDefinitions.get(name)
     if (!resolved) {
       const candidate: unknown = group.definition(instance)
       if (!isConnectionDefinition(candidate)) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_DEFINITION({ connection: name, problem: "instance" })
       resolved = candidate
-      instanceDefinitions.set(name, resolved)
+      if (!fresh) instanceDefinitions.set(name, resolved)
     }
     return resolved
   }
 
   async function currentDefinition(name: string) {
-    definitions.delete(name)
-    const separator = name.lastIndexOf(":")
-    if (separator > 0) definitions.delete(name.slice(0, separator))
     instanceDefinitions.delete(name)
-    return await definition(name)
+    return await definition(name, true)
   }
 
   async function connectionNames(): Promise<string[]> {
