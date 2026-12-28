@@ -1,14 +1,14 @@
 declare const __VITEHUB_AUTH_APP_BASE_URL__: string | undefined
 
 /**
- * Prefix an application path with a base URL, such as Nitro `baseURL`. A path that already starts with the base path is
+ * Prefix an application path with a base URL, such as Nitro `baseURL`. Unless marked relative, a path that starts with the base is
  * returned unchanged, so a caller such as Console Auth that mounts its own paths below the base path is not prefixed
  * twice.
  */
-export function prefixApplicationPath(baseURL: string, path: string): string {
+export function prefixApplicationPath(baseURL: string, path: string, relative = false): string {
   const segments = baseURL.split("/").filter(Boolean)
   const base = segments.length ? `/${segments.join("/")}` : ""
-  if (!base || path === base || path.startsWith(`${base}/`)) return path
+  if (!relative && (path === base || path.startsWith(`${base}/`))) return path
   return `${base}${path}`
 }
 
@@ -17,7 +17,7 @@ export function prefixApplicationPath(baseURL: string, path: string): string {
  * such as Nuxt's runtime `app.baseURL`, else the base path of the build.
  */
 export function resolveAuthMountPath(path: string, appBaseURL?: string): string {
-  return prefixApplicationPath(appBaseURL ?? authApplicationBaseURL(), path)
+  return prefixApplicationPath(appBaseURL ?? authApplicationBaseURL(), path, path === "/api/auth")
 }
 
 function authApplicationBaseURL(): string {
@@ -60,9 +60,9 @@ export function accessRouteSyntaxError(route: string, label: string): string | u
  * `/**` is recursive: it guards `path` and every path below it, and an empty `path` guards every path. All other
  * characters of the route are literal. The path is canonical, see `canonicalAccessPath()`.
  */
-export function resolveAccessRoutePath(route: string, baseURL = authApplicationBaseURL()): { path: string, recursive: boolean } {
+export function resolveAccessRoutePath(route: string, baseURL = authApplicationBaseURL(), authRoute = false): { path: string, recursive: boolean } {
   const recursive = route.endsWith("/**")
   const literal = (recursive ? route.slice(0, -3) : route).replace(/\/+$/, "") || "/"
-  const resolved = canonicalAccessPath(prefixApplicationPath(baseURL, literal))
+  const resolved = canonicalAccessPath(prefixApplicationPath(baseURL, literal, authRoute && route === "/api/auth/**"))
   return { path: recursive && resolved === "/" ? "" : resolved, recursive }
 }

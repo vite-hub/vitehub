@@ -58,6 +58,17 @@ describe("Auth below an application base path", () => {
     expect(await session.json()).toMatchObject({ user: { email: "base@example.com" } })
   })
 
+  it("mounts the default Auth route below a matching application base segment", async () => {
+    vi.stubGlobal("__VITEHUB_AUTH_APP_BASE_URL__", "/api/")
+    const definition = defineFixedAuth({ appName: "ViteHub", database: memoryAdapter(memoryTables()), secret })
+    const request = new Request("https://example.com/api/api/auth/ok")
+    expect(resolveAuthOptions(definition, { request }).providerOptions.basePath).toBe("/api/api/auth")
+    const guard = createAuthAccessHandler([{ route: "/**" }], definition, ["/api/auth/**"])
+    expect(await guard(request)).toBeUndefined()
+    expect((await guard(new Request("https://example.com/api/auth/private")))?.status).toBe(401)
+    expect((await handleAuthRequest(definition, request)).status).toBe(200)
+  })
+
   it("starts provider sign-in with callbacks below the application base path", async () => {
     vi.stubGlobal("__VITEHUB_AUTH_APP_BASE_URL__", "/app/")
     const definition = defineFixedAuth({

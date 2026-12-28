@@ -74,7 +74,7 @@ export function createAuthAccessRouteMatcher(
     method: route.method?.toUpperCase(),
     ...resolveAccessRoutePath(route.route),
   }))
-  const exceptions = publicRoutes.map(route => resolveAccessRoutePath(route))
+  const exceptions = publicRoutes.map((route, index) => resolveAccessRoutePath(route, undefined, index === 0))
 
   return (input) => {
     if (routedToAccessHandler(input)) return []
