@@ -65,6 +65,32 @@ describe("Auth tables", () => {
     expected.session!.fields = { ...expected.session!.fields, expiresAt: { ...expected.session!.fields.expiresAt!, index: true } }
     expected.verification!.fields = { ...expected.verification!.fields, expiresAt: { ...expected.verification!.fields.expiresAt!, index: true } }
     expected.oauthClient!.fields = { ...expected.oauthClient!.fields, createdAt: { ...expected.oauthClient!.fields.createdAt!, index: true } }
+    // The pinned 1.7 provider omits these optional fields from 1.8.0-beta.13.
+    expected.oauthClient!.fields = {
+      ...expected.oauthClient!.fields,
+      idTokenSignedResponseAlg: { type: "string" },
+      sectorIdentifier: { type: "string" },
+      expiresAt: { type: "date" },
+      frontchannelLogoutUri: { type: "string" },
+      frontchannelLogoutSessionRequired: { type: "boolean" },
+      requirePushedAuthorizationRequests: { type: "boolean", defaultValue: false },
+    }
+    expected.oauthResource!.fields = {
+      ...expected.oauthResource!.fields,
+      accessTokenFormat: { type: "string" },
+    }
+    expected.oauthRefreshToken!.fields = {
+      ...expected.oauthRefreshToken!.fields,
+      grantId: { type: "string" },
+      acr: { type: "string" },
+      amr: { type: "string[]" },
+    }
+    expected.oauthAccessToken!.fields = {
+      ...expected.oauthAccessToken!.fields,
+      grantId: { type: "string", index: true },
+      act: { type: "json" },
+      accessTokenClaims: { type: "json" },
+    }
     expected.oauthConsent!.indexes = [{ name: "oauthConsent_userId_clientId_idx", columns: ["userId", "clientId"] }]
     expected.member!.indexes = [{ name: "member_userId_organizationId_idx", columns: ["userId", "organizationId"] }]
     expected.invitation!.fields = { ...expected.invitation!.fields, inviterId: { ...expected.invitation!.fields.inviterId!, index: true } }
