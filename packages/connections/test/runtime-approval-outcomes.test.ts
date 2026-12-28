@@ -15,6 +15,7 @@ it.each([
   { kind: "fetch", stage: "approval state" },
   { kind: "method", stage: "server error" },
   { kind: "method", stage: "redirect rate limit" },
+  { kind: "fetch", stage: "redirect rate limit" },
 ])("records an uncertain approved $kind write after $stage failure", async ({ kind, stage }) => {
   const definition = mailConnection({ "agent:writer": { read: true, write: ["mail.messages.modify", "fetch"] } })
   definition.provider = { ...definition.provider, requests: { retry: { attempts: 2, delay: "0ms", methods: ["POST"] } } }

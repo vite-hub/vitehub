@@ -280,8 +280,6 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   }
 
   async function currentDefinition(name: string) {
-    const loaded = await definition(name)
-    if (!loaded.provider.mcp) return loaded
     definitions.delete(name)
     const separator = name.lastIndexOf(":")
     if (separator > 0) definitions.delete(name.slice(0, separator))
@@ -822,7 +820,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           return await dispatch(context, providerRequest, init, current)
         }
         let response = await call(token)
-        if (await credentialExpired(context.definition, response)) {
+        if (!providerRequest.redirected && await credentialExpired(context.definition, response)) {
           if (providerRequest.write && !(isMcpEndpoint(provider.mcp, providerRequest.url) && isMcpRead(providerRequest.method, providerRequest.body))) {
             try {
               await refresh(context.name, context.definition, token.accessToken, true)
@@ -837,7 +835,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           const rejected = token.accessToken
           token = await refresh(context.name, context.definition, rejected, true)
           response = await call(token)
-          if (token.accessToken !== rejected && !scheduler.wasRedirected(response) && rejectsCredential(context.definition, providerRequest.url, response)) {
+          if (token.accessToken !== rejected && !providerRequest.redirected && !scheduler.wasRedirected(response) && rejectsCredential(context.definition, providerRequest.url, response)) {
             const message = await providerMessage(response)
             if (await requireReconnect(context.name, token)) {
               void response.body?.cancel().catch(() => undefined)

@@ -14,6 +14,7 @@ export interface DispatchContext {
 export type SendInit = { headers?: Record<string, string>, redirect?: RequestInit["redirect"], signal?: AbortSignal }
 
 export interface ProviderRequest {
+  redirected?: boolean
   action: string
   binary?: BinaryBody
   body?: string
@@ -51,6 +52,7 @@ export async function dispatch(context: DispatchContext, providerRequest: Provid
     }
     return startAttempt ? startAttempt(begin, signal) : begin()
   })
+  providerRequest.redirected = writeState?.redirected
   if (execution) {
     execution.rejected = !writeState?.redirected && response.status >= 400 && response.status < 500 && response.status !== 408
   }
@@ -59,6 +61,10 @@ export async function dispatch(context: DispatchContext, providerRequest: Provid
 
 export async function checkResponse(providerRequest: ProviderRequest, response: Response, approved = false): Promise<Response> {
   if (!approved && providerRequest.action === "fetch") return response
+  if (approved && providerRequest.redirected && !response.ok) {
+    void response.body?.cancel().catch(() => undefined)
+    throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
+  }
   if (providerRequest.write && (response.status === 408 || response.status >= 500)) throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
   if (response.ok || providerRequest.action === "fetch") return response
   const message = await providerMessage(response)

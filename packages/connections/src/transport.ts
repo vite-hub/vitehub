@@ -108,19 +108,19 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
         ? await abortable(attempt.signal ?? undefined, "The provider request was aborted.", () => provider.connect(request))
         : undefined
       const start = () => isMcp
-        ? sendMcp(url, attempt, signed ?? request)
+        ? sendMcp(url, attempt, signed ?? request, state)
         : write || signed || isApiKeyProvider(provider) || isBlueskyProvider(provider) ? followRedirects(url, attempt, state, signed) : request(url, attempt)
       return await (startAttempt ? startAttempt(start, attempt.signal) : start())
     }
     return await (policy && !isMcp ? scheduler.send(state?.approved ? { ...policy, methods: [] } : policy, authenticated, dispatch, state) : dispatch(authenticated))
   }
 
-  async function sendMcp(url: string, init: RequestInit, sendOwn: SendRequest): Promise<Response> {
+  async function sendMcp(url: string, init: RequestInit, sendOwn: SendRequest, state?: { redirected: boolean }): Promise<Response> {
     const target = new URL(url)
     if (privateDestination(target) && !(target.protocol === "http:" && isLocalHostname(target.hostname))) throw connectionsErrorDiagnostics.CONNECTIONS_ORIGIN_NOT_ALLOWED({ connection: name, origin: target.origin })
     const deadline = AbortSignal.timeout(30_000)
     const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline
-    const response = await abortable(signal, "The MCP request was aborted.", () => followMcp(url, { ...init, signal }, sendOwn))
+    const response = await abortable(signal, "The MCP request was aborted.", () => followMcp(url, { ...init, signal }, sendOwn, state))
     if (!response.body) return response
     let bytes = 0
     const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
@@ -135,7 +135,7 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
     return limited
   }
 
-  async function followMcp(url: string, init: RequestInit, sendOwn: SendRequest): Promise<Response> {
+  async function followMcp(url: string, init: RequestInit, sendOwn: SendRequest, state?: { redirected: boolean }): Promise<Response> {
     if (init.redirect && init.redirect !== "follow") return await sendOwn(url, init)
     let target = new URL(url)
     let current = init
@@ -150,6 +150,7 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
       if (!nextMethod) return response
       await response.body?.cancel().catch(() => undefined)
       if (nextMethod !== method) {
+        if (state) state.redirected = true
         const headers = new Headers(current.headers)
         headers.delete("content-type")
         headers.delete("content-length")

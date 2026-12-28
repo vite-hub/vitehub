@@ -77,10 +77,10 @@ it.each([301, 302, 303, 307, 308] as const)("follows an OAuth POST redirect only
       if (methods.length === 1) return Response.redirect("https://result.example.com/", status)
       expect(init?.body).toBeUndefined()
       expect(new Headers(init?.headers).has("authorization")).toBe(false)
-      return Response.json({ ok: true })
+      return new Response(null, { status: status === 303 ? 401 : 200 })
     },
   })
   const response = await runtime.client("mail", {}).fetch(MAIL_MODIFY_URL, write)
-  expect(response.status).toBe(status <= 303 ? 200 : status)
+  expect(response.status).toBe(status === 303 ? 401 : status < 303 ? 200 : status)
   expect(methods).toEqual(status <= 303 ? ["POST", "GET"] : ["POST"])
 })

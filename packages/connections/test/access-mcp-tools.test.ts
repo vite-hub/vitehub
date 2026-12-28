@@ -1,7 +1,7 @@
 import { expect, it } from "vitest"
 
 import { defineConnection } from "../src/definition.ts"
-import { testProvider } from "./helpers.ts"
+import { mailConnection, testProvider } from "./helpers.ts"
 import { connectMail, runtimeWith } from "./support/runtime.ts"
 
 const mcp = "https://mail.example.com/mcp"
@@ -103,9 +103,10 @@ it("preserves decimal arguments during normalization", async () => {
   expect(test.provider.calls.filter(call => call.url === mcp)).toMatchObject([{ body }])
 })
 
-it("checks permission changes before the next call without replay", async () => {
+it.each([true, false])("checks permission changes before the next call with initial MCP enabled %s", async (initialMcp) => {
+  const initial = initialMcp ? connection() : mailConnection({ server: { write: ["fetch"] } })
   let allowed = true
-  const test = await connectMail(async () => allowed ? connection() : defineConnection<object>({
+  const test = await connectMail(async () => allowed ? initial : defineConnection<object>({
     access: { server: { mcpTools: { list: { approve: "version-2" } } } },
     provider: { ...testProvider(), mcp },
     scopes: [],
