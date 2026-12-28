@@ -150,12 +150,16 @@ describe.each(Object.keys(drivers))("%s driver", (name) => {
       event({ time: since, visitor: "b", user: "u1", path: "/" }),
       event({ time: since, visitor: "c", user: "u2", path: "/other" }),
       event({ time: since, user: "u1", path: "/" }),
+      event({ time: since + 120 * minute, user: "u1", path: "/" }),
     ])
-    const input = query({ metric: "sessions", event: "pageview", where: [["user", "u1"]], by: "path", every: "hour" })
-    const rows = await target.driver.query!(input)
+    const total = query({ metric: "sessions", event: "pageview", where: [["user", "u1"]] })
+    expect(await target.driver.query!(total)).toEqual([{ value: 3 }])
+    expect(await target.driver.query!({ ...total, event: "click" })).toEqual([{ value: 0 }])
+    const rows = await target.driver.query!({ ...total, by: "path", every: "hour" })
     expect(rows.toSorted((left, right) => String(left.time).localeCompare(String(right.time)))).toEqual([
       { group: "/", time: new Date(since).toISOString(), value: 2 },
       { group: "/", time: new Date(since + 60 * minute).toISOString(), value: 1 },
+      { group: "/", time: new Date(since + 120 * minute).toISOString(), value: 0 },
     ])
   })
 
