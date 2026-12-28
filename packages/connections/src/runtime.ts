@@ -1462,10 +1462,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const names = await connectionNames()
     const counts: Record<string, number> = Object.create(null)
     if (!names.length) return counts
-    const stored = await (await getStore()).approvals.pendingCounts(names)
-    for (const name of names) {
-      counts[name] = Object.hasOwn(stored, name) ? stored[name]! : 0
-    }
+    const { approvals } = await getStore()
+    await approvals.recover(isoNow())
+    const stored = await approvals.pendingCounts(names)
+    for (const name of names) counts[name] = Object.hasOwn(stored, name) ? stored[name]! : 0
     return counts
   }
 
@@ -1484,7 +1484,6 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   async function approve(input: { actor: string, id: string }): Promise<{ approval: ConnectionApproval, result?: unknown }> {
     const decidedBy = decisionActor(input.actor)
     const connections = await getStore()
-    await connections.approvals.recover(isoNow())
     const decidedAt = isoNow()
     const executionExpiresAt = isoNow(APPROVAL_EXECUTION_TTL_MS)
     const approval = await connections.approvals.transition(input.id, "pending", "approved", {
@@ -1492,7 +1491,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       decidedBy,
       executionExpiresAt,
     })
-    if (!approval) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ approval: input.id, problem: "not-pending" })
+    if (!approval) {
+      await connections.approvals.recover(decidedAt)
+      throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ approval: input.id, problem: "not-pending" })
+    }
     const leaseAbort = new AbortController()
     const signal = AbortSignal.any([AbortSignal.timeout(APPROVAL_EXECUTION_TTL_MS), leaseAbort.signal])
     const heartbeat = setInterval(() => {

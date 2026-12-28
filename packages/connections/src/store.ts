@@ -53,7 +53,7 @@ export interface ConnectionAuthorization {
 /** Storage for Connections. Tokens live in the Env Bridge secret store. */
 export interface ConnectionStore {
   approvals: {
-    /** Mark expired approval executions as failed with an unknown provider outcome. Never replay them. */
+    /** Mark expired executions as failed and prune expired requests and old decisions. */
     recover: (before: string) => Promise<void>
     /** Extend an active execution lease. Terminal approvals are not changed. */
     renew: (id: string, expiresAt: string) => Promise<boolean>
@@ -373,6 +373,17 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
   const stateConflictUpdate = sql`ON CONFLICT (${ownerColumn}name) DO UPDATE SET status = excluded.status, account_id = excluded.account_id, account_email = excluded.account_email, scopes = excluded.scopes, connected_at = excluded.connected_at, refreshed_at = excluded.refreshed_at, updated_at = excluded.updated_at, chatgpt = excluded.chatgpt`
   const stateValues = (state: ConnectionState) => sql`${state.name}, ${state.status}, ${state.accountId ?? null}, ${state.accountEmail ?? null}, ${JSON.stringify(state.scopes)}, ${state.connectedAt ?? null}, ${state.refreshedAt ?? null}, ${state.updatedAt}, ${state.chatgpt ? JSON.stringify(state.chatgpt) : null}`
   const authorizationColumns = sql`state, name, actor, verifier, redirect_uri, expires_at, chatgpt, client, url`
+  function pruneApprovals(before: string) {
+    const expired = sql`status = 'pending' AND execution_expires_at <= ${before}`
+    if (!retention) return sql`DELETE FROM ${approvalTable} WHERE ${scope}${expired}`
+    const finished = sql`status IN ('executed', 'failed', 'denied')`
+    const cutoff = new Date(Date.parse(before) - retention.maxAgeMs).toISOString()
+    return sql`DELETE FROM ${approvalTable} WHERE ${scope}((${expired}) OR (${finished} AND (
+      created_at <= ${cutoff} OR sequence < (
+        SELECT sequence FROM ${approvalTable} WHERE ${scope}${finished} ORDER BY sequence DESC LIMIT 1 OFFSET ${retention.maxRecords - 1}
+      )
+    )))`
+  }
   const approvalColumns = sql`id, name, actor, action, input, status, trace_id, invocation_id, created_at, decided_at, decided_by, error`
   const encoder = new TextEncoder()
   let keyring: Promise<{ id: string, key: SealKey }[]> | undefined
@@ -821,9 +832,10 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     approvals: {
       async recover(before) {
         await initialize()
-        await db.run(
-          sql`UPDATE ${approvalTable} SET status = 'failed', error = 'CONNECTIONS_EXECUTION_UNKNOWN' WHERE ${scope}status = 'approved' AND (execution_expires_at <= ${before} OR (execution_expires_at IS NULL AND (decided_at IS NULL OR decided_at <= ${new Date(Date.parse(before) - 5 * 60_000).toISOString()})))`,
-        )
+        await db.batch([
+          { kind: "run", query: sql`UPDATE ${approvalTable} SET status = 'failed', error = 'CONNECTIONS_EXECUTION_UNKNOWN' WHERE ${scope}status = 'approved' AND (execution_expires_at <= ${before} OR (execution_expires_at IS NULL AND (decided_at IS NULL OR decided_at <= ${new Date(Date.parse(before) - 5 * 60_000).toISOString()})))` },
+          { kind: "run", query: pruneApprovals(before) },
+        ])
       },
       async renew(id, expiresAt) {
         await initialize()
@@ -834,7 +846,14 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       },
       async create(approval) {
         await initialize()
-        await db.run(sql`INSERT INTO ${approvalTable} (${ownerColumn}id, name, actor, action, input, status, trace_id, invocation_id, created_at) VALUES (${ownerValue}${approval.id}, ${approval.name}, ${approval.actor}, ${approval.action}, ${await seal(approvalData(approval, approval.createdAt.toISOString()), JSON.stringify(approval.input ?? null))}, ${approval.status}, ${approval.traceId ?? null}, ${approval.invocationId ?? null}, ${approval.createdAt.toISOString()})`)
+        const createdAt = approval.createdAt.toISOString()
+        const expiresAt = isRecord(approval.input) && approval.input.kind === "fetch" && typeof approval.input.tool === "string"
+          ? new Date(approval.createdAt.getTime() + 15 * 60_000).toISOString()
+          : null
+        await db.batch([
+          { kind: "run", query: pruneApprovals(createdAt) },
+          { kind: "run", query: sql`INSERT INTO ${approvalTable} (${ownerColumn}id, name, actor, action, input, status, trace_id, invocation_id, created_at, execution_expires_at) VALUES (${ownerValue}${approval.id}, ${approval.name}, ${approval.actor}, ${approval.action}, ${await seal(approvalData(approval, createdAt), JSON.stringify(approval.input ?? null))}, ${approval.status}, ${approval.traceId ?? null}, ${approval.invocationId ?? null}, ${createdAt}, ${expiresAt})` },
+        ])
       },
       async get(id) {
         await initialize()
@@ -872,12 +891,22 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       },
       async transition(id, from, to, patch = {}) {
         await initialize()
+        const deciding = from === "pending" && to === "approved"
+        const decidedAt = patch.decidedAt ?? new Date().toISOString()
+        const match = sql`${scope}id = ${id} AND status = ${from}`
+        const eligible = deciding ? sql`${match} AND (execution_expires_at IS NULL OR execution_expires_at > ${decidedAt})` : match
         for (;;) {
-          const current = (await db.all(sql`SELECT ${approvalColumns} FROM ${approvalTable} WHERE ${scope}id = ${id} AND status = ${from}`))[0]
-          if (current === undefined) return undefined
+          const current = (await db.all(sql`SELECT ${approvalColumns} FROM ${approvalTable} WHERE ${eligible}`))[0]
+          if (current === undefined) {
+            if (deciding) {
+              const expired = await db.all(sql`DELETE FROM ${approvalTable} WHERE ${match} AND execution_expires_at <= ${decidedAt} RETURNING id`)
+              if (expired.length) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "tool" })
+            }
+            return undefined
+          }
           const stored = v.parse(approvalRow, current)
           const approval = await toApproval(stored)
-          const row = (await db.all(sql`UPDATE ${approvalTable} SET status = ${to}, decided_at = COALESCE(${patch.decidedAt ?? null}, decided_at), decided_by = COALESCE(${patch.decidedBy ?? null}, decided_by), error = COALESCE(${patch.error ?? null}, error), execution_expires_at = COALESCE(${patch.executionExpiresAt ?? null}, execution_expires_at) WHERE ${scope}id = ${id} AND status = ${from} AND input = ${stored.input} RETURNING ${approvalColumns}`))[0]
+          const row = (await db.all(sql`UPDATE ${approvalTable} SET status = ${to}, decided_at = COALESCE(${patch.decidedAt ?? null}, decided_at), decided_by = COALESCE(${patch.decidedBy ?? null}, decided_by), error = COALESCE(${patch.error ?? null}, error), execution_expires_at = COALESCE(${patch.executionExpiresAt ?? null}, execution_expires_at) WHERE ${eligible} AND input = ${stored.input} RETURNING ${approvalColumns}`))[0]
           if (row !== undefined) return approvalWithInput(v.parse(approvalRow, row), approval.input)
         }
       },

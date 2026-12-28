@@ -1,7 +1,8 @@
 import { expect, it } from "vitest"
 
 import { defineConnection } from "../src/definition.ts"
-import { mailConnection, testProvider } from "./helpers.ts"
+import { approvalIdOf, mailConnection, testProvider } from "./helpers.ts"
+import { rejection } from "./support/fs.ts"
 import { connectMail, runtimeWith } from "./support/runtime.ts"
 
 const mcp = "https://mail.example.com/mcp"
@@ -43,6 +44,35 @@ it("sends the approved arguments once before the deadline", async () => {
   const results = await Promise.allSettled([approve(), approve()])
   expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1)
   expect(test.provider.calls.filter(call => call.url === mcp)).toMatchObject([{ body: write.body }])
+})
+
+async function requestTool() {
+  const test = await connectMail(defineConnection({
+    access: { server: { approve: true, write: ["fetch"] } },
+    provider: { ...testProvider(), mcp },
+    scopes: [],
+  }))
+  const error = await rejection(test.runtime.client("mail", {}).fetch(mcp, write))
+  return { ...test, id: approvalIdOf(error) }
+}
+
+it.each([899_999, 900_000])("checks a tool approval after %i ms without opening the queue", async (elapsed) => {
+  const { runtime, now, provider, id } = await requestTool()
+  now.value += elapsed
+  const approval = runtime.approve({ actor: "user:owner", id })
+  if (elapsed < 900_000) await expect(approval).resolves.toMatchObject({ approval: { status: "executed" } })
+  else await expect(approval).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_APPROVAL" })
+  expect(provider.calls.filter(call => call.url === mcp)).toHaveLength(elapsed < 900_000 ? 1 : 0)
+})
+
+it("removes a tool request from the pending count and queue at 15 minutes", async () => {
+  const { runtime, now, id } = await requestTool()
+  now.value += 899_999
+  expect(await runtime.pendingCounts()).toEqual({ mail: 1 })
+  expect((await runtime.approvals({ status: "pending" })).approvals).toMatchObject([{ id }])
+  now.value++
+  expect(await runtime.pendingCounts()).toEqual({ mail: 0 })
+  expect((await runtime.approvals({ status: "pending" })).approvals).toEqual([])
 })
 
 it.each([null, ""])("records a rejected tool approval as failed with body %j", async (body) => {
