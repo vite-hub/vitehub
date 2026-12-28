@@ -86,7 +86,7 @@ export interface ConnectionStore {
     reconcile: (target: string, now: number, serverKey: (name: string) => Promise<string | undefined>) => Promise<{ preserveDiscovery: boolean }>
     finishRevocation: (name: string, owner: string) => Promise<void>
     recoverRevocation: (name: string, now?: number) => Promise<void>
-    forget: (name: string, revision: string | null, keepRevoked: boolean, preserveDiscovery: boolean) => Promise<void>
+    forget: (name: string, revision: string | null, keepRevoked: boolean, preserveDiscovery: boolean, leaseOwner?: string) => Promise<void>
   }
   /** Re-encrypt stored tokens with the current key. `createDatabaseConnectionStore()` provides it. */
   rotate?: () => Promise<EnvStoreRotation>
@@ -663,7 +663,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         const revoked = await envStore.revisionCondition(key, token.revision)
         await db.run(sql`DELETE FROM ${leaseTable} WHERE ${scope}name = ${name} AND owner = ${owner} AND revision <> ${token.revision} AND ${revoked}`)
       },
-      async forget(name, revision, keepRevoked, preserveDiscovery) {
+      async forget(name, revision, keepRevoked, preserveDiscovery, leaseOwner) {
         assertAtomicRemoval()
         await prepareReferences()
         const key = `connection/${name}`
@@ -675,6 +675,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
           : sql`DELETE FROM ${stateTable} WHERE ${scope}name = ${name} AND ${current}`
         const requests = sql`DELETE FROM ${authorizationTable} WHERE ${scope}name = ${name} AND ${current}`
         const decisions = sql`DELETE FROM ${approvalTable} WHERE ${scope}name = ${name} AND ${current}`
+        const lease = sql`DELETE FROM ${leaseTable} WHERE ${scope}name = ${name} AND owner = ${leaseOwner ?? null} AND ${current}`
         const references = sql`DELETE FROM vitehub_connection_oauth_refs WHERE ${owned} AND ${current}`
         const remove = sql`DELETE FROM vitehub_env_secrets WHERE namespace = ${namespace} AND ${current} AND (
           key = ${key} OR (
@@ -684,10 +685,10 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         )`
         if (db.postgres) {
           await db.run(sql`WITH removed_state AS (${state}), removed_requests AS (${requests}),
-            removed_decisions AS (${decisions}), removed_refs AS (${references}) ${remove}`)
+            removed_decisions AS (${decisions}), removed_refs AS (${references}), removed_lease AS (${lease}) ${remove}`)
         }
         else {
-          await db.batch([state, requests, decisions, references, remove].map(query => ({ kind: "run", query })))
+          await db.batch([state, requests, decisions, references, lease, remove].map(query => ({ kind: "run", query })))
         }
         if (await secrets.inspect(key)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
       },

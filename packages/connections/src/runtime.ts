@@ -1293,7 +1293,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const keepRevoked = isApiKeyProvider(loaded.provider) && !!loaded.provider.fallback
       async function remove(revision: string | null) {
         if (!removal) return
-        await removal.forget(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true)
+        await removal.forget(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true, owner)
         releaseLease = true
       }
       let revision: string | null = null

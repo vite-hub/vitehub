@@ -58,6 +58,15 @@ it("keeps an unresolved token exchange fenced", async () => {
   expect(await store.secrets.read("connection/mail")).toEqual(token)
 })
 
+it("commits lease removal even if the final release fails", async () => {
+  const { runtime, store, now } = await connectMail()
+  store.refreshLeases.release = async () => { throw new Error("Release unavailable") }
+  const input = { actor: "user:owner", name: "mail" }
+  await runtime.forget(input)
+  now.value += 3_600_000
+  expect(await runtime.forget(input)).toEqual({ confirmed: false })
+})
+
 it("recovers an interrupted disconnect only after its lease expires", async () => {
   const { store, now, runtime } = await connectMail()
   const key = "connection/mail"
