@@ -83,7 +83,12 @@ export function mcpAccess(definition: ConnectionDefinition, actor: string, inher
   if (method !== "POST" || !body) return other
   let message: unknown
   try {
-    message = JSON.parse(body)
+    let unsafeNumber = false
+    message = JSON.parse(body, (_key, value: unknown) => {
+      if (typeof value === "number" && Math.abs(value) > Number.MAX_SAFE_INTEGER) unsafeNumber = true
+      return value
+    })
+    if (unsafeNumber) return { decision: "deny" }
   }
   catch {
     return other

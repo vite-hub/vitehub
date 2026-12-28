@@ -70,3 +70,14 @@ it("lets the caller cancel a request", async () => {
   await test.runtime.client("mail", {}).fetch(mcp, { body, method: "POST" })
   expect(test.provider.calls.filter(call => call.url === mcp)).toMatchObject([{ body }])
 })
+
+it("rejects unsafe integer arguments before dispatch or approval", async () => {
+  const test = await connectMail(connection())
+  const client = test.runtime.client("mail", {})
+  for (const name of ["list", "save"]) {
+    const body = tool(name).replace("42", "9007199254740993")
+    await expect(client.fetch(mcp, { method: "POST", body })).rejects.toMatchObject({ code: "CONNECTIONS_DENIED" })
+  }
+  expect((await test.runtime.approvals()).approvals).toHaveLength(0)
+  expect(test.provider.calls.filter(call => call.url === mcp)).toHaveLength(0)
+})
