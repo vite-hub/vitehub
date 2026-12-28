@@ -143,6 +143,44 @@ describe("text locator", () => {
       const moved = current.locator()(main, { exact: "beta", prefix: "", suffix: "" }, { skip: "style", fallback: document.body })
       expect(moved?.range.startContainer.parentElement?.tagName.toLowerCase()).toBe("aside")
     })
+
+    it("uses the full context to move a quote and leaves it detached if only another passage repeats it", () => {
+      document.body.innerHTML = "<p>Other chapter: <strong>the same</strong> <em>words</em> end here.</p>"
+      const first = document.querySelector("p")!
+      const anchor = { exact: "the same words", prefix: "First chapter: ", suffix: " starts here." }
+      const options = { rendered: true, fallback: document.body }
+
+      expect(current.locate(first, anchor, options)).toBeUndefined()
+
+      document.body.insertAdjacentHTML("beforeend", "<p>First chapter: <strong>the same</strong> <em>words</em> starts here.</p>")
+      const moved = current.locate(first, anchor, options)
+      expect(moved?.ambiguous).toBe(false)
+      expect(moved?.range.startContainer.parentElement?.closest("p")).toBe(document.body.lastElementChild)
+    })
+
+    it("recovers a small edit when both sides still identify the passage", () => {
+      document.body.innerHTML = "<p>Other chapter: the same phrase ends here.</p><p>First chapter: <strong>the same</strong> <em>sentence</em> starts here.</p>"
+      const first = document.querySelector("p")!
+      const anchor = { exact: "the same phrase", prefix: "First chapter: ", suffix: " starts here." }
+      const locate = () => current.locate(first, anchor, { rendered: true, fallback: document.body })
+
+      expect(locate()?.range.toString()).toBe("the same sentence")
+
+      document.body.insertAdjacentHTML("beforeend", "<p>First chapter: the same section starts here.</p>")
+      expect(locate()?.ambiguous).toBe(true)
+
+      document.body.innerHTML = "<p>First chapter: a brand new line starts here.</p>"
+      expect(current.locate(null, anchor, { rendered: true, fallback: document.body })).toBeUndefined()
+    })
+
+    it("flags indistinguishable quotes even if one sits at the original position", () => {
+      document.body.innerHTML = "<p>Alpha says yes.</p><p>Alpha says yes.</p>"
+      const anchor = { exact: "says", prefix: "Alpha ", suffix: " yes." }
+      const first = document.querySelector("p")
+      const options = { fallback: document.body }
+      expect(current.locate(first, anchor, options)?.ambiguous).toBe(true)
+      expect(current.locate(first, { exact: "Alpha says yes.", prefix: "", suffix: "" }, options)).toBeUndefined()
+    })
   })
 
   it("reads the text of the page once for every quote of a pass, and a search of one quote at a time reads it again", () => {

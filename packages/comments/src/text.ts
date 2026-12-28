@@ -72,6 +72,34 @@ export function createCommentText() {
     return needed && best.score >= needed ? best : undefined
   }
 
+  function similarQuote(before: string, after: string) {
+    const length = Math.min(before.length, after.length)
+    let start = 0
+    while (start < length && before[start] === after[start]) start++
+    let end = 0
+    while (end < length - start && before.at(-1 - end) === after.at(-1 - end)) end++
+    return start + end >= Math.max(minimumContext, Math.ceil(before.length / 2))
+  }
+
+  function editedQuote(text: string, { exact, prefix, suffix }: Quote): QuoteMatch | undefined {
+    if (!exact || prefix.length < minimumContext || suffix.length < minimumContext) return
+    const drift = Math.max(minimumContext, Math.floor(exact.length / 4))
+    const shortest = Math.max(1, exact.length - drift)
+    const longest = exact.length + drift
+    let match: QuoteMatch | undefined
+    for (let at = text.indexOf(prefix); at !== -1; at = text.indexOf(prefix, at + 1)) {
+      const start = at + prefix.length
+      const window = text.slice(start + shortest, start + longest + suffix.length)
+      for (let tail = window.indexOf(suffix); tail !== -1; tail = window.indexOf(suffix, tail + 1)) {
+        const end = start + shortest + tail
+        if (!similarQuote(exact, text.slice(start, end))) continue
+        if (match) return { ...match, ambiguous: true }
+        match = { start, end, score: prefix.length + suffix.length, ambiguous: false }
+      }
+    }
+    return match
+  }
+
   function capture(element: Element, range: Range, { context = 32, skip, trim, selectedText, maxLength }: {
     context?: number
     skip?: string
@@ -161,7 +189,7 @@ export function createCommentText() {
   }
 
   /** Rendered MathML can turn k into 𝑘. A plain k in nearby prose must never take its place. */
-  function renderedMatch(index: TextIndex, anchor: Quote) {
+  function renderedMatch(index: TextIndex, anchor: Quote, edited: boolean) {
     const required = new Map<number, string>()
     let exact = ""
     for (const char of anchor.exact) {
@@ -169,24 +197,25 @@ export function createCommentText() {
       if (char !== folded && folded) required.set(exact.length, char)
       exact += folded
     }
-    if (!exact) return
+    if (!exact || (edited && required.size)) return
     const { text, starts, ends } = index.folded ??= fold(index)
     const proseAt = (position: number) => {
       const from = starts[position]!
       return boundary(index, from, false)?.node.parentElement?.closest("math") ? undefined : index.text.slice(from, ends[position])
     }
-    const match = findQuote(text, { exact, prefix: plain(anchor.prefix), suffix: plain(anchor.suffix) }, (at) => {
+    const quote = { exact, prefix: plain(anchor.prefix), suffix: plain(anchor.suffix) }
+    const match = edited ? editedQuote(text, quote) : findQuote(text, quote, (at) => {
       for (const [offset, original] of required) {
         const char = proseAt(at + offset)
         if (char && char !== original) return false
       }
       return true
     })
-    if (match) return { ...match, start: starts[match.start]!, end: ends[match.start + exact.length - 1]! }
+    if (match) return { ...match, start: starts[match.start]!, end: ends[match.end - 1]! }
   }
 
-  function matchIn(index: TextIndex, element: Element, anchor: Quote, rendered?: boolean) {
-    const match = rendered ? renderedMatch(index, anchor) : findQuote(index.text, anchor)
+  function matchIn(index: TextIndex, element: Element, anchor: Quote, rendered: boolean, edited: boolean) {
+    const match = rendered ? renderedMatch(index, anchor, edited) : edited ? editedQuote(index.text, anchor) : findQuote(index.text, anchor)
     if (!match) return
     const from = boundary(index, match.start, false)
     const to = boundary(index, match.end, true)
@@ -203,21 +232,27 @@ export function createCommentText() {
    */
   function locator() {
     const indexes = new Map<Element, Map<string, TextIndex>>()
-    function search(element: Element, anchor: Quote, { skip, rendered }: SearchOptions) {
+    function search(element: Element, anchor: Quote, { skip, rendered = false }: SearchOptions, edited = false) {
       let byElement = indexes.get(element)
       if (!byElement) indexes.set(element, byElement = new Map())
       let index = byElement.get(skip ?? "")
       if (!index) byElement.set(skip ?? "", index = indexOf(element, skip))
-      return matchIn(index, element, anchor, rendered)
+      return matchIn(index, element, anchor, rendered, edited)
     }
     return function locate(element: Element | null, anchor: Quote, options: SearchOptions = {}) {
-      const local = element ? search(element, anchor, options) : undefined
       const { fallback, rendered } = options
-      if (!fallback || fallback === element) return local
-      const context = anchor.prefix + anchor.suffix
-      if (local && local.score >= (rendered ? plain(context) : context).length) return local
+      if (!fallback) return element ? search(element, anchor, options) ?? search(element, anchor, options, true) : undefined
+
+      const prefix = rendered ? plain(anchor.prefix) : anchor.prefix
+      const suffix = rendered ? plain(anchor.suffix) : anchor.suffix
+      const contextLength = prefix.length + suffix.length
       const moved = search(fallback, anchor, options)
-      return moved && (!local || moved.score > local.score) ? moved : local
+      if (moved?.score === contextLength) return moved
+
+      const edited = search(fallback, anchor, options, true)
+      if (edited) return edited
+      if (element && contextLength && (!prefix || !suffix)) return search(element, anchor, options)
+      return undefined
     }
   }
 
