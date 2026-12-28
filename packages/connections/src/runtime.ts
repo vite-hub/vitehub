@@ -1,6 +1,8 @@
 import { connectionEnvAccess } from "@vite-hub/env/internal/connections"
-import { isLoopbackHostname } from "@vite-hub/internal/loopback"
+import { isLocalHostname, isLoopbackHostname } from "@vite-hub/internal/loopback"
 import { errorCode, logFailure } from "@vite-hub/internal/runtime/request-log"
+import { readBody } from "@vite-hub/runtime/body"
+import { publicFetch } from "@vite-hub/runtime/fetch"
 import * as v from "valibot"
 
 import { isChatGPTProvider } from "./chatgpt.ts"
@@ -23,7 +25,7 @@ import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { isConnectionDefinition, isConnectionInstances } from "./definition.ts"
 import { codeChallenge, randomToken } from "./internal/oauth-crypto.ts"
 import { lookupConnectedUse } from "./internal/store-fast-path.ts"
-import { clientRegistrations, discoverAuthorizationServer } from "./internal/oauth-discovery.ts"
+import { authorizationServerFor, clientRegistrations } from "./internal/oauth-discovery.ts"
 import type { AuthorizationServer } from "./internal/oauth-discovery.ts"
 import {
   apiKeyVerificationSchema,
@@ -48,7 +50,8 @@ import type { ConnectionModule, OAuthClient, StoredToken } from "./internal/runt
 import { CONNECTION_NAME_MAX_LENGTH, isConnectionReadMethod } from "./types.ts"
 import { callerActor, callerInheritedActors, decide, decisionActor, envActor } from "./policy.ts"
 import { connectionActions, prepareConnectionMethod } from "./catalog.ts"
-import type { BinaryBody } from "./catalog.ts"
+import { checkResponse, dispatch } from "./internal/provider-request.ts"
+import type { DispatchContext, ProviderRequest, SendInit } from "./internal/provider-request.ts"
 
 import type { EnvAccessContext, EnvActivity } from "@vite-hub/env/bridge"
 import type { EnvStoreRotation } from "@vite-hub/env/database"
@@ -96,8 +99,7 @@ export interface ConnectionsRuntimeOptions {
   chatgptHostId?: () => Promise<string>
 }
 
-interface CallContext {
-  transport: ReturnType<typeof createConnectionTransport>
+interface CallContext extends DispatchContext {
   actor: string
   approved?: boolean
   approvedGrantId?: string
@@ -105,21 +107,6 @@ interface CallContext {
   inherited?: readonly string[]
   name: string
   options: UseConnectionOptions
-  providerExecution?: { dispatched: boolean, rejected: boolean }
-}
-
-type SendInit = { headers?: Record<string, string>, redirect?: RequestInit["redirect"], signal?: AbortSignal }
-
-interface ProviderRequest {
-  action: string
-  binary?: BinaryBody
-  body?: string
-  highRisk: boolean
-  input?: unknown
-  json?: boolean
-  method: string
-  url: string
-  write: boolean
 }
 
 type ApprovalInput =
@@ -194,7 +181,10 @@ export function isConsoleState(state: string): boolean {
 
 /** Create the Connections runtime. Applications normally use `useConnection()` instead. */
 export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): ConnectionsRuntime {
-  const fetchProvider = options.fetch ?? ((input: Parameters<typeof fetch>[0], init?: RequestInit) => fetch(input, init))
+  const fetchProvider: typeof fetch = options.fetch ?? ((input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    return url.protocol === "http:" && isLocalHostname(url.hostname) ? fetch(input, init) : publicFetch(input, init)
+  })
   const request = async (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
     if (init?.redirect !== "error") return await fetchProvider(input, init)
     const response = await fetchProvider(input, { ...init, redirect: "manual" })
@@ -337,20 +327,21 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   const authorizationServers = new Map<string, Promise<AuthorizationServer>>()
   const registrations = clientRegistrations({ now, request, secrets: async () => (await getStore()).secrets })
 
-  function authorizationServer(mcp: string, name: string): Promise<AuthorizationServer> {
-    let pending = authorizationServers.get(mcp)
+  function authorizationServer(mcp: string, name: string, issuer?: string): Promise<AuthorizationServer> {
+    const key = JSON.stringify([mcp, issuer])
+    let pending = authorizationServers.get(key)
     if (!pending) {
-      pending = discoverAuthorizationServer(mcp, request, name)
-      authorizationServers.set(mcp, pending)
+      pending = getStore().then(store => authorizationServerFor(mcp, request, name, store.secrets, issuer))
+      authorizationServers.set(key, pending)
       pending.catch(() => {
-        if (authorizationServers.get(mcp) === pending) authorizationServers.delete(mcp)
+        if (authorizationServers.get(key) === pending) authorizationServers.delete(key)
       })
     }
     return pending
   }
 
   async function oauthEndpoints(provider: ConnectionProvider, name: string, discover = false): Promise<{ authorizationEndpoint: string, revocationEndpoint?: string, server?: AuthorizationServer, tokenEndpoint: string }> {
-    const server = provider.mcp && (discover || !provider.authorizationEndpoint || !provider.tokenEndpoint) ? await authorizationServer(provider.mcp, name) : undefined
+    const server = provider.mcp && (discover || !provider.authorizationEndpoint || !provider.tokenEndpoint) ? await authorizationServer(provider.mcp, name, provider.issuer) : undefined
     const revocationEndpoint = provider.revocationEndpoint ?? server?.revocationEndpoint
     return {
       // SAFETY: the definition check requires both endpoints, or an `mcp` endpoint whose metadata lists them.
@@ -429,7 +420,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       if (provider.chatgpt) throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ problem: "token-request", provider: "chatgpt" })
       throw error
     })
-    const body: unknown = await response.json().catch(() => undefined)
+    const body: unknown = await readBody(response, { maxBytes: 1024 * 1024 }).then(text => JSON.parse(text)).catch(() => undefined)
     const parsedError = v.safeParse(v.object({ error: v.string() }), body)
     const error = parsedError.success ? parsedError.output.error : undefined
     if (!response.ok || error) {
@@ -707,39 +698,6 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     if (connections && await connections.state.get(context.name) !== undefined) return undefined
     const key = await readFallbackKey(context.name, context.definition)
     return key === undefined ? undefined : { connections, key }
-  }
-
-  async function dispatch(context: CallContext, providerRequest: ProviderRequest, init: SendInit, token?: { accessToken: string, tokenType: string }, startAttempt?: StartProviderAttempt): Promise<Response> {
-    const execution = providerRequest.write ? context.providerExecution : undefined
-    const markDispatched = () => {
-      if (execution) {
-        execution.dispatched = true
-        execution.rejected = false
-      }
-    }
-    if (!startAttempt) markDispatched()
-    const response = await context.transport.send(providerRequest.url, token, {
-      body: providerRequest.binary?.bytes ?? providerRequest.body,
-      json: providerRequest.json,
-      headers: providerRequest.binary ? { ...init.headers, "content-type": providerRequest.binary.type } : init.headers,
-      method: providerRequest.method,
-      prepared: true,
-      redirect: init.redirect,
-      signal: init.signal,
-    }, startAttempt && ((start, signal) => startAttempt(() => {
-      markDispatched()
-      return start()
-    }, signal)))
-    if (execution) {
-      execution.rejected = response.status >= 400 && response.status < 500 && response.status !== 408
-    }
-    return response
-  }
-
-  async function checkResponse(providerRequest: ProviderRequest, response: Response): Promise<Response> {
-    if (response.ok || providerRequest.action === "fetch") return response
-    const message = await providerMessage(response)
-    throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: providerRequest.action, message, status: response.status })
   }
 
   async function sendWithFallback(context: CallContext, providerRequest: ProviderRequest, init: SendInit, fallback: { connections?: ConnectionStore, key: string }): Promise<Response> {
@@ -1277,7 +1235,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       })
       if (response.ok) {
         uncertain = false
-        await response.arrayBuffer()
+        await response.body?.cancel()
       }
       else {
         if (response.status === 400 && endpoint === "https://oauth2.googleapis.com/revoke") {
