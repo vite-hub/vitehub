@@ -93,12 +93,14 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
   const sessionStarts = (query: ResolvedAnalyticsQuery) => {
     const table = events()
     const order = sql`over (partition by ${table.visitor} order by ${table.time}, ${table.id})`
+    const user = query.where.find(([field, value]) => field === "user" && value !== null)
+    const visitors = user && db().selectDistinct({ visitor: table.visitor }).from(table).where(and(inRange(query), equals(user), isNotNull(table.visitor)))
     const marked = db().select({
       id: table.id,
       visitor: table.visitor,
       time: table.time,
       starts: sql<number>`case when ${table.time} - lag(${table.time}) ${order} < ${sql.raw(String(sessionGap))} then 0 else 1 end`.as("starts"),
-    }).from(table).where(and(inRange(query), isNotNull(table.visitor))).as("marked")
+    }).from(table).where(and(inRange(query), isNotNull(table.visitor), visitors && inArray(table.visitor, visitors))).as("marked")
     return db().select({
       id: marked.id,
       session: sql<string>`${marked.visitor} || ':' || sum(${marked.starts}) over (partition by ${marked.visitor} order by ${marked.time}, ${marked.id})`.as("session"),
