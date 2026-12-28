@@ -134,6 +134,19 @@ describe("text locator", () => {
       expect(current.locate(document.body.firstElementChild, anchor, { rendered, fallback: document.body })).toBeUndefined()
     })
 
+    it.each([false, true])("detaches weak one-sided ties even at the saved position (rendered %s)", (rendered) => {
+      document.body.innerHTML = "<p>Available now.</p><p>Available tomorrow.</p>"
+      const anchor = { exact: "Available", prefix: "", suffix: " in Madrid." }
+      expect(current.locate(document.body.firstElementChild, anchor, { rendered, fallback: document.body })).toBeUndefined()
+    })
+
+    it.each([false, true])("prefers an intact passage over a duplicated word (rendered %s)", (rendered) => {
+      const anchor = { exact: "very", prefix: "This is ", suffix: " easy." }
+      const match = resolve("<p>This is very very easy.</p><p>This is very easy.</p>", anchor, { rendered })
+      expect(match?.ambiguous).toBe(false)
+      expect(match?.range.startContainer).toBe(document.querySelectorAll("p")[1]!.firstChild)
+    })
+
     it("detaches when two moved occurrences tie above the local score on punctuation", () => {
       document.body.innerHTML = "<p>Available tomorrow.</p><p>Available: Paris.</p><p>Available: Bilbao.</p>"
       const anchor = { exact: "Available", prefix: "", suffix: ": Madrid." }

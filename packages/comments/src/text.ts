@@ -62,6 +62,7 @@ export function createCommentText() {
     if (!anchor.exact) return
     let best: QuoteMatch | undefined
     let count = 0
+    let duplicate: QuoteMatch | undefined
     let repeatedEnd = -1
     for (let at = text.indexOf(anchor.exact); at !== -1; at = text.indexOf(anchor.exact, at + 1)) {
       if (accepts && !accepts(at)) continue
@@ -71,7 +72,7 @@ export function createCommentText() {
       while (tail < anchor.suffix.length && text[at + anchor.exact.length + tail] === anchor.suffix[tail]) tail++
       const repeated = repeatedEnd >= 0 && at >= repeatedEnd && !text.slice(repeatedEnd, at).trim()
       if (repeated && tail === anchor.suffix.length && (anchor.prefix || anchor.suffix)) {
-        return { start: at, end: at + anchor.exact.length, score: anchor.prefix.length + tail, ambiguous: true, context: "whole-side" }
+        duplicate = { start: at, end: at + anchor.exact.length, score: anchor.prefix.length + tail - 0.5, ambiguous: true, context: "whole-side" }
       }
       repeatedEnd = repeated || head === anchor.prefix.length ? at + anchor.exact.length : -1
       count++
@@ -85,6 +86,7 @@ export function createCommentText() {
       } else if (score === best.score) best.ambiguous = true
     }
     if (!best) return
+    if (duplicate && (!anchor.prefix || !anchor.suffix || duplicate.score > best.score)) return duplicate
     if (count === 1) {
       if (!best.context && anchor.prefix.length < minimumContext && anchor.suffix.length < minimumContext) {
         const before = text.slice(0, best.start)
@@ -298,7 +300,7 @@ export function createCommentText() {
       }
 
       if (!fallback) return exact?.weak ? undefined : exact?.result
-      if (exact?.result.ambiguous && !exact.weak) return undefined
+      if (exact?.result.ambiguous) return undefined
       if (contextLength && (!prefix || !suffix)) {
         const local = element ? search(element, anchor, options) : undefined
         if (exact && exact.result.score > (local?.result.score ?? 0)) {
