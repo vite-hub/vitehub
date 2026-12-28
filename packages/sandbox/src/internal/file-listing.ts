@@ -32,7 +32,7 @@ function escapeFindPathPattern(path: string): string {
   return path.replace(/[\\*?[\]]/g, "\\$&");
 }
 
-function findPrunePatterns(startPath: string, normalizedExcluded: ReadonlySet<string>): string[] {
+function findPrunePatterns(startPath: string, normalizedExcluded: ReadonlySet<string>, recursive = false): string[] {
   if (!normalizedExcluded.size) return [];
   const startPrefix = startPath.length > 1 ? startPath.replace(/\/+$/, "") || "/" : startPath;
   const normalizedStart = normalizeSandboxPath(startPath);
@@ -49,6 +49,7 @@ function findPrunePatterns(startPath: string, normalizedExcluded: ReadonlySet<st
       relative = excludedPath.slice(normalizedStart.length + 1);
     }
     if (relative) {
+      if (relative.includes("/") && (!recursive || isExcludedSandboxPath(posix.dirname(excludedPath), normalizedExcluded))) continue;
       const target = startPrefix === "/" ? `/${relative}` : `${startPrefix}/${relative}`;
       patterns.push(escapeFindPathPattern(target));
     }
@@ -64,7 +65,7 @@ export async function listCommandFiles(
   options.abortSignal?.throwIfAborted();
   const excluded = normalizeExcludedSandboxPaths(options.exclude);
   if (isExcludedSandboxPath(options.path, excluded)) return [];
-  const prunePatterns = findPrunePatterns(options.path, excluded);
+  const prunePatterns = findPrunePatterns(options.path, excluded, options.recursive);
   const depth = options.recursive ? "-mindepth 1" : "-mindepth 1 -maxdepth 1";
   const prune = prunePatterns.length
     ? `\\( ${prunePatterns.map(pattern => `-path ${shellQuote(pattern)}`).join(" -o ")} \\) -prune -o `
