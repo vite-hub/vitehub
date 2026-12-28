@@ -194,12 +194,13 @@ export function createRequestScheduler() {
         continue
       }
       const { response, stop } = result
+      if (write?.redirected) return response
       if (response.status === 429) {
         const pause = Math.max(policy.minPauseMs, retryAfterMs(response) || (policy.retry ? backoff : 0))
         policy.bucket.pausedUntil = Math.max(policy.bucket.pausedUntil, Date.now() + pause)
-        if (last || write?.redirected) return response
+        if (last) return response
       }
-      else if (last || !retryable || write?.redirected || response.status < 500) {
+      else if (last || !retryable || response.status < 500) {
         return response
       }
       stop()

@@ -45,6 +45,13 @@ it("sends the approved arguments once before the deadline", async () => {
   expect(test.provider.calls.filter(call => call.url === mcp)).toMatchObject([{ body: write.body }])
 })
 
+it("records a rejected tool approval as failed", async () => {
+  const test = await pending()
+  const runtime = runtimeWith(test, { definition: connection(), fetch: async () => new Response(null, { status: 403 }) })
+  await expect(runtime.approve({ actor: "user:owner", id: test.id })).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED" })
+  expect((await runtime.approvals({ status: "failed" })).approvals).toMatchObject([{ id: test.id }])
+})
+
 it.each(["expired", "changed"])("requires a fresh approval when the request is %s", async (reason) => {
   const test = await pending()
   if (reason === "expired") test.now.value += 900_000

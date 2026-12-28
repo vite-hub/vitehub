@@ -893,6 +893,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       approvalInput.body = access.body
     }
     const { tool, schemaHash } = await approvalTool(access, decision, providerRequest.body, context.approvedTool, now)
+    if (tool) providerRequest.tool = tool
     if (providerRequest.write && context.options.dryRun) {
       context.options.onEffect?.({
         kind: providerRequest.action,
