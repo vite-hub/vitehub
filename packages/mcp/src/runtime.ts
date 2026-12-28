@@ -556,6 +556,8 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
   const cache = options.cacheTtlMs ? { cacheScope: perRequest ? "private" as const : "public" as const, ttlMs: options.cacheTtlMs } : undefined
   const serve = async (event: H3Event, inProcess?: McpServeAs): Promise<Response> => {
     const request = event.req
+    const website = request.method === "GET" && request.headers.get("accept")?.includes("text/html") ? resolveServerInfo(serverInfo, request).websiteUrl : undefined
+    if (website) return new Response(null, { headers: { location: website, vary: "accept" }, status: 302 })
     let caller: McpToolCaller | undefined
     let anonymous = false
     if (inProcess) {
