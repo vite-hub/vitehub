@@ -396,6 +396,10 @@ function authRoutePattern(route: string): string {
 }
 
 const authApplicationBaseURLName = "__VITEHUB_AUTH_APP_BASE_URL__"
+function authMountDefines(config?: ResolvedAuthViteConfig) {
+  return config && config.route !== "/api/auth" ? { __VITEHUB_AUTH_MOUNT_ROUTE__: JSON.stringify(config.route) } : {}
+}
+
 const authDevName = "__VITEHUB_AUTH_DEV__"
 
 function nitroApplicationBaseURL(value: unknown, fallback: string): string | undefined {
@@ -414,7 +418,7 @@ const memoryDatabaseGuard = {
 function mergeNitroAuthHandler(value: unknown, config: ResolvedAuthViteConfig | undefined, dev: boolean, applicationBaseURL?: string): NitroConfig {
   const nitro = cloneNitroConfig(value)
   if (!config) return nitro
-  nitro.replace = { ...cloneNitroConfig(nitro.replace), [authDevName]: JSON.stringify(dev) }
+  nitro.replace = { ...cloneNitroConfig(nitro.replace), ...authMountDefines(config), [authDevName]: JSON.stringify(dev) }
 
   if (applicationBaseURL) {
     nitro.replace = { ...cloneNitroConfig(nitro.replace), [authApplicationBaseURLName]: JSON.stringify(applicationBaseURL) }
@@ -609,6 +613,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
         },
       }
       contribution.define = {
+        ...authMountDefines(authConfig),
         [authDevName]: JSON.stringify(dev),
         ...(applicationBaseURL ? { [authApplicationBaseURLName]: JSON.stringify(applicationBaseURL) } : {}),
       }

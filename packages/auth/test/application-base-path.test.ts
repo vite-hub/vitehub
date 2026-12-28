@@ -60,13 +60,27 @@ describe("Auth below an application base path", () => {
 
   it("mounts the default Auth route below a matching application base segment", async () => {
     vi.stubGlobal("__VITEHUB_AUTH_APP_BASE_URL__", "/api/")
-    const definition = defineFixedAuth({ appName: "ViteHub", database: memoryAdapter(memoryTables()), secret })
+    const definition = defineFixedAuth({ access: { routes: ["/**"] }, appName: "ViteHub", database: memoryAdapter(memoryTables()), secret })
     const request = new Request("https://example.com/api/api/auth/ok")
     expect(resolveAuthOptions(definition, { request }).providerOptions.basePath).toBe("/api/api/auth")
     const guard = createAuthAccessHandler([{ route: "/**" }], definition, ["/api/auth/**"])
     expect(await guard(request)).toBeUndefined()
     expect((await guard(new Request("https://example.com/api/auth/private")))?.status).toBe(401)
     expect((await handleAuthRequest(definition, request)).status).toBe(200)
+  })
+
+  it("keeps private routes guarded when the custom Auth route equals the application base", async () => {
+    const root = await tempDir("vitehub-auth-custom-base-")
+    await writeAuthFile(root, ["  database: 'memory',", "  basePath: '/auth',", "  access: { routes: ['/**'] },"])
+    const nitro = createAuthNitroConfig(hubAuth(), { nitro: { baseURL: "/auth/" }, projectRoot: root })
+    expect(nitro.replace).toMatchObject({ __VITEHUB_AUTH_MOUNT_ROUTE__: JSON.stringify("/auth") })
+    vi.stubGlobal("__VITEHUB_AUTH_APP_BASE_URL__", "/auth/")
+    vi.stubGlobal("__VITEHUB_AUTH_MOUNT_ROUTE__", "/auth")
+    const definition = defineFixedAuth({ access: { routes: ["/**"] }, appName: "ViteHub", basePath: "/auth", secret })
+    expect(resolveAuthOptions(definition).providerOptions.basePath).toBe("/auth/auth")
+    const guard = createAuthAccessHandler([{ route: "/**" }], definition, ["/auth/**"])
+    expect(await guard(new Request("https://example.com/auth/auth/ok"))).toBeUndefined()
+    expect((await guard(new Request("https://example.com/auth/private")))?.status).toBe(401)
   })
 
   it("starts provider sign-in with callbacks below the application base path", async () => {

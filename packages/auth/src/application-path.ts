@@ -1,3 +1,4 @@
+declare const __VITEHUB_AUTH_MOUNT_ROUTE__: string | false | undefined
 declare const __VITEHUB_AUTH_APP_BASE_URL__: string | undefined
 
 /**
@@ -17,7 +18,8 @@ export function prefixApplicationPath(baseURL: string, path: string, relative = 
  * such as Nuxt's runtime `app.baseURL`, else the base path of the build.
  */
 export function resolveAuthMountPath(path: string, appBaseURL?: string): string {
-  return prefixApplicationPath(appBaseURL ?? authApplicationBaseURL(), path, path === "/api/auth")
+  const route = typeof __VITEHUB_AUTH_MOUNT_ROUTE__ === "undefined" ? "/api/auth" : __VITEHUB_AUTH_MOUNT_ROUTE__
+  return prefixApplicationPath(appBaseURL ?? authApplicationBaseURL(), path, path === route)
 }
 
 function authApplicationBaseURL(): string {
@@ -63,6 +65,6 @@ export function accessRouteSyntaxError(route: string, label: string): string | u
 export function resolveAccessRoutePath(route: string, baseURL = authApplicationBaseURL(), authRoute = false): { path: string, recursive: boolean } {
   const recursive = route.endsWith("/**")
   const literal = (recursive ? route.slice(0, -3) : route).replace(/\/+$/, "") || "/"
-  const resolved = canonicalAccessPath(prefixApplicationPath(baseURL, literal, authRoute && route === "/api/auth/**"))
+  const resolved = canonicalAccessPath(prefixApplicationPath(baseURL, literal, authRoute))
   return { path: recursive && resolved === "/" ? "" : resolved, recursive }
 }
