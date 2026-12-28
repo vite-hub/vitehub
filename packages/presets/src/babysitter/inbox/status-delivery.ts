@@ -26,6 +26,8 @@ export interface StatusDelivery {
   lease?: string;
   leaseUntil?: number;
   lastError?: string;
+  /** When the pass runs again. Set for a retry that found nothing wrong with the pull request, such as a network error. */
+  retryAt?: number;
   activity: {
     runId: string;
     status: "queued" | "running" | "failed" | "completed" | "waiting";
@@ -44,6 +46,7 @@ export const statusDeliverySchema: v.GenericSchema<unknown, StatusDelivery> = v.
   workerLease: v.optional(v.string()),
   lease: v.optional(v.string()), leaseUntil: v.optional(v.number()),
   lastError: v.optional(v.string()),
+  retryAt: v.optional(v.number()),
   activity: v.object({
     runId: v.string(), status: v.picklist(["queued", "running", "failed", "completed", "waiting"]), startedAt: v.optional(v.string()),
     updatedAt: v.string(), links: v.array(v.object({ label: v.string(), url: v.string() })),
