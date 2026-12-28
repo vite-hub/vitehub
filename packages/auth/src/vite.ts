@@ -1,7 +1,8 @@
 import { dirname, relative, resolve } from "node:path"
 
-import { createNoExternalAddition, generatedViteHubWatchIgnoredAddition, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, type resolveNuxtAuthDiscovery } from "@vite-hub/internal/build/vite"
+import { createNoExternalAddition, generatedViteHubWatchIgnoredAddition, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_APP_BASE_URL, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, type resolveNuxtAuthDiscovery } from "@vite-hub/internal/build/vite"
 import { createImportPath, ownModule } from "@vite-hub/internal/build/paths"
+import { viteHubNitroBase } from "@vite-hub/internal/build/page-tools"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { summarizeDefinitions } from "@vite-hub/internal/inspect"
@@ -394,9 +395,9 @@ function authRoutePattern(route: string): string {
 const authApplicationBaseURLName = "__VITEHUB_AUTH_APP_BASE_URL__"
 const authDevName = "__VITEHUB_AUTH_DEV__"
 
-function nitroApplicationBaseURL(value: unknown): string | undefined {
+function nitroApplicationBaseURL(value: unknown, viteBase?: string): string | undefined {
   const nitro = cloneNitroConfig(value)
-  const baseURL = typeof nitro.baseURL === "string" ? nitro.baseURL : "/"
+  const baseURL = typeof nitro.baseURL === "string" ? nitro.baseURL : viteHubNitroBase({ base: viteBase })
   return baseURL.split("/").some(Boolean) ? baseURL : undefined
 }
 
@@ -407,12 +408,12 @@ const memoryDatabaseGuard = {
   },
 }
 
-function mergeNitroAuthHandler(value: unknown, config: ResolvedAuthViteConfig | undefined, dev: boolean): NitroConfig {
+function mergeNitroAuthHandler(value: unknown, config: ResolvedAuthViteConfig | undefined, dev: boolean, viteBase?: string): NitroConfig {
   const nitro = cloneNitroConfig(value)
   if (!config) return nitro
   nitro.replace = { ...cloneNitroConfig(nitro.replace), [authDevName]: JSON.stringify(dev) }
 
-  const applicationBaseURL = nitroApplicationBaseURL(nitro)
+  const applicationBaseURL = nitroApplicationBaseURL(nitro, viteBase)
   if (applicationBaseURL) {
     nitro.replace = { ...cloneNitroConfig(nitro.replace), [authApplicationBaseURLName]: JSON.stringify(applicationBaseURL) }
   }
@@ -568,9 +569,11 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
         throw authErrorDiagnostics.AUTH_DATABASE_DISABLED({ definition: relative(configRoot, authConfig.definition.handler) })
       }
       const dev = env?.command === "serve"
-      const nitro = mergeNitroAuthHandler((config as { nitro?: unknown }).nitro, authConfig, dev)
+      const appBase: unknown = Reflect.get(config, VITEHUB_APP_BASE_URL)
+      const viteBase = typeof appBase === "string" ? appBase : config.base
+      const nitro = mergeNitroAuthHandler((config as { nitro?: unknown }).nitro, authConfig, dev, viteBase)
       const hasNitroHandlers = Boolean(authConfig && (authConfig.route !== false || authConfig.access.routes.length > 0))
-      const applicationBaseURL = authConfig ? nitroApplicationBaseURL(nitro) : undefined
+      const applicationBaseURL = authConfig ? nitroApplicationBaseURL(nitro, viteBase) : undefined
       const hasMemoryDatabaseGuard = Boolean(authConfig?.implicitMemory && !dev)
       if (hasNitroHandlers || applicationBaseURL || hasMemoryDatabaseGuard) {
         Object.assign(config, { nitro })

@@ -140,15 +140,42 @@ describe("Auth below an application base path", () => {
     })
   })
 
-  it("ignores a Vite asset base when Nitro serves Auth at the root", async () => {
+  it("reads the Vite base as the Nitro base path, as the Nitro Vite plugin sets it", async () => {
     const root = await createProject()
-    const plugin = hubAuth()
     const input = { base: "/app/", root }
-    const config = (plugin.config as unknown as (config: typeof input) => { define?: unknown, nitro?: unknown })(input)
+    const config = (hubAuth().config as unknown as (config: typeof input) => { define?: unknown })(input)
     const nitro = (input as typeof input & { nitro?: { replace?: unknown } }).nitro
 
+    expect(config.define).toEqual({ __VITEHUB_AUTH_DEV__: "false", __VITEHUB_AUTH_APP_BASE_URL__: JSON.stringify("/app") })
+    expect(nitro?.replace).toEqual({ __VITEHUB_AUTH_DEV__: "false", __VITEHUB_AUTH_APP_BASE_URL__: JSON.stringify("/app") })
+  })
+
+  it("reads NITRO_APP_BASE_URL before the Vite base, and nitro.baseURL before both", async () => {
+    const root = await createProject()
+    vi.stubEnv("NITRO_APP_BASE_URL", "/env/")
+    const fromEnv = (hubAuth().config as unknown as (config: { base: string, root: string }) => { define?: Record<string, string> })({ base: "/app/", root })
+    const fromNitro = (hubAuth().config as unknown as (config: { base: string, nitro: { baseURL: string }, root: string }) => { define?: Record<string, string> })({ base: "/app/", nitro: { baseURL: "/nitro/" }, root })
+    vi.unstubAllEnvs()
+
+    expect(fromEnv.define?.__VITEHUB_AUTH_APP_BASE_URL__).toBe(JSON.stringify("/env"))
+    expect(fromNitro.define?.__VITEHUB_AUTH_APP_BASE_URL__).toBe(JSON.stringify("/nitro/"))
+  })
+
+  it("ignores a Vite base that is a CDN URL, because Nitro serves Auth at the root then", async () => {
+    const root = await createProject()
+    const config = (hubAuth().config as unknown as (config: { base: string, root: string }) => { define?: unknown })({ base: "https://cdn.example/app/", root })
+
     expect(config.define).toEqual({ __VITEHUB_AUTH_DEV__: "false" })
-    expect(nitro?.replace).toEqual({ __VITEHUB_AUTH_DEV__: "false" })
+  })
+
+  it("keeps the Nuxt application base when Nuxt hands the asset base to Vite as base", async () => {
+    const root = await createProject()
+    const run = (input: { base: string, root: string, __vitehubAppBaseURL: string }) => (hubAuth().config as unknown as (config: typeof input) => { define?: Record<string, string> })(input).define
+    const rootApp = run({ base: "/_nuxt/", root, __vitehubAppBaseURL: "/" })
+    const nestedApp = run({ base: "/app/_nuxt/", root, __vitehubAppBaseURL: "/app/" })
+
+    expect(rootApp).toEqual({ __VITEHUB_AUTH_DEV__: "false" })
+    expect(nestedApp).toEqual({ __VITEHUB_AUTH_DEV__: "false", __VITEHUB_AUTH_APP_BASE_URL__: JSON.stringify("/app") })
   })
 
   it("marks the server bundle of a dev server for the limiter", async () => {
@@ -168,5 +195,12 @@ describe("Auth below an application base path", () => {
     hubAuthNuxt({ env: false, nitro: false }, nuxt)
 
     expect(nuxt.options.vite.define).toEqual({ KEEP: "1", __VITEHUB_AUTH_APP_BASE_URL__: JSON.stringify("/app/") })
+  })
+
+  it("tells the Vite plugin the Nuxt application base from the standalone module", () => {
+    const nuxt = { options: { app: { baseURL: "/app/" }, rootDir: "/tmp/vitehub-auth-base-nuxt", vite: {} as Record<string, unknown> } }
+    hubAuthNuxt({ env: false, nitro: false }, nuxt)
+
+    expect(nuxt.options.vite.__vitehubAppBaseURL).toBe("/app/")
   })
 })
