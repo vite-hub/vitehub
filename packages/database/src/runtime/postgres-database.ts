@@ -50,6 +50,7 @@ interface PostgresInstance<TRelations extends AnyRelations> {
 }
 
 interface PostgresConnection {
+  hyperdrive?: boolean
   key: string
   replicas: string[]
   url?: string
@@ -127,7 +128,7 @@ export function printPostgresWarning(notice: { message?: string, severity?: stri
  * skips the replicas, and so does the local database. Then `db.$replica` is the database itself. On Cloudflare
  * Workers, each request gets its own client because Workers cannot reuse a socket across requests. Cloudflare limits
  * concurrent connections per request, so that client opens at most 5, and Hyperdrive pools the origin connections.
- * Node shares one pool even with Cloudflare bindings in development, and `connection.max` limits each of its clients. Without any connection, `local` serves the queries.
+ * Node keeps separate pools for Hyperdrive and the configured connection, and `connection.max` limits each of its clients. Without any connection, `local` serves the queries.
  */
 export function createDriverPostgresDatabase<TSchema extends Record<string, unknown>, TRelations extends AnyRelations>(
   connect: PostgresDriverConnect,
@@ -138,6 +139,7 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
   const bindingName = definition.cloudflare?.binding?.trim() || defaults.binding
   const requestInstances = new WeakMap<object, PostgresInstance<TRelations>>()
   const schemaIdentities = new Map<string, object>()
+  let hyperdriveInstance: PostgresInstance<TRelations> | undefined
   let sharedInstance: PostgresInstance<TRelations> | undefined
   let warnedHyperdriveReplicas = false
   const { relations } = definition
@@ -179,7 +181,7 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
         warnedHyperdriveReplicas = true
         console.warn(`[vitehub] Database "${definition.name}" uses the Hyperdrive binding "${bindingName}", which has one origin, so it ignores \`connection.replicas\`. \`db.$replica\` queries the Hyperdrive origin.`)
       }
-      return { key: hyperdriveUrl, replicas: emptyReplicas, url: hyperdriveUrl }
+      return { hyperdrive: true, key: hyperdriveUrl, replicas: emptyReplicas, url: hyperdriveUrl }
     }
     const replicas = resolveReplicas()
     const url = resolveConfigValue(rawUrl)?.trim()
@@ -232,12 +234,14 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
       return instance.db
     }
 
-    if (sharedInstance?.key === connection.key) return sharedInstance.db
-    const previous = sharedInstance
-    sharedInstance = createInstance(connection, false)
-    for (const client of sharedInstance.clients) sharedClients.add(client)
+    const previous = connection.hyperdrive ? hyperdriveInstance : sharedInstance
+    if (previous?.key === connection.key) return previous.db
+    const instance = createInstance(connection, false)
+    if (connection.hyperdrive) hyperdriveInstance = instance
+    else sharedInstance = instance
+    for (const client of instance.clients) sharedClients.add(client)
     for (const client of previous?.clients ?? []) void endSharedClient(client)
-    return sharedInstance.db
+    return instance.db
   }
 
   const readConnectionUrl = () => {

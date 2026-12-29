@@ -23,7 +23,7 @@ const connectPostgresJs: PostgresDriverConnect = ({ max, relations, supabase, ur
  *
  * A Cloudflare Hyperdrive binding takes precedence over `connection.url`. With `connection.replicas`, `db.$replica`
  * reads from one replica. On Cloudflare Workers, each request gets its own client because Workers cannot reuse
- * a socket across requests. Node shares one pool even with Cloudflare bindings in development. Without any connection,
+ * a socket across requests. Node shares pools across requests and keeps Hyperdrive separate from the configured connection. Without any connection,
  * `local` serves the queries.
  */
 export function createPostgresDatabase<TSchema extends Record<string, unknown>, TRelations extends AnyRelations>(

@@ -67,10 +67,16 @@ describe("closePostgresClients", () => {
     }), { binding: "HYPERDRIVE" })
     const request = () => runWithActiveCloudflareEnv({}, () => Reflect.get(db, "$client"))
 
-    expect(request()).toBe(request())
-    expect(driver.opened).toEqual(["postgres://primary/app"])
+    const bound = () => runWithActiveCloudflareEnv({ HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }, () => Reflect.get(db, "$client"))
+    const primary = request()
+    const override = bound()
+    expect(override).not.toBe(primary)
+    expect(request()).toBe(primary)
+    expect(bound()).toBe(override)
+    expect(driver.opened).toEqual(["postgres://primary/app", "postgres://hyperdrive/app"])
+    expect(driver.ended).toEqual([])
     await closePostgresClients()
-    expect(driver.ended).toEqual(["postgres://primary/app"])
+    expect(driver.ended).toEqual(driver.opened)
   })
 
   it("opens no client for a Database that was never used, nor for a Cloudflare request", async () => {
