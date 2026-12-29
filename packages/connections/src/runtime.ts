@@ -319,7 +319,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
 
   const registrations = clientRegistrations({ now, request, getStore })
 
-  async function oauthEndpoints(provider: ConnectionProvider, name: string, discover = false): Promise<{ authorizationEndpoint: string, revocationEndpoint?: string, server?: AuthorizationServer, tokenEndpoint: string }> {
+  async function oauthEndpoints(provider: ConnectionProvider, name: string, discover: boolean): Promise<{ authorizationEndpoint: string, revocationEndpoint?: string, server?: AuthorizationServer, tokenEndpoint: string }> {
     const server = provider.mcp && (discover || !provider.authorizationEndpoint || !provider.tokenEndpoint) ? await authorizationServerFor(provider.mcp, request, name, await getStore(), provider.issuer) : undefined
     const revocationEndpoint = provider.revocationEndpoint ?? server?.revocationEndpoint
     return {
