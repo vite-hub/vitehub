@@ -9,7 +9,7 @@ import { createDriver } from "../src/drivers/fs.ts"
 import { mediaPicture } from "../src/media/responsive.ts"
 import { createSharpImageTransformer } from "../src/media/transformers.ts"
 import { createBlobStorage } from "../src/storage.ts"
-import { fsDriver, fsStorage, ok } from "./support/storage.ts"
+import { createGate, fsDriver, fsStorage, ok } from "./support/storage.ts"
 import { tempRoot } from "./support/temp-root.ts"
 import type { BlobImageOperation, BlobImageTransformer } from "../src/media/types.ts"
 
@@ -1020,11 +1020,14 @@ describe("image transformer selection", () => {
     const realPut = driver.put.bind(driver)
     let active = 0
     let maxActive = 0
+    let overlap = createGate()
     vi.spyOn(driver, "put").mockImplementation(async (pathname, body, putOptions) => {
       if (pathname.startsWith("_vitehub/derived/")) {
         active++
         maxActive = Math.max(maxActive, active)
-        await new Promise(resolve => setTimeout(resolve, 15))
+        // Keep the first write pending until another screen finishes transforming.
+        if (active > 1) overlap.release()
+        await overlap.paused
         try {
           return await realPut(pathname, body, putOptions)
         }
@@ -1061,6 +1064,7 @@ describe("image transformer selection", () => {
     getArrayBufferSpy.mockClear()
     streamSpy.mockClear()
     maxActive = 0
+    overlap = createGate()
     ok(await storage.media.update("hero.jpg", { focal: { x: 0.25, y: 0.75 } }))
     expect(maxActive).toBeGreaterThan(1)
     expect(maxActive).toBeLessThanOrEqual(4)
