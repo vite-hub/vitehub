@@ -235,6 +235,14 @@ describe("web CompressionStream codecs", () => {
     }
   })
 
+  it.each([0, 16384, 16385])("round-trips a %i-byte gzip input view", async (size) => {
+    const codec = webCodecs.gzip
+    if (!codec) throw new Error("expected gzip")
+    const input = crypto.getRandomValues(new Uint8Array(size + 6)).subarray(3, size + 3)
+    const encoded = await codec.encode(input)
+    expect(zlib.gunzipSync(encoded).equals(input)).toBe(true)
+  })
+
   it("round-trips buffered and streamed bodies on every supported Web codec", async () => {
     for (const encoding of ["zstd", "br", "gzip"] as const) {
       const codec = webCodecs[encoding]

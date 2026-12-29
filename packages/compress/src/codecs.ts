@@ -35,6 +35,8 @@ export type CodecRegistry = Partial<Record<Encoding, Codec>> & {
   [BODY_TAG]?: BodyTagger
 }
 
+const DIRECT_WRITE_LIMIT = 16 * 1024
+
 type Format = ConstructorParameters<typeof CompressionStream>[0]
 
 const FORMATS: readonly (readonly [Encoding, string])[] = [
@@ -59,8 +61,18 @@ export function createWebCodecs(): CodecRegistry {
       canFlush: false,
       stream: () => new CompressionStream(format),
       encode: async (bytes) => {
-        const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream(format))
-        return new Uint8Array(await new Response(stream).arrayBuffer())
+        if (bytes.byteLength > DIRECT_WRITE_LIMIT) {
+          const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream(format))
+          return new Uint8Array(await new Response(stream).arrayBuffer())
+        }
+        const { readable, writable } = new CompressionStream(format)
+        const writer = writable.getWriter()
+        const [compressed] = await Promise.all([
+          new Response(readable).arrayBuffer(),
+          writer.write(bytes),
+          writer.close(),
+        ])
+        return new Uint8Array(compressed)
       },
     }
   }
