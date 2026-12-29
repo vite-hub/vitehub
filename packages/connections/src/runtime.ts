@@ -20,7 +20,7 @@ import { isApiKeyProvider } from "./api-key.ts"
 import { isBlueskyProvider } from "./bluesky.ts"
 import { federatedGrant, federatedRefusal, isFederatedProvider } from "./federated.ts"
 import { blueskySessionEnded, blueskyTokenResponse, createBlueskySession, credentialExpired, refreshBlueskySession } from "./internal/bluesky-session.ts"
-import { belongsTo, canInheritGrant, connectionAddress, requireAddress, signInVerifier, startedAt } from "./internal/address.ts"
+import { belongsTo, canInheritGrant, connectionAddress, grantAddress, requireAddress, sameServer, signInVerifier, startedAt, startedWith } from "./internal/address.ts"
 import { forgetAll } from "./internal/forget-all.ts"
 import { isConnectionError, isEnvBridgeError } from "./errors.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
@@ -349,6 +349,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const authorizationParams = resource ? { ...declaredParams, resource } : declaredParams
     const base = {
       ...(provider.account ? { account: provider.account } : {}),
+      issuer: endpoints.server?.issuer,
       authorizationEndpoint: endpoints.authorizationEndpoint,
       ...(authorizationParams ? { authorizationParams } : {}),
       id: provider.id,
@@ -564,6 +565,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   ): Promise<StoredToken> {
     const connections = await getStore()
     const key = tokenKey(name)
+    let address = latest.address
     let response: ConnectionTokenResponse
     let dispatched = false
     let responded = false
@@ -574,6 +576,8 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       }
       else {
         const client = await oauthClient(definition, name, { chatgptClientId: latest.chatgpt?.clientId, token: latest })
+        if (!sameServer(address, client)) throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name, problem: "address" })
+        address ??= grantAddress(definition, client)
         response = await tokenRequest(client, { grant_type: "refresh_token", refresh_token: latest.refreshToken! }, AbortSignal.timeout(REFRESH_WAIT_MS), markDispatched, () => { responded = true }, name)
       }
     }
@@ -597,7 +601,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const { verifyChatGPTIdentity } = await import("./internal/chatgpt-identity.ts")
       await verifyChatGPTIdentity({ clientId: latest.chatgpt.clientId, idToken: response.id_token, subject: latest.accountId, request, now: now() })
     }
-    const next: StoredToken = { ...toStoredToken(now, response, latest), address: latest.address ?? connectionAddress(definition), bluesky: latest.bluesky }
+    const next: StoredToken = { ...toStoredToken(now, response, latest), address, bluesky: latest.bluesky }
     let revision: string
     try {
       const replacement = await withTokenMutation(name, () => replaceToken(connections, name, "connections", tokenRevision ?? null, next))
@@ -1070,7 +1074,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const provider = await oauthClient(loaded, input.name, { chatgptClientId: registration?.chatgpt?.clientId, redirectUri: redirect.toString() })
       const clientId = provider.clientId
       const state = input.via === "console" ? `${CONSOLE_STATE_PREFIX}${randomToken()}` : randomToken()
-      const verifier = await signInVerifier(loaded)
+      const verifier = await signInVerifier(loaded, provider)
       const nonce = chatgpt ? randomToken() : undefined
       const host = chatgpt ? await hostId() : undefined
       const expiresAt = now() + AUTHORIZATION_TTL_MS
@@ -1125,6 +1129,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       if (chatgpt && !authorization.chatgpt) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_REGISTRATION()
       const clientId = authorization.chatgpt ? chatgptCallbackClient(authorization.chatgpt.clientId, input.clientId) : undefined
       const provider = await oauthClient(loaded, name, { chatgptClientId: clientId, ...(authorization.client ? { pending: authorization.client } : {}), redirectUri: authorization.redirectUri })
+      if (!await startedWith(loaded, provider, authorization.verifier)) throw connectionsErrorDiagnostics.CONNECTIONS_AUTHORIZATION_EXPIRED()
       if (chatgpt) {
         const currentRegistration = (await connections.state.get(name))?.chatgpt?.clientId
         if (currentRegistration && currentRegistration !== clientId) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_REGISTRATION()
@@ -1144,7 +1149,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       if (current?.revision !== revision && isForgotten(current)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "authorization" })
       const previous = current ? v.safeParse(storedTokenSchema, JSON.parse(current.value)) : undefined
       const state = await connections.state.get(name)
-      const moved = previous?.success ? !canInheritGrant(loaded, previous.output) : Boolean(state?.chatgpt) !== chatgpt
+      const moved = previous?.success ? !canInheritGrant(loaded, previous.output, provider) : Boolean(state?.chatgpt) !== chatgpt
       const accountId = moved ? undefined : previous?.success ? previous.output.accountId ?? state?.accountId : state?.status === "revoked" ? undefined : state?.accountId
       if (accountId && (!account || accountId !== account.id)) {
         throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT(account ? { connection: name, problem: "other-account" } : { problem: "unknown-account", provider: provider.id })
@@ -1159,7 +1164,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         earliestRefreshAt: response.earliest_refresh_at === undefined ? undefined : response.earliest_refresh_at * 1000,
       }
       token.accountId = account?.id
-      token.address = connectionAddress(loaded)
+      token.address = grantAddress(loaded, provider)
       token.grantId = randomToken()
       const replacement = await replaceToken(connections, name, authorization.actor, revision, token)
       const timestamp = isoNow()
@@ -1233,10 +1238,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     let leasedRevision: string | undefined
     async function revokeProvider(token: StoredToken) {
       if (!loaded || !provider || isApiKeyProvider(provider) || isFederatedProvider(provider) || !belongsTo(loaded, token)) return
-      if (token.address && "revocationEndpoint" in provider && provider.revocationEndpoint && new URL(provider.revocationEndpoint).origin !== token.address.revocationOrigin) return
-      const revocationEndpoint = isChatGPTProvider(provider)
-        ? await chatgptRevocationEndpoint(request)
-        : isBlueskyProvider(provider) ? undefined : (await oauthEndpoints(provider, input.name, isDiscovered(provider))).revocationEndpoint
+      const endpoints = isChatGPTProvider(provider) || isBlueskyProvider(provider) ? undefined : await oauthEndpoints(provider, input.name, isDiscovered(provider))
+      if (endpoints && !sameServer(token.address, { ...endpoints, issuer: endpoints.server?.issuer })) return
+      const revocationEndpoint = isChatGPTProvider(provider) ? await chatgptRevocationEndpoint(request) : endpoints?.revocationEndpoint
+      if (token.address && revocationEndpoint && new URL(revocationEndpoint).origin !== token.address.revocationOrigin) return
       let providerRevoked = false
       const service = token.bluesky?.service
       const endpoint = service ? `${service}/xrpc/com.atproto.server.deleteSession` : token.bluesky ? undefined : revocationEndpoint

@@ -17,7 +17,7 @@ import { normalizedIssuer, withoutTrailingSlash } from "./oauth-discovery.ts"
 import { isDiscovered } from "./runtime-helpers.ts"
 
 import type { ConnectionDefinition } from "../types.ts"
-import type { ConnectionAddress, StoredToken } from "./runtime-helpers.ts"
+import type { ConnectionAddress, OAuthClient, StoredToken } from "./runtime-helpers.ts"
 
 function oauthProvider({ provider }: ConnectionDefinition) {
   return isApiKeyProvider(provider) || isBlueskyProvider(provider) || isChatGPTProvider(provider) || isFederatedProvider(provider) ? undefined : provider
@@ -37,6 +37,24 @@ export function connectionAddress(definition: ConnectionDefinition): ConnectionA
   }
 }
 
+type Destination = Pick<OAuthClient, "issuer" | "tokenEndpoint" | "revocationEndpoint">
+
+export function grantAddress(definition: ConnectionDefinition, client: Destination) {
+  const address = connectionAddress(definition)
+  if (!address) return
+  return {
+    ...address,
+    resolvedIssuer: client.issuer && normalizedIssuer(client.issuer),
+    resolvedTokenEndpoint: new URL(client.tokenEndpoint).href,
+    revocationOrigin: client.revocationEndpoint && new URL(client.revocationEndpoint).origin,
+  }
+}
+
+export function sameServer(address: ConnectionAddress | undefined, client: Destination) {
+  return !address || (address.resolvedIssuer === (client.issuer && normalizedIssuer(client.issuer))
+    && address.resolvedTokenEndpoint === new URL(client.tokenEndpoint).href)
+}
+
 /** Legacy credentials follow the current address within the same credential kind. */
 export function belongsTo(definition: ConnectionDefinition, { address, bluesky, chatgpt, tokenType }: Pick<StoredToken, "address" | "bluesky" | "chatgpt" | "tokenType">, url?: string): boolean {
   if (isBlueskyProvider(definition.provider) !== (bluesky !== undefined)) return false
@@ -46,6 +64,7 @@ export function belongsTo(definition: ConnectionDefinition, { address, bluesky, 
   const current = connectionAddress(definition)
   return current !== undefined
     && (!current.issuer || current.issuer === address.issuer)
+    && (!current.issuer || !oauthProvider(definition)?.issuer || current.issuer === address.resolvedIssuer)
     && current.tokenEndpoint === address.tokenEndpoint
     && (!address.mcp || !current.mcp || isMcpEndpoint(address.mcp, current.mcp))
     && (!url || address.mcp !== undefined || !isMcpEndpoint(current.mcp, url))
@@ -53,11 +72,12 @@ export function belongsTo(definition: ConnectionDefinition, { address, bluesky, 
 }
 
 /** A new sign-in can inherit a refresh token only for the same set of destinations. */
-export function canInheritGrant(definition: ConnectionDefinition, token: StoredToken): boolean {
+export function canInheritGrant(definition: ConnectionDefinition, token: StoredToken, client: OAuthClient): boolean {
   if (!belongsTo(definition, token)) return false
   if (!token.address) return true
-  const current = connectionAddress(definition)
+  const current = grantAddress(definition, client)
   return current !== undefined
+    && sameServer(token.address, client)
     && current.revocationOrigin === token.address.revocationOrigin
     && current.authorizationOrigin === token.address.authorizationOrigin
     && current.issuer === token.address.issuer
@@ -77,12 +97,18 @@ async function fingerprint(definition: ConnectionDefinition): Promise<string> {
   return await codeChallenge(JSON.stringify(connectionAddress(definition) ?? {}))
 }
 
-export async function signInVerifier(definition: ConnectionDefinition): Promise<string> {
-  return `${randomToken()}.${await fingerprint(definition)}`
+export async function signInVerifier(definition: ConnectionDefinition, client: OAuthClient): Promise<string> {
+  const destination = await codeChallenge(JSON.stringify(grantAddress(definition, client) ?? {}))
+  return `${randomToken()}.${await fingerprint(definition)}.${destination.slice(0, 32)}`
 }
 
 /** A verifier from an earlier release has no fingerprint and lasts ten minutes. */
 export async function startedAt(definition: ConnectionDefinition, verifier: string): Promise<boolean> {
   const started = verifier.split(".")[1]
   return !started || started === await fingerprint(definition)
+}
+
+export async function startedWith(definition: ConnectionDefinition, client: OAuthClient, verifier: string) {
+  const destination = verifier.split(".")[2]
+  return !destination || destination === (await codeChallenge(JSON.stringify(grantAddress(definition, client) ?? {}))).slice(0, 32)
 }

@@ -42,6 +42,7 @@ export interface StoredToken {
 }
 
 export interface OAuthClient {
+  issuer?: string
   account?: ConnectionProvider["account"]
   authorizationEndpoint: string
   authorizationParams?: Readonly<Record<string, string>>
@@ -61,6 +62,8 @@ const addressSchema = v.object({
   issuer: v.optional(v.string()),
   mcp: v.optional(v.string()),
   origins: v.array(v.string()),
+  resolvedIssuer: v.optional(v.string()),
+  resolvedTokenEndpoint: v.optional(v.string()),
   revocationOrigin: v.optional(v.string()),
   tokenEndpoint: v.optional(v.string()),
 })

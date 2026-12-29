@@ -195,7 +195,7 @@ export async function authorizationServerFor(mcp: string, request: typeof fetch,
 }
 
 async function clientKey(issuer: string, redirectUri: string): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${withoutTrailingSlash(issuer)}\n${redirectUri}`)))
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`v2\n${normalizedIssuer(issuer)}\n${redirectUri}`)))
   return `connections-client/${Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("")}`
 }
 
