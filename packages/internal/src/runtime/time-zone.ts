@@ -62,7 +62,7 @@ export function isIanaTimeZone(timeZone: unknown): timeZone is string {
   catch {
     return false
   }
-  if (validTimeZones.size >= 64) {
+  if (validTimeZones.size >= 512) {
     const oldest = validTimeZones.values().next().value
     if (oldest !== undefined) validTimeZones.delete(oldest)
   }

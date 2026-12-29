@@ -22,11 +22,19 @@ it("reuses only successful checks of the same time zone", () => {
   expect(format).toHaveBeenCalledTimes(6)
 })
 
-it("checks an evicted time zone again", () => {
-  const zones = Intl.supportedValuesOf("timeZone").slice(0, 65)
+it("keeps all supported zones and evicts the oldest spelling past 512 entries", async () => {
+  vi.resetModules()
+  const { isIanaTimeZone } = await import("../src/runtime/time-zone.ts")
+  const zones = Intl.supportedValuesOf("timeZone")
   for (const zone of zones) expect(isIanaTimeZone(zone)).toBe(true)
   const format = vi.spyOn(Intl, "DateTimeFormat")
-  expect(isIanaTimeZone(zones[64])).toBe(true)
+  for (const zone of zones) expect(isIanaTimeZone(zone)).toBe(true)
+  expect(format).not.toHaveBeenCalled()
+
+  const variants = zones.filter(zone => zone.includes("/")).map(zone => zone.toLowerCase())
+  for (const zone of variants.slice(0, 513 - zones.length)) expect(isIanaTimeZone(zone)).toBe(true)
+  format.mockClear()
+  expect(isIanaTimeZone(zones.at(-1))).toBe(true)
   expect(isIanaTimeZone(zones[0])).toBe(true)
   expect(format).toHaveBeenCalledExactlyOnceWith("en-US", { timeZone: zones[0] })
 })
