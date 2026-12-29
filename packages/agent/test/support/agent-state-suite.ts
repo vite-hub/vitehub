@@ -251,7 +251,7 @@ export function describeAgentStateBehavior(store: AgentStateStore): void {
 
       const queue = reopen()
       await queue.connect()
-      await expect(sql("SELECT MAX(version) AS version FROM test_agent_state_schema_version")).resolves.toMatchObject([{ version: 7 }])
+      await expect(sql("SELECT MAX(version) AS version FROM test_agent_state_schema_version")).resolves.toMatchObject([{ version: 8 }])
       await sql(`ANALYZE ${table}`)
 
       const statements = vi.spyOn(queue as unknown as { sql(executor: unknown, statement: string, args?: unknown[]): Promise<unknown> }, "sql")

@@ -576,26 +576,34 @@ describe("sargable triggeredBy indexes and journal-file prepared statements", ()
   })
 })
 
-describe("webhook_queue debounceKey partial expression index (schema v6 -> v7)", () => {
-  it("upgrades SQLite from v6 to v7 and uses idx_*_webhook_queue_debounce on claim, cancel, and insert supersede", async () => {
+describe("webhook_queue debounce_key column and partial index (schema v7 -> v8)", () => {
+  it("upgrades SQLite from v7 to v8, backfills pre-existing queued rows, and uses idx_*_webhook_queue_debounce on claim, cancel, and insert supersede", async () => {
     const dir = await tempDir("vh-wh-sq-")
     const url = `file:${join(dir, "state.db")}`
     const scope = "webhook:review:github:"
-    const first = createLibsqlAgentState({ tablePrefix: "wh_", url })
-    await first.connect()
-    await first.disconnect()
-
     const inspect = createClient({ url })
     try {
-      await inspect.execute("DROP INDEX idx_wh_webhook_queue_debounce")
-      await inspect.execute("DELETE FROM wh_schema_version")
-      await inspect.execute("INSERT INTO wh_schema_version (version) VALUES (6)")
-
-      const upgraded = createLibsqlAgentState({ tablePrefix: "wh_", url })
-      await upgraded.connect()
-      expect((await inspect.execute("SELECT MAX(version) AS version FROM wh_schema_version")).rows[0]?.version).toBe(7)
-
       const now = Date.now()
+      await inspect.execute("CREATE TABLE wh_schema_version (version INTEGER PRIMARY KEY)")
+      await inspect.execute("INSERT INTO wh_schema_version (version) VALUES (7)")
+      await inspect.execute(`CREATE TABLE wh_webhook_queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        scope TEXT NOT NULL,
+        delivery_id TEXT NOT NULL,
+        value TEXT NOT NULL,
+        concurrency_group TEXT NOT NULL,
+        concurrency_key TEXT,
+        concurrency_limit INTEGER NOT NULL,
+        lease_ttl_ms INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        enqueued_at INTEGER NOT NULL,
+        available_at INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        lease_token TEXT,
+        lease_expires_at INTEGER,
+        UNIQUE (scope, delivery_id)
+      )`)
+      await inspect.execute("CREATE INDEX idx_wh_webhook_queue_debounce ON wh_webhook_queue(scope, json_extract(value, '$.debounceKey'), id) WHERE status != 'completed' AND json_extract(value, '$.debounceKey') IS NOT NULL")
       await inspect.execute(`
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300)
         INSERT INTO wh_webhook_queue (scope, delivery_id, value, concurrency_group, concurrency_limit, lease_ttl_ms, status, enqueued_at, available_at)
@@ -603,12 +611,23 @@ describe("webhook_queue debounceKey partial expression index (schema v6 -> v7)",
           json_object('scope','${scope}','deliveryId','act-' || i,'webhookId','github','concurrencyGroup','review','concurrencyLimit',2,'leaseTtlMs',1000,'enqueuedAt',${now},'debounceKey','dk-' || i,'request',json_object('method','POST','url','https://example.com','headers',json('{}'),'body','{}')),
           'review', 2, 1000, 'queued', ${now}, ${now} FROM n
       `)
+      await inspect.execute({
+        args: [scope, "done-1", JSON.stringify(webhookDelivery("done-1", undefined, "dk-done")), now, now],
+        sql: "INSERT INTO wh_webhook_queue (scope, delivery_id, value, concurrency_group, concurrency_limit, lease_ttl_ms, status, enqueued_at, available_at) VALUES (?, ?, ?, 'review', 2, 1000, 'completed', ?, ?)",
+      })
+
+      const upgraded = createLibsqlAgentState({ tablePrefix: "wh_", url })
+      await upgraded.connect()
+      expect((await inspect.execute("SELECT MAX(version) AS version FROM wh_schema_version")).rows[0]?.version).toBe(8)
+      expect((await inspect.execute("SELECT debounce_key FROM wh_webhook_queue WHERE delivery_id = 'act-50'")).rows[0]?.debounce_key).toBe("dk-50")
+      expect((await inspect.execute("SELECT debounce_key FROM wh_webhook_queue WHERE delivery_id = 'done-1'")).rows[0]?.debounce_key).toBeNull()
       await inspect.execute("ANALYZE")
 
       const calls: Array<{ args: unknown[], sql: string }> = []
       const spy = vi.spyOn(upgraded as unknown as { sql(executor: unknown, statement: string, args?: unknown[]): Promise<unknown> }, "sql")
       await upgraded.claimWebhookDelivery(scope)
       await upgraded.enqueueWebhookDelivery(webhookDelivery("new-1", undefined, "dk-50"))
+      expect((await inspect.execute("SELECT status FROM wh_webhook_queue WHERE delivery_id = 'act-50'")).rows[0]?.status).toBe("completed")
       expect(await upgraded.cancelWebhookDeliveries(scope, "dk-60")).toHaveLength(1)
       for (const [, sql, args] of spy.mock.calls) calls.push({ args: args ?? [], sql })
 
@@ -626,25 +645,38 @@ describe("webhook_queue debounceKey partial expression index (schema v6 -> v7)",
     }
   })
 
-  it("upgrades Postgres from v6 to v7 and uses idx_*_webhook_queue_debounce on claim, cancel, and insert supersede", async () => {
+  it("upgrades Postgres from v7 to v8, backfills pre-existing queued rows, and uses idx_*_webhook_queue_debounce on claim, cancel, and insert supersede", async () => {
     const pglite = await openPglite("vh-wh-pg-")
     try {
       const scope = "webhook:review:github:"
-      const first = createPostgresAgentState({ client: pglite, durable: false, tablePrefix: "whp_" })
-      await first.connect()
-      await first.disconnect()
-
-      await pglite.exec("DROP INDEX idx_whp_webhook_queue_debounce; DELETE FROM whp_schema_version; INSERT INTO whp_schema_version (version) VALUES (6);")
+      const now = Date.now()
+      await pglite.exec(`
+        CREATE TABLE whp_schema_version (version INTEGER PRIMARY KEY);
+        INSERT INTO whp_schema_version (version) VALUES (7);
+        CREATE TABLE whp_webhook_queue (
+          id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+          scope TEXT NOT NULL,
+          delivery_id TEXT NOT NULL,
+          value TEXT NOT NULL,
+          concurrency_group TEXT NOT NULL,
+          concurrency_key TEXT,
+          concurrency_limit BIGINT NOT NULL,
+          lease_ttl_ms BIGINT NOT NULL,
+          status TEXT NOT NULL,
+          enqueued_at BIGINT NOT NULL,
+          available_at BIGINT NOT NULL,
+          attempts BIGINT NOT NULL DEFAULT 0,
+          lease_token TEXT,
+          lease_expires_at BIGINT,
+          UNIQUE (scope, delivery_id)
+        );
+        CREATE INDEX idx_whp_webhook_queue_debounce ON whp_webhook_queue(scope, md5((value::jsonb ->> 'debounceKey')), id) WHERE status != 'completed' AND (value::jsonb ->> 'debounceKey') IS NOT NULL;
+      `)
       await pglite.query(
         `INSERT INTO whp_webhook_queue (scope, delivery_id, value, concurrency_group, concurrency_limit, lease_ttl_ms, status, enqueued_at, available_at)
           VALUES ('legacy', 'long', $1, 'review', 2, 1000, 'queued', 0, 0)`,
         [JSON.stringify({ debounceKey: JSON.stringify(randomBytes(4000).toString("base64")) })],
       )
-      const upgraded = createPostgresAgentState({ client: pglite, durable: false, tablePrefix: "whp_" })
-      await upgraded.connect()
-      expect((await pglite.query("SELECT MAX(version) AS version FROM whp_schema_version")).rows[0]?.version).toBe(7)
-
-      const now = Date.now()
       await pglite.exec(`
         INSERT INTO whp_webhook_queue (scope, delivery_id, value, concurrency_group, concurrency_limit, lease_ttl_ms, status, enqueued_at, available_at)
         SELECT '${scope}', 'act-' || i,
@@ -655,25 +687,38 @@ describe("webhook_queue debounceKey partial expression index (schema v6 -> v7)",
           'review', 2, 1000, 'queued', ${now}, ${now}
         FROM generate_series(1, 300) AS i
       `)
+      await pglite.query(
+        `INSERT INTO whp_webhook_queue (scope, delivery_id, value, concurrency_group, concurrency_limit, lease_ttl_ms, status, enqueued_at, available_at)
+          VALUES ($1, 'done-1', $2, 'review', 2, 1000, 'completed', $3, $3)`,
+        [scope, JSON.stringify({ debounceKey: JSON.stringify("dk-done"), payload: "{}" }), now],
+      )
+
+      const upgraded = createPostgresAgentState({ client: pglite, durable: false, tablePrefix: "whp_" })
+      await upgraded.connect()
+      expect((await pglite.query("SELECT MAX(version) AS version FROM whp_schema_version")).rows[0]?.version).toBe(8)
+      expect((await pglite.query("SELECT debounce_key FROM whp_webhook_queue WHERE delivery_id = 'act-50'")).rows[0]?.debounce_key).toBe(JSON.stringify("dk-50"))
+      expect((await pglite.query("SELECT debounce_key FROM whp_webhook_queue WHERE delivery_id = 'done-1'")).rows[0]?.debounce_key).toBeNull()
       await pglite.exec("ANALYZE whp_webhook_queue")
 
       const plans = await Promise.all([
         pglite.query(
-          `EXPLAIN SELECT candidate.delivery_id FROM whp_webhook_queue AS candidate WHERE candidate.scope = $1 AND candidate.status != 'completed' AND candidate.available_at <= ${now + 10000} AND (candidate.status = 'queued' OR (candidate.status IN ('running','steering','notifying') AND COALESCE(candidate.lease_expires_at,0) <= ${now + 10000})) AND ((candidate.value::jsonb ->> 'debounceKey') IS NULL OR NOT EXISTS (SELECT 1 FROM whp_webhook_queue AS newer WHERE newer.scope = candidate.scope AND newer.status != 'completed' AND (newer.value::jsonb ->> 'debounceKey') IS NOT NULL AND md5((newer.value::jsonb ->> 'debounceKey')) = md5((candidate.value::jsonb ->> 'debounceKey')) AND (newer.value::jsonb ->> 'debounceKey') = (candidate.value::jsonb ->> 'debounceKey') AND newer.id > candidate.id)) ORDER BY candidate.id ASC LIMIT 1`,
+          `EXPLAIN SELECT candidate.delivery_id FROM whp_webhook_queue AS candidate WHERE candidate.scope = $1 AND candidate.status != 'completed' AND candidate.available_at <= ${now + 10000} AND (candidate.status = 'queued' OR (candidate.status IN ('running','steering','notifying') AND COALESCE(candidate.lease_expires_at,0) <= ${now + 10000})) AND (candidate.debounce_key IS NULL OR NOT EXISTS (SELECT 1 FROM whp_webhook_queue AS newer WHERE newer.scope = candidate.scope AND newer.status != 'completed' AND newer.debounce_key IS NOT NULL AND md5(newer.debounce_key) = md5(candidate.debounce_key) AND newer.debounce_key = candidate.debounce_key AND newer.id > candidate.id)) ORDER BY candidate.id ASC LIMIT 1`,
           [scope],
         ),
         pglite.query(
-          `EXPLAIN SELECT value FROM whp_webhook_queue WHERE scope = $1 AND status = 'queued' AND status != 'completed' AND (value::jsonb ->> 'debounceKey') IS NOT NULL AND md5((value::jsonb ->> 'debounceKey')) = md5($2) AND (value::jsonb ->> 'debounceKey') = $2`,
+          `EXPLAIN SELECT value FROM whp_webhook_queue WHERE scope = $1 AND status = 'queued' AND status != 'completed' AND debounce_key IS NOT NULL AND md5(debounce_key) = md5($2) AND debounce_key = $2`,
           [scope, JSON.stringify("dk-60")],
         ),
         pglite.query(
-          `EXPLAIN UPDATE whp_webhook_queue SET status = 'completed', value = '{}' WHERE scope = $1 AND delivery_id != $2 AND status != 'completed' AND (value::jsonb ->> 'debounceKey') IS NOT NULL AND md5((value::jsonb ->> 'debounceKey')) = md5($3) AND (value::jsonb ->> 'debounceKey') = $3 AND (status = 'queued' OR (status IN ('running','steering','notifying') AND lease_expires_at <= ${now + 10000}))`,
+          `EXPLAIN UPDATE whp_webhook_queue SET status = 'completed', value = '{}' WHERE scope = $1 AND delivery_id != $2 AND status != 'completed' AND debounce_key IS NOT NULL AND md5(debounce_key) = md5($3) AND debounce_key = $3 AND (status = 'queued' OR (status IN ('running','steering','notifying') AND lease_expires_at <= ${now + 10000}))`,
           [scope, "new-1", JSON.stringify("dk-50")],
         ),
       ])
       for (const result of plans) {
         expect(result.rows.map(r => String(r["QUERY PLAN"])).join("\n")).toContain("idx_whp_webhook_queue_debounce")
       }
+      await upgraded.enqueueWebhookDelivery(webhookDelivery("new-1", undefined, "dk-50"))
+      expect((await pglite.query("SELECT status FROM whp_webhook_queue WHERE delivery_id = 'act-50'")).rows[0]?.status).toBe("completed")
       expect(await upgraded.cancelWebhookDeliveries(scope, "dk-60")).toHaveLength(1)
       await upgraded.disconnect()
     }

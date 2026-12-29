@@ -290,4 +290,61 @@ describe("replayWebhookInbox()", () => {
     expect(deletedOnSetFail).toEqual([])
     expect(releasedOnSetFail).toBe(1)
   })
+
+  it("skips settled and recent entries in batch, drops exhausted entries in parallel, and re-checks concurrently settled entries", async () => {
+    const cache = new Map<string, unknown>()
+    const lists = new Map<string, unknown[]>()
+    let getManyCalls = 0
+    let activeDeletes = 0
+    let maxActiveDeletes = 0
+    const state: WebhookStateAdapter = {
+      async acquireLock(threadId, ttlMs) { return { expiresAt: Date.now() + ttlMs, threadId, token: "t" } },
+      async appendToList(key, value) { const list = lists.get(key) ?? []; list.push(value); lists.set(key, list) },
+      async delete(key) {
+        activeDeletes += 1
+        maxActiveDeletes = Math.max(maxActiveDeletes, activeDeletes)
+        await new Promise(resolve => setTimeout(resolve, 5))
+        cache.delete(key)
+        activeDeletes -= 1
+      },
+      async get(key) { return cache.get(key) ?? null },
+      async getList(key) { return [...(lists.get(key) ?? [])] },
+      async getMany(keys) { getManyCalls += 1; return keys.map(key => cache.get(key) ?? null) },
+      async releaseLock() {},
+      async set(key, value) { cache.set(key, value) },
+    }
+    const now = Date.now()
+    const bucket = Math.floor(now / 3_600_000)
+    const oldIso = new Date(now - 60_000).toISOString()
+    const recentIso = new Date(now + 60_000).toISOString()
+    const index: Array<{ attempts: number, id: string }> = []
+    const addStored = (id: string, receivedAt: string, attempts = 1, settled = false) => {
+      index.push({ attempts, id })
+      const key = `wh:inbox:${encodeURIComponent(id)}`
+      cache.set(key, { attempts, id, receivedAt, request: { body: id, headers: {}, method: "POST", url: "https://example.com/wh" }, webhookId: "github" })
+      if (settled) cache.set(`${key}:owner`, { settled: true })
+    }
+    for (let i = 0; i < 10; i++) addStored(`settled-${i}`, oldIso, 1, true)
+    for (let i = 0; i < 5; i++) addStored(`recent-${i}`, recentIso, 1, false)
+    for (let i = 0; i < 4; i++) addStored(`dropped-${i}`, oldIso, 3, false)
+    addStored("replay-1", oldIso, 1, false)
+    addStored("replay-2-settled-concurrently", oldIso, 1, false)
+    addStored("replay-3", oldIso, 1, false)
+    lists.set(`wh:inbox-index:${bucket}`, index)
+
+    const replayed: string[] = []
+    await replayWebhookInbox([{ keyPrefix: "wh:", state }], now, async (request) => {
+      const body = await request.text()
+      replayed.push(body)
+      if (body === "replay-1") {
+        cache.set("wh:inbox:replay-2-settled-concurrently:owner", { settled: true })
+      }
+      return new Response("ok")
+    })
+
+    expect(replayed).toEqual(["replay-1", "replay-3"])
+    expect(maxActiveDeletes).toBeGreaterThan(1)
+    for (let i = 0; i < 4; i++) expect(cache.has(`wh:inbox:dropped-${i}`)).toBe(false)
+    expect(getManyCalls).toBe(4)
+  })
 })
