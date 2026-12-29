@@ -102,7 +102,7 @@
   align-items: center;
   background: transparent;
   border: 0;
-  border-radius: var(--vh-radius);
+  border-radius: calc(var(--vh-radius) * 0.75);
   color: var(--vh-text);
   cursor: pointer;
   display: flex;

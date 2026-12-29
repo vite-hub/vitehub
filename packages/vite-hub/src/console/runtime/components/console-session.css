@@ -784,7 +784,7 @@
 
 .session-trace__table-head {
   background: var(--background);
-  border-bottom: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
+  border-bottom: 1px solid var(--ui-border-muted);
   min-height: 2.35rem;
   position: sticky;
   top: 0;
@@ -888,7 +888,7 @@
 
 .session-trace__title em {
   background: color-mix(in oklab, var(--ui-warning) 18%, transparent);
-  border-radius: 999px;
+  border-radius: 9999px;
   color: var(--ui-text-highlighted);
   flex: 0 0 auto;
   font-size: 0.6875rem;

@@ -8,7 +8,7 @@
 
   [data-slot="tool-list-row"] {
     align-items: center;
-    border-radius: calc(var(--vh-radius) * 0.8);
+    border-radius: calc(var(--vh-radius) * 0.75);
     display: flex;
     gap: 0.5rem;
     min-height: 1.8rem;
@@ -130,7 +130,7 @@
   [data-slot="tool-list-schema"] pre {
     background: color-mix(in oklab, var(--vh-bg-elevated) 65%, transparent);
     border: 1px solid var(--vh-border);
-    border-radius: calc(var(--vh-radius) * 0.8);
+    border-radius: calc(var(--vh-radius) * 0.75);
     color: var(--vh-muted);
     font-size: 0.625rem;
     line-height: 1.55;

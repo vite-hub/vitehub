@@ -238,7 +238,7 @@ function applySuggestion() {
 </script>
 
 <template>
-  <section id="editor" ref="editor" tabindex="-1" :inert="!mounted" aria-label="Interactive CMS demo" class="demo relative mx-auto scroll-mt-12 overflow-clip rounded-2xl border border-accented bg-default text-sm shadow-lg">
+  <section id="editor" ref="editor" tabindex="-1" :inert="!mounted" aria-label="Interactive CMS demo" class="demo relative mx-auto scroll-mt-12 overflow-clip rounded-xl border border-accented bg-default text-sm shadow-lg">
     <div class="grid md:grid-cols-2 lg:grid-cols-[11rem_minmax(0,1fr)_minmax(0,1.08fr)]">
       <nav aria-label="Pages" data-motion-select class="hidden border-r border-accented bg-muted p-2 lg:block">
         <p class="flex h-10 items-center px-2 text-xs font-medium text-muted">Pages</p>
@@ -442,7 +442,7 @@ function applySuggestion() {
         <div class="ui-sdk agent-view" :class="{ invisible: agent !== 'ChatGPT' }" :inert="agent !== 'ChatGPT'">
           <div class="flex items-center gap-2 font-semibold"><Icon name="i-simple-icons-openai" class="size-5" /> ChatGPT</div>
           <Message align="end" class="mt-6">
-            <Bubble align="end" variant="soft" class="max-w-[85%] rounded-3xl bg-elevated">
+            <Bubble align="end" variant="soft" class="max-w-[85%] rounded-xl bg-elevated">
               <BubbleContent>{{ prompt }}</BubbleContent>
             </Bubble>
           </Message>
@@ -548,7 +548,7 @@ function applySuggestion() {
   overflow: clip;
   overflow-wrap: anywhere;
   border: 1px solid var(--ui-border-accented);
-  border-radius: 1rem;
+  border-radius: 0.75rem;
 }
 
 @media (min-width: 48rem) {

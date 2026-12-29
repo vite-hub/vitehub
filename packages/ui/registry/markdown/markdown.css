@@ -46,7 +46,7 @@
 .vh-typeset :where(code):not(pre code) {
   background: color-mix(in oklab, currentColor 8%, transparent);
   border: 1px solid color-mix(in oklab, currentColor 10%, transparent);
-  border-radius: calc(var(--vh-radius) * 0.65);
+  border-radius: calc(var(--vh-radius) * 0.5);
   font-size: 0.875em;
   padding: 0.1em 0.35em;
 }
@@ -104,7 +104,7 @@
   align-items: center;
   background: transparent;
   border: 0;
-  border-radius: calc(var(--vh-radius) / 2);
+  border-radius: calc(var(--vh-radius) * 0.5);
   color: var(--vh-on-media, var(--vh-highlighted));
   cursor: pointer;
   display: inline-flex;

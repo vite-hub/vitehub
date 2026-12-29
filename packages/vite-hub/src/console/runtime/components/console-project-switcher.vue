@@ -507,7 +507,7 @@ button.vitehub-app-tile:hover,
 }
 
 .vitehub-app-tile .vitehub-app-tile__logo {
-  border-radius: 0.4375rem;
+  border-radius: 0.375rem;
   height: 1.875rem;
   width: 1.875rem;
 }
@@ -658,7 +658,7 @@ button.vitehub-app-tile:hover,
 }
 
 .vitehub-switcher__rail .vitehub-switcher__team-logo {
-  border-radius: 0.3125rem;
+  border-radius: 0.25rem;
   font-size: 0.625rem;
   height: 1.25rem;
   width: 1.25rem;
@@ -779,7 +779,7 @@ button.vitehub-app-tile:hover,
 }
 
 .vitehub-switcher .vitehub-switcher__app-logo {
-  border-radius: 0.4375rem;
+  border-radius: 0.375rem;
   font-size: 0.75rem;
   height: 2rem;
   width: 2rem;
@@ -823,7 +823,7 @@ button.vitehub-app-tile:hover,
 
 .vitehub-switcher__dot {
   background: currentColor;
-  border-radius: 999px;
+  border-radius: 9999px;
   flex: none;
   height: 0.375rem;
   width: 0.375rem;

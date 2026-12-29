@@ -31,7 +31,15 @@ Dark mode is its own palette: the page is `oklch(0.145 0 0)` and surfaces are wh
 
 ## Borders
 
-`border-default` for every divider and frame. `border-muted` for a divider inside a framed box. `border-accented` for the frame of a control. Borders are 1px. Do not use a border and a shadow on the same box: floating surfaces get `--vh-shadow-floating`, which includes its own hairline.
+A border tells the reader what belongs together and what can be used. Three strengths do three jobs:
+
+```
+Is it the frame of a box, or a line between parts of the page?  → border-default   (--ui-border, --vh-border)
+Is it a line between rows inside a framed box?                  → border-muted     (--ui-border-muted)
+Is it the frame of something you can type in or press?          → border-accented  (--ui-border-accented, --vh-border-accented)
+```
+
+Never mix a border color with transparent to get a fourth strength: a reader cannot tell 60% from 80%. A border can mix in a status color when the box has that status. Borders are 1px. Use no border when space alone separates two parts. Do not use a border and a shadow on the same box: floating surfaces get `--vh-shadow-floating`, which includes its own hairline.
 
 ## Radius
 
@@ -39,12 +47,22 @@ Dark mode is its own palette: the page is `oklch(0.145 0 0)` and surfaces are wh
 
 | Class | Size | Use |
 | --- | --- | --- |
-| `rounded-md` | 6px | Buttons, inputs, tabs, badges, rows |
+| `rounded-sm` | 4px | Small marks: keys, inline code, checkboxes, controls inside a control |
+| `rounded-md` | 6px | Buttons, every kind of field, tabs, badges, rows, menu items |
 | `rounded-lg` | 8px | Cards, code panels, framed lists |
 | `rounded-xl` | 12px | Menus, popovers, dialogs, toasts |
-| `rounded-full` | | Avatars and status dots only |
+| `rounded-full` | | Avatars, status dots, and round icon buttons only |
 
-A box inside a framed box uses the next smaller step, so the corners stay concentric. Never use `rounded-none`, `rounded-2xl`, or `rounded-[…]`.
+The corner says what a thing is, so things with the same job share one: a select, a date field, and a text field in one form are all 6px. A box inside a framed box uses the next smaller step. Use `rounded-none` only for a row that fills a box which already clips its corners. Never use `rounded-2xl` or `rounded-[…]`.
+
+The items in `packages/ui/registry` are copied into other apps, so they never write a size. They read `--vh-radius`, which is 8px, and follow the `--radius` of the app:
+
+```css
+border-radius: calc(var(--vh-radius) * 0.5);  /* 4px */
+border-radius: calc(var(--vh-radius) * 0.75); /* 6px */
+border-radius: var(--vh-radius);              /* 8px */
+border-radius: calc(var(--vh-radius) * 1.5);  /* 12px */
+```
 
 ## Focus
 

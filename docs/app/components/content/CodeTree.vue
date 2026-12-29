@@ -355,7 +355,7 @@ function pathNote(index: number) {
   height: 0.375rem;
   flex: none;
   margin-left: 0.375rem;
-  border-radius: 999px;
+  border-radius: 9999px;
   background: var(--ui-text-highlighted);
 }
 

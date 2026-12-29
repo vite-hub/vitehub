@@ -25,9 +25,10 @@ ViteHub looks like the Vercel dashboard and shadcn/ui: Geist, black and white wi
 3. **Use shared controls.** Use `Button`, `TabList`, `Tooltip`, `Icon` and `Empty` from `@vite-hub/ui`. Use UI SDK for other interactive controls and native elements for simple markup.
 4. **Choose the button variant by its job.** Give row actions with a text label an outline so they are visible before hover. Keep toolbar and icon-only controls borderless. Follow the [component rules](design/components.md#button) and use the theme defaults for the rest. Do not pass `:ui` to restyle a slot.
 5. **Keep weight still.** Selected and hover states change color, never font weight, so nothing moves.
-6. **Use platform overlays.** In Vue, use UI SDK for popovers, menus, tooltips and dialogs. In plain DOM code use the native popover, `<dialog>` and anchor positioning.
+6. **One look per job.** Things that do the same job have the same corner and the same border, so people know what a thing does before they read it. Use only the [border strengths](design/tokens.md#borders) and [corner sizes](design/tokens.md#radius) of the tokens.
+7. **Use platform overlays.** In Vue, use UI SDK for popovers, menus, tooltips and dialogs. In plain DOM code use the native popover, `<dialog>` and anchor positioning.
 
-`test/design-rules.test.ts` fails on a focus class, a focus CSS rule, a color literal, or a hand-made tab strip in any surface. Run it with `vp test run test/design-rules.test.ts`.
+`test/design-rules.test.ts` fails on a focus class, a focus CSS rule, a color literal, a hand-made tab strip, a corner size, or a border strength outside the design system in any surface. Run it with `vp test run test/design-rules.test.ts`.
 
 ## Read when needed
 

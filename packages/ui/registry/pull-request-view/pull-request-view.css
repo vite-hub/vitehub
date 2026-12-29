@@ -113,7 +113,7 @@
 
   [data-slot="pull-request-view-number"] {
     align-items: center;
-    border-radius: calc(var(--vh-radius) * 0.625);
+    border-radius: calc(var(--vh-radius) * 0.5);
     color: var(--vh-text);
     display: inline-flex;
     font-variant-numeric: tabular-nums;

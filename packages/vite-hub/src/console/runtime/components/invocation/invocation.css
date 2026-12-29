@@ -246,7 +246,7 @@
 
 .vh-invocation-list__badge {
   border: 1px solid color-mix(in oklab, currentColor 25%, transparent);
-  border-radius: 999px;
+  border-radius: 9999px;
   flex: none;
   font-size: 0.6875rem;
   line-height: 1;
@@ -891,7 +891,7 @@ button.vh-invocation-lifecycle__row:focus-visible {
 .vh-invocation-lifecycle__label {
   background: var(--vh-invocation-label-bg, var(--vh-border));
   border: 1px solid color-mix(in srgb, var(--vh-invocation-label-bg, var(--vh-border)) 80%, var(--ui-color-neutral-950));
-  border-radius: 999px;
+  border-radius: 9999px;
   color: var(--vh-invocation-label-fg, var(--vh-text));
   flex: 0 1 auto;
   font-size: 0.75rem;
@@ -1065,7 +1065,7 @@ details.vh-invocation-event > .vh-invocation-event__summary:hover {
 
 .vh-invocation-work__summary {
   align-items: center;
-  border-block-end: 1px solid color-mix(in oklab, var(--vh-border) 60%, transparent);
+  border-block-end: 1px solid var(--ui-border-muted);
   color: var(--vh-muted);
   cursor: pointer;
   display: flex;
@@ -1291,7 +1291,7 @@ details.vh-invocation-event > .vh-invocation-event__summary:hover {
 }
 
 .vh-invocation-event__payload {
-  border: 1px solid color-mix(in oklab, var(--vh-border) 78%, transparent);
+  border: 1px solid var(--vh-border);
   border-radius: var(--vh-radius);
   min-width: 0;
   overflow: hidden;
@@ -1332,7 +1332,7 @@ details.vh-invocation-event > .vh-invocation-event__summary:hover {
 }
 
 .vh-invocation-payload__content {
-  border-block-start: 1px solid color-mix(in oklab, var(--vh-border) 72%, transparent);
+  border-block-start: 1px solid var(--ui-border-muted);
   padding: 0.6rem;
 }
 
@@ -1658,7 +1658,7 @@ details.vh-invocation-event > .vh-invocation-event__summary:hover {
 }
 
 .vh-invocation-inspector__content > section + section {
-  border-block-start: 1px solid color-mix(in oklab, var(--vh-border) 60%, transparent);
+  border-block-start: 1px solid var(--ui-border-muted);
 }
 
 .vh-invocation-inspector__content > section > h4 {
@@ -1896,7 +1896,7 @@ details.vh-invocation-event > .vh-invocation-event__summary:hover {
 
 .vh-invocation-timeline__dot {
   background: var(--vh-info);
-  border-radius: 999px;
+  border-radius: 9999px;
   box-sizing: border-box;
   display: block;
   height: 0.5rem;
@@ -2030,7 +2030,7 @@ details.vh-invocation-event > .vh-invocation-event__summary:hover {
 
 .vh-invocation-inspector__badge {
   align-items: center;
-  border: 1px solid color-mix(in oklab, var(--vh-border) 80%, transparent);
+  border: 1px solid var(--vh-border);
   border-radius: 0.375rem;
   color: var(--vh-muted);
   display: inline-flex;
@@ -2072,7 +2072,7 @@ a.vh-invocation-inspector__badge:hover {
 }
 
 .vh-invocation-tool-list > li + li {
-  border-block-start: 1px solid color-mix(in oklab, var(--vh-border) 72%, transparent);
+  border-block-start: 1px solid var(--ui-border-muted);
 }
 
 .vh-invocation-tool-list > li[data-used="false"] {
@@ -2103,7 +2103,7 @@ a.vh-invocation-inspector__badge:hover {
 
 .vh-invocation-tool-list > li[data-used="true"] .vh-invocation-tool-list__count {
   background: color-mix(in oklab, var(--vh-success) 11%, transparent);
-  border-radius: 999px;
+  border-radius: 9999px;
   color: color-mix(in oklab, var(--vh-success) 60%, var(--vh-text));
   padding: 0.08rem 0.4rem;
 }
@@ -2196,7 +2196,7 @@ summary.vh-invocation-inspector__group-heading::-webkit-details-marker,
 }
 
 .vh-invocation-inspector__list > div + div {
-  border-block-start: 1px solid color-mix(in oklab, var(--vh-border) 60%, transparent);
+  border-block-start: 1px solid var(--ui-border-muted);
 }
 
 .vh-invocation-inspector__list dt,
@@ -2242,7 +2242,7 @@ summary.vh-invocation-inspector__group-heading::-webkit-details-marker,
 
 /* The hairline stays in the column, not under the bleed. */
 .vh-invocation-inspector__copy + .vh-invocation-inspector__copy::before {
-  border-block-start: 1px solid color-mix(in oklab, var(--vh-border) 60%, transparent);
+  border-block-start: 1px solid var(--ui-border-muted);
   content: "";
   inset: 0 0.5rem auto;
   pointer-events: none;
@@ -2700,7 +2700,7 @@ summary.vh-invocation-inspector__group-heading::-webkit-details-marker,
 
 .vh-invocation-inspector__chips > li {
   align-items: center;
-  border: 1px solid color-mix(in oklab, var(--vh-border) 80%, transparent);
+  border: 1px solid var(--vh-border);
   border-radius: 0.375rem;
   color: var(--vh-muted);
   display: inline-flex;
@@ -2718,7 +2718,7 @@ summary.vh-invocation-inspector__group-heading::-webkit-details-marker,
 
 .vh-invocation-inspector__dot {
   background: var(--vh-dimmed);
-  border-radius: 999px;
+  border-radius: 9999px;
   flex: none;
   height: 0.375rem;
   width: 0.375rem;
@@ -2739,7 +2739,7 @@ summary.vh-invocation-inspector__group-heading::-webkit-details-marker,
 }
 
 .vh-invocation-inspector [data-slot="tool-list"] > * + * {
-  border-block-start: 1px solid color-mix(in oklab, var(--vh-border) 60%, transparent);
+  border-block-start: 1px solid var(--ui-border-muted);
 }
 
 .vh-invocation-inspector [data-slot="tool-list-item"] > [data-slot="tool-list-row"] {

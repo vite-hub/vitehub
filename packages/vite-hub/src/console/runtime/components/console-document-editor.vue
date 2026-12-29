@@ -2078,7 +2078,7 @@ const menuItems = computed(() => [[
               <ConsoleTooltip v-for="option in localeOptions" :key="option.locale" :text="option.hint">
                 <RouterLink
                   :to="localeRoute(option.locale)"
-                  class="flex h-6 items-center gap-1.5 rounded-[4px] px-2 text-xs font-normal uppercase"
+                  class="flex h-6 items-center gap-1.5 rounded-sm px-2 text-xs font-normal uppercase"
                   :class="option.active ? 'bg-elevated text-highlighted' : 'text-muted hover:text-highlighted'"
                   :aria-current="option.active ? 'page' : undefined"
                   :aria-label="option.hint"
