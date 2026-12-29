@@ -12,6 +12,7 @@ import { closePostgresClients, createDriverPostgresDatabase } from "../src/runti
 import { hubDatabase as hubDatabaseVite } from "../src/vite.ts"
 import { setupNuxtDatabase } from "./support/nuxt.ts"
 import { packageRoot, tempDir, writeProjectFile } from "./support/temp.ts"
+import { stubWorkerRuntime } from "./support/worker.ts"
 
 import type { AnyRelations } from "drizzle-orm"
 import type { PostgresDriverConnect, PostgresDrizzle } from "../src/runtime/postgres-database.ts"
@@ -57,7 +58,23 @@ describe("closePostgresClients", () => {
     expect(driver.ended.sort()).toEqual(["postgres://analytics/app", "postgres://primary/app", "postgres://replica-1/app", "postgres://replica-2/app"])
   })
 
+  it("shares the Node pool across development requests with Cloudflare bindings (#8464)", async () => {
+    const driver = fakeDriver()
+    const db = createDriverPostgresDatabase(driver.connect, defineDatabase({
+      connection: { url: "postgres://primary/app" },
+      dialect: "postgresql",
+      schema: { notes },
+    }), { binding: "HYPERDRIVE" })
+    const request = () => runWithActiveCloudflareEnv({}, () => Reflect.get(db, "$client"))
+
+    expect(request()).toBe(request())
+    expect(driver.opened).toEqual(["postgres://primary/app"])
+    await closePostgresClients()
+    expect(driver.ended).toEqual(["postgres://primary/app"])
+  })
+
   it("opens no client for a Database that was never used, nor for a Cloudflare request", async () => {
+    stubWorkerRuntime()
     const driver = fakeDriver()
     const db = createDriverPostgresDatabase(driver.connect, defineDatabase({
       connection: { url: "postgres://primary/app" },

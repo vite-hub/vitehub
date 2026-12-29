@@ -19,6 +19,7 @@ import { createAgentDatabase } from "../src/runtime/agent.ts"
 import { createPostgresDatabase } from "../src/runtime/postgres.ts"
 import { postgresConnectionUrl, readPostgresConnectionUrl } from "../src/runtime/postgres-connection.ts"
 import { tempDir, vitestTmpDir, writeProjectFile } from "./support/temp.ts"
+import { stubWorkerRuntime } from "./support/worker.ts"
 
 const driver = vi.hoisted(() => ({
   clients: [] as Array<{ args: unknown[], end: ReturnType<typeof vi.fn>, options: Record<string, unknown>, url: string | undefined }>,
@@ -95,6 +96,7 @@ beforeEach(() => {
 afterEach(() => {
   clearActiveCloudflareEnv()
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -476,6 +478,7 @@ describe("Postgres runtime", () => {
   })
 
   it("creates one client per Cloudflare request from the Hyperdrive binding", async () => {
+    stubWorkerRuntime()
     const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE", url: "postgres://fallback/app" })
     const env = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }
 
@@ -495,6 +498,7 @@ describe("Postgres runtime", () => {
   })
 
   it("reuses one Cloudflare client across nested runWithActiveCloudflareEnv middlewares with the same env", () => {
+    stubWorkerRuntime()
     const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
     const env = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }
 
@@ -536,6 +540,7 @@ describe("Postgres runtime", () => {
   })
 
   it("keys requests by the installed env when the host cannot wrap the request", () => {
+    vi.stubGlobal("WebSocketPair", class {})
     const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
     const binding = { connectionString: "postgres://hyperdrive/app" }
 
@@ -611,6 +616,7 @@ describe("Postgres runtime", () => {
     })
 
     it("passes `connection.max` to the primary and to each replica client, and keeps five per Cloudflare request", () => {
+      stubWorkerRuntime()
       const db = createPostgresDatabase({ ...definition, connection: { max: 3, replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
 
       clientOf(db)
@@ -624,6 +630,7 @@ describe("Postgres runtime", () => {
     })
 
     it("opens replica clients per Cloudflare request without Hyperdrive", () => {
+      stubWorkerRuntime()
       const db = createPostgresDatabase({ ...definition, connection: { replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
 
       runWithActiveCloudflareEnv({}, () => {
@@ -633,6 +640,7 @@ describe("Postgres runtime", () => {
     })
 
     it("skips the replicas under Hyperdrive, warns once, and `db.$replica` is the database", () => {
+      stubWorkerRuntime()
       const db = createPostgresDatabase({ ...definition, connection: { replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
       const env = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }
@@ -720,6 +728,7 @@ describe("Postgres runtime", () => {
     })
 
     it("ignores PG* environment variables inside a Cloudflare request", () => {
+      stubWorkerRuntime()
       vi.stubEnv("PGHOST", "db.internal")
       const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
 

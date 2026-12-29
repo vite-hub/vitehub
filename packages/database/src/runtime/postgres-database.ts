@@ -97,7 +97,7 @@ function endSharedClient(client: OpenClient): Promise<void> {
 }
 
 /**
- * Ends every Postgres client that this process opened outside a Cloudflare request: the Default and Named Databases,
+ * Ends every Postgres client that this process opened outside a Worker request: the Default and Named Databases,
  * their read replicas, and clients that a new URL replaced. It opens no client. The Node server calls it when it stops.
  */
 export function closePostgresClients(): Promise<void> {
@@ -124,10 +124,10 @@ export function printPostgresWarning(notice: { message?: string, severity?: stri
  *
  * A Cloudflare Hyperdrive binding takes precedence over `connection.url`. With `connection.replicas`, the database
  * comes from Drizzle's `withReplicas()`, and `db.$replica` reads from one replica. Hyperdrive has one origin, so it
- * skips the replicas, and so does the local database. Then `db.$replica` is the database itself. Inside a Cloudflare
- * request, each request gets its own client because Workers cannot reuse a socket across requests. Cloudflare limits
+ * skips the replicas, and so does the local database. Then `db.$replica` is the database itself. On Cloudflare
+ * Workers, each request gets its own client because Workers cannot reuse a socket across requests. Cloudflare limits
  * concurrent connections per request, so that client opens at most 5, and Hyperdrive pools the origin connections.
- * Outside a Cloudflare request, one client pool serves the process, and `connection.max` limits each of its clients. Without any connection, `local` serves the queries.
+ * Node shares one pool even with Cloudflare bindings in development, and `connection.max` limits each of its clients. Without any connection, `local` serves the queries.
  */
 export function createDriverPostgresDatabase<TSchema extends Record<string, unknown>, TRelations extends AnyRelations>(
   connect: PostgresDriverConnect,
@@ -219,7 +219,7 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
       if (local?.fallback) return local.get()
       throw missingConnection(Boolean(scope))
     }
-    if (scope) {
+    if (scope && (globalThis.navigator?.userAgent === "Cloudflare-Workers" || typeof Reflect.get(globalThis, "WebSocketPair") === "function")) {
       const cached = requestInstances.get(scope)
       if (cached?.key === connection.key) return cached.db
       const instance = createInstance(connection, true)
