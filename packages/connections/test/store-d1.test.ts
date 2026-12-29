@@ -47,7 +47,7 @@ describe("Connections store on D1", () => {
   })
 
   it("consumes each pending authorization once through mutation RETURNING", async () => {
-    const authorization = { actor: "user:admin", expiresAt: 10000, name: "gmail", redirectUri: "https://app.example/callback", state: "state-1", verifier: "verifier-1" }
+    const authorization = { actor: "user:admin", expiresAt: 10000, name: "mail", redirectUri: "https://app.example/callback", state: "state-1", verifier: "verifier-1" }
     await store.authorizations.put(authorization)
     const consumes = await Promise.all([store.authorizations.take(authorization.state), store.authorizations.take(authorization.state)])
     expect(consumes.filter(Boolean)).toEqual([authorization])

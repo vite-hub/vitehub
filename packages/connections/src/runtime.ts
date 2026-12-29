@@ -46,6 +46,7 @@ import {
   tokenKey,
   tokenResponseSchema,
   usesKey,
+  verifyMutationRevision,
 } from "./internal/runtime-helpers.ts"
 import type { ConnectionModule, OAuthClient, StoredToken } from "./internal/runtime-helpers.ts"
 import { CONNECTION_NAME_MAX_LENGTH, isConnectionReadMethod } from "./types.ts"
@@ -449,7 +450,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       && (token.chatgpt?.earliestRefreshAt === undefined || token.chatgpt.earliestRefreshAt <= now())
   }
 
-  async function setStatus(name: string, patch: Partial<ConnectionState>, revision: string | null, current?: ConnectionState): Promise<boolean> {
+  async function setStatus(name: string, patch: Partial<ConnectionState>, revision: string | null, current?: ConnectionState, leaseOwner?: string): Promise<boolean> {
     const connections = await getStore()
     const existing = current ?? await connections.state.get(name)
     const state: ConnectionState = {
@@ -460,7 +461,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       ...patch,
       updatedAt: isoNow(),
     }
-    return await connections.state.putForToken(state, revision)
+    return await connections.state.putForToken(state, revision, leaseOwner)
   }
 
   async function replaceToken(connections: ConnectionStore, name: string, actor: string, expectedRevision: string | null, value: unknown) {
@@ -1197,9 +1198,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
   }
 
-  function unresolvedMutation(name: string) {
-    return connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name, problem: "mutation" })
-  }
+  const unresolvedMutation = (name: string) => connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name, problem: "mutation" })
 
   async function claimMutationLease(name: string, prefix = ""): Promise<string> {
     const connections = await getStore()
@@ -1210,7 +1209,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     while (true) {
       const revision = (await connections.secrets.inspect(tokenKey(name)))?.revision ?? "unconnected"
       const lease = await connections.refreshLeases.claim({ expiresAt: now() + REFRESH_LEASE_MS, name, now: now(), owner, revision })
-      if (lease === "acquired") return owner
+      if (lease === "acquired" && (!prefix || await verifyMutationRevision(connections, name, owner, revision))) return owner
       if (lease === "expired") {
         await setStatus(name, { status: "reauth_required" }, revision === "unconnected" ? null : revision)
         throw unresolvedMutation(name)
@@ -1223,13 +1222,13 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
 
   async function disconnect(input: { actor: string, name: string }, action: "forget" | "revoke"): Promise<boolean> {
     const actor = decisionActor(input.actor)
-    const loaded = await definition(input.name)
-    if (isFederatedProvider(loaded.provider)) throw federatedRefusal(input.name, loaded.provider)
+    const { provider } = await definition(input.name)
+    if (isFederatedProvider(provider)) throw federatedRefusal(input.name, provider)
     const connections = await getStore()
     const key = tokenKey(input.name)
     const removal = action === "forget" ? connections.removal : undefined
     if (action === "forget" && !removal) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "removal" })
-    await removal?.recoverRevocation(input.name)
+    await removal?.recoverRevocation(input.name, now())
     const owner = await claimMutationLease(input.name, "disconnect:")
     let releaseLease = true
     let confirmed = false
@@ -1237,7 +1236,6 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     let uncertain = false
     let leasedRevision: string | undefined
     async function revokeProvider(token: StoredToken) {
-      const provider = loaded.provider
       if (isApiKeyProvider(provider) || isFederatedProvider(provider)) return
       const revocationEndpoint = isChatGPTProvider(provider)
         ? await chatgptRevocationEndpoint(request)
@@ -1290,16 +1288,17 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         return await authorizationServerKey(provider.mcp, provider.issuer)
       })
       const stored = await connections.secrets.inspect(key)
-      const keepRevoked = isApiKeyProvider(loaded.provider) && !!loaded.provider.fallback
+      const keepRevoked = isApiKeyProvider(provider) && !!provider.fallback
       async function remove(revision: string | null) {
         if (!removal) return
-        await removal.forget(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true)
+        await removal.forget(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true, owner)
         releaseLease = true
       }
       let revision: string | null = null
       if (stored) {
         revision = await connections.bridge.use(envContext(connections, input.name, "use", actor), key, action, async (secret, metadata) => {
           if (!metadata?.revision) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "bridge-revision" })
+          await connections.removal?.assertLease?.(input.name, owner, metadata.revision)
           leasedRevision = metadata.revision
           let token: StoredToken | undefined
           try {
@@ -1330,7 +1329,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         }
         return confirmed
       }
-      if (!await setStatus(input.name, { status: "revoked" }, revision)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
+      if (!await setStatus(input.name, { status: "revoked" }, revision, undefined, stored ? undefined : owner)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
       releaseLease = !uncertain
       if (providerFailure) throw providerFailure
       return confirmed

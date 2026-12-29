@@ -220,7 +220,8 @@ const codes = {
     fix: "Reconnect the Connection. If the error stays, check that one app version writes the Connections tables.",
   },
   CONNECTIONS_NOT_CONFIGURED: {
-    why: ({ missing }: { missing: "bridge-revision" | "chatgpt-runtime" | "database" | "invalid-key" | "key" | "leases" | "removal" | "revisions" | "rotation" }): string => {
+    why: ({ missing }: { missing: "atomic-batch" | "bridge-revision" | "chatgpt-runtime" | "database" | "invalid-key" | "key" | "leases" | "removal" | "revisions" | "rotation" }): string => {
+      if (missing === "atomic-batch") return "The Connection store must remove saved data in one atomic batch."
       if (missing === "chatgpt-runtime") return "This Connections runtime does not support ChatGPT plan usage or credential transfer."
       if (missing === "bridge-revision") return "Connection revocation requires the Env Bridge to provide the leased token revision."
       if (missing === "key") return "Connections have no encryption key in `VITEHUB_CONNECTIONS_KEY` or `VITEHUB_CONNECTIONS_KEYS`."
