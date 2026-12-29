@@ -531,8 +531,7 @@ function assertSerializable(value: unknown, field: string): void {
     throw messageDiagnostics.AGENT_R0651({ message: `[vitehub:messages] ${field} must be serialized before storing.` })
   }
   if (isRuntimeRecord(value)) {
-    for (const key in value) {
-      if (!Object.hasOwn(value, key)) continue
+    for (const key of Object.keys(value)) {
       const item = value[key]
       if (item === null || typeof item === "string" || typeof item === "boolean" || (typeof item === "number" && Number.isFinite(item))) continue
       assertSerializable(item, `${field}.${key}`)
