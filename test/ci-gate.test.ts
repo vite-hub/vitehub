@@ -151,7 +151,7 @@ describe("CI merge gate", () => {
     const normal = runGate(stackedJobs)
     expect(normal.status).not.toBe(0)
     expect(normal.stderr).toContain("docs: skipped")
-    for (const name of ["select", "checks", "doctor", "contract-tests", "package-tests", "typecheck"]) {
+    for (const name of ["select", "checks", "doctor", "doctor-changes", "contract-tests", "package-tests", "typecheck"]) {
       for (const result of ["failure", "cancelled", "skipped"]) {
         const run = runGate({ ...stackedJobs, [name]: { result } }, "pull_request", false, true)
         expect(run.status, `${name}: ${result}`).not.toBe(0)
@@ -390,6 +390,7 @@ exit 7
     "checks",
     "select",
     "doctor",
+    "doctor-changes",
     "formal-models",
     "contract-tests",
     "package-tests",
@@ -478,12 +479,15 @@ exit 7
     expect(main.jobs.doctor.name).toBe(workflow.jobs.doctor?.name ?? "doctor")
   })
 
-  it.each(["push", "workflow_dispatch"])("accepts the Doctor job skipped on %s", (event) => {
-    expect(runGate({ ...successfulJobs, doctor: { result: "skipped" } }, event).status).toBe(0)
+  it.each(["push", "workflow_dispatch"])("accepts both Doctor jobs skipped on %s", (event) => {
+    expect(runGate({ ...successfulJobs, doctor: { result: "skipped" }, "doctor-changes": { result: "skipped" } }, event).status).toBe(0)
   })
 
-  it("runs Doctor on the lines that a pull request changes", () => {
-    const doctor = workflow.jobs.doctor
+  it("runs the changed-line and baseline scans independently on pull requests", () => {
+    const doctor = workflow.jobs["doctor-changes"]
+    expect(doctor?.needs).toBeUndefined()
+    expect(workflow.jobs.doctor?.needs).toBeUndefined()
+    expect(workflow.jobs.doctor?.steps.some(item => item.run?.includes("doctor:strict"))).toBe(true)
     const step = doctor?.steps.find(item => item.run?.includes("doctor:typescript"))
     expect(doctor?.if).toBe("${{ github.event_name == 'pull_request' }}")
     expect(step?.env?.VITE_DOCTOR_SINCE).toBe("${{ github.event.pull_request.base.sha }}")
