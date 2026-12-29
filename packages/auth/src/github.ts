@@ -115,14 +115,23 @@ export async function checkGitHubOrgMember(accessToken: string | null | undefine
   if (!accessToken) return [githubErrors.AUTH_GITHUB_TOKEN_INVALID(), undefined]
   const cacheMs = options.cacheMs ?? 0
   if (cacheMs <= 0) return await fetchActiveMembership(accessToken, org, options.timeoutMs ?? 5000)
+  const check = await prepareGitHubMembership(accessToken, org, cacheMs, options.timeoutMs)
+  return check ? await check() : [undefined, undefined]
+}
+
+export async function prepareGitHubMembership(accessToken: string, org: string, cacheMs: number, timeoutMs = 5000) {
   const key = await cacheKey(accessToken, org)
   const cached = activeMemberships.get(key)
   if (cached !== undefined && cached + cacheMs > Date.now()) {
     activeMemberships.delete(key)
     activeMemberships.set(key, cached)
-    return [undefined, undefined]
+    return undefined
   }
-  const result = await fetchActiveMembership(accessToken, org, options.timeoutMs ?? 5000)
+  return () => fetchAndCacheMembership(accessToken, org, key, timeoutMs)
+}
+
+async function fetchAndCacheMembership(accessToken: string, org: string, key: string, timeoutMs: number) {
+  const result = await fetchActiveMembership(accessToken, org, timeoutMs)
   if (!result[0]) {
     activeMemberships.delete(key)
     activeMemberships.set(key, Date.now())

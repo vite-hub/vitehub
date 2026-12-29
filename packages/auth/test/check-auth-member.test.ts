@@ -71,6 +71,17 @@ describe("checkAuthMember()", () => {
     expect(error?.code).toBe("AUTH_NOT_MEMBER")
   })
 
+  it("returns on the first active organization and reuses it without another request", async () => {
+    vi.stubEnv("VITEHUB_MEMBERS", "github-org:slow,github-org:team")
+    addUser("member", "member@example.com", { github: { id: "8", token: "gho_team" } })
+    const fetch = stubGitHubMemberships()
+    fetch.mockImplementationOnce(() => new Promise<Response>(() => {}))
+    expect(await checkAuthMember("member")).toEqual([undefined, undefined])
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(await checkAuthMember("member")).toEqual([undefined, undefined])
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
   it("tells a GitHub outage from a refusal", async () => {
     vi.stubEnv("VITEHUB_MEMBERS", "github-org:outage")
     stubGitHubMemberships(503)

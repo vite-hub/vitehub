@@ -2,7 +2,7 @@ import { defineErrors } from "@vite-hub/runtime"
 import { APIError } from "better-auth/api"
 import { decryptOAuthToken } from "better-auth/oauth2"
 import { adminRoleGrant } from "./admins.ts"
-import { checkGitHubOrgMember } from "./github.ts"
+import { checkGitHubOrgMember, prepareGitHubMembership } from "./github.ts"
 import { authEnvValue } from "./request.ts"
 
 import type { Result, ResultError, ViteHubContext } from "@vite-hub/runtime"
@@ -198,13 +198,20 @@ export function createMembersGate(members: readonly MemberEntry[], admins: reado
       const [error] = await checkGitHubOrgMember(token, orgs[0]!, { cacheMs: orgCacheMs })
       return !error ? true : isGitHubUnavailable(error) ? error : false
     }
-    const results = await Promise.all(orgs.map(org => checkGitHubOrgMember(token, org, { cacheMs: orgCacheMs })))
-    let outage: GitHubUnavailable | undefined
-    for (const [error] of results) {
-      if (!error) return true
-      if (isGitHubUnavailable(error)) outage = error
-    }
-    return outage ?? false
+    if (!token) return false
+    const checks = await Promise.all(orgs.map(org => prepareGitHubMembership(token, org, orgCacheMs)))
+    if (!checks.every(check => check !== undefined)) return true
+    return new Promise<boolean | GitHubUnavailable>((resolve, reject) => {
+      let outage: GitHubUnavailable | undefined
+      let remaining = checks.length
+      for (const check of checks) {
+        check().then(([error]) => {
+          if (!error) return resolve(true)
+          if (isGitHubUnavailable(error)) outage = error
+          if (--remaining === 0) resolve(outage ?? false)
+        }, reject)
+      }
+    })
   }
 
   const isAdmin = (user: Record<string, unknown> | null) => {

@@ -415,8 +415,10 @@ describe("auth event SQLite store", () => {
     expect(seen).not.toContain("e-002")
 
     const smallCap = createDatabaseAuthEventStore({ db, retention: { maxAgeMs: 86400_000, maxRecords: 3 } })
+    await smallCap.list()
     queries.length = 0
     const exact = await smallCap.list({ limit: 3 })
+    expect(queries).toHaveLength(1)
     expect(queries[0]).not.toContain("OFFSET")
     expect(exact.events.map(item => item.id)).toEqual(["e-107", "e-106", "e-105"])
     expect(exact.nextCursor).toBeUndefined()
