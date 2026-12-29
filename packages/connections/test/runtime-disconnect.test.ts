@@ -116,15 +116,31 @@ it.each(["Postgres", "SQLite"] as const)("forgets a connection after an earlier 
   const test = await connectMail(undefined, {}, stores[database]())
   const { runtime, store } = test
   const { state } = await runtime.authorize({ ...input, redirectUri: MAIL_REDIRECT_URI })
+  const revision = (await store.secrets.read("connection/mail"))!.revision!
   const claimAgain = await leaveUnresolved(test)
   expect(await runtime.forget(input)).toEqual({ confirmed: false })
   await expectForgotten(store)
+  await expect(store.authorizations.put({ ...input, state, redirectUri: MAIL_REDIRECT_URI, verifier: "late", expiresAt: test.now.value + 60_000 }, revision)).rejects.toMatchObject({ code: "CONNECTIONS_STATE_CONFLICT" })
   expect(await store.removal!.authorizationName(state)).toBeUndefined()
   expect(await runtime.forget(input)).toEqual({ confirmed: false })
   expect(await claimAgain()).toBe("expired")
   await expect(connectWith(test, runtime)).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
   expect((await runtime.status("mail")).status).toBe("disconnected")
 }, 60_000)
+
+it("does not forget a replacement sign-in that completed during reconciliation", async () => {
+  const test = await connectMail()
+  await leaveUnresolved(test)
+  const removal = test.store.removal!
+  const { reconcile } = removal
+  removal.reconcile = async (...args) => {
+    await test.store.refreshLeases.release("mail", "callback")
+    await connectWith(test, test.runtime, { access_token: "replacement" })
+    return await reconcile(...args)
+  }
+  await expect(test.runtime.forget(input)).rejects.toMatchObject({ code: "CONNECTIONS_STATE_CONFLICT" })
+  expect((await test.store.secrets.read("connection/mail"))?.value).toContain("replacement")
+})
 
 it("keeps the reservation when a removal fails and is tried again", async () => {
   const { client, store } = openSqliteStore()
@@ -156,6 +172,17 @@ it("signs in again after the earlier request settles", async () => {
   await test.store.refreshLeases.release("mail", "callback")
   await connectWith(test, test.runtime)
   expect((await test.runtime.status("mail")).status).toBe("connected")
+})
+
+it("keeps a new unresolved exchange reserved after a previous forget", async () => {
+  const test = await connectMail()
+  const claimAgain = await leaveUnresolved(test)
+  await test.runtime.forget(input)
+  await test.store.refreshLeases.release("mail", "callback")
+  const runtime = runtimeWith(test, { fetch: async () => { throw new Error("lost response") } })
+  await expect(connectWith(test, runtime)).rejects.toBeDefined()
+  test.now.value += 61_000
+  expect(await claimAgain()).toBe("expired")
 })
 
 const moments = {
@@ -213,7 +240,7 @@ for (const [moment, pause] of Object.entries(moments)) {
     await expectConnectsAgain(test)
   })
 
-  it.skipIf(moment === "after it reserves the connection")(`does not restore a connection that was forgotten ${moment} (revoke)`, async () => {
+  it(`does not restore a connection that was forgotten ${moment} (revoke)`, async () => {
     const test = await connectMail()
     await expect(lateRuntime(test).revoke(input)).rejects.toBeDefined()
     await expectForgotten(test.store)
