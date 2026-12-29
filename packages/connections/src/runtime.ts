@@ -1075,7 +1075,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const pending = await pendingSignIn(input)
       if (pending) return pending
     }
-    const owner = connections.removal && loaded.provider.mcp ? (await claimMutationLease(input.name)).owner : undefined
+    const lease = connections.removal && loaded.provider.mcp ? await claimMutationLease(input.name) : undefined
     try {
       const provider = await oauthClient(loaded, input.name, { chatgptClientId: registration?.chatgpt?.clientId, redirectUri: redirect.toString() })
       const clientId = provider.clientId
@@ -1107,10 +1107,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         redirectUri: redirect.toString(), state, url: url.toString(), verifier,
         ...(nonce ? { chatgpt: { clientId, nonce, subject: registration?.accountId } } : {}),
         ...(provider.registered ? { client: { id: clientId, key: provider.registered } } : {}),
-      })
+      }, lease?.revision)
       return { expiresAt: new Date(expiresAt).toISOString(), state, url: url.toString() }
     }
-    finally { if (owner) await releaseOwnedLease(connections.refreshLeases, input.name, owner) }
+    finally { if (lease) await releaseOwnedLease(connections.refreshLeases, input.name, lease.owner) }
   }
 
   async function complete(input: ConnectionCallback): Promise<ConnectionInspection> {
@@ -1183,7 +1183,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
     catch (error) {
       if (!releaseLease && quarantine) await quarantineOnFailure(connections, name)
-      releaseLease ||= await wasForgotten(connections, name)
+      releaseLease ||= await wasForgotten(connections, name, revision)
       throw error
     }
     finally {
@@ -1205,7 +1205,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const credential = revision === "unconnected" ? null : revision
       if (lease === "acquired") {
         if (await verifyMutationRevision(connections, name, owner, revision)) return { owner, revision: credential }
-        if (!prefix && await wasForgotten(connections, name)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "authorization" })
+        if (await wasForgotten(connections, name)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "authorization" })
       }
       if (lease === "expired") {
         if (!await wasForgotten(connections, name)) await setStatus(name, { status: "reauth_required" }, credential)
@@ -1628,7 +1628,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       releaseLease = true
       return await inspect(input.name)
     }
-    finally { if (releaseLease || await wasForgotten(connections, input.name)) await releaseOwnedLease(connections.refreshLeases, input.name, owner) }
+    finally { if (releaseLease || await wasForgotten(connections, input.name, revision)) await releaseOwnedLease(connections.refreshLeases, input.name, owner) }
   }
 
   async function chatgptModels(input: { actor: string, name: string }): Promise<Array<{ id: string, name: string }>> {

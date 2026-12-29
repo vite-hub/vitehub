@@ -71,7 +71,7 @@ export interface ConnectionStore {
     transition: (id: string, from: ConnectionApprovalStatus, to: ConnectionApprovalStatus, patch?: { decidedAt?: string, decidedBy?: string, error?: string, executionExpiresAt?: string, legacyTool?: LegacyToolMatcher }) => Promise<ConnectionApproval | undefined>
   }
   authorizations: {
-    put: (authorization: ConnectionAuthorization) => Promise<void>
+    put: (authorization: ConnectionAuthorization, revision?: string | null) => Promise<void>
     /** Read the newest unexpired Console sign-in of one Connection, actor, and callback. Does not delete it. */
     pending: (input: { actor: string, name: string, now: number, redirectUri: string }) => Promise<ConnectionAuthorization | undefined>
     /** Read and delete one pending authorization. */
@@ -847,12 +847,14 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       },
     },
     authorizations: {
-      async put(authorization) {
+      async put(authorization, revision) {
         await initialize()
-        await db.batch([
+        const current = revision === undefined ? sql`1 = 1` : await envStore.revisionCondition(`connection/${authorization.name}`, revision)
+        const [, inserted] = await db.batch([
           { kind: "run", query: sql`DELETE FROM ${authorizationTable} WHERE ${scope}expires_at <= ${Date.now()}` },
-          { kind: "run", query: sql`INSERT INTO ${authorizationTable} (${ownerColumn}${authorizationColumns}) VALUES (${ownerValue}${authorization.state}, ${authorization.name}, ${authorization.actor}, ${await seal(authorizationData(authorization), authorization.verifier)}, ${authorization.redirectUri}, ${authorization.expiresAt}, ${authorization.chatgpt ? JSON.stringify(authorization.chatgpt) : null}, ${authorization.client ? JSON.stringify(authorization.client) : null}, ${authorization.url ?? null})` },
+          { kind: "all", query: sql`INSERT INTO ${authorizationTable} (${ownerColumn}${authorizationColumns}) SELECT ${ownerValue}${authorization.state}, ${authorization.name}, ${authorization.actor}, ${await seal(authorizationData(authorization), authorization.verifier)}, ${authorization.redirectUri}, ${authorization.expiresAt}, ${authorization.chatgpt ? JSON.stringify(authorization.chatgpt) : null}, ${authorization.client ? JSON.stringify(authorization.client) : null}, ${authorization.url ?? null} WHERE ${current} RETURNING state` },
         ])
+        if (!inserted?.length) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "authorization" })
       },
       async pending(input) {
         await initialize()
