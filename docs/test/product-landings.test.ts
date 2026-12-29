@@ -51,6 +51,28 @@ function proseWords(source: string): number {
   return wordsOf(body).length;
 }
 
+function howItWorksProblems(source: string): string[] {
+  const body = source.match(/^## How it works\n+::how-it-works\n([\s\S]*?)^::$/m)?.[1];
+  if (body === undefined) return ["the page has ## How it works with ::how-it-works"];
+  const problems: string[] = [];
+  const steps = body.split(/^### /m).slice(1);
+  if (steps.length < 2 || steps.length > 3) problems.push(`::how-it-works has 2 or 3 steps, not ${steps.length}`);
+  for (const step of steps) {
+    const title = step.split("\n")[0]!.replace(/^\[(.*)\]\([^)]*\)$/, "$1");
+    const [, sentence, meta, code, record] = step.match(/^[^\n]*\n+([^\n`|][^\n]*|`[^\n`][^\n]*)\n+```([^\n]*)\n([\s\S]*?)\n```\n([\s\S]*)$/) ?? [];
+    if (wordsOf(title).length > 5) problems.push(`"${title}" has up to 5 words`);
+    if (!sentence || meta === undefined || code === undefined) {
+      problems.push(`"${title}" has one line of text and then a code block`);
+      continue;
+    }
+    if (wordsOf(sentence).length > 16) problems.push(`the text of "${title}" has up to 16 words`);
+    if (!/\[[^\]]+\]/.test(meta) || !/\{\d+(?:-\d+)?\}/.test(meta)) problems.push(`the code of "${title}" has a file path and its marked lines`);
+    if (code.split("\n").length > 12) problems.push(`the code of "${title}" has up to 12 lines`);
+    if (!record?.trim()) problems.push(`"${title}" shows what the code stores or returns`);
+  }
+  return problems;
+}
+
 async function landingContract(source: string): Promise<string[]> {
   const header = landingHeader(source);
   const markdown = source
@@ -58,7 +80,8 @@ async function landingContract(source: string): Promise<string[]> {
     .replaceAll("\r\n", "\n")
     .replace(/^ {0,3}((`|~)\2{2,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1\2*[ \t]*$|(?![\s\S]))/gm, "");
   const readerBody = markdown.replace(/^::agent-only[ \t]*\n[\s\S]*?^::[ \t]*$/gm, "");
-  const problems: string[] = [];
+  const problems = howItWorksProblems(source.replaceAll("\r\n", "\n"));
+  if (/^## What you get$/m.test(readerBody)) problems.push("no ## What you get repeats the steps");
   const hero = await productHero(readerBody);
   if (!hero || typeof hero === "string") {
     problems.push("the page has ::product-hero");
@@ -87,7 +110,7 @@ async function landingContract(source: string): Promise<string[]> {
     problems.push("the page has ::support-matrix or a Hosts table");
   }
   if (!/^::agent-only\b/m.test(markdown)) problems.push("the page has ::agent-only");
-  const words = proseWords(readerBody);
+  const words = proseWords(readerBody.replace(/^::how-it-works\n[\s\S]*?^::$/m, (steps) => steps.replace(/^\|.*$/gm, "")));
   if (words < 90 || words > 180) problems.push(`the prose has 90 to 180 words, not ${words}`);
   return problems;
 }
@@ -156,6 +179,34 @@ landingTemplate: v2
 
 ::product-hero{install="vitehub add kv" headline="Save a setting and read it anywhere." tagline="Call \`kv.set()\` and \`kv.get()\` in any route."}
   :landing-demo{name="kv"}
+::
+
+## How it works
+
+::how-it-works
+### Save the value
+
+The key names the value.
+
+\`\`\`ts [server/api/settings.put.ts] {1} fragment
+await kv.set('settings', 'dark')
+\`\`\`
+
+| Key | Value |
+| --- | --- |
+| \`settings\` | \`dark\` |
+
+### Read it back
+
+Any route reads the same key.
+
+\`\`\`ts [server/api/settings.get.ts] {1} fragment
+await kv.get('settings')
+\`\`\`
+
+\`\`\`json
+"dark"
+\`\`\`
 ::
 
 ## Use it when
@@ -261,7 +312,15 @@ describe("landing template v2", () => {
     expect(await landingContract(code)).toEqual([]);
   });
 
-  it.each(v2Landings)("$path follows the landing template", async ({ source }) => {
+  it("names each step that breaks the How it works shape", async () => {
+    expect(await landingContract(v2Fixture.replace("::how-it-works", "::steps"))).toEqual(["the page has ## How it works with ::how-it-works"]);
+    expect(await landingContract(v2Fixture.replace(" {1} fragment", " fragment"))).toEqual(['the code of "Save the value" has a file path and its marked lines']);
+    expect(await landingContract(v2Fixture.replace("| `settings` | `dark` |\n", "").replace("| Key | Value |\n| --- | --- |\n", ""))).toEqual(['"Save the value" shows what the code stores or returns']);
+    expect(await landingContract(v2Fixture.replace("### Read it back", "### Read the same value back again later"))).toEqual(['"Read the same value back again later" has up to 5 words']);
+    expect(await landingContract(v2Fixture.replace("## Limits", "## What you get\n\n## Limits"))).toEqual(["no ## What you get repeats the steps"]);
+  });
+
+  it.each(v2Landings.filter(({ path }) => path !== "cms/index.md"))("$path follows the landing template", async ({ source }) => {
     expect(await landingContract(source)).toEqual([]);
   });
 

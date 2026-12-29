@@ -12,6 +12,60 @@ icon: i-lucide-shield-check
   :landing-demo{name="auth"}
 ::
 
+## How it works
+
+::how-it-works
+### [Turn on sign-in](/docs/auth/get-started#define-auth)
+
+This file adds the sign-up, sign-in, and session routes to your app.
+
+```ts [server/auth.ts] {3} fragment
+export default defineAuth({
+  appName: 'Lumen',
+  emailAndPassword: { enabled: true },
+})
+```
+
+| Request | Answer |
+| --- | --- |
+| `POST /api/auth/sign-up/email` | `200` and a session cookie |
+| `GET /api/auth/get-session`, no cookie | `null` |
+
+### [Read the signed-in user](/docs/auth/server-api#server-helpers)
+
+The handler runs only with a session. Nobody else reaches your code.
+
+```ts [server/api/profile.get.ts] {2} fragment
+export default defineEventHandler(
+  withAuth((_event, { user }) => ({
+    id: user.id,
+    email: user.email,
+  })),
+)
+```
+
+| `GET /api/profile` | Answer |
+| --- | --- |
+| Signed out | `401` `SIGNED_OUT` |
+| Ada | `200` `{ "id": "u_1", "email": "ada@example.com" }` |
+
+### [Guard a whole path](/docs/auth/server-api#authorize-access-routes)
+
+The rule covers every route below the path, also the ones you add later.
+
+```ts [server/auth.ts] {3} fragment
+access: {
+  // Requests to these APIs need a session
+  routes: ['/api/admin/**'],
+},
+```
+
+| Request | Signed out | Signed in |
+| --- | --- | --- |
+| `/api/admin/users` | `401` | Runs |
+| `/api/health` | Runs | Runs |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,14 +80,6 @@ icon: i-lucide-shield-check
 ::
 
 [Compare Auth hosts](/docs/auth/hosts).
-
-## What you get
-
-- [Route and page guards](/docs/auth/protect-pages): wrap handlers in `withAuth()` or set `definePageMeta({ auth: 'user' })` on Nuxt pages.
-- [Role and access checks](/docs/auth/server-api#authorize-access-routes): check Better Auth roles or custom `authorize` callbacks. Refused requests get `401` or `403`.
-- [Vue session state](/docs/auth/server-api#use-it-at-runtime): call `useUserSession()` for `user`, `loggedIn`, and sign-in or sign-out helpers.
-- [Database or stateless storage](/docs/auth/configure#keep-users-in-the-app-database): store users in your Database with `authDatabase()`, or use `stateless()` for social sign-in.
-- [Shared abilities](/docs/auth/abilities): write synchronous rules in `shared/abilities.ts` and check them on server and client.
 
 ## Limits
 

@@ -12,6 +12,61 @@ icon: i-lucide-key-round
   :landing-demo{name="env"}
 ::
 
+## How it works
+
+::how-it-works
+### [Declare each value](/docs/env/configure#env-config-sections)
+
+Say who can read the value, where it comes from, and its type.
+
+```ts [vite.config.ts] {5} fragment
+public: {
+  appName: env({ default: 'Acme' }),
+},
+server: {
+  github: { token: env({ secret: true, source: env.source('GITHUB_TOKEN') }) },
+  dryRun: env.boolean({ default: true }),
+},
+```
+
+| Value | Type | Who can read it |
+| --- | --- | --- |
+| `appName` | string | Browser and server |
+| `github.token` | secret string | Server |
+| `dryRun` | boolean | Server |
+
+### [Unseal a secret](/docs/env/server-api#use-it-at-runtime)
+
+A secret prints as hidden text until your code calls `unseal()`.
+
+```ts [server/api/issues.get.ts] {4} fragment
+const { github } = useServerEnv()
+
+// A secret stays hidden until you unseal it
+const token = github.token.unseal()
+```
+
+| Code | Result |
+| --- | --- |
+| `console.log(github.token)` | `<redacted>` |
+| `github.token.unseal()` | `"ghp_…"` |
+
+### [Stop a wrong value](/docs/env/configure#typed-values)
+
+Env parses the text of the host. It rejects a value of the wrong type.
+
+```ts [server/api/publish.post.ts] {1} fragment
+const { dryRun } = useServerEnv()
+if (dryRun) return { published: false }
+```
+
+| `DRY_RUN` | `dryRun` |
+| --- | --- |
+| `true` | `true` |
+| `0` | `false` |
+| `yes` | `ENV_RUNTIME_VALUE_INVALID` |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,14 +81,6 @@ icon: i-lucide-key-round
 ::
 
 [See Env provider output](/docs/env/configure#provider-output).
-
-## What you get
-
-- [Public and server split](/docs/env/configure#env-config-sections): public values bundle into client code through `#vitehub/env/public`. Server values stay on the server.
-- [Typed parsers and schemas](/docs/env/configure#typed-values): parse booleans, numbers, enums, or schemas. A missing required server value fails `useServerEnv()`.
-- [Redacted secrets](/docs/env/server-api#use-it-at-runtime): values with `secret: true` print redacted until you call `.unseal()`.
-- [Sealed client tokens](/docs/env/seal): sign and encrypt cursors, cookies, or OAuth state with `seal()` and `unseal()`.
-- [External stores and rotation](/docs/env/bridge#replace-a-credential): load remote stores with `loadServerEnv()`, and rotate credentials at runtime with Env Bridge.
 
 ## Limits
 

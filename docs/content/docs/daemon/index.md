@@ -12,6 +12,40 @@ icon: i-lucide-activity
   :landing-demo{name="daemon"}
 ::
 
+## How it works
+
+::how-it-works
+### [Save the cursor](/docs/daemon/server-api#keep-state)
+
+The state survives restarts and deploys.
+
+```ts [server/daemons/stream-reader.ts] {4} fragment
+let cursor = (await state.get())?.cursor ?? 0
+for await (const _ of setInterval(2000, undefined, { signal })) {
+  cursor += 1
+  await state.set({ cursor })
+}
+```
+
+| Daemon | State |
+| --- | --- |
+| `stream-reader` | `{ "cursor": 5 }` |
+
+### [Continue on another server](/docs/daemon/hosts#run-several-servers)
+
+Servers that share a Default Database run one copy of the Daemon.
+
+```ts [server/daemons/stream-reader.ts] {2} fragment
+let cursor = (await state.get())?.cursor ?? 0
+onStop(() => console.log(`${name} stopped at ${cursor}`))
+```
+
+| Event | Result |
+| --- | --- |
+| Deploy on Node | Logs `stream-reader stopped at 5` |
+| Server crash | Another server starts at `5` in about 30 seconds |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,14 +60,6 @@ icon: i-lucide-activity
 ::
 
 [Compare Daemon hosts](/docs/daemon/hosts).
-
-## What you get
-
-- [One file per Daemon](/docs/daemon/server-api#define-a-daemon): the file path names the Daemon.
-- [Automatic restarts](/docs/daemon/server-api#run-and-restart): retry delays double from 1 to 60 seconds. Five healthy minutes reset them.
-- [Durable state](/docs/daemon/server-api#keep-state): keep JSON across restarts.
-- [Ordered stops](/docs/daemon/server-api#stop-a-daemon): abort `signal`, then run `onStop()` callbacks in reverse order.
-- [Failover Leases](/docs/daemon/hosts#run-several-servers): the demo config defaults to local SQLite for one server. Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` on both servers for the same remote libSQL Database.
 
 ## Limits
 

@@ -12,6 +12,42 @@ icon: i-lucide-refresh-cw
   :landing-demo{name="sync"}
 ::
 
+## How it works
+
+::how-it-works
+### [Choose the rows](/docs/sync/server-api#where)
+
+The server checks `where` on every read and every write.
+
+```ts [server/sync/todos.ts] {3} fragment
+export default defineSync({
+  table: todos,
+  where: ({ user }) => user ? { ownerId: user.id } : false,
+})
+```
+
+| Request | Result |
+| --- | --- |
+| Ada reads | Only the rows with her `ownerId` |
+| Ada adds a row | The server sets her `ownerId` |
+| Ada adds a row for Ben | `SYNC_OUT_OF_SCOPE` |
+| A visitor reads | `SYNC_UNAUTHORIZED` |
+
+### [Write while offline](/docs/sync/get-started#go-offline)
+
+The browser saves the change first. It sends the change when the network returns.
+
+```vue [app/pages/todos.vue] {1} fragment
+<form @submit.prevent="todos.insert({ title }); title = ''">
+<p v-if="todos.queued">{{ todos.queued }} changes wait for the network</p>
+```
+
+| Phone | `queued` | Laptop shows |
+| --- | --- | --- |
+| Offline, adds two todos | `2` | The old list |
+| Online again | `0` | Both new todos |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,14 +62,6 @@ icon: i-lucide-refresh-cw
 ::
 
 Sync uses SQLite, libSQL, or D1 via [Database](/docs/database/hosts). No Postgres or Deno.
-
-## What you get
-
-- [Offline IndexedDB queue](/docs/sync/vue): rows and writes survive reloads when IndexedDB is open.
-- [Server scope](/docs/sync/server-api#where): `where` filters reads, fills insert scope, and rejects outside writes.
-- [Typed actions](/docs/sync/server-api#actions): run named mutations on the same queue, or call `refuse()`.
-- [Live pulls](/docs/sync/server-api#live-pulls): each visible online tab receives changes in about a second.
-- [Subsets](/docs/sync/server-api#subsets): slice tables by team or project so browsers sync active rows only.
 
 ## Limits
 

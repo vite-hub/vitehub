@@ -12,6 +12,45 @@ icon: i-lucide-webhook
   :landing-demo{name="webhooks"}
 ::
 
+## How it works
+
+::how-it-works
+### [Group the sends](/docs/webhooks/configure#debounce)
+
+Each send restarts the wait. The receiver gets one request with the last body.
+
+```ts [server/webhooks/t3.ts] {4} fragment
+export default defineWebhook({
+  url: 'T3_WEBHOOK_URL',
+  secret: 'T3_WEBHOOK_SECRET',
+  debounce: '30 minutes',
+})
+```
+
+| Time | Comment | Delivery |
+| --- | --- | --- |
+| 10:01 | First | Due at 10:31 |
+| 10:30 | Tenth | Due at 11:00 |
+| 11:00 | None | One request, `x-vitehub-events: 10` |
+
+### [Send the comment](/docs/webhooks/limits-and-errors#delivery)
+
+A failed request runs again with the same ID, so the receiver can skip duplicates.
+
+```ts [server/comments.ts] {2} fragment
+onComment: async ({ thread, message }) => {
+  const [error] = await sendWebhook('t3', { thread: thread.id, message: message.body }, { event: 'comments.comment' })
+  if (error) console.error(error)
+},
+```
+
+| Attempt | Receiver answers | Delivery |
+| --- | --- | --- |
+| 1 | `500` | `pending` |
+| 2 | `200` | `sent` |
+| 4, all failed | `500` | `dead` |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,14 +65,6 @@ icon: i-lucide-webhook
 ::
 
 Definitions need Queue and a SQLite-compatible Default Database, not Postgres. [Compare Webhooks hosts](/docs/webhooks/hosts).
-
-## What you get
-
-- [Signed requests from env](/docs/webhooks/server-api#the-request): name URL and secret variables in `defineWebhook()`. Posts send GitHub or Stripe HMAC-SHA256 signatures.
-- [Durable debounce](/docs/webhooks/configure#debounce): collapse bursty sends into one delivery with the latest body across restarts.
-- [Retries under one ID](/docs/webhooks/limits-and-errors#delivery): deliver at least once with one `x-vitehub-delivery` ID, marking failed runs `dead`.
-- [Inspect and redeliver](/docs/webhooks/server-api#inspect-and-operate): list, flush, cancel, or redeliver runs from `vite-hub/webhooks/runtime`.
-- [Member endpoints](/docs/webhooks/member-endpoints): register one signed endpoint per member per address. Queue is optional.
 
 ## Limits
 

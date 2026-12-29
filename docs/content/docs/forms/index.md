@@ -12,6 +12,42 @@ icon: i-lucide-inbox
   :landing-demo{name="forms"}
 ::
 
+## How it works
+
+::how-it-works
+### [Check each message](/docs/forms/protect#the-checks-in-order)
+
+The browser and the server can use the same schema.
+
+```ts [shared/schemas.ts] {2} fragment
+export const ContactSchema = v.object({
+  email: v.pipe(v.string(), v.email()),
+  message: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(5000)),
+})
+```
+
+| Message | Answer |
+| --- | --- |
+| Valid | `201` `{ "id": "72838d15-…" }` |
+| Email is `ada@` | `400`, issue at `email` |
+| Bot fills the hidden `website` field | `202`, nothing stored |
+
+### [Store it, then email you](/docs/forms/configure#send-an-email-for-each-message)
+
+If the email fails, the message stays in the inbox.
+
+```ts [server/forms/contact.ts] {3} fragment
+export default defineForm({
+  schema: ContactSchema,
+  notify: { email: { to: 'you@example.com', replyTo: 'email' } },
+})
+```
+
+| ID | Form | Status | Text |
+| --- | --- | --- | --- |
+| `72838d15-…` | `contact` | `open` | I want to build a shop. |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,14 +62,6 @@ icon: i-lucide-inbox
 ::
 
 Store messages in Database and send alerts with Email. Without Database, set `store: false` and provide `notify.email` or `onSubmit`.
-
-## What you get
-
-- [Spam guard](/docs/forms/protect#the-checks-in-order): checks method, content type, origin, body size, honeypot, and rate limits.
-- [Standard Schema](/docs/forms/configure#write-the-schema): returns field errors with Valibot, Zod, or ArkType.
-- [Inbox and alerts](/docs/forms/inbox): read stored messages in Console or CLI and get email alerts.
-- [Shared schema](/docs/forms/mcp-and-chat): powers Vue `AutoForm`, MCP elicitations, and Slack or Teams modals.
-- [Submit hooks](/docs/forms/configure#run-code-on-each-submit): `onSubmit` runs after validation. Retries of stored submissions with matching values and `Idempotency-Key` skip hooks and email. `store: false` disables deduplication.
 
 ## Limits
 

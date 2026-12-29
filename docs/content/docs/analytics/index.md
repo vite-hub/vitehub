@@ -12,6 +12,62 @@ icon: i-vitehub-analytics
   :landing-demo{name="analytics"}
 ::
 
+## How it works
+
+::how-it-works
+### [Turn on page views](/docs/analytics/client#automatic-page-views)
+
+The browser gets no cookie and no provider key.
+
+```ts [nuxt.config.ts] {3} fragment
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: { analytics: true },
+})
+```
+
+| Visitor opens | Event | Path |
+| --- | --- | --- |
+| `/pricing` | `pageview` | `/pricing` |
+| `/pricing?plan=pro` from there | none | |
+| `/docs` | `pageview` | `/docs` |
+
+### [Record a server event](/docs/analytics/get-started#record-a-server-event)
+
+`{ event }` adds the page, the device, and a daily visitor hash.
+
+```ts [server/api/orders.post.ts] {2} fragment
+export default defineEventHandler(async (event) => {
+  await analytics.track('order_paid', { plan: 'pro' }, { event })
+  return { ok: true }
+})
+```
+
+| Column | Stored value |
+| --- | --- |
+| `name` | `order_paid` |
+| `path` | `/pricing` |
+| `device` | `desktop` |
+| `props` | `{ "plan": "pro" }` |
+
+### [Count who finished](/docs/analytics/server-api#analyticsfunnel)
+
+A visitor counts after all steps, in order, on one UTC day.
+
+```ts [server/api/analytics/funnel.get.ts] {2} fragment
+const [error, steps] = await analytics.funnel({
+  steps: ['pageview', 'signup', 'order_paid'],
+  since: '30d',
+})
+```
+
+| Event | Visitors |
+| --- | --- |
+| `pageview` | 400 |
+| `signup` | 38 |
+| `order_paid` | 12 |
+::
+
 ## Use it when
 
 | You need | Use |

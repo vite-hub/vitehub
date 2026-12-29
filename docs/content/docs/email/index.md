@@ -14,6 +14,48 @@ icon: i-lucide-mail
 
 The install command selects Resend. For Cloudflare Email, run `vitehub add email` on Cloudflare instead.
 
+## How it works
+
+::how-it-works
+### [Write the template](/docs/email/server-api#send-a-template)
+
+A missing value does not compile.
+
+```md [server/emails/welcome.md] {2} fragment
+---
+subject: Welcome, {{ data.user.name }}
+---
+# Welcome {{ data.user.name }}
+Your workspace is ready.
+```
+
+| Part | Ada gets |
+| --- | --- |
+| Subject | `Welcome, Ada` |
+| Heading | `Welcome Ada` |
+
+### [Send the email](/docs/email/hosts#development-outbox)
+
+In development, the message stays in an outbox. The provider gets no request.
+
+```ts [server/api/welcome.post.ts] {2} fragment
+const [error, sent] = await email.send({
+  template: 'welcome',
+  data: { user: { name: 'Ada' } },
+  from: 'verified-sender@example.com',
+  to: 'ada@example.com',
+})
+if (error) throw error
+return sent
+```
+
+| Send | Result |
+| --- | --- |
+| `vite dev` | `{ "id": "outbox-1", "driver": "outbox" }` |
+| Production, with Resend | `{ "id": "<message-id>", "driver": "resend" }` |
+| Resend, sender domain not verified | `EMAIL_INVALID_MESSAGE` |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -28,14 +70,6 @@ The install command selects Resend. For Cloudflare Email, run `vitehub add email
 ::
 
 [Compare Email hosts](/docs/email/hosts).
-
-## What you get
-
-- [Typed templates](/docs/email/server-api#send-a-template): render `.md` or `.vue` files in `server/emails` to HTML and text with checked `data`.
-- [Host drivers](/docs/email/configure#start-with-email-true): Cloudflare defaults to Cloudflare Email. Other hosts configure `resend`, `posthog`, Node-only `smtp`, or a custom driver.
-- [Outbox and test helper](/docs/email/hosts#development-outbox): `vite dev` captures sends in memory unless `remote: true`. Test without delivery using `createTestEmail()`.
-- [Errors as values](/docs/email/limits-and-errors#handle-delivery-errors): delivery failures return `[error, sent]` with `EMAIL_*` codes. Configuration errors throw.
-- [Agent Capability](/docs/email/agent-capability): let Agents send email under the same driver and sender policy.
 
 ## Limits
 

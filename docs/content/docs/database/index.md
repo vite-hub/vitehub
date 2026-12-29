@@ -12,6 +12,46 @@ icon: i-lucide-database
   :landing-demo{name="database"}
 ::
 
+## How it works
+
+::how-it-works
+### [Define a table](/docs/database/configure#define-a-database)
+
+ViteHub writes each migration from this file. Commit both.
+
+```ts [server/databases/default.ts] {1} fragment
+notes: sqliteTable('notes', {
+  id: integer('id').primaryKey(),
+  title: text('title').notNull(),
+}),
+```
+
+| Command | Result |
+| --- | --- |
+| `vitehub database generate` | Writes `migration.sql` |
+| `vitehub database migrate` | Creates the `notes` table |
+| `migrate`, when the SQL drops a column | `DATABASE_MIGRATION_DATA_LOSS` |
+
+### [Insert a row](/docs/database/server-api#use-it-at-runtime)
+
+`db` is the Drizzle client. The schema gives the row its type.
+
+```ts [server/api/notes.post.ts] {4-6} fragment
+const body = await readValidatedBody(event, v.object({ title: v.string() }))
+const { db, schema } = useDatabase('default')
+const [note] = await db
+  .insert(schema.notes)
+  .values({ title: body.title })
+  .returning()
+return note
+```
+
+| Body | Answer |
+| --- | --- |
+| `{ "title": "Buy milk" }` | `200` `{ "id": 1, "title": "Buy milk" }` |
+| `{}` | `400`, no row |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -27,14 +67,6 @@ icon: i-lucide-database
 ::
 
 [Compare Database hosts](/docs/database/hosts).
-
-## What you get
-
-- [Typed Drizzle queries](/docs/database/server-api#use-it-at-runtime): `useDatabase(name)` returns typed `{ db, schema }` on SQLite, libSQL, D1, or Postgres.
-- [Safe migrations](/docs/database/migrations#apply-migrations): `vitehub database migrate` blocks data-loss SQL unless you pass `--allow-data-loss`. Wrangler applies D1 binding migrations without this check.
-- [Named databases](/docs/database/configure#named-databases): isolate schemas in `server/databases/<name>.ts`, one dialect per file.
-- [Postgres and replicas](/docs/database/postgres): read from configured replicas with `db.$replica`. Hyperdrive and PGlite ignore replica URLs.
-- [Agent Capability](/docs/database/agent-capability): let an Agent query declared tables through the same handle.
 
 ## Limits
 

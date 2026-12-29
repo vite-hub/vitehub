@@ -184,6 +184,21 @@ describe("landing demos", () => {
     expect(reminder.lines.length).toBeGreaterThan(0);
   });
 
+  it.each(keys)("%s: the steps show lines of the demo files, in their order", (key) => {
+    const spec = landingDemos[key];
+    const steps = pageOf(key).match(/^::how-it-works\n([\s\S]*?)^::$/m)?.[1] ?? "";
+    for (const [, path, code] of steps.matchAll(/^```\w+ \[([^\]]+)\][^\n]*\n([\s\S]*?)\n```$/gm)) {
+      const file = spec.files.find((item) => item.path === path)?.code.split("\n").map((line) => line.trim());
+      if (!file) continue;
+      let from = 0;
+      for (const line of code!.split("\n").map((item) => item.trim())) {
+        const at = file.indexOf(line, from);
+        expect(at, `${path} has no line ${line} after line ${from}`).toBeGreaterThanOrEqual(0);
+        from = at + 1;
+      }
+    }
+  });
+
   it.each(keys)("%s: lights only lines of the page's code", (key) => {
     const spec = landingDemos[key];
     const tree = treeFiles(pageOf(key));

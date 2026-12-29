@@ -12,6 +12,42 @@ icon: i-vitehub-web-push
   :landing-demo{name="web-push"}
 ::
 
+## How it works
+
+::how-it-works
+### [Ask the user](/docs/web-push/client#turn-notifications-on-and-off)
+
+Call it from a click. The browser asks, and ViteHub saves the device.
+
+```ts [src/notifications.ts] {2} fragment
+button.addEventListener('click', async () => {
+  button.textContent = await webPush.subscribe() === 'on' ? 'Notifications are on' : 'Notifications are off'
+})
+```
+
+| Ada | Status |
+| --- | --- |
+| Allows notifications | `on` |
+| Closes the question | `off` |
+| Refused them before | `blocked` |
+| Uses an iPhone, site not on the Home Screen | `needs-install` |
+
+### [Send to a user](/docs/web-push/server-api#read-the-report)
+
+One call reaches each device of Ada. ViteHub deletes the devices that are gone.
+
+```ts [server/api/builds.post.ts] {1} fragment
+const [error, report] = await webPush.send({ to: { user: 'ada' }, title: 'Build finished' }, { event })
+if (error) throw error
+return report
+```
+
+| Ada's devices | Report |
+| --- | --- |
+| Laptop and phone on | `{ "sent": 2, "gone": 0, "failed": 0 }` |
+| Phone turned off notifications | `{ "sent": 1, "gone": 1, "failed": 0 }` |
+::
+
 ## Use it when
 
 | You need | Use |

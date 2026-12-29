@@ -13,6 +13,62 @@ icon: i-lucide-gauge-circle
   :landing-demo{name="quotas"}
 ::
 
+## How it works
+
+::how-it-works
+### [Define the plans](/docs/quotas/configure#choose-plans)
+
+Each plan has a limit for each meter. `null` means no limit.
+
+```ts [server/quotas.ts] {3-4} fragment
+meters: { runs: { per: 'day' } },
+plans: {
+  free: { runs: 2 },
+  pro: { runs: null },
+},
+plan: userId => userId.startsWith('pro-') ? 'pro' : 'free',
+```
+
+| User | Plan | Third run today |
+| --- | --- | --- |
+| `user-1` | `free` | `429` until midnight UTC |
+| `pro-1` | `pro` | `200` |
+
+### [Reserve, then commit](/docs/quotas/server-api#reserve)
+
+A pending hold uses the limit, so requests at the same time cannot pass it together.
+
+```ts [server/api/reports.post.ts] {1} fragment
+const [error, hold] = await quotas.reserve(userId, { runs: 1 })
+if (error) throw error
+await using _ = hold
+const report = await buildReport(userId)
+const [commitError] = await hold.commit()
+```
+
+| After | Pending | Counted |
+| --- | --- | --- |
+| `reserve()` | 1 | 0 |
+| `commit()` | 0 | 1 |
+| `buildReport()` throws | 0 | 0 |
+
+### [Commit with your writes](/docs/quotas/configure#commit-with-your-writes)
+
+Put the count in the same batch as your rows.
+
+```ts [server/api/publish.post.ts] {3} fragment
+await db.batch([
+  db.insert(schema.pages).values({ id, owner: userId, body, size, version: 1 }),
+  ...hold.statements(),
+])
+```
+
+| Batch | Page | Publishes counted |
+| --- | --- | --- |
+| Succeeds | Saved | 1 |
+| Fails | Not saved | 0 |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -27,14 +83,6 @@ icon: i-lucide-gauge-circle
 ::
 
 [Compare Quotas hosts](/docs/quotas/hosts).
-
-## What you get
-
-- [Reserve, then commit](/docs/quotas/server-api#reserve): concurrent requests never pass the limit together.
-- [One batch with your writes](/docs/quotas/configure#commit-with-your-writes): `hold.statements()` runs in your `db.batch()` or `db.transaction()`.
-- [Lost-update guard](/docs/quotas/configure#abort-the-batch-with-when): a false SQL `when` condition rolls back the batch.
-- [Stock meters](/docs/quotas/configure#limit-a-stock-value): limit values held in your rows, such as stored bytes.
-- [CLI, MCP, and Console](/docs/quotas/server-api#operations): `vitehub quotas list`, `read`, and `reset`.
 
 ## Limits
 

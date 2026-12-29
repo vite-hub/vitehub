@@ -13,6 +13,48 @@ icon: i-lucide-folder-git-2
   :landing-demo{name="workspace"}
 ::
 
+## How it works
+
+::how-it-works
+### [Set the rules](/docs/workspace/configure#workspace-definition-options)
+
+The Source fills `docs/`. The rule stops writes there, not reads.
+
+```ts [server/workspaces/docs.ts] {6} fragment
+export default defineWorkspace({
+  sources: {
+    docs: glob({ cwd: 'docs', include: '**/*.md' }),
+  },
+  rules: {
+    'docs/**': { write: false },
+  },
+})
+```
+
+| Path | Read | Write |
+| --- | --- | --- |
+| `docs/intro.md` | Yes | `WORKSPACE_SOURCE_READ_ONLY` |
+| `drafts/hello.md` | Yes | Yes |
+
+### [Write a draft](/docs/workspace/server-api#runtime-facade)
+
+The draft stays in the Workspace. Your project folder does not change.
+
+```ts [server/api/drafts.post.ts] {2} fragment
+const docs = useWorkspace('docs', { mode: 'write' })
+const [writeError] = await docs.fs.writeFile('drafts/hello.md', '# Hello')
+if (writeError) throw writeError
+const [diffError, changes] = await docs.diff()
+if (diffError) throw diffError
+return changes
+```
+
+| Changed path | Change | Type | Size |
+| --- | --- | --- | --- |
+| `drafts` | `added` | `directory` | |
+| `drafts/hello.md` | `added` | `file` | 7 bytes |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -27,14 +69,6 @@ icon: i-lucide-folder-git-2
 ::
 
 [Compare Workspace hosts](/docs/workspace/hosts).
-
-## What you get
-
-- [Read-only Sources](/docs/workspace/configure#source-binding-options): mount project folders or GitHub repos. Sync refreshes files without granting write access.
-- [Path write rules](/docs/workspace/configure#workspace-definition-options): `useWorkspace()` returns `[error, data]` for `readFile()`, `glob()`, and write-mode `writeFile()`.
-- [Diffs and retained history](/docs/workspace/server-api#retained-folder-history): read `diff()`, save snapshots, and commit refs on Blob plus Database or GitHub stores.
-- [Durable stores](/docs/workspace/stores#store-drivers): pick local disk, Cloudflare Artifacts, Vercel Blob, Blob plus Database, or GitHub.
-- [Agent shell capability](/docs/workspace/agent-capability): give Agents scoped shell and file tools bound to the Workspace rules.
 
 ## Limits
 

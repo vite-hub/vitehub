@@ -14,6 +14,42 @@ icon: i-lucide-calendar-clock
 
 Run recurring server jobs with cron.
 
+## How it works
+
+::how-it-works
+### [Set the time](/docs/schedule/configure#define-a-static-schedule)
+
+The file name is the Schedule name. Cron times are UTC.
+
+```ts [server/schedules/daily-report.ts] {2} fragment
+export default defineSchedule({
+  cron: '0 8 * * *',
+  run({ scheduledAt }) {
+    console.log('Report for', scheduledAt.toISOString())
+  },
+})
+```
+
+| Schedule | Status | Log |
+| --- | --- | --- |
+| `daily-report` | `completed` | `Report for 2026-12-01T08:00:00.000Z` |
+
+### [Start one from code](/docs/schedule/server-api#start-a-schedule-from-code)
+
+A Schedule without `cron` waits for your code. It runs once, at the time you pass.
+
+```ts [server/api/reminders.post.ts] {1} fragment
+const [error, schedule] = await useSchedule('reminder').start({ at, payload: { text } })
+if (error) throw error
+return { id: schedule.id }
+```
+
+| When | `get(id)` returns |
+| --- | --- |
+| Before `at` | The Schedule, with its `at` and `payload` |
+| After the run | `SCHEDULE_NOT_FOUND`; the run stays in the history |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,14 +62,6 @@ Run recurring server jobs with cron.
 
 ::support-matrix{rows="schedule"}
 ::
-
-## What you get
-
-- [One file per schedule](/docs/schedule/configure#define-a-static-schedule): add files in `server/schedules`. Cron uses UTC unless you set an IANA `timeZone` literal.
-- [Start from code](/docs/schedule/server-api#start-a-schedule-from-code): omit `cron` and call `useSchedule(name).start()` for user timers backed by Workflow.
-- [Retries and timeouts](/docs/schedule/configure#schedule-definition-options): set `retries` and `timeout` per file across all hosts.
-- [Manual runs](/docs/schedule/hosts#run-and-inspect-schedules-during-development): run any static schedule on demand with `vitehub schedule run <name>` unless `manual: false`.
-- [Shared leases](/docs/schedule/configure#run-on-more-than-one-server): Node replicas coordinate through the Default Database while a lease is held. Make external effects idempotent.
 
 ## Limits
 
