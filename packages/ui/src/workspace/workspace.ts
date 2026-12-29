@@ -216,11 +216,42 @@ const WorkspaceSession = defineComponent({
     const showFile = (path: string) => { if (run.files.value[path] !== undefined) show(path); };
     const run = config.runner.start({ example: props.booted, files: { ...props.files }, showTab, show: showFile });
 
+    const emptyFiles: Readonly<Record<string, string>> = Object.freeze({});
     const current = shallowRef(props.booted);
     const example = computed(() => config.examples.find(item => item.id === current.value.id) ?? current.value);
-    const edited = computed(() => changedFiles(filesOf(example.value), run.files.value));
+    let lastEdited: string[] = [];
+    const edited = computed(() => {
+      const next = changedFiles(example.value.files ?? emptyFiles, run.files.value);
+      if (next.length === lastEdited.length && next.every((path, index) => path === lastEdited[index])) return lastEdited;
+      lastEdited = next;
+      return lastEdited;
+    });
     const local = computed(() => config.local && canRunLocally(run.files.value));
-    const paths = computed(() => Object.keys(run.files.value).sort());
+    let lastPaths: string[] = [];
+    const paths = computed(() => {
+      const files = run.files.value;
+      let count = 0;
+      let same = true;
+      for (const key in files) {
+        if (!Object.hasOwn(files, key)) continue;
+        count++;
+        if (count > lastPaths.length) {
+          same = false;
+          break;
+        }
+      }
+      if (same && count === lastPaths.length) {
+        for (let i = 0; i < lastPaths.length; i++) {
+          if (!Object.hasOwn(files, lastPaths[i]!)) {
+            same = false;
+            break;
+          }
+        }
+        if (same) return lastPaths;
+      }
+      lastPaths = Object.keys(files).sort();
+      return lastPaths;
+    });
     const selected = ref(firstSelection(config.selected, props.booted, props.files));
     watch(() => config.selected, (path) => { if (path !== undefined) selected.value = path; });
     watch(selected, path => emit("update:selected", path), { immediate: true });

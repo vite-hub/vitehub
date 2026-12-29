@@ -180,43 +180,81 @@ export function shownColumns(state: ColumnsState, narrow: boolean): WorkbenchCol
   return [{ tabs, active: state.focused && tabs.includes(state.focused) ? state.focused : tabs[0] ?? null }];
 }
 
-export function dropZoneAt(root: HTMLElement, x: number, y: number, id: string, fromWindow: boolean, rules: { columns: WorkbenchColumn[]; panelTabs: string[]; allowed: (id: string, place: WorkbenchPlace) => boolean }): WorkbenchDropZone | null {
+interface StripSnapshot {
+  header: DOMRect;
+  tabs: DOMRect[];
+}
+
+interface DropZoneSnapshot {
+  frame: DOMRect;
+  panel: { rect: DOMRect; strip: StripSnapshot } | null;
+  main: { area: DOMRect; strips: StripSnapshot[] } | null;
+}
+
+function captureStrip(strip: Element, id: string): StripSnapshot {
+  const tabs: DOMRect[] = [];
+  for (const tab of strip.querySelectorAll<HTMLElement>("[data-tab]")) {
+    if (tab.dataset.tab !== id) tabs.push(tab.getBoundingClientRect());
+  }
+  return { header: strip.getBoundingClientRect(), tabs };
+}
+
+function snapshotDropZones(root: HTMLElement, id: string): DropZoneSnapshot {
   const frame = root.getBoundingClientRect();
+  const panelEl = root.querySelector(":scope > [data-slot='workbench-panel']:not([inert])");
+  const panelStrip = panelEl?.querySelector("[data-slot='workbench-panel-header']");
+  const panel = panelEl && panelStrip ? { rect: panelEl.getBoundingClientRect(), strip: captureStrip(panelStrip, id) } : null;
+  const mainEl = root.querySelector("[data-slot='workbench-columns']");
+  const area = mainEl?.getBoundingClientRect();
+  const main = mainEl && area
+    ? { area, strips: [...mainEl.querySelectorAll(":scope > [data-slot='workbench-column-header']")].map(strip => captureStrip(strip, id)) }
+    : null;
+  return { frame, panel, main };
+}
+
+function dropZoneFromSnapshot(
+  snapshot: DropZoneSnapshot,
+  x: number,
+  y: number,
+  id: string,
+  fromWindow: boolean,
+  rules: { columns: WorkbenchColumn[]; panelTabs: string[]; allowed: (id: string, place: WorkbenchPlace) => boolean },
+): WorkbenchDropZone | null {
+  const { frame, panel, main } = snapshot;
   const zone = (place: WorkbenchPlace, box: Box, mark?: number): WorkbenchDropZone | null =>
     (rules.allowed(id, place) ? { place, box: { left: box.left - frame.left, top: box.top - frame.top, width: box.width, height: box.height }, mark } : null);
   const inside = (box: DOMRect) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
-  const slotIn = (strip: Element) => {
-    const tabs = [...strip.querySelectorAll<HTMLElement>("[data-tab]")].flatMap(tab => tab.dataset.tab === id ? [] : [tab.getBoundingClientRect()]);
-    const index = tabs.filter(tab => tab.left + tab.width / 2 < x).length;
-    return { index, mark: (tabs[index]?.left ?? tabs.at(-1)?.right ?? strip.getBoundingClientRect().left) - strip.getBoundingClientRect().left };
+  const slotIn = (strip: StripSnapshot) => {
+    let index = 0;
+    for (let i = 0; i < strip.tabs.length; i++) {
+      const tab = strip.tabs[i]!;
+      if (tab.left + tab.width / 2 < x) index++;
+    }
+    return { index, mark: (strip.tabs[index]?.left ?? strip.tabs.at(-1)?.right ?? strip.header.left) - strip.header.left };
   };
 
-  const panel = root.querySelector(":scope > [data-slot='workbench-panel']:not([inert])");
-  if (panel && x >= panel.getBoundingClientRect().left) {
-    const strip = panel.querySelector("[data-slot='workbench-panel-header']")!;
-    const header = strip.getBoundingClientRect();
-    if (inside(header)) {
-      const { index, mark } = slotIn(strip);
-      return zone({ kind: "panel", index }, header, mark);
+  if (panel && x >= panel.rect.left) {
+    if (inside(panel.strip.header)) {
+      const { index, mark } = slotIn(panel.strip);
+      return zone({ kind: "panel", index }, panel.strip.header, mark);
     }
-    return rules.panelTabs.includes(id) ? null : zone({ kind: "panel" }, panel.getBoundingClientRect());
+    return rules.panelTabs.includes(id) ? null : zone({ kind: "panel" }, panel.rect);
   }
   if (!panel && x > frame.right - PANEL_EDGE)
     return zone({ kind: "panel" }, { left: frame.right - PANEL_EDGE, top: frame.top, width: PANEL_EDGE, height: frame.height });
 
-  const main = root.querySelector("[data-slot='workbench-columns']");
-  const area = main?.getBoundingClientRect();
-  if (main && area && inside(area)) {
-    const strips = main.querySelectorAll(":scope > [data-slot='workbench-column-header']");
+  if (main && inside(main.area)) {
+    const { area, strips } = main;
     for (const [column, { tabs }] of rules.columns.entries()) {
-      const header = strips[column]?.getBoundingClientRect();
+      const strip = strips[column];
+      const header = strip?.header;
       const left = header?.left ?? area.left;
       const width = header?.width ?? area.width;
       if (x < left || x > left + width) continue;
       const alone = tabs.length === 1 && tabs[0] === id;
       const height = header?.height ?? STRIP_HEIGHT;
       if (y < area.top + height) {
-        const slot = strips[column] ? slotIn(strips[column]) : undefined;
+        const slot = strip ? slotIn(strip) : undefined;
         return alone ? null : zone({ kind: "column", column, index: slot?.index }, { left, top: area.top, width, height }, slot?.mark);
       }
       if (fromWindow) return null;
@@ -228,6 +266,10 @@ export function dropZoneAt(root: HTMLElement, x: number, y: number, id: string, 
   }
   const place: WorkbenchPlace = { kind: "window", x: x - frame.left - 210, y: y - frame.top - 18 };
   return !fromWindow && rules.allowed(id, place) ? { place } : null;
+}
+
+export function dropZoneAt(root: HTMLElement, x: number, y: number, id: string, fromWindow: boolean, rules: { columns: WorkbenchColumn[]; panelTabs: string[]; allowed: (id: string, place: WorkbenchPlace) => boolean }): WorkbenchDropZone | null {
+  return dropZoneFromSnapshot(snapshotDropZones(root, id), x, y, id, fromWindow, rules);
 }
 
 export interface WindowMove {
@@ -259,24 +301,74 @@ function arrowDelta(key: string, step: number): [number, number] | undefined {
 export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
   let state: WorkbenchState;
   const windowed = (id: string) => Object.hasOwn(state.windows, id);
-  const windowRect = (id: string) => Object.entries(state.windows).find(([key]) => key === id)?.[1];
+  const windowRect = (id: string): WorkbenchWindow | undefined => {
+    const windows = state.windows;
+    if (!Object.hasOwn(windows, id)) return undefined;
+    return windows[id];
+  };
   let depth = 0;
   let dirty = false;
   let tracked: unknown[] = [];
   let hostedBefore: string[] = [];
   let observer: ResizeObserver | undefined;
   let frame = 0;
+  let geometryVersion = 0;
   let mounted = false;
   let ready = false;
   let saving = false;
+  let pendingPersist = false;
   let lastActive: string | null = null;
   const lastPlace = new Map<string, WorkbenchPlace>();
   const bodies = new Map<string, HTMLElement>();
   const listeners = new Set<() => void>();
   const stops = new Set<() => void>();
 
+  let cachedSurfaces: WorkbenchSurface<Icon>[] | undefined;
+  let cachedSurfacesLen = -1;
+  let surfaceByIdCache = new Map<string, WorkbenchSurface<Icon>>();
+  let surfaceIndexByIdCache = new Map<string, number>();
+  let pinnedCache: string[] = [];
+  let pinnedSetCache = new Set<string>();
+
+  function surfaceMeta(surfaces: WorkbenchSurface<Icon>[]) {
+    if (surfaces === cachedSurfaces && surfaces.length === cachedSurfacesLen) {
+      return { byId: surfaceByIdCache, indexById: surfaceIndexByIdCache, pinned: pinnedCache, pinnedSet: pinnedSetCache };
+    }
+    cachedSurfaces = surfaces;
+    cachedSurfacesLen = surfaces.length;
+    surfaceByIdCache = new Map();
+    surfaceIndexByIdCache = new Map();
+    pinnedCache = [];
+    pinnedSetCache = new Set();
+    for (let i = 0; i < surfaces.length; i++) {
+      const item = surfaces[i]!;
+      surfaceByIdCache.set(item.id, item);
+      surfaceIndexByIdCache.set(item.id, i);
+      if (item.pinned) {
+        pinnedCache.push(item.id);
+        pinnedSetCache.add(item.id);
+      }
+    }
+    return { byId: surfaceByIdCache, indexById: surfaceIndexByIdCache, pinned: pinnedCache, pinnedSet: pinnedSetCache };
+  }
+
+  let memoState: WorkbenchState | undefined;
+  let memoSurfaces: WorkbenchSurface<Icon>[] | undefined;
+  let memoSurfacesLen = -1;
+  let memoHome: string | undefined;
+  let memoLauncher = false;
+  let memoPanelOpen: boolean | undefined;
+  let memoSurface: string | null | undefined;
+  let memoFloatable: boolean | undefined;
+  let memoKeepMounted: boolean | undefined;
+  let memoPanelLabel: string | undefined;
+  let memoMinWidth: number | undefined;
+  let memoMainMinWidth: number | undefined;
+  let memoHosted = false;
+  let memoView: WorkbenchView<Icon> | undefined;
+
   const input = () => host.input();
-  const known = (id: string | null | undefined) => (input().surfaces ?? []).some(item => item.id === id);
+  const known = (id: string | null | undefined) => !!id && surfaceMeta(input().surfaces ?? []).byId.has(id);
   const columnRules = () => ({ enabled: known(input().home), known: (id: string) => known(id) });
 
   const view = () => derive(false);
@@ -284,32 +376,86 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
   function derive(withHosted: boolean): WorkbenchView<Icon> {
     const props = input();
     const surfaces = props.surfaces ?? [];
+    if (
+      memoView
+      && (!withHosted || memoHosted)
+      && state === memoState
+      && surfaces === memoSurfaces
+      && surfaces.length === memoSurfacesLen
+      && props.home === memoHome
+      && props.launcher === memoLauncher
+      && props.panelOpen === memoPanelOpen
+      && props.surface === memoSurface
+      && props.floatable === memoFloatable
+      && props.keepMounted === memoKeepMounted
+      && props.panelLabel === memoPanelLabel
+      && props.minWidth === memoMinWidth
+      && props.mainMinWidth === memoMainMinWidth
+    ) return memoView;
+
+    const meta = surfaceMeta(surfaces);
+    const { byId: surfaceById, indexById: surfaceIndexById, pinned, pinnedSet } = meta;
+    const isKnown = (id: string | null | undefined) => !!id && surfaceById.has(id);
     const home = props.home;
-    const homeKnown = known(home);
+    const homeKnown = isKnown(home);
     const narrow = state.rootWidth > 0 && state.rootWidth < NARROW_WIDTH;
-    const live = setColumns(state.columns, state.columns.columns, columnRules());
-    const inMain = (id: string) => columnIndex(live, id) >= 0;
-    const mainTabs = columnTabs(live);
+    const live = setColumns(state.columns, state.columns.columns, { enabled: homeKnown, known: isKnown });
+    const mainTabColumn = new Map<string, number>();
+    const mainTabs: string[] = [];
+    for (let c = 0; c < live.columns.length; c++) {
+      for (const tabId of live.columns[c]!.tabs) {
+        mainTabColumn.set(tabId, c);
+        mainTabs.push(tabId);
+      }
+    }
+    const inMain = (id: string) => mainTabColumn.has(id);
     const shown = shownColumns(live, narrow);
+    const shownColumnByActive = new Map<string, number>();
+    for (let i = 0; i < shown.length; i++) {
+      const activeId = shown[i]!.active;
+      if (activeId) shownColumnByActive.set(activeId, i);
+    }
     const fallback = () => (props.launcher || homeKnown ? null : surfaces[0]?.id ?? null);
     const panelOpen = props.panelOpen ?? state.localPanelOpen;
     const surfaceId = props.surface !== undefined ? props.surface : state.localActive;
-    const active = surfaceId && known(surfaceId) && !inMain(surfaceId) ? surfaceId : fallback();
-    const pinned = surfaces.filter(item => item.pinned).map(item => item.id);
-    const valid = [...pinned, ...state.tabs.filter(id => known(id) && !pinned.includes(id))].filter(id => !inMain(id));
-    const visibleTabs = active && known(active) && !valid.includes(active) ? [...valid, active] : valid;
+    const active = surfaceId && isKnown(surfaceId) && !inMain(surfaceId) ? surfaceId : fallback();
+    const valid: string[] = [];
+    const validSet = new Set<string>();
+    for (const id of pinned) {
+      if (!inMain(id) && !validSet.has(id)) {
+        validSet.add(id);
+        valid.push(id);
+      }
+    }
+    for (const id of state.tabs) {
+      if (isKnown(id) && !pinnedSet.has(id) && !inMain(id) && !validSet.has(id)) {
+        validSet.add(id);
+        valid.push(id);
+      }
+    }
+    const visibleTabs = active && isKnown(active) && !validSet.has(active) ? [...valid, active] : valid;
+    const visibleSet = visibleTabs === valid ? validSet : new Set(visibleTabs);
     const floating = props.floatable && !narrow ? visibleTabs.filter(windowed) : [];
-    const dockedTabs = visibleTabs.filter(id => !floating.includes(id));
-    const dockedActive = active && floating.includes(active) ? null : active;
+    const floatingSet = new Set(floating);
+    const dockedTabs = floating.length ? visibleTabs.filter(id => !floatingSet.has(id)) : visibleTabs;
+    const dockedActive = active && floatingSet.has(active) ? null : active;
     const open = panelOpen && surfaces.length > 0 && (floating.length === 0 || dockedActive !== null || ((props.launcher || homeKnown) && !active));
     const panelMounted = open || ((!!props.keepMounted || floating.length > 0) && surfaces.length > 0);
-    const surfaceById = new Map(surfaces.map(item => [item.id, item]));
     const allowed = isAllowed;
-    const index = (id: string) => surfaces.findIndex(item => item.id === id);
+    const index = (id: string) => surfaceIndexById.get(id) ?? -1;
     let hosted = hostedBefore;
     if (withHosted) {
-      const now = surfaces.map(item => item.id).filter(id => inMain(id) || floating.includes(id) || (panelMounted && visibleTabs.includes(id)));
-      hosted = [...hostedBefore.filter(id => now.includes(id)), ...now.filter(id => !hostedBefore.includes(id))];
+      const now: string[] = [];
+      const nowSet = new Set<string>();
+      for (const item of surfaces) {
+        const id = item.id;
+        if (inMain(id) || floatingSet.has(id) || (panelMounted && visibleSet.has(id))) {
+          now.push(id);
+          nowSet.add(id);
+        }
+      }
+      const beforeSet = new Set(hostedBefore);
+      hosted = [...hostedBefore.filter(id => nowSet.has(id)), ...now.filter(id => !beforeSet.has(id))];
       hostedBefore = hosted;
     }
     const placed = (id: string): WorkbenchWindow => {
@@ -324,7 +470,8 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
       };
     };
     const moves = (id: string): WorkbenchMove[] => {
-      const column = live.columns[columnIndex(live, id)];
+      const col = mainTabColumn.get(id);
+      const column = col === undefined ? undefined : live.columns[col];
       const places: { place: WorkbenchPlace; label: string; show: boolean }[] = [
         { place: { kind: "column" }, label: "Move to main", show: !column },
         { place: { kind: "split" }, label: "Move to new column", show: !narrow && column?.tabs.length !== 1 },
@@ -334,7 +481,7 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
       return places.flatMap(({ place, label, show }) => show && allowed(id, place) ? [{ kind: place.kind, label }] : []);
     };
     const label = props.panelLabel ?? "Right panel";
-    return {
+    const result: WorkbenchView<Icon> = {
       surfaces,
       surfaceById,
       homeKnown,
@@ -344,7 +491,7 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
       focused: live.focused,
       tabbed: mainTabs.length > 1,
       inMain,
-      shownColumn: id => shown.findIndex(column => column.active === id),
+      shownColumn: id => shownColumnByActive.get(id) ?? -1,
       panelOpen,
       width: state.width,
       resizing: state.resizing,
@@ -355,8 +502,11 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
       dockedActive,
       open,
       panelMounted,
-      available: surfaces.filter(item => !visibleTabs.includes(item.id) && allowed(item.id, { kind: "panel" })),
-      columnAvailable: tabs => surfaces.filter(item => !tabs.includes(item.id) && allowed(item.id, { kind: "column" })),
+      available: surfaces.filter(item => !visibleSet.has(item.id) && allowed(item.id, { kind: "panel" })),
+      columnAvailable: tabs => {
+        const tabSet = new Set(tabs);
+        return surfaces.filter(item => !tabSet.has(item.id) && allowed(item.id, { kind: "column" }));
+      },
       tabItems: ids => ids.map(id => surfaceById.get(id)!),
       closable: id => (inMain(id) ? id !== home || mainTabs.length > 1 : (homeKnown || visibleTabs.length > 1) && !surfaceById.get(id)?.pinned),
       moves,
@@ -375,6 +525,21 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
       hosted,
       homed: homeKnown && hosted.length > 0,
     };
+    memoState = state;
+    memoSurfaces = surfaces;
+    memoSurfacesLen = surfaces.length;
+    memoHome = props.home;
+    memoLauncher = props.launcher;
+    memoPanelOpen = props.panelOpen;
+    memoSurface = props.surface;
+    memoFloatable = props.floatable;
+    memoKeepMounted = props.keepMounted;
+    memoPanelLabel = props.panelLabel;
+    memoMinWidth = props.minWidth;
+    memoMainMinWidth = props.mainMinWidth;
+    memoHosted = withHosted;
+    memoView = result;
+    return result;
   }
 
   function rendered(): WorkbenchView<Icon> {
@@ -399,16 +564,23 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
     host.changed();
     for (const listener of listeners) listener();
     if (!mounted) return;
+    if (state.drag !== null || state.resizing) return;
     const now = trackedValues();
-    if (now.some((value, position) => value !== tracked[position])) {
-      const onlyPanelChanged = now.every((value, position) => position === 0 || value === tracked[position]);
+    if (pendingPersist || now.some((value, position) => value !== tracked[position])) {
+      const onlyPanelChanged = !pendingPersist && now.every((value, position) => position === 0 || value === tracked[position]);
       tracked = now;
+      pendingPersist = false;
       if (onlyPanelChanged && current.panelOpen === readWorkbenchLayout(input().storageKey).panelOpen) return;
       if (!saving) {
         saving = true;
         queueMicrotask(() => {
           saving = false;
-          if (mounted) persist();
+          if (!mounted) return;
+          if (state.drag !== null || state.resizing) {
+            pendingPersist = true;
+            return;
+          }
+          persist();
         });
       }
     }
@@ -469,9 +641,10 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
 
   function isAllowed(id: string, place: WorkbenchPlace) {
     const props = input();
-    const item = (props.surfaces ?? []).find(surface => surface.id === id);
+    const { byId } = surfaceMeta(props.surfaces ?? []);
+    const item = byId.get(id);
     if (!item) return false;
-    if (place.kind === "column" || place.kind === "split") return known(props.home) && !item.pinned;
+    if (place.kind === "column" || place.kind === "split") return !!props.home && byId.has(props.home) && !item.pinned;
     const narrow = state.rootWidth > 0 && state.rootWidth < NARROW_WIDTH;
     if (item.mainOnly || (place.kind === "window" && (!props.floatable || narrow))) return false;
     return !(id === props.home && columnIndex(state.columns, id) >= 0 && columnTabs(state.columns).length === 1);
@@ -656,48 +829,99 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
     const root = host.root();
     if (!root || event.button !== 0) return;
     const origin = { x: event.clientX, y: event.clientY };
-    const update = (next: Pick<PointerEvent, "clientX" | "clientY">) => {
+    let snapshot: DropZoneSnapshot | null = null;
+    let snapshotVersion = -1;
+    let dragFrame = 0;
+    let pendingMove: { clientX: number; clientY: number } | null = null;
+    const invalidateSnapshot = () => {
+      snapshot = null;
+    };
+    const applyMove = (next: { clientX: number; clientY: number }) => {
       const dx = next.clientX - origin.x;
       const dy = next.clientY - origin.y;
       if (!state.drag && !windowMove && Math.hypot(dx, dy) < TAB_THRESHOLD) return;
-      windowMove?.move(dx, dy);
-      const frame = root.getBoundingClientRect();
-      const now = view();
-      set({ drag: { id, window: !!windowMove, x: next.clientX - frame.left, y: next.clientY - frame.top, zone: dropZoneAt(root, next.clientX, next.clientY, id, !!windowMove, { columns: state.columns.columns, panelTabs: now.dockedTabs, allowed: isAllowed }) } });
-    };
-    const finish = (dropped: boolean) => batch(() => {
-      release();
-      const zone = dropped ? state.drag?.zone : null;
-      set({ drag: null });
-      if (!zone) {
-        windowMove?.settle(dropped);
-        return;
+      if (!snapshot || snapshotVersion !== geometryVersion) {
+        snapshot = snapshotDropZones(root, id);
+        snapshotVersion = geometryVersion;
       }
-      if (!putSurface(id, zone.place)) return;
-      const at = locateSurface(id);
-      const where = at?.kind === "column" ? `column ${at.column + 1}` : at?.kind === "window" ? "a window" : (input().panelLabel ?? "Right panel").toLowerCase();
-      set({ announcement: `${view().surfaceById.get(id)!.label} moved to ${where}` });
-      void focusTab(id);
-    });
+      batch(() => {
+        windowMove?.move(dx, dy);
+        const now = view();
+        set({
+          drag: {
+            id,
+            window: !!windowMove,
+            x: next.clientX - snapshot!.frame.left,
+            y: next.clientY - snapshot!.frame.top,
+            zone: dropZoneFromSnapshot(snapshot!, next.clientX, next.clientY, id, !!windowMove, {
+              columns: state.columns.columns,
+              panelTabs: now.dockedTabs,
+              allowed: isAllowed,
+            }),
+          },
+        });
+      });
+    };
+    const flushMove = () => {
+      dragFrame = 0;
+      const next = pendingMove;
+      pendingMove = null;
+      if (next) applyMove(next);
+    };
+    const update = (next: Pick<PointerEvent, "clientX" | "clientY">) => {
+      if (!state.drag && !windowMove && Math.hypot(next.clientX - origin.x, next.clientY - origin.y) < TAB_THRESHOLD) return;
+      pendingMove = { clientX: next.clientX, clientY: next.clientY };
+      dragFrame ||= requestAnimationFrame(flushMove);
+    };
+    const finish = (dropped: boolean) => {
+      if (dragFrame) {
+        cancelAnimationFrame(dragFrame);
+        dragFrame = 0;
+      }
+      const next = pendingMove;
+      pendingMove = null;
+      batch(() => {
+        if (dropped && next) applyMove(next);
+        release();
+        const zone = dropped ? state.drag?.zone : null;
+        set({ drag: null });
+        if (!zone) {
+          windowMove?.settle(dropped);
+          return;
+        }
+        if (!putSurface(id, zone.place)) return;
+        const at = locateSurface(id);
+        const where = at?.kind === "column" ? `column ${at.column + 1}` : at?.kind === "window" ? "a window" : (input().panelLabel ?? "Right panel").toLowerCase();
+        set({ announcement: `${view().surfaceById.get(id)!.label} moved to ${where}` });
+        void focusTab(id);
+      });
+    };
     const drop = () => finish(true);
     const cancel = () => finish(false);
     const escape = (key: KeyboardEvent) => {
-      if (key.key !== "Escape" || !state.drag) return;
+      if (key.key !== "Escape" || (!state.drag && !pendingMove)) return;
       key.preventDefault();
       key.stopPropagation();
       cancel();
     };
     const release = stopped(() => {
+      if (dragFrame) {
+        cancelAnimationFrame(dragFrame);
+        dragFrame = 0;
+      }
+      pendingMove = null;
       window.removeEventListener("pointermove", update);
       window.removeEventListener("pointerup", drop);
       window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("keydown", escape, true);
+      window.removeEventListener("resize", invalidateSnapshot);
     });
     window.addEventListener("pointermove", update);
     window.addEventListener("pointerup", drop);
     window.addEventListener("pointercancel", cancel);
     window.addEventListener("keydown", escape, true);
-    if (windowMove) update(event);
+    window.addEventListener("resize", invalidateSnapshot);
+    if (windowMove) applyMove(event);
   }
 
   function startTabDrag(event: PointerLike, id: string) {
@@ -748,24 +972,56 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
     if (!(handle instanceof HTMLElement)) return;
     const startX = event.clientX;
     const startWidth = state.width;
+    let resizeFrame = 0;
+    let pendingX: number | null = null;
     batch(() => set({ resizing: true }));
     handle.setPointerCapture(event.pointerId);
+    const applyResize = (clientX: number) => {
+      set({ width: Math.round(Math.min(widthLimit(), Math.max(input().minWidth ?? WORKBENCH_MIN_WIDTH, startWidth + startX - clientX))) });
+    };
+    const flushResize = () => {
+      resizeFrame = 0;
+      if (pendingX === null) return;
+      const clientX = pendingX;
+      pendingX = null;
+      applyResize(clientX);
+    };
     const move = (next: PointerEvent) => {
-      set({ width: Math.round(Math.min(widthLimit(), Math.max(input().minWidth ?? WORKBENCH_MIN_WIDTH, startWidth + startX - next.clientX))) });
+      pendingX = next.clientX;
+      resizeFrame ||= requestAnimationFrame(flushResize);
     };
     const stop = stopped(() => {
+      if (resizeFrame) {
+        cancelAnimationFrame(resizeFrame);
+        resizeFrame = 0;
+      }
+      pendingX = null;
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", end);
-      handle.removeEventListener("pointercancel", end);
+      handle.removeEventListener("pointercancel", cancel);
       handle.removeEventListener("lostpointercapture", end);
       if (state.resizing) set({ resizing: false });
     });
     function end() {
+      batch(() => {
+        if (resizeFrame) {
+          cancelAnimationFrame(resizeFrame);
+          resizeFrame = 0;
+        }
+        if (pendingX !== null) {
+          const clientX = pendingX;
+          pendingX = null;
+          applyResize(clientX);
+        }
+        stop();
+      });
+    }
+    function cancel() {
       stop();
     }
     handle.addEventListener("pointermove", move);
     handle.addEventListener("pointerup", end);
-    handle.addEventListener("pointercancel", end);
+    handle.addEventListener("pointercancel", cancel);
     handle.addEventListener("lostpointercapture", end);
   }
 
@@ -840,6 +1096,7 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
     const measure = () => set({ rootWidth: root?.clientWidth ?? 0, rootHeight: root?.clientHeight ?? 0 });
     let measured = false;
     observer = new ResizeObserver(() => {
+      geometryVersion++;
       if (!measured) {
         measured = true;
         measure();

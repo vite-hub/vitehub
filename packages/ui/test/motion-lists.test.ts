@@ -424,6 +424,43 @@ describe("createMotionList", () => {
     framesUntilIdle();
     expect(added.style.opacity).toBe("");
   });
+
+  it("handles simultaneous additions, removals, and moves in one play() with batched ghosts", async () => {
+    const { container, items } = list(4);
+    const trash = document.createElement("button");
+    place(trash, { x: 400, y: 0, width: 32, height: 32 });
+    document.body.append(trash);
+    const motion = createMotionList(container);
+    motion.measure();
+
+    const appendSpy = vi.spyOn(container, "append");
+    items[0]!.remove();
+    items[1]!.remove();
+    place(items[2]!, { x: 0, y: 0 });
+    place(items[3]!, { x: 0, y: 40 });
+    const addedA = document.createElement("li");
+    const addedB = document.createElement("li");
+    place(addedA, { x: 0, y: 80 });
+    place(addedB, { x: 0, y: 120 });
+    container.append(addedA, addedB);
+    appendSpy.mockClear();
+
+    motion.play({ origin: items[2], target: trash });
+    expect(appendSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelectorAll("[data-motion-ghost]")).toHaveLength(2);
+    expect(translateOf(items[2]!)).toEqual([0, 80]);
+    expect(translateOf(items[3]!)).toEqual([0, 80]);
+    expect(addedA.style.opacity).toBe("0.000");
+    expect(addedB.style.opacity).toBe("0.000");
+
+    framesUntilIdle();
+    await Promise.resolve();
+    expect(container.querySelectorAll("[data-motion-ghost]")).toHaveLength(0);
+    expect(items[2]!.style.translate).toBe("");
+    expect(addedA.style.opacity).toBe("");
+    expect(addedB.style.opacity).toBe("");
+    motion.destroy();
+  });
 });
 
 describe("createHoldToDelete", () => {
