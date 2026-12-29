@@ -215,8 +215,12 @@ function scanMotionSurfaces(): Finding[] {
   return texts.flatMap(([path, text]) => scanMotion(path, text, keyframes))
 }
 
+const strippedSources = new Map<string, string>()
+
 function withoutComments(file: string, text: string): string {
   if (!file.endsWith(".ts")) return text
+  const stripped = strippedSources.get(text)
+  if (stripped !== undefined) return stripped
   const source = createSourceFile(file, text, ScriptTarget.Latest)
   const ranges = new Map<number, number>()
   function visit(node: Node) {
@@ -230,6 +234,7 @@ function withoutComments(file: string, text: string): string {
   for (const [start, end] of ranges) {
     result = result.slice(0, start) + text.slice(start, end).replace(/[^\r\n]/g, " ") + result.slice(end)
   }
+  strippedSources.set(text, result)
   return result
 }
 
