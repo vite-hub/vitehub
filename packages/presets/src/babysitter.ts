@@ -66,8 +66,11 @@ export interface BabysitterPlacementLease {
 
 /** Chooses a host for each pass before the Babysitter installs dependencies on this one. */
 export interface BabysitterPlacement {
-  /** Throw `BabysitterPlacementCapacityError` when no host can take the pass now; the PR waits and is claimed again. */
-  place(pullRequest: { repository: string; number: number; localPaused?: boolean }): BabysitterPlacementLease | Promise<BabysitterPlacementLease>;
+  /**
+   * Throw `BabysitterPlacementCapacityError` when no host can take the pass now; the PR waits and is claimed again.
+   * `warm` is true when `warmWorkspaces` kept a workspace for the current head, so a pass on this host starts without a clone or a cold install.
+   */
+  place(pullRequest: { repository: string; number: number; warm?: boolean; localPaused?: boolean }): BabysitterPlacementLease | Promise<BabysitterPlacementLease>;
   /** Passes currently placed on other hosts. They hold a concurrency slot but no local memory. */
   remoteActive?(): number;
   /**

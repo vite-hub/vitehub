@@ -6188,6 +6188,29 @@ describe("Babysitter preset runtime", () => {
     await f.runtime.inbox.close();
   });
 
+  it("tells placement when a kept workspace already holds the current head", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-babysitter-warm-placement-"));
+    roots.push(root);
+    const place = vi.fn(() => ({ release() {} }));
+    const f = await fixture(false, false, { workspaces: createPullRequestWorkspaces({ root }), placement: { place } });
+    f.choose("pushRepair");
+    await f.reconcile();
+    f.choose(undefined);
+    await f.runtime.inbox.ingest("head-pushed", "pull_request", { repository: { full_name: "acme/app" }, action: "synchronize", pull_request: f.pr() });
+    await f.runtime.inbox.ingest("new-feedback", "pull_request_review", {
+      repository: { full_name: "acme/app" }, action: "submitted", pull_request: f.pr(),
+      review: { id: 42, body: "Check this follow-up", user: { login: "another-bot[bot]", type: "Bot" }, state: "COMMENTED", commit_id: f.pr().head.sha },
+    });
+    f.reportCheckRun({ id: 3, name: "test", head_sha: f.pr().head.sha, status: "completed", conclusion: "success" });
+    await f.runtime.inbox.ingest("check-passed", "check_run", {
+      repository: { full_name: "acme/app" }, action: "completed",
+      check_run: { id: 3, name: "test", head_sha: f.pr().head.sha, status: "completed", conclusion: "success", pull_requests: [{ number: 12 }] },
+    });
+    await f.reconcile();
+    expect(place.mock.calls).toEqual([[{ repository: "acme/app", number: 12 }], [{ repository: "acme/app", number: 12, warm: true }]]);
+    await f.runtime.inbox.close();
+  });
+
   it("cancels host operations when the checkout is revoked", async () => {
     const f = await fixture(true);
     f.choose("requestAutoMerge");
