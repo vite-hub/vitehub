@@ -198,6 +198,8 @@ jobs:
       console-pixels: ${{ steps.jobs.outputs.console-pixels }}
       formal: ${{ steps.jobs.outputs.formal }}
       package-exports: ${{ steps.jobs.outputs.package-exports }}
+      package-tests: ${{ steps.jobs.outputs.package-tests }}
+      package-shards: ${{ steps.jobs.outputs.package-shards }}
       registry: ${{ steps.jobs.outputs.registry }}
       schedule-os: ${{ steps.jobs.outputs.schedule-os }}
       service-tests: ${{ steps.jobs.outputs.service-tests }}
@@ -400,105 +402,31 @@ jobs:
   # Without a timeout a hung shard holds main's ci concurrency group for GitHub's 6-hour default, and
   # every later main run waits behind it: on 2026-10-20 "package tests (agent 3/3)" hung three
   # times with no Vitest output. 30 minutes is about 4 times the slowest healthy shard.
-  # Each shard checks out, installs and builds in about two minutes, so a
-  # shard groups packages until their tests take about four. Agent, Database,
-  # Workflow and vite-hub take longer than that alone, so test-args splits
-  # their files: Vitest divides Agent, Database and two vite-hub projects, and
-  # the slowest file of Workflow and of vite-hub has a shard. The migration
-  # order shard excludes projects by name, and the last shard excludes packages
-  # by name, so a new project or package always runs somewhere. A pull request tests only the
-  # packages it changes and their dependents. A shard without one passes
-  # after checkout and does not install dependencies.
+  # Select affected packages before starting runners. Each shard receives only
+  # its own packages, so testing them does not need the base branch or history.
   package-tests:
     name: package tests (${{ matrix.shard.name }})
+    needs: select
+    if: ${{ needs.select.outputs.package-tests == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      NODE_OPTIONS: ${{ matrix.shard.node-options }}
-      TEST_ARGS: ${{ matrix.shard.test-args }}
+      NODE_OPTIONS: ${{ matrix.shard.nodeOptions }}
+      PACKAGES: ${{ matrix.shard.packages }}
+      TEST_ARGS: ${{ matrix.shard.testArgs }}
     strategy:
       fail-fast: false
       matrix:
-        shard:
-          - name: agent 1/2
-            args: --packages @vite-hub/agent
-            test-args: "--shard=1/2"
-          - name: agent 2/2
-            args: --packages @vite-hub/agent
-            test-args: "--shard=2/2"
-          - name: vite-hub 1/2
-            args: --packages vite-hub
-            node-options: --max-old-space-size=6144
-            test-args: "--project=vite-hub --shard=1/2"
-          - name: vite-hub 2/2
-            args: --packages vite-hub
-            node-options: --max-old-space-size=6144
-            test-args: "--project=vite-hub --shard=2/2"
-          - name: vite-hub large memory 1/2
-            args: --packages vite-hub
-            node-options: --max-old-space-size=6144
-            test-args: "--project=large-memory --shard=1/2"
-          - name: vite-hub large memory 2/2
-            args: --packages vite-hub
-            node-options: --max-old-space-size=6144
-            test-args: "--project=large-memory --shard=2/2"
-          - name: vite-hub migration order
-            args: --packages vite-hub
-            node-options: --max-old-space-size=6144
-            test-args: "--project=!vite-hub --project=!large-memory"
-          - name: database 1/2
-            args: --packages @vite-hub/database
-            test-args: "--shard=1/2"
-          - name: database 2/2
-            args: --packages @vite-hub/database
-            test-args: "--shard=2/2"
-          - name: workflow output
-            args: --packages @vite-hub/workflow
-            test-args: "test/vite-output.test.ts"
-          - name: workflow
-            args: --packages @vite-hub/workflow
-            test-args: "--exclude test/vite-output.test.ts"
-          - name: workspace
-            args: --packages @vite-hub/workspace
-          - name: presets and content
-            args: --packages @vite-hub/presets,@vite-hub/content
-          - name: storage and delivery
-            args: --packages @vite-hub/blob,@vite-hub/sandbox,@vite-hub/email,@vite-hub/kv,@vite-hub/markdown-template,@vite-hub/queue
-          - name: auth and schedule
-            args: --packages @vite-hub/auth,@vite-hub/schedule,@vite-hub/channels,@vite-hub/sync
-          - name: internal and browser
-            args: --packages @vite-hub/internal,@vite-hub/browser,@vite-hub/comments
-          - name: docs, ui, and cli
-            args: --packages @vite-hub/docs,@vite-hub/ui,@vite-hub/cli
-          - name: other packages
-            args: --exclude @vite-hub/agent,vite-hub,@vite-hub/database,@vite-hub/workflow,@vite-hub/workspace,@vite-hub/presets,@vite-hub/content,@vite-hub/blob,@vite-hub/sandbox,@vite-hub/email,@vite-hub/kv,@vite-hub/markdown-template,@vite-hub/queue,@vite-hub/auth,@vite-hub/schedule,@vite-hub/channels,@vite-hub/sync,@vite-hub/internal,@vite-hub/browser,@vite-hub/comments,@vite-hub/docs,@vite-hub/ui,@vite-hub/cli
+        shard: ${{ fromJSON(needs.select.outputs.package-shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - name: Select changed packages
-        id: changed
-        if: ${{ env.FULL_SUITE != 'true' }}
-        env:
-          BASE_REF: origin/${{ github.base_ref }}
-        run: |
-          packages="$(node test/run-package-task.mjs test ${{ matrix.shard.args }} --affected "$BASE_REF" --list)"
-          echo "Changed packages in this shard: ${packages:-none}"
-          echo "packages=$packages" >> "$GITHUB_OUTPUT"
-      - if: ${{ env.FULL_SUITE == 'true' || steps.changed.outputs.packages != '' }}
-        uses: ./.github/actions/setup
+      - uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
-      - if: ${{ env.FULL_SUITE == 'true' || steps.changed.outputs.packages != '' }}
-        uses: ./.github/actions/setup-deno
-      - if: ${{ env.FULL_SUITE == 'true' }}
-        run: node test/run-package-task.mjs test --cache ${{ matrix.shard.args }} ${TEST_ARGS:+--test-args "$TEST_ARGS"}
-      - name: Test changed packages
-        if: ${{ steps.changed.outputs.packages != '' }}
-        run: node test/run-package-task.mjs test --cache --packages "$PACKAGES" ${TEST_ARGS:+--test-args "$TEST_ARGS"}
-        env:
-          PACKAGES: ${{ steps.changed.outputs.packages }}
+      - uses: ./.github/actions/setup-deno
+      - run: node test/run-package-task.mjs test --cache --packages "$PACKAGES" ${TEST_ARGS:+--test-args "$TEST_ARGS"}
 
   # The deploys need this marker, because needs alone can lose failed matrix
   # shards after a partial rerun. Do not add a status function to its condition:

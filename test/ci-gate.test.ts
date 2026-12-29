@@ -411,7 +411,7 @@ exit 7
     expect(runGate(results, "push").status).not.toBe(0)
   })
 
-  it.each(selectedJobs)("lets %s skip only when the selection says that the change does not need it", (name) => {
+  it.each([...selectedJobs, "package-tests"])("lets %s skip only when the selection says that the change does not need it", (name) => {
     const job = workflow.jobs[name]
     expect(job?.needs).toContain("select")
     expect(job?.if).toMatch(new RegExp(`^\\$\\{\\{ needs\\.select\\.outputs\\.${name} (== 'true'|!= 'false') \\}\\}$`))
