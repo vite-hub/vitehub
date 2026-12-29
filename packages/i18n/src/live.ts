@@ -1,9 +1,9 @@
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { parseRecordFile, serialiseRecord } from "@diglot/store/runtime"
+import { compileMessage } from "@lingui/message-utils/compileMessage"
 import { generateMessageId } from "@lingui/message-utils/generateMessageId"
 
-import { compileMessages } from "./catalogs.ts"
-import { parseRecordPath, recordPath, recordSegment } from "./record-format.ts"
+import { isVisible, parseRecordPath, recordPath, recordSegment } from "./record-format.ts"
 
 import type { Messages } from "@lingui/core"
 import type { Result } from "@vite-hub/runtime"
@@ -14,7 +14,7 @@ export const publishedRef = "published"
 export const draftRef = "draft"
 
 interface RevisionView {
-  list(path: string, options?: { recursive?: boolean }): Promise<Result<ReadonlyArray<{ path: string, type: string }>>>
+  list(path: string, options?: { recursive?: boolean }): Promise<Result<ReadonlyArray<{ path: string, type: string, digest?: string }>>>
   readFile(path: string, options: { encoding: "utf8" }): Promise<Result<string>>
 }
 
@@ -68,30 +68,33 @@ export async function readRevisionRecord(workspace: TranslationsWorkspace, revis
 
 const readRecordConcurrency = 16
 
-/** Read the records of every locale in one Workspace revision. A file that is not a record is skipped. */
-export async function readRevisionRecords(view: RevisionView, locales: readonly string[]): Promise<Record<string, TranslationRecords>> {
-  const buckets = new Map<string, TranslationRecords>()
-  const tasks: Array<{ bucket: TranslationRecords, hash: string, path: string }> = []
+async function listRecordFiles(view: RevisionView, locales: readonly string[]) {
+  const files: Array<{ locale: string, hash: string, path: string, digest: string | undefined }> = []
   await mapWithLimit(locales, readRecordConcurrency, async (locale) => {
-    const bucket: TranslationRecords = {}
-    buckets.set(locale, bucket)
     const entries = workspaceData(await view.list(`${locale}/segments`, { recursive: true }))
     for (const entry of entries) {
       const path = entry.type === "file" ? parseRecordPath(entry.path) : undefined
       if (!path || path.locale !== locale) continue
-      tasks.push({ bucket, hash: path.hash, path: entry.path })
+      files.push({ locale, hash: path.hash, path: entry.path, digest: entry.digest })
     }
   })
-  await mapWithLimit(tasks, readRecordConcurrency, async (task) => {
-    const record = await readRecord(view, task.path, task.hash)
-    if (record) task.bucket[generateMessageId(record.source, record.salt)] = record
+  return files
+}
+
+/** Read the records of every locale in one Workspace revision. A file that is not a record is skipped. */
+export async function readRevisionRecords(view: RevisionView, locales: readonly string[]): Promise<Record<string, TranslationRecords>> {
+  const buckets = new Map<string, TranslationRecords>(locales.map(locale => [locale, {}]))
+  await mapWithLimit(await listRecordFiles(view, locales), readRecordConcurrency, async ({ locale, path, hash }) => {
+    const record = await readRecord(view, path, hash)
+    if (record) buckets.get(locale)![generateMessageId(record.source, record.salt)] = record
   })
   return Object.fromEntries(buckets)
 }
 
-function compile(records: TranslationRecords, only?: ReadonlySet<string>): Messages {
-  const selected = only ? Object.fromEntries(Object.entries(records).filter(([id]) => only.has(id))) : records
-  return compileMessages(selected)
+interface PublishedMessage {
+  digest: string | undefined
+  id: string
+  message: ReturnType<typeof compileMessage>
 }
 
 export interface LiveTranslationsOptions {
@@ -161,6 +164,7 @@ export function createLiveTranslations(options: LiveTranslationsOptions): LiveTr
   let revision = "build"
   let server: Readonly<Record<string, Messages>> = options.snapshot
   let client: Record<string, Messages> = {}
+  let published = new Map<string, PublishedMessage>()
   let checkedAt = Number.NEGATIVE_INFINITY
   let lastCheckedAt: Date | null = null
   let lastErrorCode: string | null = null
@@ -174,9 +178,25 @@ export function createLiveTranslations(options: LiveTranslationsOptions): LiveTr
         lastErrorCode = null
         return
       }
-      const records = await readRevisionRecords(workspaceData(await workspace.history.open(head.id)), translated)
-      server = Object.fromEntries(translated.map(locale => [locale, { ...options.snapshot[locale], ...compile(records[locale] ?? {}) }]))
-      client = Object.fromEntries(translated.map(locale => [locale, compile(records[locale] ?? {}, clientIds)]))
+      const view = workspaceData(await workspace.history.open(head.id))
+      const files = await listRecordFiles(view, translated)
+      const next = new Map<string, PublishedMessage>()
+      const nextServer = new Map<string, Messages>(translated.map(locale => [locale, { ...options.snapshot[locale] }]))
+      const nextClient = new Map<string, Messages>(translated.map(locale => [locale, {}]))
+      await mapWithLimit(files, readRecordConcurrency, async ({ locale, path, hash, digest }) => {
+        let entry = published.get(path)
+        if (!entry || entry.digest !== digest) {
+          const record = await readRecord(view, path, hash)
+          if (!record || !isVisible(record)) return
+          entry = { digest, id: generateMessageId(record.source, record.salt), message: compileMessage(record.text) }
+        }
+        if (digest) next.set(path, entry)
+        nextServer.get(locale)![entry.id] = entry.message
+        if (!clientIds || clientIds.has(entry.id)) nextClient.get(locale)![entry.id] = entry.message
+      })
+      published = next
+      server = Object.fromEntries(nextServer)
+      client = Object.fromEntries(nextClient)
       revision = head.id
       lastErrorCode = null
     }
