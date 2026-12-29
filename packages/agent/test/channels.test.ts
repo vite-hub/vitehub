@@ -2172,6 +2172,7 @@ describe("agent channels", () => {
     const createdRefs: Array<Record<string, unknown>> = []
     const uploadedPaths: string[] = []
     const uploadedBodies: Array<Record<string, unknown>> = []
+    let writing = false
     const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const href = String(url)
       if (href.endsWith("/app/installations/456/access_tokens")) return installationToken()
@@ -2182,6 +2183,10 @@ describe("agent channels", () => {
         return Response.json({ ok: true }, { status: 201 })
       }
       if (href.includes("/contents/")) {
+        if (writing) return Response.json({ message: "Concurrent branch update" }, { status: 409 })
+        writing = true
+        await new Promise(resolve => setTimeout(resolve, 10))
+        writing = false
         uploadedPaths.push(href)
         uploadedBodies.push(JSON.parse(String(init?.body)))
         return Response.json({ content: { sha: "content-sha" } }, { status: 201 })
