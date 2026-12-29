@@ -286,6 +286,7 @@ export async function executeWorkflow<TPayload, TResult>(
  * goes away. Each `step.do()` result passes through it on every host, so the first run and a replay return the same value.
  */
 export function toWorkflowJson(value: unknown): unknown {
+  if (typeof value === "string") return value
   const json = JSON.stringify(value)
   return json === undefined ? undefined : JSON.parse(json)
 }
