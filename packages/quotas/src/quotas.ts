@@ -343,11 +343,20 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
         const d1Http = typeof client === "object" && client !== null && "protocol" in client && client.protocol === "d1-http"
         const localD1ParameterLimit = 100
         const maxSqliteTerms = Math.floor((localD1ParameterLimit - 1) / 3)
-        const maxTerms = d1Http || is(db, DrizzleD1Database) ? 5 : is(db, PgAsyncDatabase) ? 500 : maxSqliteTerms
+        const maxTerms = is(db, PgAsyncDatabase) ? 500 : maxSqliteTerms
         const filters = names.map(filter)
-        const query = filters.length === 1 || filters.length > maxTerms
-          ? select(sql.join(filters, sql` OR `))
-          : sql`${sql.join(filters.map((where, index) => sql`SELECT subject, meter, "window", used FROM (${select(where)}) AS ${sql.raw(`"m${index}"`)}`), sql` UNION ALL `)} ORDER BY used DESC, subject ASC LIMIT ${limit}`
+        function mergeMeters() {
+          const terms = filters.map((where, index) => sql`SELECT subject, meter, "window", used FROM (${select(where)}) AS ${sql.raw(`"m${index}"`)}`)
+          if (d1Http || is(db, DrizzleD1Database)) {
+            const maxCompoundTerms = 5
+            while (terms.length > maxCompoundTerms) {
+              const group = terms.splice(-maxCompoundTerms)
+              terms.push(sql`SELECT * FROM (${sql.join(group, sql` UNION ALL `)})`)
+            }
+          }
+          return sql`${sql.join(terms, sql` UNION ALL `)} ORDER BY used DESC, subject ASC LIMIT ${limit}`
+        }
+        const query = filters.length === 1 || filters.length > maxTerms ? select(sql.join(filters, sql` OR `)) : mergeMeters()
         return (await adapter(db).rows(query))
           .map(row => ({ subject: String(row.subject), meter: String(row.meter), window: String(row.window), used: Number(row.used) }))
       })
