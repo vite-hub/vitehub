@@ -641,7 +641,8 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       for (const row of rows) {
         const stored = v.parse(approvalRow, row)
         after = stored.id
-        const approval = await toApproval(stored)
+        const approval = await toApproval(stored).catch(() => undefined)
+        if (!approval) continue
         const input = approval.input
         if (!isRecord(input) || input.kind !== "fetch") continue
         const tool = typeof input.tool === "string" || await legacyTool?.(approval)

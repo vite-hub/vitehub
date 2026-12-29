@@ -196,3 +196,14 @@ it("retries legacy tool classification after a definition load failure", async (
   await store.approvals.recover("2026-09-30T00:16:00.000Z", async () => true)
   expect(await store.approvals.get("approval-1")).toBeUndefined()
 })
+
+it("skips unreadable legacy requests while pruning other tools", async () => {
+  const { client, store } = openSqliteStore()
+  const fetch = pendingApproval({ action: "fetch", input: { kind: "fetch" } })
+  await store.approvals.create(fetch)
+  await store.approvals.create({ ...fetch, id: "second" })
+  await client.execute("UPDATE vitehub_connection_approvals SET input = 'invalid' WHERE id = 'approval-1'")
+  await store.approvals.recover("2026-09-30T00:15:00.000Z", async () => true)
+  expect(await store.approvals.get("second")).toBeUndefined()
+  expect(await store.approvals.pendingCounts(["mail"])).toEqual({ mail: 1 })
+})
