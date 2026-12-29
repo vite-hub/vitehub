@@ -162,8 +162,9 @@ export function createLiveTranslations(options: LiveTranslationsOptions): LiveTr
   const clientIds = options.clientIds ? new Set(options.clientIds) : undefined
   const translated = options.locales.filter(locale => locale !== options.sourceLocale)
   let revision = "build"
-  let server: Readonly<Record<string, Messages>> = options.snapshot
-  let client: Record<string, Messages> = {}
+  const snapshot = new Map(Object.entries(options.snapshot))
+  let server = snapshot
+  let client = new Map<string, Messages>()
   let published = new Map<string, PublishedMessage>()
   let checkedAt = Number.NEGATIVE_INFINITY
   let lastCheckedAt: Date | null = null
@@ -181,7 +182,7 @@ export function createLiveTranslations(options: LiveTranslationsOptions): LiveTr
       const view = workspaceData(await workspace.history.open(head.id))
       const files = await listRecordFiles(view, translated)
       const next = new Map<string, PublishedMessage>()
-      const nextServer = new Map<string, Messages>(translated.map(locale => [locale, { ...options.snapshot[locale] }]))
+      const nextServer = new Map<string, Messages>(translated.map(locale => [locale, { ...snapshot.get(locale) }]))
       const nextClient = new Map<string, Messages>(translated.map(locale => [locale, {}]))
       await mapWithLimit(files, readRecordConcurrency, async ({ locale, path, hash, digest }) => {
         let entry = published.get(path)
@@ -195,8 +196,8 @@ export function createLiveTranslations(options: LiveTranslationsOptions): LiveTr
         if (!clientIds || clientIds.has(entry.id)) nextClient.get(locale)![entry.id] = entry.message
       })
       published = next
-      server = Object.fromEntries(nextServer)
-      client = Object.fromEntries(nextClient)
+      server = nextServer
+      client = nextClient
       revision = head.id
       lastErrorCode = null
     }
@@ -220,13 +221,13 @@ export function createLiveTranslations(options: LiveTranslationsOptions): LiveTr
       lastCheckedAt: lastCheckedAt ? new Date(lastCheckedAt.getTime()) : null,
       lastErrorCode,
     }),
-    messages: locale => server[locale] ?? {},
+    messages: locale => server.get(locale) ?? {},
     clientMessages(locale) {
       if (revision === "build") {
-        const snapshot = server[locale] ?? {}
-        return clientIds ? Object.fromEntries(Object.entries(snapshot).filter(([id]) => clientIds.has(id))) : snapshot
+        const messages = server.get(locale) ?? {}
+        return clientIds ? Object.fromEntries(Object.entries(messages).filter(([id]) => clientIds.has(id))) : messages
       }
-      return client[locale] ?? {}
+      return client.get(locale) ?? {}
     },
     async refresh(refreshOptions) {
       if (pending && refreshOptions?.force) await pending

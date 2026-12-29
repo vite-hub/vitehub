@@ -271,6 +271,18 @@ describe("Workspace records", () => {
     expect(page).toMatchObject({ items: [], total: 0 })
   })
 
+  it("returns empty catalogs for inherited locale names before and after refresh", async () => {
+    const store = memoryWorkspace()
+    const live = createLive(store, { clientIds: null })
+    expect(live.messages("constructor")).toEqual({})
+    expect(live.clientMessages("toString")).toEqual({})
+
+    await publishRecords(store, translationPut("Primera"))
+    await live.refresh()
+    expect(live.messages("constructor")).toEqual({})
+    expect(live.clientMessages("toString")).toEqual({})
+  })
+
   it.each([true, false])("reuses records only with matching digests and drops deleted messages (digests: %s)", async (withDigests) => {
     const store = memoryWorkspace(withDigests)
     const deployPath = recordPath("es", deploy.hash)
