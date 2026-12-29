@@ -44,10 +44,10 @@ import {
   releaseOwnedLease,
   resolveValue,
   sealedValueSchema,
-  splitScopes,
   storedTokenSchema,
   tokenKey,
   tokenResponseSchema,
+  toStoredToken,
   usesKey,
   verifyMutationRevision,
 } from "./internal/runtime-helpers.ts"
@@ -422,24 +422,6 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     return token.output
   }
 
-  function toStoredToken(
-    response: ConnectionTokenResponse,
-    previous?: StoredToken,
-    requestedScopes?: readonly string[],
-  ): StoredToken {
-    return {
-      chatgpt: previous?.chatgpt ? { ...previous.chatgpt, idToken: response.id_token ?? previous.chatgpt.idToken, earliestRefreshAt: response.earliest_refresh_at === undefined ? undefined : response.earliest_refresh_at * 1000 } : undefined,
-      accountId: previous?.accountId,
-      ...(previous?.client ? { client: previous.client } : {}),
-      grantId: previous?.grantId,
-      accessToken: response.access_token,
-      expiresAt: response.expires_in === undefined ? undefined : now() + response.expires_in * 1000,
-      refreshToken: response.refresh_token ?? previous?.refreshToken,
-      scopes: splitScopes(response.scope) ?? (requestedScopes ? [...requestedScopes] : previous?.scopes ?? []),
-      tokenType: response.token_type ?? "Bearer",
-    }
-  }
-
   function expiresSoon(token: StoredToken): boolean {
     return token.expiresAt !== undefined && token.expiresAt - now() < (token.chatgpt ? 15 * 60_000 : REFRESH_WINDOW_MS)
       && (token.chatgpt?.earliestRefreshAt === undefined || token.chatgpt.earliestRefreshAt <= now())
@@ -615,7 +597,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const { verifyChatGPTIdentity } = await import("./internal/chatgpt-identity.ts")
       await verifyChatGPTIdentity({ clientId: latest.chatgpt.clientId, idToken: response.id_token, subject: latest.accountId, request, now: now() })
     }
-    const next: StoredToken = { ...toStoredToken(response, latest), address: latest.address ?? connectionAddress(definition), bluesky: latest.bluesky }
+    const next: StoredToken = { ...toStoredToken(now, response, latest), address: latest.address ?? connectionAddress(definition), bluesky: latest.bluesky }
     let revision: string
     try {
       const replacement = await withTokenMutation(name, () => replaceToken(connections, name, "connections", tokenRevision ?? null, next))
@@ -1167,7 +1149,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       if (accountId && (!account || accountId !== account.id)) {
         throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT(account ? { connection: name, problem: "other-account" } : { problem: "unknown-account", provider: provider.id })
       }
-      const token = toStoredToken(response, previous?.success && !moved ? previous.output : undefined, chatgpt ? [] : [
+      const token = toStoredToken(now, response, previous?.success && !moved ? previous.output : undefined, chatgpt ? [] : [
         ...new Set([...(provider.identityScopes ?? []), ...(loaded.scopes ?? [])]),
       ])
       if (provider.registered) token.client = { id: provider.clientId, key: provider.registered, ...(provider.clientSecret ? { secret: provider.clientSecret } : {}) }
@@ -1417,7 +1399,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const account: ConnectionAccount | undefined = session ? { handle: session.handle, id: session.did } : await verifyKey(name, loaded.provider, input.key)
       if (await wasForgotten(connections, name, revision)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "authorization" })
       const token: StoredToken = session
-        ? { ...toStoredToken(await blueskyTokenResponse(session, now()), undefined, []), accountId: session.did, bluesky: { handle: session.handle, password: input.key, service: session.service }, grantId: randomToken() }
+        ? { ...toStoredToken(now, await blueskyTokenResponse(session, now()), undefined, []), accountId: session.did, bluesky: { handle: session.handle, password: input.key, service: session.service }, grantId: randomToken() }
         : { accessToken: input.key, address: connectionAddress(loaded), accountId: account?.id, grantId: randomToken(), scopes: [], tokenType: "api-key" }
       const replacement = await replaceToken(connections, name, actor, revision, token)
       retainLease = true
@@ -1625,7 +1607,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       }, AbortSignal.timeout(REFRESH_WAIT_MS), () => { releaseLease = false }, () => { releaseLease = true }, input.name)
       releaseLease = false
       if (response.id_token) await verifyChatGPTIdentity({ clientId: credential.client_id, idToken: response.id_token, subject: account.id, request, now: now() })
-      const token = toStoredToken(response, {
+      const token = toStoredToken(now, response, {
         accountId: account.id, grantId: randomToken(), accessToken: credential.access_token,
         refreshToken: credential.refresh_token, scopes: credential.scopes, tokenType: "Bearer",
         chatgpt: { clientId: credential.client_id, idToken: credential.id_token },

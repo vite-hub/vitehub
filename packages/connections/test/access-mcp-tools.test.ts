@@ -1,7 +1,7 @@
 import { expect, it } from "vitest"
 
 import { defineConnection } from "../src/definition.ts"
-import { approvalIdOf, mailConnection, testProvider } from "./helpers.ts"
+import { approvalIdOf, connect, mailConnection, testProvider } from "./helpers.ts"
 import { rejection } from "./support/fs.ts"
 import { connectMail, runtimeWith } from "./support/runtime.ts"
 
@@ -152,6 +152,10 @@ it.each([true, false])("checks permission changes before the next call with init
   const request = { method: "POST", body: tool("list") }
   await client.fetch(mcp, request)
   allowed = false
+  if (!initialMcp) {
+    await expect(client.fetch(mcp, request)).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+    await connect(test)
+  }
   await expect(client.fetch(mcp, request)).rejects.toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
   expect(test.provider.calls.filter(call => call.url === mcp)).toHaveLength(1)
 })

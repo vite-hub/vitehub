@@ -13,7 +13,7 @@ import { isFederatedProvider } from "../federated.ts"
 import { connectionOrigins, isMcpEndpoint } from "../transport.ts"
 import { requireBlueskyBinding } from "./bluesky-session.ts"
 import { codeChallenge, randomToken } from "./oauth-crypto.ts"
-import { withoutTrailingSlash } from "./oauth-discovery.ts"
+import { normalizedIssuer, withoutTrailingSlash } from "./oauth-discovery.ts"
 import { isDiscovered } from "./runtime-helpers.ts"
 
 import type { ConnectionDefinition } from "../types.ts"
@@ -29,7 +29,7 @@ export function connectionAddress(definition: ConnectionDefinition): ConnectionA
   if (!oauth && !isApiKeyProvider(provider)) return
   return {
     authorizationOrigin: oauth?.authorizationEndpoint && new URL(oauth.authorizationEndpoint).origin,
-    issuer: oauth && isDiscovered(oauth) ? withoutTrailingSlash(new URL(oauth.issuer ?? "/", oauth.mcp).href) : undefined,
+    issuer: oauth && isDiscovered(oauth) ? normalizedIssuer(new URL(oauth.issuer ?? "/", oauth.mcp).href) : undefined,
     mcp: provider.mcp && withoutTrailingSlash(new URL(provider.mcp).href),
     origins: [...connectionOrigins(definition)].sort(),
     revocationOrigin: oauth?.revocationEndpoint && new URL(oauth.revocationEndpoint).origin,

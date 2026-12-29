@@ -61,8 +61,9 @@ export function withoutTrailingSlash(value: string): string {
   return value.replace(/\/+$/, "")
 }
 
-function normalizedIssuer(value: string): string {
-  return withoutTrailingSlash(URL.parse(value)?.href ?? value)
+export function normalizedIssuer(value: string): string {
+  const url = URL.parse(value)
+  return url && url.href === url.origin + "/" ? url.origin : url?.href ?? value
 }
 
 async function challengeMetadataUrl(mcp: string, request: typeof fetch): Promise<string | undefined> {

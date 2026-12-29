@@ -9,7 +9,7 @@ import { blueskyGrantSchema } from "./bluesky-session.ts"
 import { chatgptTokenMetadata } from "./chatgpt-flow.ts"
 
 import type { ConnectionStore } from "../store.ts"
-import type { ConnectionDefinition, ConnectionInstancesDefinition, ConnectionProvider, ConnectionValue } from "../types.ts"
+import type { ConnectionDefinition, ConnectionInstancesDefinition, ConnectionProvider, ConnectionTokenResponse, ConnectionValue } from "../types.ts"
 
 const STANDARD_FETCH_METHODS = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"])
 const FORBIDDEN_FETCH_METHODS = new Set(["CONNECT", "TRACE", "TRACK"])
@@ -115,6 +115,25 @@ export async function resolveValue(value: ConnectionValue | undefined): Promise<
 
 export function tokenKey(name: string): string {
   return `connection/${name}`
+}
+
+export function toStoredToken(
+  now: () => number,
+  response: ConnectionTokenResponse,
+  previous?: StoredToken,
+  requestedScopes?: readonly string[],
+): StoredToken {
+  return {
+    chatgpt: previous?.chatgpt ? { ...previous.chatgpt, idToken: response.id_token ?? previous.chatgpt.idToken, earliestRefreshAt: response.earliest_refresh_at === undefined ? undefined : response.earliest_refresh_at * 1000 } : undefined,
+    accountId: previous?.accountId,
+    ...(previous?.client ? { client: previous.client } : {}),
+    grantId: previous?.grantId,
+    accessToken: response.access_token,
+    expiresAt: response.expires_in === undefined ? undefined : now() + response.expires_in * 1000,
+    refreshToken: response.refresh_token ?? previous?.refreshToken,
+    scopes: splitScopes(response.scope) ?? (requestedScopes ? [...requestedScopes] : previous?.scopes ?? []),
+    tokenType: response.token_type ?? "Bearer",
+  }
 }
 
 export function splitScopes(scope: string | undefined): string[] | undefined {
