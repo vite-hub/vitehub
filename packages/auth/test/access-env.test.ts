@@ -13,6 +13,24 @@ describe("Auth access variables", () => {
   const request = new Request("https://app.example.com/api/auth")
   const claim = `sha256:${"a".repeat(64)}`
 
+  it("keeps the first occurrence of each admin and preserves account id case", () => {
+    vi.stubEnv("VITEHUB_ADMINS", " GitHub:42, Ada@Example.com, oidc:Ab, github:42, , OIDC:ab, ada@example.com, oidc:Ab ")
+    expect(readAdmins()).toEqual([
+      { providerId: "github", accountId: "42" },
+      { email: "ada@example.com" },
+      { providerId: "oidc", accountId: "Ab" },
+      { providerId: "oidc", accountId: "ab" },
+    ])
+  })
+
+  it("validates entries after a long list of repeated admins", () => {
+    const accounts = Array.from({ length: 500 }, (_, id) => `github:${id}`).join(",")
+    vi.stubEnv("VITEHUB_ADMINS", `${accounts},${accounts}`)
+    expect(readAdmins()).toHaveLength(500)
+    vi.stubEnv("VITEHUB_ADMINS", `${accounts},${accounts},github:login`)
+    expect(() => readAdmins()).toThrow(/numeric account id/)
+  })
+
   it("reads only the requested bindings, including values that mask process variables", () => {
     vi.stubEnv("VITEHUB_ADMINS", "github:1")
     vi.stubEnv("VITEHUB_MEMBERS", "@example.com")
