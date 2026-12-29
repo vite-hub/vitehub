@@ -9,9 +9,9 @@ import { useChatGPTCredential } from "../src/internal/agent-credential.ts"
 import { chatgptHostId } from "../src/internal/chatgpt-host.ts"
 import { createConnectionsRuntime } from "../src/runtime.ts"
 import { createConnectionsHandler } from "../src/http.ts"
-import { createStore } from "./helpers.ts"
+import { createStore, mailConnection, testProvider } from "./helpers.ts"
 import { postAction } from "./support/http.ts"
-import { openChatGPTFake } from "./support/runtime.ts"
+import { MAIL_LABELS_URL, openChatGPTFake } from "./support/runtime.ts"
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -55,6 +55,38 @@ describe("ChatGPT plan Connections", () => {
     expect(next.searchParams.has("id_token_hint")).toBe(false)
     await test.connect()
     expect(test.fake.state.registrations).toBe(1)
+  })
+
+  it("connects to ChatGPT after another provider used the same name", async () => {
+    const test = await setup()
+    const previous = createConnectionsRuntime({
+      ...test.options,
+      definitions: { chatgpt: mailConnection() },
+      fetch: async () => Response.json({ access_token: "previous", expires_in: 3600, id_token: "other-account", token_type: "Bearer" }),
+    })
+    const actor = "user:owner"
+    const { state } = await previous.authorize({ actor, name: "chatgpt", redirectUri: "https://app.example.com/callback" })
+    await expect(previous.complete({ actor, code: "code", state })).resolves.toMatchObject({ account: { id: "other-account" } })
+    await expect(chatgptTransfers(test.runtime).models({ actor, name: "chatgpt" })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+    await expect(test.connect()).resolves.toMatchObject({ account: { id: "test-account" } })
+  })
+
+  it.each(["read", "refresh", "revoke"])("does not use the sign-in after the Connection gets another provider (%s)", async (use) => {
+    const test = await setup()
+    await test.connect()
+    const calls: string[] = []
+    const next = createConnectionsRuntime({
+      ...test.options,
+      definitions: { chatgpt: { ...mailConnection(), provider: { ...testProvider(), revocationEndpoint: "https://auth.example.com/revoke" } } },
+      fetch: async (input) => {
+        calls.push(String(input))
+        return Response.json({ access_token: "next-access", expires_in: 3600, token_type: "Bearer" })
+      },
+    })
+    if (use === "refresh") test.clock.now += 30 * 86_400_000
+    if (use === "revoke") await expect(next.revoke({ actor: "user:owner", name: "chatgpt" })).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED" })
+    else await expect(next.client("chatgpt", {}).fetch(MAIL_LABELS_URL)).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+    expect(calls).toEqual([])
   })
 
   it("signs in and lists models with a fetch that rejects redirect: error, like Cloudflare Workers", async () => {

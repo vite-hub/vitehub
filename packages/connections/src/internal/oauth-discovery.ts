@@ -57,8 +57,13 @@ const storedClientSchema = v.object({
   secretExpiresAt: v.optional(v.number()),
 })
 
-function withoutTrailingSlash(value: string): string {
+export function withoutTrailingSlash(value: string): string {
   return value.replace(/\/+$/, "")
+}
+
+export function normalizedIssuer(value: string): string {
+  const url = URL.parse(value)
+  return url && url.href === url.origin + "/" ? url.origin : url?.href ?? value
 }
 
 async function challengeMetadataUrl(mcp: string, request: typeof fetch): Promise<string | undefined> {
@@ -131,11 +136,11 @@ async function discoverAuthorizationServer(mcp: string, request: typeof fetch, c
   issuer ??= expected ?? target.origin
   if (!isSafeEndpoint(issuer)) throw invalid()
   const origin = new URL(issuer).origin
-  if (privateDestination(new URL(issuer)) || (expected ? issuer !== expected : origin !== target.origin)) throw invalid()
+  if (privateDestination(new URL(issuer)) || (expected ? normalizedIssuer(issuer) !== normalizedIssuer(expected) : origin !== target.origin)) throw invalid()
   for (const url of serverMetadataUrls(issuer)) {
     const response = await readJson(request, url)
     const metadata = response && response.status < 300 ? v.safeParse(serverMetadataSchema, response.body) : undefined
-    if (!metadata?.success || (expected ? metadata.output.issuer !== expected : withoutTrailingSlash(metadata.output.issuer) !== withoutTrailingSlash(issuer))) continue
+    if (!metadata?.success || normalizedIssuer(metadata.output.issuer) !== normalizedIssuer(expected ?? issuer)) continue
     const server = metadata.output
     const endpoints = [server.authorization_endpoint, server.token_endpoint, server.registration_endpoint, server.revocation_endpoint]
     if (endpoints.some(endpoint => endpoint && new URL(endpoint).origin !== origin)) throw invalid()
@@ -161,7 +166,7 @@ const storedServerSchema = v.object({
 })
 
 export async function authorizationServerKey(mcp: string, expected?: string) {
-  return `connections-server/${await codeChallenge(JSON.stringify([mcp, expected]))}`
+  return `connections-server/${await codeChallenge(JSON.stringify([mcp, expected && normalizedIssuer(expected)]))}`
 }
 
 /** The discovery record that a Connection of this provider uses. */
@@ -190,7 +195,7 @@ export async function authorizationServerFor(mcp: string, request: typeof fetch,
 }
 
 async function clientKey(issuer: string, redirectUri: string): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${withoutTrailingSlash(issuer)}\n${redirectUri}`)))
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`v2\n${normalizedIssuer(issuer)}\n${redirectUri}`)))
   return `connections-client/${Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("")}`
 }
 

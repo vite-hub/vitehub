@@ -62,15 +62,16 @@ const codes = {
     fix: "Remove the username and password from the URL. Configure authentication on the Connection provider.",
   },
   CONNECTIONS_NEEDS_RECONNECT: {
-    why: ({ apiKey, connection, message, problem }: { apiKey?: boolean, connection: string, message?: string, problem?: "approval" | "mutation" | "refresh-token" | "rejected" | "unauthorized" }): string => {
+    why: ({ apiKey, connection, message, problem }: { apiKey?: boolean, connection: string, message?: string, problem?: "address" | "approval" | "mutation" | "refresh-token" | "rejected" | "unauthorized" }): string => {
       if (apiKey) return `The key of Connection "${connection}" must be set again.`
       if (problem === "unauthorized") return `The provider rejected a new access token of Connection "${connection}" with 401${message ? `: ${message}` : ""}. The grant behind the token is no longer valid. ${connect(connection)}`
       if (problem === "approval") return `Connection "${connection}" must be connected again before requesting approval.`
       if (problem === "mutation") return `Connection "${connection}" has an unconfirmed token mutation. Confirm the provider outcome and repair its mutation lease before connecting again.`
+      if (problem === "address") return `The address of Connection "${connection}" changed after it was connected. ${connect(connection)}`
       if (problem === "refresh-token") return `Connection "${connection}" has no refresh token. Connect it again.`
       return `Connection "${connection}" must be connected again. ${connect(connection)}`
     },
-    fix: ({ apiKey, connection, problem }: { apiKey?: boolean, connection: string, message?: string, problem?: "approval" | "mutation" | "refresh-token" | "rejected" | "unauthorized" }): string => {
+    fix: ({ apiKey, connection, problem }: { apiKey?: boolean, connection: string, message?: string, problem?: "address" | "approval" | "mutation" | "refresh-token" | "rejected" | "unauthorized" }): string => {
       if (problem === "mutation") return `Check at the provider if the last token change of Connection "${connection}" completed. Then remove the mutation lease of "${connection}" from the Connections store, for example its row in \`vitehub_connection_refresh_leases\`. Then run \`vitehub connections connect ${shellArgument(connection)}\`.`
       if (apiKey) return `Run \`vitehub connections set-key ${shellArgument(connection)}\` to replace the key.`
       return `Run \`vitehub connections connect ${shellArgument(connection)}\`, and follow the setup notes of the Connection, if it has them.`
@@ -95,9 +96,10 @@ const codes = {
     fix: "Add the origin to the provider `origins`, or call a URL of a configured API catalog. ViteHub did not send the credential.",
   },
   CONNECTIONS_PROVIDER_FAILED: {
-    why: ({ action, message, problem, provider, status }: { action?: string, message?: string, problem?: "discovery" | "invalid-json" | "no-token" | "redirect" | "registration" | "size" | "token-request" | "tool" | "verify", provider?: string, status?: number }): string => {
+    why: ({ action, message, problem, provider, status }: { action?: string, message?: string, problem?: "discovery" | "invalid-json" | "no-token" | "redirect" | "registration" | "revocation-address" | "size" | "token-request" | "tool" | "verify", provider?: string, status?: number }): string => {
       if (problem === "discovery") return `ViteHub found no ${message} for Connection "${provider}". Check its \`mcp\` URL, or set \`authorizationEndpoint\`, \`tokenEndpoint\`, and \`clientId\`.`
       if (problem === "registration") return `The authorization server of Connection "${provider}" did not register a client${status === undefined ? "" : ` (${status})`}.`
+      if (problem === "revocation-address") return "The Connection address changed. ViteHub deleted the local credential but did not revoke the grant at the original provider."
       if (problem === "size") return "The MCP response exceeded 8 MiB."
       if (problem === "invalid-json") return "Provider returned invalid JSON."
       if (problem === "redirect") return `The provider answered with a redirect${status ? ` (${status})` : ""}. ViteHub does not follow redirects of token, revocation, and model requests.`
@@ -107,7 +109,9 @@ const codes = {
       if (problem === "tool") return `MCP tool ${action} reported an error.`
       return `Provider rejected ${action} with ${status}${message ? `: ${message}` : "."}`
     },
-    fix: "Check the provider status and the account permissions, and use provider endpoint URLs that do not redirect. Then try again.",
+    fix: ({ problem }: { problem?: string }): string => problem === "revocation-address"
+      ? "Revoke the grant at the original provider."
+      : "Check the provider status and the account permissions, and use provider endpoint URLs that do not redirect. Then try again.",
   },
   CONNECTIONS_UNAVAILABLE: {
     why: ({ connection }: { connection: string }): string => `Connection "${connection}" has a token mutation in progress. Try again.`,
