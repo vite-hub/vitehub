@@ -119,7 +119,7 @@ export async function checkGitHubOrgMember(accessToken: string | null | undefine
   return check ? await check() : [undefined, undefined]
 }
 
-export async function prepareGitHubMembership(accessToken: string, org: string, cacheMs: number, timeoutMs = 5000) {
+export async function prepareGitHubMembership(accessToken: string, org: string, cacheMs: number, timeoutMs = 5000): Promise<(() => Promise<Result<void, GitHubOrgMemberErrorCode>>) | undefined> {
   const key = await cacheKey(accessToken, org)
   const cached = activeMemberships.get(key)
   if (cached !== undefined && cached + cacheMs > Date.now()) {
