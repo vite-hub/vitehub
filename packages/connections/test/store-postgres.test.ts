@@ -133,6 +133,17 @@ describe.skipIf(!url)("Connection store on Postgres", { timeout: 60_000 }, () =>
     expect(page.nextCursor).toBe("id-1")
   })
 
+  it("limits the requests of one actor that wait for approval", async () => {
+    const store = create()
+    await store.approvals.create(approval("first"))
+    await db!.execute(sql`INSERT INTO vitehub_connection_approvals (id, name, actor, action, input, status, created_at) SELECT 'waiting-' || n, name, actor, action, input, status, created_at FROM vitehub_connection_approvals, generate_series(2, 500) AS n`)
+    await expect(store.approvals.create(approval("over"))).rejects.toMatchObject({ code: "CONNECTIONS_DENIED" })
+    await store.approvals.create(approval("other", "calendar"))
+    expect(await store.approvals.pendingCounts(["mail", "calendar"])).toEqual({ calendar: 1, mail: 500 })
+    await store.approvals.transition("first", "pending", "denied")
+    await store.approvals.create(approval("next"))
+  })
+
   it("prunes activity by age and count and keeps other namespaces", async () => {
     const store = create({ maxRecords: 2 })
     const envStore = createDatabaseEnvStore({ db: db!, encryptionKeys, namespace: "connections" })

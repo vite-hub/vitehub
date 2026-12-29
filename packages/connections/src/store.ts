@@ -24,6 +24,7 @@ import { TOOL_APPROVAL_TTL_MS } from "./types.ts"
 import type { ConnectionActivityRetention, ConnectionApproval, ConnectionApprovalPage, ConnectionApprovalStatus } from "./types.ts"
 
 const sql = drizzle.sql
+const WAITING_APPROVALS_LIMIT = 500
 
 export interface ConnectionState {
   chatgpt?: { clientId: string, expiresAt?: number }
@@ -882,10 +883,11 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         const expiresAt = isRecord(approval.input) && approval.input.kind === "fetch" && typeof approval.input.tool === "string"
           ? new Date(approval.createdAt.getTime() + TOOL_APPROVAL_TTL_MS).toISOString()
           : legacyTool && approval.action === "fetch" && approval.status === "pending" ? noPendingDeadline : null
-        await db.batch([
+        const [, created] = await db.batch([
           { kind: "run", query: pruneApprovals(createdAt) },
-          { kind: "run", query: sql`INSERT INTO ${approvalTable} (${ownerColumn}id, name, actor, action, input, status, trace_id, invocation_id, created_at, execution_expires_at) VALUES (${ownerValue}${approval.id}, ${approval.name}, ${approval.actor}, ${approval.action}, ${await seal(approvalData(approval, createdAt), JSON.stringify(approval.input ?? null))}, ${approval.status}, ${approval.traceId ?? null}, ${approval.invocationId ?? null}, ${createdAt}, ${expiresAt})` },
+          { kind: "all", query: sql`INSERT INTO ${approvalTable} (${ownerColumn}id, name, actor, action, input, status, trace_id, invocation_id, created_at, execution_expires_at) SELECT ${ownerValue}${approval.id}, ${approval.name}, ${approval.actor}, ${approval.action}, ${await seal(approvalData(approval, createdAt), JSON.stringify(approval.input ?? null))}, ${approval.status}, ${approval.traceId ?? null}, ${approval.invocationId ?? null}, ${createdAt}, ${expiresAt} WHERE (SELECT COUNT(*) FROM ${approvalTable} WHERE ${scope}status = 'pending' AND name = ${approval.name} AND actor = ${approval.actor}) < ${WAITING_APPROVALS_LIMIT} RETURNING id` },
         ])
+        if (!created?.length) throw connectionsErrorDiagnostics.CONNECTIONS_DENIED({ action: approval.action, actor: approval.actor, connection: approval.name, waiting: WAITING_APPROVALS_LIMIT })
       },
       async get(id) {
         await initialize()
