@@ -1,4 +1,5 @@
 import { blocks } from "comark-ui/blocks";
+import { howItWorks } from "./how-it-works";
 
 export default {
   plugins: [blocks({
@@ -8,5 +9,5 @@ export default {
       if (paragraphs[0]) slot("tagline", paragraphs[0]);
       else if (!props.tagline && !hasSlot("tagline")) issue("Add a paragraph below the heading.");
     },
-  })],
+  }), howItWorks()],
 };

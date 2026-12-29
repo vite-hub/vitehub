@@ -12,6 +12,40 @@ icon: i-lucide-database-zap
   :landing-demo{name="kv"}
 ::
 
+## How it works
+
+::how-it-works
+### [Save a value](/docs/kv/get-started#write-one-key)
+
+The key names the value. Each route uses the same store.
+
+```ts [server/api/settings.put.ts] {2} fragment
+const settings = await readBody(event)
+const [error] = await kv.set('settings', settings)
+if (error) throw error
+```
+
+| Key | Value |
+| --- | --- |
+| `settings` | `{ "theme": "dark" }` |
+
+### [Read it by key](/docs/kv/server-api#use-it-at-runtime)
+
+A missing key is not an error. It returns `null`.
+
+```ts [server/api/settings.get.ts] {1} fragment
+const [error, settings] = await kv.get('settings')
+if (error) throw error
+return Response.json(settings)
+```
+
+| `GET /api/settings` | Answer |
+| --- | --- |
+| Before the first save | `null` |
+| After the save | `{ "theme": "dark" }` |
+| After a restart | `{ "theme": "dark" }` |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,14 +60,6 @@ icon: i-lucide-database-zap
 ::
 
 [Compare KV hosts](/docs/kv/hosts).
-
-## What you get
-
-- [Errors as values](/docs/kv/limits-and-errors): calls return `[error, value]`. Errors include `code`, `why`, and `fix`. A missing key returns `null`.
-- [Named stores](/docs/kv/configure#configuration-options): open a store with `kv.store(name)` to keep data apart.
-- [Many keys in one call](/docs/kv/server-api#read-and-write-many-keys): `kv.getMany()` and `kv.setMany()`.
-- [Locks](/docs/kv/server-api#locks): `kv.lock()` coordinates servers using the same lock-capable store until release or expiry. `fs-lite` locks only on one host.
-- [Agent Capability](/docs/kv/agent-capability): an Agent reads and writes the same store as your routes.
 
 ## Limits
 

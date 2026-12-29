@@ -5,7 +5,7 @@ import { drizzle as drizzleNative } from "drizzle-orm/postgres"
 import { createPool } from "drizzle-orm/postgres/client/node"
 import { drizzle } from "drizzle-orm/postgres-js"
 import postgres from "postgres"
-import { afterAll, beforeEach, describe, expect, it, onTestFinished } from "vitest"
+import { afterAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createDatabaseConnectionStore } from "../src/store.ts"
 import { defineDatabase } from "../../database/src/definition.ts"
@@ -34,6 +34,8 @@ describe.skipIf(!url)("Connection store on Postgres", { timeout: 60_000 }, () =>
   const create = (activityRetention?: Parameters<typeof createDatabaseConnectionStore>[0]["activityRetention"]) => createDatabaseConnectionStore({ activityRetention, db: db!, encryptionKeys })
 
   it("reads native Postgres integers through a cached store across requests", async () => {
+    vi.stubGlobal("WebSocketPair", class {})
+    onTestFinished(() => { vi.unstubAllGlobals() })
     const pools: ReturnType<typeof createPool>[] = []
     onTestFinished(async () => { await Promise.all(pools.map(pool => pool.end())) })
     const binding = "HYPERDRIVE"

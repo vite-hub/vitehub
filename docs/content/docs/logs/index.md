@@ -12,6 +12,63 @@ icon: i-lucide-logs
   :landing-demo{name="logs"}
 ::
 
+## How it works
+
+::how-it-works
+### [Add fields to the event](/docs/logs/server-api#fields-that-vitehub-adds)
+
+Each request has one event. Other primitives add their fields to it too.
+
+```ts [server/api/status.get.ts] {2} fragment
+export default defineHandler((event) => {
+  useLogger(event).set({ message: 'Status checked', deployment: { environment: 'development' } })
+  return { ok: true }
+})
+```
+
+| Field | Added by |
+| --- | --- |
+| `message`, `deployment` | Your route |
+| `user` | `requireAuth()`, when it finds a signed-in user |
+| `database` | A request that calls a database |
+| `rateLimit` | A request that a Rate Limit refuses |
+
+### [Report a caught error](/docs/logs/configure#report-a-caught-error)
+
+Turn on `observability.browserErrors`, and errors from the browser reach your server logs.
+
+```ts [app/utils/save-order.ts] {2} fragment
+catch (error) {
+  reportBrowserError(error, { action: 'save-order', fields: { orderId } })
+  return false
+}
+```
+
+```json
+{
+  "browserError": {
+    "kind": "handled", "path": "/orders", "level": "error",
+    "action": "save-order", "fields": { "orderId": "ord_42" }
+  }
+}
+```
+
+### [Read your production logs](/docs/logs/configure#read-an-existing-backend)
+
+In production, your backend keeps the events. The CLI and the Console query it.
+
+```ts [vite.config.ts] {2} fragment
+vitehub({
+  logs: command === 'serve' ? true : { source: './server/logs.ts' },
+}),
+```
+
+| Where | Events come from | Kept |
+| --- | --- | --- |
+| Dev server | Memory | The last 256, until a restart |
+| Production | `server/logs.ts` | As long as your backend keeps them |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,14 +83,6 @@ icon: i-lucide-logs
 ::
 
 [Compare Logs hosts](/docs/logs/hosts).
-
-## What you get
-
-- [Local dev capture](/docs/logs/get-started): set `logs: true` on Nitro 3 to buffer request events in memory.
-- [Production log sources](/docs/logs/configure#read-an-existing-backend): use a `LogSource` module to query your existing backend.
-- [Native Evlog options](/docs/logs/configure#evlog-options): set `redact` and `exclude` under `observability.evlog`. Register drains with Nitro's [`evlog:drain` hook](/docs/logs/server-api#local-buffer).
-- [Browser error reports](/docs/logs/configure#log-browser-errors): enable `observability.browserErrors` for automatic reports. Then use `reportBrowserError()` for caught errors.
-- [Console and CLI queries](/docs/logs/server-api#inspection): query with `vitehub logs list`, or follow events in Console Stream.
 
 ## Limits
 

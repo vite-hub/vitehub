@@ -222,8 +222,13 @@ export function createCommentText() {
     let text = ""
     let offset = 0
     for (const node of nodes) {
+      const forms = new Map<string, string>()
       for (const char of node.data) {
-        const folded = plain(char)
+        let folded = forms.get(char)
+        if (folded === undefined) {
+          folded = plain(char)
+          forms.set(char, folded)
+        }
         for (let i = 0; i < folded.length; i++) {
           starts.push(offset)
           ends.push(offset + char.length)
