@@ -136,6 +136,7 @@ it.each([discordSkin, slackSkin, teamsSkin, telegramSkin])("labels the days of $
   useFakeTimers({ now: new Date(2026, 10, 29, 12) })
   const day = new Element()
   const elements = new Map([["day", day], ["input", new Element()], ["form", new Element()], ["list", new Element()], ["scroll", new Element()]])
+  const formatters = vi.spyOn(Intl, "DateTimeFormat")
   let view!: SimulatorView
   channelSimulatorClient(
     {
@@ -153,9 +154,18 @@ it.each([discordSkin, slackSkin, teamsSkin, telegramSkin])("labels the days of $
     { location: { origin: "https://example.com" }, parent: { postMessage: vi.fn() } },
   )
 
+  const created = formatters.mock.calls.length
+  formatters.mockRestore()
+  expect(created).toBe(skin === discordSkin ? 4 : 2)
   expect([view.day(new Date(2026, 2, 2)), view.day(new Date(2026, 10, 28)), view.day(new Date(2026, 10, 29, 23)), view.day(new Date(2025, 0, 5))])
     .toEqual(["Monday, March 2", "Yesterday", "Today", "January 5, 2025"])
   const html = [0, 1, 2].map(index => skin.message(view, index))
+  const time = new Date(2026, 2, 2, 9, 15).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+  expect(html[0]).toContain(time)
+  if (skin === discordSkin) {
+    expect(html[0]).toContain("March 2, 2026")
+    expect(html[0]).toContain(`3/2/26 ${time}`)
+  }
   expect(html[0]).not.toContain("Today")
   expect(html[1]).toContain("Yesterday")
   expect(html[2]).toContain("Today")
