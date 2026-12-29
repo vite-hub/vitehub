@@ -54,6 +54,57 @@ describe("WorkspaceTerminal", () => {
     expect(terminal.reset).toHaveBeenCalledTimes(2);
   });
 
+  it("handles offset ring-buffer eviction, partial slicing, gap jumps, and resets on truncation or divergence", async () => {
+    stubResizeObserver();
+    terminal.reset.mockClear();
+    terminal.write.mockClear();
+    const withOffset = (chunks: string[], offset: number) => Object.assign([...chunks], { offset });
+    const wrapper = mountTest(WorkspaceTerminal, { props: { output: withOffset(["aa", "bb", "cc"], 0) } });
+    await flushPromises();
+    expect(terminal.write.mock.calls).toEqual([["aa"], ["bb"], ["cc"]]);
+    expect(terminal.reset).not.toHaveBeenCalled();
+
+    terminal.write.mockClear();
+    await wrapper.setProps({ output: withOffset(["bb", "cc", "dd"], 2) });
+    expect(terminal.write.mock.calls).toEqual([["dd"]]);
+    expect(terminal.reset).not.toHaveBeenCalled();
+
+    terminal.write.mockClear();
+    await wrapper.setProps({ output: withOffset(["b", "cc", "dd", "ee"], 3) });
+    expect(terminal.write.mock.calls).toEqual([["ee"]]);
+    expect(terminal.reset).not.toHaveBeenCalled();
+
+    terminal.write.mockClear();
+    await wrapper.setProps({ output: withOffset(["zz"], 100) });
+    expect(terminal.write.mock.calls).toEqual([["zz"]]);
+    expect(terminal.reset).not.toHaveBeenCalled();
+
+    terminal.write.mockClear();
+    await wrapper.setProps({ output: withOffset(["fresh"], 0) });
+    expect(terminal.reset).toHaveBeenCalledTimes(1);
+    expect(terminal.write.mock.calls).toEqual([["fresh"]]);
+
+    terminal.write.mockClear();
+    await wrapper.setProps({ output: withOffset(["fr"], 0) });
+    expect(terminal.reset).toHaveBeenCalledTimes(2);
+    expect(terminal.write.mock.calls).toEqual([["fr"]]);
+
+    terminal.write.mockClear();
+    await wrapper.setProps({ output: ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"] });
+    expect(terminal.reset).toHaveBeenCalledTimes(3);
+    expect(terminal.write.mock.calls.length).toBe(10);
+
+    terminal.write.mockClear();
+    await wrapper.setProps({ output: ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10"] });
+    expect(terminal.reset).toHaveBeenCalledTimes(3);
+    expect(terminal.write.mock.calls).toEqual([["p10"]]);
+
+    terminal.write.mockClear();
+    await wrapper.setProps({ output: ["p0", "p1", "p2", "p3", "p4", "CHANGED", "p6", "p7", "p8", "p9", "p10", "p11"] });
+    expect(terminal.reset).toHaveBeenCalledTimes(4);
+    expect(terminal.write.mock.calls.length).toBe(12);
+  });
+
   it("takes the new colors when the page changes color mode", async () => {
     stubResizeObserver();
     onTestFinished(() => {

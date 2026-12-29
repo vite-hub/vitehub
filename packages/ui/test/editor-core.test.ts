@@ -52,3 +52,39 @@ it("filters the menu by label and keeps each item's position in the full list", 
 it("groups the bubble toolbar into marks, headings and blocks", () => {
   expect(markdownToolbarItems.map(group => group.length)).toEqual([4, 3, 3]);
 });
+
+it("ranks accented European, CJK, Cyrillic, and emoji suggestion items accurately and refreshes when mutated", () => {
+  const collator = new Intl.Collator(undefined, { sensitivity: "base", usage: "search" });
+  const mutable = { kind: "paragraph", label: "Café note", keywords: ["espresso"] };
+  const items = [
+    mutable,
+    { kind: "paragraph", label: "Résumé" },
+    { kind: "paragraph", label: "Überblick" },
+    { kind: "paragraph", label: "Øresund bridge" },
+    { kind: "paragraph", label: "Łódź guide" },
+    { kind: "paragraph", label: "Piñata party" },
+    { kind: "paragraph", label: "Straße map" },
+    { kind: "paragraph", label: "見出しブロック" },
+    { kind: "paragraph", label: "あいうえお" },
+    { kind: "paragraph", label: "Заголовок" },
+    { kind: "paragraph", label: "🚀 Launch checklist" },
+  ];
+  const labelsOf = (query: string) => suggestionGroups({ items, query, filterFields: ["label", "keywords"], limit: 42 }).groups.flat().map(item => item.label);
+
+  expect(labelsOf("cafe")).toEqual(["Café note"]);
+  expect(labelsOf("resume")).toEqual(["Résumé"]);
+  expect(labelsOf("uber")).toEqual(["Überblick"]);
+  expect(labelsOf("oresund")).toEqual(["Øresund bridge"]);
+  expect(labelsOf("lodz")).toEqual(["Łódź guide"]);
+  expect(labelsOf("pinata")).toEqual(collator.compare("ñ", "n") === 0 ? ["Piñata party"] : []);
+  expect(labelsOf("piñata")).toEqual(["Piñata party"]);
+  expect(labelsOf("見出")).toEqual(["見出しブロック"]);
+  expect(labelsOf("アイウ")).toEqual(["あいうえお"]);
+  expect(labelsOf("загол")).toEqual(["Заголовок"]);
+  expect(labelsOf("🚀")).toEqual(["🚀 Launch checklist"]);
+  expect(labelsOf("launchchecklist")).toEqual(["🚀 Launch checklist"]);
+
+  mutable.label = "Matcha latte";
+  expect(labelsOf("matcha")).toEqual(["Matcha latte"]);
+  expect(labelsOf("cafe")).toEqual([]);
+});

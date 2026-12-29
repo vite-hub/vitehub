@@ -43,19 +43,76 @@ function svg<K extends keyof SVGElementTagNameMap>(tag: K, attributes: Record<st
   return element;
 }
 
-function line(x0: number, x1: number, thickness: (x: number) => number): string {
+function fmt2(value: number): string {
+  const scaled = Math.round(value * 100);
+  if (scaled < 0) return value.toFixed(2);
+  const whole = (scaled / 100) | 0;
+  const frac = scaled - whole * 100;
+  return frac < 10 ? `${whole}.0${frac}` : `${whole}.${frac}`;
+}
+
+function flatLine(x0: number, x1: number, weight: number): string {
+  if (x1 < x0) return "";
   const y = height / 2;
+  const half = weight / 2;
+  const r = fmt2(half);
+  const sx = fmt2(x0);
+  const ex = fmt2(x1);
+  const topY = fmt2(y - half);
+  const botY = fmt2(y + half);
+  if (x1 - x0 <= 0.01) {
+    return `M${sx} ${topY}A${r} ${r} 0 0 1 ${sx} ${botY}L${sx} ${botY}A${r} ${r} 0 0 1 ${sx} ${topY}Z`;
+  }
+  return `M${sx} ${topY}L${ex} ${topY}A${r} ${r} 0 0 1 ${ex} ${botY}L${sx} ${botY}A${r} ${r} 0 0 1 ${sx} ${topY}Z`;
+}
+
+function bulgeLine(x0: number, x1: number, base: number, amp: number, center: number, sigma: number): string {
+  if (x1 < x0) return "";
+  if (amp <= 0) return flatLine(x0, x1, base);
+  const radius = 3.5 * sigma;
+  const lo = center - radius;
+  const hi = center + radius;
+  if (hi <= x0 || lo >= x1) return flatLine(x0, x1, base);
+
+  const y = height / 2;
+  const baseHalf = base / 2;
+  const topBase = fmt2(y - baseHalf);
+  const botBase = fmt2(y + baseHalf);
+  const sampleStart = Math.max(x0, lo);
+  const sampleEnd = Math.min(x1, hi);
+  const invSigma = 1 / sigma;
   const top: string[] = [];
   const bottom: string[] = [];
-  for (let x = x0; x <= x1 + 0.01; x += 1.5) {
-    const half = thickness(Math.min(x, x1)) / 2;
-    top.push(`${Math.min(x, x1).toFixed(2)} ${(y - half).toFixed(2)}`);
-    bottom.unshift(`${Math.min(x, x1).toFixed(2)} ${(y + half).toFixed(2)}`);
+
+  const pushSample = (x: number) => {
+    const d = (x - center) * invSigma;
+    const half = (base + amp * Math.exp(-(d * d))) / 2;
+    const xs = fmt2(x);
+    top.push(`${xs} ${fmt2(y - half)}`);
+    bottom.push(`${xs} ${fmt2(y + half)}`);
+  };
+
+  if (sampleStart > x0) {
+    const xs = fmt2(x0);
+    top.push(`${xs} ${topBase}`);
+    bottom.push(`${xs} ${botBase}`);
   }
-  if (!top.length) return "";
-  const end = thickness(x1) / 2;
-  const start = thickness(x0) / 2;
-  return `M${top.join("L")}A${end.toFixed(2)} ${end.toFixed(2)} 0 0 1 ${bottom[0]}L${bottom.join("L")}A${start.toFixed(2)} ${start.toFixed(2)} 0 0 1 ${top[0]}Z`;
+  for (let x = sampleStart; x < sampleEnd - 0.01; x += 1.5) pushSample(x);
+  pushSample(sampleEnd);
+  if (sampleEnd < x1) {
+    const xs = fmt2(x1);
+    top.push(`${xs} ${topBase}`);
+    bottom.push(`${xs} ${botBase}`);
+  }
+  bottom.reverse();
+
+  const startD = (x0 - center) * invSigma;
+  const endD = (x1 - center) * invSigma;
+  const start = sampleStart > x0 ? baseHalf : (base + amp * Math.exp(-(startD * startD))) / 2;
+  const end = sampleEnd < x1 ? baseHalf : (base + amp * Math.exp(-(endD * endD))) / 2;
+  const rEnd = fmt2(end);
+  const rStart = fmt2(start);
+  return `M${top.join("L")}A${rEnd} ${rEnd} 0 0 1 ${bottom[0]}L${bottom.join("L")}A${rStart} ${rStart} 0 0 1 ${top[0]}Z`;
 }
 
 /**
@@ -87,6 +144,7 @@ export function createProgress(host: HTMLElement, options: ProgressOptions = {})
 
   let phase: ProgressPhase = "idle";
   let width = chart.clientWidth;
+  let drawnWidth = -1;
   let wave = -40;
   let flat = 0;
   let stopWave: (() => void) | undefined;
@@ -95,18 +153,24 @@ export function createProgress(host: HTMLElement, options: ProgressOptions = {})
   const end = createSpring(0, () => draw(), springs.snappy);
 
   function draw(): void {
-    width = chart.clientWidth || width;
-    chart.setAttribute("viewBox", `0 0 ${Math.max(1, width)} ${height}`);
     const x0 = 2;
     const x1 = Math.max(x0, width - 2);
-    railPath.setAttribute("d", line(x0, x1, () => rail));
+    if (width !== drawnWidth) {
+      drawnWidth = width;
+      chart.setAttribute("viewBox", `0 0 ${Math.max(1, width)} ${height}`);
+      railPath.setAttribute("d", flatLine(x0, x1, rail));
+    }
     const shape = still() ? 0 : 1 - flat;
     if (phase === "wave" || (phase === "done" && flat < 1 && stopWave)) {
-      fillPath.setAttribute("d", line(x0, x1, x => bar + bulge * shape * Math.exp(-(((x - wave) / waveWidth) ** 2))));
+      fillPath.setAttribute("d", shape <= 0 ? flatLine(x0, x1, bar) : bulgeLine(x0, x1, bar, bulge * shape, wave, waveWidth));
       return;
     }
-    const head = x0 + (x1 - x0) * Math.max(0, Math.min(1, end.value));
-    fillPath.setAttribute("d", phase === "idle" ? "" : line(x0, Math.max(x0, head), x => bar + bulge * shape * Math.exp(-(((x - head + headWidth) / headWidth) ** 2))));
+    if (phase === "idle") {
+      fillPath.setAttribute("d", "");
+      return;
+    }
+    const head = Math.max(x0, x0 + (x1 - x0) * Math.max(0, Math.min(1, end.value)));
+    fillPath.setAttribute("d", shape <= 0 ? flatLine(x0, head, bar) : bulgeLine(x0, head, bar, bulge * shape, head - headWidth, headWidth));
   }
 
   function setPhase(next: ProgressPhase): void {
@@ -193,7 +257,15 @@ export function createProgress(host: HTMLElement, options: ProgressOptions = {})
     stopTimeline.push(wait);
   }
 
-  const resize = typeof ResizeObserver === "function" ? new ResizeObserver(() => draw()) : undefined;
+  const resize = typeof ResizeObserver === "function"
+    ? new ResizeObserver((entries) => {
+        const next = entries[0]?.contentRect?.width || chart.clientWidth;
+        if (next > 0 && next !== width) {
+          width = next;
+          draw();
+        }
+      })
+    : undefined;
   resize?.observe(chart);
   setPhase("idle");
   draw();
