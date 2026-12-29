@@ -25,7 +25,7 @@ import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { isConnectionDefinition, isConnectionInstances } from "./definition.ts"
 import { codeChallenge, randomToken } from "./internal/oauth-crypto.ts"
 import { lookupConnectedUse } from "./internal/store-fast-path.ts"
-import { authorizationServerFor, clientRegistrations } from "./internal/oauth-discovery.ts"
+import { authorizationServerFor, authorizationServerKey, clientRegistrations } from "./internal/oauth-discovery.ts"
 import type { AuthorizationServer } from "./internal/oauth-discovery.ts"
 import {
   apiKeyVerificationSchema,
@@ -38,6 +38,7 @@ import {
   providerMessage,
   readResponse,
   rejectsCredential,
+  releaseOwnedLease,
   resolveValue,
   sealedValueSchema,
   splitScopes,
@@ -74,7 +75,6 @@ import type {
 
 const REFRESH_WINDOW_MS = 60_000
 const REFRESH_LEASE_MS = 60_000
-const RELEASE_ATTEMPTS = 3
 const REFRESH_WAIT_MS = 30_000
 const AUTHORIZATION_TTL_MS = 10 * 60_000
 const APPROVAL_EXECUTION_TTL_MS = 5 * 60_000
@@ -133,7 +133,7 @@ export interface ConnectionCallback {
 
 /**
  * The Connections runtime. Every method that decides something (`approve`, `deny`, `authorize`,
- * `complete`, `revoke`, `setKey`) requires `actor`, such as `user:<id>`, and records it. There is no default actor.
+ * `complete`, `forget`, `revoke`, `setKey`) requires `actor`, such as `user:<id>`, and records it. There is no default actor.
  */
 export interface ConnectionsRuntime {
   activity: (input: { before?: string, name: string }) => Promise<readonly EnvActivity[]>
@@ -153,6 +153,8 @@ export interface ConnectionsRuntime {
   complete: (input: ConnectionCallback) => Promise<ConnectionInspection>
   definition: (name: string) => Promise<ConnectionDefinition>
   deny: (input: { actor: string, id: string }) => Promise<ConnectionApproval>
+  /** Remove local credentials and pending requests. Only a confirmed provider revocation returns true. */
+  forget: (input: { actor: string, name: string }) => Promise<{ confirmed: boolean }>
   inspect: (name: string) => Promise<ConnectionInspection>
   list: () => Promise<ConnectionInspection[]>
   /** Count pending approvals for every configured Connection without loading call inputs. */
@@ -194,15 +196,6 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   const hostId = options.chatgptHostId ?? (async () => (await import("./internal/chatgpt-host.ts")).chatgptHostId((await getStore()).secrets))
   const now = options.now ?? Date.now
   const isoNow = (offsetMs = 0) => new Date(now() + offsetMs).toISOString()
-
-  async function releaseOwnedLease(leases: ConnectionStore["refreshLeases"], name: string, owner: string): Promise<void> {
-    for (let attempt = 0; attempt < RELEASE_ATTEMPTS; attempt++) {
-      try { return await leases.release(name, owner) }
-      catch {
-        // A settled operation retries, so one failed delete cannot leave a lease that later quarantines a healthy Connection.
-      }
-    }
-  }
   const blueskyContext = { now, request }
   const refreshing = new Map<string, Promise<StoredToken>>()
   const tokenMutations = new Map<string, Promise<void>>()
@@ -312,7 +305,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     })
   }
 
-  async function recordDenied(name: string, actor: string, action: string, options: UseConnectionOptions): Promise<void> {
+  async function recordActivity(name: string, actor: string, action: string, options: UseConnectionOptions, outcome: "denied" | "succeeded" = "denied"): Promise<void> {
     const event: EnvActivity = {
       action: "use",
       actor: envActor(actor),
@@ -320,7 +313,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       key: tokenKey(name),
       operation: action,
       operationId: crypto.randomUUID(),
-      outcome: "denied",
+      outcome,
       timestamp: isoNow(),
       traceId: options.traceId,
       invocationId: options.invocationId,
@@ -328,24 +321,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     await (await getStore()).access.append(event)
   }
 
-  const authorizationServers = new Map<string, Promise<AuthorizationServer>>()
-  const registrations = clientRegistrations({ now, request, secrets: async () => (await getStore()).secrets })
-
-  function authorizationServer(mcp: string, name: string, issuer?: string): Promise<AuthorizationServer> {
-    const key = JSON.stringify([mcp, issuer])
-    let pending = authorizationServers.get(key)
-    if (!pending) {
-      pending = getStore().then(store => authorizationServerFor(mcp, request, name, store.secrets, issuer))
-      authorizationServers.set(key, pending)
-      pending.catch(() => {
-        if (authorizationServers.get(key) === pending) authorizationServers.delete(key)
-      })
-    }
-    return pending
-  }
+  const registrations = clientRegistrations({ now, request, getStore })
 
   async function oauthEndpoints(provider: ConnectionProvider, name: string, discover = false): Promise<{ authorizationEndpoint: string, revocationEndpoint?: string, server?: AuthorizationServer, tokenEndpoint: string }> {
-    const server = provider.mcp && (discover || !provider.authorizationEndpoint || !provider.tokenEndpoint) ? await authorizationServer(provider.mcp, name, provider.issuer) : undefined
+    const server = provider.mcp && (discover || !provider.authorizationEndpoint || !provider.tokenEndpoint) ? await authorizationServerFor(provider.mcp, request, name, await getStore(), provider.issuer) : undefined
     const revocationEndpoint = provider.revocationEndpoint ?? server?.revocationEndpoint
     return {
       // SAFETY: the definition check requires both endpoints, or an `mcp` endpoint whose metadata lists them.
@@ -881,7 +860,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       write: providerRequest.write,
     })
     if (decision === "deny") {
-      await recordDenied(context.name, context.actor, providerRequest.action, context.options).catch(() => undefined)
+      await recordActivity(context.name, context.actor, providerRequest.action, context.options).catch(() => undefined)
       throw connectionsErrorDiagnostics.CONNECTIONS_DENIED({ action: providerRequest.action, actor: context.actor, connection: context.name })
     }
     if (access.body && (access.decision || decision === "approve" || context.approved) && approvalInput.kind === "fetch") {
@@ -905,7 +884,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
     if (decision === "approve" && !context.approved) {
       if (context.options.rejectApprovals || providerRequest.binary) {
-        await recordDenied(context.name, context.actor, providerRequest.action, context.options).catch(() => undefined)
+        await recordActivity(context.name, context.actor, providerRequest.action, context.options).catch(() => undefined)
         throw connectionsErrorDiagnostics.CONNECTIONS_DENIED({ action: providerRequest.action, actor: context.actor, connection: context.name, immediate: true })
       }
       const grantId = await approvalGrant(context)
@@ -1103,59 +1082,65 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const pending = await pendingSignIn(input)
       if (pending) return pending
     }
-    const provider = await oauthClient(loaded, input.name, { chatgptClientId: registration?.chatgpt?.clientId, redirectUri: redirect.toString() })
-    const clientId = provider.clientId
-    const state = input.via === "console" ? `${CONSOLE_STATE_PREFIX}${randomToken()}` : randomToken()
-    const verifier = randomToken()
-    const nonce = chatgpt ? randomToken() : undefined
-    const host = chatgpt ? await hostId() : undefined
-    const expiresAt = now() + AUTHORIZATION_TTL_MS
-    const url = new URL(provider.authorizationEndpoint)
-    const scopes = [...new Set([...(provider.identityScopes ?? []), ...(loaded.scopes ?? [])])]
-    for (const [parameter, value] of Object.entries({
-      ...provider.authorizationParams,
-      client_id: clientId,
-      code_challenge: await codeChallenge(verifier), code_challenge_method: "S256",
-      redirect_uri: redirect.toString(), response_type: "code", scope: scopes.join(" "), state,
-    })) url.searchParams.set(parameter, value)
-    if (isChatGPTProvider(loaded.provider) && nonce && host) {
-      url.searchParams.set("nonce", nonce)
-      url.searchParams.set("ext_agent_host_id", host)
-      url.searchParams.set("resource", chatgptResource)
-      if (clientId === chatgptDynamicClientId) url.searchParams.set("agent_name_hint", loaded.provider.appName)
-      else if (registration?.accountEmail) url.searchParams.set("login_hint", registration.accountEmail)
-      if (registration?.status === "connected" && !registration.scopes.includes("chatgpt.tokens.use.direct")) url.searchParams.set("prompt", "consent")
+    const owner = connections.removal && loaded.provider.mcp ? await claimMutationLease(input.name) : undefined
+    try {
+      const provider = await oauthClient(loaded, input.name, { chatgptClientId: registration?.chatgpt?.clientId, redirectUri: redirect.toString() })
+      const clientId = provider.clientId
+      const state = input.via === "console" ? `${CONSOLE_STATE_PREFIX}${randomToken()}` : randomToken()
+      const verifier = randomToken()
+      const nonce = chatgpt ? randomToken() : undefined
+      const host = chatgpt ? await hostId() : undefined
+      const expiresAt = now() + AUTHORIZATION_TTL_MS
+      const url = new URL(provider.authorizationEndpoint)
+      const scopes = [...new Set([...(provider.identityScopes ?? []), ...(loaded.scopes ?? [])])]
+      for (const [parameter, value] of Object.entries({
+        ...provider.authorizationParams,
+        client_id: clientId,
+        code_challenge: await codeChallenge(verifier), code_challenge_method: "S256",
+        redirect_uri: redirect.toString(), response_type: "code", scope: scopes.join(" "), state,
+      })) url.searchParams.set(parameter, value)
+      if (isChatGPTProvider(loaded.provider) && nonce && host) {
+        url.searchParams.set("nonce", nonce)
+        url.searchParams.set("ext_agent_host_id", host)
+        url.searchParams.set("resource", chatgptResource)
+        if (clientId === chatgptDynamicClientId) url.searchParams.set("agent_name_hint", loaded.provider.appName)
+        else if (registration?.accountEmail) url.searchParams.set("login_hint", registration.accountEmail)
+        if (registration?.status === "connected" && !registration.scopes.includes("chatgpt.tokens.use.direct")) url.searchParams.set("prompt", "consent")
+      }
+      await connections.authorizations.put({
+        actor,
+        expiresAt,
+        name: input.name,
+        redirectUri: redirect.toString(), state, url: url.toString(), verifier,
+        ...(nonce ? { chatgpt: { clientId, nonce, subject: registration?.accountId } } : {}),
+        ...(provider.registered ? { client: { id: clientId, key: provider.registered } } : {}),
+      })
+      return { expiresAt: new Date(expiresAt).toISOString(), state, url: url.toString() }
     }
-    await connections.authorizations.put({
-      actor,
-      expiresAt,
-      name: input.name,
-      redirectUri: redirect.toString(), state, url: url.toString(), verifier,
-      ...(nonce ? { chatgpt: { clientId, nonce, subject: registration?.accountId } } : {}),
-      ...(provider.registered ? { client: { id: clientId, key: provider.registered } } : {}),
-    })
-    return { expiresAt: new Date(expiresAt).toISOString(), state, url: url.toString() }
+    finally { if (owner) await releaseOwnedLease(connections.refreshLeases, input.name, owner) }
   }
 
   async function complete(input: ConnectionCallback): Promise<ConnectionInspection> {
     const actor = input.actor === undefined && isConsoleState(input.state) ? undefined : decisionActor(input.actor)
     const connections = await getStore()
-    const authorization = await connections.authorizations.take(input.state)
-    if (!authorization || authorization.expiresAt <= now()) throw connectionsErrorDiagnostics.CONNECTIONS_AUTHORIZATION_EXPIRED()
-    if (actor !== undefined && authorization.actor !== actor) throw connectionsErrorDiagnostics.CONNECTIONS_FORBIDDEN({ problem: "authorization-actor" })
-    if (input.error === "access_denied") throw connectionsErrorDiagnostics.CONNECTIONS_AUTHORIZATION_CANCELLED()
-    if (input.error) throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ problem: "token-request" })
-    if (!input.code) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ problem: "body" })
-    const name = authorization.name
-    const loaded = await definition(name)
-    const chatgpt = isChatGPTProvider(loaded.provider)
-    if (chatgpt && !authorization.chatgpt) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_REGISTRATION()
-    const clientId = authorization.chatgpt ? chatgptCallbackClient(authorization.chatgpt.clientId, input.clientId) : undefined
-    const provider = await oauthClient(loaded, name, { chatgptClientId: clientId, ...(authorization.client ? { pending: authorization.client } : {}), redirectUri: authorization.redirectUri })
+    const pending = connections.removal ? undefined : await connections.authorizations.take(input.state)
+    const name = pending?.name ?? await connections.removal?.authorizationName(input.state)
+    if (!name) throw connectionsErrorDiagnostics.CONNECTIONS_AUTHORIZATION_EXPIRED()
     const owner = await claimMutationLease(name)
     let releaseLease = true
     let quarantine = false
     try {
+      const authorization = pending ?? await connections.authorizations.take(input.state)
+      if (!authorization || authorization.name !== name || authorization.expiresAt <= now()) throw connectionsErrorDiagnostics.CONNECTIONS_AUTHORIZATION_EXPIRED()
+      if (actor !== undefined && authorization.actor !== actor) throw connectionsErrorDiagnostics.CONNECTIONS_FORBIDDEN({ problem: "authorization-actor" })
+      if (input.error === "access_denied") throw connectionsErrorDiagnostics.CONNECTIONS_AUTHORIZATION_CANCELLED()
+      if (input.error) throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ problem: "token-request" })
+      if (!input.code) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ problem: "body" })
+      const loaded = await definition(name)
+      const chatgpt = isChatGPTProvider(loaded.provider)
+      if (chatgpt && !authorization.chatgpt) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_REGISTRATION()
+      const clientId = authorization.chatgpt ? chatgptCallbackClient(authorization.chatgpt.clientId, input.clientId) : undefined
+      const provider = await oauthClient(loaded, name, { chatgptClientId: clientId, ...(authorization.client ? { pending: authorization.client } : {}), redirectUri: authorization.redirectUri })
       if (chatgpt) {
         const currentRegistration = (await connections.state.get(name))?.chatgpt?.clientId
         if (currentRegistration && currentRegistration !== clientId) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_REGISTRATION()
@@ -1216,10 +1201,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     return connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name, problem: "mutation" })
   }
 
-  async function claimMutationLease(name: string): Promise<string> {
+  async function claimMutationLease(name: string, prefix = ""): Promise<string> {
     const connections = await getStore()
     if (!connections.refreshLeases) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "leases" })
-    const owner = randomToken()
+    const owner = prefix + randomToken()
     const deadline = Date.now() + REFRESH_WAIT_MS
     let busyAttempts = 0
     while (true) {
@@ -1236,18 +1221,21 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
   }
 
-  async function revoke(input: { actor: string, name: string }): Promise<ConnectionInspection> {
+  async function disconnect(input: { actor: string, name: string }, action: "forget" | "revoke"): Promise<boolean> {
     const actor = decisionActor(input.actor)
     const loaded = await definition(input.name)
     if (isFederatedProvider(loaded.provider)) throw federatedRefusal(input.name, loaded.provider)
     const connections = await getStore()
     const key = tokenKey(input.name)
-    const owner = await claimMutationLease(input.name)
+    const removal = action === "forget" ? connections.removal : undefined
+    if (action === "forget" && !removal) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "removal" })
+    await removal?.recoverRevocation(input.name)
+    const owner = await claimMutationLease(input.name, "disconnect:")
     let releaseLease = true
+    let confirmed = false
     let providerFailure: Error | undefined
     let uncertain = false
     let leasedRevision: string | undefined
-
     async function revokeProvider(token: StoredToken) {
       const provider = loaded.provider
       if (isApiKeyProvider(provider) || isFederatedProvider(provider)) return
@@ -1292,13 +1280,25 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         }
       }
       uncertain = false
+      confirmed = true
     }
 
     try {
+      const ownership = await removal?.reconcile(input.name, now(), async (name) => {
+        const { provider } = await definition(name)
+        if (isApiKeyProvider(provider) || isFederatedProvider(provider) || isBlueskyProvider(provider) || isChatGPTProvider(provider) || !provider.mcp || !isDiscovered(provider)) return
+        return await authorizationServerKey(provider.mcp, provider.issuer)
+      })
       const stored = await connections.secrets.inspect(key)
+      const keepRevoked = isApiKeyProvider(loaded.provider) && !!loaded.provider.fallback
+      async function remove(revision: string | null) {
+        if (!removal) return
+        await removal.forget(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true)
+        releaseLease = true
+      }
       let revision: string | null = null
       if (stored) {
-        revision = await connections.bridge.use(envContext(connections, input.name, "use", actor), key, "revoke", async (secret, metadata) => {
+        revision = await connections.bridge.use(envContext(connections, input.name, "use", actor), key, action, async (secret, metadata) => {
           if (!metadata?.revision) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "bridge-revision" })
           leasedRevision = metadata.revision
           let token: StoredToken | undefined
@@ -1309,6 +1309,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
             // Unparseable stored token still allows deleting the local connection record.
           }
           if (token) {
+            if (token.client) await connections.removal?.retain(input.name, token.client.key)
             try {
               await revokeProvider(token)
             }
@@ -1318,13 +1319,21 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           }
           releaseLease = false
           const replacement = await replaceToken(connections, input.name, actor, metadata.revision, { revoked: true })
+          await remove(replacement.revision)
           return replacement.revision
         })
+      }
+      if (removal) {
+        if (!stored) {
+          await remove(null)
+          await recordActivity(input.name, actor, "forget", {}, "succeeded")
+        }
+        return confirmed
       }
       if (!await setStatus(input.name, { status: "revoked" }, revision)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
       releaseLease = !uncertain
       if (providerFailure) throw providerFailure
-      return await inspect(input.name)
+      return confirmed
     }
     catch (error) {
       if (leasedRevision && error !== providerFailure) {
@@ -1342,6 +1351,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
     finally {
       if (releaseLease) await releaseOwnedLease(connections.refreshLeases, input.name, owner)
+      else await connections.removal?.finishRevocation(input.name, owner)
     }
   }
 
@@ -1649,7 +1659,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const inherited = callerInheritedActors({ access: input.access })
     const { loaded, provider } = await requireChatGPT(name)
     if (decide({ action: "inference", actor, definition: loaded, inherited, highRisk: false, write: false }) !== "allow") {
-      await recordDenied(name, actor, "inference", input).catch(() => undefined)
+      await recordActivity(name, actor, "inference", input).catch(() => undefined)
       throw connectionsErrorDiagnostics.CONNECTIONS_DENIED({ connection: name, actor, action: "inference" })
     }
     const connections = await getStore()
@@ -1666,19 +1676,16 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   }
 
   const runtime: ConnectionsRuntime = {
-    activity,
-    approvals,
-    approve,
-    authorize,
-    client: buildClient,
-    complete,
-    definition,
-    deny,
-    inspect,
-    list,
-    pendingCounts,
-    pendingSignIn,
-    revoke,
+    activity, approvals, approve, authorize,
+    client: buildClient, complete, definition, deny,
+    inspect, list, pendingCounts, pendingSignIn,
+    async forget(input) {
+      return { confirmed: await disconnect(input, "forget") }
+    },
+    async revoke(input) {
+      await disconnect(input, "revoke")
+      return await inspect(input.name)
+    },
     async rotateKey() {
       const store = await getStore()
       if (!store.rotate) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "rotation" })

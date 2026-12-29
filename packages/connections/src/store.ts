@@ -79,6 +79,15 @@ export interface ConnectionStore {
     release: (name: string, owner: string) => Promise<void>
   }
   bridge: EnvBridge
+  /** Track shared OAuth records and remove a single Connection under its mutation lease. */
+  removal?: {
+    retain: (name: string, key: string) => Promise<void>
+    authorizationName: (state: string) => Promise<string | undefined>
+    reconcile: (target: string, now: number, serverKey: (name: string) => Promise<string | undefined>) => Promise<{ preserveDiscovery: boolean }>
+    finishRevocation: (name: string, owner: string) => Promise<void>
+    recoverRevocation: (name: string) => Promise<void>
+    forget: (name: string, revision: string | null, keepRevoked: boolean, preserveDiscovery: boolean) => Promise<void>
+  }
   /** Re-encrypt stored tokens with the current key. `createDatabaseConnectionStore()` provides it. */
   rotate?: () => Promise<EnvStoreRotation>
   secrets: EnvSecretStore
@@ -565,12 +574,107 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     return { handled: true, value }
   }
 
+  let referencesReady: Promise<void> | undefined
+  async function prepareReferences() {
+    await initialize()
+    await (referencesReady ??= db.define(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_oauth_refs (namespace TEXT NOT NULL, name TEXT NOT NULL, key TEXT NOT NULL, revision TEXT NOT NULL, PRIMARY KEY (namespace, key, name))`).catch((error: unknown) => {
+      referencesReady = undefined
+      throw error
+    }))
+  }
+
+  async function retain(name: string, key: string) {
+    if (!key.startsWith("connections-client/") && !key.startsWith("connections-server/")) return
+    await prepareReferences()
+    await db.run(sql`INSERT INTO vitehub_connection_oauth_refs (namespace, name, key, revision) VALUES (${namespace}, ${name}, ${key}, ${crypto.randomUUID()}) ON CONFLICT (namespace, key, name) DO UPDATE SET revision = excluded.revision`)
+  }
+
   const store: ConnectionStore = {
     ...envStore,
     access,
     rotate: withInit(rotate),
     secrets,
     bridge,
+    removal: {
+      retain,
+      async authorizationName(state) {
+        await initialize()
+        const [row] = await db.all(sql`SELECT name FROM ${authorizationTable} WHERE ${scope}state = ${state}`)
+        return row === undefined ? undefined : v.parse(v.object({ name: identifier }), row).name
+      },
+      async reconcile(target, now, serverKey) {
+        await prepareReferences()
+        const refs = await db.all(sql`SELECT name, key, revision FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name <> ${target}`)
+        const live = new Set<string>()
+        const unresolved = new Set<string>()
+        async function restore(name: string, client?: { key: string }) {
+          const server = await serverKey(name).catch((error: unknown) => {
+            if (name === target) throw error
+            unresolved.add(name)
+            return undefined
+          })
+          for (const key of [client?.key, server]) {
+            if (!key) continue
+            live.add(JSON.stringify([name, key]))
+            await retain(name, key)
+          }
+        }
+        const pending = await db.all(sql`SELECT name, client FROM ${authorizationTable} WHERE ${scope}(expires_at > ${now} OR name = ${target})`)
+        for (const row of pending) {
+          const { name, client } = v.parse(v.object({ name: identifier, client: v.nullable(v.string()) }), row)
+          await restore(name, client ? v.parse(authorizationClientSchema, parseJson(client)) : undefined)
+        }
+        const tokens = await db.all(sql`SELECT key FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key LIKE 'connection/%'`)
+        for (const row of tokens) {
+          const { key } = v.parse(v.object({ key: identifier }), row)
+          const token = await secrets.read(key)
+          if (!token) continue
+          const value = v.safeParse(v.pipe(v.string(), v.parseJson(), v.object({ accessToken: v.string(), client: v.optional(authorizationClientSchema) })), token.value)
+          if (value.success) await restore(key.slice("connection/".length), value.output.client)
+        }
+        for (const row of refs) {
+          const { name, key, revision } = v.parse(v.object({ name: identifier, key: identifier, revision: identifier }), row)
+          if (live.has(JSON.stringify([name, key])) || (unresolved.has(name) && key.startsWith("connections-server/"))) continue
+          await db.run(sql`DELETE FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name = ${name} AND key = ${key} AND revision = ${revision} AND key IN (SELECT key FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name = ${target}) AND NOT EXISTS (SELECT 1 FROM ${leaseTable} WHERE ${scope}name = ${name})`)
+        }
+        return { preserveDiscovery: unresolved.size > 0 }
+      },
+      async finishRevocation(name, owner) {
+        await initialize()
+        await db.run(sql`UPDATE ${leaseTable} SET owner = ${"finished:" + owner} WHERE ${scope}name = ${name} AND owner = ${owner}`)
+      },
+      async recoverRevocation(name) {
+        await initialize()
+        const [lease] = await db.all(sql`SELECT owner FROM ${leaseTable} WHERE ${scope}name = ${name}`)
+        if (!lease) return
+        const { owner } = v.parse(v.object({ owner: identifier }), lease)
+        if (owner.startsWith("disconnect:")) return
+        const key = `connection/${name}`
+        const token = await secrets.read(key)
+        if (!token?.revision || token.value !== JSON.stringify({ revoked: true })) return
+        const revoked = await envStore.revisionCondition(key, token.revision)
+        await db.run(sql`DELETE FROM ${leaseTable} WHERE ${scope}name = ${name} AND owner = ${owner} AND revision <> ${token.revision} AND ${revoked}`)
+      },
+      async forget(name, revision, keepRevoked, preserveDiscovery) {
+        await prepareReferences()
+        const key = `connection/${name}`
+        const current = await envStore.revisionCondition(key, revision)
+        const owned = sql`namespace = ${namespace} AND name = ${name}`
+        const tables = [authorizationTable, approvalTable]
+        if (keepRevoked) {
+          await store.state.putForToken({ name, scopes: [], status: "revoked", updatedAt: new Date().toISOString() }, revision)
+        }
+        else tables.push(stateTable)
+        const queries = [
+          ...tables.map(table => sql`DELETE FROM ${table} WHERE ${scope}name = ${name} AND ${current}`),
+          sql`DELETE FROM vitehub_env_secrets WHERE namespace = ${namespace} AND (key LIKE 'connections-client/%' OR (${preserveDiscovery ? 1 : 0} = 0 AND key LIKE 'connections-server/%')) AND key NOT IN (SELECT key FROM vitehub_connection_oauth_refs WHERE namespace = ${namespace} AND name <> ${name}) AND ${current}`,
+          sql`DELETE FROM vitehub_connection_oauth_refs WHERE ${owned} AND ${current}`,
+          sql`DELETE FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key = ${key} AND ${current}`,
+        ]
+        await db.batch(queries.map(query => ({ kind: "run", query })))
+        if (await secrets.inspect(key)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
+      },
+    },
     refreshLeases: {
       async claim(input) {
         await initialize()
@@ -653,6 +757,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
           if (row === undefined) return undefined
           const stored = v.parse(authorizationRow, row)
           const authorization = await authorizationFromRow(stored)
+          if (authorization.client) await retain(authorization.name, authorization.client.key)
           const deleted = await db.all(sql`DELETE FROM ${authorizationTable} WHERE ${scope}state = ${state} AND verifier = ${stored.verifier} RETURNING state`)
           if (deleted.length) return authorization
         }

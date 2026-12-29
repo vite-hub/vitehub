@@ -6,7 +6,7 @@ import { codeChallenge } from "./oauth-crypto.ts"
 import { isSafeEndpoint } from "../api-key.ts"
 import { connectionsErrorDiagnostics } from "../error-diagnostics.ts"
 
-import type { EnvSecretStore } from "@vite-hub/env/bridge"
+import type { ConnectionStore } from "../store.ts"
 
 const DISCOVERY_TIMEOUT_MS = 30_000
 
@@ -155,9 +155,15 @@ const storedServerSchema = v.object({
   tokenEndpoint: safeEndpoint,
 })
 
+export async function authorizationServerKey(mcp: string, expected?: string) {
+  return `connections-server/${await codeChallenge(JSON.stringify([mcp, expected]))}`
+}
+
 /** Keep discovery stable across workers, including the callback, refresh and revocation. */
-export async function authorizationServerFor(mcp: string, request: typeof fetch, connection: string, secrets: EnvSecretStore, expected?: string): Promise<AuthorizationServer> {
-  const key = `connections-server/${await codeChallenge(JSON.stringify([mcp, expected]))}`
+export async function authorizationServerFor(mcp: string, request: typeof fetch, connection: string, store: ConnectionStore, expected?: string): Promise<AuthorizationServer> {
+  const key = await authorizationServerKey(mcp, expected)
+  await store.removal?.retain(connection, key)
+  const { secrets } = store
   const current = await secrets.read(key)
   if (current) return v.parse(storedServerSchema, JSON.parse(current.value))
   const server = await discoverAuthorizationServer(mcp, request, connection, expected)
@@ -191,11 +197,11 @@ export interface ClientRegistrations {
 }
 
 /** Registered clients, sealed in the Connections secret store under `connections-client/<hash>`. */
-export function clientRegistrations(options: { now: () => number, request: typeof fetch, secrets: () => Promise<EnvSecretStore> }): ClientRegistrations {
+export function clientRegistrations(options: { now: () => number, request: typeof fetch, getStore: () => Promise<ConnectionStore> }): ClientRegistrations {
   const { now, request } = options
 
   async function read(key: string): Promise<{ client?: RegisteredClient, revision: string | null }> {
-    const stored = await (await options.secrets()).read(key)
+    const stored = await (await options.getStore()).secrets.read(key)
     if (!stored) return { revision: null }
     let value: unknown
     try {
@@ -214,6 +220,8 @@ export function clientRegistrations(options: { now: () => number, request: typeo
   return {
     async client(server, input) {
       const key = await clientKey(server.issuer, input.redirectUri)
+      const store = await options.getStore()
+      await store.removal?.retain(input.connection, key)
       const current = await read(key)
       if (usable(current.client)) return { ...current.client, key }
       if (!server.registrationEndpoint) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_DEFINITION({ connection: input.connection, problem: "registration" })
@@ -241,9 +249,8 @@ export function clientRegistrations(options: { now: () => number, request: typeo
         ...(registration.output.client_secret ? { clientSecret: registration.output.client_secret } : {}),
         ...(expiresAt ? { secretExpiresAt: expiresAt * 1000 } : {}),
       }
-      const secrets = await options.secrets()
       try {
-        await secrets.replace({ expectedRevision: current.revision, key, value: JSON.stringify(client) })
+        await store.secrets.replace({ expectedRevision: current.revision, key, value: JSON.stringify(client) })
         return { ...client, key }
       }
       catch (error) {
@@ -260,7 +267,7 @@ export function clientRegistrations(options: { now: () => number, request: typeo
     async forget(key, clientId) {
       const current = await read(key)
       if (current.client?.clientId !== clientId || current.revision === null) return
-      await (await options.secrets()).replace({ expectedRevision: current.revision, key, value: JSON.stringify({ forgotten: clientId }) }).catch(() => undefined)
+      await (await options.getStore()).secrets.replace({ expectedRevision: current.revision, key, value: JSON.stringify({ forgotten: clientId }) }).catch(() => undefined)
     },
   }
 }

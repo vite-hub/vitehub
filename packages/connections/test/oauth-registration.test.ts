@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest"
 import { defineConnection } from "../src/definition.ts"
 import { isConnectionError } from "../src/errors.ts"
 import { createConnectionsRuntime } from "../src/runtime.ts"
+import { createDatabaseConnectionStore } from "../src/store.ts"
 import { createStore } from "./helpers.ts"
+import { openSqliteStore, TEST_KEY } from "./support/store.ts"
 
 import type { ConnectionStore } from "../src/store.ts"
 
@@ -79,6 +81,147 @@ async function connect(runtime: ReturnType<typeof runtimeOf>, name: string): Pro
 }
 
 describe("client registration", () => {
+  it("forgets a connection and keeps registrations until their last user leaves", async () => {
+    const { db, client } = openSqliteStore()
+    const server = authorizationServer()
+    const definition = defineConnection({ provider: { id: "portal", mcp: "https://acme.example.com/mcp" }, scopes: [] })
+    const open = (owner: string) => createConnectionsRuntime({
+      definitions: { first: definition, second: definition },
+      fetch: server.fetch,
+      store: createDatabaseConnectionStore({ db, owner, encryptionKeys: [TEST_KEY] }),
+    })
+    const actor = "user:owner"
+    const runtime = open("one")
+    await connect(runtime, "first")
+    await connect(runtime, "second")
+    await connect(open("two"), "first")
+    await client.execute("DELETE FROM vitehub_connection_oauth_refs WHERE namespace = 'connections:one'")
+    const keys = async () => (await client.execute("SELECT key FROM vitehub_env_secrets WHERE namespace = 'connections:one' ORDER BY key")).rows.map(row => String(row.key).split("/")[0])
+    expect(await keys()).toEqual(["connection", "connection", "connections-client", "connections-server"])
+    expect(await open("one").forget({ actor, name: "first" })).toEqual({ confirmed: true })
+    expect(await keys()).toEqual(["connection", "connections-client", "connections-server"])
+    expect((await runtime.status("second")).status).toBe("connected")
+    expect((await open("two").status("first")).status).toBe("connected")
+    const pending = await runtime.authorize({ actor, name: "second", redirectUri: REDIRECT + "/other" })
+    expect(await runtime.forget({ actor, name: "second" })).toEqual({ confirmed: true })
+    expect(await keys()).toEqual([])
+    await expect(runtime.complete({ actor, code: "code-2", state: pending.state })).rejects.toBeDefined()
+    await connect(runtime, "second")
+    expect(await keys()).toEqual(["connection", "connections-client", "connections-server"])
+  })
+
+  it("restores shared client references from pending sign-ins and tokens after an upgrade", async () => {
+    const { store, client } = openSqliteStore()
+    const server = authorizationServer({ secretTtl: 3600 })
+    const definition = defineConnection({ provider: { id: "portal", mcp: "https://acme.example.com/mcp" }, scopes: [] })
+    const runtime = createConnectionsRuntime({ definitions: { first: definition, second: definition }, fetch: server.fetch, store })
+    const actor = "user:owner"
+    const pending = await runtime.authorize({ actor, name: "first", redirectUri: REDIRECT })
+    await client.execute("DELETE FROM vitehub_connection_oauth_refs")
+    await connect(runtime, "second")
+    await runtime.forget({ actor, name: "second" })
+    await runtime.complete({ actor, code: "code-1", state: pending.state })
+    expect(server.tokenRequests.at(-1)?.get("client_secret")).toBe("acme.example.com-client-1-secret")
+    await client.execute("DELETE FROM vitehub_connection_oauth_refs")
+    await runtime.revoke({ actor, name: "first" })
+    await client.execute("DELETE FROM vitehub_connection_oauth_refs")
+    await runtime.forget({ actor, name: "first" })
+    expect((await client.execute("SELECT key FROM vitehub_env_secrets")).rows).toEqual([])
+  })
+
+  it("releases a shared registration after an abandoned sign-in expires", async () => {
+    const { store, client } = openSqliteStore()
+    const definition = defineConnection({ provider: { id: "portal", mcp: "https://acme.example.com/mcp" }, scopes: [] })
+    let now = Date.now()
+    const runtime = createConnectionsRuntime({ definitions: { first: definition, second: definition }, fetch: authorizationServer().fetch, now: () => now, store })
+    const actor = "user:owner"
+    await connect(runtime, "first")
+    const pending = await runtime.authorize({ actor, name: "second", redirectUri: REDIRECT })
+    now = Date.parse(pending.expiresAt)
+    await runtime.forget({ actor, name: "first" })
+    expect((await client.execute("SELECT key FROM vitehub_env_secrets")).rows).toEqual([])
+  })
+
+  it("keeps a registration reused after the pending sign-in scan", async () => {
+    const { store } = openSqliteStore()
+    const definition = defineConnection({ provider: { id: "portal", mcp: "https://acme.example.com/mcp" }, scopes: [] })
+    let now = Date.now()
+    const server = authorizationServer({ secretTtl: 86400 })
+    const runtime = createConnectionsRuntime({ definitions: { first: definition, second: definition }, fetch: server.fetch, now: () => now, store })
+    const actor = "user:owner"
+    await connect(runtime, "first")
+    const input = { actor, name: "second", redirectUri: REDIRECT }
+    const expired = await runtime.authorize(input)
+    now = Date.parse(expired.expiresAt)
+    const removal = store.removal!
+    const reconcile = removal.reconcile
+    let state = ""
+    removal.reconcile = (target, time, serverKey) => reconcile(target, time, async (name) => {
+      if (!state) state = (await runtime.authorize(input)).state
+      return await serverKey(name)
+    })
+    await runtime.forget({ actor, name: "first" })
+    await runtime.complete({ actor, code: "code-2", state })
+    expect(server.tokenRequests.at(-1)?.get("client_secret")).toBe("acme.example.com-client-1-secret")
+  })
+
+  it("restores discovery for configured clients without dynamic registrations", async () => {
+    const { store, client } = openSqliteStore()
+    const definition = defineConnection({ provider: { id: "portal", clientId: "configured", mcp: "https://acme.example.com/mcp" }, scopes: [] })
+    const runtime = createConnectionsRuntime({ definitions: { first: definition, second: definition }, fetch: authorizationServer().fetch, store })
+    const actor = "user:owner"
+    await connect(runtime, "first")
+    await runtime.authorize({ actor, name: "second", redirectUri: REDIRECT })
+    await client.execute("DELETE FROM vitehub_connection_oauth_refs")
+    await runtime.forget({ actor, name: "first" })
+    expect((await client.execute("SELECT key FROM vitehub_env_secrets")).rows).toHaveLength(1)
+    await client.execute("DELETE FROM vitehub_connection_oauth_refs")
+    await runtime.forget({ actor, name: "second" })
+    expect((await client.execute("SELECT key FROM vitehub_env_secrets")).rows).toEqual([])
+    expect(await runtime.activity({ name: "second" })).toContainEqual(expect.objectContaining({ actor: { kind: "user", id: "owner" }, operation: "forget" }))
+  })
+
+  it.each([true, false])("keeps pinned discovery when another runtime omits a live definition (upgrade %s)", async (upgrade) => {
+    const { store, client } = openSqliteStore()
+    const definition = defineConnection({ provider: { id: "portal", mcp: "https://acme.example.com/mcp" }, scopes: [] })
+    const { fetch } = authorizationServer()
+    const runtime = createConnectionsRuntime({ definitions: { first: definition, second: definition }, fetch, store })
+    await connect(runtime, "first")
+    await connect(runtime, "second")
+    if (upgrade) await client.execute("DELETE FROM vitehub_connection_oauth_refs")
+    const partial = createConnectionsRuntime({ definitions: { first: definition }, fetch, store })
+    await partial.forget({ actor: "user:owner", name: "first" })
+    expect((await client.execute("SELECT key FROM vitehub_env_secrets WHERE key LIKE 'connections-server/%'")).rows).toHaveLength(1)
+    expect(await partial.activity({ name: "first" })).toContainEqual(expect.objectContaining({ operation: "forget", outcome: "succeeded" }))
+  })
+
+  it("keeps the active lease through cleanup and reports failed removal", async () => {
+    const { store } = openSqliteStore()
+    const runtime = runtimeOf(authorizationServer(), store)
+    const input = { actor: "user:owner", name: "portal:acme" }
+    await connect(runtime, input.name)
+    const removal = store.removal!
+    let acquired = false
+    removal.forget = async (name, revision) => {
+      await removal.recoverRevocation(name)
+      const now = Date.now()
+      acquired = await store.refreshLeases.claim({ name, owner: "other", revision: revision!, now, expiresAt: now + 1000 }) === "acquired"
+      throw new Error("Cleanup failed")
+    }
+    await expect(runtime.forget(input)).rejects.toBeDefined()
+    expect(acquired).toBe(false)
+    expect(await runtime.activity({ name: input.name })).not.toContainEqual(expect.objectContaining({ operation: "forget", outcome: "succeeded" }))
+  })
+
+  it("forgets an unfinished registration without reporting a remote revocation", async () => {
+    const { store, client } = openSqliteStore()
+    const runtime = runtimeOf(authorizationServer(), store)
+    const input = { actor: "user:owner", name: "portal:acme" }
+    await runtime.authorize({ ...input, redirectUri: REDIRECT })
+    expect(await runtime.forget(input)).toEqual({ confirmed: false })
+    expect((await client.execute("SELECT key FROM vitehub_env_secrets")).rows).toEqual([])
+  })
+
   it("registers on the declared issuer for a resource shared by several routes", async () => {
     const issuer = "https://login.example.org/api/auth"
     const resource = "https://acme.example.com"

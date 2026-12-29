@@ -1,5 +1,6 @@
 import { expect, it } from "vitest"
-import { AUTH_REVOKE_URL, connectMail, runtimeWith } from "./support/runtime.ts"
+import { apiKey } from "../src/api-key.ts"
+import { apiKeyRuntime, AUTH_REVOKE_URL, connectMail, runtimeWith } from "./support/runtime.ts"
 
 it.each(["offline", "unavailable"])("disconnects locally while the provider is %s", async (reason) => {
   const test = await connectMail()
@@ -14,4 +15,43 @@ it.each(["offline", "unavailable"])("disconnects locally while the provider is %
   expect(await runtime.status("mail")).toMatchObject({ status: "revoked" })
   expect(await test.store.secrets.read("connection/mail")).toMatchObject({ value: JSON.stringify({ revoked: true }) })
   await expect(runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })).rejects.toMatchObject({ code: "CONNECTIONS_NOT_CONNECTED" })
+})
+
+it.each([true, false])("forgets a connection when revocation is unconfirmed, previously attempted %s", async (previous) => {
+  const test = await connectMail()
+  let attempts = 0
+  const runtime = runtimeWith(test, {
+    fetch: async (input, init) => {
+      if (String(input) !== AUTH_REVOKE_URL) return await test.provider.fetch(input, init)
+      attempts++
+      return new Response(null, { status: 503 })
+    },
+  })
+  const input = { actor: "user:owner", name: "mail" }
+  if (previous) await expect(runtime.revoke(input)).rejects.toBeDefined()
+  expect(await runtime.forget(input)).toEqual({ confirmed: false })
+  expect(attempts).toBe(1)
+  expect(await test.store.secrets.inspect("connection/mail")).toBeUndefined()
+  expect(await test.store.state.get("mail")).toBeUndefined()
+  await connectMail(undefined, {}, test.store)
+  expect((await runtime.status("mail")).status).toBe("connected")
+})
+
+it("forgets a stored API key without enabling its fallback", async () => {
+  const { runtime, store } = apiKeyRuntime(apiKey({ origins: ["https://api.example.com"], fallback: () => "sk_env_fallback_key_1" }))
+  const input = { actor: "user:owner", name: "executor" }
+  await runtime.setKey({ ...input, key: "sk_live_stored_key_1" })
+  expect(await runtime.forget(input)).toEqual({ confirmed: false })
+  expect(await store.secrets.inspect("connection/executor")).toBeUndefined()
+  expect((await runtime.status("executor")).status).toBe("revoked")
+})
+
+it("keeps an unresolved token exchange fenced", async () => {
+  const { runtime, store, now } = await connectMail()
+  const token = await store.secrets.read("connection/mail")
+  if (!token?.revision) throw new Error("Expected connected token revision")
+  await store.refreshLeases.claim({ expiresAt: now.value + 10, name: "mail", now: now.value, owner: "callback", revision: token.revision })
+  now.value += 11
+  await expect(runtime.forget({ actor: "user:owner", name: "mail" })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+  expect(await store.secrets.read("connection/mail")).toEqual(token)
 })
