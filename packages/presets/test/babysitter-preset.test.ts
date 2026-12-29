@@ -2654,7 +2654,7 @@ describe("Babysitter preset runtime", () => {
     it("forgets a clean review once a later pass leaves a P1 open on the same head, or the base branch changes", async () => {
       const values = new Map<string, unknown>();
       const store = { meta: async (key: string) => values.get(key), setMeta: async (key: string, value: unknown) => { values.set(key, value); } };
-      const pr = (ref: string) => ({ repository: "acme/app", number: 12, pr: { head: { sha: "a".repeat(40) }, base: { ref } } });
+      const pr = (ref: string) => ({ repository: "acme/app", number: 12, pr: { number: 12, head: { sha: "a".repeat(40) }, base: { ref } } });
       const missing = (ref: string) => codeReviewMissing(store, { page: async () => undefined }, pr(ref), new AbortController().signal);
       const target = { repository: "acme/app", number: 12, baseRef: "main" };
       const clean = { head: "a".repeat(40), rounds: 1, verdict: "clean" as const, findings: { P0: 0, P1: 0, P2: 0 } };
