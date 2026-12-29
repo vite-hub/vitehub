@@ -39,7 +39,7 @@
     flex-wrap: wrap;
     gap: 0.25rem;
     min-width: 0;
-    padding-block: 0.1875rem;
+    padding-block: calc((2rem - 1.5rem - 2px) / 2);
     padding-inline: 0.25rem 1.75rem;
   }
 

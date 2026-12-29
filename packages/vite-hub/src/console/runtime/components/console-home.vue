@@ -203,7 +203,7 @@ onBeforeUnmount(() => {
           aria-labelledby="console-home-signed-out"
         >
           <span class="vitehub-console__overview-mark grid size-10 place-items-center rounded-full border border-default" aria-hidden="true">
-            <ConsoleMark class="size-[1.125rem]" />
+            <ConsoleMark class="size-4.5" />
           </span>
           <h1 id="console-home-signed-out" class="mt-4 text-base font-semibold text-balance text-highlighted">The app refused this Console</h1>
           <p class="mt-1.5 max-w-sm text-sm text-pretty text-muted">

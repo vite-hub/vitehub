@@ -318,6 +318,24 @@ function scanBorders(file: string, text: string): Finding[] {
     .map(match => ({ file, line: source.slice(0, match.index).split("\n").length, rule: "border strength", text: match[0].trim() }))
 }
 
+const spaces = new Set([0, 1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 56, 64, 80, 96])
+
+function scanSpacing(file: string, text: string): Finding[] {
+  const source = cssWithoutComments(file, withoutComments(file, text))
+  const findings: Finding[] = []
+  const check = (index: number, text: string, sizes: number[]) => {
+    if (sizes.some(size => size <= 96 && !spaces.has(Number(size.toFixed(3))))) findings.push({ file, line: source.slice(0, index).split("\n").length, rule: "spacing", text })
+  }
+  for (const match of source.matchAll(/(?<![\w-])(?:(?:padding|margin)(?:-[a-z-]+)?|(?:row-|column-)?gap)\s*:\s*([^;{}"'`]+)/g)) {
+    const value = match[1]!.replace(/(?:calc|var|min|max|clamp)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g, "")
+    check(match.index, match[0].trim(), [...value.matchAll(/(\d*\.?\d+)(rem|px)\b/g)].map(([, amount, unit]) => pixels(amount!, unit!)))
+  }
+  for (const match of source.matchAll(/(?<=[\s"'`:!])-?(?:[pm][xytrblse]?|gap(?:-[xy])?|space-[xy])-(?:\[(\d*\.?\d+)(rem|px)\]|(\d+(?:\.\d+)?))(?=[\s"'`!;]|$)/g)) {
+    check(match.index, match[0], [match[3] ? Number(match[3]) * 4 : pixels(match[1]!, match[2]!)])
+  }
+  return findings
+}
+
 function scanBoxes(scanFile: (file: string, text: string) => Finding[], exempt: string[] = []): Finding[] {
   const files = new Set(boxSurfaces.flatMap((surface) => {
     const root = join(repoRoot, surface)
@@ -386,6 +404,27 @@ describe("design rules", () => {
       ".a { border-top: 1px solid color-mix(in oklab, var(--vh-border) 60%, transparent) }",
       ".b { border: 1px solid color-mix(in oklab, var(--vh-error) 28%, var(--vh-border)) }",
     ].join("\n")).map(finding => finding.line)).toEqual([1])
+  })
+
+  it("uses only the spaces of the design system", () => {
+    const found = scanBoxes(scanSpacing).map(finding => `${finding.file}:${finding.line} ${finding.text}`)
+    expect(found, `Use a step of the spacing scale, or calc() to line up with another part. See docs/design/tokens.md#spacing.\n${found.join("\n")}`).toEqual([])
+  })
+
+  it("finds spaces off the scale", () => {
+    expect(scanSpacing("example.vue", [
+      ".a { padding: 0.5rem 0.75rem }",
+      ".b { padding: 0.45rem 0.65rem }",
+      ".c { margin-inline: -0.875rem }",
+      ".d { padding-left: calc(0.875rem + 0.25rem) }",
+      ".e { margin-block: 10rem }",
+      ".f { padding: 8px",
+      "  14px; }",
+      "<i class=\"px-3 -mt-1.5 md:gap-4\" />",
+      "<i class=\"md:px-3.5\" />",
+      "<i class=\"ps-[1.125rem]\" />",
+      "<i class=\"ps-[calc(1rem+0.375rem)]\" />",
+    ].join("\n")).map(finding => finding.line)).toEqual([2, 3, 6, 9, 10])
   })
 
   describe("hand-written motion", () => {

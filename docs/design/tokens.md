@@ -64,6 +64,33 @@ border-radius: var(--vh-radius);              /* 8px */
 border-radius: calc(var(--vh-radius) * 1.5);  /* 12px */
 ```
 
+## Spacing
+
+Space shows what belongs together: parts that are close are one thing, and parts that are far apart are two. Pick the space by its job, not by eye.
+
+| Space | Class | For |
+| --- | --- | --- |
+| 2px | `0.5` | A name and the line under it |
+| 4px | `1` | Inside a menu, a badge, or a group of small buttons |
+| 6px | `1.5` | An icon and its label |
+| 8px | `2` | Items in a row or a group, and the sides of a small control |
+| 10px | `2.5` | Above and below the text of a list row |
+| 12px | `3` | Inside a dense box: a table cell, an alert, a popover |
+| 16px | `4` | Inside a card, and the side of a page |
+| 24px | `6` | Between sections |
+| 32, 48, 64px | `8`, `12`, `16` | Between parts of a page |
+
+The space inside a box is never smaller than the space between its items. When two jobs fit, use the larger space between groups and the smaller one inside them.
+
+The full scale is 0, 1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 56, 64, 80, and 96px. Use the values that are not in the table only for a size that the layout needs. A space above 96px is layout and has no step.
+
+To line up with another part, write the sum in `calc()`, so the next reader sees where the number comes from:
+
+```css
+padding-inline-start: calc(1rem + 0.375rem); /* the icon and its gap */
+margin-block-start: calc((1.25rem - 0.875rem) / 2); /* a 14px icon on a 20px line */
+```
+
 ## Focus
 
 `--vh-focus` is sky 600 on light and sky 400 on dark, 3:1 on both pages. The theme uses it; components never do. Blue means focus and nothing else: links, selected items, selected text (`--vh-selection`), and primary buttons stay black and white.

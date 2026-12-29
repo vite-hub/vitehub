@@ -144,7 +144,7 @@
     border-radius: 9999px;
     height: 0.625rem;
     left: var(--line-chart-x);
-    margin: -0.3125rem;
+    margin: calc(0.625rem / -2);
     pointer-events: none;
     position: absolute;
     top: var(--line-chart-y);

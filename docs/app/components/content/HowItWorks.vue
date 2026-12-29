@@ -88,7 +88,7 @@
 
 .vh-how :deep(.ck .line) {
   display: block;
-  padding-inline: calc(0.9rem + 4ch) 0.9rem;
+  padding-inline: calc(1rem + 4ch) 1rem;
   overflow-wrap: anywhere;
   text-indent: -4ch;
   white-space: pre-wrap;
