@@ -28,6 +28,7 @@ export function normalizeFetchMethod(input: string | undefined): string {
 }
 
 export interface StoredToken {
+  address?: ConnectionAddress
   bluesky?: v.InferOutput<typeof blueskyGrantSchema>
   chatgpt?: v.InferOutput<typeof chatgptTokenMetadata>
   client?: { id: string, key: string, secret?: string }
@@ -55,7 +56,17 @@ export interface OAuthClient {
   tokenEndpoint: string
 }
 
+const addressSchema = v.object({
+  issuer: v.optional(v.string()),
+  mcp: v.optional(v.string()),
+  origins: v.array(v.string()),
+  tokenEndpoint: v.optional(v.string()),
+})
+
+export type ConnectionAddress = v.InferOutput<typeof addressSchema>
+
 export const storedTokenSchema = v.object({
+  address: v.optional(addressSchema),
   bluesky: v.optional(blueskyGrantSchema),
   chatgpt: v.optional(chatgptTokenMetadata),
   client: v.optional(v.object({ id: v.string(), key: v.string(), secret: v.optional(v.string()) })),

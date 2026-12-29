@@ -74,17 +74,24 @@ export function isMcpEndpoint(endpoint: string | undefined, url: string): boolea
   return endpoint ? matchesParsedMcp(parseMcpEndpoint(endpoint), url) : false
 }
 
+/** The origins that a Connection may send its credential to. */
+export function connectionOrigins(definition: ConnectionDefinition): Set<string> {
+  const { provider } = definition
+  const origins = new Set(Object.values(providerApis(definition)).map(catalog => new URL(catalog.rootUrl).origin))
+  if (isApiKeyProvider(provider) || isFederatedProvider(provider)) {
+    for (const origin of provider.origins) origins.add(origin)
+  }
+  if (provider.mcp) origins.add(new URL(provider.mcp).origin)
+  return origins
+}
+
 /** Own credential destinations and headers for both catalog and raw requests. */
 export function createConnectionTransport(name: string, definition: ConnectionDefinition, request: typeof fetch, scheduler: RequestScheduler) {
   const provider = definition.provider
   const header = isApiKeyProvider(provider) ? provider.header : "authorization"
   const policy = provider.requests ? scheduler.resolve(name, provider.requests) : undefined
   const mcpEndpoint = provider.mcp ? parseMcpEndpoint(provider.mcp) : undefined
-  const allowedOrigins = new Set<string>(Object.values(providerApis(definition)).map(catalog => new URL(catalog.rootUrl).origin))
-  if (isApiKeyProvider(provider) || isFederatedProvider(provider)) {
-    for (const origin of provider.origins) allowedOrigins.add(origin)
-  }
-  if (mcpEndpoint) allowedOrigins.add(mcpEndpoint.origin)
+  const allowedOrigins = connectionOrigins(definition)
 
   function prepare(url: string | URL, input?: RequestInit["headers"]): Record<string, string> {
     const { origin, username, password } = url instanceof URL ? url : new URL(url)

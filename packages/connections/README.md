@@ -45,6 +45,8 @@ Automatic discovery requires a public HTTPS MCP endpoint. The resource must cove
 
 A provider with an `mcp` endpoint can leave out the endpoints and `clientId`. ViteHub finds the authorization server as MCP clients do: the protected resource metadata of `mcp` (RFC 9728), then the server metadata (RFC 8414 or OpenID Connect discovery). On the first Connect it registers a public client (RFC 7591) for the callback URL, seals it in the Connections store, and reuses it for every grant at that server. It registers again when the server rejects the client with `invalid_client`. `clientName` sets the name that the provider shows on its consent page; the default is the app host.
 
+A sign-in or key belongs to the address that the Definition had when you connected. If its `mcp`, `tokenEndpoint` or API origin changes, or the `issuer` of a provider with automatic discovery, or if ChatGPT is replaced by another provider, calls to the new address return `CONNECTIONS_NEEDS_RECONNECT` and send nothing until you connect again. A new API origin also needs a new connection. Another path on the same API origin, or the same URL written another way, does not. A credential stored by an earlier release has no address: a sign-in takes the current one when its token is refreshed, and an API key follows the Definition until you set it again. Update every worker, because an older one drops the address when it refreshes a token.
+
 ## Call the API
 
 ```ts

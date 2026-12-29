@@ -57,7 +57,7 @@ const storedClientSchema = v.object({
   secretExpiresAt: v.optional(v.number()),
 })
 
-function withoutTrailingSlash(value: string): string {
+export function withoutTrailingSlash(value: string): string {
   return value.replace(/\/+$/, "")
 }
 

@@ -1,0 +1,70 @@
+/**
+ * A stored credential belongs to the address that the Connection Definition had when the person
+ * connected. The address is sealed with the credential, with every URL written in one way. It has an
+ * issuer only for a provider with discovery: a declared token endpoint already says where to go. A
+ * started sign-in carries a fingerprint of the address in its PKCE verifier, which is sealed too, so it
+ * finishes only where it started.
+ */
+import { isApiKeyProvider } from "../api-key.ts"
+import { isBlueskyProvider } from "../bluesky.ts"
+import { isChatGPTProvider } from "../chatgpt.ts"
+import { connectionsErrorDiagnostics } from "../error-diagnostics.ts"
+import { isFederatedProvider } from "../federated.ts"
+import { connectionOrigins, isMcpEndpoint } from "../transport.ts"
+import { requireBlueskyBinding } from "./bluesky-session.ts"
+import { codeChallenge, randomToken } from "./oauth-crypto.ts"
+import { withoutTrailingSlash } from "./oauth-discovery.ts"
+import { isDiscovered } from "./runtime-helpers.ts"
+
+import type { ConnectionDefinition } from "../types.ts"
+import type { ConnectionAddress, StoredToken } from "./runtime-helpers.ts"
+
+function oauthProvider({ provider }: ConnectionDefinition) {
+  return isApiKeyProvider(provider) || isBlueskyProvider(provider) || isChatGPTProvider(provider) || isFederatedProvider(provider) ? undefined : provider
+}
+
+export function connectionAddress(definition: ConnectionDefinition): ConnectionAddress | undefined {
+  const { provider } = definition
+  const oauth = oauthProvider(definition)
+  if (!oauth && !isApiKeyProvider(provider)) return
+  const endpoints = [oauth?.authorizationEndpoint, oauth?.revocationEndpoint, oauth?.tokenEndpoint]
+  return {
+    issuer: oauth && isDiscovered(oauth) ? withoutTrailingSlash(new URL(oauth.issuer ?? "/", oauth.mcp).href) : undefined,
+    mcp: provider.mcp && withoutTrailingSlash(new URL(provider.mcp).href),
+    origins: [...new Set([...connectionOrigins(definition), ...endpoints.flatMap(endpoint => endpoint ? new URL(endpoint).origin : [])])].sort(),
+    tokenEndpoint: oauth?.tokenEndpoint && new URL(oauth.tokenEndpoint).href,
+  }
+}
+
+/** A credential stored without an address belongs to the current one, unless one of the two is for ChatGPT. */
+export function belongsTo(definition: ConnectionDefinition, { address, chatgpt }: Pick<StoredToken, "address" | "chatgpt">, url?: string): boolean {
+  if (isChatGPTProvider(definition.provider) !== (chatgpt !== undefined)) return false
+  if (!address) return true
+  const current = connectionAddress(definition)
+  return current !== undefined
+    && (!current.issuer || current.issuer === address.issuer)
+    && current.tokenEndpoint === address.tokenEndpoint
+    && (!address.mcp || !current.mcp || isMcpEndpoint(address.mcp, current.mcp))
+    && (!url || address.origins.includes(new URL(url).origin))
+}
+
+export async function requireAddress(name: string, definition: ConnectionDefinition, token: StoredToken, url?: string): Promise<void> {
+  await requireBlueskyBinding(name, definition.provider, token.bluesky)
+  if (!belongsTo(definition, token, url)) {
+    throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ apiKey: isApiKeyProvider(definition.provider), connection: name, problem: "address" })
+  }
+}
+
+async function fingerprint(definition: ConnectionDefinition): Promise<string> {
+  return await codeChallenge(JSON.stringify(connectionAddress(definition) ?? {}))
+}
+
+export async function signInVerifier(definition: ConnectionDefinition): Promise<string> {
+  return `${randomToken()}.${await fingerprint(definition)}`
+}
+
+/** A verifier from an earlier release has no fingerprint and lasts ten minutes. */
+export async function startedAt(definition: ConnectionDefinition, verifier: string): Promise<boolean> {
+  const started = verifier.split(".")[1]
+  return !started || started === await fingerprint(definition)
+}

@@ -9,9 +9,9 @@ import { useChatGPTCredential } from "../src/internal/agent-credential.ts"
 import { chatgptHostId } from "../src/internal/chatgpt-host.ts"
 import { createConnectionsRuntime } from "../src/runtime.ts"
 import { createConnectionsHandler } from "../src/http.ts"
-import { createStore } from "./helpers.ts"
+import { createStore, mailConnection, testProvider } from "./helpers.ts"
 import { postAction } from "./support/http.ts"
-import { openChatGPTFake } from "./support/runtime.ts"
+import { MAIL_LABELS_URL, openChatGPTFake } from "./support/runtime.ts"
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -55,6 +55,24 @@ describe("ChatGPT plan Connections", () => {
     expect(next.searchParams.has("id_token_hint")).toBe(false)
     await test.connect()
     expect(test.fake.state.registrations).toBe(1)
+  })
+
+  it.each(["read", "refresh", "revoke"])("does not use the sign-in after the Connection gets another provider (%s)", async (use) => {
+    const test = await setup()
+    await test.connect()
+    const calls: string[] = []
+    const next = createConnectionsRuntime({
+      ...test.options,
+      definitions: { chatgpt: { ...mailConnection(), provider: { ...testProvider(), revocationEndpoint: "https://auth.example.com/revoke" } } },
+      fetch: async (input) => {
+        calls.push(String(input))
+        return Response.json({ access_token: "next-access", expires_in: 3600, token_type: "Bearer" })
+      },
+    })
+    if (use === "refresh") test.clock.now += 30 * 86_400_000
+    if (use === "revoke") await expect(next.revoke({ actor: "user:owner", name: "chatgpt" })).resolves.toMatchObject({ status: "revoked" })
+    else await expect(next.client("chatgpt", {}).fetch(MAIL_LABELS_URL)).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+    expect(calls).toEqual([])
   })
 
   it("signs in and lists models with a fetch that rejects redirect: error, like Cloudflare Workers", async () => {
