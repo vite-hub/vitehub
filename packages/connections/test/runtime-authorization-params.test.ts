@@ -2,8 +2,7 @@ import { expect, it } from "vitest"
 
 import { defineConnection } from "../src/definition.ts"
 import { createConnectionsRuntime } from "../src/runtime.ts"
-
-import type { ConnectionStore } from "../src/store.ts"
+import { openSqliteStore } from "./support/store.ts"
 
 it("ignores inherited authorization params", async () => {
   const proto = { authorizationParams: { injected: "yes" } }
@@ -16,8 +15,7 @@ it("ignores inherited authorization params", async () => {
     tokenEndpoint: "https://auth.example.com/token",
   })
   const definition = defineConnection({ provider, scopes: [] })
-  const authorizations = { put: async () => undefined }
-  const store = { authorizations } as unknown as ConnectionStore
+  const { store } = openSqliteStore()
   const runtime = createConnectionsRuntime({ definitions: { mail: definition }, fetch, store })
   const result = await runtime.authorize({ actor: "user:owner", name: "mail", redirectUri: "http://127.0.0.1/callback" })
   expect(new URL(result.url).searchParams.has("injected")).toBe(false)
