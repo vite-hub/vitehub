@@ -98,7 +98,7 @@ export interface ConnectionStore {
     getMany?: (names: readonly string[]) => Promise<Record<string, ConnectionState>>
     put: (state: ConnectionState) => Promise<void>
     /** Write metadata only while the Connection token still has this revision. */
-    putForToken: (state: ConnectionState, revision: string | null) => Promise<boolean>
+    putForToken: (state: ConnectionState, revision: string | null, leaseOwner?: string) => Promise<boolean>
   }
 }
 
@@ -782,9 +782,12 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         await initialize()
         await db.run(sql`INSERT INTO ${stateTable} (${ownerColumn}${stateColumns}) VALUES (${ownerValue}${stateValues(state)}) ${stateConflictUpdate}`)
       },
-      async putForToken(state, revision) {
+      async putForToken(state, revision, leaseOwner) {
         await initialize()
-        const condition = await envStore.revisionCondition(`connection/${state.name}`, revision)
+        const matches = await envStore.revisionCondition(`connection/${state.name}`, revision)
+        const condition = leaseOwner === undefined ? matches : sql`${matches} AND EXISTS (
+          SELECT 1 FROM ${leaseTable} WHERE ${scope}name = ${state.name} AND owner = ${leaseOwner} ${db.postgres ? sql`FOR UPDATE` : sql``}
+        )`
         const rows = await db.all(sql`INSERT INTO ${stateTable} (${ownerColumn}${stateColumns}) SELECT ${ownerValue}${stateValues(state)} WHERE ${condition} ${stateConflictUpdate} WHERE ${condition} RETURNING name`)
         return rows.length === 1
       },

@@ -450,7 +450,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       && (token.chatgpt?.earliestRefreshAt === undefined || token.chatgpt.earliestRefreshAt <= now())
   }
 
-  async function setStatus(name: string, patch: Partial<ConnectionState>, revision: string | null, current?: ConnectionState): Promise<boolean> {
+  async function setStatus(name: string, patch: Partial<ConnectionState>, revision: string | null, current?: ConnectionState, leaseOwner?: string): Promise<boolean> {
     const connections = await getStore()
     const existing = current ?? await connections.state.get(name)
     const state: ConnectionState = {
@@ -461,7 +461,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       ...patch,
       updatedAt: isoNow(),
     }
-    return await connections.state.putForToken(state, revision)
+    return await connections.state.putForToken(state, revision, leaseOwner)
   }
 
   async function replaceToken(connections: ConnectionStore, name: string, actor: string, expectedRevision: string | null, value: unknown) {
@@ -1330,7 +1330,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         }
         return confirmed
       }
-      if (!await setStatus(input.name, { status: "revoked" }, revision)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
+      if (!await setStatus(input.name, { status: "revoked" }, revision, undefined, stored ? undefined : owner)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
       releaseLease = !uncertain
       if (providerFailure) throw providerFailure
       return confirmed

@@ -143,3 +143,18 @@ it("recovers a finished retry after marker and status writes fail", async () => 
   now.value += 61_000
   expect(await runtime.forget(input)).toEqual({ confirmed: false })
 })
+
+it("does not restore revoked state after a later forget removes the connection", async () => {
+  const { runtime, store, now } = await connectMail()
+  const input = { actor: "user:owner", name: "mail" }
+  await runtime.forget(input)
+  const put = store.state.putForToken
+  store.state.putForToken = async (...args) => {
+    store.state.putForToken = put
+    now.value += 61_000
+    await runtime.forget(input)
+    return put(...args)
+  }
+  await expect(runtime.revoke(input)).rejects.toMatchObject({ code: "CONNECTIONS_STATE_CONFLICT" })
+  expect(await store.state.get("mail")).toBeUndefined()
+})
