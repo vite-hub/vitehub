@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { createHmac } from "node:crypto"
 
@@ -49,7 +49,42 @@ describe("root secret derivation", () => {
 
   it("rejects a short root and an empty purpose", async () => {
     await expect(deriveViteHubSecret("short", "a")).rejects.toThrow(/at least 32 characters/)
+    await expect(deriveViteHubSecret("", "a")).rejects.toThrow(/at least 32 characters/)
     await expect(deriveViteHubSecret(root, "")).rejects.toThrow(/purpose/)
+  })
+
+  it("caches derived secrets per root and purpose without delimiter collisions and evicts on rejection or LRU overflow", async () => {
+    const { hkdfSync } = await import("node:crypto")
+    const importSpy = vi.spyOn(globalThis.crypto.subtle, "importKey")
+    const uniqueRoot = `cache-root-${"x".repeat(32)}`
+    try {
+      const first = await deriveViteHubSecret(uniqueRoot, "purpose-hit")
+      const second = await deriveViteHubSecret(uniqueRoot, "purpose-hit")
+      expect(second).toBe(first)
+      expect(importSpy).toHaveBeenCalledTimes(1)
+
+      const splitLeft = await deriveViteHubSecret(`${uniqueRoot}\0a`, "b")
+      const splitRight = await deriveViteHubSecret(uniqueRoot, "a\0b")
+      expect(splitLeft).not.toBe(splitRight)
+      expect(splitLeft).toBe(Buffer.from(hkdfSync("sha256", `${uniqueRoot}\0a`, "vitehub", "b", 32)).toString("hex"))
+      expect(splitRight).toBe(Buffer.from(hkdfSync("sha256", uniqueRoot, "vitehub", "a\0b", 32)).toString("hex"))
+
+      importSpy.mockRejectedValueOnce(new Error("transient crypto failure"))
+      await expect(deriveViteHubSecret(uniqueRoot, "purpose-retry")).rejects.toThrow("transient crypto failure")
+      const recovered = await deriveViteHubSecret(uniqueRoot, "purpose-retry")
+      expect(recovered).toBe(Buffer.from(hkdfSync("sha256", uniqueRoot, "vitehub", "purpose-retry", 32)).toString("hex"))
+
+      for (let index = 0; index < 70; index += 1) {
+        const derived = await deriveViteHubSecret(uniqueRoot, `lru-purpose-${index}`)
+        expect(derived).toBe(Buffer.from(hkdfSync("sha256", uniqueRoot, "vitehub", `lru-purpose-${index}`, 32)).toString("hex"))
+      }
+      const callsBefore = importSpy.mock.calls.length
+      expect(await deriveViteHubSecret(uniqueRoot, "purpose-hit")).toBe(first)
+      expect(importSpy.mock.calls.length).toBe(callsBefore + 1)
+    }
+    finally {
+      importSpy.mockRestore()
+    }
   })
 
   it("reads only VITEHUB_SECRET", () => {
