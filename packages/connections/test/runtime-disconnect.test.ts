@@ -212,6 +212,35 @@ const moments = {
   },
 }
 
+it("does not record a late token response after owner removal", async () => {
+  const test = createTestRuntime()
+  const runtime = moments["after its request"](test, async () => {
+    test.now.value += 61_000
+    await test.runtime.forgetAll({ actor: input.actor })
+  })
+  await expect(connectWith(test, runtime)).rejects.toMatchObject({ code: "CONNECTIONS_STATE_CONFLICT" })
+  expect(await test.store.access.activity({ key: "connection/mail", limit: 10 })).toEqual([])
+})
+
+it("does not restore a key verified after owner removal", async () => {
+  const test = createTestRuntime()
+  let removed = false
+  const provider = apiKey({
+    origins: ["https://api.example.com"],
+    verify: async () => {
+      test.now.value += 61_000
+      await test.runtime.forgetAll({ actor: input.actor })
+      removed = true
+      return true
+    },
+  })
+  const runtime = runtimeWith(test, { definition: defineConnection({ provider }) })
+  await expect(runtime.setKey({ ...input, key: "sk_live_late_key_1" })).rejects.toBeDefined()
+  expect(removed).toBe(true)
+  await expectForgotten(test.store)
+  expect(await test.store.access.activity({ key: "connection/mail", limit: 10 })).toEqual([])
+})
+
 for (const [moment, pause] of Object.entries(moments)) {
   function lateRuntime(test: TestRuntime, definition?: ConnectionDefinition) {
     const results: unknown[] = []
@@ -292,14 +321,18 @@ it.each(["unconnected", "previous-revision"])("recovers an expired disconnect wi
 })
 
 it.each([false, true])("checks atomic removal before disconnecting (batch present: %s)", async (batch) => {
-  const { db } = openSqliteStore()
+  const { db, store: setup } = openSqliteStore()
+  const test = await connectMail(undefined, {}, setup)
   const store = createDatabaseConnectionStore({
     db: { all: async query => await db.all(query), run: query => db.run(query), ...(batch ? { batch: db.batch.bind(db) } : {}) },
     encryptionKeys: [TEST_KEY],
   })
-  const { runtime, provider } = await connectMail(undefined, {}, store)
+  const { provider } = test
+  const runtime = runtimeWith(test, { store })
   const token = await store.secrets.read("connection/mail")
   const state = await store.state.get("mail")
+  expect(token).toBeDefined()
+  expect(state).toMatchObject({ status: "connected" })
   const before = provider.calls.length
   await expect(runtime.forget({ actor: "user:owner", name: "mail" })).rejects.toMatchObject({ code: "CONNECTIONS_NOT_CONFIGURED" })
   expect(provider.calls).toHaveLength(before)

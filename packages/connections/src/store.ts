@@ -16,6 +16,7 @@ import * as v from "valibot"
 
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { resolveActivityRetention, type ResolvedActivityRetention } from "./internal/activity-retention.ts"
+import { ownerRemoval } from "./internal/owner-removal.ts"
 import { registerConnectedUse, type ConnectedUseInput, type ConnectedUseResult } from "./internal/store-fast-path.ts"
 
 import type { EnvAccessStore, EnvActivity, EnvBridge, EnvSecretStore } from "@vite-hub/env/bridge"
@@ -85,6 +86,10 @@ export interface ConnectionStore {
   bridge: EnvBridge
   /** Track shared OAuth records and remove a single Connection under its mutation lease. */
   removal?: {
+    /** Delete what belongs to no single Connection: discovery records, the ChatGPT host, activity and grants. `forgetAll()` calls it last. */
+    clear?: () => Promise<void>
+    /** Name every Connection that has stored data. `emptied` is true when only the record of `forgetUnresolved()` is left. */
+    names?: () => Promise<Array<{ emptied: boolean, name: string }>>
     retain: (name: string, key: string) => Promise<void>
     authorizationName: (state: string) => Promise<string | undefined>
     reconcile: (target: string, now: number, serverKey: (name: string) => Promise<string | undefined>) => Promise<{ preserveDiscovery: boolean }>
@@ -710,6 +715,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     secrets,
     bridge,
     removal: {
+      ...ownerRemoval({ activityScope, db, namespace, prepare: prepareReferences, scope, secrets, tables: [stateTable, authorizationTable, approvalTable], leaseTable }),
       retain,
       async authorizationName(state) {
         await initialize()
@@ -741,7 +747,11 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         const tokens = await db.all(sql`SELECT key FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key LIKE 'connection/%'`)
         for (const row of tokens) {
           const { key } = v.parse(v.object({ key: identifier }), row)
-          const token = await secrets.read(key)
+          const token = await secrets.read(key).catch((error: unknown) => {
+            if (key === `connection/${target}`) throw error
+            return null
+          })
+          if (token === null) return { preserveDiscovery: true }
           if (!token) continue
           const value = v.safeParse(v.pipe(v.string(), v.parseJson(), v.object({ accessToken: v.string(), client: v.optional(authorizationClientSchema) })), token.value)
           if (value.success) await restore(key.slice("connection/".length), value.output.client)
@@ -850,8 +860,10 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       async put(authorization, revision) {
         await initialize()
         const current = revision === undefined ? sql`1 = 1` : await envStore.revisionCondition(`connection/${authorization.name}`, revision)
-        await db.run(sql`DELETE FROM ${authorizationTable} WHERE ${scope}expires_at <= ${Date.now()}`)
-        const inserted = await db.all(sql`INSERT INTO ${authorizationTable} (${ownerColumn}${authorizationColumns}) SELECT ${ownerValue}${authorization.state}, ${authorization.name}, ${authorization.actor}, ${await seal(authorizationData(authorization), authorization.verifier)}, ${authorization.redirectUri}, ${authorization.expiresAt}, ${authorization.chatgpt ? JSON.stringify(authorization.chatgpt) : null}, ${authorization.client ? JSON.stringify(authorization.client) : null}, ${authorization.url ?? null} WHERE ${current} RETURNING state`)
+        const [, inserted] = await db.batch([
+          { kind: "run", query: sql`DELETE FROM ${authorizationTable} WHERE ${scope}expires_at <= ${Date.now()}` },
+          { kind: "all", query: sql`INSERT INTO ${authorizationTable} (${ownerColumn}${authorizationColumns}) SELECT ${ownerValue}${authorization.state}, ${authorization.name}, ${authorization.actor}, ${await seal(authorizationData(authorization), authorization.verifier)}, ${authorization.redirectUri}, ${authorization.expiresAt}, ${authorization.chatgpt ? JSON.stringify(authorization.chatgpt) : null}, ${authorization.client ? JSON.stringify(authorization.client) : null}, ${authorization.url ?? null} WHERE ${current} RETURNING state` },
+        ])
         if (!inserted?.length) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "authorization" })
       },
       async pending(input) {

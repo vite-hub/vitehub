@@ -20,13 +20,14 @@ import { isApiKeyProvider } from "./api-key.ts"
 import { isBlueskyProvider } from "./bluesky.ts"
 import { federatedGrant, federatedRefusal, isFederatedProvider } from "./federated.ts"
 import { blueskySessionEnded, blueskyTokenResponse, createBlueskySession, credentialExpired, refreshBlueskySession, requireBlueskyBinding } from "./internal/bluesky-session.ts"
+import { forgetAll } from "./internal/forget-all.ts"
 import { isConnectionError, isEnvBridgeError } from "./errors.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { isConnectionDefinition, isConnectionInstances } from "./definition.ts"
 import { codeChallenge, randomToken } from "./internal/oauth-crypto.ts"
 import { FORGOTTEN, isForgotten, wasForgotten } from "./internal/forgotten.ts"
 import { lookupConnectedUse } from "./internal/store-fast-path.ts"
-import { authorizationServerFor, authorizationServerKey, clientRegistrations } from "./internal/oauth-discovery.ts"
+import { authorizationServerFor, clientRegistrations, storedServerKey } from "./internal/oauth-discovery.ts"
 import type { AuthorizationServer } from "./internal/oauth-discovery.ts"
 import {
   apiKeyVerificationSchema,
@@ -125,7 +126,7 @@ export interface ConnectionRuntimeClient {
 
 /**
  * The Connections runtime. Every method that decides something (`approve`, `deny`, `authorize`,
- * `complete`, `forget`, `revoke`, `setKey`) requires `actor`, such as `user:<id>`, and records it. There is no default actor.
+ * `complete`, `forget`, `forgetAll`, `revoke`, `setKey`) requires `actor`, such as `user:<id>`, and records it. There is no default actor.
  */
 export interface ConnectionsRuntime {
   activity: (input: { before?: string, name: string }) => Promise<readonly EnvActivity[]>
@@ -147,6 +148,8 @@ export interface ConnectionsRuntime {
   deny: (input: { actor: string, id: string }) => Promise<ConnectionApproval>
   /** Remove local credentials and pending requests. Only a confirmed provider revocation returns true. */
   forget: (input: { actor: string, name: string }) => Promise<{ confirmed: boolean }>
+  /** Remove everything stored for this owner when their account ends. Rejects if cleanup is incomplete. */
+  forgetAll: (input: { actor: string }) => Promise<Array<{ confirmed: boolean, name: string }>>
   inspect: (name: string) => Promise<ConnectionInspection>
   list: () => Promise<ConnectionInspection[]>
   /** Count pending approvals for every configured Connection without loading call inputs. */
@@ -1151,6 +1154,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         ? await (await import("./internal/chatgpt-identity.ts")).verifyChatGPTIdentity({ clientId, idToken: response.id_token, nonce: authorization.chatgpt.nonce, subject: authorization.chatgpt.subject, request, now: now() })
         : providerAccount(provider, response)
       const current = await connections.secrets.read(tokenKey(name))
+      if (current?.revision !== revision && isForgotten(current)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "authorization" })
       const previous = current ? v.safeParse(storedTokenSchema, JSON.parse(current.value)) : undefined
       const state = await connections.state.get(name)
       const accountId = previous?.success ? previous.output.accountId ?? state?.accountId : state?.status === "revoked" ? undefined : state?.accountId
@@ -1221,10 +1225,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
   }
 
-  async function disconnect(input: { actor: string, name: string }, action: "forget" | "revoke"): Promise<boolean> {
+  async function disconnect(input: { actor: string, name: string }, action: "forget" | "revoke", everything?: { definition: ConnectionDefinition | undefined }): Promise<boolean> {
     const actor = decisionActor(input.actor)
-    const { provider } = await definition(input.name)
-    if (isFederatedProvider(provider)) throw federatedRefusal(input.name, provider)
+    const provider = (everything ? everything.definition : await definition(input.name))?.provider
+    if (provider && isFederatedProvider(provider)) throw federatedRefusal(input.name, provider)
     const connections = await getStore()
     const key = tokenKey(input.name)
     const removal = action === "forget" ? connections.removal : undefined
@@ -1238,7 +1242,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     let uncertain = false
     let leasedRevision: string | undefined
     async function revokeProvider(token: StoredToken) {
-      if (isApiKeyProvider(provider) || isFederatedProvider(provider)) return
+      if (!provider || isApiKeyProvider(provider) || isFederatedProvider(provider)) return
       const revocationEndpoint = isChatGPTProvider(provider)
         ? await chatgptRevocationEndpoint(request)
         : isBlueskyProvider(provider) ? undefined : (await oauthEndpoints(provider, input.name, isDiscovered(provider))).revocationEndpoint
@@ -1284,14 +1288,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
 
     try {
-      const ownership = await removal?.reconcile(input.name, now(), async (name) => {
-        const { provider } = await definition(name)
-        if (isApiKeyProvider(provider) || isFederatedProvider(provider) || isBlueskyProvider(provider) || isChatGPTProvider(provider) || !provider.mcp || !isDiscovered(provider)) return
-        return await authorizationServerKey(provider.mcp, provider.issuer)
-      })
+      const ownership = await removal?.reconcile(input.name, now(), async name => await storedServerKey(name === input.name ? provider : (await definition(name)).provider))
       const stored = await connections.secrets.inspect(key)
       if (!owner && (stored?.revision ?? null) !== claimed) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
-      const keepRevoked = isApiKeyProvider(provider) && !!provider.fallback
+      const keepRevoked = !everything && !!provider && isApiKeyProvider(provider) && !!provider.fallback
       async function remove(revision: string | null) {
         if (!removal) return
         if (owner) await removal.forget(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true, owner)
@@ -1397,16 +1397,16 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     if (!isApiKeyProvider(loaded.provider) && !bluesky) {
       throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ connection: name, problem: "oauth-key" })
     }
-    if (!API_KEY_PATTERN.test(input.key)) {
-      throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ problem: "api-key-format" })
-    }
-    const session = bluesky ? await createBlueskySession(blueskyContext, bluesky, input.key, AbortSignal.timeout(REFRESH_WAIT_MS)) : undefined
-    const account: ConnectionAccount | undefined = session ? { handle: session.handle, id: session.did } : await verifyKey(name, loaded.provider, input.key)
+    if (!API_KEY_PATTERN.test(input.key)) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ problem: "api-key-format" })
+
     const connections = await getStore()
     const { owner, revision } = await claimMutationLease(name)
     let retainLease = false
     let quarantine = false
     try {
+      const session = bluesky ? await createBlueskySession(blueskyContext, bluesky, input.key, AbortSignal.timeout(REFRESH_WAIT_MS)) : undefined
+      const account: ConnectionAccount | undefined = session ? { handle: session.handle, id: session.did } : await verifyKey(name, loaded.provider, input.key)
+      if (await wasForgotten(connections, name, revision)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "authorization" })
       const token: StoredToken = session
         ? { ...toStoredToken(await blueskyTokenResponse(session, now()), undefined, []), accountId: session.did, bluesky: { handle: session.handle, password: input.key, service: session.service }, grantId: randomToken() }
         : { accessToken: input.key, accountId: account?.id, grantId: randomToken(), scopes: [], tokenType: "api-key" }
@@ -1677,6 +1677,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     inspect, list, pendingCounts, pendingSignIn,
     async forget(input) {
       return { confirmed: await disconnect(input, "forget") }
+    },
+    async forgetAll(input) {
+      const actor = decisionActor(input.actor)
+      return await forgetAll(await getStore(), { definition, forget: (name, definition) => disconnect({ actor, name }, "forget", { definition }) })
     },
     async revoke(input) {
       await disconnect(input, "revoke")
