@@ -105,7 +105,7 @@ const command = computed(() => mcp ? `npx add-mcp ${mcp.url} --name ${mcp.name}`
   display: flex;
   flex-wrap: wrap;
   gap: 0.375rem;
-  margin-bottom: 0.875rem;
+  margin-bottom: 0.75rem;
 }
 
 /* Narrow: a row of chips. Wide: a grid of logo tiles, like a launcher. */

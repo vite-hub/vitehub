@@ -125,7 +125,7 @@ watch(() => props.apps, () => {
       <legend class="vitehub-account-label mb-1.5">Apps</legend>
       <p v-if="!listed.length" class="text-sm text-muted">This team has no apps yet.</p>
       <ul class="vitehub-account-list">
-        <li v-for="app in listed" :key="app.id" class="grid gap-2 px-3.5 py-2.5">
+        <li v-for="app in listed" :key="app.id" class="grid gap-2 px-4 py-2.5">
           <div class="flex flex-wrap items-center gap-2">
             <ConsoleCheckbox :model-value="selected(app.id)" :label="app.name" :description="app.hosted ? 'Hosted Comments' : undefined" class="min-w-0 flex-1 wrap-anywhere max-sm:basis-full" @update:model-value="toggle(app.id, $event)" />
             <ConsoleRadioGroup v-if="selected(app.id)" :model-value="appMode(app.id)" :items="appModes" variant="segmented" :aria-label="`Sections of ${app.name}`" :disabled="disabled" @update:model-value="setAppMode(app, $event ?? 'app')" />

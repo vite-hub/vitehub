@@ -8,7 +8,7 @@
   }
 
   [data-slot="number-input"] :is([data-slot="number-input-decrement"], [data-slot="number-input-increment"]) {
-    border-radius: var(--vh-radius);
+    border-radius: calc(var(--vh-radius) * 0.75);
     color: var(--vh-muted);
     width: 2rem;
   }

@@ -3,7 +3,7 @@
   [data-slot="time-input"] {
     background: var(--vh-bg);
     border-color: var(--vh-border-accented);
-    border-radius: var(--vh-radius);
+    border-radius: calc(var(--vh-radius) * 0.75);
     color: var(--vh-text);
     font-size: 0.875rem;
     height: 2rem;

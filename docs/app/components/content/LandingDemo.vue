@@ -253,7 +253,7 @@ const hosts = demoHosts(name, spec);
   gap: 1rem;
   border-bottom: 1px solid var(--ui-border);
   background: var(--ui-bg-muted);
-  padding: 0 0.875rem;
+  padding: 0 1rem;
   color: var(--ui-text-muted);
   font-family: var(--font-mono);
   font-size: 0.75rem;
@@ -328,8 +328,8 @@ const hosts = demoHosts(name, spec);
 .vh-demo-ln {
   display: block;
   min-height: 1.7em;
-  padding-left: calc(0.875rem + 4ch);
-  padding-right: 0.875rem;
+  padding-left: calc(1rem + 4ch);
+  padding-right: 1rem;
   overflow-wrap: anywhere;
   text-indent: -4ch;
   white-space: pre-wrap;
@@ -352,7 +352,7 @@ const hosts = demoHosts(name, spec);
   align-content: start;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.625rem;
-  padding: 0.875rem;
+  padding: 1rem;
 }
 
 /* One line, always: a long step label is cut, so picking a step never moves the rows below. */
@@ -450,7 +450,7 @@ const hosts = demoHosts(name, spec);
 .vh-demo-msg {
   display: grid;
   max-width: 92%;
-  gap: 3px;
+  gap: 4px;
   border-radius: var(--ui-radius);
 }
 
@@ -482,7 +482,7 @@ const hosts = demoHosts(name, spec);
 .vh-demo-msg.is-user .vh-demo-msg-text {
   border-radius: calc(var(--ui-radius) * 2);
   background: var(--ui-bg-elevated);
-  padding: 0.4375rem 0.625rem;
+  padding: 0.5rem 0.625rem;
   text-align: left;
 }
 
@@ -507,7 +507,7 @@ const hosts = demoHosts(name, spec);
 }
 
 .vh-demo-tool-io {
-  padding: 0 0.625rem 0.4375rem;
+  padding: 0 0.625rem 0.5rem;
   word-break: break-word;
 }
 
@@ -561,7 +561,7 @@ const hosts = demoHosts(name, spec);
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  border-radius: calc(var(--ui-radius) * 0.75);
+  border-radius: var(--ui-radius);
   padding: 0.125rem 0.25rem;
 }
 
@@ -617,7 +617,7 @@ const hosts = demoHosts(name, spec);
   column-gap: 1.5rem;
   margin: 0;
   border-top: 1px solid var(--ui-border);
-  padding: 0.25rem 0.875rem;
+  padding: 0.25rem 1rem;
   font-size: 0.8125rem;
   list-style: none;
 }

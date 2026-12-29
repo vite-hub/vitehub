@@ -210,7 +210,7 @@ const collapsed = ref(false);
 
 .vh-doc-pill__dot {
   background: var(--ui-warning);
-  border-radius: 999px;
+  border-radius: 9999px;
   box-shadow: 0 0 0 2px var(--ui-bg-inverted);
   height: 0.4375rem;
   inset-block-start: 0.1875rem;

@@ -135,6 +135,14 @@ describe("package manifest contracts", () => {
     }
   })
 
+  it("builds Auth before the MCP checks, which read the Auth source", () => {
+    const { scripts } = readPackageManifest("mcp")
+
+    expect(readFileSync(new URL("../packages/mcp/test/agent.test.ts", import.meta.url), "utf8")).toContain("../../auth/src/")
+    expect(scripts?.typecheck).toContain("@vite-hub/auth#build")
+    expect(scripts?.test).toContain("@vite-hub/auth#build")
+  })
+
   it("uses the repository Apache license and source metadata for every public package", () => {
     const rootManifest = readJson(packageManifestSchema, join(repoRoot, "package.json"))
     const expectedRepository = {

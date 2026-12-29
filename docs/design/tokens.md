@@ -31,7 +31,15 @@ Dark mode is its own palette: the page is `oklch(0.145 0 0)` and surfaces are wh
 
 ## Borders
 
-`border-default` for every divider and frame. `border-muted` for a divider inside a framed box. `border-accented` for the frame of a control. Borders are 1px. Do not use a border and a shadow on the same box: floating surfaces get `--vh-shadow-floating`, which includes its own hairline.
+A border tells the reader what belongs together and what can be used. Three strengths do three jobs:
+
+```
+Is it the frame of a box, or a line between parts of the page?  → border-default   (--ui-border, --vh-border)
+Is it a line between rows inside a framed box?                  → border-muted     (--ui-border-muted)
+Is it the frame of something you can type in or press?          → border-accented  (--ui-border-accented, --vh-border-accented)
+```
+
+Never mix a border color with transparent to get a fourth strength: a reader cannot tell 60% from 80%. A border can mix in a status color when the box has that status. Borders are 1px. Use no border when space alone separates two parts. Do not use a border and a shadow on the same box: floating surfaces get `--vh-shadow-floating`, which includes its own hairline.
 
 ## Radius
 
@@ -39,12 +47,49 @@ Dark mode is its own palette: the page is `oklch(0.145 0 0)` and surfaces are wh
 
 | Class | Size | Use |
 | --- | --- | --- |
-| `rounded-md` | 6px | Buttons, inputs, tabs, badges, rows |
+| `rounded-sm` | 4px | Small marks: keys, inline code, checkboxes, controls inside a control |
+| `rounded-md` | 6px | Buttons, every kind of field, tabs, badges, rows, menu items |
 | `rounded-lg` | 8px | Cards, code panels, framed lists |
 | `rounded-xl` | 12px | Menus, popovers, dialogs, toasts |
-| `rounded-full` | | Avatars and status dots only |
+| `rounded-full` | | Avatars, status dots, and round icon buttons only |
 
-A box inside a framed box uses the next smaller step, so the corners stay concentric. Never use `rounded-none`, `rounded-2xl`, or `rounded-[…]`.
+The corner says what a thing is, so things with the same job share one: a select, a date field, and a text field in one form are all 6px. A box inside a framed box uses the next smaller step. Use `rounded-none` only for a row that fills a box which already clips its corners. Never use `rounded-2xl` or `rounded-[…]`.
+
+The items in `packages/ui/registry` are copied into other apps, so they never write a size. They read `--vh-radius`, which is 8px, and follow the `--radius` of the app:
+
+```css
+border-radius: calc(var(--vh-radius) * 0.5);  /* 4px */
+border-radius: calc(var(--vh-radius) * 0.75); /* 6px */
+border-radius: var(--vh-radius);              /* 8px */
+border-radius: calc(var(--vh-radius) * 1.5);  /* 12px */
+```
+
+## Spacing
+
+Space shows what belongs together: parts that are close are one thing, and parts that are far apart are two. Pick the space by its job, not by eye.
+
+| Space | Class | For |
+| --- | --- | --- |
+| 2px | `0.5` | A name and the line under it |
+| 4px | `1` | Inside a menu, a badge, or a group of small buttons |
+| 6px | `1.5` | An icon and its label |
+| 8px | `2` | Items in a row or a group, and the sides of a small control |
+| 10px | `2.5` | Above and below the text of a list row |
+| 12px | `3` | Inside a dense box: a table cell, an alert, a popover |
+| 16px | `4` | Inside a card, and the side of a page |
+| 24px | `6` | Between sections |
+| 32, 48, 64px | `8`, `12`, `16` | Between parts of a page |
+
+The space inside a box is never smaller than the space between its items. When two jobs fit, use the larger space between groups and the smaller one inside them.
+
+The full scale is 0, 1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 56, 64, 80, and 96px. Use the values that are not in the table only for a size that the layout needs. A space above 96px is layout and has no step.
+
+To line up with another part, write the sum in `calc()`, so the next reader sees where the number comes from:
+
+```css
+padding-inline-start: calc(1rem + 0.375rem); /* the icon and its gap */
+margin-block-start: calc((1.25rem - 0.875rem) / 2); /* a 14px icon on a 20px line */
+```
 
 ## Focus
 

@@ -1,11 +1,13 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import * as v from "valibot"
 
 import { defineCollection } from "../../source/src/index.ts"
 import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
 import { dispatchChannelItems } from "../src/channel-replay.ts"
-import { defineAgent } from "../src/index.ts"
+import { defineAgent, defineCapability } from "../src/index.ts"
 import { bindAgentInvocations, pendingAgentInvocationAnnotation } from "../src/invocations.ts"
+import { setAgentHostCapabilities } from "../src/server/internal.ts"
+import { installAgentRegistry } from "#vitehub/agent/registry"
 import { channelMessageRunId, createMemoryAgentInvocationStore, defineAgentInvocations, describeChannelHistory, replayChannel } from "../src/server.ts"
 
 interface Email {
@@ -83,6 +85,41 @@ function memoryInvocations() {
 }
 
 describe("replayChannel()", () => {
+  afterEach(() => {
+    installAgentRegistry({ default: {}, metadata: {} })
+    setAgentHostCapabilities(undefined)
+  })
+
+  it("loads the cold host and gives replayed Invocations its capabilities", async () => {
+    const loadAgentHost = vi.fn(async () => setAgentHostCapabilities({ connections: { name: "host-connections" }, kv: { name: "host-kv" } }))
+    installAgentRegistry({ default: {}, metadata: {}, loadAgentHost })
+    const { channel } = mailbox()
+    const agent = defineAgent({
+      capabilities: [defineCapability({
+        id: "host-capability-probe",
+        tools: context => ({
+          host_capabilities: {
+            name: "host_capabilities",
+            execute: (_input: unknown) => ({ connections: context.capabilities.connections, kv: context.capabilities.kv }),
+          },
+        }),
+      })],
+      channels: { mailbox: channel },
+      driver: { async run({ tools }) {
+        return JSON.stringify(await tools?.host_capabilities?.execute?.({}))
+      } },
+      runtime: false,
+    })
+
+    const cold = await replayChannel(agent, "mailbox", { force: true, limit: 1 })
+    expect(loadAgentHost).toHaveBeenCalled()
+    expect(cold.items[0]).toMatchObject({ output: JSON.stringify({ connections: { name: "host-connections" }, kv: { name: "host-kv" } }), status: "completed" })
+
+    const runtime = { capabilities: { kv: { name: "caller-kv" } }, memo: vi.fn(), runtime: "unknown" as const, waitUntil: () => {} }
+    const explicit = await replayChannel(agent, "mailbox", { force: true, limit: 1, runtime })
+    expect(explicit.items[0]).toMatchObject({ output: JSON.stringify({ connections: { name: "host-connections" }, kv: { name: "caller-kv" } }) })
+  })
+
   it("rejects a history collection that repeats a pagination cursor", async () => {
     let page = 0
     const history = defineCollection(async () => {

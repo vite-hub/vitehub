@@ -86,7 +86,7 @@
   [data-slot="chat"] > [data-slot="message-scroller-button"] {
     background: var(--vh-bg-elevated);
     border: 0;
-    border-radius: 999px;
+    border-radius: 9999px;
     box-shadow: var(--vh-shadow-floating, 0 0 0 1px var(--vh-border));
     color: var(--vh-muted);
     font: inherit;
