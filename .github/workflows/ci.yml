@@ -43,6 +43,7 @@ jobs:
       - checks
       - workflow-lint
       - doctor
+      - doctor-changes
       - formal-models
       - contracts-examples
       - contract-tests
@@ -132,8 +133,8 @@ jobs:
           const deployJobs = new Set(["docs-release-gate", "docs-deploy", "docs-demo-deploy", "console-deploy"])
           // The docs deploy waits for the next release when the registry code examples need packages that are not on npm.
           const docsDeployHeld = results["docs-release-gate"]?.outputs?.deploy === "false"
-          // Doctor checks the lines that a pull request changes, so it runs only on pull requests.
-          const pullRequestOnlyJobs = new Set(["doctor"])
+          // Pushes run Doctor in a separate workflow.
+          const pullRequestOnlyJobs = new Set(["doctor", "doctor-changes"])
           // .github/scripts/select-ci-jobs.mjs prints "false" for each job that this change does not need.
           const selection = results.select?.outputs ?? {}
           // A pull request into another pull request's branch skips these. Its parent runs them.
@@ -241,9 +242,28 @@ jobs:
         with:
           args: -color
 
-  # Doctor reports unsound type evidence on the lines that a pull request
-  # changes, then runs strict repository and app scans against their baselines.
-  # A push has no pull request base, so it skips this job.
+  # Only the changed-line scan needs history. Run it alongside the full scan
+  # so neither build invalidates the other's cache with VITE_DOCTOR_SINCE.
+  doctor-changes:
+    name: doctor changed lines
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - &doctor-setup
+        uses: ./.github/actions/setup
+        with:
+          prepare-docs: "false"
+      - name: Check changed lines
+        env:
+          VITE_DOCTOR_SINCE: ${{ github.event.pull_request.base.sha }}
+        run: vp run doctor:typescript --format agent
+
   doctor:
     name: doctor
     if: ${{ github.event_name == 'pull_request' }}
@@ -254,17 +274,10 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-          fetch-depth: 0
-      - uses: ./.github/actions/setup
-        with:
-          prepare-docs: "false"
+      - *doctor-setup
       # playground/docs loads @vite-hub/docs/nuxt when doctor:strict runs nuxt prepare for its manifest.
       - name: Build the docs module
         run: vp run --cache -t @vite-hub/docs#build
-      - name: Check changed lines
-        env:
-          VITE_DOCTOR_SINCE: ${{ github.event.pull_request.base.sha }}
-        run: vp run doctor:typescript --format agent
       - name: Check strict findings against the baseline
         shell: bash
         run: |
