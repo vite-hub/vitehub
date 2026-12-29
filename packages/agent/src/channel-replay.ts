@@ -9,6 +9,7 @@ import { runAgentWithContext } from "./internal/agent-run.ts"
 import { agentDefinitionEnvIdentity } from "./internal/agent-definition-identity.ts"
 import { agentInvocationId, type AgentInvocationSummary, exclusiveAgentInvocation, inheritedAgentInvocationClaim, type AgentInvocationJournal, type AgentInvocationRecordStatus, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations } from "./invocations.ts"
 import { agentInvocationName } from "./internal/agent-invocation-name.ts"
+import { withAgentHostCapabilities } from "./invocation/context.ts"
 import { channelMessageRunId } from "./internal/channel-run-id.ts"
 import { getAgentChannelStatusDefinition, type AgentChannelStatusDefinition } from "./internal/channel-status.ts"
 import { agentEnvIdentity } from "./internal/env-identity.ts"
@@ -417,12 +418,14 @@ export async function replayChannel<TRuntimeConfig extends AgentRuntimeConfig = 
     runtime = { memo: created.memo, runtime: created.runtime, waitUntil: created.waitUntil }
     flushWaitUntil = () => created.flushWaitUntil()
   }
+  const callerCapabilities = runtime.capabilities
+  runtime = await withAgentHostCapabilities(runtime)
   const agentName = agentInvocationName(agent, runtime)
   const connectionHistory = gmailConnectionHistory.get(history.collection)
   const identity = connectionHistory && agentDefinitionEnvIdentity(agent, runtime.agentIdentity)
   const collection = connectionHistory && identity ? connectionHistory({
     ...runtime,
-    capabilities: runtime.capabilities ?? channelsConsoleHost()?.options(identity.name, runtime.cloudflare?.env).capabilities ?? agentHostCapabilities() ?? {},
+    capabilities: callerCapabilities ?? channelsConsoleHost()?.options(identity.name, runtime.cloudflare?.env).capabilities ?? agentHostCapabilities() ?? {},
     [agentEnvIdentity]: identity,
   }) : history.collection
   const result: ReplayChannelResult = { failed: 0, items: [], nextCursor: options.cursor ?? null, processed: 0, skipped: 0 }
