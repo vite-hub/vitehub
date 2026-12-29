@@ -67,6 +67,7 @@ describe("ChatGPT plan Connections", () => {
     const actor = "user:owner"
     const { state } = await previous.authorize({ actor, name: "chatgpt", redirectUri: "https://app.example.com/callback" })
     await expect(previous.complete({ actor, code: "code", state })).resolves.toMatchObject({ account: { id: "other-account" } })
+    await expect(chatgptTransfers(test.runtime).models({ actor, name: "chatgpt" })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
     await expect(test.connect()).resolves.toMatchObject({ account: { id: "test-account" } })
   })
 

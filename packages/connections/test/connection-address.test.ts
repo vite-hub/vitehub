@@ -212,3 +212,12 @@ it("keeps a sign-in whose discovered issuer gains a slash", async () => {
   test.now.value += 3_600_000
   await expect(message(rpc("tools/list"))(test.move(), test)).resolves.toMatchObject({ status: 200 })
 })
+
+it("does not reuse a discovered OAuth token as an API key at the same endpoint", async () => {
+  const { store } = openSqliteStore()
+  const test = await start(store, { from: discovered, kind: "discovered", to: discovered })
+  await test.connect(test.from)
+  const portal = definitions["api-key"]({ ...discovered, api: new URL(discovered.mcp).origin })
+  const runtime = createConnectionsRuntime({ definitions: { portal }, store, now: () => test.now.value, fetch: services().fetch })
+  await expect(message(rpc("tools/list"))(runtime, test)).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+})

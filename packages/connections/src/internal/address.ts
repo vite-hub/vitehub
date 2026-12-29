@@ -37,9 +37,10 @@ export function connectionAddress(definition: ConnectionDefinition): ConnectionA
   }
 }
 
-/** A credential stored without an address belongs to the current one, unless one of the two is for ChatGPT. */
-export function belongsTo(definition: ConnectionDefinition, { address, chatgpt }: Pick<StoredToken, "address" | "chatgpt">, url?: string): boolean {
+/** Legacy credentials follow the current address within the same credential kind. */
+export function belongsTo(definition: ConnectionDefinition, { address, chatgpt, tokenType }: Pick<StoredToken, "address" | "chatgpt" | "tokenType">, url?: string): boolean {
   if (isChatGPTProvider(definition.provider) !== (chatgpt !== undefined)) return false
+  if (isApiKeyProvider(definition.provider) !== (tokenType === "api-key")) return false
   if (!address) return true
   const current = connectionAddress(definition)
   return current !== undefined
@@ -47,6 +48,15 @@ export function belongsTo(definition: ConnectionDefinition, { address, chatgpt }
     && current.tokenEndpoint === address.tokenEndpoint
     && (!address.mcp || !current.mcp || isMcpEndpoint(address.mcp, current.mcp))
     && (!url || address.origins.includes(new URL(url).origin))
+}
+
+/** A new sign-in can inherit a refresh token only for the same set of destinations. */
+export function canInheritGrant(definition: ConnectionDefinition, token: StoredToken): boolean {
+  if (!belongsTo(definition, token)) return false
+  if (!token.address) return true
+  const current = connectionAddress(definition)
+  return current !== undefined && current.origins.length === token.address.origins.length
+    && current.origins.every((origin, index) => origin === token.address?.origins[index])
 }
 
 export async function requireAddress(name: string, definition: ConnectionDefinition, token: StoredToken, url?: string): Promise<void> {

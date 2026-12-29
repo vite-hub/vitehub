@@ -20,7 +20,7 @@ import { isApiKeyProvider } from "./api-key.ts"
 import { isBlueskyProvider } from "./bluesky.ts"
 import { federatedGrant, federatedRefusal, isFederatedProvider } from "./federated.ts"
 import { blueskySessionEnded, blueskyTokenResponse, createBlueskySession, credentialExpired, refreshBlueskySession } from "./internal/bluesky-session.ts"
-import { belongsTo, connectionAddress, requireAddress, signInVerifier, startedAt } from "./internal/address.ts"
+import { belongsTo, canInheritGrant, connectionAddress, requireAddress, signInVerifier, startedAt } from "./internal/address.ts"
 import { forgetAll } from "./internal/forget-all.ts"
 import { isConnectionError, isEnvBridgeError } from "./errors.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
@@ -1161,8 +1161,8 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const current = await connections.secrets.read(tokenKey(name))
       if (current?.revision !== revision && isForgotten(current)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "authorization" })
       const previous = current ? v.safeParse(storedTokenSchema, JSON.parse(current.value)) : undefined
-      const moved = previous?.success && !belongsTo(loaded, previous.output)
       const state = await connections.state.get(name)
+      const moved = previous?.success ? !canInheritGrant(loaded, previous.output) : Boolean(state?.chatgpt) !== chatgpt
       const accountId = moved ? undefined : previous?.success ? previous.output.accountId ?? state?.accountId : state?.status === "revoked" ? undefined : state?.accountId
       if (accountId && (!account || accountId !== account.id)) {
         throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT(account ? { connection: name, problem: "other-account" } : { problem: "unknown-account", provider: provider.id })
@@ -1649,7 +1649,11 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const connections = await getStore()
     return await useConnectedToken(connections, { actor: input.actor, name: input.name, operation: "models" }, async (secretValue, revision) => {
       let token = parseToken(secretValue, input.name)
-      if (expiresSoon(token)) token = await refresh(input.name, loaded, token.accessToken, false, revision ? { revision, token } : undefined)
+      await requireAddress(input.name, loaded, token)
+      if (expiresSoon(token)) {
+        token = await refresh(input.name, loaded, token.accessToken, false, revision ? { revision, token } : undefined)
+        await requireAddress(input.name, loaded, token)
+      }
       if (!chatgptScopes.every(scope => token.scopes.includes(scope))) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_PERMISSION()
       const response = await request(`${api}/models`, { headers: { authorization: `Bearer ${token.accessToken}` }, redirect: "error", signal: AbortSignal.timeout(30_000) })
       const catalog = v.safeParse(v.object({ models: v.array(v.object({ slug: v.string(), display_name: v.string(), visibility: v.string() })) }), await response.json().catch(() => undefined))

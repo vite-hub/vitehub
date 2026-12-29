@@ -42,6 +42,17 @@ it("connects at the new address with another account and keeps nothing of the ea
   expect((await storedToken(test)).token).not.toHaveProperty("refreshToken")
 })
 
+it("does not inherit the previous account or refresh token after adding an API origin", async () => {
+  const test = await connectMail()
+  const { apis } = testProvider()
+  const files = { methods: {}, rootUrl: "https://files.example.com/" }
+  const grown = open(test, { apis: { ...apis, files } as TestProvider["apis"] })
+  const { state } = await grown.authorize({ actor, name: "mail", redirectUri })
+  test.provider.tokenResponses.push({ body: { access_token: "next-access", expires_in: 3600, id_token: "account-2", token_type: "Bearer" } })
+  await expect(grown.complete({ actor, code: "code-2", state })).resolves.toMatchObject({ account: { id: "account-2" } })
+  expect((await storedToken(test)).token).not.toHaveProperty("refreshToken")
+})
+
 it("works again without a new sign-in when the earlier address returns", async () => {
   const test = await connectMail()
   await expect(read(open(test, { tokenEndpoint: movedToken }))).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
