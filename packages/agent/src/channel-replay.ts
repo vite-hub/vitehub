@@ -9,13 +9,15 @@ import { runAgentWithContext } from "./internal/agent-run.ts"
 import { agentDefinitionEnvIdentity } from "./internal/agent-definition-identity.ts"
 import { agentInvocationId, type AgentInvocationSummary, exclusiveAgentInvocation, inheritedAgentInvocationClaim, type AgentInvocationJournal, type AgentInvocationRecordStatus, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations } from "./invocations.ts"
 import { agentInvocationName } from "./internal/agent-invocation-name.ts"
+import { loadAgentHost } from "#vitehub/agent/registry"
+import { agentHostCapabilities } from "./internal/host-capabilities.ts"
 import { channelMessageRunId } from "./internal/channel-run-id.ts"
 import { getAgentChannelStatusDefinition, type AgentChannelStatusDefinition } from "./internal/channel-status.ts"
 import { agentEnvIdentity } from "./internal/env-identity.ts"
 import { gmailConnectionHistory, gmailHistoryIdPages } from "./internal/gmail-history.ts"
 import { isGmailConnectionError } from "@vite-hub/channels/server/internal/gmail"
-import { agentHostCapabilities } from "./internal/host-capabilities.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
+import { replayCapabilitiesKey } from "./internal/workflow-execution.ts"
 import { readWorkflowJournalName, setWorkflowJournalName } from "./internal/workflow-journal-name.ts"
 import { agentToolJsonSchema } from "./tool-schema.ts"
 import { agentChannelOptions } from "./internal/agent-definition-options.ts"
@@ -417,20 +419,26 @@ export async function replayChannel<TRuntimeConfig extends AgentRuntimeConfig = 
     runtime = { memo: created.memo, runtime: created.runtime, waitUntil: created.waitUntil }
     flushWaitUntil = () => created.flushWaitUntil()
   }
+  await loadAgentHost()
   const agentName = agentInvocationName(agent, runtime)
   const connectionHistory = gmailConnectionHistory.get(history.collection)
   const identity = connectionHistory && agentDefinitionEnvIdentity(agent, runtime.agentIdentity)
-  const collection = connectionHistory && identity ? connectionHistory({
-    ...runtime,
-    capabilities: runtime.capabilities ?? channelsConsoleHost()?.options(identity.name, runtime.cloudflare?.env).capabilities ?? agentHostCapabilities() ?? {},
-    [agentEnvIdentity]: identity,
-  }) : history.collection
+  const defaults = {
+    ...agentHostCapabilities(),
+    ...(identity ? channelsConsoleHost()?.options(identity.name, runtime.cloudflare?.env).capabilities : undefined),
+  }
+  const overrides = Object.fromEntries(Object.entries(runtime.capabilities ?? {}).filter(([name, value]) => value === false || !Object.hasOwn(defaults, name) || defaults[name] !== value))
+  const capabilities = { ...defaults, ...runtime.capabilities }
+  const replayRuntime = { ...runtime, capabilities, [replayCapabilitiesKey]: { source: identity ? "gmail" : "host", overrides } as const }
+  const collection = connectionHistory && identity
+    ? connectionHistory({ ...runtime, capabilities, [agentEnvIdentity]: identity })
+    : history.collection
   const result: ReplayChannelResult = { failed: 0, items: [], nextCursor: options.cursor ?? null, processed: 0, skipped: 0 }
   let cursor = options.cursor
   let remaining = options.limit ?? Number.POSITIVE_INFINITY
   const seenCursors = new Set<string>(cursor ? [cursor] : [])
 
-  const replay = { invoker: options.invoker, agent, agentName, channel, ...(resolved.defaultOrigin ? { defaultOrigin: resolved.defaultOrigin } : {}), dryRun: options.dryRun, force: options.force, label: options.label, verifyWebhook: false as const, invocations, runtime, triggerId }
+  const replay = { invoker: options.invoker, agent, agentName, channel, ...(resolved.defaultOrigin ? { defaultOrigin: resolved.defaultOrigin } : {}), dryRun: options.dryRun, force: options.force, label: options.label, verifyWebhook: false as const, invocations, runtime: replayRuntime, triggerId }
   const gmailIdPager = !options.force && invocations ? gmailHistoryIdPages.get(collection) : undefined
   const recordReplayed = (replayed: ReplayChannelItem) => {
     result.items.push(replayed)
