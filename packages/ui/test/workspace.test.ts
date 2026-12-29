@@ -54,6 +54,18 @@ describe("WorkspaceTerminal", () => {
     expect(terminal.reset).toHaveBeenCalledTimes(2);
   });
 
+  it("writes appended characters when the stream changes chunk boundaries", async () => {
+    stubResizeObserver();
+    const wrapper = mountTest(WorkspaceTerminal, { props: { output: Object.assign(["a", "b", "c"], { offset: 0 }) } });
+    await flushPromises();
+    terminal.write.mockClear();
+    await wrapper.setProps({ output: Object.assign(["a", "bc", "c"], { offset: 0 }) });
+    expect(terminal.write.mock.calls).toEqual([["c"]]);
+    terminal.write.mockClear();
+    await wrapper.setProps({ output: Object.assign(["b", "ccde"], { offset: 1, end: 6 }) });
+    expect(terminal.write.mock.calls).toEqual([["de"]]);
+  });
+
   it("handles offset ring-buffer eviction, partial slicing, gap jumps, and resets on truncation or divergence", async () => {
     stubResizeObserver();
     terminal.reset.mockClear();
@@ -100,7 +112,7 @@ describe("WorkspaceTerminal", () => {
     expect(terminal.write.mock.calls).toEqual([["p10"]]);
 
     terminal.write.mockClear();
-    await wrapper.setProps({ output: ["p0", "p1", "p2", "p3", "p4", "CHANGED", "p6", "p7", "p8", "p9", "p10", "p11"] });
+    await wrapper.setProps({ output: ["p0", "CHANGED", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11"] });
     expect(terminal.reset).toHaveBeenCalledTimes(4);
     expect(terminal.write.mock.calls.length).toBe(12);
   });

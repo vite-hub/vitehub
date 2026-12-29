@@ -84,7 +84,17 @@ it("ranks accented European, CJK, Cyrillic, and emoji suggestion items accuratel
   expect(labelsOf("🚀")).toEqual(["🚀 Launch checklist"]);
   expect(labelsOf("launchchecklist")).toEqual(["🚀 Launch checklist"]);
 
+  expect(labelsOf("espresso")).toEqual(["Café note"]);
+  mutable.keywords[0] = "matcha";
+  expect(labelsOf("espresso")).toEqual([]);
+  expect(labelsOf("matcha")).toEqual(["Café note"]);
   mutable.label = "Matcha latte";
   expect(labelsOf("matcha")).toEqual(["Matcha latte"]);
   expect(labelsOf("cafe")).toEqual([]);
+});
+
+it("uses the search collator for circled letters", () => {
+  const collator = new Intl.Collator(undefined, { sensitivity: "base", usage: "search" });
+  const items = [{ kind: "paragraph", label: "ⓐ" }];
+  expect(suggestionGroups({ items, query: "a", filterFields: ["label"], limit: 1 }).groups.flat()).toHaveLength(collator.compare("ⓐ", "a") === 0 ? 1 : 0);
 });

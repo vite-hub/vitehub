@@ -2,8 +2,8 @@ import { defineComponent, h, onBeforeUnmount, onMounted, type PropType, ref, wat
 
 type Terminal = import("@xterm/xterm").Terminal;
 
-/** Output chunks, optionally carrying the number of characters evicted from the start of a stream. */
-export type WorkspaceTerminalOutput = readonly string[] & { readonly offset?: number };
+/** Output chunks, optionally carrying the number of characters evicted from the start of a stream. The optional end counts all characters including evictions. */
+export type WorkspaceTerminalOutput = readonly string[] & { readonly offset?: number, readonly end?: number };
 
 let colorProbe: CanvasRenderingContext2D | null | undefined;
 
@@ -70,157 +70,55 @@ export const WorkspaceTerminal = defineComponent({
   setup(props, { emit, expose }) {
     const host = ref<HTMLElement | null>(null);
     let terminal: Terminal | undefined;
-    let written: WorkspaceTerminalOutput = [];
-    let writtenOffset: number | undefined;
-    let writtenCount = 0;
-    let writtenEnd = 0;
-    let firstChunk: string | undefined;
-    let midChunk: string | undefined;
-    let lastChunk: string | undefined;
+    const written: string[] = [];
+    let writtenOffset = 0;
     let cursor: number | undefined;
     let observer: ResizeObserver | undefined;
     let themeObserver: MutationObserver | undefined;
     let disposed = false;
 
     function resetState() {
-      written = [];
-      writtenOffset = undefined;
-      writtenCount = 0;
-      writtenEnd = 0;
-      firstChunk = undefined;
-      midChunk = undefined;
-      lastChunk = undefined;
+      written.length = 0;
+      writtenOffset = 0;
       cursor = undefined;
-    }
-
-    function remember(output: WorkspaceTerminalOutput, offset: number | undefined, end: number) {
-      written = output;
-      writtenOffset = offset;
-      writtenCount = output.length;
-      writtenEnd = end;
-      firstChunk = writtenCount > 0 ? output[0] : undefined;
-      midChunk = writtenCount > 2 ? output[writtenCount >> 1] : undefined;
-      lastChunk = writtenCount > 0 ? output[writtenCount - 1] : undefined;
-    }
-
-    function writeOffsetSlow(output: WorkspaceTerminalOutput, offset: number) {
-      let total = 0;
-      for (let i = 0; i < output.length; i++) total += output[i]!.length;
-      const end = offset + total;
-      if ((cursor !== undefined && (cursor > end || offset < (writtenOffset ?? 0))) || (cursor === undefined && writtenCount > 0)) {
-        terminal!.reset();
-        cursor = undefined;
-      }
-      let skip = Math.max(0, (cursor ?? offset) - offset);
-      for (let i = 0; i < output.length; i++) {
-        const chunk = output[i]!;
-        if (skip < chunk.length) terminal!.write(skip > 0 ? chunk.slice(skip) : chunk);
-        skip = Math.max(0, skip - chunk.length);
-      }
-      cursor = end;
-      remember(output, offset, end);
     }
 
     function write(output: WorkspaceTerminalOutput) {
       if (!terminal) return;
       const offset = output.offset;
-      if (offset !== undefined) {
-        if (cursor !== undefined && writtenOffset !== undefined && offset >= writtenOffset) {
-          if (offset === writtenOffset) {
-            if (
-              output.length >= writtenCount
-              && (writtenCount === 0 || (output[0] === firstChunk && output[writtenCount - 1] === lastChunk))
-            ) {
-              let end = writtenEnd;
-              for (let i = writtenCount; i < output.length; i++) {
-                const chunk = output[i]!;
-                if (chunk.length > 0) terminal.write(chunk);
-                end += chunk.length;
-              }
-              cursor = end;
-              remember(output, offset, end);
-              return;
-            }
-          }
-          else if (output !== written) {
-            let remaining = offset - writtenOffset;
-            let evicted = 0;
-            let partial = 0;
-            while (evicted < writtenCount && remaining > 0) {
-              const len = written[evicted]!.length;
-              if (remaining >= len) {
-                remaining -= len;
-                evicted++;
-              }
-              else {
-                partial = remaining;
-                remaining = 0;
-              }
-            }
-            const surviving = writtenCount - evicted;
-            if (surviving === 0) {
-              let end = offset;
-              for (let i = 0; i < output.length; i++) {
-                const chunk = output[i]!;
-                if (chunk.length > 0) terminal.write(chunk);
-                end += chunk.length;
-              }
-              cursor = end;
-              remember(output, offset, end);
-              return;
-            }
-            const expectedFirst = partial > 0 ? written[evicted]!.slice(partial) : written[evicted];
-            const expectedLast = surviving === 1 && partial > 0 ? expectedFirst : lastChunk;
-            if (
-              output.length >= surviving
-              && output[0] === expectedFirst
-              && output[surviving - 1] === expectedLast
-            ) {
-              let end = writtenEnd;
-              for (let i = surviving; i < output.length; i++) {
-                const chunk = output[i]!;
-                if (chunk.length > 0) terminal.write(chunk);
-                end += chunk.length;
-              }
-              cursor = end;
-              remember(output, offset, end);
-              return;
-            }
-          }
-        }
-        writeOffsetSlow(output, offset);
-      }
-      else {
-        let continues = cursor === undefined && output.length >= writtenCount;
-        if (continues && writtenCount > 0) {
-          if (writtenCount <= 8) {
-            for (let i = 0; i < writtenCount; i++) {
-              if (output[i] !== written[i]) {
-                continues = false;
-                break;
-              }
-            }
-          }
-          else {
-            const mid = writtenCount >> 1;
-            const q1 = writtenCount >> 2;
-            const q3 = (writtenCount * 3) >> 2;
-            continues = output[0] === firstChunk
-              && output[writtenCount - 1] === lastChunk
-              && output[mid] === midChunk
-              && output[q1] === written[q1]
-              && output[q3] === written[q3];
-          }
-        }
-        let start = writtenCount;
+      if (offset === undefined) {
+        let continues = cursor === undefined && output.length >= written.length;
+        for (let i = 0; continues && i < written.length; i++) continues = written[i] === output[i];
         if (!continues) {
           terminal.reset();
-          start = 0;
+          resetState();
         }
-        for (let i = start; i < output.length; i++) terminal.write(output[i]!);
-        cursor = undefined;
-        remember(output, undefined, 0);
+        for (let i = written.length; i < output.length; i++) {
+          const chunk = output[i]!;
+          terminal.write(chunk);
+          written.push(chunk);
+        }
+        return;
       }
+
+      let end = output.end;
+      if (end === undefined) {
+        end = offset;
+        for (let i = 0; i < output.length; i++) end += output[i]!.length;
+      }
+      if (written.length || (cursor !== undefined && (cursor > end || offset < writtenOffset))) {
+        terminal.reset();
+        resetState();
+      }
+      let remaining = end - Math.max(offset, cursor ?? offset);
+      let start = output.length;
+      while (remaining > 0 && start > 0) remaining -= output[--start]!.length;
+      for (let i = start; i < output.length; i++) {
+        const chunk = output[i]!;
+        if (chunk.length) terminal.write(i === start && remaining < 0 ? chunk.slice(-remaining) : chunk);
+      }
+      cursor = end;
+      writtenOffset = offset;
     }
 
     onMounted(async () => {

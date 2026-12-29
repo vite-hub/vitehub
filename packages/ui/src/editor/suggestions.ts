@@ -27,11 +27,6 @@ interface PreparedForm {
   nfc: string;
   folded: string;
   fast: boolean;
-  latinMask: number;
-  requiredLatinMask: number;
-  hasLatin: boolean;
-  pureLatinAscii: boolean;
-  hasNonLatin: boolean;
 }
 
 interface PreparedEntry {
@@ -40,8 +35,7 @@ interface PreparedEntry {
 }
 
 interface CachedField {
-  raw: unknown;
-  len: number;
+  strings: string[];
   entries: PreparedEntry[];
 }
 
@@ -55,57 +49,8 @@ const strokedLatin = new Map<string, string>([
   ["\u0131", "i"],
 ]);
 
-const ligatureBits = new Map<string, number>([
-  ["\u00DF", 1 << 18], ["\u1E9E", 1 << 18],
-  ["\u00C6", (1 << 0) | (1 << 4)], ["\u00E6", (1 << 0) | (1 << 4)],
-  ["\u0152", (1 << 14) | (1 << 4)], ["\u0153", (1 << 14) | (1 << 4)],
-  ["\u0132", (1 << 8) | (1 << 9)], ["\u0133", (1 << 8) | (1 << 9)],
-]);
-
-const ALL_LATIN_BITS = 0x3FFFFFF;
 const charFoldCache = new Map<string, string | null>();
 const itemFieldCache = new WeakMap<EditorSuggestionMenuItem, Map<string, CachedField>>();
-
-function asciiLetterBit(code: number): number {
-  if (code >= 65 && code <= 90) return 1 << (code - 65);
-  if (code >= 97 && code <= 122) return 1 << (code - 97);
-  return 0;
-}
-
-function nonAsciiLatinBits(ch: string, code: number): number {
-  const lig = ligatureBits.get(ch);
-  if (lig !== undefined) return lig;
-  const stroked = strokedLatin.get(ch);
-  if (stroked !== undefined) return asciiLetterBit(stroked.charCodeAt(0));
-  if ((code >= 0x00C0 && code <= 0x024F) || (code >= 0x1E00 && code <= 0x1EFF)) {
-    const base = ch.normalize("NFD").replace(combiningMarks, "");
-    if (base.length === 1) {
-      const bit = asciiLetterBit(base.charCodeAt(0));
-      if (bit) return bit;
-    }
-    return ALL_LATIN_BITS;
-  }
-  if ((code >= 0xFF21 && code <= 0xFF3A) || (code >= 0xFF41 && code <= 0xFF5A) || (code >= 0xFB00 && code <= 0xFB06)) {
-    return ALL_LATIN_BITS;
-  }
-  return 0;
-}
-
-function isLatinCode(code: number): boolean {
-  return (code >= 65 && code <= 90)
-    || (code >= 97 && code <= 122)
-    || (code >= 0x00C0 && code <= 0x024F)
-    || (code >= 0x1E00 && code <= 0x1EFF)
-    || (code >= 0xFF21 && code <= 0xFF3A)
-    || (code >= 0xFF41 && code <= 0xFF5A);
-}
-
-function isNonLatinCode(code: number): boolean {
-  return code >= 0x0370
-    && !(code >= 0x1E00 && code <= 0x1EFF)
-    && !(code >= 0x2000 && code <= 0x206F)
-    && !(code >= 0xFF00 && code <= 0xFF60);
-}
 
 function foldNonAsciiChar(ch: string, code: number): string | null {
   const cached = charFoldCache.get(ch);
@@ -143,56 +88,23 @@ function foldNonAsciiChar(ch: string, code: number): string | null {
 
 function prepareForm(value: string): PreparedForm {
   if (asciiOnly.test(value)) {
-    let latinMask = 0;
-    for (let i = 0; i < value.length; i++) latinMask |= asciiLetterBit(value.charCodeAt(i));
     return {
       nfc: value,
       folded: canFoldAscii ? value.toLowerCase() : "",
       fast: canFoldAscii,
-      latinMask,
-      requiredLatinMask: canFoldAscii ? latinMask : 0,
-      hasLatin: latinMask !== 0,
-      pureLatinAscii: true,
-      hasNonLatin: false,
     };
   }
   const nfc = value.normalize("NFC");
-  let fast = canFoldAscii;
   let folded = "";
-  let latinMask = 0;
-  let requiredLatinMask = 0;
-  let hasLatin = false;
-  let pureLatinAscii = true;
-  let hasNonLatin = false;
-  for (let i = 0; i < nfc.length; i++) {
-    const code = nfc.charCodeAt(i);
-    if (code < 0x80) {
-      const bit = asciiLetterBit(code);
-      if (bit) {
-        latinMask |= bit;
-        if (canFoldAscii) requiredLatinMask |= bit;
-        hasLatin = true;
-      }
-      if (fast) folded += code >= 65 && code <= 90 ? String.fromCharCode(code + 32) : nfc[i]!;
-      continue;
-    }
-    const ch = nfc[i]!;
-    if (isLatinCode(code)) hasLatin = true;
-    latinMask |= nonAsciiLatinBits(ch, code);
-    if (!(code < 0x0250 || (code >= 0x1E00 && code <= 0x1EFF))) pureLatinAscii = false;
-    if (isNonLatinCode(code)) hasNonLatin = true;
-    if (fast) {
-      const mapped = foldNonAsciiChar(ch, code);
-      if (mapped === null) {
-        fast = false;
-        folded = "";
-      }
-      else {
-        folded += mapped;
-      }
+  if (canFoldAscii) {
+    for (let i = 0; i < nfc.length; i++) {
+      const code = nfc.charCodeAt(i);
+      const mapped = code < 128 ? nfc[i]!.toLowerCase() : foldNonAsciiChar(nfc[i]!, code);
+      if (mapped === null) return { nfc, folded: "", fast: false };
+      folded += mapped;
     }
   }
-  return { nfc, folded, fast, latinMask, requiredLatinMask, hasLatin, pureLatinAscii, hasNonLatin };
+  return { nfc, folded, fast: canFoldAscii };
 }
 
 function prepareEntry(text: string): PreparedEntry {
@@ -217,19 +129,13 @@ function preparedField(item: EditorSuggestionMenuItem, field: string, value: unk
     map = new Map();
     itemFieldCache.set(item, map);
   }
-  const len = Array.isArray(value) ? value.length : -1;
   const cached = map.get(field);
-  if (cached && cached.raw === value && cached.len === len) return cached.entries;
-  const entries: PreparedEntry[] = [];
-  if (typeof value === "string") {
-    entries.push(prepareEntry(value));
-  }
-  else {
-    const strings: string[] = [];
-    flattenStrings(value, strings);
-    for (let i = 0; i < strings.length; i++) entries.push(prepareEntry(strings[i]!));
-  }
-  map.set(field, { raw: value, len, entries });
+  if (typeof value === "string" && cached?.strings.length === 1 && cached.strings[0] === value) return cached.entries;
+  const strings: string[] = [];
+  flattenStrings(value, strings);
+  if (cached && cached.strings.length === strings.length && strings.every((text, index) => cached.strings[index] === text)) return cached.entries;
+  const entries = strings.map(prepareEntry);
+  map.set(field, { strings, entries });
   return entries;
 }
 
@@ -249,11 +155,6 @@ function scoreForm(form: PreparedForm, queryForm: PreparedForm): number | undefi
     if (form.folded.startsWith(needle)) return 1;
     return 2;
   }
-  if (
-    (queryForm.hasLatin && !form.hasLatin)
-    || (queryForm.hasNonLatin && form.pureLatinAscii)
-    || ((form.latinMask & queryForm.requiredLatinMask) !== queryForm.requiredLatinMask)
-  ) return undefined;
   const text = form.nfc;
   const queryNfc = queryForm.nfc;
   if (!containsNormalized(text, queryNfc)) return undefined;
