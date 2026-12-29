@@ -5,7 +5,7 @@ import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 
 import { consoleDiagnostic } from "../diagnostics";
 import { isConsoleEmbed, tellConsoleEmbedParent } from "../client/embed";
 
-import { consoleErrorMessage, consoleListQueryFor, createConsoleDocumentsClient } from "../client/documents";
+import { consoleDocumentDestination, consoleErrorMessage, consoleListQueryFor, createConsoleDocumentsClient } from "../client/documents";
 import { consoleInitials } from "../client/format";
 import { provideConsoleMediaPicker } from "../client/media";
 import { provideConsoleReferences } from "../client/references";
@@ -172,13 +172,12 @@ function param(value: unknown): string | undefined {
   return String(value) === value && value ? value : undefined;
 }
 
-const listCollections = computed(() => collections.value.filter(entry => entry.kind !== "singleton"));
-const singletons = computed(() => collections.value.filter(entry => entry.kind === "singleton"));
-const sitePages = computed(() => singletons.value.filter(entry => entry.url));
-const settings = computed(() => singletons.value.filter(entry => !entry.url));
+const listCollections = computed(() => collections.value.filter(entry => consoleDocumentDestination(entry) === "collection"));
+const sitePages = computed(() => collections.value.filter(entry => consoleDocumentDestination(entry) === "page"));
+const settings = computed(() => collections.value.filter(entry => consoleDocumentDestination(entry) === "settings"));
 const pages = computed<readonly ConsoleSectionPage[]>(() => (props.details.pages ?? []).filter(page => page.view.kind !== "document-settings" || settings.value.length || (loading.value && !collections.value.length)));
 const settingsPage = computed(() => pages.value.find(page => page.view.kind === "document-settings"));
-const showCollections = computed(() => loading.value || Boolean(error.value) || listCollections.value.length > 0 || !singletons.value.length);
+const showCollections = computed(() => loading.value || Boolean(error.value) || listCollections.value.length > 0 || !collections.value.length);
 const indexPage = computed(() => pages.value.find(page => page.index));
 const collectionName = computed(() => param(route.params.collection));
 const documentId = computed(() => param(route.params.document));
@@ -369,6 +368,7 @@ onBeforeUnmount(() => {
           <ConsoleTooltip v-for="entry in leadingPages" :key="entry.id" :text="entry.label" side="right" :disabled="!collapsed">
             <RouterLink
               :to="pageRoute(entry)"
+              data-focus-inset
               class="vitehub-console__section-link"
               :aria-current="page?.id === entry.id && !reviewing ? 'page' : undefined"
               :aria-label="collapsed ? entry.label : undefined"
@@ -385,13 +385,14 @@ onBeforeUnmount(() => {
             <ConsoleTooltip v-for="entry in sitePages" :key="entry.name" :text="entry.label" side="right" :disabled="!collapsed">
               <RouterLink
                 :to="collectionRoute(entry.name)"
-                class="vitehub-console__section-link"
+                data-focus-inset
+                class="vitehub-console__section-link is-wrapping"
                 :aria-current="!page && entry.name === collectionName ? 'page' : undefined"
                 :aria-label="collapsed ? entry.label : undefined"
                 @click="sidebarOpen = false"
               >
                 <template v-if="!collapsed">
-                  <span class="min-w-0 flex-1 truncate">{{ entry.label }}</span>
+                  <span class="min-w-0 flex-1 wrap-anywhere">{{ entry.label }}</span>
                   <ConsoleTooltip v-if="pendingLabel(counts.get(entry.name))" :text="counts.get(entry.name)!.draft ? 'Draft, not on the site yet' : 'Changed since it was published'">
                     <span class="vitehub-console__pill">
                       <span class="vitehub-console__pill-dot" :class="counts.get(entry.name)!.draft ? 'is-draft' : 'is-changed'" aria-hidden="true" />
@@ -441,7 +442,8 @@ onBeforeUnmount(() => {
             >
               <RouterLink
                 :to="collectionRoute(entry.name)"
-                class="vitehub-console__section-link"
+                data-focus-inset
+                class="vitehub-console__section-link is-wrapping"
                 :aria-current="!page && entry.name === collectionName ? 'page' : undefined"
                 :aria-label="collapsed ? entry.label : undefined"
                 @click="sidebarOpen = false"
@@ -449,8 +451,8 @@ onBeforeUnmount(() => {
                 <!-- Collections have no icon of their own, so a monogram marks each one, also when the sidebar is collapsed. -->
                 <span class="vitehub-console__collection-mark" aria-hidden="true">{{ marks.get(entry.name) }}</span>
                 <template v-if="!collapsed">
-                  <span class="min-w-0 flex-1 truncate">{{ entry.label }}</span>
-                  <span v-if="!entry.access.write" class="vitehub-console__section-hint">Read-only</span>
+                  <span class="min-w-0 flex-1 wrap-anywhere">{{ entry.label }}</span>
+                  <span v-if="!entry.access.write" class="vitehub-console__section-hint shrink-0">Read-only</span>
                   <ConsoleTooltip v-else-if="pendingLabel(counts.get(entry.name))" :text="pendingLabel(counts.get(entry.name))">
                     <span class="vitehub-console__pills">
                       <span v-if="counts.get(entry.name)!.draft" class="vitehub-console__pill">
@@ -468,11 +470,11 @@ onBeforeUnmount(() => {
               </RouterLink>
             </ConsoleTooltip>
           </template>
-          <ConsoleEmpty v-else-if="!collapsed && !singletons.length && setup?.access" variant="naked" size="xs" title="No one can read documents yet">
+          <ConsoleEmpty v-else-if="!collapsed && !collections.length && setup?.access" variant="naked" size="xs" title="No one can read documents yet">
             <template #description><ConsoleSetupHint :hint="setup.access" inline /></template>
           </ConsoleEmpty>
           <ConsoleEmpty
-            v-else-if="!collapsed && !singletons.length"
+            v-else-if="!collapsed && !collections.length"
             variant="naked"
             size="xs"
             title="No collections you can read"
@@ -485,8 +487,9 @@ onBeforeUnmount(() => {
             <ConsoleTooltip v-for="entry in group.items" :key="entry.id" :text="entry.label" side="right" :disabled="!collapsed">
               <RouterLink
                 :to="pageRoute(entry)"
+                data-focus-inset
                 class="vitehub-console__section-link"
-                :aria-current="page?.id === entry.id || (!page && entry.view.kind === 'document-settings' && collection?.kind === 'singleton' && !collection.url) ? 'page' : undefined"
+                :aria-current="page?.id === entry.id || (!page && entry.view.kind === 'document-settings' && collection && consoleDocumentDestination(collection) === 'settings') ? 'page' : undefined"
                 :aria-label="collapsed ? entry.label : undefined"
                 @click="sidebarOpen = false"
               >
@@ -613,7 +616,7 @@ onBeforeUnmount(() => {
           :document-id="editorDocumentId"
           :locale="editorLocale"
           :source-client="editorLocale ? client : undefined"
-          :parent="collection.kind === 'singleton' && !collection.url && settingsPage ? { label: settingsPage.label, to: pageRoute(settingsPage) } : undefined"
+          :parent="consoleDocumentDestination(collection) === 'settings' && settingsPage ? { label: settingsPage.label, to: pageRoute(settingsPage) } : undefined"
           :changes="changes"
           :setup="setup"
           @changed="onEditorChanged"

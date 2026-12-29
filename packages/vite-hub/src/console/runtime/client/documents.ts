@@ -7,6 +7,11 @@ import { openSiteAction } from "./site-link"
 import type { ConsoleDocumentCollection, ConsoleDocumentSetup } from "../definitions"
 import type { ConsoleFieldIssue } from "./schema-form"
 
+export function consoleDocumentDestination(collection: Pick<ConsoleDocumentCollection, "kind" | "url">) {
+  if (collection.kind !== "singleton") return "collection"
+  return collection.url ? "page" : "settings"
+}
+
 export type ConsoleDocumentState = "draft" | "published" | "changed" | "deleted"
 
 export const consoleDocumentStates: readonly ConsoleDocumentState[] = ["draft", "changed", "published", "deleted"]
@@ -628,7 +633,10 @@ export function consoleDocumentFolders(collection: Pick<ConsoleDocumentCollectio
   return [...new Set(bases)].map(folder => ({ folder, prefix: folder.slice(common.length) }))
 }
 
-export function consoleSingularLabel(collection: Pick<ConsoleDocumentCollection, "label" | "singularLabel">): string {
+export function consoleSingularLabel(collection: Pick<ConsoleDocumentCollection, "label" | "singularLabel" | "kind" | "url">): string {
+  const destination = consoleDocumentDestination(collection)
+  if (destination === "settings") return "Settings file"
+  if (destination === "page") return "Page"
   if (collection.singularLabel?.trim()) return collection.singularLabel.trim()
   const word = collection.label.trim()
   if (/\s/.test(word) || !/s$/i.test(word) || /(ss|us|is|news|series)$/i.test(word)) return "Document"

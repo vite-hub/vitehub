@@ -1,7 +1,7 @@
 import { parse as parseYaml } from "yaml"
 import { describe, expect, it } from "vitest"
 
-import { consoleDocumentHasBody, consoleDocumentText } from "../src/console/runtime/client/documents.ts"
+import { consoleDocumentDestination, consoleDocumentHasBody, consoleDocumentText, consoleSingularLabel } from "../src/console/runtime/client/documents.ts"
 import { parseConsoleDocumentCollections } from "../src/console/runtime/definitions.ts"
 
 const data = {
@@ -45,6 +45,15 @@ describe("Console document files", () => {
     const [parsed] = parseConsoleDocumentCollections([{ ...home, components: [invalid] }])
     expect(parsed?.components?.[0]).not.toHaveProperty("template")
     expect(parsed?.components?.[0]?.props.type).toEqual({ type: "string" })
+  })
+
+  it("keeps pages out of settings in navigation and search", () => {
+    expect(consoleDocumentDestination({ kind: "singleton", url: "/" })).toBe("page")
+    expect(consoleDocumentDestination({ kind: "singleton" })).toBe("settings")
+    expect(consoleDocumentDestination({ kind: "documents", url: "/blog/:id" })).toBe("collection")
+    expect(consoleDocumentDestination({})).toBe("collection")
+    expect(consoleSingularLabel({ kind: "singleton", label: "Settings" })).toBe("Settings file")
+    expect(consoleSingularLabel({ kind: "singleton", label: "Home", url: "/" })).toBe("Page")
   })
 
   it("reads singletons, formats and the default sort from the collections an owner returns", () => {

@@ -17,7 +17,7 @@ import type { AgentInvocationListItem } from "./invocation"
 import type { ConsoleSectionId } from "../sections"
 import { consoleAddablePrimitives, openConsoleAddPrimitive } from "../client/add-primitive"
 import { consoleAppearanceKey, consoleAppearanceOptions, consoleAppearances, consoleDarkSchemeQuery } from "../client/appearance"
-import { consoleDocumentStateColor, consoleDocumentStateLabel, consoleErrorMessage, consolePublishMismatches, consoleSingularLabel, createConsoleDocumentsClient } from "../client/documents"
+import { consoleDocumentDestination, consoleDocumentStateColor, consoleDocumentStateLabel, consoleErrorMessage, consolePublishMismatches, consoleSingularLabel, createConsoleDocumentsClient } from "../client/documents"
 import { switchConsoleProject, useConsoleProjects } from "../client/project-session"
 import { consoleProject } from "../client/project"
 import { consoleProjectHost, consoleProjectName } from "../client/projects"
@@ -389,7 +389,7 @@ function documentSectionItems(section: ConsoleSectionId): ConsoleCommand[] {
   const details = installedNavigation.value?.contributions[section]
   if (!details) return []
   return [
-    ...(details.pages ?? []).filter(page => page.view.kind !== "document-settings" || entry?.collections.some(collection => collection.kind === "singleton")).map(page => ({
+    ...(details.pages ?? []).filter(page => page.view.kind !== "document-settings" || entry?.collections.some(collection => consoleDocumentDestination(collection) === "settings")).map(page => ({
       icon: page.icon,
       keywords: [...pageKeywords[page.view.kind] ?? []],
       label: page.label,
@@ -398,17 +398,20 @@ function documentSectionItems(section: ConsoleSectionId): ConsoleCommand[] {
         ? { name: resolveConsoleRouteName(route.name, consoleSectionRouteName(section)), params: page.view.kind === "console-app" ? {} : { collection: "", document: [] }, query: {} }
         : { name: resolveConsoleRouteName(route.name, consoleSectionPageRouteName(section, page.id)), query: {} }, event),
     })),
-    ...(entry?.collections ?? []).map(collection => ({
-      icon: collection.kind === "singleton" ? "i-lucide-settings-2" : "i-lucide-files",
-      keywords: collection.kind === "singleton" ? ["settings", "edit", collection.name, collection.path] : ["collection", "documents", collection.name],
-      label: collection.label,
-      suffix: collection.kind === "singleton" ? `${details.label} settings` : `${details.label} collection`,
-      onSelect: (event: Event) => void openLocation({
-        name: resolveConsoleRouteName(route.name, consoleSectionRouteName(section)),
-        params: { collection: collection.name, document: [] },
-        query: {},
-      }, event),
-    })),
+    ...(entry?.collections ?? []).map((collection) => {
+      const destination = consoleDocumentDestination(collection)
+      return {
+        icon: destination === "settings" ? "i-lucide-settings-2" : destination === "page" ? "i-lucide-file-text" : "i-lucide-files",
+        keywords: [destination, destination === "collection" ? "documents" : "edit", collection.name, collection.path],
+        label: collection.label,
+        suffix: `${details.label} ${destination}`,
+        onSelect: (event: Event) => void openLocation({
+          name: resolveConsoleRouteName(route.name, consoleSectionRouteName(section)),
+          params: { collection: collection.name, document: [] },
+          query: {},
+        }, event),
+      }
+    }),
   ]
 }
 const recentCommands = computed(() => recentDocumentItems.value.map(documentItem))
@@ -1011,7 +1014,7 @@ onBeforeUnmount(() => {
                     <ConsoleSectionIcon v-else-if="item.kind === 'section' && item.icon" :icon="item.icon" :letter="item.letter" class="size-4 shrink-0" />
                     <Icon v-else-if="item.icon" :name="item.icon" class="size-4 shrink-0 transition-colors" :class="item.active ? 'text-default' : 'text-dimmed group-data-highlighted:not-group-data-disabled:text-default'" />
                     <span class="flex min-w-0 flex-1 flex-col text-start">
-                      <span class="truncate space-x-1 text-dimmed">
+                      <span class="space-x-1 wrap-anywhere text-dimmed">
                         <span class="text-highlighted">{{ item.label }}</span>
                         <span v-if="item.suffix" class="text-dimmed">{{ item.suffix }}</span>
                       </span>

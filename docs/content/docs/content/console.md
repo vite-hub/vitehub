@@ -12,18 +12,13 @@ The section appears when `defineContent()` has `collections`, not with only read
 
 ## Find your way around
 
-The section opens on **Overview**:
+Open **Content** in the [Console](/docs/console). **Overview** shows document counts by state and recent activity. It also shows pages, documents other people have open, and upcoming [scheduled publishes](/docs/content/scheduling) when available.
 
-- Counts of draft, changed, published, and deleted documents in the collections you may read.
-- **Scheduled** lists [scheduled publishes](/docs/content/scheduling), soonest first, if any.
-- **Collections** lists each collection with its draft, changed, and published counts, and **New** when you may edit it. Under each collection, the three documents changed last link to their editors with the time of the change. A last **Settings** row counts the singletons without a page and opens the Settings page.
-- **Recent activity** shows who saved, deleted, restored, or published which document, and when. It shows the latest eight. **Show all** shows the rest.
+Use the sidebar to open a document:
 
-The sidebar lists **Overview**, then three groups:
-
-- **Pages** has each [singleton](/docs/content/configure#singletons-and-data-files) with a `url`, such as a home page, by its `label`. A dot marks a page with unpublished changes.
-- **Collections** has each collection with its draft and changed counts.
-- **Manage** has **Media** and **Settings**. **Settings** appears when you define a singleton without a `url`, and lists each one with its state. **Media** appears when Blob is on and opens the [media library](#media-library).
+- **Pages** opens a [singleton](/docs/content/configure#singletons-and-data-files) with a `url`, such as your home page. A dot marks unpublished changes.
+- **Collections** lists groups of documents, such as blog posts. Open a collection to find a document. If you have write access, you can also create one.
+- Under **Manage**, **Settings** appears if you can read a singleton without a `url`, such as `settings.json`. Open **Trash** to restore deleted documents. If Blob is enabled, **Media** opens the [media library](#media-library).
 
 **Review changes** at the foot of the sidebar counts and opens the unpublished changes you can read. Each change shows what it adds and removes. Untick a document to leave it for later, then publish the rest. If a draft changes or appears while you review it, select it before publishing. Writers can review changes without a **Publish** button.
 
@@ -42,8 +37,8 @@ When the app lacks something a feature needs, the Console shows the fix in its p
 | Edit fields | Property rows under the title, from the collection's [JSON Schema](/docs/content/configure#fields). Empty optional fields fold behind **Show N more**. JSON and YAML documents have no body, so their rows fill the page and show every field. |
 | Edit the body | A block editor over the Markdown. Select text to format it. Type <kbd>/</kbd> to insert blocks, images, and the collection's [components](/docs/cms/markdown-components). Hover a block for ⋮⋮ (move, turn into, duplicate, copy link, delete) and + (insert below). |
 | Edit SEO | A [`seo()` field](/docs/content/seo#seo-fields) adds an **SEO** tab with counters, fallbacks, previews, and **Hide from search**. See [SEO](/docs/content/seo#console). |
-| See the fields | **Fields** in the header of a collection, and on each row of **Settings**, opens a read-only list of the fields with their type, the title field, the path, and the format. Change the `fields` of the collection in code to change the form. |
-| Edit settings | Open **Settings**, or find the singleton with <kbd>⌘</kbd> <kbd>K</kbd>. It opens straight into its editor with field defaults until the first edit saves it. The Console cannot delete it. |
+| Inspect fields | Select **Fields** beside a settings file or in a collection header to see field types, the title field, path, and format. This list is read-only. Change `fields` in the collection definition to change the form. |
+| Edit settings | In **Settings**, select the file name to open the editor. You can also search for it with <kbd>Ctrl</kbd> <kbd>K</kbd> (<kbd>⌘</kbd> <kbd>K</kbd> on Mac). The editor shows defaults until you save the first draft. You cannot delete a singleton in the Console. |
 | See the file | **Source** (<kbd>⌘</kbd> <kbd>/</kbd>) shows the stored file, with read-only frontmatter and an editable body. |
 | Save | Drafts save one second after typing stops. <kbd>⌘</kbd> <kbd>S</kbd> saves at once. A new document saves on **Create**, because its id names the file. |
 | Publish | **Publish** on a document, **Publish N changes** on a collection, **Review changes** in the sidebar for all collections, or select documents and publish those. |
