@@ -490,6 +490,7 @@ describe("useWebContainer", () => {
       const text = logs.join("");
       const fresh = text.slice(Math.max(0, cursor - start));
       cursor = start + text.length;
+      expect(logs.end).toBe(cursor);
       return fresh;
     }
     output.enqueue("x".repeat(65_520));
