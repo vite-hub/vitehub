@@ -40,6 +40,7 @@ function withTestDatabase<TSchema extends Record<string, unknown>, TRelations ex
   migrationsDir: string | undefined,
   database: RuntimeDrizzleDatabase<TSchema, TRelations>,
 ): RuntimeDrizzleDatabase<TSchema, TRelations> {
+  if (!localSqlite) return database
   function current(): RuntimeDrizzleDatabase<TSchema, TRelations> {
     const test = getViteHubTestMode()
     if (!test || !localSqlite) return database

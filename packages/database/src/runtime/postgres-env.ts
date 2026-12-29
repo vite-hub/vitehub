@@ -34,10 +34,38 @@ export const postgresEnvNames = [
   "PGTARGETSESSIONATTRS",
 ] as const
 
+let cachedEnv: NodeJS.ProcessEnv | undefined
+let cachedEnvValues: Array<string | undefined> | undefined
+let cachedEnvKey: string | undefined
+
 /** A cache key of the PG* variables, or `undefined` when none is set. */
-export function readPostgresEnvKey(env: NodeJS.ProcessEnv | undefined = globalThis.process?.env) {
-  const values = postgresEnvNames.map(name => env?.[name] ?? "")
-  return values.some(value => value.trim().length > 0) ? JSON.stringify(values) : undefined
+export function readPostgresEnvKey(env: NodeJS.ProcessEnv | undefined = globalThis.process?.env): string | undefined {
+  if (!env) return undefined
+  if (env === cachedEnv && cachedEnvValues) {
+    let changed = false
+    for (let index = 0; index < postgresEnvNames.length; index++) {
+      if (env[postgresEnvNames[index]!] !== cachedEnvValues[index]) {
+        changed = true
+        break
+      }
+    }
+    if (!changed) return cachedEnvKey
+  }
+  const rawValues: Array<string | undefined> = []
+  const keyValues: string[] = []
+  let hasValue = false
+  for (let index = 0; index < postgresEnvNames.length; index++) {
+    const raw = env[postgresEnvNames[index]!]
+    rawValues.push(raw)
+    const value = raw ?? ""
+    keyValues.push(value)
+    if (!hasValue && value.trim().length > 0) hasValue = true
+  }
+  const key = hasValue ? JSON.stringify(keyValues) : undefined
+  cachedEnv = env
+  cachedEnvValues = rawValues
+  cachedEnvKey = key
+  return key
 }
 
 /**

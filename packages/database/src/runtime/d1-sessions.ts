@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
-import { splitSqlStatements } from "../internal/migration-sql.ts"
+import { splitSqlStatements } from "../internal/sql-split.ts"
 
 import type { ViteHubContext, ViteHubStandardProps } from "@vite-hub/runtime"
 
@@ -48,8 +48,19 @@ function readCookie(headers: Headers, name: string) {
 const writes = (standard: ViteHubStandardProps) => !SAFE_METHODS.has(standard.req.method.toUpperCase())
 const isSelect = (query: string) => /^\s*select\b/i.test(query)
 
-function mayWrite(query: string) {
-  return query.includes(";") ? splitSqlStatements(query).some(statement => !isSelect(statement)) : !isSelect(query)
+function hasOnlyTrailingWhitespace(text: string, from: number): boolean {
+  for (let index = from; index < text.length; index++) {
+    const code = text.charCodeAt(index)
+    if (code !== 32 && code !== 9 && code !== 10 && code !== 13) return false
+  }
+  return true
+}
+
+export function mayWrite(query: string): boolean {
+  const semicolon = query.indexOf(";")
+  if (semicolon === -1) return !isSelect(query)
+  if (isSelect(query) && hasOnlyTrailingWhitespace(query, semicolon + 1)) return false
+  return splitSqlStatements(query).some(statement => !isSelect(statement))
 }
 
 /**
