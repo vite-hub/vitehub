@@ -13,7 +13,7 @@ const trailingUriSchemePattern = /\b[a-z][a-z0-9+.-]*:\/?$/i
 const trailingAuthorizationHeaderPattern = /\b(?:proxy-)?authorization["']?[\t ]*:[\t ]*["']?[!#$%&'*+.^_`|~A-Za-z0-9-]*$/i
 const trailingBearerBasicPattern = /(?:^|[\r\n])[\t "']*(?:bearer|basic)\s+[a-z]*$/i
 const trailingWordPattern = /\b([A-Za-z][A-Za-z0-9_-]*)["']?\s*$/
-const authorizationHeadersPattern = /\b(?:proxy-)?authorization(?:["']\s*:\s*|[\t ]*:[\t ]*)(["']?)[\t ]*(?:(Bearer|Basic|Digest|Token|ApiKey|Negotiate|AWS4-HMAC-SHA256)[\t ]+)?/gi
+const authorizationHeadersPattern = /\b(?:proxy-)?authorization["']?\s*:\s*(["']?)[\t ]*(?:(Bearer|Basic|Digest|Token|ApiKey|Negotiate|AWS4-HMAC-SHA256)[\t ]+)?/gi
 const cookieHeadersPattern = /\b(?:set-)?cookie["']?[\t ]*:[\t ]*(["']?)/gi
 const pendingCredentialSchemePattern = new RegExp(String.raw`\b(Bearer|Basic)\s+(${unquotedCredentialValue}*)$`, "i")
 const unquotedCredentialSchemePattern = new RegExp(String.raw`\b(Bearer|Basic)\s+${unquotedCredentialValue}+`, "gi")
@@ -355,6 +355,12 @@ function* authorizationValues(value: string) {
   for (const match of matches) {
     if (/^(Bearer|Basic)$/i.test(match[2]!)) continue
     const start = match.index + match[0].length
+    if (/:\s*[\r\n]/.test(match[0])) {
+      const afterColon = match.index + match[0].indexOf(":") + 1
+      const continuation = value.slice(afterColon).trimStart()
+      if (/^(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[\w.-]+)[\t ]*:/.test(continuation)) continue
+      if (!match[1] && !match[2]) continue
+    }
     const state: AuthorizationState = { escaped: false, ...(/^(?:set-)?cookie/i.test(match[0]) ? { cookie: true } : {}), ...(match[1] ? { outerQuote: match[1] } : {}) }
     const length = consumeAuthorization(value, state, start)
     yield { start, length, state, scheme: match[2] }
@@ -374,7 +380,7 @@ function redactAuthorizationHeaders(value: string): string {
   let result = ""
   let offset = 0
   for (const entry of authorizationValues(value)) {
-    if (entry.start < offset || (!entry.length && /[\r\n]/.test(value[entry.start] ?? ""))) continue
+    if (entry.start < offset) continue
     result += value.slice(offset, entry.start) + "[REDACTED]"
     offset = entry.start + entry.length
   }

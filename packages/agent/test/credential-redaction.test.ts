@@ -34,6 +34,10 @@ describe("structured credential redaction", () => {
     expect(redactCredentialText('{"Authorization"\n: "basic abc123"}')).toBe('{"Authorization"\n: "basic [REDACTED]"}')
     expect(redactCredentialText('{"Authorization":\n "basic dXNlcjpwYXNz"}')).toBe('{"Authorization":\n "basic [REDACTED]"}')
     expect(redactCredentialText("Authorization:\n basic abcdef")).toBe("Authorization:\n basic [REDACTED]")
+    expect(redactCredentialText("Authorization:\n ApiKey sensitive-value")).toBe("Authorization:\n ApiKey [REDACTED]")
+    for (const key of ["password", '"password"']) {
+      expect(redactCredentialText(`"Authorization":\n${key}: |\n  sensitive-value`)).not.toContain("sensitive-value")
+    }
     const prefix = "Proxy-Authorization\r\n :\n "
     expect(redactCredentialText(prefix + 'basic "secret words"')).toBe(prefix + 'basic "[REDACTED]"')
     expect(pendingCredentialQuote(prefix + 'basic "secret')).toBe('"')
