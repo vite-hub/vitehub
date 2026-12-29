@@ -95,18 +95,14 @@ function isRestOfLineBlank(source: string, offset: number): boolean {
 
 function yamlIndentBefore(source: string, offset: number): number | undefined {
   let index = offset
-  while (index > 0 && source.charCodeAt(index - 1) === 32) index--
-  if (index === 0 || source.charCodeAt(index - 1) === 10 || source.charCodeAt(index - 1) === 13) {
-    return offset - index
-  }
-  if (index < offset && source.charCodeAt(index - 1) === CHAR_HYPHEN) {
-    index--
+  while (index > 0) {
+    const end = index
     while (index > 0 && source.charCodeAt(index - 1) === 32) index--
-    if (index === 0 || source.charCodeAt(index - 1) === 10 || source.charCodeAt(index - 1) === 13) {
-      return offset - index
-    }
+    if (index === 0 || source.charCodeAt(index - 1) === 10 || source.charCodeAt(index - 1) === 13) break
+    if (index === end || source.charCodeAt(index - 1) !== CHAR_HYPHEN) return undefined
+    index--
   }
-  return undefined
+  return offset - index
 }
 
 function endsWithFlowDelimiter(source: string, offset: number): boolean {

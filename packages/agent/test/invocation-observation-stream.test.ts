@@ -76,6 +76,16 @@ describe("Invocation observation stream", () => {
     }
   })
 
+  it("retains a partial YAML key when earlier text fills the buffer", () => {
+    const entries: TraceEventLogEntry[] = []
+    const stream = createInvocationObservationStream({ emit: entry => entries.push(entry), maxMessageDeltaCharacters: 128, maxMessageDeltaKeys: 8 })
+    const prefix = "x".repeat(500) + "\nAuthorization:\n  - p"
+    stream.append(delta("answer", prefix))
+    stream.append(delta("answer", "assword: |\n      sensitive-value"))
+    stream.append(observation("agent.invocation.finish"))
+    expect(contentFor(entries, "answer")).toBe(prefix + "assword: [REDACTED]")
+  })
+
   it("redacts a YAML block when a flush splits its key from the colon after an empty authorization field", () => {
     const entries: TraceEventLogEntry[] = []
     const stream = createInvocationObservationStream({ emit: entry => entries.push(entry), maxMessageDeltaCharacters: 128, maxMessageDeltaKeys: 8 })
