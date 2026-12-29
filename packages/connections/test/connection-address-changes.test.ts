@@ -96,6 +96,33 @@ it("asks to connect again when the definition starts to find its sign-in server 
   expect(calls).toEqual([])
 })
 
+it("reloads the address before a callback and revocation in the same runtime", async () => {
+  let definition = mailConnection()
+  const test = await connectMail(async () => definition)
+  const input = { actor, name: "mail", redirectUri, via: "console" } as const
+  const { state } = await test.runtime.authorize(input)
+  definition = { ...definition, provider: { ...testProvider(), tokenEndpoint: movedToken } }
+  test.provider.calls.length = 0
+  await expect(test.runtime.complete({ actor, state, code: "code-2" })).rejects.toMatchObject({ code: "CONNECTIONS_AUTHORIZATION_EXPIRED" })
+  await test.runtime.revoke(input)
+  expect(test.provider.calls).toEqual([])
+})
+
+it("does not follow an API redirect to a new MCP endpoint on the same origin", async () => {
+  const test = await connectMail()
+  const mcp = "https://mail.example.com/mcp"
+  const calls: string[] = []
+  const runtime = runtimeWith(test, {
+    definition: { ...mailConnection(), provider: { ...testProvider(), mcp } },
+    fetch: async (input) => {
+      calls.push(String(input))
+      return Response.redirect(mcp)
+    },
+  })
+  await expect(read(runtime)).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+  expect(calls).toEqual([MAIL_LABELS_URL])
+})
+
 it("starts a new Console sign-in after the address changes", async () => {
   const test = await connectMail()
   const input = { actor, name: "mail", redirectUri, via: "console" } as const
@@ -184,4 +211,15 @@ it("revokes only the new access token after the revocation origin changes", asyn
   await moved.complete({ actor, code: "code-2", state })
   await moved.revoke({ actor, name: "mail" })
   expect(revoked).toEqual(["next-access"])
+})
+
+it("keeps a stored API key off redirects to a new MCP endpoint", async () => {
+  const test = apiKeyRuntime()
+  await test.runtime.setKey({ actor, name: "executor", key: "stored-key" })
+  const mcp = "https://api.example.com/mcp"
+  const moved = apiKeyRuntime(apiKey({ origins: ["https://api.example.com"], mcp }), { store: test.store })
+  const url = "https://api.example.com/items"
+  moved.routes.set(url, () => Response.redirect(mcp))
+  await expect(moved.runtime.client("executor", {}).fetch(url)).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+  expect(moved.calls.map(call => call.url)).toEqual([url])
 })

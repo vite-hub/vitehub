@@ -468,7 +468,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   }
 
   async function requireChatGPT(name: string) {
-    const loaded = await definition(name)
+    const loaded = await currentDefinition(name)
     if (!isChatGPTProvider(loaded.provider)) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_CLIENT()
     return { loaded, provider: loaded.provider }
   }
@@ -1046,13 +1046,13 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const pending = await connections.authorizations.pending({ ...input, actor, now: now(), redirectUri: new URL(input.redirectUri).toString() })
     if (!pending?.url) return
     if (pending.client && (await registrations.usableStored(pending.client.key))?.clientId !== pending.client.id) return
-    if (pending.expiresAt <= now() || !await startedAt(await definition(input.name), pending.verifier)) return
+    if (pending.expiresAt <= now() || !await startedAt(await currentDefinition(input.name), pending.verifier)) return
     return { expiresAt: new Date(pending.expiresAt).toISOString(), state: pending.state, url: pending.url }
   }
 
   async function authorize(input: { actor: string, name: string, redirectUri: string, via?: "console" }): Promise<{ expiresAt: string, state: string, url: string }> {
     const actor = decisionActor(input.actor)
-    const loaded = await definition(input.name)
+    const loaded = await currentDefinition(input.name)
     if (isFederatedProvider(loaded.provider)) throw federatedRefusal(input.name, loaded.provider)
     const chatgpt = isChatGPTProvider(loaded.provider)
     if (chatgpt && input.via === "console") throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_LOOPBACK()
@@ -1123,7 +1123,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       if (input.error === "access_denied") throw connectionsErrorDiagnostics.CONNECTIONS_AUTHORIZATION_CANCELLED()
       if (input.error) throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ problem: "token-request" })
       if (!input.code) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ problem: "body" })
-      const loaded = await definition(name)
+      const loaded = await currentDefinition(name)
       if (!await startedAt(loaded, authorization.verifier)) throw connectionsErrorDiagnostics.CONNECTIONS_AUTHORIZATION_EXPIRED()
       const chatgpt = isChatGPTProvider(loaded.provider)
       if (chatgpt && !authorization.chatgpt) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_REGISTRATION()
@@ -1221,7 +1221,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
 
   async function disconnect(input: { actor: string, name: string }, action: "forget" | "revoke", everything?: { definition: ConnectionDefinition | undefined }): Promise<boolean> {
     const actor = decisionActor(input.actor)
-    const loaded = everything ? everything.definition : await definition(input.name)
+    const loaded = everything ? everything.definition : await currentDefinition(input.name)
     const provider = loaded?.provider
     if (provider && isFederatedProvider(provider)) throw federatedRefusal(input.name, provider)
     const connections = await getStore()
@@ -1284,7 +1284,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
 
     try {
-      const ownership = await removal?.reconcile(input.name, now(), async name => await storedServerKey(name === input.name ? provider : (await definition(name)).provider))
+      const ownership = await removal?.reconcile(input.name, now(), async name => await storedServerKey(name === input.name ? provider : (await currentDefinition(name)).provider))
       const stored = await connections.secrets.inspect(key)
       if (!owner && (stored?.revision ?? null) !== claimed) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
       const keepRevoked = !everything && !!provider && isApiKeyProvider(provider) && !!provider.fallback
@@ -1387,7 +1387,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   async function setKey(input: { actor: string, key: string, name: string }): Promise<ConnectionInspection> {
     const actor = decisionActor(input.actor)
     const name = input.name
-    const loaded = await definition(name)
+    const loaded = await currentDefinition(name)
     if (isFederatedProvider(loaded.provider)) throw federatedRefusal(name, loaded.provider)
     const bluesky = isBlueskyProvider(loaded.provider) ? loaded.provider : undefined
     if (!isApiKeyProvider(loaded.provider) && !bluesky) {
@@ -1680,7 +1680,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     },
     async forgetAll(input) {
       const actor = decisionActor(input.actor)
-      return await forgetAll(await getStore(), { definition, forget: (name, definition) => disconnect({ actor, name }, "forget", { definition }) })
+      return await forgetAll(await getStore(), { definition: currentDefinition, forget: (name, definition) => disconnect({ actor, name }, "forget", { definition }) })
     },
     async revoke(input) {
       await disconnect(input, "revoke")
