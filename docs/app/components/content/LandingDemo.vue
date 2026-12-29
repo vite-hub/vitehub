@@ -84,6 +84,13 @@ const showImports = ref(false);
 const folded = (pane: typeof panes[number], index: number) => !showImports.value && index >= pane.imports.from && index < pane.imports.to;
 
 const code = useTemplateRef<HTMLElement>("code");
+async function toggleImports() {
+  showImports.value = !showImports.value;
+  if (!showImports.value) return;
+  await nextTick();
+  code.value?.querySelector(".vh-demo-pane.is-on")?.scrollTo({ top: 0, behavior: "instant" });
+}
+
 async function select(id: string) {
   const item = itemsById.get(id);
   if (!item) return;
@@ -136,7 +143,7 @@ const option = (id: string) => ({
       <div class="vh-demo-sub">
         <span class="vh-demo-path">{{ openPath }}</span>
         <FrameworkSwitch v-if="tabs[openTab]?.kind === 'config'" />
-        <button v-if="openPane?.imports.count" type="button" class="vh-demo-imports" :aria-expanded="showImports" @click="showImports = !showImports">
+        <button v-if="openPane?.imports.count" type="button" class="vh-demo-imports" :aria-expanded="showImports" @click="toggleImports">
           {{ showImports ? "Hide" : "Show" }} {{ openPane.imports.count }} {{ openPane.imports.count === 1 ? "import" : "imports" }}
         </button>
       </div>
