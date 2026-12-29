@@ -253,7 +253,7 @@ const option = (id: string) => ({
   justify-content: space-between;
   gap: 1rem;
   background: var(--ui-bg-muted);
-  padding: 0 0.875rem;
+  padding: 0 1rem;
   color: var(--ui-text-muted);
   font-family: var(--font-mono);
   font-size: 0.75rem;
