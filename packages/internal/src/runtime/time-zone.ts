@@ -46,6 +46,8 @@ const slashlessIanaTimeZones = new Set([
   "Zulu",
 ])
 
+const validTimeZones = new Set<string>()
+
 export function isIanaTimeZone(timeZone: unknown): timeZone is string {
   if (
     typeof timeZone !== "string" ||
@@ -53,11 +55,17 @@ export function isIanaTimeZone(timeZone: unknown): timeZone is string {
   ) {
     return false
   }
+  if (validTimeZones.has(timeZone)) return true
   try {
     new Intl.DateTimeFormat("en-US", { timeZone })
-    return true
   }
   catch {
     return false
   }
+  if (validTimeZones.size >= 64) {
+    const oldest = validTimeZones.values().next().value
+    if (oldest !== undefined) validTimeZones.delete(oldest)
+  }
+  validTimeZones.add(timeZone)
+  return true
 }
