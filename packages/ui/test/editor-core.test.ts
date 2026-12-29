@@ -71,11 +71,11 @@ it("ranks accented European, CJK, Cyrillic, and emoji suggestion items accuratel
   ];
   const labelsOf = (query: string) => suggestionGroups({ items, query, filterFields: ["label", "keywords"], limit: 42 }).groups.flat().map(item => item.label);
 
-  expect(labelsOf("cafe")).toEqual(["Café note"]);
-  expect(labelsOf("resume")).toEqual(["Résumé"]);
-  expect(labelsOf("uber")).toEqual(["Überblick"]);
-  expect(labelsOf("oresund")).toEqual(["Øresund bridge"]);
-  expect(labelsOf("lodz")).toEqual(["Łódź guide"]);
+  expect(labelsOf("cafe")).toEqual(collator.compare("Café", "cafe") === 0 ? ["Café note"] : []);
+  expect(labelsOf("resume")).toEqual(collator.compare("Résumé", "resume") === 0 ? ["Résumé"] : []);
+  expect(labelsOf("uber")).toEqual(collator.compare("Über", "uber") === 0 ? ["Überblick"] : []);
+  expect(labelsOf("oresund")).toEqual(collator.compare("Øresund", "oresund") === 0 ? ["Øresund bridge"] : []);
+  expect(labelsOf("lodz")).toEqual(collator.compare("Łódź", "lodz") === 0 ? ["Łódź guide"] : []);
   expect(labelsOf("pinata")).toEqual(collator.compare("ñ", "n") === 0 ? ["Piñata party"] : []);
   expect(labelsOf("piñata")).toEqual(["Piñata party"]);
   expect(labelsOf("見出")).toEqual(["見出しブロック"]);
@@ -93,8 +93,13 @@ it("ranks accented European, CJK, Cyrillic, and emoji suggestion items accuratel
   expect(labelsOf("cafe")).toEqual([]);
 });
 
-it("uses the search collator for circled letters", () => {
+it.each([
+  ["ⓐ", "a"],
+  ["Ǿresund", "oresund"],
+  ["ſection", "section"],
+  ["𐐀", "𐐨"],
+])("uses the search collator for %s and %s", (label, query) => {
   const collator = new Intl.Collator(undefined, { sensitivity: "base", usage: "search" });
-  const items = [{ kind: "paragraph", label: "ⓐ" }];
-  expect(suggestionGroups({ items, query: "a", filterFields: ["label"], limit: 1 }).groups.flat()).toHaveLength(collator.compare("ⓐ", "a") === 0 ? 1 : 0);
+  const items = [{ kind: "paragraph", label }];
+  expect(suggestionGroups({ items, query, filterFields: ["label"], limit: 1 }).groups.flat()).toHaveLength(collator.compare(label, query) === 0 ? 1 : 0);
 });

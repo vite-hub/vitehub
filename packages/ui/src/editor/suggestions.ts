@@ -52,36 +52,12 @@ const strokedLatin = new Map<string, string>([
 const charFoldCache = new Map<string, string | null>();
 const itemFieldCache = new WeakMap<EditorSuggestionMenuItem, Map<string, CachedField>>();
 
-function foldNonAsciiChar(ch: string, code: number): string | null {
+function foldNonAsciiChar(ch: string): string | null {
   const cached = charFoldCache.get(ch);
   if (cached !== undefined) return cached;
-  let result: string | null = null;
-  const stroked = strokedLatin.get(ch);
-  if ((code >= 0x4E00 && code <= 0x9FFF) || (code >= 0xD800 && code <= 0xDFFF)) {
-    result = ch;
-  }
-  else if (stroked !== undefined) {
-    if (collator.compare(ch, stroked) === 0) result = stroked;
-    else {
-      const lower = ch.toLowerCase();
-      if (lower.length === 1 && collator.compare(ch, lower) === 0) result = lower;
-    }
-  }
-  else if ((code >= 0x00C0 && code <= 0x024F) || (code >= 0x1E00 && code <= 0x1EFF) || (code >= 0x0400 && code <= 0x04FF)) {
-    const base = ch.normalize("NFD").replace(combiningMarks, "");
-    if (base.length === 1) {
-      const baseLower = base.toLowerCase();
-      if (baseLower.length === 1 && collator.compare(ch, baseLower) === 0) {
-        result = baseLower;
-      }
-      else {
-        const lower = ch.toLowerCase();
-        if (lower.length === 1 && collator.compare(ch, lower) === 0 && lower !== baseLower) {
-          result = lower;
-        }
-      }
-    }
-  }
+  const base = ch.normalize("NFD").replace(combiningMarks, "");
+  const folded = strokedLatin.get(base) ?? base.toLowerCase();
+  const result = folded.length === 1 && asciiOnly.test(folded) && collator.compare(ch, folded) === 0 ? folded : null;
   charFoldCache.set(ch, result);
   return result;
 }
@@ -99,7 +75,7 @@ function prepareForm(value: string): PreparedForm {
   if (canFoldAscii) {
     for (let i = 0; i < nfc.length; i++) {
       const code = nfc.charCodeAt(i);
-      const mapped = code < 128 ? nfc[i]!.toLowerCase() : foldNonAsciiChar(nfc[i]!, code);
+      const mapped = code < 128 ? nfc[i]!.toLowerCase() : foldNonAsciiChar(nfc[i]!);
       if (mapped === null) return { nfc, folded: "", fast: false };
       folded += mapped;
     }
