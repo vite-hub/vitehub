@@ -824,6 +824,37 @@ describe("Content Console tenants", { timeout: 30_000 }, () => {
     return { actions: createContentConsoleActions({ default: content }), content }
   }
 
+  it("limits tenant authorization to three checks and drains them before retry", async () => {
+    let active = 0
+    let peak = 0
+    let offline = true
+    const content = defineContent({
+      workspace: await historyWorkspace({ sessions: true }),
+      tenants: true,
+      collections: Object.fromEntries(["posts", "notes", "pages", "news"].map(name =>
+        [name, documents({ path: `${name}/*.md`, fields: { title: z.string() } })])),
+      async authorize({ collection }) {
+        peak = Math.max(peak, ++active)
+        try {
+          if (offline && collection === "posts") throw new Error("Policy offline")
+          await new Promise<void>(resolve => setImmediate(resolve))
+          return true
+        }
+        finally {
+          active--
+        }
+      },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const actions = createContentConsoleActions({ default: content })
+    await expect(actions.collections(editorOf("a"))).rejects.toThrow("Policy offline")
+    expect(active).toBe(0)
+    offline = false
+    expect(await actions.collections(editorOf("a"))).toHaveLength(4)
+    expect(peak).toBe(3)
+  })
+
   it("lists the tenants that the user may read", async () => {
     const { actions, content } = await tenanted()
     await content.tenant("a").collection("posts").save("one", { data: { title: "One" } })
