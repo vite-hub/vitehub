@@ -209,7 +209,7 @@ export function isAttachmentPart(value: unknown): value is AttachmentPart {
 export function currentInputAttachments(messages: Message[], messageId?: string): AttachmentPart[] {
   const current = messageId
     ? messages.find(message => message.id === messageId)
-    : [...messages].reverse().find(message => message.role === "user")
+    : messages.findLast(message => message.role === "user")
   return current?.parts.filter(isAttachmentPart) ?? []
 }
 

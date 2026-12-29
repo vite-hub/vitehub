@@ -2106,14 +2106,17 @@ async function attachmentBytes(part: AttachmentPart, maxBytes: number): Promise<
 }
 
 async function prepareAttachments(runtime: Session, context: AgentAdapterRunContext, threadId: string, maxBytes: number, resumed: boolean, includeHistory: boolean, provider: ProviderAgentAdapterOptions["provider"]) {
-  const owners = new Map<AttachmentPart, Message>(context.messages.flatMap(message => message.parts.filter(isAttachmentPart).map(part => [part, message] as const)))
-  const entry = (part: AttachmentPart, origin: InputAttachmentOrigin) => inputAttachmentEntry(part, owners.get(part), origin)
   const current = providerInputAttachments(context.messages, context.runtime.run?.messageId)
-  const currentParts = new Set<AttachmentPart>(current)
   const historyMessages = (resumed ? latestUserMessages(context.messages) : context.messages).filter(message => message.role === "user")
   const report: InputAttachmentsReport = { sent: [], skipped: selectedOutAttachments(historyMessages) }
+  const historyParts = historyMessages.flatMap(message => message.parts.filter(isAttachmentPart))
+  if (!current.length && !historyParts.length) return { report }
+
+  const owners = new Map<AttachmentPart, Message>(context.messages.flatMap(message => message.parts.filter(isAttachmentPart).map(part => [part, message] as const)))
+  const entry = (part: AttachmentPart, origin: InputAttachmentOrigin) => inputAttachmentEntry(part, owners.get(part), origin)
+  const currentParts = new Set<AttachmentPart>(current)
   const history: AttachmentPart[] = []
-  for (const part of historyMessages.flatMap(message => message.parts.filter(isAttachmentPart))) {
+  for (const part of historyParts) {
     if (currentParts.has(part)) continue
     const reason = !includeHistory
       ? "sandbox"
