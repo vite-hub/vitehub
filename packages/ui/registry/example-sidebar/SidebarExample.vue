@@ -7,7 +7,7 @@ import { Box, House, Rocket, Settings } from "@lucide/vue";
   <!-- `contain: layout` keeps the fixed sidebar inside this frame. -->
   <div
     data-slot="example-sidebar"
-    style="contain: layout; height: 28rem; overflow: hidden; border: 1px solid var(--border); border-radius: 12px"
+    style="contain: layout; height: 28rem; overflow: hidden; border: 1px solid var(--border); border-radius: calc(var(--vh-radius) * 1.5)"
   >
     <SidebarProvider>
       <Sidebar>

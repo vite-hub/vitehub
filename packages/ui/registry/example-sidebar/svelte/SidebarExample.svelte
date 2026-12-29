@@ -6,7 +6,7 @@
   import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarSeparator, SidebarTrigger } from "../../sidebar/svelte/index.ts";
 </script>
 
-<div data-slot="example-sidebar" style="contain: layout; height: 28rem; overflow: hidden; border: 1px solid var(--border); border-radius: 12px">
+<div data-slot="example-sidebar" style="contain: layout; height: 28rem; overflow: hidden; border: 1px solid var(--border); border-radius: calc(var(--vh-radius) * 1.5)">
   <SidebarProvider>
     <Sidebar>
       <SidebarHeader>

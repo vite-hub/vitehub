@@ -3,7 +3,7 @@ import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel
 
 export function SidebarExample() {
   return (
-    <div data-slot="example-sidebar" style={{ contain: "layout", height: "28rem", overflow: "hidden", border: "1px solid var(--border)", borderRadius: "12px" }}>
+    <div data-slot="example-sidebar" style={{ contain: "layout", height: "28rem", overflow: "hidden", border: "1px solid var(--border)", borderRadius: "calc(var(--vh-radius) * 1.5)" }}>
       <SidebarProvider>
         <Sidebar>
           <SidebarHeader>

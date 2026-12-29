@@ -72,3 +72,16 @@ it("keeps the Nuxt UI tokens first and the system fallback last", () => {
   expect(read("--vh-bg", {})).toBe("Canvas");
   expect(read("--vh-text", {})).toBe("currentColor");
 });
+
+it("doubles the kit or Nuxt UI base step and preserves explicit overrides", () => {
+  expect(read("--vh-radius-step", { "--radius": "4px", "--ui-radius": "6px" })).toBe("4px");
+  expect(read("--vh-radius-step", { "--ui-radius": "4px" })).toBe("4px");
+  expect(read("--vh-radius", {})).toBe("calc(var(--vh-radius-step) * 2)");
+  expect(read("--vh-radius", { "--vh-ui-radius": "10px" })).toBe("10px");
+});
+
+it("keeps a hairline and shadow on floating dialogs without a theme", () => {
+  expect(read("--vh-shadow-dialog", {})).toContain("0 0 0 1px var(--vh-border), 0 16px");
+  expect(read("--vh-shadow-dialog", { "--shadow-dialog": "kit" })).toBe("kit");
+  expect(read("--vh-shadow-dialog", { "--shadow-dialog": "kit", "--vh-ui-shadow-dialog": "own" })).toBe("own");
+});

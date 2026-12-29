@@ -302,7 +302,7 @@ function scanCorners(file: string, text: string): Finding[] {
   for (const match of source.matchAll(/(?<![\w-])border-(?:[a-z]+-){0,2}radius\s*:\s*([^;}"'`]+)/g)) {
     const value = match[1]!
     const literals = [...value.replace(/(?:calc|var|max|min)\((?:[^()]|\([^()]*\))*\)/g, "").matchAll(/(\d*\.?\d+)(rem|px)\b/g)]
-    const fixed = file.startsWith("packages/ui/registry/") && literals.some(([, amount, unit]) => unit === "rem" && Number(amount))
+    const fixed = file.startsWith("packages/ui/registry/") && literals.some(([, amount, unit]) => unit === "rem" ? Number(amount) !== 0 : Number(amount) > 3 && Number(amount) !== 9999)
     const offStep = literals.some(([, amount, unit]) => pixels(amount!, unit!) > 3 && !cornerSizes.has(pixels(amount!, unit!)))
     const offToken = [...value.matchAll(/--(vh|ui)-radius\)\s*([*/+-]\s*[\d.]+\w*)([^)]*)/g)]
       .some(([, scope, factor, rest]) => rest!.trim() || !(scope === "vh" ? ["* 0.5", "* 0.75", "* 1.5"] : ["* 1.5", "* 2", "* 3"]).includes(factor!))
@@ -379,7 +379,7 @@ describe("design rules", () => {
       "<i class=\"rounded-2xl\" />",
       "<i class=\"rounded-[5px]\" />",
     ].join("\n"))).toEqual([2, 4, 5, 7, 9, 10])
-    expect(lines("packages/ui/registry/example.css", ".a { border-radius: 0.375rem }\n.b { border-radius: 9999px }")).toEqual([1])
+    expect(lines("packages/ui/registry/example.css", ".a { border-radius: 0.375rem }\n.b { border-radius: 9999px }\n.c { border-radius: 6px }")).toEqual([1, 3])
     expect(scanBorders("example.css", [
       ".a { border-top: 1px solid color-mix(in oklab, var(--vh-border) 60%, transparent) }",
       ".b { border: 1px solid color-mix(in oklab, var(--vh-error) 28%, var(--vh-border)) }",
