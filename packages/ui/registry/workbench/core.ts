@@ -324,24 +324,29 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
   const stops = new Set<() => void>();
 
   let cachedSurfaces: WorkbenchSurface<Icon>[] | undefined;
-  let cachedSurfacesLen = -1;
+  let surfaceSnapshot: { item: WorkbenchSurface<Icon>; id: string; pinned?: boolean; mainOnly?: boolean }[] = [];
   let surfaceByIdCache = new Map<string, WorkbenchSurface<Icon>>();
   let surfaceIndexByIdCache = new Map<string, number>();
   let pinnedCache: string[] = [];
   let pinnedSetCache = new Set<string>();
 
   function surfaceMeta(surfaces: WorkbenchSurface<Icon>[]) {
-    if (surfaces === cachedSurfaces && surfaces.length === cachedSurfacesLen) {
+    if (surfaces === cachedSurfaces && surfaces.length === surfaceSnapshot.length && surfaceSnapshot.every((entry, i) => {
+      const item = surfaces[i]!;
+      return entry.item === item && entry.id === item.id && entry.pinned === item.pinned && entry.mainOnly === item.mainOnly;
+    })) {
       return { byId: surfaceByIdCache, indexById: surfaceIndexByIdCache, pinned: pinnedCache, pinnedSet: pinnedSetCache };
     }
     cachedSurfaces = surfaces;
-    cachedSurfacesLen = surfaces.length;
+    surfaceSnapshot = [];
+    memoView = undefined;
     surfaceByIdCache = new Map();
     surfaceIndexByIdCache = new Map();
     pinnedCache = [];
     pinnedSetCache = new Set();
     for (let i = 0; i < surfaces.length; i++) {
       const item = surfaces[i]!;
+      surfaceSnapshot.push({ item, id: item.id, pinned: item.pinned, mainOnly: item.mainOnly });
       surfaceByIdCache.set(item.id, item);
       surfaceIndexByIdCache.set(item.id, i);
       if (item.pinned) {
@@ -353,8 +358,6 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
   }
 
   let memoState: WorkbenchState | undefined;
-  let memoSurfaces: WorkbenchSurface<Icon>[] | undefined;
-  let memoSurfacesLen = -1;
   let memoHome: string | undefined;
   let memoLauncher = false;
   let memoPanelOpen: boolean | undefined;
@@ -376,12 +379,11 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
   function derive(withHosted: boolean): WorkbenchView<Icon> {
     const props = input();
     const surfaces = props.surfaces ?? [];
+    const meta = surfaceMeta(surfaces);
     if (
       memoView
       && (!withHosted || memoHosted)
       && state === memoState
-      && surfaces === memoSurfaces
-      && surfaces.length === memoSurfacesLen
       && props.home === memoHome
       && props.launcher === memoLauncher
       && props.panelOpen === memoPanelOpen
@@ -393,7 +395,6 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
       && props.mainMinWidth === memoMainMinWidth
     ) return memoView;
 
-    const meta = surfaceMeta(surfaces);
     const { byId: surfaceById, indexById: surfaceIndexById, pinned, pinnedSet } = meta;
     const isKnown = (id: string | null | undefined) => !!id && surfaceById.has(id);
     const home = props.home;
@@ -441,7 +442,7 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
     const dockedActive = active && floatingSet.has(active) ? null : active;
     const open = panelOpen && surfaces.length > 0 && (floating.length === 0 || dockedActive !== null || ((props.launcher || homeKnown) && !active));
     const panelMounted = open || ((!!props.keepMounted || floating.length > 0) && surfaces.length > 0);
-    const allowed = isAllowed;
+    const allowed = (id: string, place: WorkbenchPlace) => isAllowed(id, place, surfaceById);
     const index = (id: string) => surfaceIndexById.get(id) ?? -1;
     let hosted = hostedBefore;
     if (withHosted) {
@@ -526,8 +527,6 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
       homed: homeKnown && hosted.length > 0,
     };
     memoState = state;
-    memoSurfaces = surfaces;
-    memoSurfacesLen = surfaces.length;
     memoHome = props.home;
     memoLauncher = props.launcher;
     memoPanelOpen = props.panelOpen;
@@ -639,9 +638,8 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
     host.emit.panelOpen(open);
   }
 
-  function isAllowed(id: string, place: WorkbenchPlace) {
+  function isAllowed(id: string, place: WorkbenchPlace, byId = surfaceMeta(input().surfaces ?? []).byId) {
     const props = input();
-    const { byId } = surfaceMeta(props.surfaces ?? []);
     const item = byId.get(id);
     if (!item) return false;
     if (place.kind === "column" || place.kind === "split") return !!props.home && byId.has(props.home) && !item.pinned;
@@ -915,12 +913,14 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
       window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("keydown", escape, true);
       window.removeEventListener("resize", invalidateSnapshot);
+      window.removeEventListener("scroll", invalidateSnapshot, true);
     });
     window.addEventListener("pointermove", update);
     window.addEventListener("pointerup", drop);
     window.addEventListener("pointercancel", cancel);
     window.addEventListener("keydown", escape, true);
     window.addEventListener("resize", invalidateSnapshot);
+    window.addEventListener("scroll", invalidateSnapshot, true);
     if (windowMove) applyMove(event);
   }
 

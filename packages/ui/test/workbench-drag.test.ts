@@ -274,7 +274,7 @@ it("cancels a pending rAF drag cleanly on Escape and pointercancel", async () =>
   expect(strips(wrapper)).toEqual([["Preview"], ["Diff", "Comments"]]);
 });
 
-it("invalidates the cached drop-zone snapshot when the window resizes mid-drag", async () => {
+it.each(["resize", "scroll"])("invalidates the cached drop-zone snapshot on %s mid-drag", async (event) => {
   let panelLeft = 900;
   let rootWidth = 1200;
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -308,9 +308,10 @@ it("invalidates the cached drop-zone snapshot when the window resizes mid-drag",
   await press(wrapper.get('[data-tab="diff"]').element, 750, 400);
   expect(zone(wrapper).exists()).toBe(false);
 
-  rootWidth = 1000;
+  if (event === "resize") rootWidth = 1000;
   panelLeft = 700;
-  window.dispatchEvent(new Event("resize"));
+  const target = event === "resize" ? window : wrapper.element;
+  target.dispatchEvent(new Event(event));
   point(window, "pointermove", 750, 400);
   await settle();
   expect(zone(wrapper).attributes("data-place")).toBe("panel");

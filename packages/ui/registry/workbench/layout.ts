@@ -68,8 +68,8 @@ export function readWorkbenchLayout(key: string | undefined): StoredWorkbenchLay
 export function writeWorkbenchLayout(key: string | undefined, layout: StoredWorkbenchLayout): void {
   if (!key || typeof localStorage === "undefined") return;
   try {
-    const cached = localStorage.length > 0 ? layoutCache.get(key) : undefined;
-    const base = cached ? cached.layout : readWorkbenchLayout(key);
+    const base = readWorkbenchLayout(key);
+    const cached = layoutCache.get(key);
     const merged = { ...base, ...layout };
     const raw = JSON.stringify(merged);
     if (cached && cached.raw === raw) return;
