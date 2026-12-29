@@ -77,6 +77,7 @@ import { type AgentDriverCapacityOptions, agentWithColocatedInstructions, codexD
 import { babysitter, codeReviewInstructions, resolveBabysitterLifecycleFilter } from "../src/babysitter.ts";
 import { BabysitterPlacementCapacityError, type BabysitterPlacement } from "../src/babysitter.ts";
 import { babysitterRepositories, type BabysitterRepositories } from "../src/babysitter/repositories.ts";
+import { codeReviewMissing, recordCodeReview } from "../src/babysitter/code-review.ts";
 import { boundedMergeReady } from "../src/babysitter/merge-ready.ts";
 import { createBabysitterRuntime, isProviderRateLimit } from "../src/babysitter/server.ts";
 import { createPullRequestWorkspaces, type PullRequestWorkspaces } from "../src/babysitter/pr-workspaces.ts";
@@ -2648,6 +2649,20 @@ describe("Babysitter preset runtime", () => {
           expect(merged(f)).toBe(false);
         } finally { await f.runtime.inbox.close(); }
       }
+    });
+
+    it("forgets a clean review once a later pass leaves a P1 open on the same head, or the base branch changes", async () => {
+      const values = new Map<string, unknown>();
+      const store = { meta: async (key: string) => values.get(key), setMeta: async (key: string, value: unknown) => { values.set(key, value); } };
+      const pr = (ref: string) => ({ repository: "acme/app", number: 12, pr: { head: { sha: "a".repeat(40) }, base: { ref } } });
+      const missing = (ref: string) => codeReviewMissing(store, { page: async () => undefined }, pr(ref), new AbortController().signal);
+      const target = { repository: "acme/app", number: 12, baseRef: "main" };
+      const clean = { head: "a".repeat(40), rounds: 1, verdict: "clean" as const, findings: { P0: 0, P1: 0, P2: 0 } };
+      await recordCodeReview(store, target, clean);
+      expect(await missing("main")).toBe(false);
+      expect(await missing("feat/parent")).toBe(true);
+      await recordCodeReview(store, target, { ...clean, verdict: "blocking", findings: { P0: 0, P1: 1, P2: 0 } });
+      expect(await missing("main")).toBe(true);
     });
 
     it.each([

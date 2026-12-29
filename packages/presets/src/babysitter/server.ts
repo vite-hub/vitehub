@@ -3088,7 +3088,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               const inheritedIds = await inheritedBaseFailures(inboxClaim.snapshot, passSignal);
               const attributionContext = inheritedIds.length ? `\n\n<live-base-attribution>\nThe host verified matching CI failures on the live base tip for these current-head check IDs: ${inheritedIds.join(", ")}.\n</live-base-attribution>` : "";
               const titleContext = titleNeedsRepair(pullRequest.title) ? `\n\n<pull-request-title>\nThis PR merges only when its title is a conventional commit: \`type(scope): summary\` with build, chore, ci, docs, feat, fix, perf, refactor, revert, style or test, lowercase after the colon, and \`!\` before the colon for a breaking change. The current title is not one. Rename it with updatePullRequest before you set reviewedHead. Take the type and scope from the diff and keep the meaning of the summary.\n</pull-request-title>` : "";
-              const reviewContext = review ? await codeReviewContext(review, pullRequestInbox, { repository, number, base: pullRequest.baseRefOid, head: pullRequest.headRefOid }) : "";
+              const reviewContext = review ? await codeReviewContext(review, pullRequestInbox, { repository, number, base: pullRequest.baseRefOid, baseRef: pullRequest.baseRefName, head: pullRequest.headRefOid }) : "";
               const userMessage = `${prompt}${mainRepairContext}${counterpartContext}${resumeContext}\n\n${snapshotContext}${installContext}${conflictContext}${pushContext}${severityContext}${convergenceContext}${attributionContext}${titleContext}${reviewContext}`;
               assertPromptFits((turn?.history ?? "") + userMessage);
               schedulerEvent("babysitter.context.prepared", {
@@ -3165,7 +3165,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               // SAFETY: The configured worker output schema guarantees this shape before runAgent resolves.
               passResult = result.output as BabysitterPassResult;
               if (passResult.automatedReview) inboxClaim.automatedReview = passResult.automatedReview;
-              if (review && passResult.codeReview) schedulerEvent("babysitter.code_review.reported", { ...owner, head_sha: pullRequest.headRefOid, ...await recordCodeReview(pullRequestInbox, repository, number, passResult.codeReview, pushedHead) });
+              if (review && passResult.codeReview) schedulerEvent("babysitter.code_review.reported", { ...owner, head_sha: pullRequest.headRefOid, ...await recordCodeReview(pullRequestInbox, { repository, number, baseRef: pullRequest.baseRefName }, passResult.codeReview, pushedHead) });
               if (passResult?.reviewedHead && passResult.reviewedHead !== pullRequest.headRefOid) schedulerEvent("babysitter.result.stale_assessment", { ...owner, reviewed_head: passResult.reviewedHead, head_sha: pullRequest.headRefOid });
               disposition = passResult.disposition;
               resultText = passResult.text;

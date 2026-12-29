@@ -466,7 +466,7 @@ A native subagent can inherit the worker's write access. For separate permission
 
 The review never reaches GitHub. The pass reports it in its result as `codeReview: { head, rounds, verdict, findings }`, the host logs `babysitter.code_review.reported`, and a later pass on the same head is told the head already had its review. The reviewer follows `codeReviewInstructions`, exported from `@vite-hub/presets/babysitter` and adapted from Pullfrog's review mode; `instructions` replaces it. A review bot in `reviewChecks` keeps gating merges until you remove it.
 
-With `merge: 'direct'`, a PR in a selected repository merges only after a pass reviewed its current change and left no P0 or P1 finding open. A PR that is ready to merge without such a review gets a pass first. A new head with the same change, such as one that only merged the base branch, keeps the earlier review.
+With `merge: 'direct'`, a PR in a selected repository merges only after a pass reviewed its current change and left no P0 or P1 finding open. A PR that is ready to merge without such a review gets a pass first. A new head with the same change, such as one that only merged the base branch, keeps the earlier review. A PR that moves to another base branch gets a new one.
 
 ### Limit passes per pull request
 
