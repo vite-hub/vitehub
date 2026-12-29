@@ -78,6 +78,7 @@ git fetch origin main && corepack pnpm exec vp run doctor:typescript
 ```
 
 - `typecheck` and `test` build the workspace dependencies first.
+- Run them one after another in a checkout. A package build empties its `dist` first, so a second command that runs at the same time can fail with a missing declaration, such as `Could not load ../kv/dist/config.d.ts`.
 - Doctor checks the lines your branch changes, and its CI job fails on any finding. A finding on a line you changed is yours to fix. Fix it in the code. Suppress one only when the code is correct, with `doctor-disable-next-line <rule-id> -- <reason>` and a reason true for that line only.
 
 ## Pull requests
