@@ -196,7 +196,7 @@ onBeforeUnmount(() => {
 
     <p class="sr-only" role="status">{{ !navigation && !navigationFailed ? 'Loading primitive links…' : '' }}</p>
     <template v-if="!navigation && !navigationFailed">
-      <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="mx-[calc((2.25rem-1.125rem)/2)] my-2 size-[1.125rem] shrink-0 rounded-sm" />
+      <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="mx-[calc((2.25rem-1.125rem)/2)] my-2 size-4.5 shrink-0 rounded-sm" />
     </template>
     <ConsoleSidebarItem v-if="navigationFailed && !navigation && !signedOut" label="Retry loading primitives" icon="i-lucide-refresh-cw" @click="loadNavigation" />
 

@@ -90,7 +90,7 @@ onBeforeUnmount(() => {
     >
       <div class="vitehub-sidebar__top">
         <ConsoleSidebarItem class="vitehub-sidebar__brand" :label="homeLabel" :href="homeHref" @click="emit('home', $event)">
-          <template #icon><ConsoleMark class="size-[1.125rem] text-highlighted!" /></template>
+          <template #icon><ConsoleMark class="size-4.5 text-highlighted!" /></template>
           <template #trailing>
             <span class="vitehub-sidebar__brand-text" aria-hidden="true">
               <span class="vitehub-sidebar__brand-name">ViteHub</span>
