@@ -23,9 +23,15 @@ export interface UserAgentInfo {
   device: "desktop" | "mobile" | "tablet"
 }
 
+function androidTablet(line: string): boolean {
+  const android = line.lastIndexOf("Android")
+  return android !== -1 && !line.includes("Mobile", android)
+}
+
 export function parseUserAgent(userAgent: string): UserAgentInfo {
   const match = (list: readonly (readonly [RegExp, string])[]) => list.find(([pattern]) => pattern.test(userAgent))?.[1]
-  const device = /iPad|Android(?!.*Mobile)/.test(userAgent) ? "tablet" : /Mobi|iPhone/.test(userAgent) ? "mobile" : "desktop"
+  const tablet = userAgent.includes("iPad") || (userAgent.includes("Android") && userAgent.split(/[\r\n\u2028\u2029]/).some(androidTablet))
+  const device = tablet ? "tablet" : /Mobi|iPhone/.test(userAgent) ? "mobile" : "desktop"
   return { browser: match(browsers), os: match(systems), device }
 }
 
