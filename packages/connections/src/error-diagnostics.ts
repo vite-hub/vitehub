@@ -37,6 +37,7 @@ const codes = {
   },
   // Runtime errors.
   CONNECTIONS_APPROVAL_REQUIRED: {
+    data: ({ approval }: { approval: string }): { approval: string } => ({ approval }),
     why: ({ action, approval, connection }: { action: string, approval: string, connection: string }): string => `Approval is required for ${action} on Connection "${connection}". Request: ${approval}.`,
     fix: ({ approval, connection }: { approval: string, connection: string }): string => `Ask a manager of Connection "${connection}" to run \`vitehub connections approvals approve ${approval}\`. ViteHub then runs the call.`,
   },
