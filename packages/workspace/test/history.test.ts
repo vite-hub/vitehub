@@ -615,6 +615,8 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
     expect(page).toEqual({ revisions: [second], cursor: second.id })
     expect(await runQueries(() => workspace.history.list({ cursor: page.cursor, limit: 1 }), 2)).toEqual({ revisions: [first] })
     expect(await runQueries(() => workspace.history.list({ path: "docs/b.md" }), 1, true)).toEqual({ revisions: [first] })
+    expect(await runQueries(() => workspace.history.list({ path: "docs" }), 1, true)).toEqual({ revisions: [second, first] })
+    expect(queries[0]!.match(/json_each\(/g)).toHaveLength(2)
 
     expect(await (await workspace.history.open(first.id)).readFile("docs/a.md")).toBe("alpha")
 

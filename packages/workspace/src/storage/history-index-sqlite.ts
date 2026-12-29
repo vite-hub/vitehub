@@ -142,29 +142,17 @@ export function sqliteHistoryIndex(db: SqliteHistoryDatabase): HistoryIndex {
             and previous.committed = 1
         ), '{}')
       `
-      const pathFilter = path === undefined ? undefined : sql`(
-        exists (
-          select 1
-          from json_each(${revisions.entries}) as current_file
-          left join json_each(${previousEntries}) as previous_file
-            on previous_file.key = current_file.key
-          where (current_file.key = ${path} or substr(current_file.key, 1, length(${path}) + 1) = ${path} || '/')
-            and (
-              previous_file.key is null
-              or json_extract(current_file.value, '$.digest') is not json_extract(previous_file.value, '$.digest')
-              or json_extract(current_file.value, '$.size') is not json_extract(previous_file.value, '$.size')
-              or json_extract(current_file.value, '$.mediaType') is not json_extract(previous_file.value, '$.mediaType')
-              or json_extract(current_file.value, '$.metadata') is not json_extract(previous_file.value, '$.metadata')
-            )
-        )
-        or exists (
-          select 1
-          from json_each(${previousEntries}) as previous_file
-          left join json_each(${revisions.entries}) as current_file
-            on current_file.key = previous_file.key
-          where (previous_file.key = ${path} or substr(previous_file.key, 1, length(${path}) + 1) = ${path} || '/')
-            and current_file.key is null
-        )
+      const pathFilter = path === undefined ? undefined : sql`exists (
+        select 1
+        from (
+          select key, value from json_each(${revisions.entries})
+          union all
+          select key, value from json_each(${previousEntries})
+        ) as file
+        where file.key = ${path} or substr(file.key, 1, length(${path}) + 1) = ${path} || '/'
+        group by file.key, json_extract(file.value, '$.digest'), json_extract(file.value, '$.size'),
+          json_extract(file.value, '$.mediaType'), json_extract(file.value, '$.metadata')
+        having count(*) = 1
       )`
       return await db.select(revisionSummaryColumns).from(revisions).where(and(
         eq(revisions.workspace, workspace), eq(revisions.ref, ref), eq(revisions.committed, true),
