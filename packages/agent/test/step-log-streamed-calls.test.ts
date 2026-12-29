@@ -228,6 +228,27 @@ it("replays the final generated step after the AI SDK retried the provider", asy
   expect(retry.prompts).toHaveLength(0)
 })
 
+it("replays plain tool results without a reviver and restores escaped date tags", async () => {
+  const retry = createAgentStepLog("turn", vi.fn(), async () => false)
+  const output = [{ id: 1, items: [true, null, "text"] }]
+  const plain = JSON.stringify({ output })
+  const timestamp = "2026-01-01T00:00:00.000Z"
+  expect(retry.resume([
+    { key: "begin", value: "1" },
+    { key: "tool-end:-1:list", value: plain },
+    { key: "tool-end:-1:date", value: `{"output":[{"\\u0024vitehub.date":"${timestamp}"}]}` },
+  ])).toBe(true)
+  await retry.begin("model")
+  const parse = vi.spyOn(JSON, "parse")
+  try {
+    expect(retry.toolCall("list", true)?.replay?.()).toEqual(output)
+    expect(parse).toHaveBeenCalledWith(plain)
+  } finally {
+    parse.mockRestore()
+  }
+  expect(retry.toolCall("date", true)?.replay?.()).toEqual([new Date(timestamp)])
+})
+
 it("replays a binary view and a tool result exactly at the UTF-8 byte limit", async () => {
   const steps: { key: string, value: string }[] = []
   const log = createAgentStepLog("turn", vi.fn(), async (key, value) => {
