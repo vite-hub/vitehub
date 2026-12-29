@@ -41,11 +41,13 @@ const codes = {
     fix: ({ approval, connection }: { approval: string, connection: string }): string => `Ask a manager of Connection "${connection}" to run \`vitehub connections approvals approve ${approval}\`. ViteHub then runs the call.`,
   },
   CONNECTIONS_DENIED: {
-    why: ({ action, actor, connection, immediate }: { action: string, actor: string, connection: string, immediate?: boolean }): string => immediate
-      ? `Connection "${connection}" requires immediate access for ${action}. Set approve: false on the actor's access rule.`
+    why: ({ action, actor, connection, immediate, waiting }: { action: string, actor: string, connection: string, immediate?: boolean, waiting?: number }): string => waiting
+      ? `Actor "${actor}" already has ${waiting} requests that wait for approval on Connection "${connection}". ViteHub did not store the request for ${action}.`
+      : immediate ? `Connection "${connection}" requires immediate access for ${action}. Set approve: false on the actor's access rule.`
       : `Actor "${actor}" may not call ${action} on Connection "${connection}".`,
-    fix: ({ actor, connection, immediate }: { actor: string, connection: string, immediate?: boolean }): string => immediate
-      ? `In the \`access\` rule of "${actor}" in the Connection Definition "${definitionOf(connection)}", set \`approve: false\`. If the rule has \`write: "approve"\`, also change it to \`write: true\` or a list of allowed actions.`
+    fix: ({ actor, connection, immediate, waiting }: { actor: string, connection: string, immediate?: boolean, waiting?: number }): string => waiting
+      ? "Run `vitehub connections approvals` to list the requests. Approve or deny some of them, then try the call again."
+      : immediate ? `In the \`access\` rule of "${actor}" in the Connection Definition "${definitionOf(connection)}", set \`approve: false\`. If the rule has \`write: "approve"\`, also change it to \`write: true\` or a list of allowed actions.`
       : `Allow this action for "${actor}" in the \`access\` rules of the Connection Definition "${definitionOf(connection)}".`,
   },
   CONNECTIONS_INVALID_INPUT: {
