@@ -102,29 +102,23 @@ it("does not emit through Default after a named audit batch loses its acknowledg
 })
 
 it("batches cold-start DDL into one D1 batch round-trip", async () => {
-  const d1 = await worker.getD1Database("DB")
-  const db = drizzle(d1)
-  const origBatch = db.batch.bind(db)
-  const origD1Prepare = d1.prepare.bind(d1)
-  let batchCalls = 0
-  let batchSize = 0
-  let standaloneDdlRuns = 0
-  d1.prepare = ((query: string) => {
-    const stmt = origD1Prepare(query)
-    const origStmtRun = stmt.run.bind(stmt)
-    stmt.run = () => {
-      if (/^\s*CREATE\b/i.test(query)) standaloneDdlRuns++
-      return origStmtRun()
-    }
-    return stmt
-  }) as typeof d1.prepare
+  const db = drizzle(await worker.getD1Database("DB"))
+  const prepared: unknown[] = []
+  const batches: unknown[][] = []
   const instrumented = new Proxy(db, {
     get(target, prop, receiver) {
+      if (prop === "run") {
+        return (query: Parameters<typeof db.run>[0]) => {
+          const statement = db.run(query)
+          prepared.push(statement)
+          return statement
+        }
+      }
       if (prop === "batch") {
-        return (queries: Parameters<typeof db.batch>[0]) => {
-          batchCalls++
-          batchSize = queries.length
-          return origBatch(queries)
+        return async (queries: Parameters<typeof db.batch>[0]) => {
+          const result = await db.batch(queries)
+          batches.push([...queries])
+          return result
         }
       }
       return Reflect.get(target, prop, receiver)
@@ -132,7 +126,8 @@ it("batches cold-start DDL into one D1 batch round-trip", async () => {
   })
   const coldStore = createDatabaseAuthEventStore({ db: instrumented, retention: { maxRecords: 3 } })
   await coldStore.list({ limit: 2 })
-  expect(batchCalls).toBe(1)
-  expect(batchSize).toBe(5)
-  expect(standaloneDdlRuns).toBe(0)
+  expect(batches).toHaveLength(1)
+  expect(batches[0]).toHaveLength(5)
+  expect(prepared).toHaveLength(5)
+  prepared.forEach((statement, index) => expect(batches[0]![index]).toBe(statement))
 })
