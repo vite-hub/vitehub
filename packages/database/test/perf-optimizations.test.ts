@@ -1,8 +1,10 @@
-import { mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { renderShippedMigrationsModule } from "../src/internal/migrate-on-start.ts"
+import { migrationsFolderSignature } from "../src/internal/migrations-layout.ts"
 import { readMigrations, readPendingMigration } from "../src/internal/migration-journal.ts"
 import { ledgerUpgradeProblem, matchHubMigrations, matchLedger, matchRenamedRows } from "../src/internal/migration-ledger.ts"
 import { batchD1Files, findDataLoss, withoutNewTableDataLoss } from "../src/internal/migration-sql.ts"
@@ -14,6 +16,7 @@ import { toSqlResult } from "../src/runtime/sqlite-proxy.ts"
 import { tempDir } from "./support/temp.ts"
 
 import type { StartD1Migrations } from "../src/runtime/migrate-on-start.ts"
+import type { ResolvedDBViteConfig } from "../src/types.ts"
 
 type D1StartFile = StartD1Migrations["files"][number]
 
@@ -51,6 +54,33 @@ function makeD1File(index: number, statements: string[]): D1StartFile {
 
 afterEach(() => {
   vi.unstubAllEnvs()
+})
+
+it("invalidates the test migration cache when a timestamped folder lacks SQL", async () => {
+  const dir = await tempDir("vitehub-incomplete-")
+  const fs = { existsSync, readdirSync, statSync }
+  const signature = migrationsFolderSignature(dir, fs)
+  mkdirSync(join(dir, "20260101000001_next"))
+  expect(migrationsFolderSignature(dir, fs)).not.toBe(signature)
+})
+
+it("ships the SQL and loss checks of a flat D1 file that shares a folder tag", async () => {
+  const dir = await tempDir("vitehub-mixed-")
+  const tag = "20260101000000_init"
+  mkdirSync(join(dir, tag))
+  writeFileSync(join(dir, tag, "migration.sql"), "CREATE TABLE a(id INTEGER);")
+  writeFileSync(join(dir, `${tag}.sql`), "DROP TABLE b;")
+  const config = { databaseNames: ["main"], databases: { main: { cloudflare: { binding: "DB", http: true }, dialect: "sqlite", migrationsDir: dir } }, rootDir: dir } as unknown as ResolvedDBViteConfig
+  for (const mode of [undefined, "status"]) {
+    const source = renderShippedMigrationsModule(config, undefined, mode)
+    const shipped = JSON.parse(source.slice("export default ".length))
+    expect(shipped.databases.main.d1.files[1]).toMatchObject({
+      dataLoss: [{ statement: "DROP TABLE b;" }],
+      name: `${tag}.sql`,
+      ...!mode && { sql: "DROP TABLE b;" },
+      statements: ["DROP TABLE b;"],
+    })
+  }
 })
 
 describe("mayWrite fast path and multi-statement safety", () => {
@@ -214,6 +244,12 @@ describe("PG* env cache invalidation", () => {
 describe("batchD1Files parity with oracle", () => {
   it("matches the linear oracle across mixed create/drop, overlapping, and irreducible chains", () => {
     const scenarios: D1StartFile[][] = [
+      [
+        makeD1File(0, ["CREATE TABLE child(id INTEGER PRIMARY KEY);"]),
+        makeD1File(1, ["ALTER TABLE child ADD COLUMN pid INTEGER REFERENCES parent(id) ON DELETE CASCADE;"]),
+        makeD1File(2, ["CREATE TABLE parent(id INTEGER PRIMARY KEY);"]),
+        makeD1File(3, ["DROP TABLE parent;"]),
+      ],
       [
         makeD1File(0, ["CREATE TABLE a (id integer primary key);"]),
         makeD1File(1, ["CREATE TABLE b (id integer primary key);"]),

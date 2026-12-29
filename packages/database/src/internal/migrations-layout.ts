@@ -42,7 +42,7 @@ export function migrationsFolderSignature(
   for (const entry of entries) {
     if (entry.isDirectory()) {
       const sqlFile = join(migrationsDir, entry.name, "migration.sql")
-      if (existsSync(sqlFile)) appendStat(`d/${entry.name}`, sqlFile)
+      if (/^\d{14}_/.test(entry.name) || existsSync(sqlFile)) appendStat(`d/${entry.name}`, sqlFile)
     }
     else if (entry.isFile() && entry.name.endsWith(".sql")) {
       appendStat(`f/${entry.name}`, join(migrationsDir, entry.name))

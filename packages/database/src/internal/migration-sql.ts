@@ -588,10 +588,17 @@ export function batchD1Files<T extends DataLossMigration>(pending: readonly T[],
     splitStatements: file.statements.flatMap(part => splitSqlStatements(part, "sqlite")),
   }))
   const lossesFrom = (start: number, end: number) => trailingDataLossCount(getPrepared(), start, end, "sqlite")
+  let hasReferences: boolean | undefined
   const starts = pending.map((file, end) => {
     if (file.dataLoss.length === 0) return end
     const losses = checked[end]!.dataLoss.length
     if (lossesFrom(end, end) === losses) return end
+    hasReferences ??= getPrepared().some(migration => migration.splitStatements.some(statement => /\bREFERENCES\b/i.test(statement)))
+    if (hasReferences) {
+      let start = end - 1
+      while (start > 0 && lossesFrom(start, end) !== losses) start--
+      return start
+    }
     let low = 0
     let high = end - 1
     while (low < high) {

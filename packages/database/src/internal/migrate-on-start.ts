@@ -283,12 +283,15 @@ function readDatabaseMigrations(config: ResolvedDBViteConfig, name: string, stat
     : entries.map(({ hash, tag, when }) => ({ hash, name: tag, when }))
   const computedByTag = fullMigrations ? new Map(fullMigrations.map(migration => [migration.name, migration])) : undefined
   const files = mayUseD1 ? recordD1MigrationNames(migrationsDir).map((file) => {
-    const existing = computedByTag?.get(file.tag)
-    const { dataLoss, statements } = existing ?? readPendingMigration(migrationsDir, file.tag, entries, "sqlite", context)
+    const folder = file.source === join(migrationsDir, file.tag, "migration.sql")
+    const sql = (folder ? sqlByTag.get(file.tag) : undefined) ?? readFileSync(file.source, "utf8")
+    const { dataLoss, statements } = folder
+      ? computedByTag?.get(file.tag) ?? readPendingMigration(migrationsDir, file.tag, entries, "sqlite", context)
+      : readPendingMigration(migrationsDir, file.tag, [], "sqlite", { sqlByTag: new Map([[file.tag, sql]]) })
     return {
       dataLoss,
       name: file.name,
-      ...!statusOnly && { sql: sqlByTag.get(file.tag) ?? readFileSync(file.source, "utf8") },
+      ...!statusOnly && { sql },
       statements,
       tag: file.tag,
     }
