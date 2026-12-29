@@ -8,7 +8,7 @@ import { expect, it, vi } from "vitest"
 
 import { createTempDir, writeFiles } from "../test-utils/temp-files.ts"
 import { bundleEsmEntry } from "../src/build/rolldown.ts"
-import { copyRetainedSourceTree } from "../src/build/runtime-package-files.ts"
+import { copyRetainedSourceTree, runBounded } from "../src/build/runtime-package-files.ts"
 import { providerOutputAliasSources, publishProviderSourcesToDeploymentOutputs, rebasePublishedProviderSourceLinks, replaceProviderOutputDir, retainProviderOutputAliases, retainProviderOutputSources, rewriteRetainedProviderSourcePaths } from "../src/build/provider-output-sources.ts"
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -2395,4 +2395,14 @@ it("preserves symlinks, directory permissions, and directory flags in copyRetain
     await chmod(readonlyDir, 0o755).catch(() => undefined)
     await chmod(join(targetDir, "readonly"), 0o755).catch(() => undefined)
   }
+})
+
+it("drains active source writes and skips queued work after a failure", async () => {
+  const completed: number[] = []
+  await expect(runBounded([1, 2, 3], 2, async (item) => {
+    if (item === 1) throw new Error("copy failed")
+    await new Promise<void>(resolve => setImmediate(resolve))
+    completed.push(item)
+  })).rejects.toThrow("copy failed")
+  expect(completed).toEqual([2])
 })

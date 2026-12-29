@@ -219,14 +219,21 @@ export function createDirEnsurer(): (directory: string) => Promise<void> {
 /** Runs async work over `items` with at most `limit` in-flight tasks. */
 export async function runBounded<T>(items: Iterable<T>, limit: number, work: (item: T) => Promise<void>): Promise<void> {
   const iterator = items[Symbol.iterator]()
+  let failure: { error: unknown } | undefined
   const workers = Array.from({ length: limit }, async () => {
-    while (true) {
+    while (!failure) {
       const next = iterator.next()
       if (next.done) return
-      await work(next.value)
+      try {
+        await work(next.value)
+      }
+      catch (error) {
+        failure ??= { error }
+      }
     }
   })
   await Promise.all(workers)
+  if (failure) throw failure.error
 }
 
 async function copyTree(source: string, target: string): Promise<void> {
