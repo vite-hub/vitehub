@@ -2,6 +2,7 @@ import { existsSync } from "node:fs"
 import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join, posix } from "node:path"
 
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { formatDiagnostic } from "nostics"
 
@@ -73,24 +74,81 @@ export async function findNativePackages(serverDir: string): Promise<string[]> {
   const root = join(serverDir, "node_modules")
   if (!existsSync(root)) return []
   const packages = new Set<string>()
-  for (const file of await readdir(root, { recursive: true })) {
-    const entry = packageEntry(file.replaceAll("\\", "/"))
-    if (!entry) continue
-    if (entry.file.endsWith(".node")) packages.add(entry.name)
-    else if (entry.file === "package.json") {
-      const manifest: unknown = JSON.parse(await readFile(join(root, file), "utf8"))
-      if (manifest && typeof manifest === "object" && ("os" in manifest || "cpu" in manifest)) packages.add(entry.name)
-    }
-  }
-  return [...packages].sort()
-}
+  const scanLimit = 32
 
-function packageEntry(path: string): { file: string, name: string } | undefined {
-  const index = path.lastIndexOf("node_modules/")
-  const parts = (index === -1 ? path : path.slice(index + "node_modules/".length)).split("/")
-  const size = parts[0]!.startsWith("@") ? 2 : 1
-  if (parts.length <= size) return
-  return { file: parts.slice(size).join("/"), name: parts.slice(0, size).join("/") }
+  async function scanNodeModules(nmDir: string): Promise<void> {
+    const entries = await readdir(nmDir, { withFileTypes: true }).catch(() => [])
+    const pkgDirs: Array<{ dir: string, name: string }> = []
+    const scopes: Array<{ dir: string, scope: string }> = []
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      if (entry.name.startsWith("@")) scopes.push({ dir: join(nmDir, entry.name), scope: entry.name })
+      else pkgDirs.push({ dir: join(nmDir, entry.name), name: entry.name })
+    }
+    if (scopes.length) {
+      const scopedLists = await mapWithLimit(scopes, scanLimit, async ({ dir, scope }) => {
+        const children = await readdir(dir, { withFileTypes: true }).catch(() => [])
+        return children.filter(child => child.isDirectory()).map(child => ({ dir: join(dir, child.name), name: `${scope}/${child.name}` }))
+      })
+      for (const list of scopedLists) pkgDirs.push(...list)
+    }
+    await mapWithLimit(pkgDirs, scanLimit, async ({ dir, name }) => {
+      if (name === ".pnpm") {
+        const storeEntries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+        await mapWithLimit(storeEntries.filter(entry => entry.isDirectory()), scanLimit, async (entry) => {
+          const nested = join(dir, entry.name, "node_modules")
+          if (existsSync(nested)) await scanNodeModules(nested)
+        })
+        return
+      }
+      const children = await readdir(dir, { withFileTypes: true }).catch(() => [])
+      let hasManifest = false
+      let hasNestedNodeModules = false
+      const subDirs: string[] = []
+      for (const child of children) {
+        if (child.isDirectory()) {
+          if (child.name === "node_modules") hasNestedNodeModules = true
+          else subDirs.push(join(dir, child.name))
+        }
+        else if (child.name === "package.json") hasManifest = true
+        else if (child.name.endsWith(".node")) packages.add(name)
+      }
+      if (hasManifest && !packages.has(name)) {
+        try {
+          const manifest: unknown = JSON.parse(await readFile(join(dir, "package.json"), "utf8"))
+          if (manifest && typeof manifest === "object" && ("os" in manifest || "cpu" in manifest)) packages.add(name)
+        }
+        catch {
+          // Skip unreadable or malformed manifests so one bad dependency does not abort detection.
+        }
+      }
+      const tasks: Array<Promise<void>> = []
+      if (hasNestedNodeModules) tasks.push(scanNodeModules(join(dir, "node_modules")))
+      if (!packages.has(name) && subDirs.length) {
+        tasks.push((async () => {
+          const queue = [...subDirs]
+          while (queue.length && !packages.has(name)) {
+            const subDir = queue.pop()!
+            const subEntries = await readdir(subDir, { withFileTypes: true }).catch(() => [])
+            for (const subEntry of subEntries) {
+              if (subEntry.isDirectory()) {
+                if (subEntry.name === "node_modules") await scanNodeModules(join(subDir, "node_modules"))
+                else queue.push(join(subDir, subEntry.name))
+              }
+              else if (subEntry.name.endsWith(".node")) {
+                packages.add(name)
+                break
+              }
+            }
+          }
+        })())
+      }
+      if (tasks.length) await Promise.all(tasks)
+    })
+  }
+
+  await scanNodeModules(root)
+  return [...packages].sort()
 }
 
 function imageName(name: string): string {
