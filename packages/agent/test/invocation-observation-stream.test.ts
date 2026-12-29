@@ -46,6 +46,18 @@ describe("Invocation observation stream", () => {
     expect(JSON.stringify(entries)).not.toMatch(/alice|hunter2|final-secret/)
   })
 
+  it("redacts a YAML block when a flush splits its key from the colon after an empty authorization field", () => {
+    const entries: TraceEventLogEntry[] = []
+    const stream = createInvocationObservationStream({ emit: entry => entries.push(entry), maxMessageDeltaCharacters: 128, maxMessageDeltaKeys: 8 })
+    stream.append(delta("answer", '"Authorization":\n"password"'))
+    stream.flush()
+    stream.append(delta("answer", ": |\n  sensitive-value"))
+    stream.append(observation("agent.invocation.finish"))
+
+    expect(contentFor(entries, "answer")).toContain("[REDACTED]")
+    expect(JSON.stringify(entries)).not.toContain("sensitive-value")
+  })
+
   it("keeps stream admission stable and reports truncation on the outcome", () => {
     const entries: TraceEventLogEntry[] = []
     const stream = createInvocationObservationStream({ emit: entry => entries.push(entry), maxMessageDeltaCharacters: 128, maxMessageDeltaKeys: 1 })

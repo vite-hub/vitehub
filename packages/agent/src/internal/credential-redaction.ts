@@ -359,7 +359,7 @@ function* authorizationValues(value: string) {
       const afterColon = match.index + match[0].indexOf(":") + 1
       const continuation = value.slice(afterColon).trimStart()
       if (/^(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[\w.-]+)[\t ]*:/.test(continuation)) continue
-      if (!match[1] && !match[2]) continue
+      if (!continuation) continue
     }
     const state: AuthorizationState = { escaped: false, ...(/^(?:set-)?cookie/i.test(match[0]) ? { cookie: true } : {}), ...(match[1] ? { outerQuote: match[1] } : {}) }
     const length = consumeAuthorization(value, state, start)
@@ -678,5 +678,6 @@ export function credentialTextLineContext(value: string): string {
   if (block) return block.header + (/^ *$/.test(lastLine) ? lastLine : `${/^ */.exec(lastLine)![0]}x `)
   const authorizationHeader = linePrefixAt("", value, value.length) === "Authorization: "
   if (/[{,[]\s*$/.test(lastLine)) return lastLine.trimEnd().slice(-1) + " "
+  if (authorizationHeader && /^[\t ]*$/.test(lastLine)) return "Authorization:\n" + lastLine
   return authorizationHeader ? "Authorization: " : /^(?:[\t "']*| *- +)$/.test(lastLine) ? lastLine : "x "
 }

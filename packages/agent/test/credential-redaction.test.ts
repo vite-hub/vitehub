@@ -38,10 +38,13 @@ describe("structured credential redaction", () => {
     for (const key of ["password", '"password"']) {
       expect(redactCredentialText(`"Authorization":\n${key}: |\n  sensitive-value`)).not.toContain("sensitive-value")
     }
+    for (const token of ["ghp_sensitive", "Custom-Auth sensitive-value"]) {
+      expect(redactCredentialText(`Authorization:\n ${token}`)).toBe("Authorization:\n [REDACTED]")
+    }
     const prefix = "Proxy-Authorization\r\n :\n "
     expect(redactCredentialText(prefix + 'basic "secret words"')).toBe(prefix + 'basic "[REDACTED]"')
     expect(pendingCredentialQuote(prefix + 'basic "secret')).toBe('"')
-    expect(credentialTextLineContext(prefix)).toBe("Authorization: ")
+    expect(credentialTextLineContext(prefix)).toBe("Authorization:\n ")
   })
 
   it("preserves quoted basic prose and uses preceding authorization context", () => {
