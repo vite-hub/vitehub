@@ -205,6 +205,8 @@ The default store prunes the `connections` namespace of `vitehub_env_activity` o
 
 About 1 in `min(ceil(maxRecords / 100), 125)` completions checks the count independently of the age check. The count can exceed `maxRecords` between checks or while a backlog clears. A `maxRecords` of 100 or fewer applies on every completion. A failed prune logs a warning and does not fail the request. Pass `activityRetention` to `createDatabaseConnectionStore()` to change the limits, or `false` to keep all activity.
 
+The same limits apply separately to finished approvals per owner, measured from creation. Creating a request, listing approvals or counting pending requests clears old decisions and expired MCP tool requests. With `activityRetention: false` the store keeps finished decisions but still clears expired tool requests. Pending decisions without a deadline and active executions stay in the store.
+
 A custom Connections store must supply the token revision as the second `bridge.use()` callback argument. Revocation uses that revision to replace the token with a revoked marker even when the provider cannot confirm revocation. A missing provider endpoint still reports an error after local disconnection. The default Env Bridge supplies it. Connections has no standing administrator access to its bridge. For each call, Env gives it a context for one Connection token and one permission.
 
 ## Vite integration

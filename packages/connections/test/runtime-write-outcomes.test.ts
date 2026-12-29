@@ -1,7 +1,7 @@
 import { expect, it } from "vitest"
 
 import { defineConnection } from "../src/definition.ts"
-import { connect, createTestRuntime, mailConnection, testProvider } from "./helpers.ts"
+import { approvalIdOf, connect, createTestRuntime, mailConnection, testProvider } from "./helpers.ts"
 import { MAIL_MODIFY_URL, runtimeWith } from "./support/runtime.ts"
 
 const mcp = "https://mail.example.com/mcp"
@@ -11,6 +11,38 @@ const definition = defineConnection<object>({
   scopes: [],
 })
 const write = { body: JSON.stringify({ jsonrpc: "2.0", method: "tools/call", id: 1, params: { name: "save", arguments: {} } }), method: "POST" }
+
+it("expires only tool calls at the configured MCP endpoint after 15 minutes (#8440)", async () => {
+  const test = createTestRuntime(defineConnection<object>({
+    access: { server: { approve: true, write: ["fetch"] } },
+    provider: { ...testProvider(), mcp },
+    scopes: [],
+  }))
+  await connect(test)
+  const client = test.runtime.client("mail", {})
+  const calls = test.provider.calls.length
+  const request = (url: string) => client.fetch(url, write).catch(approvalIdOf)
+  const id = String(await request(mcp))
+  const original = await test.store.approvals.get(id)
+  const legacy = { ...original!, id: "legacy" }
+  if (legacy.input && typeof legacy.input === "object") Reflect.deleteProperty(legacy.input, "tool")
+  await test.store.approvals.create(legacy)
+  await test.store.approvals.create({ ...legacy, id: "untouched" })
+  await request(mcp)
+  await request("https://mail.example.com/other")
+  test.now.value += 15 * 60_000 - 1
+  expect(await test.runtime.pendingCounts()).toEqual({ mail: 5 })
+  test.now.value++
+  await expect(test.runtime.approve({ actor: "user:owner", id })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_APPROVAL" })
+  await expect(test.runtime.approve({ actor: "user:owner", id: legacy.id })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_APPROVAL" })
+  expect(await test.store.approvals.get(legacy.id)).toBeUndefined()
+  expect(test.provider.calls).toHaveLength(calls)
+  expect(await test.runtime.pendingCounts()).toEqual({ mail: 1 })
+  expect((await test.runtime.approvals({ status: "pending" })).approvals).toHaveLength(1)
+  await test.store.approvals.create({ ...legacy, id: "on-create" })
+  await request(mcp)
+  expect(await test.store.approvals.get("on-create")).toBeUndefined()
+})
 
 async function setup(respond: () => Response) {
   const test = createTestRuntime(definition)

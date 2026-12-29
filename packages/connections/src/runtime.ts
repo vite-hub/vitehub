@@ -14,7 +14,7 @@ import { registerChatGPTCredentialUse } from "./internal/agent-credential.ts"
 import type { UseChatGPTCredential } from "./internal/agent-credential.ts"
 import { createRequestScheduler } from "./requests.ts"
 import { providerAccount } from "./account.ts"
-import { createConnectionTransport, isMcpEndpoint, isMcpRead } from "./transport.ts"
+import { createConnectionTransport, isMcpEndpoint, isMcpRead, legacyToolMatcher, mcpToolName } from "./transport.ts"
 import type { StartProviderAttempt } from "./transport.ts"
 import { isApiKeyProvider } from "./api-key.ts"
 import { isBlueskyProvider } from "./bluesky.ts"
@@ -49,7 +49,7 @@ import {
   verifyMutationRevision,
 } from "./internal/runtime-helpers.ts"
 import type { ConnectionModule, OAuthClient, StoredToken } from "./internal/runtime-helpers.ts"
-import { CONNECTION_NAME_MAX_LENGTH, isConnectionReadMethod } from "./types.ts"
+import { CONNECTION_NAME_MAX_LENGTH, isConnectionReadMethod, TOOL_APPROVAL_TTL_MS } from "./types.ts"
 import { approvalTool, callerActor, callerInheritedActors, checkToolDeadline, decide, decisionActor, envActor, mcpAccess } from "./policy.ts"
 import { connectionActions, prepareConnectionMethod } from "./catalog.ts"
 import { checkResponse, dispatch } from "./internal/provider-request.ts"
@@ -901,7 +901,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         traceId: context.options.traceId,
         invocationId: context.options.invocationId,
       }
-      await (await getStore()).approvals.create(approval)
+      await (await getStore()).approvals.create(approval, legacyTool)
       throw connectionsErrorDiagnostics.CONNECTIONS_APPROVAL_REQUIRED({ action: providerRequest.action, approval: approval.id, connection: context.name })
     }
     if (isMcpEndpoint(context.definition.provider.mcp, providerRequest.url) && isMcpRead(providerRequest.method, providerRequest.body)) {
@@ -1458,14 +1458,16 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     )))
   }
 
+  const legacyTool = legacyToolMatcher(definition)
+
   async function pendingCounts(): Promise<Record<string, number>> {
     const names = await connectionNames()
     const counts: Record<string, number> = Object.create(null)
     if (!names.length) return counts
-    const stored = await (await getStore()).approvals.pendingCounts(names)
-    for (const name of names) {
-      counts[name] = Object.hasOwn(stored, name) ? stored[name]! : 0
-    }
+    const { approvals } = await getStore()
+    await approvals.recover(isoNow(), legacyTool)
+    const stored = await approvals.pendingCounts(names)
+    for (const name of names) counts[name] = Object.hasOwn(stored, name) ? stored[name]! : 0
     return counts
   }
 
@@ -1477,22 +1479,24 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
 
   async function approvals(input: { before?: string, name?: string, status?: ConnectionApprovalStatus } = {}): Promise<ConnectionApprovalPage> {
     const connections = await getStore()
-    await connections.approvals.recover(isoNow())
+    await connections.approvals.recover(isoNow(), legacyTool)
     return await connections.approvals.list(input)
   }
 
   async function approve(input: { actor: string, id: string }): Promise<{ approval: ConnectionApproval, result?: unknown }> {
     const decidedBy = decisionActor(input.actor)
     const connections = await getStore()
-    await connections.approvals.recover(isoNow())
     const decidedAt = isoNow()
-    const executionExpiresAt = isoNow(APPROVAL_EXECUTION_TTL_MS)
     const approval = await connections.approvals.transition(input.id, "pending", "approved", {
       decidedAt,
       decidedBy,
-      executionExpiresAt,
+      executionExpiresAt: isoNow(APPROVAL_EXECUTION_TTL_MS),
+      legacyTool,
     })
-    if (!approval) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ approval: input.id, problem: "not-pending" })
+    if (!approval) {
+      await connections.approvals.recover(decidedAt, legacyTool)
+      throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ approval: input.id, problem: "not-pending" })
+    }
     const leaseAbort = new AbortController()
     const signal = AbortSignal.any([AbortSignal.timeout(APPROVAL_EXECUTION_TTL_MS), leaseAbort.signal])
     const heartbeat = setInterval(() => {
@@ -1523,6 +1527,9 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       }
       let result: unknown
       if (stored.kind === "fetch") {
+        if (Date.parse(decidedAt) >= approval.createdAt.getTime() + TOOL_APPROVAL_TTL_MS && isMcpEndpoint(loaded.provider.mcp, stored.url) && mcpToolName(stored.method, stored.body) !== undefined) {
+          throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "tool" })
+        }
         const { body, headers, method, redirect } = stored
         const response = await callFetch(context, stored.url, { body, headers, method, redirect, signal })
         result = stored.tool ? context.approvedTool?.result : response && { status: response.status }
