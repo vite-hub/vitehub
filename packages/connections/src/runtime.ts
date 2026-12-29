@@ -1312,7 +1312,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           catch {
             // Unparseable stored token still allows deleting the local connection record.
           }
-          if (token) {
+          if (owner && token) {
             if (token.client) await connections.removal?.retain(input.name, token.client.key)
             try {
               await revokeProvider(token)
