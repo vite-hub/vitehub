@@ -27,7 +27,7 @@ export default defineWebhook({
 })
 ```
 
-| Time | Comment | Delivery |
+| Time | Send | Delivery |
 | --- | --- | --- |
 | 10:01 | First | Due at 10:31 |
 | 10:30 | Tenth | Due at 11:00 |
@@ -48,7 +48,7 @@ onComment: async ({ thread, message }) => {
 | --- | --- | --- |
 | 1 | `500` | `pending` |
 | 2 | `200` | `sent` |
-| 4, all failed | `500` | `dead` |
+| 4, the last | `500` | `dead` |
 ::
 
 ## Use it when

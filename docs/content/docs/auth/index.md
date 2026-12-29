@@ -51,7 +51,7 @@ export default defineEventHandler(
 
 ### [Guard a whole path](/docs/auth/server-api#authorize-access-routes)
 
-The rule covers every route below the path, also the ones you add later.
+The rule covers every route below the path, including ones you add later.
 
 ```ts [server/auth.ts] {3} fragment
 access: {

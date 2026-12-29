@@ -48,7 +48,7 @@ const status = computed(() => {
       </label>
     </div>
     <p class="vh-search-status" aria-live="polite">{{ status }}</p>
-    <ol v-if="matches.length">
+    <ol v-if="matches.length" role="list">
       <li v-for="post in matches" :key="post.key" :class="{ 'is-out': !post.returned }">
         <span class="vh-search-title"><template v-for="(part, index) in post.title" :key="index"><mark v-if="part.match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
         <span v-if="!post.returned" class="vh-search-out">Draft, not returned</span>

@@ -28,7 +28,7 @@ export default defineChannel({
 | `POST /_vitehub/channels/slack` | Result |
 | --- | --- |
 | A new event | Stored, and the Agent starts |
-| The same event again | `"duplicate": true`, and nothing runs |
+| The same event again | `200`, and nothing runs |
 
 ### [Let an Agent answer](/docs/channels/agent-channels#add-a-channel)
 

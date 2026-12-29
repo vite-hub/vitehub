@@ -17,7 +17,7 @@ icon: i-vitehub-analytics
 ::how-it-works
 ### [Turn on page views](/docs/analytics/client#automatic-page-views)
 
-The browser gets no cookie and no provider key.
+A new path sends a page view. The browser gets no cookie.
 
 ```ts [nuxt.config.ts] {3} fragment
 export default defineNuxtConfig({
@@ -52,7 +52,7 @@ export default defineEventHandler(async (event) => {
 
 ### [Count who finished](/docs/analytics/server-api#analyticsfunnel)
 
-A visitor counts after all steps, in order, on one UTC day.
+Each step counts visitors who did the earlier steps in order, on one UTC day.
 
 ```ts [server/api/analytics/funnel.get.ts] {2} fragment
 const [error, steps] = await analytics.funnel({
@@ -82,11 +82,11 @@ const [error, steps] = await analytics.funnel({
 ::support-matrix{rows="analytics"}
 ::
 
-Events live in your app's [Database](/docs/database) or [KV](/docs/kv), or go to Cloudflare, Plausible, PostHog, or Umami. Read [Analytics hosts](/docs/analytics/hosts) to compare drivers and host headers.
+Events live in your app's [Database](/docs/database) or [KV](/docs/kv), or go to Cloudflare, Plausible, PostHog, or Umami. Compare drivers in [Analytics hosts](/docs/analytics/hosts).
 
 ## Limits
 
-- Event names allow 1 to 100 characters, with up to 30 flat properties of at most 1,000 characters each.
+- Event names allow 1 to 100 characters, with up to 30 flat properties of up to 1,000 characters.
 - The browser route accepts bodies up to 16 KiB and 120 events per minute per address.
 - Queries return up to 1,000 groups or time steps. KV also has [read limits](/docs/analytics/configure#kv).
 

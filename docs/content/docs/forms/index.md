@@ -17,7 +17,7 @@ icon: i-lucide-inbox
 ::how-it-works
 ### [Check each message](/docs/forms/protect#the-checks-in-order)
 
-The browser and the server can use the same schema.
+The browser and the server can share this schema. A hidden field catches bots.
 
 ```ts [shared/schemas.ts] {2} fragment
 export const ContactSchema = v.object({

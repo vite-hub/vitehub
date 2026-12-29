@@ -22,7 +22,7 @@ install: >-
 ::how-it-works
 ### [Write text, not keys](/docs/i18n/configure#write-messages)
 
-The build finds each text. Numbered tags replace your markup, so translators cannot break a link.
+The build finds each message. Numbered tags replace your markup, so translators cannot break a link.
 
 ```vue [src/App.vue] {2} fragment
 <h1>{{ t`Deploy your agent` }}</h1>
@@ -63,7 +63,7 @@ export default defineEventHandler((event) => {
 })
 ```
 
-| `locale` cookie | `Accept-Language` | `locale` | `items` |
+| `locale` cookie | `Accept-Language` | `locale` | `items`, with `?count=2` |
 | --- | --- | --- | --- |
 | None | `es-MX` | `es` | `2 artículos` |
 | `en` | `es` | `en` | `2 items` |

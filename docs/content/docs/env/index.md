@@ -19,12 +19,14 @@ icon: i-lucide-key-round
 
 Say who can read the value, where it comes from, and its type.
 
-```ts [vite.config.ts] {5} fragment
+```ts [vite.config.ts] {6} fragment
 public: {
   appName: env({ default: 'Acme' }),
 },
 server: {
-  github: { token: env({ secret: true, source: env.source('GITHUB_TOKEN') }) },
+  github: {
+    token: env({ secret: true, source: env.source('GITHUB_TOKEN') }),
+  },
   dryRun: env.boolean({ default: true }),
 },
 ```
@@ -53,7 +55,7 @@ const token = github.token.unseal()
 
 ### [Stop a wrong value](/docs/env/configure#typed-values)
 
-Env parses the text of the host. It rejects a value of the wrong type.
+Env parses the text value from the host and rejects a wrong type.
 
 ```ts [server/api/publish.post.ts] {1} fragment
 const { dryRun } = useServerEnv()

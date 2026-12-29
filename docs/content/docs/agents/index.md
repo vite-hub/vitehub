@@ -35,7 +35,7 @@ channels: {
 | --- | --- |
 | Pull request #48 opened | `review` starts |
 
-### [Choose what does the work](/docs/agents/agent-drivers)
+### [Choose what does the work](/docs/agents/agent-drivers#codex)
 
 The Driver works on the files of the Workspace.
 

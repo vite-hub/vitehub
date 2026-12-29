@@ -312,6 +312,13 @@ describe("landing template v2", () => {
     expect(await landingContract(code)).toEqual([]);
   });
 
+  it("groups each step into its words, its code, and its record", async () => {
+    const { nodes } = await parseMarkdown(v2Fixture, parser);
+    const steps = nodes.find((node) => Array.isArray(node) && node[0] === "how-it-works")!.slice(2);
+    const shape = steps.map((step) => (step as unknown[][]).slice(2).map((part) => (part as unknown[][]).slice(2).map(([tag]) => tag)));
+    expect(shape).toEqual([[["h3", "p"], ["pre"], ["table"]], [["h3", "p"], ["pre"], ["pre"]]]);
+  });
+
   it("names each step that breaks the How it works shape", async () => {
     expect(await landingContract(v2Fixture.replace("::how-it-works", "::steps"))).toEqual(["the page has ## How it works with ::how-it-works"]);
     expect(await landingContract(v2Fixture.replace(" {1} fragment", " fragment"))).toEqual(['the code of "Save the value" has a file path and its marked lines']);

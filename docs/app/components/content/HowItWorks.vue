@@ -1,5 +1,5 @@
 <template>
-  <ol class="vh-how">
+  <ol class="vh-how" role="list">
     <slot />
   </ol>
 </template>

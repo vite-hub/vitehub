@@ -184,12 +184,31 @@ describe("landing demos", () => {
     expect(reminder.lines.length).toBeGreaterThan(0);
   });
 
+  const pathsOutsideDemo: Record<string, string[]> = {
+    analytics: ["server/api/analytics/funnel.get.ts"],
+    channels: ["server/api/build-finished.post.ts"],
+    content: ["server/content.ts"],
+    device: ["src/session.ts"],
+    gateways: ["receipt.ts"],
+    logs: ["app/utils/save-order.ts"],
+    mcp: ["server/mcp/tools/share_drop.ts"],
+    quotas: ["server/api/publish.post.ts"],
+    "rate-limit": ["server/api/og.get.ts", "server/api/tutor.post.ts"],
+    schedule: ["server/api/reminders.post.ts"],
+    search: ["server/api/posts.post.ts"],
+    "web-push": ["src/notifications.ts"],
+  };
+
   it.each(keys)("%s: the steps show lines of the demo files, in their order", (key) => {
-    const spec = landingDemos[key];
+    const panes = demoPanes(demoTabs(landingDemos[key]).tabs);
     const steps = pageOf(key).match(/^::how-it-works\n([\s\S]*?)^::$/m)?.[1] ?? "";
-    for (const [, path, code] of steps.matchAll(/^```\w+ \[([^\]]+)\][^\n]*\n([\s\S]*?)\n```$/gm)) {
-      const file = spec.files.find((item) => item.path === path)?.code.split("\n").map((line) => line.trim());
-      if (!file) continue;
+    const outside: string[] = [];
+    for (const [, path, code] of steps.matchAll(/^```(?!(?:ba)?sh\b)\w+ \[([^\]]+)\][^\n]*\n([\s\S]*?)\n```$/gm)) {
+      const file = panes.find((pane) => pane.path === path)?.code.split("\n").map((line) => line.trim());
+      if (!file) {
+        outside.push(path!);
+        continue;
+      }
       let from = 0;
       for (const line of code!.split("\n").map((item) => item.trim())) {
         const at = file.indexOf(line, from);
@@ -197,6 +216,7 @@ describe("landing demos", () => {
         from = at + 1;
       }
     }
+    expect(outside).toEqual(pathsOutsideDemo[key] ?? []);
   });
 
   it.each(keys)("%s: lights only lines of the page's code", (key) => {

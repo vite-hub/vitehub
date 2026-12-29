@@ -68,6 +68,7 @@ export default defineQueue<{ email: string }>({
 
 ## Limits
 
+- A job can run more than once, so make each handler safe to repeat.
 - Cloudflare: 128 KB JSON payload, `'24h'` max `delay`, 100 jobs or 256 KB per batch.
 - Vercel: 100 MB JSON payload, `'7d'` max `delay`, 100 jobs per batch.
 - Netlify: `'365d'` max `delay`, 26-second attempt limit, no `idempotencyKey`.

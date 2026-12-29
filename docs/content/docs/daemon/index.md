@@ -33,7 +33,7 @@ for await (const _ of setInterval(2000, undefined, { signal })) {
 
 ### [Continue on another server](/docs/daemon/hosts#run-several-servers)
 
-Servers that share a Default Database run one copy of the Daemon.
+Servers with one shared Database run one copy. A crash skips `onStop()`.
 
 ```ts [server/daemons/stream-reader.ts] {2} fragment
 let cursor = (await state.get())?.cursor ?? 0
@@ -63,6 +63,7 @@ onStop(() => console.log(`${name} stopped at ${cursor}`))
 
 ## Limits
 
+- The demo uses a local SQLite file, for one server. For several servers, set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` to one remote Database.
 - State holds up to 64 KB (65536 bytes). Default `shutdownTimeout` is 25 seconds; set Docker `stop_grace_period` to 30 seconds.
 - Heartbeats write every 10 seconds. After 30 seconds without one, status reports `stopped`; this does not stop the Daemon or release its Lease.
 - Cloudflare Durable Objects stop on deploy without `onStop()`. Vercel uses one container per Daemon, production only (8 GB max; Hobby: 5 CPU hours, 420 GB-hours monthly). Netlify and Deno fail builds.

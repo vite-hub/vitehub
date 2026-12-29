@@ -51,6 +51,7 @@ const selectedTab = computed({
 });
 const openPane = computed(() => panes.find((pane) => paneOn(pane)));
 const openPath = computed(() => openPane.value?.path ?? "");
+const copied = computed(() => openPane.value?.code.split("\n").filter((_, index) => removedLine.value !== `${openPane.value!.tab}:${index}`).join("\n") ?? "");
 const paneOn = (pane: DemoPane) => pane.tab === openTab.value && (!pane.framework || pane.framework === frameworkKey.value);
 
 const rowTone = (row: ResultRow) => (row.verdict === "allow" ? "ok" : row.verdict === "deny" ? "err" : row.tone);
@@ -128,7 +129,7 @@ const hosts = demoHosts(name, spec);
     <div class="vh-demo-frame">
       <div class="vh-demo-head">
         <TabList v-model="selectedTab" :items="tabItems" class="vh-demo-tabs font-mono" aria-label="Example files" />
-        <CopyButton v-if="openPane" :key="openPane.id" :value="openPane.code" size="xs" :aria-label="`Copy ${openPath}`" />
+        <CopyButton v-if="openPane" :key="openPane.id" :value="copied" size="xs" :aria-label="`Copy ${openPath}`" />
       </div>
       <div class="vh-demo-sub">
         <span class="vh-demo-path">{{ openPath }}</span>

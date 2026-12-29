@@ -70,6 +70,7 @@ return note
 
 ## Limits
 
+- Wrangler applies D1 binding migrations without the data-loss check of `vitehub database migrate`.
 - Cloudflare D1: 100 bound parameters per query, 100,000-byte SQL statements, and 2,000,000-byte bound values or rows.
 - PGlite runs only in dev and tests. Production builds reject `driver: 'pglite'` with `DATABASE_PGLITE_IN_BUILD`.
 - `useDatabase()` returns a Drizzle client, so query failures reject instead of returning `[error, data]`.

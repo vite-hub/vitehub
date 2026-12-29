@@ -19,7 +19,7 @@ The install command selects Resend. For Cloudflare Email, run `vitehub add email
 ::how-it-works
 ### [Write the template](/docs/email/server-api#send-a-template)
 
-A missing value does not compile.
+TypeScript reports a value that the template needs and your call leaves out.
 
 ```md [server/emails/welcome.md] {2} fragment
 ---
@@ -53,7 +53,7 @@ return sent
 | --- | --- |
 | `vite dev` | `{ "id": "outbox-1", "driver": "outbox" }` |
 | Production, with Resend | `{ "id": "<message-id>", "driver": "resend" }` |
-| Resend, sender domain not verified | `EMAIL_INVALID_MESSAGE` |
+| Resend, sender domain not verified | `EMAIL_AUTHENTICATION` |
 ::
 
 ## Use it when

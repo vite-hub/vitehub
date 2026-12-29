@@ -46,7 +46,7 @@ export default defineRealtime({
 | When | `welcome.md` in `docs` |
 | --- | --- |
 | Typing stops | Saves after 2 seconds |
-| Typing goes on | Saves at most every 10 seconds |
+| Typing goes on | Saves every 10 seconds |
 | The last tab closes | Saves at once |
 | A save fails | Keeps the edits and tries again |
 

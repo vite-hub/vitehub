@@ -32,7 +32,7 @@ const { data: projects, status, storedAt } = useStoredFetch<Project[]>(
 | --- | --- | --- |
 | Pending | 3 projects | 3 projects |
 | `200` | 4 projects | 4 projects |
-| `500` | 4 projects | 4 projects |
+| `500`, next visit | 4 projects | 4 projects |
 
 ### [Name the account](/docs/device/browser-api#setdeviceaccount)
 

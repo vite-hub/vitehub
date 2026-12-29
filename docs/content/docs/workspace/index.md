@@ -16,17 +16,14 @@ icon: i-lucide-folder-git-2
 ## How it works
 
 ::how-it-works
-### [Set the rules](/docs/workspace/configure#workspace-definition-options)
+### [Mount the docs](/docs/workspace/configure#workspace-definition-options)
 
-The Source fills `docs/`. The rule stops writes there, not reads.
+The Source fills `docs/` and makes it read-only. You can write to other paths.
 
-```ts [server/workspaces/docs.ts] {6} fragment
+```ts [server/workspaces/docs.ts] {3} fragment
 export default defineWorkspace({
   sources: {
     docs: glob({ cwd: 'docs', include: '**/*.md' }),
-  },
-  rules: {
-    'docs/**': { write: false },
   },
 })
 ```

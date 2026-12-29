@@ -34,7 +34,7 @@ button.addEventListener('click', async () => {
 
 ### [Send to a user](/docs/web-push/server-api#read-the-report)
 
-One call reaches each device of Ada. ViteHub deletes the devices that are gone.
+One call reaches all of Ada's devices. ViteHub deletes the devices that are gone.
 
 ```ts [server/api/builds.post.ts] {1} fragment
 const [error, report] = await webPush.send({ to: { user: 'ada' }, title: 'Build finished' }, { event })

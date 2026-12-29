@@ -48,9 +48,10 @@ return {
 }
 ```
 
-```json
-{ "exitCode": 0, "output": "README.md:1:# ViteHub auth\n" }
-```
+| Search | `error` | `exitCode` | `output` |
+| --- | --- | --- | --- |
+| Finds a match | `null` | `0` | `README.md:1:# ViteHub auth` |
+| Finds nothing | `null` | `1` | Empty |
 ::
 
 ## Use it when
