@@ -145,7 +145,9 @@ The `state` cookie is missing or wrong. Start again.
 
 ### CONNECTIONS_UNAVAILABLE
 
-Another request changes the token. Retry soon.
+If another request changes the token, retry soon.
+
+Each actor can have about 500 requests waiting for approval per Connection. Concurrent requests can exceed this limit slightly. At the limit, ask a manager to approve or deny pending requests before retrying.
 
 ### CONNECTIONS_UNKNOWN_ACTION
 

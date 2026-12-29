@@ -108,8 +108,12 @@ const codes = {
     fix: "Check the provider status and the account permissions, and use provider endpoint URLs that do not redirect. Then try again.",
   },
   CONNECTIONS_UNAVAILABLE: {
-    why: ({ connection }: { connection: string }): string => `Connection "${connection}" has a token mutation in progress. Try again.`,
-    fix: "Try the call again after a short wait. Another request refreshes the token now.",
+    why: ({ connection, approvalLimit }: { connection: string, approvalLimit?: number }): string => approvalLimit
+      ? `This actor already has at least ${approvalLimit} requests waiting for approval on Connection "${connection}".`
+      : `Connection "${connection}" has a token mutation in progress. Try again.`,
+    fix: ({ approvalLimit }: { approvalLimit?: number }): string => approvalLimit
+      ? "Ask a manager to approve or deny pending requests for this actor before trying again."
+      : "Try the call again after a short wait. Another request refreshes the token now.",
   },
 
   // Approval errors.

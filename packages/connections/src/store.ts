@@ -167,6 +167,7 @@ function stringArray(value: string): string[] {
   return result.output
 }
 
+const pendingApprovalLimit = 500
 const activityPruneBatchLimit = 500
 const eventsPerProviderCall = 2
 const maxRecordsSampleIntervalCap = Math.floor(activityPruneBatchLimit / 2 / eventsPerProviderCall)
@@ -879,6 +880,11 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         await initialize()
         const createdAt = approval.createdAt.toISOString()
         await pruneLegacy(createdAt, legacyTool)
+        // Concurrent requests can pass this soft limit together. Ignore rows the batch will prune.
+        if (approval.status === "pending") {
+          const rows = await db.all(sql`SELECT 1 FROM ${approvalTable} WHERE ${scope}status = 'pending' AND name = ${approval.name} AND actor = ${approval.actor} AND (execution_expires_at IS NULL OR execution_expires_at > ${createdAt}) LIMIT 1 OFFSET ${pendingApprovalLimit - 1}`)
+          if (rows.length) throw connectionsErrorDiagnostics.CONNECTIONS_UNAVAILABLE({ connection: approval.name, approvalLimit: pendingApprovalLimit })
+        }
         const expiresAt = isRecord(approval.input) && approval.input.kind === "fetch" && typeof approval.input.tool === "string"
           ? new Date(approval.createdAt.getTime() + TOOL_APPROVAL_TTL_MS).toISOString()
           : legacyTool && approval.action === "fetch" && approval.status === "pending" ? noPendingDeadline : null

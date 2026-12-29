@@ -125,6 +125,21 @@ it.each(["pending", "executed"] as const)("paginates %s approvals without skippi
   if (status === "pending") expect(await store.approvals.pendingCounts(["mail", "calendar"])).toEqual({ mail: 205, calendar: 1 })
 })
 
+it("limits pending approvals per actor and Connection until a manager decides", async () => {
+  const { store } = openSqliteStore()
+  for (let index = 0; index < 500; index++) {
+    await store.approvals.create(pendingApproval({ id: `pending-${index}` }))
+  }
+  const next = pendingApproval({ id: "next" })
+  await expect(store.approvals.create(next)).rejects.toMatchObject({ code: "CONNECTIONS_UNAVAILABLE", message: expect.stringContaining("500") })
+  expect(await store.approvals.get(next.id)).toBeUndefined()
+  await store.approvals.create(pendingApproval({ id: "other-actor", actor: "agent:other" }))
+  await store.approvals.create(pendingApproval({ id: "other-connection", name: "calendar" }))
+  await store.approvals.transition("pending-0", "pending", "denied")
+  await store.approvals.create(next)
+  expect(await store.approvals.get(next.id)).toMatchObject({ status: "pending" })
+})
+
 it("removes expired tool requests while keeping pending decisions and running calls", async () => {
   const { store, client } = openSqliteStore({ activityRetention: false })
   await store.approvals.create(pendingApproval({ action: "fetch", input: { kind: "fetch", tool: "save" } }))
