@@ -1,5 +1,6 @@
 import { computed, defineComponent, h, onBeforeUnmount, type PropType, watch } from "vue";
 import { FileTree, useFileTree } from "../components/file-tree.ts";
+import { samePaths } from "../internal/pierre-file-tree-core.ts";
 import { fileTreeIcons } from "./file-icons.ts";
 
 const treeCSS = `
@@ -50,8 +51,7 @@ export const WorkspaceFileTree = defineComponent({
     });
     watch(() => edited.value.join("\n"), () => model.setGitStatus(gitStatus(edited.value)));
     watch(() => [...props.paths], (paths, previous) => {
-      if (paths.length === previous.length && paths.every((path, index) => path === previous[index])) return;
-      model.resetPaths(paths);
+      if (!samePaths(paths, previous)) model.resetPaths(paths);
     });
     watch(() => props.selected, (path) => {
       if (path && model.getSelectedPaths().at(-1) !== path) model.getItem(path)?.select();
