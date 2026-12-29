@@ -302,14 +302,18 @@ it.each(["unconnected", "previous-revision"])("recovers an expired disconnect wi
 })
 
 it.each([false, true])("checks atomic removal before disconnecting (batch present: %s)", async (batch) => {
-  const { db } = openSqliteStore()
+  const { db, store: setup } = openSqliteStore()
+  const test = await connectMail(undefined, {}, setup)
   const store = createDatabaseConnectionStore({
     db: { all: async query => await db.all(query), run: query => db.run(query), ...(batch ? { batch: db.batch.bind(db) } : {}) },
     encryptionKeys: [TEST_KEY],
   })
-  const { runtime, provider } = await connectMail(undefined, {}, store)
+  const { provider } = test
+  const runtime = runtimeWith(test, { store })
   const token = await store.secrets.read("connection/mail")
   const state = await store.state.get("mail")
+  expect(token).toBeDefined()
+  expect(state).toMatchObject({ status: "connected" })
   const before = provider.calls.length
   await expect(runtime.forget({ actor: "user:owner", name: "mail" })).rejects.toMatchObject({ code: "CONNECTIONS_NOT_CONFIGURED" })
   expect(provider.calls).toHaveLength(before)
