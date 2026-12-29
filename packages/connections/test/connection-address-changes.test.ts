@@ -146,6 +146,19 @@ it("starts a new Console sign-in after the address changes", async () => {
   expect(new URL((await moved.authorize(input)).url).origin).toBe("https://login.example.net")
 })
 
+it("replaces a pending Console sign-in when the declared client changes", async () => {
+  const test = await connectMail()
+  const input = { actor, name: "mail", redirectUri, via: "console" } as const
+  const first = await test.runtime.authorize(input)
+  const changed = open(test, { clientId: () => "another-client" })
+  expect(await changed.pendingSignIn(input)).toBeUndefined()
+  const { state, url } = await changed.authorize(input)
+  expect(state).not.toBe(first.state)
+  expect(new URL(url).searchParams.get("client_id")).toBe("another-client")
+  test.provider.tokenResponses.push({ body: { access_token: "next-access", expires_in: 3600, id_token: "account-1", token_type: "Bearer" } })
+  await expect(changed.complete({ actor, code: "code-2", state })).resolves.toMatchObject({ status: "connected" })
+})
+
 it("finishes a sign-in when only the order of the APIs changed", async () => {
   const test = await connectMail()
   const { apis } = testProvider()

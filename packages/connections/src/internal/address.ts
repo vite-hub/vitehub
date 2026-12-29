@@ -14,7 +14,7 @@ import { connectionOrigins, isMcpEndpoint } from "../transport.ts"
 import { requireBlueskyBinding } from "./bluesky-session.ts"
 import { codeChallenge, randomToken } from "./oauth-crypto.ts"
 import { normalizedIssuer, withoutTrailingSlash } from "./oauth-discovery.ts"
-import { isDiscovered, toStoredToken } from "./runtime-helpers.ts"
+import { isDiscovered, resolveValue, toStoredToken } from "./runtime-helpers.ts"
 
 import type { ConnectionDefinition, ConnectionTokenResponse } from "../types.ts"
 import type { ConnectionAddress, OAuthClient, StoredToken } from "./runtime-helpers.ts"
@@ -125,6 +125,13 @@ export async function startedAt(definition: ConnectionDefinition, verifier: stri
   const [, started, , implicitPath] = verifier.split(".")
   if (implicitPath && oauthProvider(definition)?.issuer) return false
   return !started || started === await fingerprint(definition)
+}
+
+export async function matchesPendingClient(definition: ConnectionDefinition, url: string, registeredId?: string) {
+  const provider = oauthProvider(definition)
+  if (!provider) return isChatGPTProvider(definition.provider)
+  const declared = await resolveValue(provider.clientId)
+  return new URL(url).searchParams.get("client_id") === (declared || registeredId)
 }
 
 export async function startedWith(definition: ConnectionDefinition, client: OAuthClient, verifier: string) {

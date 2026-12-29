@@ -20,7 +20,7 @@ import { isApiKeyProvider } from "./api-key.ts"
 import { isBlueskyProvider } from "./bluesky.ts"
 import { federatedGrant, federatedRefusal, isFederatedProvider } from "./federated.ts"
 import { blueskySessionEnded, blueskyTokenResponse, createBlueskySession, credentialExpired, refreshBlueskySession } from "./internal/bluesky-session.ts"
-import { belongsTo, canInheritGrant, connectionAddress, grantAddress, requireAddress, sameGrant, sameServer, signInToken, signInVerifier, startedAt, startedWith } from "./internal/address.ts"
+import { belongsTo, canInheritGrant, connectionAddress, grantAddress, matchesPendingClient, requireAddress, sameGrant, sameServer, signInToken, signInVerifier, startedAt, startedWith } from "./internal/address.ts"
 import { forgetAll } from "./internal/forget-all.ts"
 import { isConnectionError, isEnvBridgeError } from "./errors.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
@@ -1046,7 +1046,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const pending = await connections.authorizations.pending({ ...input, actor, now: now(), redirectUri: new URL(input.redirectUri).toString() })
     if (!pending?.url) return
     if (pending.client && (await registrations.usableStored(pending.client.key))?.clientId !== pending.client.id) return
-    if (pending.expiresAt <= now() || !await startedAt(await currentDefinition(input.name), pending.verifier)) return
+    if (pending.expiresAt <= now()) return
+    const loaded = await currentDefinition(input.name)
+    if (!await startedAt(loaded, pending.verifier)) return
+    if (!await matchesPendingClient(loaded, pending.url, pending.client?.id)) return
     return { expiresAt: new Date(pending.expiresAt).toISOString(), state: pending.state, url: pending.url }
   }
 
