@@ -6197,6 +6197,22 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(app.nuxt.callHook).toHaveBeenCalledWith("restart")
   })
 
+  it("refreshes Console operation types on the first Nitro replay", async () => {
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-operations-"))
+    await mkdir(resolve(root, "console"))
+    const reports = resolve(root, "server/operations/reports")
+    await mkdir(reports, { recursive: true })
+    const prepareTypes = vi.fn(async () => {})
+    mocks.vitehub.mockReturnValue([{ api: { prepareTypes }, name: "vite-hub/types" }])
+    const app = createNuxt(false)
+    Object.assign(app.nuxt.options, { rootDir: root, serverDir: resolve(root, "server") })
+    await viteHubNuxtModule({ console: false, host: "node" }, app.nuxt)
+    expect(prepareTypes).toHaveBeenCalledTimes(1)
+    await writeFile(resolve(reports, "list.ts"), "export default {}")
+    await app.runNitroConfigHook({})
+    expect(prepareTypes).toHaveBeenCalledTimes(2)
+  })
+
   it("deduplicates env and types preparation between module setup and nitro:config when unchanged, and reruns when changed", async () => {
     const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-dedup-"))
     await mkdir(resolve(root, "server"), { recursive: true })
@@ -6235,7 +6251,8 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       {
         api: { prepareTypes: prepareEnvTypes, resolveDeclarations, resolveProjectRoot: (r: string) => r },
         config() {
-          envDeclarations = { server: { API_KEY: { source: "API_KEY" }, OTHER: { source: "OTHER" } } } as never
+          const server = { ...envDeclarations.server, OTHER: { source: "OTHER" } }
+          envDeclarations = { server }
         },
         name: "@vite-hub/env/vite",
       },

@@ -93,6 +93,12 @@ describe("renderDockerfile()", () => {
 })
 
 describe("findNativePackages()", () => {
+  it("reports directory scan errors", async () => {
+    const root = await temporaryDir()
+    await writeFile(join(root, "node_modules"), "")
+    await expect(findNativePackages(root)).rejects.toMatchObject({ code: "ENOTDIR" })
+  })
+
   it("finds packages with os or cpu fields and compiled addons", async () => {
     const serverDir = await temporaryDir()
     const write = async (file: string, text: string) => {

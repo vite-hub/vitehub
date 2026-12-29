@@ -77,7 +77,7 @@ export async function findNativePackages(serverDir: string): Promise<string[]> {
   const scanLimit = 32
 
   async function scanNodeModules(nmDir: string): Promise<void> {
-    const entries = await readdir(nmDir, { withFileTypes: true }).catch(() => [])
+    const entries = await readdir(nmDir, { withFileTypes: true })
     const pkgDirs: Array<{ dir: string, name: string }> = []
     const scopes: Array<{ dir: string, scope: string }> = []
     for (const entry of entries) {
@@ -87,21 +87,21 @@ export async function findNativePackages(serverDir: string): Promise<string[]> {
     }
     if (scopes.length) {
       const scopedLists = await mapWithLimit(scopes, scanLimit, async ({ dir, scope }) => {
-        const children = await readdir(dir, { withFileTypes: true }).catch(() => [])
+        const children = await readdir(dir, { withFileTypes: true })
         return children.filter(child => child.isDirectory()).map(child => ({ dir: join(dir, child.name), name: `${scope}/${child.name}` }))
       })
       for (const list of scopedLists) pkgDirs.push(...list)
     }
     await mapWithLimit(pkgDirs, scanLimit, async ({ dir, name }) => {
       if (name === ".pnpm") {
-        const storeEntries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+        const storeEntries = await readdir(dir, { withFileTypes: true })
         await mapWithLimit(storeEntries.filter(entry => entry.isDirectory()), scanLimit, async (entry) => {
           const nested = join(dir, entry.name, "node_modules")
           if (existsSync(nested)) await scanNodeModules(nested)
         })
         return
       }
-      const children = await readdir(dir, { withFileTypes: true }).catch(() => [])
+      const children = await readdir(dir, { withFileTypes: true })
       let hasManifest = false
       let hasNestedNodeModules = false
       const subDirs: string[] = []
@@ -129,7 +129,7 @@ export async function findNativePackages(serverDir: string): Promise<string[]> {
           const queue = [...subDirs]
           while (queue.length && !packages.has(name)) {
             const subDir = queue.pop()!
-            const subEntries = await readdir(subDir, { withFileTypes: true }).catch(() => [])
+            const subEntries = await readdir(subDir, { withFileTypes: true })
             for (const subEntry of subEntries) {
               if (subEntry.isDirectory()) {
                 if (subEntry.name === "node_modules") await scanNodeModules(join(subDir, "node_modules"))

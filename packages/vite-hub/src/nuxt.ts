@@ -1336,7 +1336,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   typesPlugin?.api?.setPrepareSources?.(sourcePlugin?.api?.prepareSources)
   await typesPlugin?.api?.prepareTypes?.(typeOptions)
   const typesSnapshotRoots = [projectRoot, ...secondaryProjectRoots]
-  let startupTypesSnapshot = typesPlugin?.api?.prepareTypes ? await snapshotGeneratedTypeFileNames(typesSnapshotRoots) : undefined
+  let startupTypesSnapshot = !hasConsolePages && typesPlugin?.api?.prepareTypes ? await snapshotGeneratedTypeFileNames(typesSnapshotRoots) : undefined
 
   const consoleUrl = resolveConsoleUrl(consoleOptions)
   const consoleUrlDefine = consoleUrl === undefined ? {} : { __VITEHUB_CONSOLE_URL__: JSON.stringify(consoleUrl) }
@@ -1443,7 +1443,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     }
     startupEnvDeclarationsKey = undefined
     if (typesPlugin?.api?.prepareTypes) {
-      const afterReplayTypesSnapshot = !envTypesUpdated && startupTypesSnapshot !== undefined ? await snapshotGeneratedTypeFileNames(typesSnapshotRoots) : undefined
+      const afterReplayTypesSnapshot = !envTypesUpdated && startupTypesSnapshot !== undefined && !existsSync(consolePages) ? await snapshotGeneratedTypeFileNames(typesSnapshotRoots) : undefined
       if (envTypesUpdated || startupTypesSnapshot === undefined || afterReplayTypesSnapshot === undefined || afterReplayTypesSnapshot !== startupTypesSnapshot) await typesPlugin.api.prepareTypes(typeOptions)
     }
     startupTypesSnapshot = undefined
@@ -1518,9 +1518,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     }
     normalizeGeneratedNitroPlugins(config, projectRoot)
     installNitroBuildPlugins(config, [join(projectRoot, ".vitehub"), generatedRoot], nuxt.options.dev === true && plan.host === "cloudflare", consoleSections, !nuxt.options.dev, () => nuxt.options.dev ? consoleDocumentEditorSectionIds.length > 0 : consoleDocumentEditors, nuxt.options.dev === true)
-    if (nuxt.options.dev && plan.host === "cloudflare") {
-      await writeCloudflareDevShims(nuxt.options.buildDir, (config.alias ??= {}) as Record<string, string>)
-    }
     if (plan.host === "cloudflare") {
       if (!nuxt.options.dev) {
         const handler = await writeCloudflareAssetsMiddleware(
@@ -1539,6 +1536,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       installEmailTemplateResolver(config, join(projectRoot, ".vitehub/email/templates"))
     }
     const alias = (config.alias ??= {}) as Record<string, string>
+    if (nuxt.options.dev && plan.host === "cloudflare") await writeCloudflareDevShims(nuxt.options.buildDir, alias)
     for (const [name, path] of Object.entries(generatedAliases)) alias[name] ??= path
     const kv = resolvedKVFromPlugin(retainedKVPlugin, effectiveKV)
     if (!kv) {
