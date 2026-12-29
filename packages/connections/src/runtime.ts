@@ -802,6 +802,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
               await refresh(context.name, context.definition, token.accessToken, true)
             }
             catch (error) {
+              if (context.approvedTool?.tool) return await checkResponse(context, providerRequest, response)
               void response.body?.cancel().catch(() => undefined)
               throw error
             }
@@ -1493,10 +1494,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     })
     if (!approval) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ approval: input.id, problem: "not-pending" })
     const leaseAbort = new AbortController()
-    const signal = AbortSignal.any([
-      AbortSignal.timeout(APPROVAL_EXECUTION_TTL_MS),
-      leaseAbort.signal,
-    ])
+    const signal = AbortSignal.any([AbortSignal.timeout(APPROVAL_EXECUTION_TTL_MS), leaseAbort.signal])
     const heartbeat = setInterval(() => {
       void connections.approvals
         .renew(input.id, isoNow(APPROVAL_EXECUTION_TTL_MS))
@@ -1525,23 +1523,14 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       }
       let result: unknown
       if (stored.kind === "fetch") {
-        const response = await callFetch(context, stored.url, {
-          body: stored.body,
-          headers: stored.headers,
-          method: stored.method,
-          redirect: stored.redirect,
-          signal,
-        })
-        result = response ? { status: response.status } : undefined
+        const { body, headers, method, redirect } = stored
+        const response = await callFetch(context, stored.url, { body, headers, method, redirect, signal })
+        result = stored.tool ? context.approvedTool?.result : response && { status: response.status }
       }
-      else {
-        result = await callMethod(context, approval.action, stored.input, signal)
-      }
+      else result = await callMethod(context, approval.action, stored.input, signal)
       const executed = await connections.approvals.transition(input.id, "approved", "executed")
       if (!executed) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "lease-lost" })
-      const output: { approval: ConnectionApproval; result?: unknown } = { approval: executed }
-      if (result !== undefined) output.result = result
-      return output
+      return result === undefined ? { approval: executed } : { approval: executed, result }
     }
     catch (error) {
       const uncertain = signal.aborted || (providerExecution.dispatched && !providerExecution.rejected)

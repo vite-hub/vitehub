@@ -17,8 +17,8 @@ function tool(name: string) {
 }
 const write = { method: "POST", body: tool("save") }
 
-async function pending() {
-  const test = await connectMail(connection())
+async function pending(token = {}) {
+  const test = await connectMail(connection(), token)
   await expect(test.runtime.client("mail", {}).fetch(mcp, write)).rejects.toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
   const { approvals } = await test.runtime.approvals()
   expect(approvals[0]?.input).toMatchObject({ body: write.body, schemaHash: "version-1", tool: "save" })
@@ -45,9 +45,9 @@ it("sends the approved arguments once before the deadline", async () => {
   expect(test.provider.calls.filter(call => call.url === mcp)).toMatchObject([{ body: write.body }])
 })
 
-it("records a rejected tool approval as failed", async () => {
+it.each([null, ""])("records a rejected tool approval as failed with body %j", async (body) => {
   const test = await pending()
-  const runtime = runtimeWith(test, { definition: connection(), fetch: async () => new Response(null, { status: 403 }) })
+  const runtime = runtimeWith(test, { definition: connection(), fetch: async () => new Response(body, { status: 403 }) })
   await expect(runtime.approve({ actor: "user:owner", id: test.id })).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED" })
   expect((await runtime.approvals({ status: "failed" })).approvals).toMatchObject([{ id: test.id }])
 })
@@ -167,4 +167,73 @@ it("requires a request ID before asking for tool approval", async () => {
     await expect(test.runtime.client("mail", {}).fetch(mcp, { ...write, body })).rejects.toMatchObject({ code: "CONNECTIONS_DENIED" })
   }
   expect((await test.runtime.approvals()).approvals).toHaveLength(0)
+})
+
+it.each(["success", "tool error", "protocol error", "server error", "stream"])("returns the approved tool response once for %s", async (kind) => {
+  const test = await pending()
+  const answer = { content: [{ type: "text", text: "mail result" }], isError: kind === "tool error" }
+  const failure = { error: { code: -32602, message: "Invalid parameters" } }
+  const protocolError = kind === "protocol error" || kind === "server error"
+  const message = { jsonrpc: "2.0", id: 1, ...protocolError ? failure : { result: answer } }
+  const runtime = runtimeWith(test, {
+    definition: connection(),
+    fetch: async () => kind === "stream"
+      ? new Response(`data: {"jsonrpc":"2.0","method":"notifications/progress"}\r\n\r\ndata: ${JSON.stringify(message)}\r\n\r\n`, { headers: { "content-type": "text/event-stream" } })
+      : Response.json(message, { status: kind === "server error" ? 500 : 200 }),
+  })
+  const approve = () => runtime.approve({ actor: "user:owner", id: test.id })
+  if (kind.endsWith("error")) {
+    const result = protocolError ? failure : answer
+    await expect(approve()).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED", result })
+    expect(await test.store.approvals.get(test.id)).toMatchObject({ status: "failed", error: "CONNECTIONS_PROVIDER_FAILED" })
+  }
+  else {
+    const { approval, result } = await approve()
+    expect(approval.status).toBe("executed")
+    expect(result).toEqual(answer)
+  }
+  const stored = JSON.stringify(await test.store.approvals.get(test.id))
+  expect(stored).not.toContain("mail result")
+  expect(stored).not.toContain("Invalid parameters")
+  await expect(approve()).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_REQUEST" })
+})
+
+it.each([
+  { reply: "unreadable", status: 200 },
+  { reply: "mismatched", status: 200 },
+  { reply: "unreadable", status: 400 },
+  { reply: "mismatched", status: 400 },
+  { reply: "unreadable", status: 500 },
+  { reply: "mismatched", status: 500 },
+])("records an unknown outcome for a $reply tool reply with status $status", async ({ reply, status }) => {
+  const test = await pending()
+  const runtime = runtimeWith(test, {
+    definition: connection(),
+    fetch: async () => reply === "unreadable"
+      ? new Response("{", { status })
+      : Response.json({ jsonrpc: "2.0", id: 2, result: { content: [] } }, { status }),
+  })
+  const approve = () => runtime.approve({ actor: "user:owner", id: test.id })
+  await expect(approve()).rejects.toMatchObject({ code: "CONNECTIONS_EXECUTION_UNKNOWN" })
+  expect(await test.store.approvals.get(test.id)).toMatchObject({ status: "failed", error: "CONNECTIONS_EXECUTION_UNKNOWN" })
+  await expect(approve()).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_REQUEST" })
+})
+
+it("returns the approved tool error when the grant cannot refresh", async () => {
+  const test = await pending({ refresh_token: undefined })
+  const error = { code: -32000, message: "Unauthorized" }
+  let calls = 0
+  const runtime = runtimeWith(test, {
+    definition: connection(),
+    fetch: async () => {
+      calls++
+      return Response.json({ jsonrpc: "2.0", id: 1, error }, { status: 401 })
+    },
+  })
+  await expect(runtime.approve({ actor: "user:owner", id: test.id })).rejects.toMatchObject({
+    code: "CONNECTIONS_PROVIDER_FAILED",
+    result: { error },
+  })
+  expect(calls).toBe(1)
+  expect(await test.store.state.get("mail")).toMatchObject({ status: "reauth_required" })
 })

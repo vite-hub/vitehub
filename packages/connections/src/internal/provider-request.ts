@@ -6,7 +6,7 @@ import { providerMessage } from "./runtime-helpers.ts"
 import { checkToolResponse } from "./tool-response.ts"
 
 export interface DispatchContext {
-  approvedTool?: { createdAt: Date, schemaHash?: string, tool?: string }
+  approvedTool?: { createdAt: Date, result?: unknown, schemaHash?: string, tool?: string }
   checkDeadline?: () => void
   approved?: boolean
   transport: ReturnType<typeof createConnectionTransport>
@@ -68,11 +68,12 @@ export async function checkResponse(context: DispatchContext, providerRequest: P
     void response.body?.cancel().catch(() => undefined)
     throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
   }
-  if (providerRequest.write && (response.status === 408 || response.status >= 500)) throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
-  if (response.ok) {
-    if (approvedTool?.tool && providerExecution) await checkToolResponse(approvedTool.tool, providerRequest.body, response, providerExecution)
+  if (approvedTool?.tool && providerExecution && (response.ok || response.body)) {
+    approvedTool.result = await checkToolResponse(approvedTool.tool, providerRequest.body, response, providerExecution)
     return response
   }
+  if (providerRequest.write && (response.status === 408 || response.status >= 500)) throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
+  if (response.ok) return response
   const message = await providerMessage(response)
   throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: providerRequest.action, message, status: response.status })
 }
