@@ -523,6 +523,26 @@ describe("agent memory capability", () => {
     expect(lines.map(line => line.op)).toEqual(["upsert", "upsert", "supersede"])
   })
 
+  it("keeps the first tied memories when later scores and dates change the top results", async () => {
+    const scope = { agent: "support" }
+    const records = Array.from({ length: 30 }, (_, index) => memoryRecord({
+      content: "Fact ".repeat(1 + index % 3),
+      id: String(index),
+      kind: index === 29 ? "profile" : "semantic",
+      scope: index === 26 ? { agent: "other" } : scope,
+      updatedAt: new Date(Math.floor(index / 10)).toISOString(),
+    }))
+    const contents = records.map(record => JSON.stringify({ ...record, op: "upsert" })).join("\n")
+    const adapter = await workspaceJsonlMemoryStore().create({
+      workspace: { fs: { readFile: async () => contents } },
+    } as never)
+    const request = { kinds: ["semantic"], limit: 3, scope, store: "agent" }
+    const ranked = await adapter.search({ ...request, query: "FACT" })
+    expect(ranked.items.map(item => item.id)).toEqual(["20", "23", "11"])
+    const recent = await adapter.search({ ...request, query: "" })
+    expect(recent.items.map(item => item.id)).toEqual(["20", "21", "22"])
+  })
+
   it("caches parsed JSONL memory by stat, updates incrementally on local writes, and invalidates on external modification", async () => {
     let contents = ""
     let revision = 1

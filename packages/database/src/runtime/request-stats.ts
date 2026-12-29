@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { requestLog } from "@vite-hub/internal/runtime/request-log"
 
+import { bindTargetMembers } from "./bind-members.ts"
+
 /** The database work of one request, as its wide event shows it under `database`. */
 export interface DatabaseRequestStats {
   /** Calls to a database. A batch is one call. */
@@ -95,27 +97,7 @@ function trackedMethod<TTarget extends object>(target: TTarget, value: Function)
 }
 
 function bindUnwrappedMembers<TClient extends object, TWrapper extends object>(target: TClient, wrapper: TWrapper): void {
-  const seen = new Set<PropertyKey>(Reflect.ownKeys(wrapper))
-  seen.add("constructor")
-  for (let current: object | null = target; current && current !== Object.prototype && current !== Function.prototype; current = Object.getPrototypeOf(current)) {
-    for (const key of Reflect.ownKeys(current)) {
-      if (seen.has(key)) continue
-      seen.add(key)
-      const descriptor = Object.getOwnPropertyDescriptor(current, key)
-      if (!descriptor) continue
-      if (typeof descriptor.get === "function" || typeof descriptor.set === "function") {
-        Object.defineProperty(wrapper, key, {
-          configurable: true,
-          enumerable: descriptor.enumerable,
-          ...(descriptor.get ? { get: () => descriptor.get!.call(target) } : {}),
-          ...(descriptor.set ? { set: value => descriptor.set!.call(target, value) } : {}),
-        })
-      }
-      else if (typeof descriptor.value === "function") {
-        Reflect.set(wrapper, key, descriptor.value.bind(target))
-      }
-    }
-  }
+  bindTargetMembers(target, wrapper)
 }
 
 function wrapTransactionCallback<TTarget extends object, TTransaction extends object>(

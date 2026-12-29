@@ -256,7 +256,7 @@ onBeforeUnmount(() => controller?.abort());
           <div v-else-if="view.layout === 'entries'" class="@container">
             <ol class="mx-auto max-w-3xl @5xl:max-w-7xl @5xl:columns-2 @5xl:gap-16">
               <li v-for="item in visibleItems" :key="itemId(item)" class="break-inside-avoid pb-8 wrap-anywhere">
-                <h2 class="text-lg font-semibold text-highlighted @xl:pl-23">{{ operationCell(item, view.columns[0]!) }}</h2>
+                <h2 class="text-lg font-semibold text-highlighted @xl:pl-[calc(5rem+0.75rem)]">{{ operationCell(item, view.columns[0]!) }}</h2>
                 <dl class="grid grid-cols-1 items-baseline gap-x-3 @xl:grid-cols-[5rem_minmax(0,1fr)]">
                   <template v-for="column in view.columns.slice(1)" :key="column.key">
                     <template v-if="operationCell(item, column)">

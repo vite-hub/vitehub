@@ -17,6 +17,7 @@ import { mkdir, realpath, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { expandStdioServer, resolveContainedPath } from "@vite-hub/internal/agent-plugins"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 
 import { nativePluginShim, nativePluginShimFile, type NativeShimProcess } from "./native-plugin-shim.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
@@ -57,11 +58,13 @@ export async function stageClaudePlugins(plugins: readonly LoadedPlugin[], direc
   const configDir = join(directory, "config")
   const settings = join(directory, "settings.json")
   await mkdir(configDir, { mode: 0o700, recursive: true })
-  await writeFile(shim, nativePluginShim)
   const enabledPlugins: Record<string, boolean> = Object.fromEntries(claudeBuiltinPlugins.map(id => [id, false]))
   for (const plugin of plugins) enabledPlugins[`${plugin.manifest.name}@inline`] = true
-  await writeFile(settings, JSON.stringify({ enabledPlugins }))
-  const pluginDirs = await Promise.all(plugins.map(plugin => stagePlugin(plugin, join(directory, "plugins", plugin.key), shim)))
+  await Promise.all([
+    writeFile(shim, nativePluginShim),
+    writeFile(settings, JSON.stringify({ enabledPlugins })),
+  ])
+  const pluginDirs = await mapWithLimit(plugins, 16, plugin => stagePlugin(plugin, join(directory, "plugins", plugin.key), shim))
   return {
     configDir,
     launchArgs: [...pluginDirs.map(dir => `--plugin-dir ${JSON.stringify(dir)}`), `--settings ${JSON.stringify(settings)}`].join(" "),
@@ -71,8 +74,10 @@ export async function stageClaudePlugins(plugins: readonly LoadedPlugin[], direc
 async function stagePlugin(plugin: LoadedPlugin, dir: string, shim: string): Promise<string> {
   const native = join(dir, ".claude-plugin")
   const processesFile = join(native, "vitehub-processes.json")
-  await mkdir(native, { recursive: true })
-  await mkdir(plugin.data, { recursive: true })
+  await Promise.all([
+    mkdir(native, { recursive: true }),
+    mkdir(plugin.data, { recursive: true }),
+  ])
   const directories = { root: plugin.root, data: await realpath(plugin.data) }
   const processes: NativeShimProcess[] = []
   const shimArgs = (mode: "hook" | "mcp", spec: Omit<NativeShimProcess, "mode">) => [shim, processesFile, String(processes.push({ ...spec, mode }) - 1)]
@@ -82,13 +87,17 @@ async function stagePlugin(plugin: LoadedPlugin, dir: string, shim: string): Pro
     await plugin.publishReport?.(entry)
   }
 
+  const skillDirs = new Set<string>()
+  const skillWrites: Array<{ content: string | Uint8Array, path: string }> = []
   for (const skill of plugin.skills) {
     for (const file of skill.files) {
       const path = join(dir, "skills", skill.name, file.path)
-      await mkdir(dirname(path), { recursive: true })
-      await writeFile(path, file.content)
+      skillDirs.add(dirname(path))
+      skillWrites.push({ content: file.content, path })
     }
   }
+  await mapWithLimit([...skillDirs], 16, dirPath => mkdir(dirPath, { recursive: true }))
+  await mapWithLimit(skillWrites, 16, ({ content, path }) => writeFile(path, content))
 
   const mcpServers: Array<[string, unknown]> = []
   for (const [name, server] of Object.entries(plugin.mcp?.servers ?? {})) {
@@ -116,17 +125,19 @@ async function stagePlugin(plugin: LoadedPlugin, dir: string, shim: string): Pro
 
   const hasMcp = mcpServers.length > 0
   const hasHooks = hooks.length > 0
-  if (hasMcp) await writeFile(join(native, "mcp.json"), JSON.stringify({ mcpServers: Object.fromEntries(mcpServers) }))
-  if (hasHooks) await writeFile(join(native, "hooks.json"), JSON.stringify({ hooks: Object.fromEntries(hooks) }))
-  await writeFile(processesFile, JSON.stringify({ allow: "silent", processes }))
   const { description, name, version } = plugin.manifest
-  await writeFile(join(native, "plugin.json"), JSON.stringify({
-    name,
-    ...(version ? { version } : {}),
-    ...(description ? { description } : {}),
-    ...(hasMcp ? { mcpServers: "./.claude-plugin/mcp.json" } : {}),
-    ...(hasHooks ? { hooks: "./.claude-plugin/hooks.json" } : {}),
-  }))
+  await Promise.all([
+    ...(hasMcp ? [writeFile(join(native, "mcp.json"), JSON.stringify({ mcpServers: Object.fromEntries(mcpServers) }))] : []),
+    ...(hasHooks ? [writeFile(join(native, "hooks.json"), JSON.stringify({ hooks: Object.fromEntries(hooks) }))] : []),
+    writeFile(processesFile, JSON.stringify({ allow: "silent", processes })),
+    writeFile(join(native, "plugin.json"), JSON.stringify({
+      name,
+      ...(version ? { version } : {}),
+      ...(description ? { description } : {}),
+      ...(hasMcp ? { mcpServers: "./.claude-plugin/mcp.json" } : {}),
+      ...(hasHooks ? { hooks: "./.claude-plugin/hooks.json" } : {}),
+    })),
+  ])
   return dir
 }
 

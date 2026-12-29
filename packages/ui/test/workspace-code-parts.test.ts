@@ -3,6 +3,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createViteHubUI } from "../src/config.ts";
+import { PierreFileTree } from "../src/file-tree.ts";
 import { createCodeEditor } from "../src/workspace/codemirror.ts";
 import { WorkspaceEditor } from "../src/workspace/workspace-editor.ts";
 import { WorkspaceEditorHead } from "../src/workspace/workspace-editor-head.ts";
@@ -44,6 +45,30 @@ describe("line wrapping", () => {
     pressAltZ(content, "w");
     pressAltZ(content, "z", "KeyW");
     expect(onToggleWrap).toHaveBeenCalledTimes(3);
+  });
+
+  it("skips duplicate setDoc echoes while still applying external programmatic updates", () => {
+    const parent = document.createElement("div");
+    document.body.append(parent);
+    const editor = createCodeEditor({ doc: "const a = 1", onChange: () => {}, onCursor: () => {}, onToggleWrap: () => {}, parent, path: "a.ts", readonly: false, wrap: false });
+    onTestFinished(() => {
+      editor.destroy();
+      parent.remove();
+    });
+    const content = parent.querySelector(".cm-content")!;
+    expect(content.textContent).toBe("const a = 1");
+
+    editor.setDoc("const a = 1", "a.ts");
+    expect(content.textContent).toBe("const a = 1");
+
+    editor.setDoc("const a = 2", "a.ts");
+    expect(content.textContent).toBe("const a = 2");
+
+    editor.setDoc("const b = 3", "b.ts");
+    expect(content.textContent).toBe("const b = 3");
+
+    editor.setDoc("const b = 4", "b.ts");
+    expect(content.textContent).toBe("const b = 4");
   });
 
   it("toggles WorkspaceEditor with Alt+Z and follows v-model:wrap", async () => {
@@ -124,6 +149,20 @@ describe("WorkspaceFileTree", () => {
   const paths = ["data/dev.jsonl", "data/train.jsonl", "name-tagger.model.ts"];
   const editedRows = (wrapper: ReturnType<typeof mount>) => [...wrapper.get("file-tree-container").element.shadowRoot!
     .querySelectorAll<HTMLElement>("[data-item-git-status='modified']")].map(row => row.dataset.itemPath);
+
+  it("keeps the tree when only file contents change and resets it for a rename", async () => {
+    const wrapper = mountTest(WorkspaceFileTree, { props: { paths } });
+    const model = wrapper.getComponent(PierreFileTree).props("model")!;
+    const reset = vi.spyOn(model, "resetPaths");
+
+    await wrapper.setProps({ edited: ["data/dev.jsonl"], paths: [...paths] });
+    expect(reset).not.toHaveBeenCalled();
+
+    await wrapper.setProps({ paths: ["data/test.jsonl", "data/train.jsonl", "name-tagger.model.ts"] });
+    expect(reset).toHaveBeenCalledOnce();
+    expect(model.getItem("data/test.jsonl")).toBeTruthy();
+    expect(model.getItem("data/dev.jsonl")).toBeFalsy();
+  });
 
   it("draws a dot on each edited file, from a list or a set", async () => {
     const wrapper = mountTest(WorkspaceFileTree, { attachTo: document.body, props: { edited: ["data/train.jsonl"], paths } });

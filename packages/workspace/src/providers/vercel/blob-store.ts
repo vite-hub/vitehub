@@ -1,6 +1,6 @@
 import { vercelStoreCapabilities } from "../../core/capabilities.ts"
 import { workspaceConflict, workspaceError } from "../../core/errors.ts"
-import { contentToBytes, isExcludedWorkspacePath, normalizeSafeWorkspacePath, normalizeSafeWorkspacePattern, normalizeWorkspacePath, sha256 } from "../../core/path.ts"
+import { contentToBytes, createWorkspaceExclusionMatcher, normalizeSafeWorkspacePath, normalizeSafeWorkspacePattern, normalizeWorkspacePath, sha256 } from "../../core/path.ts"
 import { createWorkspaceGlobMatcher } from "../../core/glob.ts"
 import { ownedBlobPrefix } from "../../storage/owned-blob-prefix.ts"
 import { resolveRuntimeVercelBlobWorkspaceStore } from "../../storage/provider.ts"
@@ -286,10 +286,11 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
     const attributeKeys = new Set<string>()
     const entries = new Map<string, WorkspaceEntry>()
 
+    const isExcluded = createWorkspaceExclusionMatcher(options.exclude)
     for (const blob of files) {
       const path = normalizeWorkspacePath(blob.key.slice(base.length))
       if (!path) continue
-      if (isExcludedWorkspacePath(path, options.exclude)) continue
+      if (isExcluded(path)) continue
       if (!path.startsWith(directoryPrefix)) continue
       const firstSlash = path.indexOf("/", directoryPrefix.length)
       for (let end = firstSlash; end !== -1; end = path.indexOf("/", end + 1)) {

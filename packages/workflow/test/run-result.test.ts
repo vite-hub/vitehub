@@ -5,6 +5,7 @@ import { defineWorkflow } from "../src/definition.ts"
 import { getCloudflareWorkflowBindingName } from "../src/integrations/cloudflare.ts"
 import { useWorkflow } from "../src/runtime/client.ts"
 import { runCloudflareWorkflow } from "../src/runtime/cloudflare-runner.ts"
+import { createMemoryWorkflowStep, runSerializedWorkflowHandler } from "../src/runtime/execute.ts"
 import { enterWorkflowRuntimeEvent, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { unwrap } from "./unwrap.ts"
 
@@ -39,6 +40,24 @@ async function runInline(name: string, work: () => unknown): Promise<WorkflowRun
     return run
   })
 }
+
+it("keeps text from a step through replay without encoding it again", async () => {
+  const text = 'row,"value"\n\u0000😀'.repeat(1024)
+  const read = vi.fn(() => text)
+  const definition = defineWorkflow({ run: async (_event, step) => await step.do("read", read) })
+  const memo = new Map<string, unknown>()
+  const run = () => runSerializedWorkflowHandler({ driver: "cloudflare", name: "export", payload: undefined, step: createMemoryWorkflowStep(memo) }, definition)
+  const stringify = vi.spyOn(JSON, "stringify")
+  try {
+    expect(await run()).toBe(text)
+    expect(await run()).toBe(text)
+    expect(read).toHaveBeenCalledOnce()
+    expect(stringify).not.toHaveBeenCalledWith(text)
+  }
+  finally {
+    stringify.mockRestore()
+  }
+})
 
 describe.each([
   ["inline", runInline],

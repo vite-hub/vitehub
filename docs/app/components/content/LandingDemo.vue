@@ -4,6 +4,8 @@ import { highlightedPreClass, plainLines } from "~/utils/highlight-plain";
 import { demoFinal, demoHosts, demoItems, demoPanes, demoSurfaceLabel, demoTabs, isLandingDemoName, loadLandingDemo } from "~/utils/landing-demo/runtime";
 import type { ChatMessage, DemoPane, DemoTab, ResultRow, SurfaceLine } from "~/utils/landing-demo/runtime";
 
+const SearchDemo = defineAsyncComponent(() => import("~/components/landing/SearchDemo.vue"));
+
 const props = defineProps<{
   name: string;
 }>();
@@ -36,6 +38,8 @@ const lit = computed(() => {
   const places = (itemsById.get(selected.value ?? "")?.lines ?? []).map((index) => at[index]).filter((place) => place && place[1] >= 0);
   return new Set(places.map((place) => `${place![0]}:${place![1]}`));
 });
+const published = ref(true);
+const removedLine = computed(() => published.value ? undefined : itemsById.get("draft")?.primary?.join(":"));
 const openTab = ref(items[0]?.primary?.[0] ?? 0);
 const tabLabel = (tab: DemoTab) => (tab.kind === "config" ? configPath.value : tab.path.split("/").at(-1) ?? tab.path);
 const tabItems = computed(() => tabs.map((tab, index) => ({ label: tabLabel(tab), value: String(index) })));
@@ -47,6 +51,7 @@ const selectedTab = computed({
 });
 const openPane = computed(() => panes.find((pane) => paneOn(pane)));
 const openPath = computed(() => openPane.value?.path ?? "");
+const copied = computed(() => openPane.value?.code.split("\n").filter((_, index) => removedLine.value !== `${openPane.value!.tab}:${index}`).join("\n") ?? "");
 const paneOn = (pane: DemoPane) => pane.tab === openTab.value && (!pane.framework || pane.framework === frameworkKey.value);
 
 const rowTone = (row: ResultRow) => (row.verdict === "allow" ? "ok" : row.verdict === "deny" ? "err" : row.tone);
@@ -124,7 +129,7 @@ const hosts = demoHosts(name, spec);
     <div class="vh-demo-frame">
       <div class="vh-demo-head">
         <TabList v-model="selectedTab" :items="tabItems" class="vh-demo-tabs font-mono" aria-label="Example files" />
-        <CopyButton v-if="openPane" :key="openPane.id" :value="openPane.code" size="xs" :aria-label="`Copy ${openPath}`" />
+        <CopyButton v-if="openPane" :key="openPane.id" :value="copied" size="xs" :aria-label="`Copy ${openPath}`" />
       </div>
       <div class="vh-demo-sub">
         <span class="vh-demo-path">{{ openPath }}</span>
@@ -146,13 +151,14 @@ const hosts = demoHosts(name, spec);
             v-for="(line, index) in linesOf(pane.id, pane.code)"
             :key="index"
             class="vh-demo-ln"
-            :class="{ 'is-hot': !pane.framework && lit.has(`${pane.tab}:${index}`) }"
+            :class="{ 'is-hot': !pane.framework && lit.has(`${pane.tab}:${index}`), 'is-removed': removedLine === `${pane.tab}:${index}` }"
             :data-line="index"
             v-html="line || ' '"
           /></code></pre>
         </div>
 
-        <div ref="out" class="vh-demo-out">
+        <SearchDemo v-if="name === 'search'" v-model:published="published" class="vh-demo-out" @select="select" />
+        <div v-else ref="out" class="vh-demo-out">
           <p class="vh-demo-status" aria-live="polite">{{ status }}</p>
 
           <ol v-if="rows.length" class="vh-demo-rows" role="listbox" aria-label="Result" @keydown="onKeydown">
@@ -247,7 +253,7 @@ const hosts = demoHosts(name, spec);
   gap: 1rem;
   border-bottom: 1px solid var(--ui-border);
   background: var(--ui-bg-muted);
-  padding: 0 0.875rem;
+  padding: 0 1rem;
   color: var(--ui-text-muted);
   font-family: var(--font-mono);
   font-size: 0.75rem;
@@ -322,8 +328,8 @@ const hosts = demoHosts(name, spec);
 .vh-demo-ln {
   display: block;
   min-height: 1.7em;
-  padding-left: calc(0.875rem + 4ch);
-  padding-right: 0.875rem;
+  padding-left: calc(1rem + 4ch);
+  padding-right: 1rem;
   overflow-wrap: anywhere;
   text-indent: -4ch;
   white-space: pre-wrap;
@@ -335,13 +341,18 @@ const hosts = demoHosts(name, spec);
   box-shadow: inset 2px 0 0 var(--ui-text-highlighted);
 }
 
+.vh-demo-ln.is-removed {
+  opacity: 0.6;
+  text-decoration: line-through;
+}
+
 .vh-demo-out {
   display: grid;
   min-width: 0;
   align-content: start;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.625rem;
-  padding: 0.875rem;
+  padding: 1rem;
 }
 
 /* One line, always: a long step label is cut, so picking a step never moves the rows below. */
@@ -439,7 +450,7 @@ const hosts = demoHosts(name, spec);
 .vh-demo-msg {
   display: grid;
   max-width: 92%;
-  gap: 3px;
+  gap: 4px;
   border-radius: var(--ui-radius);
 }
 
@@ -471,7 +482,7 @@ const hosts = demoHosts(name, spec);
 .vh-demo-msg.is-user .vh-demo-msg-text {
   border-radius: calc(var(--ui-radius) * 2);
   background: var(--ui-bg-elevated);
-  padding: 0.4375rem 0.625rem;
+  padding: 0.5rem 0.625rem;
   text-align: left;
 }
 
@@ -496,7 +507,7 @@ const hosts = demoHosts(name, spec);
 }
 
 .vh-demo-tool-io {
-  padding: 0 0.625rem 0.4375rem;
+  padding: 0 0.625rem 0.5rem;
   word-break: break-word;
 }
 
@@ -550,7 +561,7 @@ const hosts = demoHosts(name, spec);
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  border-radius: calc(var(--ui-radius) * 0.75);
+  border-radius: var(--ui-radius);
   padding: 0.125rem 0.25rem;
 }
 
@@ -606,7 +617,7 @@ const hosts = demoHosts(name, spec);
   column-gap: 1.5rem;
   margin: 0;
   border-top: 1px solid var(--ui-border);
-  padding: 0.25rem 0.875rem;
+  padding: 0.25rem 1rem;
   font-size: 0.8125rem;
   list-style: none;
 }

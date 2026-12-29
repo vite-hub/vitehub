@@ -48,7 +48,7 @@ const spec: CodeResultSpec = {
       "id": "node",
       "who": "node",
       "req": "POST /api/page-html",
-      "status": "unavailable",
+      "status": "503",
       "tone": "err",
       "body": "BROWSER_UNAVAILABLE",
       "note": "Build with host: 'node' and browser: false. To run the same code on Node, set browser: true and provide Chromium."

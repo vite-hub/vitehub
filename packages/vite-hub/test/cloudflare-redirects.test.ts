@@ -93,6 +93,21 @@ describe("routeRuleRedirects", () => {
       { route: "/u/:name", reason: "its target holds a `:name` that Cloudflare would replace and Nitro keeps" },
     ])
   })
+
+  it("preserves exact earliest-skipped shadowing across static, wildcard, and method-scoped routes", () => {
+    const result = routeRuleRedirects({
+      "GET /alpha/one": moved("/dest"),
+      "/:any/one": { redirect: false },
+      "/alpha/**": moved("/new-alpha/**"),
+      "/beta/item": { redirect: false },
+      "/beta/**": moved("/new-beta/**"),
+      "/gamma/ok": moved("/new-gamma"),
+    }, "/")
+
+    expect(result.lines).toEqual(["/gamma/ok /new-gamma 301", "/gamma/ok/ /new-gamma 301"])
+    expect(result.skipped.find(({ route }) => route === "/alpha/**")?.reason).toContain("`GET /alpha/one`")
+    expect(result.skipped.find(({ route }) => route === "/beta/**")?.reason).toContain("`/beta/item`")
+  })
 })
 
 describe("addRedirectsToFile", () => {

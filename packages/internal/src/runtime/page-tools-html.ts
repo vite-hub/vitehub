@@ -155,6 +155,7 @@ export function pageToolsHtmlTransform(loader: string, late?: (nonce: string | u
   const decoder = new TextDecoder()
   let loaderNonce = tagNonce(loader)
   let pending = ""
+  let incompleteTag = false
   let opaqueEnd: RegExp | undefined
   let rawText = ""
   let inline = ""
@@ -182,6 +183,8 @@ export function pageToolsHtmlTransform(loader: string, late?: (nonce: string | u
       if (pending) pending += decoded
       else pending = decoded
       if (!pending) return
+      if (incompleteTag && !decoded.includes(">")) return
+      incompleteTag = false
 
       let pos = 0
       let emitStart = 0
@@ -275,7 +278,10 @@ export function pageToolsHtmlTransform(loader: string, late?: (nonce: string | u
           continue
         }
         const finish = tagEnd(pending, pos)
-        if (finish === -1) break
+        if (finish === -1) {
+          incompleteTag = true
+          break
+        }
         const tracked = matchTrackedTag(pending, pos, finish)
         if (tracked) {
           const { closing, name } = tracked

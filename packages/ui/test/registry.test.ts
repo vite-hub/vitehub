@@ -3,7 +3,7 @@ import { Validator } from "@cfworker/json-schema";
 import type { Schema } from "@cfworker/json-schema";
 import { describe, expect, it } from "vitest";
 
-import { buildRegistry, dependenciesOf, importsOf, ports, registryItems, tokensToCssVars, unfinishedPorts } from "../registry/registry.ts";
+import { buildRegistry, dependenciesOf, importsOf, ports, registryItems, tokensToCssVars } from "../registry/registry.ts";
 import type { RegistryItem, RegistrySource } from "../registry/registry.ts";
 
 const ui = new URL("../", import.meta.url);
@@ -61,6 +61,13 @@ describe("@vitehub registry", () => {
     }
   });
 
+  it("has an installable example for every component and block in the docs selector", () => {
+    for (const { name, type } of items) {
+      if (name.startsWith("example-") || (type !== "registry:component" && type !== "registry:block")) continue;
+      expect(item(`example-${name}`)?.registryDependencies, name).toContain(`@vitehub/${name}`);
+    }
+  });
+
   it("derives the item and package dependencies from the imports", () => {
     expect(item("status")?.registryDependencies).toEqual(["@vitehub/core"]);
     expect(item("copy-button")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/motion"]);
@@ -69,7 +76,7 @@ describe("@vitehub registry", () => {
     expect(item("example-status")?.registryDependencies).toEqual(["@vitehub/status"]);
     expect(item("example-copy-button")?.registryDependencies).toEqual(["@vitehub/copy-button"]);
     expect(item("base")?.registryDependencies).toEqual(["@vitehub/theme", "@vitehub/core"]);
-    expect(item("motion")?.dependencies).toEqual(["@vite-hub/ui@^0.6.1"]);
+    expect(item("motion")?.dependencies).toEqual(["@vite-hub/ui@>=0.6.1 <1.0.0"]);
     expect(item("avatar-stack")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/motion"]);
     const ui = "@vite-hub/ui@>=0.6.2 <1.0.0";
     expect(item("code-block")?.registryDependencies).toEqual(["@vitehub/copy-button", "@vitehub/core"]);
@@ -78,7 +85,8 @@ describe("@vitehub registry", () => {
     expect(item("file-tree")?.dependencies).toEqual([ui]);
     expect(item("example-code-block")?.dependencies).toEqual([ui]);
     expect(item("comments")?.registryDependencies).toEqual(["@vitehub/avatar-stack", "@vitehub/core", "@vitehub/motion", "@vitehub/relative-time"]);
-    expect(item("comments")?.dependencies).toEqual(["@lucide/vue", "@vite-hub/comments", "@vite-hub/ui@>0.17.1 <1.0.0"]);
+    expect(item("comments")?.dependencies).toEqual(["@lucide/vue", "@vite-hub/comments", "@vite-hub/ui@>0.18.0 <1.0.0"]);
+    expect(item("example-comments")?.dependencies).toContain("@vite-hub/ui@>0.18.0 <1.0.0");
     expect(dependenciesOf("mixed", ['import "@vite-hub/ui/motion"; import("@vite-hub/ui/diffs");'], {}).packages).toEqual([ui]);
     expect(item("markdown")?.registryDependencies).toEqual(["@vitehub/code-block", "@vitehub/core"]);
     expect(item("markdown")?.dependencies).toEqual(["@lucide/vue", `@ui-sdk/vue@${pins["@ui-sdk/vue"]}`, ui]);
@@ -219,11 +227,27 @@ describe.each(ports)("@vitehub registry for %s", (port) => {
     expect(built("base").config).toEqual(port === "react" ? { iconLibrary: "lucide", registries: { "@vitehub": "https://vitehub.dev/r/react/{name}.json" } } : { iconLibrary: "lucide" });
   });
 
-  it("asks for @vite-hub/ui in ranges that one version meets, so items installed together do not pull an old package", () => {
+  it("uses one comments-compatible UI range across the registry", () => {
     const ranges = new Set(ported.flatMap((entry) => (built(entry.name).dependencies as string[] | undefined) ?? []).filter((dependency) => dependency.startsWith("@vite-hub/ui@")));
-    expect([...ranges].sort()).toEqual(["@vite-hub/ui@>0.17.1 <1.0.0", "@vite-hub/ui@>=0.6.1 <1.0.0", "@vite-hub/ui@>=0.6.2 <1.0.0"].filter((range) => ranges.has(range)));
-    expect(built("motion").dependencies).toEqual(["@vite-hub/ui@>=0.6.1 <1.0.0"]);
-    expect(built("code-block").dependencies).toContain("@vite-hub/ui@>0.17.1 <1.0.0");
+    expect([...ranges]).toEqual(["@vite-hub/ui@>0.18.0 <1.0.0"]);
+  });
+
+  it.each(["comments", "example-comments"])("keeps a compatible UI range when installing %s with other items", (name) => {
+    const ranges = new Set<string>();
+    function visit(itemName: string) {
+      const entry = ported.find((candidate) => candidate.name === itemName);
+      const children = entry?.registryDependencies ?? [];
+      if (port === "react") children.forEach((child) => visit(child.slice("@vitehub/".length)));
+      for (const dependency of entry?.dependencies ?? []) {
+        if (dependency.startsWith("@vite-hub/ui@")) ranges.add(dependency);
+      }
+      if (port === "svelte") children.forEach((child) => visit(child.slice("@vitehub/".length)));
+    }
+    for (const order of [[name], ["motion", "code-block", name], [name, "code-block", "motion"]]) {
+      ranges.clear();
+      order.forEach(visit);
+      expect([...ranges], order.join(", ")).toEqual(["@vite-hub/ui@>0.18.0 <1.0.0"]);
+    }
   });
 
   it("requires the comark-ui release with shared styles and includes its peers", () => {
@@ -235,23 +259,9 @@ describe.each(ports)("@vitehub registry for %s", (port) => {
     expect(missing).toEqual([]);
   });
 
-  it("keeps an item with an unfinished port out of the registry, and out of the install check", () => {
-    const comments = `registry/comments/${port}/`;
-    const draft: RegistrySource = {
-      list: (directory) => (directory === comments ? ["index.ts"] : list(directory)),
-      read: (path) => (path === `${comments}index.ts` ? "export {};\n" : read(path)),
-    };
-    expect([...unfinishedPorts].filter((name) => !item(name))).toEqual([]);
-    for (const name of unfinishedPorts) {
-      expect(registryItems(draft, port).items.map((entry) => entry.name)).not.toContain(name);
-      expect(Object.keys(buildRegistry(draft, port))).not.toContain(`${port}/${name}.json`);
-      expect(built("registry").items).not.toContainEqual(expect.objectContaining({ name }));
-      expect(registryItems(draft, port, { unfinished: true }).items.find((entry) => entry.name === name)?.files?.map((file) => file.path)).toContain(`components/vitehub/${name}/index.ts`);
-    }
-  });
-
-  it("stops while an unfinished item has no folder for this port", () => {
-    expect([...unfinishedPorts].filter((name) => list(`registry/${name}/${port}/`).length === 0)).toEqual([]);
+  it("ships the comment layer and example", () => {
+    expect(ported.find(entry => entry.name === "comments")?.files?.map(file => file.path)).toContain(`components/vitehub/comments/${port === "react" ? "layer.tsx" : "CommentLayer.svelte"}`);
+    expect(built("example-comments").registryDependencies).toContain(port === "react" ? "@vitehub/comments" : "./comments.json");
   });
 
   it("stops when a shipped file imports a file that is for Vue only", () => {

@@ -50,7 +50,7 @@ const spec: RuleSpec = {
       "status": "429",
       "tone": "err",
       "verdict": "deny",
-      "body": "Too Many Requests · try again after the window"
+      "body": "Rate limit exceeded. · try again after the window"
     },
     {
       "id": "b1",

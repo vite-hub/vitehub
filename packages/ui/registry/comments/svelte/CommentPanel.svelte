@@ -30,7 +30,7 @@
     commentThreadKey,
     createCommentAttachments,
     createCommentPanelSend,
-    isCommentPanelArrow,
+    isCommentPanelArrow, missingCommentPanelState,
     selectComment,
     shakeDirtyComposers,
     toggledCommentSources,
@@ -61,7 +61,7 @@
     const found = given ?? useOptionalComments();
     if (found) return found;
     function currentSubject() {
-      if (!ownSubject) throw new Error("CommentPanel needs a comments state: put it inside CommentLayer, pass `comments`, or pass a `subject`.");
+      if (!ownSubject) throw missingCommentPanelState();
       return ownSubject;
     }
     currentSubject();

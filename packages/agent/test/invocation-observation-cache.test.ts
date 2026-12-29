@@ -87,3 +87,44 @@ it("keeps the same UTF-8 byte and count boundaries as individual writes", () => 
     expect(Boolean(expected.observationsTruncated)).toBe(limits.maxBytes !== exact)
   }
 })
+
+it("matches single writes across replays, sequence collisions, bounded capabilities and retention", () => {
+  const events = Array.from({ length: 48 }, (_, index) => ({
+    ...event((index * 7) % 31),
+    name: index === 47 ? "run.finish" : "journal.event",
+    attributes: {
+      "capability.id": "tool-" + index,
+      "vitehub.observation.id": "id-" + (index % 37),
+    },
+  }))
+  const first = event(50)
+  const observations = [first, ...events]
+  for (const limits of [{}, { maxCount: 34 }, { maxBytes: 5700 }, { maxStringLength: 4 }]) {
+    const record: AgentInvocationRecord = {
+      createdAt: timestamp, cursor: "1", id: "run", observationLimits: observationLimits(limits),
+      observations: Object.freeze([first, events[0]!]), status: "running", traceId: "trace", updatedAt: timestamp,
+    }
+    const expected = observations.reduce<AgentInvocationRecord>((previous, observation) =>
+      applyAgentInvocationStoreUpdate(previous, { observation, timestamp }), record)
+    const actual = applyAgentInvocationStoreUpdate(record, { observations, timestamp })
+    expect(actual).toEqual(expected)
+    expect(record.observations).toEqual([first, events[0]])
+  }
+})
+
+it("discards private batch state on failure and accepts a retry without duplicating events", () => {
+  const record: AgentInvocationRecord = {
+    createdAt: timestamp, cursor: "1", id: "run", observations: [event(1)],
+    status: "running", traceId: "trace", updatedAt: timestamp,
+  }
+  const observations = Array.from({ length: 40 }, (_, index) => ({
+    ...event(index + 2), attributes: { "vitehub.observation.id": String(index) },
+  }))
+  const interrupted = { ...event(42), get attributes(): never { throw new Error("interrupted") } }
+  expect(() => applyAgentInvocationStoreUpdate(record, { observations: [...observations, interrupted], timestamp })).toThrow("interrupted")
+  expect(record.observations).toEqual([event(1)])
+  const updated = applyAgentInvocationStoreUpdate(record, { observations, timestamp })
+  expect(updated.observations).toEqual([event(1), ...observations])
+  expect(applyAgentInvocationStoreUpdate(updated, { observations, timestamp })).toEqual(updated)
+  expect(() => applyAgentInvocationStoreUpdate(record, { appendObservations: [], observations, timestamp })).toThrow("cannot be combined")
+})

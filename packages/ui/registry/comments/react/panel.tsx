@@ -12,7 +12,7 @@ import {
   commentThreadKey,
   createCommentAttachments,
   createCommentPanelSend,
-  isCommentPanelArrow,
+  isCommentPanelArrow, missingCommentPanelState,
   selectComment,
   shakeDirtyComposers,
   toggledCommentSources,
@@ -49,7 +49,7 @@ export function CommentPanel(props: CommentPanelProps) {
   const inherited = useOptionalComments();
   const state = props.comments ?? inherited;
   if (state) return <PanelView {...props} state={state} />;
-  if (!props.subject) throw new Error("CommentPanel needs a comments state: put it inside CommentLayer, pass `comments`, or pass a `subject`.");
+  if (!props.subject) throw missingCommentPanelState();
   return <OwnPanel {...props} subject={props.subject} />;
 }
 

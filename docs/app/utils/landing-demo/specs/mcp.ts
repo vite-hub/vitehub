@@ -37,7 +37,7 @@ const spec: ChatSpec = {
       "input": "{ \"a\": \"2\", \"b\": 40 }",
       "status": "rejected",
       "tone": "err",
-      "output": "a: expected number · handler did not run"
+      "output": "Invalid arguments for add: a: … · handler did not run"
     },
     {
       "id": "good",

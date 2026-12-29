@@ -2,8 +2,9 @@ import { invariant } from '@vite-hub/internal/invariant'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { SQLInputValue } from 'node:sqlite'
-import { isRuntimeString } from '../../internal/runtime-type.ts'
+import { isRuntimeNumber, isRuntimeRecord, isRuntimeString } from '../../internal/runtime-type.ts'
 
+import type { ClaimState } from './claim-state.ts'
 import type { SqliteAgentStateExtension, SqliteAgentStateExtensionExecutor, SqliteAgentStateRow } from '@vite-hub/agent/state'
 
 export type PullRequestInboxRow = SqliteAgentStateRow
@@ -11,6 +12,45 @@ export type PullRequestInboxExecutor = SqliteAgentStateExtensionExecutor
 export interface PullRequestInboxTables { pullRequests: string; deliveries: string; meta: string; schemaVersion: string }
 
 export const snapshotBatchSize = 32
+
+export const ciEvidencePrefix = 'ci-evidence:v1:'
+export const ciEvidenceAtPrefix = 'ci-evidence-at:v1:'
+
+export async function writeMetaRows(tx: PullRequestInboxExecutor, table: string, scope: string, entries: readonly (readonly [string, unknown])[], signal?: AbortSignal): Promise<void> {
+  const rows: string[][] = []
+  const flush = async () => {
+    signal?.throwIfAborted()
+    await tx.execute(`INSERT INTO ${table} (scope, key, value) VALUES ${rows.map(() => '(?,?,?)').join(',')}
+      ON CONFLICT(scope, key) DO UPDATE SET value=excluded.value WHERE value IS NOT excluded.value`, rows.flat())
+    rows.length = 0
+  }
+  for (const [key, value] of entries) {
+    rows.push([scope, key, JSON.stringify(value)])
+    if (rows.length === snapshotBatchSize) await flush()
+    if (key.startsWith(ciEvidencePrefix) && isRuntimeRecord(value) && isRuntimeNumber(value.fetchedAt)) {
+      rows.push([scope, ciEvidenceAtPrefix + key.slice(ciEvidencePrefix.length), JSON.stringify(value.fetchedAt)])
+      if (rows.length === snapshotBatchSize) await flush()
+    }
+  }
+  if (rows.length) await flush()
+}
+
+export async function readSnapshotRow(tx: PullRequestInboxExecutor, table: string, scope: string, repository: string, number: number, mode: 'full' | 'unlessLeased' = 'full'): Promise<PullRequestInboxRow | undefined> {
+  const columns = mode === 'full'
+    ? 'value, summary, status, generation'
+    : `CASE WHEN lease IS NULL THEN value END AS value,
+       CASE WHEN lease IS NULL THEN summary END AS summary`
+  const [row] = await tx.execute(`SELECT ${columns} FROM ${table} WHERE scope=? AND repository=? AND number=?`, [scope, repository, number])
+  return row
+}
+
+export async function readClaimState(tx: PullRequestInboxExecutor, table: string, scope: string, repository: string, number: number): Promise<ClaimState | undefined> {
+  const [row] = await tx.execute(`SELECT lease, lease_until, status, state, head_sha FROM ${table} WHERE scope=? AND repository=? AND number=?`, [scope, repository, number])
+  if (!row) return undefined
+  const status = String(row.status)
+  if (status !== 'ready' && status !== 'working' && status !== 'waiting' && status !== 'terminal') return undefined
+  return { lease: row.lease === null ? null : String(row.lease), leaseUntil: Number(row.lease_until), status, state: row.state === null ? undefined : String(row.state), headSha: row.head_sha === null ? undefined : String(row.head_sha) }
+}
 
 export async function readSnapshotRows(tx: PullRequestInboxExecutor, table: string, scope: string, repository: string, numbers: number[]): Promise<Map<number, PullRequestInboxRow>> {
   const rows = await tx.execute(`SELECT number, value, summary, status, generation FROM ${table} WHERE scope=? AND repository=? AND number IN (${numbers.map(() => '?').join(',')})`, [scope, repository, ...numbers])

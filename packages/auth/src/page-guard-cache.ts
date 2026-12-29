@@ -1,6 +1,6 @@
 import { accessPageBeats, createAccessPageMatcher, isUserPage, normalizePagePath } from "./access-pages.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
-import { cachingRuleNames, createCachingRouteRuleFinder, methodOrder, type RouteRuleEntry, type RouteRules } from "./route-rule-cache.ts"
+import { cachingRuleNames, createCachingRouteRuleFinder, hasCachingRouteRules, methodOrder, staticFirstSegment, staticPrefixDisjoint, type RouteRuleEntry, type RouteRules } from "./route-rule-cache.ts"
 
 import type { AuthPages } from "./nuxt-types.ts"
 import type { RouteRecordRaw } from "vue-router"
@@ -51,6 +51,8 @@ function isGuestGuard(auth: unknown): boolean {
 function isGuarded(auth: unknown): boolean {
   return auth !== undefined && auth !== false
 }
+
+const simpleStaticRoutePattern = /^\/(?:[A-Za-z0-9._~%-]+(?:\/[A-Za-z0-9._~%-]+)*)?\/?$/
 
 function isStaticPath(path: string): boolean {
   return !/[\\:()*?+]/.test(path)
@@ -109,44 +111,149 @@ function pageTargets(pages: readonly NuxtPageLike[], toPatterns: (path: string) 
  */
 export async function assertNoCachedPageGuards(pages: readonly NuxtPageLike[], routeRules: RouteRules, options: PageGuardCacheOptions = {}): Promise<void> {
   if (!pages.length || !Object.keys(routeRules).length) return
-  const [{ vueRouterToRou3 }, { compareRoutes, routesOverlap }] = await Promise.all([import("unrouting"), import("rou3")])
   const normalize = (pattern: string) => normalizePattern(pattern, options.sensitive)
-  const targets = pageTargets(pages, path => vueRouterToRou3(path, { collapse: true }).patterns.map(normalize))
-  const covers = (pattern: string, other: string) => ["equal", "superset"].includes(compareRoutes(pattern, other))
+  const findCachingRule = await createCachingRouteRuleFinder(routeRules, normalize)
+  if (!hasCachingRouteRules(findCachingRule)) return
+
+  const [{ vueRouterToRou3 }, { compareRoutes, routesOverlap }] = await Promise.all([import("unrouting"), import("rou3")])
+  const compareCache = new Map<string, ReturnType<typeof compareRoutes>>()
+  const overlapCache = new Map<string, boolean>()
+  const memoCompare = (left: string, right: string) => {
+    if (left === right) return "equal"
+    if (staticPrefixDisjoint(left, right)) return "disjoint"
+    const key = `${left}\0${right}`
+    let relation = compareCache.get(key)
+    if (relation === undefined) {
+      relation = compareRoutes(left, right)
+      compareCache.set(key, relation)
+    }
+    return relation
+  }
+  const memoOverlap = (left: string, right: string) => {
+    if (left === right) return true
+    if (staticPrefixDisjoint(left, right)) return false
+    const key = left <= right ? `${left}\0${right}` : `${right}\0${left}`
+    let overlaps = overlapCache.get(key)
+    if (overlaps === undefined) {
+      overlaps = routesOverlap(left, right)
+      overlapCache.set(key, overlaps)
+    }
+    return overlaps
+  }
+  const covers = (pattern: string, other: string) => {
+    const relation = memoCompare(pattern, other)
+    return relation === "equal" || relation === "superset"
+  }
+
+  const targets = pageTargets(pages, path => simpleStaticRoutePattern.test(path)
+    ? [normalize(path)]
+    : vueRouterToRou3(path, { collapse: true }).patterns.map(normalize))
   const accessPages = Object.entries(options.accessPages ?? {}).flatMap(([key, mode]) => {
     const pattern = normalize(key)
     const payload = payloadPattern(pattern)
     return [pattern, ...payload ? [payload] : []].map((paths): AccessPage => ({ key, pattern, paths, mode }))
   })
   const accessGuards = accessPages.filter(page => page.mode)
-  for (const target of targets) {
-    if (target.auth !== undefined) continue
-    const on = accessGuards.filter(guard => routesOverlap(guard.paths, target.pattern))
-    const source = on.find(guard => isUserPage(guard.mode)) ?? on[0]
-    if (!source) continue
-    target.auth = source.mode
-    target.accessPage = source.key
+  if (accessGuards.length) {
+    interface IndexedAccessGuard {
+      guard: AccessPage
+      order: number
+    }
+    const guardsByFirstSegment = new Map<string, IndexedAccessGuard[]>()
+    const wildcardGuards: IndexedAccessGuard[] = []
+    for (let index = 0; index < accessGuards.length; index++) {
+      const guard = accessGuards[index]!
+      const indexed: IndexedAccessGuard = { guard, order: index }
+      const segment = staticFirstSegment(guard.paths)
+      if (segment) {
+        let list = guardsByFirstSegment.get(segment)
+        if (!list) guardsByFirstSegment.set(segment, list = [])
+        list.push(indexed)
+      }
+      else {
+        wildcardGuards.push(indexed)
+      }
+    }
+    for (const target of targets) {
+      if (target.auth !== undefined) continue
+      const segment = staticFirstSegment(target.pattern)
+      let source: AccessPage | undefined
+      const visit = (guard: AccessPage): boolean => {
+        if (!memoOverlap(guard.paths, target.pattern)) return false
+        if (isUserPage(guard.mode)) {
+          source = guard
+          return true
+        }
+        source ??= guard
+        return false
+      }
+      if (!segment) {
+        for (const guard of accessGuards) if (visit(guard)) break
+      }
+      else {
+        const specific = guardsByFirstSegment.get(segment)
+        if (!wildcardGuards.length) {
+          if (specific) for (const item of specific) if (visit(item.guard)) break
+        }
+        else if (!specific) {
+          for (const item of wildcardGuards) if (visit(item.guard)) break
+        }
+        else {
+          let i = 0
+          let j = 0
+          let done = false
+          while (i < specific.length && j < wildcardGuards.length) {
+            const item = specific[i]!.order < wildcardGuards[j]!.order ? specific[i++]! : wildcardGuards[j++]!
+            if (visit(item.guard)) { done = true; break }
+          }
+          if (!done) while (i < specific.length) if (visit(specific[i++]!.guard)) { done = true; break }
+          if (!done) while (j < wildcardGuards.length) if (visit(wildcardGuards[j++]!.guard)) break
+        }
+      }
+      if (!source) continue
+      target.auth = source.mode
+      target.accessPage = source.key
+    }
   }
   const guards = targets.filter(target => isGuarded(target.auth))
   if (!guards.length) return
   const open = new Set(targets.filter(target => !isGuarded(target.auth) && isStaticPath(target.path)).map(target => target.pattern))
-  const findCachingRule = await createCachingRouteRuleFinder(routeRules, normalize)
+  const accessOff = accessPages.filter(page => page.mode === false)
+  const accessOffOrGuest = accessPages.filter(page => page.mode === false || page.mode === "guest")
+
   const mergesAfter = (on: RouteRuleEntry, off: RouteRuleEntry) => {
-    const relation = compareRoutes(on.pattern, off.pattern)
+    const relation = memoCompare(on.pattern, off.pattern)
     return relation !== "superset" && (relation !== "equal" || methodOrder.indexOf(on.method) > methodOrder.indexOf(off.method))
+  }
+
+  const ssrRulesByApplied = new Map<readonly RouteRuleEntry[], ReadonlyArray<{ off: RouteRuleEntry, reEnabledBy: readonly RouteRuleEntry[] }>>()
+  const getSsrOffRules = (applied: readonly RouteRuleEntry[]) => {
+    let rules = ssrRulesByApplied.get(applied)
+    if (!rules) {
+      const ssrOff = applied.filter(entry => entry.rules.ssr === false)
+      const ssrOn = ssrOff.length ? applied.filter(entry => entry.rules.ssr === true) : []
+      rules = ssrOff.map(off => ({ off, reEnabledBy: ssrOn.filter(on => mergesAfter(on, off)) }))
+      ssrRulesByApplied.set(applied, rules)
+    }
+    return rules
   }
 
   for (const guard of guards) {
     const exempt = (entry: RouteRuleEntry, applied: readonly RouteRuleEntry[], name: string): boolean => {
       if (open.has(entry.pattern) && entry.pattern !== guard.pattern) return true
       if (guard.accessPage) {
-        const on = accessGuards.filter(on => routesOverlap(on.paths, entry.pattern) && routesOverlap(on.paths, guard.pattern))
-        const pages = [payloadPages(entry.pattern), [guard.payload ? parentPath(guard.pattern) : guard.pattern]]
-        const unguards = (off: AccessPage) => off.mode === false || (off.mode === "guest" && name === "prerender")
-        if (!on.length || accessPages.some(off => unguards(off) && pages.some(paths => paths.every(path => covers(off.pattern, path))) && on.every(on => on.key === off.key || accessPageBeats(off.pattern, on.pattern)))) return true
+        const on = accessGuards.filter(on => memoOverlap(on.paths, entry.pattern) && memoOverlap(on.paths, guard.pattern))
+        if (!on.length) return true
+        const unguarding = name === "prerender" ? accessOffOrGuest : accessOff
+        if (unguarding.length) {
+          const pages = [payloadPages(entry.pattern), [guard.payload ? parentPath(guard.pattern) : guard.pattern]]
+          if (unguarding.some(off => pages.some(paths => paths.every(path => covers(off.pattern, path))) && on.every(on => on.key === off.key || accessPageBeats(off.pattern, on.pattern)))) return true
+        }
       }
-      return applied.some(off => off.rules.ssr === false && (covers(off.pattern, entry.pattern) || covers(off.pattern, guard.pattern))
-        && !applied.some(on => on.rules.ssr === true && routesOverlap(on.pattern, entry.pattern) && routesOverlap(on.pattern, guard.pattern) && mergesAfter(on, off)))
+      const ssrOffRules = getSsrOffRules(applied)
+      if (!ssrOffRules.length) return false
+      return ssrOffRules.some(({ off, reEnabledBy }) => (covers(off.pattern, entry.pattern) || covers(off.pattern, guard.pattern))
+        && !reEnabledBy.some(on => memoOverlap(on.pattern, entry.pattern) && memoOverlap(on.pattern, guard.pattern)))
     }
     const cached = findCachingRule(guard.pattern, { names: isGuestGuard(guard.auth) ? guestCachingRuleNames : cachingRuleNames, exempt })
     if (!cached) continue

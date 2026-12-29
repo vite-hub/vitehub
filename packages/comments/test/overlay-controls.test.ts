@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest"
 
-import { commentsButton, openList, pageTools, press, serveComments, startOverlay, tool, wholePage } from "./overlay-harness.ts"
+import { commentsButton, menuItem, openList, pageTools, press, serveComments, startOverlay, tool, wholePage } from "./overlay-harness.ts"
 
 const author = { id: "ada", name: "Ada Lovelace" }
 
@@ -43,12 +43,12 @@ it("toggles pin visibility only once while Shift+C is held", async () => {
     cleanup?.()
   })
   await vi.waitFor(() => expect(commentsButton(bar)).not.toBeNull())
-  expect(tool(bar, "Comments are hidden")).toBeNull()
+  expect(menuItem(bar, "Show comments")).toBeNull()
   press(document.body, "C", { shiftKey: true })
-  await vi.waitFor(() => expect(tool(bar, "Comments are hidden")).not.toBeNull())
+  await vi.waitFor(() => expect(menuItem(bar, "Show comments")).not.toBeNull())
   press(document.body, "C", { shiftKey: true, repeat: true })
   await Promise.resolve()
-  expect(tool(bar, "Comments are hidden")).not.toBeNull()
+  expect(menuItem(bar, "Show comments")).not.toBeNull()
 })
 
 it.each([false, true])("handles Shift+C during Highlight (pill folded: %s)", async (folded) => {
@@ -72,7 +72,7 @@ it.each([false, true])("handles Shift+C during Highlight (pill folded: %s)", asy
   expect(pageKey).not.toHaveBeenCalled()
 
   press(document.body, "Escape")
-  await vi.waitFor(() => expect(tool(bar, "Comments are hidden")).not.toBeNull())
+  await vi.waitFor(() => expect(menuItem(bar, "Show comments")).not.toBeNull())
 })
 
 it("leaves the letter keys to the page while the pill is folded, in any mode, and takes them first while it is open", async () => {
@@ -97,12 +97,12 @@ it("leaves the letter keys to the page while the pill is folded, in any mode, an
   expect(tool(bar, "Comment on the page (C)")).not.toBeNull()
 
   press(document.body, "C", { shiftKey: true })
-  await vi.waitFor(() => expect(tool(bar, "Comments are hidden")).not.toBeNull())
+  await vi.waitFor(() => expect(menuItem(bar, "Show comments")).not.toBeNull())
   expect(pageKeys).toBe(1)
 
   pill.removeAttribute("collapsed")
   press(document.body, "C", { shiftKey: true })
-  await vi.waitFor(() => expect(tool(bar, "Comments are hidden")).toBeNull())
+  await vi.waitFor(() => expect(menuItem(bar, "Show comments")).toBeNull())
   press(document.body, "c")
   await vi.waitFor(() => expect(commentMode()).toBe(true))
   expect(tool(bar, "Stop commenting (Esc)")).not.toBeNull()

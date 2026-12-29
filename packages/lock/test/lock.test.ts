@@ -121,6 +121,30 @@ it("handles abort and timeout while queued and hands off to the next in-process 
   expect(order).toEqual(["third", "fourth"])
 })
 
+it("keeps FIFO order when callers cancel in the middle and at the end of the queue", async () => {
+  const file = await fixture()
+  const release = await lock(file)
+  const order: number[] = []
+  const wait = (id: number, signal?: AbortSignal) => lock(file, { timeout: 5000, signal }).then((unlock) => {
+    order.push(id)
+    unlock()
+  })
+  const middle = new AbortController()
+  const last = new AbortController()
+  const first = wait(1)
+  const second = wait(2, middle.signal)
+  const third = wait(3)
+  const fourth = wait(4, last.signal)
+  middle.abort()
+  last.abort()
+  await expect(second).rejects.toBe(middle.signal.reason)
+  await expect(fourth).rejects.toBe(last.signal.reason)
+  const fifth = wait(5)
+  release()
+  await Promise.all([first, third, fifth])
+  expect(order).toEqual([1, 3, 5])
+})
+
 it("promotes the next queued waiter when the active acquirer times out against another process", async () => {
   const file = await fixture()
   const child = fork(worker, [file], { execArgv: ["--expose-gc"] })

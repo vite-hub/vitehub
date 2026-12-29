@@ -201,6 +201,11 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
   const d1Instances = new WeakMap<D1DatabaseLike, RuntimeDrizzleDatabase<TSchema, TRelations>>()
   type HttpDatabase = RuntimeDrizzleDatabase<TSchema, TRelations>
   type HttpResolver = (snapshot?: ResolvedD1HttpConnection) => HttpDatabase
+  const rawUrl = config.connection?.url
+  const rawAuthToken = config.connection?.authToken
+  const hasStaticUrl = typeof rawUrl === "string"
+  const hasStaticAuthToken = rawAuthToken === undefined || typeof rawAuthToken === "string"
+  const bindingName = config.cloudflare?.binding
   let d1HttpResolver: HttpResolver | undefined
   let d1HttpLoading: Promise<HttpResolver> | undefined
   let deferred: { database: HttpDatabase, snapshot: ResolvedD1HttpConnection } | undefined
@@ -248,7 +253,6 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
       return getD1HttpDb()
     }
 
-    const bindingName = config.cloudflare?.binding
     const d1Binding = bindingName
       ? getActiveCloudflareBinding<D1DatabaseLike>(bindingName)
       : undefined
@@ -278,14 +282,15 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
 
     if (config.cloudflare?.http) return getD1HttpDb()
 
-    const url = resolveConfigValue(config.connection?.url)
-    if (!url || !options.libsql || (options.requireRemoteUrl && !isRemoteSqliteUrl(url))) {
-      throw databaseErrorDiagnostics.DATABASE_MISSING_CONNECTION({ database: config.name, needs: options.missingConnection })
-    }
+    if (libsqlInstance && hasStaticUrl && hasStaticAuthToken) return libsqlInstance
 
-    const authToken = resolveConfigValue(config.connection?.authToken)
+    const url = hasStaticUrl ? rawUrl : resolveConfigValue(rawUrl)
+    const authToken = hasStaticAuthToken ? rawAuthToken : resolveConfigValue(rawAuthToken)
     if (libsqlInstance && libsqlInstanceUrl === url && libsqlInstanceToken === authToken) {
       return libsqlInstance
+    }
+    if (!url || !options.libsql || (options.requireRemoteUrl && !isRemoteSqliteUrl(url))) {
+      throw databaseErrorDiagnostics.DATABASE_MISSING_CONNECTION({ database: config.name, needs: options.missingConnection })
     }
 
     const client = options.libsql.createClient({

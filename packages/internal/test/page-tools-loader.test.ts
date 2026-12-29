@@ -45,7 +45,7 @@ function pill() {
     element,
     slots: [...shadow.querySelectorAll("slot")].map(slot => slot.name),
     segments: [...element.children].filter(child => child.localName !== "vitehub-account").map(child => [child.localName, child.getAttribute("slot"), child.hasAttribute("hidden")]),
-    exit: shadow.querySelector<HTMLButtonElement>("button[aria-label=\"Turn off ViteHub tools\"]")!,
+    exit: element.querySelector("vitehub-account")!.shadowRoot!.querySelector<HTMLButtonElement>("button[data-turn-off]")!,
   }
 }
 
@@ -285,7 +285,7 @@ describe("loadViteHubPageTools", () => {
     expect(document.querySelector("vitehub-pill")).toBeNull()
   })
 
-  it("mounts one pill with a segment per tool in session order, then the exit button", async () => {
+  it("mounts one pill with a segment per tool in session order, with Turn off in More", async () => {
     const { load, started } = await startSession({ tools: [comments, consoleTool] })
     const { element, slots, segments, exit } = pill()
     expect(element.parentElement).toBe(document.documentElement)
@@ -293,7 +293,8 @@ describe("loadViteHubPageTools", () => {
     expect(segments).toEqual([["vitehub-actions", "vitehub-actions", true], ["vitehub-tool", "comments", false], ["vitehub-tool", "console", false]])
     expect(started.map(context => context.bar)).toEqual([...element.querySelectorAll("vitehub-tool")])
     expect(element.shadowRoot!.querySelector("[role=toolbar]")!.getAttribute("aria-label")).toBe("ViteHub tools")
-    expect(exit.title).toBe("Turn off ViteHub tools")
+    expect(element.shadowRoot!.querySelector("button.exit")).toBeNull()
+    expect(exit.textContent).toBe("Turn off ViteHub tools")
     await expect(loadViteHubPageTools({ load })).resolves.toEqual([])
     pill()
   })
@@ -1365,10 +1366,10 @@ describe("the account item", () => {
     expect(edge === "bottom" ? menu.style.bottom : menu.style.top).toBe("68px")
   })
 
-  it("hides the menu without a signed-in person and without items of the tools", async () => {
+  it("keeps Turn off available even without a signed-in person or tool actions", async () => {
     await startSession({ tools: [comments] })
     expect(pill().slots).toEqual(["tab", "vitehub-actions", "comments", "vitehub-account"])
-    expect(account().host.hasAttribute("hidden")).toBe(true)
+    expect(account().host.hasAttribute("hidden")).toBe(false)
   })
 
   it.each([
@@ -1406,8 +1407,8 @@ describe("the account item", () => {
     expect(host.hasAttribute("hidden")).toBe(false)
     expect([button.getAttribute("aria-label"), button.textContent]).toEqual(["More", ""])
     expect(menu.querySelector(".me")).toBeNull()
-    expect(items()).toEqual(["HighlightB", "All comments", "Open in the Console", "Customize pill…"])
-    expect([...menu.children].map(child => child.localName)).toEqual(["button", "button", "button", "hr", "button"])
+    expect(items()).toEqual(["HighlightB", "All comments", "Open in the Console", "Customize pill…", "Turn off ViteHub tools"])
+    expect([...menu.children].map(child => child.localName)).toEqual(["button", "button", "button", "hr", "button", "button"])
     expect(shadow.querySelector<HTMLElement>("[data-item=\"console.console\"] svg path")?.getAttribute("d")).toBe("M7 7h10v10M7 17 17 7")
 
     button.click()
@@ -1420,30 +1421,20 @@ describe("the account item", () => {
     expect(stopComments.aborted).toBe(false)
   })
 
-  it("gives a signed-in member an exit menu that turns the tools off or signs out", async () => {
+  it("gives a signed-in member a More menu that turns the tools off or signs out", async () => {
     const { stopped } = await startSession({ tools: [comments], account: ada })
-    const shadow = pill().element.shadowRoot!
-    const exit = shadow.querySelector<HTMLButtonElement>("button.exit")!
-    expect([exit.getAttribute("aria-label"), exit.getAttribute("aria-haspopup")]).toEqual(["Turn off tools or sign out", "menu"])
-    const menu = shadow.getElementById(exit.getAttribute("popovertarget")!)!
-    exit.click()
+    const { button, menu, items } = account()
+    button.click()
     await settled()
-    expect(stopped).toEqual([])
     expect(shown.has(menu)).toBe(true)
-    expect(shadow.activeElement?.textContent).toBe("Turn off ViteHub tools")
-    const items = [...menu.querySelectorAll<HTMLButtonElement>("[role=menuitem]")]
-    expect(items.map(item => item.textContent)).toEqual(["Turn off ViteHub tools", `Sign out of ${location.host}`])
-    pill().element.setAttribute("edge", "top")
-    await settled()
-    expect(shown.has(menu)).toBe(false)
-    exit.click()
-    items[0]!.click()
+    expect(items().slice(-2)).toEqual(["Turn off ViteHub tools", `Sign out of ${location.host}`])
+    pill().exit.click()
     await exited()
     expect(stopped).toEqual(["comments"])
     expect(document.querySelector("vitehub-pill")).toBeNull()
   })
 
-  it("checks for unsent work before signing out from the exit menu without turning off the tools", async () => {
+  it("checks for unsent work before signing out from More without turning off the tools", async () => {
     page("/guide?vitehub&tab=2")
     const fetch = session({ tools: [comments], account: ada })
     let allowExit = false
@@ -1452,9 +1443,8 @@ describe("the account item", () => {
     } }) })
     expect(location.href).toBe("http://localhost:3000/guide?tab=2")
     const { element } = pill()
-    const shadow = element.shadowRoot!
-    const exit = shadow.querySelector<HTMLButtonElement>("button.exit")!
-    const signOut = shadow.querySelectorAll<HTMLButtonElement>("#exit-menu [role=menuitem]")[1]!
+    const { shadow, button: exit } = account()
+    const signOut = [...shadow.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].at(-1)!
     const replace = vi.fn()
     const reload = vi.fn()
     vi.spyOn(window, "location", "get").mockReturnValue({ ...window.location, href: location.href, host: location.host, replace, reload })
@@ -1476,7 +1466,7 @@ describe("the account item", () => {
     expect(element.isConnected).toBe(true)
   })
 
-  it("keeps the exit button a one-click close for a guest, whose invite cannot sign them in again", async () => {
+  it("turns the tools off from More for a guest, whose invite cannot sign them in again", async () => {
     const { stopped } = await startSession({ tools: [comments], account: { name: "Ana", signOut: "/api/auth/sign-out", guest: true } })
     const { exit } = pill()
     expect(exit.hasAttribute("popovertarget")).toBe(false)
@@ -1501,7 +1491,7 @@ describe("the account item", () => {
     expect([menu.getAttribute("popover"), button.getAttribute("popovertarget")]).toEqual(["auto", menu.id])
     expect(menu.querySelector(".me")?.textContent).toBe("ALAda Lovelaceada@example.com")
     expect(menu.querySelector(".via")).toBeNull()
-    expect(items()).toEqual(["Open in the Console", "Customize pill…", `Sign out of ${location.host}`])
+    expect(items()).toEqual(["Open in the Console", "Customize pill…", "Turn off ViteHub tools", `Sign out of ${location.host}`])
   })
 
   it("shows a missing tool notice without adding a menu action", async () => {
@@ -1529,6 +1519,8 @@ describe("the account item", () => {
     expect(shadow.activeElement?.textContent).toBe("Open in the Console")
     menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }))
     expect(shadow.activeElement?.textContent).toBe("Customize pill…")
+    menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }))
+    expect(shadow.activeElement?.textContent).toBe("Turn off ViteHub tools")
     menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }))
     expect(shadow.activeElement?.textContent).toBe(`Sign out of ${location.host}`)
     const pageKeys = vi.fn()
@@ -1562,7 +1554,7 @@ describe("the account item", () => {
     account().button.click()
     await settled()
     expect(menu.querySelector(".via")).toBeNull()
-    expect(items()).toEqual([`Sign out of ${location.host}`])
+    expect(items()).toEqual(["Turn off ViteHub tools", `Sign out of ${location.host}`])
   })
 
   it("signs out of the app with Auth's sign-out route, then reloads the page without the tools query", async () => {

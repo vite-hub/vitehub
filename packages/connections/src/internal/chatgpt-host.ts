@@ -24,11 +24,14 @@ async function resolveChatgptHostId(secrets: EnvSecretStore): Promise<string> {
 export function chatgptHostId(secrets: EnvSecretStore): Promise<string> {
   let pending = hostIds.get(secrets)
   if (!pending) {
-    pending = resolveChatgptHostId(secrets).catch((error: unknown) => {
+    pending = resolveChatgptHostId(secrets).finally(() => {
       if (hostIds.get(secrets) === pending) hostIds.delete(secrets)
-      throw error
     })
     hostIds.set(secrets, pending)
   }
   return pending
+}
+
+export function forgetChatgptHostId(secrets: EnvSecretStore): void {
+  hostIds.delete(secrets)
 }

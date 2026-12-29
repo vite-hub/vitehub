@@ -197,6 +197,33 @@ describe("memberResults", () => {
   })
 })
 
+it("seeks to the delivery cursor and keeps older IDs at the same time", async () => {
+  const { client, store } = await openStore()
+  try {
+    for (const id of ["a", "b", "c", "d"]) {
+      await insertDelivery(client, { id, webhook: "orders", state: "sent", createdAt: 100 })
+    }
+    await insertDelivery(client, { id: "z", webhook: "orders", state: "sent", createdAt: 90 })
+    await insertDelivery(client, { id: "other", webhook: "alerts", state: "sent", createdAt: 99 })
+    await insertDelivery(client, { id: "expired", webhook: "orders", state: "sent", createdAt: 98, body: "" })
+
+    const execute = vi.spyOn(client, "execute")
+    const page = await store.list({ webhook: "orders", before: { createdAt: 100, id: "c" } })
+    const statements: InStatement[] = execute.mock.calls.map(([statement]) => statement)
+    execute.mockRestore()
+
+    expect(page.map(row => row.id)).toEqual(["b", "a", "z"])
+    expect(statements).toHaveLength(1)
+    const [statement] = statements
+    if (typeof statement === "string") throw new Error("Expected a parameterized statement.")
+    const plan = await client.execute({ sql: `EXPLAIN QUERY PLAN ${statement.sql}`, args: statement.args })
+    expect(plan.rows.some(row => String(row.detail).includes("(created_at,id)<(?,?)"))).toBe(true)
+  }
+  finally {
+    client.close()
+  }
+})
+
 describe("state listing and pairing expiry indexes", () => {
   it("uses vitehub_webhook_deliveries_state_created for list({ state }) and excludes expired rows", async () => {
     const { client, store } = await openStore()

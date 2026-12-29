@@ -188,13 +188,14 @@ A primitive landing (`index.md` with `layout: landing`) shows what the primitive
 
 1. `::product-hero` sets `install`, such as `install="vitehub add kv"`. Write the headline as a Markdown heading of up to 8 words and the tagline as a paragraph of up to 20 words. Existing pages can keep the `headline` and `tagline` props instead.
 2. End the hero with `:landing-demo{name="<primitive>"}` on its own line. The demo shows the code, so the page has no `::code-tree`.
-3. `## Use it when` compares the primitive with its neighbors, such as KV with Database and Rate Limit.
-4. `## Hosts` contains `::support-matrix` or a table when the primitive needs its own host guidance. Use `Driver | Hosts` when support depends on the driver.
-5. `## Limits` gives the hard numbers and links to `limits-and-errors`.
-6. `## Next` links to the next pages.
-7. `::agent-only` holds what only a coding agent needs.
+3. `## How it works` holds `::how-it-works` with 2 or 3 steps. A step is an `h3` of up to 5 words, one line of up to 16 words, a code block of up to 12 lines with a file path and its marked lines, such as `{3}`, and the record that the code stores or returns, such as a table or a JSON block. Take the code from the demo files and add `fragment` to the fence. Leave out a step that shows nothing new. The CMS landing has no steps.
+4. `## Use it when` compares the primitive with its neighbors, such as KV with Database and Rate Limit.
+5. `## Hosts` contains `::support-matrix` or a table when the primitive needs its own host guidance. Use `Driver | Hosts` when support depends on the driver.
+6. `## Limits` gives the hard numbers and links to `limits-and-errors`.
+7. `## Next` links to the next pages.
+8. `::agent-only` holds what only a coding agent needs.
 
-The prose has 90 to 180 words. Code, frontmatter, component lines, and `::agent-only` text do not count. Run `corepack pnpm --dir docs exec vp test run test/product-landings.test.ts` after you change a landing.
+The prose has 90 to 180 words. Code, frontmatter, component lines, the tables of the steps, and `::agent-only` text do not count. Run `corepack pnpm --dir docs exec vp test run test/product-landings.test.ts` after you change a landing.
 
 ### Code blocks
 

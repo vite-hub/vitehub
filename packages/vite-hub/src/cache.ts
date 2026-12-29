@@ -89,7 +89,7 @@ function defineStaleIfErrorFunction<T, ArgsT extends unknown[]>(
     if (Date.now() > entry.mtime + ((entry.maxAge ?? options.maxAge ?? 1) + staleIfError) * 1000) return undefined
     const decoded: CacheEntry<T> = entry.encoding === "base64" && typeof entry.value === "string"
       // SAFETY: ocache stores a cached Uint8Array as base64 text. The function returned that Uint8Array.
-      ? { ...entry, encoding: undefined, value: Uint8Array.from(atob(entry.value), char => char.charCodeAt(0)) as T }
+      ? { ...entry, encoding: undefined, value: decodeCachedBytes(entry.value) as T }
       : entry
     if (options.validate && await options.validate(decoded, { args }) === false) return undefined
     return decoded.value
@@ -115,6 +115,13 @@ function defineStaleIfErrorFunction<T, ArgsT extends unknown[]>(
   })
   keysOf = cached.resolveKeys
   return cached
+}
+
+function decodeCachedBytes(value: string) {
+  const binary = atob(value)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
+  return bytes
 }
 
 type HostLifetime = Pick<NitroCachedFunctionOptions, "waitUntil">

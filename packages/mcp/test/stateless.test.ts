@@ -139,6 +139,20 @@ describe("MCP 2026-07-28 requests", () => {
     expect((await post(handler, "tools/list", { cursor: "invalid" })).body.error?.code).toBe(-32602)
   })
 
+  it("keeps relative server URLs on each client's origin during concurrent discovery", async () => {
+    const handler = server({ serverInfo: { websiteUrl: "/docs", icons: [{ src: "/icon.svg" }] } })
+    const hosts = ["one.example.com", "one.example.com", "two.example.com", "one.example.com"]
+    const pages = await Promise.all(hosts.map(host => post(handler, "tools/list", {}, { "x-forwarded-host": host })))
+    for (const [index, page] of pages.entries()) {
+      expect(page.body.result?._meta).toMatchObject({
+        "io.modelcontextprotocol/serverInfo": {
+          websiteUrl: `https://${hosts[index]}/docs`,
+          icons: [{ src: `https://${hosts[index]}/icon.svg` }],
+        },
+      })
+    }
+  })
+
   it("names the server in the _meta of every result", async () => {
     const serverInfo = { "io.modelcontextprotocol/serverInfo": { name: "drops", title: "drops", version: "1" } }
     expect((await post(server(), "tools/list")).body.result?._meta).toEqual(serverInfo)

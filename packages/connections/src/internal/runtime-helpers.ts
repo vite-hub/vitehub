@@ -8,6 +8,7 @@ import { isMcpEndpoint } from "../transport.ts"
 import { blueskyGrantSchema } from "./bluesky-session.ts"
 import { chatgptTokenMetadata } from "./chatgpt-flow.ts"
 
+import type { ConnectionStore } from "../store.ts"
 import type { ConnectionDefinition, ConnectionInstancesDefinition, ConnectionProvider, ConnectionValue } from "../types.ts"
 
 const STANDARD_FETCH_METHODS = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"])
@@ -88,7 +89,7 @@ const inheritedActorsSchema = v.optional(v.array(v.pipe(v.string(), v.startsWith
 
 export const approvalInputSchema = v.variant("kind", [
   v.object({ grantId: v.optional(v.string()), inherited: inheritedActorsSchema, input: v.unknown(), kind: v.literal("method") }),
-  v.object({ grantId: v.optional(v.string()), inherited: inheritedActorsSchema, body: v.optional(v.string()), headers: v.optional(v.record(v.string(), v.string())), kind: v.literal("fetch"), method: v.string(), redirect: v.optional(v.picklist(["error", "follow", "manual"])), url: v.string() }),
+  v.object({ grantId: v.optional(v.string()), inherited: inheritedActorsSchema, body: v.optional(v.string()), headers: v.optional(v.record(v.string(), v.string())), kind: v.literal("fetch"), tool: v.optional(v.string()), schemaHash: v.optional(v.string()), method: v.string(), redirect: v.optional(v.picklist(["error", "follow", "manual"])), url: v.string() }),
 ])
 
 export function isDiscovered(provider: ConnectionProvider): boolean {
@@ -162,6 +163,28 @@ export function isConnectionModule(value: unknown): value is ConnectionModule {
 
 const LEASE_BACKOFF_INITIAL_MS = 50
 const LEASE_BACKOFF_MAX_MS = 500
+
+const RELEASE_ATTEMPTS = 3
+
+export async function releaseOwnedLease(leases: ConnectionStore["refreshLeases"], name: string, owner: string): Promise<void> {
+  for (let attempt = 0; attempt < RELEASE_ATTEMPTS; attempt++) {
+    try { return await leases.release(name, owner) }
+    catch {
+      // A settled operation retries, so one failed delete cannot leave a lease that later quarantines a healthy Connection.
+    }
+  }
+}
+
+export async function verifyMutationRevision(store: ConnectionStore, name: string, owner: string, revision: string): Promise<boolean> {
+  let current = false
+  try {
+    current = ((await store.secrets.inspect(tokenKey(name)))?.revision ?? "unconnected") === revision
+    return current
+  }
+  finally {
+    if (!current) await releaseOwnedLease(store.refreshLeases, name, owner)
+  }
+}
 
 export function leaseBackoffMs(attempt: number, remainingMs: number): number {
   const base = Math.min(LEASE_BACKOFF_MAX_MS, LEASE_BACKOFF_INITIAL_MS * 2 ** Math.min(attempt, 4))

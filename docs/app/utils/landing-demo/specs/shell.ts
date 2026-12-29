@@ -54,7 +54,7 @@ const spec: RuleSpec = {
       "status": "exit 126",
       "tone": "err",
       "verdict": "deny",
-      "body": "curl is not in commands"
+      "body": "curl is not in the permitted commands for this shell."
     }
   ],
   "primaryFiles": {

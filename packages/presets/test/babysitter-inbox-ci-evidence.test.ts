@@ -2,7 +2,7 @@ import { it } from 'vitest'
 import assert from 'node:assert/strict'
 import type { GitHubEvidence } from '../src/babysitter/inbox/types.ts'
 import { hydrateFailedCiEvidence } from '../src/babysitter/inbox/ci-evidence.ts'
-import { compactCiLog, diagnosticExcerpt } from '../src/github/ci-logs.ts'
+import { checkLogExcerpt, compactCiLog, diagnosticExcerpt } from '../src/github/ci-logs.ts'
 import { rerunFailedActions } from '../src/babysitter/ci-recovery.ts'
 import type { Claim } from '../src/babysitter/inbox/store.ts'
 import { githubError, githubForge, type GitHubTestRequest } from './fixtures/github-forge.ts'
@@ -56,6 +56,16 @@ it('filters fetch listings after stripping color and preserves ordinary log line
  const log = 'setup\r\n\r\nfinished\n'
  assert.equal(compactCiLog(log), log)
  assert.equal(compactCiLog('  * \u001b[32m[new tag]\u001b[0m v1 -> v1\n' + log), log)
+})
+it('counts empty lines after the diagnostic budget runs out and preserves exact ranges', () => {
+ const log = 'setup\r\n\n😀done\n'
+ assert.deepEqual(diagnosticExcerpt(log, 0), { excerpt: '', complete: false, totalLines: 4, includedLineRanges: [], partialLines: [] })
+ assert.equal(diagnosticExcerpt('', 0).complete, true)
+ assert.deepEqual(checkLogExcerpt(log, 0, { startLine: 1, endLine: 2 }), { text: 'setup\r\n', truncated: true, totalLines: 4, includedLineRanges: [[1, 2]], nextLine: 3 })
+ assert.equal(checkLogExcerpt(log, 0, { startLine: 3, endLine: 3 }).text, '😀done')
+ assert.equal(checkLogExcerpt(log, 0, { tailLines: 1 }).text, '')
+ assert.equal(checkLogExcerpt(log, 0, { tailLines: 3 }).text, '\n😀done\n')
+ assert.equal(checkLogExcerpt(log, 0, { tailLines: 5 }).text, log)
 })
 it('an oversized job log keeps its tail and counts the lines it dropped', () => {
  const log = `${Array.from({ length: 1000 }, (_, n) => `built chunk ${n}`).join('\n')}\nERR_PNPM_PEER_DEP_ISSUES Unmet peer dependencies`

@@ -1,14 +1,16 @@
-import type { Result } from "@vite-hub/runtime"
+import type { Result, ResultError } from "@vite-hub/runtime"
 import type { ConnectionsErrorCode } from "../src/index.ts"
 import { describe, expectTypeOf, it } from "vitest"
 
 import { aws } from "../src/aws.ts"
 import { defineConnection } from "../src/definition.ts"
+import { isConnectionError } from "../src/errors.ts"
 import { googleCloud } from "../src/google-cloud.ts"
 import { google } from "../src/google.ts"
 import { useConnection } from "../src/runtime/state.ts"
 
 import type { GmailClassificationLabelFieldValue, GmailClassificationLabelValue, GmailDraft, GmailLabel, GmailMessagePartBody, GmailMethods } from "../src/google.ts"
+import type { ConnectionsCatalogCode } from "../src/errors.ts"
 import type { ConnectionAccessRule } from "../src/index.ts"
 import type { ConnectionDefinitionName } from "../src/registry-types.ts"
 import type { ConnectionClient, ConnectionDefinition, ConnectionFetchInit, ConnectionInstancesDefinition, ConnectionMethod, ConnectionProvider, ConnectionRequestPolicy, ConnectionStatus } from "../src/types.ts"
@@ -276,5 +278,19 @@ describe("Connection access rules", () => {
       provider: google({ clientId: "id", clientSecret: () => "secret" }),
       scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
     })
+  })
+})
+
+describe("isConnectionError", () => {
+  it("narrows to ResultError in a function that takes the codes", () => {
+    function pick<TCode extends ConnectionsCatalogCode>(error: unknown, codes: readonly TCode[]): ResultError<TCode> | undefined {
+      return isConnectionError(error, codes) ? error : undefined
+    }
+    expectTypeOf(pick(undefined, ["CONNECTIONS_DENIED"])).toEqualTypeOf<ResultError<"CONNECTIONS_DENIED"> | undefined>()
+  })
+
+  it("types the id of the waiting request, which an error from an earlier release does not have", () => {
+    const error: unknown = undefined
+    if (isConnectionError(error, ["CONNECTIONS_APPROVAL_REQUIRED"])) expectTypeOf(error.data?.approval).toEqualTypeOf<string | undefined>()
   })
 })

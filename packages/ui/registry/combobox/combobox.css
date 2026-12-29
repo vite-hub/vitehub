@@ -7,7 +7,7 @@
   [data-slot="combobox-control"] {
     background: var(--vh-bg);
     border: 1px solid var(--vh-border-accented);
-    border-radius: var(--vh-radius);
+    border-radius: calc(var(--vh-radius) * 0.75);
     display: flex;
     min-height: 2rem;
     min-width: 8rem;
@@ -39,7 +39,7 @@
     flex-wrap: wrap;
     gap: 0.25rem;
     min-width: 0;
-    padding-block: 0.1875rem;
+    padding-block: calc((2rem - 1.5rem - 2px) / 2);
     padding-inline: 0.25rem 1.75rem;
   }
 
@@ -172,7 +172,7 @@
     backdrop-filter: blur(12px);
     background: var(--vh-popover);
     border: 0;
-    border-radius: calc(var(--vh-radius) * 1.125);
+    border-radius: calc(var(--vh-radius) * 1.5);
     box-shadow: var(--vh-shadow-popover);
     color: var(--vh-text);
     min-width: calc(var(--anchor-width) + 2px);
@@ -180,7 +180,7 @@
   }
 
   :is([data-slot="combobox-item"], [data-slot="combobox-create"]) {
-    border-radius: calc(var(--vh-radius) * 0.75 - 0.125rem);
+    border-radius: calc(var(--vh-radius) * 0.75);
     min-height: 1.875rem;
     padding-block: 0.25rem;
   }

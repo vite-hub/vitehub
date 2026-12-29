@@ -37,14 +37,14 @@ const spec: RuleSpec = {
       "status": "200",
       "tone": "ok",
       "verdict": "allow",
-      "body": "{ \"flags\": { \"newEditor\": true } }"
+      "body": "{ \"flags\": { \"newEditor\": true }, \"signedIn\": true }"
     },
     {
       "id": "grace",
       "req": "GET /_vitehub/flags · Grace, no choice",
       "status": "200",
       "verdict": "deny",
-      "body": "{ \"flags\": { \"newEditor\": false } }"
+      "body": "{ \"flags\": { \"newEditor\": false }, \"signedIn\": true }"
     },
     {
       "id": "kill",

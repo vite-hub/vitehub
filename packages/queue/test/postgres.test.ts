@@ -219,16 +219,21 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     vi.stubEnv("VITEHUB_TEST_QUEUE_DATABASE_URL", connectionUrl.href)
     const definition = defineDatabase({ connection: { url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_QUEUE_DATABASE_URL" } } }, dialect: "postgresql", driver: "node-postgres", schema: {} })
     const db = createNodePostgresDatabase(definition, { binding: "DB" })
-    const consumer = engine({ connection: { client: db.$client }, table: table() })
+    const pool = db.$client
+    if (!isQueryable(pool) || !("totalCount" in pool)) throw new Error("Expected a pg Pool")
+    const consumer = engine({ connection: { client: pool }, table: table() })
     const warn = vi.spyOn(console, "warn")
     onTestFinished(async () => {
       warn.mockRestore()
       await consumer.close()
-      await closeDatabaseClient(db.$client)
+      await closeDatabaseClient(pool)
       vi.unstubAllEnvs()
     })
     await consumer.status()
-    await until(async () => warn.mock.calls, calls => calls.some(([message]) => String(message).includes("idle postgres control connection")), 4000)
+    await Promise.all([
+      until(async () => warn.mock.calls, calls => calls.some(([message]) => String(message).includes("idle postgres control connection")), 4000),
+      until(async () => pool.totalCount, count => count === 0, 4000),
+    ])
     await expect(consumer.status()).resolves.toMatchObject({ durability: "shared" })
   })
 

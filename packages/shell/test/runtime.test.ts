@@ -1,6 +1,7 @@
 import { setImmediate } from "node:timers/promises"
 
 import { describe, expect, it, vi } from "vitest"
+import { createExecutionBudget } from "@vite-hub/runtime/internal/execution-budget"
 import { InMemoryFs } from "just-bash"
 
 import {
@@ -281,6 +282,32 @@ describe("@vite-hub/shell just-bash runtime", () => {
     })
     expect(stdout.join("")).toBe("abcd")
     expect(stderr.join("")).toBe("1234")
+  })
+
+  it("charges both Just Bash streams once before the driver truncates them", async () => {
+    const budget = createExecutionBudget()
+    const workspace = new MemoryWorkspace({ "data.txt": "é😀".repeat(50) })
+    const runtime = createReadonlyRuntime(workspace, { maxOutputLength: 1 })
+
+    await expect(unwrap(runtime.exec("cat data.txt; cat data.txt >&2", { budget }))).resolves.toMatchObject({
+      outputTruncated: true,
+      stdout: "é\n[output truncated to 1 characters]\n",
+      stderr: "é\n[output truncated to 1 characters]\n",
+    })
+    expect(budget.snapshot().usage.outputBytes).toBe(600)
+  })
+
+  it("charges the full UTF-8 output of both streams before truncation", async () => {
+    const budget = createExecutionBudget()
+    const runtime = useShell({
+      policy: { maxOutputLength: 1 },
+      driver: createTestDriver({
+        async exec() { return { ...stoppedProcessObservation("é"), stdout: "a😀", stderr: "\uD800" } },
+      }),
+    })
+
+    await expect(unwrap(runtime.exec("é", { budget }))).resolves.toMatchObject({ outputTruncated: true })
+    expect(budget.snapshot().usage).toMatchObject({ inputBytes: 2, outputBytes: 8 })
   })
 
   it.each([

@@ -131,6 +131,28 @@ describe("app MCP server", () => {
     expect(rejected.response.headers.get("www-authenticate")).toBe("Bearer resource_metadata=\"https://app.example.com/.well-known/oauth-protected-resource/mcp\", error=\"invalid_token\", error_description=\"The access token is not valid: 'exp' claim failed\"")
   })
 
+  it("sends a browser that opens the route to the website of the server", async () => {
+    const verify = async () => [{ code: "AUTH_MCP_TOKEN_MISSING", message: "The request has no access token." }, undefined] as const
+    const open = (options: Partial<McpHandlerOptions>, accept: string) => {
+      const req = new Request("https://app.example.com/mcp", { headers: { accept } })
+      return createMcpHandler({ name: "fixture", route: "/mcp", tools: { add }, ...options })({ req, url: new URL(req.url) } as unknown as H3Event)
+    }
+    const page = await open({ serverInfo: { websiteUrl: "/about" }, verify }, "text/html,application/xhtml+xml,*/*;q=0.8")
+    expect(page.status).toBe(302)
+    expect(page.headers.get("location")).toBe("https://app.example.com/about")
+    expect(page.headers.get("vary")).toBe("accept")
+    const unicode = await open({ serverInfo: { websiteUrl: "/東京" } }, "text/html")
+    expect(unicode.status).toBe(302)
+    expect(unicode.headers.get("location")).toBe("https://app.example.com/%E6%9D%B1%E4%BA%AC")
+    const options = { serverInfo: { websiteUrl: "/about" } }
+    expect((await open(options, "Text/HTML;q=0.5")).status).toBe(302)
+    for (const accept of ["text/event-stream", "text/event-stream, text/html;q=0", "text/html-extra"]) {
+      expect((await open(options, accept)).status).toBe(405)
+    }
+    expect((await open({ verify }, "text/html")).status).toBe(401)
+    expect((await open({}, "text/html")).status).toBe(405)
+  })
+
   it("rejects a tool that sets access when the server has no publicRoute", () => {
     const secret = { add, secret: defineMcpTool({ description: "Secret.", access: "public", handler: () => "secret" }) }
     expect(() => createMcpHandler({ name: "fixture", route: "/mcp", tools: secret })).toThrow(expect.objectContaining({ name: "MCP_R0001" }))
@@ -300,6 +322,31 @@ describe("app MCP prompts, resources, and server info", () => {
       icons: [{ mimeType: "image/svg+xml", sizes: ["any"], src: "https://app.example.com/favicon.svg" }, { src: "https://cdn.example.com/icon.png" }],
     })
     expect((await rpc({}, "initialize")).body.result.serverInfo).toEqual({ name: "fixture", title: "fixture", version: "1" })
+  })
+
+  it("reuses the catalog identity only while relative server details match", async () => {
+    const seen: unknown[] = []
+    const icon = { src: "/icon.svg", mimeType: "image/svg+xml" }
+    const handler = createMcpHandler({
+      name: "fixture",
+      route: "/mcp",
+      tools: { add },
+      serverInfo: { icons: [icon] },
+      hooks: {
+        onRequest({ result }) {
+          seen.push(result?.serverInfo)
+        },
+      },
+    })
+    const initialize = () => handler(event({ id: 1, jsonrpc: "2.0", method: "initialize" }))
+    await initialize()
+    await initialize()
+    expect(seen[0]).toMatchObject({ icons: [{ ...icon, src: "https://app.example.com/icon.svg" }] })
+    expect(seen[1]).toBe(seen[0])
+    icon.mimeType = "image/png"
+    await initialize()
+    expect(seen[2]).toMatchObject({ icons: [{ ...icon, src: "https://app.example.com/icon.svg" }] })
+    expect(seen[2]).not.toBe(seen[1])
   })
 
   it("lists each prompt with the fields of its input as arguments", async () => {
@@ -562,13 +609,26 @@ describe("app MCP hooks", () => {
 
   it("gives onToolCall the thrown error, and logs an error of onToolCall without changing the result", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
-    const thrown = new Error("database password is wrong")
+    const thrown = Object.assign(new TypeError("private message\n    at private details (extra.ts:7:2)", { cause: new Error("private cause") }), { code: "DB_DOWN" })
     const onToolCall = vi.fn(() => { throw new Error("log sink is down") })
     const tools = { broken: defineMcpTool({ description: "Broken.", handler: () => { throw thrown } }) }
     const { body } = await rpc({ hooks: { onToolCall }, tools }, "tools/call", { name: "broken" })
     expect(body.result).toEqual({ content: [{ text: "broken failed on the server.", type: "text" }], isError: true })
     expect(onToolCall).toHaveBeenCalledWith(expect.objectContaining({ caller: undefined, error: thrown, name: "broken", result: body.result }))
-    expect(log).toHaveBeenCalledWith("[vitehub] onToolCall failed for MCP tool broken:", expect.any(Error))
+    expect(log.mock.calls).toEqual([
+      ["[vitehub] MCP tool broken failed.", { code: "DB_DOWN", name: "TypeError", stack: expect.stringMatching(/runtime\.test\.ts:\d+:\d+/) }],
+      ["[vitehub] onToolCall failed for MCP tool broken.", { name: "Error", stack: expect.any(String) }],
+    ])
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/private|extra\.ts|log sink/)
+    log.mockRestore()
+  })
+
+  it("reports only the error class when the stack has no separate frames", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const error = Object.assign(new RangeError("details"), { code: "not an identifier", stack: "unstructured details" })
+    const tools = { broken: defineMcpTool({ description: "Broken.", handler: () => { throw error } }) }
+    await rpc({ tools }, "tools/call", { name: "broken" })
+    expect(log.mock.calls).toEqual([["[vitehub] MCP tool broken failed.", { name: "RangeError" }]])
     log.mockRestore()
   })
 })
@@ -614,7 +674,7 @@ describe("McpToolError", () => {
       const broken = defineMcpTool({ description: "Broken.", input: phase === "input" ? schema : undefined, output: phase === "output" ? schema : undefined, handler })
       const { body } = await rpc({ hooks: { onToolCall }, tools: { broken } }, "tools/call", { arguments: { label: "Report" }, name: "broken" })
       expect(body.result).toEqual({ content: [{ text: "broken failed on the server.", type: "text" }], isError: true })
-      expect(log).toHaveBeenCalledWith(expect.any(String), thrown)
+      expect(log.mock.calls).toEqual([["[vitehub] MCP tool broken failed.", { name: "McpToolError", stack: expect.any(String) }]])
       if (phase === "input") {
         expect(handler).not.toHaveBeenCalled()
         expect(onToolCall).not.toHaveBeenCalled()
@@ -807,7 +867,7 @@ describe("onRequest", () => {
     const onRequest = vi.fn(() => { throw new Error("log sink is down") })
     const { body } = await rpc({ hooks: { onRequest } }, "tools/call", { arguments: { a: 2, b: 3 }, name: "add" })
     expect(body.result).toEqual({ content: [{ text: "{\"sum\":5}", type: "text" }], isError: false, structuredContent: { sum: 5 } })
-    expect(log).toHaveBeenCalledWith("[vitehub] MCP request observer failed for tools/call:", expect.any(Error))
+    expect(log.mock.calls).toEqual([["[vitehub] MCP request observer failed.", { name: "Error", stack: expect.any(String) }]])
     log.mockRestore()
   })
 })

@@ -186,6 +186,30 @@ describe("local queue delivery", () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(290)
   })
 
+  it("keeps the delayed queue timer across other deliveries and an early retry", async () => {
+    const delivered: string[] = []
+    const run = async ({ id }: QueueJob) => { delivered.push(id) }
+    const engine = engineFor({ mail: { run }, reports: { run } })
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    try {
+      await engine.enqueue("reports", [
+        { delaySeconds: 30, id: "later", payload: null },
+        { delaySeconds: 60, id: "retry", payload: null },
+      ])
+      await engine.enqueue("mail", [{ id: "now", payload: null }])
+      await vi.waitFor(async () => expect(await engine.job("now")).toBeUndefined())
+      await engine.retry("retry")
+      await vi.waitFor(async () => expect(await engine.job("retry")).toBeUndefined())
+      expect(delivered).toEqual(["now", "retry"])
+      await vi.advanceTimersByTimeAsync(30_000)
+      await vi.waitFor(async () => expect(await engine.job("later")).toBeUndefined())
+      expect(delivered).toEqual(["now", "retry", "later"])
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("runs a job again after the job.retry delay, counts the attempt, and logs no error", async () => {
     const handler = vi.fn(async (job: QueueJob) => job.attempts === 1 ? job.retry({ delay: "1s" }) : undefined)
     const onError = vi.fn()

@@ -29,6 +29,7 @@ describe("Connections store on D1", () => {
     const first = await store.secrets.replace({ key, value: "first-token", expectedRevision: null })
     expect(await store.secrets.read(key)).toMatchObject({ value: "first-token", revision: first.revision })
     const leases = await Promise.all(["one", "two"].map(owner => store.refreshLeases.claim({ name: "gmail", owner, revision: first.revision, now: 1000, expiresAt: 31000 })))
+    onTestFinished(() => store.refreshLeases.release("gmail", leases[0] === "acquired" ? "one" : "two"))
     expect(leases.filter(result => result === "acquired")).toHaveLength(1)
     expect(leases.filter(result => result === "busy")).toHaveLength(1)
     const replacements = await Promise.allSettled(["second-token", "third-token"].map(value => store.secrets.replace({ key, value, expectedRevision: first.revision })))
@@ -46,7 +47,7 @@ describe("Connections store on D1", () => {
   })
 
   it("consumes each pending authorization once through mutation RETURNING", async () => {
-    const authorization = { actor: "user:admin", expiresAt: 10000, name: "gmail", redirectUri: "https://app.example/callback", state: "state-1", verifier: "verifier-1" }
+    const authorization = { actor: "user:admin", expiresAt: 10000, name: "mail", redirectUri: "https://app.example/callback", state: "state-1", verifier: "verifier-1" }
     await store.authorizations.put(authorization)
     const consumes = await Promise.all([store.authorizations.take(authorization.state), store.authorizations.take(authorization.state)])
     expect(consumes.filter(Boolean)).toEqual([authorization])

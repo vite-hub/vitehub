@@ -53,6 +53,27 @@ describe("Babysitter snapshot housekeeping", () => {
     expect((await inbox.get(repository, 1))?.status).toBe("terminal");
   });
 
+  it("keeps a leased change until release and discards a missing PR", async () => {
+    const inbox = openInbox({ repositories: [repository] });
+    await inbox.seed(repository, samplePr(repository, 1));
+    const [claim] = await inbox.claim(1);
+    const key = `snapshot-changed:${repository}:1`;
+    const missing = `snapshot-changed:${repository}:2`;
+    const change = { fingerprint: "changed", retryAt: 0 };
+    await inbox.setMeta(key, change);
+    await inbox.setMeta(missing, change);
+    const read = vi.fn(async (path: string) => path === `repos/${repository}/pulls/1` ? [samplePr(repository, 1)] : []);
+
+    expect(await probeChangedSnapshots(inbox, read)).toBe(0);
+    expect(read).not.toHaveBeenCalled();
+    expect(await inbox.meta(key)).toEqual(change);
+    expect(await inbox.meta(missing)).toBeUndefined();
+
+    expect(await inbox.release(claim!)).toBe(true);
+    expect(await probeChangedSnapshots(inbox, read)).toBe(1);
+    expect(await inbox.meta(key)).toBeUndefined();
+  });
+
   it("caps repository concurrency in detectChangedPullRequests", async () => {
     const repos = Array.from({ length: 8 }, (_, index) => `owner-${index + 1}/app`);
     const inbox = openInbox({ repositories: repos, clock: () => 200_000 });

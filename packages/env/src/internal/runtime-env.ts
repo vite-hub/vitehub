@@ -28,12 +28,27 @@ export function cloudflareEnv(event?: Request | ViteHubContext): RuntimeEnv | un
   return standard.runtime?.cloudflare?.env ?? getActiveCloudflareEnv()
 }
 
-/** The host variables of a request. In app tests, the values of `setEnv()` from `vite-hub/test` win over every other source. */
-export function runtimeEnv(event?: Request | ViteHubContext): RuntimeEnv {
-  return { ...processEnv(), ...cloudflareEnv(event), ...getViteHubTestMode()?.env }
+/** Match the own enumerable properties that a spread of the host and Worker bindings would copy. */
+export function readHostVariable(name: string, host: RuntimeEnv, bindings: RuntimeEnv | undefined): unknown {
+  if (bindings && Object.prototype.propertyIsEnumerable.call(bindings, name)) return Reflect.get(bindings, name)
+  return Object.prototype.propertyIsEnumerable.call(host, name) ? Reflect.get(host, name) : undefined
 }
 
-/** Reads one host variable in the same precedence order as `runtimeEnv(event)` without cloning env records. */
+/** The host variables of a request. In app tests, the values of `setEnv()` from `vite-hub/test` win over every other source. */
+export function runtimeEnv(names: readonly string[], event?: Request | ViteHubContext): RuntimeEnv {
+  const host = processEnv()
+  const bindings = cloudflareEnv(event)
+  const overrides = getViteHubTestMode()?.env
+  const snapshot: RuntimeEnv = Object.create(null)
+  for (const name of names) {
+    snapshot[name] = overrides && Object.prototype.propertyIsEnumerable.call(overrides, name)
+      ? overrides[name]
+      : readHostVariable(name, host, bindings)
+  }
+  return snapshot
+}
+
+/** Reads one host variable in the same precedence order as `runtimeEnv()` without cloning env records. */
 export function readRuntimeEnvValue(name: string, event?: Request | ViteHubContext): unknown {
   const testEnv = getViteHubTestMode()?.env
   if (testEnv && Object.hasOwn(testEnv, name)) return testEnv[name]

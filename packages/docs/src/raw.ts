@@ -815,6 +815,7 @@ const presentationDirectives = new Set([
   "correct",
   "example",
   "examples",
+  "how-it-works",
   "incorrect",
   "mcp-client",
   "mcp-install",

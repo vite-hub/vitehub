@@ -95,22 +95,31 @@ export function placeCommentCard({ kind, anchor, size, viewport, inset = {} }: {
 export type CommentCardPlacement = ReturnType<typeof placeCommentCard>;
 
 /** Place the card again when the page scrolls, the window resizes, or the card changes height. Returns the cleanup. */
-export function followCommentCard(element: HTMLElement, input: () => { kind: CommentCardKind; anchor: CommentCardAnchor; inset?: CommentCardInset }, apply: (placement: CommentCardPlacement) => void): () => void {
+export function followCommentCard(element: HTMLElement, input: () => { kind: CommentCardKind; anchor: CommentCardAnchor; inset?: CommentCardInset }, apply: (placement: CommentCardPlacement) => void) {
   const place = () => apply(placeCommentCard({
     ...input(),
     size: { width: 0, height: element.offsetHeight },
     viewport: { width: window.innerWidth, height: window.innerHeight },
   }));
+  let frame = 0;
+  const schedule = () => {
+    frame ||= requestAnimationFrame(() => {
+      frame = 0;
+      place();
+    });
+  };
   place();
   const observer = new ResizeObserver(place);
   observer.observe(element, { box: "border-box" });
-  window.addEventListener("scroll", place, true);
-  window.addEventListener("resize", place);
-  return () => {
+  window.addEventListener("scroll", schedule, { capture: true, passive: true });
+  window.addEventListener("resize", schedule, { passive: true });
+  return Object.assign(() => {
+    cancelAnimationFrame(frame);
+    frame = 0;
     observer.disconnect();
-    window.removeEventListener("scroll", place, true);
-    window.removeEventListener("resize", place);
-  };
+    window.removeEventListener("scroll", schedule, true);
+    window.removeEventListener("resize", schedule);
+  }, { place });
 }
 
 /** The inline style of a card placed beside its anchor, or `undefined` when the host owns the layout. */

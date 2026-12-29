@@ -132,6 +132,13 @@ describe("blob operations", () => {
     expect(replaced.body).toMatchObject({ created: false, object: { pathname: "files/raw.bin", size: 0 } })
   })
 
+  it("round-trips every byte value across multiple base64 chunks with padding", async () => {
+    const data = b64(Uint8Array.from({ length: 65_537 }, (_, index) => index % 256))
+    const pathname = "files/large.bin"
+    expect((await run({ data, operation: "put", pathname })).status).toBe(200)
+    expect((await run({ operation: "get", pathname })).body.data).toBe(data)
+  })
+
   it("shows media records and cached variants", async () => {
     const png = await sharp({ create: { background: "#336699", channels: 3, height: 300, width: 600 } }).png().toBuffer()
     expect(await blob.media.put("images/hero.png", png, { alt: "Hero" })).toMatchObject([undefined, { width: 600 }])

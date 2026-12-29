@@ -88,19 +88,32 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
 
   const equals = ([name, value]: readonly [AnalyticsField, AnalyticsProperty]) => value === null ? isNull(field(name)) : eq(field(name), String(value))
 
-  const matching = (query: ResolvedAnalyticsQuery) => and(inRange(query), query.event === undefined ? undefined : eq(events().name, query.event), ...query.where.map(equals))
+  const filters = (query: ResolvedAnalyticsQuery) => and(query.event === undefined ? undefined : eq(events().name, query.event), ...query.where.map(equals))
 
-  const sessionStarts = (query: ResolvedAnalyticsQuery) => {
+  const sessionStarts = (query: ResolvedAnalyticsQuery, group: SQL, time: SQL, matches: SQL | undefined) => {
     const table = events()
     const order = sql`over (partition by ${table.visitor} order by ${table.time}, ${table.id})`
-    const marked = db().select({
+    const user = query.where.find(([field, value]) => field === "user" && value !== null)
+    const visitors = user && db().select({ visitor: table.visitor }).from(table).where(and(inRange(query), equals(user), isNotNull(table.visitor)))
+    const activity = (condition?: SQL) => db().select({
+      matches: (matches ?? sql`true`).as("matches"),
+      group: group.as("grouped"),
+      step: time.as("step"),
       id: table.id,
       visitor: table.visitor,
       time: table.time,
       starts: sql<number>`case when ${table.time} - lag(${table.time}) ${order} < ${sql.raw(String(sessionGap))} then 0 else 1 end`.as("starts"),
-    }).from(table).where(and(inRange(query), isNotNull(table.visitor))).as("marked")
+    }).from(table).where(and(inRange(query), condition))
+    const identified = visitors ? inArray(table.visitor, visitors) : query.every ? undefined : isNotNull(table.visitor)
+    const anonymous = user && query.every ? and(isNull(table.visitor), equals(user)) : undefined
+    const separatePostgresBranch = anonymous && postgres()
+    const rows = activity(separatePostgresBranch ? identified : or(identified, anonymous))
+    if (separatePostgresBranch) rows.unionAll(activity(anonymous))
+    const marked = rows.as("marked")
     return db().select({
-      id: marked.id,
+      matches: marked.matches,
+      group: marked.group,
+      step: marked.step,
       session: sql<string>`${marked.visitor} || ':' || sum(${marked.starts}) over (partition by ${marked.visitor} order by ${marked.time}, ${marked.id})`.as("session"),
     }).from(marked).as("sessions")
   }
@@ -108,15 +121,19 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
   const read = async (query: ResolvedAnalyticsQuery, groups?: readonly (string | null)[]): Promise<AnalyticsRow[]> => {
     const { by, every, metric } = query
     const table = events()
-    const sessions = metric === "sessions" ? sessionStarts(query) : undefined
-    const value = sessions ? countDistinct(sessions.session) : metric === "events" ? count() : countDistinct(metric === "users" ? table.user : table.visitor)
     const group = by ? field(by) : sql<null>`null`
     const time = every ? step(every) : sql<null>`null`
     const wanted = groups?.filter(name => name !== null)
     const inGroups = groups && or(wanted?.length ? inArray(group, wanted) : undefined, groups.includes(null) ? isNull(group) : undefined)
-    const selection = db().select({ group: sql<string | null>`${group}`.as("grouped"), time: sql<number | null>`${time}`.as("step"), value: value.as("value") }).from(table)
-    const joined = sessions ? selection.leftJoin(sessions, eq(sessions.id, table.id)) : selection
-    const grouped = joined.where(and(matching(query), inGroups)).groupBy(...by ? [sql`grouped`] : [], ...every ? [sql`step`] : [])
+    const matches = and(filters(query), inGroups)
+    const sessions = metric === "sessions" ? sessionStarts(query, group, time, matches) : undefined
+    const value = sessions ? countDistinct(sessions.session) : metric === "events" ? count() : countDistinct(metric === "users" ? table.user : table.visitor)
+    const selection = db().select({
+      group: sql<string | null>`${sessions && by ? sessions.group : group}`.as("grouped"),
+      time: sql<number | null>`${sessions && every ? sessions.step : time}`.as("step"),
+      value: value.as("value"),
+    }).from(sessions ?? table)
+    const grouped = selection.where(sessions ? sql`${sessions.matches}` : and(inRange(query), matches)).groupBy(...by ? [sql`grouped`] : [], ...every ? [sql`step`] : [])
     const rows = await (by && !every ? grouped.orderBy(desc(sql`value`), sql`grouped asc nulls last`).limit(query.limit) : grouped)
     return rows.map(row => ({
       ...every ? { time: new Date(Number(row.time)).toISOString() } : {},

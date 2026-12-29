@@ -7,7 +7,9 @@ import {
   consoleSignatureHeader,
   consoleSignedText,
   createConsoleKeyPair,
+  decodeConsoleBase64url,
   decodeConsoleCaller,
+  encodeConsoleBase64url,
   encodeConsoleCaller,
   readConsolePublicKeys,
   readConsoleSigningKey,
@@ -39,6 +41,107 @@ describe("Console signatures", () => {
   it("hashes the exact bytes: zero bytes for no body", async () => {
     expect(await consoleBodySha256()).toBe(Buffer.from(await crypto.subtle.digest("SHA-256", new Uint8Array())).toString("base64url"))
     expect(await consoleBodySha256(new TextEncoder().encode(body))).toBe(await consoleBodySha256(body))
+    const padded = new Uint8Array([0xFF, ...new TextEncoder().encode(body), 0xFE])
+    expect(await consoleBodySha256(padded.subarray(1, padded.length - 1))).toBe(await consoleBodySha256(body))
+    const encoded = new TextEncoder().encode(body)
+    const shared = new SharedArrayBuffer(encoded.length + 2)
+    const sharedView = new Uint8Array(shared, 1, encoded.length)
+    sharedView.set(encoded)
+    expect(await consoleBodySha256(sharedView)).toBe(await consoleBodySha256(body))
+    expect(encodeConsoleBase64url(sharedView)).toBe(encodeConsoleBase64url(encoded))
+  })
+
+  it("enforces canonical unpadded base64url across every trailing-bit and charset edge case", () => {
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    const validRem2 = new Set(["A", "Q", "g", "w"])
+    const validRem3 = new Set(["A", "E", "I", "M", "Q", "U", "Y", "c", "g", "k", "o", "s", "w", "0", "4", "8"])
+
+    expect(encodeConsoleBase64url(new Uint8Array(0))).toBe("")
+    expect(decodeConsoleBase64url("")).toEqual(new Uint8Array(0))
+
+    for (const ch of alphabet) {
+      const two = `A${ch}`
+      const decodedTwo = decodeConsoleBase64url(two)
+      if (validRem2.has(ch)) {
+        expect(decodedTwo).toBeInstanceOf(Uint8Array)
+        expect(encodeConsoleBase64url(decodedTwo!)).toBe(two)
+      }
+      else {
+        expect(decodedTwo).toBeUndefined()
+      }
+
+      const three = `AA${ch}`
+      const decodedThree = decodeConsoleBase64url(three)
+      if (validRem3.has(ch)) {
+        expect(decodedThree).toBeInstanceOf(Uint8Array)
+        expect(encodeConsoleBase64url(decodedThree!)).toBe(three)
+      }
+      else {
+        expect(decodedThree).toBeUndefined()
+      }
+    }
+
+    for (const bad of ["A", "AAAAA", "AA==", "AAA=", "AAAA=", "ab+c", "ab/c", "AAAA ", " AAAA", "AA\nAA", "AA!A"]) {
+      expect(decodeConsoleBase64url(bad)).toBeUndefined()
+    }
+
+    const large = Uint8Array.from({ length: 40_000 }, (_, index) => (index * 37) & 0xFF)
+    const encodedLarge = encodeConsoleBase64url(large)
+    expect(decodeConsoleBase64url(encodedLarge)).toEqual(large)
+    const slice = large.subarray(13, 13 + 35)
+    expect(decodeConsoleBase64url(encodeConsoleBase64url(slice))).toEqual(slice)
+
+    const originalBuffer = globalThis.Buffer
+    vi.stubGlobal("Buffer", undefined)
+    try {
+      expect(encodeConsoleBase64url(large)).toBe(encodedLarge)
+      expect(decodeConsoleBase64url(encodedLarge)).toEqual(large)
+      expect(decodeConsoleBase64url("AB")).toBeUndefined()
+      expect(decodeConsoleBase64url("AAB")).toBeUndefined()
+      expect(decodeConsoleBase64url("AA==")).toBeUndefined()
+    }
+    finally {
+      vi.stubGlobal("Buffer", originalBuffer)
+    }
+
+    const toBase64Calls: unknown[] = []
+    const fromBase64Calls: Array<{ value: string, options: unknown }> = []
+    const originalToBase64 = Object.getOwnPropertyDescriptor(Uint8Array.prototype, "toBase64")
+    const originalFromBase64 = Object.getOwnPropertyDescriptor(Uint8Array, "fromBase64")
+    Object.defineProperty(Uint8Array.prototype, "toBase64", {
+      configurable: true,
+      value(this: Uint8Array, options?: unknown) {
+        toBase64Calls.push(options)
+        return originalBuffer.from(this.buffer, this.byteOffset, this.byteLength).toString("base64url")
+      },
+    })
+    Object.defineProperty(Uint8Array, "fromBase64", {
+      configurable: true,
+      value(value: string, options?: unknown) {
+        fromBase64Calls.push({ options, value })
+        const decoded = originalBuffer.from(value, "base64url")
+        return new Uint8Array(decoded.buffer, decoded.byteOffset, decoded.byteLength)
+      },
+    })
+    try {
+      const sample = Uint8Array.of(1, 2, 3, 4)
+      const encodedSample = encodeConsoleBase64url(sample)
+      expect(encodedSample).toBe("AQIDBA")
+      expect(decodeConsoleBase64url(encodedSample)).toEqual(sample)
+      expect(decodeConsoleBase64url("AAQ")).toEqual(Uint8Array.of(0, 4))
+      expect(decodeConsoleBase64url("AB")).toBeUndefined()
+      expect(toBase64Calls).toEqual([{ alphabet: "base64url", omitPadding: true }])
+      expect(fromBase64Calls).toEqual([
+        { options: { alphabet: "base64url", lastChunkHandling: "strict" }, value: "AQIDBA==" },
+        { options: { alphabet: "base64url", lastChunkHandling: "strict" }, value: "AAQ=" },
+      ])
+    }
+    finally {
+      if (originalToBase64) Object.defineProperty(Uint8Array.prototype, "toBase64", originalToBase64)
+      else Reflect.deleteProperty(Uint8Array.prototype, "toBase64")
+      if (originalFromBase64) Object.defineProperty(Uint8Array, "fromBase64", originalFromBase64)
+      else Reflect.deleteProperty(Uint8Array, "fromBase64")
+    }
   })
 
   it("verifies a match and returns the caller, the key name, and the signed digest", async () => {

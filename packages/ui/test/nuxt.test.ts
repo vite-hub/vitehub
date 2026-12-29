@@ -96,6 +96,8 @@ describe("ViteHub UI Nuxt module", () => {
     expect([...icons]).toEqual(expect.arrayContaining(["app:existing", ...viteHubUIIcons]));
 
     expect(nuxt.options.vite.build?.rolldownOptions?.experimental?.lazyBarrel).toBe(true);
+    const prebundled = nuxt.options.vite.optimizeDeps?.include ?? [];
+    expect(prebundled).toEqual(expect.arrayContaining(["@vite-hub/ui > @tiptap/core", "@vite-hub/ui > @tiptap/pm/state", "@vite-hub/ui > @tiptap/starter-kit"]));
     const vitePlugins = (nuxt.options.vite.plugins as unknown[] | undefined)?.flat(Infinity) ?? [];
     expect(
       vitePlugins.filter(

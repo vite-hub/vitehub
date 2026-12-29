@@ -4,7 +4,7 @@ const spec: CodeResultSpec = {
   "key": "queue",
   "type": "code-result",
   "label": "Node · local driver",
-  "summary": "Each route waits for the queue to accept the job, not for the consumer to finish. In this example Ben's first attempt fails and the queue retries it, and the reminder runs 10 minutes after its request. The sample consumer logs the payload instead of sending email.",
+  "summary": "Each route waits for the queue to accept the job, not for the consumer to finish. In this example Ben's first attempt fails and the queue retries it, and the reminder runs 10 minutes after its request.",
   "files": [
     {
       "path": "server/api/signup.post.ts",
@@ -12,7 +12,7 @@ const spec: CodeResultSpec = {
     },
     {
       "path": "server/queues/welcome-email.ts",
-      "code": "import { defineQueue } from 'vite-hub/queue'\n\nexport default defineQueue<{ email: string }>({\n  run: async ({ payload, attempts }) => {\n    console.log(payload.email, attempts)\n  },\n})"
+      "code": "import { defineQueue } from 'vite-hub/queue'\n\nexport default defineQueue<{ email: string }>({\n  run: async ({ payload, attempts }) => {\n    const response = await fetch('https://mail.example.com/send', { method: 'POST', body: JSON.stringify(payload) })\n    if (!response.ok) throw new Error(`Email failed on attempt ${attempts}`)\n  },\n})"
     },
     {
       "path": "server/api/reminder.post.ts",
@@ -33,8 +33,8 @@ const spec: CodeResultSpec = {
       "lines": [
         "export default defineQueue<{ email: string }>({",
         "  run: async ({ payload, attempts }) => {",
-        "    console.log(payload.email, attempts)",
-        "  },",
+        "    const response = await fetch('https://mail.example.com/send', { method: 'POST', body: JSON.stringify(payload) })",
+        "    if (!response.ok) throw new Error(`Email failed on attempt ${attempts}`)",
         "})"
       ]
     },
@@ -101,7 +101,7 @@ const spec: CodeResultSpec = {
     { "line": [0, 2], "show": "signup", "hot": "signup" },
     { "line": [8, 9], "show": "reminder", "hot": "reminder" },
     { "line": [4, 5], "show": "ada", "hot": "ada" },
-    { "line": 4, "show": "ben-1", "hot": "ben-1" },
+    { "line": 6, "show": "ben-1", "hot": "ben-1" },
     { "line": 5, "show": "ben-2", "hot": "ben-2" },
     { "line": [4, 5], "show": "cy", "hot": "cy" }
   ],

@@ -1,4 +1,4 @@
-import { mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, open, opendir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterEach, expect, it, vi } from "vitest"
@@ -8,12 +8,13 @@ import { fsDriver, fsStorage, sha256 } from "./support/storage.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>()
-  return { ...fs, open: vi.fn(fs.open), readdir: vi.fn(fs.readdir), readFile: vi.fn(fs.readFile), stat: vi.fn(fs.stat) }
+  return { ...fs, open: vi.fn(fs.open), opendir: vi.fn(fs.opendir), readdir: vi.fn(fs.readdir), readFile: vi.fn(fs.readFile), stat: vi.fn(fs.stat) }
 })
 
 const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
 
 afterEach(() => {
+  vi.mocked(opendir).mockReset()
   vi.mocked(readdir).mockClear()
   vi.mocked(readFile).mockClear()
   vi.mocked(open).mockClear()
@@ -125,6 +126,34 @@ it("reads only the directories on the prefix path", async () => {
 
   expect(page.items.map(blob => blob.pathname)).toEqual(["f3/0.txt", "f3/1.txt", "f3/2.txt"])
   expect(blobDirectoryReads(base)).toEqual([base, join(base, "f3")])
+})
+
+it("skips the root scan when deleting a blob without a derived cache", async () => {
+  const { base, storage } = await fsStorage()
+  await writeFile(join(base, "photo.jpg"), "photo")
+  vi.mocked(readdir).mockClear()
+
+  expect(await storage.delete("photo.jpg")).toEqual([undefined, undefined])
+  expect(blobDirectoryReads(base)).not.toContain(base)
+  await expect(stat(join(base, "photo.jpg"))).rejects.toMatchObject({ code: "ENOENT" })
+})
+
+it("checks read permission on the parent even when the prefix is missing", async () => {
+  const { base, driver } = await folderFixture(1, 1)
+  const failure = Object.assign(new Error("Permission denied"), { code: "EACCES" })
+  vi.mocked(opendir).mockRejectedValueOnce(failure)
+
+  await expect(driver.list({ prefix: "f0/missing/" })).rejects.toBe(failure)
+  expect(opendir).toHaveBeenCalledWith(join(base, "f0"))
+})
+
+it("matches complete folder names exactly and keeps partial prefixes", async () => {
+  const { driver } = await folderFixture(2, 2)
+  expect((await driver.list({ prefix: "F0/" })).items).toEqual([])
+  const first = await driver.list({ prefix: "f0/", limit: 1 })
+  const next = await driver.list({ prefix: "f0/", cursor: first.cursor })
+  expect(next.items.map(item => item.pathname)).toEqual(["f0/1.txt"])
+  expect((await driver.list({ prefix: "f", folded: true })).folders).toEqual(["f0/", "f1/"])
 })
 
 it("reads only the directories a page reaches", async () => {

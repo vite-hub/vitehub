@@ -42,7 +42,16 @@ export const shortcutOf = (kbds: string[] | undefined): string | undefined => kb
 
 export function isItemActive(handlers: EditorHandlers, editor: Editor, item: Entry): boolean {
   if (!editor.isEditable) return false;
-  if ("items" in item && item.items?.length) return groupsOf(item.items).flat().some(entry => isItemActive(handlers, editor, entry));
+  if ("items" in item && item.items?.length) {
+    const groups = groupsOf(item.items);
+    for (let g = 0; g < groups.length; g++) {
+      const group = groups[g]!;
+      for (let i = 0; i < group.length; i++) {
+        if (isItemActive(handlers, editor, group[i]!)) return true;
+      }
+    }
+    return false;
+  }
   if (!item.kind) return ("active" in item && item.active) || false;
   return handlers[item.kind]?.isActive(editor, item) ?? false;
 }
@@ -50,8 +59,18 @@ export function isItemActive(handlers: EditorHandlers, editor: Editor, item: Ent
 export function isItemDisabled(handlers: EditorHandlers, editor: Editor, item: Entry): boolean {
   if (!editor.isEditable) return true;
   if ("items" in item && item.items?.length) {
-    const actionable = groupsOf(item.items).flat().filter(entry => entry.type !== "separator" && entry.type !== "label");
-    return !actionable.length || actionable.every(entry => isItemDisabled(handlers, editor, entry));
+    const groups = groupsOf(item.items);
+    let hasActionable = false;
+    for (let g = 0; g < groups.length; g++) {
+      const group = groups[g]!;
+      for (let i = 0; i < group.length; i++) {
+        const entry = group[i]!;
+        if (entry.type === "separator" || entry.type === "label") continue;
+        hasActionable = true;
+        if (!isItemDisabled(handlers, editor, entry)) return false;
+      }
+    }
+    return !hasActionable || true;
   }
   if (!item.kind) return item.disabled ?? false;
   const handler = handlers[item.kind];
@@ -71,7 +90,20 @@ export function runItem(handlers: EditorHandlers, editor: Editor, item: Entry, e
 
 /** What a toolbar button shows: a dropdown takes the icon and label of its active entry. */
 export function itemContent(handlers: EditorHandlers, editor: Editor, item: EditorToolbarItem): { icon?: string, label?: string, trailingIcon?: string } {
-  const child = item.items ? groupsOf(item.items).flat().find(entry => entry.kind && isItemActive(handlers, editor, entry)) : undefined;
+  let child: EditorToolbarMenuEntry | undefined;
+  if (item.items?.length) {
+    const groups = groupsOf(item.items);
+    outer: for (let g = 0; g < groups.length; g++) {
+      const group = groups[g]!;
+      for (let i = 0; i < group.length; i++) {
+        const entry = group[i]!;
+        if (entry.kind && isItemActive(handlers, editor, entry)) {
+          child = entry;
+          break outer;
+        }
+      }
+    }
+  }
   return {
     icon: child?.icon ?? item.icon,
     label: item.label !== undefined && child?.label ? child.label : item.label,

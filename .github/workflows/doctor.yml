@@ -28,7 +28,5 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
-      - name: Build the vite-hub Doctor rules
-        run: vp run --cache -t vite-hub#build
       - name: Check strict findings against the baseline
         run: vp run doctor:strict --format agent

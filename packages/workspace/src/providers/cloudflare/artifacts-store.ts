@@ -4,7 +4,7 @@ import { boolean, check, object, optional, parse, pipe, record, string, unknown 
 
 import { assertWorkspaceDigest, workspaceConflict, workspaceError } from "../../core/errors.ts"
 import { copyJsonFileMetadata } from "../../core/file-metadata.ts"
-import { contentToBytes, isExcludedWorkspacePath, normalizeSafeWorkspacePath, normalizeSafeWorkspacePattern, normalizeWorkspacePath, sha256 } from "../../core/path.ts"
+import { contentToBytes, createWorkspaceExclusionMatcher, normalizeSafeWorkspacePath, normalizeSafeWorkspacePattern, normalizeWorkspacePath, sha256 } from "../../core/path.ts"
 import { createWorkspaceGlobMatcher } from "../../core/glob.ts"
 import { workspaceStoreDiscard } from "../../storage/discard.ts"
 import { MemoryFS } from "../../storage/memory-fs.ts"
@@ -218,13 +218,14 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
     const normalizedPrefix = normalizeSafeWorkspacePath(prefix, { allowEmpty: true })
     const entries: WorkspaceEntry[] = []
 
+    const isExcluded = createWorkspaceExclusionMatcher(options.exclude)
     for (const [absolute, entry] of this.#fs!.entries) {
       if (absolute === dir || !absolute.startsWith(`${dir}/`)) continue
       const path = normalizeWorkspacePath(absolute.slice(`${dir}/`.length))
       const root = path.split("/")[0]?.toLowerCase()
       if (!path || root === ".git" || root === ".vitehub") continue
       if (matches && (entry.kind !== "file" || !matches(path))) continue
-      if (isExcludedWorkspacePath(path, options.exclude)) continue
+      if (isExcluded(path)) continue
       if (normalizedPrefix) {
         if (path === normalizedPrefix) continue
         if (!path.startsWith(`${normalizedPrefix}/`)) continue

@@ -1,7 +1,8 @@
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { serializedObservationsByteLength } from "../internal/invocation-observation-bytes.ts"
 
-import { observationIdentity } from "./observation-priority.ts"
+import type { TraceEventLogEntry } from "@vite-hub/runtime"
+import { invocationCapabilityIds, observationIdentity } from "./observation-priority.ts"
 
 import type { AgentInvocationObservationBudgetState, AgentInvocationRecord, AgentInvocationStoreUpdateInput } from "../invocations.ts"
 
@@ -33,4 +34,39 @@ export function appendObservationBatch(
     }
   }
   return updated
+}
+
+export interface ObservationBatchIndex {
+  capabilityIds: string[]
+  identities: Set<string | undefined>
+  references: Set<TraceEventLogEntry>
+  sequences: Set<number>
+  owned?: TraceEventLogEntry[]
+}
+
+export function createObservationBatchIndex(record: AgentInvocationRecord): ObservationBatchIndex {
+  return {
+    capabilityIds: invocationCapabilityIds(record),
+    identities: new Set(record.observations.map(observationIdentity)),
+    references: new Set(record.observations),
+    sequences: new Set(record.observations.map(event => event.sequence)),
+  }
+}
+
+export function insertObservation(observations: readonly TraceEventLogEntry[], incoming: TraceEventLogEntry, index?: ObservationBatchIndex): TraceEventLogEntry[] {
+  const insertAt = observations.length > 0 && observations.at(-1)!.sequence <= incoming.sequence
+    ? -1
+    : observations.findIndex(candidate => candidate.sequence > incoming.sequence)
+  if (!index) {
+    return insertAt < 0
+      ? [...observations, incoming]
+      : [...observations.slice(0, insertAt), incoming, ...observations.slice(insertAt)]
+  }
+  const owned = index.owned ??= [...observations]
+  if (insertAt < 0) owned.push(incoming)
+  else owned.splice(insertAt, 0, incoming)
+  index.identities.add(observationIdentity(incoming))
+  index.references.add(incoming)
+  index.sequences.add(incoming.sequence)
+  return owned
 }

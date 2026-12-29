@@ -74,8 +74,6 @@ export const ports: readonly Port[] = ["react", "svelte"];
 const vueOnly = /(?:^|[/@-])vue(?:$|[/-])|\.vue$|^@vite-hub\/ui\/headless$/;
 const sharedTypes = new Set(["registry:base", "registry:theme", "registry:file"]);
 
-export const unfinishedPorts = new Set(["comments"]);
-
 const companionFiles: Record<string, string[]> = {
   "filter-search": ["src/headless/choices-input.ts", "src/internal/choices-input-core.ts", "src/error-diagnostics.ts"],
   "hold-to-delete": ["src/motion/hold-to-delete.ts", "src/motion/helpers/tween.ts", "src/motion/helpers/visual-copy.ts"],
@@ -127,16 +125,17 @@ export function importsOf(content: string): string[] {
 }
 
 const selfName = "@vite-hub/ui";
+const commentsCore = `${selfName}@>0.18.0 <1.0.0`;
 const engineImports = new Set([`${selfName}/diffs`, `${selfName}/file-tree`, `${selfName}/highlight`, `${selfName}/markdown`, `${selfName}/editor`, `${selfName}/message-parts`]);
-const coreImports = new Set([`${selfName}/comments/core`, `${selfName}/diffs/core`, `${selfName}/editor/core`, `${selfName}/file-tree/core`, `${selfName}/highlight/core`, `${selfName}/markdown/core`, `${selfName}/markdown/string-core`]);
-const uiRanges = ["^0.6.1", ">=0.6.2 <1.0.0", ">0.17.1 <1.0.0"];
-const rangeThatFitsNextToCoreEntries = ">=0.6.1 <1.0.0";
+const coreImports = new Set([`${selfName}/diffs/core`, `${selfName}/editor/core`, `${selfName}/file-tree/core`, `${selfName}/highlight/core`, `${selfName}/markdown/core`, `${selfName}/markdown/string-core`]);
+const uiRanges = [">=0.6.1 <1.0.0", ">=0.6.2 <1.0.0", ">0.17.1 <1.0.0"];
 
 export function dependenciesOf(item: string, contents: string[], versions: Record<string, string>, implicit: readonly string[] = frameworks.vue.implicit): { registry: string[]; packages: string[] } {
   const registry = new Set<string>();
   const packages = new Set<string>();
   let uiLevel = -1;
-  for (const specifier of contents.flatMap(importsOf)) {
+  const imports = contents.flatMap(importsOf);
+  for (const specifier of imports) {
     if (specifier.startsWith("./")) continue;
     if (specifier.startsWith("../")) {
       const name = /^\.\.\/([\w-]+)(?:\/|$)/.exec(specifier)?.[1];
@@ -160,7 +159,10 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
       for (const peer of requiredPeers.get(name) ?? []) packages.add(peer);
     }
   }
-  if (uiLevel >= 0) packages.add(`${selfName}@${uiLevel === 0 && implicit !== frameworks.vue.implicit ? rangeThatFitsNextToCoreEntries : uiRanges[uiLevel]}`);
+  if (uiLevel >= 0) {
+    if (implicit !== frameworks.vue.implicit || imports.includes(`${selfName}/comments/core`) || registry.has(`${scope}/comments`)) packages.add(commentsCore);
+    else packages.add(`${selfName}@${uiRanges[uiLevel]}`);
+  }
   return { registry: [...registry].sort(), packages: [...packages].sort() };
 }
 
@@ -193,7 +195,7 @@ function portItem(item: RegistryItem, port: Port): Record<string, unknown> {
   };
 }
 
-export function registryItems({ list, read }: RegistrySource, framework: Framework = "vue", { unfinished = false }: { unfinished?: boolean } = {}): { registry: Registry; items: RegistryItem[] } {
+export function registryItems({ list, read }: RegistrySource, framework: Framework = "vue"): { registry: Registry; items: RegistryItem[] } {
   const port = framework === "vue" ? undefined : framework;
   const flat = (source: string) => (port ? source.replace(`/${port}/`, "/") : source);
   const registry: unknown = JSON.parse(read("registry/registry.json"));
@@ -205,7 +207,7 @@ export function registryItems({ list, read }: RegistrySource, framework: Framewo
   const items: RegistryItem[] = [];
   for (const item of registry.items) {
     const directory = `registry/${item.name}/`;
-    const ported = port && (unfinished || !unfinishedPorts.has(item.name)) ? list(`${directory}${port}/`).sort().map((name) => `${directory}${port}/${name}`) : [];
+    const ported = port ? list(`${directory}${port}/`).sort().map((name) => `${directory}${port}/${name}`) : [];
     if (port && !ported.length && !sharedTypes.has(item.type)) continue;
     const companions = companionFiles[item.name] ?? [];
     const rootFiles = item.files ? [] : [...list(directory).sort().map((name) => `${directory}${name}`), ...companions];

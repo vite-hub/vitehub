@@ -296,6 +296,32 @@ describe("Gmail OIDC key caching and label lookups", () => {
     ])
   })
 
+  it("prefers names over IDs and resolves them again after a label refresh", async () => {
+    const modifies: unknown[] = []
+    let reads = 0
+    const client = async (request: { body?: Record<string, unknown>, path: string }) => {
+      if (request.path === "labels") {
+        reads++
+        return { labels: [
+          { id: "Label_1", name: "Work" },
+          { id: "Label_2", name: "Label_1" },
+          ...(reads > 1 ? [{ id: "Label_3", name: "New" }, { id: "Label_4", name: "Label_2" }] : []),
+        ] }
+      }
+      modifies.push(request.body)
+      return {}
+    }
+    await modifyGmailMessage(client, "m1", { addLabels: ["Label_1"] }, {})
+    await modifyGmailMessage(client, "m2", { addLabels: ["Label_2"] }, {})
+    await modifyGmailMessage(client, "m3", { addLabels: ["New", "Label_2"] }, {})
+    expect(reads).toBe(2)
+    expect(modifies).toEqual([
+      { addLabelIds: ["Label_2"], removeLabelIds: [] },
+      { addLabelIds: ["Label_2"], removeLabelIds: [] },
+      { addLabelIds: ["Label_3", "Label_4"], removeLabelIds: [] },
+    ])
+  })
+
   it("refreshes the label list at most once per gmailLabelIds call when multiple labels are missing", async () => {
     let labelFetches = 0
     const client = async (request: { method: string, path: string }) => {

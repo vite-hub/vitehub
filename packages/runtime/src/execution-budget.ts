@@ -221,7 +221,8 @@ function createBudget(state: BudgetState, limits: ExecutionBudgetLimits, control
       }
       const deadlineAt = minDefined(limits.deadlineAt, childLimits.deadlineAt)
       const childDeadlineController = deadlineAt === limits.deadlineAt ? deadlineController : childController
-      if (deadlineAt !== undefined) scheduleDeadline(childController, deadlineAt, childNode, state.sharedController.signal)
+      if (deadlineAt !== undefined && (childDeadlineController === childController || deadlineAt <= Date.now()))
+        scheduleDeadline(childController, deadlineAt, childNode, state.sharedController.signal)
       return createBudget(state, {
         deadlineAt,
         maxInputBytes: minDefined(limits.maxInputBytes, childLimits.maxInputBytes),

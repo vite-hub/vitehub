@@ -66,7 +66,7 @@ const spec: CodeResultSpec = {
       "req": "reader.read('../.env')",
       "status": "error",
       "tone": "err",
-      "body": "path leaves the Source · rejected"
+      "body": "SOURCE_FAILED · glob could not find \"../.env\"."
     }
   ],
   "primaryFiles": {

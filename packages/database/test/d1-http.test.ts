@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { defineRelations } from "drizzle-orm"
+import { defineRelations, sql } from "drizzle-orm"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
 import { createRuntimeEnvConfigValue } from "../src/config-value.ts"
@@ -91,6 +91,29 @@ describe("Cloudflare D1 HTTP resolver", () => {
 
     await expect(database.$query("select id, title from notes where id = ?", [1])).resolves.toEqual([{ id: 1, title: "hello" }])
     expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({ params: [1], sql: "select id, title from notes where id = ?" })
+  })
+
+  it("keeps duplicate and special column names on independent rows", async () => {
+    vi.stubEnv("DESIGN_D1_TOKEN", "token")
+    vi.stubEnv("DESIGN_D1_URL", "https://d1.example.com/raw")
+    const results = { columns: ["id", "__proto__", "id"], rows: [[1, "one", 2], [3, null, 4]] }
+    const request = async () => Response.json({ success: true, result: [{ success: true, results }] })
+    const database = createCloudflareD1HttpResolver(configuration(), relations, request)()
+
+    const query = sql`select id, title as "__proto__", id + 1 as id from notes`
+    const rows = await database.all(query)
+    expect(rows).toStrictEqual([{ id: 2, ["__proto__"]: "one" }, { id: 4, ["__proto__"]: null }])
+    expect(await database.get(query)).toStrictEqual(rows[0])
+  })
+
+  it("rejects a malformed later row even when get only reads the first", async () => {
+    vi.stubEnv("DESIGN_D1_TOKEN", "token")
+    vi.stubEnv("DESIGN_D1_URL", "https://d1.example.com/raw")
+    const results = { columns: ["id"], rows: [[1], null] }
+    const request = async () => Response.json({ success: true, result: [{ success: true, results }] })
+    const database = createCloudflareD1HttpResolver(configuration(), relations, request)()
+
+    await expect(database.get(sql`select id from notes`)).rejects.toMatchObject({ cause: { code: "DATABASE_D1_INVALID_RESPONSE" } })
   })
 
   it.each([undefined, {}, { rows: [] }])("returns no rows for a successful D1 write with results %j", async (results) => {

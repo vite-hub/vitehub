@@ -189,22 +189,23 @@ function idempotencyIndexKey(queue: string, idempotencyKey: string): string {
 class JobMap extends Map<string, StoredJob> {
   readonly byId = new Map<string, Set<StoredJob>>()
   readonly byIdempotency = new Map<string, Set<StoredJob>>()
-  readonly pendingByQueue = new Map<string, Set<StoredJob>>()
+  readonly pendingByQueue = new Map<string, { jobs: Set<StoredJob>, nextAt: number }>()
   readonly expiringJobs = new Set<StoredJob>()
 
   markPending(job: StoredJob) {
     if (job.state !== "pending") return
-    let set = this.pendingByQueue.get(job.queue)
-    if (!set) {
-      set = new Set()
-      this.pendingByQueue.set(job.queue, set)
+    let pending = this.pendingByQueue.get(job.queue)
+    if (!pending) {
+      pending = { jobs: new Set(), nextAt: job.availableAt }
+      this.pendingByQueue.set(job.queue, pending)
     }
-    set.add(job)
+    pending.jobs.add(job)
+    pending.nextAt = Math.min(pending.nextAt, job.availableAt)
     if (job.expiresAt !== undefined) this.expiringJobs.add(job)
   }
 
   unmarkPending(job: StoredJob) {
-    const set = this.pendingByQueue.get(job.queue)
+    const set = this.pendingByQueue.get(job.queue)?.jobs
     if (set) {
       set.delete(job)
       if (set.size === 0) this.pendingByQueue.delete(job.queue)
@@ -370,7 +371,13 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     for (const [queue, queuePending] of jobs.pendingByQueue) {
       const limit = concurrency.get(queue) ?? 1
       if ((running.get(queue) ?? 0) >= limit) continue
-      for (const job of queuePending) {
+      if (queuePending.nextAt > now) {
+        next = Math.min(next, queuePending.nextAt)
+        continue
+      }
+      let earliest = Number.POSITIVE_INFINITY
+      for (const job of queuePending.jobs) {
+        earliest = Math.min(earliest, job.availableAt)
         if (job.state !== "pending" || writingKeys.has(job.key) || attemptInFlight(job)) continue
         if (job.expiresAt !== undefined && job.expiresAt <= now) {
           void expire(job)
@@ -383,6 +390,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         void deliver(job)
         if ((running.get(queue) ?? 0) >= limit) break
       }
+      if ((running.get(queue) ?? 0) < limit) queuePending.nextAt = earliest
     }
     arm(next)
   }

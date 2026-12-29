@@ -36,7 +36,7 @@ const spec: RuleSpec = {
   key: "search",
   type: "rule",
   label: "Node · Database",
-  summary: "The query finds words by their start, with no case and no accents. The draft post matches the words, but the route keeps only published posts, so it never comes back.",
+  summary: "The query finds words by their start, with no case and no accents. The draft post matches the words. The route leaves it out while Published only is checked.",
   files: [
     { path: "server/search/posts.ts", code: definition },
     { path: "server/api/search.get.ts", code: route },
@@ -65,19 +65,11 @@ const spec: RuleSpec = {
       body: "[{ \"title\": \"Block editor\", \"snippet\": \"[Block] [editor] for long posts\" }]",
     },
     {
-      id: "accents",
-      req: "GET /api/search?q=cafe",
-      status: "200",
-      tone: "ok",
-      verdict: "allow",
-      body: "[{ \"title\": \"Café menu\", \"snippet\": \"[Café] menu of the week\" }]",
-    },
-    {
       id: "draft",
-      req: "GET /api/search?q=launch",
+      req: "GET /api/search?q=block edi",
       status: "200",
       verdict: "deny",
-      body: "[] · the draft post matches, but it is not published",
+      body: "The draft post matches, but it is not published",
     },
   ],
   primaryFiles: {
@@ -85,7 +77,6 @@ const spec: RuleSpec = {
   },
   steps: [
     { line: [0, 1, 2], show: "prefix", hot: "prefix" },
-    { line: 1, show: "accents", hot: "accents" },
     { line: 3, show: "draft", hot: "draft" },
   ],
   hosts: [

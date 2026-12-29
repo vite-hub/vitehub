@@ -34,10 +34,10 @@ const index = JSON.parse(readFileSync(join(published, "registry.json"), "utf8"))
 const publishedOnly = process.env.REGISTRY_PUBLISHED === "1";
 const stableOnly = process.env.REGISTRY_PUBLISHED === "stable";
 const npmOnly = publishedOnly || stableOnly;
-const engineExamples = ["example-code-block", "example-code-view", "example-review-diff", "example-file-tree", "example-markdown", "example-markdown-editor", "example-editor-preview", "example-chat", "example-chat-message", "example-message-parts", "example-chat-session", "chat-app", "example-agent-session"];
-const engineItems = new Set([...engineExamples, "code-view", "review-diff", "file-tree", "markdown", "markdown-editor", "editor-preview", "chat", "chat-message", "message-parts", "chat-session", "agent-session", "comments", "example-comments"]);
+const engineExamples = ["example-code-block", "example-code-view", "example-review-diff", "example-file-tree", "example-markdown", "example-markdown-editor", "example-editor-preview", "example-chat", "example-chat-message", "example-message-parts", "example-chat-session", "example-chat-app", "example-document-editor", "example-agent-session", "example-comments"];
+const engineItems = new Set([...engineExamples, "chat-app", "code-view", "review-diff", "file-tree", "markdown", "markdown-editor", "editor-preview", "chat", "chat-message", "message-parts", "chat-session", "agent-session", "comments"]);
 const items = publishedOnly ? engineExamples : index.items.map((item) => item.name).filter((name) => !stableOnly || !engineItems.has(name));
-const examples = items.filter((name) => name.startsWith("example-") || name === "chat-app");
+const examples = items.filter((name) => name.startsWith("example-"));
 
 function exampleImports() {
   return examples.map((name, position) => {
@@ -564,6 +564,10 @@ describe("@vitehub registry install", { concurrency: false }, () => {
 
       assert.doesNotMatch(await readFile(join(cwd, app.css), "utf8"), /@layer\s+ui-sdk/, `${app.css} declares no ui-sdk layer`);
 
+      if (publishedOnly) {
+        await exec("npx", ["--yes", shadcn, "add", "@vitehub/copy-button", "--yes", "--overwrite", "--silent"], cwd);
+        await exec(process.execPath, ["--input-type=module", "-e", 'import { createLayerGesture, missingCommentPanelState } from "@vite-hub/ui/comments/core"'], cwd);
+      }
       await exec("npm", ["run", "build"], cwd);
       if (npmOnly) return;
       if (app.serve === "nitro") {

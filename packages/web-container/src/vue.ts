@@ -28,8 +28,8 @@ import {
 /** Text files of the app, keyed by a relative path such as `server/routes/index.ts`. */
 export type WebContainerFiles = Record<string, string>;
 
-/** Output chunks in order. `offset` is the number of characters evicted from the start of the stream. */
-export type WebContainerLogs = readonly string[] & { readonly offset?: number };
+/** Output chunks in order. `offset` is the number of characters evicted from the start of the stream. `end` counts all characters including evictions. */
+export type WebContainerLogs = readonly string[] & { readonly offset?: number, readonly end?: number };
 
 /** `idle` comes before the first `boot()`. The other stages come from `@vite-hub/web-container`. */
 export type UseWebContainerStatus = "idle" | WebContainerStage;
@@ -182,7 +182,7 @@ export function useWebContainer(options: UseWebContainerOptions): UseWebContaine
   const fs = shallowRef<FileSystemAPI>();
   const container = shallowRef<ViteHubWebContainer>();
   const previewUrl = ref<string>();
-  const logs = shallowRef<WebContainerLogs>(Object.assign([], { offset: 0 }));
+  const logs = shallowRef<WebContainerLogs>(Object.assign([], { offset: 0, end: 0 }));
   const online = ref(true);
 
   const modified = computed(() => {
@@ -217,7 +217,7 @@ export function useWebContainer(options: UseWebContainerOptions): UseWebContaine
     }
     flushTimer ??= setTimeout(() => {
       flushTimer = undefined;
-      logs.value = Object.assign([...retainedLogs], { offset: logEnd - retainedLength });
+      logs.value = Object.assign([...retainedLogs], { offset: logEnd - retainedLength, end: logEnd });
     }, 32);
   }
 

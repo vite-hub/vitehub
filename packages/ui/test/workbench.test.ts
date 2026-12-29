@@ -2,8 +2,9 @@
 import { mount } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
 import { Globe, History, ListTree } from "@lucide/vue";
-import { h, nextTick } from "vue";
+import { h, nextTick, shallowReactive } from "vue";
 import { Workbench } from "../src/components/workbench.ts";
+import { writeWorkbenchLayout } from "../registry/workbench/layout.ts";
 
 const surfaces = [
   { id: "browser", label: "Browser", icon: Globe, shortcut: "b" },
@@ -140,4 +141,22 @@ it("measures its width once per frame, however often the size changes", async ()
   expect(width).toHaveBeenCalledTimes(1);
   expect(narrow.find('[data-action="float"]').exists()).toBe(false);
   narrow.unmount();
+});
+
+it("opens a replacement surface in the same reactive array", async () => {
+  const items = shallowReactive([...surfaces]);
+  const wrapper = mountWorkbench({ surfaces: items, defaultPanelOpen: true });
+  items[1] = { ...items[1]!, id: "new", label: "New" };
+  await nextTick();
+  wrapper.vm.openSurface("new");
+  await nextTick();
+  expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toBe("New");
+  wrapper.unmount();
+});
+
+it("preserves external width changes on partial layout writes", () => {
+  writeWorkbenchLayout("shared", { width: 400 });
+  localStorage.setItem("shared", JSON.stringify({ width: 600 }));
+  writeWorkbenchLayout("shared", { panelOpen: true });
+  expect(JSON.parse(localStorage.getItem("shared")!)).toEqual({ width: 600, panelOpen: true });
 });

@@ -13,6 +13,63 @@ icon: i-lucide-gauge
   :landing-demo{name="rate-limit"}
 ::
 
+## How it works
+
+::how-it-works
+### [Guard a route](/docs/rate-limit/server-api#require-a-managed-rate-limit)
+
+Each client address has its own count. Pass `key` to count each user.
+
+```ts [server/api/upload.post.ts] {2-3} fragment
+await requireRateLimit(event, 'image-upload', {
+  limit: 2,
+  window: '1m',
+})
+return { ok: true }
+```
+
+| Client | Request this minute | Answer |
+| --- | --- | --- |
+| `203.0.113.7` | 1 and 2 | `200` |
+| `203.0.113.7` | 3 | `429`, `Rate limit exceeded.` |
+| `198.51.100.4` | 1 | `200` |
+
+### [Check without throwing](/docs/rate-limit/server-api#check-without-throwing)
+
+A client over the limit can still get a cheaper answer.
+
+```ts [server/api/og.get.ts] {2} fragment
+const [error] = await checkRateLimit(event, 'og-image', { limit: 20, window: '1m' })
+if (error?.code === 'RATE_LIMIT_LIMITED') return { image: '/og/generic.png' }
+if (error) return toResponse(error)
+```
+
+| Request | Answer |
+| --- | --- |
+| 1 to 20 | A rendered image |
+| 21 | `/og/generic.png` |
+| The check cannot run | `503`, `RATE_LIMIT_UNAVAILABLE` |
+
+### [Give back a request](/docs/rate-limit/server-api#give-back-a-request)
+
+When your work fails, the request does not have to count.
+
+```ts [server/api/tutor.post.ts] {4} fragment
+const decision = await requireRateLimit(event, 'tutor', { key: learnerId, limit: 5, window: '1d' })
+const answer = await fetch('https://tutor.example.com/answer', { body: JSON.stringify({ question }), method: 'POST' })
+if (!answer.ok) {
+  await decision.refund()
+  throw new HTTPError({ message: 'The tutor is unavailable. Try again.', status: 502 })
+}
+```
+
+| Question | Answer | Used today |
+| --- | --- | --- |
+| First | `200` | 1 of 5 |
+| Second, the tutor fails | `502` | 1 of 5 |
+| Third | `200` | 2 of 5 |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -27,14 +84,6 @@ icon: i-lucide-gauge
 ::
 
 [Compare Rate Limit hosts](/docs/rate-limit/hosts).
-
-## What you get
-
-- [Route guards or decisions](/docs/rate-limit/server-api#require-a-managed-rate-limit): `requireRateLimit()` stops extra calls with 429. Call `checkRateLimit()` for `[error, decision]` without throwing.
-- [Host-backed counters](/docs/rate-limit/hosts#deploy-to-cloudflare): Cloudflare uses a Durable Object, Vercel uses Upstash KV, and Node uses memory or shared KV.
-- [Build-time manifest](/docs/rate-limit/hosts#inspect-generated-guarantees): `.vitehub/rate-limit/manifest.json` lists names, drivers, and guarantees. It lists supported window durations only when the driver restricts them, not the configured window.
-- [Slot refunds](/docs/rate-limit/server-api#give-back-a-request): on drivers that support refunds, call `decision.refund()` to give back a counted request within its active window.
-- [Agent Capability](/docs/rate-limit/agent-capability): attach the same atomic rate limiters to Agent tool calls.
 
 ## Limits
 

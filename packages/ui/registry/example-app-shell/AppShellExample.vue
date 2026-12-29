@@ -17,10 +17,7 @@ const groups: AppShellGroup[] = [
 
 <template>
   <!-- `contain: layout` keeps the fixed sidebar inside this frame. -->
-  <div
-    data-slot="example-app-shell"
-    style="contain: layout; height: 28rem; overflow: hidden; border: 1px solid var(--border); border-radius: 12px"
-  >
+  <div data-slot="example-app-shell">
     <AppShell title="My app" heading="Overview" :groups="groups" current="#overview">
       <p style="margin: 0">The project runs on Cloudflare.</p>
     </AppShell>

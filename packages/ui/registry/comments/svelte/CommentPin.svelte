@@ -2,7 +2,7 @@
   import type { SvelteProps } from "../../core/svelte/props.ts";
   import type { CommentPinEmits, CommentPinProps as CommentPinContract } from "../types.ts";
 
-  export type CommentPinProps = SvelteProps<CommentPinContract, CommentPinEmits>;
+  export type CommentPinProps = SvelteProps<CommentPinContract, CommentPinEmits> & { "data-thread-id"?: string; "data-shape"?: string; "data-pending"?: string; "data-failed"?: string };
 </script>
 
 <script lang="ts">
@@ -13,7 +13,7 @@
   import { AvatarStack } from "../../avatar-stack/svelte/index.ts";
   import { toPerson } from "../person.ts";
 
-  let { number, author, status = "open", excerpt, active = false, draft = false, onSelect, onHover, onLeave }: CommentPinProps = $props();
+  let { number, author, status = "open", excerpt, active = false, draft = false, onSelect, onHover, onLeave, ...attributes }: CommentPinProps = $props();
 
   const label = $derived(commentPinLabel({ author, draft, excerpt, number, status }));
   const hover = createPinHover({ hover: () => onHover?.(), leave: () => onLeave?.() });
@@ -25,6 +25,7 @@
   data-active={active ? "true" : undefined}
   data-draft={draft ? "true" : undefined}
   data-slot="comment-pin"
+  {...attributes}
   data-status={status}
   onblur={hover.blur}
   onclick={() => onSelect?.()}

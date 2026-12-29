@@ -27,6 +27,7 @@ async function fixture(handler: RequestListener) {
 
 it("redacts like a whole response at every byte split, including repeated and overlapping tokens", async () => {
   for (const [token, body] of [
+    ["eyJheyJh.secret", "here eyJx eyJheyJheyJh.secret eyJ"],
     ["abc", "before abcabc after ab"],
     ["ababa", "abaababababaabab"],
     ["aaaa", "aaaaaaaaa"],
@@ -47,6 +48,19 @@ it("redacts like a whole response at every byte split, including repeated and ov
       await ended
       expect(Buffer.concat(output)).toEqual(Buffer.from(body.replaceAll(token, "[REDACTED]")))
     }
+  }
+})
+
+it("keeps short token prefixes private when a stream drops after a false match", async () => {
+  for (const suffix of ["e", "ey", "eyJ", "eyJh", "eyJh.s"]) {
+    const stream = redactToken("eyJh.secret")
+    const output: Buffer[] = []
+    stream.on("data", chunk => output.push(chunk))
+    stream.write(`here ${suffix}`)
+    const closed = once(stream, "close")
+    stream.destroy()
+    await closed
+    expect(Buffer.concat(output).toString()).toBe("here ")
   }
 })
 
