@@ -305,6 +305,8 @@ describe("replayWebhookInbox()", () => {
         maxActiveDeletes = Math.max(maxActiveDeletes, activeDeletes)
         await new Promise(resolve => setTimeout(resolve, 5))
         cache.delete(key)
+        cache.delete("wh:inbox:settled-during-cleanup")
+        cache.set("wh:inbox:settled-during-cleanup:owner", { settled: true })
         activeDeletes -= 1
       },
       async get(key) { return cache.get(key) ?? null },
@@ -327,6 +329,7 @@ describe("replayWebhookInbox()", () => {
     for (let i = 0; i < 10; i++) addStored(`settled-${i}`, oldIso, 1, true)
     for (let i = 0; i < 5; i++) addStored(`recent-${i}`, recentIso, 1, false)
     for (let i = 0; i < 4; i++) addStored(`dropped-${i}`, oldIso, 3, false)
+    addStored("settled-during-cleanup", oldIso)
     addStored("replay-1", oldIso, 1, false)
     addStored("replay-2-settled-concurrently", oldIso, 1, false)
     addStored("replay-3", oldIso, 1, false)
@@ -345,6 +348,6 @@ describe("replayWebhookInbox()", () => {
     expect(replayed).toEqual(["replay-1", "replay-3"])
     expect(maxActiveDeletes).toBeGreaterThan(1)
     for (let i = 0; i < 4; i++) expect(cache.has(`wh:inbox:dropped-${i}`)).toBe(false)
-    expect(getManyCalls).toBe(4)
+    expect(getManyCalls).toBe(6)
   })
 })

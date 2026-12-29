@@ -377,10 +377,10 @@ export async function replayWebhookInbox(
         await state.delete(key)
       })
     }
-    let routed = false
+    let refresh = dropped.length > 0
     for (const candidate of replayable) {
       let { attempts, key, stored } = candidate
-      if (routed) {
+      if (refresh) {
         const [freshStored, freshOwner] = await getManyInboxValues(state, [key, `${key}:owner`])
         if (!isStoredWebhookInboxEntry(freshStored) || (isRecord(freshOwner) && freshOwner.settled === true)) continue
         stored = freshStored
@@ -392,7 +392,7 @@ export async function replayWebhookInbox(
         }
         if (!(Date.parse(stored.receivedAt) < before)) continue
       }
-      routed = true
+      refresh = true
       const fields = { attempts, deliveryScope: keyPrefix, inboxId: stored.id }
       logWebhookInbox("inbox.replaying", { ...fields, receivedAt: stored.receivedAt })
       try {

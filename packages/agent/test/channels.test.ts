@@ -1086,6 +1086,12 @@ describe("agent channels", () => {
     expect(maxParallel).toBeLessThanOrEqual(6)
     expect(parallel.map(item => item.path)).toEqual(artifacts.map(item => item.path))
 
+    const fallback = await publishWorkspaceArtifacts({ workspace }, artifacts, {
+      concurrency: Number.NaN,
+      publish: async ({ pathname }) => ({ url: `https://assets.example/${pathname}` }),
+    })
+    expect(fallback).toEqual(parallel)
+
     let maxSerial = 0
     await publishWorkspaceArtifacts({ workspace }, artifacts.slice(0, 4), {
       concurrency: 1,

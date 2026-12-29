@@ -140,7 +140,8 @@ export async function publishWorkspaceArtifacts<TRuntimeConfig extends AgentRunt
 ): Promise<PublishedAgentDeliveryArtifact[]> {
   if (!context.workspace) throw agentDiagnostics.AGENT_R0400({ message: "[vitehub] publishWorkspaceArtifacts() requires an Agent delivery context with a Workspace." })
   const workspace = context.workspace
-  const concurrency = Math.max(1, Math.floor(options.concurrency ?? 6))
+  const limit = options.concurrency ?? 6
+  const concurrency = Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 6
   return await mapWithLimit(artifacts, concurrency, async (artifact) => {
     const path = normalizeDeliveryArtifactPath(artifact.path)
     const stat = await workspace.fs.stat(path).catch(() => undefined)
