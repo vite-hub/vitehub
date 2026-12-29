@@ -32,6 +32,8 @@ describe("structured credential redaction", () => {
 
   it("keeps authorization context across line breaks around the colon", () => {
     expect(redactCredentialText('{"Authorization"\n: "basic abc123"}')).toBe('{"Authorization"\n: "basic [REDACTED]"}')
+    expect(redactCredentialText('{"Authorization":\n "basic dXNlcjpwYXNz"}')).toBe('{"Authorization":\n "basic [REDACTED]"}')
+    expect(redactCredentialText("Authorization:\n basic abcdef")).toBe("Authorization:\n basic [REDACTED]")
     const prefix = "Proxy-Authorization\r\n :\n "
     expect(redactCredentialText(prefix + 'basic "secret words"')).toBe(prefix + 'basic "[REDACTED]"')
     expect(pendingCredentialQuote(prefix + 'basic "secret')).toBe('"')

@@ -13,7 +13,7 @@ const trailingUriSchemePattern = /\b[a-z][a-z0-9+.-]*:\/?$/i
 const trailingAuthorizationHeaderPattern = /\b(?:proxy-)?authorization["']?[\t ]*:[\t ]*["']?[!#$%&'*+.^_`|~A-Za-z0-9-]*$/i
 const trailingBearerBasicPattern = /(?:^|[\r\n])[\t "']*(?:bearer|basic)\s+[a-z]*$/i
 const trailingWordPattern = /\b([A-Za-z][A-Za-z0-9_-]*)["']?\s*$/
-const authorizationHeadersPattern = /\b(?:proxy-)?authorization["']?[\t ]*:[\t ]*(["']?)[\t ]*(?:(Bearer|Basic|Digest|Token|ApiKey|Negotiate|AWS4-HMAC-SHA256)[\t ]+)?/gi
+const authorizationHeadersPattern = /\b(?:proxy-)?authorization(?:["']\s*:\s*|[\t ]*:[\t ]*)(["']?)[\t ]*(?:(Bearer|Basic|Digest|Token|ApiKey|Negotiate|AWS4-HMAC-SHA256)[\t ]+)?/gi
 const cookieHeadersPattern = /\b(?:set-)?cookie["']?[\t ]*:[\t ]*(["']?)/gi
 const pendingCredentialSchemePattern = new RegExp(String.raw`\b(Bearer|Basic)\s+(${unquotedCredentialValue}*)$`, "i")
 const unquotedCredentialSchemePattern = new RegExp(String.raw`\b(Bearer|Basic)\s+${unquotedCredentialValue}+`, "gi")
@@ -374,7 +374,7 @@ function redactAuthorizationHeaders(value: string): string {
   let result = ""
   let offset = 0
   for (const entry of authorizationValues(value)) {
-    if (entry.start < offset) continue
+    if (entry.start < offset || (!entry.length && /[\r\n]/.test(value[entry.start] ?? ""))) continue
     result += value.slice(offset, entry.start) + "[REDACTED]"
     offset = entry.start + entry.length
   }
