@@ -38,6 +38,9 @@ describe("structured credential redaction", () => {
     for (const key of ["password", '"password"']) {
       expect(redactCredentialText(`"Authorization":\n${key}: |\n  sensitive-value`)).not.toContain("sensitive-value")
     }
+    for (const indicator of ["|", ">"]) {
+      expect(redactCredentialText(`Authorization:\n  - password: ${indicator}\n      sensitive-value`)).not.toContain("sensitive-value")
+    }
     for (const token of ["ghp_sensitive", "Custom-Auth sensitive-value"]) {
       expect(redactCredentialText(`Authorization:\n ${token}`)).toBe("Authorization:\n [REDACTED]")
     }

@@ -46,6 +46,21 @@ describe("Invocation observation stream", () => {
     expect(JSON.stringify(entries)).not.toMatch(/alice|hunter2|final-secret/)
   })
 
+  it("retains multiline authorization values across flushes", () => {
+    const prefix = "Authorization:\n "
+    for (const token of ["Custom-Auth sensitive-value", "ghp_sensitive"]) {
+      for (let split = 1; split < token.length; split++) {
+        const entries: TraceEventLogEntry[] = []
+        const stream = createInvocationObservationStream({ emit: entry => entries.push(entry), maxMessageDeltaCharacters: 128, maxMessageDeltaKeys: 8 })
+        stream.append(delta("answer", prefix + token.slice(0, split)))
+        stream.flush()
+        stream.append(delta("answer", token.slice(split)))
+        stream.append(observation("agent.invocation.finish"))
+        expect(contentFor(entries, "answer")).toBe(prefix + "[REDACTED]")
+      }
+    }
+  })
+
   it("redacts a YAML block when a flush splits its key from the colon after an empty authorization field", () => {
     const entries: TraceEventLogEntry[] = []
     const stream = createInvocationObservationStream({ emit: entry => entries.push(entry), maxMessageDeltaCharacters: 128, maxMessageDeltaKeys: 8 })

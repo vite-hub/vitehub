@@ -10,7 +10,7 @@ const credentialTextPrefilter = /:\/\/|\bph[cx]_|cookie|bearer|basic|key|secret|
 const authorizationPrefilter = /auth|cookie/i
 const trailingDashPattern = /(?<![A-Za-z0-9_-])--?$/
 const trailingUriSchemePattern = /\b[a-z][a-z0-9+.-]*:\/?$/i
-const trailingAuthorizationHeaderPattern = /\b(?:proxy-)?authorization["']?[\t ]*:[\t ]*["']?[!#$%&'*+.^_`|~A-Za-z0-9-]*$/i
+const trailingAuthorizationHeaderPattern = /\b(?:proxy-)?authorization["']?\s*:\s*["']?[!#$%&'*+.^_`|~A-Za-z0-9-]*$/i
 const trailingBearerBasicPattern = /(?:^|[\r\n])[\t "']*(?:bearer|basic)\s+[a-z]*$/i
 const trailingWordPattern = /\b([A-Za-z][A-Za-z0-9_-]*)["']?\s*$/
 const authorizationHeadersPattern = /\b(?:proxy-)?authorization["']?\s*:\s*(["']?)[\t ]*(?:(Bearer|Basic|Digest|Token|ApiKey|Negotiate|AWS4-HMAC-SHA256)[\t ]+)?/gi
@@ -358,7 +358,7 @@ function* authorizationValues(value: string) {
     if (/:\s*[\r\n]/.test(match[0])) {
       const afterColon = match.index + match[0].indexOf(":") + 1
       const continuation = value.slice(afterColon).trimStart()
-      if (/^(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[\w.-]+)[\t ]*:/.test(continuation)) continue
+      if (/^(?:-[\t ]+)*(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[\w.-]+)[\t ]*:/.test(continuation)) continue
       if (!continuation) continue
     }
     const state: AuthorizationState = { escaped: false, ...(/^(?:set-)?cookie/i.test(match[0]) ? { cookie: true } : {}), ...(match[1] ? { outerQuote: match[1] } : {}) }
