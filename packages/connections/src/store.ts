@@ -751,7 +751,6 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
             if (key === `connection/${target}`) throw error
             return null
           })
-          // An unreadable credential may share discovery records with the target.
           if (token === null) return { preserveDiscovery: true }
           if (!token) continue
           const value = v.safeParse(v.pipe(v.string(), v.parseJson(), v.object({ accessToken: v.string(), client: v.optional(authorizationClientSchema) })), token.value)
