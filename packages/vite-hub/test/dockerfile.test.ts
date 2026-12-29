@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process"
 import { once } from "node:events"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -93,6 +93,12 @@ describe("renderDockerfile()", () => {
 })
 
 describe("findNativePackages()", () => {
+  it("reports directory scan errors", async () => {
+    const root = await temporaryDir()
+    await writeFile(join(root, "node_modules"), "")
+    await expect(findNativePackages(root)).rejects.toMatchObject({ code: "ENOTDIR" })
+  })
+
   it("finds packages with os or cpu fields and compiled addons", async () => {
     const serverDir = await temporaryDir()
     const write = async (file: string, text: string) => {
@@ -106,11 +112,34 @@ describe("findNativePackages()", () => {
     await write("better-sqlite3/build/Release/better_sqlite3.node", "")
     await write("outer/node_modules/@scope/inner/package.json", JSON.stringify({ os: ["linux"] }))
     await write("outer/fixtures/package.json", JSON.stringify({ os: ["linux"] }))
-    expect(await findNativePackages(serverDir)).toEqual(["@libsql/linux-x64-gnu", "@scope/inner", "better-sqlite3"])
+    await write("better-sqlite3/vendor/node_modules/helper/addon.node", "")
+    expect(await findNativePackages(serverDir)).toEqual(["@libsql/linux-x64-gnu", "@scope/inner", "better-sqlite3", "helper"])
   })
 
   it("returns no packages for a server without node_modules", async () => {
     expect(await findNativePackages(await temporaryDir())).toEqual([])
+  })
+
+  it("ignores corrupt or unreadable package manifests while detecting scoped and addon native packages", async () => {
+    const serverDir = await temporaryDir()
+    const write = async (file: string, text: string) => {
+      await mkdir(join(serverDir, "node_modules", file, ".."), { recursive: true })
+      await writeFile(join(serverDir, "node_modules", file), text)
+    }
+    await write("corrupt-pkg/package.json", "{ not valid json")
+    await mkdir(join(serverDir, "node_modules/unreadable-pkg"), { recursive: true })
+    await symlink(join(serverDir, "node_modules/does-not-exist.json"), join(serverDir, "node_modules/unreadable-pkg/package.json"))
+    await write("@scope/corrupt-with-addon/package.json", "{ malformed")
+    await write("@scope/corrupt-with-addon/build/binding.node", "")
+    await write("@scope/native-os/package.json", JSON.stringify({ name: "@scope/native-os", os: ["linux"] }))
+    await write("@scope/pure/package.json", JSON.stringify({ name: "@scope/pure" }))
+    await write("outer/node_modules/@nested/cpu-pkg/package.json", JSON.stringify({ name: "@nested/cpu-pkg", cpu: ["arm64"] }))
+
+    expect(await findNativePackages(serverDir)).toEqual([
+      "@nested/cpu-pkg",
+      "@scope/corrupt-with-addon",
+      "@scope/native-os",
+    ])
   })
 })
 
