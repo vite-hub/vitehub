@@ -11,6 +11,7 @@ const root = resolve(import.meta.dirname, "../..")
 const nothing = Object.fromEntries(["console-pixels", "formal", "package-exports", "registry", "schedule-os", "service-tests", "ui-frameworks", "ui-sdk"].map(job => [job, false]))
 
 const paths = {
+  "agent-frameworks": /^packages\/(agent\/(frameworks\/|src\/(internal\/|react\.ts$|svelte\.svelte\.ts$|vue\.ts$|invocations-vue\.ts$|invocation-|messages\.ts$))|auth\/(src\/(internal\/|react\.ts$|svelte\.svelte\.ts$|vue\.ts$|AuthPermission\.svelte|abilit|client-extension\.ts$)|test\/fixtures\/abilities\.ts$))/,
   "console-pixels": /^(packages\/vite-hub\/src\/console\/|packages\/kit\/src\/styles\/|packages\/vite-hub\/test\/console-pixels\.browser\.mjs$|playground\/console\/)/,
   "schedule-os": /^(packages\/schedule\/|packages\/internal\/src\/systemd\.ts$|\.github\/workflows\/ci\.yml$|\.github\/actions\/setup\/)/,
   "service-tests": /^(test\/service-tests\.mjs$|packages\/[^/]+\/src\/.*(postgres|redis|libsql|upstash))/,
@@ -49,13 +50,15 @@ export function changesPublicEntry(file) {
 
 export function selectJobs({ event, files = [], formalSpecs = "", fullSuite = false, lockfileDiff = "", serviceTests = [], stacked = false }) {
   const matches = pattern => files.some(file => pattern.test(file))
+  const agentFrameworks = fullSuite || matches(paths["agent-frameworks"])
   const workflowLint = fullSuite || matches(paths["workflow-lint"])
-  if (stacked) return { ...nothing, "workflow-lint": workflowLint }
+  if (stacked) return { ...nothing, "agent-frameworks": agentFrameworks, "workflow-lint": workflowLint }
   const hasBase = event === "pull_request"
   const uiSdkChanged = /^[-+].*@ui-sdk\//m.test(lockfileDiff)
   const consumerContractsRun = fullSuite
   return {
     "console-pixels": hasBase && matches(paths["console-pixels"]),
+    "agent-frameworks": agentFrameworks,
     "formal": fullSuite || formalSpecs.trim() !== "",
     "package-exports": !consumerContractsRun && files.some(changesPublicEntry),
     "registry": fullSuite || matches(registryItems) || (matches(registrySources) && "compare"),
