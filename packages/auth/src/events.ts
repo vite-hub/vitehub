@@ -124,6 +124,18 @@ export const defaultAuthEventRetention: Required<AuthEventRetention> = {
 
 const maxPruneBatchSize = 500
 const maxAgePruneIntervalMs = 60_000
+const capCacheTtlMs = 5_000
+
+const databaseWriteVersions = new WeakMap<object, number>()
+function databaseWriteVersion(database: object): number {
+  return databaseWriteVersions.get(database) ?? 0
+}
+function bumpDatabaseWriteVersion(database: object): void {
+  databaseWriteVersions.set(database, (databaseWriteVersions.get(database) ?? 0) + 1)
+}
+
+const capRowSchema = v.object({ cap_time: v.string(), cap_id: v.string() })
+const aggregateCapSchema = v.object({ day: v.string(), method: v.string() })
 
 const appendWithEvent = Symbol.for("vitehub.auth.append-with-event")
 type DatabaseAppend = AuthEventStore["append"] & { [appendWithEvent]?: (event: AuthEvent) => Promise<boolean> }
@@ -184,21 +196,39 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
   if (retention && Object.values(retention).some(value => !Number.isSafeInteger(value) || value < 1)) {
     throw authErrorDiagnostics.AUTH_EVENT_RETENTION_INVALID()
   }
+  const ddl = [
+    sql`CREATE TABLE IF NOT EXISTS vitehub_auth_events (id TEXT PRIMARY KEY, type TEXT NOT NULL, time TEXT NOT NULL, actor TEXT NOT NULL, user_id TEXT, method TEXT, payload TEXT NOT NULL)`,
+    sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_time ON vitehub_auth_events (time, id)`,
+    sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_type ON vitehub_auth_events (type, time, id)`,
+    sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_user ON vitehub_auth_events (user_id, time, id)`,
+    sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_actor ON vitehub_auth_events (actor, time, id)`,
+  ]
   let ready: Promise<void> | undefined
   const initialize = () => ready ??= (async () => {
-    await db.define(sql`CREATE TABLE IF NOT EXISTS vitehub_auth_events (id TEXT PRIMARY KEY, type TEXT NOT NULL, time TEXT NOT NULL, actor TEXT NOT NULL, user_id TEXT, method TEXT, payload TEXT NOT NULL)`)
-    await db.define(sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_time ON vitehub_auth_events (time, id)`)
-    await db.define(sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_type ON vitehub_auth_events (type, time, id)`)
-    await db.define(sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_user ON vitehub_auth_events (user_id, time, id)`)
-    await db.define(sql`CREATE INDEX IF NOT EXISTS vitehub_auth_events_actor ON vitehub_auth_events (actor, time, id)`)
+    const hasBatch = !db.postgres && typeof Reflect.get(database, "batch") === "function"
+    if (hasBatch) {
+      try {
+        await db.define(...ddl)
+        return
+      }
+      catch {
+        for (const statement of ddl) await db.define(statement)
+        return
+      }
+    }
+    await db.define(...ddl)
   })().catch((error: unknown) => { ready = undefined; throw error })
   const cutoff = (now = Date.now()) => new Date(Math.max(0, now - (retention ? retention.maxAgeMs : now))).toISOString()
   const withRetentionCap = () => retention
     ? sql`WITH vitehub_auth_events_cap AS (SELECT time, id FROM vitehub_auth_events ORDER BY time DESC, id DESC LIMIT 1 OFFSET ${retention.maxRecords})`
     : sql``
-  const visible = () => retention
-    ? sql`time >= ${cutoff()} AND (time, id) > (COALESCE((SELECT time FROM vitehub_auth_events_cap), ''), COALESCE((SELECT id FROM vitehub_auth_events_cap), ''))`
+  const visibleWithCte = (minTime: string) => retention
+    ? sql`time >= ${minTime} AND (time, id) > (COALESCE((SELECT time FROM vitehub_auth_events_cap), ''), COALESCE((SELECT id FROM vitehub_auth_events_cap), ''))`
     : sql`1 = 1`
+  const visibleWithCap = (minTime: string, cap: { time: string, id: string } | null) => {
+    if (!cap || minTime > cap.time) return sql`time >= ${minTime}`
+    return sql`(time, id) > (${cap.time}, ${cap.id})`
+  }
   const agePruneIntervalMs = retention ? Math.min(maxAgePruneIntervalMs, retention.maxAgeMs) : 0
   const maxRecordsSample = retention
     ? (retention.maxRecords <= 100 ? 1 : Math.min(Math.ceil(retention.maxRecords / 100), Math.floor(maxPruneBatchSize / 2)))
@@ -206,9 +236,29 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
   let agePrune: Promise<void> | undefined
   let retryCountPrune = false
   let lastAgePrunedAt: number | undefined
+  let capCache: { cap: { time: string, id: string } | null, cachedAt: number, version: number } | undefined
+
+  const invalidateCap = () => {
+    capCache = undefined
+    bumpDatabaseWriteVersion(database)
+  }
+
+  const readCachedCap = (now: number): { hit: true, cap: { time: string, id: string } | null } | { hit: false } => {
+    if (!capCache) return { hit: false }
+    if (capCache.version !== databaseWriteVersion(database) || now < capCache.cachedAt || now - capCache.cachedAt >= capCacheTtlMs) {
+      capCache = undefined
+      return { hit: false }
+    }
+    return { hit: true, cap: capCache.cap }
+  }
+
+  const storeCachedCap = (cap: { time: string, id: string } | null, version: number, now: number) => {
+    if (databaseWriteVersion(database) === version) capCache = { cap, cachedAt: now, version }
+  }
 
   async function pruneByAge(now: number): Promise<void> {
     if (!retention) return
+    invalidateCap()
     const cutoffTime = cutoff(now)
     await db.run(sql`DELETE FROM vitehub_auth_events WHERE id IN (SELECT id FROM vitehub_auth_events WHERE time < ${cutoffTime} ORDER BY time ASC, id ASC LIMIT ${maxPruneBatchSize})`)
     lastAgePrunedAt = now
@@ -216,6 +266,7 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
 
   async function pruneByCount(): Promise<void> {
     if (!retention) return
+    invalidateCap()
     await db.run(sql`DELETE FROM vitehub_auth_events WHERE id IN (SELECT id FROM vitehub_auth_events WHERE (time, id) <= (SELECT time, id FROM vitehub_auth_events ORDER BY time DESC, id DESC LIMIT 1 OFFSET ${retention.maxRecords}) ORDER BY time ASC, id ASC LIMIT ${maxPruneBatchSize})`)
   }
 
@@ -223,6 +274,7 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
     const event = v.parse(eventSchema, input)
     event.time = new Date(event.time).toISOString()
     await initialize()
+    invalidateCap()
     const insert = sql`INSERT INTO vitehub_auth_events (id, type, time, actor, user_id, method, payload) VALUES (${event.id}, ${event.type}, ${event.time}, ${event.actor}, ${event.userId}, ${event.metadata.method ?? null}, ${JSON.stringify(event)}) ON CONFLICT (id) DO NOTHING`
     const result = notify ? await insertWithEvent(database, insert, event) : "unsupported"
     if (result === "unsupported") await db.run(insert)
@@ -252,38 +304,140 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
       const { query, before } = parseAuthEventList(input)
       const limit = query.limit ?? 50
       await initialize()
-      const rows = await db.all(sql`${withRetentionCap()} SELECT payload FROM vitehub_auth_events WHERE ${visible()}
+      const fromIso = query.from ? new Date(query.from).toISOString() : undefined
+      const toIso = query.to ? new Date(query.to).toISOString() : undefined
+
+      if (!retention) {
+        const rows = await db.all(sql`SELECT payload FROM vitehub_auth_events WHERE 1 = 1
+          ${query.type ? sql`AND type IN (${sql.join((typeof query.type === "string" ? [query.type] : query.type).map(type => sql`${type}`), sql`, `)})` : sql``}
+          ${query.userId ? sql`AND user_id = ${query.userId}` : sql``}
+          ${query.actor ? sql`AND actor = ${query.actor}` : sql``}
+          ${fromIso ? sql`AND time >= ${fromIso}` : sql``}
+          ${toIso ? sql`AND time < ${toIso}` : sql``}
+          ${before ? sql`AND (time, id) < (${before[0]}, ${before[1]})` : sql``}
+          ORDER BY time DESC, id DESC LIMIT ${limit + 1}`)
+        const events = rows.slice(0, limit).map(row => v.parse(eventSchema, JSON.parse(v.parse(rowSchema, row).payload)))
+        const last = events.at(-1)
+        return { events, ...(rows.length > limit && last ? { nextCursor: encodeURIComponent(JSON.stringify([last.time, last.id])) } : {}) }
+      }
+
+      const now = Date.now()
+      const cutoffIso = cutoff(now)
+      const minTime = fromIso && fromIso > cutoffIso ? fromIso : cutoffIso
+      const unfilteredFirstPage = !query.type && !query.userId && !query.actor && !toIso && !before
+
+      if (unfilteredFirstPage) {
+        const fetchLimit = limit < retention.maxRecords ? limit + 1 : retention.maxRecords
+        const rows = await db.all(sql`SELECT payload FROM vitehub_auth_events WHERE time >= ${minTime} ORDER BY time DESC, id DESC LIMIT ${fetchLimit}`)
+        const events = rows.slice(0, limit).map(row => v.parse(eventSchema, JSON.parse(v.parse(rowSchema, row).payload)))
+        const last = events.at(-1)
+        return { events, ...(rows.length > limit && last ? { nextCursor: encodeURIComponent(JSON.stringify([last.time, last.id])) } : {}) }
+      }
+
+      const filters = sql`
         ${query.type ? sql`AND type IN (${sql.join((typeof query.type === "string" ? [query.type] : query.type).map(type => sql`${type}`), sql`, `)})` : sql``}
         ${query.userId ? sql`AND user_id = ${query.userId}` : sql``}
         ${query.actor ? sql`AND actor = ${query.actor}` : sql``}
-        ${query.from ? sql`AND time >= ${new Date(query.from).toISOString()}` : sql``}
-        ${query.to ? sql`AND time < ${new Date(query.to).toISOString()}` : sql``}
-        ${before ? sql`AND (time, id) < (${before[0]}, ${before[1]})` : sql``}
-        ORDER BY time DESC, id DESC LIMIT ${limit + 1}`)
-      const events = rows.slice(0, limit).map(row => v.parse(eventSchema, JSON.parse(v.parse(rowSchema, row).payload)))
+        ${toIso ? sql`AND time < ${toIso}` : sql``}
+        ${before ? sql`AND (time, id) < (${before[0]}, ${before[1]})` : sql``}`
+
+      const cached = readCachedCap(now)
+      if (cached.hit) {
+        if (cached.cap && toIso && cached.cap.time >= toIso) return { events: [] }
+        const rows = await db.all(sql`SELECT payload FROM vitehub_auth_events WHERE ${visibleWithCap(minTime, cached.cap)} ${filters} ORDER BY time DESC, id DESC LIMIT ${limit + 1}`)
+        const events = rows.slice(0, limit).map(row => v.parse(eventSchema, JSON.parse(v.parse(rowSchema, row).payload)))
+        const last = events.at(-1)
+        return { events, ...(rows.length > limit && last ? { nextCursor: encodeURIComponent(JSON.stringify([last.time, last.id])) } : {}) }
+      }
+
+      const version = databaseWriteVersion(database)
+      const rows = await db.all(sql`${withRetentionCap()} SELECT payload, CAST(NULL AS TEXT) AS cap_time, CAST(NULL AS TEXT) AS cap_id FROM (SELECT payload FROM vitehub_auth_events WHERE ${visibleWithCte(minTime)} ${filters} ORDER BY time DESC, id DESC LIMIT ${limit + 1}) AS vitehub_auth_events_page
+        UNION ALL SELECT CAST(NULL AS TEXT) AS payload, time AS cap_time, id AS cap_id FROM vitehub_auth_events_cap`)
+      let cap: { time: string, id: string } | null = null
+      const parsed: AuthEvent[] = []
+      for (const row of rows) {
+        if (typeof row === "object" && row !== null && Reflect.get(row, "payload") === null) {
+          const item = v.parse(capRowSchema, row)
+          cap = { time: item.cap_time, id: item.cap_id }
+        }
+        else {
+          parsed.push(v.parse(eventSchema, JSON.parse(v.parse(rowSchema, row).payload)))
+        }
+      }
+      storeCachedCap(cap, version, now)
+      parsed.sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+      const events = parsed.slice(0, limit)
       const last = events.at(-1)
-      return { events, ...(rows.length > limit && last ? { nextCursor: encodeURIComponent(JSON.stringify([last.time, last.id])) } : {}) }
+      return { events, ...(parsed.length > limit && last ? { nextCursor: encodeURIComponent(JSON.stringify([last.time, last.id])) } : {}) }
     },
     async aggregate(window) {
       const { from, to } = parseAuthEventWindow(window)
       await initialize()
-      const where = sql`${visible()} AND time >= ${from} AND time < ${to} AND type IN ('user.signed_up', 'user.signed_in')`
-      const counts = sql`CAST(SUM(CASE WHEN type = 'user.signed_up' THEN 1 ELSE 0 END) AS INTEGER) AS "signUps", CAST(SUM(CASE WHEN type = 'user.signed_in' THEN 1 ELSE 0 END) AS INTEGER) AS "signIns", CAST(COUNT(DISTINCT CASE WHEN type = 'user.signed_in' THEN user_id END) AS INTEGER) AS "activeUsers"`
-      const none = sql`CAST(NULL AS TEXT) AS method, CAST(NULL AS INTEGER) AS count`
-      const rows = await db.all(sql`${withRetentionCap()} SELECT substr(time, 1, 10) AS day, ${counts}, ${none} FROM vitehub_auth_events WHERE ${where} GROUP BY substr(time, 1, 10)
-        UNION ALL SELECT CAST(NULL AS TEXT) AS day, ${counts}, ${none} FROM vitehub_auth_events WHERE ${where}
-        UNION ALL SELECT substr(time, 1, 10) AS day, CAST(NULL AS INTEGER) AS "signUps", CAST(NULL AS INTEGER) AS "signIns", CAST(NULL AS INTEGER) AS "activeUsers", method, CAST(COUNT(*) AS INTEGER) AS count FROM vitehub_auth_events WHERE ${where} AND type = 'user.signed_in' GROUP BY substr(time, 1, 10), method`)
-      const methods = rows.filter(row => (row as { count: unknown }).count !== null)
       const empty = (): AuthEventCounts => ({ signUps: 0, signIns: 0, activeUsers: 0, methods: {} })
       const days = new Map<string, AuthEventCounts>()
       for (let time = Date.parse(`${from.slice(0, 10)}T00:00:00.000Z`); time < Date.parse(to); time += 86400_000) days.set(new Date(time).toISOString().slice(0, 10), empty())
-      let totals = empty()
-      for (const row of rows.filter(row => (row as { count: unknown }).count === null)) {
-        const item = v.parse(aggregateCountSchema, row)
-        const value = { signUps: item.signUps ?? 0, signIns: item.signIns ?? 0, activeUsers: item.activeUsers, methods: {} }
-        if (item.day) days.set(item.day, value)
-        else totals = value
+
+      const now = Date.now()
+      const minTime = retention ? (cutoff(now) > from ? cutoff(now) : from) : from
+      if (minTime >= to) return { days: [...days].map(([day, value]) => ({ day, ...value })), totals: empty() }
+
+      let useCte = false
+      let version = 0
+      let rangeWhere: SQL
+      if (!retention) {
+        rangeWhere = sql`time >= ${from} AND time < ${to}`
       }
+      else {
+        const cached = readCachedCap(now)
+        if (cached.hit) {
+          if (cached.cap && cached.cap.time >= to) return { days: [...days].map(([day, value]) => ({ day, ...value })), totals: empty() }
+          rangeWhere = sql`${visibleWithCap(minTime, cached.cap)} AND time < ${to}`
+        }
+        else {
+          useCte = true
+          version = databaseWriteVersion(database)
+          rangeWhere = sql`${visibleWithCte(minTime)} AND time < ${to}`
+        }
+      }
+
+      const where = sql`${rangeWhere} AND type IN ('user.signed_up', 'user.signed_in')`
+      const signInWhere = sql`${rangeWhere} AND type = 'user.signed_in'`
+      const dailyCounts = sql`CAST(SUM(CASE WHEN type = 'user.signed_up' THEN 1 ELSE 0 END) AS INTEGER) AS "signUps", CAST(SUM(CASE WHEN type = 'user.signed_in' THEN 1 ELSE 0 END) AS INTEGER) AS "signIns", CAST(COUNT(DISTINCT CASE WHEN type = 'user.signed_in' THEN user_id END) AS INTEGER) AS "activeUsers"`
+      const none = sql`CAST(NULL AS TEXT) AS method, CAST(NULL AS INTEGER) AS count`
+      const capBranch = useCte
+        ? sql` UNION ALL SELECT time AS day, CAST(NULL AS INTEGER) AS "signUps", CAST(NULL AS INTEGER) AS "signIns", CAST(NULL AS INTEGER) AS "activeUsers", id AS method, CAST(-1 AS INTEGER) AS count FROM vitehub_auth_events_cap`
+        : sql``
+      const rows = await db.all(sql`${useCte ? withRetentionCap() : sql``} SELECT substr(time, 1, 10) AS day, ${dailyCounts}, ${none} FROM vitehub_auth_events WHERE ${where} GROUP BY substr(time, 1, 10)
+        UNION ALL SELECT CAST(NULL AS TEXT) AS day, CAST(NULL AS INTEGER) AS "signUps", CAST(NULL AS INTEGER) AS "signIns", CAST(COUNT(DISTINCT user_id) AS INTEGER) AS "activeUsers", ${none} FROM vitehub_auth_events WHERE ${signInWhere}
+        UNION ALL SELECT substr(time, 1, 10) AS day, CAST(NULL AS INTEGER) AS "signUps", CAST(NULL AS INTEGER) AS "signIns", CAST(NULL AS INTEGER) AS "activeUsers", method, CAST(COUNT(*) AS INTEGER) AS count FROM vitehub_auth_events WHERE ${signInWhere} GROUP BY substr(time, 1, 10), method${capBranch}`)
+
+      let cap: { time: string, id: string } | null = null
+      const totals = empty()
+      const methods: unknown[] = []
+      for (const row of rows) {
+        const count: unknown = typeof row === "object" && row !== null ? Reflect.get(row, "count") : undefined
+        if (count === -1) {
+          const item = v.parse(aggregateCapSchema, row)
+          cap = { time: item.day, id: item.method }
+        }
+        else if (count !== null) {
+          methods.push(row)
+        }
+        else {
+          const item = v.parse(aggregateCountSchema, row)
+          if (item.day) {
+            const signUps = item.signUps ?? 0
+            const signIns = item.signIns ?? 0
+            totals.signUps += signUps
+            totals.signIns += signIns
+            days.set(item.day, { signUps, signIns, activeUsers: item.activeUsers, methods: {} })
+          }
+          else {
+            totals.activeUsers = item.activeUsers
+          }
+        }
+      }
+      if (useCte) storeCachedCap(cap, version, now)
       for (const row of methods) {
         const item = v.parse(aggregateMethodSchema, row)
         const method = item.method ?? "unknown"

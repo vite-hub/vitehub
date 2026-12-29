@@ -100,3 +100,39 @@ it("does not emit through Default after a named audit batch loses its acknowledg
   expect(await db.all(sql`SELECT id FROM named_deliveries JOIN vitehub_auth_events USING (id)`)).toEqual([{ id: callbacks[0] }])
   expect(emitted).toEqual([])
 })
+
+it("batches cold-start DDL into one D1 batch round-trip", async () => {
+  const d1 = await worker.getD1Database("DB")
+  const db = drizzle(d1)
+  const origBatch = db.batch.bind(db)
+  const origD1Prepare = d1.prepare.bind(d1)
+  let batchCalls = 0
+  let batchSize = 0
+  let standaloneDdlRuns = 0
+  d1.prepare = ((query: string) => {
+    const stmt = origD1Prepare(query)
+    const origStmtRun = stmt.run.bind(stmt)
+    stmt.run = () => {
+      if (/^\s*CREATE\b/i.test(query)) standaloneDdlRuns++
+      return origStmtRun()
+    }
+    return stmt
+  }) as typeof d1.prepare
+  const instrumented = new Proxy(db, {
+    get(target, prop, receiver) {
+      if (prop === "batch") {
+        return (queries: Parameters<typeof db.batch>[0]) => {
+          batchCalls++
+          batchSize = queries.length
+          return origBatch(queries)
+        }
+      }
+      return Reflect.get(target, prop, receiver)
+    },
+  })
+  const coldStore = createDatabaseAuthEventStore({ db: instrumented, retention: { maxRecords: 3 } })
+  await coldStore.list({ limit: 2 })
+  expect(batchCalls).toBe(1)
+  expect(batchSize).toBe(5)
+  expect(standaloneDdlRuns).toBe(0)
+})

@@ -1,3 +1,3 @@
-export { aggregateAuthEvents, listAuthEvents } from "../server.ts"
+export { aggregateAuthEvents, listAuthEvents } from "../internal/events-read.ts"
 
 export { authForRequest } from "../auth-instance.ts"

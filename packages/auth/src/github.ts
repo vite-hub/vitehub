@@ -50,7 +50,8 @@ const githubErrors = /*#__PURE__*/ defineErrors({
   },
 })
 
-const activeMemberships = new Map<string, { checkedAt: number, expiresAt: number }>()
+const maxActiveMemberships = 4096
+const activeMemberships = new Map<string, number>()
 
 async function cacheKey(accessToken: string, org: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${org.toLowerCase()}\n${accessToken}`))
@@ -116,12 +117,19 @@ export async function checkGitHubOrgMember(accessToken: string | null | undefine
   if (cacheMs <= 0) return await fetchActiveMembership(accessToken, org, options.timeoutMs ?? 5000)
   const key = await cacheKey(accessToken, org)
   const cached = activeMemberships.get(key)
-  if (cached && cached.checkedAt + cacheMs > Date.now()) return [undefined, undefined]
+  if (cached !== undefined && cached + cacheMs > Date.now()) {
+    activeMemberships.delete(key)
+    activeMemberships.set(key, cached)
+    return [undefined, undefined]
+  }
   const result = await fetchActiveMembership(accessToken, org, options.timeoutMs ?? 5000)
   if (!result[0]) {
-    const now = Date.now()
-    for (const [entry, membership] of activeMemberships) if (membership.expiresAt <= now) activeMemberships.delete(entry)
-    activeMemberships.set(key, { checkedAt: now, expiresAt: now + cacheMs })
+    activeMemberships.delete(key)
+    activeMemberships.set(key, Date.now())
+    if (activeMemberships.size > maxActiveMemberships) {
+      const oldest = activeMemberships.keys().next().value
+      if (oldest !== undefined) activeMemberships.delete(oldest)
+    }
   }
   return result
 }

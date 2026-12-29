@@ -1,6 +1,6 @@
 import { resolveAccessRoutePath } from "./application-path.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
-import { cachedMethods, createCachingRouteRuleFinder, type RouteRuleEntry, type RouteRules } from "./route-rule-cache.ts"
+import { cachedMethods, createCachingRouteRuleFinder, hasCachingRouteRules, type RouteRuleEntry, type RouteRules } from "./route-rule-cache.ts"
 
 import type { ResolvedAuthAccessRoute } from "./types.ts"
 
@@ -19,7 +19,9 @@ export async function assertNoCachedAccessRoutes(routes: readonly ResolvedAuthAc
   const guards = routes.filter(route => !route.method || cachedMethods.includes(route.method.toUpperCase()))
   if (!guards.length || !Object.keys(routeRules).length) return
   const base = baseURL.replace(/\/$/, "")
-  const [findCachingRule, { compareRoutes }] = await Promise.all([createCachingRouteRuleFinder(routeRules, path => `${base}${path}`), import("rou3")])
+  const findCachingRule = await createCachingRouteRuleFinder(routeRules, path => `${base}${path}`)
+  if (!hasCachingRouteRules(findCachingRule)) return
+  const { compareRoutes } = await import("rou3")
   const exceptions = publicRoutes.map((route, index) => accessRoutePattern(route, baseURL, index === 0 && registersAuthRoute))
   const isPublic = (entry: RouteRuleEntry) => exceptions.some(pattern => ["equal", "superset"].includes(compareRoutes(pattern, entry.pattern)))
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import hubAuthNuxt from "../src/nuxt.ts"
 import { assertNoCachedPageGuards } from "../src/page-guard-cache.ts"
+import { createCachingRouteRuleFinder, hasCachingRouteRules } from "../src/route-rule-cache.ts"
 import { tempDir, writeAuthFile } from "./support/temp-dir.ts"
 
 import type { AuthNuxtModuleOptions } from "../src/nuxt.ts"
@@ -279,5 +280,52 @@ describe("Nuxt sign-in page under access.pages", () => {
     const pages = [{ path: "/login/:slug(.*)*" }]
     await expect(build("{ signIn: '/login/a%2Fb', pages: { '/login/a/b': 'user' } }", pages)).rejects.toMatchObject({ code: "AUTH_PAGE_ROUTES_INVALID" })
     await expect(build("{ signIn: '/login/a%2Fb', pages: { '/login/:slug': 'user', '/login/a/b': false } }", pages)).resolves.toBeDefined()
+  })
+})
+
+describe("createCachingRouteRuleFinder() overrides and fast paths", () => {
+  it("short-circuits when no caching rules exist while keeping custom rule names working", async () => {
+    const empty = await createCachingRouteRuleFinder({})
+    expect(hasCachingRouteRules(empty)).toBe(false)
+    expect(empty("/dashboard")).toBeUndefined()
+
+    const noCache = await createCachingRouteRuleFinder({ "/api/**": { cors: true }, "/dashboard": { headers: { "x-test": "1" } } })
+    expect(hasCachingRouteRules(noCache)).toBe(false)
+    expect(noCache("/dashboard")).toBeUndefined()
+    expect(noCache("/api/items", { names: ["cors"] })).toEqual({ key: "/api/**", name: "cors", method: "GET" })
+  })
+
+  it("handles method-level and subset off/on overrides in config order", async () => {
+    const methodOverrides = await createCachingRouteRuleFinder({
+      "/**": { swr: 60 },
+      "GET /**": { cache: false },
+      "HEAD /**": { cache: { maxAge: 60 } },
+    })
+    expect(hasCachingRouteRules(methodOverrides)).toBe(true)
+    expect(methodOverrides("/dashboard", { methods: ["GET"] })).toBeUndefined()
+    expect(methodOverrides("/dashboard", { methods: ["HEAD"] })).toEqual({ key: "HEAD /**", name: "cache", method: "HEAD" })
+
+    const subsetReEnable = await createCachingRouteRuleFinder({
+      "/**": { swr: 60 },
+      "/admin/**": { cache: false },
+      "/admin/reports/**": { swr: 60 },
+    })
+    expect(subsetReEnable("/admin/users")).toBeUndefined()
+    expect(subsetReEnable("/admin/reports/q1")).toEqual({ key: "/admin/reports/**", name: "cache", method: "GET" })
+
+    const partialOff = await createCachingRouteRuleFinder({
+      "/admin/**": { swr: 60 },
+      "/admin/a": { cache: false },
+      "/admin/b": { cache: false },
+    })
+    expect(partialOff("/admin/a")).toBeUndefined()
+    expect(partialOff("/admin/c")).toEqual({ key: "/admin/**", name: "cache", method: "GET" })
+    expect(partialOff("/admin/**")).toEqual({ key: "/admin/**", name: "cache", method: "GET" })
+
+    const ordered = await createCachingRouteRuleFinder({
+      "/**": { swr: 60 },
+      "/dashboard/**": { swr: 30 },
+    })
+    expect(ordered("/dashboard/settings")).toEqual({ key: "/**", name: "cache", method: "GET" })
   })
 })
