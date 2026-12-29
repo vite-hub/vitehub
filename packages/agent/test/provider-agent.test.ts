@@ -4869,12 +4869,13 @@ cli_auth_credentials_store = "keyring"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], { turnResumeCursor: "opaque-history-cursor" })
     const second = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const fetchEarlier = vi.fn(async () => new Uint8Array([1]))
+    const earlierParts = vi.fn(() => [{ fetchData: fetchEarlier, mediaType: "image/png", name: "earlier.png", type: "image" }])
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
     await adapter.generate(context(threadId) as never)
     await adapter.generate(context(threadId, {
       messages: [
-        { parts: [{ fetchData: fetchEarlier, mediaType: "image/png", name: "earlier.png", type: "image" }], role: "user" },
+        { get parts() { return earlierParts() }, role: "user" },
         { parts: [{ text: "seen it", type: "text" }], role: "assistant" },
         { parts: [{ text: "continue", type: "text" }], role: "user" },
       ],
@@ -4882,6 +4883,7 @@ cli_auth_credentials_store = "keyring"
     }) as never)
 
     expect(second.open).toHaveBeenCalledWith(expect.objectContaining({ cursor: "opaque-history-cursor" }))
+    expect(earlierParts).not.toHaveBeenCalled()
     expect(fetchEarlier).not.toHaveBeenCalled()
     expect(second.start).toHaveBeenCalledWith(expect.objectContaining({ text: "continue" }))
     expect(second.start).toHaveBeenCalledWith(expect.not.objectContaining({ attachments: expect.anything() }))
