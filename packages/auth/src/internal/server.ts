@@ -445,7 +445,8 @@ async function readRequestSession(input: AuthRequestInput, definition: AuthDefin
   const request = unwrapAuthRequest(input)
   const event = authRequestEvent(input)
   const resolved = resolveRequestAuthOptions(definition, request, event)
-  const auth = requestProvider(definition, resolved, request)
+  let auth: ViteHubAuth | undefined
+  const getAuth = () => auth ??= requestProvider(definition, resolved, request)
   let reads = sessionReads.get(request)
   if (!reads) sessionReads.set(request, reads = new WeakMap())
   let entry = reads.get(definition)
@@ -457,15 +458,15 @@ async function readRequestSession(input: AuthRequestInput, definition: AuthDefin
   })
   let read: Promise<RequestSessionRead>
   if (hasRoleRoute && cachesSessions(resolved.options)) {
-    read = entry.live ??= readSession(input, auth, request.headers, { disableCookieCache: true })
+    read = entry.live ??= readSession(input, getAuth(), request.headers, { disableCookieCache: true })
     entry.cached = read
   }
   else {
-    read = entry.cached ??= readSession(input, auth, request.headers)
+    read = entry.cached ??= readSession(input, getAuth(), request.headers)
   }
   const result = await read
   if (routeIndexes === undefined) setSessionUser(input, result)
-  return { auth, event, hasRoleRoute, options: resolved.options, request, read: result, ...result }
+  return { getAuth, event, hasRoleRoute, options: resolved.options, request, read: result, ...result }
 }
 
 type CoreAuthorization = AuthAuthorization<unknown>
@@ -530,7 +531,7 @@ async function checkAuthRequest(
   signInURLs?: AuthSignInURLs,
   requiredRoleRouteIndexes: number[] = [],
 ): Promise<AuthCheck> {
-  const { auth, event, hasRoleRoute, options, read, refusal: providerRefusal, request, session } = await readRequestSession(input, definition, routeIndexes)
+  const { getAuth, event, hasRoleRoute, options, read, refusal: providerRefusal, request, session } = await readRequestSession(input, definition, routeIndexes)
   if (providerRefusal) return reject(input, createProviderRefusalResponse(providerRefusal))
   const identity = await resolveIdentity?.(toRequest(request), input, Boolean(session))
   if (isRuntimeResponse(identity)) {
@@ -579,7 +580,7 @@ async function checkAuthRequest(
 
   const signIn = providerSignIn(options)
   return reject(input, signIn
-    ? await createSignInResponse(auth, options, { ...signIn, ...signInURLs }, eventClientAddress(event))
+    ? await createSignInResponse(getAuth(), options, { ...signIn, ...signInURLs }, eventClientAddress(event))
     : createRefusalResponse("SIGNED_OUT"))
 }
 
