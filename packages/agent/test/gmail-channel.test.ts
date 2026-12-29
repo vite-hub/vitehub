@@ -2891,13 +2891,22 @@ describe("gmail({ connection })", () => {
     const fake = await createGoogle()
     const connection = await createGmailConnection(fake.fetch, agentAccess)
     const channel = gmail({ connection: "google" })
-    const labeller = defineAgent({ channels: { gmail: channel }, driver: { run: () => "ok" }, name: "labeller" })
+    const labeller = defineAgent({
+      channels: { gmail: channel },
+      driver: { run: () => "ok" },
+      hooks: {
+        async "agent:finish"(event) {
+          if (event.message?.channel === "gmail") await event.message.label("Work")
+        },
+      },
+      name: "labeller",
+    })
     const other = defineAgent({ channels: { gmail: channel }, driver: { run: () => "ok" }, name: "other" })
     installChannelsConsoleHost({ agents: { labeller, other }, handlers: {}, options: () => ({ capabilities: connection.capabilities }) })
     const runtime: AgentRuntimeContext = { ...createRuntimeContext({ runtime: "unknown" }), agentIdentity: { name: "labeller" }, capabilities: connection.capabilities, runtime: "unknown" }
     const options = { force: true, query: { ids: ["m1"] }, runtime }
-    await expect(replayChannel(labeller, "gmail", options)).resolves.toMatchObject({ processed: 1 })
     await expect(replayChannel(labeller, "gmail", { ...options, runtime: { ...runtime, capabilities: { kv: { name: "caller-kv" } } } })).resolves.toMatchObject({ processed: 1 })
+    expect(fake.writes()).toContain("POST messages/m1/modify")
     await expect(replayChannel(other, "gmail", options)).rejects.toMatchObject({ code: "CHANNEL_GMAIL_CONNECTION_FAILED" })
     await expect(gmailClient(channel)).rejects.toMatchObject({ code: "AGENT_GMAIL_CONNECTION_AGENT_UNRESOLVED" })
   })

@@ -15,7 +15,6 @@ import { getAgentChannelStatusDefinition, type AgentChannelStatusDefinition } fr
 import { agentEnvIdentity } from "./internal/env-identity.ts"
 import { gmailConnectionHistory, gmailHistoryIdPages } from "./internal/gmail-history.ts"
 import { isGmailConnectionError } from "@vite-hub/channels/server/internal/gmail"
-import { agentHostCapabilities } from "./internal/host-capabilities.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { readWorkflowJournalName, setWorkflowJournalName } from "./internal/workflow-journal-name.ts"
 import { agentToolJsonSchema } from "./tool-schema.ts"
@@ -423,11 +422,12 @@ export async function replayChannel<TRuntimeConfig extends AgentRuntimeConfig = 
   const agentName = agentInvocationName(agent, runtime)
   const connectionHistory = gmailConnectionHistory.get(history.collection)
   const identity = connectionHistory && agentDefinitionEnvIdentity(agent, runtime.agentIdentity)
-  const collection = connectionHistory && identity ? connectionHistory({
-    ...runtime,
-    capabilities: { ...(channelsConsoleHost()?.options(identity.name, runtime.cloudflare?.env).capabilities ?? agentHostCapabilities()), ...callerCapabilities },
-    [agentEnvIdentity]: identity,
-  }) : history.collection
+  let collection = history.collection
+  if (connectionHistory && identity) {
+    const capabilities = { ...runtime.capabilities, ...channelsConsoleHost()?.options(identity.name, runtime.cloudflare?.env).capabilities, ...callerCapabilities }
+    runtime = { ...runtime, capabilities }
+    collection = connectionHistory({ ...runtime, capabilities, [agentEnvIdentity]: identity })
+  }
   const result: ReplayChannelResult = { failed: 0, items: [], nextCursor: options.cursor ?? null, processed: 0, skipped: 0 }
   let cursor = options.cursor
   let remaining = options.limit ?? Number.POSITIVE_INFINITY
