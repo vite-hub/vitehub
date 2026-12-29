@@ -479,16 +479,17 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     await composer.press("Enter")
     await composer.waitFor({ state: "detached", timeout: 5000 })
     const pins = page.locator("vitehub-comments [data-slot='comment-pin'][aria-label*='quote'], vitehub-comments [data-slot='comment-pin'][aria-label*='airport']")
-    await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelectorAll("[data-slot='comment-pin'][aria-label*='Second quote']").length === 1)
+    await page.locator("vitehub-comments [data-slot='comment-pin'][aria-label*='Second quote']:not([data-pending])").waitFor()
     const boxes = await pins.evaluateAll(elements => elements.map(pin => pin.getBoundingClientRect().y))
     assert.equal(boxes.length, 2)
     assert.ok(Math.abs(boxes[0] - boxes[1]) >= 28, JSON.stringify(boxes))
     for (const pin of await pins.all()) await pin.click({ trial: true, timeout: 5000 })
     const height = Math.ceil(Math.max(...boxes)) + 20
     await page.setViewportSize({ width: 1024, height })
-    await page.waitForTimeout(200)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())))
     const low = await pins.evaluateAll(elements => elements.map(pin => pin.getBoundingClientRect().bottom))
     await page.setViewportSize({ width: 1024, height: 720 })
+    assert.equal(low.length, 2)
     assert.ok(low.every(bottom => bottom <= height), `pins end at ${low} in a ${height}px screen`)
   })
 
@@ -793,10 +794,23 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     await page.mouse.click(box.x + box.width - 40, box.y + 8)
     await composer.waitFor({ timeout: 5000 })
     assert.equal(await items.count(), 0)
+    await page.mouse.move(5, 5)
+    const pin = items.first().locator("[data-slot='comment-pin'][data-pending]")
+    const save = Promise.withResolvers()
+    await page.route(url => url.pathname.endsWith("/_vitehub/comments/threads"), async (route) => {
+      await save.promise
+      await route.continue()
+    }, { times: 1 })
     await composer.fill("Only this one shows")
     await composer.press("Enter")
-    await page.mouse.move(5, 5)
-    await items.first().locator("[data-slot='comment-pin']").waitFor({ timeout: 5000 })
+    try {
+      await pin.dispatchEvent("pointerenter", {}, { timeout: 5000 })
+      await items.first().locator("[data-slot='comment-thread'][data-preview]").waitFor({ timeout: 5000 })
+    }
+    finally {
+      save.resolve()
+    }
+    await items.first().locator("[data-slot='comment-pin']:not([data-pending])").waitFor({ timeout: 5000 })
     await page.evaluate(() => {
       const root = document.querySelector("vitehub-comments").shadowRoot
       const start = performance.now()
