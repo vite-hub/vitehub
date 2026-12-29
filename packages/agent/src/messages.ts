@@ -530,8 +530,13 @@ function assertSerializable(value: unknown, field: string): void {
   if (isDateValue(value)) {
     throw messageDiagnostics.AGENT_R0651({ message: `[vitehub:messages] ${field} must be serialized before storing.` })
   }
-  for (const [key, item] of Object.entries(value)) {
-    assertSerializable(item, `${field}.${key}`)
+  if (isRuntimeRecord(value)) {
+    for (const key in value) {
+      if (!Object.hasOwn(value, key)) continue
+      const item = value[key]
+      if (item === null || typeof item === "string" || typeof item === "boolean" || (typeof item === "number" && Number.isFinite(item))) continue
+      assertSerializable(item, `${field}.${key}`)
+    }
   }
 }
 
@@ -632,15 +637,6 @@ export function validateMessage(message: Message): void {
   }
 }
 
-function hasOpenToolOrApprovalRequest(parts: readonly MessagePart[], id: string): boolean {
-  for (let index = parts.length - 1; index >= 0; index--) {
-    const part = parts[index]!
-    if (part.type === "tool-result" && part.id === id) return false
-    if ((part.type === "tool-call" || part.type === "approval-request") && part.id === id) return true
-  }
-  return false
-}
-
 export function applyStreamEvent(messages: Message[], event: StreamEvent): Message[] {
   const next = messages.slice()
   if (event.type === "finish" || event.type === "usage" || event.type === "reasoning-delta") {
@@ -653,9 +649,8 @@ export function applyStreamEvent(messages: Message[], event: StreamEvent): Messa
   const fallback = next.at(-1)
   const id = event.messageId || (fallback?.role === "assistant" ? fallback.id : createId("msg"))
   const targetIndex = fallback?.id === id ? next.length - 1 : next.findIndex(item => item.id === id)
-  const isNew = targetIndex === -1
   let message: Message
-  if (isNew) {
+  if (targetIndex === -1) {
     message = createMessage({ id, parts: [], role: "assistant" })
     next.push(message)
   }
@@ -665,38 +660,26 @@ export function applyStreamEvent(messages: Message[], event: StreamEvent): Messa
     next[targetIndex] = message
   }
 
-  if ("role" in event && event.role) {
-    message.role = event.role
-    if (!isNew && !["assistant", "system", "tool", "user"].includes(message.role)) {
-      throw messageDiagnostics.AGENT_R0652({ message: `[vitehub:messages] Unsupported message role: ${String(message.role)}.` })
-    }
-  }
+  if ("role" in event && event.role) message.role = event.role
 
   if (event.type === "text-delta") {
     if (typeof event.text !== "string") throw messageDiagnostics.AGENT_R0654({ message: "[vitehub:messages] text part requires text." })
     const last = message.parts.at(-1)
     if (last?.type === "text" && (!event.id || last.id === event.id)) {
-      if (!isNew && typeof last.text !== "string") throw messageDiagnostics.AGENT_R0654({ message: "[vitehub:messages] text part requires text." })
+      if (typeof last.text !== "string") throw messageDiagnostics.AGENT_R0654({ message: "[vitehub:messages] text part requires text." })
       message.parts[message.parts.length - 1] = { ...last, text: last.text + event.text }
     }
     else {
       const part: TextPart = { ...(event.id !== undefined ? { id: event.id } : {}), text: event.text, type: "text" }
-      if (!isNew) assertSerializable(part, `message.parts[${message.parts.length}]`)
       message.parts.push(part)
     }
   }
   else if ("data" in event && (event.type === "data" || event.type.startsWith("data-"))) {
     const part: DataPart = { ...(event.id !== undefined ? { id: event.id } : {}), data: event.data, type: event.type }
-    if (!isNew) assertSerializable(part, `message.parts[${message.parts.length}]`)
     message.parts.push(part)
   }
   else if (event.type === "tool-input-start") {
     const part: ToolCallPart = { id: event.id, ...(event.input !== undefined ? { input: event.input } : {}), name: event.name, state: "running", type: "tool-call" }
-    if (!isNew) {
-      assertSerializable(part, `message.parts[${message.parts.length}]`)
-      assertString(part.id, "tool-call.id")
-      assertString(part.name, "tool-call.name")
-    }
     message.parts.push(part)
   }
   else if (event.type === "tool-call") {
@@ -705,21 +688,11 @@ export function applyStreamEvent(messages: Message[], event: StreamEvent): Messa
     if (existingPart?.type === "tool-call") {
       if (event.input !== undefined) {
         const updated: ToolCallPart = { ...existingPart, input: event.input }
-        if (!isNew) {
-          assertSerializable(updated, `message.parts[${existingIndex}]`)
-          assertString(updated.id, "tool-call.id")
-          assertString(updated.name, "tool-call.name")
-        }
         message.parts[existingIndex] = updated
       }
     }
     else {
       const part: ToolCallPart = { id: event.id, ...(event.input !== undefined ? { input: event.input } : {}), name: event.name, state: "proposed", type: "tool-call" }
-      if (!isNew) {
-        assertSerializable(part, `message.parts[${message.parts.length}]`)
-        assertString(part.id, "tool-call.id")
-        assertString(part.name, "tool-call.name")
-      }
       message.parts.push(part)
     }
   }
@@ -732,14 +705,6 @@ export function applyStreamEvent(messages: Message[], event: StreamEvent): Messa
       state: event.error ? "failed" : "completed",
       type: "tool-result",
     }
-    if (!isNew) {
-      assertSerializable(part, `message.parts[${message.parts.length}]`)
-      assertString(part.id, "tool-result.id")
-      assertString(part.name, "tool-result.name")
-      if (!hasOpenToolOrApprovalRequest(message.parts, part.id)) {
-        throw messageDiagnostics.AGENT_R0657({ message: `[vitehub:messages] tool-result "${part.id}" must follow a matching tool-call or approval-request.` })
-      }
-    }
     message.parts.push(part)
   }
   else if (event.type === "approval-request") {
@@ -750,12 +715,6 @@ export function applyStreamEvent(messages: Message[], event: StreamEvent): Messa
       ...(event.reason !== undefined ? { reason: event.reason } : {}),
       ...(event.toolCallId !== undefined ? { toolCallId: event.toolCallId } : {}),
       type: "approval-request",
-    }
-    if (!isNew) {
-      assertSerializable(part, `message.parts[${message.parts.length}]`)
-      assertString(part.id, "approval-request.id")
-      assertString(part.name, "approval-request.name")
-      if (part.toolCallId !== undefined) assertString(part.toolCallId, "approval-request.toolCallId")
     }
     message.parts.push(part)
   }
@@ -768,14 +727,6 @@ export function applyStreamEvent(messages: Message[], event: StreamEvent): Messa
       ...(event.reason !== undefined ? { reason: event.reason } : {}),
       type: "approval-decision",
     }
-    if (!isNew) {
-      assertSerializable(part, `message.parts[${message.parts.length}]`)
-      assertString(part.id, "approval-decision.id")
-      if (typeof part.approved !== "boolean") throw messageDiagnostics.AGENT_R0655({ message: "[vitehub:messages] approval-decision.approved must be a boolean." })
-      if (!hasOpenToolOrApprovalRequest(message.parts, part.id)) {
-        throw messageDiagnostics.AGENT_R0656({ message: `[vitehub:messages] approval-decision "${part.id}" must follow a matching approval-request.` })
-      }
-    }
     message.parts.push(part)
   }
   else if (event.type === "error") {
@@ -785,11 +736,10 @@ export function applyStreamEvent(messages: Message[], event: StreamEvent): Messa
       ...(event.recoverable !== undefined ? { recoverable: event.recoverable } : {}),
       type: "error",
     }
-    if (!isNew) assertSerializable(part, `message.parts[${message.parts.length}]`)
     message.parts.push(part)
   }
 
-  if (isNew) validateMessage(message)
+  validateMessage(message)
   return next
 }
 

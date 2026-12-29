@@ -1032,6 +1032,7 @@ describe("openapi capability", () => {
                 "application/json": {
                   schema: {
                     properties: {
+                      ["__proto__"]: { type: "string" },
                       first: { $ref: "#/components/schemas/MutualA" },
                       node: { $ref: "#/components/schemas/SelfNode" },
                       second: { $ref: "#/components/schemas/MutualB" },
@@ -1086,6 +1087,7 @@ describe("openapi capability", () => {
       }
     }
 
+    expect(Object.hasOwn(schema.properties.body.properties, "__proto__")).toBe(true)
     expect(schema.properties.body.properties.node.properties.next).toEqual({})
     expect(schema.properties.body.properties.node.properties.meta.properties.tag).toEqual({ type: "string" })
 

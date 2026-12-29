@@ -183,7 +183,6 @@ interface OpenAPISelectedOperation {
 }
 
 const pathMethods = new Set<OpenAPIPathMethod>(["get", "head", "post", "put", "patch", "delete", "options", "trace"])
-const supportedMethods = new Set(["GET", "HEAD", "POST"])
 
 export function openapi<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
@@ -319,7 +318,7 @@ function collectOperations(document: OpenAPIDocument, allowed: Set<string>): Map
       const operation = resolveRefShallow(document, value)
       if (!isPlainRecord(operation) || typeof operation.operationId !== "string" || !operation.operationId || !allowed.has(operation.operationId)) continue
       const method = methodName.toUpperCase()
-      if (!supportedMethods.has(method)) {
+      if (method !== "GET" && method !== "HEAD" && method !== "POST") {
         throw agentDiagnostics.AGENT_R0133({ message: `[vitehub] openapi() operation "${operation.operationId}" uses ${method}; v1 supports GET, HEAD, and POST.` })
       }
       if (result.has(operation.operationId)) {
@@ -329,7 +328,7 @@ function collectOperations(document: OpenAPIDocument, allowed: Set<string>): Map
       result.set(operation.operationId, {
         bodySchema: requestBodySchema(document, operation, seen, cache),
         description: operationDescription(operation),
-        method: method as OpenAPIMethod,
+        method,
         operationId: operation.operationId,
         path,
         pathParameters,
@@ -848,7 +847,7 @@ function validateJsonSchema(schema: JsonSchema, value: unknown, label: string): 
     const properties = isPlainRecord(schema.properties) ? schema.properties as Record<string, JsonSchema> : {}
     const required = Array.isArray(schema.required) ? schema.required.filter((item): item is string => typeof item === "string") : []
     for (const key of required) {
-      if (value[key] === undefined) issues.push(`${label}.${key} is required`)
+      if (!Object.hasOwn(value, key) || value[key] === undefined) issues.push(`${label}.${key} is required`)
     }
     if (schema.additionalProperties === false) {
       for (const key of Object.keys(value)) {
@@ -856,7 +855,7 @@ function validateJsonSchema(schema: JsonSchema, value: unknown, label: string): 
       }
     }
     for (const [key, property] of Object.entries(properties)) {
-      if (value[key] !== undefined && isPlainRecord(property)) {
+      if (Object.hasOwn(value, key) && value[key] !== undefined && isPlainRecord(property)) {
         issues.push(...validateJsonSchema(property, value[key], `${label}.${key}`))
       }
     }
@@ -971,9 +970,7 @@ function dereference(document: OpenAPIDocument, value: unknown, seen = new Set<s
     }
     if (Array.isArray(node)) return node.map(item => visit(item))
     if (!isPlainRecord(node)) return node
-    const result: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(node)) result[key] = visit(item)
-    return result
+    return Object.fromEntries(Object.entries(node).map(([key, item]) => [key, visit(item)]))
   }
   return visit(value)
 }

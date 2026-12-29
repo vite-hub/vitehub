@@ -58,11 +58,21 @@ function lineBefore(source: string): string {
 }
 
 function linePrefixAt(precedingText: string, source: string, offset: number): string {
-  for (let index = offset - 1; index >= 0; index--) {
-    const ch = source.charCodeAt(index)
-    if (ch === 10 || ch === 13) return source.slice(index + 1, offset)
+  let index = offset
+  while (index && isWhitespaceCode(source, index - 1)) index--
+  if (source[index - 1] === '"' || source[index - 1] === "'") index--
+  while (index && isWhitespaceCode(source, index - 1)) index--
+  if (source[index - 1] === ":") {
+    index--
+    while (index && isWhitespaceCode(source, index - 1)) index--
   }
-  return precedingText ? lineBefore(precedingText) + source.slice(0, offset) : source.slice(0, offset)
+  const contextLength = ' proxy-authorization"'.length
+  const prefix = index < contextLength && precedingText
+    ? precedingText + source.slice(0, offset)
+    : source.slice(Math.max(0, index - contextLength), offset)
+  return /\b(?:proxy-)?authorization["']?\s*:\s*["']?\s*$/i.test(prefix)
+    ? "Authorization: "
+    : lineBefore(prefix)
 }
 
 function isWhitespaceCode(source: string, index: number): boolean {
@@ -660,7 +670,7 @@ export function credentialTextLineContext(value: string): string {
   const block = yamlBlockContext(value)
   if (block && !block.header.endsWith("\n")) return block.header
   if (block) return block.header + (/^ *$/.test(lastLine) ? lastLine : `${/^ */.exec(lastLine)![0]}x `)
-  const authorizationHeader = /\b(?:proxy-)?authorization["']?\s*:\s*["']?\s*$/i.test(lastLine)
+  const authorizationHeader = linePrefixAt("", value, value.length) === "Authorization: "
   if (/[{,[]\s*$/.test(lastLine)) return lastLine.trimEnd().slice(-1) + " "
   return authorizationHeader ? "Authorization: " : /^(?:[\t "']*| *- +)$/.test(lastLine) ? lastLine : "x "
 }

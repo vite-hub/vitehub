@@ -30,6 +30,14 @@ describe("structured credential redaction", () => {
     }
   })
 
+  it("keeps authorization context across line breaks around the colon", () => {
+    expect(redactCredentialText('{"Authorization"\n: "basic abc123"}')).toBe('{"Authorization"\n: "basic [REDACTED]"}')
+    const prefix = "Proxy-Authorization\r\n :\n "
+    expect(redactCredentialText(prefix + 'basic "secret words"')).toBe(prefix + 'basic "[REDACTED]"')
+    expect(pendingCredentialQuote(prefix + 'basic "secret')).toBe('"')
+    expect(credentialTextLineContext(prefix)).toBe("Authorization: ")
+  })
+
   it("preserves quoted basic prose and uses preceding authorization context", () => {
     expect(redactCredentialText('Use basic "example words"')).toBe('Use basic "example words"')
     expect(pendingCredentialQuote('basic "example', "Use ")).toBeUndefined()
