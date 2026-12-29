@@ -281,11 +281,14 @@
   /* ui-sdk buttons have data-slot="button" and Nuxt UI buttons have data-slot="base". */
   .vh-ws-topbar :is([data-slot="button"], :is(button, a)[data-slot="base"], .vh-ws-bar-button) { border-radius: var(--vh-ws-r-control); font-size: 0.8125rem; gap: 4px; height: var(--vh-ws-control, 30px); min-height: var(--vh-ws-control, 30px); padding-inline: 8px; }
   .vh-ws-topbar :is([data-slot="button"], :is(button, a)[data-slot="base"], .vh-ws-bar-button) :is(svg, .iconify) { height: 0.875rem; width: 0.875rem; }
-  .vh-ws-topbar :is(.vh-ws-bar-icon, :is([data-slot="button"], :is(button, a)[data-slot="base"])[aria-label]:has(> :is(svg, [data-slot="leadingIcon"]):only-child)) { justify-content: center; padding: 0; width: var(--vh-ws-control, 30px); }
+  .vh-ws-topbar :is(.vh-ws-bar-icon, :is([data-slot="button"], :is(button, a)[data-slot="base"])[aria-label]:has(> :is(svg, [data-slot="leadingIcon"]):only-child)) { flex: none; justify-content: center; padding: 0; width: var(--vh-ws-control, 30px); }
   .vh-ws-topbar :is([data-slot="button"], :is(button, a)[data-slot="base"])[aria-expanded="true"] { background: var(--vh-bg-elevated); color: var(--vh-highlighted); }
-  .vh-ws-bar-title { color: var(--vh-highlighted); font-size: 0.8125rem; font-weight: 500; padding-inline: 6px; white-space: nowrap; }
+  /* In a narrow bar the name of the example shortens first, so the actions at the end stay on screen. */
+  .vh-ws-bar-title { color: var(--vh-highlighted); font-size: 0.8125rem; font-weight: 500; min-width: 0; overflow: hidden; padding-inline: 6px; text-overflow: ellipsis; white-space: nowrap; }
   .vh-ws-bar-step { color: var(--vh-muted); font-size: 0.8125rem; margin-inline: 6px; white-space: nowrap; }
-  .vh-ws-examples-current { color: var(--vh-highlighted); font-weight: 500; }
+  .vh-ws-topbar .vh-ws-examples-button { min-width: 0; }
+  .vh-ws-examples-button > :not(.vh-ws-examples-current) { flex: none; }
+  .vh-ws-examples-current { color: var(--vh-highlighted); font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* The examples menu: group headings, then the examples with their description. The open one has a frame. The slot
      names differ between the ui-sdk kit and Nuxt UI, so each rule names both. */
