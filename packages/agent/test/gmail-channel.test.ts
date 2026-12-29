@@ -12,6 +12,10 @@ import { agentGmailChannel, gmailChannelStatus, gmailClient, pollGmailChannel, s
 import { gmail, gmailLabelPalette, type GmailChannelOptions } from "@vite-hub/channels/adapters"
 import { installChannelsConsoleHost } from "../src/channels-console-host.ts"
 import { defineAgent, runAgentTrigger, agentWorkflow } from "../src/index.ts"
+import { markDiscoveredAgentName } from "../src/internal/discovered-agent-name.ts"
+import { runAgentInline } from "../src/internal/agent-run.ts"
+import { setAgentWorkflowRuntimeLoaders } from "../src/internal/workflow-runtime-loaders.ts"
+import { runAgentWorkflowDefinition, type AgentWorkflowInvocationPayload } from "../src/runtime/workflow.ts"
 import { inspectMessageChannelInstructions } from "../src/internal/channels.ts"
 import { createGmailConnectionClient, getChannelSyncDefinition, getGmailMessage, getGmailThread, gmailClientFromSettings, gmailMessageSchema, gmailSettings, installChannelServerEnv, splitAddresses, verifyGoogleOidcToken } from "@vite-hub/channels/server/internal"
 import { runAgentChannelSyncCli } from "../src/internal/channel-sync-cli.ts"
@@ -2887,16 +2891,68 @@ describe("gmail({ connection })", () => {
     expect(fake.writes()).toEqual(["POST watch", "POST messages/m1/modify"])
   }, 15_000)
 
-  it("reads replay history as the selected Agent when two Agents share a Channel", async () => {
+  it.each(["inline", "explicit", "discovered"])("reads replay history and labels mail as the selected Agent with a shared Channel (%s)", async mode => {
+    const workflow = mode !== "inline"
+    let payload: AgentWorkflowInvocationPayload | undefined
+    if (workflow) {
+      setAgentWorkflowRuntimeLoaders({
+        state: async () => ({
+          ...await import("@vite-hub/workflow/runtime/state"),
+          getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }),
+          registerInlineWorkflowDefinition: () => {},
+        }),
+        workflow: async () => ({
+          ...await import("@vite-hub/workflow"),
+          useWorkflow: (() => ({
+            start: async (input: AgentWorkflowInvocationPayload) => {
+              payload = structuredClone(input)
+              return [undefined, { id: "mail-run", driver: "openworkflow", status: "queued" }]
+            },
+          })) as never,
+        }),
+      })
+      onTestFinished(() => setAgentWorkflowRuntimeLoaders({
+        state: () => import("@vite-hub/workflow/runtime/state"),
+        workflow: () => import("@vite-hub/workflow"),
+      }))
+    }
     const fake = await createGoogle()
     const connection = await createGmailConnection(fake.fetch, agentAccess)
     const channel = gmail({ connection: "google" })
-    const labeller = defineAgent({ channels: { gmail: channel }, driver: { run: () => "ok" }, name: "labeller" })
+    const labeller = defineAgent({
+      channels: { gmail: channel },
+      driver: { run: () => "ok" },
+      hooks: {
+        async "agent:finish"(event) {
+          if (event.message?.channel === "gmail") await event.message.label("Work")
+        },
+      },
+      name: "labeller",
+      ...(mode === "discovered" ? {} : { runtime: workflow ? agentWorkflow("labeller") : false as const }),
+    })
+    if (mode === "discovered") markDiscoveredAgentName(labeller, "labeller")
     const other = defineAgent({ channels: { gmail: channel }, driver: { run: () => "ok" }, name: "other" })
-    installChannelsConsoleHost({ agents: { labeller, other }, handlers: {}, options: () => ({ capabilities: connection.capabilities }) })
+    let worker = false
+    installChannelsConsoleHost({ agents: { labeller, other }, handlers: {}, options: () => ({ capabilities: { ...connection.capabilities, kv: worker ? { name: "worker-kv" } : false } }) })
     const runtime: AgentRuntimeContext = { ...createRuntimeContext({ runtime: "unknown" }), agentIdentity: { name: "labeller" }, capabilities: connection.capabilities, runtime: "unknown" }
     const options = { force: true, query: { ids: ["m1"] }, runtime }
-    await expect(replayChannel(labeller, "gmail", options)).resolves.toMatchObject({ processed: 1 })
+    const override = { ...options, runtime: { ...runtime, capabilities: { kv: { name: "caller-kv" } } } }
+    if (mode === "explicit") {
+      await expect(replayChannel(labeller, "gmail", override)).resolves.toMatchObject({ failed: 1, items: [{ error: expect.stringContaining("inline execution") }] })
+      expect(payload).toBeUndefined()
+    }
+    const portable = { ...options, runtime: { ...runtime, capabilities: { kv: false } } }
+    await expect(replayChannel(labeller, "gmail", workflow ? portable : override)).resolves.toMatchObject({ processed: 1 })
+    if (workflow) {
+      expect(payload).toMatchObject({ capabilities: { kv: false }, replayCapabilities: "gmail" })
+      expect(fake.writes()).not.toContain("POST messages/m1/modify")
+      worker = true
+      await runAgentWorkflowDefinition(labeller, { id: "mail-run", name: "labeller", payload, driver: "openworkflow" }, async (agent, context, input) => {
+        expect(context.capabilities?.kv).toBe(false)
+        return await runAgentInline(agent, context, input)
+      })
+    }
+    expect(fake.writes()).toContain("POST messages/m1/modify")
     await expect(replayChannel(other, "gmail", options)).rejects.toMatchObject({ code: "CHANNEL_GMAIL_CONNECTION_FAILED" })
     await expect(gmailClient(channel)).rejects.toMatchObject({ code: "AGENT_GMAIL_CONNECTION_AGENT_UNRESOLVED" })
   })

@@ -98,7 +98,7 @@ useIntersectionObserver(() => fields.value ?? [], (entries) => {
 .band-label {
   grid-column: 1;
   grid-row: span var(--rows-six);
-  padding: 0.875rem 1rem 0.875rem 0;
+  padding: 0.75rem 1rem 0.75rem 0;
   border-bottom: 1px solid var(--ui-border);
 }
 
@@ -110,7 +110,7 @@ useIntersectionObserver(() => fields.value ?? [], (entries) => {
   flex-direction: column;
   justify-content: flex-end;
   gap: 0.125rem;
-  padding: 0.875rem 1rem;
+  padding: 0.75rem 1rem;
   border-right: 1px solid var(--ui-border);
   border-bottom: 1px solid var(--ui-border);
   background: var(--ui-bg);
