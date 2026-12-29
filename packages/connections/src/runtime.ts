@@ -1400,13 +1400,13 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     if (!API_KEY_PATTERN.test(input.key)) {
       throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ problem: "api-key-format" })
     }
-    const session = bluesky ? await createBlueskySession(blueskyContext, bluesky, input.key, AbortSignal.timeout(REFRESH_WAIT_MS)) : undefined
-    const account: ConnectionAccount | undefined = session ? { handle: session.handle, id: session.did } : await verifyKey(name, loaded.provider, input.key)
     const connections = await getStore()
     const { owner, revision } = await claimMutationLease(name)
     let retainLease = false
     let quarantine = false
     try {
+      const session = bluesky ? await createBlueskySession(blueskyContext, bluesky, input.key, AbortSignal.timeout(REFRESH_WAIT_MS)) : undefined
+      const account: ConnectionAccount | undefined = session ? { handle: session.handle, id: session.did } : await verifyKey(name, loaded.provider, input.key)
       const token: StoredToken = session
         ? { ...toStoredToken(await blueskyTokenResponse(session, now()), undefined, []), accountId: session.did, bluesky: { handle: session.handle, password: input.key, service: session.service }, grantId: randomToken() }
         : { accessToken: input.key, accountId: account?.id, grantId: randomToken(), scopes: [], tokenType: "api-key" }

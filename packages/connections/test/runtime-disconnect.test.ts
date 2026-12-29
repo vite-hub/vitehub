@@ -222,6 +222,24 @@ it("does not record a late token response after owner removal", async () => {
   expect(await test.store.access.activity({ key: "connection/mail", limit: 10 })).toEqual([])
 })
 
+it("does not restore a key verified after owner removal", async () => {
+  const test = createTestRuntime()
+  let removed = false
+  const provider = apiKey({
+    origins: ["https://api.example.com"],
+    verify: async () => {
+      test.now.value += 61_000
+      await test.runtime.forgetAll({ actor: input.actor })
+      removed = true
+      return true
+    },
+  })
+  const runtime = runtimeWith(test, { definition: defineConnection({ provider }) })
+  await expect(runtime.setKey({ ...input, key: "sk_live_late_key_1" })).rejects.toBeDefined()
+  expect(removed).toBe(true)
+  await expectForgotten(test.store)
+})
+
 for (const [moment, pause] of Object.entries(moments)) {
   function lateRuntime(test: TestRuntime, definition?: ConnectionDefinition) {
     const results: unknown[] = []

@@ -119,6 +119,7 @@ it("rejects when something is stored during the call", async () => {
     return await fetch(url, init)
   } })
   await expect(runtime.forgetAll({ actor })).rejects.toMatchObject({ code: "CONNECTIONS_STATE_CONFLICT" })
+  expect(await first.store.access.activity({ key: "connection/mail", limit: 10 })).not.toEqual([])
   expect(await first.runtime.forgetAll({ actor })).toEqual([{ confirmed: false, name: "tasks" }])
 })
 

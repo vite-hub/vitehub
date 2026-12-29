@@ -39,8 +39,13 @@ export async function forgetAll(connections: ConnectionStore, options: {
     }
   }
   if (failure) throw failure.error
+  const names = removal.names
+  const assertEmpty = async () => {
+    if ((await names()).some(({ emptied }) => !emptied)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
+  }
+  await assertEmpty()
   await removal.clear()
   forgetChatgptHostId(secrets)
-  if ((await removal.names()).some(({ emptied }) => !emptied)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
+  await assertEmpty()
   return forgotten
 }
