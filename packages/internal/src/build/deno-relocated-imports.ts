@@ -191,14 +191,18 @@ export function maskInertImportText(module: ScannedModule, packageCallNames: Rea
   const chunks: string[] = []
   let cursor = 0
   let zeroIndex = 0
+  let newline = -1
   for (const span of merged) {
     if (span.start > cursor) chunks.push(source.slice(cursor, span.start))
     let position = span.start
     while (position < span.end) {
       while (zeroIndex < zeroOffsets.length && zeroOffsets[zeroIndex]! < position) zeroIndex++
       const nextZero = zeroIndex < zeroOffsets.length && zeroOffsets[zeroIndex]! < span.end ? zeroOffsets[zeroIndex]! : span.end
-      const newline = source.indexOf("\n", position)
-      const nextNewline = newline !== -1 && newline < span.end ? newline : span.end
+      if (newline < position) {
+        newline = source.indexOf("\n", position)
+        if (newline === -1) newline = source.length
+      }
+      const nextNewline = newline < span.end ? newline : span.end
       const stop = nextZero < nextNewline ? nextZero : nextNewline
       if (stop > position) chunks.push(" ".repeat(stop - position))
       if (stop === span.end) break

@@ -730,14 +730,7 @@ export async function bundleEsmEntry(
     ? options.alias.flatMap(alias => typeof alias.find === "string" ? [alias.find] : [])
     : Object.keys(options.alias || {})
   const frameworkRuntime = aliasSpecifiers.some(specifier => specifier === "vite-hub" || specifier.startsWith("vite-hub/"))
-  let hasDynamicImport = false
-  const plugins: Plugin[] = [{
-    name: "vitehub-track-dynamic-import",
-    resolveId(_source, _importer, extra) {
-      if (extra.kind === "dynamic-import") hasDynamicImport = true
-    },
-  }]
-  plugins.push(createWasmModulePlugin(dirname(outfile), workingDir, platform !== "node"))
+  const plugins: Plugin[] = [createWasmModulePlugin(dirname(outfile), workingDir, platform !== "node")]
   const resolvedAliasPlugin = createResolvedAliasPlugin(
     Array.isArray(options.alias) ? undefined : options.alias,
     options.workingDir ?? options.rootDir ?? process.cwd(),
@@ -809,7 +802,9 @@ export async function bundleEsmEntry(
   let bundle = await build()
   let output: Rolldown.RolldownOutput["output"]
   try {
-    const initialMinify = hasDynamicImport ? probeMinify : minify
+    const likelySplit = probeMinify !== minify && await readFile(resolve(workingDir, entryFile), "utf8")
+      .then(source => /\bimport\s*\(/.test(source), () => false)
+    const initialMinify = likelySplit ? probeMinify : minify
     output = await generate(bundle, true, initialMinify)
     const chunks = output.filter(file => file.type === "chunk")
     if (chunks.length > 1 || chunks.some(chunk => chunk.dynamicImports.includes(chunk.fileName))) {
@@ -821,9 +816,9 @@ export async function bundleEsmEntry(
       }
       output = await generate(bundle, false, minify)
     }
-    else if (initialMinify !== minify) {
+    else if (likelySplit) {
       options.signal?.throwIfAborted()
-      output = await generate(bundle, false, minify)
+      output = await generate(bundle, true, minify)
     }
   }
   finally {
