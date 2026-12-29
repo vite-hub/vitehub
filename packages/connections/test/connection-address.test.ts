@@ -25,7 +25,7 @@ type Kind = "api-key" | "declared" | "discovered"
 const access = { server: { mcpTools: { list: "allow", save: { approve: "version-1" } }, read: true } } as const
 
 const definitions: Record<Kind, (address: Address) => ConnectionDefinition> = {
-  "api-key": ({ api, mcp }) => defineConnection({ access, provider: apiKey({ mcp, origins: [api!] }) }) as ConnectionDefinition,
+  "api-key": ({ api, mcp }) => defineConnection({ access: mcp ? access : { server: { read: true } }, provider: apiKey({ mcp, origins: [api!] }) }) as ConnectionDefinition,
   "declared": ({ api, auth, issuer }) => defineConnection({
     access: { server: { read: true, write: "approve" } },
     provider: {
@@ -220,4 +220,13 @@ it("does not reuse a discovered OAuth token as an API key at the same endpoint",
   const portal = definitions["api-key"]({ ...discovered, api: new URL(discovered.mcp).origin })
   const runtime = createConnectionsRuntime({ definitions: { portal }, store, now: () => test.now.value, fetch: services().fetch })
   await expect(message(rpc("tools/list"))(runtime, test)).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+})
+
+it("requires a new key for an MCP endpoint added on the existing API origin", async () => {
+  const test = await start(openSqliteStore().store, { from: { api: keyed.api }, kind: "api-key", to: keyed })
+  await test.connect(test.from)
+  const moved = test.move()
+  await expect(message(rpc("tools/list"))(moved, test)).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+  expect(test.sent).toEqual([])
+  await expect(moved.client("portal", {}).fetch(`${keyed.api}/items`)).resolves.toMatchObject({ status: 200 })
 })

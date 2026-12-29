@@ -166,3 +166,22 @@ it("reads with a sign-in stored without an address from a custom store without l
   const { refreshLeases: _, ...store } = test.store
   await expect(read(runtimeWith(test, { store: store as TestRuntime["store"] }))).resolves.toMatchObject({ status: 200 })
 })
+
+it("revokes only the new access token after the revocation origin changes", async () => {
+  const test = await connectMail()
+  const revocationEndpoint = "https://other.example.com/revoke"
+  const revoked: Array<string | null> = []
+  const moved = runtimeWith(test, {
+    definition: { ...mailConnection(), provider: { ...testProvider(), revocationEndpoint } },
+    fetch: async (input, init) => {
+      if (String(input) !== revocationEndpoint) return await test.provider.fetch(input, init)
+      revoked.push(new URLSearchParams(String(init?.body)).get("token"))
+      return new Response(null, { status: 200 })
+    },
+  })
+  const { state } = await moved.authorize({ actor, name: "mail", redirectUri })
+  test.provider.tokenResponses.push({ body: { access_token: "next-access", expires_in: 3600, id_token: "account-1", token_type: "Bearer" } })
+  await moved.complete({ actor, code: "code-2", state })
+  await moved.revoke({ actor, name: "mail" })
+  expect(revoked).toEqual(["next-access"])
+})

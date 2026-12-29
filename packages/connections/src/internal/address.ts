@@ -38,7 +38,8 @@ export function connectionAddress(definition: ConnectionDefinition): ConnectionA
 }
 
 /** Legacy credentials follow the current address within the same credential kind. */
-export function belongsTo(definition: ConnectionDefinition, { address, chatgpt, tokenType }: Pick<StoredToken, "address" | "chatgpt" | "tokenType">, url?: string): boolean {
+export function belongsTo(definition: ConnectionDefinition, { address, bluesky, chatgpt, tokenType }: Pick<StoredToken, "address" | "bluesky" | "chatgpt" | "tokenType">, url?: string): boolean {
+  if (isBlueskyProvider(definition.provider) !== (bluesky !== undefined)) return false
   if (isChatGPTProvider(definition.provider) !== (chatgpt !== undefined)) return false
   if (isApiKeyProvider(definition.provider) !== (tokenType === "api-key")) return false
   if (!address) return true
@@ -47,6 +48,7 @@ export function belongsTo(definition: ConnectionDefinition, { address, chatgpt, 
     && (!current.issuer || current.issuer === address.issuer)
     && current.tokenEndpoint === address.tokenEndpoint
     && (!address.mcp || !current.mcp || isMcpEndpoint(address.mcp, current.mcp))
+    && (!url || address.mcp !== undefined || !isMcpEndpoint(current.mcp, url))
     && (!url || address.origins.includes(new URL(url).origin))
 }
 
@@ -55,7 +57,12 @@ export function canInheritGrant(definition: ConnectionDefinition, token: StoredT
   if (!belongsTo(definition, token)) return false
   if (!token.address) return true
   const current = connectionAddress(definition)
-  return current !== undefined && current.origins.length === token.address.origins.length
+  return current !== undefined
+    && current.revocationOrigin === token.address.revocationOrigin
+    && current.authorizationOrigin === token.address.authorizationOrigin
+    && current.issuer === token.address.issuer
+    && current.mcp === token.address.mcp
+    && current.origins.length === token.address.origins.length
     && current.origins.every((origin, index) => origin === token.address?.origins[index])
 }
 
