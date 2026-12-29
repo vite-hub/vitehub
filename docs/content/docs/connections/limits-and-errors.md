@@ -16,6 +16,7 @@ icon: i-lucide-circle-alert
 - OAuth callbacks accept each `state` once, from the same browser and manager that started the flow.
 - All management, connect, callback, and return URLs preserve Vite `base`.
 - A database lease serializes rotating refresh-token refreshes.
+- An actor can have about 500 requests that wait for approval on one Connection. Requests sent at the same moment can pass the limit by a few. After that, ViteHub stores no more until a manager approves or denies some.
 
 ## Errors
 
@@ -43,7 +44,7 @@ Send `application/json`.
 
 ### CONNECTIONS_DENIED
 
-Access rules deny this actor.
+Access rules deny this actor, or about 500 of its requests on this Connection already wait for approval. Approve or deny some of them, then try again.
 
 ### CONNECTIONS_EXECUTION_UNKNOWN
 
@@ -145,9 +146,7 @@ The `state` cookie is missing or wrong. Start again.
 
 ### CONNECTIONS_UNAVAILABLE
 
-If another request changes the token, retry soon.
-
-Each actor can have about 500 requests waiting for approval per Connection. Concurrent requests can exceed this limit slightly. At the limit, ask a manager to approve or deny pending requests before retrying.
+Another request changes the token. Retry soon.
 
 ### CONNECTIONS_UNKNOWN_ACTION
 

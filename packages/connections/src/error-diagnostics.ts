@@ -42,11 +42,13 @@ const codes = {
     fix: ({ approval, connection }: { approval: string, connection: string }): string => `Ask a manager of Connection "${connection}" to run \`vitehub connections approvals approve ${approval}\`. ViteHub then runs the call.`,
   },
   CONNECTIONS_DENIED: {
-    why: ({ action, actor, connection, immediate }: { action: string, actor: string, connection: string, immediate?: boolean }): string => immediate
-      ? `Connection "${connection}" requires immediate access for ${action}. Set approve: false on the actor's access rule.`
+    why: ({ action, actor, connection, immediate, waiting }: { action: string, actor: string, connection: string, immediate?: boolean, waiting?: number }): string => waiting
+      ? `Actor "${actor}" already has ${waiting} requests that wait for approval on Connection "${connection}". ViteHub did not store the request for ${action}.`
+      : immediate ? `Connection "${connection}" requires immediate access for ${action}. Set approve: false on the actor's access rule.`
       : `Actor "${actor}" may not call ${action} on Connection "${connection}".`,
-    fix: ({ actor, connection, immediate }: { actor: string, connection: string, immediate?: boolean }): string => immediate
-      ? `In the \`access\` rule of "${actor}" in the Connection Definition "${definitionOf(connection)}", set \`approve: false\`. If the rule has \`write: "approve"\`, also change it to \`write: true\` or a list of allowed actions.`
+    fix: ({ actor, connection, immediate, waiting }: { actor: string, connection: string, immediate?: boolean, waiting?: number }): string => waiting
+      ? "Run `vitehub connections approvals` to list the requests. Approve or deny some of them, then try the call again."
+      : immediate ? `In the \`access\` rule of "${actor}" in the Connection Definition "${definitionOf(connection)}", set \`approve: false\`. If the rule has \`write: "approve"\`, also change it to \`write: true\` or a list of allowed actions.`
       : `Allow this action for "${actor}" in the \`access\` rules of the Connection Definition "${definitionOf(connection)}".`,
   },
   CONNECTIONS_INVALID_INPUT: {
@@ -108,12 +110,8 @@ const codes = {
     fix: "Check the provider status and the account permissions, and use provider endpoint URLs that do not redirect. Then try again.",
   },
   CONNECTIONS_UNAVAILABLE: {
-    why: ({ connection, approvalLimit }: { connection: string, approvalLimit?: number }): string => approvalLimit
-      ? `This actor already has at least ${approvalLimit} requests waiting for approval on Connection "${connection}".`
-      : `Connection "${connection}" has a token mutation in progress. Try again.`,
-    fix: ({ approvalLimit }: { approvalLimit?: number }): string => approvalLimit
-      ? "Ask a manager to approve or deny pending requests for this actor before trying again."
-      : "Try the call again after a short wait. Another request refreshes the token now.",
+    why: ({ connection }: { connection: string }): string => `Connection "${connection}" has a token mutation in progress. Try again.`,
+    fix: "Try the call again after a short wait. Another request refreshes the token now.",
   },
 
   // Approval errors.
