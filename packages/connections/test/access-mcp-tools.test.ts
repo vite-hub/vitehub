@@ -169,20 +169,21 @@ it("requires a request ID before asking for tool approval", async () => {
   expect((await test.runtime.approvals()).approvals).toHaveLength(0)
 })
 
-it.each(["success", "tool error", "protocol error", "stream"])("returns the approved tool response once for %s", async (kind) => {
+it.each(["success", "tool error", "protocol error", "server error", "stream"])("returns the approved tool response once for %s", async (kind) => {
   const test = await pending()
   const answer = { content: [{ type: "text", text: "mail result" }], isError: kind === "tool error" }
   const failure = { error: { code: -32602, message: "Invalid parameters" } }
-  const message = { jsonrpc: "2.0", id: 1, ...kind === "protocol error" ? failure : { result: answer } }
+  const protocolError = kind === "protocol error" || kind === "server error"
+  const message = { jsonrpc: "2.0", id: 1, ...protocolError ? failure : { result: answer } }
   const runtime = runtimeWith(test, {
     definition: connection(),
     fetch: async () => kind === "stream"
       ? new Response(`data: {"jsonrpc":"2.0","method":"notifications/progress"}\r\n\r\ndata: ${JSON.stringify(message)}\r\n\r\n`, { headers: { "content-type": "text/event-stream" } })
-      : Response.json(message),
+      : Response.json(message, { status: kind === "server error" ? 500 : 200 }),
   })
   const approve = () => runtime.approve({ actor: "user:owner", id: test.id })
   if (kind.endsWith("error")) {
-    const result = kind === "protocol error" ? failure : answer
+    const result = protocolError ? failure : answer
     await expect(approve()).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED", result })
     expect(await test.store.approvals.get(test.id)).toMatchObject({ status: "failed", error: "CONNECTIONS_PROVIDER_FAILED" })
   }
@@ -202,6 +203,8 @@ it.each([
   { reply: "mismatched", status: 200 },
   { reply: "unreadable", status: 400 },
   { reply: "mismatched", status: 400 },
+  { reply: "unreadable", status: 500 },
+  { reply: "mismatched", status: 500 },
 ])("records an unknown outcome for a $reply tool reply with status $status", async ({ reply, status }) => {
   const test = await pending()
   const runtime = runtimeWith(test, {

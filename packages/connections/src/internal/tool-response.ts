@@ -52,7 +52,7 @@ async function toolOutcome(body: string | undefined, response: Response) {
   const request: unknown = JSON.parse(body)
   if (!isRecord(request) || (typeof request.id !== "string" && typeof request.id !== "number")) return
   for await (const message of messages(response)) {
-    if (message === emptyBody && response.status >= 400 && response.status < 500) return { failed: true, result: undefined }
+    if (message === emptyBody && response.status >= 400 && response.status < 500 && response.status !== 408) return { failed: true, result: undefined }
     if (!isRecord(message) || message.jsonrpc !== "2.0" || message.id !== request.id || "method" in message) continue
     if ("error" in message) {
       const error = message.error

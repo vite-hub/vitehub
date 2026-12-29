@@ -68,11 +68,11 @@ export async function checkResponse(context: DispatchContext, providerRequest: P
     void response.body?.cancel().catch(() => undefined)
     throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
   }
-  if (providerRequest.write && (response.status === 408 || response.status >= 500)) throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
   if (approvedTool?.tool && providerExecution && (response.ok || response.body)) {
     approvedTool.result = await checkToolResponse(approvedTool.tool, providerRequest.body, response, providerExecution)
     return response
   }
+  if (providerRequest.write && (response.status === 408 || response.status >= 500)) throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
   if (response.ok) return response
   const message = await providerMessage(response)
   throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: providerRequest.action, message, status: response.status })
