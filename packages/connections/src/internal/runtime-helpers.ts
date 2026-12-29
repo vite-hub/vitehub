@@ -57,9 +57,11 @@ export interface OAuthClient {
 }
 
 const addressSchema = v.object({
+  authorizationOrigin: v.optional(v.string()),
   issuer: v.optional(v.string()),
   mcp: v.optional(v.string()),
   origins: v.array(v.string()),
+  revocationOrigin: v.optional(v.string()),
   tokenEndpoint: v.optional(v.string()),
 })
 

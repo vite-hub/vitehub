@@ -209,5 +209,6 @@ it("keeps a sign-in whose discovered issuer gains a slash", async () => {
   const from = { ...discovered, issuer: "https://login.example.org" }
   const test = await start(openSqliteStore().store, { from, kind: "discovered", to: { ...from, issuer: "https://login.example.org/" } })
   await test.connect(test.from)
+  test.now.value += 3_600_000
   await expect(message(rpc("tools/list"))(test.move(), test)).resolves.toMatchObject({ status: 200 })
 })

@@ -783,7 +783,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         }
         let token = parseToken(secretValue, context.name)
         assertApprovedGrant(token)
-        if (expiresSoon(token)) token = await refresh(context.name, context.definition, token.accessToken, false, revision ? { revision, token } : undefined)
+        if (expiresSoon(token)) {
+          await requireAddress(context.name, context.definition, token, providerRequest.url)
+          token = await refresh(context.name, context.definition, token.accessToken, false, revision ? { revision, token } : undefined)
+        }
         const call = async (current: StoredToken) => {
           await requireAddress(context.name, context.definition, current, providerRequest.url)
           assertApprovedGrant(current)
@@ -1068,7 +1071,8 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const chatgpt = isChatGPTProvider(loaded.provider)
     if (chatgpt && input.via === "console") throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_LOOPBACK()
     const connections = await getStore()
-    const registration = chatgpt ? await connections.state.get(input.name) : undefined
+    const previous = chatgpt ? await connections.state.get(input.name) : undefined
+    const registration = previous?.chatgpt ? previous : undefined
     const redirect = new URL(input.redirectUri)
     if (chatgpt) assertChatGPTCallback(input.redirectUri)
     else if (redirect.protocol !== "https:" && !isLoopbackHostname(redirect.hostname)) {
@@ -1246,7 +1250,8 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     let uncertain = false
     let leasedRevision: string | undefined
     async function revokeProvider(token: StoredToken) {
-      if (!loaded || !provider || isApiKeyProvider(provider) || isFederatedProvider(provider) || !belongsTo(loaded, token, "revocationEndpoint" in provider ? provider.revocationEndpoint : undefined)) return
+      if (!loaded || !provider || isApiKeyProvider(provider) || isFederatedProvider(provider) || !belongsTo(loaded, token)) return
+      if (token.address && "revocationEndpoint" in provider && provider.revocationEndpoint && new URL(provider.revocationEndpoint).origin !== token.address.revocationOrigin) return
       const revocationEndpoint = isChatGPTProvider(provider)
         ? await chatgptRevocationEndpoint(request)
         : isBlueskyProvider(provider) ? undefined : (await oauthEndpoints(provider, input.name, isDiscovered(provider))).revocationEndpoint

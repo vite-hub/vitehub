@@ -58,6 +58,16 @@ it("keeps the earlier addresses working when the definition gains one", async ()
   expect(test.provider.calls).toHaveLength(before)
 })
 
+it.each(["https://auth.example.com", "https://files.example.com"])("rejects a new API origin %s before refreshing", async (origin) => {
+  const test = await connectMail()
+  const provider = testProvider()
+  const grown = open(test, { apis: { ...provider.apis, files: { methods: {}, rootUrl: origin } } as TestProvider["apis"] })
+  test.now.value += 3_600_000
+  const before = test.provider.calls.length
+  await expect(read(grown, `${origin}/items`)).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+  expect(test.provider.calls).toHaveLength(before)
+})
+
 it("asks to connect again when the definition starts to find its sign-in server through mcp", async () => {
   const test = await connectMail()
   const server = "https://tools.example.com"

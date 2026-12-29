@@ -57,6 +57,19 @@ describe("ChatGPT plan Connections", () => {
     expect(test.fake.state.registrations).toBe(1)
   })
 
+  it("connects to ChatGPT after another provider used the same name", async () => {
+    const test = await setup()
+    const previous = createConnectionsRuntime({
+      ...test.options,
+      definitions: { chatgpt: mailConnection() },
+      fetch: async () => Response.json({ access_token: "previous", expires_in: 3600, id_token: "other-account", token_type: "Bearer" }),
+    })
+    const actor = "user:owner"
+    const { state } = await previous.authorize({ actor, name: "chatgpt", redirectUri: "https://app.example.com/callback" })
+    await expect(previous.complete({ actor, code: "code", state })).resolves.toMatchObject({ account: { id: "other-account" } })
+    await expect(test.connect()).resolves.toMatchObject({ account: { id: "test-account" } })
+  })
+
   it.each(["read", "refresh", "revoke"])("does not use the sign-in after the Connection gets another provider (%s)", async (use) => {
     const test = await setup()
     await test.connect()

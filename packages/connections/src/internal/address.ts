@@ -27,11 +27,12 @@ export function connectionAddress(definition: ConnectionDefinition): ConnectionA
   const { provider } = definition
   const oauth = oauthProvider(definition)
   if (!oauth && !isApiKeyProvider(provider)) return
-  const endpoints = [oauth?.authorizationEndpoint, oauth?.revocationEndpoint, oauth?.tokenEndpoint]
   return {
+    authorizationOrigin: oauth?.authorizationEndpoint && new URL(oauth.authorizationEndpoint).origin,
     issuer: oauth && isDiscovered(oauth) ? withoutTrailingSlash(new URL(oauth.issuer ?? "/", oauth.mcp).href) : undefined,
     mcp: provider.mcp && withoutTrailingSlash(new URL(provider.mcp).href),
-    origins: [...new Set([...connectionOrigins(definition), ...endpoints.flatMap(endpoint => endpoint ? new URL(endpoint).origin : [])])].sort(),
+    origins: [...connectionOrigins(definition)].sort(),
+    revocationOrigin: oauth?.revocationEndpoint && new URL(oauth.revocationEndpoint).origin,
     tokenEndpoint: oauth?.tokenEndpoint && new URL(oauth.tokenEndpoint).href,
   }
 }

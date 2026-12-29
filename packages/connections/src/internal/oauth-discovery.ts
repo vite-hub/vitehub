@@ -61,6 +61,10 @@ export function withoutTrailingSlash(value: string): string {
   return value.replace(/\/+$/, "")
 }
 
+function normalizedIssuer(value: string): string {
+  return withoutTrailingSlash(URL.parse(value)?.href ?? value)
+}
+
 async function challengeMetadataUrl(mcp: string, request: typeof fetch): Promise<string | undefined> {
   try {
     const response = await request(mcp, { headers: { accept: "application/json, text/event-stream" }, redirect: "manual", signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS) })
@@ -131,11 +135,11 @@ async function discoverAuthorizationServer(mcp: string, request: typeof fetch, c
   issuer ??= expected ?? target.origin
   if (!isSafeEndpoint(issuer)) throw invalid()
   const origin = new URL(issuer).origin
-  if (privateDestination(new URL(issuer)) || (expected ? issuer !== expected : origin !== target.origin)) throw invalid()
+  if (privateDestination(new URL(issuer)) || (expected ? normalizedIssuer(issuer) !== normalizedIssuer(expected) : origin !== target.origin)) throw invalid()
   for (const url of serverMetadataUrls(issuer)) {
     const response = await readJson(request, url)
     const metadata = response && response.status < 300 ? v.safeParse(serverMetadataSchema, response.body) : undefined
-    if (!metadata?.success || (expected ? metadata.output.issuer !== expected : withoutTrailingSlash(metadata.output.issuer) !== withoutTrailingSlash(issuer))) continue
+    if (!metadata?.success || normalizedIssuer(metadata.output.issuer) !== normalizedIssuer(expected ?? issuer)) continue
     const server = metadata.output
     const endpoints = [server.authorization_endpoint, server.token_endpoint, server.registration_endpoint, server.revocation_endpoint]
     if (endpoints.some(endpoint => endpoint && new URL(endpoint).origin !== origin)) throw invalid()
@@ -161,7 +165,7 @@ const storedServerSchema = v.object({
 })
 
 export async function authorizationServerKey(mcp: string, expected?: string) {
-  return `connections-server/${await codeChallenge(JSON.stringify([mcp, expected]))}`
+  return `connections-server/${await codeChallenge(JSON.stringify([mcp, expected && normalizedIssuer(expected)]))}`
 }
 
 /** The discovery record that a Connection of this provider uses. */
