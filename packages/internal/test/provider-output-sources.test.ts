@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process"
 import { existsSync, realpathSync, rmSync } from "node:fs"
-import { cp, lstat, mkdir, readdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, cp, lstat, mkdir, readdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { dirname, join, relative, sep } from "node:path"
 
@@ -8,6 +8,7 @@ import { expect, it, vi } from "vitest"
 
 import { createTempDir, writeFiles } from "../test-utils/temp-files.ts"
 import { bundleEsmEntry } from "../src/build/rolldown.ts"
+import { copyRetainedSourceTree } from "../src/build/runtime-package-files.ts"
 import { providerOutputAliasSources, publishProviderSourcesToDeploymentOutputs, rebasePublishedProviderSourceLinks, replaceProviderOutputDir, retainProviderOutputAliases, retainProviderOutputSources, rewriteRetainedProviderSourcePaths } from "../src/build/provider-output-sources.ts"
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -2329,4 +2330,69 @@ it("leaves no generated directory when the first publication fails, aborts, or r
   const published = await replaceProviderOutputDir(generatedDir, sourceDir, async () => {})
   await published.rollback()
   expect(await readdir(rootDir)).toEqual(["source"])
+})
+
+it("publishes retained sources when the bundle only contains a JSON-escaped publishedSourcesDir path", async () => {
+  const rootDir = await createTempDir("vitehub-publish-escaped-dir-")
+  const publishedSourcesDir = join(rootDir, "sources\\windows-style")
+  const asset = join(publishedSourcesDir, "data.txt")
+  const bundleFile = join(rootDir, "bundle.mjs")
+  const outputSourcesDir = join(rootDir, "deploy-sources")
+  await mkdir(publishedSourcesDir, { recursive: true })
+  await writeFile(asset, "escaped-payload", "utf8")
+  const serializedAsset = JSON.stringify(asset)
+  expect(serializedAsset).not.toContain(publishedSourcesDir)
+  await writeFile(bundleFile, `export const file = ${serializedAsset}\n`, "utf8")
+
+  await publishProviderSourcesToDeploymentOutputs({
+    destinations: [{ files: [bundleFile], runtimeSourcesDir: "./runtime-sources", sourcesDir: outputSourcesDir }],
+    publishedSourcesDir,
+  })
+
+  await expect(readFile(join(outputSourcesDir, "data.txt"), "utf8")).resolves.toBe("escaped-payload")
+  await expect(readFile(bundleFile, "utf8")).resolves.toContain("./runtime-sources/data.txt")
+})
+
+it("preserves symlinks, directory permissions, and directory flags in copyRetainedSourceTree while skipping nested .git repos", async () => {
+  const rootDir = await createTempDir("vitehub-copy-tree-edges-")
+  const sourceDir = join(rootDir, "src")
+  const targetDir = join(rootDir, "dst")
+  const readonlyDir = join(sourceDir, "readonly")
+  const nestedRepo = join(sourceDir, "subrepo")
+  await mkdir(readonlyDir, { recursive: true })
+  await mkdir(join(nestedRepo, ".git"), { recursive: true })
+  await writeFile(join(sourceDir, "file.txt"), "hello", "utf8")
+  await writeFile(join(readonlyDir, "inner.txt"), "locked", "utf8")
+  await writeFile(join(nestedRepo, "ignored.txt"), "skip", "utf8")
+  await symlink("file.txt", join(sourceDir, "file-link.txt"))
+  await symlink("missing-target.txt", join(sourceDir, "dangling-link.txt"))
+  await chmod(readonlyDir, 0o555)
+
+  const seen = new Map<string, boolean | undefined>()
+  try {
+    await copyRetainedSourceTree(sourceDir, targetDir, (path, isDirectory) => {
+      seen.set(relative(sourceDir, path) || ".", isDirectory)
+      if (isDirectory && path !== sourceDir && existsSync(join(path, ".git"))) return false
+      return true
+    })
+
+    expect(seen.get(".")).toBe(true)
+    expect(seen.get("readonly")).toBe(true)
+    expect(seen.get("subrepo")).toBe(true)
+    expect(seen.get("file.txt")).toBe(false)
+    expect(seen.get("file-link.txt")).toBe(false)
+    expect(seen.get("dangling-link.txt")).toBe(false)
+
+    await expect(readFile(join(targetDir, "file.txt"), "utf8")).resolves.toBe("hello")
+    await expect(readFile(join(targetDir, "readonly", "inner.txt"), "utf8")).resolves.toBe("locked")
+    expect(existsSync(join(targetDir, "subrepo"))).toBe(false)
+    expect((await lstat(join(targetDir, "file-link.txt"))).isSymbolicLink()).toBe(true)
+    expect(await readlink(join(targetDir, "file-link.txt"))).toBe(join(sourceDir, "file.txt"))
+    expect((await lstat(join(targetDir, "dangling-link.txt"))).isSymbolicLink()).toBe(true)
+    expect(await readlink(join(targetDir, "dangling-link.txt"))).toBe(join(sourceDir, "missing-target.txt"))
+  }
+  finally {
+    await chmod(readonlyDir, 0o755).catch(() => undefined)
+    await chmod(join(targetDir, "readonly"), 0o755).catch(() => undefined)
+  }
 })
