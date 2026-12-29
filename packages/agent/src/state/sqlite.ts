@@ -275,7 +275,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
       await this.sql(
         tx,
         `UPDATE ${this.tables.webhookQueue} AS candidate
-          SET status = CASE WHEN 1 = 1 THEN 'completed' ELSE status END,
+          SET status = CASE WHEN 1 = 1 THEN 'completed' ELSE status END, debounce_key = NULL,
               value = ${this.dialect.supersededValue}, lease_token = NULL, lease_expires_at = NULL
           WHERE candidate.scope = ? AND candidate.status != 'completed'
             AND candidate.status IN ('running', 'steering', 'notifying')
@@ -389,7 +389,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         return await this.sql(
           tx,
           `UPDATE ${this.tables.webhookQueue}
-          SET status = 'completed', value = ?, lease_token = NULL, lease_expires_at = NULL
+          SET status = 'completed', debounce_key = NULL, value = ?, lease_token = NULL, lease_expires_at = NULL
           WHERE scope = ? AND delivery_id = ? AND status IN ('running', 'steering', 'notifying') AND lease_token = ?
           RETURNING delivery_id`,
           [failed ? FAILED_WEBHOOK_DELIVERY_VALUE : "{}", scope, deliveryId, leaseToken],
@@ -518,7 +518,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
 
   async completeWebhookDeliverySettlement(scope: string, deliveryId: string): Promise<void> {
     await retrySqliteBusy(async () => {
-      await this.executeWrite(`UPDATE ${this.tables.webhookQueue} SET value = '{}' WHERE scope = ? AND delivery_id = ? AND status = 'completed'`, [scope, deliveryId], "webhook")
+      await this.executeWrite(`UPDATE ${this.tables.webhookQueue} SET debounce_key = NULL, value = '{}' WHERE scope = ? AND delivery_id = ? AND status = 'completed'`, [scope, deliveryId], "webhook")
     })
   }
 
@@ -561,7 +561,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         await this.sql(
           tx,
           `UPDATE ${this.tables.webhookQueue}
-            SET status = 'completed', value = ${this.dialect.supersededValue}, lease_token = NULL, lease_expires_at = NULL
+            SET status = 'completed', debounce_key = NULL, value = ${this.dialect.supersededValue}, lease_token = NULL, lease_expires_at = NULL
             WHERE scope = ? AND status = 'queued' AND status != 'completed'
               AND debounce_key IS NOT NULL
               AND ${debounceMatch(this.dialect)}`,
@@ -597,7 +597,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
       await this.sql(
         tx,
         `UPDATE ${this.tables.webhookQueue}
-          SET status = 'completed', value = ${this.dialect.supersededValue}, lease_token = NULL, lease_expires_at = NULL
+          SET status = 'completed', debounce_key = NULL, value = ${this.dialect.supersededValue}, lease_token = NULL, lease_expires_at = NULL
           WHERE scope = ? AND delivery_id != ? AND status != 'completed'
             AND debounce_key IS NOT NULL
             AND ${debounceMatch(this.dialect)}

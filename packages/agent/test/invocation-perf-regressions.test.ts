@@ -629,6 +629,7 @@ describe("webhook_queue debounce_key column and partial index (schema v7 -> v8)"
       await upgraded.enqueueWebhookDelivery(webhookDelivery("new-1", undefined, "dk-50"))
       expect((await inspect.execute("SELECT status FROM wh_webhook_queue WHERE delivery_id = 'act-50'")).rows[0]?.status).toBe("completed")
       expect(await upgraded.cancelWebhookDeliveries(scope, "dk-60")).toHaveLength(1)
+      expect((await inspect.execute("SELECT delivery_id FROM wh_webhook_queue WHERE status = 'completed' AND debounce_key IS NOT NULL")).rows).toHaveLength(0)
       for (const [, sql, args] of spy.mock.calls) calls.push({ args: args ?? [], sql })
 
       for (const pattern of [/NOT EXISTS/, /status = 'queued' AND status != 'completed'/, /delivery_id != \?/]) {
@@ -720,6 +721,7 @@ describe("webhook_queue debounce_key column and partial index (schema v7 -> v8)"
       await upgraded.enqueueWebhookDelivery(webhookDelivery("new-1", undefined, "dk-50"))
       expect((await pglite.query("SELECT status FROM whp_webhook_queue WHERE delivery_id = 'act-50'")).rows[0]?.status).toBe("completed")
       expect(await upgraded.cancelWebhookDeliveries(scope, "dk-60")).toHaveLength(1)
+      expect((await pglite.query("SELECT delivery_id FROM whp_webhook_queue WHERE status = 'completed' AND debounce_key IS NOT NULL")).rows).toHaveLength(0)
       await upgraded.disconnect()
     }
     finally {
