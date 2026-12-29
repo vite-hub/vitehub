@@ -181,7 +181,9 @@ export interface BabysitterOptions {
    * Each selected pass reviews the commit it leaves with a reviewer that follows
    * `codeReviewInstructions` (or `instructions`), fixes the valid P0 and P1 findings, and starts
    * another round for the new commits after a P0 or a large P1 fix, up to `maxRounds` per pass.
-   * Findings stay in the pass and its result, not on GitHub. `false` disables it. Defaults to `false`.
+   * Findings stay in the pass and its result, not on GitHub. With `merge: "direct"`, a selected PR
+   * merges only after a review of its current change that left no P0 or P1 open. `false` disables it.
+   * Defaults to `false`.
    */
   codeReview: false | BabysitterCodeReview;
   /**

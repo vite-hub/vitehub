@@ -42,7 +42,7 @@ import { createProviderHeadReader, readProviderHead } from "./checkout-watch.ts"
 import { importSandboxRepairFiles, importSandboxRepairWorkspace, publishSandboxDependencies } from "./box-repair.ts";
 import { readBabysitterFeedback } from "./feedback.ts";
 import { createBabysitterPassResultSchema } from "./result.ts";
-import { codeReviewContext, hostReview, recordCodeReview, repositoryReview } from "./code-review.ts";
+import { codeReviewContext, codeReviewMissing, codeReviewMissingReason, hostReview, recordCodeReview, repositoryReview } from "./code-review.ts";
 import { repairCapability, repairEnvironment } from "./repair.ts";
 import { carryWorkerResolutions, changedEvidence } from "./repair-evidence.ts";
 import { createGitHubRequiredCheckPolicyReader, evaluateGitHubRequiredChecks, type GitHubRequiredCheckPolicy } from "../github/index.ts";
@@ -319,6 +319,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     page: readOnePage,
     graphql: readGraphql,
   };
+  const needsCodeReview = async (snapshot: Snapshot, signal: AbortSignal) => !!repositoryReview(presetOptions.codeReview, snapshot.repository) && await codeReviewMissing(pullRequestInbox, freshnessReader, snapshot, signal);
 
   const ciHasRoom = createCiQueueLimit(readOnePage, (error, repository) => schedulerError("babysitter.ci_queue.read_failed", error, { repository }));
 
@@ -1043,8 +1044,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       if (signal.aborted) return "blocked";
       if (ready !== true) decision = { ready: false, reason: ready || "merge readiness declined" };
     }
+    if (!pending && decision.ready && await needsCodeReview(snapshot, signal)) decision = { ready: false, reason: codeReviewMissingReason };
     if (!decision.ready) {
-      mergeSkipped(decision.reason, initial.ready);
+      mergeSkipped(decision.reason, initial.ready && decision.reason !== codeReviewMissingReason);
       return pending?.asynchronous ? await parkMerge(`Unconfirmed merge is waiting for ${decision.reason}.`) : "not-ready";
     }
     const everyCheckGates = policy.status === "known" && !policy.required.length;
@@ -2132,6 +2134,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           if (modelDispatch || pushedHead || reviewPushBudget === false || !reviewPushBudgetSpent(inboxClaim.snapshot, waitPolicy)) return false;
           const work = reviewPushBudgetWork(inboxClaim.snapshot, waitPolicy, await assessedFeedback(inboxClaim.snapshot));
           if (titleNeedsRepair(inboxClaim.snapshot.pr?.title)) work.push("pull-request-title");
+          if (await needsCodeReview(inboxClaim.snapshot, passSignal)) work.push("code-review");
           if (work.length) {
             schedulerEvent("babysitter.review_push_budget.pass", { ...owner, head_sha: inboxClaim.snapshot.pr?.head?.sha, work });
             return false;
@@ -2315,6 +2318,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             if (reviewedRetryAt !== undefined && isRuntimeRecord(assessment)
               && !titleNeedsRepair(inboxClaim.snapshot.pr?.title)
               && assessment.version === 2
+              && mergeBlockers.get(inboxClaim)?.reason !== codeReviewMissingReason
               && assessment.head === inboxClaim.snapshot.pr?.head?.sha
               && matchesMergeReviewEvidence(assessment.evidenceKey, inboxClaim.snapshot, waitPolicy)
               && inboxClaim.snapshot.threads.every(thread => thread.isResolved === true || held.has(String(thread.node_id ?? thread.id)))
@@ -2355,12 +2359,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   ...!retested && held.size ? { reasonCode: "review-threads" } : {},
                   retryAt: pushWindowRetry ? reviewedRetryAt : held.size && !retested ? undefined : await mergeRetryAt(inboxClaim.snapshot) },
               });
-              schedulerEvent("babysitter.wait.kept", {
-                ...owner,
-                head_sha: inboxClaim.snapshot.pr?.head?.sha,
-                avoided_invocation: true,
-                reason: retested ? "missing-required-check-retest" : "reviewed-head-unchanged",
-              });
+              schedulerEvent("babysitter.wait.kept", { ...owner, head_sha: inboxClaim.snapshot.pr?.head?.sha, avoided_invocation: true,
+                reason: retested ? "missing-required-check-retest" : "reviewed-head-unchanged" });
               return;
             }
           }
@@ -3165,7 +3165,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               // SAFETY: The configured worker output schema guarantees this shape before runAgent resolves.
               passResult = result.output as BabysitterPassResult;
               if (passResult.automatedReview) inboxClaim.automatedReview = passResult.automatedReview;
-              if (review && passResult.codeReview) schedulerEvent("babysitter.code_review.reported", { ...owner, head_sha: pullRequest.headRefOid, ...await recordCodeReview(pullRequestInbox, repository, number, passResult.codeReview) });
+              if (review && passResult.codeReview) schedulerEvent("babysitter.code_review.reported", { ...owner, head_sha: pullRequest.headRefOid, ...await recordCodeReview(pullRequestInbox, repository, number, passResult.codeReview, pushedHead) });
               if (passResult?.reviewedHead && passResult.reviewedHead !== pullRequest.headRefOid) schedulerEvent("babysitter.result.stale_assessment", { ...owner, reviewed_head: passResult.reviewedHead, head_sha: pullRequest.headRefOid });
               disposition = passResult.disposition;
               resultText = passResult.text;
