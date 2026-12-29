@@ -35,7 +35,6 @@ export default defineEventHandler(async (event) => {
 const spec: RuleSpec = {
   key: "search",
   type: "rule",
-  label: "Node · Database",
   summary: "The query finds words by their start, with no case and no accents. The draft post matches the words. The route leaves it out while Published only is checked.",
   files: [
     { path: "server/search/posts.ts", code: definition },
@@ -79,13 +78,6 @@ const spec: RuleSpec = {
     { line: [0, 1, 2], show: "prefix", hot: "prefix" },
     { line: 3, show: "draft", hot: "draft" },
   ],
-  hosts: [
-    ["Node, Docker", "Database"],
-    ["Cloudflare", "Database"],
-    ["Vercel", "Database"],
-    ["Netlify", "Database"],
-  ],
-  off: [],
 };
 
 export default spec;

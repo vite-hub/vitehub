@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "blob",
   "type": "code-result",
-  "label": "Node · fs",
   "summary": "ada.png uploads and saves under avatars with a random suffix. notes.pdf fails the image check and nothing is saved.",
   "files": [
     {
@@ -78,29 +77,6 @@ const spec: CodeResultSpec = {
       "hot": "pdf"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker",
-      "fs or S3"
-    ],
-    [
-      "Cloudflare",
-      "R2"
-    ],
-    [
-      "Vercel",
-      "Vercel Blob"
-    ],
-    [
-      "Netlify",
-      "Netlify Blobs"
-    ],
-    [
-      "Deno",
-      "S3"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

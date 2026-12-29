@@ -3,7 +3,6 @@ import type { RuleSpec } from "../types";
 const spec: RuleSpec = {
   "key": "shell",
   "type": "rule",
-  "label": "Node · just-bash",
   "summary": "docsShell() can run ls, cat, and rg on the docs Workspace and nothing else. rg and ls exit 0. curl is not in the list and exits 126.",
   "files": [
     {
@@ -65,17 +64,6 @@ const spec: RuleSpec = {
     { "line": 1, "show": "ls", "hot": "ls" },
     { "line": 1, "show": "curl", "hot": "curl" }
   ],
-  "hosts": [
-    [
-      "Node, Docker",
-      "just-bash"
-    ],
-    [
-      "Cloudflare",
-      "just-bash"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

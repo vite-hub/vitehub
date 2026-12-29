@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "choices",
   "type": "code-result",
-  "label": "your route",
   "summary": "The text \"nord parts except vak supply\" resolves to one included and one excluded supplier, and onSelect writes it to the filters. Empty text returns an error, and nothing is asked.",
   "files": [
     {
@@ -82,8 +81,6 @@ const spec: CodeResultSpec = {
       "hot": "empty"
     }
   ],
-  "hosts": [],
-  "off": []
 };
 
 export default spec;

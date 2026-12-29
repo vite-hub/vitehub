@@ -51,8 +51,8 @@ const status = computed(() => {
     <ol v-if="matches.length" role="list">
       <li v-for="post in matches" :key="post.key" :class="{ 'is-out': !post.returned }">
         <span class="vh-search-title"><template v-for="(part, index) in post.title" :key="index"><mark v-if="part.match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
-        <span v-if="!post.returned" class="vh-search-out">Draft, not returned</span>
         <span class="vh-search-body"><template v-for="(part, index) in post.body" :key="index"><mark v-if="part.match">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
+        <span v-if="!post.returned" class="vh-search-out">Draft</span>
       </li>
     </ol>
   </div>
@@ -62,7 +62,7 @@ const status = computed(() => {
 .vh-search-demo {
   display: grid;
   gap: 0.625rem;
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
   line-height: 1.5;
 }
 
@@ -118,11 +118,12 @@ const status = computed(() => {
 }
 
 .vh-search-demo li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.625rem;
   border-top: 1px solid var(--ui-border-muted);
-  padding: 0.625rem 0;
+  padding: 0.375rem 0;
 }
 
 .vh-search-title {
@@ -131,11 +132,11 @@ const status = computed(() => {
 }
 
 .vh-search-body {
-  grid-column: 1 / -1;
   color: var(--ui-text-muted);
 }
 
 .vh-search-out {
+  margin-left: auto;
   color: var(--ui-text-muted);
 }
 

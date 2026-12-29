@@ -327,8 +327,10 @@ describe("landing template v2", () => {
     expect(await landingContract(v2Fixture.replace("## Limits", "## What you get\n\n## Limits"))).toEqual(["no ## What you get repeats the steps"]);
   });
 
-  it.each(v2Landings.filter(({ path }) => path !== "cms/index.md"))("$path follows the landing template", async ({ source }) => {
-    expect(await landingContract(source)).toEqual([]);
+  it.each(v2Landings)("$path follows the landing template", async ({ path, source }) => {
+    expect(await landingContract(source)).toEqual(path === "cms/index.md"
+      ? ["the page has ## How it works with ::how-it-works", "no ## What you get repeats the steps"]
+      : []);
   });
 
   it("preserves the JSON locale list in the i18n install command", async () => {
