@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { createViteHubConsoleActionError } from "@vite-hub/internal/console"
 import { siteDraftLink } from "@vite-hub/internal/site-token"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
@@ -439,13 +440,12 @@ export function contentConsoleActions(content: ContentRuntime): ViteHubConsoleDo
 
   const actions: ViteHubConsoleDocumentActions = {
     async collections(context) {
-      const collections: ViteHubConsoleDocumentCollection[] = []
-      for (const collection of content.collections()) {
+      const collections = await mapWithLimit(content.collections(), 8, async (collection) => {
         const id = collection.kind === "singleton" ? collection.id : undefined
         const [read, write, publish] = await Promise.all((["read-draft", "write", "publish"] as const).map(action =>
           content.can({ user: context.user, collection: collection.name, action, ...(id === undefined ? {} : { id }) })))
-        if (!read) continue
-        if (collection.kind === "singleton" && !await content.can({ user: context.user, collection: collection.name, action: "read-draft", id: collection.id })) continue
+        if (!read) return undefined
+        if (collection.kind === "singleton" && !await content.can({ user: context.user, collection: collection.name, action: "read-draft", id: collection.id })) return undefined
         const schema = json(collection.schema)
         const entry: ViteHubConsoleDocumentCollection = {
           name: collection.name,
@@ -470,9 +470,9 @@ export function contentConsoleActions(content: ContentRuntime): ViteHubConsoleDo
           return described
         })
         if (components.length) entry.components = components
-        collections.push(entry)
-      }
-      return collections
+        return entry
+      })
+      return collections.filter(entry => entry !== undefined)
     },
 
     async setup() {

@@ -110,6 +110,31 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     expect(await actions.collections(anonymous)).toEqual([])
   })
 
+  it("keeps collection order when a later read check finishes first", async () => {
+    const finished: string[] = []
+    const { actions } = await setup(undefined, undefined, async (context) => {
+      if (context.action === "read-draft") {
+        if (context.collection === "posts") await new Promise<void>(resolve => setImmediate(resolve))
+        finished.push(context.collection)
+      }
+      return roles(context)
+    })
+    const collections = await actions.collections(writer)
+    expect(finished).toEqual(["notes", "posts"])
+    expect(collections.map(collection => collection.name)).toEqual(["posts", "notes"])
+  })
+
+  it("rejects the collection list when a policy fails and checks again on retry", async () => {
+    let offline = true
+    const { actions } = await setup(undefined, undefined, (context) => {
+      if (context.collection === "notes" && offline) throw new Error("Policy offline")
+      return context.collection === "posts"
+    })
+    await expect(actions.collections(reader)).rejects.toThrow("Policy offline")
+    offline = false
+    expect((await actions.collections(reader)).map(collection => collection.name)).toEqual(["posts"])
+  })
+
   it("returns the default sort of a collection", async () => {
     const sorted = defineContent({
       workspace: await historyWorkspace(),
