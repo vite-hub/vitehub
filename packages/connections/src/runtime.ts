@@ -20,7 +20,7 @@ import { isApiKeyProvider } from "./api-key.ts"
 import { isBlueskyProvider } from "./bluesky.ts"
 import { federatedGrant, federatedRefusal, isFederatedProvider } from "./federated.ts"
 import { blueskySessionEnded, blueskyTokenResponse, createBlueskySession, credentialExpired, refreshBlueskySession } from "./internal/bluesky-session.ts"
-import { belongsTo, canInheritGrant, connectionAddress, grantAddress, requireAddress, sameServer, signInVerifier, startedAt, startedWith } from "./internal/address.ts"
+import { belongsTo, canInheritGrant, connectionAddress, grantAddress, requireAddress, sameServer, signInToken, signInVerifier, startedAt, startedWith } from "./internal/address.ts"
 import { forgetAll } from "./internal/forget-all.ts"
 import { isConnectionError, isEnvBridgeError } from "./errors.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
@@ -1154,18 +1154,12 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       if (accountId && (!account || accountId !== account.id)) {
         throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT(account ? { connection: name, problem: "other-account" } : { problem: "unknown-account", provider: provider.id })
       }
-      const token = toStoredToken(now, response, previous?.success && !moved ? previous.output : undefined, chatgpt ? [] : [
-        ...new Set([...(provider.identityScopes ?? []), ...(loaded.scopes ?? [])]),
-      ])
-      if (!response.refresh_token && token.client?.id !== (provider.registered ? provider.clientId : undefined)) delete token.refreshToken
-      if (provider.registered) token.client = { id: provider.clientId, key: provider.registered, ...(provider.clientSecret ? { secret: provider.clientSecret } : {}) }
-      else delete token.client
+      const token = signInToken(now, loaded, provider, response, previous?.success && !moved ? previous.output : undefined)
       if (chatgpt && clientId && response.id_token) token.chatgpt = {
         clientId, idToken: response.id_token,
         earliestRefreshAt: response.earliest_refresh_at === undefined ? undefined : response.earliest_refresh_at * 1000,
       }
       token.accountId = account?.id
-      token.address = grantAddress(loaded, provider)
       token.grantId = randomToken()
       const replacement = await replaceToken(connections, name, authorization.actor, revision, token)
       const timestamp = isoNow()

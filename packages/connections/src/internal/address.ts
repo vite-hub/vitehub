@@ -14,9 +14,9 @@ import { connectionOrigins, isMcpEndpoint } from "../transport.ts"
 import { requireBlueskyBinding } from "./bluesky-session.ts"
 import { codeChallenge, randomToken } from "./oauth-crypto.ts"
 import { normalizedIssuer, withoutTrailingSlash } from "./oauth-discovery.ts"
-import { isDiscovered } from "./runtime-helpers.ts"
+import { isDiscovered, toStoredToken } from "./runtime-helpers.ts"
 
-import type { ConnectionDefinition } from "../types.ts"
+import type { ConnectionDefinition, ConnectionTokenResponse } from "../types.ts"
 import type { ConnectionAddress, OAuthClient, StoredToken } from "./runtime-helpers.ts"
 
 function oauthProvider({ provider }: ConnectionDefinition) {
@@ -84,6 +84,17 @@ export function canInheritGrant(definition: ConnectionDefinition, token: StoredT
     && current.mcp === token.address.mcp
     && current.origins.length === token.address.origins.length
     && current.origins.every((origin, index) => origin === token.address?.origins[index])
+}
+
+export function signInToken(now: () => number, loaded: ConnectionDefinition, provider: OAuthClient, response: ConnectionTokenResponse, previous?: StoredToken): StoredToken {
+  const token = toStoredToken(now, response, previous, isChatGPTProvider(loaded.provider) ? [] : [
+    ...new Set([...(provider.identityScopes ?? []), ...(loaded.scopes ?? [])]),
+  ])
+  if (!response.refresh_token && token.client?.id !== (provider.registered ? provider.clientId : undefined)) delete token.refreshToken
+  if (provider.registered) token.client = { id: provider.clientId, key: provider.registered, ...(provider.clientSecret ? { secret: provider.clientSecret } : {}) }
+  else delete token.client
+  token.address = grantAddress(loaded, provider)
+  return token
 }
 
 export async function requireAddress(name: string, definition: ConnectionDefinition, token: StoredToken, url?: string): Promise<void> {
