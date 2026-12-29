@@ -217,9 +217,12 @@ html:where(.vh-docs).dark .shiki span {
   overflow-wrap: anywhere;
 }
 
-/* A lone identifier in a table cell, such as a tool name, stays on one line. The table scrolls sideways instead. */
+/* A lone identifier in a table cell, such as a tool name, stays on one line. Longer code, such as an option shape, wraps at this width, so it leaves room for the other columns. */
 .docs-content td > code:only-child {
-  white-space: nowrap;
+  display: inline-block;
+  width: max-content;
+  max-width: 24rem;
+  overflow-wrap: anywhere;
 }
 
 /* A Markdown table has no class. The tables of components bring their own cells. */
