@@ -201,9 +201,14 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
     return { clients: [primary, ...replicas], db, key: connection.key }
   }
 
+  function workerRequestScope() {
+    const scope = getActiveCloudflareRequestScope()
+    return scope && (globalThis.navigator?.userAgent === "Cloudflare-Workers" || typeof Reflect.get(globalThis, "WebSocketPair") === "function") ? scope : undefined
+  }
+
   function getDb() {
     if (local?.always()) return local.get()
-    const scope = getActiveCloudflareRequestScope()
+    const scope = workerRequestScope()
     if (!scope && sharedInstance && !configuredReplicas?.length && !getActiveCloudflareBinding<unknown>(bindingName)) {
       const url = staticUrl !== undefined ? staticUrl : resolveConfigValue(rawUrl)?.trim()
       if (url) {
@@ -219,7 +224,7 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
       if (local?.fallback) return local.get()
       throw missingConnection(Boolean(scope))
     }
-    if (scope && (globalThis.navigator?.userAgent === "Cloudflare-Workers" || typeof Reflect.get(globalThis, "WebSocketPair") === "function")) {
+    if (scope) {
       const cached = requestInstances.get(scope)
       if (cached?.key === connection.key) return cached.db
       const instance = createInstance(connection, true)
@@ -237,8 +242,9 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
 
   const readConnectionUrl = () => {
     if (local?.always()) throw databaseErrorDiagnostics.DATABASE_CONNECTION_URL_ON_PGLITE({ database: definition.name })
-    const connection = resolveConnection(false)
-    if (!connection) throw missingConnection(false)
+    const requestScoped = Boolean(workerRequestScope())
+    const connection = resolveConnection(requestScoped)
+    if (!connection) throw missingConnection(requestScoped)
     return connection.url
   }
   const runBatch = async (queries: readonly BatchItem<"pg">[]) => await runPostgresBatch(getDb(), queries)
@@ -249,7 +255,7 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
       if (property === postgresConnectionUrl) return readConnectionUrl
       if (property === "then") return
       if (property === databaseCapabilitiesKey) {
-        const onPglite = local && (local.always() || (local.fallback && !resolveConnection(Boolean(getActiveCloudflareRequestScope()))))
+        const onPglite = local && (local.always() || (local.fallback && !resolveConnection(Boolean(workerRequestScope()))))
         return onPglite ? pgliteDatabaseCapabilities : postgresDatabaseCapabilities
       }
       if (property === "batch") return runBatch

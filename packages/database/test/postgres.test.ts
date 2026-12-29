@@ -727,7 +727,16 @@ describe("Postgres runtime", () => {
       expect(driver.clients).toEqual([])
     })
 
-    it("ignores PG* environment variables inside a Cloudflare request", () => {
+    it("shares the PGHOST pool across Node requests with Cloudflare bindings", () => {
+      vi.stubEnv("PGHOST", "db.internal")
+      const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
+      const request = () => runWithActiveCloudflareEnv({}, () => clientOf(db))
+
+      expect(request()).toBe(request())
+      expect(driver.clients.map(client => client.args)).toEqual([[{ onnotice: expect.any(Function) }]])
+    })
+
+    it("ignores PG* environment variables inside a Worker request", () => {
       stubWorkerRuntime()
       vi.stubEnv("PGHOST", "db.internal")
       const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
