@@ -123,33 +123,70 @@ function isFileResolution(resolved: ResolvedId | null): resolved is ResolvedId {
   return Boolean(resolved && !resolved.external && isAbsolute(resolved.id) && !resolved.id.startsWith("\0"))
 }
 
-function collectPackageExportCandidates(packageName: string, exportsValue: unknown, packageRelativePath: string): string[] {
-  if (typeof exportsValue === "string") {
-    return normalizePathSeparators(exportsValue).replace(/^\.\//, "") === packageRelativePath ? [packageName] : []
+interface CompiledPackageExports {
+  exactTargets: Map<string, string[]>
+  hasExports: boolean
+  wildcardTargets: Array<{ pattern: RegExp, suffix: string }>
+}
+
+/** Shared filesystem and manifest cache for resolved-alias plugins across build variants. */
+export interface ResolvedAliasCache {
+  packageExports: Map<string, Promise<CompiledPackageExports | undefined>>
+  realpaths: Map<string, Promise<string>>
+}
+
+/** Creates a cache that multiple resolved-alias plugins can share across build variants. */
+export function createResolvedAliasCache(): ResolvedAliasCache {
+  return { packageExports: new Map(), realpaths: new Map() }
+}
+
+function cachedRealpath(path: string, cache: Map<string, Promise<string>>): Promise<string> {
+  let pending = cache.get(path)
+  if (!pending) {
+    pending = realpath(path).then(normalizePathSeparators, () => path)
+    cache.set(path, pending)
   }
-  if (!Array.isArray(exportsValue) && !isPlainObject(exportsValue)) return []
-  const candidates: string[] = []
+  return pending
+}
+
+function compilePackageExports(exportsValue: unknown): CompiledPackageExports {
+  const exactTargets = new Map<string, string[]>()
+  const wildcardTargets: Array<{ pattern: RegExp, suffix: string }> = []
+  if (exportsValue === undefined) return { exactTargets, hasExports: false, wildcardTargets }
+  const addExact = (target: string, suffix: string) => {
+    let list = exactTargets.get(target)
+    if (!list) {
+      list = []
+      exactTargets.set(target, list)
+    }
+    list.push(suffix)
+  }
+  if (typeof exportsValue === "string") {
+    addExact(normalizePathSeparators(exportsValue).replace(/^\.\//, ""), "")
+    return { exactTargets, hasExports: true, wildcardTargets }
+  }
+  if (!Array.isArray(exportsValue) && !isPlainObject(exportsValue)) {
+    return { exactTargets, hasExports: true, wildcardTargets }
+  }
   const exportEntries = isPlainObject(exportsValue) && Object.keys(exportsValue).some(exportKey => exportKey.startsWith("."))
     ? Object.entries(exportsValue)
     : [[".", exportsValue] as const]
   for (const [exportKey, target] of exportEntries) {
+    const suffix = exportKey.slice(1)
     const targets: unknown[] = [target]
-    while (targets.length) {
-      const value = targets.shift()
+    for (let cursor = 0; cursor < targets.length; cursor++) {
+      const value = targets[cursor]
       if (typeof value === "string") {
         const normalizedTarget = normalizePathSeparators(value).replace(/^\.\//, "")
         const targetParts = normalizedTarget.split("*")
         if (targetParts.length === 1) {
-          if (normalizedTarget === packageRelativePath) candidates.push(`${packageName}${exportKey.slice(1)}`)
+          addExact(normalizedTarget, suffix)
           continue
         }
         const targetPattern = `${escapeRegExp(targetParts[0]!)}(.*?)${targetParts.slice(1)
           .map((part, index) => `${index ? "\\1" : ""}${escapeRegExp(part)}`)
           .join("")}`
-        const wildcardMatch = new RegExp(`^${targetPattern}$`).exec(packageRelativePath)
-        const wildcard = wildcardMatch?.[1]
-        if (wildcard === undefined) continue
-        candidates.push(`${packageName}${exportKey.slice(1).replace("*", wildcard)}`)
+        wildcardTargets.push({ pattern: new RegExp(`^${targetPattern}$`), suffix })
       }
       else if (Array.isArray(value)) {
         targets.push(...value)
@@ -158,6 +195,32 @@ function collectPackageExportCandidates(packageName: string, exportsValue: unkno
         targets.push(...Object.values(value))
       }
     }
+  }
+  return { exactTargets, hasExports: true, wildcardTargets }
+}
+
+function loadCompiledPackageExports(resolutionScope: string, cache: Map<string, Promise<CompiledPackageExports | undefined>>): Promise<CompiledPackageExports | undefined> {
+  let pending = cache.get(resolutionScope)
+  if (!pending) {
+    pending = readFile(resolve(resolutionScope, "package.json"), "utf8").then((contents) => {
+      const parsed: unknown = JSON.parse(contents)
+      if (!isPlainObject(parsed)) return undefined
+      return compilePackageExports(parsed.exports)
+    })
+    cache.set(resolutionScope, pending)
+  }
+  return pending
+}
+
+function matchCompiledPackageExports(packageName: string, compiled: CompiledPackageExports, packageRelativePath: string): string[] {
+  const candidates: string[] = []
+  const exactSuffixes = compiled.exactTargets.get(packageRelativePath)
+  if (exactSuffixes) {
+    for (const suffix of exactSuffixes) candidates.push(`${packageName}${suffix}`)
+  }
+  for (const { pattern, suffix } of compiled.wildcardTargets) {
+    const wildcard = pattern.exec(packageRelativePath)?.[1]
+    if (wildcard !== undefined) candidates.push(`${packageName}${suffix.replace("*", wildcard)}`)
   }
   return candidates
 }
@@ -184,30 +247,113 @@ function resolveFrom(context: PluginContext, specifier: string, request: Resolve
   })
 }
 
-export function createResolvedAliasPlugin(aliases: Record<string, string> | undefined, aliasResolveDir: string, workingDir: string, resolveEntryPackageAliases = true): Plugin | undefined {
+interface ResolvedAliasEntry {
+  canonicalSpecifier: string
+  index: number
+  isAbsoluteSpecifier: boolean
+  prefix: boolean
+  replacement: string
+  specifier: string
+}
+
+interface BareReverseAliasEntry {
+  alias: ResolvedAliasEntry
+  isRelativePrefix: boolean
+  isScopedPrefix: boolean
+  packageAlias: string
+  packageName: string
+}
+
+function pickFirstMatch(exact: ResolvedAliasEntry | undefined, prefix: ResolvedAliasEntry | undefined): ResolvedAliasEntry | undefined {
+  if (!exact) return prefix
+  if (!prefix) return exact
+  return exact.index < prefix.index ? exact : prefix
+}
+
+export function createResolvedAliasPlugin(
+  aliases: Record<string, string> | undefined,
+  aliasResolveDir: string,
+  workingDir: string,
+  resolveEntryPackageAliases = true,
+  sharedCache?: ResolvedAliasCache,
+): Plugin | undefined {
   const entries = Object.entries(aliases || {})
   if (!entries.length) return
-  const resolvedEntries = Promise.all(entries.map(async ([encodedSpecifier, replacement]) => {
+  const cache = sharedCache ?? createResolvedAliasCache()
+  const indexedAliases = Promise.all(entries.map(async ([encodedSpecifier, replacement], index): Promise<ResolvedAliasEntry> => {
     const prefixMarkerIndex = encodedSpecifier.lastIndexOf(encodedAliasPrefixMarker)
     const exactMarkerIndex = encodedSpecifier.lastIndexOf(encodedAliasExactMarker)
     const explicitlyEncodedPrefix = prefixMarkerIndex !== -1
     const markerIndex = Math.max(prefixMarkerIndex, exactMarkerIndex)
     const specifier = markerIndex === -1 ? encodedSpecifier : encodedSpecifier.slice(0, markerIndex)
     const prefix = explicitlyEncodedPrefix || (specifier.endsWith("/") && !Object.hasOwn(aliases!, `${specifier}/`))
-    const resolvedSpecifier = isAbsolute(specifier) ? normalizePathSeparators(resolve(specifier)) : specifier
-    const canonicalSpecifier = isAbsolute(resolvedSpecifier)
-      ? normalizePathSeparators(await realpath(resolvedSpecifier).catch(() => resolvedSpecifier))
+    const isAbsoluteSpecifier = isAbsolute(specifier)
+    const resolvedSpecifier = isAbsoluteSpecifier ? normalizePathSeparators(resolve(specifier)) : specifier
+    const canonicalSpecifier = isAbsoluteSpecifier
+      ? await cachedRealpath(resolvedSpecifier, cache.realpaths)
       : resolvedSpecifier
     const resolvedReplacement = isAbsolute(replacement)
       ? normalizePathSeparators(resolve(replacement))
       : replacement
     return {
       canonicalSpecifier: `${canonicalSpecifier}${prefix && !canonicalSpecifier.endsWith("/") ? "/" : ""}`,
+      index,
+      isAbsoluteSpecifier,
       prefix,
       replacement: `${resolvedReplacement}${prefix && !/[\\/]$/.test(resolvedReplacement) ? "/" : ""}`,
       specifier: `${resolvedSpecifier}${prefix && !resolvedSpecifier.endsWith("/") ? "/" : ""}`,
     }
-  }))
+  })).then((resolved) => {
+    const relativeExact = new Map<string, ResolvedAliasEntry>()
+    const relativePrefixes: ResolvedAliasEntry[] = []
+    const exactBySpecifier = new Map<string, ResolvedAliasEntry>()
+    const exactByCanonical = new Map<string, ResolvedAliasEntry>()
+    const allPrefixes: ResolvedAliasEntry[] = []
+    const absolutePrefixes: ResolvedAliasEntry[] = []
+    const bareReverseCandidates: BareReverseAliasEntry[] = []
+    let hasAbsoluteAlias = false
+    for (const alias of resolved) {
+      if (isRelativeSpecifier(alias.specifier)) {
+        if (alias.prefix) relativePrefixes.push(alias)
+        else if (!relativeExact.has(alias.specifier)) relativeExact.set(alias.specifier, alias)
+      }
+      if (alias.prefix) {
+        allPrefixes.push(alias)
+        if (alias.isAbsoluteSpecifier) absolutePrefixes.push(alias)
+      }
+      else {
+        if (!exactBySpecifier.has(alias.specifier)) exactBySpecifier.set(alias.specifier, alias)
+        if (!exactByCanonical.has(alias.canonicalSpecifier)) exactByCanonical.set(alias.canonicalSpecifier, alias)
+      }
+      if (alias.isAbsoluteSpecifier) {
+        hasAbsoluteAlias = true
+        continue
+      }
+      if (parseViteRawRequest(alias.specifier) || (alias.prefix && alias.specifier.startsWith("#"))) continue
+      const packageAlias = alias.prefix ? alias.specifier.replace(/\/$/, "") : alias.specifier
+      const aliasSegments = packageAlias.split("/")
+      if (!alias.prefix && aliasSegments.length === 1 && packageAlias.startsWith("@")) continue
+      const isScopedPrefix = alias.prefix && aliasSegments.length === 1 && alias.specifier.startsWith("@")
+      const packageName = packageAlias.startsWith("@") ? aliasSegments.slice(0, 2).join("/") : aliasSegments[0]!
+      bareReverseCandidates.push({
+        alias,
+        isRelativePrefix: alias.prefix && isRelativeSpecifier(alias.specifier),
+        isScopedPrefix,
+        packageAlias,
+        packageName,
+      })
+    }
+    return {
+      absolutePrefixes,
+      allPrefixes,
+      bareReverseCandidates,
+      exactByCanonical,
+      exactBySpecifier,
+      hasAbsoluteAlias,
+      relativeExact,
+      relativePrefixes,
+    }
+  })
   const resolvedBareAliasPaths = new Map<string, Promise<ResolvedBareAliasPaths | undefined>>()
   return {
     name: "vitehub-resolved-alias",
@@ -216,37 +362,44 @@ export function createResolvedAliasPlugin(aliases: Record<string, string> | unde
       const request: ResolveRequest = { custom: extra.custom, importer, isEntry: extra.isEntry, kind: extra.kind }
       const resolveWithContext = (specifier: string) => resolveFrom(this, specifier, request, workingDir, skipResolvedAlias)
       const resolveDir = importerDir(importer, workingDir)
-      const aliases = await resolvedEntries
-      let match = aliases.find(({ prefix, specifier }) => isRelativeSpecifier(specifier) && (prefix
-        ? source.startsWith(specifier)
-        : source === specifier))
+      const index = await indexedAliases
+      let match = pickFirstMatch(
+        index.relativeExact.get(source),
+        index.relativePrefixes.length ? index.relativePrefixes.find(alias => source.startsWith(alias.specifier)) : undefined,
+      )
       let matchedAlias = match?.specifier
       let matchedSpecifier = match ? source : undefined
       const specifier = isRelativeSpecifier(source) ? resolve(resolveDir, source) : source
       const normalizedSpecifier = isAbsolute(specifier) ? normalizePathSeparators(resolve(specifier)) : specifier
       let canonicalSpecifier = normalizedSpecifier
+      let canonicalized = false
       const canonicalizeSpecifier = async () => {
-        canonicalSpecifier = normalizePathSeparators(await realpath(normalizedSpecifier).catch(() => normalizedSpecifier))
+        if (!canonicalized) {
+          canonicalSpecifier = await cachedRealpath(normalizedSpecifier, cache.realpaths)
+          canonicalized = true
+        }
         return canonicalSpecifier
       }
-      match ||= aliases.find(({ prefix, specifier }) => prefix
-        ? normalizedSpecifier.startsWith(specifier)
-        : normalizedSpecifier === specifier)
-      if (!match && isAbsolute(normalizedSpecifier) && aliases.some(alias => isAbsolute(alias.specifier))) {
+      match ||= pickFirstMatch(
+        index.exactBySpecifier.get(normalizedSpecifier),
+        index.allPrefixes.length ? index.allPrefixes.find(alias => normalizedSpecifier.startsWith(alias.specifier)) : undefined,
+      )
+      if (!match && isAbsolute(normalizedSpecifier) && index.hasAbsoluteAlias) {
         await canonicalizeSpecifier()
-        match = aliases.find(({ canonicalSpecifier: canonicalAlias, prefix }) => prefix
-          ? canonicalSpecifier.startsWith(canonicalAlias)
-          : canonicalSpecifier === canonicalAlias)
+        match = pickFirstMatch(
+          index.exactByCanonical.get(canonicalSpecifier),
+          index.absolutePrefixes.length ? index.absolutePrefixes.find(alias => canonicalSpecifier.startsWith(alias.canonicalSpecifier)) : undefined,
+        )
       }
-      if (!match && (resolveEntryPackageAliases || !extra.isEntry) && isAbsolute(source)) {
-        const candidates: Array<{ alias: typeof aliases[number], resolution: Promise<ResolvedBareAliasPaths | undefined> }> = []
-        for (const alias of aliases) {
-          if (isAbsolute(alias.specifier) || parseViteRawRequest(alias.specifier) || (alias.prefix && alias.specifier.startsWith("#"))) continue
-          const packageAlias = alias.prefix ? alias.specifier.replace(/\/$/, "") : alias.specifier
-          const aliasSegments = packageAlias.split("/")
-          if (!alias.prefix && aliasSegments.length === 1 && packageAlias.startsWith("@")) continue
-          let packageName = packageAlias.startsWith("@") ? aliasSegments.slice(0, 2).join("/") : aliasSegments[0]!
-          if (alias.prefix && aliasSegments.length === 1 && alias.specifier.startsWith("@")) {
+      if (!match && index.bareReverseCandidates.length && (resolveEntryPackageAliases || !extra.isEntry) && isAbsolute(source)) {
+        const hasNodeModules = normalizedSpecifier.includes("/node_modules/")
+        const cacheable = !extra.custom || !Object.keys(extra.custom).length
+        const candidates: Array<{ alias: ResolvedAliasEntry, resolution: Promise<ResolvedBareAliasPaths | undefined> }> = []
+        for (const candidate of index.bareReverseCandidates) {
+          const { alias, isRelativePrefix, isScopedPrefix, packageAlias } = candidate
+          if (alias.prefix && !hasNodeModules && !isRelativePrefix) continue
+          let packageName = candidate.packageName
+          if (isScopedPrefix) {
             const scopeMarker = `/node_modules/${packageAlias}/`
             const scopeMarkerIndex = normalizedSpecifier.lastIndexOf(scopeMarker)
             const scopedPackage = scopeMarkerIndex === -1
@@ -254,35 +407,28 @@ export function createResolvedAliasPlugin(aliases: Record<string, string> | unde
               : normalizedSpecifier.slice(scopeMarkerIndex + scopeMarker.length).split("/")[0]
             if (scopedPackage) packageName = `${packageAlias}/${scopedPackage}`
           }
-          const packageMarker = `/node_modules/${packageName}/`
-          const packageMarkerIndex = normalizedSpecifier.lastIndexOf(packageMarker)
-          if (alias.prefix && packageMarkerIndex === -1 && !isRelativeSpecifier(alias.specifier)) continue
+          const packageMarkerIndex = hasNodeModules ? normalizedSpecifier.lastIndexOf(`/node_modules/${packageName}/`) : -1
+          if (alias.prefix && packageMarkerIndex === -1 && !isRelativePrefix) continue
           const resolutionScope = packageMarkerIndex === -1
             ? ""
-            : normalizedSpecifier.slice(0, packageMarkerIndex + packageMarker.length)
-          const cacheKey = [
-            alias.specifier,
-            alias.prefix,
-            resolutionScope,
-            normalizedSpecifier,
-            importer,
-            extra.kind,
-            extra.isEntry,
-          ].join("\0")
-          const cacheable = !extra.custom || !Object.keys(extra.custom).length
+            : normalizedSpecifier.slice(0, packageMarkerIndex + `/node_modules/${packageName}/`.length)
+          const cacheKey = isRelativePrefix
+            ? `rel\0${alias.specifier}`
+            : resolutionScope
+              ? `scope\0${alias.specifier}\0${alias.prefix}\0${resolutionScope}\0${normalizedSpecifier}\0${importer}\0${extra.kind}\0${extra.isEntry}`
+              : `bare\0${alias.specifier}\0${alias.prefix}\0${importer}\0${extra.kind}\0${extra.isEntry}`
           let resolution = cacheable ? resolvedBareAliasPaths.get(cacheKey) : undefined
           if (!resolution) {
             resolution = (async () => {
               let resolvedAliasPath: string
-              if (alias.prefix && isRelativeSpecifier(alias.specifier)) {
+              if (isRelativePrefix) {
                 resolvedAliasPath = normalizePathSeparators(resolve(aliasResolveDir, alias.specifier))
               }
               else if (resolutionScope) {
                 const packageRelativePath = normalizedSpecifier.slice(resolutionScope.length)
-                const parsedPackageJson: unknown = JSON.parse(await readFile(resolve(resolutionScope, "package.json"), "utf8"))
-                if (!isPlainObject(parsedPackageJson)) return
-                const packageJson = parsedPackageJson
-                if (packageJson.exports === undefined && !alias.prefix) {
+                const compiled = await loadCompiledPackageExports(resolutionScope, cache.packageExports)
+                if (!compiled) return
+                if (!compiled.hasExports && !alias.prefix) {
                   const resolvedCandidate = await resolveWithContext(alias.specifier)
                   if (isFileResolution(resolvedCandidate) && normalizePathSeparators(resolve(resolvedCandidate.id)) === normalizedSpecifier) {
                     return { canonical: alias.specifier, normalized: alias.specifier, publicSpecifier: alias.specifier }
@@ -290,7 +436,7 @@ export function createResolvedAliasPlugin(aliases: Record<string, string> | unde
                   return
                 }
                 const matchingPublicSpecifiers = new Set<string>()
-                for (const publicSpecifier of collectPackageExportCandidates(packageName, packageJson.exports, packageRelativePath)) {
+                for (const publicSpecifier of matchCompiledPackageExports(packageName, compiled, packageRelativePath)) {
                   const resolvedCandidate = await resolveWithContext(publicSpecifier)
                   if (!isFileResolution(resolvedCandidate)) continue
                   const candidatePath = normalizePathSeparators(resolve(resolvedCandidate.id))
@@ -310,7 +456,7 @@ export function createResolvedAliasPlugin(aliases: Record<string, string> | unde
                 if (!isFileResolution(resolvedAlias)) return
                 resolvedAliasPath = normalizePathSeparators(resolve(resolvedAlias.id))
               }
-              const canonicalAliasPath = normalizePathSeparators(await realpath(resolvedAliasPath).catch(() => resolvedAliasPath))
+              const canonicalAliasPath = await cachedRealpath(resolvedAliasPath, cache.realpaths)
               return {
                 canonical: `${canonicalAliasPath}${alias.prefix && !canonicalAliasPath.endsWith("/") ? "/" : ""}`,
                 normalized: `${resolvedAliasPath}${alias.prefix && !resolvedAliasPath.endsWith("/") ? "/" : ""}`,
@@ -499,6 +645,12 @@ function hasImportRejectionHandler(importNode: Node, parents: WeakMap<Node, Node
   return false
 }
 
+let viteParseSyncPromise: Promise<typeof import("vite")["parseSync"]> | undefined
+
+function loadParseSync(): Promise<typeof import("vite")["parseSync"]> {
+  return viteParseSyncPromise ??= import("vite").then(module => module.parseSync)
+}
+
 function createOptionalImportPlugin(): Plugin {
   const prefix = "\0vitehub-optional-import:"
   return {
@@ -510,7 +662,7 @@ function createOptionalImportPlugin(): Plugin {
       order: "post",
       filter: { code: /\bimport\s*(?:\(|\/)/ },
       async handler(code, id) {
-        const { parseSync } = await import("vite")
+        const parseSync = await loadParseSync()
         const module = parseSync(id, code, { lang: moduleLanguage(id), preserveParens: false, sourceType: "module" })
         if (module.errors.length) return
         const parents = new WeakMap<Node, Node>()
@@ -578,8 +730,7 @@ export async function bundleEsmEntry(
     ? options.alias.flatMap(alias => typeof alias.find === "string" ? [alias.find] : [])
     : Object.keys(options.alias || {})
   const frameworkRuntime = aliasSpecifiers.some(specifier => specifier === "vite-hub" || specifier.startsWith("vite-hub/"))
-  const plugins: Plugin[] = []
-  plugins.push(createWasmModulePlugin(dirname(outfile), workingDir, platform !== "node"))
+  const plugins: Plugin[] = [createWasmModulePlugin(dirname(outfile), workingDir, platform !== "node")]
   const resolvedAliasPlugin = createResolvedAliasPlugin(
     Array.isArray(options.alias) ? undefined : options.alias,
     options.workingDir ?? options.rootDir ?? process.cwd(),
@@ -601,6 +752,11 @@ export async function bundleEsmEntry(
         codegen: { removeWhitespace: options.minifyWhitespace ?? false },
       }
     : false
+  const probeMinify = options.minifyIdentifiers || options.minifyWhitespace
+    ? options.minifySyntax
+      ? { compress: true, mangle: false, codegen: { removeWhitespace: false } }
+      : false
+    : minify
   const banner = [
     options.banner,
     ...(format === "esm" && platform === "node" ? [
@@ -632,13 +788,13 @@ export async function bundleEsmEntry(
     transform: { define: options.define, target: "es2022" },
     tsconfig: options.tsconfig ?? true,
   })
-  const generate = async (bundle: Rolldown.RolldownBuild, codeSplitting: boolean) => (await bundle.generate({
+  const generate = async (bundle: Rolldown.RolldownBuild, codeSplitting: boolean, minifyOptions: typeof minify) => (await bundle.generate({
     banner: banner || undefined,
     chunkFileNames: codeSplitting ? "chunk-[hash].js" : undefined,
     codeSplitting,
     format,
     keepNames: options.keepNames ?? Boolean(options.minifySyntax || options.minifyIdentifiers),
-    minify,
+    minify: minifyOptions,
     polyfillRequire: !(format === "esm" && platform === "node"),
     sourcemap: false,
   })).output
@@ -646,7 +802,10 @@ export async function bundleEsmEntry(
   let bundle = await build()
   let output: Rolldown.RolldownOutput["output"]
   try {
-    output = await generate(bundle, true)
+    const likelySplit = probeMinify !== minify && await readFile(resolve(workingDir, entryFile), "utf8")
+      .then(source => /\bimport\s*\(/.test(source), () => false)
+    const initialMinify = likelySplit ? probeMinify : minify
+    output = await generate(bundle, true, initialMinify)
     const chunks = output.filter(file => file.type === "chunk")
     if (chunks.length > 1 || chunks.some(chunk => chunk.dynamicImports.includes(chunk.fileName))) {
       options.signal?.throwIfAborted()
@@ -655,7 +814,11 @@ export async function bundleEsmEntry(
         await bundle.close()
         bundle = await build([createEmptyModulesPlugin(unusedModules)], true)
       }
-      output = await generate(bundle, false)
+      output = await generate(bundle, false, minify)
+    }
+    else if (likelySplit) {
+      options.signal?.throwIfAborted()
+      output = await generate(bundle, true, minify)
     }
   }
   finally {

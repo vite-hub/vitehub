@@ -5,6 +5,7 @@ import type {
   AgentInvocationStore,
   AgentInvocationSummary,
 } from "../invocations.ts"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { getInstanceId } from "@vite-hub/runtime"
 import { emitRunFailed } from "@vite-hub/runtime/internal/run-failed"
 
@@ -88,25 +89,34 @@ export async function failInterruptedAgentInvocations(
       break
     }
     if (records.cursor) seenCursors.add(records.cursor)
-    for (const invocation of records.invocations) {
-      if (!canRecover()) return failed
+    const eligible = records.invocations.filter((invocation) => {
       const startedAt = Date.parse(invocation.startedAt || invocation.createdAt)
-      if (!Number.isFinite(startedAt) || startedAt >= before) continue
-      if (!await options.recover(invocation) || !canRecover()) continue
-      const blockedClaimToken = options.waitForBlocked === false ? undefined : await store.getClaimToken(invocation.id)
-      if (await fail(invocation)) failed += 1
-      else if (blockedClaimToken !== undefined && options.waitForBlocked !== false) blocked.push({ ...invocation, blockedClaimToken })
-    }
+      return Number.isFinite(startedAt) && startedAt < before
+    })
+    await mapWithLimit(eligible, 8, async (invocation) => {
+      if (!canRecover()) return
+      if (!await options.recover(invocation) || !canRecover()) return
+      if (await fail(invocation)) {
+        failed += 1
+        return
+      }
+      if (options.waitForBlocked === false || !canRecover()) return
+      const blockedClaimToken = await store.getClaimToken(invocation.id)
+      if (blockedClaimToken !== undefined) blocked.push({ ...invocation, blockedClaimToken })
+    })
+    if (!canRecover()) return failed
     cursor = records.cursor
   } while (cursor)
   if (blocked.length > 0) {
     await new Promise(resolve => setTimeout(resolve, recoveryTimeoutMs))
-    for (const invocation of blocked) {
-      if (!canRecover()) return failed
-      const current = await store.get(invocation.id)
+    if (!canRecover()) return failed
+    await mapWithLimit(blocked, 8, async (invocation) => {
+      if (!canRecover()) return
+      const current = await store.getSummary(invocation.id)
+      if (!canRecover()) return
       if (current && (current.status === "pending" || current.status === "running")
         && await options.recover(current) && await fail(current, invocation.blockedClaimToken)) failed += 1
-    }
+    })
   }
   if (paginationError) throw paginationError
   return failed

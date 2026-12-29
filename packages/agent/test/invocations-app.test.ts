@@ -3,8 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { defineAgent, getAgentInvocations } from "../src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { chatStreamSqlSource, registerChatStreamSql } from "../src/internal/chat-stream-sql.ts"
-import { agentInvocationsDisabledKey, agentInvocationsFallbackKey, installAgentInvocations, installAgentInvocationsOverride, resolveDefaultAgentInvocations } from "../src/invocations/app.ts"
-import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/invocations.ts"
+import { agentInvocationsDisabledKey, agentInvocationsFallbackKey, installAgentInvocations, installAgentInvocationsOverride, resolveAgentInvocationsSetting, resolveDefaultAgentInvocations } from "../src/invocations/app.ts"
+import { lazyAgentInvocationStore } from "../src/invocations/lazy-store.ts"
+import { canUseStoreCreateAndClaim } from "../src/invocations/store-capabilities.ts"
+import { bindAgentInvocations, createMemoryAgentInvocationStore, defineAgentInvocations, storeSupportsAtomicTerminalRelease, storeSupportsBatchObservationUpdates } from "../src/invocations.ts"
 
 const driver = { run: () => "done" }
 const context = (runId: string) => ({ memo: vi.fn(), run: { runId }, runtime: "unknown" as const, waitUntil: vi.fn() })
@@ -102,5 +104,75 @@ describe("defineAgent() and the app-wide journal", () => {
     await runAgentWithContext(child, context("enabled-child"), { prompt: "Hello" })
     await expect(enabled.invocations!.getByRunId("enabled-child", "child")).resolves.toMatchObject({ status: "completed" })
     await expect(getAgentInvocations().getByRunId("enabled-child", "child")).resolves.toBeUndefined()
+  })
+
+  it("forwards deferredDatabaseStore capabilities before and after open and falls back when createAndClaim is absent", async () => {
+    const backing = createMemoryAgentInvocationStore()
+    const createAndClaimSpy = vi.spyOn(backing, "createAndClaim")
+    const getManySpy = vi.spyOn(backing, "getMany")
+    const getSummariesSpy = vi.spyOn(backing, "getSummaries")
+    const releaseSpy = vi.spyOn(backing, "release")
+    let sawBatchedObservations = false
+    let sawAtomicRelease = false
+    const originalUpdate = backing.update.bind(backing)
+    backing.update = (id, input, claimId) => {
+      if (input.observations && input.observations.length > 1) sawBatchedObservations = true
+      if (input.releaseClaim) sawAtomicRelease = true
+      return originalUpdate(id, input, claimId)
+    }
+
+    const lazy = lazyAgentInvocationStore(async () => backing)
+    expect(canUseStoreCreateAndClaim(lazy)).toBe(true)
+    expect(storeSupportsBatchObservationUpdates(lazy)).toBe(false)
+    expect(storeSupportsAtomicTerminalRelease(lazy)).toBe(false)
+    await lazy.open()
+    expect(storeSupportsBatchObservationUpdates(lazy)).toBe(true)
+    expect(storeSupportsAtomicTerminalRelease(lazy)).toBe(true)
+
+    installAgentInvocations({
+      database: async () => ({
+        createDatabaseAgentInvocationStore: () => backing,
+      }),
+    })
+    const invocations = resolveAgentInvocationsSetting("database")!
+    const journal = await bindAgentInvocations(invocations, {
+      ...context("deferred-cap-run"),
+      runtimeConfig: {},
+    }, { agentName: "worker" })
+    expect(createAndClaimSpy).toHaveBeenCalledTimes(1)
+    expect(await journal!.running()).toBe(true)
+    for (let index = 0; index < 8; index++) {
+      await journal!.context.traceLog!.append({ attributes: { index }, name: "agent.tool.call", type: "run" })
+    }
+    await journal!.finish("completed")
+    expect(sawBatchedObservations).toBe(true)
+    expect(sawAtomicRelease).toBe(true)
+    expect(releaseSpy).not.toHaveBeenCalled()
+
+    const records = await invocations.getMany([journal!.id])
+    const summaries = await invocations.getSummaries([journal!.id])
+    expect(records.map(record => record.id)).toEqual([journal!.id])
+    expect(summaries.map(summary => summary.id)).toEqual([journal!.id])
+    expect(getManySpy).toHaveBeenCalledTimes(1)
+    expect(getSummariesSpy).toHaveBeenCalledTimes(1)
+
+    const fallbackBacking = createMemoryAgentInvocationStore()
+    const createSpy = vi.spyOn(fallbackBacking, "create")
+    const claimSpy = vi.spyOn(fallbackBacking, "claim")
+    const { createAndClaim: _omitted, ...withoutCreateAndClaim } = fallbackBacking
+    installAgentInvocations({
+      database: async () => ({
+        createDatabaseAgentInvocationStore: () => withoutCreateAndClaim as never,
+      }),
+    })
+    const fallbackInvocations = resolveAgentInvocationsSetting("database")!
+    const fallbackJournal = await bindAgentInvocations(fallbackInvocations, {
+      ...context("deferred-fallback-run"),
+      runtimeConfig: {},
+    }, { agentName: "worker" })
+    expect(fallbackJournal?.claimStatus).toBe("owned")
+    expect(createSpy).toHaveBeenCalledTimes(1)
+    expect(claimSpy).toHaveBeenCalledTimes(1)
+    await fallbackJournal?.finish("completed")
   })
 })

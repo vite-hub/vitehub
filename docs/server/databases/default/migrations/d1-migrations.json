@@ -1,3 +1,4 @@
 {
-  "20261114094743_bitter_iceman": "0000_bitter_iceman.sql"
+  "20261114094743_bitter_iceman": "0000_bitter_iceman.sql",
+  "20261228213000_oauth_columns": "0001_oauth_columns.sql"
 }

@@ -13,6 +13,13 @@ icon: i-lucide-notebook-pen
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="markdown-editor"}
+::
+
+### Vue package
+
 Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. Also install the Tiptap packages, at 3.31.4 or a later 3.x: `@tiptap/core`, `@tiptap/pm`, `@tiptap/vue-3`, `@tiptap/starter-kit`, `@tiptap/extension-image`, `@tiptap/extension-list`, `@tiptap/extension-table`, `@tiptap/extension-drag-handle`, `@tiptap/extension-drag-handle-vue-3`, and `@floating-ui/dom`. Or add the `@vitehub/markdown-editor` registry item, which adds them for you:
 
 ```sh

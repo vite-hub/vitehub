@@ -282,3 +282,55 @@ it("computes the telemetry configuration fingerprint once on a happy-path run an
     digestSpy.mockRestore()
   }
 })
+
+it("updates capability inspections without rehashing or re-redacting unchanged configuration fields", async () => {
+  const context = createAgentInvocationContextStore()
+  const configuration = {
+    capabilities: [{ id: "custom" }, { id: "other" }],
+    driver: { kind: "provider" as const, model: { id: "model-1", provider: "Bearer provider-secret" } },
+    instructions: ["Authorization: Bearer instruction-secret"],
+    runtime: { name: "node" },
+    tools: [{ capabilityId: "custom", name: "lookup" }],
+  }
+  await setAgentTelemetryConfiguration(context, configuration)
+  const initial = getAgentTelemetryConfiguration(context)!
+
+  const digestSpy = vi.spyOn(crypto.subtle, "digest")
+  const signSpy = vi.spyOn(crypto.subtle, "sign")
+  try {
+    await setAgentCapabilityInspection(context, "custom", {
+      label: "Custom",
+      state: { apiKey: "top-secret", note: "Authorization: Bearer inline-secret", step: 1 },
+    })
+    await setAgentCapabilityInspection(context, "custom", {
+      label: "Custom",
+      state: { step: 2 },
+    })
+    expect(digestSpy).not.toHaveBeenCalled()
+    expect(signSpy).not.toHaveBeenCalled()
+
+    const afterInspection = getAgentTelemetryConfiguration(context)!
+    expect(afterInspection.value.fingerprint).toBe(initial.value.fingerprint)
+    expect(afterInspection.value.instructions).toBe(initial.value.instructions)
+    expect(afterInspection.value.tools).toBe(initial.value.tools)
+    expect(afterInspection.value.capabilities?.[0]?.inspection).toEqual({ label: "Custom", state: { step: 2 } })
+    expect(afterInspection.source.capabilities?.[0]?.inspection).toEqual({ label: "Custom", state: { step: 2 } })
+
+    await updateAgentTelemetryConfiguration(context, {
+      driver: { model: { id: "model-2" } },
+    })
+    const afterDriverPatch = getAgentTelemetryConfiguration(context)!
+    expect(afterDriverPatch.value.instructions).toBe(initial.value.instructions)
+    expect(afterDriverPatch.value.tools).toBe(initial.value.tools)
+    expect(afterDriverPatch.value.driver.model).toEqual({ id: "model-2", provider: "Bearer [REDACTED]" })
+    expect(afterDriverPatch.value.fingerprint).not.toBe(initial.value.fingerprint)
+    expect(afterDriverPatch.value.fingerprint).toBe(await agentTelemetryConfigurationFingerprint({
+      ...configuration,
+      driver: { ...configuration.driver, model: { ...configuration.driver.model, id: "model-2" } },
+    }))
+  }
+  finally {
+    digestSpy.mockRestore()
+    signSpy.mockRestore()
+  }
+})

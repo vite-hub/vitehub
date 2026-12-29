@@ -366,7 +366,8 @@ export async function connectionMcpServerConfig(server: string, config: McpClien
 
 function allowedMcpTools(tools: Record<string, unknown>, allowed: readonly string[] | undefined): Record<string, unknown> {
   if (!allowed) return tools
-  return Object.fromEntries(Object.entries(tools || {}).filter(([name]) => allowed.includes(name)))
+  const names = new Set(allowed)
+  return Object.fromEntries(Object.entries(tools || {}).filter(([name]) => names.has(name)))
 }
 
 /** Send `initialize` first unless a config opts in to protocol discovery. */

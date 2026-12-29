@@ -364,13 +364,17 @@ export interface FetchSnapshotOptions {
 export async function fetchSnapshot(urls: readonly string[], options: FetchSnapshotOptions = {}): Promise<Uint8Array> {
   const { cache: cacheName, sha256 } = options
   const cache = cacheName ? await openSnapshotCache(cacheName).catch(() => undefined) : undefined
+  const controller = new AbortController()
   const parts = await Promise.all(urls.map(async (url) => {
     const cached = cache && await readCachedPart(cache, url).catch(() => undefined)
     if (cached) return { url, blob: cached, downloaded: false }
-    const response = await fetch(url)
+    const response = await fetch(url, { signal: controller.signal })
     if (!response.ok) throw webContainerErrorDiagnostics.WEB_CONTAINER_SNAPSHOT_PART_FAILED({ status: response.status, url })
     return { url, blob: await response.blob(), downloaded: true }
-  }))
+  })).catch((cause: unknown) => {
+    controller.abort()
+    throw cause
+  })
   let data: Uint8Array
   try {
     data = await inflateSnapshot(parts.map(part => part.blob), urls[0]!, sha256)

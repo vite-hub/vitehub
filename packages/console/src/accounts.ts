@@ -126,6 +126,7 @@ export async function readConsoleAccount(
   const personal = emptyPersonalTeam(memberships)
   const roles = active ? active.role.split(",").map(role => role.trim()).filter(Boolean) : []
   const policy = active ? memberPolicyFor(roles, active) : undefined
+  const allowed = policy?.projectIds ? new Set(policy.projectIds) : null
   return {
     user: { id: user.id, name: String(user.name ?? ""), email, image: typeof user.image === "string" ? user.image : null },
     hasEmail: !isPasskeyEmail(email),
@@ -136,7 +137,7 @@ export async function readConsoleAccount(
     roles,
     ...(policy?.readOnly ? { readOnly: true as const } : {}),
     projects: policy
-      ? projects.filter(project => !policy.projectIds || policy.projectIds.includes(project.id)).map((project) => {
+      ? projects.filter(project => !allowed || allowed.has(project.id)).map((project) => {
         const memberSections = policy.projectSections?.[project.id]
         return memberSections ? { ...project, memberSections } : project
       })

@@ -3,7 +3,7 @@ import { drizzle as drizzleProxy } from "drizzle-orm/sqlite-proxy"
 import { assertD1Statement } from "./d1-limits.ts"
 import { type ResolvedD1HttpConnection, resolveCloudflareD1HttpConnection } from "./d1-http-config.ts"
 import { keepOwnClient, trackDatabaseCall } from "./request-stats.ts"
-import { createSqlProxyExecutors, sqliteProxyCodecs, toSqlRow } from "./sqlite-proxy.ts"
+import { createSqlProxyExecutors, sqliteProxyCodecs, toSqlResult } from "./sqlite-proxy.ts"
 import { addSqliteQuery } from "./sqlite-query.ts"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
@@ -134,11 +134,11 @@ function createCloudflareD1HttpConnectionDb<TRelations extends AnyRelations>(
       if (query.method === "run") return result.results.rows
       if (allowRowless && result.results.rows.length === 0) return []
       const columns = result.results.columns
-      if (query.rowMode === "object" && !(Array.isArray(columns) && columns.every(column => typeof column === "string"))) {
+      if (query.rowMode !== "object") return query.method === "get" ? result.results.rows[0] : result.results.rows
+      if (!Array.isArray(columns) || !columns.every(column => typeof column === "string")) {
         throw databaseErrorDiagnostics.DATABASE_D1_INVALID_RESPONSE()
       }
-      const rows = query.rowMode === "object" ? result.results.rows.map(row => toSqlRow(columns ?? [], row, "object")) : result.results.rows
-      return query.method === "get" ? rows[0] : rows
+      return toSqlResult(columns, result.results.rows, query)
     })
   }
 

@@ -13,6 +13,13 @@ This block combines a session list, [`ChatSession`](/docs/ui/chat-session), and 
 
 Below 42rem wide, the session list moves above the chat. Sending, stopping, and switching sessions all work in the preview.
 
+## Installation
+
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="chat-app"}
+::
+
 ## Connect a real transport
 
 Move the chat pane into a child component keyed by the session ID, so each session gets its own `useChat()` state. Replace the fake `submit()` and `stop()` with the chat helpers.

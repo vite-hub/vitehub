@@ -40,24 +40,12 @@ interface OpenAPIPathItem extends Record<string, unknown> {
   parameters?: OpenAPIParameter[]
 }
 
-interface OpenAPIOperation {
-  description?: string
-  operationId?: string
-  parameters?: OpenAPIParameter[]
-  requestBody?: OpenAPIRequestBody | OpenAPIReference
-  summary?: string
-}
-
 interface OpenAPIParameter {
   description?: string
   in?: string
   name?: string
   required?: boolean
   schema?: JsonSchema | OpenAPIReference
-}
-
-interface OpenAPIRequestBody {
-  content?: Record<string, { schema?: JsonSchema | OpenAPIReference }>
 }
 
 interface OpenAPIReference {
@@ -70,6 +58,7 @@ type OpenAPIContextValue<T, TRuntimeConfig extends AgentRuntimeConfig, Name exte
 interface OpenAPIOperationTool {
   bodySchema?: JsonSchema
   description: string
+  inputSchema?: JsonSchema
   method: OpenAPIMethod
   name?: string
   operationId: string
@@ -194,7 +183,6 @@ interface OpenAPISelectedOperation {
 }
 
 const pathMethods = new Set<OpenAPIPathMethod>(["get", "head", "post", "put", "patch", "delete", "options", "trace"])
-const supportedMethods = new Set(["GET", "HEAD", "POST"])
 
 export function openapi<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
@@ -320,26 +308,31 @@ function resolveBaseUrl(baseUrl: string | URL | undefined, document: OpenAPIDocu
 
 function collectOperations(document: OpenAPIDocument, allowed: Set<string>): Map<string, OpenAPIOperationTool> {
   const result = new Map<string, OpenAPIOperationTool>()
-  for (const [path, pathItem] of Object.entries(document.paths || {})) {
+  const cache = new Map<string, unknown>()
+  const seen = new Set<string>()
+  for (const [path, rawPathItem] of Object.entries(document.paths || {})) {
+    const pathItem = resolveRefShallow(document, rawPathItem)
+    if (!isPlainRecord(pathItem)) continue
     for (const [methodName, value] of Object.entries(pathItem)) {
       if (!pathMethods.has(methodName as OpenAPIPathMethod)) continue
-      const operation = dereference(document, value) as OpenAPIOperation
-      if (!operation?.operationId || !allowed.has(operation.operationId)) continue
+      const operation = resolveRefShallow(document, value)
+      if (!isPlainRecord(operation) || typeof operation.operationId !== "string" || !operation.operationId || !allowed.has(operation.operationId)) continue
       const method = methodName.toUpperCase()
-      if (!supportedMethods.has(method)) {
+      if (method !== "GET" && method !== "HEAD" && method !== "POST") {
         throw agentDiagnostics.AGENT_R0133({ message: `[vitehub] openapi() operation "${operation.operationId}" uses ${method}; v1 supports GET, HEAD, and POST.` })
       }
       if (result.has(operation.operationId)) {
         throw agentDiagnostics.AGENT_R0134({ message: `[vitehub] Duplicate OpenAPI operationId "${operation.operationId}".` })
       }
+      const { pathParameters, queryParameters } = operationParameters(document, pathItem, operation, seen, cache)
       result.set(operation.operationId, {
-        bodySchema: requestBodySchema(document, operation),
+        bodySchema: requestBodySchema(document, operation, seen, cache),
         description: operationDescription(operation),
-        method: method as OpenAPIMethod,
+        method,
         operationId: operation.operationId,
         path,
-        pathParameters: operationParameters(document, pathItem, operation, "path"),
-        queryParameters: operationParameters(document, pathItem, operation, "query"),
+        pathParameters,
+        queryParameters,
       })
     }
   }
@@ -378,28 +371,41 @@ function assertToolName(operationId: string): void {
   }
 }
 
-function operationDescription(operation: OpenAPIOperation): string {
-  return [operation.summary, operation.description].filter(Boolean).join(" ") || `Call ${operation.operationId}.`
+function operationDescription(operation: Record<string, unknown>): string {
+  const summary = typeof operation.summary === "string" ? operation.summary : undefined
+  const description = typeof operation.description === "string" ? operation.description : undefined
+  return [summary, description].filter(Boolean).join(" ") || `Call ${String(operation.operationId)}.`
 }
 
-function operationParameters(document: OpenAPIDocument, pathItem: OpenAPIPathItem, operation: OpenAPIOperation, location: "path" | "query"): OpenAPIParameter[] {
-  const params = new Map<string, OpenAPIParameter>()
-  for (const raw of [...(pathItem.parameters || []), ...(operation.parameters || [])]) {
-    const parameter = dereference(document, raw) as OpenAPIParameter
-    if (parameter.in === location && parameter.name) params.set(parameter.name, {
-      ...parameter,
-      schema: dereference(document, parameter.schema || { type: "string" }) as JsonSchema,
-    })
+function operationParameters(document: OpenAPIDocument, pathItem: Record<string, unknown>, operation: Record<string, unknown>, seen: Set<string>, cache: Map<string, unknown>): { pathParameters: OpenAPIParameter[], queryParameters: OpenAPIParameter[] } {
+  const pathParams = new Map<string, OpenAPIParameter>()
+  const queryParams = new Map<string, OpenAPIParameter>()
+  for (const list of [pathItem.parameters, operation.parameters]) {
+    if (!Array.isArray(list)) continue
+    for (const raw of list) {
+      const parameter = resolveRefShallow(document, raw)
+      if (!isPlainRecord(parameter) || typeof parameter.name !== "string" || !parameter.name) continue
+      if (parameter.in !== "path" && parameter.in !== "query") continue
+      const target = parameter.in === "path" ? pathParams : queryParams
+      target.set(parameter.name, {
+        ...(typeof parameter.description === "string" ? { description: parameter.description } : {}),
+        in: parameter.in,
+        name: parameter.name,
+        ...(typeof parameter.required === "boolean" ? { required: parameter.required } : {}),
+        schema: dereferenceSchema(document, parameter.schema || { type: "string" }, seen, cache),
+      })
+    }
   }
-  return [...params.values()]
+  return { pathParameters: [...pathParams.values()], queryParameters: [...queryParams.values()] }
 }
 
-function requestBodySchema(document: OpenAPIDocument, operation: OpenAPIOperation): JsonSchema | undefined {
-  const body = dereference(document, operation.requestBody) as OpenAPIRequestBody | undefined
-  const content = body?.content
+function requestBodySchema(document: OpenAPIDocument, operation: Record<string, unknown>, seen: Set<string>, cache: Map<string, unknown>): JsonSchema | undefined {
+  const body = resolveRefShallow(document, operation.requestBody)
+  const content = isPlainRecord(body) && isPlainRecord(body.content) ? body.content : undefined
   if (!content) return undefined
   const entry = content["application/json"] || Object.entries(content).find(([type]) => type.endsWith("+json"))?.[1]
-  return entry?.schema ? dereference(document, entry.schema) as JsonSchema : undefined
+  const mediaType = resolveRefShallow(document, entry)
+  return isPlainRecord(mediaType) && mediaType.schema ? dereferenceSchema(document, mediaType.schema, seen, cache) : undefined
 }
 
 function createOpenAPITool<
@@ -550,7 +556,7 @@ async function executeOpenAPIOperation<
 
 function connectionRequestBody(body: RequestInit["body"]): string | undefined {
   if (body === undefined || body === null) return undefined
-  if (v.is(v.string(), body)) return body
+  if (typeof body === "string") return body
   throw agentDiagnostics.AGENT_OPENAPI_CONNECTION_BODY_INVALID()
 }
 
@@ -775,6 +781,7 @@ function operationTemplateUrl(baseUrl: URL, path: string): URL {
 }
 
 function operationInputSchema(operation: OpenAPIOperationTool, provided?: OpenAPIHookProvidedInput): JsonSchema {
+  if (!provided && operation.inputSchema) return operation.inputSchema
   const properties: Record<string, JsonSchema> = {}
   const required: string[] = []
   const pathParameters = visibleParameters(operation.pathParameters, provided?.path)
@@ -792,12 +799,14 @@ function operationInputSchema(operation: OpenAPIOperationTool, provided?: OpenAP
     properties.body = bodySchema
     if (hasRequiredProperties(bodySchema)) required.push("body")
   }
-  return {
+  const schema: JsonSchema = {
     additionalProperties: false,
     properties,
     ...(required.length ? { required } : {}),
     type: "object",
   }
+  if (!provided) operation.inputSchema = schema
+  return schema
 }
 
 function visibleParameters(parameters: OpenAPIParameter[], omit: readonly string[] | undefined): OpenAPIParameter[] {
@@ -838,7 +847,7 @@ function validateJsonSchema(schema: JsonSchema, value: unknown, label: string): 
     const properties = isPlainRecord(schema.properties) ? schema.properties as Record<string, JsonSchema> : {}
     const required = Array.isArray(schema.required) ? schema.required.filter((item): item is string => typeof item === "string") : []
     for (const key of required) {
-      if (value[key] === undefined) issues.push(`${label}.${key} is required`)
+      if (!Object.hasOwn(value, key) || value[key] === undefined) issues.push(`${label}.${key} is required`)
     }
     if (schema.additionalProperties === false) {
       for (const key of Object.keys(value)) {
@@ -846,7 +855,7 @@ function validateJsonSchema(schema: JsonSchema, value: unknown, label: string): 
       }
     }
     for (const [key, property] of Object.entries(properties)) {
-      if (value[key] !== undefined && isPlainRecord(property)) {
+      if (Object.hasOwn(value, key) && value[key] !== undefined && isPlainRecord(property)) {
         issues.push(...validateJsonSchema(property, value[key], `${label}.${key}`))
       }
     }
@@ -909,19 +918,59 @@ function parameterObjectSchema(parameters: OpenAPIParameter[], includeRequired =
   }
 }
 
-function dereference(document: OpenAPIDocument, value: unknown, seen = new Set<string>()): unknown {
-  if (!value || typeof value !== "object") return value
-  if ("$ref" in value && typeof (value as OpenAPIReference).$ref === "string") {
-    const ref = (value as OpenAPIReference).$ref
-    if (!ref.startsWith("#/") || seen.has(ref)) return {}
-    seen.add(ref)
-    return dereference(document, ref.slice(2).split("/").reduce<unknown>((current, part) => {
-      return current && typeof current === "object" ? (current as Record<string, unknown>)[part.replaceAll("~1", "/").replaceAll("~0", "~")] : undefined
-    }, document), seen)
+function lookupRef(document: OpenAPIDocument, ref: string): unknown {
+  let current: unknown = document
+  for (const part of ref.slice(2).split("/")) {
+    const key = part.replaceAll("~1", "/").replaceAll("~0", "~")
+    if (Array.isArray(current)) current = current[Number(key)]
+    else if (isPlainRecord(current)) current = current[key]
+    else return undefined
   }
-  if (Array.isArray(value)) return value.map(item => dereference(document, item, new Set(seen)))
-  return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, item]) => [
-    key,
-    dereference(document, item, new Set(seen)),
-  ]))
+  return current
+}
+
+function resolveRefShallow(document: OpenAPIDocument, value: unknown): unknown {
+  let current = value
+  let firstRef: string | undefined
+  let seen: Set<string> | undefined
+  while (isPlainRecord(current) && typeof current.$ref === "string") {
+    const ref = current.$ref
+    if (!ref.startsWith("#/") || ref === firstRef || seen?.has(ref)) return {}
+    if (firstRef === undefined) firstRef = ref
+    else (seen ??= new Set([firstRef])).add(ref)
+    current = lookupRef(document, ref)
+  }
+  return current
+}
+
+function dereferenceSchema(document: OpenAPIDocument, value: unknown, seen: Set<string>, cache: Map<string, unknown>): JsonSchema {
+  const resolved = dereference(document, value, seen, cache)
+  return isPlainRecord(resolved) ? resolved : {}
+}
+
+function dereference(document: OpenAPIDocument, value: unknown, seen = new Set<string>(), cache = new Map<string, unknown>()): unknown {
+  let cycleHits = 0
+  const visit = (node: unknown): unknown => {
+    if (!node || typeof node !== "object") return node
+    if (isPlainRecord(node) && typeof node.$ref === "string") {
+      const ref = node.$ref
+      if (!ref.startsWith("#/")) return {}
+      if (seen.has(ref)) {
+        cycleHits++
+        return {}
+      }
+      if (cache.has(ref)) return cache.get(ref)
+      const beforeCycles = cycleHits
+      seen.add(ref)
+      let resolved: unknown
+      try { resolved = visit(lookupRef(document, ref)) }
+      finally { seen.delete(ref) }
+      if (cycleHits === beforeCycles) cache.set(ref, resolved)
+      return resolved
+    }
+    if (Array.isArray(node)) return node.map(item => visit(item))
+    if (!isPlainRecord(node)) return node
+    return Object.fromEntries(Object.entries(node).map(([key, item]) => [key, visit(item)]))
+  }
+  return visit(value)
 }

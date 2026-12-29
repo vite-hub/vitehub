@@ -41,6 +41,45 @@ async function mixed(inbox: PullRequestInbox) {
   await inbox.seed(second, closed(3))
 }
 
+it('checks a shared base once per claim transaction and rechecks after the parent closes', async () => {
+  const { inbox, statements } = await recorded(() => 1_000_000)
+  await inbox.seed(first, pr(1, { head: { sha: 'head-1', ref: 'main', repo: { full_name: first } } }))
+  for (let number = 2; number <= 21; number++) await inbox.seed(first, pr(number))
+  await inbox.seed(first, pr(22, { base: { ref: 'main', repo: { full_name: second } } }))
+  await inbox.seed(second, pr(23))
+  statements.length = 0
+  expect((await inbox.claim(25)).map(c => c.snapshot.number)).toEqual([1, 22, 23])
+  expect(statements.filter(([sql]) => sql.includes('head_repo = ?'))).toHaveLength(3)
+  await inbox.seed(first, closed(1))
+  expect(await inbox.claim(25)).toHaveLength(20)
+  await inbox.close()
+})
+
+it('does not claim either PR when both match their own base and each other', async () => {
+  const { inbox } = await recorded(() => 1_000_000)
+  for (const number of [1, 2]) await inbox.seed(first, pr(number, { head: { sha: 'head-' + number, ref: 'main', repo: { full_name: first } } }))
+  expect(await inbox.claim(2)).toEqual([])
+  await inbox.close()
+})
+
+it('skips parent lookups in both summaries when stack children can be claimed', async () => {
+  const { inbox, storage, statements } = await recorded(() => 1_000_000)
+  const independent = new PullRequestInbox({ storage, repositories: [first, second], claimStackChildren: true })
+  await inbox.seed(first, pr(1, { head: { sha: 'head-1', ref: 'parent', repo: { full_name: first } } }))
+  await inbox.seed(first, pr(2, { base: { ref: 'parent', repo: { full_name: first } } }))
+  for (const view of ['queue', 'all'] as const) {
+    const [parent, child] = await inbox.summary(view)
+    expect(child).toMatchObject({ number: 2, stackBlocked: true, stackParent: { number: 1, state: 'open' } })
+    const expected = { ...child }
+    delete expected.stackBlocked
+    delete expected.stackParent
+    statements.length = 0
+    expect(await independent.summary(view)).toStrictEqual([parent, expected])
+    expect(statements.some(([sql]) => sql.includes('parent.number'))).toBe(false)
+  }
+  await inbox.close()
+})
+
 it('reads open pull requests the same as a filter over every stored snapshot', async () => {
   let now = 1_000_000
   const { inbox } = await recorded(() => now)
@@ -284,6 +323,24 @@ it('reads only the due wait across status recovery and wait evaluation on a norm
   await runtime.reconcile('test', { track: async work => await work })
   expect(reads).toEqual([0, 1])
   expect((await inbox.get(first, 1))?.status).toBe('ready')
+})
+
+it('reads snapshots only for projections and preceding heads when claiming statuses', async () => {
+  const { inbox, statements } = await recorded(() => 1_000_000)
+  for (const [index, extra] of [{}, { projection: true }, { precedingHead: 'older' }].entries()) {
+    const number = index + 1
+    await inbox.seed(first, pr(number))
+    await inbox.setMeta(`status-outbox:v1:${first}#${number}`, {
+      repository: first, number, version: '1', contentKey: 'saved', head: 'head', generation: 1,
+      text: 'waiting', attempts: 1, nextAt: 0, ...extra,
+      activity: { runId: 'saved', status: 'waiting', updatedAt: 'now', links: [], tasks: [], summary: 'waiting' },
+    })
+    statements.length = 0
+    expect((await inbox.claimStatusDeliveries()).map(item => item.number)).toEqual([number])
+    const reads = statements.filter(([sql]) => sql.includes('FROM vitehub_agent_state_babysitter_pull_requests'))
+    expect(reads).toHaveLength(index === 0 ? 0 : 1)
+  }
+  await inbox.close()
 })
 
 it('bounds status claims and metadata updates by scope and key', async () => {

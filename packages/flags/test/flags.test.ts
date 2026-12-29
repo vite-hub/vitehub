@@ -68,9 +68,9 @@ async function postgresStore(): Promise<FlagsStore> {
 }
 
 function counted(store: FlagsStore): FlagsStore & { reads: number } {
-  const wrapped = { ...store, reads: 0, read: async (userId: string | null) => {
+  const wrapped = { ...store, reads: 0, read: async (userId: string | null, name?: string) => {
     wrapped.reads++
-    return await store.read(userId)
+    return await store.read(userId, name)
   } }
   return wrapped
 }
@@ -89,6 +89,23 @@ describe.each([["SQLite", sqliteStore], ["D1", d1Store], ["Postgres", postgresSt
       await expect(set.run({ flag: "mode", value }, {} as never)).resolves.toMatchObject({ rule: { value } })
       await expect(set.run({ flag: "enabled", value }, {} as never)).resolves.toMatchObject({ rule: { value: value === "true" } })
     }
+  })
+
+  it("reads only the requested rule and user choice for an explanation", async () => {
+    const store = await install()
+    await store.setRule("internalTool", { value: true })
+    await store.setChoice("betaSearch", ada.id, true)
+    await store.setChoice("newEditor", ada.id, true)
+    await store.setChoice("newEditor", grace.id, false)
+    const read = vi.spyOn(store, "read")
+
+    expect((await explainFlag("newEditor", ada))[1]).toMatchObject({ source: "choice", value: true })
+    expect(read).toHaveBeenCalledExactlyOnceWith(ada.id, "newEditor")
+    expect(await read.mock.results[0]!.value).toEqual({ rules: new Map(), choices: new Map([["newEditor", true]]) })
+
+    await store.setRule("newEditor", { value: false })
+    expect((await explainFlag("newEditor", ada))[1]).toMatchObject({ source: "everyone", value: false })
+    expect(await store.read(null, "newEditor")).toEqual({ rules: new Map([["newEditor", { value: false }]]), choices: new Map() })
   })
 
   it("says in flags.explain when the role of the user was not given", async () => {

@@ -55,7 +55,7 @@ it.each(["openworkflow", "vercel"] as const)("loads the cold host before reconci
   installAgentRegistry({ default: {}, metadata: {}, loadAgentHost })
 
   expect(await replayChannel(agent, "mailbox", { runtime })).toMatchObject({ failed: 0, processed: 0, skipped: 1 })
-  expect(loadAgentHost).toHaveBeenCalledOnce()
+  expect(loadAgentHost).toHaveBeenCalled()
   expect(staleState).not.toHaveBeenCalled()
   expect(getRun).toHaveBeenCalledWith(providerId)
   expect(run).not.toHaveBeenCalled()

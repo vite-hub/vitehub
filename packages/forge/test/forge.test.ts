@@ -360,6 +360,60 @@ describe("internal Forge client", () => {
     await expect(pending).rejects.toThrow("cancelled")
   })
 
+  it("shares cold repository lookups across clients and retries after a shared failure", async () => {
+    let calls = 0
+    const input = {
+      appId: 12,
+      privateKey: privateKeys("pkcs8"),
+      fetch: async () => ++calls === 1 ? Response.json({ message: "missing" }, { status: 404 }) : Response.json({ id: 42 }),
+    }
+    const first = githubAppCredentials(input)
+    const second = githubAppCredentials(input)
+    const lookup = () => Promise.allSettled([first.installation("acme/app"), second.installation("ACME/APP")])
+    expect(await lookup()).toMatchObject(Array.from({ length: 2 }, () => ({ status: "rejected", reason: { code: "FORGE_R0001" } })))
+    expect(calls).toBe(1)
+    expect(await lookup()).toEqual(Array.from({ length: 2 }, () => ({ status: "fulfilled", value: 42 })))
+    expect(calls).toBe(2)
+  })
+
+  it("lets a refresh replace a pending lookup even when the older request finishes last", async () => {
+    let finish!: (response: Response) => void
+    const slow = new Promise<Response>((resolve) => { finish = resolve })
+    let markStarted!: () => void
+    const started = new Promise<void>((resolve) => { markStarted = resolve })
+    let calls = 0
+    const credentials = githubAppCredentials({
+      appId: 12,
+      privateKey: privateKeys("pkcs8"),
+      fetch: async () => {
+        if (++calls > 1) return Response.json({ id: 43 })
+        markStarted()
+        return slow
+      },
+    })
+    const older = credentials.installation("acme/app")
+    await started
+    await expect(credentials.installation("acme/app", { refresh: true })).resolves.toBe(43)
+    finish(Response.json({ id: 42 }))
+    await expect(older).resolves.toBe(42)
+    await expect(credentials.installation("acme/app")).resolves.toBe(43)
+    expect(calls).toBe(2)
+  })
+
+  it("keeps cancellable requests and Cloudflare Worker requests independent", async () => {
+    let calls = 0
+    const credentials = githubAppCredentials({
+      appId: 12,
+      privateKey: privateKeys("pkcs8"),
+      fetch: async () => Response.json({ id: ++calls }),
+    })
+    await Promise.all([credentials.installation("acme/app"), credentials.installation("acme/app", new AbortController().signal)])
+    expect(calls).toBe(2)
+    vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" })
+    await Promise.all([credentials.installation("acme/web"), credentials.installation("acme/web")])
+    expect(calls).toBe(4)
+  })
+
   it("caches repo installation lookups with TTL, evicts on refresh and 401/403/404, and keeps 200 installation tokens in LRU", async () => {
     const now = Date.now()
     const clock = vi.spyOn(Date, "now").mockReturnValue(now)

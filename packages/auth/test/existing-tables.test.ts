@@ -163,6 +163,7 @@ describe("authDatabase() on a Database with Better Auth tables", () => {
     expect(snapshot?.tables.user?.columns.role).toMatchObject({ notNull: true })
     expect(sql).not.toContain("ALTER TABLE `user` ADD `role`")
     expect(sql).toContain("ALTER TABLE `user` ADD `language` text;")
+    expect(sql).toContain("ALTER TABLE `oauth_client` ADD `sector_identifier` text;")
     expect(sql).toContain("CREATE TABLE `rate_limit`")
     expect(sql).toContain("CREATE INDEX `member_userId_idx_full_full` ON `member` (`user_id`)")
     expect(sql).toContain("CREATE INDEX `session_active_organization_idx` ON `session` (`active_organization_id`) WHERE active_organization_id IS NOT NULL;")

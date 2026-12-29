@@ -1,11 +1,11 @@
 import { resolveAccessRoutePath } from "./application-path.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
-import { cachedMethods, createCachingRouteRuleFinder, type RouteRuleEntry, type RouteRules } from "./route-rule-cache.ts"
+import { cachedMethods, createCachingRouteRuleFinder, hasCachingRouteRules, type RouteRuleEntry, type RouteRules } from "./route-rule-cache.ts"
 
 import type { ResolvedAuthAccessRoute } from "./types.ts"
 
-function accessRoutePattern(route: string, baseURL: string): string {
-  const { path, recursive } = resolveAccessRoutePath(route, baseURL)
+function accessRoutePattern(route: string, baseURL: string, authRoute = false): string {
+  const { path, recursive } = resolveAccessRoutePath(route, baseURL, authRoute)
   const literal = path.replace(/[\\:(){}*?+]/g, "\\$&")
   return recursive ? `${literal}/**` : literal
 }
@@ -15,12 +15,14 @@ function accessRoutePattern(route: string, baseURL: string): string {
  * response of one visitor and serve it to others. `createCachingRouteRuleFinder` holds the rules of the check. A rule
  * whose paths are all in one route of `publicRoutes` passes, because the middleware guards none of them.
  */
-export async function assertNoCachedAccessRoutes(routes: readonly ResolvedAuthAccessRoute[], routeRules: RouteRules, baseURL = "/", publicRoutes: readonly string[] = []): Promise<void> {
+export async function assertNoCachedAccessRoutes(routes: readonly ResolvedAuthAccessRoute[], routeRules: RouteRules, baseURL = "/", publicRoutes: readonly string[] = [], registersAuthRoute = false): Promise<void> {
   const guards = routes.filter(route => !route.method || cachedMethods.includes(route.method.toUpperCase()))
   if (!guards.length || !Object.keys(routeRules).length) return
   const base = baseURL.replace(/\/$/, "")
-  const [findCachingRule, { compareRoutes }] = await Promise.all([createCachingRouteRuleFinder(routeRules, path => `${base}${path}`), import("rou3")])
-  const exceptions = publicRoutes.map(route => accessRoutePattern(route, baseURL))
+  const findCachingRule = await createCachingRouteRuleFinder(routeRules, path => `${base}${path}`)
+  if (!hasCachingRouteRules(findCachingRule)) return
+  const { compareRoutes } = await import("rou3")
+  const exceptions = publicRoutes.map((route, index) => accessRoutePattern(route, baseURL, index === 0 && registersAuthRoute))
   const isPublic = (entry: RouteRuleEntry) => exceptions.some(pattern => ["equal", "superset"].includes(compareRoutes(pattern, entry.pattern)))
 
   for (const guard of guards) {

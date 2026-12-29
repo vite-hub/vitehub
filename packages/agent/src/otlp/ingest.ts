@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import type { TraceEvent } from "@vite-hub/runtime"
 
 import { AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE } from "../invocations.ts"
@@ -86,11 +87,7 @@ export async function ingestOtlpTraces(
     spans.set(span.spanId, span)
     traces.set(span.traceId, spans)
   }
-  const runIds: string[] = []
-  let acceptedSpans = 0
-  let addedRuns = 0
-  let addedSpans = 0
-  for (const [traceId, spanMap] of traces) {
+  const ingested = await mapWithLimit([...traces.entries()], 8, async ([traceId, spanMap]) => {
     const spans = [...spanMap.values()]
     const runId = `otlp_${traceId}`
     const root = spans.find(span => !span.parentSpanId && otlpSpanKind(span) === "agent")
@@ -114,20 +111,34 @@ export async function ingestOtlpTraces(
       updatedAt,
     }
     const creation = await store.create(record)
-    if (creation.created) addedRuns += 1
     const existing = new Set(creation.record.observations.map(item => item.attributes?.[AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE]))
     const observations = spans
       .flatMap(span => spanObservations(span, runId, options.content))
       .sort((left, right) => left.timestamp < right.timestamp ? -1 : left.timestamp > right.timestamp ? 1 : 0)
     const batched = await store.update(runId, { appendObservations: observations, otlpAgentName: agentName, otlpHarness: harness, timestamp: updatedAt })
     const batchedIds = new Set(batched?.observations.map(item => item.attributes?.[AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE]))
+    let traceAddedSpans = 0
     for (const appendObservation of observations) {
       const identity = appendObservation.attributes[AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE]
       const updated = batchedIds.has(identity) || await store.update(runId, { appendObservation, otlpAgentName: agentName, otlpHarness: harness, timestamp: appendObservation.timestamp })
-      if (updated && !existing.has(identity) && identity.endsWith(":finish")) addedSpans += 1
+      if (updated && !existing.has(identity) && identity.endsWith(":finish")) traceAddedSpans += 1
     }
-    runIds.push(runId)
-    acceptedSpans += spans.length
+    return {
+      acceptedSpans: spans.length,
+      addedRuns: creation.created ? 1 : 0,
+      addedSpans: traceAddedSpans,
+      runId,
+    }
+  })
+  const runIds: string[] = []
+  let acceptedSpans = 0
+  let addedRuns = 0
+  let addedSpans = 0
+  for (const item of ingested) {
+    runIds.push(item.runId)
+    acceptedSpans += item.acceptedSpans
+    addedRuns += item.addedRuns
+    addedSpans += item.addedSpans
   }
   return { acceptedSpans, addedRuns, addedSpans, ok: true, rejectedSpans: parsed.rejectedSpans, runIds }
 }

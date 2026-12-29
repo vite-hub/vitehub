@@ -50,11 +50,25 @@ export async function setAgentCapabilityInspection(
     inspections.set(id, snapshot)
     const current = configurationByContext.get(context)
     if (!current) return
-    const next = withCapabilityInspections(context, current.source)
-    const fingerprinted = await withConfigurationFingerprint(next)
-    configurationByContext.set(context, { value: redactTelemetryConfiguration(fingerprinted), source: next })
+    const nextSource = withSingleCapabilityInspection(current.source, id, snapshot)
+    const nextValue = withSingleCapabilityInspection(current.value, id, snapshot)
+    configurationByContext.set(context, { value: nextValue, source: nextSource })
     await context.get(agentInvocationConfigurationUpdatedContextKey)?.()
   })
+}
+
+function withSingleCapabilityInspection(
+  configuration: AgentTelemetryConfiguration,
+  id: string,
+  snapshot: AgentCapabilityInspection,
+): AgentTelemetryConfiguration {
+  if (!configuration.capabilities?.some(capability => capability.id === id)) return configuration
+  return {
+    ...configuration,
+    capabilities: configuration.capabilities.map(capability => (
+      capability.id === id ? { ...capability, inspection: snapshot } : capability
+    )),
+  }
 }
 
 function withCapabilityInspections(context: AgentInvocationContextStore, configuration: AgentTelemetryConfiguration): AgentTelemetryConfiguration {
@@ -286,36 +300,83 @@ export async function updateAgentTelemetryConfiguration(
   },
 ): Promise<void> {
   await enqueueConfigurationUpdate(context, async () => {
-  const current = configurationByContext.get(context)
-  if (!current) return
-  const { driver, ...valuePatch } = patch
-  const source = current.source
-  if (valuePatch.tools) {
-    const owners = new Map(source.tools?.map(tool => [tool.name, tool.capabilityId]))
-    valuePatch.tools = valuePatch.tools.map(tool => {
-      const capabilityId = tool.capabilityId ?? owners.get(tool.name)
-      return capabilityId ? { ...tool, capabilityId } : tool
-    })
-  }
-  const next = {
-    ...source,
-    ...valuePatch,
-    ...(driver
-      ? {
-          driver: {
-            ...source.driver,
-            ...driver,
-            kind: driver.kind ?? source.driver.kind,
+    const current = configurationByContext.get(context)
+    if (!current) return
+    const { driver, ...valuePatch } = patch
+    const source = current.source
+    if (valuePatch.tools) {
+      const owners = new Map(source.tools?.map(tool => [tool.name, tool.capabilityId]))
+      valuePatch.tools = valuePatch.tools.map(tool => {
+        const capabilityId = tool.capabilityId ?? owners.get(tool.name)
+        return capabilityId ? { ...tool, capabilityId } : tool
+      })
+    }
+    const hasPatch = Boolean(driver)
+      || "instructions" in valuePatch
+      || "tools" in valuePatch
+      || "workspace" in valuePatch
+    if (!hasPatch) {
+      await context.get(agentInvocationConfigurationUpdatedContextKey)?.()
+      return
+    }
+    const next = {
+      ...source,
+      ...valuePatch,
+      ...(driver
+        ? {
+            driver: {
+              ...source.driver,
+              ...driver,
+              kind: driver.kind ?? source.driver.kind,
+              ...(driver.model
+                ? { model: { ...source.driver.model, ...driver.model } }
+                : {}),
+            },
+          }
+        : {}),
+    }
+    const fingerprint = await agentTelemetryConfigurationFingerprint(next)
+    const redactedPatch: Partial<AgentTelemetryConfiguration> = {}
+    if ("instructions" in valuePatch) {
+      // SAFETY: Redaction preserves the instructions structure; credential text is replaced in place.
+      redactedPatch.instructions = redactConfigurationValue(valuePatch.instructions, undefined, "instructions", false) as AgentTelemetryConfiguration["instructions"]
+    }
+    if ("tools" in valuePatch) {
+      // SAFETY: Redaction preserves the tools array structure; secret primitive values become redaction markers.
+      redactedPatch.tools = redactConfigurationValue(valuePatch.tools, undefined, "tools", false) as AgentTelemetryConfiguration["tools"]
+    }
+    if ("workspace" in valuePatch) {
+      // SAFETY: Redaction preserves the workspace structure; credential text is replaced in place.
+      redactedPatch.workspace = redactConfigurationValue(valuePatch.workspace, undefined, "workspace", false) as AgentTelemetryConfiguration["workspace"]
+    }
+    const redactedDriver = driver
+      ? (() => {
+          // SAFETY: Redaction preserves the driver patch shape while masking secret fields.
+          const redactedPatchDriver = redactConfigurationValue(driver, undefined, "driver", false) as Partial<AgentTelemetryConfiguration["driver"]>
+          return {
+            ...current.value.driver,
+            ...redactedPatchDriver,
+            kind: redactedPatchDriver.kind ?? current.value.driver.kind,
             ...(driver.model
-              ? { model: { ...source.driver.model, ...driver.model } }
+              ? {
+                  model: {
+                    ...current.value.driver.model,
+                    // SAFETY: Redaction preserves the driver model patch shape while masking secret fields.
+                    ...(redactConfigurationValue(driver.model, undefined, "model", false) as NonNullable<AgentTelemetryConfiguration["driver"]["model"]>),
+                  },
+                }
               : {}),
-          },
-        }
-      : {}),
-  }
-  const fingerprinted = await withConfigurationFingerprint(next)
-  configurationByContext.set(context, { value: redactTelemetryConfiguration(fingerprinted), source: next })
-  await context.get(agentInvocationConfigurationUpdatedContextKey)?.()
+          }
+        })()
+      : undefined
+    const nextValue: AgentTelemetryConfiguration = {
+      ...current.value,
+      ...redactedPatch,
+      ...(redactedDriver ? { driver: redactedDriver } : {}),
+      fingerprint,
+    }
+    configurationByContext.set(context, { value: nextValue, source: next })
+    await context.get(agentInvocationConfigurationUpdatedContextKey)?.()
   })
 }
 

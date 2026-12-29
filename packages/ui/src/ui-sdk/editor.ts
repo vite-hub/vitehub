@@ -81,14 +81,14 @@ export const EditorToolbar = defineComponent({
     const icons = useViteHubUIIcons();
     const defaultPluginKey = new PluginKey("bubbleMenu");
     const bubbleVisible = ref(false);
+    const openMenus = ref<Record<string, boolean>>({});
     const resolvedPluginKey = () => props.pluginKey ?? defaultPluginKey;
 
     const isActive = (item: EditorToolbarItem | EditorToolbarMenuEntry): boolean => isItemActive(handlers.value, props.editor, item);
     const isDisabled = (item: EditorToolbarItem | EditorToolbarMenuEntry): boolean => isItemDisabled(handlers.value, props.editor, item);
     const onClick = (event: MouseEvent | Event, item: EditorToolbarItem | EditorToolbarMenuEntry): void => runItem(handlers.value, props.editor, item, event);
 
-    const content = (item: EditorToolbarItem, toggle = false) => {
-      const { icon, label, trailingIcon } = itemContent(handlers.value, props.editor, item);
+    const renderContent = (icon: string | undefined, label: string | undefined, trailingIcon: string | undefined, toggle = false) => {
       const glyph = icon ? h(ViteHubIcon, { name: icon }) : null;
       return [
         toggle && glyph ? h(ToggleButtonIcon, () => glyph) : glyph,
@@ -96,12 +96,37 @@ export const EditorToolbar = defineComponent({
         trailingIcon ? h(ViteHubIcon, { "data-slot": "editor-toolbar-trailing-icon", name: trailingIcon }) : null,
       ];
     };
+    const content = (item: EditorToolbarItem, toggle = false) => {
+      const { icon, label, trailingIcon } = item.items?.length ? itemContent(handlers.value, props.editor, item) : item;
+      return renderContent(icon, label, trailingIcon, toggle);
+    };
+    const dropdownState = (item: EditorToolbarItem, groups: EditorToolbarMenuEntry[][]) => {
+      let activeChild: EditorToolbarMenuEntry | undefined;
+      if (props.editor.isEditable) {
+        outer: for (let g = 0; g < groups.length; g++) {
+          const group = groups[g]!;
+          for (let i = 0; i < group.length; i++) {
+            const entry = group[i]!;
+            if (isActive(entry)) {
+              activeChild = entry;
+              break outer;
+            }
+          }
+        }
+      }
+      return {
+        active: activeChild !== undefined,
+        icon: activeChild?.kind ? (activeChild.icon ?? item.icon) : item.icon,
+        label: activeChild?.kind && item.label !== undefined && activeChild.label ? activeChild.label : item.label,
+        trailingIcon: item.trailingIcon,
+      };
+    };
     const named = (item: EditorToolbarItem) => ({ "aria-label": itemName(item) });
 
-    const withTooltip = (item: EditorToolbarItem, control: (trigger: Record<string, unknown>) => VNode): VNode => {
+    const withTooltip = (item: EditorToolbarItem, disabled: boolean, control: (trigger: Record<string, unknown>) => VNode): VNode => {
       if (!item.tooltip?.text) return control({});
       const shortcut = shortcutOf(item.tooltip.kbds);
-      return h(Tip, { disabled: isDisabled(item), shortcut, type: "description" }, () => [
+      return h(Tip, { disabled, shortcut, type: "description" }, () => [
         h(TipTrigger, null, { render: ({ props: trigger }: { props: Record<string, unknown> }) => control(trigger) }),
         h(TipContent, { sideOffset: 6 }, () => [item.tooltip?.text, shortcut ? h(TipShortcut) : null]),
       ]);
@@ -124,39 +149,49 @@ export const EditorToolbar = defineComponent({
       ]);
     };
 
-    const control = (item: EditorToolbarItem, index: number): VNode | VNode[] | undefined => {
+    const control = (item: EditorToolbarItem, index: number, groupIndex: number): VNode | VNode[] | undefined => {
       const slot = slots[item.slot ?? "item"];
       if (slot) return slot({ index, isActive, isDisabled, item, onClick });
       const data = { "data-size": props.size, key: index };
+      const disabled = isDisabled(item);
       if (item.items?.length) {
         const groups = groupsOf(item.items);
-        return h(DropdownMenu, { key: index }, () => [
-          withTooltip(item, trigger => h(BarButton, { ...data, disabled: isDisabled(item) }, {
-            render: ({ props: button }: { props: Record<string, unknown> }) => h(DropdownTrigger, { ...trigger, ...button, ...named(item), "data-active": isActive(item) ? "" : undefined, "data-slot": "toggle" }, () => content(item)),
+        const menuKey = `${groupIndex}:${index}`;
+        const { active, icon, label, trailingIcon } = dropdownState(item, groups);
+        return h(DropdownMenu, {
+          key: index,
+          onOpenChange: (open: boolean) => { openMenus.value[menuKey] = open; },
+        }, () => [
+          withTooltip(item, disabled, trigger => h(BarButton, { ...data, disabled }, {
+            render: ({ props: button }: { props: Record<string, unknown> }) => h(DropdownTrigger, { ...trigger, ...button, ...named(item), "data-active": active ? "" : undefined, "data-slot": "toggle" }, () => renderContent(icon, label, trailingIcon)),
           })),
-          h(DropdownContent, { align: item.content?.align ?? "start", class: item.ui?.content, side: item.content?.side, sideOffset: item.content?.sideOffset ?? 8 }, () => groups.flatMap((group, groupIndex) => [
-            groupIndex ? h(MenuSeparator, { key: `separator-${groupIndex}` }) : null,
-            h(MenuGroup, { key: `group-${groupIndex}` }, () => group.map(menuEntry)),
-          ])),
+          h(DropdownContent, { align: item.content?.align ?? "start", class: item.ui?.content, side: item.content?.side, sideOffset: item.content?.sideOffset ?? 8 }, () => (
+            openMenus.value[menuKey]
+              ? groups.flatMap((group, gIndex) => [
+                  gIndex ? h(MenuSeparator, { key: `separator-${gIndex}` }) : null,
+                  h(MenuGroup, { key: `group-${gIndex}` }, () => group.map(menuEntry)),
+                ])
+              : []
+          )),
         ]);
       }
       if (item.kind) {
-        return withTooltip(item, trigger => h(ToggleButton, {
+        return withTooltip(item, disabled, trigger => h(ToggleButton, {
           ...trigger,
           ...data,
           ...named(item),
-          disabled: isDisabled(item),
+          disabled,
           pressed: isActive(item),
           onPressedChange: (_pressed: boolean, details: { event?: Event }) => onClick(details.event ?? new Event("click"), item),
         }, () => content(item, true)));
       }
-      return withTooltip(item, trigger => h(BarButton, {
+      return withTooltip(item, disabled, trigger => h(BarButton, {
         ...trigger,
         ...data,
         ...named(item),
         "data-active": isActive(item) ? "" : undefined,
         "data-slot": "toggle",
-        disabled: isDisabled(item),
+        disabled,
         onClick: (event: MouseEvent) => onClick(event, item),
       }, () => content(item)));
     };
@@ -169,7 +204,7 @@ export const EditorToolbar = defineComponent({
         class: ["vh-editor-toolbar", props.ui.base, baseClass],
         "data-layout": props.layout,
       }, () => groups.flatMap((group, groupIndex) => [
-        h(BarGroup, { class: props.ui.group, key: `group-${groupIndex}` }, () => group.map(control)),
+        h(BarGroup, { class: props.ui.group, key: `group-${groupIndex}` }, () => group.map((item, index) => control(item, index, groupIndex))),
         groupIndex < groups.length - 1 ? h(BarSeparator, { class: props.ui.separator, key: `separator-${groupIndex}` }) : null,
       ]));
     };

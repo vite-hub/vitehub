@@ -13,6 +13,13 @@ icon: i-lucide-columns-2
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="editor-preview"}
+::
+
+### Vue package
+
 Install the Tiptap packages as [Markdown Editor](/docs/ui/markdown-editor) shows. The component has its own entry, so pages without it never load Tiptap.
 
 ```ts

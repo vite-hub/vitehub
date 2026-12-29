@@ -36,7 +36,13 @@ export function createInvocationObservationStream(options: {
     if (typeof rawContent === "string") {
       let content = rawContent
       const precedingText = precedingMessageText.get(key) ?? ""
-      if (!final && credentialTextMayContinue(content, precedingText)) {
+      const sequence = !final && /\b(?:proxy-)?authorization["']?\s*:[\t ]*[\r\n]\s*-(?:[\t ]+[^:\r\n]*)?$/i.exec(content)
+      if (sequence && sequence[0].length < maxPendingCredentialCharacters) {
+        if (content.length < maxPendingCredentialCharacters) return
+        retainedContent = sequence[0]
+        content = content.slice(0, sequence.index)
+      }
+      else if (!final && credentialTextMayContinue(content, precedingText)) {
         if (!interveningEvent && content.length < maxPendingCredentialCharacters) return
         const quote = pendingCredentialQuote(content, precedingText)
         const scheme = pendingCredentialScheme(content, precedingText)

@@ -110,6 +110,48 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     expect(await actions.collections(anonymous)).toEqual([])
   })
 
+  it("checks three permissions at a time per list without blocking another user", async () => {
+    let active = 0
+    let peak = 0
+    let writerResumed = false
+    const { actions } = await setup(undefined, undefined, async (context) => {
+      if (active === 6) throw new Error("Too many policy calls")
+      peak = Math.max(peak, ++active)
+      if (context.user?.id === writer.user.id) {
+        await new Promise<void>(resolve => setImmediate(resolve))
+        writerResumed = true
+      }
+      else await Promise.resolve()
+      active--
+      if (context.user?.id === reader.user.id && context.collection === "notes") return false
+      return roles(context)
+    })
+    const pending = actions.collections(writer)
+    const visible = await actions.collections(reader)
+    expect(peak).toBe(6)
+    expect(active).toBe(3)
+    expect(writerResumed).toBe(false)
+    expect(visible.map(entry => [entry.name, entry.access.write])).toEqual([["posts", false]])
+    expect((await pending).map(entry => entry.name)).toEqual(["posts", "notes"])
+  })
+
+  it("drains slow policy calls after a failure before an immediate retry", async () => {
+    let active = 0
+    let offline = true
+    const { actions } = await setup(undefined, undefined, async (context) => {
+      if (context.collection === "posts" && context.action === "read-draft" && offline) throw new Error("Policy offline")
+      if (active === 3) throw new Error("Too many policy calls")
+      active++
+      if (context.collection === "posts") await new Promise<void>(resolve => setImmediate(resolve))
+      active--
+      return context.collection === "posts"
+    })
+    await expect(actions.collections(reader)).rejects.toThrow("Policy offline")
+    expect(active).toBe(0)
+    offline = false
+    expect((await actions.collections(reader)).map(collection => collection.name)).toEqual(["posts"])
+  })
+
   it("returns the default sort of a collection", async () => {
     const sorted = defineContent({
       workspace: await historyWorkspace(),
@@ -781,6 +823,46 @@ describe("Content Console tenants", { timeout: 30_000 }, () => {
     cleanup.push(() => content.dispose())
     return { actions: createContentConsoleActions({ default: content }), content }
   }
+
+  it("limits tenant authorization to three checks and drains them before retry", async () => {
+    let active = 0
+    let peak = 0
+    let offline = true
+    const content = defineContent({
+      workspace: await historyWorkspace({ sessions: true }),
+      tenants: true,
+      collections: Object.fromEntries(["posts", "notes", "pages", "news"].map(name =>
+        [name, documents({ path: `${name}/*.md`, fields: { title: z.string() } })])),
+      async authorize({ collection }) {
+        peak = Math.max(peak, ++active)
+        try {
+          if (offline && collection === "posts") throw new Error("Policy offline")
+          await new Promise<void>(resolve => setImmediate(resolve))
+          return true
+        }
+        finally {
+          active--
+        }
+      },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const actions = createContentConsoleActions({ default: content })
+    await expect(actions.collections(editorOf("a"))).rejects.toThrow("Policy offline")
+    expect(active).toBe(0)
+    offline = false
+    expect(await actions.collections(editorOf("a"))).toHaveLength(4)
+    expect(peak).toBe(3)
+
+    await content.tenant("a").collection("posts").save("one", { data: { title: "One" } })
+    await content.tenant("b").collection("posts").save("one", { data: { title: "One" } })
+    offline = true
+    await expect(actions.tenants?.(reader)).rejects.toThrow("Policy offline")
+    expect(active).toBe(0)
+    offline = false
+    expect([...await actions.tenants?.(reader) ?? []].sort()).toEqual(["a", "b"])
+    expect(peak).toBe(3)
+  })
 
   it("lists the tenants that the user may read", async () => {
     const { actions, content } = await tenanted()

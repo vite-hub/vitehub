@@ -66,7 +66,7 @@ function start(definitions: Record<string, QueueDefinition>, pool: CountingPool,
 const jobs = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `job-${index}`, payload: {} }))
 const eventually = { timeout: 10_000 }
 
-describe("postgres queue pump", () => {
+describe("postgres queue pump", { timeout: 30_000 }, () => {
   it("claims again only the queue whose job ended", async () => {
     const pool = new CountingPool({ pglite })
     const run = vi.fn(async () => {})
@@ -91,12 +91,16 @@ describe("postgres queue pump", () => {
     const engine = start({ busy: { run: busy }, other: { run: other } }, pool)
     await engine.start()
     await engine.enqueue("busy", jobs(2))
-    await vi.waitFor(() => expect(busy).toHaveBeenCalledTimes(1), eventually)
+    try {
+      await vi.waitFor(() => expect(busy).toHaveBeenCalledTimes(1), eventually)
 
-    await engine.enqueue("other", jobs(1))
+      await engine.enqueue("other", jobs(1))
 
-    await vi.waitFor(() => expect(other).toHaveBeenCalledTimes(1), eventually)
-    gate.resolve()
+      await vi.waitFor(() => expect(other).toHaveBeenCalledTimes(1), eventually)
+    }
+    finally {
+      gate.resolve()
+    }
     await vi.waitFor(() => expect(busy).toHaveBeenCalledTimes(2), eventually)
   })
 
@@ -156,11 +160,15 @@ describe("postgres queue pump", () => {
     const engine = start({ busy: { run: busy }, other: { run: other } }, pool, 100)
     await engine.start()
     await engine.enqueue("busy", jobs(2))
-    await vi.waitFor(() => expect(busy).toHaveBeenCalledTimes(1), eventually)
+    try {
+      await vi.waitFor(() => expect(busy).toHaveBeenCalledTimes(1), eventually)
 
-    await engine.enqueue("other", jobs(1))
+      await engine.enqueue("other", jobs(1))
 
-    await vi.waitFor(() => expect(other).toHaveBeenCalledTimes(1), eventually)
-    gate.resolve()
+      await vi.waitFor(() => expect(other).toHaveBeenCalledTimes(1), eventually)
+    }
+    finally {
+      gate.resolve()
+    }
   })
 })

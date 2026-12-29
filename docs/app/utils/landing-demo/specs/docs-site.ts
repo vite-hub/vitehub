@@ -54,7 +54,7 @@ const spec: CodeResultSpec = {
       "req": "GET /raw/docs/guide/install.md",
       "status": "200",
       "tone": "ok",
-      "body": "title: Install Lumen\nInstall the binary globally:"
+      "body": "# Install Lumen\nInstall the binary globally:"
     },
     {
       "id": "llms",

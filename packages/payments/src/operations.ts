@@ -24,15 +24,16 @@ function definePaymentsOperation<Input, Output>(definition: Omit<OperationInit<I
   return defineOperation({ ...definition, section: "payments", user: false })
 }
 
-function money(amount: number | null, row: Payment): string {
-  return amount === null ? "-" : formatAmount(amount, row.currency, row.provider)
+function money(amount: number | null, row: Payment, formats?: Map<string, Intl.NumberFormat>): string {
+  return amount === null ? "-" : formatAmount(amount, row.currency, row.provider, formats)
 }
 
 function formatList(rows: Payment[]): string {
   if (!rows.length) return "No payments.\n"
+  const formats = new Map<string, Intl.NumberFormat>()
   return `${table([
     ["ORDER", "STATUS", "AMOUNT", "PAID", "UPDATED AT"],
-    ...rows.map(row => [row.order, row.status, money(row.amount, row), money(row.paidAmount, row), new Date(row.updatedAt).toISOString()]),
+    ...rows.map(row => [row.order, row.status, money(row.amount, row, formats), money(row.paidAmount, row, formats), new Date(row.updatedAt).toISOString()]),
   ])}\n`
 }
 

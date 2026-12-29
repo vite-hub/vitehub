@@ -47,11 +47,18 @@ function isWorkbenchLayout(value: unknown): value is StoredWorkbenchLayout {
     && (!("windows" in value) || isWindows(value.windows));
 }
 
+const layoutCache = new Map<string, { raw: string | null; layout: StoredWorkbenchLayout }>();
+
 export function readWorkbenchLayout(key: string | undefined): StoredWorkbenchLayout {
   if (!key || typeof localStorage === "undefined") return {};
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(key) ?? "{}");
-    return isWorkbenchLayout(value) ? value : {};
+    const raw = localStorage.getItem(key);
+    const cached = layoutCache.get(key);
+    if (cached && cached.raw === raw) return cached.layout;
+    const value: unknown = JSON.parse(raw ?? "{}");
+    const layout = isWorkbenchLayout(value) ? value : {};
+    layoutCache.set(key, { raw, layout });
+    return layout;
   }
   catch {
     return {};
@@ -61,7 +68,13 @@ export function readWorkbenchLayout(key: string | undefined): StoredWorkbenchLay
 export function writeWorkbenchLayout(key: string | undefined, layout: StoredWorkbenchLayout): void {
   if (!key || typeof localStorage === "undefined") return;
   try {
-    localStorage.setItem(key, JSON.stringify({ ...readWorkbenchLayout(key), ...layout }));
+    const base = readWorkbenchLayout(key);
+    const cached = layoutCache.get(key);
+    const merged = { ...base, ...layout };
+    const raw = JSON.stringify(merged);
+    if (cached && cached.raw === raw) return;
+    localStorage.setItem(key, raw);
+    layoutCache.set(key, { raw, layout: merged });
   }
   catch {
     // Storage may be disabled or full; keep the layout for this session.

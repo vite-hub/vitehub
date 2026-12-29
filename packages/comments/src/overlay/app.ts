@@ -1,19 +1,19 @@
 import { viteHubPageToolsQuery } from "@vite-hub/internal/runtime/page-tools-shared"
 import { commentIconPath, CommentLayer, CommentPanel, CommentSelectionBar, CommentTrigger } from "@vite-hub/ui/comments"
 import { useComments } from "@vite-hub/ui/headless"
-import { createMotionList, installMotion, rollNumber } from "@vite-hub/ui/motion"
+import { createMotionList, installMotion } from "@vite-hub/ui/motion"
 import { ViteHubButton } from "@vite-hub/ui/standalone/parts"
 import standaloneCss from "@vite-hub/ui/standalone/styles.css?inline"
 import uiCss from "@vite-hub/ui/styles/comments.css?inline"
 import { computed, createApp, defineComponent, h, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, shallowRef, Teleport, toRaw, watch } from "vue"
 
 import { createAnchor, fieldAttribute, fieldElementOf, selectorOf } from "../anchor.ts"
-import { anchorRange, createCommentsClient } from "../client.ts"
+import { createRangeResolver } from "../client-anchor.ts"
+import { createCommentsClient } from "../client.ts"
 import { commentsApiCan } from "../api-can.ts"
 import { commentsAgentPrompt } from "../agent-prompt.ts"
 import { commentNoticeRoom, commentRoom, commentsApiRoute, commentsNoticeDefinition, commentsRealtimeDefinition, commentsRoute, normalizeCommentPage } from "../page.ts"
 import { readCommentsGuest, saveCommentsGuest } from "../guest.ts"
-import { commentPersonName } from "../thread-text.ts"
 import { api, createOverlayTransport, onOverlayBackendChange, overlayOutboxNamespace } from "./api.ts"
 import { captureContext } from "./context.ts"
 import { createInlineEdit } from "./edit.ts"
@@ -29,7 +29,6 @@ import type { CommentCan, CommentVisibility } from "@vite-hub/ui/headless"
 import type { MotionList } from "@vite-hub/ui/motion"
 import type { App, VNode } from "vue"
 import type { CommentsClientFiles } from "../client.ts"
-import type { CommentsAgentPromptInput, CommentsAgentPromptThread } from "../agent-prompt.ts"
 import type { CommentAnchor, CommentContext, CommentCreateInput, CommentEvent, CommentStatus, CommentSubject, CommentThread, CommentUser } from "../types.ts"
 import type { CommentsApiError, CommentsSession, PageThreads } from "./api.ts"
 import type { MarkerBox, MarkerColor, MarkerSession, MarkerTip } from "./marker.ts"
@@ -148,17 +147,6 @@ function others(people: readonly RealtimePerson[], me: string | undefined): { pe
   return [...byId.values()]
 }
 
-const OpenCount = defineComponent({
-  props: { value: { required: true, type: Number } },
-  setup(props) {
-    const element = ref<HTMLElement>()
-    const first = String(props.value)
-    onMounted(() => element.value && rollNumber(element.value, props.value))
-    watch(() => props.value, value => element.value && rollNumber(element.value, value), { flush: "post" })
-    return () => h("span", { class: "count", ref: element }, first)
-  },
-})
-
 function initials(name: string): string {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]!.toUpperCase()).join("") || "?"
 }
@@ -229,6 +217,7 @@ function tipOfKey(event: KeyboardEvent): MarkerTip | undefined {
 
 const undoIcon = pathIcon("M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11")
 const editIcon = pathIcon(editPath)
+const eyeIcon = pathIcon("M2 12Q12 -2 22 12Q12 26 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0")
 const eyeOffIcon = pathIcon(eyeOffPath)
 
 const visibilityKey = "vitehub-comments-visibility"
@@ -359,7 +348,6 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
   const showPresence = appTools && session?.presence !== false
   const me = computed<CommentUser | undefined>(() => account() ?? (guest.value ? { id: `guest:${guest.value.id}`, name: guest.value.name, guest: true } : undefined))
   const pageCan = shallowRef(session?.can)
-  const pageAgent = shallowRef(session?.agent)
   const canComment = computed(() => Boolean(pageCan.value?.comment))
   const canAttach = computed(() => canComment.value && session?.attachments !== false)
   const needsName = computed(() => canComment.value && !me.value)
@@ -426,23 +414,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     roomRefresh = setTimeout(refresh, 100)
   }
   const stopBackendChanges = onOverlayBackendChange(refreshFromRoom)
-  const fileUrls = (key: string) => {
-    const url = transport.attachmentUrl(key)
-    return url ? [new URL(url, location.href).href] : []
-  }
-  const promptThread = (thread: CommentThread): CommentsAgentPromptThread => ({
-    id: thread.id,
-    anchor: thread.anchor,
-    messages: thread.messages.map(message => ({ author: commentPersonName(message.author, message.actor), body: message.body })),
-    ...(thread.revision === undefined ? {} : { revision: thread.revision }),
-    files: thread.messages.flatMap(message => message.attachments.flatMap(fileUrls)),
-  })
-  const promptInput = (threads: readonly CommentThread[]): CommentsAgentPromptInput => ({
-    url: new URL(page.value, location.origin).href,
-    threads: threads.map(promptThread),
-    ...(pageAgent.value ? { agent: pageAgent.value } : {}),
-  })
-  const writePrompt = (threads: readonly CommentThread[]) => navigator.clipboard?.writeText(commentsAgentPrompt(promptInput(threads))).then(() => true, () => false)
+  const writePrompt = (threads: readonly CommentThread[]) => navigator.clipboard?.writeText(commentsAgentPrompt({ url: new URL(page.value, location.origin).href, threads })).then(() => true, () => false)
   async function copyThreadPrompt(thread: CommentThread) {
     const copied = await writePrompt([thread])
     showToast(copied ? { text: "Prompt copied. Paste it in your agent.", kind: "info" } : { text: "Could not copy the prompt. Allow clipboard access and try again.", kind: "error" })
@@ -793,15 +765,15 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     if (!highlights) return
     const groups = { open: [] as Range[], resolved: [] as Range[], active: [] as Range[], draft: [] as Range[] }
     const active = new Set([state.openId.value, state.hoverId.value].filter(Boolean))
-    const threads = state.threads.value.filter(thread => state.isShown(thread.id))
-    for (const thread of threads) {
+    const rangeFor = createRangeResolver()
+    for (const thread of state.threads.value) {
       if (thread.anchor.kind !== "text" || !state.isShown(thread.id)) continue
-      const range = anchorRange(thread.anchor)
+      const range = rangeFor(thread.anchor)
       if (range) groups[active.has(thread.id) ? "active" : thread.status === "resolved" ? "resolved" : "open"].push(range)
     }
     const draft = state.draft.value?.anchor
     if (draft?.kind === "text") {
-      const range = anchorRange(toRaw(draft))
+      const range = rangeFor(toRaw(draft))
       if (range) groups.draft.push(range)
     }
     for (const [group, name] of Object.entries(highlightNames)) CSS.highlights.set(name, new Highlight(...groups[group as keyof typeof groups]))
@@ -1010,17 +982,25 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
 
   function commentTrigger() {
     const active = commentOn.value
-    return h(CommentTrigger, {
-      active,
-      count: state.counts.value.open,
-      "aria-keyshortcuts": canComment.value ? "C" : undefined,
-      "aria-expanded": canComment.value ? undefined : panelOpen.value,
-      "aria-description": active ? "Click anywhere on the page" : undefined,
-      "data-action": context?.actions ? `${context.tool.id}.comments` : undefined,
-      "data-motion-press": "",
-      title: commentTitle(),
-      onClick: toggleComments,
-    }, { count: ({ count }: { count: number }) => h(OpenCount, { value: count }) })
+    const hidden = visibility.value === "hidden"
+    const label = hidden ? "Show comments" : "Hide comments"
+    return [
+      active ? h("button", {
+        "aria-keyshortcuts": "Shift+C", "aria-label": label, class: "eye", "aria-pressed": hidden, onClick: toggleVisibility,
+        title: `${label} (Shift+C)`, type: "button",
+      }, hidden ? eyeOffIcon() : eyeIcon()) : null,
+      h(CommentTrigger, {
+        active,
+        count: state.counts.value.open,
+        "aria-keyshortcuts": canComment.value ? "C" : undefined,
+        "aria-expanded": canComment.value ? undefined : panelOpen.value,
+        "aria-description": active ? "Click anywhere on the page" : undefined,
+        "data-action": context?.actions ? `${context.tool.id}.comments` : undefined,
+        "data-motion-press": "",
+        title: commentTitle(),
+        onClick: toggleComments,
+      }, { count: () => h("span", { hidden: true }), ...(active ? { icon: () => h("span", { hidden: true }) } : {}) }),
+    ]
   }
 
   function toolbar(): VNode {
@@ -1039,9 +1019,6 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       appTools && mode.value === "edit"
         ? h("button", { "aria-keyshortcuts": "E", "aria-pressed": "true", "data-action": "stop-editing", onClick: () => setMode("view"), title: "Stop editing text (E)", type: "button" }, [editIcon(), "Editing text"])
         : null,
-      canComment.value && visibility.value === "hidden"
-        ? h("button", { "aria-keyshortcuts": "Shift+C", "aria-label": "Show comments", class: "eye", onClick: toggleVisibility, title: "Comments are hidden. Show comments (Shift+C)", type: "button" }, eyeOffIcon())
-        : null,
       canCopyPagePrompt.value
         ? h("button", {
             "data-action": "copy-page-prompt",
@@ -1059,7 +1036,6 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
 
   function collectActions(): ViteHubPageAction[] {
     if (!pageCan.value?.read || marking.value) return []
-    const open = state.counts.value.open
     const commenting = commentOn.value
     const hidden = visibility.value === "hidden"
     const editingText = mode.value === "edit"
@@ -1069,7 +1045,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     const comments: ViteHubPageAction = {
       id: "comments", label: "Comments", group: "Comments", bar: true, named: true,
       icon: { fill: commentIconPath(commenting) }, keys: canComment.value ? "C" : undefined,
-      pressed: canComment.value ? commenting : panelOpen.value, count: open,
+      pressed: canComment.value ? commenting : panelOpen.value,
       slot: commentSlot, title: commentTitle(), press: toggleComments,
     }
     return [
@@ -1077,7 +1053,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       canCopyPagePrompt.value ? { id: "prompt", label: pageCopied.value ? "Copied" : "Copy prompt", icon: pageCopied.value ? checkPath : copyPath, group: "Comments", named: true, title: copyPromptTitle, press: () => void copyPagePrompt() } : undefined,
       appTools && markerAvailable && canAttach.value ? { id: "highlight", label: "Highlight", icon: highlightPath, keys: "B", press: () => setMode("mark") } : undefined,
       appTools && session?.content && canComment.value ? { id: "edit", label: "Edit text", icon: editPath, keys: "E", named: true, pressed: editingText, title: editingText ? "Stop editing text (E)" : "Edit text (E)", press: () => setMode(editingText ? "view" : "edit") } : undefined,
-      canComment.value && (hasComments || hidden) ? { id: "visibility", label: "Hide comments", icon: eyeOffPath, keys: "⇧C", pressed: hidden, title: hidden ? "Comments are hidden. Show comments (Shift+C)" : "Hide comments (Shift+C)", press: toggleVisibility } : undefined,
+      canComment.value && (hasComments || hidden) ? { id: "visibility", label: hidden ? "Show comments" : "Hide comments", icon: eyeOffPath, keys: "Shift+C", title: hidden ? "Comments are hidden. Show comments (Shift+C)" : "Hide comments (Shift+C)", press: toggleVisibility } : undefined,
       canComment.value && hasComments ? { id: "all-comments", label: "All comments", icon: listPath, press: showPanel } : undefined,
       signOutUrl && github ? { id: "sign-out", label: `Sign out @${github.login}`, icon: signOutPath, press: () => void signOut(signOutUrl) } : undefined,
     ].filter(action => action !== undefined)
@@ -1174,7 +1150,6 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       }
       clearRetry()
       pageCan.value = answer.can
-      pageAgent.value = answer.agent
       revision = answer.revision
       const mapped = answer.subject ?? { kind: "page", id: next }
       if (mapped.kind !== subject.value.kind || mapped.id !== subject.value.id) subject.value = mapped

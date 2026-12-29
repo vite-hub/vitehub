@@ -10,6 +10,7 @@ import type { ConnectionApiSelection, ConnectionDefinition, ConnectionInstancesD
 const connectionValue = v.union([v.string(), v.function()])
 const accessRuleSchema = v.union([v.literal("mcp"), v.pipe(v.unknown(), v.check(value => !Array.isArray(value)), v.object({
   read: v.optional(v.boolean()),
+  mcpTools: v.optional(v.record(v.string(), v.union([v.literal("allow"), v.strictObject({ approve: v.pipe(v.string(), v.minLength(1)) })]))),
   write: v.optional(v.union([v.boolean(), v.literal("approve"), v.array(v.string())])),
   approve: v.optional(v.boolean()),
 }))])
@@ -18,7 +19,7 @@ const apiCatalogsSchema = v.record(v.string(), v.object({
   methods: v.record(v.string(), v.tuple([v.string(), v.string(), v.union([v.boolean(), v.literal("binary")])])),
   highRisk: v.optional(v.array(v.string())),
 }))
-const mcpSchema = v.optional(v.pipe(v.string(), v.check(isSafeEndpoint)))
+const optionalEndpoint = v.optional(v.pipe(v.string(), v.check(isSafeEndpoint)))
 const durationSchema = (option: string, zero = false) => v.custom<Duration>(value => {
   // SAFETY: parseDuration checks the input's type and syntax before using it as a duration.
   return parseDuration(value as Duration, `requests.${option}`) > 0 || zero
@@ -48,13 +49,14 @@ const oauthDefinitionSchema = v.looseObject({
     v.looseObject({
       id: v.string(),
       authorizationEndpoint: v.optional(v.string()),
+      issuer: optionalEndpoint,
       tokenEndpoint: v.optional(v.string()),
       clientId: v.optional(connectionValue),
       clientName: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(160))),
       clientSecret: v.optional(connectionValue),
       account: v.optional(v.function()),
       apis: v.optional(apiCatalogsSchema),
-      mcp: mcpSchema,
+      mcp: optionalEndpoint,
       requests: requestsSchema,
     }),
     v.check(provider => !Object.hasOwn(provider, "kind")),
@@ -74,7 +76,7 @@ const apiKeyDefinitionSchema = v.looseObject({
       scheme: v.optional(v.string()),
       origins: v.array(v.string()),
       apis: apiCatalogsSchema,
-      mcp: mcpSchema,
+      mcp: optionalEndpoint,
       requests: requestsSchema,
       fallback: v.optional(v.function()),
       verify: v.optional(v.function()),
@@ -126,7 +128,7 @@ const definitionSchema = v.pipe(
     access: v.record(v.string(), v.strictObject({ read: v.optional(v.boolean()) })),
     docs: v.optional(v.string()),
   })]),
-  v.check(definition => ("mcp" in definition.provider && definition.provider.mcp !== undefined) || !Object.values(definition.access ?? {}).includes("mcp")),
+  v.check(definition => ("mcp" in definition.provider && definition.provider.mcp !== undefined) || !Object.values(definition.access ?? {}).some(rule => rule === "mcp" || "mcpTools" in rule)),
 )
 const instancesSchema = v.strictObject({
   instances: v.pipe(v.array(v.pipe(v.string(), v.regex(/^[\w.-]{1,128}$/))), v.check(instances => new Set(instances).size === instances.length)),

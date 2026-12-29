@@ -841,7 +841,7 @@ watch(editor, (instance) => {
   [data-slot="tooltip-content"]:not(.ui-sdk *) > [data-slot="tooltip-shortcut"] {
     align-items: center;
     background: var(--ui-bg);
-    border-radius: calc(var(--ui-radius) * 0.5);
+    border-radius: var(--ui-radius);
     box-shadow: inset 0 0 0 1px var(--ui-border-accented);
     color: var(--ui-text);
     display: none;

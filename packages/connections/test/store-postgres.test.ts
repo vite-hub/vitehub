@@ -5,7 +5,7 @@ import { drizzle as drizzleNative } from "drizzle-orm/postgres"
 import { createPool } from "drizzle-orm/postgres/client/node"
 import { drizzle } from "drizzle-orm/postgres-js"
 import postgres from "postgres"
-import { afterAll, beforeEach, describe, expect, it, onTestFinished } from "vitest"
+import { afterAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createDatabaseConnectionStore } from "../src/store.ts"
 import { defineDatabase } from "../../database/src/definition.ts"
@@ -34,6 +34,8 @@ describe.skipIf(!url)("Connection store on Postgres", { timeout: 60_000 }, () =>
   const create = (activityRetention?: Parameters<typeof createDatabaseConnectionStore>[0]["activityRetention"]) => createDatabaseConnectionStore({ activityRetention, db: db!, encryptionKeys })
 
   it("reads native Postgres integers through a cached store across requests", async () => {
+    vi.stubGlobal("WebSocketPair", class {})
+    onTestFinished(() => { vi.unstubAllGlobals() })
     const pools: ReturnType<typeof createPool>[] = []
     onTestFinished(async () => { await Promise.all(pools.map(pool => pool.end())) })
     const binding = "HYPERDRIVE"
@@ -129,6 +131,17 @@ describe.skipIf(!url)("Connection store on Postgres", { timeout: 60_000 }, () =>
     const page = await store.approvals.list({})
     expect(page.approvals).toHaveLength(100)
     expect(page.nextCursor).toBe("id-1")
+  })
+
+  it("limits the requests of one actor that wait for approval", async () => {
+    const store = create()
+    await store.approvals.create(approval("first"))
+    await db!.execute(sql`INSERT INTO vitehub_connection_approvals (id, name, actor, action, input, status, created_at) SELECT 'waiting-' || n, name, actor, action, input, status, created_at FROM vitehub_connection_approvals, generate_series(2, 500) AS n`)
+    await expect(store.approvals.create(approval("over"))).rejects.toMatchObject({ code: "CONNECTIONS_DENIED" })
+    await store.approvals.create(approval("other", "calendar"))
+    expect(await store.approvals.pendingCounts(["mail", "calendar"])).toEqual({ calendar: 1, mail: 500 })
+    await store.approvals.transition("first", "pending", "denied")
+    await store.approvals.create(approval("next"))
   })
 
   it("prunes activity by age and count and keeps other namespaces", async () => {

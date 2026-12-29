@@ -122,11 +122,17 @@ export async function loadOperationContributions(contributions: readonly Collect
 
 async function importOperationModules(modules: readonly string[], resolution: OperationModuleResolution | undefined): Promise<Map<string, PromiseSettledResult<unknown>>> {
   const source = resolution ? modules.filter(module => /\.(?:cts|mts|ts|tsx)$/.test(module)) : []
-  const loaded = new Map<string, PromiseSettledResult<unknown>>()
-  for (const module of modules.filter(module => !source.includes(module))) {
-    const [result] = await Promise.allSettled([import(/* @vite-ignore */ isAbsolute(module) ? pathToFileURL(module).href : module)])
-    loaded.set(module, result!)
-  }
+  const sourceSet = new Set(source)
+  const directModules = modules.filter(module => !sourceSet.has(module))
+  const results = await Promise.all(directModules.map(async (module): Promise<readonly [string, PromiseSettledResult<unknown>]> => {
+    try {
+      return [module, { status: "fulfilled", value: await import(/* @vite-ignore */ isAbsolute(module) ? pathToFileURL(module).href : module) }]
+    }
+    catch (reason) {
+      return [module, { reason, status: "rejected" }]
+    }
+  }))
+  const loaded = new Map<string, PromiseSettledResult<unknown>>(results)
   if (!resolution) return loaded
   const retried = [...source, ...modules.filter(module => loaded.get(module)?.status === "rejected" && !module.endsWith(".cjs"))]
   if (retried.length) for (const [module, result] of await importWithVite(retried, resolution)) loaded.set(module, result)

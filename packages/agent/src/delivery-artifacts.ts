@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import type { Attachment } from "chat"
 import type {
@@ -25,6 +26,8 @@ export type AgentDeliveryArtifactPublisher =
   (input: AgentDeliveryArtifactPublishInput) => MaybePromise<AgentDeliveryArtifactPublishResult>
 
 export interface PublishWorkspaceArtifactsOptions {
+  /** Maximum artifacts published at once. Defaults to 6. Pass 1 when sequential publishing is required. */
+  concurrency?: number
   prefix?: string
   publish: AgentDeliveryArtifactPublisher
 }
@@ -136,19 +139,20 @@ export async function publishWorkspaceArtifacts<TRuntimeConfig extends AgentRunt
   options: PublishWorkspaceArtifactsOptions,
 ): Promise<PublishedAgentDeliveryArtifact[]> {
   if (!context.workspace) throw agentDiagnostics.AGENT_R0400({ message: "[vitehub] publishWorkspaceArtifacts() requires an Agent delivery context with a Workspace." })
-
-  const published: PublishedAgentDeliveryArtifact[] = []
-  for (const artifact of artifacts) {
+  const workspace = context.workspace
+  const limit = options.concurrency ?? 6
+  const concurrency = Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 6
+  return await mapWithLimit(artifacts, concurrency, async (artifact) => {
     const path = normalizeDeliveryArtifactPath(artifact.path)
-    const stat = await context.workspace.fs.stat(path).catch(() => undefined)
+    const stat = await workspace.fs.stat(path).catch(() => undefined)
     const mediaType = artifact.mediaType || (stat?.type === "file" ? stat.mediaType : undefined)
-    const content = await context.workspace.fs.readFile(path, { encoding: "binary" })
+    const content = await workspace.fs.readFile(path, { encoding: "binary" })
     const normalized = {
       ...artifact,
       path,
       ...(mediaType ? { mediaType } : {}),
     }
-    published.push({
+    return {
       ...normalized,
       ...await options.publish({
         artifact: normalized,
@@ -156,9 +160,8 @@ export async function publishWorkspaceArtifacts<TRuntimeConfig extends AgentRunt
         ...(mediaType ? { mediaType } : {}),
         pathname: joinDeliveryArtifactPath(options.prefix, path),
       }),
-    })
-  }
-  return published
+    }
+  })
 }
 
 function deliveryArtifactAttachmentType(artifact: PublishedAgentDeliveryArtifact): Attachment["type"] {

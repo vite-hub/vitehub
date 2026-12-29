@@ -1,5 +1,5 @@
 import { FileTree as PierreTreeModel, type FileTreeOptions as PierreFileTreeOptions } from "@pierre/trees";
-import { createLatestFunctions, sameContent, sameShallow } from "./shallow.ts";
+import { createLatestFunctions, sameContent } from "./shallow.ts";
 
 export type FileTreeModel = PierreTreeModel;
 
@@ -22,6 +22,10 @@ export function createFileTree(options: FileTreeOptions): FileTreeModel {
   return new PierreTreeModel(options);
 }
 
+export function samePaths(paths: readonly string[], previous: readonly string[]) {
+  return paths.length === previous.length && paths.every((path, index) => path === previous[index]);
+}
+
 /** Calls `onChange` with the selected paths each time they change. Returns the function that stops it. */
 export function watchFileTreeSelection(
   model: FileTreeModel,
@@ -30,8 +34,7 @@ export function watchFileTreeSelection(
   let selected: readonly string[] = model.getSelectedPaths();
   return model.subscribe(() => {
     const next = model.getSelectedPaths();
-    if (next.length === selected.length && next.every((path, index) => path === selected[index]))
-      return;
+    if (samePaths(next, selected)) return;
     selected = next;
     onChange(next);
   });
@@ -164,6 +167,7 @@ export function createPierreFileTree(
     },
     model: current,
     render(host, input) {
+      let pathsChanged = previous && !samePaths(input.paths, previous.paths);
       if (
         host &&
         lastRender &&
@@ -171,7 +175,7 @@ export function createPierreFileTree(
         host === lastRender.host &&
         input.model === lastRender.model &&
         input.options === lastRender.options &&
-        sameShallow(previous.paths, input.paths) &&
+        !pathsChanged &&
         input.selectedPath === lastRender.selectedPath &&
         input.label === lastRender.label &&
         input.searchLabel === lastRender.searchLabel
@@ -184,6 +188,7 @@ export function createPierreFileTree(
         if (mountedModel === ownedModel) releaseMountedModel();
         else ownedModel?.cleanUp();
         previous = { options, paths: [...input.paths] };
+        pathsChanged = false;
         sort = input.options?.sort;
         ownedModel = createOwnedModel(input);
       }
@@ -192,7 +197,7 @@ export function createPierreFileTree(
       const sorted = input.model || input.options?.sort === sort;
       sort = input.options?.sort;
       if (!sorted && state) sortAgain(model, state.paths, input.paths);
-      if (state && !sameShallow(state.paths, input.paths)) {
+      if (pathsChanged && state) {
         if (sorted) model.resetPaths(input.paths);
         state.paths = [...input.paths];
         if (synced?.model === model && input.selectedPath !== undefined) synced.path = undefined;

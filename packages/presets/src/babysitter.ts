@@ -66,8 +66,11 @@ export interface BabysitterPlacementLease {
 
 /** Chooses a host for each pass before the Babysitter installs dependencies on this one. */
 export interface BabysitterPlacement {
-  /** Throw `BabysitterPlacementCapacityError` when no host can take the pass now; the PR waits and is claimed again. */
-  place(pullRequest: { repository: string; number: number; localPaused?: boolean }): BabysitterPlacementLease | Promise<BabysitterPlacementLease>;
+  /**
+   * Throw `BabysitterPlacementCapacityError` when no host can take the pass now; the PR waits and is claimed again.
+   * `warm` is true when `warmWorkspaces` kept a workspace for the current head, so a pass on this host starts without a clone or a cold install.
+   */
+  place(pullRequest: { repository: string; number: number; warm?: boolean; localPaused?: boolean }): BabysitterPlacementLease | Promise<BabysitterPlacementLease>;
   /** Passes currently placed on other hosts. They hold a concurrency slot but no local memory. */
   remoteActive?(): number;
   /**
@@ -181,7 +184,9 @@ export interface BabysitterOptions {
    * Each selected pass reviews the commit it leaves with a reviewer that follows
    * `codeReviewInstructions` (or `instructions`), fixes the valid P0 and P1 findings, and starts
    * another round for the new commits after a P0 or a large P1 fix, up to `maxRounds` per pass.
-   * Findings stay in the pass and its result, not on GitHub. `false` disables it. Defaults to `false`.
+   * Findings stay in the pass and its result, not on GitHub. With `merge: "direct"`, a selected PR
+   * merges only after a review of its current change that left no P0 or P1 open. `false` disables it.
+   * Defaults to `false`.
    */
   codeReview: false | BabysitterCodeReview;
   /**

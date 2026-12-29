@@ -32,16 +32,28 @@ export function matchLedger(rows: readonly LedgerRow[], migrations: readonly Led
   const backfill: LedgerMatch["backfill"] = []
   const unmatched: LedgerMatch["unmatched"] = []
   const ordered = [...migrations].sort((a, b) => a.when - b.when || a.tag.localeCompare(b.tag))
-  const byHash = new Map(ordered.map(migration => [migration.hash, migration]))
-  const tags = new Set(migrations.map(migration => migration.tag))
+  const byHash = new Map<string, LedgerMigration>()
+  const byWhen = new Map<number, LedgerMigration[]>()
+  const tags = new Set<string>()
+  for (const migration of ordered) {
+    byHash.set(migration.hash, migration)
+    tags.add(migration.tag)
+    const group = byWhen.get(migration.when)
+    if (group) group.push(migration)
+    else byWhen.set(migration.when, [migration])
+  }
   for (const row of rows) {
     if (row.name !== undefined) {
       if (row.name !== null && tags.has(row.name)) applied.add(row.name)
       continue
     }
     const second = row.createdAt === undefined ? undefined : Math.floor(row.createdAt / 1000) * 1000
-    const sameSecond = ordered.filter(migration => migration.when === second)
-    const match = sameSecond.length === 1 ? sameSecond[0] : sameSecond.length > 1 ? sameSecond.find(migration => migration.hash === row.hash) : byHash.get(row.hash)
+    const sameSecond = second === undefined ? undefined : byWhen.get(second)
+    const match = sameSecond?.length === 1
+      ? sameSecond[0]
+      : sameSecond && sameSecond.length > 1
+        ? sameSecond.find(migration => migration.hash === row.hash)
+        : byHash.get(row.hash)
     if (!match) {
       unmatched.push(row.id)
       continue
@@ -49,7 +61,7 @@ export function matchLedger(rows: readonly LedgerRow[], migrations: readonly Led
     applied.add(match.tag)
     const predicate = row.id
       ? { column: "id" as const, value: row.id }
-      : sameSecond.length === 1
+      : sameSecond?.length === 1
         ? { column: "created_at" as const, value: row.createdAt! }
         : { column: "hash" as const, value: row.hash }
     backfill.push({ ...predicate, name: match.tag, row })
@@ -59,8 +71,28 @@ export function matchLedger(rows: readonly LedgerRow[], migrations: readonly Led
 
 /** Reports updates that would invalidate per-row matches. D1 adoption does not run these updates. */
 export function ledgerUpgradeProblem({ backfill }: LedgerMatch): string | undefined {
+  if (backfill.length < 2) return undefined
+  const byId = new Map<number | string | null | undefined, string | null>()
+  const byCreatedAt = new Map<number | string | null | undefined, string | null>()
+  const byHash = new Map<number | string | null | undefined, string | null>()
+  const record = (map: Map<number | string | null | undefined, string | null>, key: number | string | null | undefined, name: string) => {
+    const existing = map.get(key)
+    if (existing === undefined) map.set(key, name)
+    else if (existing !== name) map.set(key, null)
+  }
+  for (const { name, row } of backfill) {
+    record(byId, row.id, name)
+    record(byCreatedAt, row.createdAt, name)
+    record(byHash, row.hash, name)
+  }
   for (const { column, name, value } of backfill) {
-    if (backfill.some(({ row, name: other }) => (column === "created_at" ? row.createdAt : row[column]) === value && other !== name)) {
+    if (typeof value === "number" && Number.isNaN(value)) continue
+    const existing = column === "id"
+      ? byId.get(value)
+      : column === "created_at"
+        ? byCreatedAt.get(value)
+        : byHash.get(value)
+    if (existing !== undefined && existing !== name) {
       return "The Drizzle Kit 0.x ledger has overlapping backfill predicates for different migration names. Verify and upgrade the ledger on a database copy before retrying; Drizzle Kit could replay applied migrations."
     }
   }
@@ -126,13 +158,18 @@ export interface NamedMigration {
   tag: string
 }
 
+const sqlSuffix = /\.sql$/
+const pgDialectSuffix = /\.postgresql$/
+const sqliteDialectSuffix = /\.sqlite$/
+const renumberedName = /^\d+_(.+?)(?:\.sql)?$/
+
 function nuxtHubMigrationName(file: string, dialect: "postgresql" | "sqlite"): string {
-  return file.replace(/\.sql$/, "").replace(dialect === "postgresql" ? /\.postgresql$/ : /\.sqlite$/, "")
+  return file.replace(sqlSuffix, "").replace(dialect === "postgresql" ? pgDialectSuffix : sqliteDialectSuffix, "")
 }
 
 function recordedNames({ name, tag }: NamedMigration): string[] {
-  const kept = /^\d{14}_(.+)$/.exec(tag)?.[1]
-  return [name, name.replace(/\.sql$/, ""), tag, ...(kept ? [`${kept}.sql`, kept] : [])]
+  const kept = folderTag.exec(tag)?.[1]
+  return [name, name.replace(sqlSuffix, ""), tag, ...(kept ? [`${kept}.sql`, kept] : [])]
 }
 
 export interface RecordedNamesMatch {
@@ -163,9 +200,20 @@ export function matchRecordedNames(names: Iterable<string>, migrations: readonly
  * folder sorts before applied ones. A runner that matches exact names would apply it again.
  */
 export function findRenumbered(unmatched: readonly string[], migrations: readonly NamedMigration[], applied: ReadonlySet<string>): { moved: NamedMigration, name: string } | undefined {
+  if (!unmatched.length) return undefined
+  const bySuffix = new Map<string, NamedMigration>()
+  for (const migration of migrations) {
+    if (applied.has(migration.tag) || !migration.name.endsWith(".sql")) continue
+    const base = migration.name.slice(0, -4)
+    for (let pos = base.indexOf("_"); pos !== -1; pos = base.indexOf("_", pos + 1)) {
+      const suffix = base.slice(pos + 1)
+      if (suffix && !bySuffix.has(suffix)) bySuffix.set(suffix, migration)
+    }
+  }
+  if (!bySuffix.size) return undefined
   for (const name of unmatched) {
-    const suffix = /^\d+_(.+?)(?:\.sql)?$/.exec(name)?.[1]
-    const moved = suffix && migrations.find(migration => !applied.has(migration.tag) && migration.name.endsWith(`_${suffix}.sql`))
+    const suffix = renumberedName.exec(name)?.[1]
+    const moved = suffix ? bySuffix.get(suffix) : undefined
     if (moved) return { moved, name }
   }
   return undefined
@@ -177,13 +225,28 @@ export function findRenumbered(unmatched: readonly string[], migrations: readonl
  * it cannot match a later migration with the same SQL.
  */
 export function matchRenamedRows(rows: readonly LedgerRow[], migrations: readonly LedgerMigration[], applied: ReadonlySet<string>): Map<string, string> {
-  const tags = new Set(migrations.map(migration => migration.tag))
+  const tags = new Set<string>()
   const ordered = [...migrations].sort((a, b) => a.when - b.when || a.tag.localeCompare(b.tag))
+  const byHash = new Map<string, { cursor: number, items: LedgerMigration[] }>()
+  for (const migration of ordered) {
+    tags.add(migration.tag)
+    if (applied.has(migration.tag)) continue
+    const bucket = byHash.get(migration.hash)
+    if (bucket) bucket.items.push(migration)
+    else byHash.set(migration.hash, { cursor: 0, items: [migration] })
+  }
   const renamed = new Map<string, string>()
   for (const row of rows) {
     if (typeof row.name !== "string" || tags.has(row.name)) continue
-    const match = ordered.find(migration => migration.hash === row.hash && !applied.has(migration.tag) && !renamed.has(migration.tag))
-    if (match) renamed.set(match.tag, row.name)
+    const bucket = byHash.get(row.hash)
+    if (!bucket) continue
+    while (bucket.cursor < bucket.items.length) {
+      const match = bucket.items[bucket.cursor++]!
+      if (!renamed.has(match.tag)) {
+        renamed.set(match.tag, row.name)
+        break
+      }
+    }
   }
   return renamed
 }
@@ -207,6 +270,22 @@ export interface HubMigrationsMatch {
  * again.
  */
 export function matchHubMigrations(history: ReadonlyMap<string, readonly string[]>, files: readonly (NamedMigration & { database: string })[], applied: ReadonlySet<string>, dialect: "postgresql" | "sqlite", wranglerTable = false, identities?: ReadonlyMap<string, string>): HubMigrationsMatch | { problem: string } {
+  if (!history.size) return { adopted: [], unmatched: [] }
+  type MigrationFile = typeof files[number]
+  const byTag = new Map<string, MigrationFile[]>()
+  const byName = new Map<string, MigrationFile[]>()
+  const byStem = new Map<string, MigrationFile[]>()
+  function index(map: Map<string, MigrationFile[]>, key: string, file: MigrationFile) {
+    const group = map.get(key)
+    if (group) group.push(file)
+    else map.set(key, [file])
+  }
+  for (const file of files) {
+    index(byTag, file.tag, file)
+    index(byName, file.name, file)
+    const kept = folderTag.exec(file.tag)?.[1]
+    if (kept !== undefined) index(byStem, nuxtHubMigrationName(kept, dialect), file)
+  }
   const adopted = new Set<string>()
   const unmatched: string[] = []
   const listed = (name: string) => {
@@ -215,22 +294,17 @@ export function matchHubMigrations(history: ReadonlyMap<string, readonly string[
   }
   for (const [name, tag] of identities ?? []) {
     if (!history.has(name)) continue
-    const reused = wranglerTable && files.find(file => file.name === name && file.tag !== tag)
+    const reused = wranglerTable && byName.get(name)?.find(file => file.tag !== tag)
     if (reused) return { problem: `${listed(name)} for ${tag}, but Wrangler now uses that name for ${reused.tag}. Give ${reused.tag} a distinct name in d1-migrations.json before retrying.` }
-    if (!applied.has(tag) && files.some(file => file.tag === tag)) adopted.add(tag)
+    if (!applied.has(tag) && byTag.has(tag)) adopted.add(tag)
   }
   const known = new Set([...applied, ...adopted])
   for (const name of history.keys()) {
     if (identities?.has(name)) continue
     const stem = nuxtHubMigrationName(name, dialect)
-    const exact = files.filter(({ tag }) => tag === name.replace(/\.sql$/, ""))
-    const preserved = exact.length ? exact : files.filter(({ tag }) => {
-      const kept = folderTag.exec(tag)?.[1]
-      return kept !== undefined && nuxtHubMigrationName(kept, dialect) === stem
-    })
-    const nuxtHub = preserved.length ? preserved : files.filter(file => file.name === `${stem}.sql`)
-    const wrangler = wranglerTable && name.endsWith(".sql") ? files.filter(file => file.name === name) : []
-    const candidates = [...new Set([...nuxtHub, ...wrangler])]
+    const nuxtHub = byTag.get(name.replace(sqlSuffix, "")) ?? byStem.get(stem) ?? byName.get(`${stem}.sql`) ?? []
+    const wrangler = wranglerTable && name.endsWith(".sql") ? byName.get(name) ?? [] : []
+    const candidates = wrangler.length ? [...new Set([...nuxtHub, ...wrangler])] : nuxtHub
     if (!candidates.length) {
       unmatched.push(name)
       continue

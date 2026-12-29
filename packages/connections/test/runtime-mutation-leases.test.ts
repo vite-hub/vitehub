@@ -116,7 +116,6 @@ it.each(revokeAnswers)("after a revoke answered with $answer: $outcome", async (
   const test = await connectMail()
   const credential = await test.store.secrets.read("connection/mail")
   expect(credential).toBeDefined()
-  const state = await test.runtime.inspect("mail")
   const definition = mailConnection()
   const runtime = runtimeWith(test, {
     definition: { ...definition, provider: { ...definition.provider, revocationEndpoint: endpoint } },
@@ -130,8 +129,8 @@ it.each(revokeAnswers)("after a revoke answered with $answer: $outcome", async (
     const revoke = runtime.revoke({ actor: "user:owner", name: "mail" })
     if (testCase.answer === "a timeout") await expect(revoke).rejects.toBeDefined()
     else await expect(revoke).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED" })
-    expect(await test.store.secrets.read("connection/mail")).toEqual(credential)
-    expect(await runtime.inspect("mail")).toEqual(state)
+    expect(await test.store.secrets.read("connection/mail")).toMatchObject({ value: JSON.stringify({ revoked: true }) })
+    expect(await runtime.inspect("mail")).toMatchObject({ status: "revoked" })
   }
   if (outcome === "lease kept") {
     test.now.value += 60_001
@@ -175,12 +174,11 @@ it("retains the lease when callback exchange returns an unreadable issued grant"
   await expect(connectWith(test, runtime)).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
 })
 
-it("rejects unsupported provider revocation without discarding the connected grant", async () => {
+it("disconnects even when provider revocation is unsupported", async () => {
   const test = await connectMail(async () => ({ default: defineConnection({ provider: { ...testProvider(), revocationEndpoint: undefined }, scopes: ["mail.modify"] }) }))
-  const before = await test.store.secrets.read("connection/mail")
   await expect(test.runtime.revoke({ actor: "user:owner", name: "mail" })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_DEFINITION" })
-  expect(await test.store.secrets.read("connection/mail")).toEqual(before)
-  expect(await test.runtime.inspect("mail")).toMatchObject({ status: "connected", account: { id: "account-1" } })
+  expect(await test.store.secrets.read("connection/mail")).toMatchObject({ value: JSON.stringify({ revoked: true }) })
+  expect(await test.runtime.inspect("mail")).toMatchObject({ status: "revoked" })
   expect(test.provider.calls.filter(call => call.url === AUTH_REVOKE_URL)).toEqual([])
 })
 
@@ -284,12 +282,12 @@ it.each(["marker audit", "state write", "marker write", "response body"] as cons
   if (stage === "marker write") test.store.bridge.replace = async () => { throw new Error("Revoke marker unavailable") }
   await expect(runtime.revoke({ actor: "user:owner", name: "mail" })).rejects.toBeDefined()
   expect(test.provider.valid.has(ACCESS_TOKEN)).toBe(false)
-  expect(await runtime.inspect("mail")).toMatchObject({ status: stage === "marker write" || stage === "response body" ? "reauth_required" : "revoked" })
+  expect(await runtime.inspect("mail")).toMatchObject({ status: stage === "marker write" ? "reauth_required" : "revoked" })
   const current = await test.store.secrets.read("connection/mail")
-  if (stage === "marker write" || stage === "response body") expect(current).toEqual(original)
+  if (stage === "marker write") expect(current).toEqual(original)
   else expect(JSON.parse(current!.value)).toEqual({ revoked: true })
   const count = test.provider.calls.length
-  const code = stage === "marker write" || stage === "response body" ? "CONNECTIONS_NEEDS_RECONNECT" : "CONNECTIONS_NOT_CONNECTED"
+  const code = stage === "marker write" ? "CONNECTIONS_NEEDS_RECONNECT" : "CONNECTIONS_NOT_CONNECTED"
   await expect(runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })).rejects.toMatchObject({ code })
   expect(test.provider.calls).toHaveLength(count)
 })

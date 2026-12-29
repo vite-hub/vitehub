@@ -5,6 +5,7 @@
  * run on `content` as before: in the tenant of the request, or in the base content. Live rooms and draft previews follow
  * the host of the request, not the picked tenant, so a picked tenant has neither.
  */
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { createViteHubConsoleActionError } from "@vite-hub/internal/console"
 
 import { contentCollectionsRuntimeOf, registerContentCollectionsRuntime } from "../documents.ts"
@@ -15,7 +16,7 @@ import type { ContentDocumentsRuntime, ContentTenantRuntime } from "../index.ts"
 type TenantsRuntime = Pick<ContentDocumentsRuntime, "collections" | "tenant" | "tenants">
 
 async function readable(runtime: Pick<ContentTenantRuntime, "can" | "collections">, user: ViteHubConsoleDocumentActionContext["user"]): Promise<boolean> {
-  return (await Promise.all(runtime.collections().map(collection => runtime.can({ user, collection: collection.name, action: "read-draft" })))).includes(true)
+  return (await mapWithLimit(runtime.collections(), 3, collection => runtime.can({ user, collection: collection.name, action: "read-draft" }))).includes(true)
 }
 
 /**
@@ -63,8 +64,11 @@ export function contentConsoleTenantActions<TRuntime extends TenantsRuntime>(con
     async tenants(context) {
       if (!content.collections().length) return []
       const listed = await content.tenants.list()
-      const allowed = await Promise.all(listed.map(id => readable(content.tenant(id), context.user)))
-      return listed.filter((_id, index) => allowed[index])
+      const allowed: string[] = []
+      for (const id of listed) {
+        if (await readable(content.tenant(id), context.user)) allowed.push(id)
+      }
+      return allowed
     },
   }
 }

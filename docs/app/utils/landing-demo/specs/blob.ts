@@ -38,7 +38,7 @@ const spec: CodeResultSpec = {
       "req": "POST /api/avatars · ada.png, 84 KB",
       "status": "200",
       "tone": "ok",
-      "body": "[{ \"pathname\": \"avatars/ada-x7k2.png\" }]"
+      "body": "[{ \"pathname\": \"avatars/ada-3f9c1a7e.png\" }]"
     },
     {
       "id": "pdf",

@@ -88,13 +88,13 @@ describe("trace attribute projection", () => {
     expect(getter).not.toHaveBeenCalled()
   })
 
-  it("normalizes nested plain payloads without native brand-check throws and exports stateless normalizeTraceEvent", async () => {
+  it("normalizes nested plain objects and Dates without native brand-check throws and exports stateless normalizeTraceEvent", async () => {
     const mapEntries = vi.spyOn(Map.prototype, "entries")
     const setValues = vi.spyOn(Set.prototype, "values")
     const wasmModule = (globalThis as typeof globalThis & { WebAssembly: { Module: { exports: (module: object) => unknown } } }).WebAssembly.Module
     const wasmExports = vi.spyOn(wasmModule, "exports")
     try {
-      const payload = { nested: { items: [{ ok: true }], meta: Object.assign(Object.create(null), { id: "1" }) } }
+      const payload = { nested: { items: [{ ok: true, time: new Date(0) }], meta: Object.assign(Object.create(null), { id: "1" }) } }
       const entry = normalizeTraceEvent({
         activity: { owner: "agent", phase: "execution" },
         attributes: { "content.omitted": ["request", "vitehub.payload.value"], prompt: "secret", safe: true },
@@ -106,7 +106,7 @@ describe("trace attribute projection", () => {
       }, 7, "metadata")
 
       expect(entry.sequence).toBe(7)
-      expect(entry.payload).toEqual({ value: { nested: { items: [{ ok: true }], meta: { id: "1" } } }, visibility: "public" })
+      expect(entry.payload).toEqual({ value: { nested: { items: [{ ok: true, time: new Date(0) }], meta: { id: "1" } } }, visibility: "public" })
       expect(entry.attributes?.["content.omitted"]).toEqual(["request", "prompt"])
       expect(entry.attributes?.safe).toBe(true)
       expect(mapEntries).not.toHaveBeenCalled()

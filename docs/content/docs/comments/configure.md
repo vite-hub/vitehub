@@ -614,19 +614,19 @@ Comments is a ViteHub page tool, a tool that runs on your app's pages. The page 
 
 The cookie is only a hint. Every API request checks access again.
 
-The Comments toolbar is one segment of the ViteHub tools pill at the bottom of the page. The pill's **×** button, **Turn off ViteHub tools**, turns all page tools off: it sets `vitehub-tools=0` and removes the query and the pill.
+The Comments toolbar is one segment of the ViteHub tools pill at the bottom of the page. Choose **More** → **Turn off ViteHub tools** to turn all page tools off. This sets `vitehub-tools=0` and removes the query and the pill.
 
-**Comments** shows the number of open threads. For people who may comment, it turns comment mode on, and the button stays pressed while the mode is on. The cursor shows that a click starts a thread. A second click turns comment mode off. For people who may only read, **Comments** opens the list.
+Press **Comments** to start commenting. The eye beside the label hides or shows pins while you stay in comment mode. The cursor shows that a click starts a thread. A second click turns comment mode off. For people who may only read, **Comments** opens the list.
 
 The bar starts with **Comments**. Open **More** (⋯) at the end of the bar to find these actions:
 
-- **Copy prompt** copies a prompt for all open threads on this page. It appears when a thread is open. To keep it on the bar, choose **Customize pill…** and check **Copy prompt**.
+- **Copy prompt** copies a link to the open threads on this page. It appears when a thread is open. To keep it on the bar, choose **Customize pill…** and check **Copy prompt**.
 - **Highlight** draws on the page.
 - **Edit text** changes text when the app has Content.
 - **Hide comments** hides the pins, as <kbd>Shift</kbd> <kbd>C</kbd> does.
 - **All comments** opens the list of the page's threads.
 
-**Hide comments** and **All comments** show only when the page has a comment. An action that is on, such as **Edit text** or **Hide comments**, shows pressed in the bar until you turn it off. The same menu shows who is signed in, and it has **Open in the Console** and the sign-out.
+**Hide comments** and **All comments** show only when the page has a comment. An action that is on, such as **Edit text**, shows pressed in the bar until you turn it off. The same menu shows who is signed in, and it has **Open in the Console** and the sign-out.
 
 **Customize pill…** at the end of the menu lists every action of the pill in one list. A checked action shows in the bar, and an action that is not checked goes in the menu. Drag a row, or press <kbd>↑</kbd> or <kbd>↓</kbd> on its handle, to change the order. **Aa** shows the name of the action next to its icon. **Comments** and **Copy prompt** are one group: they move together, and each has its own checkbox. **Reset** goes back to the defaults. The browser keeps your choices in `localStorage`, under `vitehub-pill-layout`.
 
@@ -805,17 +805,9 @@ The Comments section of the [Console](/docs/console) lists the 500 threads with 
 
 ## Fix comments with an Agent
 
-Open a thread, choose **Copy prompt**, and paste the text into your coding agent. To copy all open threads on the page, choose **More** (⋯) → **Copy prompt** or use **Copy prompt** in **All comments**. For guests and apps with a custom `authorize` policy, the prompt includes the page URL, comments, replies, locations, versions and file links.
+**Copy prompt** copies only a URL. Choose it on a thread for a link such as `https://app.example.com/pricing?comment=4`. Choose it in **More** or **All comments** to include all open thread numbers on the page. The link leaves out messages, attachments and account details. Your agent needs access to read the comments.
 
-```txt [Prompt]
-Fix this comment on https://app.example.com/portal/pricing and summarize the changes.
-"The title wraps on a phone. Keep it on one line." — Max, on main > h1 (version 4)
-Files: https://app.example.com/_vitehub/comments/files/f_8k2
-```
-
-With the default Comments access policy, if your Console account can read threads through the [ViteHub MCP](/docs/console/mcp), the prompt gives the Console host, team, app and thread IDs. The Agent can check the app and team and call `comments.get` for current feedback. The prompt still includes available file links because `comments.get` returns attachment keys, not files. It asks the Agent to resolve each thread with a reply only if you have `comments.resolve` access.
-
-To build the same text, use `commentsAgentPrompt({ url, threads, agent })` from `@vite-hub/comments/client`. Pass the open threads you want to include. The optional `agent` comes from `/session` and contains `{ mcp, project, resolve }`. The client also exports this function as `commentsPagePrompt`.
+Use `commentsAgentPrompt({ url, threads })` from `@vite-hub/comments/client` to build the same link. Pass each thread’s number as `n`. The client also exports this function as `commentsPagePrompt`.
 
 To list threads through the MCP, call `comments.threads`. Its `page` filter takes a path such as `/pricing` or the full URL. When `authorize` hides threads, `hidden` gives the count.
 

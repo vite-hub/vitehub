@@ -92,14 +92,14 @@ async function listSessionFiles(
 ) {
   const excluded = normalizeExcludedSandboxPaths(options.exclude);
   if (isExcludedSandboxPath(path, excluded)) return [];
-  if (!options.recursive || !excluded.length || runtime.supportsListExclude) {
+  if (!options.recursive || !excluded.size || runtime.supportsListExclude) {
     const listed = await runtime.listFiles({
       abortSignal: options.signal,
-      ...(excluded.length ? { exclude: excluded } : {}),
+      ...(excluded.size ? { exclude: [...excluded] } : {}),
       path,
       recursive: options.recursive,
     });
-    return excluded.length
+    return excluded.size
       ? listed.filter((entry) => !isExcludedSandboxPath(entry.path, excluded))
       : listed;
   }

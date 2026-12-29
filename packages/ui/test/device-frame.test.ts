@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { type DefineComponent, h, nextTick } from "vue";
 import { DeviceFrame as DeviceFrameSFC, DeviceFrameToolbar, type DeviceFrameProps, type DeviceFrameSize } from "../src/index.ts";
 import { mountTest, stubAnimationFrames, stubResizeObserver, type ResizeObserverCallback } from "./support/dom.ts";
@@ -117,4 +117,36 @@ it("fits the page to the room once per frame, however often the room changes", a
   raf.tick();
   await nextTick();
   expect(page(wrapper).attributes("style")).toContain("scale(0.5)");
+});
+
+it("flushes pending rAF drag updates and persists once on lostpointercapture", async () => {
+  stubResizeObserver();
+  const raf = stubAnimationFrames();
+  const setItem = vi.spyOn(localStorage, "setItem");
+  const wrapper = mountTest(DeviceFrame, {
+    props: { defaultValue: { on: true }, storageKey: "test:drag-lost" },
+    slots: { default: () => h("iframe", { title: "Page" }) },
+  });
+  await nextTick();
+  const handle = wrapper.get('[data-slot="device-frame-handle"][data-edge="x"]').element as HTMLElement;
+  handle.setPointerCapture = () => {};
+  setItem.mockClear();
+
+  handle.dispatchEvent(new PointerEvent("pointerdown", { clientX: 200, clientY: 100, pointerId: 1, bubbles: true }));
+  handle.dispatchEvent(new PointerEvent("pointermove", { clientX: 225, clientY: 100, pointerId: 1, bubbles: true }));
+  handle.dispatchEvent(new PointerEvent("pointermove", { clientX: 250, clientY: 100, pointerId: 1, bubbles: true }));
+  await nextTick();
+  expect(setItem).not.toHaveBeenCalled();
+
+  raf.tick();
+  await nextTick();
+  expect(page(wrapper).attributes("style")).toContain("width: 493px");
+  expect(setItem).not.toHaveBeenCalled();
+
+  handle.dispatchEvent(new PointerEvent("pointermove", { clientX: 275, clientY: 100, pointerId: 1, bubbles: true }));
+  handle.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1, bubbles: true }));
+  await nextTick();
+  expect(page(wrapper).attributes("style")).toContain("width: 543px");
+  expect(setItem).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(localStorage.getItem("test:drag-lost")!)).toMatchObject({ width: 543, height: 852 });
 });

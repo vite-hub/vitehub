@@ -8,7 +8,9 @@ pnpm exec vp run console:dev
 
 Open <http://localhost:5173/_vitehub/>. Console components, `@vite-hub/ui`, and
 the browser modules of Auth, Content, and Realtime load directly from source, so
-the playground needs no build and UI edits use Vite hot module replacement.
+UI edits use Vite hot module replacement. The fixtures and the Vite config read
+the built packages, so `console:dev` builds them first. Vite+ replays the builds
+it already has.
 
 The `Review image attachments` session covers persisted input and output images with landscape and portrait fixtures. `mock-rpc.ts` connects the Console's RPC calls to the synthetic HTTP responses.
 
@@ -26,6 +28,7 @@ Console. `rpc.ts` connects the Console's SSE RPC transport to those local fixtur
 routes. It also serves a synthetic Connections management API
 with three OAuth Connections, one of them with setup docs, one API key Connection, their activity, and one pending approval. Usage filters and pagination use the real usage aggregation code.
 Blob, Databases, Email, Rate Limits, Sandboxes, Workspaces, Schedules, Workflows, and Queues answer from synthetic stores, records, and definitions in `mock-api.ts`, so every Console section renders without a provider. Comments answers the `comments.*` operations from three synthetic threads in `comments.ts`, in memory, as a signed-in Maxi who may write, so its rows open the thread panel with replies, resolve, and `@` mentions. A restart resets the threads. Start the playground with `VITEHUB_PLAYGROUND_ANALYTICS=on` to add Analytics to the sidebar. Analytics answers the `analytics.*` operations with the real operation code over 60 days of synthetic events in memory, from `analytics-fixture.ts`; start with `VITEHUB_PLAYGROUND_ANALYTICS=off` for the empty page. Site access answers the `/api/projects/<id>/site` requests of the hosted Console from `site-fixture.ts`: two member browsers, one guest, and one open invite, in memory. The `passkey` Database table has no rows, so it shows the empty table state. The Email outbox uses the real development outbox driver and Console reader. Cache answers the `cache.*` operations with the real operation code over an in-memory `cache` mount in `cache-fixture.ts`, with Nitro 3 keys of cached functions and handlers, one of them expired. Webhooks answers the `webhooks.*` operations from `webhooks-fixture.ts`: three webhooks (one without a secret, one without a URL), three pending debounce timers, and sent, dead, and cancelled deliveries, in memory.
+Start the playground with `VITEHUB_PLAYGROUND_APPS=on` to compile the apps in `console/` with the real Console app build. **Shop** has a logo and two pages, and **Customers** has one page and no logo.
 This playground does not change the Console routes generated for Vite
 or Nuxt applications.
 

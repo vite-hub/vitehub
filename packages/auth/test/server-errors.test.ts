@@ -257,6 +257,25 @@ describe("server authentication provider boundaries", () => {
     }))
   })
 
+  it("starts a provider only for the guard that reads the session", async () => {
+    const resolve = vi.fn(() => ({
+      plugins: [{ id: "request-plugin", init: () => undefined }],
+      secret: "abcdefghijklmnopqrstuvwxyz0123456789",
+    }))
+    const guarded = withAuth(protectedAction, defineAuth(resolve))
+    providerMocks.getSession.mockResolvedValueOnce({ session: { id: "session-1" }, user: { id: "user-1" } })
+      .mockResolvedValueOnce(null)
+
+    await expect(Promise.all([guarded(request), guarded(request)])).resolves.toEqual(["protected", "protected"])
+    expect(resolve).toHaveBeenCalledTimes(2)
+    expect(providerMocks.betterAuth).toHaveBeenCalledOnce()
+    expect(providerMocks.getSession).toHaveBeenCalledOnce()
+
+    await expect(guarded(new Request(request.url))).resolves.toMatchObject({ status: 401 })
+    expect(providerMocks.betterAuth).toHaveBeenCalledTimes(2)
+    expect(providerMocks.getSession).toHaveBeenCalledTimes(2)
+  })
+
   it("authorizes with the same configuration snapshot that authenticated the request", async () => {
     let allowAccess = false
     const resolve = vi.fn(() => {

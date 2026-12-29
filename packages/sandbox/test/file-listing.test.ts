@@ -7,13 +7,24 @@ import { describe, expect, it } from "vitest";
 
 import { writeFiles } from "./support/fs.ts";
 import { tempRoot } from "./support/temp-root.ts";
-import { listCommandFiles } from "../src/internal/file-listing.ts";
+import { isExcludedSandboxPath, listCommandFiles, normalizeExcludedSandboxPaths } from "../src/internal/file-listing.ts";
 
 const execFileAsync = promisify(execFile);
 
 function listingFailure(result: { stderr: string }) {
   return new Error(result.stderr);
 }
+
+it("matches normalized sandbox exclusions only at whole path boundaries", () => {
+  const excluded = normalizeExcludedSandboxPaths(["./pkg/../lib/", "../out", "/box/a", "."]);
+  for (const path of ["lib", "./lib/file", "../out/file", "/box/b/../a/file", "."])
+    expect(isExcludedSandboxPath(path, excluded)).toBe(true);
+  for (const path of ["library", "/lib/file", "../outside", "/box/ab", "./other"])
+    expect(isExcludedSandboxPath(path, excluded)).toBe(false);
+  const root = normalizeExcludedSandboxPaths(["/"]);
+  expect(isExcludedSandboxPath("relative", root)).toBe(true);
+  expect(isExcludedSandboxPath("/box", root)).toBe(true);
+});
 
 describe("command-backed Sandbox file listing", () => {
   it("owns recursive traversal, entry types, ordering, and literal paths", async () => {
@@ -38,6 +49,24 @@ describe("command-backed Sandbox file listing", () => {
     const recursive = await listCommandFiles(run, { path: directory, recursive: true }, listingFailure);
     expect(recursive).toContainEqual({ path: join(directory, "nested", "child"), size: 5, type: "file" });
     expect(recursive.map(entry => entry.path)).toEqual(recursive.map(entry => entry.path).toSorted((left, right) => left.localeCompare(right)));
+  });
+
+  it("omits unreachable find predicates without pruning similarly named siblings", async () => {
+    const root = await tempRoot("vitehub-listing-depth-");
+    await writeFiles(root, { "a/nested/hidden": "", "ab/hidden": "", "ab/visible": "", "z": "" });
+    const commands: string[] = [];
+    const run = async ({ command }: { command: string }) => {
+      commands.push(command);
+      const result = await execFileAsync("sh", ["-c", command], { cwd: root });
+      return { ...result, exitCode: 0 };
+    };
+    const options = { path: ".", exclude: ["a/nested/hidden", "ab/hidden", "./a/"] };
+    const shallow = await listCommandFiles(run, options, listingFailure);
+    expect(shallow.map(entry => entry.path)).toEqual(["./ab", "./z"]);
+    expect(commands[0]?.match(/-path /g)).toHaveLength(1);
+    const recursive = await listCommandFiles(run, { ...options, recursive: true }, listingFailure);
+    expect(recursive.map(entry => entry.path)).toEqual(["./ab", "./ab/visible", "./z"]);
+    expect(commands[1]?.match(/-path /g)).toHaveLength(2);
   });
 
   it("keeps transport failures and cancellation at the adapter seam", async () => {

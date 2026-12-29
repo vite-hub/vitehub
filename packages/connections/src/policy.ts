@@ -1,10 +1,14 @@
 import { envAccessActor, envAccessAgentParents } from "@vite-hub/env/internal/connections"
 
+import * as v from "valibot"
+
 import type { EnvActor } from "@vite-hub/env/bridge"
 
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 
+import { codeChallenge } from "./internal/oauth-crypto.ts"
 import { matchesPattern } from "./catalog.ts"
+import { TOOL_APPROVAL_TTL_MS } from "./types.ts"
 import type { ConnectionAccessPreset, ConnectionAccessRule, ConnectionDefinition, UseConnectionOptions } from "./types.ts"
 
 export type ConnectionDecision = "allow" | "approve" | "deny"
@@ -59,6 +63,70 @@ function accessRule(access: Readonly<Record<string, ConnectionAccessRule | Conne
   const candidates = actor.startsWith("agent:") ? [actor, ...inherited.filter(parent => parent.startsWith("agent:"))] : [actor]
   const match = candidates.find(candidate => Object.hasOwn(access, candidate))
   return match ? access[match] : undefined
+}
+
+const mcpMessage = v.object({
+  id: v.optional(v.unknown()),
+  jsonrpc: v.literal("2.0"),
+  method: v.string(),
+  params: v.optional(v.object({ name: v.optional(v.string()), arguments: v.optional(v.record(v.string(), v.unknown())) })),
+})
+
+export function mcpAccess(definition: ConnectionDefinition, actor: string, inherited: readonly string[] | undefined, method: string, body: string | undefined, kind: "fetch" | "method"): {
+  body?: string
+  decision?: ConnectionDecision
+  tool?: string
+  schemaHash?: string
+} {
+  const rule = definition.access && accessRule(definition.access, actor, inherited)
+  if (kind === "method") return rule === "mcp" || rule?.mcpTools ? { decision: "deny" } : {}
+  if (rule === "mcp") return { decision: "allow" }
+  const tools = rule?.mcpTools
+  const other = tools ? { decision: "deny" } as const : {}
+  if (method !== "POST" || !body) return other
+  let message: unknown
+  try {
+    // SAFETY: Node 24 supports raw JSON primitives, which the ES2023 types omit.
+    const json = JSON as JSON & { rawJSON: (source: string) => unknown }
+    let unsafeNumber = false
+    message = JSON.parse(body, (_key, value: unknown, context?: { source?: string }) => {
+      if (typeof value !== "number") return value
+      if (Math.abs(value) > Number.MAX_SAFE_INTEGER) unsafeNumber = true
+      return context?.source && context.source !== String(value) ? json.rawJSON(context.source) : value
+    })
+    if (unsafeNumber) return { decision: "deny" }
+  }
+  catch {
+    return other
+  }
+  const parsed = v.safeParse(mcpMessage, message)
+  if (!parsed.success) return other
+  const { method: action, params } = parsed.output
+  if (tools && ["initialize", "notifications/initialized", "notifications/cancelled", "ping", "tools/list"].includes(action)) return { body: JSON.stringify(message), decision: "allow" }
+  if (action !== "tools/call" || !params?.name) return other
+  if (typeof parsed.output.id !== "string" && typeof parsed.output.id !== "number") return { decision: "deny" }
+  const tool = params.name
+  const checked = { body: JSON.stringify(message), tool }
+  if (!tools) return checked
+  const permission = Object.hasOwn(tools, tool) && tools[tool]
+  if (!permission) return other
+  return permission === "allow" ? { ...checked, decision: "allow" } : { ...checked, decision: "approve", schemaHash: permission.approve }
+}
+
+export function checkToolDeadline(createdAt: Date, now: () => number) {
+  if (now() - createdAt.getTime() >= TOOL_APPROVAL_TTL_MS) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "tool" })
+}
+
+export async function approvalTool(access: ReturnType<typeof mcpAccess>, decision: ConnectionDecision, body: string | undefined, approved: { createdAt: Date, schemaHash?: string, tool?: string } | undefined, now: () => number) {
+  const { tool } = access
+  const schemaHash = tool && (decision === "approve" || approved)
+    ? access.schemaHash ?? await codeChallenge(JSON.stringify({ const: body }))
+    : undefined
+  if (approved && (tool || approved.tool)) {
+    if (tool !== approved.tool || schemaHash !== approved.schemaHash) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "tool" })
+    checkToolDeadline(approved.createdAt, now)
+  }
+  return { tool, schemaHash }
 }
 
 function allowsWrite(rule: ConnectionAccessRule, action: string, highRisk: boolean): boolean {

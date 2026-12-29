@@ -42,7 +42,7 @@ import { createProviderHeadReader, readProviderHead } from "./checkout-watch.ts"
 import { importSandboxRepairFiles, importSandboxRepairWorkspace, publishSandboxDependencies } from "./box-repair.ts";
 import { readBabysitterFeedback } from "./feedback.ts";
 import { createBabysitterPassResultSchema } from "./result.ts";
-import { codeReviewContext, hostReview, recordCodeReview, repositoryReview } from "./code-review.ts";
+import { codeReviewContext, codeReviewMissing, codeReviewMissingReason, hostReview, recordCodeReview, repositoryReview } from "./code-review.ts";
 import { repairCapability, repairEnvironment } from "./repair.ts";
 import { carryWorkerResolutions, changedEvidence } from "./repair-evidence.ts";
 import { createGitHubRequiredCheckPolicyReader, evaluateGitHubRequiredChecks, type GitHubRequiredCheckPolicy } from "../github/index.ts";
@@ -64,7 +64,7 @@ import { diagnosedWait, recheckDiagnosis } from "./ci-diagnosis.ts";
 import { hasFailedActions, rerunFailedActions } from "./ci-recovery.ts";
 import { createBabysitterStatusRecovery, isWorkerBlocker } from "./status-recovery.ts";
 import { providerSessionDecision, workspaceDecision, type PullRequestWorkspaceEntry, type PullRequestWorkspaces } from "./pr-workspaces.ts";
-import { bootstrapRepositoriesWithLimit, type BabysitterRepositories } from "./repositories.ts";
+import { bootstrapRepositoriesWithLimit, hasRepository, mainRepairWatchFilter, type BabysitterRepositories } from "./repositories.ts";
 import { createBabysitterCheckRuns } from "./check-run.ts";
 import { errorCauses, isAbortError, isTransientNetworkError, retryTransient } from "./transient.ts";
 import { babysitterQueueHealth, type BabysitterSchedulerHealth } from "./queue-health.ts";
@@ -319,25 +319,29 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     page: readOnePage,
     graphql: readGraphql,
   };
+  const needsCodeReview = async (snapshot: Snapshot, signal: AbortSignal) => !!repositoryReview(presetOptions.codeReview, snapshot.repository) && await codeReviewMissing(pullRequestInbox, freshnessReader, snapshot, signal);
 
   const ciHasRoom = createCiQueueLimit(readOnePage, (error, repository) => schedulerError("babysitter.ci_queue.read_failed", error, { repository }));
 
   const mainRepairPrefix = presetOptions.mainRepairBranchPrefix;
   const mainRepair = presetOptions.mainRepair && mainRepairPrefix ? presetOptions.mainRepair : undefined;
-  const mainRepairRepositories = mainRepair?.repositories?.map(repository => repository.toLowerCase());
+  const mainRepairWatches = mainRepairWatchFilter(repositorySource, mainRepair?.repositories);
   const mainRepairIntervalMs = 10 * 60_000;
   const mainRepairRunning = new Set<string>();
   const mainRepairKey = (repository: string) => `main-repair-next:${repository.toLowerCase()}`;
-  const mainRepairWatches = (repository: string) => repositorySource.known().includes(repository.toLowerCase())
-    && (!mainRepairRepositories || mainRepairRepositories.includes(repository.toLowerCase()));
   async function checkMainRepairs(repositories: readonly string[], track: ProcessReconcilerRunContext["track"], signal: AbortSignal) {
     if (!mainRepair || !mainRepairPrefix) return;
-    for (const repository of repositories) {
+    const watched = repositories.filter(mainRepairWatches);
+    const deadlines = await pullRequestInbox.metaByKeys(watched.map(mainRepairKey));
+    for (const repository of watched) {
       signal.throwIfAborted();
+      const key = mainRepairKey(repository);
+      const next = deadlines.get(key);
+      if (typeof next === "number" && next > Date.now()) continue;
       if (!mainRepairWatches(repository) || mainRepairRunning.has(repository)) continue;
-      if ((await pullRequestInbox.metaNumber(mainRepairKey(repository)) ?? 0) > Date.now()) continue;
-      signal.throwIfAborted();
-      await pullRequestInbox.setMeta(mainRepairKey(repository), Date.now() + mainRepairIntervalMs, signal);
+      const deadline = Date.now() + mainRepairIntervalMs;
+      await pullRequestInbox.setMeta(key, deadline, signal);
+      deadlines.set(key, deadline);
       signal.throwIfAborted();
       mainRepairRunning.add(repository);
       void track(repairBaseBranch(repairGitHub(repository, AbortSignal.timeout(5 * 60_000)), { repository, branchPrefix: mainRepairPrefix, repairAuthor: verifiedHostIdentity, mainRepair, event: schedulerEvent })
@@ -359,7 +363,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     options: presetOptions.counterparts,
     host: verifiedHostIdentity,
     mainRepairPrefix,
-    served: repository => repositorySource.known().includes(repository.toLowerCase()),
+    served: repository => hasRepository(repositorySource.known(), repository.toLowerCase()),
     github: repairGitHub,
     writers: (repository, reviews, signal) => verifiedWriters({ repository, reviews }, signal),
     store: pullRequestInbox, now: () => pullRequestInbox.now(), event: schedulerEvent,
@@ -1040,8 +1044,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       if (signal.aborted) return "blocked";
       if (ready !== true) decision = { ready: false, reason: ready || "merge readiness declined" };
     }
+    if (!pending && decision.ready && await needsCodeReview(snapshot, signal)) decision = { ready: false, reason: codeReviewMissingReason };
     if (!decision.ready) {
-      mergeSkipped(decision.reason, initial.ready);
+      mergeSkipped(decision.reason, initial.ready && decision.reason !== codeReviewMissingReason);
       return pending?.asynchronous ? await parkMerge(`Unconfirmed merge is waiting for ${decision.reason}.`) : "not-ready";
     }
     const everyCheckGates = policy.status === "known" && !policy.required.length;
@@ -1326,7 +1331,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     let waiting = createCheckWait(observed, waitPolicy);
     if (wait?.kind === "external") {
       await pullRequestInbox.setMeta(`review-assessment:${observed.repository}#${observed.number}`, null);
-      const allowedWake = wait.wake && repositorySource.known().includes(wait.wake.repository.toLowerCase()) ? wait.wake : undefined;
+      const allowedWake = wait.wake && hasRepository(repositorySource.known(), wait.wake.repository.toLowerCase()) ? wait.wake : undefined;
       waiting = { ...waiting, kind: "external", reason: wait.reason, ...(allowedWake ? { wake: allowedWake } : {}) };
       try {
         const pinned = wait.requiresHuman && observed.pr ? { ...observed, pr: { ...observed.pr, head: { ...observed.pr.head, sha: head } } } : observed;
@@ -1545,7 +1550,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         return { ...wait, diagnosis: mergeReviewEvidenceKey(observed, waitPolicy) };
       return { ...wait, retryAt };
     }
-    if (!repositorySource.known().includes(wake.repository.toLowerCase())) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_WAKE_REPOSITORY_UNKNOWN();
+    if (!hasRepository(repositorySource.known(), wake.repository.toLowerCase())) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_WAKE_REPOSITORY_UNKNOWN();
     const evidence = await dependencyEvidence(wake);
     await pullRequestInbox.setMeta(`dependency:${observed.repository}#${observed.number}`, evidence);
     const otherPullRequest = wake.kind === "pull-request"
@@ -2129,6 +2134,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           if (modelDispatch || pushedHead || reviewPushBudget === false || !reviewPushBudgetSpent(inboxClaim.snapshot, waitPolicy)) return false;
           const work = reviewPushBudgetWork(inboxClaim.snapshot, waitPolicy, await assessedFeedback(inboxClaim.snapshot));
           if (titleNeedsRepair(inboxClaim.snapshot.pr?.title)) work.push("pull-request-title");
+          if (await needsCodeReview(inboxClaim.snapshot, passSignal)) work.push("code-review");
           if (work.length) {
             schedulerEvent("babysitter.review_push_budget.pass", { ...owner, head_sha: inboxClaim.snapshot.pr?.head?.sha, work });
             return false;
@@ -2312,6 +2318,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             if (reviewedRetryAt !== undefined && isRuntimeRecord(assessment)
               && !titleNeedsRepair(inboxClaim.snapshot.pr?.title)
               && assessment.version === 2
+              && mergeBlockers.get(inboxClaim)?.reason !== codeReviewMissingReason
               && assessment.head === inboxClaim.snapshot.pr?.head?.sha
               && matchesMergeReviewEvidence(assessment.evidenceKey, inboxClaim.snapshot, waitPolicy)
               && inboxClaim.snapshot.threads.every(thread => thread.isResolved === true || held.has(String(thread.node_id ?? thread.id)))
@@ -2352,12 +2359,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   ...!retested && held.size ? { reasonCode: "review-threads" } : {},
                   retryAt: pushWindowRetry ? reviewedRetryAt : held.size && !retested ? undefined : await mergeRetryAt(inboxClaim.snapshot) },
               });
-              schedulerEvent("babysitter.wait.kept", {
-                ...owner,
-                head_sha: inboxClaim.snapshot.pr?.head?.sha,
-                avoided_invocation: true,
-                reason: retested ? "missing-required-check-retest" : "reviewed-head-unchanged",
-              });
+              schedulerEvent("babysitter.wait.kept", { ...owner, head_sha: inboxClaim.snapshot.pr?.head?.sha, avoided_invocation: true,
+                reason: retested ? "missing-required-check-retest" : "reviewed-head-unchanged" });
               return;
             }
           }
@@ -2815,7 +2818,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 },
               });
               const { readCheckLogs, readBaseCheckEvidence, readBaseCheckLogs } = operations;
-              operations.readCheckLogs = runId => readOperation.run(true, () => readCheckLogs(runId));
+              operations.readCheckLogs = (...args) => readOperation.run(true, () => readCheckLogs(...args));
               operations.readBaseCheckEvidence = () => readOperation.run(true, () => readBaseCheckEvidence());
               operations.readBaseCheckLogs = runId => readOperation.run(true, () => readBaseCheckLogs(runId));
               const resolveThread = operations.resolveThread;
@@ -2850,7 +2853,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               const { channels: _baseChannels, workspace: configuredWorkspace, ...workerSettings } = baseSettings;
               const place = async () => {
                 if (!presetOptions.placement || workerSettings.sandbox || installDefect) return;
-                placementLease ??= await presetOptions.placement.place({ repository, number, ...options.localPaused?.() ? { localPaused: true } : {} });
+                placementLease ??= await presetOptions.placement.place({ repository, number, ...workspacePlan?.reuse ? { warm: true } : {}, ...options.localPaused?.() ? { localPaused: true } : {} });
                 if (placementLease.sandbox) workerSettings.sandbox = placementLease.sandbox;
               };
               if (!hostConflictPush) await place();
@@ -3085,7 +3088,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               const inheritedIds = await inheritedBaseFailures(inboxClaim.snapshot, passSignal);
               const attributionContext = inheritedIds.length ? `\n\n<live-base-attribution>\nThe host verified matching CI failures on the live base tip for these current-head check IDs: ${inheritedIds.join(", ")}.\n</live-base-attribution>` : "";
               const titleContext = titleNeedsRepair(pullRequest.title) ? `\n\n<pull-request-title>\nThis PR merges only when its title is a conventional commit: \`type(scope): summary\` with build, chore, ci, docs, feat, fix, perf, refactor, revert, style or test, lowercase after the colon, and \`!\` before the colon for a breaking change. The current title is not one. Rename it with updatePullRequest before you set reviewedHead. Take the type and scope from the diff and keep the meaning of the summary.\n</pull-request-title>` : "";
-              const reviewContext = review ? await codeReviewContext(review, pullRequestInbox, { repository, number, base: pullRequest.baseRefOid, head: pullRequest.headRefOid }) : "";
+              const reviewContext = review ? await codeReviewContext(review, pullRequestInbox, { repository, number, base: pullRequest.baseRefOid, baseRef: pullRequest.baseRefName, head: pullRequest.headRefOid }) : "";
               const userMessage = `${prompt}${mainRepairContext}${counterpartContext}${resumeContext}\n\n${snapshotContext}${installContext}${conflictContext}${pushContext}${severityContext}${convergenceContext}${attributionContext}${titleContext}${reviewContext}`;
               assertPromptFits((turn?.history ?? "") + userMessage);
               schedulerEvent("babysitter.context.prepared", {
@@ -3162,7 +3165,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               // SAFETY: The configured worker output schema guarantees this shape before runAgent resolves.
               passResult = result.output as BabysitterPassResult;
               if (passResult.automatedReview) inboxClaim.automatedReview = passResult.automatedReview;
-              if (review && passResult.codeReview) schedulerEvent("babysitter.code_review.reported", { ...owner, head_sha: pullRequest.headRefOid, ...await recordCodeReview(pullRequestInbox, repository, number, passResult.codeReview) });
+              if (review && passResult.codeReview) schedulerEvent("babysitter.code_review.reported", { ...owner, head_sha: pullRequest.headRefOid, ...await recordCodeReview(pullRequestInbox, { repository, number, baseRef: pullRequest.baseRefName }, passResult.codeReview, pushedHead) });
               if (passResult?.reviewedHead && passResult.reviewedHead !== pullRequest.headRefOid) schedulerEvent("babysitter.result.stale_assessment", { ...owner, reviewed_head: passResult.reviewedHead, head_sha: pullRequest.headRefOid });
               disposition = passResult.disposition;
               resultText = passResult.text;

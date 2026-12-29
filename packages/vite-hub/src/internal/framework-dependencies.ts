@@ -195,8 +195,14 @@ export const optInImportIds: RegExp = new RegExp(`^(?:${[...optInImports.keys()]
 const disabledWorkspaceBlobId = "\0vite-hub/workspace-blob-disabled"
 const blobUnavailableMessage = "[vitehub] Blob is unavailable for this host. Configure an explicit Blob store before using Blob APIs or Agent Capabilities."
 
-function workspaceStoreDir() {
-  return isPackageInstalled("@vite-hub/workspace") ? `${dirname(fileURLToPath(import.meta.resolve("@vite-hub/workspace/blob-database"))).replace(/\\/g, "/")}/` : undefined
+let cachedWorkspaceStoreDir: string | undefined
+
+function workspaceStoreDir(): string | undefined {
+  if (!isPackageInstalled("@vite-hub/workspace")) {
+    cachedWorkspaceStoreDir = undefined
+    return undefined
+  }
+  return cachedWorkspaceStoreDir ??= `${dirname(fileURLToPath(import.meta.resolve("@vite-hub/workspace/blob-database"))).replace(/\\/g, "/")}/`
 }
 
 export function isWorkspaceStoreModule(importer: string | undefined): boolean {
@@ -286,6 +292,7 @@ export function frameworkDependencyResolver(
     enforce: "pre",
     closeBundle() {
       forgetPackageChecks()
+      cachedWorkspaceStoreDir = undefined
       activeAliases = undefined
     },
     configResolved(config) {

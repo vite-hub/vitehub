@@ -13,6 +13,13 @@ icon: i-lucide-circle
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="status"}
+::
+
+### Vue package
+
 Install `@vite-hub/ui` as described in [Installation](/docs/ui/installation). The Nuxt module auto-imports `Status`. In Vue with Vite, import it from `vite-hub/ui`:
 
 ```ts

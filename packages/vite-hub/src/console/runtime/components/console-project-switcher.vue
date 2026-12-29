@@ -157,22 +157,26 @@ function reveal(): void {
 }
 
 function nearestRow(down: boolean): number {
-  const options = [...results.value?.querySelectorAll<HTMLElement>("[role='option']") ?? []];
-  const from = options[active.value]?.getBoundingClientRect();
+  const from = activeId.value && document.getElementById(activeId.value)?.getBoundingClientRect();
   if (!from) return active.value;
   const middle = from.left + from.width / 2;
+  const step = down ? 1 : -1;
   let best = active.value;
   let bestScore = Number.POSITIVE_INFINITY;
-  options.forEach((option, index) => {
-    const box = option.getBoundingClientRect();
+  let rowTop: number | undefined;
+  for (let index = active.value + step; index >= 0 && index < apps.value.length; index += step) {
+    const box = document.getElementById(optionId(apps.value[index]!))?.getBoundingClientRect();
+    if (!box) continue;
     const gap = down ? box.top - from.bottom : from.top - box.bottom;
-    if (gap < -1) return;
+    if (gap < -1) continue;
+    if (rowTop !== undefined && box.top !== rowTop) break;
+    rowTop = box.top;
     const score = gap * 1000 + Math.abs(box.left + box.width / 2 - middle);
-    if (score < bestScore) {
+    if (score < bestScore || (score === bestScore && index < best)) {
       best = index;
       bestScore = score;
     }
-  });
+  }
   return best;
 }
 
@@ -182,8 +186,10 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
     if (active.value < 0) activate(event.key === "ArrowDown" ? 0 : -1);
-    else if (event.key === "ArrowUp" && nearestRow(false) === active.value) activate(-1);
-    else activate(nearestRow(event.key === "ArrowDown"));
+    else {
+      const next = nearestRow(event.key === "ArrowDown");
+      activate(event.key === "ArrowUp" && next === active.value ? -1 : next);
+    }
     reveal();
   }
   else if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && active.value >= 0) {
@@ -400,10 +406,10 @@ const label = computed(() => props.app
             </header>
 
             <div id="vitehub-switcher-results" ref="results" role="listbox" aria-label="Apps" class="vitehub-switcher__results">
-              <div v-for="group in groups" :key="group.id" role="group" :aria-label="group.label ?? 'Apps'" class="vitehub-switcher__group">
+              <div v-for="group in groups" :key="group.id" v-memo="[group, group.apps.find(item => item.project.id === activeApp)]" role="group" :aria-label="group.label ?? 'Apps'" class="vitehub-switcher__group">
                 <p v-if="group.label" class="vitehub-switcher__label" aria-hidden="true">{{ group.label }}</p>
                 <div class="vitehub-switcher__grid">
-                  <div v-for="item in group.apps" :key="item.project.id" class="vitehub-switcher__cell" :data-favorite="item.favorite || undefined">
+                  <div v-for="item in group.apps" :key="item.project.id" v-memo="[item, item.project.id === activeApp]" class="vitehub-switcher__cell" :data-favorite="item.favorite || undefined">
                     <div
                       :id="optionId(item)"
                       role="option"
@@ -489,7 +495,7 @@ const label = computed(() => props.app
   height: 2.5rem;
   margin-top: 0.25rem;
   overflow: hidden;
-  padding: 0 0.1875rem;
+  padding: 0 calc((2.25rem - 1.875rem) / 2);
   text-align: start;
   white-space: nowrap;
   width: 100%;
@@ -501,7 +507,7 @@ button.vitehub-app-tile:hover,
 }
 
 .vitehub-app-tile .vitehub-app-tile__logo {
-  border-radius: 0.4375rem;
+  border-radius: 0.375rem;
   height: 1.875rem;
   width: 1.875rem;
 }
@@ -652,7 +658,7 @@ button.vitehub-app-tile:hover,
 }
 
 .vitehub-switcher__rail .vitehub-switcher__team-logo {
-  border-radius: 0.3125rem;
+  border-radius: 0.25rem;
   font-size: 0.625rem;
   height: 1.25rem;
   width: 1.25rem;
@@ -757,7 +763,7 @@ button.vitehub-app-tile:hover,
   display: flex;
   gap: 0.625rem;
   min-width: 0;
-  padding: 0.3125rem 2rem 0.3125rem 0.5rem;
+  padding: 0.25rem 2rem 0.25rem 0.5rem;
 }
 
 .vitehub-switcher__app[aria-selected="true"] {
@@ -773,7 +779,7 @@ button.vitehub-app-tile:hover,
 }
 
 .vitehub-switcher .vitehub-switcher__app-logo {
-  border-radius: 0.4375rem;
+  border-radius: 0.375rem;
   font-size: 0.75rem;
   height: 2rem;
   width: 2rem;
@@ -817,7 +823,7 @@ button.vitehub-app-tile:hover,
 
 .vitehub-switcher__dot {
   background: currentColor;
-  border-radius: 999px;
+  border-radius: 9999px;
   flex: none;
   height: 0.375rem;
   width: 0.375rem;
@@ -907,7 +913,7 @@ button.vitehub-app-tile:hover,
   font: inherit;
   font-size: 0.6875rem;
   margin-right: 0.25rem;
-  padding: 0 0.3125rem;
+  padding: 0 0.25rem;
 }
 
 @media (max-width: 40rem) {

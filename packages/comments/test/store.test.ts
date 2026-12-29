@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { countCommentThreads, createCommentsStore } from "../src/operations-core/store.ts"
 import { tenantCommentsStore } from "../src/operations-core/tenant-store.ts"
 import { commentsTables } from "../src/tables.ts"
-import { ada, anchor, commentsMigration, createD1LimitedDatabase, grace } from "./harness.ts"
+import { ada, anchor, commentsMigration, createComments, createD1LimitedDatabase, grace } from "./harness.ts"
 
 import type { Client } from "@libsql/client"
 import type { CommentsDatabase, NewMessage } from "../src/operations-core/store.ts"
@@ -34,12 +34,44 @@ async function countedStore() {
   }) satisfies Client
   const db = drizzle({ client: counted }) as unknown as CommentsDatabase
   const store = createCommentsStore(db)
-  return { calls, db, store }
+  return { calls, client, db, store }
 }
 
 let next = 0
 const message = (body: string, author = ada): NewMessage => ({ attachments: [], author, body, id: `message-${++next}`, mentions: [], now: Date.now() })
 const thread = (body: string) => ({ ...message(body), anchor, scope: "site", subject: { kind: "page", id: "/" }, threadId: `thread-${++next}` })
+
+it("reads one row for a reply retry and sees edits and deletions", async () => {
+  const { calls, client, db } = await countedStore()
+  const comments = await createComments({}, db)
+  const [, parent] = await comments.create({ page: "/", author: ada, body: "First" })
+  const [, reply] = await comments.reply(parent!.id, { author: grace, body: "Sent", requestId: "retry" })
+  await comments.reply(parent!.id, { author: ada, body: "Later" })
+
+  calls.count = 0
+  const read = vi.spyOn(client, "execute")
+  expect(await comments.findReply(parent!.id, "retry")).toEqual([undefined, reply])
+  expect(calls.count).toBe(1)
+  expect((await read.mock.results[0]!.value).rows).toHaveLength(1)
+  read.mockRestore()
+
+  await comments.edit(reply!.id, { body: "Changed" }, { by: grace })
+  expect((await comments.findReply(parent!.id, "retry"))[1]?.body).toBe("Changed")
+  await comments.removeMessage(reply!.id, { by: grace })
+  expect(await comments.findReply(parent!.id, "retry")).toEqual([undefined, null])
+  expect((await comments.findReply(parent!.id, ""))[0]?.code).toBe("COMMENTS_INVALID_INPUT")
+  expect((await comments.findReply("missing", ""))[0]?.code).toBe("COMMENTS_NOT_FOUND")
+})
+
+it("matches both the thread and the tenant when reading one message", async () => {
+  const store = createCommentsStore(createD1LimitedDatabase())
+  const first = await store.createThread({ ...thread("First"), scope: "a" })
+  const other = await store.createThread({ ...thread("Other"), scope: "b" })
+  const tenant = tenantCommentsStore(store, { tenant: "a" })
+  expect(await tenant.getThreadMessage!(first.id, first.messages[0]!.id)).toEqual({ message: first.messages[0] })
+  expect(await tenant.getThreadMessage!(first.id, other.messages[0]!.id)).toEqual({ message: null })
+  expect(await tenant.getThreadMessage!(other.id, other.messages[0]!.id)).toBeNull()
+})
 
 it("reads threads and their messages in one round trip", async () => {
   const { calls, store } = await countedStore()
