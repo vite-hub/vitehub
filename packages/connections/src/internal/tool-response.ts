@@ -2,20 +2,28 @@
 import { isRecord } from "@vite-hub/internal/object"
 import { connectionsErrorDiagnostics } from "../error-diagnostics.ts"
 
+const emptyBody = Symbol("empty body")
+
 async function* messages(response: Response): AsyncGenerator<unknown> {
   if (response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "text/event-stream") {
-    yield await response.json()
+    const bytes = await response.arrayBuffer()
+    yield bytes.byteLength ? JSON.parse(new TextDecoder().decode(bytes)) : emptyBody
     return
   }
   if (!response.body) return
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let empty = true
   let line = ""
   let carriage = false
   let data: string[] = []
   try {
     while (true) {
       const { done, value } = await reader.read()
-      if (done) return
+      if (done) {
+        if (empty) yield emptyBody
+        return
+      }
+      empty = false
       for (const char of value) {
         const skip = carriage && char === "\n"
         carriage = char === "\r"
@@ -44,6 +52,7 @@ async function toolOutcome(body: string | undefined, response: Response) {
   const request: unknown = JSON.parse(body)
   if (!isRecord(request) || (typeof request.id !== "string" && typeof request.id !== "number")) return
   for await (const message of messages(response)) {
+    if (message === emptyBody && response.status >= 400 && response.status < 500) return { failed: true, result: undefined }
     if (!isRecord(message) || message.jsonrpc !== "2.0" || message.id !== request.id || "method" in message) continue
     if ("error" in message) {
       const error = message.error
@@ -65,6 +74,7 @@ export async function checkToolResponse(tool: string, body: string | undefined, 
   if (!outcome) throw connectionsErrorDiagnostics.CONNECTIONS_EXECUTION_UNKNOWN({})
   if (outcome.failed) {
     execution.rejected = true
+    if (outcome.result === undefined) throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: tool, status: response.status })
     const failure = connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: tool, problem: "tool" })
     throw Object.defineProperty(failure, "result", { value: outcome.result })
   }
