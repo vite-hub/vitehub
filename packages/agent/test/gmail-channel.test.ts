@@ -2932,7 +2932,8 @@ describe("gmail({ connection })", () => {
     })
     if (mode === "discovered") markDiscoveredAgentName(labeller, "labeller")
     const other = defineAgent({ channels: { gmail: channel }, driver: { run: () => "ok" }, name: "other" })
-    installChannelsConsoleHost({ agents: { labeller, other }, handlers: {}, options: () => ({ capabilities: connection.capabilities }) })
+    let worker = false
+    installChannelsConsoleHost({ agents: { labeller, other }, handlers: {}, options: () => ({ capabilities: { ...connection.capabilities, kv: worker ? { name: "worker-kv" } : false } }) })
     const runtime: AgentRuntimeContext = { ...createRuntimeContext({ runtime: "unknown" }), agentIdentity: { name: "labeller" }, capabilities: connection.capabilities, runtime: "unknown" }
     const options = { force: true, query: { ids: ["m1"] }, runtime }
     const override = { ...options, runtime: { ...runtime, capabilities: { kv: { name: "caller-kv" } } } }
@@ -2945,7 +2946,11 @@ describe("gmail({ connection })", () => {
     if (workflow) {
       expect(payload).toMatchObject({ capabilities: { kv: false }, replayCapabilities: "gmail" })
       expect(fake.writes()).not.toContain("POST messages/m1/modify")
-      await runAgentWorkflowDefinition(labeller, { id: "mail-run", name: "labeller", payload, driver: "openworkflow" }, runAgentInline)
+      worker = true
+      await runAgentWorkflowDefinition(labeller, { id: "mail-run", name: "labeller", payload, driver: "openworkflow" }, async (agent, context, input) => {
+        expect(context.capabilities?.kv).toBe(false)
+        return await runAgentInline(agent, context, input)
+      })
     }
     expect(fake.writes()).toContain("POST messages/m1/modify")
     await expect(replayChannel(other, "gmail", options)).rejects.toMatchObject({ code: "CHANNEL_GMAIL_CONNECTION_FAILED" })

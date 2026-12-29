@@ -427,7 +427,7 @@ export async function replayChannel<TRuntimeConfig extends AgentRuntimeConfig = 
     ...agentHostCapabilities(),
     ...(identity ? channelsConsoleHost()?.options(identity.name, runtime.cloudflare?.env).capabilities : undefined),
   }
-  const overrides = Object.fromEntries(Object.entries(runtime.capabilities ?? {}).filter(([name, value]) => defaults[name] !== value))
+  const overrides = Object.fromEntries(Object.entries(runtime.capabilities ?? {}).filter(([name, value]) => value === false || defaults[name] !== value))
   const capabilities = { ...defaults, ...runtime.capabilities }
   const replayRuntime = { ...runtime, capabilities, [replayCapabilitiesKey]: { source: identity ? "gmail" : "host", overrides } as const }
   const collection = connectionHistory && identity
