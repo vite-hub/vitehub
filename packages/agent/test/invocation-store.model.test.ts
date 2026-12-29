@@ -392,13 +392,13 @@ function otlpObservationIds(trace: number, spans: number): string[] {
 
 const storedObservationIds = (record: AgentInvocationRecord | undefined) => record?.observations.map(item => item.attributes?.[AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE])
 
-function countedStore(store: Store, failAt = Infinity) {
+function countedStore(store: Store, failRunId?: string) {
   const counts = { updates: 0 }
   const counted: Store = {
     ...store,
     update: async (...input) => {
       counts.updates += 1
-      if (counts.updates >= failAt) throw new Error("connection lost")
+      if (input[0] === failRunId) throw new Error("connection lost")
       return await store.update(...input)
     },
   }
@@ -555,7 +555,7 @@ describe("Agent Invocation stores against one model", () => {
     expect(expected.map(record => record.observations.map(item => item.sequence))).toEqual([Array.from({ length: 12 }, (_, index) => index + 1), Array.from({ length: 8 }, (_, index) => index + 1)])
 
     const store = await harness.fresh()
-    await expect(ingestOtlpTraces(countedStore(store, 2).store, body)).rejects.toThrow("connection lost")
+    await expect(ingestOtlpTraces(countedStore(store, runIds[1]!).store, body)).rejects.toThrow("connection lost")
     expect(storedObservationIds(await store.get(runIds[0]!))).toEqual(otlpObservationIds(1, 6))
     expect(storedObservationIds(await store.get(runIds[1]!))).toEqual([])
 
