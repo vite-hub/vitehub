@@ -2853,7 +2853,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               const { channels: _baseChannels, workspace: configuredWorkspace, ...workerSettings } = baseSettings;
               const place = async () => {
                 if (!presetOptions.placement || workerSettings.sandbox || installDefect) return;
-                placementLease ??= await presetOptions.placement.place({ repository, number, ...options.localPaused?.() ? { localPaused: true } : {} });
+                placementLease ??= await presetOptions.placement.place({ repository, number, ...workspacePlan?.reuse ? { warm: true } : {}, ...options.localPaused?.() ? { localPaused: true } : {} });
                 if (placementLease.sandbox) workerSettings.sandbox = placementLease.sandbox;
               };
               if (!hostConflictPush) await place();
