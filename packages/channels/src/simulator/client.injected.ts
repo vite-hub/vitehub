@@ -98,21 +98,31 @@ export function channelSimulatorClient(
     return blocks.join("")
   }
 
-  function time(date: Date): string {
-    return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-  }
-
-  function day(date: Date): string {
-    const midnight = (value: Date): number => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime()
-    const now = new Date()
-    const ago = Math.round((midnight(now) - midnight(date)) / 86_400_000)
-    if (ago === 0) return "Today"
-    if (ago === 1) return "Yesterday"
-    return date.toLocaleDateString("en-US", date.getFullYear() === now.getFullYear() ? { day: "numeric", month: "long", weekday: "long" } : { dateStyle: "long" })
-  }
-
   function render(from = 0): void {
-    const view: SimulatorView = { busy, config, day, escape, markdown, messages, time }
+    const now = new Date()
+    const midnight = (value: Date): number => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime()
+    const today = midnight(now)
+    const dates: Partial<Record<"long" | "short" | "weekday", Intl.DateTimeFormat>> = {}
+    let clock: Intl.DateTimeFormat | undefined
+
+    function date(value: Date, style: "long" | "short" | "weekday"): string {
+      const formatter = dates[style] ??= new Intl.DateTimeFormat("en-US", style === "weekday" ? { day: "numeric", month: "long", weekday: "long" } : { dateStyle: style })
+      return formatter.format(value)
+    }
+
+    function time(value: Date): string {
+      clock ??= new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" })
+      return clock.format(value)
+    }
+
+    function day(value: Date): string {
+      const ago = Math.round((today - midnight(value)) / 86_400_000)
+      if (ago === 0) return "Today"
+      if (ago === 1) return "Yesterday"
+      return date(value, value.getFullYear() === now.getFullYear() ? "weekday" : "long")
+    }
+
+    const view: SimulatorView = { busy, config, date, day, escape, markdown, messages, time }
     for (let index = Math.max(0, from); index < messages.length; index++) {
       const message = messages[index]
       const html = skin.message(view, index)
