@@ -112,7 +112,8 @@ describe("findNativePackages()", () => {
     await write("better-sqlite3/build/Release/better_sqlite3.node", "")
     await write("outer/node_modules/@scope/inner/package.json", JSON.stringify({ os: ["linux"] }))
     await write("outer/fixtures/package.json", JSON.stringify({ os: ["linux"] }))
-    expect(await findNativePackages(serverDir)).toEqual(["@libsql/linux-x64-gnu", "@scope/inner", "better-sqlite3"])
+    await write("better-sqlite3/vendor/node_modules/helper/addon.node", "")
+    expect(await findNativePackages(serverDir)).toEqual(["@libsql/linux-x64-gnu", "@scope/inner", "better-sqlite3", "helper"])
   })
 
   it("returns no packages for a server without node_modules", async () => {

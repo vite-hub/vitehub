@@ -124,10 +124,10 @@ export async function findNativePackages(serverDir: string): Promise<string[]> {
       }
       const tasks: Array<Promise<void>> = []
       if (hasNestedNodeModules) tasks.push(scanNodeModules(join(dir, "node_modules")))
-      if (!packages.has(name) && subDirs.length) {
+      if (subDirs.length) {
         tasks.push((async () => {
           const queue = [...subDirs]
-          while (queue.length && !packages.has(name)) {
+          while (queue.length) {
             const subDir = queue.pop()!
             const subEntries = await readdir(subDir, { withFileTypes: true })
             for (const subEntry of subEntries) {
@@ -137,7 +137,6 @@ export async function findNativePackages(serverDir: string): Promise<string[]> {
               }
               else if (subEntry.name.endsWith(".node")) {
                 packages.add(name)
-                break
               }
             }
           }

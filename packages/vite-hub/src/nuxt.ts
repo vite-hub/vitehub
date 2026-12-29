@@ -885,6 +885,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     ? rootDir
     : projectRoot
   const agentJournal = options.agent && options.agent !== true ? options.agent.invocations : undefined
+  let startupJournalKey: string | undefined
   /**
    * In Nuxt, an explicit Database root is relative to rootDir, and replayed Vite plugins can change the Database.
    * A production build resolves the D1 binding of the default journal here and hands it to the Agent Invocations Vite
@@ -898,7 +899,10 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     if (!nuxt.options._prepare) assertAgentInvocationsUrl(plan.host, agentJournal?.databaseUrl)
     ;(nuxt.options.vite as Record<string, unknown>)[VITEHUB_AGENT_JOURNAL_STORE] = { d1: d1Binding }
     const libsql = defaultJournalNeedsLibsql({ build: true, databaseUrl: agentJournal?.databaseUrl, host: plan.host })
-    await writeAgentInvocationsNitroPlugin({ build: !nuxt.options.dev, database: Boolean(options.database), d1Binding, default: agentJournal, libsql, projectRoot, stateUrl: agentJournalStateUrl(options) })
+    const journalOptions = { build: !nuxt.options.dev, database: Boolean(options.database), d1Binding, default: agentJournal, libsql, projectRoot, stateUrl: agentJournalStateUrl(options) }
+    const key = serializeComparableValue(journalOptions)
+    if (key === undefined || key !== startupJournalKey) await writeAgentInvocationsNitroPlugin(journalOptions)
+    startupJournalKey = key
     return hasAgentDefinitions(projectRoot, definitions.serverDirs) ? cloudflareAgentJournalHint(plan.host, d1Binding, agentJournal?.databaseUrl) : undefined
   }
   const nitro = (nuxt.options.nitro ??= {})
@@ -1147,8 +1151,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     && resolvedNuxtDatabase && resolvedNuxtDatabase !== true && resolvedNuxtDatabase.driver === "cloudflare"
     ? { ...database, binding: resolvedNuxtDatabase.binding, databaseId: resolvedNuxtDatabase.databaseId }
     : database
-  const initialJournalHint = await writeNuxtAgentJournal(journalDatabase, journalDatabaseRoot)
-  let startupAgentJournal: { hint: Awaited<ReturnType<typeof writeNuxtAgentJournal>>, key: string | undefined } | undefined = { hint: initialJournalHint, key: serializeComparableValue({ database: journalDatabase, databaseRoot: journalDatabaseRoot }) }
+  await writeNuxtAgentJournal(journalDatabase, journalDatabaseRoot)
 
   const installedPlugins = flattenPlugins(viteHubPlugins(markCmsStoreFeaturesResolved({
     ...options,
@@ -1452,13 +1455,10 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     if (plan.host === "cloudflare") {
       const nextJournalDatabase = replayedDatabase && replayedDatabase !== true && hasReplayedDatabaseDiscoveryRoot ? { ...replayedDatabase, projectRoot: replayedDatabaseDiscoveryRoot } : replayedDatabase
       const nextJournalDatabaseRoot = hasReplayedDatabaseDiscoveryRoot ? projectRoot : journalDatabaseRoot
-      const nextJournalKey = serializeComparableValue({ database: nextJournalDatabase, databaseRoot: nextJournalDatabaseRoot })
-      const journalHint = startupAgentJournal && startupAgentJournal.key !== undefined && nextJournalKey === startupAgentJournal.key
-        ? startupAgentJournal.hint
-        : await writeNuxtAgentJournal(nextJournalDatabase, nextJournalDatabaseRoot)
+      const journalHint = await writeNuxtAgentJournal(nextJournalDatabase, nextJournalDatabaseRoot)
       if (journalHint) nextHints.push(journalHint)
     }
-    startupAgentJournal = undefined
+    startupJournalKey = undefined
     replayHints = nextHints
     if (consoleOptions) {
       const resolvedKV = resolvedKVFromPlugin(retainedKVPlugin, effectiveKV)
