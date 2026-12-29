@@ -235,18 +235,21 @@ function updateWorkspaceYaml(text: string, edit: Edit, options: { preview: boole
 }
 
 async function workspaceFolders(root: string, patterns: readonly string[]): Promise<string[]> {
-  const find = async (selected: readonly string[]) => {
+  const find = async (selected: readonly string[], segments?: Set<string>) => {
     if (!selected.length) return new Set<string>()
     const folders = new Set<string>()
     const files = glob(selected.map(pattern => `${pattern.replace(/\/+$/u, "")}/package.json`), {
       cwd: root,
-      exclude: (path: string) => path.split(/[\\/]/u).includes("node_modules"),
+      exclude: (path: string) => path.split(/[\\/]/u).some(part => part === "node_modules" || (segments && !segments.has(part))),
     })
     for await (const file of files) folders.add(dirname(file.replaceAll("\\", "/")))
     return folders
   }
   const included = await find(patterns.filter(pattern => !pattern.startsWith("!")))
-  const excluded = await find(patterns.filter(pattern => pattern.startsWith("!")).map(pattern => pattern.slice(1)))
+  const exclusions = patterns.flatMap(pattern => pattern.startsWith("!") ? [pattern.slice(1)] : [])
+  const prune = exclusions.some(pattern => pattern.includes("**")) && exclusions.every(pattern => !pattern.includes("..") && !pattern.includes("{"))
+  const segments = prune ? new Set([".", "package.json", ...[...included].flatMap(folder => folder.split("/"))]) : undefined
+  const excluded = await find(exclusions, segments)
   return [...included].filter(folder => !excluded.has(folder)).sort()
 }
 
