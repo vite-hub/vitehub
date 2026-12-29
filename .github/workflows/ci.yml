@@ -954,14 +954,15 @@ jobs:
       - select
     if: ${{ needs.select.outputs.package-exports == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - *consumer-setup
       - run: vp run test:consumer test/consumer/public-package-exports.test.ts
-        timeout-minutes: 20
+        # Allow the 30-minute tarball test to finish after the consumer build.
+        timeout-minutes: 35
 
   # The codemods run before an app moves to ViteHub, often on Node.js 22, so
   # @vite-hub/codemods requires Node.js 22.12. This job runs its built CLI on
