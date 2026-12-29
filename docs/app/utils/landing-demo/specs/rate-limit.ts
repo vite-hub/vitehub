@@ -3,7 +3,6 @@ import type { RuleSpec } from "../types";
 const spec: RuleSpec = {
   "key": "rate-limit",
   "type": "rule",
-  "label": "Node · memory",
   "summary": "203.0.113.7 uploads twice and the third upload in the same minute gets 429. Another client, 198.51.100.4, has its own count and gets 200.",
   "files": [
     {
@@ -95,24 +94,6 @@ const spec: RuleSpec = {
       "hot": "b1"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker",
-      "memory, or KV"
-    ],
-    [
-      "Cloudflare",
-      "Durable Object"
-    ],
-    [
-      "Vercel",
-      "KV (Upstash)"
-    ]
-  ],
-  "off": [
-    "Netlify",
-    "Deno"
-  ]
 };
 
 export default spec;

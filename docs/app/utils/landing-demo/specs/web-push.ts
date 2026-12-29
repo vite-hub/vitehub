@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "web-push",
   "type": "code-result",
-  "label": "Node · Database",
   "summary": "Ada turns notifications on in a browser. A build finishes, and the server sends one message to each device of Ada.",
   "files": [
     {
@@ -71,13 +70,6 @@ const spec: CodeResultSpec = {
       "hot": "show"
     }
   ],
-  "hosts": [
-    ["Node", "SQLite or Postgres"],
-    ["Cloudflare", "D1"],
-    ["Vercel, Netlify", "libSQL or Postgres"],
-    ["Deno", "libSQL or Postgres"]
-  ],
-  "off": []
 };
 
 export default spec;

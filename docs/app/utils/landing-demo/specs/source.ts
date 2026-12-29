@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "source",
   "type": "code-result",
-  "label": "Node · glob",
   "summary": "The docs Source reads intro.md from the docs folder. /api/articles filters the collection to one guide. A path with .. is rejected.",
   "files": [
     {
@@ -99,24 +98,6 @@ const spec: CodeResultSpec = {
       "hot": "out"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker"
-    ],
-    [
-      "Cloudflare"
-    ],
-    [
-      "Vercel"
-    ],
-    [
-      "Netlify"
-    ],
-    [
-      "Deno"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

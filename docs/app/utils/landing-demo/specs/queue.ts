@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "queue",
   "type": "code-result",
-  "label": "Node · local driver",
   "summary": "Each route waits for the queue to accept the job, not for the consumer to finish. In this example Ben's first attempt fails and the queue retries it, and the reminder runs 10 minutes after its request.",
   "files": [
     {
@@ -105,28 +104,6 @@ const spec: CodeResultSpec = {
     { "line": 5, "show": "ben-2", "hot": "ben-2" },
     { "line": [4, 5], "show": "cy", "hot": "cy" }
   ],
-  "hosts": [
-    [
-      "Node, Docker",
-      "local driver or Postgres"
-    ],
-    [
-      "Cloudflare",
-      "Queues"
-    ],
-    [
-      "Vercel",
-      "Vercel Queues"
-    ],
-    [
-      "Netlify",
-      "Async Workloads",
-      "needs configuration"
-    ]
-  ],
-  "off": [
-    "Deno"
-  ]
 };
 
 export default spec;

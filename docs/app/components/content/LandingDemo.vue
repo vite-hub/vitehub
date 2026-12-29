@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { CopyButton, TabList } from "@vite-hub/ui";
 import { highlightedPreClass, plainLines } from "~/utils/highlight-plain";
-import { demoFinal, demoHosts, demoItems, demoPanes, demoSurfaceLabel, demoTabs, isLandingDemoName, loadLandingDemo } from "~/utils/landing-demo/runtime";
+import { demoFinal, demoImports, demoItems, demoPanes, demoSurfaceLabel, demoTabs, isLandingDemoName, loadLandingDemo } from "~/utils/landing-demo/runtime";
 import type { ChatMessage, DemoPane, DemoTab, ResultRow, SurfaceLine } from "~/utils/landing-demo/runtime";
 
 const SearchDemo = defineAsyncComponent(() => import("~/components/landing/SearchDemo.vue"));
@@ -24,7 +24,7 @@ const highlightedRequest = useAsyncData(
 );
 const [spec, { data: highlighted }] = await Promise.all([loadLandingDemo(name), highlightedRequest]);
 const { tabs, at } = demoTabs(spec);
-const panes = demoPanes(tabs);
+const panes = demoPanes(tabs).map((pane) => ({ ...pane, imports: demoImports(pane.code) }));
 const linesOf = (id: string, code: string) => highlighted.value?.[id] ?? plainLines(code);
 
 const final = demoFinal<object>(spec.steps);
@@ -56,6 +56,7 @@ const paneOn = (pane: DemoPane) => pane.tab === openTab.value && (!pane.framewor
 
 const rowTone = (row: ResultRow) => (row.verdict === "allow" ? "ok" : row.verdict === "deny" ? "err" : row.tone);
 const rows = spec.type === "code-result" || spec.type === "rule" ? spec.rows.map(patched) : [];
+const notes = rows.filter((row) => row.note);
 const messages = spec.type === "chat" ? spec.messages : [];
 const surfaces = spec.type === "pins"
   ? spec.surfaces.map((surface) => ({ ...surface, lines: surface.lines.filter((line) => !line.hidden || final.shown.has(line.id)).map(patched) }))
@@ -63,7 +64,7 @@ const surfaces = spec.type === "pins"
 
 function describe(id: string): string {
   const row = rows.find((item) => item.id === id);
-  if (row) return [row.who, row.req, row.status].filter(Boolean).join(" · ");
+  if (row) return [row.who, row.req, row.status, row.note].filter(Boolean).join(" · ");
   const message: ChatMessage | undefined = messages.find((item) => item.id === id);
   if (message) return message.role === "tool" ? [message.name, message.status].filter(Boolean).join(" · ") : `${message.who ?? message.role}: ${message.text}`;
   const line: SurfaceLine | undefined = surfaces.flatMap((surface) => surface.lines).find((item) => item.id === id);
@@ -72,12 +73,15 @@ function describe(id: string): string {
 
 const status = computed(() => {
   const index = items.findIndex((item) => item.id === selected.value);
-  if (index < 0) return spec.label;
+  if (index < 0) return "";
   const primary = items[index]?.primary;
   const tab = primary && tabs[primary[0]];
   const where = primary && tab?.kind === "file" ? ` · ${tabLabel(tab)} line ${primary[1] + 1}` : "";
   return `Step ${index + 1} of ${items.length}: ${describe(selected.value!)}${where}`;
 });
+
+const showImports = ref(false);
+const folded = (pane: typeof panes[number], index: number) => !showImports.value && index >= pane.imports.from && index < pane.imports.to;
 
 const code = useTemplateRef<HTMLElement>("code");
 async function select(id: string) {
@@ -120,8 +124,6 @@ const option = (id: string) => ({
   "data-focus-inset": "",
   onClick: () => select(id),
 });
-
-const hosts = demoHosts(name, spec);
 </script>
 
 <template>
@@ -134,7 +136,9 @@ const hosts = demoHosts(name, spec);
       <div class="vh-demo-sub">
         <span class="vh-demo-path">{{ openPath }}</span>
         <FrameworkSwitch v-if="tabs[openTab]?.kind === 'config'" />
-        <span class="vh-demo-label">{{ spec.label }}</span>
+        <button v-if="openPane?.imports.count" type="button" class="vh-demo-imports" :aria-expanded="showImports" @click="showImports = !showImports">
+          {{ showImports ? "Hide" : "Show" }} {{ openPane.imports.count }} {{ openPane.imports.count === 1 ? "import" : "imports" }}
+        </button>
       </div>
       <div class="vh-demo-body">
         <div ref="code" class="vh-demo-code">
@@ -149,6 +153,7 @@ const hosts = demoHosts(name, spec);
             :aria-label="pane.path"
           ><code><span
             v-for="(line, index) in linesOf(pane.id, pane.code)"
+            v-show="!folded(pane, index)"
             :key="index"
             class="vh-demo-ln"
             :class="{ 'is-hot': !pane.framework && lit.has(`${pane.tab}:${index}`), 'is-removed': removedLine === `${pane.tab}:${index}` }"
@@ -159,28 +164,30 @@ const hosts = demoHosts(name, spec);
 
         <SearchDemo v-if="name === 'search'" v-model:published="published" class="vh-demo-out" @select="select" />
         <div v-else ref="out" class="vh-demo-out">
-          <p class="vh-demo-status" aria-live="polite">{{ status }}</p>
+          <p class="sr-only" aria-live="polite">{{ status }}</p>
 
           <ol v-if="rows.length" class="vh-demo-rows" role="listbox" aria-label="Result" @keydown="onKeydown">
             <li v-for="row in rows" :key="row.id" class="vh-demo-row vh-demo-option" v-bind="option(row.id)">
               <div class="vh-demo-row-top">
                 <span v-if="row.who" class="vh-demo-row-who">{{ row.who }}</span>
                 <span class="vh-demo-row-req">{{ row.req }}</span>
-                <span v-if="row.status" class="vh-demo-row-status" :class="rowTone(row) && `is-${rowTone(row)}`">{{ row.status }}</span>
+                <span v-if="row.body" class="vh-demo-row-body">{{ row.body }}</span>
               </div>
-              <div v-if="row.body" class="vh-demo-row-body">{{ row.body }}</div>
-              <div v-if="row.note" class="vh-demo-row-note">{{ row.note }}</div>
+              <span v-if="row.status" class="vh-demo-row-status" :class="rowTone(row) && `is-${rowTone(row)}`">{{ row.status }}</span>
             </li>
           </ol>
+          <div v-if="notes.length" class="vh-demo-notes">
+            <p v-for="row in notes" :key="row.id" :class="{ 'is-on': row.id === selected }">{{ row.note }}</p>
+          </div>
 
-          <ol v-else-if="messages.length" class="vh-demo-chat" role="listbox" aria-label="Conversation" @keydown="onKeydown">
+          <ol v-if="messages.length" class="vh-demo-chat" role="listbox" aria-label="Conversation" @keydown="onKeydown">
             <li v-for="message in messages" :key="message.id" class="vh-demo-msg vh-demo-option" :class="`is-${message.role}`" v-bind="option(message.id)">
               <div v-if="message.role === 'tool'" class="vh-demo-tool">
                 <div class="vh-demo-tool-head">
                   <span class="vh-demo-tool-name">{{ message.name }}</span>
                   <span v-if="message.status" class="vh-demo-row-status" :class="message.tone && `is-${message.tone}`">{{ message.status }}</span>
                 </div>
-                <div class="vh-demo-tool-io">{{ message.input }}<template v-if="message.output"><br><span class="vh-demo-arrow">→</span> <span :class="message.tone && `is-${message.tone}`">{{ message.output }}</span></template></div>
+                <div class="vh-demo-tool-io">{{ message.input }} <template v-if="message.output"><span class="vh-demo-arrow">→</span> <span :class="message.tone && `is-${message.tone}`">{{ message.output }}</span></template></div>
               </div>
               <template v-else>
                 <span v-if="message.who" class="vh-demo-msg-who">{{ message.who }}</span>
@@ -189,7 +196,7 @@ const hosts = demoHosts(name, spec);
             </li>
           </ol>
 
-          <div v-else class="vh-demo-surfaces" :class="{ 'is-two': surfaces.length > 1 }" role="listbox" aria-label="Result" @keydown="onKeydown">
+          <div v-else-if="surfaces.length" class="vh-demo-surfaces" :class="{ 'is-two': surfaces.length > 1 }" role="listbox" aria-label="Result" @keydown="onKeydown">
             <div v-for="surface in surfaces" :key="surface.id" class="vh-demo-surface" role="group" :aria-label="demoSurfaceLabel(surface)">
               <div class="vh-demo-surface-title" aria-hidden="true">
                 <span>{{ surface.title }}</span><span v-if="surface.meta">{{ surface.meta }}</span>
@@ -205,14 +212,6 @@ const hosts = demoHosts(name, spec);
           </div>
         </div>
       </div>
-
-      <ul v-if="hosts.length" class="vh-demo-hosts" aria-label="Hosts">
-        <li v-for="row in hosts" :key="row.host" :class="{ 'is-off': row.status === 'not supported' }">
-          <span class="vh-demo-host">{{ row.host }}</span>
-          <span class="vh-demo-provider">{{ row.provider }}</span>
-          <span data-slot="vh-badge" v-if="row.status" class="vh-demo-host-status">{{ row.status }}</span>
-        </li>
-      </ul>
     </div>
   </figure>
 </template>
@@ -244,16 +243,17 @@ const hosts = demoHosts(name, spec);
   flex: 1;
   overflow-x: auto;
   scrollbar-width: none;
+  white-space: nowrap;
 }
 
 .vh-demo-sub {
   display: flex;
-  min-height: 2.25rem;
+  min-height: 2rem;
   align-items: center;
+  justify-content: space-between;
   gap: 1rem;
-  border-bottom: 1px solid var(--ui-border);
   background: var(--ui-bg-muted);
-  padding: 0 1rem;
+  padding: 0 0.875rem;
   color: var(--ui-text-muted);
   font-family: var(--font-mono);
   font-size: 0.75rem;
@@ -266,15 +266,14 @@ const hosts = demoHosts(name, spec);
   white-space: nowrap;
 }
 
-.vh-demo-label {
-  margin-left: auto;
-  white-space: nowrap;
+.vh-demo-imports {
+  flex: none;
+  align-self: stretch;
+  cursor: pointer;
 }
 
-@container (max-width: 30rem) {
-  .vh-demo-label {
-    display: none;
-  }
+.vh-demo-imports:hover {
+  color: var(--ui-text-highlighted);
 }
 
 .vh-demo-body {
@@ -294,7 +293,7 @@ const hosts = demoHosts(name, spec);
 }
 
 /* Every pane sits in one grid cell, so the code area keeps the height of the tallest file while tabs switch. A pane
-   shows 16 lines at most, and a longer file scrolls inside it. */
+   shows 10 lines and half of the next one at most, so a longer file looks cut and scrolls inside it. */
 .vh-demo-code {
   display: grid;
   min-width: 0;
@@ -305,18 +304,25 @@ const hosts = demoHosts(name, spec);
 
 .vh-demo-pane {
   grid-area: 1 / 1;
-  max-height: calc(16 * 1.7em + 1.5rem);
+  max-height: calc(10.5 * 1.7em);
   margin: 0;
   overflow: hidden auto;
   overscroll-behavior: contain;
   border: 0;
   background: transparent;
-  padding: 0.75rem 0;
+  padding: 0 0 0.625rem;
   font-family: var(--font-mono);
-  font-size: 0.8125rem;
+  font-size: 0.75rem;
   line-height: 1.7;
   tab-size: 2;
   scrollbar-width: thin;
+}
+
+.vh-demo-pane > code {
+  display: block;
+  background: none;
+  padding: 0;
+  font-size: inherit;
 }
 
 .vh-demo-pane:not(.is-on) {
@@ -324,7 +330,7 @@ const hosts = demoHosts(name, spec);
   pointer-events: none;
 }
 
-/* The whole file shows: long lines wrap with a hanging indent, since a hidden sideways scroll is easy to miss. */
+/* Long lines wrap with a hanging indent, since a hidden sideways scroll is easy to miss. */
 .vh-demo-ln {
   display: block;
   min-height: 1.7em;
@@ -351,22 +357,19 @@ const hosts = demoHosts(name, spec);
   min-width: 0;
   align-content: start;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.625rem;
-  padding: 1rem;
+  gap: 0.5rem;
+  padding: 0.75rem;
 }
 
-/* One line, always: a long step label is cut, so picking a step never moves the rows below. */
-.vh-demo-status {
-  margin: 0;
+.vh-demo-rows {
   overflow: hidden;
-  color: var(--ui-text-muted);
-  font-size: 0.75rem;
-  line-height: 1.25rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  margin: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  padding: 0;
+  list-style: none;
 }
 
-.vh-demo-rows,
 .vh-demo-chat {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -385,12 +388,17 @@ const hosts = demoHosts(name, spec);
 }
 
 .vh-demo-row {
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius);
-  padding: 0.5rem 0.625rem;
+  display: flex;
+  align-items: baseline;
+  gap: 0.625rem;
+  padding: 0.25rem 0.625rem;
   font-family: var(--font-mono);
-  font-size: 0.8125rem;
-  line-height: 1.55;
+  font-size: 0.75rem;
+  line-height: 1.6;
+}
+
+.vh-demo-row + .vh-demo-row {
+  border-top: 1px solid var(--ui-border);
 }
 
 .vh-demo-row[aria-selected="true"],
@@ -401,7 +409,16 @@ const hosts = demoHosts(name, spec);
   background: var(--ui-bg-elevated);
 }
 
-.vh-demo-row-top,
+/* A short result sits beside its request, and a long one goes to the next line. */
+.vh-demo-row-top {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.625rem;
+}
+
 .vh-demo-tool-head {
   display: flex;
   align-items: baseline;
@@ -436,31 +453,41 @@ const hosts = demoHosts(name, spec);
 }
 
 .vh-demo-row-body {
-  margin-top: 0.25rem;
+  min-width: 0;
+  color: var(--ui-text-muted);
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
-  word-break: break-word;
 }
 
-.vh-demo-row-note {
-  margin-top: 0.25rem;
+/* Every note sits in one grid cell, so the note of the picked row never moves what is below. */
+.vh-demo-notes {
+  display: grid;
   color: var(--ui-text-muted);
-  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.vh-demo-notes > p {
+  grid-area: 1 / 1;
+  margin: 0;
+}
+
+.vh-demo-notes > p:not(.is-on) {
+  visibility: hidden;
 }
 
 .vh-demo-msg {
-  display: grid;
-  max-width: 92%;
-  gap: 4px;
+  display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.125rem 0.625rem;
   border-radius: var(--ui-radius);
 }
 
 .vh-demo-msg.is-user {
   justify-self: end;
-  text-align: right;
-}
-
-.vh-demo-msg.is-tool {
-  max-width: 100%;
+  justify-content: flex-end;
 }
 
 .vh-demo-msg.is-agent {
@@ -482,7 +509,7 @@ const hosts = demoHosts(name, spec);
 .vh-demo-msg.is-user .vh-demo-msg-text {
   border-radius: calc(var(--ui-radius) * 2);
   background: var(--ui-bg-elevated);
-  padding: 0.5rem 0.625rem;
+  padding: 0.25rem 0.625rem;
   text-align: left;
 }
 
@@ -491,15 +518,16 @@ const hosts = demoHosts(name, spec);
 }
 
 .vh-demo-tool {
+  width: 100%;
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius);
   font-family: var(--font-mono);
-  font-size: 0.8125rem;
+  font-size: 0.75rem;
   line-height: 1.55;
 }
 
 .vh-demo-tool-head {
-  padding: 0.375rem 0.625rem;
+  padding: 0.25rem 0.625rem 0;
 }
 
 .vh-demo-tool-name {
@@ -507,7 +535,7 @@ const hosts = demoHosts(name, spec);
 }
 
 .vh-demo-tool-io {
-  padding: 0 0.625rem 0.5rem;
+  padding: 0 0.625rem 0.25rem;
   word-break: break-word;
 }
 
@@ -608,63 +636,5 @@ const hosts = demoHosts(name, spec);
 .vh-demo-tag {
   margin-left: auto;
   flex: none;
-}
-
-/* Hosts, their provider, and what the host needs, as rows in one tone: no row looks like a link. */
-.vh-demo-hosts {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) max-content;
-  column-gap: 1.5rem;
-  margin: 0;
-  border-top: 1px solid var(--ui-border);
-  padding: 0.25rem 1rem;
-  font-size: 0.8125rem;
-  list-style: none;
-}
-
-.vh-demo-hosts > li {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
-  align-items: center;
-  border-bottom: 1px solid var(--ui-border-muted);
-  padding: 0.375rem 0;
-}
-
-.vh-demo-hosts > li:last-child {
-  border-bottom: 0;
-}
-
-.vh-demo-host {
-  color: var(--ui-text-highlighted);
-}
-
-.vh-demo-provider {
-  color: var(--ui-text-muted);
-}
-
-.vh-demo-hosts .is-off .vh-demo-host {
-  color: var(--ui-text-dimmed);
-}
-
-.vh-demo-host-status {
-  grid-column: 3;
-  justify-self: end;
-}
-
-@container (max-width: 30rem) {
-  .vh-demo-hosts {
-    grid-template-columns: minmax(0, 1fr) max-content;
-  }
-
-  .vh-demo-provider {
-    grid-column: 1;
-    grid-row: 2;
-  }
-
-  .vh-demo-host-status {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-  }
 }
 </style>

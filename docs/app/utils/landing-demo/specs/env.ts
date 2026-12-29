@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "env",
   "type": "code-result",
-  "label": "Node · server env",
   "summary": "github.token prints as hidden text until unseal(). dryRun reads as the boolean true, so publish returns published: false. A value that is not a boolean fails.",
   "files": [
     {
@@ -92,24 +91,6 @@ const spec: CodeResultSpec = {
       "hot": "bad"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker"
-    ],
-    [
-      "Cloudflare"
-    ],
-    [
-      "Vercel"
-    ],
-    [
-      "Netlify"
-    ],
-    [
-      "Deno"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

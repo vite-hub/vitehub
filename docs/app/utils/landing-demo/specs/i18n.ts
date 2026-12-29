@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "i18n",
   "type": "code-result",
-  "label": "Vue · locale es",
   "summary": "The h1 is plain English in the template. Switching to es shows the stored Spanish segment. vitehub i18n status lists the one text that has no Spanish yet.",
   "files": [
     {
@@ -88,8 +87,6 @@ const spec: CodeResultSpec = {
       "hot": "miss"
     }
   ],
-  "hosts": [],
-  "off": []
 };
 
 export default spec;
