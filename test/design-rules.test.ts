@@ -17,6 +17,8 @@ const surfaces = [
   "playground",
 ]
 
+const boxSurfaces = [...surfaces, "packages/ui/registry", "packages/ui/styles"]
+
 const allowed = [
   "packages/docs/runtime/theme/vitehub.css",
   "packages/vite-hub/src/console/runtime/client/theme.css",
@@ -278,6 +280,49 @@ function scan(): Finding[] {
   return findings
 }
 
+const cornerSizes = new Set([0, 4, 6, 8, 12, 9999])
+const ownCorners = [
+  { path: "packages/kit/src/styles/", reason: "The kit has its own --ui-radius of 6px, and a style family can change it." },
+  { path: "packages/ui/registry/comments/comments.css", reason: "A comment card curves around its round Send button, and it floats on pages that have no ViteHub tokens." },
+]
+
+function pixels(amount: string, unit: string): number {
+  return Math.abs(Number(amount) * (unit === "rem" ? 16 : 1))
+}
+
+function scanCorners(file: string, text: string): Finding[] {
+  const source = cssWithoutComments(file, withoutComments(file, text))
+  const findings: Finding[] = []
+  const add = (index: number, text: string) => findings.push({ file, line: source.slice(0, index).split("\n").length, rule: "corner", text })
+  for (const match of source.matchAll(/(?<![\w-])border-(?:[a-z]+-){0,2}radius\s*:\s*([^;}"'`]+)/g)) {
+    const value = match[1]!
+    const literals = [...value.replace(/(?:calc|var|max|min)\((?:[^()]|\([^()]*\))*\)/g, "").matchAll(/(\d*\.?\d+)(rem|px)\b/g)]
+    const fixed = file.startsWith("packages/ui/registry/") && literals.some(([, amount, unit]) => unit === "rem" && Number(amount))
+    const offStep = literals.some(([, amount, unit]) => pixels(amount!, unit!) > 3 && !cornerSizes.has(pixels(amount!, unit!)))
+    const offToken = [...value.matchAll(/--(vh|ui)-radius\)\s*([*/+-]\s*[\d.]+\w*)([^)]*)/g)]
+      .some(([, scope, factor, rest]) => rest!.trim() || !(scope === "vh" ? ["* 0.5", "* 0.75", "* 1.5"] : ["* 1.5", "* 2", "* 3"]).includes(factor!))
+    if (fixed || offStep || offToken) add(match.index, match[0].trim())
+  }
+  for (const match of source.matchAll(/(?<![\w-])rounded-(?:[a-z]{1,2}-)?(?:[2-4]xl|\[(?!inherit\])[^\]\s]+\])/g)) add(match.index, match[0])
+  return findings
+}
+
+function scanBorders(file: string, text: string): Finding[] {
+  const source = cssWithoutComments(file, withoutComments(file, text))
+  return [...source.matchAll(/(?<![\w-])(?:border(?:-[a-z-]+)?|--[\w-]*hairline)\s*:[^;}]*color-mix\([^;}]*var\(--(?:ui-|vh-)?border\)\s*\d+%,\s*transparent\)/g)]
+    .map(match => ({ file, line: source.slice(0, match.index).split("\n").length, rule: "border strength", text: match[0].trim() }))
+}
+
+function scanBoxes(scanFile: (file: string, text: string) => Finding[], exempt: string[] = []): Finding[] {
+  const files = new Set(boxSurfaces.flatMap((surface) => {
+    const root = join(repoRoot, surface)
+    return surface.endsWith(".css") ? [root] : walkFiles(root, { ignoreDirs }).filter(file => sourceFile.test(file))
+  }).map(file => relative(repoRoot, file)))
+  return [...files].sort()
+    .filter(path => !path.endsWith(".test.ts") && ![...allowed, ...exempt].some(prefix => path.startsWith(prefix)))
+    .flatMap(path => scanFile(path, readFileSync(join(repoRoot, path), "utf8")))
+}
+
 describe("design rules", () => {
   const findings = scan()
 
@@ -303,6 +348,37 @@ describe("design rules", () => {
   it("keeps labelled row actions visible before hover", () => {
     const found = findings.filter(finding => finding.rule === "ghost row action").map(finding => `${finding.file}:${finding.line}`)
     expect(found, "Use outline for labelled row actions. See docs/design/components.md#button.").toEqual([])
+  })
+
+  it("uses only the corner sizes of the design system", () => {
+    const found = scanBoxes(scanCorners, ownCorners.map(own => own.path)).map(finding => `${finding.file}:${finding.line} ${finding.text}`)
+    expect(found, `Use 4, 6, 8, or 12px, and the radius token in packages/ui/registry. See docs/design/tokens.md#radius.\n${found.join("\n")}`).toEqual([])
+  })
+
+  it("draws borders only in the strengths of the design system", () => {
+    const found = scanBoxes(scanBorders).map(finding => `${finding.file}:${finding.line} ${finding.text}`)
+    expect(found, `Use the border token or the muted border token. See docs/design/tokens.md#borders.\n${found.join("\n")}`).toEqual([])
+  })
+
+  it("finds corners and borders off the scale", () => {
+    const lines = (file: string, text: string) => scanCorners(file, text).map(finding => finding.line)
+    expect(lines("example.vue", [
+      ".a { border-radius: 0.375rem }",
+      ".b { border-radius: 0.4375rem }",
+      ".c { border-radius: calc(var(--vh-radius) * 0.75) }",
+      ".d { border-radius: calc(var(--vh-radius) * 1.125) }",
+      ".e { border-radius: calc(var(--vh-radius) * 0.75 - 0.125rem) }",
+      ".f { border-radius: 0 0 var(--ui-radius) var(--ui-radius) }",
+      ".g { border-end-end-radius: 10px }",
+      "<i class=\"rounded-md rounded-[inherit] rounded-t-lg\" />",
+      "<i class=\"rounded-2xl\" />",
+      "<i class=\"rounded-[5px]\" />",
+    ].join("\n"))).toEqual([2, 4, 5, 7, 9, 10])
+    expect(lines("packages/ui/registry/example.css", ".a { border-radius: 0.375rem }\n.b { border-radius: 9999px }")).toEqual([1])
+    expect(scanBorders("example.css", [
+      ".a { border-top: 1px solid color-mix(in oklab, var(--vh-border) 60%, transparent) }",
+      ".b { border: 1px solid color-mix(in oklab, var(--vh-error) 28%, var(--vh-border)) }",
+    ].join("\n")).map(finding => finding.line)).toEqual([1])
   })
 
   describe("hand-written motion", () => {

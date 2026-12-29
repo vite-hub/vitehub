@@ -147,7 +147,7 @@
   [data-slot="device-frame-handle"][data-edge="x"] { cursor: ew-resize; height: 100%; inset-block-start: 0; inset-inline-end: -0.75rem; width: 0.75rem; }
   [data-slot="device-frame-handle"][data-edge="y"] { cursor: ns-resize; height: 0.75rem; inset-block-end: -0.75rem; inset-inline-start: 0; width: 100%; }
   [data-slot="device-frame-handle"][data-edge="xy"] { cursor: nwse-resize; height: 0.75rem; inset-block-end: -0.75rem; inset-inline-end: -0.75rem; width: 0.75rem; }
-  [data-slot="device-frame-grip"] { background: var(--vh-bg-accented); border-radius: 999px; transition: background-color 150ms ease-out; }
+  [data-slot="device-frame-grip"] { background: var(--vh-bg-accented); border-radius: 9999px; transition: background-color 150ms ease-out; }
   [data-slot="device-frame-handle"][data-edge="x"] [data-slot="device-frame-grip"] { height: 2rem; width: 0.25rem; }
   [data-slot="device-frame-handle"][data-edge="y"] [data-slot="device-frame-grip"] { height: 0.25rem; width: 2rem; }
   [data-slot="device-frame-handle"]:focus-visible [data-slot="device-frame-grip"],

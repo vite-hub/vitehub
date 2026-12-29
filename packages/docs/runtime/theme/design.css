@@ -148,10 +148,14 @@ html:where(.vh-docs).dark .shiki span {
 
 /* Inside tabs, the tab row is the top of the frame, and the block is the rest. comark-ui puts the block's buttons in the
    tab row, above the block, so the block must not clip them. */
+.docs-content .ct {
+  --comark-radius: calc(var(--ui-radius) * 2);
+}
+
 .docs-content .ct .ck {
   margin-block: 0;
   overflow: visible;
-  border-radius: 0 0 10px 10px;
+  border-radius: 0 0 var(--comark-radius) var(--comark-radius);
 }
 
 .docs-content blockquote {
@@ -268,7 +272,7 @@ html:where(.vh-docs).dark .shiki span {
   margin-right: 0.75rem;
   place-items: center;
   border: 1px solid var(--ui-border);
-  border-radius: 999px;
+  border-radius: 9999px;
   background: var(--ui-bg);
   color: var(--ui-text-muted);
   font-size: 0.75rem;
@@ -414,7 +418,7 @@ html:where(.vh-docs).dark .shiki span {
     max-height: 100dvh;
     padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
     border: 0;
-    border-radius: 0 0 1rem 1rem;
+    border-radius: 0 0 0.75rem 0.75rem;
   }
 }
 

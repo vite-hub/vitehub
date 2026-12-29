@@ -550,7 +550,7 @@ const hosts = demoHosts(name, spec);
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  border-radius: calc(var(--ui-radius) * 0.75);
+  border-radius: var(--ui-radius);
   padding: 0.125rem 0.25rem;
 }
 

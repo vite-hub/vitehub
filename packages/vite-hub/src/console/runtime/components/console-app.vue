@@ -1619,7 +1619,7 @@ onBeforeUnmount(() => {
 
 .vitehub-console__agent-dot {
   background: var(--ui-text-dimmed);
-  border-radius: 999px;
+  border-radius: 9999px;
   flex: none;
   height: 0.375rem;
   opacity: 0.7;

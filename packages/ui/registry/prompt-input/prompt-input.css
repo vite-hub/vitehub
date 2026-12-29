@@ -7,7 +7,7 @@
   [data-slot="prompt-input-group"] {
     background: var(--vh-bg);
     border: 1px solid var(--vh-border);
-    border-radius: calc(var(--vh-radius) * 2);
+    border-radius: calc(var(--vh-radius) * 1.5);
     display: flex;
     flex-direction: column;
     min-width: 0;

@@ -4,7 +4,7 @@
     align-items: center;
     background: var(--vh-bg);
     border: 1px solid var(--vh-border-accented);
-    border-radius: var(--vh-radius);
+    border-radius: calc(var(--vh-radius) * 0.75);
     color: var(--vh-text);
     cursor: text;
     display: flex;

@@ -37,7 +37,7 @@ h1 { font-size: 2.4rem; line-height: 1.15; margin: 1.5rem 0 .5rem }
 .summary { font-size: 1.15rem; color: color-mix(in oklab, CanvasText 80%, Canvas); margin: 0 0 2rem }
 img { max-width: 100%; height: auto; border-radius: 6px }
 .alert { border-inline-start: 3px solid color-mix(in oklab, CanvasText 25%, Canvas); background: color-mix(in oklab, CanvasText 4%, Canvas); padding: .75rem 1rem; margin: 1.25rem 0 }
-.badge { font: 600 12px/1 system-ui, sans-serif; background: color-mix(in oklab, CanvasText 8%, Canvas); border-radius: 999px; padding: .2rem .5rem }
+.badge { font: 600 12px/1 system-ui, sans-serif; background: color-mix(in oklab, CanvasText 8%, Canvas); border-radius: 9999px; padding: .2rem .5rem }
 </style></head>
 <body>
 <header><a href="/">${escape(settings?.data.title ?? "Home")}</a></header>

@@ -21,12 +21,12 @@
 
   [data-slot="ticket-view-states"] {
     background: var(--vh-bg-muted);
-    border-radius: calc(var(--vh-radius) * 1.125);
+    border-radius: var(--vh-radius);
     display: flex;
     gap: 0.125rem;
     list-style: none;
     margin: 0;
-    padding: 0.1875rem;
+    padding: 0.125rem;
   }
 
   [data-slot="ticket-view-state"] {
@@ -120,7 +120,7 @@
 
   [data-slot="ticket-view-key"] {
     align-items: center;
-    border-radius: calc(var(--vh-radius) * 0.625);
+    border-radius: calc(var(--vh-radius) * 0.5);
     color: var(--vh-text);
     display: inline-flex;
     font-variant-numeric: tabular-nums;

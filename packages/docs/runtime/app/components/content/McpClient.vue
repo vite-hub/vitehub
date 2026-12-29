@@ -141,7 +141,7 @@ const installUrl = computed(() => props.install && mcp ? docsMcpInstallLinks(mcp
   width: 1.5rem;
   height: 1.5rem;
   border: 1px solid var(--ui-border);
-  border-radius: 999px;
+  border-radius: 9999px;
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   color: var(--ui-text-toned);

@@ -402,7 +402,7 @@ a.vitehub-account-list__row:hover {
 .vitehub-apps__avatar {
   align-items: center;
   background: var(--ui-bg-accented);
-  border-radius: 999px;
+  border-radius: 9999px;
   color: var(--foreground);
   display: inline-flex;
   flex: none;

@@ -46,7 +46,7 @@
   /* The look of the area that a drag in comment mode draws, and of its corners, is in comment-marks.css. */
   [data-slot="comment-layer-area-size"] {
     background: color-mix(in oklab, var(--vh-comment-mark), black 10%);
-    border-radius: 0.25rem;
+    border-radius: calc(var(--vh-radius) * 0.5);
     color: var(--vh-on-media, white);
     font: 500 0.6875rem/1rem ui-monospace, SFMono-Regular, Menlo, monospace;
     font-variant-numeric: tabular-nums;
@@ -293,7 +293,7 @@
   }
 
   [data-slot="comment-page-island-card"][data-open] {
-    border-radius: 0.75rem;
+    border-radius: calc(var(--vh-radius) * 1.5);
     width: min(21.25rem, 100vw - 1.5rem);
   }
 
