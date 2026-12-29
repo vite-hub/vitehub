@@ -2897,6 +2897,7 @@ describe("gmail({ connection })", () => {
     const runtime: AgentRuntimeContext = { ...createRuntimeContext({ runtime: "unknown" }), agentIdentity: { name: "labeller" }, capabilities: connection.capabilities, runtime: "unknown" }
     const options = { force: true, query: { ids: ["m1"] }, runtime }
     await expect(replayChannel(labeller, "gmail", options)).resolves.toMatchObject({ processed: 1 })
+    await expect(replayChannel(labeller, "gmail", { ...options, runtime: { ...runtime, capabilities: { kv: { name: "caller-kv" } } } })).resolves.toMatchObject({ processed: 1 })
     await expect(replayChannel(other, "gmail", options)).rejects.toMatchObject({ code: "CHANNEL_GMAIL_CONNECTION_FAILED" })
     await expect(gmailClient(channel)).rejects.toMatchObject({ code: "AGENT_GMAIL_CONNECTION_AGENT_UNRESOLVED" })
   })

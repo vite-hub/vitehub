@@ -425,7 +425,7 @@ export async function replayChannel<TRuntimeConfig extends AgentRuntimeConfig = 
   const identity = connectionHistory && agentDefinitionEnvIdentity(agent, runtime.agentIdentity)
   const collection = connectionHistory && identity ? connectionHistory({
     ...runtime,
-    capabilities: callerCapabilities ?? channelsConsoleHost()?.options(identity.name, runtime.cloudflare?.env).capabilities ?? agentHostCapabilities() ?? {},
+    capabilities: { ...(channelsConsoleHost()?.options(identity.name, runtime.cloudflare?.env).capabilities ?? agentHostCapabilities()), ...callerCapabilities },
     [agentEnvIdentity]: identity,
   }) : history.collection
   const result: ReplayChannelResult = { failed: 0, items: [], nextCursor: options.cursor ?? null, processed: 0, skipped: 0 }
