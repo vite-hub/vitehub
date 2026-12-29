@@ -19,3 +19,34 @@ export function readOldMigrationsLayout(migrationsDir: string, { existsSync, rea
   const folders = entries.some(entry => entry.isDirectory() && existsSync(join(migrationsDir, entry.name, "migration.sql")))
   return flat && !folders ? "flat" : undefined
 }
+
+/** Builds a lightweight stat signature for a migrations folder so test DBs can cache parsed SQL safely. */
+export function migrationsFolderSignature(
+  migrationsDir: string,
+  { existsSync, readdirSync, statSync }: Pick<typeof fs, "existsSync" | "readdirSync" | "statSync">,
+): string {
+  if (!existsSync(migrationsDir)) return ""
+  const entries = readdirSync(migrationsDir, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+  const parts: string[] = []
+  const appendStat = (label: string, file: string) => {
+    try {
+      const stats = statSync(file, { bigint: true })
+      parts.push(`${label}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`)
+    }
+    catch {
+      parts.push(`${label}:missing`)
+    }
+  }
+  const journal = join(migrationsDir, "meta", "_journal.json")
+  if (existsSync(journal)) appendStat("journal", journal)
+  for (const entry of entries) {
+    if (entry.isDirectory()) {
+      const sqlFile = join(migrationsDir, entry.name, "migration.sql")
+      if (existsSync(sqlFile)) appendStat(`d/${entry.name}`, sqlFile)
+    }
+    else if (entry.isFile() && entry.name.endsWith(".sql")) {
+      appendStat(`f/${entry.name}`, join(migrationsDir, entry.name))
+    }
+  }
+  return parts.join("|")
+}

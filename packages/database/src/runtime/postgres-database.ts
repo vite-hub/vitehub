@@ -143,6 +143,7 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
   const { relations } = definition
   const configuredReplicas = definition.connection?.replicas
   const rawUrl = definition.connection?.url ?? defaults.url
+  const staticUrl = typeof rawUrl === "string" ? rawUrl.trim() : undefined
 
   function schemaIdentity(key: string): object {
     let identity = schemaIdentities.get(key)
@@ -204,8 +205,14 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
     if (local?.always()) return local.get()
     const scope = getActiveCloudflareRequestScope()
     if (!scope && sharedInstance && !configuredReplicas?.length && !getActiveCloudflareBinding<unknown>(bindingName)) {
-      const url = resolveConfigValue(rawUrl)?.trim()
-      if (url && sharedInstance.key === url) return sharedInstance.db
+      const url = staticUrl !== undefined ? staticUrl : resolveConfigValue(rawUrl)?.trim()
+      if (url) {
+        if (sharedInstance.key === url) return sharedInstance.db
+      }
+      else if (definition.driver !== "supabase") {
+        const envKey = readPostgresEnvKey()
+        if (envKey && sharedInstance.key === envKey) return sharedInstance.db
+      }
     }
     const connection = resolveConnection(Boolean(scope))
     if (!connection) {

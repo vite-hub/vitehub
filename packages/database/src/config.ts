@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { dirname, relative, resolve } from "pathe"
 
 import {
@@ -11,7 +11,7 @@ import {
   writeFileIfChangedSync,
 } from "@vite-hub/internal/definition-catalog"
 import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
-import { argumentExpression, defaultExportExpression, findCalls, objectProperties, scanModule, staticString, staticValue, unwrapExpression } from "@vite-hub/internal/build/scan-module"
+import { argumentExpression, defaultExportExpression, findCalls, objectProperties, scanSourceFile, staticString, staticValue, unwrapExpression } from "@vite-hub/internal/build/scan-module"
 import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
 import { computePackageDir, createImportPath, resolveRuntimeModule } from "@vite-hub/internal/build/paths"
 
@@ -56,7 +56,7 @@ export function serializeGeneratedRegistry(value: unknown): string {
 const viteDatabaseSuffixPattern = /\.database\.(?:c|m)?[jt]s$/i
 
 function readDefinitionObjectBody(file: string, exact = false): ObjectExpression | undefined {
-  const module = scanModule(readFileSync(file, "utf8"), file)
+  const module = scanSourceFile(file)
   const exported = defaultExportExpression(module)
   const callsByIdentifier = new Map<string, Expression>()
   for (const statement of module.program.body) {
@@ -218,7 +218,7 @@ function readStringExpression(expression: Expression | undefined): string | unde
 }
 
 function resolveModuleExpression(value: Expression | undefined, file: string): Expression | undefined {
-  const module = scanModule(readFileSync(file, "utf8"), file)
+  const module = scanSourceFile(file)
   const seen = new Set<string>()
   let expression = value && unwrapExpression(value)
   while (expression?.type === "Identifier" && expression.name !== "undefined" && !seen.has(expression.name)) {
@@ -448,7 +448,7 @@ export function definitionMayUseUnreadD1Http(file: string): boolean {
 }
 
 function readDefinitionCloudflareConfig(file: string): DefinitionCloudflareConfig {
-  const module = scanModule(readFileSync(file, "utf8"), file)
+  const module = scanSourceFile(file)
   const definitionBody = readDefinitionObjectBody(file)
   const definitionProperties = definitionBody ? objectProperties(definitionBody) : []
   const definitionEntries = readObjectEntries(definitionBody)

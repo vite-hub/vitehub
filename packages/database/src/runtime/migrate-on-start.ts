@@ -4,8 +4,8 @@ import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { applyD1MigrationFiles, readD1LedgerOf } from "../internal/d1-ledger.ts"
 import { hubMigrationIdentitiesTable, hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matchHubMigrations, matchLedger, matchRenamedRows, numberMigrationFolders, toLedgerRow } from "../internal/migration-ledger.ts"
-import { quoteIdentifier, splitSqlStatements, withoutNewTableDataLoss } from "../internal/migration-sql.ts"
-import { createPostgresLedger, defaultLedgerSchema, findPostgresLedger, postgresLedgerTable, sqlString } from "../internal/postgres-ledger.ts"
+import { batchD1Files, quoteIdentifier, splitSqlStatements, withoutNewTableDataLoss } from "../internal/migration-sql.ts"
+import { createPostgresLedger, defaultLedgerSchema, findPostgresLedger, insertPostgresLedgerRows, postgresLedgerTable, sqlString } from "../internal/postgres-ledger.ts"
 import { matchSqliteRecordedHistory, recordedLedgerTables, sqliteMigrationsTable as migrationsTable } from "../internal/sqlite-ledger.ts"
 import { protectSupabaseTables } from "../internal/supabase-tables.ts"
 import { isPostgresGroupUpToDate, tryReadSqliteFastPath } from "./migrate-fast-path.ts"
@@ -355,27 +355,6 @@ async function planD1(client: D1HttpClient, database: StartMigrationDatabase, op
     if (losses.length) throw databaseErrorDiagnostics.DATABASE_MIGRATION_DATA_LOSS({ database: database.name, statements: losses })
   }
   return { batches: batchD1Files(pending, checked), client, database: { ...database, d1: database.d1 }, ledger }
-}
-
-function batchD1Files(pending: readonly D1StartFile[], checked: readonly D1StartFile[]): D1StartFile[][] {
-  const lossesFrom = (start: number, end: number) => withoutNewTableDataLoss(pending.slice(start, end + 1), "sqlite").at(-1)!.dataLoss.length
-  const starts = pending.map((_, end) => {
-    const losses = checked[end]!.dataLoss.length
-    if (lossesFrom(end, end) === losses) return end
-    let start = end - 1
-    while (start > 0 && lossesFrom(start, end) !== losses) start--
-    return start
-  })
-  const batches: D1StartFile[][] = []
-  let end = pending.length
-  let reach = end
-  for (let index = pending.length - 1; index >= 0; index--) {
-    reach = Math.min(reach, starts[index]!)
-    if (reach < index) continue
-    batches.unshift(pending.slice(index, end))
-    end = index
-  }
-  return batches
 }
 
 async function applyD1({ batches, client, database, ledger }: D1StartPlan, log: (message: string) => void) {
@@ -810,15 +789,23 @@ export async function findMisplacedMigrations(sql: PostgresMigrationSql, { migra
   if (ledger?.readable !== true) return { exact: [], unverified: [] }
   const rows = Array.from(await sql.unsafe(`select hash, created_at${ledger.named === true ? ", name" : ""} from ${postgresLedgerTable()}`)).map(row => toLedgerRow(row))
   const second = (time: number) => Math.floor(time / 1000)
+  const byTagAndHash = new Map<string, LedgerMigration | null>()
+  const byHashAndSecond = new Map<string, LedgerMigration | null>()
+  for (const migration of migrations) {
+    const tagKey = `${migration.tag}\0${migration.hash}`
+    byTagAndHash.set(tagKey, byTagAndHash.has(tagKey) ? null : migration)
+    const timeKey = `${migration.hash}\0${second(migration.when)}`
+    byHashAndSecond.set(timeKey, byHashAndSecond.has(timeKey) ? null : migration)
+  }
   const recorded = new Set<string>()
   const named = new Set<string>()
   const leftover = new Set<string>()
   for (const row of rows) {
-    const candidates = typeof row.name === "string"
-      ? migrations.filter(migration => migration.tag === row.name && migration.hash === row.hash)
-      : migrations.filter(migration => migration.hash === row.hash && row.createdAt !== undefined && second(migration.when) === second(row.createdAt))
-    if (candidates.length === 1) {
-      recorded.add(candidates[0]!.tag)
+    const unique = typeof row.name === "string"
+      ? byTagAndHash.get(`${row.name}\0${row.hash}`)
+      : row.createdAt !== undefined ? byHashAndSecond.get(`${row.hash}\0${second(row.createdAt)}`) : undefined
+    if (unique) {
+      recorded.add(unique.tag)
       continue
     }
     if (typeof row.name === "string") named.add(row.name)
@@ -954,7 +941,8 @@ async function planPostgres(sql: PostgresMigrationSql, group: PostgresTarget[], 
     : []
   const match = matchLedger(rows, migrations)
   const history = await reconcilePostgresHistory(sql, databases.map(({ name, migrations }) => ({ name, tags: migrations.map(migration => migration.name) })), match.applied, schema)
-  const misplaced = await findMisplacedMigrations(sql, { migrations, pending: migrations.filter(migration => !match.applied.has(migration.tag) && !history.adopted.includes(migration.tag)), schema })
+  const adoptedTags = new Set(history.adopted)
+  const misplaced = await findMisplacedMigrations(sql, { migrations, pending: migrations.filter(migration => !match.applied.has(migration.tag) && !adoptedTags.has(migration.tag)), schema })
   if (misplaced.exact.length || misplaced.unverified.length) throw misplacedLedgerError(databases[0]!.name, schema!, migrations, misplaced, rows.length + history.adopted.length)
   if (state === "missing") {
     if (schema === undefined && !Array.from(await sql.unsafe("select 1 from pg_namespace where nspname = $1", [defaultLedgerSchema])).length) await sql.unsafe(`CREATE SCHEMA IF NOT EXISTS ${quoteIdentifier(defaultLedgerSchema)}`)
@@ -962,13 +950,22 @@ async function planPostgres(sql: PostgresMigrationSql, group: PostgresTarget[], 
   }
   const adopted: AdoptedEntry[] = []
   const queued = state === "no-schema" ? { rows: [] as PostgresLedgerEntry[], schema: schema! } : undefined
-  for (const tag of history.adopted) {
-    const database = databases.find(database => database.migrations.some(migration => migration.name === tag))!
-    const migration = database.migrations.find(migration => migration.name === tag)!
-    if (queued) queued.rows.push(migration)
-    else await sql.unsafe(`insert into ${ledger} ("hash", "created_at", "name") values ($1, $2, $3)`, [migration.hash, migration.when, migration.name])
-    adopted.push({ name: database.name, tag })
+  const migrationByTag = new Map<string, { database: typeof databases[number], migration: StartMigration }>()
+  if (history.adopted.length) {
+    for (const database of databases) {
+      for (const migration of database.migrations) {
+        if (!migrationByTag.has(migration.name)) migrationByTag.set(migration.name, { database, migration })
+      }
+    }
   }
+  const adoptedRows: PostgresLedgerEntry[] = []
+  for (const tag of history.adopted) {
+    const entry = migrationByTag.get(tag)!
+    if (queued) queued.rows.push(entry.migration)
+    else adoptedRows.push(entry.migration)
+    adopted.push({ name: entry.database.name, tag })
+  }
+  if (adoptedRows.length) await insertPostgresLedgerRows(sql, ledger, adoptedRows)
   const applied = new Set([...match.applied, ...history.adopted])
   const pending = planByName(databases, { applied, hashes: ledgerHashes(rows, match.backfill) }, { allowDataLoss: options.allowDataLoss, dialect: "postgresql", place: "Postgres database" })
   return { adopted, ledger, pending, ...queued && { queued } }
@@ -976,9 +973,10 @@ async function planPostgres(sql: PostgresMigrationSql, group: PostgresTarget[], 
 
 /** `recorded` is the number of rows that the `migrationsSchema` ledger lists or adopts. */
 export function misplacedLedgerError(database: string, schema: string, migrations: readonly LedgerMigration[], { exact, unverified }: MisplacedMigrations, recorded: number): ReturnType<typeof databaseErrorDiagnostics.DATABASE_MIGRATION_LEDGER_MISPLACED> {
+  const exactTags = new Set(exact)
   return databaseErrorDiagnostics.DATABASE_MIGRATION_LEDGER_MISPLACED({
     database,
-    migrations: migrations.filter(migration => exact.includes(migration.tag)).map(({ hash, tag, when }) => ({ hash, name: tag, when })),
+    migrations: migrations.flatMap(({ hash, tag, when }) => exactTags.has(tag) ? [{ hash, name: tag, when }] : []),
     recorded,
     schema,
     unverified,
@@ -1158,7 +1156,7 @@ async function applyPostgresSession(session: PostgresMigrationSession, { ledger,
     if (!waiting) return
     await session.unsafe(`CREATE SCHEMA IF NOT EXISTS ${quoteIdentifier(waiting.schema)}`)
     await session.unsafe(createPostgresLedger(ledger))
-    for (const row of waiting.rows) await session.unsafe(`insert into ${ledger} ("hash", "created_at", "name") values ($1, $2, $3)`, [row.hash, row.when, row.name])
+    await insertPostgresLedgerRows(session, ledger, waiting.rows)
     waiting = undefined
   }
   let stretch: PendingEntry[] = []
@@ -1248,7 +1246,7 @@ export async function migratePostgres(targets: PostgresTarget[], options: Migrat
         if (!queued) continue
         await sql.unsafe(`CREATE SCHEMA IF NOT EXISTS ${quoteIdentifier(queued.schema)}`)
         await sql.unsafe(createPostgresLedger(ledger))
-        for (const row of queued.rows) await sql.unsafe(`insert into ${ledger} ("hash", "created_at", "name") values ($1, $2, $3)`, [row.hash, row.when, row.name])
+        await insertPostgresLedgerRows(sql, ledger, queued.rows)
       }
     })
     if (progress.session) {

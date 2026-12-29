@@ -1,8 +1,10 @@
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
-import { readOldMigrationsLayout } from "../internal/migrations-layout.ts"
+import { migrationsFolderSignature, readOldMigrationsLayout } from "../internal/migrations-layout.ts"
 import { migrationParts } from "../internal/migration-sql.ts"
 
 import type { Client, InStatement, InValue, ResultSet, Transaction, TransactionMode } from "@libsql/client"
+
+const cachedSqliteTestStatements = new Map<string, { signature: string, statements: string[] }>()
 
 /**
  * An in-memory SQLite client for app tests. It applies the Drizzle Kit migrations of `migrationsDir`, relative to `root`, before the first
@@ -17,15 +19,26 @@ export function createTestDatabaseClient(root: string, migrationsDir: string): C
       import("node:path"),
     ])
     const migrationsFolder = resolve(root, migrationsDir)
-    const layout = readOldMigrationsLayout(migrationsFolder, fs)
-    if (layout) throw databaseErrorDiagnostics.DATABASE_MIGRATIONS_OLD_LAYOUT({ dir: migrationsFolder, layout })
-    const client = createClient({ url: ":memory:" })
-    if (fs.existsSync(migrationsFolder)) {
-      const { readMigrationFiles } = await import("drizzle-orm/migrator")
-      for (const migration of readMigrationFiles({ migrationsFolder })) {
-        await client.migrate(migration.sql.flatMap(part => migrationParts(part, "sqlite")))
-      }
+    const signature = migrationsFolderSignature(migrationsFolder, fs)
+    let allStatements: string[]
+    const cached = cachedSqliteTestStatements.get(migrationsFolder)
+    if (cached && cached.signature === signature) {
+      allStatements = cached.statements
     }
+    else {
+      const layout = readOldMigrationsLayout(migrationsFolder, fs)
+      if (layout) throw databaseErrorDiagnostics.DATABASE_MIGRATIONS_OLD_LAYOUT({ dir: migrationsFolder, layout })
+      allStatements = []
+      if (fs.existsSync(migrationsFolder)) {
+        const { readMigrationFiles } = await import("drizzle-orm/migrator")
+        for (const migration of readMigrationFiles({ migrationsFolder })) {
+          for (const part of migration.sql) allStatements.push(...migrationParts(part, "sqlite"))
+        }
+      }
+      cachedSqliteTestStatements.set(migrationsFolder, { signature, statements: allStatements })
+    }
+    const client = createClient({ url: ":memory:" })
+    if (allStatements.length) await client.migrate(allStatements)
     return client
   })()
 

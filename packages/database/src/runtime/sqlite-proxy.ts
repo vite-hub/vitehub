@@ -28,15 +28,44 @@ export type SqlResult = SqlRow[] | SqlRow | undefined
 
 /** Convert only the rows the caller reads. Each object starts with own properties for all names, including __proto__. */
 export function toSqlResult(columns: readonly string[], rows: ArrayLike<unknown>[], query: SqlQuery): SqlResult {
-  const shape = query.rowMode === "object" ? Object.fromEntries(columns.map(name => [name, undefined])) : undefined
-  function convert(values: ArrayLike<unknown>): SqlRow {
-    if (!shape) return Array.from({ length: columns.length }, (_, index) => values[index])
-    const row: Record<string, unknown> = { ...shape }
-    for (let i = 0; i < columns.length; i++) row[columns[i]!] = values[i]
-    return row
+  const colCount = columns.length
+  if (query.rowMode !== "object") {
+    const toArray = (values: ArrayLike<unknown>): unknown[] => {
+      const row: unknown[] = []
+      for (let i = 0; i < colCount; i++) row.push(values[i])
+      return row
+    }
+    if (query.method === "get") return rows[0] && toArray(rows[0])
+    const result: unknown[][] = []
+    for (let r = 0; r < rows.length; r++) result.push(toArray(rows[r]!))
+    return result
   }
-  if (query.method === "get") return rows[0] && convert(rows[0])
-  return rows.map(convert)
+  let hasProto = false
+  for (let i = 0; i < colCount; i++) {
+    if (columns[i] === "__proto__") {
+      hasProto = true
+      break
+    }
+  }
+  const toObject = hasProto
+    ? (values: ArrayLike<unknown>): Record<string, unknown> => {
+        const row: Record<string, unknown> = {}
+        for (let i = 0; i < colCount; i++) {
+          const name = columns[i]!
+          if (name === "__proto__") Object.defineProperty(row, "__proto__", { configurable: true, enumerable: true, value: values[i], writable: true })
+          else row[name] = values[i]
+        }
+        return row
+      }
+    : (values: ArrayLike<unknown>): Record<string, unknown> => {
+        const row: Record<string, unknown> = {}
+        for (let i = 0; i < colCount; i++) row[columns[i]!] = values[i]
+        return row
+      }
+  if (query.method === "get") return rows[0] && toObject(rows[0])
+  const result: Record<string, unknown>[] = []
+  for (let r = 0; r < rows.length; r++) result.push(toObject(rows[r]!))
+  return result
 }
 
 /**
