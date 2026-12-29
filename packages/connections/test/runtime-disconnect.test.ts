@@ -128,6 +128,20 @@ it.each(["Postgres", "SQLite"] as const)("forgets a connection after an earlier 
   expect((await runtime.status("mail")).status).toBe("disconnected")
 }, 60_000)
 
+it("does not forget a replacement sign-in that completed during reconciliation", async () => {
+  const test = await connectMail()
+  await leaveUnresolved(test)
+  const removal = test.store.removal!
+  const { reconcile } = removal
+  removal.reconcile = async (...args) => {
+    await test.store.refreshLeases.release("mail", "callback")
+    await connectWith(test, test.runtime, { access_token: "replacement" })
+    return await reconcile(...args)
+  }
+  await expect(test.runtime.forget(input)).rejects.toMatchObject({ code: "CONNECTIONS_STATE_CONFLICT" })
+  expect((await test.store.secrets.read("connection/mail"))?.value).toContain("replacement")
+})
+
 it("keeps the reservation when a removal fails and is tried again", async () => {
   const { client, store } = openSqliteStore()
   const test = await connectMail(undefined, {}, store)
