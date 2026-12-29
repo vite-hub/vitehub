@@ -1310,6 +1310,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
             if (token.client) await connections.removal?.retain(input.name, token.client.key)
             try {
               await revokeProvider(token)
+              if (!confirmed && token.tokenType !== "api-key") providerFailure = connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ problem: "revocation-address" })
             }
             catch (error) {
               providerFailure = isConnectionError(error) ? error : connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: "revoke" })

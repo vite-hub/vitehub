@@ -96,9 +96,10 @@ const codes = {
     fix: "Add the origin to the provider `origins`, or call a URL of a configured API catalog. ViteHub did not send the credential.",
   },
   CONNECTIONS_PROVIDER_FAILED: {
-    why: ({ action, message, problem, provider, status }: { action?: string, message?: string, problem?: "discovery" | "invalid-json" | "no-token" | "redirect" | "registration" | "size" | "token-request" | "tool" | "verify", provider?: string, status?: number }): string => {
+    why: ({ action, message, problem, provider, status }: { action?: string, message?: string, problem?: "discovery" | "invalid-json" | "no-token" | "redirect" | "registration" | "revocation-address" | "size" | "token-request" | "tool" | "verify", provider?: string, status?: number }): string => {
       if (problem === "discovery") return `ViteHub found no ${message} for Connection "${provider}". Check its \`mcp\` URL, or set \`authorizationEndpoint\`, \`tokenEndpoint\`, and \`clientId\`.`
       if (problem === "registration") return `The authorization server of Connection "${provider}" did not register a client${status === undefined ? "" : ` (${status})`}.`
+      if (problem === "revocation-address") return "The Connection address changed. ViteHub deleted the local credential but did not revoke the grant at the original provider."
       if (problem === "size") return "The MCP response exceeded 8 MiB."
       if (problem === "invalid-json") return "Provider returned invalid JSON."
       if (problem === "redirect") return `The provider answered with a redirect${status ? ` (${status})` : ""}. ViteHub does not follow redirects of token, revocation, and model requests.`
@@ -108,7 +109,9 @@ const codes = {
       if (problem === "tool") return `MCP tool ${action} reported an error.`
       return `Provider rejected ${action} with ${status}${message ? `: ${message}` : "."}`
     },
-    fix: "Check the provider status and the account permissions, and use provider endpoint URLs that do not redirect. Then try again.",
+    fix: ({ problem }: { problem?: string }): string => problem === "revocation-address"
+      ? "Revoke the grant at the original provider."
+      : "Check the provider status and the account permissions, and use provider endpoint URLs that do not redirect. Then try again.",
   },
   CONNECTIONS_UNAVAILABLE: {
     why: ({ connection }: { connection: string }): string => `Connection "${connection}" has a token mutation in progress. Try again.`,

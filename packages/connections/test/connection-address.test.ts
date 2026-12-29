@@ -162,7 +162,7 @@ const uses: Record<string, Use> = {
   },
   "the connection revoked": {
     kinds: ["discovered", "declared"],
-    outcome: { status: "revoked" },
+    outcome: { code: "CONNECTIONS_PROVIDER_FAILED" },
     run: async runtime => await runtime.revoke({ actor: owner, name: "portal" }),
   },
 }

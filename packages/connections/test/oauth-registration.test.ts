@@ -168,16 +168,27 @@ describe("client registration", () => {
   it("finishes sign-in with a pinned issuer when the client ID resolver returns no ID", async () => {
     const issuer = "https://acme.example.com/api/auth"
     const server = authorizationServer({ issuer })
-    const definition = defineConnection({
+    const definition = (pinned: string) => defineConnection({
       provider: {
-        id: "portal", issuer, mcp: "https://acme.example.com/mcp", clientId: () => undefined,
+        id: "portal", issuer: pinned, mcp: "https://acme.example.com/mcp", clientId: () => undefined,
         authorizationEndpoint: `${issuer}/oauth2/authorize`, tokenEndpoint: `${issuer}/oauth2/token`,
       },
       scopes: [],
     })
-    const runtime = createConnectionsRuntime({ definitions: { portal: definition }, fetch: server.fetch, store: createStore() })
+    const store = createStore()
+    const runtime = createConnectionsRuntime({ definitions: { portal: definition(issuer) }, fetch: server.fetch, store })
     await connect(runtime, "portal")
     expect(server.tokenRequests[0]?.get("client_id")).toBe("acme.example.com-client-1")
+    const input = { actor: "user:owner", name: "portal", redirectUri: REDIRECT, via: "console" } as const
+    const { state } = await runtime.authorize(input)
+    const moved = createConnectionsRuntime({
+      definitions: { portal: definition("https://login.example.org") },
+      fetch: server.fetch, store,
+    })
+    server.log.length = 0
+    expect(await moved.pendingSignIn(input)).toBeUndefined()
+    await expect(moved.complete({ actor: input.actor, state, code: "code" })).rejects.toMatchObject({ code: "CONNECTIONS_AUTHORIZATION_EXPIRED" })
+    expect(server.log).toEqual([])
   })
 
   it("restores discovery for configured clients without dynamic registrations", async () => {
@@ -305,7 +316,7 @@ describe("client registration", () => {
       fetch: server.fetch, store,
     })
     await connect(open("https://login.example.org/revoke"), "portal")
-    await open().revoke({ actor: "user:owner", name: "portal" })
+    await expect(open().revoke({ actor: "user:owner", name: "portal" })).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED" })
     expect(server.revocations).toEqual([])
   })
 

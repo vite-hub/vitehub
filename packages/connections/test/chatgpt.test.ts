@@ -84,7 +84,7 @@ describe("ChatGPT plan Connections", () => {
       },
     })
     if (use === "refresh") test.clock.now += 30 * 86_400_000
-    if (use === "revoke") await expect(next.revoke({ actor: "user:owner", name: "chatgpt" })).resolves.toMatchObject({ status: "revoked" })
+    if (use === "revoke") await expect(next.revoke({ actor: "user:owner", name: "chatgpt" })).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED" })
     else await expect(next.client("chatgpt", {}).fetch(MAIL_LABELS_URL)).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
     expect(calls).toEqual([])
   })

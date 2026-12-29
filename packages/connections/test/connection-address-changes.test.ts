@@ -105,7 +105,8 @@ it("asks to connect again when the definition starts to find its sign-in server 
   const { clientId: _, clientSecret: __, revocationEndpoint: ___, ...provider } = testProvider()
   const moved = runtimeWith(test, { definition: { ...mailConnection(), provider: { ...provider, mcp: `${server}/mcp` } }, fetch })
   await expect(read(moved)).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
-  await expect(moved.revoke({ actor, name: "mail" })).resolves.toMatchObject({ status: "revoked" })
+  await expect(moved.revoke({ actor, name: "mail" })).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED" })
+  expect(await moved.inspect("mail")).toMatchObject({ status: "revoked" })
   expect(calls).toEqual([])
 })
 
@@ -117,7 +118,7 @@ it("reloads the address before a callback and revocation in the same runtime", a
   definition = { ...definition, provider: { ...testProvider(), tokenEndpoint: movedToken } }
   test.provider.calls.length = 0
   await expect(test.runtime.complete({ actor, state, code: "code-2" })).rejects.toMatchObject({ code: "CONNECTIONS_AUTHORIZATION_EXPIRED" })
-  await test.runtime.revoke(input)
+  await expect(test.runtime.revoke(input)).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED" })
   expect(test.provider.calls).toEqual([])
 })
 

@@ -109,22 +109,22 @@ export async function requireAddress(name: string, definition: ConnectionDefinit
   }
 }
 
-async function fingerprint(definition: ConnectionDefinition): Promise<string> {
-  return await codeChallenge(JSON.stringify(connectionAddress(definition) ?? {}))
+async function fingerprint(definition: ConnectionDefinition, discovered: boolean): Promise<string> {
+  return await codeChallenge(JSON.stringify(connectionAddress(definition, discovered) ?? {}))
 }
 
 export async function signInVerifier(definition: ConnectionDefinition, client: OAuthClient): Promise<string> {
   const address = grantAddress(definition, client)
   const destination = await codeChallenge(JSON.stringify(address ?? {}))
   const implicitPath = address?.resolvedIssuer && address.resolvedIssuer !== address.issuer
-  return `${randomToken()}.${await fingerprint(definition)}.${destination.slice(0, 32)}${implicitPath ? ".path" : ""}`
+  return `${randomToken()}.${await fingerprint(definition, !!address?.resolvedIssuer)}.${destination.slice(0, 32)}${implicitPath ? ".path" : address?.resolvedIssuer ? ".root" : ""}`
 }
 
 /** A verifier from an earlier release has no fingerprint and lasts ten minutes. */
 export async function startedAt(definition: ConnectionDefinition, verifier: string): Promise<boolean> {
-  const [, started, , implicitPath] = verifier.split(".")
-  if (implicitPath && oauthProvider(definition)?.issuer) return false
-  return !started || started === await fingerprint(definition)
+  const [, started, , discovery] = verifier.split(".")
+  if (discovery === "path" && oauthProvider(definition)?.issuer) return false
+  return !started || started === await fingerprint(definition, !!discovery)
 }
 
 export async function matchesPendingClient(definition: ConnectionDefinition, url: string, registeredId?: string) {
