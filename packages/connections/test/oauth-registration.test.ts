@@ -165,6 +165,21 @@ describe("client registration", () => {
     expect(server.tokenRequests.at(-1)?.get("client_secret")).toBe("acme.example.com-client-1-secret")
   })
 
+  it("finishes sign-in with a pinned issuer when the client ID resolver returns no ID", async () => {
+    const issuer = "https://acme.example.com/api/auth"
+    const server = authorizationServer({ issuer })
+    const definition = defineConnection({
+      provider: {
+        id: "portal", issuer, mcp: "https://acme.example.com/mcp", clientId: () => undefined,
+        authorizationEndpoint: `${issuer}/oauth2/authorize`, tokenEndpoint: `${issuer}/oauth2/token`,
+      },
+      scopes: [],
+    })
+    const runtime = createConnectionsRuntime({ definitions: { portal: definition }, fetch: server.fetch, store: createStore() })
+    await connect(runtime, "portal")
+    expect(server.tokenRequests[0]?.get("client_id")).toBe("acme.example.com-client-1")
+  })
+
   it("restores discovery for configured clients without dynamic registrations", async () => {
     const { store, client } = openSqliteStore()
     const definition = defineConnection({ provider: { id: "portal", clientId: "configured", mcp: "https://acme.example.com/mcp" }, scopes: [] })

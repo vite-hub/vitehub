@@ -23,13 +23,13 @@ function oauthProvider({ provider }: ConnectionDefinition) {
   return isApiKeyProvider(provider) || isBlueskyProvider(provider) || isChatGPTProvider(provider) || isFederatedProvider(provider) ? undefined : provider
 }
 
-export function connectionAddress(definition: ConnectionDefinition): ConnectionAddress | undefined {
+export function connectionAddress(definition: ConnectionDefinition, discovered = false): ConnectionAddress | undefined {
   const { provider } = definition
   const oauth = oauthProvider(definition)
   if (!oauth && !isApiKeyProvider(provider)) return
   return {
     authorizationOrigin: oauth?.authorizationEndpoint && new URL(oauth.authorizationEndpoint).origin,
-    issuer: oauth && isDiscovered(oauth) ? normalizedIssuer(new URL(oauth.issuer ?? "/", oauth.mcp).href) : undefined,
+    issuer: oauth && (discovered || isDiscovered(oauth)) ? normalizedIssuer(new URL(oauth.issuer ?? "/", oauth.mcp).href) : undefined,
     mcp: provider.mcp && withoutTrailingSlash(new URL(provider.mcp).href),
     origins: [...connectionOrigins(definition)].sort(),
     revocationOrigin: oauth?.revocationEndpoint && new URL(oauth.revocationEndpoint).origin,
@@ -39,11 +39,12 @@ export function connectionAddress(definition: ConnectionDefinition): ConnectionA
 
 type Destination = Pick<OAuthClient, "issuer" | "tokenEndpoint" | "revocationEndpoint">
 
-export function grantAddress(definition: ConnectionDefinition, client: Destination) {
-  const address = connectionAddress(definition)
+export function grantAddress(definition: ConnectionDefinition, client: OAuthClient) {
+  const address = connectionAddress(definition, !!client.issuer)
   if (!address) return
   return {
     ...address,
+    clientId: client.clientId,
     resolvedIssuer: client.issuer && normalizedIssuer(client.issuer),
     resolvedTokenEndpoint: new URL(client.tokenEndpoint).href,
     revocationOrigin: client.revocationEndpoint && new URL(client.revocationEndpoint).origin,
@@ -55,13 +56,17 @@ export function sameServer(address: ConnectionAddress | undefined, client: Desti
     && address.resolvedTokenEndpoint === new URL(client.tokenEndpoint).href)
 }
 
+export function sameGrant(address: ConnectionAddress | undefined, client: OAuthClient) {
+  return sameServer(address, client) && (!address || address.clientId === client.clientId)
+}
+
 /** Legacy credentials follow the current address within the same credential kind. */
 export function belongsTo(definition: ConnectionDefinition, { address, bluesky, chatgpt, tokenType }: Pick<StoredToken, "address" | "bluesky" | "chatgpt" | "tokenType">, url?: string): boolean {
   if (isBlueskyProvider(definition.provider) !== (bluesky !== undefined)) return false
   if (isChatGPTProvider(definition.provider) !== (chatgpt !== undefined)) return false
   if (isApiKeyProvider(definition.provider) !== (tokenType === "api-key")) return false
   if (!address) return true
-  const current = connectionAddress(definition)
+  const current = connectionAddress(definition, !!address.resolvedIssuer && typeof oauthProvider(definition)?.clientId === "function")
   return current !== undefined
     && (!current.issuer || current.issuer === address.issuer)
     && (!current.issuer || !oauthProvider(definition)?.issuer || current.issuer === address.resolvedIssuer)
@@ -77,7 +82,7 @@ export function canInheritGrant(definition: ConnectionDefinition, token: StoredT
   if (!token.address) return true
   const current = grantAddress(definition, client)
   return current !== undefined
-    && sameServer(token.address, client)
+    && sameGrant(token.address, client)
     && current.revocationOrigin === token.address.revocationOrigin
     && current.authorizationOrigin === token.address.authorizationOrigin
     && current.issuer === token.address.issuer

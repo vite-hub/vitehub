@@ -20,7 +20,7 @@ import { isApiKeyProvider } from "./api-key.ts"
 import { isBlueskyProvider } from "./bluesky.ts"
 import { federatedGrant, federatedRefusal, isFederatedProvider } from "./federated.ts"
 import { blueskySessionEnded, blueskyTokenResponse, createBlueskySession, credentialExpired, refreshBlueskySession } from "./internal/bluesky-session.ts"
-import { belongsTo, canInheritGrant, connectionAddress, grantAddress, requireAddress, sameServer, signInToken, signInVerifier, startedAt, startedWith } from "./internal/address.ts"
+import { belongsTo, canInheritGrant, connectionAddress, grantAddress, requireAddress, sameGrant, sameServer, signInToken, signInVerifier, startedAt, startedWith } from "./internal/address.ts"
 import { forgetAll } from "./internal/forget-all.ts"
 import { isConnectionError, isEnvBridgeError } from "./errors.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
@@ -576,7 +576,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       }
       else {
         const client = await oauthClient(definition, name, { chatgptClientId: latest.chatgpt?.clientId, token: latest })
-        if (!sameServer(address, client)) throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name, problem: "address" })
+        if (!sameGrant(address, client)) throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name, problem: "address" })
         address ??= grantAddress(definition, client)
         response = await tokenRequest(client, { grant_type: "refresh_token", refresh_token: latest.refreshToken! }, AbortSignal.timeout(REFRESH_WAIT_MS), markDispatched, () => { responded = true }, name)
       }
@@ -1233,7 +1233,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     let leasedRevision: string | undefined
     async function revokeProvider(token: StoredToken) {
       if (!loaded || !provider || isApiKeyProvider(provider) || isFederatedProvider(provider) || !belongsTo(loaded, token)) return
-      const endpoints = isChatGPTProvider(provider) || isBlueskyProvider(provider) ? undefined : await oauthEndpoints(provider, input.name, isDiscovered(provider))
+      const endpoints = isChatGPTProvider(provider) || isBlueskyProvider(provider) ? undefined : await oauthEndpoints(provider, input.name, isDiscovered(provider) || !!token.client)
       if (endpoints && !sameServer(token.address, { ...endpoints, issuer: endpoints.server?.issuer })) return
       const revocationEndpoint = isChatGPTProvider(provider) ? await chatgptRevocationEndpoint(request) : endpoints?.revocationEndpoint
       if (token.address && revocationEndpoint && new URL(revocationEndpoint).origin !== token.address.revocationOrigin) return

@@ -42,6 +42,19 @@ it("connects at the new address with another account and keeps nothing of the ea
   expect((await storedToken(test)).token).not.toHaveProperty("refreshToken")
 })
 
+it("does not refresh or inherit a grant from another declared client", async () => {
+  const test = await connectMail()
+  const changed = open(test, { clientId: "another-client" })
+  test.now.value += 3_600_000
+  const before = test.provider.calls.length
+  await expect(read(changed)).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+  expect(test.provider.calls).toHaveLength(before)
+  const { state } = await changed.authorize({ actor, name: "mail", redirectUri })
+  test.provider.tokenResponses.push({ body: { access_token: "next-access", expires_in: 3600, token_type: "Bearer" } })
+  await changed.complete({ actor, code: "code-2", state })
+  expect((await storedToken(test)).token).not.toHaveProperty("refreshToken")
+})
+
 it("does not inherit the previous account or refresh token after adding an API origin", async () => {
   const test = await connectMail()
   const { apis } = testProvider()
