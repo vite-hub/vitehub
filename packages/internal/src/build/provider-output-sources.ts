@@ -185,7 +185,7 @@ async function rebaseCapturedAbsoluteSourceLinks(
 ): Promise<void> {
   const visit = async (directory: string): Promise<void> => {
     const entries = await readdir(directory, { withFileTypes: true })
-    await Promise.all(entries.map(async (entry) => {
+    await runBounded(entries, 16, async (entry) => {
       const path = resolve(directory, entry.name)
       if (entry.isDirectory()) {
         await visit(path)
@@ -205,7 +205,7 @@ async function rebaseCapturedAbsoluteSourceLinks(
       const rebasedLink = type === "junction" ? publishedTarget : relative(dirname(path), target) || "."
       await rm(path, { force: true, recursive: true })
       await symlink(rebasedLink, path, type)
-    }))
+    })
   }
   await visit(stagedSourcesDir)
 }

@@ -1025,7 +1025,6 @@ describe("image transformer selection", () => {
       if (pathname.startsWith("_vitehub/derived/")) {
         active++
         maxActive = Math.max(maxActive, active)
-        // Keep the first write pending until another screen finishes transforming.
         if (active > 1) overlap.release()
         await overlap.paused
         try {
