@@ -273,9 +273,18 @@ describe("client registration", () => {
     const input = { actor: "user:owner", name: "portal", redirectUri: REDIRECT, via: "console" } as const
     const { state } = await open().authorize(input)
     server.log.length = 0
+    const declared = createConnectionsRuntime({
+      definitions: { portal: defineConnection({ provider: { id: "portal", clientId: "portal", authorizationEndpoint: "https://acme.example.com/authorize", tokenEndpoint: "https://acme.example.com/token" }, scopes: [] }) },
+      fetch: server.fetch, store,
+    })
+    expect(await declared.pendingSignIn(input)).toBeUndefined()
     const pinned = open("https://acme.example.com")
     expect(await pinned.pendingSignIn(input)).toBeUndefined()
     await expect(pinned.complete({ actor: input.actor, state, code: "code" })).rejects.toMatchObject({ code: "CONNECTIONS_AUTHORIZATION_EXPIRED" })
+    expect(server.log).toEqual([])
+    const replacement = await open().authorize(input)
+    server.log.length = 0
+    await expect(declared.complete({ actor: input.actor, state: replacement.state, code: "code" })).rejects.toMatchObject({ code: "CONNECTIONS_AUTHORIZATION_EXPIRED" })
     expect(server.log).toEqual([])
   })
 

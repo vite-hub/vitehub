@@ -29,7 +29,7 @@ export function connectionAddress(definition: ConnectionDefinition, discovered =
   if (!oauth && !isApiKeyProvider(provider)) return
   return {
     authorizationOrigin: oauth?.authorizationEndpoint && new URL(oauth.authorizationEndpoint).origin,
-    issuer: oauth && (discovered || isDiscovered(oauth)) ? normalizedIssuer(new URL(oauth.issuer ?? "/", oauth.mcp).href) : undefined,
+    issuer: oauth?.mcp && (discovered || isDiscovered(oauth)) ? normalizedIssuer(new URL(oauth.issuer ?? "/", oauth.mcp).href) : undefined,
     mcp: provider.mcp && withoutTrailingSlash(new URL(provider.mcp).href),
     origins: [...connectionOrigins(definition)].sort(),
     revocationOrigin: oauth?.revocationEndpoint && new URL(oauth.revocationEndpoint).origin,
