@@ -802,6 +802,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
               await refresh(context.name, context.definition, token.accessToken, true)
             }
             catch (error) {
+              if (context.approvedTool?.tool) return await checkResponse(context, providerRequest, response)
               void response.body?.cancel().catch(() => undefined)
               throw error
             }

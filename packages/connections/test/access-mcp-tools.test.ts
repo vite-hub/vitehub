@@ -17,8 +17,8 @@ function tool(name: string) {
 }
 const write = { method: "POST", body: tool("save") }
 
-async function pending() {
-  const test = await connectMail(connection())
+async function pending(token = {}) {
+  const test = await connectMail(connection(), token)
   await expect(test.runtime.client("mail", {}).fetch(mcp, write)).rejects.toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
   const { approvals } = await test.runtime.approvals()
   expect(approvals[0]?.input).toMatchObject({ body: write.body, schemaHash: "version-1", tool: "save" })
@@ -217,4 +217,23 @@ it.each([
   await expect(approve()).rejects.toMatchObject({ code: "CONNECTIONS_EXECUTION_UNKNOWN" })
   expect(await test.store.approvals.get(test.id)).toMatchObject({ status: "failed", error: "CONNECTIONS_EXECUTION_UNKNOWN" })
   await expect(approve()).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_REQUEST" })
+})
+
+it("returns the approved tool error when the grant cannot refresh", async () => {
+  const test = await pending({ refresh_token: undefined })
+  const error = { code: -32000, message: "Unauthorized" }
+  let calls = 0
+  const runtime = runtimeWith(test, {
+    definition: connection(),
+    fetch: async () => {
+      calls++
+      return Response.json({ jsonrpc: "2.0", id: 1, error }, { status: 401 })
+    },
+  })
+  await expect(runtime.approve({ actor: "user:owner", id: test.id })).rejects.toMatchObject({
+    code: "CONNECTIONS_PROVIDER_FAILED",
+    result: { error },
+  })
+  expect(calls).toBe(1)
+  expect(await test.store.state.get("mail")).toMatchObject({ status: "reauth_required" })
 })
