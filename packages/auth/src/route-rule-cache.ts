@@ -70,9 +70,13 @@ interface CandidateBucket {
 
 const dynamicSegmentPattern = /[\\:*?+()[\]{}|^$]/
 
+function mayHaveDotSegments(pattern: string): boolean {
+  return pattern.includes("/.") || pattern.includes("/%")
+}
+
 /** Returns the literal first path segment when a rou3 pattern can only match paths starting with it. */
 export function staticFirstSegment(pattern: string): string | undefined {
-  if (!pattern.startsWith("/")) return undefined
+  if (!pattern.startsWith("/") || mayHaveDotSegments(pattern)) return undefined
   const slash = pattern.indexOf("/", 1)
   const segment = slash === -1 ? pattern.slice(1) : pattern.slice(1, slash)
   if (!segment || dynamicSegmentPattern.test(segment)) return undefined
@@ -81,7 +85,7 @@ export function staticFirstSegment(pattern: string): string | undefined {
 
 /** Returns true when two rou3 patterns diverge on a literal leading segment before any dynamic syntax. */
 export function staticPrefixDisjoint(left: string, right: string): boolean {
-  if (!left.startsWith("/") || !right.startsWith("/")) return false
+  if (!left.startsWith("/") || !right.startsWith("/") || mayHaveDotSegments(left) || mayHaveDotSegments(right)) return false
   let leftStart = 1
   let rightStart = 1
   while (leftStart < left.length && rightStart < right.length) {

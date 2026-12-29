@@ -164,6 +164,13 @@ describe("Nuxt page guard of access.pages with cache route rules", () => {
   ]
   const check = (routeRules: RouteRules, pages: Page[] = pagesWithoutMeta, access: Record<`/${string}`, "user" | "guest" | false> = accessPages) => assertNoCachedPageGuards(pages, routeRules, { accessPages: access })
 
+  it.each(["/old/../dashboard", "/old/%2E./dashboard", "/./dashboard"] as const)("rejects caching a page guarded through %s", async (pattern) => {
+    const rules = { "/dashboard": { swr: 60 } }
+    await expect(check(rules, [{ path: "/dashboard" }], { [pattern]: "user" })).rejects.toMatchObject({ code: "AUTH_GUARDED_PAGE_CACHED" })
+    const find = await createCachingRouteRuleFinder(rules)
+    expect(find(pattern)?.key).toBe("/dashboard")
+  })
+
   it.each([
     ["/dashboard/welcome", "/%64ashboard/welcome"],
     ["/dashboard/σ", "/dashboard/ς"],
