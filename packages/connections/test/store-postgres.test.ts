@@ -10,6 +10,7 @@ import { afterAll, beforeEach, describe, expect, it, onTestFinished } from "vite
 import { createDatabaseConnectionStore } from "../src/store.ts"
 import { defineDatabase } from "../../database/src/definition.ts"
 import { createDriverPostgresDatabase } from "../../database/src/runtime/postgres-database.ts"
+import { stubWorkerRuntime } from "../../database/test/support/worker.ts"
 import { activityEvent, pendingApproval } from "./support/store.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
@@ -34,6 +35,7 @@ describe.skipIf(!url)("Connection store on Postgres", { timeout: 60_000 }, () =>
   const create = (activityRetention?: Parameters<typeof createDatabaseConnectionStore>[0]["activityRetention"]) => createDatabaseConnectionStore({ activityRetention, db: db!, encryptionKeys })
 
   it("reads native Postgres integers through a cached store across requests", async () => {
+    stubWorkerRuntime()
     const pools: ReturnType<typeof createPool>[] = []
     onTestFinished(async () => { await Promise.all(pools.map(pool => pool.end())) })
     const binding = "HYPERDRIVE"
