@@ -58,7 +58,8 @@ export function hasCachingRouteRules(finder: (guarded: string, query?: CachingRo
 interface CachingRuleCandidate {
   entry: RouteRuleEntry
   order: number
-  subsetOffs: readonly RouteRuleEntry[]
+  offs: readonly RouteRuleEntry[]
+  subsetOffs?: readonly RouteRuleEntry[] | false
 }
 
 interface CandidateBucket {
@@ -203,22 +204,7 @@ export async function createCachingRouteRuleFinder(routeRules: RouteRules, toPat
       for (const entry of applied) {
         const value = entry.rules[name]
         if (value === undefined || value === false) continue
-        let turnedOffForAll = false
-        let subsetOffs: RouteRuleEntry[] | undefined
-        for (const off of offs) {
-          const relation = memoCompare(off.pattern, entry.pattern)
-          if (relation === "equal") {
-            if (methodOrder.indexOf(off.method) > methodOrder.indexOf(entry.method)) {
-              turnedOffForAll = true
-              break
-            }
-          }
-          else if (relation === "subset") {
-            ;(subsetOffs ??= []).push(off)
-          }
-        }
-        if (turnedOffForAll) continue
-        const candidate: CachingRuleCandidate = { entry, order: all.length, subsetOffs: subsetOffs ?? [] }
+        const candidate: CachingRuleCandidate = { entry, order: all.length, offs }
         all.push(candidate)
         const segment = staticFirstSegment(entry.pattern)
         if (segment) {
@@ -236,6 +222,16 @@ export async function createCachingRouteRuleFinder(routeRules: RouteRules, toPat
     return bucket
   }
 
+  const disablingRules = ({ entry, offs }: CachingRuleCandidate) => {
+    const subsets: RouteRuleEntry[] = []
+    for (const off of offs) {
+      const relation = memoCompare(off.pattern, entry.pattern)
+      if (relation === "equal" && methodOrder.indexOf(off.method) > methodOrder.indexOf(entry.method)) return false
+      if (relation === "subset") subsets.push(off)
+    }
+    return subsets
+  }
+
   const matchesCandidate = (
     guarded: string,
     candidate: CachingRuleCandidate,
@@ -244,7 +240,8 @@ export async function createCachingRouteRuleFinder(routeRules: RouteRules, toPat
     exempt: CachingRouteRuleQuery["exempt"],
   ): boolean => {
     if (!memoOverlap(guarded, candidate.entry.pattern)) return false
-    if (candidate.subsetOffs.some(off => covers(off.pattern, guarded)) || exempt?.(candidate.entry, applied, name)) return false
+    candidate.subsetOffs ??= disablingRules(candidate)
+    if (candidate.subsetOffs === false || candidate.subsetOffs.some(off => covers(off.pattern, guarded)) || exempt?.(candidate.entry, applied, name)) return false
     return true
   }
 
@@ -306,11 +303,5 @@ export async function createCachingRouteRuleFinder(routeRules: RouteRules, toPat
     return fastFinder
   }
 
-  for (const method of cachedMethods) {
-    const applied = getApplied(method)
-    for (const name of cachingRuleNames) {
-      if (enabledRuleNames.has(name)) getBucket(method, name, applied)
-    }
-  }
   return finder
 }
