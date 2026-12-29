@@ -74,7 +74,7 @@ function move(index: number, step: number) {
         <div class="overflow-x-auto border-b border-default px-2 [scrollbar-width:none]">
           <TabList v-model="activeFile" :items="fileItems" class="font-mono" aria-label="Files" />
         </div>
-        <div class="flex min-h-8 items-center gap-4 border-b border-default bg-muted px-3.5 font-mono text-xs text-muted">
+        <div class="flex min-h-8 items-center gap-4 border-b border-default bg-muted px-4 font-mono text-xs text-muted">
           <Transition name="agent-swap" mode="out-in">
             <span :key="activeNote.file" class="min-w-0 truncate">{{ activeNote.file }}</span>
           </Transition>
@@ -109,7 +109,7 @@ function move(index: number, step: number) {
   min-height: 2.75rem;
   align-items: baseline;
   gap: 0.75rem;
-  padding: 0.6875rem 0.75rem;
+  padding: 0.75rem;
   border-bottom: 1px solid var(--ui-border);
   color: var(--ui-text-muted);
   text-align: left;
@@ -156,7 +156,7 @@ function move(index: number, step: number) {
 .agent-line {
   display: flex;
   min-height: 1.7em;
-  padding-right: 0.875rem;
+  padding-right: 1rem;
   box-shadow: inset 2px 0 0 transparent;
   transition: background-color 200ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 200ms cubic-bezier(0.23, 1, 0.32, 1);
 }

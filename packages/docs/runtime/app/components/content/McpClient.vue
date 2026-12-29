@@ -115,7 +115,7 @@ const installUrl = computed(() => props.install && mcp ? docsMcpInstallLinks(mcp
 /* Numbered steps: each item gets its number in a circle, like a setup guide. */
 .vh-mcp-guide-body :deep(ol) {
   display: grid;
-  gap: 0.875rem;
+  gap: 0.75rem;
   margin: 0;
   padding: 0;
   list-style: none;

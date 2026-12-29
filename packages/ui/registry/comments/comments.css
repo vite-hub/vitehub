@@ -51,7 +51,7 @@
     font: 500 0.6875rem/1rem ui-monospace, SFMono-Regular, Menlo, monospace;
     font-variant-numeric: tabular-nums;
     left: -2px;
-    padding: 0.0625rem 0.3125rem;
+    padding: 0.0625rem 0.25rem;
     position: absolute;
     top: calc(100% + 0.375rem);
     white-space: nowrap;
@@ -153,7 +153,7 @@
     font-weight: 600;
     line-height: 1;
     min-width: 1rem;
-    padding: 0.15rem 0.25rem;
+    padding: 0.125rem 0.25rem;
     position: absolute;
     right: -0.4rem;
     text-align: center;
@@ -320,7 +320,7 @@
     gap: 0.375rem;
     height: 2rem;
     overflow: clip;
-    padding: 0 0.75rem 0 0.4375rem;
+    padding: 0 0.75rem 0 0.5rem;
     text-align: start;
     white-space: nowrap;
 
@@ -1100,7 +1100,7 @@
     height: 1.125rem;
     line-height: 1.125rem;
     min-width: 1.125rem;
-    padding: 0 0.3125rem;
+    padding: 0 0.25rem;
     pointer-events: none;
     position: absolute;
     right: -0.25rem;
@@ -1353,7 +1353,7 @@
     & [data-slot="prompt-input-textarea"] {
       line-height: 1.3125rem;
       min-height: 1.75rem;
-      padding: 0.21875rem 0.25rem;
+      padding: calc((1.75rem - 1.3125rem) / 2) 0.25rem;
     }
 
     & [data-slot="prompt-input-toolbar"] > button {

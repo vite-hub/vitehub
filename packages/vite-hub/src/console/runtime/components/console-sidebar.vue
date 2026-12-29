@@ -203,7 +203,7 @@ onBeforeUnmount(() => {
   gap: 0.625rem;
   height: 2.125rem;
   overflow: hidden;
-  padding: 0 0.5625rem;
+  padding: 0 calc((2.25rem - 1.125rem) / 2);
   text-align: start;
   white-space: nowrap;
   width: 100%;
@@ -356,7 +356,7 @@ onBeforeUnmount(() => {
   font-size: 0.75rem;
   height: 1.375rem;
   overflow: hidden;
-  padding: 0 0.5625rem;
+  padding: 0 calc((2.25rem - 1.125rem) / 2);
   position: relative;
   white-space: nowrap;
 }

@@ -386,7 +386,7 @@ function describe(cell: SupportMatrixCell) {
 
 .support-matrix tr[data-row] > * {
   border-top: 1px solid var(--ui-border-muted);
-  padding-block: 0.3rem;
+  padding-block: 0.25rem;
 }
 
 .support-matrix tr[data-row] > th {

@@ -75,7 +75,7 @@ export const consoleStandaloneStyles = `
       @media (pointer: coarse) { input { font-size: 1rem; } }
       .actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .5rem; }
       .actions.column { grid-auto-flow: row; }
-      a.button, button { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; height: 2.25rem; padding: 0 .875rem; border: 0; border-radius: .375rem; background: var(--ui-primary); color: var(--ui-text-inverted); font: inherit; font-weight: 500; text-decoration: none; cursor: pointer; transition: opacity 150ms ease-out; }
+      a.button, button { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; height: 2.25rem; padding: 0 1rem; border: 0; border-radius: .375rem; background: var(--ui-primary); color: var(--ui-text-inverted); font: inherit; font-weight: 500; text-decoration: none; cursor: pointer; transition: opacity 150ms ease-out; }
       a.button.secondary, button.secondary { background: transparent; color: var(--ui-text-highlighted); box-shadow: inset 0 0 0 1px var(--ui-border-accented); }
       @media (hover: hover) { a.button:hover, button:hover { opacity: .88; } a.button.secondary:hover, button.secondary:hover { opacity: 1; background: var(--ui-bg-elevated); } }
       button:disabled { opacity: .5; cursor: wait; }

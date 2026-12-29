@@ -325,7 +325,7 @@ function pathNote(index: number) {
   gap: 0.75rem;
   margin: 0;
   border-bottom: 1px solid var(--ui-border);
-  padding-inline: 0.75rem 4.5rem;
+  padding-inline: 0.75rem 5rem;
   color: var(--ui-text-dimmed);
   font-family: var(--font-mono);
   font-size: 0.75rem;
@@ -364,7 +364,7 @@ function pathNote(index: number) {
   flex: 1;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 0.875rem 0.75rem 1rem;
+  padding: 0.75rem 0.75rem 1rem;
 }
 
 .vh-files-body :deep(pre) {
@@ -422,12 +422,12 @@ function pathNote(index: number) {
   grid-column: 1 / -1;
   border-top: 1px solid var(--ui-border);
   background: color-mix(in srgb, var(--ui-bg-muted) 48%, transparent);
-  padding: 0.45rem 0.65rem 0.55rem;
+  padding: 0.5rem 0.625rem 0.5rem;
 }
 
 .vh-files-hosts-label {
   display: block;
-  padding: 0 0.25rem 0.2rem;
+  padding: 0 0.25rem 0.25rem;
   color: var(--ui-text-dimmed);
   font-size: 0.6rem;
   font-weight: 600;
@@ -448,7 +448,7 @@ function pathNote(index: number) {
 }
 
 .vh-files-host-status {
-  margin: 0.4rem 0.25rem 0;
+  margin: 0.375rem 0.25rem 0;
   color: var(--ui-text-muted);
   font-size: 0.75rem;
   line-height: 1.45;

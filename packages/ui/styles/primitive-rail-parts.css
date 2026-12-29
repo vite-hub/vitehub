@@ -89,7 +89,7 @@
   align-items: center;
   display: flex;
   justify-content: space-between;
-  padding: 0.5rem 0.5rem 0 1.125rem;
+  padding: 0.5rem 0.5rem 0 calc((3.5rem - 1px - 1.125rem) / 2);
 }
 
 .vh-primitive-rail__bar [data-slot="drawer-title"] {

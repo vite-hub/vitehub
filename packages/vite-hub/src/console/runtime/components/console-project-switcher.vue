@@ -495,7 +495,7 @@ const label = computed(() => props.app
   height: 2.5rem;
   margin-top: 0.25rem;
   overflow: hidden;
-  padding: 0 0.1875rem;
+  padding: 0 calc((2.25rem - 1.875rem) / 2);
   text-align: start;
   white-space: nowrap;
   width: 100%;
@@ -763,7 +763,7 @@ button.vitehub-app-tile:hover,
   display: flex;
   gap: 0.625rem;
   min-width: 0;
-  padding: 0.3125rem 2rem 0.3125rem 0.5rem;
+  padding: 0.25rem 2rem 0.25rem 0.5rem;
 }
 
 .vitehub-switcher__app[aria-selected="true"] {
@@ -913,7 +913,7 @@ button.vitehub-app-tile:hover,
   font: inherit;
   font-size: 0.6875rem;
   margin-right: 0.25rem;
-  padding: 0 0.3125rem;
+  padding: 0 0.25rem;
 }
 
 @media (max-width: 40rem) {

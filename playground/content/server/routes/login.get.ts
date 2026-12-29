@@ -9,7 +9,7 @@ export default defineHandler(() => new Response(`<!doctype html>
 <style>
   :root { color-scheme: light dark; }
   body { font: 14px/1.5 system-ui, sans-serif; margin: 4rem auto; max-width: 28rem; padding: 0 1rem; }
-  button { display: block; width: 100%; margin: .5rem 0; padding: .6rem; font: inherit; cursor: pointer; }
+  button { display: block; width: 100%; margin: .5rem 0; padding: .625rem; font: inherit; cursor: pointer; }
   output { display: block; font-weight: 600; }
 </style>
 <h1>Content playground</h1>

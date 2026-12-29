@@ -362,7 +362,7 @@
 
   [data-slot="sidebar-menu-sub"] {
     border-inline-start: 1px solid var(--vh-sidebar-border);
-    margin-inline-start: 0.875rem;
+    margin-inline-start: 1rem;
     padding: 0.125rem 0.5rem;
   }
 

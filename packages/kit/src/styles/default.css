@@ -403,7 +403,7 @@
     &[data-size="lg"] {
       --button-icon-size: 1.125rem;
       height: calc(var(--ui-spacing) * 9);
-      padding-inline: calc(var(--ui-spacing) * 3.5);
+      padding-inline: calc(var(--ui-spacing) * 4);
     }
 
     > :is(svg, .iconify, [data-slot$="-icon"]) {
