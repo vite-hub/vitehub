@@ -1222,8 +1222,8 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
 
   async function disconnect(input: { actor: string, name: string }, action: "forget" | "revoke"): Promise<boolean> {
     const actor = decisionActor(input.actor)
-    const loaded = await definition(input.name)
-    if (isFederatedProvider(loaded.provider)) throw federatedRefusal(input.name, loaded.provider)
+    const { provider } = await definition(input.name)
+    if (isFederatedProvider(provider)) throw federatedRefusal(input.name, provider)
     const connections = await getStore()
     const key = tokenKey(input.name)
     const removal = action === "forget" ? connections.removal : undefined
@@ -1236,7 +1236,6 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     let uncertain = false
     let leasedRevision: string | undefined
     async function revokeProvider(token: StoredToken) {
-      const provider = loaded.provider
       if (isApiKeyProvider(provider) || isFederatedProvider(provider)) return
       const revocationEndpoint = isChatGPTProvider(provider)
         ? await chatgptRevocationEndpoint(request)
@@ -1289,7 +1288,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         return await authorizationServerKey(provider.mcp, provider.issuer)
       })
       const stored = await connections.secrets.inspect(key)
-      const keepRevoked = isApiKeyProvider(loaded.provider) && !!loaded.provider.fallback
+      const keepRevoked = isApiKeyProvider(provider) && !!provider.fallback
       async function remove(revision: string | null) {
         if (!removal) return
         await removal.forget(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true, owner)
