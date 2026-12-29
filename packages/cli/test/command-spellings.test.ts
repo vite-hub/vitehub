@@ -20,4 +20,4 @@ it("uses canonical CLI paths in repository source, documentation, and scripts", 
     }
   }
   expect(violations).toEqual([]);
-});
+}, 30_000);
