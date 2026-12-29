@@ -63,7 +63,7 @@ onStop(() => console.log(`${name} stopped at ${cursor}`))
 
 ## Limits
 
-- The demo uses a local SQLite file, for one server. For several servers, set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` to one remote Database.
+- The demo uses a local SQLite file, for one server. For several servers, set `connection` in the [Database Definition](/docs/database/configure#database-definition-options) to one remote Database.
 - State holds up to 64 KB (65536 bytes). Default `shutdownTimeout` is 25 seconds; set Docker `stop_grace_period` to 30 seconds.
 - Heartbeats write every 10 seconds. After 30 seconds without one, status reports `stopped`; this does not stop the Daemon or release its Lease.
 - Cloudflare Durable Objects stop on deploy without `onStop()`. Vercel uses one container per Daemon, production only (8 GB max; Hobby: 5 CPU hours, 420 GB-hours monthly). Netlify and Deno fail builds.

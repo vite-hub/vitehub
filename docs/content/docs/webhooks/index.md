@@ -48,7 +48,7 @@ onComment: async ({ thread, message }) => {
 | --- | --- | --- |
 | 1 | `500` | `pending` |
 | 2 | `200` | `sent` |
-| 4, the last | `500` | `dead` |
+| 4, if all fail | `500` | `dead` |
 ::
 
 ## Use it when

@@ -36,7 +36,7 @@ const spec: RuleSpec = {
   key: "search",
   type: "rule",
   label: "Node · Database",
-  summary: "The query finds words by their start, with no case and no accents. The draft post matches the words, but the route keeps only published posts.",
+  summary: "The query finds words by their start, with no case and no accents. The draft post matches the words. The route leaves it out while Published only is checked.",
   files: [
     { path: "server/search/posts.ts", code: definition },
     { path: "server/api/search.get.ts", code: route },

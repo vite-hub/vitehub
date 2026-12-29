@@ -50,8 +50,8 @@ return {
 
 | Search | `error` | `exitCode` | `output` |
 | --- | --- | --- | --- |
-| Finds a match | `null` | `0` | `README.md:1:# ViteHub auth` |
-| Finds nothing | `null` | `1` | Empty |
+| Finds a match | `undefined` | `0` | `README.md:1:# ViteHub auth` |
+| Finds nothing | `undefined` | `1` | Empty |
 ::
 
 ## Use it when

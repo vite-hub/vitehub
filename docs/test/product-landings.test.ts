@@ -315,8 +315,8 @@ describe("landing template v2", () => {
   it("groups each step into its words, its code, and its record", async () => {
     const { nodes } = await parseMarkdown(v2Fixture, parser);
     const steps = nodes.find((node) => Array.isArray(node) && node[0] === "how-it-works")!.slice(2);
-    const shape = steps.map((step) => (step as unknown[][]).slice(2).map((part) => (part as unknown[][]).slice(2).map(([tag]) => tag)));
-    expect(shape).toEqual([[["h3", "p"], ["pre"], ["table"]], [["h3", "p"], ["pre"], ["pre"]]]);
+    const shape = steps.map((step) => [(step as unknown[])[0], ...(step as unknown[][]).slice(2).map((part) => (part as unknown[][]).slice(2).map(([tag]) => tag))]);
+    expect(shape).toEqual([["li", ["h3", "p"], ["pre"], ["table"]], ["li", ["h3", "p"], ["pre"], ["pre"]]]);
   });
 
   it("names each step that breaks the How it works shape", async () => {
