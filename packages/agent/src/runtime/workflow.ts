@@ -2,6 +2,10 @@ import { setWorkflowJournalName } from "../internal/workflow-journal-name.ts"
 import { getActiveCloudflareEnv, getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { createExecutionContext, getViteHubErrorShape } from "@vite-hub/runtime"
 
+import { loadAgentHost } from "#vitehub/agent/registry"
+import { channelsConsoleHost } from "../channels-console-host.ts"
+import { agentDefinitionEnvIdentity } from "../internal/agent-definition-identity.ts"
+import { agentHostCapabilities } from "../internal/host-capabilities.ts"
 import { createAgentRuntimeContext } from "./context.ts"
 import { workspaceAgentWithSourceRoot } from "../workspace-agent.ts"
 import { decodeColocatedAgentSkills, withColocatedAgentSkills } from "../internal/colocated-agent-skills.ts"
@@ -51,6 +55,7 @@ export function agentWithColocatedSkills<Agent>(agent: Agent, sources: Parameter
 }
 
 export interface AgentWorkflowInvocationPayload<CALL_OPTIONS = unknown> extends AgentWorkflowPayloadFields<CALL_OPTIONS> {
+  replayCapabilities?: "host" | "gmail"
   agentIdentity?: AgentHostIdentity
   runtime?: AgentRuntimeName
 }
@@ -336,7 +341,13 @@ async function executeWorkflowTurn<TRuntimeConfig extends AgentRuntimeConfig, CA
     },
   }
   if (payload.agentIdentity) runtimeInput.agentIdentity = payload.agentIdentity
-  const capabilities = await loadConfiguredAgentWorkflowCapabilities(payload.capabilities)
+  let capabilities = await loadConfiguredAgentWorkflowCapabilities(payload.capabilities)
+  if (payload.replayCapabilities) {
+    await loadAgentHost()
+    const identity = payload.replayCapabilities === "gmail" && agentDefinitionEnvIdentity(agent, payload.agentIdentity)
+    const channelCapabilities = identity ? channelsConsoleHost()?.options(identity.name, cloudflareEnv).capabilities : undefined
+    capabilities = { ...agentHostCapabilities(), ...channelCapabilities, ...capabilities }
+  }
   if (Object.keys(capabilities).length) runtimeInput.capabilities = capabilities
   if (cloudflareEnv) runtimeInput.cloudflare = { env: cloudflareEnv }
   if (payload.requestUrl) runtimeInput.request = new Request(payload.requestUrl)

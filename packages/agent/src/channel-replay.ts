@@ -16,6 +16,7 @@ import { agentEnvIdentity } from "./internal/env-identity.ts"
 import { gmailConnectionHistory, gmailHistoryIdPages } from "./internal/gmail-history.ts"
 import { isGmailConnectionError } from "@vite-hub/channels/server/internal/gmail"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
+import { replayCapabilitiesKey } from "./internal/workflow-execution.ts"
 import { readWorkflowJournalName, setWorkflowJournalName } from "./internal/workflow-journal-name.ts"
 import { agentToolJsonSchema } from "./tool-schema.ts"
 import { agentChannelOptions } from "./internal/agent-definition-options.ts"
@@ -433,7 +434,7 @@ export async function replayChannel<TRuntimeConfig extends AgentRuntimeConfig = 
   let remaining = options.limit ?? Number.POSITIVE_INFINITY
   const seenCursors = new Set<string>(cursor ? [cursor] : [])
 
-  const replay = { invoker: options.invoker, agent, agentName, channel, ...(resolved.defaultOrigin ? { defaultOrigin: resolved.defaultOrigin } : {}), dryRun: options.dryRun, force: options.force, label: options.label, verifyWebhook: false as const, invocations, runtime, triggerId }
+  const replay = { invoker: options.invoker, agent, agentName, channel, ...(resolved.defaultOrigin ? { defaultOrigin: resolved.defaultOrigin } : {}), dryRun: options.dryRun, force: options.force, label: options.label, verifyWebhook: false as const, invocations, runtime: { ...runtime, [replayCapabilitiesKey]: connectionHistory && identity ? "gmail" : "host" }, triggerId }
   const gmailIdPager = !options.force && invocations ? gmailHistoryIdPages.get(collection) : undefined
   const recordReplayed = (replayed: ReplayChannelItem) => {
     result.items.push(replayed)
