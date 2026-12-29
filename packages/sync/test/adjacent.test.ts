@@ -83,27 +83,22 @@ it("replaces a read invalidated while still loading", async () => {
   scope.stop()
 })
 
-it("reuses keys across steps and follows the first match after edits and reordering", async () => {
+it("follows the first match after stepping, editing and reordering", () => {
   const scope = effectScope()
-  const rows = ref(Array.from({ length: 1000 }, (_, i) => ({ id: String(i) })))
-  const current = ref<string | undefined>("800")
-  let calls = 0
+  const rows = ref(["a", "b", "c", "d"].map(id => ({ id })))
+  const current = ref<string | undefined>("b")
   const nav = scope.run(() => useAdjacentQueries({
     items: () => rows.value,
     current: () => current.value,
-    key: row => { calls++; return row.id },
+    key: row => row.id,
     queries: () => [],
   }))!
-  for (let i = 801; i <= 900; i++) {
-    expect(nav.step(1)?.id).toBe(String(i))
-    await nextTick()
-  }
-  expect(calls).toBeLessThan(3000)
-  rows.value[1]!.id = "900"
-  expect(nav.adjacent(1)?.id).toBe("2")
+  expect(nav.step(1)?.id).toBe("c")
+  rows.value[0]!.id = "c"
+  expect(nav.adjacent(1)?.id).toBe("b")
   rows.value.reverse()
-  expect(nav.adjacent(1)?.id).toBe("899")
-  rows.value = [{ id: "new" }, { id: "900" }]
+  expect(nav.adjacent(-1)?.id).toBe("d")
+  rows.value = [{ id: "new" }, { id: "c" }]
   expect(nav.step(-1)?.id).toBe("new")
   current.value = "missing"
   nav.settle()
@@ -116,21 +111,19 @@ it("reuses keys across steps and follows the first match after edits and reorder
   scope.stop()
 })
 
-it("keeps the first lookup local and isolates lists with the same keys", () => {
+it("isolates lists with the same keys", () => {
   const scope = effectScope()
-  let calls = 0
   function list(account: string) {
-    const rows = reactive(Array.from({ length: 1000 }, (_, i) => ({ id: String(i), account })))
+    const rows = reactive([{ id: "0", account }, { id: "1", account }])
     return scope.run(() => useAdjacentQueries({
       items: () => rows, current: () => "0",
-      key: row => { calls++; return row.id }, queries: () => [],
+      key: row => row.id, queries: () => [],
     }))!
   }
   const first = list("a")
   const second = list("b")
   expect(first.step(1)).toEqual({ id: "1", account: "a" })
   expect(second.adjacent(0)).toEqual({ id: "0", account: "b" })
-  expect(calls).toBeLessThan(1000)
   scope.stop()
 })
 
@@ -149,4 +142,32 @@ it("rescans after untracked row edits when the target changes", () => {
     expect(nav.adjacent(0)).toBe(rows[0])
     scope.stop()
   }
+})
+
+it.each([
+  shallowReactive({ meta: { id: "a" } }),
+  { meta: markRaw({ id: "a" }) },
+])("finds the first duplicate after an untracked nested edit (%#)", (first) => {
+  const scope = effectScope()
+  const rows = reactive([first, { meta: { id: "b" } }, { meta: { id: "c" } }])
+  const nav = scope.run(() => useAdjacentQueries({
+    items: () => rows, current: () => "a", key: row => row.meta.id, queries: () => [],
+  }))!
+  expect(nav.step(1)).toBe(rows[1])
+  rows[0]!.meta.id = "b"
+  expect(nav.adjacent(0)).toBe(rows[0])
+  scope.stop()
+})
+
+it("reevaluates keys that depend on state outside Vue when the target changes", () => {
+  const scope = effectScope()
+  const rows = reactive(["a", "b", "c"])
+  const aliases = new Map<string, string>()
+  const nav = scope.run(() => useAdjacentQueries({
+    items: () => rows, current: () => "a", key: row => aliases.get(row) ?? row, queries: () => [],
+  }))!
+  expect(nav.step(1)).toBe("b")
+  aliases.set("a", "b")
+  expect(nav.adjacent(0)).toBe("a")
+  scope.stop()
 })

@@ -1,10 +1,8 @@
 /**
  * Schedules speculative reads in navigation order. One instance belongs to one list and
  * account. The caller supplies only side-effect-free reads and owns the displayed item.
- * Deep reactive lists cache keys through the requested row and a short lookahead.
- * Plain and shallow lists need a fresh scan because row edits can bypass Vue.
  */
-import { computed, isReactive, isShallow, onScopeDispose, shallowRef, watchEffect } from "vue"
+import { computed, onScopeDispose, shallowRef, watchEffect } from "vue"
 
 export interface AdjacentQuery {
   key: string
@@ -27,39 +25,9 @@ export function useAdjacentQueries<Item>(options: AdjacentOptions<Item>) {
   const direction = shallowRef(1)
   const target = shallowRef<string>()
   const rows = computed(options.items)
-  const lookup = computed(() => {
-    const items = rows.value
-    const scan = (key: string) => items.findIndex(row => options.key(row) === key)
-    if (!isReactive(items) || isShallow(items)) return scan
-    function readKeys(through: string) {
-      return computed(() => {
-        const keys: string[] = []
-        let end = Infinity
-        items.some(row => {
-          if (row !== null && typeof row === "object" && !isReactive(row)) return true
-          const key = options.key(row)
-          keys.push(key)
-          if (key === through && end === Infinity) end = keys.length + 64
-          return keys.length === end
-        })
-        return keys.length === end || keys.length === items.length ? keys : undefined
-      })
-    }
-    let prefix: ReturnType<typeof readKeys> | undefined
-    return (key: string) => {
-      if (prefix) {
-        const keys = prefix.value
-        if (!keys) return scan(key)
-        const index = keys.indexOf(key)
-        if (index >= 0 || keys.length === items.length) return index
-      }
-      prefix = readKeys(key)
-      return prefix.value?.indexOf(key) ?? scan(key)
-    }
-  })
   const at = computed(() => {
     const key = target.value ?? options.current()
-    return key === undefined ? -1 : lookup.value(key)
+    return rows.value.findIndex(row => options.key(row) === key)
   })
   const adjacent = (by: number) => rows.value[at.value + by]
   function step(by: -1 | 1) {
