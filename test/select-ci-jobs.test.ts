@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 
 import { describe, expect, it } from "vitest"
 
-import { selectJobs } from "../.github/scripts/select-ci-jobs.mjs"
+import { packageTestShards, selectJobs } from "../.github/scripts/select-ci-jobs.mjs"
 
 function selected(files: string[], options: Partial<Parameters<typeof selectJobs>[0]> = {}) {
   return Object.entries(selectJobs({ event: "pull_request", files, ...options })).filter(([, value]) => value).map(([name, value]) => value === true ? name : `${name}=${value}`)
@@ -59,6 +59,15 @@ describe("CI job selection", () => {
 
   it("selects only the workflow lint for a stacked pull request", () => {
     expect(selected(["packages/kv/package.json", ".github/workflows/ci.yml"], { formalSpecs: "queue", stacked: true })).toEqual(["workflow-lint"])
+  })
+
+  it("schedules only affected packages and includes new packages in the last shard", () => {
+    expect(packageTestShards([])).toEqual([])
+    expect(packageTestShards(["@vite-hub/sync", "@vite-hub/new"])).toEqual([
+      { name: "auth and schedule", packages: "@vite-hub/sync" },
+      { name: "other packages", packages: "@vite-hub/new" },
+    ])
+    expect(packageTestShards(["@vite-hub/agent"]).map(shard => shard.testArgs)).toEqual(["--shard=1/2", "--shard=2/2"])
   })
 
   it("fails when the base ref is missing", () => {
