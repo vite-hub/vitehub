@@ -882,7 +882,7 @@ async function runAgentAsWorkflow<
   TOutput,
 >(
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput, CALL_OPTIONS>,
-  context: AgentRuntimeContext<TRuntimeConfig>,
+  context: AgentRuntimeContext<TRuntimeConfig> & { [replayCapabilitiesKey]?: { source: "host" | "gmail", overrides: Record<string, unknown> } },
   input: AgentRunInput<CALL_OPTIONS>,
   options: { fresh?: boolean, onInputHandoff?: () => void } = {},
 ): Promise<StartedAgentWorkflow<CALL_OPTIONS, AgentWorkflowOutput<TOutput>> | undefined> {
@@ -980,12 +980,19 @@ async function runAgentAsWorkflow<
     const owner = (context as AgentRuntimeContext & { [agentIdentityOwner]?: object })[agentIdentityOwner]
     if (owner && owner !== agent) return undefined
   }
-  const workflowCapabilities = portableWorkflowCapabilityMask(context.capabilities)
-  const hasNonportableCapabilities = !await hasOnlyPortableAgentWorkflowCapabilities(context.capabilities)
+  const replay = context[replayCapabilitiesKey]
+  const workflowInputs = replay?.overrides ?? context.capabilities
+  const workflowCapabilities = portableWorkflowCapabilityMask(workflowInputs)
+  const hasNonportableCapabilities = !await hasOnlyPortableAgentWorkflowCapabilities(workflowInputs)
   if (input.context?.[requireAgentWorkflowContextKey] === true && hasNonportableCapabilities) return undefined
   if ("discoveryDefault" in binding && hasNonportableCapabilities) return undefined
 
   await ensureActivity()
+  if (replay && hasNonportableCapabilities) {
+    const error = agentDiagnostics.AGENT_INLINE_INVOCATION_WORKFLOW({ capabilities: true })
+    await recordPreparationFailure(error)
+    throw error
+  }
   if (exclusive || !(input.context?.[requireAgentWorkflowContextKey] === true && workflowConfig && workflowConfig.driver === "cloudflare")) {
     await activity?.update("queued")
   }
@@ -1026,9 +1033,8 @@ async function runAgentAsWorkflow<
   // SAFETY: withParsedAgentMessageMeta preserves this invocation's call-options type.
   const parsedMessageMeta = parsedAgentMessageMetaState(agent, parsedInput as AgentRunInput<CALL_OPTIONS>, context.run)
   const invocationName = agentInvocationName(agent, context)
-  const replayCapabilities = replayCapabilitiesKey in context && context[replayCapabilitiesKey]
   const payload: AgentWorkflowInvocationPayload<CALL_OPTIONS> = {
-    ...(replayCapabilities === "gmail" || replayCapabilities === "host" ? { replayCapabilities } : {}),
+    ...(replay ? { replayCapabilities: replay.source } : {}),
     ...(parsedInputData ? { parsedInputData: true } : {}),
     ...(context.agentIdentity ? { agentIdentity: context.agentIdentity } : {}),
     ...(invocationName ? { journalAgentName: invocationName } : {}),

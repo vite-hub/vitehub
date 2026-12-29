@@ -9,7 +9,8 @@ import { runAgentWithContext } from "./internal/agent-run.ts"
 import { agentDefinitionEnvIdentity } from "./internal/agent-definition-identity.ts"
 import { agentInvocationId, type AgentInvocationSummary, exclusiveAgentInvocation, inheritedAgentInvocationClaim, type AgentInvocationJournal, type AgentInvocationRecordStatus, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations } from "./invocations.ts"
 import { agentInvocationName } from "./internal/agent-invocation-name.ts"
-import { withAgentHostCapabilities } from "./invocation/context.ts"
+import { loadAgentHost } from "#vitehub/agent/registry"
+import { agentHostCapabilities } from "./internal/host-capabilities.ts"
 import { channelMessageRunId } from "./internal/channel-run-id.ts"
 import { getAgentChannelStatusDefinition, type AgentChannelStatusDefinition } from "./internal/channel-status.ts"
 import { agentEnvIdentity } from "./internal/env-identity.ts"
@@ -418,23 +419,26 @@ export async function replayChannel<TRuntimeConfig extends AgentRuntimeConfig = 
     runtime = { memo: created.memo, runtime: created.runtime, waitUntil: created.waitUntil }
     flushWaitUntil = () => created.flushWaitUntil()
   }
-  const callerCapabilities = runtime.capabilities
-  runtime = await withAgentHostCapabilities(runtime)
+  await loadAgentHost()
   const agentName = agentInvocationName(agent, runtime)
   const connectionHistory = gmailConnectionHistory.get(history.collection)
   const identity = connectionHistory && agentDefinitionEnvIdentity(agent, runtime.agentIdentity)
-  let collection = history.collection
-  if (connectionHistory && identity) {
-    const capabilities = { ...runtime.capabilities, ...channelsConsoleHost()?.options(identity.name, runtime.cloudflare?.env).capabilities, ...callerCapabilities }
-    runtime = { ...runtime, capabilities }
-    collection = connectionHistory({ ...runtime, capabilities, [agentEnvIdentity]: identity })
+  const defaults = {
+    ...agentHostCapabilities(),
+    ...(identity ? channelsConsoleHost()?.options(identity.name, runtime.cloudflare?.env).capabilities : undefined),
   }
+  const overrides = Object.fromEntries(Object.entries(runtime.capabilities ?? {}).filter(([name, value]) => defaults[name] !== value))
+  const capabilities = { ...defaults, ...runtime.capabilities }
+  const replayRuntime = { ...runtime, capabilities, [replayCapabilitiesKey]: { source: identity ? "gmail" : "host", overrides } as const }
+  const collection = connectionHistory && identity
+    ? connectionHistory({ ...runtime, capabilities, [agentEnvIdentity]: identity })
+    : history.collection
   const result: ReplayChannelResult = { failed: 0, items: [], nextCursor: options.cursor ?? null, processed: 0, skipped: 0 }
   let cursor = options.cursor
   let remaining = options.limit ?? Number.POSITIVE_INFINITY
   const seenCursors = new Set<string>(cursor ? [cursor] : [])
 
-  const replay = { invoker: options.invoker, agent, agentName, channel, ...(resolved.defaultOrigin ? { defaultOrigin: resolved.defaultOrigin } : {}), dryRun: options.dryRun, force: options.force, label: options.label, verifyWebhook: false as const, invocations, runtime: { ...runtime, [replayCapabilitiesKey]: connectionHistory && identity ? "gmail" : "host" }, triggerId }
+  const replay = { invoker: options.invoker, agent, agentName, channel, ...(resolved.defaultOrigin ? { defaultOrigin: resolved.defaultOrigin } : {}), dryRun: options.dryRun, force: options.force, label: options.label, verifyWebhook: false as const, invocations, runtime: replayRuntime, triggerId }
   const gmailIdPager = !options.force && invocations ? gmailHistoryIdPages.get(collection) : undefined
   const recordReplayed = (replayed: ReplayChannelItem) => {
     result.items.push(replayed)
