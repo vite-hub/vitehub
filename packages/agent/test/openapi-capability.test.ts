@@ -980,4 +980,122 @@ describe("openapi capability", () => {
       status: 200,
     })
   })
+
+  it("handles cyclic $ref schemas without corrupting memoized sibling refs and skips unselected cyclic operations", async () => {
+    const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ ok: true }))
+    const spec = {
+      openapi: "3.1.0",
+      servers: [{ url: "https://portal.example.com/runtime" }],
+      components: {
+        schemas: {
+          Meta: {
+            properties: {
+              tag: { type: "string" },
+            },
+            required: ["tag"],
+            type: "object",
+          },
+          SelfNode: {
+            properties: {
+              meta: { $ref: "#/components/schemas/Meta" },
+              next: { $ref: "#/components/schemas/SelfNode" },
+              value: { type: "string" },
+            },
+            required: ["value"],
+            type: "object",
+          },
+          MutualA: {
+            properties: {
+              b: { $ref: "#/components/schemas/MutualB" },
+              meta: { $ref: "#/components/schemas/Meta" },
+            },
+            type: "object",
+          },
+          MutualB: {
+            properties: {
+              a: { $ref: "#/components/schemas/MutualA" },
+              meta: { $ref: "#/components/schemas/Meta" },
+            },
+            type: "object",
+          },
+        },
+        operations: {
+          cyclicUnselected: { $ref: "#/components/operations/cyclicUnselected" },
+        },
+      },
+      paths: {
+        "/nodes": {
+          post: {
+            operationId: "submitTree",
+            requestBody: {
+              content: {
+                "application/json": {
+                  schema: {
+                    properties: {
+                      first: { $ref: "#/components/schemas/MutualA" },
+                      node: { $ref: "#/components/schemas/SelfNode" },
+                      second: { $ref: "#/components/schemas/MutualB" },
+                    },
+                    required: ["node"],
+                    type: "object",
+                  },
+                },
+              },
+            },
+            responses: {
+              "200": {
+                content: {
+                  "application/json": {
+                    schema: { $ref: "#/components/schemas/MutualA" },
+                  },
+                },
+              },
+            },
+          },
+          delete: {
+            operationId: "unselectedDelete",
+            requestBody: {
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/SelfNode" },
+                },
+              },
+            },
+          },
+        },
+        "/broken-ref": {
+          get: { $ref: "#/components/operations/cyclicUnselected" },
+        },
+      },
+    }
+
+    const resolved = await resolveCapability(openapi({
+      operations: ["submitTree"],
+      spec,
+    }))
+    const tools = resolved.tools as AgentToolSet
+    const schema = tools.submitTree.inputSchema as {
+      properties: {
+        body: {
+          properties: {
+            first: { properties: { b: { properties: { a: Record<string, unknown>, meta: { properties: { tag: { type: string } } } } }, meta: { properties: { tag: { type: string } } } } }
+            node: { properties: { meta: { properties: { tag: { type: string } } }, next: Record<string, unknown>, value: { type: string } } }
+            second: { properties: { a: { properties: { b: Record<string, unknown>, meta: { properties: { tag: { type: string } } } } }, meta: { properties: { tag: { type: string } } } } }
+          }
+        }
+      }
+    }
+
+    expect(schema.properties.body.properties.node.properties.next).toEqual({})
+    expect(schema.properties.body.properties.node.properties.meta.properties.tag).toEqual({ type: "string" })
+
+    expect(schema.properties.body.properties.first.properties.b.properties.a).toEqual({})
+    expect(schema.properties.body.properties.second.properties.a.properties.b).toEqual({})
+    expect(schema.properties.body.properties.first.properties.b.properties.meta.properties.tag).toEqual({ type: "string" })
+    expect(schema.properties.body.properties.second.properties.a.properties.meta.properties.tag).toEqual({ type: "string" })
+
+    await expect(tools.submitTree.execute?.({ body: { node: { value: "root" } } })).resolves.toEqual({ ok: true })
+    await expect(tools.submitTree.execute?.({ body: { node: { value: 123 } } })).rejects.toThrow("request.body.node.value must be string")
+    expect(request).toHaveBeenCalledTimes(1)
+  })
 })

@@ -27,39 +27,250 @@ function isCredentialKey(key: string): boolean {
     || /[a-z0-9](?:Key|Secret|Token|Password|Passphrase|Auth|KEY|SECRET|TOKEN|PASSWORD|PASSPHRASE|AUTH)$/.test(key)
 }
 
-function yamlBlockContext(value: string): { header: string, indent: number } | undefined {
-  let block: { header: string, indent: number } | undefined
-  const lines = value.split(/\r\n|[\r\n]/)
-  for (const [index, line] of lines.entries()) {
-    if (!line.trim()) continue
-    const spaces = /^ */.exec(line)![0].length
-    if (block && spaces >= block.indent) continue
-    block = undefined
-    const header = /^( *)(?:- +)?(?:[\w-]+|"[^"\r\n]+"|'[^'\r\n]+'):[\t ]+(?:(?:&\S+|!\S+)[\t ]+)*[|>]([1-9+-]*)[\t ]*(?:#.*)?$/.exec(line)
-    if (!header) continue
+const yamlBlockHeaderPattern = /^( *)(?:- +)?(?:[\w-]+|"[^"\r\n]+"|'[^'\r\n]+'):[\t ]+(?:(?:&\S+|!\S+)[\t ]+)*[|>]([1-9+-]*)[\t ]*(?:#.*)?$/
+const CHAR_DOUBLE_QUOTE = 34
+const CHAR_SINGLE_QUOTE = 39
+const CHAR_COMMA = 44
+const CHAR_HYPHEN = 45
+const CHAR_GT = 62
+const CHAR_LBRACKET = 91
+const CHAR_BACKSLASH = 92
+const CHAR_LBRACE = 123
+const CHAR_PIPE = 124
+
+function lineStartBefore(source: string, offset: number, hasLf = true, hasCr = true): number {
+  if (offset <= 0 || (!hasLf && !hasCr)) return 0
+  if (hasLf && !hasCr) return source.lastIndexOf("\n", offset - 1) + 1
+  if (!hasLf && hasCr) return source.lastIndexOf("\r", offset - 1) + 1
+  const lf = source.lastIndexOf("\n", offset - 1)
+  for (let index = offset - 1; index > lf; index--) {
+    if (source.charCodeAt(index) === 13) return index + 1
+  }
+  return lf + 1
+}
+
+function lineBefore(source: string): string {
+  for (let index = source.length - 1; index >= 0; index--) {
+    const ch = source.charCodeAt(index)
+    if (ch === 10 || ch === 13) return source.slice(index + 1)
+  }
+  return source
+}
+
+function linePrefixAt(precedingText: string, source: string, offset: number): string {
+  for (let index = offset - 1; index >= 0; index--) {
+    const ch = source.charCodeAt(index)
+    if (ch === 10 || ch === 13) return source.slice(index + 1, offset)
+  }
+  return precedingText ? lineBefore(precedingText) + source.slice(0, offset) : source.slice(0, offset)
+}
+
+function isWhitespaceCode(source: string, index: number): boolean {
+  const ch = source.charCodeAt(index)
+  return ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 11 || ch === 12 || (ch >= 128 && /\s/.test(source[index]!))
+}
+
+function isRestOfLineBlank(source: string, offset: number): boolean {
+  let index = offset
+  while (index < source.length) {
+    const ch = source.charCodeAt(index)
+    if (ch === 32 || ch === 9) {
+      index++
+      continue
+    }
+    return ch === 10 || ch === 13
+  }
+  return true
+}
+
+function yamlIndentBefore(source: string, offset: number): number | undefined {
+  let index = offset
+  while (index > 0 && source.charCodeAt(index - 1) === 32) index--
+  if (index === 0 || source.charCodeAt(index - 1) === 10 || source.charCodeAt(index - 1) === 13) {
+    return offset - index
+  }
+  if (index < offset && source.charCodeAt(index - 1) === CHAR_HYPHEN) {
+    index--
+    while (index > 0 && source.charCodeAt(index - 1) === 32) index--
+    if (index === 0 || source.charCodeAt(index - 1) === 10 || source.charCodeAt(index - 1) === 13) {
+      return offset - index
+    }
+  }
+  return undefined
+}
+
+function endsWithFlowDelimiter(source: string, offset: number): boolean {
+  let index = offset - 1
+  while (index >= 0) {
+    if (isWhitespaceCode(source, index)) {
+      index--
+      continue
+    }
+    const ch = source.charCodeAt(index)
+    return ch === CHAR_LBRACE || ch === CHAR_COMMA || ch === CHAR_LBRACKET
+  }
+  return false
+}
+
+function isNetrcPasswordContext(source: string, offset: number): boolean {
+  let index = offset
+  while (index > 0 && isWhitespaceCode(source, index - 1)) index--
+  if (index === offset) return false
+  for (let tokens = 0; tokens < 4 && index > 0; tokens++) {
+    while (index > 0 && !isWhitespaceCode(source, index - 1)) index--
+    if (tokens < 3) {
+      while (index > 0 && isWhitespaceCode(source, index - 1)) index--
+    }
+  }
+  const start = index > 0 ? index - 1 : 0
+  return /(?:^|\s)(?:machine\s+\S+|default)(?:\s+login\s+\S+)?\s+$/i.test(source.slice(start, offset))
+}
+
+interface YamlBlockState {
+  explicit: string | undefined
+  indent: number
+  isLastLine: boolean
+  parent: number
+}
+
+class YamlBlockScanner {
+  readonly enabled: boolean
+  readonly hasCr: boolean
+  readonly hasLf: boolean
+  private readonly source: string
+  private block: YamlBlockState | undefined
+  private pos = 0
+
+  constructor(source: string) {
+    this.source = source
+    this.enabled = source.includes("|") || source.includes(">")
+    this.hasLf = source.includes("\n")
+    this.hasCr = source.includes("\r")
+  }
+
+  indentAt(lineStart: number): number | undefined {
+    if (!this.enabled) return undefined
+    while (this.pos < lineStart) {
+      let end = this.pos
+      while (end < lineStart) {
+        const ch = this.source.charCodeAt(end)
+        if (ch === 10 || ch === 13) break
+        end++
+      }
+      this.processLine(this.pos, end, false)
+      if (end < lineStart) {
+        if (this.source.charCodeAt(end) === 13 && end + 1 < lineStart && this.source.charCodeAt(end + 1) === 10) {
+          this.pos = end + 2
+        }
+        else {
+          this.pos = end + 1
+        }
+      }
+      else {
+        this.pos = end
+      }
+    }
+    return this.block?.indent
+  }
+
+  scanAll(): { header: string, indent: number } | undefined {
+    if (!this.enabled) return undefined
+    const length = this.source.length
+    while (this.pos <= length) {
+      let end = this.pos
+      while (end < length) {
+        const ch = this.source.charCodeAt(end)
+        if (ch === 10 || ch === 13) break
+        end++
+      }
+      const isLast = end === length
+      this.processLine(this.pos, end, isLast)
+      if (isLast) break
+      if (this.source.charCodeAt(end) === 13 && end + 1 < length && this.source.charCodeAt(end + 1) === 10) {
+        this.pos = end + 2
+      }
+      else {
+        this.pos = end + 1
+      }
+    }
+    if (!this.block) return undefined
+    return {
+      header: `${" ".repeat(this.block.parent)}x: |${this.block.explicit ?? ""}${this.block.isLastLine ? "" : "\n"}`,
+      indent: this.block.indent,
+    }
+  }
+
+  private processLine(start: number, end: number, isLastLine: boolean): void {
+    let index = start
+    while (index < end && this.source.charCodeAt(index) === 32) index++
+    const spaces = index - start
+    let cursor = index
+    while (cursor < end) {
+      const ch = this.source.charCodeAt(cursor)
+      if (ch === 32 || ch === 9 || ch === 11 || ch === 12) {
+        cursor++
+        continue
+      }
+      if (ch < 128) break
+      if (!/\s/.test(this.source[cursor]!)) break
+      cursor++
+    }
+    if (cursor === end) return
+    if (this.block && spaces >= this.block.indent) return
+    this.block = undefined
+    let hasIndicator = false
+    for (let j = cursor; j < end; j++) {
+      const ch = this.source.charCodeAt(j)
+      if (ch === CHAR_PIPE || ch === CHAR_GT) {
+        hasIndicator = true
+        break
+      }
+    }
+    if (!hasIndicator) return
+    const line = this.source.slice(start, end)
+    const header = yamlBlockHeaderPattern.exec(line)
+    if (!header) return
     const parent = /^ *- +/.exec(line)?.[0].length ?? header[1]!.length
     const explicit = /[1-9]/.exec(header[2]!)?.[0]
     const indent = parent + (explicit ? Number(explicit) : 1)
-    block = { header: `${" ".repeat(parent)}x: |${explicit ?? ""}${index === lines.length - 1 ? "" : "\n"}`, indent }
+    this.block = { explicit, indent, isLastLine, parent }
   }
-  return block
 }
 
-function isCredentialAssignment(key: string, prefix: string, precedingText: string): boolean {
+function yamlBlockContext(value: string): { header: string, indent: number } | undefined {
+  return new YamlBlockScanner(value).scanAll()
+}
+
+function isCredentialAssignmentAt(
+  key: string,
+  prefix: string,
+  source: string,
+  offset: number,
+  scanner?: YamlBlockScanner,
+): boolean {
   const cli = prefix.startsWith("--")
   if (!isCredentialKey(key)) return false
   if (cli && /^key$/i.test(key)) return false
   if (!/[:=]\s*$/.test(prefix)) {
-    return cli || /^password$/i.test(key) && /(?:^|\s)(?:machine\s+\S+|default)(?:\s+login\s+\S+)?\s+$/i.test(precedingText)
+    return cli || (/^password$/i.test(key) && isNetrcPasswordContext(source, offset))
   }
   if (!prefix.trimEnd().endsWith(":")) return true
-  const block = yamlBlockContext(precedingText)
-  const line = precedingText.split(/\r\n|[\r\n]/).at(-1) ?? ""
-  if (block && /^ */.exec(line)![0].length >= block.indent) return false
   if (/^(?:proxy-)?authorization$/i.test(key)) return false
   if (/^(?:key|token)$/i.test(key)) return false
+  if (scanner ? scanner.enabled : (source.includes("|") || source.includes(">"))) {
+    const activeScanner = scanner ?? new YamlBlockScanner(source)
+    const lineStart = lineStartBefore(source, offset, activeScanner.hasLf, activeScanner.hasCr)
+    const blockIndent = activeScanner.indentAt(lineStart)
+    if (blockIndent !== undefined) {
+      let spaces = 0
+      while (lineStart + spaces < offset && source.charCodeAt(lineStart + spaces) === 32) spaces++
+      if (spaces >= blockIndent) return false
+    }
+  }
   if (/^(?:password|secret)$/i.test(key)) {
-    return /["']\s*:\s*$/.test(prefix) || /(?:^|[\r\n]) *(?:- +)?$/.test(precedingText) || /[{,[]\s*$/.test(precedingText)
+    return /["']\s*:\s*$/.test(prefix)
+      || yamlIndentBefore(source, offset) !== undefined
+      || endsWithFlowDelimiter(source, offset)
   }
   return true
 }
@@ -114,18 +325,18 @@ export interface AuthorizationState {
   cookie?: boolean
 }
 
-export function consumeAuthorization(value: string, state: AuthorizationState): number {
-  for (let index = 0; index < value.length; index++) {
+export function consumeAuthorization(value: string, state: AuthorizationState, startOffset = 0): number {
+  for (let index = startOffset; index < value.length; index++) {
     const character = value[index]!
     if (state.escaped) state.escaped = false
     else if (character === "\\") state.escaped = true
     else if (state.quote) {
       if (character === state.quote) delete state.quote
     }
-    else if (character === state.outerQuote || (state.cookie ? /[\r\n<>}]/ : /[\r\n;&<>}]/).test(character)) return index
+    else if (character === state.outerQuote || (state.cookie ? /[\r\n<>}]/ : /[\r\n;&<>}]/).test(character)) return index - startOffset
     else if (character === '"' || character === "'") state.quote = character
   }
-  return value.length
+  return value.length - startOffset
 }
 
 function* authorizationValues(value: string) {
@@ -135,7 +346,7 @@ function* authorizationValues(value: string) {
     if (/^(Bearer|Basic)$/i.test(match[2]!)) continue
     const start = match.index + match[0].length
     const state: AuthorizationState = { escaped: false, ...(/^(?:set-)?cookie/i.test(match[0]) ? { cookie: true } : {}), ...(match[1] ? { outerQuote: match[1] } : {}) }
-    const length = consumeAuthorization(value.slice(start), state)
+    const length = consumeAuthorization(value, state, start)
     yield { start, length, state, scheme: match[2] }
   }
 }
@@ -171,13 +382,17 @@ export function redactCredentialText(value: string, precedingText = ""): string 
       return `${prefix}${quote}[REDACTED]${closed ? quote : ""}`
     })
     .replace(/\b(Bearer|Basic)\s+("(?:\\[\s\S]|[^"\\])*"?|'(?:\\[\s\S]|[^'\\])*'?)/gi, (match, scheme: string, quoted: string, offset: number, source: string) => {
-      if (!isCredentialScheme(scheme, precedingText + source.slice(0, offset), quoted)) return match
+      if (!isCredentialScheme(scheme, linePrefixAt(precedingText, source, offset), quoted)) return match
       const quote = quoted[0]!
       const closed = quoted.length > 1 && quoted.endsWith(quote) && !/(?:^|[^\\])(?:\\\\)*\\["']$/.test(quoted)
       return `${scheme} ${quote}[REDACTED]${closed ? quote : ""}`
     })
-    .replace(unquotedCredentialSchemePattern, (match, scheme: string, offset: number, source: string) =>
-      (isCredentialScheme(scheme, precedingText + source.slice(0, offset), match.slice(scheme.length).trim()) || /(?:^|[\r\n])[\t "']*$/.test(precedingText + source.slice(0, offset)) && /^[\t ]*(?:$|[\r\n])/.test(source.slice(offset + match.length))) ? `${scheme} [REDACTED]` : match)
+    .replace(unquotedCredentialSchemePattern, (match, scheme: string, offset: number, source: string) => {
+      const prefix = linePrefixAt(precedingText, source, offset)
+      return (isCredentialScheme(scheme, prefix, match.slice(scheme.length).trim()) || (/^[\t "']*$/.test(prefix) && isRestOfLineBlank(source, offset + match.length)))
+        ? `${scheme} [REDACTED]`
+        : match
+    })
 
   return redactCredentialAssignments(redacted, precedingText)
 }
@@ -201,42 +416,63 @@ export interface CredentialAssignmentState {
   yaml?: { header: boolean, modifiers: boolean, indent?: number, line: boolean, spaces: number, whitespace: string }
 }
 
-function assignmentState(source: string, offset: number, prefix: string): CredentialAssignmentState {
-  const line = source.slice(0, offset).split(/\r\n|[\r\n]/).at(-1) ?? ""
-  const yamlIndent = /^ *(?:- +)?$/.test(line) && prefix.trimEnd().endsWith(":") ? line.length : undefined
-  const yamlFlow = /[{,[]\s*$/.test(source.slice(0, offset)) && prefix.trimEnd().endsWith(":")
+function assignmentStateAt(source: string, offset: number, prefix: string): CredentialAssignmentState {
+  const isColon = prefix.trimEnd().endsWith(":")
+  const yamlIndent = isColon ? yamlIndentBefore(source, offset) : undefined
+  const yamlFlow = isColon && endsWithFlowDelimiter(source, offset)
   return { escaped: false, started: false, ...(/\\+["']\s*:/.test(prefix) ? { serialized: true } : {}), ...(yamlFlow ? { yamlFlow } : {}), ...(yamlIndent === undefined ? {} : { yamlIndent }) }
 }
 
+function leadingAssignmentQuote(value: string, start: number, serialized: boolean | undefined): string {
+  let index = start
+  if (serialized) {
+    while (index < value.length && value.charCodeAt(index) === CHAR_BACKSLASH) index++
+  }
+  if (index < value.length) {
+    const ch = value.charCodeAt(index)
+    if (ch === CHAR_DOUBLE_QUOTE || ch === CHAR_SINGLE_QUOTE) return value.slice(start, index + 1)
+  }
+  return ""
+}
+
 function redactCredentialAssignments(value: string, precedingText: string): string {
+  const source = precedingText ? precedingText + value : value
+  const baseOffset = precedingText.length
+  const scanner = new YamlBlockScanner(source)
   let result = ""
   let offset = 0
   for (const match of value.matchAll(credentialAssignmentPrefixPattern)) {
-    if (match.index < offset || !isCredentialAssignment(match[2]!, match[1]!, precedingText + value.slice(0, match.index))) continue
+    const matchOffset = baseOffset + match.index
+    if (match.index < offset || !isCredentialAssignmentAt(match[2]!, match[1]!, source, matchOffset, scanner)) continue
     const start = match.index + match[0].length
-    const content = value.slice(start)
-    if (!content) continue
-    const state = assignmentState(precedingText + value, precedingText.length + match.index, match[1]!)
-    const length = consumeCredentialAssignment(content, state)
+    if (start >= value.length) continue
+    const state = assignmentStateAt(source, matchOffset, match[1]!)
+    const length = consumeCredentialAssignment(value, state, start)
     if (!length) continue
-    const quote = (state.serialized ? /^(?:\\+)?["']/ : /^["']/).exec(content)?.[0] ?? ""
+    const quote = leadingAssignmentQuote(value, start, state.serialized)
     result += value.slice(offset, start) + quote + "[REDACTED]" + (quote && !state.quote && !state.serializedQuote ? quote : "")
-    if (state.yamlPlain && content[length] === "#") result += " "
-    if (state.yamlPlain && length < content.length) result += state.yamlPlain.pending ?? ""
-    if (state.yaml && length < content.length) result += state.yaml.whitespace
-    offset = start + length
+    const end = start + length
+    if (state.yamlPlain && value[end] === "#") result += " "
+    if (state.yamlPlain && end < value.length) result += state.yamlPlain.pending ?? ""
+    if (state.yaml && end < value.length) result += state.yaml.whitespace
+    offset = end
   }
   return result + value.slice(offset)
 }
 
-export function consumeCredentialAssignment(value: string, state: CredentialAssignmentState): number {
-  let start = 0
+export function consumeCredentialAssignment(value: string, state: CredentialAssignmentState, startOffset = 0): number {
+  let start = startOffset
   if (!state.started && state.serialized) {
-    const delimiter = /^\\+["']/.exec(value)?.[0]
-    if (delimiter) {
-      state.serializedQuote = { delimiter, slashes: 0 }
-      state.started = true
-      start = delimiter.length
+    let slashEnd = startOffset
+    while (slashEnd < value.length && value.charCodeAt(slashEnd) === CHAR_BACKSLASH) slashEnd++
+    if (slashEnd > startOffset && slashEnd < value.length) {
+      const quoteChar = value[slashEnd]!
+      if (quoteChar === '"' || quoteChar === "'") {
+        const delimiter = value.slice(startOffset, slashEnd + 1)
+        state.serializedQuote = { delimiter, slashes: 0 }
+        state.started = true
+        start = slashEnd + 1
+      }
     }
   }
   for (let index = start; index < value.length; index++) {
@@ -247,7 +483,7 @@ export function consumeCredentialAssignment(value: string, state: CredentialAssi
       else {
         if (character === quoted.delimiter.at(-1) && quoted.slashes === quoted.delimiter.length - 1) {
           delete state.serializedQuote
-          return index + 1
+          return index + 1 - startOffset
         }
         quoted.slashes = 0
       }
@@ -257,7 +493,7 @@ export function consumeCredentialAssignment(value: string, state: CredentialAssi
       if (!/\s/.test(character)) continue
       delete state.yamlProperty
     }
-    if (!state.started && /[\r\n#]/.test(character)) return index
+    if (!state.started && /[\r\n#]/.test(character)) return index - startOffset
     if (!state.started && /\s/.test(character)) continue
     if (!state.started && state.yamlIndent !== undefined && (character === "&" || character === "!")) {
       state.yamlProperty = true
@@ -278,7 +514,7 @@ export function consumeCredentialAssignment(value: string, state: CredentialAssi
           plain.spaces = /[\r\n]/.test(character) ? 0 : Math.min(state.yamlIndent! + 1, (plain.spaces ?? 0) + (character === " " ? 1 : 0))
           continue
         }
-        if ((plain.spaces ?? 0) <= state.yamlIndent!) return index
+        if ((plain.spaces ?? 0) <= state.yamlIndent!) return index - startOffset
         plain.line = false
         plain.pending = ""
       }
@@ -308,7 +544,7 @@ export function consumeCredentialAssignment(value: string, state: CredentialAssi
           continue
         }
       }
-      if ((state.yamlFlow && /[,}\]]/.test(character)) || /[\r\n]/.test(character) || (character === "#" && state.yamlPlain.whitespace)) return index
+      if ((state.yamlFlow && /[,}\]]/.test(character)) || /[\r\n]/.test(character) || (character === "#" && state.yamlPlain.whitespace)) return index - startOffset
       state.yamlPlain.whitespace = /[\t ]/.test(character)
       continue
     }
@@ -334,7 +570,7 @@ export function consumeCredentialAssignment(value: string, state: CredentialAssi
           const indent = yaml.spaces
           if (indent < (yaml.indent ?? state.yamlIndent! + 1)) {
             yaml.whitespace += " ".repeat(indent)
-            return index
+            return index - startOffset
           }
           yaml.indent ??= indent
           yaml.line = false
@@ -345,7 +581,7 @@ export function consumeCredentialAssignment(value: string, state: CredentialAssi
     }
     if (state.processSubstitution) {
       delete state.processSubstitution
-      if (character !== "(") return index
+      if (character !== "(") return index - startOffset
     }
     if (state.escaped) state.escaped = false
     else if (character === "\\" && state.quote !== "'") state.escaped = true
@@ -360,17 +596,21 @@ export function consumeCredentialAssignment(value: string, state: CredentialAssi
     else if (character === "(" || character === "{" || character === "[") state.nesting = (state.nesting ?? 0) + 1
     else if (state.nesting && (character === ")" || character === "}" || character === "]")) state.nesting--
     else if ((character === "<" || character === ">") && (value[index + 1] === "(" || index + 1 === value.length)) state.processSubstitution = true
-    else if (!state.nesting && /[\s,;&{}<>]/.test(character)) return index
+    else if (!state.nesting && /[\s,;&{}<>]/.test(character)) return index - startOffset
   }
-  return value.length
+  return value.length - startOffset
 }
 
 export function pendingCredentialAssignmentState(value: string, precedingText = ""): CredentialAssignmentState | undefined {
+  const source = precedingText ? precedingText + value : value
+  const baseOffset = precedingText.length
+  const scanner = new YamlBlockScanner(source)
   for (const match of value.matchAll(credentialAssignmentPrefixPattern)) {
-    if (!isCredentialAssignment(match[2]!, match[1]!, precedingText + value.slice(0, match.index))) continue
-    const content = value.slice(match.index + match[0].length)
-    const state = assignmentState(precedingText + value, precedingText.length + match.index, match[1]!)
-    if (consumeCredentialAssignment(content, state) === content.length) return state
+    const matchOffset = baseOffset + match.index
+    if (!isCredentialAssignmentAt(match[2]!, match[1]!, source, matchOffset, scanner)) continue
+    const start = match.index + match[0].length
+    const state = assignmentStateAt(source, matchOffset, match[1]!)
+    if (consumeCredentialAssignment(value, state, start) === value.length - start) return state
   }
 }
 
@@ -408,13 +648,15 @@ export function credentialTextMayContinue(value: string, precedingText = ""): bo
 
 export function pendingCredentialQuote(value: string, precedingText = ""): string | undefined {
   const scheme = /\b(Bearer|Basic)\s+("(?:\\[\s\S]|[^"\\])*\\?$|'(?:\\[\s\S]|[^'\\])*\\?$)/i.exec(value)
-  if (scheme && isCredentialScheme(scheme[1]!, precedingText + value.slice(0, scheme.index), scheme[2]!)) return scheme[2]?.[0]
+  if (scheme && isCredentialScheme(scheme[1]!, linePrefixAt(precedingText, value, scheme.index), scheme[2]!)) return scheme[2]?.[0]
   const assignment = pendingCredentialAssignmentQuotePattern.exec(value)
-  return assignment && isCredentialAssignment(assignment[2]!, assignment[1]!, precedingText + value.slice(0, assignment.index)) ? assignment[3]?.[0] : undefined
+  if (!assignment) return undefined
+  const source = precedingText ? precedingText + value : value
+  return isCredentialAssignmentAt(assignment[2]!, assignment[1]!, source, precedingText.length + assignment.index) ? assignment[3]?.[0] : undefined
 }
 
 export function credentialTextLineContext(value: string): string {
-  const lastLine = value.split(/[\r\n]/).at(-1) ?? ""
+  const lastLine = lineBefore(value)
   const block = yamlBlockContext(value)
   if (block && !block.header.endsWith("\n")) return block.header
   if (block) return block.header + (/^ *$/.test(lastLine) ? lastLine : `${/^ */.exec(lastLine)![0]}x `)
