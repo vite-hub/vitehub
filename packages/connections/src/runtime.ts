@@ -46,6 +46,7 @@ import {
   tokenKey,
   tokenResponseSchema,
   usesKey,
+  verifyMutationRevision,
 } from "./internal/runtime-helpers.ts"
 import type { ConnectionModule, OAuthClient, StoredToken } from "./internal/runtime-helpers.ts"
 import { CONNECTION_NAME_MAX_LENGTH, isConnectionReadMethod } from "./types.ts"
@@ -1208,7 +1209,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     while (true) {
       const revision = (await connections.secrets.inspect(tokenKey(name)))?.revision ?? "unconnected"
       const lease = await connections.refreshLeases.claim({ expiresAt: now() + REFRESH_LEASE_MS, name, now: now(), owner, revision })
-      if (lease === "acquired") return owner
+      if (lease === "acquired" && (!prefix || await verifyMutationRevision(connections, name, owner, revision))) return owner
       if (lease === "expired") {
         await setStatus(name, { status: "reauth_required" }, revision === "unconnected" ? null : revision)
         throw unresolvedMutation(name)

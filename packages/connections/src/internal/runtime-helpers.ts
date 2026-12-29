@@ -175,6 +175,17 @@ export async function releaseOwnedLease(leases: ConnectionStore["refreshLeases"]
   }
 }
 
+export async function verifyMutationRevision(store: ConnectionStore, name: string, owner: string, revision: string): Promise<boolean> {
+  let current = false
+  try {
+    current = ((await store.secrets.inspect(tokenKey(name)))?.revision ?? "unconnected") === revision
+    return current
+  }
+  finally {
+    if (!current) await releaseOwnedLease(store.refreshLeases, name, owner)
+  }
+}
+
 export function leaseBackoffMs(attempt: number, remainingMs: number): number {
   const base = Math.min(LEASE_BACKOFF_MAX_MS, LEASE_BACKOFF_INITIAL_MS * 2 ** Math.min(attempt, 4))
   const jittered = Math.round(base * (0.75 + Math.random() * 0.5))
