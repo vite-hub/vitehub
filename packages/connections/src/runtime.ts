@@ -24,6 +24,7 @@ import { isConnectionError, isEnvBridgeError } from "./errors.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { isConnectionDefinition, isConnectionInstances } from "./definition.ts"
 import { codeChallenge, randomToken } from "./internal/oauth-crypto.ts"
+import { FORGOTTEN, isForgotten, wasForgotten } from "./internal/forgotten.ts"
 import { lookupConnectedUse } from "./internal/store-fast-path.ts"
 import { authorizationServerFor, authorizationServerKey, clientRegistrations } from "./internal/oauth-discovery.ts"
 import type { AuthorizationServer } from "./internal/oauth-discovery.ts"
@@ -63,6 +64,7 @@ import type {
   ConnectionApproval,
   ConnectionApprovalPage,
   ConnectionApprovalStatus,
+  ConnectionCallback,
   ConnectionDefinition,
   ConnectionFederatedProvider,
   ConnectionFetchInit,
@@ -73,6 +75,8 @@ import type {
   ConnectionTokenResponse,
   UseConnectionOptions,
 } from "./types.ts"
+
+export type { ConnectionCallback } from "./types.ts"
 
 const REFRESH_WINDOW_MS = 60_000
 const REFRESH_LEASE_MS = 60_000
@@ -117,19 +121,6 @@ type ApprovalInput =
 export interface ConnectionRuntimeClient {
   call: (action: string, input?: unknown, options?: { signal?: AbortSignal }) => Promise<unknown>
   fetch: (input: string | URL, init?: ConnectionFetchInit) => Promise<Response>
-}
-
-export interface ConnectionCallback {
-  /**
-   * The manager that started the flow with `authorize()`, such as `user:<id>`. Leave it out only for a flow that the
-   * Console started with `via: "console"`: the signed Console call checked the manager, so the callback completes it as
-   * that manager.
-   */
-  actor?: string
-  code?: string
-  error?: string
-  clientId?: string
-  state: string
 }
 
 /**
@@ -473,8 +464,8 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   }
 
   async function quarantineOnFailure(connections: ConnectionStore, name: string): Promise<boolean> {
-    return await connections.secrets.inspect(tokenKey(name))
-      .then(current => setStatus(name, { status: "reauth_required" }, current?.revision ?? null))
+    return await connections.secrets.read(tokenKey(name))
+      .then(current => isForgotten(current) || setStatus(name, { status: "reauth_required" }, current?.revision ?? null))
       .catch(() => false)
   }
 
@@ -689,7 +680,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const leases = connections?.refreshLeases
     const startAttempt: StartProviderAttempt | undefined = connections && leases ? async (start, signal) => {
       signal?.throwIfAborted()
-      const owner = await claimMutationLease(context.name)
+      const { owner } = await claimMutationLease(context.name)
       const release = () => releaseOwnedLease(leases, context.name, owner)
       let pending: Promise<Response>
       try {
@@ -1084,7 +1075,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const pending = await pendingSignIn(input)
       if (pending) return pending
     }
-    const owner = connections.removal && loaded.provider.mcp ? await claimMutationLease(input.name) : undefined
+    const owner = connections.removal && loaded.provider.mcp ? (await claimMutationLease(input.name)).owner : undefined
     try {
       const provider = await oauthClient(loaded, input.name, { chatgptClientId: registration?.chatgpt?.clientId, redirectUri: redirect.toString() })
       const clientId = provider.clientId
@@ -1128,7 +1119,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const pending = connections.removal ? undefined : await connections.authorizations.take(input.state)
     const name = pending?.name ?? await connections.removal?.authorizationName(input.state)
     if (!name) throw connectionsErrorDiagnostics.CONNECTIONS_AUTHORIZATION_EXPIRED()
-    const owner = await claimMutationLease(name)
+    const { owner, revision } = await claimMutationLease(name)
     let releaseLease = true
     let quarantine = false
     try {
@@ -1176,7 +1167,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       }
       token.accountId = account?.id
       token.grantId = randomToken()
-      const replacement = await replaceToken(connections, name, authorization.actor, current?.revision ?? null, token)
+      const replacement = await replaceToken(connections, name, authorization.actor, revision, token)
       const timestamp = isoNow()
       await persistConnectedState(connections, {
         ...(token.chatgpt ? { chatgpt: { clientId: token.chatgpt.clientId, expiresAt: token.expiresAt } } : {}),
@@ -1192,6 +1183,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
     catch (error) {
       if (!releaseLease && quarantine) await quarantineOnFailure(connections, name)
+      releaseLease ||= await wasForgotten(connections, name)
       throw error
     }
     finally {
@@ -1201,7 +1193,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
 
   const unresolvedMutation = (name: string) => connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name, problem: "mutation" })
 
-  async function claimMutationLease(name: string, prefix = ""): Promise<string> {
+  async function claimMutationLease(name: string, prefix = ""): Promise<{ owner: string, revision: string | null }> {
     const connections = await getStore()
     if (!connections.refreshLeases) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "leases" })
     const owner = prefix + randomToken()
@@ -1210,9 +1202,13 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     while (true) {
       const revision = (await connections.secrets.inspect(tokenKey(name)))?.revision ?? "unconnected"
       const lease = await connections.refreshLeases.claim({ expiresAt: now() + REFRESH_LEASE_MS, name, now: now(), owner, revision })
-      if (lease === "acquired" && (!prefix || await verifyMutationRevision(connections, name, owner, revision))) return owner
+      const credential = revision === "unconnected" ? null : revision
+      if (lease === "acquired") {
+        if (await verifyMutationRevision(connections, name, owner, revision)) return { owner, revision: credential }
+        if (!prefix && await wasForgotten(connections, name)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "authorization" })
+      }
       if (lease === "expired") {
-        await setStatus(name, { status: "reauth_required" }, revision === "unconnected" ? null : revision)
+        if (!await wasForgotten(connections, name)) await setStatus(name, { status: "reauth_required" }, credential)
         throw unresolvedMutation(name)
       }
       const remaining = deadline - Date.now()
@@ -1230,7 +1226,11 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const removal = action === "forget" ? connections.removal : undefined
     if (action === "forget" && !removal) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "removal" })
     await removal?.recoverRevocation(input.name, now())
-    const owner = await claimMutationLease(input.name, "disconnect:")
+    const owner = await claimMutationLease(input.name, "disconnect:").then(lease => lease.owner, (error: unknown) => {
+      if (removal?.forgetUnresolved && isConnectionError(error, ["CONNECTIONS_NEEDS_RECONNECT"])) return undefined
+      throw error
+    })
+    const emptied = owner ? { revoked: true } : FORGOTTEN
     let releaseLease = true
     let confirmed = false
     let providerFailure: Error | undefined
@@ -1292,14 +1292,15 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const keepRevoked = isApiKeyProvider(provider) && !!provider.fallback
       async function remove(revision: string | null) {
         if (!removal) return
-        await removal.forget(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true, owner)
+        if (owner) await removal.forget(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true, owner)
+        else await removal.forgetUnresolved?.(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true)
         releaseLease = true
       }
       let revision: string | null = null
       if (stored) {
         revision = await connections.bridge.use(envContext(connections, input.name, "use", actor), key, action, async (secret, metadata) => {
           if (!metadata?.revision) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "bridge-revision" })
-          await connections.removal?.assertLease?.(input.name, owner, metadata.revision)
+          if (owner) await connections.removal?.assertLease?.(input.name, owner, metadata.revision)
           leasedRevision = metadata.revision
           let token: StoredToken | undefined
           try {
@@ -1318,17 +1319,17 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
             }
           }
           releaseLease = false
-          const replacement = await replaceToken(connections, input.name, actor, metadata.revision, { revoked: true })
+          const replacement = await replaceToken(connections, input.name, actor, metadata.revision, emptied)
           await remove(replacement.revision)
           return replacement.revision
         })
       }
       if (removal) {
         if (!stored) {
-          await remove(null)
+          await remove(owner ? null : (await replaceToken(connections, input.name, actor, null, emptied)).revision)
           await recordActivity(input.name, actor, "forget", {}, "succeeded")
         }
-        return confirmed
+        return confirmed && !!owner
       }
       if (!await setStatus(input.name, { status: "revoked" }, revision, undefined, stored ? undefined : owner)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
       releaseLease = !uncertain
@@ -1350,8 +1351,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       throw error
     }
     finally {
-      if (releaseLease) await releaseOwnedLease(connections.refreshLeases, input.name, owner)
-      else await connections.removal?.finishRevocation(input.name, owner)
+      if (owner) await (releaseLease || await wasForgotten(connections, input.name) ? releaseOwnedLease(connections.refreshLeases, input.name, owner) : connections.removal?.finishRevocation(input.name, owner))
     }
   }
 
@@ -1400,16 +1400,14 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const session = bluesky ? await createBlueskySession(blueskyContext, bluesky, input.key, AbortSignal.timeout(REFRESH_WAIT_MS)) : undefined
     const account: ConnectionAccount | undefined = session ? { handle: session.handle, id: session.did } : await verifyKey(name, loaded.provider, input.key)
     const connections = await getStore()
-    const key = tokenKey(name)
-    const owner = await claimMutationLease(name)
+    const { owner, revision } = await claimMutationLease(name)
     let retainLease = false
     let quarantine = false
     try {
-      const current = await connections.secrets.inspect(key)
       const token: StoredToken = session
         ? { ...toStoredToken(await blueskyTokenResponse(session, now()), undefined, []), accountId: session.did, bluesky: { handle: session.handle, password: input.key, service: session.service }, grantId: randomToken() }
         : { accessToken: input.key, accountId: account?.id, grantId: randomToken(), scopes: [], tokenType: "api-key" }
-      const replacement = await replaceToken(connections, name, actor, current?.revision ?? null, token)
+      const replacement = await replaceToken(connections, name, actor, revision, token)
       retainLease = true
       quarantine = true
       const timestamp = isoNow()
@@ -1428,6 +1426,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
     catch (error) {
       if (retainLease && quarantine) await quarantineOnFailure(connections, name)
+      retainLease &&= !await wasForgotten(connections, name)
       throw error
     }
     finally {
@@ -1566,7 +1565,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   async function exportChatGPT(input: { actor: string, name: string }): Promise<ChatGPTTransfer> {
     await requireChatGPT(input.name)
     const connections = await getStore()
-    const owner = await claimMutationLease(input.name)
+    const { owner } = await claimMutationLease(input.name)
     try {
       const state = await requireConnected(input.name)
       const current = await connections.secrets.read(tokenKey(input.name))
@@ -1604,12 +1603,11 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const account = await verifyChatGPTIdentity({ clientId: credential.client_id, idToken: credential.id_token, subject: credential.subject, request, now: issuedAt })
     await hostId()
     const connections = await getStore()
-    const owner = await claimMutationLease(input.name)
+    const { owner, revision } = await claimMutationLease(input.name)
     let releaseLease = true
     try {
       const state = await connections.state.get(input.name)
       if (state?.status === "connected" || state?.chatgpt && (state.chatgpt.clientId !== credential.client_id || state.accountId !== account.id)) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_TRANSFER()
-      const current = await connections.secrets.inspect(tokenKey(input.name))
       const response = await tokenRequest(await oauthClient(loaded, input.name, { chatgptClientId: credential.client_id }), {
         grant_type: "refresh_token", refresh_token: credential.refresh_token,
       }, AbortSignal.timeout(REFRESH_WAIT_MS), () => { releaseLease = false }, () => { releaseLease = true }, input.name)
@@ -1620,7 +1618,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         refreshToken: credential.refresh_token, scopes: credential.scopes, tokenType: "Bearer",
         chatgpt: { clientId: credential.client_id, idToken: credential.id_token },
       })
-      const replacement = await replaceToken(connections, input.name, input.actor, current?.revision ?? null, token)
+      const replacement = await replaceToken(connections, input.name, input.actor, revision, token)
       const timestamp = isoNow()
       await persistConnectedState(connections, {
         name: input.name, accountId: account.id, accountEmail: account.email,
@@ -1630,7 +1628,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       releaseLease = true
       return await inspect(input.name)
     }
-    finally { if (releaseLease) await releaseOwnedLease(connections.refreshLeases, input.name, owner) }
+    finally { if (releaseLease || await wasForgotten(connections, input.name)) await releaseOwnedLease(connections.refreshLeases, input.name, owner) }
   }
 
   async function chatgptModels(input: { actor: string, name: string }): Promise<Array<{ id: string, name: string }>> {

@@ -250,6 +250,42 @@ describe("ChatGPT plan Connections", () => {
     await expect(chatgptTransfers(destination).import({ name: "chatgpt", actor: "user:local", credential })).rejects.toMatchObject({ code: "CONNECTIONS_CHATGPT_TRANSFER" })
   })
 
+  it.each(["reserves the connection", "stores the credential"])("does not restore a connection that was forgotten as an import %s", async (moment) => {
+    const test = await setup()
+    await test.connect()
+    const credential = await chatgptTransfers(test.runtime).export({ name: "chatgpt", actor: "user:local" })
+    const store = createStore()
+    const { claim } = store.refreshLeases
+    const { replace } = store.bridge
+    const results: unknown[] = []
+    const forget = async () => {
+      if (results.length) return
+      test.clock.now += 61_000
+      results.push(undefined)
+      results[0] = await createConnectionsRuntime({ ...test.options, store }).forget({ name: "chatgpt", actor: "user:local" })
+    }
+    store.bridge.replace = async (context, value) => {
+      if (moment === "stores the credential") await forget()
+      return await replace(context, value)
+    }
+    const late = createConnectionsRuntime({ ...test.options, store: {
+      ...store,
+      refreshLeases: { ...store.refreshLeases, claim: async (lease) => {
+        const result = await claim(lease)
+        if (moment === "reserves the connection") await forget()
+        return result
+      } },
+    } })
+    await expect(chatgptTransfers(late).import({ name: "chatgpt", actor: "user:local", credential })).rejects.toBeDefined()
+    expect(results).toEqual([{ confirmed: false }])
+    const empty = JSON.stringify({ forgotten: true })
+    expect((await store.secrets.read("connection/chatgpt"))?.value ?? empty).toBe(empty)
+    expect(await store.state.get("chatgpt")).toBeUndefined()
+    const next = createConnectionsRuntime({ ...test.options, store })
+    expect((await next.status("chatgpt")).status).toBe("disconnected")
+    expect(await test.connect(next)).toMatchObject({ status: "connected" })
+  })
+
   it.each([
     ["one public origin", "http://agent.example.com", { url: "https://agent.example.com" }],
     ["per-Agent public origin", "http://agent.example.com", { agents: { assistant: "https://agent.example.com" } }],

@@ -483,6 +483,19 @@ export interface ConnectionInspection {
   status: ConnectionStatus
 }
 
+export interface ConnectionCallback {
+  /**
+   * The manager that started the flow with `authorize()`, such as `user:<id>`. Leave it out only for a flow that the
+   * Console started with `via: "console"`: the signed Console call checked the manager, so the callback completes it as
+   * that manager.
+   */
+  actor?: string
+  code?: string
+  error?: string
+  clientId?: string
+  state: string
+}
+
 export type ConnectionApprovalStatus = "approved" | "denied" | "executed" | "failed" | "pending"
 
 export interface ConnectionApproval {
