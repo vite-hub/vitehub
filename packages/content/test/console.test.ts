@@ -853,6 +853,15 @@ describe("Content Console tenants", { timeout: 30_000 }, () => {
     offline = false
     expect(await actions.collections(editorOf("a"))).toHaveLength(4)
     expect(peak).toBe(3)
+
+    await content.tenant("a").collection("posts").save("one", { data: { title: "One" } })
+    await content.tenant("b").collection("posts").save("one", { data: { title: "One" } })
+    offline = true
+    await expect(actions.tenants?.(reader)).rejects.toThrow("Policy offline")
+    expect(active).toBe(0)
+    offline = false
+    expect([...await actions.tenants?.(reader) ?? []].sort()).toEqual(["a", "b"])
+    expect(peak).toBe(3)
   })
 
   it("lists the tenants that the user may read", async () => {

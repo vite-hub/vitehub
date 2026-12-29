@@ -64,8 +64,11 @@ export function contentConsoleTenantActions<TRuntime extends TenantsRuntime>(con
     async tenants(context) {
       if (!content.collections().length) return []
       const listed = await content.tenants.list()
-      const allowed = await Promise.all(listed.map(id => readable(content.tenant(id), context.user)))
-      return listed.filter((_id, index) => allowed[index])
+      const allowed: string[] = []
+      for (const id of listed) {
+        if (await readable(content.tenant(id), context.user)) allowed.push(id)
+      }
+      return allowed
     },
   }
 }
