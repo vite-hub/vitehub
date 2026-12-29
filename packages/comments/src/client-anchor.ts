@@ -267,9 +267,19 @@ function isClipped(element: Element, x: number, y: number): boolean {
  * and returns `undefined` when that would detach the anchor.
  */
 export function anchorRange(anchor: TextAnchor, root: ParentNode = document): Range | undefined {
+  return rangeWith(anchor, root, commentText.locate)
+}
+
+/** Share the text of each element for one highlight update. Start a new pass after a DOM change. */
+export function createRangeResolver(root: ParentNode = document) {
+  const locate = commentText.locator()
+  return (anchor: TextAnchor) => rangeWith(anchor, root, locate)
+}
+
+function rangeWith(anchor: TextAnchor, root: ParentNode, locate: Locate) {
   let best: { range: Range, score: number, ambiguous: boolean } | undefined
   for (const element of lookup(root, anchor.selector)) {
-    const match = commentText.locate(element, anchor)
+    const match = locate(element, anchor)
     if (!match) continue
     if (!best || match.score > best.score) best = match
     else if (match.score === best.score) best.ambiguous = true

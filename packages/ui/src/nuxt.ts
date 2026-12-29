@@ -5,6 +5,9 @@ import {
   normalizeModuleTranspilePath,
   runWithNuxtContext,
 } from "@nuxt/kit";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { icons as viteHubIcons } from "@vite-hub/icons";
 import type { ViteHubUIIconOptions, ViteHubUIOptions } from "./config.ts";
 import { componentParts } from "./component-names.ts";
@@ -37,6 +40,7 @@ export interface ViteHubUIRuntimeVite {
       };
     };
   };
+  optimizeDeps?: { include?: string[] };
   plugins?: unknown[];
 }
 
@@ -61,6 +65,37 @@ function hasPluginNamed(plugins: readonly unknown[], name: string): boolean {
   return false;
 }
 
+const editorDependencies = [
+  "@tiptap/core",
+  "@tiptap/extension-drag-handle-vue-3",
+  "@tiptap/extension-image",
+  "@tiptap/extension-list",
+  "@tiptap/extension-table",
+  "@tiptap/pm/model",
+  "@tiptap/pm/state",
+  "@tiptap/pm/transform",
+  "@tiptap/pm/view",
+  "@tiptap/starter-kit",
+  "@tiptap/vue-3",
+  "@tiptap/vue-3/menus",
+];
+
+function isOptionalPeerInstalled(id: string): boolean {
+  const packageName = id.split("/").slice(0, 2).join("/");
+  for (let directory = dirname(fileURLToPath(import.meta.url)); ; directory = dirname(directory)) {
+    if (existsSync(join(directory, "node_modules", packageName, "package.json"))) return true;
+    if (dirname(directory) === directory) return false;
+  }
+}
+
+function shareOneProseMirrorWithApp(vite: ViteHubUIRuntimeVite): void {
+  const include = ((vite.optimizeDeps ??= {}).include ??= []);
+  for (const id of editorDependencies) {
+    const entry = `@vite-hub/ui > ${id}`;
+    if (!include.includes(entry) && isOptionalPeerInstalled(id)) include.push(entry);
+  }
+}
+
 function configureViteHubUIVite(vite: ViteHubUIRuntimeVite): void {
   const build = (vite.build ??= {});
   const rolldownOptions = (build.rolldownOptions ??= {});
@@ -68,6 +103,7 @@ function configureViteHubUIVite(vite: ViteHubUIRuntimeVite): void {
   experimental.lazyBarrel ??= true;
   const plugins = (vite.plugins ??= []);
   if (!hasPluginNamed(plugins, katexWoff2PluginName)) plugins.push(katexWoff2Plugin());
+  shareOneProseMirrorWithApp(vite);
 }
 
 /**

@@ -143,8 +143,8 @@ function discordMessage(view: SimulatorView, index: number): string {
   const initial = view.escape((name.trim().charAt(0) || "?").toUpperCase())
   const stamp = message.at.toISOString()
   const label = view.day(message.at)
-  const when = label === "Today" || label === "Yesterday" ? `${label} at ${view.time(message.at)}` : `${message.at.toLocaleDateString("en-US", { dateStyle: "short" })} ${view.time(message.at)}`
-  const divider = !previous || view.day(previous.at) !== label ? `<div class="divider" role="separator"><span>${view.escape(message.at.toLocaleDateString("en-US", { dateStyle: "long" }))}</span></div>` : ""
+  const when = label === "Today" || label === "Yesterday" ? `${label} at ${view.time(message.at)}` : `${view.date(message.at, "short")} ${view.time(message.at)}`
+  const divider = !previous || view.day(previous.at) !== label ? `<div class="divider" role="separator"><span>${view.escape(view.date(message.at, "long"))}</span></div>` : ""
   const meta = head
     ? `<div class="av${agent ? "" : " user"}" aria-hidden="true">${initial}</div><div><span class="name">${view.escape(name)}</span>${agent ? "<span class=\"tag\">APP</span>" : ""}<time datetime="${stamp}">${when}</time></div>`
     : `<time class="gutter" datetime="${stamp}">${view.time(message.at)}</time>`

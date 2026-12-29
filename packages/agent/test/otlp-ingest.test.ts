@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { applyAgentInvocationStoreUpdate } from "../src/invocations.ts"
 import { ingestOtlpTraces } from "../src/index.ts"
+import { parseOtlpTraces } from "../src/otlp/parse.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
 import { agentTraceSummary } from "../src/traces.ts"
 import { agentUsageRow, invocationUsage } from "../src/usage.ts"
@@ -398,6 +399,42 @@ describe("ingestOtlpTraces", () => {
     ]))
     const chat = (await readRun(store, `otlp_${traceId}`)).observations.find(item => item.name === "agent.model.call.finish")
     expect(String(chat?.attributes?.["gen_ai.request.model"] ?? "").length).toBeLessThanOrEqual(64 * 1024)
+  })
+  it("rejects oversized Uint8Array payloads before decoding or re-encoding", () => {
+    const decodeSpy = vi.spyOn(TextDecoder.prototype, "decode")
+    const encodeSpy = vi.spyOn(TextEncoder.prototype, "encode")
+    try {
+      const oversized = new Uint8Array(4 * 1024 * 1024 + 1)
+      expect(parseOtlpTraces(oversized)).toMatchObject({ code: "payload-too-large", ok: false })
+      expect(decodeSpy).not.toHaveBeenCalled()
+      expect(encodeSpy).not.toHaveBeenCalled()
+    }
+    finally {
+      decodeSpy.mockRestore()
+      encodeSpy.mockRestore()
+    }
+  })
+
+  it("ingests multiple traces concurrently while preserving runIds order", async () => {
+    const base = createMemoryAgentInvocationStore()
+    let inFlight = 0
+    let maxInFlight = 0
+    const store = {
+      ...base,
+      async create(record: Parameters<typeof base.create>[0]) {
+        inFlight += 1
+        maxInFlight = Math.max(maxInFlight, inFlight)
+        await new Promise(resolve => setTimeout(resolve, 5))
+        inFlight -= 1
+        return await base.create(record)
+      },
+    }
+    const traceIds = Array.from({ length: 12 }, (_, index) => (index + 1).toString(16).padStart(32, "0"))
+    const spans = traceIds.map((id, index) => span({ name: `trace-${index}`, spanId: (index + 1).toString(16).padStart(16, "0"), traceId: id }))
+    const result = await ingestOtlpTraces(store, payload(spans))
+    expect(result).toMatchObject({ acceptedSpans: 12, addedRuns: 12, addedSpans: 12, ok: true, runIds: traceIds.map(id => `otlp_${id}`) })
+    expect(maxInFlight).toBeGreaterThan(1)
+    expect(maxInFlight).toBeLessThanOrEqual(8)
   })
 })
 

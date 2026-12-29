@@ -562,25 +562,31 @@ function applyEdit(code: string, located: Located, edit: ConfigEdit): string | F
 
 /** Sets or deletes top-level ViteHub options. Edits only the options and keeps the rest of the file byte for byte. */
 export function editViteHubConfig(file: string, code: string, edits: readonly ConfigEdit[]): EditResult {
+  if (!edits.length) return { ok: true, code }
   let current = code
+  let located = locate(file, current)
+  if ("ok" in located) return located
   for (const edit of edits) {
-    let located = locate(file, current)
-    if ("ok" in located) return located
     const expected: Record<string, ConfigValue> = { ...located.site.keys }
     if (edit.op === "set") expected[edit.key] = { kind: "literal", value: edit.value }
     else delete expected[edit.key]
     if (edit.op === "delete" && located.defaults) {
       const next = applyEdit(current, located.defaults, edit)
       if (typeof next !== "string") return next
-      current = next
-      located = locate(file, current)
-      if ("ok" in located) return located
+      if (next !== current) {
+        current = next
+        const reloc = locate(file, current)
+        if ("ok" in reloc) return reloc
+        located = reloc
+      }
     }
     const next = applyEdit(current, located, edit)
     if (typeof next !== "string") return next
+    if (next === current && sameKeys(located.site.keys, expected)) continue
     const after = locate(file, next)
     if ("ok" in after || !sameKeys(after.site.keys, expected)) return fail("parse-error")
     current = next
+    located = after
   }
   return { ok: true, code: current }
 }

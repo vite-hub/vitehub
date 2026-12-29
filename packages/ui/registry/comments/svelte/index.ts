@@ -31,3 +31,5 @@ export type { ImageGalleryProps } from "./ImageGallery.svelte";
 export { provideComments, useComments, useCommentsContext } from "./comments.svelte.ts";
 export type { CommentsOutboxState, CommentsState, UseCommentsOptions } from "./comments.svelte.ts";
 export type { CommentGroup, CommentGroupSlotScope, CommentPanelVariant, CommentSource, CommentAttachmentLink, CommentAttachmentUrl, CommentMentionEmptyScope, CommentMentionItemScope, CommentReplySlotScope, CommentStatusSlotScope, CommentThreadMenuItem, CommentThreadSlotScope } from "../types.ts";
+
+export { default as CommentLayer, type CommentLayerProps } from "./CommentLayer.svelte";

@@ -55,7 +55,13 @@ export function readAdmins(event?: ViteHubContext): AdminEntry[] {
   const value = authEnvValue(adminsVariable, event)
   if (typeof value !== "string") return []
   const entries = value.split(",").map(entry => entry.trim()).filter(Boolean).map(parseEntry)
-  return entries.filter((entry, index) => entries.findIndex(other => formatAdminEntry(other) === formatAdminEntry(entry)) === index)
+  const seen = new Set<string>()
+  return entries.filter((entry) => {
+    const key = formatAdminEntry(entry)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 function formatAdminEntry(entry: AdminEntry): string {

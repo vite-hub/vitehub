@@ -3,7 +3,6 @@ import type { ChatSpec } from "../types";
 const spec: ChatSpec = {
   "key": "channels",
   "type": "chat",
-  "label": "Node · Slack",
   "summary": "Ada asks about order 8812 in Slack. ViteHub checks the signature and stores the delivery. A repeat of the same delivery is dropped. The support Agent answers in the thread.",
   "files": [
     {
@@ -96,24 +95,6 @@ const spec: ChatSpec = {
       "hot": "reply"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker",
-      "Nitro",
-      "needs configuration"
-    ],
-    [
-      "Cloudflare",
-      "Nitro",
-      "needs configuration"
-    ],
-    [
-      "Vercel",
-      "Nitro",
-      "needs configuration"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

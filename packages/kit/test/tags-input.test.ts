@@ -245,6 +245,24 @@ describe("TagsInput", () => {
     expect(tags.value).toEqual(["vue"]);
   });
 
+  it("keeps focus when the form name changes", async () => {
+    const name = ref<string>();
+    const tags = ["vue", "nuxt"];
+    const { host, unmount } = mount(() =>
+      h("form", null, h(TagsInput, { defaultValue: tags, name: name.value }, () => h(TagsInputInput))),
+    );
+    cleanup = unmount;
+    const input = one<HTMLInputElement>(host, "input");
+    input.focus();
+    name.value = "stack";
+    await nextTick();
+    expect(new FormData(one<HTMLFormElement>(host, "form")).getAll("stack")).toEqual(tags);
+    name.value = undefined;
+    await nextTick();
+    expect(one(host, "input")).toBe(input);
+    expect(document.activeElement).toBe(input);
+  });
+
   it("submits each tag under its name", async () => {
     const tags = ref(["vue", "nuxt"]);
     const { host } = render(tags, { name: "stack" });

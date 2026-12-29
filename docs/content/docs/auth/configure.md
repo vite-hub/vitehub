@@ -829,7 +829,9 @@ export default defineSchedule({
 })
 ```
 
-`olderThan` sets the age in milliseconds. `limit` sets how many clients one call checks, 500 by default.
+`olderThan` sets the age in milliseconds. `limit` sets the maximum number of unused clients one call deletes, 500 by default.
+
+Cleanup reads 450 clients per page. To limit work on a host with a query cap, set `maxPages`. If the result includes a `cursor`, save it and pass it as `cursor` on the next run. Clear the saved cursor when the result has none.
 
 ## Storage adapters
 

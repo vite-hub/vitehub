@@ -523,8 +523,15 @@ function pathContains(container: string, path: string): boolean {
 }
 
 function compactWorkspacePaths(paths: readonly string[]): string[] {
-  const sorted = [...new Set(paths)].sort((left, right) => left.length - right.length || left.localeCompare(right))
-  return sorted.filter((path, index) => !sorted.some((candidate, candidateIndex) => candidateIndex < index && pathContains(candidate, path)))
+  const unique = new Set(paths)
+  if (unique.size < 2) return [...unique]
+  if (unique.has("")) return [""]
+  return [...unique].filter((path) => {
+    for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+      if (unique.has(path.slice(0, slash))) return false
+    }
+    return true
+  }).sort((left, right) => left.length - right.length || left.localeCompare(right))
 }
 
 function pathsConflict(left: string, right: string): boolean {

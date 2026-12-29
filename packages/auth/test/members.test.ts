@@ -256,4 +256,18 @@ describe("VITEHUB_MEMBERS", () => {
     const { auth } = createMembersAuth()
     expect((await signUp(auth(), "eve@example.com")).status).toBe(200)
   })
+
+  it("checks multiple GitHub organizations in parallel while preserving active-wins and outage error semantics", async () => {
+    vi.stubEnv("VITEHUB_MEMBERS", "github-org:outage,github-org:acme,github-org:other")
+    const { auth } = createMembersAuth()
+
+    stubGitHub({ id: 91, email: "ada@example.com", orgs: { outage: 503, acme: 200, other: 404 } })
+    expect((await githubSignIn(auth())).error).toBeNull()
+
+    stubGitHub({ id: 92, email: "grace@example.com", orgs: { outage: 503, acme: 404, other: 404 } })
+    expect((await githubSignIn(auth())).error).toBe("AUTH_GITHUB_UNAVAILABLE")
+
+    stubGitHub({ id: 93, email: "eve@example.com", orgs: { outage: 404, acme: 404, other: 404 } })
+    expect((await githubSignIn(auth())).error).toBe("AUTH_NOT_MEMBER")
+  })
 })

@@ -220,19 +220,12 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
         (${revisions.fileIndex} -> ${encodedPath}) is distinct from (${previousIndex} -> ${encodedPath})
         or (
           not (${revisions.fileIndex} ? ${encodedPath})
-          and (
-            exists (
-              select 1
-              from jsonb_each(${revisions.fileIndex}) as current_file
-              where starts_with(current_file.key, ${encodedPrefix})
-                and current_file.value is distinct from (${previousIndex} -> current_file.key)
-            )
-            or exists (
-              select 1
-              from jsonb_each(${previousIndex}) as previous_file
-              where starts_with(previous_file.key, ${encodedPrefix})
-                and not (${revisions.fileIndex} ? previous_file.key)
-            )
+          and exists (
+            select 1
+            from jsonb_each(${revisions.fileIndex}) as current_file
+            full join jsonb_each(${previousIndex}) as previous_file using (key)
+            where starts_with(key, ${encodedPrefix})
+              and current_file.value is distinct from previous_file.value
           )
         )
       )`

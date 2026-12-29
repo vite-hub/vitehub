@@ -102,6 +102,20 @@ export interface PartitionedProviderSessionStore {
   invalidate: () => Promise<void>
 }
 
+export function createProviderRootScavenger(scan: () => Promise<void>): () => Promise<void> {
+  let previous = Promise.resolve()
+  let queued: Promise<void> | undefined
+  return () => {
+    if (queued) return queued
+    queued = previous.then(() => {
+      queued = undefined
+      return scan()
+    })
+    previous = queued.catch(() => undefined)
+    return queued
+  }
+}
+
 export const providerCleanupTimeoutMs = 10_000
 
 export const providerPassEnvironmentKey = "VITEHUB_PROVIDER_PASS"

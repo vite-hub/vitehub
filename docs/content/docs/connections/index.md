@@ -12,6 +12,58 @@ icon: i-lucide-plug
   :landing-demo{name="connections"}
 ::
 
+## How it works
+
+::how-it-works
+### [Connect the account once](/docs/connections/get-started#connect-the-account)
+
+You sign in from the terminal. The tokens stay encrypted in your Database.
+
+```ts [server/connections/google.ts] {3} fragment
+export default defineConnection({
+  provider: google(),
+  scopes: ['https://www.googleapis.com/auth/gmail.readonly'],
+  api: { gmail: ['users.labels.list'] },
+})
+```
+
+| Command | Status of `google` |
+| --- | --- |
+| Before | `disconnected` |
+| `vitehub connections connect google` | `connected` |
+
+### [Call the provider](/docs/connections/get-started#call-the-provider)
+
+Your code never sees the token. ViteHub refreshes it before it expires.
+
+```ts [server/api/labels.get.ts] {2} fragment
+const connection = useConnection('google')
+const [error, data] = await connection.gmail.users.labels.list({ userId: 'me' })
+if (error) throw error
+return data
+```
+
+```json
+{ "labels": [{ "id": "INBOX" }] }
+```
+
+### [Limit each caller](/docs/connections/configure#access-rules)
+
+ViteHub checks the rule first. A denied call never reaches Google.
+
+```ts [server/connections/google.ts] {2} fragment
+access: {
+  server: { read: true },
+},
+```
+
+| Caller | Call | Result |
+| --- | --- | --- |
+| Server | Read labels | Runs |
+| Server | Write | `CONNECTIONS_DENIED` |
+| Agent with no rule | Read labels | `CONNECTIONS_DENIED` |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -28,15 +80,6 @@ icon: i-lucide-plug
 ::
 
 [Configure providers and storage](/docs/connections/configure).
-
-## What you get
-
-- [Encrypted grants and refresh](/docs/connections/limits-and-errors#storage-and-security): store AES-GCM encrypted grants in a Database using `VITEHUB_CONNECTIONS_KEY`. OAuth tokens refresh under a lease.
-- [Origin allowlists](/docs/connections/configure#provider-origins): send credentials only to listed origins.
-- [Per-caller access rules](/docs/connections/configure#access-rules): allow, deny, or require approval per caller. An `access` map denies unlisted callers.
-- [Redacted activity log](/docs/connections/server-api#activity): audit calls without storing tokens, headers, or request bodies.
-- [Built-in providers](/docs/connections/configure#oauth-provider-objects): call OAuth 2, API key, Google, and Bluesky providers with `useConnection()`.
-- [ChatGPT plan grants](/docs/connections/chatgpt): run Agents through the ChatGPT gateway, not `useConnection()`.
 
 ## Limits
 

@@ -27,12 +27,14 @@
   let ids = 0;
   crypto.randomUUID = () => `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`;
   const client = createCommentsClient({ transport: createMemoryTransport({ now: () => 1_700_000_300_000, threads, user: ana, users: people }), user: ana });
+  let grouped = $state(false);
   let current = $state({ ...subject, id: "/" });
 
   let selected = $state<string | null>(null);
   let status = $state<CommentStatus>("open");
   let active = $state<string[]>(["web", "mail"]);
   let picked = $state("none");
+  let wide = $state(false);
   let card = $state(false);
   let log = $state("Nothing yet.");
   let failNext = false;
@@ -56,6 +58,7 @@
 
 <div data-slot="example-comments-panel" style="display: flex; flex-direction: column; gap: 0.5rem; max-width: 28rem">
   <div>
+    <button type="button" onclick={() => (grouped = !grouped)}>Group comments</button>
     <button type="button" onclick={() => (card = true)}>New comment</button>
     <button type="button" onclick={() => { failNext = true; }}>Fail next send</button>
     <button type="button" onclick={() => (current = { ...subject, id: current.id === "/" ? "/next" : "/" })}>Switch page</button>
@@ -63,11 +66,13 @@
   <p data-slot="example-comments-panel-log" role="status">{log}</p>
   <p data-slot="example-comments-panel-state">{`thread ${selected ?? "none"}, status ${status}, sources ${active.join(",") || "none"}, picked ${picked}`}</p>
   {#if card}
-    <CommentCard kind="composer" {anchor} onClose={() => close("Closed.")}>
+    <CommentCard kind={wide ? "thread" : "composer"} inset={wide ? { left: 140 } : undefined} style="z-index: 101" onkeydown={event => { if (event.key === "F2") wide = !wide; }} {anchor} onClose={() => close("Closed.")}>
       <CommentCardComposer bind:this={composer} {people} user={ana} onSubmit={submit} onCancel={() => close("Cancelled.")} />
     </CommentCard>
   {/if}
   <div data-slot="example-comments-panel-panel" style="height: 24rem; display: flex">
-    <CommentPanel {client} subject={current} bind:thread={selected} bind:status bind:activeSources={active} {people} {sources} onSelect={(item) => (picked = item.id)} />
+    {#snippet options()}<span>Options</span>{/snippet}
+    {#snippet heading({ group, threads }: { group: string; threads: CommentThreadModel[] })}<span>{`${group} (${threads.length})`}</span>{/snippet}
+    <CommentPanel inline={grouped} group={grouped ? item => item.author.name : undefined} list-actions={options} group-header={heading} {client} subject={current} bind:thread={selected} bind:status bind:activeSources={active} {people} {sources} onSelect={(item) => (picked = item.id)} />
   </div>
 </div>

@@ -24,6 +24,8 @@ export interface ConsoleSectionDetails {
   readonly icon: string
   readonly label: string
   readonly routeName: string
+  /** A Console app shows this letter when it has no logo. */
+  readonly letter?: string
 }
 
 /** Details of built-in sections. Contributed sections get their details from the navigation response. */

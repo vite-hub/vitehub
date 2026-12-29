@@ -44,7 +44,7 @@ function copyFailed(): void {
   background: var(--ui-bg-muted);
   border: 1px solid var(--border);
   border-radius: 0.375rem;
-  padding: 0 0.1875rem 0 0.625rem;
+  padding: 0 0.125rem 0 0.625rem;
 }
 
 @media (pointer: coarse) {

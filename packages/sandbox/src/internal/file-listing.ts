@@ -12,29 +12,28 @@ export function normalizeSandboxPath(path: string): string {
   return normalized.length > 1 && normalized.endsWith("/") ? normalized.slice(0, -1) : normalized;
 }
 
-export function normalizeExcludedSandboxPaths(excluded?: readonly string[]): readonly string[] {
-  if (!excluded?.length) return [];
+export function normalizeExcludedSandboxPaths(excluded?: readonly string[]): ReadonlySet<string> {
   const unique = new Set<string>();
-  for (const item of excluded) unique.add(normalizeSandboxPath(item));
-  return [...unique];
+  for (const item of excluded ?? []) unique.add(normalizeSandboxPath(item));
+  return unique;
 }
 
-export function isExcludedSandboxPath(path: string, normalizedExcluded: readonly string[]): boolean {
-  if (!normalizedExcluded.length) return false;
+export function isExcludedSandboxPath(path: string, normalizedExcluded: ReadonlySet<string>): boolean {
+  if (!normalizedExcluded.size) return false;
   const normalized = normalizeSandboxPath(path);
-  return normalizedExcluded.some((excludedPath) =>
-    normalized === excludedPath ||
-    excludedPath === "/" ||
-    normalized.startsWith(`${excludedPath}/`),
-  );
+  if (normalizedExcluded.has("/") || normalizedExcluded.has(normalized)) return true;
+  for (let slash = normalized.indexOf("/", 1); slash !== -1; slash = normalized.indexOf("/", slash + 1)) {
+    if (normalizedExcluded.has(normalized.slice(0, slash))) return true;
+  }
+  return false;
 }
 
 function escapeFindPathPattern(path: string): string {
   return path.replace(/[\\*?[\]]/g, "\\$&");
 }
 
-function findPrunePatterns(startPath: string, normalizedExcluded: readonly string[]): string[] {
-  if (!normalizedExcluded.length) return [];
+function findPrunePatterns(startPath: string, normalizedExcluded: ReadonlySet<string>, recursive = false): string[] {
+  if (!normalizedExcluded.size) return [];
   const startPrefix = startPath.length > 1 ? startPath.replace(/\/+$/, "") || "/" : startPath;
   const normalizedStart = normalizeSandboxPath(startPath);
   const patterns: string[] = [];
@@ -50,6 +49,7 @@ function findPrunePatterns(startPath: string, normalizedExcluded: readonly strin
       relative = excludedPath.slice(normalizedStart.length + 1);
     }
     if (relative) {
+      if (relative.includes("/") && (!recursive || isExcludedSandboxPath(posix.dirname(excludedPath), normalizedExcluded))) continue;
       const target = startPrefix === "/" ? `/${relative}` : `${startPrefix}/${relative}`;
       patterns.push(escapeFindPathPattern(target));
     }
@@ -65,7 +65,7 @@ export async function listCommandFiles(
   options.abortSignal?.throwIfAborted();
   const excluded = normalizeExcludedSandboxPaths(options.exclude);
   if (isExcludedSandboxPath(options.path, excluded)) return [];
-  const prunePatterns = findPrunePatterns(options.path, excluded);
+  const prunePatterns = findPrunePatterns(options.path, excluded, options.recursive);
   const depth = options.recursive ? "-mindepth 1" : "-mindepth 1 -maxdepth 1";
   const prune = prunePatterns.length
     ? `\\( ${prunePatterns.map(pattern => `-path ${shellQuote(pattern)}`).join(" -o ")} \\) -prune -o `

@@ -44,9 +44,11 @@
     return () => { editor.off("transaction", refresh); };
   });
 
-  const read = <T,>(value: () => T): T => {
+  const itemState = (item: EditorToolbarItem) => {
     void version;
-    return value();
+    const pressed = isItemActive(handlers, editor, item);
+    const shown = pressed && item.items?.length ? itemContent(handlers, editor, item) : item;
+    return { disabled: isItemDisabled(handlers, editor, item), pressed, shown };
   };
 </script>
 
@@ -55,21 +57,25 @@
   {#if shown.label}<span data-slot="editor-toolbar-label">{shown.label}</span>{/if}
 {/snippet}
 
+{#snippet button(item: EditorToolbarItem, state: { disabled: boolean; pressed: boolean; shown: { icon?: string; label?: string } })}
+  <Toggle
+    data-size="sm"
+    aria-label={itemName(item)}
+    disabled={state.disabled}
+    pressed={state.pressed}
+    onPressedChange={(_pressed, details) => runItem(handlers, editor, item, details.event ?? new Event("click"))}
+  >
+    {@render content(state.shown)}
+  </Toggle>
+{/snippet}
+
 <div bind:this={element} class="vh-editor-toolbar-root" tabindex="-1">
   {#if visible}
     <Toolbar aria-label="Formatting" class="vh-editor-toolbar" data-layout="bubble">
       {#each items as group, groupIndex}
         <ToolbarGroup>
           {#each group as item}
-            <Toggle
-              data-size="sm"
-              aria-label={itemName(item)}
-              disabled={read(() => isItemDisabled(handlers, editor, item))}
-              pressed={read(() => isItemActive(handlers, editor, item))}
-              onPressedChange={(_pressed, details) => runItem(handlers, editor, item, details.event ?? new Event("click"))}
-            >
-              {@render content(read(() => itemContent(handlers, editor, item)))}
-            </Toggle>
+            {@render button(item, itemState(item))}
           {/each}
         </ToolbarGroup>
         {#if groupIndex < items.length - 1}<ToolbarSeparator />{/if}

@@ -397,7 +397,7 @@ describe("Process Schedule Wake Driver", () => {
     await driver.close()
   })
 
-  it("drops queued wakes when reconciliation removes the schedule", async () => {
+  it("skips removed wakes and drains retained and newly added wakes in order", async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date("2026-07-11T09:00:20.000Z"))
     let releaseFirst: (() => void) | undefined
@@ -409,15 +409,15 @@ describe("Process Schedule Wake Driver", () => {
       wake,
     }, { concurrency: 1, interval: "1s" })
 
-    await driver.reconcile([record("first"), record("removed")])
+    await driver.reconcile([record("first"), record("removed"), record("retained")])
     await flushAsyncWork()
     expect(wake).toHaveBeenCalledTimes(1)
 
-    await driver.reconcile([record("first")])
+    await driver.reconcile([record("first"), record("added"), record("retained")])
     releaseFirst?.()
     await flushAsyncWork()
 
-    expect(wake).toHaveBeenCalledTimes(1)
+    expect(wake.mock.calls.map(([input]) => input.scheduleId)).toEqual(["first", "retained", "added"])
     await driver.close()
   })
 

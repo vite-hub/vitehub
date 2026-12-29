@@ -280,6 +280,8 @@ export interface CommentsStore {
   getByNumber: (scope: string, n: number) => Promise<CommentThread | null>
   /** The thread that a `createThread` with this `requestId` stored in the scope. */
   getByRequestId: (scope: string, requestId: string) => Promise<CommentThread | null>
+  /** A missing thread returns null. A thread without this message returns { message: null }. */
+  getThreadMessage?: (threadId: string, messageId: string, scope?: string) => Promise<{ message: CommentMessage | null } | null>
   /** The thread that holds a message. */
   getByMessage: (messageId: string) => Promise<CommentThread | null>
   /** Threads listing `key` in a page of matching messages. `cursor` continues after those candidates. */
@@ -587,6 +589,12 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
     },
     async getByRequestId(scope, requestId) {
       return (await read(and(eq(threads.scope, scope), eq(threads.requestId, requestId)), 1))[0] ?? null
+    },
+    async getThreadMessage(threadId, messageId, scope) {
+      const [row] = await db.select({ id: threads.id, message: messages }).from(threads)
+        .leftJoin(messages, and(eq(messages.id, messageId), eq(messages.threadId, threads.id)))
+        .where(and(eq(threads.id, threadId), scope === undefined ? undefined : eq(threads.scope, scope)))
+      return row ? { message: row.message ? messageOf(row.message) : null } : null
     },
     async getByMessage(messageId) {
       const [row] = await db.select({ threadId: messages.threadId }).from(messages).where(eq(messages.id, messageId)).limit(1)

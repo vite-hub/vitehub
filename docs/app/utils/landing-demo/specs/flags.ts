@@ -3,7 +3,6 @@ import type { RuleSpec } from "../types";
 const spec: RuleSpec = {
   "key": "flags",
   "type": "rule",
-  "label": "Node · Database",
   "summary": "Ada chose the new editor and gets true. Grace did not and gets false. vitehub flags set newEditor false turns it off for both, with no deploy.",
   "files": [
     {
@@ -37,14 +36,14 @@ const spec: RuleSpec = {
       "status": "200",
       "tone": "ok",
       "verdict": "allow",
-      "body": "{ \"flags\": { \"newEditor\": true } }"
+      "body": "{ \"flags\": { \"newEditor\": true }, \"signedIn\": true }"
     },
     {
       "id": "grace",
       "req": "GET /_vitehub/flags · Grace, no choice",
       "status": "200",
       "verdict": "deny",
-      "body": "{ \"flags\": { \"newEditor\": false } }"
+      "body": "{ \"flags\": { \"newEditor\": false }, \"signedIn\": true }"
     },
     {
       "id": "kill",
@@ -78,25 +77,6 @@ const spec: RuleSpec = {
       "hot": "kill"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker",
-      "Database"
-    ],
-    [
-      "Cloudflare",
-      "Database"
-    ],
-    [
-      "Vercel",
-      "Database"
-    ],
-    [
-      "Netlify",
-      "Database"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

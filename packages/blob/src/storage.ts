@@ -265,14 +265,14 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     if (isInternalPath(normalizedPathname)) return [undefined, null]
     return blobResult(op, store, () => load(normalizedPathname))
   }
-  async function hasDerivedObjects(): Promise<boolean> {
+  async function mayHaveDerivedObjects(): Promise<boolean> {
     try {
       const page = await driver.list({ prefix: derivedRootPrefix, limit: 1 })
       return page.items.length > 0 || Boolean(page.cursor)
     }
     catch (error) {
       logCacheFailure("derived-cache-cleanup", "Blob derived cache cleanup failed", error, () => console.error("[vitehub/blob] Derived cache cleanup failed", error))
-      return false
+      return true
     }
   }
   async function clearDerived(pathname: string) {
@@ -292,7 +292,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     return blobResult("delete", store, async () => {
       const paths = await listPrefixPaths(normalizedPrefix, path => !isInternalPath(path) && (reservedPrefix || !isReservedPath(path)))
       if (!paths.length) return { deleted: 0 }
-      const checkDerived = paths.length === 1 || await hasDerivedObjects()
+      const checkDerived = paths.length === 1 || await mayHaveDerivedObjects()
       for (let index = 0; index < paths.length; index += deleteBatchSize) {
         const batch = paths.slice(index, index + deleteBatchSize)
         await driver.delete(batch)
@@ -314,7 +314,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     return blobResult("delete", store, async () => {
       await driver.delete(normalizedPathnames)
       if (!normalizedPathnames.length) return
-      if (normalizedPathnames.length === 1 || await hasDerivedObjects()) {
+      if (normalizedPathnames.length === 1 || await mayHaveDerivedObjects()) {
         await Promise.all(normalizedPathnames.map(clearDerived))
       }
     })

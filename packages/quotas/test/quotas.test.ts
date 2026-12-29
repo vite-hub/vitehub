@@ -623,7 +623,8 @@ describe("quotas query plan and dialect writes", () => {
     expect(error).toBeUndefined()
     expect(rows).toEqual([expect.objectContaining({ meter: "f", used: 5 })])
     const query = new SQLiteDialect().sqlToQuery(all.mock.calls[0]![0] as SQL)
-    expect(query.sql.split("UNION ALL").length).toBeLessThanOrEqual(5)
+    expect(all).toHaveBeenCalledTimes(1)
+    expect(query.sql.match(/ORDER BY used DESC, subject ASC LIMIT/g)).toHaveLength(7)
 
     const url = "https://d1.example.com/query"
     const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({
@@ -635,7 +636,23 @@ describe("quotas query plan and dialect writes", () => {
       cloudflare: { databaseId: "quotas", http: { url, authToken: "test" } },
     }, defineRelations({}), { missingConnection: "a URL", requireRemoteUrl: true })
     expect(await createQuotas(sixMeters, { db: remote }).list()).toEqual([undefined, []])
-    expect(String(request.mock.calls[0]![1]?.body).split("UNION ALL").length).toBeLessThanOrEqual(5)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(String(request.mock.calls[0]![1]?.body)).toContain("UNION ALL")
+  })
+
+  it("merges nested D1 groups at the 100-parameter limit in global usage order", async () => {
+    const { db } = await d1()
+    const names = Array.from({ length: 33 }, (_, index) => `meter${index}`)
+    const quotas = createQuotas(defineQuotas({
+      meters: Object.fromEntries(names.map(name => [name, { per: "day" } as const])),
+      plans: { free: Object.fromEntries(names.map(name => [name, 10])) },
+      plan: () => "free",
+    }), { db })
+    await quotas.record("b", { meter0: 8, meter32: 9 })
+    await quotas.record("a", { meter16: 8, meter31: 7 })
+    const [error, rows] = await quotas.list({ limit: 3 })
+    expect(error).toBeUndefined()
+    expect(rows?.map(row => row.meter)).toEqual(["meter32", "meter16", "meter0"])
   })
 
   it("lists 34 meters within the local D1 parameter limit", async () => {

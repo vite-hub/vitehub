@@ -158,10 +158,10 @@ export async function execute(executor: SqliteAgentStateExecutor, statement: str
 }
 
 function needsMigration(version: number): boolean {
-  return version < 7
+  return version < 8
 }
 
-function sqliteMigrationStatements(tables: AgentStateTables): string[] {
+function sqliteMigrationStatements(tables: AgentStateTables, options: { backfillDebounceKey?: boolean } = {}): string[] {
   return [
     `CREATE TABLE IF NOT EXISTS ${tables.subscriptions} (thread_id TEXT PRIMARY KEY)`,
     `CREATE TABLE IF NOT EXISTS ${tables.locks} (thread_id TEXT PRIMARY KEY, token TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
@@ -189,28 +189,35 @@ function sqliteMigrationStatements(tables: AgentStateTables): string[] {
         attempts INTEGER NOT NULL DEFAULT 0,
         lease_token TEXT,
         lease_expires_at INTEGER,
+        debounce_key TEXT,
         UNIQUE (scope, delivery_id)
       )`,
+    ...(options.backfillDebounceKey
+      ? [`UPDATE ${tables.webhookQueue} SET debounce_key = json_extract(value, '$.debounceKey') WHERE status != 'completed' AND debounce_key IS NULL AND json_extract(value, '$.debounceKey') IS NOT NULL`]
+      : []),
     `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_claim ON ${tables.webhookQueue}(scope, status, available_at, id)`,
     `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_group ON ${tables.webhookQueue}(concurrency_group, status, lease_expires_at)`,
     `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_key ON ${tables.webhookQueue}(concurrency_key, status, lease_expires_at) WHERE concurrency_key IS NOT NULL`,
     `DROP INDEX IF EXISTS idx_${tables.webhookQueue}_active_scope`,
     unsettledWebhookIndex(tables.webhookQueue),
-    `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_debounce ON ${tables.webhookQueue}(scope, json_extract(value, '$.debounceKey'), id) WHERE status != 'completed' AND json_extract(value, '$.debounceKey') IS NOT NULL`,
-    `INSERT OR IGNORE INTO ${tables.schemaVersion} (version) VALUES (7)`,
+    `DROP INDEX IF EXISTS idx_${tables.webhookQueue}_debounce`,
+    `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_debounce ON ${tables.webhookQueue}(scope, debounce_key, id) WHERE status != 'completed' AND debounce_key IS NOT NULL`,
+    `INSERT OR IGNORE INTO ${tables.schemaVersion} (version) VALUES (8)`,
   ]
 }
 
 async function migrateSqliteTables({ batch, execute: driver, tables, transaction }: Parameters<AgentStateSqlDialect["migrate"]>[0]): Promise<void> {
   let currentVersion = 0
+  let hasSchemaVersionTable = true
   try {
     const versionRows = await execute(driver, `SELECT COALESCE(MAX(version), 0) as version FROM ${tables.schemaVersion}`)
     currentVersion = numberValue(versionRows[0]?.version)
     if (!needsMigration(currentVersion)) return
   } catch (error) {
     if (!(error instanceof Error) || !/no such table/i.test(error.message)) throw error
+    hasSchemaVersionTable = false
   }
-  if (batch) {
+  if (!hasSchemaVersionTable && batch) {
     await batch(
       [
         `CREATE TABLE IF NOT EXISTS ${tables.schemaVersion} (version INTEGER PRIMARY KEY)`,
@@ -224,7 +231,11 @@ async function migrateSqliteTables({ batch, execute: driver, tables, transaction
     await execute(tx, `CREATE TABLE IF NOT EXISTS ${tables.schemaVersion} (version INTEGER PRIMARY KEY)`)
     const versionRows = await execute(tx, `SELECT COALESCE(MAX(version), 0) as version FROM ${tables.schemaVersion}`)
     if (!needsMigration(numberValue(versionRows[0]?.version))) return
-    for (const statement of sqliteMigrationStatements(tables)) await execute(tx, statement)
+    const columns = await execute(tx, `PRAGMA table_info(${tables.webhookQueue})`)
+    if (columns.length > 0 && !columns.some(column => column.name === "debounce_key")) {
+      await execute(tx, `ALTER TABLE ${tables.webhookQueue} ADD COLUMN debounce_key TEXT`)
+    }
+    for (const statement of sqliteMigrationStatements(tables, { backfillDebounceKey: columns.length > 0 })) await execute(tx, statement)
   })
 }
 
@@ -245,11 +256,10 @@ export const sqliteAgentStateDialect: AgentStateSqlDialect = {
   migrate: migrateSqliteTables,
 }
 
-export function debounceMatch(dialect: AgentStateSqlDialect, column = "value", otherColumn?: string): string {
-  const key = dialect.json(column, "debounceKey")
-  const other = otherColumn ? dialect.json(otherColumn, "debounceKey") : "?"
-  const match = `${key} = ${other}`
-  return dialect.name === "postgresql" ? `md5(${key}) = md5(${other}) AND ${match}` : match
+export function debounceMatch(dialect: AgentStateSqlDialect, column = "debounce_key", otherColumn?: string): string {
+  const other = otherColumn ?? "?"
+  const match = `${column} = ${other}`
+  return dialect.name === "postgresql" ? `md5(${column}) = md5(${other}) AND ${match}` : match
 }
 
 export function debounceArgs(dialect: AgentStateSqlDialect, value: string): string[] {

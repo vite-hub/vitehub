@@ -123,11 +123,13 @@ export async function startNodeServer(entry: string, cwd: string, env: NodeJS.Pr
   }
 }
 
+const gracefulShutdownEnv = { CI: "", TEST: "" }
+
 export async function withNodeServer<T>(entry: string, cwd: string, callback: (origin: string) => Promise<T>) {
   const port = await availablePort()
   const child = spawn(process.execPath, [entry], {
     cwd,
-    env: { ...process.env, HOST: "127.0.0.1", PORT: String(port) },
+    env: { ...process.env, ...gracefulShutdownEnv, HOST: "127.0.0.1", PORT: String(port) },
     stdio: ["ignore", "pipe", "pipe"],
   })
   let stdout = ""

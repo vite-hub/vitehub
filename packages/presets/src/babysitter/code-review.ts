@@ -2,10 +2,14 @@
  * In-pass code review for the Babysitter. Owns the reviewer instructions, the `codeReview` option
  * check, the worker prompt block that asks a pass to review the commit it leaves with a read-only
  * reviewer subagent, and the `codeReview` field a pass reports. It records the last reviewed head per
- * PR in inbox meta so a later pass on that head skips the review. A host reviewer receives only the
- * checkout and range the pass owns. Nothing here posts to GitHub.
+ * PR in inbox meta so a later pass on that head skips the review, and tells a direct merge whether the
+ * PR's current change had one. A host reviewer receives only the checkout and range the pass owns.
+ * Nothing here posts to GitHub.
  */
+import { forgeErrorStatus } from "@vite-hub/forge";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
+import type { BaseFreshnessReader } from "./base-freshness.ts";
+import type { Snapshot } from "./inbox/store.ts";
 
 /** In-pass code review: the worker starts a read-only reviewer subagent instead of waiting for a review bot. */
 export interface BabysitterCodeReview {
@@ -98,17 +102,55 @@ export function hostReview(options: BabysitterCodeReview | undefined, base: stri
 }
 
 type CodeReviewStore = { meta(key: string): Promise<unknown>; setMeta(key: string, value: unknown): Promise<void> };
-const reviewKey = (repository: string, number: number) => `code-review:${repository}#${number}`;
+const reviewKey = (pr: { repository: string; number: number; baseRef: string }) => `reviewed-change:${pr.repository}#${pr.number}:${pr.baseRef}`;
 
-/** Records the head a pass reviewed, so the next pass on that head skips the review, and returns the event properties. */
-export async function recordCodeReview(store: CodeReviewStore, repository: string, number: number, report: BabysitterCodeReviewReport): Promise<Record<string, unknown>> {
-  await store.setMeta(reviewKey(repository, number), { head: report.head, verdict: report.verdict });
+/**
+ * Records the head whose change a pass reviewed and returns the event properties. `head` is the commit
+ * the pass left on the PR: its own fixes after the last round need no other review. A report with an
+ * open P0 or P1 clears the record, so the PR does not merge and its next pass reviews again.
+ */
+export async function recordCodeReview(store: CodeReviewStore, pr: { repository: string; number: number; baseRef: string }, report: BabysitterCodeReviewReport, head: string = report.head): Promise<Record<string, unknown>> {
+  await store.setMeta(reviewKey(pr), report.findings.P0 || report.findings.P1 ? null : { head, verdict: report.verdict });
   return { reviewed_head: report.head, rounds: report.rounds, verdict: report.verdict, ...report.findings };
 }
 
+const githubCompareFileLimit = 300;
+
+async function changeWithoutLineNumbers(reader: Pick<BaseFreshnessReader, "page">, repository: string, base: string, head: string, signal: AbortSignal): Promise<string | undefined> {
+  const compare = await reader.page(`repos/${repository}/compare/${encodeURIComponent(base)}...${head}?per_page=1`, signal).catch((error: unknown) => {
+    if (forgeErrorStatus(error) === 404) return undefined;
+    throw error;
+  });
+  if (!isRuntimeRecord(compare) || !Array.isArray(compare.files) || compare.files.length >= githubCompareFileLimit) return undefined;
+  return JSON.stringify(compare.files.map(file => isRuntimeRecord(file)
+    ? [file.filename, file.previous_filename, file.status, hasRuntimeType(file.patch, "string") ? file.patch.replace(/^@@ .*? @@/gm, "@@") : file.sha]
+    : file));
+}
+
+/** Why a direct merge waits for a pass when `codeReviewMissing`. */
+export const codeReviewMissingReason = "a code review of the current change";
+
+/**
+ * Whether no pass reviewed what the PR changes now. A new head with the same change, such as one that
+ * only merged the base, keeps the review of the earlier head. A new base branch needs a new review.
+ */
+export async function codeReviewMissing(store: CodeReviewStore, reader: Pick<BaseFreshnessReader, "page">, { repository, number, pr }: Pick<Snapshot, "repository" | "number" | "pr">, signal: AbortSignal): Promise<boolean> {
+  const head = pr?.head?.sha;
+  const base = pr?.base?.ref;
+  if (!head || !base) return true;
+  const key = reviewKey({ repository, number, baseRef: base });
+  const reviewed = await store.meta(key);
+  if (!isRuntimeRecord(reviewed) || !hasRuntimeType(reviewed.head, "string")) return true;
+  if (reviewed.head === head) return false;
+  const [before, now] = await Promise.all([reviewed.head, head].map(sha => changeWithoutLineNumbers(reader, repository, base, sha, signal)));
+  if (before === undefined || before !== now) return true;
+  await store.setMeta(key, { ...reviewed, head });
+  return false;
+}
+
 /** The worker prompt block that asks the pass to run its own code review. */
-export async function codeReviewContext(options: BabysitterCodeReview, store: CodeReviewStore, pr: { repository: string; number: number; base: string; head: string }): Promise<string> {
-  const previous = await store.meta(reviewKey(pr.repository, pr.number));
+export async function codeReviewContext(options: BabysitterCodeReview, store: CodeReviewStore, pr: { repository: string; number: number; base: string; baseRef: string; head: string }): Promise<string> {
+  const previous = await store.meta(reviewKey(pr));
   const rounds = options.maxRounds ?? defaultCodeReviewRounds;
   const done = isRuntimeRecord(previous) && previous.head === pr.head && verdictOf(previous.verdict)
     ? `\nHEAD ${pr.head} already had its code review in an earlier pass, with verdict ${String(previous.verdict)}. Start a reviewer only for commits this pass adds.`

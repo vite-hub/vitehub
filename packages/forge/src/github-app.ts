@@ -110,6 +110,10 @@ interface CachedRepoInstallation {
   expiresAt: number
 }
 
+interface RepoLookup {
+  pending?: Promise<number>
+}
+
 interface TokenMint {
   minted: Promise<InstallationToken>
   waiters: number
@@ -124,7 +128,7 @@ const repositoriesConcurrency = 8
 const appProviders = new LruCache<string, Promise<ForgeProvider>>(appProviderLimit)
 const appIdentities = new LruCache<string, ReturnType<typeof appIdentity>>(appProviderLimit)
 const installationTokens = new LruCache<string, InstallationToken>(installationCacheLimit)
-const repoLookups = new Map<string, symbol>()
+const repoLookups = new Map<string, RepoLookup>()
 const repoInstallations = new LruCache<string, CachedRepoInstallation>(installationCacheLimit)
 const tokenMints = new Map<string, TokenMint>()
 const tokenGenerations = new Map<string, symbol>()
@@ -250,6 +254,29 @@ export function evictGitHubAppRepositoryInstallation(credentials: GitHubAppCrede
 export function githubAppCredentials(input: GitHubAppInput): GitHubAppCredentials {
   const key = appProviderKey(input)
   const repoCacheKey = (repository: string) => `${key}\0${repository.toLowerCase()}`
+
+  async function lookupInstallation(repository: string, cacheKey: string, lookup: RepoLookup, signal?: AbortSignal) {
+    const path = `/repos/${repository}/installation`
+    try {
+      const provider = await withSignal(appProvider(input, key), signal)
+      const response = await provider.request<unknown>("GET", path, { signal })
+      const id = positiveId(isRecord(response.data) ? response.data.id : undefined)
+      if (!id) throw forgeDiagnostics.FORGE_R0001({ message: `GitHub App is not installed for ${repository}.` })
+      if (repoLookups.get(cacheKey) === lookup) repoInstallations.set(cacheKey, { installationId: id, expiresAt: Date.now() + repoInstallationTtlMs })
+      return id
+    }
+    catch (error) {
+      if (signal?.aborted) throw abortError(signal)
+      const status = forgeErrorStatus(error)
+      if (repoLookups.get(cacheKey) === lookup && isCacheEvictingStatus(status)) repoInstallations.delete(cacheKey)
+      if (status === undefined) throw error
+      throw forgeDiagnostics.FORGE_R0001({ message: `GitHub App request ${path} failed with ${status}.`, cause: error })
+    }
+    finally {
+      if (repoLookups.get(cacheKey) === lookup) repoLookups.delete(cacheKey)
+    }
+  }
+
   const credentials: GitHubAppCredentials = {
     async installationToken(installationId, options = {}) {
       if (options.signal?.aborted) throw abortError(options.signal)
@@ -277,27 +304,14 @@ export function githubAppCredentials(input: GitHubAppInput): GitHubAppCredential
         if (cached && cached.expiresAt > Date.now()) return cached.installationId
         if (cached) repoInstallations.delete(cacheKey)
       }
-      const lookup = Symbol()
+      const shared = !refresh && !signal && globalThis.navigator?.userAgent !== "Cloudflare-Workers"
+      const existing = shared ? repoLookups.get(cacheKey)?.pending : undefined
+      if (existing) return existing
+      const lookup: RepoLookup = {}
       repoLookups.set(cacheKey, lookup)
-      const path = `/repos/${repository}/installation`
-      try {
-        const provider = await withSignal(appProvider(input, key), signal)
-        const response = await provider.request<unknown>("GET", path, { signal })
-        const id = positiveId(isRecord(response.data) ? response.data.id : undefined)
-        if (!id) throw forgeDiagnostics.FORGE_R0001({ message: `GitHub App is not installed for ${repository}.` })
-        if (repoLookups.get(cacheKey) === lookup) repoInstallations.set(cacheKey, { installationId: id, expiresAt: Date.now() + repoInstallationTtlMs })
-        return id
-      }
-      catch (error) {
-        if (signal?.aborted) throw abortError(signal)
-        const status = forgeErrorStatus(error)
-        if (repoLookups.get(cacheKey) === lookup && isCacheEvictingStatus(status)) repoInstallations.delete(cacheKey)
-        if (status === undefined) throw error
-        throw forgeDiagnostics.FORGE_R0001({ message: `GitHub App request ${path} failed with ${status}.`, cause: error })
-      }
-      finally {
-        if (repoLookups.get(cacheKey) === lookup) repoLookups.delete(cacheKey)
-      }
+      const pending = lookupInstallation(repository, cacheKey, lookup, signal)
+      if (shared) lookup.pending = pending
+      return pending
     },
     async app(signal) {
       let pending = appIdentities.get(key)

@@ -3,7 +3,7 @@ import type { IFileSystem } from "just-bash"
 
 import { analyzeShellCommand } from "../command/analyze.ts"
 import { justBashCapabilitiesFor } from "../internal/capabilities.ts"
-import { normalizeLimit, raceTimeout, truncateText } from "../runtime/session.ts"
+import { normalizeLimit, raceTimeout, truncateText, utf8ByteLength } from "../runtime/session.ts"
 import { loadJustBashBrowser } from "../internal/just-bash.ts"
 import type { JustBashBrowserModule, JustBashInstance } from "../internal/just-bash.ts"
 
@@ -149,13 +149,17 @@ export function createJustBashDriver(options: JustBashDriverOptions): ShellDrive
           })
           const stdout = truncateText(execResult.stdout, runOptions.maxOutputLength)
           const stderr = truncateText(execResult.stderr, runOptions.maxOutputLength)
+          const outputTruncated = stdout.truncated || stderr.truncated
           return {
             command,
             cwd,
             event: slot.state.policyDenied ? "policy_denied" : "command_finished",
             exitCode: execResult.exitCode,
             maxOutputLength: runOptions.maxOutputLength,
-            outputTruncated: stdout.truncated || stderr.truncated,
+            outputTruncated,
+            untruncatedOutputBytes: outputTruncated && runOptions.budget
+              ? utf8ByteLength(execResult.stdout) + utf8ByteLength(execResult.stderr)
+              : undefined,
             stderr: stderr.content,
             stdout: stdout.content,
           } satisfies ShellObservation
@@ -175,6 +179,7 @@ export function createJustBashDriver(options: JustBashDriverOptions): ShellDrive
         exitCode: result.exitCode,
         maxOutputLength: result.maxOutputLength,
         outputTruncated: result.outputTruncated,
+        untruncatedOutputBytes: result.untruncatedOutputBytes,
         stderr: result.stderr,
         stdout: result.stdout,
         timedOut: result.timedOut,

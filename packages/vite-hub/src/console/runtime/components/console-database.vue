@@ -628,7 +628,7 @@ onBeforeUnmount(() => request?.abort());
                   <span class="font-mono text-xs text-dimmed">{{ column.type }}</span>
                   <span
                     v-if="column.reference"
-                    class="basis-full ps-[1.125rem] font-mono text-xs break-all text-dimmed sm:sr-only"
+                    class="basis-full ps-[calc(0.875rem+0.25rem)] font-mono text-xs break-all text-dimmed sm:sr-only"
                   >References {{ column.reference.table }}.{{ column.reference.column }}</span>
                 </li>
               </ul>

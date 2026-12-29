@@ -2,10 +2,10 @@
  * Resolves the active Auth Definition and extensions without running app code.
  * Supplies the resolved configuration to the Vite and Nuxt integrations.
  */
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { existsSync, statSync } from "node:fs"
 import { dirname, relative, resolve } from "node:path"
 
-import { defaultExportExpression, dynamic, nodeText, objectProperties, scanModule, staticString, staticValue, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
+import { defaultExportExpression, dynamic, nodeText, objectProperties, scanSourceFile, staticString, staticValue, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
 
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 import type { CallExpression, Expression, Node, ObjectExpression, ScannedModule } from "@vite-hub/internal/build/scan-module"
@@ -422,7 +422,7 @@ function readDefinitionSchemaPlugins(definition: ScannedModule, scan: ScanContex
   const modules = new Map<string, ScannedModule>([[definition.file, definition]])
   const moduleOf = (file: string): ScannedModule => {
     let module = modules.get(file)
-    if (!module) modules.set(file, module = scanModule(readFileSync(file, "utf8"), file))
+    if (!module) modules.set(file, module = scanSourceFile(file))
     return module
   }
   const bindingsByFile = new Map<string, ModuleBindings>()
@@ -512,7 +512,7 @@ function readPluginCalls(module: ScannedModule, body: ObjectExpression | undefin
 }
 
 function readDefinitionObjectBody(file: string, scan: ScanContext): DefinitionObjectBody | undefined {
-  const module = scanModule(readFileSync(file, "utf8"), file)
+  const module = scanSourceFile(file)
   const authDatabase = readAuthDatabaseImports(module)
   const call = exportedDefineAuthCall(module)
   if (!call) return
@@ -741,7 +741,7 @@ function readAuthDatabaseCall(body: ObjectExpression | undefined, authDatabase: 
 }
 
 function readAuthExtension(file: string, scan: ScanContext): AuthExtensionParts {
-  const module = scanModule(readFileSync(file, "utf8"), file)
+  const module = scanSourceFile(file)
   const invalid = (option?: string) => authErrorDiagnostics.AUTH_EXTENSION_OPTION_INVALID({ file: relative(scan.rootDir, file), option })
   const call = defaultExportExpression(module)
   const argument = call?.type === "CallExpression" && call.callee.type === "Identifier" && call.callee.name === "extendAuth" ? call.arguments[0] : undefined
@@ -907,7 +907,7 @@ export function usesAuthDatabase(project: AuthDiscovery & { projectRoot: string,
  */
 export function readAuthClientSources(client: string | undefined, extensions: readonly string[], rootDir: string): AuthSourceSummary[] {
   const read = (file: string, part: boolean): AuthSourceSummary => {
-    const module = scanModule(readFileSync(file, "utf8"), file)
+    const module = scanSourceFile(file)
     const name = relativeDefinitionFile(rootDir, file)
     const call = defaultExportExpression(module)
     const argument = call?.type === "CallExpression" ? call.arguments[0] : undefined

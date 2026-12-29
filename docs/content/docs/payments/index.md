@@ -12,6 +12,47 @@ icon: i-lucide-credit-card
   :landing-demo{name="payments"}
 ::
 
+## How it works
+
+::how-it-works
+### [Open a checkout](/docs/payments/server-api#checkout)
+
+Two calls for the same open order return the same session.
+
+```ts [server/api/buy.post.ts] {2} fragment
+const [error, checkout] = await payments.checkout({
+  order: 'order-42', amount: 1990, currency: 'eur', name: 'Printed book',
+  successUrl: 'https://shop.example/thanks', cancelUrl: 'https://shop.example/cart',
+})
+if (error) throw error
+return checkout
+```
+
+```json
+{ "url": "https://checkout.stripe.com/…", "qr": null, "session": "cs_…", "expiresAt": 1798588800000 }
+```
+
+### [Deliver when paid](/docs/payments/configure#onpaid)
+
+A signed webhook runs `onPaid`. If it throws, Stripe sends the event again.
+
+```ts [server/payments.ts] {3} fragment
+export default definePayments({
+  provider: stripe(),
+  async onPaid(order) {
+    await sendDownloadLink(order.email, order.order)
+  },
+})
+```
+
+| Webhook event | `onPaid` | Answer | `order-42` |
+| --- | --- | --- | --- |
+| Paid | Throws | `500` | `paid` |
+| Paid, sent again | Runs again and returns | `200` | `fulfilled` |
+| Paid, one more time | Does not run | `200` | `fulfilled` |
+| Expired, late | Does not run | `200` | `fulfilled` |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -29,14 +70,6 @@ icon: i-lucide-credit-card
 ::
 
 Payments needs a ViteHub [Database](/docs/database). Read [Payments hosts](/docs/payments/hosts).
-
-## What you get
-
-- [`payments.checkout()`](/docs/payments/server-api#checkout) returns the same stored session for concurrent requests on one order.
-- Signed webhook at `/_vitehub/payments/webhook` runs [`onPaid`](/docs/payments/configure#onpaid) until it returns, then ignores repeats.
-- Local pay page in dev so you can pay with no Stripe account.
-- A Console view lists orders; the `vitehub payments` CLI and `payments.retry` MCP tool inspect and retry them.
-- [Diagnostics](/docs/payments/diagnostics) for each error.
 
 ## Limits
 

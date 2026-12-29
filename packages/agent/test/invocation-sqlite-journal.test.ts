@@ -150,8 +150,10 @@ describe("SQLite invocation journal", () => {
       return entries
     }
     const everything = await walk({})
+    expect(await walk({ updatedSince: "" })).toEqual(everything)
     for (const second of [0, 100, 249, 300]) {
       const since = at(second)
+      expect(await walk({ updatedSince: since })).toEqual(everything.filter(entry => entry.split("@")[1]! >= since))
       expect(await walk({ status: statuses, updatedSince: since })).toEqual(everything.filter(entry => entry.split("@")[1]! >= since))
     }
   })

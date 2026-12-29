@@ -306,7 +306,7 @@ export async function explainFlag(name: string, user: FlagUser | null): Promise<
   const flag = knownFlag(installedFlags(), name)
   if (!flag) return [flagsErrors.FLAGS_UNKNOWN({ flag: name }), undefined]
   return await withStore(async (store) => {
-    const snapshot = await store.read(user?.id ?? null)
+    const snapshot = await store.read(user?.id ?? null, name)
     return evaluateFlag(name, flag, snapshot.rules.get(name), snapshot.choices.get(name), user)
   })
 }

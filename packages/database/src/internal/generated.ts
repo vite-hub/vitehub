@@ -135,7 +135,9 @@ async function writeGeneratedDrizzleSchema(config: ResolvedDBViteConfig, definit
     })),
   ]
   assertDistinctLoadedSchemas(definition.name, parts)
-  await writeFileIfChanged(file, renderGeneratedDrizzleSchema(file, definition, parts, activeContributions.map(item => item.contribution)))
+  const active = activeContributions.map(item => item.contribution)
+  await writeFileIfChanged(file, renderGeneratedDrizzleSchema(file, definition, parts, active))
+  return active
 }
 
 function renderPostgresKitConfig(database: ResolvedDrizzleDatabaseConfig): { entries: string[], preamble: string[] } {
@@ -346,10 +348,13 @@ async function writeGeneratedAliasTsconfig(dir: string, alias: Record<string, st
   await writeFileIfChanged(file, `${JSON.stringify({ compilerOptions: { paths }, files: [] }, null, 2)}\n`)
 }
 
-async function finishArtifactWrites(writes: Promise<void>[]) {
+async function finishArtifactWrites<T>(writes: Promise<T>[]): Promise<T[]> {
+  const values: T[] = []
   for (const result of await Promise.allSettled(writes)) {
     if (result.status === "rejected") throw result.reason
+    values.push(result.value)
   }
+  return values
 }
 
 /**
@@ -358,14 +363,10 @@ async function finishArtifactWrites(writes: Promise<void>[]) {
  */
 export async function writeGeneratedDatabaseArtifacts(config: ResolvedDBViteConfig, options: DatabaseTableNameOptions & { dev?: boolean } = {}) {
   const generatedTypesFile = join(config.rootDir, generatedDatabaseTypesFile)
-  await finishArtifactWrites(config.definitions.map(definition => writeGeneratedDrizzleSchema(config, definition, options)))
-  const loadedContributions = new Map<string, readonly ResolvedDatabaseContribution[]>()
-  await Promise.all(config.definitions.map(async (definition) => {
-    const contributions = config.tableContributionsByDatabase[definition.name] ?? []
-    const loaded = await Promise.all(contributions.map(async contribution =>
-      ({ contribution, schema: await loadContributedDatabaseSchema(contribution, config.generatedSchemaFilesByDatabase[definition.name]!, options) })))
-    loadedContributions.set(definition.name, loaded.filter(item => item.schema.loaded).map(item => item.contribution))
-  }))
+  const activeByDefinition = await finishArtifactWrites(config.definitions.map(definition => writeGeneratedDrizzleSchema(config, definition, options)))
+  const loadedContributions = new Map<string, readonly ResolvedDatabaseContribution[]>(
+    config.definitions.map((definition, index) => [definition.name, activeByDefinition[index]!]),
+  )
 
   await mkdir(dirname(config.generatedDrizzleConfigFile), { recursive: true })
   await writeFileIfChanged(config.generatedDrizzleConfigFile, renderGeneratedDrizzleConfig(config.generatedDrizzleConfigFile, config, options.alias))

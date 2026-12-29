@@ -11,6 +11,7 @@ import type { GitHubPullRequestFilter } from '@vite-hub/agent/channels'
 import { isRuntimeString } from '../../internal/runtime-type.ts'
 import { isBabysitterCheckRun } from '../check-run.ts'
 import { matchesBabysitterPullRequestFilter } from '../pull-request-filter.ts'
+import { hasRepository } from '../repositories.ts'
 import { checksStillRunning } from '../wait.ts'
 import type { ProgressGrant } from './budgets.ts'
 import { readSnapshotRows, snapshotBatchSize, type PullRequestInboxExecutor, type PullRequestInboxRow } from './storage.ts'
@@ -158,7 +159,7 @@ export async function executeIngestBatch(batch: IngestDelivery[], context: Inges
       if (marks) pendingMarks.push(marks)
       return result
     }
-    if (!context.repositories.includes(repository)) { outcomes.push({ aborted: false, result: finish('repository not configured') }); continue }
+    if (!hasRepository(context.repositories, repository)) { outcomes.push({ aborted: false, result: finish('repository not configured') }); continue }
     const commentBody = String(payload.comment?.body ?? '')
     const marked = commentBody.startsWith('<!-- vitehub-agent-activity:')
     const repairMarked = commentBody.startsWith('<!-- vitehub-babysitter-repair:')

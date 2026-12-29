@@ -5,6 +5,7 @@ import { Plugin } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/vue-3";
 import { h } from "vue";
 import { describe, expect, it, vi } from "vitest";
+import { sourceLinkKey } from "../registry/editor-preview/core.ts";
 import { EditorPreview, focusSourceBlock, markSourceBlock, sourceBlock, sourceElement, sourcePathAt, sourcePathOfText, type EditorPreviewExposed } from "../src/editor-preview.ts";
 import { mountTest } from "./support/dom.ts";
 import { editorGlobal } from "./support/stubs.ts";
@@ -68,6 +69,51 @@ describe("source paths", () => {
     root.innerHTML = '<p data-source-text="">Continue</p><p data-source-text="">Continue</p><p data-source-text="">Only once.</p>';
     expect(sourceElement(root, "1", "Continue")).toBeUndefined();
     expect(sourceElement(root, "2", "Only once.")?.textContent).toBe("Only once.");
+  });
+
+  it("recomputes text paths and preview cache after mutations turn duplicates unique or vice versa", async () => {
+    await mounted({ modelValue: "Repeat\n\nRepeat\n\nUnique\n" }, {
+      default: () => [
+        h("p", { "data-source-text": "" }, "Repeat"),
+        h("p", { "data-source-text": "" }, "Repeat"),
+        h("p", { "data-source-text": "" }, "Unique"),
+      ],
+    });
+    const root = preview("").element;
+    expect(sourcePathOfText(editor.state.doc, "Repeat")).toBeUndefined();
+    expect(sourcePathOfText(editor.state.doc, "Unique")).toBe("2");
+    expect(sourceElement(root, "0", "Repeat")).toBeUndefined();
+    expect(sourceElement(root, "2", "Unique")?.textContent).toBe("Unique");
+
+    const ps = root.querySelectorAll("p");
+    ps[0]!.textContent = "Distinct now";
+    await vi.waitFor(() => {
+      expect(sourceElement(root, "0", "Distinct now")).toBe(ps[0]);
+      expect(sourceElement(root, "1", "Repeat")).toBe(ps[1]);
+    });
+  });
+
+  it("reuses sourceLinkPlugin DecorationSet across selection-only transactions and coalesces scroll updates", async () => {
+    await mounted();
+    markSourceBlock(editor, "1");
+    const stateBefore = sourceLinkKey.getState(editor.state);
+    expect(stateBefore?.path).toBe("1");
+    editor.commands.setTextSelection(3);
+    const stateAfter = sourceLinkKey.getState(editor.state);
+    expect(stateAfter).toBe(stateBefore);
+
+    const target = preview("blockquote");
+    await target.trigger("pointerover");
+    const previewEl = preview("").element as HTMLElement;
+    const rectSpy = vi.spyOn(previewEl, "getBoundingClientRect");
+    rectSpy.mockClear();
+    for (let i = 0; i < 10; i++) {
+      previewEl.scrollTop = i * 5;
+      previewEl.dispatchEvent(new Event("scroll"));
+    }
+    expect(rectSpy).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(rectSpy.mock.calls.length).toBeGreaterThanOrEqual(1));
+    expect(rectSpy.mock.calls.length).toBeLessThan(10);
   });
 });
 

@@ -2,7 +2,7 @@ import { shellArgument, shellQuote } from "@vite-hub/internal/shell-quote"
 import { defineErrors } from "@vite-hub/runtime"
 
 import { createPostgresLedger, insertPostgresLedgerRow, postgresLedgerTable } from "./internal/postgres-ledger.ts"
-import { quoteIdentifier } from "./internal/migration-sql.ts"
+import { quoteIdentifier } from "./internal/sql-identifier.ts"
 
 import type { PostgresLedgerEntry } from "./internal/postgres-ledger.ts"
 

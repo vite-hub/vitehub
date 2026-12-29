@@ -176,7 +176,7 @@ function sqliteMatch(db: SqliteDatabase, index: string, words: readonly TextWord
   })
     .from(entries)
     .innerJoin(rows, eq(rows.row, entries.rowid))
-    .where(and(sql`${entries} match ${sqliteMatchExpression(words)}`, eq(entries.idx, index)))
+    .where(and(sql`${entries} match ${sqliteMatchExpression(words)}`, sql`+${rows.idx} = ${index}`))
     .as(alias)
 }
 

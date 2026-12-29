@@ -81,7 +81,8 @@ export interface FlagsSnapshot {
 
 /** The storage of Flags. Each method throws the Database error. */
 export interface FlagsStore {
-  read: (userId: string | null) => Promise<FlagsSnapshot>
+  /** A store can limit the snapshot to one flag for an explanation. */
+  read: (userId: string | null, name?: string) => Promise<FlagsSnapshot>
   listRules: () => Promise<StoredFlagRule[]>
   setRule: (name: string, rule: FlagRule) => Promise<void>
   clearRule: (name: string) => Promise<boolean>
@@ -114,12 +115,14 @@ function view(db: FlagsDatabase): { db: FlagsSqliteDatabase, rules: typeof flagR
 export function createDrizzleFlagsStore(database: FlagsDatabase | (() => FlagsDatabase)): FlagsStore {
   const open = () => view(typeof database === "function" ? database() : database)
   return {
-    async read(userId) {
+    async read(userId, name) {
       const { db, rules, choices } = open()
       const ruleRows = db.select({ kind: sql<string>`'rule'`.as("kind"), name: rules.name, value: rules.rule }).from(rules)
+        .where(name === undefined ? undefined : eq(rules.name, name))
       const rows = userId === null
         ? await ruleRows
-        : await ruleRows.unionAll(db.select({ kind: sql<string>`'choice'`.as("kind"), name: choices.flag, value: choices.value }).from(choices).where(eq(choices.userId, userId)))
+        : await ruleRows.unionAll(db.select({ kind: sql<string>`'choice'`.as("kind"), name: choices.flag, value: choices.value }).from(choices)
+            .where(and(eq(choices.userId, userId), name === undefined ? undefined : eq(choices.flag, name))))
       const snapshot: FlagsSnapshot = { rules: new Map(), choices: new Map() }
       for (const row of rows) {
         if (row.kind === "rule") {

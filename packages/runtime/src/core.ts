@@ -618,7 +618,7 @@ export function deriveTraceRuns(events: Iterable<TraceEventLogEntry>): TraceRunV
       existing.events.push(event)
       const eventAttributes = event.attributes
       if (eventAttributes) {
-        let attributes = existing.attributes
+        const attributes = existing.attributes
         if (attributes && eventAttributes["vitehub.payload.visibility"] !== undefined) {
           delete attributes["vitehub.payload.summary"]
           delete attributes["vitehub.payload.value"]
@@ -626,17 +626,9 @@ export function deriveTraceRuns(events: Iterable<TraceEventLogEntry>): TraceRunV
         }
         for (const key in eventAttributes) {
           if (!Object.hasOwn(eventAttributes, key) || key === "vitehub.activity.owner" || key === "vitehub.activity.phase") continue
-          attributes ??= {}
-          attributes[key] = eventAttributes[key]
+          existing.attributes ??= {}
+          existing.attributes[key] = eventAttributes[key]
         }
-        let hasKeys = false
-        if (attributes) {
-          for (const _key in attributes) {
-            hasKeys = true
-            break
-          }
-        }
-        existing.attributes = hasKeys ? attributes : undefined
       }
       if (status !== "running") {
         existing.endTime = event.timestamp

@@ -116,7 +116,7 @@ import type {
 import { codexWorkspaceWritePolicy } from "./internal/codex-workspace-write.ts"
 import { setActiveProviderSandbox } from "./internal/active-provider-sandbox.ts"
 import { sandboxSharesHostNetwork, openProviderSandbox, providerSandboxEnvironment, startProviderSandboxRelay } from "./internal/provider-sandbox.ts"
-import { cleanupRoot, createProviderRunState, deferRuntimeCleanup, deferSessionConsume, deferWorkspaceSessionCleanup, finalizeDeferredRuntime, finishProviderRun, observeLateCleanup, providerCleanupTimeoutMs, providerPassEnvironmentKey, releaseCodexCredentialHome, removeProviderRoot, restoreGeneratedProviderFile, waitForProviderOperation } from "./internal/provider-run-cleanup.ts"
+import { cleanupRoot, createProviderRootScavenger, createProviderRunState, deferRuntimeCleanup, deferSessionConsume, deferWorkspaceSessionCleanup, finalizeDeferredRuntime, finishProviderRun, observeLateCleanup, providerCleanupTimeoutMs, providerPassEnvironmentKey, releaseCodexCredentialHome, removeProviderRoot, restoreGeneratedProviderFile, waitForProviderOperation } from "./internal/provider-run-cleanup.ts"
 import type { CodexCredentialHome, GeneratedProviderFile, ProviderResumeState, ProviderRunState } from "./internal/provider-run-cleanup.ts"
 import type { SandboxDefinition, SandboxToolchain } from "@vite-hub/sandbox"
 import { redactCredentialText } from "./internal/credential-redaction.ts"
@@ -706,7 +706,6 @@ const codexCredentialSeedMaxBytes = 65
 const codexCredentialAuthMaxBytes = 1_048_576
 const codexCredentialConfigMaxBytes = 1_048_576
 const codexCredentialNextFilePattern = /^\.(?:auth\.json|config\.toml|\.vitehub-seed\.sha256)-[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\.next$/i
-let codexCredentialScavenging = Promise.resolve()
 
 function normalizeCodexCredentials(value: unknown): string {
   const unseal = value && typeof value === "object" ? Reflect.get(value, "unseal") : undefined
@@ -883,7 +882,7 @@ async function processStartIdentity(pid: number): Promise<string | undefined> {
   return identity
 }
 
-async function codexCredentialOwnerIsRunning(owner: { hostname: string, pid: number, processNamespace?: string, startedAt: string }): Promise<boolean> {
+async function codexCredentialOwnerIsRunning(owner: { hostname: string, pid: number, processNamespace?: string, startedAt: string }, identities: Map<string, Promise<string | undefined>>): Promise<boolean> {
   if (owner.hostname !== hostname()) return true
   const processNamespace = await codexCredentialProcessNamespace
   if (process.platform === "linux" && processNamespace === undefined) return true
@@ -892,7 +891,13 @@ async function codexCredentialOwnerIsRunning(owner: { hostname: string, pid: num
   try {
     process.kill(owner.pid, 0)
     if (owner.startedAt === codexCredentialUnknownProcessIdentity) return true
-    const liveIdentity = await processStartIdentity(owner.pid).catch(() => undefined)
+    const key = `${owner.pid}:${owner.startedAt}`
+    let identity = identities.get(key)
+    if (!identity) {
+      identity = processStartIdentity(owner.pid).catch(() => undefined)
+      identities.set(key, identity)
+    }
+    const liveIdentity = await identity
     return liveIdentity === undefined || liveIdentity === owner.startedAt
   }
   catch (error) {
@@ -907,6 +912,7 @@ async function writeTemporaryRootOwner(root: string): Promise<void> {
 }
 
 async function scavengeOwnedTemporaryRoots(prefix: string, remove: (root: string) => Promise<void>): Promise<void> {
+  const identities = new Map<string, Promise<string | undefined>>()
   const entries = await readdir(tmpdir(), { withFileTypes: true }).catch(() => [])
   await Promise.all(entries
     .filter(entry => entry.isDirectory() && entry.name.startsWith(prefix))
@@ -929,29 +935,19 @@ async function scavengeOwnedTemporaryRoots(prefix: string, remove: (root: string
         || owner.processNamespace !== undefined && typeof owner.processNamespace !== "string"
         || typeof owner.startedAt !== "string"
         || !owner.startedAt
-        || await codexCredentialOwnerIsRunning({ hostname: owner.hostname, pid: owner.pid, processNamespace: owner.processNamespace, startedAt: owner.startedAt })) return
+        || await codexCredentialOwnerIsRunning({ hostname: owner.hostname, pid: owner.pid, processNamespace: owner.processNamespace, startedAt: owner.startedAt }, identities)) return
       await remove(root).catch(() => undefined)
     }))
 }
 
-async function scavengeCodexCredentialHomes(): Promise<void> {
-  await scavengeOwnedTemporaryRoots(codexCredentialTemporaryPrefix, root => rm(root, { force: true, recursive: true }))
-}
-
-async function runCodexCredentialHomeScavenger(): Promise<void> {
-  const scavenging = codexCredentialScavenging.then(scavengeCodexCredentialHomes, scavengeCodexCredentialHomes)
-  codexCredentialScavenging = scavenging.then(() => undefined, () => undefined)
-  await scavenging
-}
+const runCodexCredentialHomeScavenger = createProviderRootScavenger(() =>
+  scavengeOwnedTemporaryRoots(codexCredentialTemporaryPrefix, root => rm(root, { force: true, recursive: true })),
+)
 
 const providerTemporaryPrefix = "vitehub-provider-tmp-"
-let providerTemporaryScavenging = Promise.resolve()
-
-function runProviderTemporaryRootScavenger(): Promise<void> {
-  const scavenging = providerTemporaryScavenging.then(() => scavengeOwnedTemporaryRoots(providerTemporaryPrefix, removeProviderRoot))
-  providerTemporaryScavenging = scavenging.catch(() => undefined)
-  return scavenging
-}
+const runProviderTemporaryRootScavenger = createProviderRootScavenger(() =>
+  scavengeOwnedTemporaryRoots(providerTemporaryPrefix, removeProviderRoot),
+)
 
 async function createProviderTemporaryRoot(): Promise<{ root: string, path: string }> {
   const root = await mkdtemp(join(tmpdir(), providerTemporaryPrefix))
@@ -2110,14 +2106,17 @@ async function attachmentBytes(part: AttachmentPart, maxBytes: number): Promise<
 }
 
 async function prepareAttachments(runtime: Session, context: AgentAdapterRunContext, threadId: string, maxBytes: number, resumed: boolean, includeHistory: boolean, provider: ProviderAgentAdapterOptions["provider"]) {
-  const owners = new Map<AttachmentPart, Message>(context.messages.flatMap(message => message.parts.filter(isAttachmentPart).map(part => [part, message] as const)))
-  const entry = (part: AttachmentPart, origin: InputAttachmentOrigin) => inputAttachmentEntry(part, owners.get(part), origin)
   const current = providerInputAttachments(context.messages, context.runtime.run?.messageId)
-  const currentParts = new Set<AttachmentPart>(current)
   const historyMessages = (resumed ? latestUserMessages(context.messages) : context.messages).filter(message => message.role === "user")
   const report: InputAttachmentsReport = { sent: [], skipped: selectedOutAttachments(historyMessages) }
+  const historyParts = historyMessages.flatMap(message => message.parts.filter(isAttachmentPart))
+  if (!current.length && !historyParts.length) return { report }
+
+  const owners = new Map<AttachmentPart, Message>(context.messages.flatMap(message => message.parts.filter(isAttachmentPart).map(part => [part, message] as const)))
+  const entry = (part: AttachmentPart, origin: InputAttachmentOrigin) => inputAttachmentEntry(part, owners.get(part), origin)
+  const currentParts = new Set<AttachmentPart>(current)
   const history: AttachmentPart[] = []
-  for (const part of historyMessages.flatMap(message => message.parts.filter(isAttachmentPart))) {
+  for (const part of historyParts) {
     if (currentParts.has(part)) continue
     const reason = !includeHistory
       ? "sandbox"

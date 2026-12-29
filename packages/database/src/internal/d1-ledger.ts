@@ -1,6 +1,6 @@
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { findRenumbered, hubMigrationIdentitiesTable, hubMigrationsTable, matchHubMigrations, matchLedger, matchRecordedNames, nameLedgerTables, toLedgerRow } from "./migration-ledger.ts"
-import { quoteIdentifier } from "./migration-sql.ts"
+import { quoteIdentifier } from "./sql-identifier.ts"
 
 import type { LedgerMigration, NamedMigration } from "./migration-ledger.ts"
 

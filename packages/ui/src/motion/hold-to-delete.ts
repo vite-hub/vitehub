@@ -135,6 +135,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
   let destroyed = false;
   let exit = 0;
   let pending = options.commit;
+  let letterCache: { left: number; width: number; letters: Array<{ element: HTMLElement; mid: number; lit: boolean }> } | undefined;
   const still = () => prefersReducedMotion() || isMotionOff(button);
   const width = createSpring(0, (value) => {
     button.style.width = width.active ? `${value.toFixed(2)}px` : "";
@@ -160,6 +161,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
   }
 
   function setText(value: string, animate: boolean): void {
+    letterCache = undefined;
     const from = button.getBoundingClientRect().width;
     text.replaceChildren(...[...value].map((letter) => {
       const span = document.createElement("span");
@@ -186,14 +188,29 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     });
   }
 
-  function paint(): void {
-    button.style.setProperty("--vh-hold", hold.toFixed(4));
+  function measureLetters() {
     const box = button.getBoundingClientRect();
-    const edge = box.left + box.width * hold;
+    const letters: Array<{ element: HTMLElement; mid: number; lit: boolean }> = [];
     for (const letter of text.children) {
       if (!(letter instanceof HTMLElement)) continue;
       const rect = letter.getBoundingClientRect();
-      letter.style.color = rect.left + rect.width / 2 < edge ? "var(--vh-error, var(--ui-error, currentColor))" : "";
+      letters.push({ element: letter, mid: rect.left + rect.width / 2, lit: letter.style.color !== "" });
+    }
+    letterCache = { left: box.left, width: box.width, letters };
+    return letterCache;
+  }
+
+  function paint(): void {
+    button.style.setProperty("--vh-hold", hold.toFixed(4));
+    const cache = letterCache ?? measureLetters();
+    const edge = cache.left + cache.width * hold;
+    for (let i = 0; i < cache.letters.length; i++) {
+      const item = cache.letters[i]!;
+      const lit = item.mid < edge;
+      if (lit !== item.lit) {
+        item.lit = lit;
+        item.element.style.color = lit ? "var(--vh-error, var(--ui-error, currentColor))" : "";
+      }
     }
     can.style.color = hold > 0 ? `color-mix(in oklch, var(--vh-error, var(--ui-error, currentColor)) ${Math.min(100, hold * 600).toFixed(1)}%, currentColor)` : "";
     setLid(!still() && hold > 0 ? lidHold * hold : undefined);
@@ -204,16 +221,19 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     direction = next;
     if (next > 0) setState("holding");
     if (stopHold) return;
+    measureLetters();
     stopHold = onEachFrame((seconds) => {
       hold = Math.max(0, Math.min(1, hold + seconds * direction / (direction > 0 ? fillSeconds : emptySeconds)));
       paint();
       if (hold >= 1 && direction > 0) {
         stopHold = undefined;
+        letterCache = undefined;
         complete();
         return false;
       }
       if (hold <= 0 && direction < 0) {
         stopHold = undefined;
+        letterCache = undefined;
         setState("idle");
         return false;
       }
@@ -326,6 +346,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
   function clear(): void {
     stopHold?.();
     stopHold = undefined;
+    letterCache = undefined;
     for (const stop of stopTweens) stop();
     stopTweens = [];
     clearTimeout(undoTimer);

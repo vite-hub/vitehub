@@ -28,11 +28,13 @@ crypto.randomUUID = () => `00000000-0000-4000-8000-${String(++ids).padStart(12, 
 const client = createCommentsClient({ transport: createMemoryTransport({ now: () => 1_700_000_300_000, threads, user: ana, users: people }), user: ana });
 
 export function CommentsPanelExample() {
+  const [grouped, setGrouped] = useState(false);
   const [current, setCurrent] = useState({ ...subject, id: "/" });
   const [selected, setSelected] = useState<string | null>(null);
   const [status, setStatus] = useState<CommentStatus>("open");
   const [active, setActive] = useState<string[]>(["web", "mail"]);
   const [picked, setPicked] = useState("none");
+  const [wide, setWide] = useState(false);
   const [card, setCard] = useState(false);
   const [log, setLog] = useState("Nothing yet.");
   const failNext = useRef(false);
@@ -56,6 +58,7 @@ export function CommentsPanelExample() {
   return (
     <div data-slot="example-comments-panel" style={{ display: "flex", flexDirection: "column", gap: "0.5rem", maxWidth: "28rem" }}>
       <div>
+        <button type="button" onClick={() => setGrouped(!grouped)}>Group comments</button>
         <button type="button" onClick={() => setCard(true)}>New comment</button>
         <button type="button" onClick={() => { failNext.current = true; }}>Fail next send</button>
         <button type="button" onClick={() => setCurrent({ ...subject, id: current.id === "/" ? "/next" : "/" })}>Switch page</button>
@@ -63,12 +66,12 @@ export function CommentsPanelExample() {
       <p data-slot="example-comments-panel-log" role="status">{log}</p>
       <p data-slot="example-comments-panel-state">{`thread ${selected ?? "none"}, status ${status}, sources ${active.join(",") || "none"}, picked ${picked}`}</p>
       {card ? (
-        <CommentCard kind="composer" anchor={anchor} onClose={() => close("Closed.")}>
+        <CommentCard kind={wide ? "thread" : "composer"} inset={wide ? { left: 140 } : undefined} style={{ zIndex: 101 }} onKeyDown={event => { if (event.key === "F2") setWide(!wide); }} anchor={{ ...anchor }} onClose={() => close("Closed.")}>
           <CommentCardComposer ref={composer} people={people} user={ana} onSubmit={submit} onCancel={() => close("Cancelled.")} />
         </CommentCard>
       ) : null}
       <div data-slot="example-comments-panel-panel" style={{ height: "24rem", display: "flex" }}>
-        <CommentPanel client={client} subject={current} thread={selected} onThreadChange={setSelected} status={status} onStatusChange={setStatus} activeSources={active} onActiveSourcesChange={setActive} people={people} sources={sources} onSelect={item => setPicked(item.id)} />
+        <CommentPanel inline={grouped} group={grouped ? item => item.author.name : undefined} list-actions={<span>Options</span>} group-header={({ group, threads }) => <span>{`${group} (${threads.length})`}</span>} client={client} subject={current} thread={selected} onThreadChange={setSelected} status={status} onStatusChange={setStatus} activeSources={active} onActiveSourcesChange={setActive} people={people} sources={sources} onSelect={item => setPicked(item.id)} />
       </div>
     </div>
   );

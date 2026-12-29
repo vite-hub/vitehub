@@ -4,7 +4,7 @@ import { isWorkspaceConflict, workspaceError, workspaceSourceReadOnlyError } fro
 import { defaultWorkspaceHistoryRef, historyConflict, normalizeHistoryRef, rejectHistoryHead } from "../core/history.ts"
 import { assertPublicFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
-import { contentToBytes, decodeFile, isExcludedWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
+import { contentToBytes, decodeFile, createWorkspaceExclusionMatcher, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { createWorkspaceWritePolicy } from "../core/rules.ts"
 import { searchText } from "../core/search.ts"
 import { appendCondition, type AppendWriteOptions } from "../fs-ops.ts"
@@ -560,11 +560,12 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
 
   async function listSourceAware(path = "", options: ListOptions = {}) {
     const normalized = normalizeWorkspacePath(path)
+    const isExcluded = createWorkspaceExclusionMatcher(options.exclude)
     let listing: Promise<WorkspaceEntry[]> | undefined
     const scope = { directory: normalized, recursive: options.recursive, listing: readStore() === store && !options.exclude?.length ? () => listing ??= store.list(path, options) : undefined }
     if (!isDescriptorPath(normalized)) {
       for (const source of await getLazySourcesForPath(normalized)) {
-        if (source.materialize !== "startup" || isExcludedWorkspacePath(source.mountPath, options.exclude)) continue
+        if (source.materialize !== "startup" || isExcluded(source.mountPath)) continue
         if (!await ensurePrepared(source.key, scope)) listing = undefined
         else if (usesLiveProvider(source) || !pendingBySource.has(source.key)) continue
         if (!usesLiveProvider(source) && !await ensureMaterialized(source.key, true, scope)) listing = undefined
@@ -573,11 +574,11 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
     const storeEntries = isDescriptorPath(normalized) ? [] : await (listing ?? readStore().list(path, options))
     const result = new Map<string, WorkspaceEntry>(storeEntries.map(entry => [entry.path, entry]))
     for (const entry of descriptorPathEntries(path, options)) {
-      if (!isExcludedWorkspacePath(entry.path, options.exclude)) result.set(entry.path, entry)
+      if (!isExcluded(entry.path)) result.set(entry.path, entry)
     }
     if (isDescriptorPath(normalized)) return [...result.values()].sort((left, right) => left.path.localeCompare(right.path))
     for (const source of await getLazySourcesForPath(path)) {
-      if (isExcludedWorkspacePath(source.mountPath, options.exclude)) continue
+      if (isExcluded(source.mountPath)) continue
       if (source.materialize !== "startup") await ensurePrepared(source.key)
       if (usesLiveProvider(source)) {
         await pruneLiveSourceStoreEntries(result, source)
@@ -608,7 +609,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       }
     }
 
-    addLiveSourceEntries(result, path, options, sources)
+    addLiveSourceEntries(result, path, options, sources, isExcluded)
 
     return [...result.values()].sort((left, right) => left.path.localeCompare(right.path))
   }
@@ -1221,12 +1222,13 @@ function addLiveSourceEntries(
   path: string,
   options: ListOptions,
   sources: ReturnType<typeof normalizeWorkspaceSources>,
+  isExcluded: (path: string) => boolean,
 ) {
   const normalized = normalizeWorkspacePath(path)
   for (const source of sources.filter(source => source.livePaths)) {
     for (const entry of liveSourceEntries(source)) {
       if (!isListedLiveEntry(entry, normalized, options)) continue
-      if (isExcludedWorkspacePath(entry.path, options.exclude)) continue
+      if (isExcluded(entry.path)) continue
       result.set(entry.path, entry)
     }
   }

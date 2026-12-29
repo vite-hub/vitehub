@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/mcp",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "description": "The MCP server of a ViteHub app: one tool, prompt, or resource per file in server/mcp/, protected with MCP OAuth.",
   "keywords": [
     "mcp",
@@ -64,8 +64,8 @@
   "scripts": {
     "build": "vp pack",
     "dev": "vp pack --watch",
-    "typecheck": "vp run --cache -t @vite-hub/mcp#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
-    "test": "vp run -t @vite-hub/mcp#build && vp test"
+    "typecheck": "vp run --cache -t @vite-hub/mcp#build && vp run --cache -t @vite-hub/auth#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
+    "test": "vp run -t @vite-hub/mcp#build && vp run --cache -t @vite-hub/auth#build && vp test"
   },
   "dependencies": {
     "@standard-schema/spec": "catalog:runtime",
