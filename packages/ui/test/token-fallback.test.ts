@@ -74,6 +74,7 @@ it("keeps the Nuxt UI tokens first and the system fallback last", () => {
 });
 
 it("doubles the kit or Nuxt UI base step and preserves explicit overrides", () => {
+  expect(read("--vh-radius-step", { "--vh-ui-radius-step": "5px", "--radius": "4px" })).toBe("5px");
   expect(read("--vh-radius-step", { "--radius": "4px", "--ui-radius": "6px" })).toBe("4px");
   expect(read("--vh-radius-step", { "--ui-radius": "4px" })).toBe("4px");
   expect(read("--vh-radius", {})).toBe("calc(var(--vh-radius-step) * 2)");

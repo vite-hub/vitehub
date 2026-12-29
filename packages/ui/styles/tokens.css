@@ -6,7 +6,7 @@
  * The selector covers the elements of the parts: their `data-slot` attributes and `vh-*` classes.
  */
 :where(:root, [data-slot], [class^="vh-"], [class*=" vh-"]) {
-  --vh-radius-step: var(--radius, var(--ui-radius, 0.25rem));
+  --vh-radius-step: var(--vh-ui-radius-step, var(--radius, var(--ui-radius, 0.25rem)));
   --vh-radius: var(--vh-ui-radius, calc(var(--vh-radius-step) * 2));
   --vh-border: var(--vh-ui-border, var(--ui-border, var(--border, color-mix(in oklab, currentColor 14%, transparent))));
   --vh-border-accented: var(--vh-ui-border-accented, var(--ui-border-accented, var(--input, color-mix(in oklab, currentColor 24%, transparent))));

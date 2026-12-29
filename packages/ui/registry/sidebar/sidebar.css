@@ -1,4 +1,13 @@
 @layer components {
+  [data-slot="example-sidebar"],
+  [data-slot="example-app-shell"] {
+    contain: layout;
+    height: 28rem;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: calc(var(--vh-radius) * 1.5);
+  }
+
   /* Sidebar: a 16rem column in `--vh-sidebar` beside the page. It collapses to a 3rem rail of icons or off the canvas. */
   [data-slot="sidebar-wrapper"] {
     --sidebar-width: 16rem;

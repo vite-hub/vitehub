@@ -15,7 +15,7 @@ const groups: AppShellGroup[] = [
 
 export function AppShellExample() {
   return (
-    <div data-slot="example-app-shell" style={{ contain: "layout", height: "28rem", overflow: "hidden", border: "1px solid var(--border)", borderRadius: "calc(var(--vh-radius) * 1.5)" }}>
+    <div data-slot="example-app-shell">
       <AppShell title="My app" heading="Overview" groups={groups} current="#overview">
         <p style={{ margin: 0 }}>The project runs on Cloudflare.</p>
       </AppShell>
