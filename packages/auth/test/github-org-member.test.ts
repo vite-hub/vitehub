@@ -105,6 +105,32 @@ describe("checkGitHubOrgMember() memberships", () => {
     await expect(isGitHubOrgMember("token-mixed-ttl", "vite-hub", { cacheMs: 1_000 })).resolves.toBe(false)
     expect(fetch).toHaveBeenCalledTimes(2)
   })
+
+  it("caps cached memberships at 4,096 entries with O(1) head eviction", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const fetch = stubMembership(active)
+    const prefix = `evict-${Date.now()}`
+
+    for (let i = 0; i < 4096; i++) {
+      await expect(isGitHubOrgMember(`${prefix}-${i}`, "vite-hub", { cacheMs: 60_000 })).resolves.toBe(true)
+    }
+    expect(fetch).toHaveBeenCalledTimes(4096)
+
+    await expect(isGitHubOrgMember(`${prefix}-1`, "vite-hub", { cacheMs: 60_000 })).resolves.toBe(true)
+    expect(fetch).toHaveBeenCalledTimes(4096)
+
+    await expect(isGitHubOrgMember(`${prefix}-4096`, "vite-hub", { cacheMs: 60_000 })).resolves.toBe(true)
+    await expect(isGitHubOrgMember(`${prefix}-4097`, "vite-hub", { cacheMs: 60_000 })).resolves.toBe(true)
+    expect(fetch).toHaveBeenCalledTimes(4098)
+
+    await expect(isGitHubOrgMember(`${prefix}-1`, "vite-hub", { cacheMs: 60_000 })).resolves.toBe(true)
+    await expect(isGitHubOrgMember(`${prefix}-4097`, "vite-hub", { cacheMs: 60_000 })).resolves.toBe(true)
+    expect(fetch).toHaveBeenCalledTimes(4098)
+
+    await expect(isGitHubOrgMember(`${prefix}-0`, "vite-hub", { cacheMs: 60_000 })).resolves.toBe(true)
+    await expect(isGitHubOrgMember(`${prefix}-2`, "vite-hub", { cacheMs: 60_000 })).resolves.toBe(true)
+    expect(fetch).toHaveBeenCalledTimes(4100)
+  })
 })
 
 describe("checkGitHubOrgMember()", () => {

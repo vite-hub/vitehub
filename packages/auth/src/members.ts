@@ -2,7 +2,7 @@ import { defineErrors } from "@vite-hub/runtime"
 import { APIError } from "better-auth/api"
 import { decryptOAuthToken } from "better-auth/oauth2"
 import { adminRoleGrant } from "./admins.ts"
-import { checkGitHubOrgMember } from "./github.ts"
+import { checkGitHubOrgMember, prepareGitHubMembership } from "./github.ts"
 import { authEnvValue } from "./request.ts"
 
 import type { Result, ResultError, ViteHubContext } from "@vite-hub/runtime"
@@ -163,28 +163,55 @@ export function createMembersGate(members: readonly MemberEntry[], admins: reado
     signUp.emails.delete(user.email.toLowerCase())
     await context.internalAdapter.deleteUser(userId)
   }
-  const accounts = [...members.flatMap(entry => entry.kind === "account" ? [entry] : []), ...admins.flatMap(entry => "email" in entry ? [] : [entry])]
-  const adminEmails = admins.flatMap(entry => "email" in entry ? [entry.email] : [])
-  const orgs = members.flatMap(entry => entry.kind === "github-org" ? [entry.org] : [])
+  const accountKey = (providerId: string, accountId: string) => `${providerId.length}:${providerId}:${accountId}`
+  const emailSet = new Set<string>()
+  const domainSet = new Set<string>()
+  const accountSet = new Set<string>()
+  const orgSet = new Set<string>()
+  for (const entry of members) {
+    if (entry.kind === "email") emailSet.add(entry.email.toLowerCase())
+    else if (entry.kind === "domain") domainSet.add(entry.domain.toLowerCase())
+    else if (entry.kind === "account") accountSet.add(accountKey(entry.providerId, entry.accountId))
+    else orgSet.add(entry.org)
+  }
+  for (const entry of admins) {
+    if ("email" in entry) emailSet.add(entry.email.toLowerCase())
+    else accountSet.add(accountKey(entry.providerId, entry.accountId))
+  }
+  const orgs = [...orgSet]
   const adminRole = plugins.some(plugin => plugin.id === "admin") ? adminRoleGrant(plugins, membersVariable).role : undefined
 
   const emailListed = (email: string) => {
     const address = email.toLowerCase()
-    return adminEmails.includes(address) || members.some(entry => (entry.kind === "email" && entry.email === address) || (entry.kind === "domain" && address.endsWith(`@${entry.domain}`)))
+    if (emailSet.has(address)) return true
+    if (!domainSet.size) return false
+    const at = address.lastIndexOf("@")
+    return at >= 0 && domainSet.has(address.slice(at + 1))
   }
-  const accountListed = (account: MemberAccount) => accounts.some(entry => entry.providerId === account.providerId && entry.accountId === account.accountId)
+  const accountListed = (account: MemberAccount) => accountSet.has(accountKey(account.providerId, account.accountId))
 
   /** `true` for an active membership of a listed organization, the GitHub outage error, or `false`. */
   const orgMember = async (context: AuthContext, account: MemberAccount): Promise<boolean | GitHubUnavailable> => {
     if (account.providerId !== "github" || !account.accessToken || !orgs.length) return false
     const token = await decryptOAuthToken(account.accessToken, context)
-    let outage: GitHubUnavailable | undefined
-    for (const org of orgs) {
-      const [error] = await checkGitHubOrgMember(token, org, { cacheMs: orgCacheMs })
-      if (!error) return true
-      if (isGitHubUnavailable(error)) outage = error
+    if (orgs.length === 1) {
+      const [error] = await checkGitHubOrgMember(token, orgs[0]!, { cacheMs: orgCacheMs })
+      return !error ? true : isGitHubUnavailable(error) ? error : false
     }
-    return outage ?? false
+    if (!token) return false
+    const checks = await Promise.all(orgs.map(org => prepareGitHubMembership(token, org, orgCacheMs)))
+    if (!checks.every(check => check !== undefined)) return true
+    return new Promise<boolean | GitHubUnavailable>((resolve, reject) => {
+      let outage: GitHubUnavailable | undefined
+      let remaining = checks.length
+      for (const check of checks) {
+        check().then(([error]) => {
+          if (!error) return resolve(true)
+          if (isGitHubUnavailable(error)) outage = error
+          if (--remaining === 0) resolve(outage ?? false)
+        }, reject)
+      }
+    })
   }
 
   const isAdmin = (user: Record<string, unknown> | null) => {
@@ -222,7 +249,7 @@ export function createMembersGate(members: readonly MemberEntry[], admins: reado
       user: {
         create: {
           before: async (user, endpoint) => {
-            if (!emailListed(user.email) && !adminRole && !accounts.length && !orgs.length) throw notMember()
+            if (!emailListed(user.email) && !adminRole && !accountSet.size && !orgs.length) throw notMember()
             if (endpoint && typeof user.email === "string") signUpOf(endpoint).emails.add(user.email.toLowerCase())
           },
           after: async (user, endpoint) => {
