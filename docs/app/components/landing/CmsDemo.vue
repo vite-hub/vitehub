@@ -240,15 +240,16 @@ function applySuggestion() {
 <template>
   <section id="editor" ref="editor" tabindex="-1" :inert="!mounted" aria-label="Interactive CMS demo" class="demo relative mx-auto scroll-mt-12 overflow-clip rounded-2xl border border-accented bg-default text-sm shadow-lg">
     <div class="grid md:grid-cols-2 lg:grid-cols-[11rem_minmax(0,1fr)_minmax(0,1.08fr)]">
-      <nav aria-label="Pages" data-motion-select class="hidden border-r border-accented bg-muted px-3 py-5 lg:block">
-        <p class="mb-2 flex items-center gap-2 px-1 text-xs font-medium text-default"><Icon name="i-lucide-folder-open" /> Pages</p>
+      <nav aria-label="Pages" data-motion-select class="hidden border-r border-accented bg-muted p-2 lg:block">
+        <p class="flex h-10 items-center px-2 text-xs font-medium text-muted">Pages</p>
         <button
           v-for="(entry, index) in entries" :key="entry.slug" type="button" :aria-pressed="selected === index" :data-state="selected === index ? 'active' : 'inactive'" data-motion-press
-          class="relative isolate flex w-full cursor-pointer items-center gap-2 rounded-md py-2 pr-1 pl-6 text-sm text-default hover:bg-elevated aria-pressed:font-medium aria-pressed:text-highlighted"
+          class="relative isolate flex w-full cursor-pointer items-center gap-2 rounded-md p-2 text-sm text-default hover:bg-elevated aria-pressed:text-highlighted"
           @click="navigate(index)"
         >
-          <span v-if="selected === index" data-motion-indicator class="absolute inset-0 -z-10 rounded-md border-l-2 border-inverted bg-neutral-200 dark:bg-neutral-700" />
-          <Icon name="i-lucide-file-text" class="size-4" /> {{ entry.slug }}.md
+          <span v-if="selected === index" data-motion-indicator class="absolute inset-0 -z-10 rounded-md bg-accented" />
+          <Icon name="i-lucide-file-text" class="size-4 shrink-0 text-muted" />
+          <span class="truncate">{{ entry.slug }}.md</span>
         </button>
       </nav>
 
