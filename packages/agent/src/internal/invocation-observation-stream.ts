@@ -36,6 +36,8 @@ export function createInvocationObservationStream(options: {
     if (typeof rawContent === "string") {
       let content = rawContent
       const precedingText = precedingMessageText.get(key) ?? ""
+      if (!final && content.length < maxPendingCredentialCharacters
+        && /\bauthorization["']?\s*:[\t ]*[\r\n]\s*-(?:[\t ]+[^:\r\n]*)?$/i.test(content)) return
       if (!final && credentialTextMayContinue(content, precedingText)) {
         if (!interveningEvent && content.length < maxPendingCredentialCharacters) return
         const quote = pendingCredentialQuote(content, precedingText)

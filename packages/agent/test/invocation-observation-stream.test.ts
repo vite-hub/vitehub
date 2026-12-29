@@ -61,6 +61,21 @@ describe("Invocation observation stream", () => {
     }
   })
 
+  it("retains YAML sequence keys after empty authorization fields across flushes", () => {
+    for (const key of ["password", '"password"', "'password'"]) {
+      const prefix = `Authorization:\n  - ${key}`
+      for (let split = 1; split <= prefix.length; split++) {
+        const entries: TraceEventLogEntry[] = []
+        const stream = createInvocationObservationStream({ emit: entry => entries.push(entry), maxMessageDeltaCharacters: 128, maxMessageDeltaKeys: 8 })
+        stream.append(delta("answer", prefix.slice(0, split)))
+        stream.flush()
+        stream.append(delta("answer", prefix.slice(split) + ": |\n      sensitive-value"))
+        stream.append(observation("agent.invocation.finish"))
+        expect(contentFor(entries, "answer")).toBe(prefix + ": [REDACTED]")
+      }
+    }
+  })
+
   it("redacts a YAML block when a flush splits its key from the colon after an empty authorization field", () => {
     const entries: TraceEventLogEntry[] = []
     const stream = createInvocationObservationStream({ emit: entry => entries.push(entry), maxMessageDeltaCharacters: 128, maxMessageDeltaKeys: 8 })
