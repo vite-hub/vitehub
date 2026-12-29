@@ -12,6 +12,43 @@ icon: i-lucide-monitor
   :landing-demo{name="browser"}
 ::
 
+## How it works
+
+::how-it-works
+### [Write the browser task](/docs/browser/get-started#define-a-browser-operation)
+
+A real browser opens the page and runs its scripts before you get the HTML.
+
+```ts [server/browsers/page-html.ts] {3} fragment
+export default defineBrowser({
+  run: async (input: { url: string }, { browser }) => {
+    const [error, html] = await browser.content(input.url)
+    if (error) throw error
+    return html
+  },
+})
+```
+
+```html
+<!doctype html>…<h1>Example Domain</h1>…
+```
+
+### [Run it by name](/docs/browser/get-started#run-it-by-name)
+
+The file name is the task name. A host without a browser returns an error.
+
+```ts [server/api/page-html.post.ts] {1-2} fragment
+const [error, html] = await useBrowser('page-html').run(input)
+if (error) return toResponse(error)
+return html
+```
+
+| Build | `POST /api/page-html` |
+| --- | --- |
+| Cloudflare | `200` and the HTML |
+| Node with `browser: false` | `503` `BROWSER_UNAVAILABLE` |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,14 +63,6 @@ icon: i-lucide-monitor
 ::
 
 [Compare Browser hosts](/docs/browser/hosts).
-
-## What you get
-
-- [Multi-step sessions](/docs/browser/server-api#keep-a-page-session-open): define tasks in `server/browsers/` and drive pages with `browser.open()`.
-- [One-shot actions](/docs/browser/server-api#browser-actions): call `useBrowser()` for HTML, Markdown, links, screenshots, and PDFs without a file.
-- [Public network policy](/docs/browser/limits-and-errors#network-policy): restrict where managed pages opened with `browser.open()` can connect.
-- [Live handoff](/docs/browser/server-api#live-handoff): hand a live browser session to a user with short-lived refs.
-- [Agent Capability](/docs/browser/agent-capability): let a Provider Agent browse and capture screenshots. Driver permissions determine whether approval is required.
 
 ## Limits
 

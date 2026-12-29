@@ -4,7 +4,7 @@ const spec: CodeResultSpec = {
   "key": "choices",
   "type": "code-result",
   "label": "your route",
-  "summary": "The text \"nord parts except vak supply\" resolves to one included and one excluded supplier, and onSelect writes it to the filters. Empty text returns DECISIONS_R0003.",
+  "summary": "The text \"nord parts except vak supply\" resolves to one included and one excluded supplier, and onSelect writes it to the filters. Empty text returns an error, and nothing is asked.",
   "files": [
     {
       "path": "server/api/choices.post.ts",
@@ -41,7 +41,7 @@ const spec: CodeResultSpec = {
       "req": "\"nord parts except vak supply\"",
       "status": "200",
       "tone": "ok",
-      "body": "supplier · include: Nord Parts · exclude: Vak Supply"
+      "body": "supplier · include: nord · exclude: vak"
     },
     {
       "id": "state",
@@ -54,7 +54,7 @@ const spec: CodeResultSpec = {
       "req": "\"\"",
       "status": "422",
       "tone": "err",
-      "body": "DECISIONS_R0003 · nothing was asked",
+      "body": "The text is empty. Nothing was asked.",
       "note": "The text is empty or longer than limits.text."
     }
   ],

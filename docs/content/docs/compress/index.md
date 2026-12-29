@@ -12,6 +12,38 @@ icon: i-lucide-package-minus
   :landing-demo{name="compress"}
 ::
 
+## How it works
+
+::how-it-works
+### [Keep your route as is](/docs/compress/server-api#what-gets-compressed)
+
+On Node, ViteHub compresses the answer when the browser accepts it.
+
+```ts [server/api/report.get.ts] {2} fragment
+export default defineEventHandler(() => {
+  return Array.from({ length: 200 }, (_, id) => ({ id }))
+})
+```
+
+| `Accept-Encoding` | `Content-Encoding` | Body |
+| --- | --- | --- |
+| None | None | 2,091 bytes |
+| `br` | `br` | 205 bytes |
+
+### [Skip an unchanged body](/docs/compress/server-api#etag-and-304)
+
+Each answer has an ETag. The browser sends it back the next time.
+
+```bash [terminal] {1} fragment
+curl -sD - -o /dev/null -H "Accept-Encoding: br" -H 'If-None-Match: W/"<the ETag>"' http://localhost:3000/api/report
+```
+
+| Report | Answer | Body |
+| --- | --- | --- |
+| Same as before | `304` | None |
+| Changed | `200` and a new ETag | Sent again |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -27,13 +59,6 @@ icon: i-lucide-package-minus
 ::
 
 On Node, ViteHub compresses in your server. On Cloudflare, Vercel, Netlify, and Deno, the host compresses by default. Read [Compress hosts](/docs/compress/hosts) for each mode.
-
-## What you get
-
-- [Configure Compress](/docs/compress/configure) with `compress: true` or an options object.
-- [Weak ETags](/docs/compress/server-api#etag-and-304) let matching requests skip the body on responses up to 1 MiB.
-- [Inspect a decision](/docs/compress/server-api#inspect-a-decision) with `respondWithDecision()` to see the encoding or why ViteHub skipped compression.
-- [Diagnostics](/docs/compress/diagnostics) explain how to fix invalid options.
 
 ## Limits
 

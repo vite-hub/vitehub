@@ -12,6 +12,42 @@ icon: i-lucide-git-pull-request
   :landing-demo{name="forge"}
 ::
 
+## How it works
+
+::how-it-works
+### [Set the App](/docs/forge/configure#set-the-env)
+
+ViteHub gets a token for each repository and renews it.
+
+```sh [.env] {1-2} fragment
+VITEHUB_GITHUB_APP_ID=123456
+VITEHUB_GITHUB_PRIVATE_KEY_PATH=./github-app.pem
+```
+
+| Env | First call |
+| --- | --- |
+| App ID and key | Installation token, valid for 1 hour |
+| App ID only | `FORGE_MISSING_ENV` |
+
+### [Open an issue](/docs/forge/server-api#call-the-api-as-the-app)
+
+The author is the bot of your App, such as `acme-bot[bot]`.
+
+```ts [server/api/issues.post.ts] {1} fragment
+const [error, github] = await useForge().provider({ repository: 'acme/web' })
+if (error) throw new HTTPError({ status: 502, message: error.why })
+const { data } = await github.request<{ html_url: string }>('POST', '/repos/acme/web/issues', {
+  body: { title: 'Nightly build failed' },
+})
+return { url: data.html_url }
+```
+
+| App on `acme/web` | Answer |
+| --- | --- |
+| Installed | `200` `{ "url": "https://github.com/acme/web/issues/41" }` |
+| Not installed | `502`, from `FORGE_APP_NOT_INSTALLED` |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -29,13 +65,6 @@ icon: i-lucide-git-pull-request
 | Vercel (Node.js) | Store the PEM in `VITEHUB_GITHUB_PRIVATE_KEY`. |
 
 [Production setup](/docs/forge/get-started#in-production).
-
-## What you get
-
-- [GitHub App token minting](/docs/forge/get-started): sign App JWTs, find repository installations, and cache installation tokens.
-- [Typed clients](/docs/forge/server-api#use-gitlab-forgejo-or-gitea) for all four code hosts. GitHub includes `graphql()`.
-- [Shared credentials](/docs/forge/configure#who-reads-the-same-names) across routes, Channels, and Agent tools. Gitea works in server code.
-- [Errors](/docs/forge/limits-and-errors): `token()`, `provider()`, and `app()` return `[error, data]`. Invalid or missing credentials throw.
 
 ## Limits
 

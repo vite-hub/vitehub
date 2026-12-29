@@ -12,6 +12,44 @@ icon: i-lucide-files
   :landing-demo{name="blob"}
 ::
 
+## How it works
+
+::how-it-works
+### [Save the upload](/docs/blob/server-api#upload-files)
+
+The random suffix keeps two files with the same name apart.
+
+```ts [server/api/avatars.post.ts] {5} fragment
+const [error, files] = await blob.handleUpload(
+  event,
+  {
+    formKey: 'files',
+    put: { prefix: 'avatars', addRandomSuffix: true },
+  },
+)
+```
+
+| Uploaded file | Stored pathname |
+| --- | --- |
+| `ada.png` | `avatars/ada-3f9c1a7e.png` |
+| `ada.png`, again | `avatars/ada-b04d52c8.png` |
+
+### [Refuse the wrong file](/docs/blob/server-api#ensureblobblob-options)
+
+ViteHub checks the size and type first. It does not store a refused file.
+
+```ts [server/api/avatars.post.ts] {2} fragment
+formKey: 'files',
+ensure: { maxSize: '8MB', types: ['image'] },
+put: { prefix: 'avatars', addRandomSuffix: true },
+```
+
+| Upload | Answer |
+| --- | --- |
+| `notes.pdf` | `400` `File type is invalid, must be: image` |
+| A 12 MB photo | `400` `File size must be less than 8MB` |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,14 +64,6 @@ icon: i-lucide-files
 ::
 
 [Compare Blob hosts](/docs/blob/hosts).
-
-## What you get
-
-- [Validated uploads](/docs/blob/server-api#upload-files): check sizes and MIME types with `blob.handleUpload()` after authorizing the request.
-- [Direct uploads](/docs/blob/server-api#direct-uploads): send large files straight to the provider. Set `direct: true` on the route and client, and use a store that can sign uploads.
-- [Signed links](/docs/blob/signed-requests): issue expiring URLs with `blob.sign()` on `fs`, R2, and S3-compatible stores.
-- [Errors as values](/docs/blob/limits-and-errors#handle-blob-errors): `Result` methods return `[error, value]` with typed error codes. `blob.serve()` returns a `Response`. Request validation can still throw.
-- [Agent Capability](/docs/blob/agent-capability): let an Agent read and write objects in the same store.
 
 ## Limits
 

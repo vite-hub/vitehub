@@ -12,6 +12,61 @@ icon: i-lucide-radio
   :landing-demo{name="realtime"}
 ::
 
+## How it works
+
+::how-it-works
+### [Join a document](/docs/realtime/get-started#connect-a-tiptap-editor)
+
+Every browser that opens `welcome.md` joins the same room.
+
+```ts [src/App.vue] {1} fragment
+const realtime = useRealtimeTiptap('docs', 'welcome.md')
+const { people, history } = realtime
+const editor = useEditor({
+  extensions: realtime.extensions.value,
+})
+```
+
+| Ben | Ada sees |
+| --- | --- |
+| Opens the page | `Ben` in `people` |
+| Types `Ask in #help.` | The line in the editor, at once |
+
+### [Save to a Workspace](/docs/realtime/configure#control-saves)
+
+The room saves the Markdown file. The browser sends no save request.
+
+```ts [server/realtime/docs.ts] {3} fragment
+export default defineRealtime({
+  authorize: true,
+  document: { workspace: 'docs' },
+})
+```
+
+| When | `welcome.md` in `docs` |
+| --- | --- |
+| Typing stops | Saves after 2 seconds |
+| Typing goes on | Saves every 10 seconds |
+| The last tab closes | Saves at once |
+| A save fails | Keeps the edits and tries again |
+
+### [Check who joins](/docs/realtime/server-api#identity-and-authorization)
+
+The server sets the name from the session, so nobody can fake one.
+
+```ts [server/realtime/docs.ts] {2} fragment
+export default defineRealtime({
+  authorize: true,
+  document: { workspace: 'docs' },
+})
+```
+
+| Who connects | Result |
+| --- | --- |
+| Ada, signed in | Reads and edits |
+| A guest, not signed in | `401` |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,14 +81,6 @@ icon: i-lucide-radio
 ::
 
 [Compare Realtime host capabilities](/docs/realtime/hosts).
-
-## What you get
-
-- [TipTap and live carets](/docs/realtime/get-started#connect-a-tiptap-editor): `useRealtimeTiptap()` syncs Yjs edits and shows named cursors for each connected person.
-- [Automatic Workspace saves](/docs/realtime/configure#control-saves): rooms save to Workspace 2 seconds after typing stops, or after 10 seconds of edits.
-- [Explicit room access](/docs/realtime/server-api#identity-and-authorization): set `authorize: true`, `authorize()`, or `access: 'public'`. Missing rules throw at load.
-- [Presence and browser requests](/docs/realtime/presence): run presence-only rooms with `document: false` and send server requests to a browser.
-- [Durable checkpoints](/docs/realtime/server-api#workspace-documents-and-history): save named versions with `history.checkpoint()`, returning `[error, checkpoint]`.
 
 ## Limits
 

@@ -12,6 +12,48 @@ icon: i-lucide-workflow
   :landing-demo{name="workflow"}
 ::
 
+## How it works
+
+::how-it-works
+### [Start a run](/docs/workflow/server-api#start-a-run)
+
+The route replies at once. The run continues without it.
+
+```ts [server/api/onboard.post.ts] {1} fragment
+const [error, run] = await useWorkflow('onboard-user').start(body)
+if (error) throw error
+return run
+```
+
+| When | Status | Result |
+| --- | --- | --- |
+| At the reply | `queued` | None yet |
+| Later | `completed` | `{ "userId": "user:ada@example.com", "welcomeSent": true }` |
+
+### [Save each step](/docs/workflow/steps#set-retries)
+
+A saved step does not run again. Only the failed step does.
+
+```ts [server/workflows/onboard-user.ts] {6} fragment
+export default defineWorkflow<{ email: string }>({
+  async run(event, step) {
+    const user = await step.do('create-user', async () => {
+      return { id: `user:${event.payload.email}`, email: event.payload.email }
+    })
+    return await step.do('send-welcome', async () => {
+      return { userId: user.id, welcomeSent: true }
+    })
+  },
+})
+```
+
+| Step | Attempt | Result |
+| --- | --- | --- |
+| `create-user` | 1 | Saved |
+| `send-welcome` | 1 | Failed, runs again after 10 seconds |
+| `send-welcome` | 2 | Saved |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,13 +68,6 @@ icon: i-lucide-workflow
 ::
 
 [Compare Workflow hosts](/docs/workflow/hosts).
-
-## What you get
-
-- [Saved steps](/docs/workflow/steps): `step.do()` stores each JSON result and retries failed steps with per-step limits and timeouts.
-- [Sleeps and events](/docs/workflow/sleep-and-events): sleep for days or wait for `sendEvent()`. Timed-out waits return `null`.
-- [Errors as values](/docs/workflow/server-api): methods such as `start()` return `[error, data]`; `defer()` returns nothing and logs failures. Payload validation requires a Workflow schema.
-- [Host capabilities](/docs/workflow/hosts#capabilities): Cloudflare Workflows, Vercel Workflow DevKit, and OpenWorkflow share one API and expose `capabilities`.
 
 ## Limits
 

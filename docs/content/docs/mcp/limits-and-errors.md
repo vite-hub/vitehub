@@ -16,7 +16,7 @@ The server is ViteHub's own MCP server. It uses no MCP SDK. The [ViteHub MCP](/d
 - It answers `server/discover` or `initialize` and `ping`, and `tools/list` and `tools/call`. With prompts, it also answers `prompts/list` and `prompts/get`. With resources, it also answers `resources/list`, `resources/templates/list`, and `resources/read`. Other methods get JSON-RPC `-32601`.
 - It keeps no session state between requests. `initialize` gives a signed `Mcp-Session-Id` only to a client that declares form elicitation. The client must use that session on the same endpoint and as the same caller for the tool call, its answers, and its cancellation. There is no `GET` event stream: a request that is not `POST` gets `405`.
 - Elicitation host support depends on the protocol revision and `VITEHUB_SECRET`. See [MCP server hosts](/docs/mcp/hosts).
-- It has no resource subscriptions, no list change notifications, and no pagination. A list returns all its entries.
+- It has no resource subscriptions and no list change notifications. On MCP `2026-07-28`, `tools/list` returns up to 100 tools and a `nextCursor` for the next ones.
 - An unknown resource URI, or a resource handler that returns `undefined`, gets JSON-RPC `-32002`, or `-32602` on `2026-07-28`. Invalid prompt arguments get `-32602`.
 
 ## Errors
