@@ -23,7 +23,7 @@ Management routes return `{ error: { code, message, fix, docs } }`. `message` sa
 
 ### CONNECTIONS_APPROVAL_REQUIRED
 
-The action needs approval.
+The action needs approval. `isConnectionError(error, ['CONNECTIONS_APPROVAL_REQUIRED'])` narrows the error, and `error.data?.approval` is the id to pass to `approve()` or `deny()`.
 
 ### CONNECTIONS_AUTHORIZATION_EXPIRED
 
