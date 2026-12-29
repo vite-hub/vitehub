@@ -47,6 +47,30 @@ describe("line wrapping", () => {
     expect(onToggleWrap).toHaveBeenCalledTimes(3);
   });
 
+  it("skips duplicate setDoc echoes while still applying external programmatic updates", () => {
+    const parent = document.createElement("div");
+    document.body.append(parent);
+    const editor = createCodeEditor({ doc: "const a = 1", onChange: () => {}, onCursor: () => {}, onToggleWrap: () => {}, parent, path: "a.ts", readonly: false, wrap: false });
+    onTestFinished(() => {
+      editor.destroy();
+      parent.remove();
+    });
+    const content = parent.querySelector(".cm-content")!;
+    expect(content.textContent).toBe("const a = 1");
+
+    editor.setDoc("const a = 1", "a.ts");
+    expect(content.textContent).toBe("const a = 1");
+
+    editor.setDoc("const a = 2", "a.ts");
+    expect(content.textContent).toBe("const a = 2");
+
+    editor.setDoc("const b = 3", "b.ts");
+    expect(content.textContent).toBe("const b = 3");
+
+    editor.setDoc("const b = 4", "b.ts");
+    expect(content.textContent).toBe("const b = 4");
+  });
+
   it("toggles WorkspaceEditor with Alt+Z and follows v-model:wrap", async () => {
     const wrapper = mountTest(WorkspaceEditor, {
       attachTo: document.body,

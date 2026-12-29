@@ -4,9 +4,11 @@ import { onEachFrame } from "./spring.ts";
 
 const gap = 14;
 const reach = 110;
+const reachSq = reach * reach;
 const lean = 3;
 const powerRate = 0.15;
 const dotRate = 0.2;
+const tau = Math.PI * 2;
 
 export interface DropFieldOptions {
   /** The files that were dropped on the field. */
@@ -55,6 +57,11 @@ export function createDropField(field: HTMLElement, options: DropFieldOptions = 
   const context = canvas.getContext("2d");
 
   let dots: Dot[] = [];
+  const activeDots: Dot[] = [];
+  let width = 0;
+  let height = 0;
+  let fillStyle = "";
+  let fillDirty = true;
   let pointer = { x: -999, y: -999 };
   let over = false;
   let depth = 0;
@@ -63,41 +70,107 @@ export function createDropField(field: HTMLElement, options: DropFieldOptions = 
   const still = () => prefersReducedMotion() || isMotionOff(surface);
 
   function build(): void {
+    width = surface.clientWidth;
+    height = surface.clientHeight;
+    fillDirty = true;
     dots = [];
-    for (let y = gap / 2 + 3; y < surface.clientHeight; y += gap) {
-      for (let x = gap / 2 + 3; x < surface.clientWidth; x += gap) dots.push({ x, y, pull: 0 });
+    for (let y = gap / 2 + 3; y < height; y += gap) {
+      for (let x = gap / 2 + 3; x < width; x += gap) dots.push({ x, y, pull: 0 });
     }
   }
 
   function draw(seconds: number): boolean {
     if (!context) return false;
     const ratio = devicePixelRatio || 1;
-    const width = surface.clientWidth;
-    const height = surface.clientHeight;
-    if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
-      canvas.width = Math.round(width * ratio);
-      canvas.height = Math.round(height * ratio);
+    const targetW = Math.round(width * ratio);
+    const targetH = Math.round(height * ratio);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
     }
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, width, height);
-    const style = getComputedStyle(surface);
-    context.fillStyle = style.getPropertyValue("--vh-drop-dot").trim() || style.color;
+    if (fillDirty) {
+      const style = getComputedStyle(surface);
+      fillStyle = style.getPropertyValue("--vh-drop-dot").trim() || style.color;
+      fillDirty = false;
+    }
+    context.fillStyle = fillStyle;
     const target = over ? 1 : 0;
     const quiet = still();
     power += (target - power) * rate(powerRate, seconds);
+    const dotStep = rate(dotRate, seconds);
+    const px = pointer.x;
+    const py = pointer.y;
     let moving = false;
-    for (const dot of dots) {
-      const distance = Math.hypot(dot.x - pointer.x, dot.y - pointer.y);
-      const want = quiet ? 0 : power * Math.max(0, 1 - distance / reach) ** 2;
-      dot.pull += (want - dot.pull) * rate(dotRate, seconds);
+    let hasResting = false;
+    activeDots.length = 0;
+    for (let i = 0; i < dots.length; i++) {
+      const dot = dots[i]!;
+      const dx = px - dot.x;
+      const dy = py - dot.y;
+      const distSq = dx * dx + dy * dy;
+      let want = 0;
+      if (!quiet && distSq < reachSq) {
+        const t = 1 - Math.sqrt(distSq) / reach;
+        want = power * t * t;
+      }
+      if (want === 0 && dot.pull === 0) {
+        if (!hasResting) {
+          context.globalAlpha = 0.16;
+          context.beginPath();
+          hasResting = true;
+        }
+        context.moveTo(dot.x + 0.9, dot.y);
+        context.arc(dot.x, dot.y, 0.9, 0, tau);
+        continue;
+      }
+      dot.pull += (want - dot.pull) * dotStep;
+      if (dot.pull < 0.001 && want === 0) {
+        dot.pull = 0;
+        if (!hasResting) {
+          context.globalAlpha = 0.16;
+          context.beginPath();
+          hasResting = true;
+        }
+        context.moveTo(dot.x + 0.9, dot.y);
+        context.arc(dot.x, dot.y, 0.9, 0, tau);
+        continue;
+      }
       if (Math.abs(want - dot.pull) > 0.002) moving = true;
+      if (dot.pull < 0.001) {
+        if (!hasResting) {
+          context.globalAlpha = 0.16;
+          context.beginPath();
+          hasResting = true;
+        }
+        context.moveTo(dot.x + 0.9, dot.y);
+        context.arc(dot.x, dot.y, 0.9, 0, tau);
+      }
+      else activeDots.push(dot);
+    }
+    if (hasResting) context.fill();
+    for (let i = 0; i < activeDots.length; i++) {
+      const dot = activeDots[i]!;
       const shift = quiet ? 0 : dot.pull * lean;
-      const angle = Math.atan2(pointer.y - dot.y, pointer.x - dot.x);
+      let ox = 0;
+      let oy = 0;
+      if (shift !== 0) {
+        const dx = px - dot.x;
+        const dy = py - dot.y;
+        const distSq = dx * dx + dy * dy;
+        if (distSq > 0) {
+          const inv = shift / Math.sqrt(distSq);
+          ox = dx * inv;
+          oy = dy * inv;
+        }
+      }
       context.globalAlpha = 0.16 + dot.pull * 0.7;
       context.beginPath();
-      context.arc(dot.x + Math.cos(angle) * shift, dot.y + Math.sin(angle) * shift, 0.9 + dot.pull * 1.9, 0, Math.PI * 2);
+      context.arc(dot.x + ox, dot.y + oy, 0.9 + dot.pull * 1.9, 0, tau);
       context.fill();
     }
+    activeDots.length = 0;
     context.globalAlpha = 1;
     return moving || Math.abs(power - target) > 0.01;
   }
@@ -114,6 +187,7 @@ export function createDropField(field: HTMLElement, options: DropFieldOptions = 
   function setOver(next: boolean): void {
     if (next === over) return;
     over = next;
+    fillDirty = true;
     if (next) field.dataset.over = "";
     else delete field.dataset.over;
     kick();
@@ -128,6 +202,7 @@ export function createDropField(field: HTMLElement, options: DropFieldOptions = 
     if (!accepts(event)) return;
     event.preventDefault();
     depth++;
+    fillDirty = true;
     locate(event);
     setOver(true);
   };

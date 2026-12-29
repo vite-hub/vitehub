@@ -1,7 +1,7 @@
 import type { MotionEffect } from "../registry.ts";
 import { writeMotionStyle } from "../registry.ts";
 import { prefersReducedMotion } from "../reduced-motion.ts";
-import { createSpring, getMotionSlowFactor } from "../spring.ts";
+import { createSpring, flushAfterFrame, getMotionSlowFactor } from "../spring.ts";
 import type { Spring } from "../spring.ts";
 
 const travel = { stiffness: 300, damping: 24 };
@@ -23,6 +23,7 @@ interface Knob {
   knob: HTMLElement;
   rest: [Rest | undefined, Rest | undefined];
   now: { on: boolean; translate: [string, string]; width: number; height: number };
+  trackWidth: number;
   position: Spring;
   velocity: number;
   size: Spring;
@@ -42,17 +43,19 @@ function isOn(value: string | null): boolean {
   return value === "true";
 }
 
-function measure(element: HTMLElement, knob: HTMLElement): { rest: Rest; translate: [string, string]; width: number; height: number } {
+function measure(element: HTMLElement, knob: HTMLElement): { rest: Rest; translate: [string, string]; width: number; height: number; trackWidth: number } {
   writeMotionStyle(knob, { translate: null, scale: null });
   const track = element.getBoundingClientRect();
   const box = knob.getBoundingClientRect();
   const [x = "0px", y = "0px"] = getComputedStyle(knob).translate.split(" ");
-  const zoom = element.offsetWidth ? track.width / element.offsetWidth : 1;
+  const trackWidth = element.offsetWidth;
+  const zoom = trackWidth ? track.width / trackWidth : 1;
   return {
     rest: { center: (box.left + box.width / 2 - track.left) / zoom, width: box.width / zoom, height: box.height / zoom },
     translate: x === "none" ? ["0px", "0px"] : [x, y],
     width: knob.offsetWidth,
     height: knob.offsetHeight,
+    trackWidth,
   };
 }
 
@@ -69,7 +72,7 @@ function draw(element: HTMLElement, state: Knob): void {
     writeMotionStyle(knob, { translate: null, scale: null });
     return;
   }
-  const trackWidth = element.offsetWidth;
+  const trackWidth = state.trackWidth || element.offsetWidth;
   const off = restOf(state, false, trackWidth);
   const on = restOf(state, true, trackWidth);
   const p = state.position.value;
@@ -106,18 +109,20 @@ function knobOf(element: HTMLElement, wasOn: boolean): Knob | undefined {
   if (!knob || transitionsKnob(knob)) return;
   const value = wasOn ? 1 : 0;
   const redraw = () => draw(element, state);
+  const schedule = () => flushAfterFrame(redraw);
   const state: Knob = {
     knob,
     rest: [undefined, undefined],
     now: { on: wasOn, translate: ["0px", "0px"], width: 1, height: 1 },
-    position: createSpring(value, (position, velocity) => {
+    trackWidth: 0,
+    position: createSpring(value, (_position, velocity) => {
       state.velocity = velocity;
-      redraw();
+      schedule();
     }, travel),
     velocity: 0,
-    size: createSpring(value, redraw, size),
-    press: createSpring(0, redraw, pressSpring),
-    wobble: createSpring(0, redraw, wobble),
+    size: createSpring(value, schedule, size),
+    press: createSpring(0, schedule, pressSpring),
+    wobble: createSpring(0, schedule, wobble),
     wobbleTimer: undefined,
   };
   knobs.set(element, state);
@@ -125,9 +130,10 @@ function knobOf(element: HTMLElement, wasOn: boolean): Knob | undefined {
 }
 
 function remeasure(element: HTMLElement, state: Knob, on: boolean): void {
-  const { rest, translate, width, height } = measure(element, state.knob);
+  const { rest, translate, width, height, trackWidth } = measure(element, state.knob);
   state.rest[on ? 1 : 0] = rest;
   state.now = { on, translate, width, height };
+  state.trackWidth = trackWidth;
 }
 
 function disabled(element: HTMLElement): boolean {

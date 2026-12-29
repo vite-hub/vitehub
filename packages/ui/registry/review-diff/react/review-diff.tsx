@@ -2,7 +2,7 @@
 import "../../core/vitehub.css";
 import "../review-diff.css";
 import { ChevronRight } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { memo, useCallback, useId, useMemo, useRef, useState } from "react";
 import type { HTMLAttributes } from "react";
 import type { DiffLineAnnotation, FileDiffOptions, SelectedLineRange } from "@vite-hub/ui/diffs/core";
 import { PatchDiff } from "../../code-view/react/index.ts";
@@ -18,17 +18,22 @@ type ItemProps = Pick<ReviewDiffProps, "annotation" | "chevron" | "file-header">
   annotations?: DiffLineAnnotation<unknown>[];
   collapseAbove: number;
   noPatchLabel: string;
-  onSelect: (range: SelectedLineRange) => void;
+  onSelect: (path: string, range: SelectedLineRange) => void;
   part: ReviewDiffPart;
   selectedLines?: SelectedLineRange | null;
 };
 
-function ReviewDiffItem({ part, annotations, selectedLines, collapseAbove, noPatchLabel, onSelect, "file-header": fileHeader, annotation, chevron }: ItemProps) {
+const ReviewDiffItem = memo(function ReviewDiffItem({ part, annotations, selectedLines, collapseAbove, noPatchLabel, onSelect, "file-header": fileHeader, annotation, chevron }: ItemProps) {
   const bodyId = useId();
   const [open, setOpen] = useState(part.additions + part.deletions <= collapseAbove);
   const shownAnnotations = useMemo(() => (annotations ?? []).filter((item) => hasLine(part, item.side, item.lineNumber)), [annotations, part]);
   const shownSelection = selectedLines && !hasLine(part, selectedLines.side, selectedLines.start) ? null : selectedLines;
-  const options: FileDiffOptions<unknown, unknown> = selectedLines === undefined ? { disableFileHeader: true } : { disableFileHeader: true, enableGutterUtility: true, onGutterUtilityClick: onSelect };
+  const selectable = selectedLines !== undefined;
+  const handleSelect = useCallback((range: SelectedLineRange) => onSelect(part.file.path, range), [onSelect, part.file.path]);
+  const options = useMemo<FileDiffOptions<unknown, unknown>>(
+    () => selectable ? { disableFileHeader: true, enableGutterUtility: true, onGutterUtilityClick: handleSelect } : { disableFileHeader: true },
+    [selectable, handleSelect],
+  );
   const { file } = part;
   const header = (
     <>
@@ -67,17 +72,19 @@ function ReviewDiffItem({ part, annotations, selectedLines, collapseAbove, noPat
       )}
     </div>
   );
-}
+});
 
 export function ReviewDiff({ files, groups, annotations, selectedLines, defaultSelectedLines, collapseAbove = 400, otherLabel = "Other changes", noPatchLabel = "No diff to show for this file.", onSelectedLinesChange, "group-header": groupHeader, "file-header": fileHeader, annotation, chevron, ...rest }: ReviewDiffProps) {
   const sections = useMemo(() => planReviewDiff(files, groups, otherLabel), [files, groups, otherLabel]);
   const [ownLines, setOwnLines] = useState(defaultSelectedLines);
   const lines = selectedLines ?? ownLines;
-  const select = (path: string, range: SelectedLineRange) => {
-    const next = { ...lines, [path]: range };
+  const latest = useRef({ lines, onSelectedLinesChange });
+  latest.current = { lines, onSelectedLinesChange };
+  const select = useCallback((path: string, range: SelectedLineRange) => {
+    const next = { ...latest.current.lines, [path]: range };
     setOwnLines(next);
-    onSelectedLinesChange?.(next);
-  };
+    latest.current.onSelectedLinesChange?.(next);
+  }, []);
   return (
     <div {...rest} data-slot="review-diff">
       {sections.map((section, index) => {
@@ -89,7 +96,7 @@ export function ReviewDiff({ files, groups, annotations, selectedLines, defaultS
             selectedLines={lines && (lines[part.file.path] ?? null)}
             collapseAbove={collapseAbove}
             noPatchLabel={noPatchLabel}
-            onSelect={(range) => select(part.file.path, range)}
+            onSelect={select}
             file-header={fileHeader}
             annotation={annotation}
             chevron={chevron}

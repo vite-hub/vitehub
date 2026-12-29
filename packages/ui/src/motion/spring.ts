@@ -65,11 +65,37 @@ function toleranceFor(state: SpringState): number {
 
 const live = new Map<SpringState, number>();
 const steps = new Set<FrameStep>();
+const flushes = new Set<() => void>();
+let inFrame = false;
 let revision = 0;
 let watchingReducedMotion = false;
 let frameId = 0;
 let lastTime = 0;
 let slowFactor = 1;
+
+function drainFlushes(): void {
+  if (!flushes.size) return;
+  const pending = Array.from(flushes);
+  flushes.clear();
+  for (const run of pending) run();
+}
+
+/**
+ * Runs `fn` once after all springs advance in the current frame. Outside a frame (such as during `spring.set()`),
+ * runs `fn` immediately.
+ */
+export function flushAfterFrame(fn: () => void): void {
+  if (inFrame) {
+    flushes.add(fn);
+    return;
+  }
+  fn();
+}
+
+/** Removes a pending post-spring flush callback scheduled for the current frame. */
+export function cancelFrameFlush(fn: () => void): void {
+  flushes.delete(fn);
+}
 
 /**
  * Makes every spring run `factor` times slower, such as 4 to record at ¼×. 1 is real time. It also slows tweens.
@@ -101,30 +127,38 @@ function runFrame(time: number): void {
   lastTime = time;
   const batch = Array.from(live);
   const frameSteps = Array.from(steps);
-  for (const [spring, queued] of batch) {
-    if (live.get(spring) !== queued) continue;
-    if (spring.tween) {
-      const tween = spring.tween;
-      tween.elapsed += step;
-      const progress = Math.min(1, tween.elapsed / tween.duration);
-      const eased = 1 - (1 - progress) ** 3;
-      const next = tween.from + (spring.target - tween.from) * eased;
-      spring.velocity = (next - spring.value) / (step || 1);
-      spring.value = next;
-      if (progress >= 1) settle(spring);
-    }
-    else {
-      const { stiffness, damping } = spring.preset;
-      const part = step / 6;
-      for (let index = 0; index < 6; index++) {
-        const force = -stiffness * (spring.value - spring.target) - damping * spring.velocity;
-        spring.velocity += force * part;
-        spring.value += spring.velocity * part;
+  inFrame = true;
+  try {
+    for (const [spring, queued] of batch) {
+      if (live.get(spring) !== queued) continue;
+      if (spring.tween) {
+        const tween = spring.tween;
+        tween.elapsed += step;
+        const progress = Math.min(1, tween.elapsed / tween.duration);
+        const eased = 1 - (1 - progress) ** 3;
+        const next = tween.from + (spring.target - tween.from) * eased;
+        spring.velocity = (next - spring.value) / (step || 1);
+        spring.value = next;
+        if (progress >= 1) settle(spring);
       }
-      const error = spring.value - spring.target;
-      if (error * error + (spring.velocity * spring.velocity) / stiffness <= spring.tolerance * spring.tolerance) settle(spring);
+      else {
+        const { stiffness, damping } = spring.preset;
+        const part = step / 6;
+        for (let index = 0; index < 6; index++) {
+          const force = -stiffness * (spring.value - spring.target) - damping * spring.velocity;
+          spring.velocity += force * part;
+          spring.value += spring.velocity * part;
+        }
+        const error = spring.value - spring.target;
+        if (error * error + (spring.velocity * spring.velocity) / stiffness <= spring.tolerance * spring.tolerance) settle(spring);
+      }
+      spring.frame(spring.value, spring.velocity);
     }
-    spring.frame(spring.value, spring.velocity);
+    drainFlushes();
+  }
+  finally {
+    inFrame = false;
+    flushes.clear();
   }
   for (const run of frameSteps) {
     if (steps.has(run) && run(step) === false) steps.delete(run);
@@ -155,11 +189,19 @@ export function onEachFrame(step: FrameStep): () => void {
 
 function settleMovement(reduced: boolean): void {
   if (!reduced) return;
-  const batch = Array.from(live);
-  for (const [spring, queued] of batch) {
-    if (live.get(spring) !== queued || spring.tween) continue;
-    settle(spring);
-    spring.frame(spring.value, 0);
+  inFrame = true;
+  try {
+    const batch = Array.from(live);
+    for (const [spring, queued] of batch) {
+      if (live.get(spring) !== queued || spring.tween) continue;
+      settle(spring);
+      spring.frame(spring.value, 0);
+    }
+    drainFlushes();
+  }
+  finally {
+    inFrame = false;
+    flushes.clear();
   }
 }
 

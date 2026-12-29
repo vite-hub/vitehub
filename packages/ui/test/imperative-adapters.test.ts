@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { nextTick, reactive, toRaw } from "vue";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { mountTest } from "./support/dom.ts";
 
 interface TreeModelStub {
@@ -78,15 +78,19 @@ vi.mock("@pierre/trees", () => ({
 vi.mock("@pierre/diffs", async (importOriginal) => ({
   areOptionsEqual: (await importOriginal<typeof import("@pierre/diffs")>()).areOptionsEqual,
   CodeView: class {
+    options: unknown;
     cleanUp = vi.fn();
     render = vi.fn();
     scrollTo = vi.fn();
     setItems = vi.fn();
-    setOptions = vi.fn();
+    setOptions = vi.fn((options: unknown) => {
+      this.options = options;
+    });
     setSelectedLines = vi.fn();
     setup = vi.fn();
 
-    constructor() {
+    constructor(options?: unknown) {
+      this.options = options;
       codeViewState.instances.push(this);
     }
   },
@@ -113,6 +117,7 @@ import {
 } from "@pierre/diffs";
 import { FileTree as PierreFileTree } from "@pierre/trees";
 import { FileTree } from "../src/components/file-tree.ts";
+import { createPierreCodeView } from "../src/internal/pierre-code-view-core.ts";
 import {
   PierreCodeView,
   PierreDiff,
@@ -450,5 +455,37 @@ describe("Pierre lifecycle adapters", () => {
       expect.objectContaining({ diffStyle: "unified" }),
     );
     expect(codeViewState.instances[0]!.setItems).toHaveBeenCalledTimes(2);
+  });
+
+  it("detects in-place item array mutations while skipping unchanged references and identical copies", () => {
+    const host = document.createElement("div");
+    const view = createPierreCodeView();
+    onTestFinished(() => view.destroy());
+    const itemA: CodeViewItem<unknown> = { file: { contents: "a", name: "a.ts" }, id: "a", type: "file", version: 1 };
+    const items: CodeViewItem<unknown>[] = [itemA];
+
+    view.render(host, { items, selectedLines: null });
+    const instance = codeViewState.instances.at(-1)!;
+    expect(instance.setItems).toHaveBeenCalledTimes(1);
+
+    view.render(host, { items, selectedLines: null });
+    expect(instance.setItems).toHaveBeenCalledTimes(1);
+
+    view.render(host, { items: [{ ...itemA }], selectedLines: null });
+    expect(instance.setItems).toHaveBeenCalledTimes(1);
+
+    itemA.version = 2;
+    view.render(host, { items, selectedLines: null });
+    expect(instance.setItems).toHaveBeenCalledTimes(2);
+
+    items.push({ file: { contents: "b", name: "b.ts" }, id: "b", type: "file", version: 1 });
+    view.render(host, { items, selectedLines: null });
+    expect(instance.setItems).toHaveBeenCalledTimes(3);
+
+    const frozen = Object.freeze([Object.freeze({ ...itemA })]);
+    view.render(host, { items: frozen, selectedLines: null });
+    expect(instance.setItems).toHaveBeenCalledTimes(4);
+    view.render(host, { items: frozen, selectedLines: null });
+    expect(instance.setItems).toHaveBeenCalledTimes(4);
   });
 });
