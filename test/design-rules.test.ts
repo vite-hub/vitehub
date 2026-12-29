@@ -326,7 +326,7 @@ function scanSpacing(file: string, text: string): Finding[] {
   const check = (index: number, text: string, sizes: number[]) => {
     if (sizes.some(size => size <= 96 && !spaces.has(Number(size.toFixed(3))))) findings.push({ file, line: source.slice(0, index).split("\n").length, rule: "spacing", text })
   }
-  for (const match of source.matchAll(/(?<![\w-])(?:(?:padding|margin)(?:-[a-z-]+)?|(?:row-|column-)?gap)\s*:\s*([^;{}"'`\n]+)/g)) {
+  for (const match of source.matchAll(/(?<![\w-])(?:(?:padding|margin)(?:-[a-z-]+)?|(?:row-|column-)?gap)\s*:\s*([^;{}"'`]+)/g)) {
     const value = match[1]!.replace(/(?:calc|var|min|max|clamp)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g, "")
     check(match.index, match[0].trim(), [...value.matchAll(/(\d*\.?\d+)(rem|px)\b/g)].map(([, amount, unit]) => pixels(amount!, unit!)))
   }
@@ -418,11 +418,13 @@ describe("design rules", () => {
       ".c { margin-inline: -0.875rem }",
       ".d { padding-left: calc(0.875rem + 0.25rem) }",
       ".e { margin-block: 10rem }",
+      ".f { padding: 8px",
+      "  14px; }",
       "<i class=\"px-3 -mt-1.5 md:gap-4\" />",
       "<i class=\"md:px-3.5\" />",
       "<i class=\"ps-[1.125rem]\" />",
       "<i class=\"ps-[calc(1rem+0.375rem)]\" />",
-    ].join("\n")).map(finding => finding.line)).toEqual([2, 3, 7, 8])
+    ].join("\n")).map(finding => finding.line)).toEqual([2, 3, 6, 9, 10])
   })
 
   describe("hand-written motion", () => {
