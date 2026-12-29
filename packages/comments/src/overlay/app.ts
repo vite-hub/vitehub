@@ -8,7 +8,8 @@ import uiCss from "@vite-hub/ui/styles/comments.css?inline"
 import { computed, createApp, defineComponent, h, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, shallowRef, Teleport, toRaw, watch } from "vue"
 
 import { createAnchor, fieldAttribute, fieldElementOf, selectorOf } from "../anchor.ts"
-import { anchorRange, createCommentsClient } from "../client.ts"
+import { createRangeResolver } from "../client-anchor.ts"
+import { createCommentsClient } from "../client.ts"
 import { commentsApiCan } from "../api-can.ts"
 import { commentsAgentPrompt } from "../agent-prompt.ts"
 import { commentNoticeRoom, commentRoom, commentsApiRoute, commentsNoticeDefinition, commentsRealtimeDefinition, commentsRoute, normalizeCommentPage } from "../page.ts"
@@ -764,15 +765,15 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     if (!highlights) return
     const groups = { open: [] as Range[], resolved: [] as Range[], active: [] as Range[], draft: [] as Range[] }
     const active = new Set([state.openId.value, state.hoverId.value].filter(Boolean))
-    const threads = state.threads.value.filter(thread => state.isShown(thread.id))
-    for (const thread of threads) {
+    const rangeFor = createRangeResolver()
+    for (const thread of state.threads.value) {
       if (thread.anchor.kind !== "text" || !state.isShown(thread.id)) continue
-      const range = anchorRange(thread.anchor)
+      const range = rangeFor(thread.anchor)
       if (range) groups[active.has(thread.id) ? "active" : thread.status === "resolved" ? "resolved" : "open"].push(range)
     }
     const draft = state.draft.value?.anchor
     if (draft?.kind === "text") {
-      const range = anchorRange(toRaw(draft))
+      const range = rangeFor(toRaw(draft))
       if (range) groups.draft.push(range)
     }
     for (const [group, name] of Object.entries(highlightNames)) CSS.highlights.set(name, new Highlight(...groups[group as keyof typeof groups]))
