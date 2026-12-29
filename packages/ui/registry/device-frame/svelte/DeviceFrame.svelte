@@ -16,17 +16,20 @@
   let held = $state<number | null>(null);
   let stage: HTMLDivElement;
   let start: DeviceFrameGrab | undefined;
+  let dragFrame = 0;
+  let pendingDrag: { event: PointerEvent; edges: DeviceFrameEdges } | undefined;
+  let dragDirty = false;
   const size = $derived(value ?? local);
   const on = $derived(!disabled && size.on);
   const scale = $derived(frameScale(held, size, room));
   const ruled = $derived(ruledSize(on, size, scale, room));
   const rulerBreakpoints = $derived(breakpoints.filter((band) => band.width <= ruled.width));
 
-  function update(next: Partial<DeviceFrameSize>) {
+  function update(next: Partial<DeviceFrameSize>, persist = true) {
     const merged = { ...size, ...next };
     if (value === undefined) {
       local = merged;
-      writeStoredSize(storageKey, merged);
+      if (persist) writeStoredSize(storageKey, merged);
     }
     else {
       value = merged;
@@ -54,11 +57,43 @@
   $effect(() => observeRoom(stage, (next) => {
     room = next;
   }));
+  $effect(() => () => {
+    cancelAnimationFrame(dragFrame);
+    dragFrame = 0;
+    pendingDrag = undefined;
+  });
 
-  function drag(event: PointerEvent, edges: DeviceFrameEdges) {
+  function applyDrag(event: PointerEvent, edges: DeviceFrameEdges) {
     if (!start) return;
     const next = draggedSize(start, event, edges, scale, size);
-    setSize(next.width, next.height);
+    if (next.width === size.width && next.height === size.height) return;
+    dragDirty = true;
+    update(sized(presets, next.width, next.height), false);
+  }
+  function drag(event: PointerEvent, edges: DeviceFrameEdges) {
+    if (!start) return;
+    pendingDrag = { event, edges };
+    dragFrame ||= requestAnimationFrame(() => {
+      dragFrame = 0;
+      const pending = pendingDrag;
+      pendingDrag = undefined;
+      if (pending) applyDrag(pending.event, pending.edges);
+    });
+  }
+  function release() {
+    if (!start && held === null) return;
+    if (dragFrame) {
+      cancelAnimationFrame(dragFrame);
+      dragFrame = 0;
+    }
+    const pending = pendingDrag;
+    pendingDrag = undefined;
+    if (pending) applyDrag(pending.event, pending.edges);
+    const shouldPersist = dragDirty;
+    dragDirty = false;
+    start = undefined;
+    held = null;
+    if (shouldPersist && value === undefined) writeStoredSize(storageKey, local);
   }
   function nudge(event: KeyboardEvent, edges: DeviceFrameEdges) {
     const next = nudgedSize(event, edges, size);
@@ -132,16 +167,16 @@
             role="separator"
             tabindex="0"
             onkeydown={(event) => nudge(event, handle.edges)}
-            onlostpointercapture={() => {
-              start = undefined;
-              held = null;
-            }}
+            onlostpointercapture={release}
+            onpointercancel={release}
             onpointerdown={(event) => {
               event.currentTarget.setPointerCapture(event.pointerId);
               start = { x: event.clientX, y: event.clientY, width: size.width, height: size.height };
               held = scale;
+              dragDirty = false;
             }}
             onpointermove={(event) => drag(event, handle.edges)}
+            onpointerup={release}
           >
             {#if handle.edge !== "xy"}<span data-slot="device-frame-grip"></span>{/if}
           </div>

@@ -12,6 +12,69 @@ export interface SourceBlock {
 
 const normalize = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
 
+const textPathIndex = new WeakMap<ProseMirrorNode, Map<string, string | null>>();
+const previewTextIndex = new WeakMap<ParentNode, Map<string, HTMLElement | null> | null>();
+const previewPathIndex = new WeakMap<ParentNode, Map<string, HTMLElement> | null>();
+
+function buildTextPathIndex(doc: ProseMirrorNode): Map<string, string | null> {
+  const index = new Map<string, string | null>();
+  const stack: number[] = [];
+  const visit = (parent: ProseMirrorNode) => {
+    for (let i = 0; i < parent.childCount; i++) {
+      const child = parent.child(i);
+      stack.push(i);
+      if (child.isTextblock) {
+        const key = normalize(child.textContent);
+        if (key) {
+          if (index.has(key)) index.set(key, null);
+          else index.set(key, stack.join("."));
+        }
+      }
+      else if (child.childCount > 0) {
+        visit(child);
+      }
+      stack.pop();
+    }
+  };
+  visit(doc);
+  return index;
+}
+
+function buildSourceTextIndex(root: ParentNode): Map<string, HTMLElement | null> {
+  const map = new Map<string, HTMLElement | null>();
+  for (const element of root.querySelectorAll<HTMLElement>("[data-source-text]")) {
+    const key = normalize(element.getAttribute("data-source-text") || element.textContent);
+    if (!key) continue;
+    if (map.has(key)) map.set(key, null);
+    else map.set(key, element);
+  }
+  return map;
+}
+
+function buildSourcePathIndex(root: ParentNode): Map<string, HTMLElement> {
+  const map = new Map<string, HTMLElement>();
+  for (const element of root.querySelectorAll<HTMLElement>("[data-source-path]")) {
+    const p = element.getAttribute("data-source-path");
+    if (p != null && !map.has(p)) map.set(p, element);
+  }
+  return map;
+}
+
+function registerPreviewRoot(root: ParentNode): void {
+  previewTextIndex.set(root, null);
+  previewPathIndex.set(root, null);
+}
+
+function invalidatePreviewRoot(root: ParentNode): void {
+  if (previewTextIndex.has(root)) previewTextIndex.set(root, null);
+  if (previewPathIndex.has(root)) previewPathIndex.set(root, null);
+}
+
+function unregisterPreviewRoot(root: ParentNode): void {
+  previewTextIndex.delete(root);
+  previewPathIndex.delete(root);
+}
+
 export function sourceBlock(doc: ProseMirrorNode, path: string): SourceBlock | undefined {
   let node = doc;
   let pos = 0;
@@ -37,30 +100,53 @@ export function sourcePathAt(doc: ProseMirrorNode, pos: number): string | undefi
 export function sourcePathOfText(doc: ProseMirrorNode, text: string): string | undefined {
   const wanted = normalize(text);
   if (!wanted) return undefined;
-  const found: (string | undefined)[] = [];
-  doc.descendants((node, pos) => {
-    if (found.length > 1) return false;
-    if (node.isTextblock && normalize(node.textContent) === wanted) found.push(sourcePathAt(doc, pos + 1));
-    return !node.isTextblock;
-  });
-  return found.length === 1 ? found[0] : undefined;
+  let index = textPathIndex.get(doc);
+  if (!index) {
+    index = buildTextPathIndex(doc);
+    textPathIndex.set(doc, index);
+  }
+  return index.get(wanted) ?? undefined;
 }
 
 export function sourceElement(root: ParentNode, path: string, text?: string): HTMLElement | undefined {
-  const exact = root.querySelector<HTMLElement>(`[data-source-path="${path}"]`);
+  let exact: HTMLElement | null | undefined;
+  const cachedPaths = previewPathIndex.get(root);
+  if (cachedPaths !== undefined) {
+    let pathMap = cachedPaths;
+    if (!pathMap) {
+      pathMap = buildSourcePathIndex(root);
+      previewPathIndex.set(root, pathMap);
+    }
+    exact = pathMap.get(path);
+  }
+  else {
+    exact = root.querySelector<HTMLElement>(`[data-source-path="${path}"]`);
+  }
   if (exact) return exact;
   const wanted = text ? normalize(text) : "";
   if (wanted) {
-    let matched: HTMLElement | undefined;
-    for (const element of root.querySelectorAll<HTMLElement>("[data-source-text]")) {
-      if (normalize(element.getAttribute("data-source-text") || element.textContent) !== wanted) continue;
-      if (matched) {
-        matched = undefined;
-        break;
+    const cachedText = previewTextIndex.get(root);
+    if (cachedText !== undefined) {
+      let textMap = cachedText;
+      if (!textMap) {
+        textMap = buildSourceTextIndex(root);
+        previewTextIndex.set(root, textMap);
       }
-      matched = element;
+      const matched = textMap.get(wanted) ?? undefined;
+      if (matched) return matched;
     }
-    if (matched) return matched;
+    else {
+      let matched: HTMLElement | undefined;
+      for (const element of root.querySelectorAll<HTMLElement>("[data-source-text]")) {
+        if (normalize(element.getAttribute("data-source-text") || element.textContent) !== wanted) continue;
+        if (matched) {
+          matched = undefined;
+          break;
+        }
+        matched = element;
+      }
+      if (matched) return matched;
+    }
   }
   const parent = path.slice(0, Math.max(0, path.lastIndexOf(".")));
   return parent ? sourceElement(root, parent) : undefined;
@@ -78,23 +164,33 @@ export function scrollWithin(element: HTMLElement, root: Element | null | undefi
   }
 }
 
-export const sourceLinkKey = new PluginKey<string | null>("vitehubSourceLink");
+export interface SourceLinkState {
+  path: string | null;
+  decorations: DecorationSet;
+}
 
-export function sourceLinkPlugin(): Plugin<string | null> {
-  return new Plugin<string | null>({
+export const sourceLinkKey = new PluginKey<SourceLinkState>("vitehubSourceLink");
+
+function sourceDecorations(doc: ProseMirrorNode, path: string | null): DecorationSet {
+  const block = path ? sourceBlock(doc, path) : undefined;
+  return block ? DecorationSet.create(doc, [Decoration.node(block.pos, block.pos + block.node.nodeSize, { "data-source-hovered": "" })]) : DecorationSet.empty;
+}
+
+export function sourceLinkPlugin(): Plugin<SourceLinkState> {
+  return new Plugin<SourceLinkState>({
     key: sourceLinkKey,
     state: {
-      init: () => null,
-      apply: (tr, path) => {
-        const next: string | null | undefined = tr.getMeta(sourceLinkKey);
-        return next === undefined ? path : next;
+      init: () => ({ path: null, decorations: DecorationSet.empty }),
+      apply: (tr, prev) => {
+        const meta: string | null | undefined = tr.getMeta(sourceLinkKey);
+        const next = meta === undefined ? prev.path : meta;
+        if (!tr.docChanged && next === prev.path) return prev;
+        return { path: next, decorations: sourceDecorations(tr.doc, next) };
       },
     },
     props: {
       decorations(state) {
-        const path = sourceLinkKey.getState(state);
-        const block = path ? sourceBlock(state.doc, path) : undefined;
-        return block ? DecorationSet.create(state.doc, [Decoration.node(block.pos, block.pos + block.node.nodeSize, { "data-source-hovered": "" })]) : DecorationSet.empty;
+        return sourceLinkKey.getState(state)?.decorations ?? DecorationSet.empty;
       },
     },
   });
@@ -102,7 +198,7 @@ export function sourceLinkPlugin(): Plugin<string | null> {
 
 export function markSourceBlock(editor: Editor, path: string | undefined): void {
   const next = path ?? null;
-  if (editor.isDestroyed || sourceLinkKey.getState(editor.state) === next) return;
+  if (editor.isDestroyed || sourceLinkKey.getState(editor.state)?.path === next) return;
   editor.view.dispatch(editor.state.tr.setMeta(sourceLinkKey, next));
 }
 
@@ -159,6 +255,7 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
   let refreshFrame = 0;
   let marksFrame = 0;
   let revealFrame = 0;
+  let editFrame = 0;
   const marked: Record<"active" | "hovered" | "revealed", HTMLElement | undefined> = { active: undefined, hovered: undefined, revealed: undefined };
   const instrumented = new Map<HTMLElement, () => void>();
 
@@ -209,6 +306,14 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
     revealFrame = requestAnimationFrame(() => {
       revealFrame = 0;
       placeReveal();
+    });
+  }
+
+  function schedulePlaceEdit() {
+    if (editFrame || !editTarget) return;
+    editFrame = requestAnimationFrame(() => {
+      editFrame = 0;
+      placeEdit();
     });
   }
 
@@ -274,6 +379,7 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
   }
 
   function placeEdit() {
+    editFrame = cancelFrame(editFrame);
     const pane = host.previewPane();
     const next = editTarget?.isConnected && pane ? { path: editPath, ...place(pane, editTarget) } : undefined;
     if (lastEdit?.path === next?.path && lastEdit?.top === next?.top && lastEdit?.left === next?.left) return;
@@ -326,10 +432,11 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
       focusInEditor(path);
     };
     const scroller = root === root.ownerDocument.documentElement ? root.ownerDocument : root;
-    scroller.addEventListener("scroll", placeEdit, true);
+    scroller.addEventListener("scroll", schedulePlaceEdit, { capture: true, passive: true });
     const removals = [
       listen(root, "load", () => {
         activeTarget = undefined;
+        invalidatePreviewRoot(root);
         refresh();
       }, true),
       listen(root, "pointerover", over),
@@ -339,7 +446,7 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
       listen(root, "keydown", keydown),
     ];
     return () => {
-      scroller.removeEventListener("scroll", placeEdit, true);
+      scroller.removeEventListener("scroll", schedulePlaceEdit, true);
       for (const remove of removals) remove();
     };
   }
@@ -358,7 +465,10 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
   }
 
   function onPreviewMutation(records: MutationRecord[]) {
-    if (records.some(isContentMutation)) activeTarget = undefined;
+    if (records.some(isContentMutation)) {
+      activeTarget = undefined;
+      for (const root of instrumented.keys()) invalidatePreviewRoot(root);
+    }
     scheduleRefresh();
   }
 
@@ -366,18 +476,21 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
     const frames = frameRoots();
     for (const [root, remove] of instrumented) {
       if (root !== host.previewPane() && !frames.includes(root)) {
+        unregisterPreviewRoot(root);
         remove();
         instrumented.delete(root);
       }
     }
     for (const root of frames) {
       if (instrumented.has(root)) continue;
+      registerPreviewRoot(root);
       const style = Object.assign(root.ownerDocument.createElement("style"), { textContent: sourceLinkCss });
       root.append(style);
       const remove = instrument(root);
       const observer = new MutationObserver(onPreviewMutation);
       observer.observe(root, observed);
       instrumented.set(root, () => {
+        unregisterPreviewRoot(root);
         observer.disconnect();
         remove();
         style.remove();
@@ -434,6 +547,7 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
     const pane = host.previewPane();
     let observer: MutationObserver | undefined;
     if (pane) {
+      registerPreviewRoot(pane);
       instrumented.set(pane, instrument(pane));
       observer = new MutationObserver(onPreviewMutation);
       observer.observe(pane, observed);
@@ -443,8 +557,10 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
       refreshFrame = cancelFrame(refreshFrame);
       marksFrame = cancelFrame(marksFrame);
       revealFrame = cancelFrame(revealFrame);
+      editFrame = cancelFrame(editFrame);
       observer?.disconnect();
       for (const remove of removals) remove();
+      for (const root of instrumented.keys()) unregisterPreviewRoot(root);
       for (const remove of instrumented.values()) remove();
       instrumented.clear();
       marked.active = undefined;

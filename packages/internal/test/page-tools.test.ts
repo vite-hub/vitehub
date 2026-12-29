@@ -1012,6 +1012,13 @@ describe("pageToolsHtmlTransform streaming batching and chunk-boundary parity", 
     await expect(new Response(stream.pipeThrough(pageToolsHtmlTransform(loaderTag))).text()).resolves.toBe(`<body>${loaderTag}</body>🐸`)
   })
 
+  it("keeps a large streamed attribute intact until the tag closes", async () => {
+    const image = `<img src="data:image/png;base64,${"abcd".repeat(131072)}" alt='a > b </body> 🐸'>`
+    const html = `<body>${image}<p>After</p></body>`
+    const { output } = await transformBytes(new TextEncoder().encode(html), 4096)
+    expect(new TextDecoder().decode(output)).toBe(`<body>${image}<p>After</p>${loaderTag}</body>`)
+  })
+
   it("emits at most one output chunk per input chunk on multi-tag HTML instead of per tag", async () => {
     const body = Array.from({ length: 120 }, (_, index) => `<article class="card" data-id="${index}"><h2>Item ${index}</h2><p>Copy <strong>bold</strong> and <a href="/p/${index}">link</a></p></article>`).join("")
     const html = `<!doctype html><html><head><title>Catalog</title></head><body><main>${body}</main></body></html>`

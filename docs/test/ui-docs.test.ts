@@ -2,6 +2,16 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { portSlot } from "../modules/vitehub-docs/ui-registry.ts";
+
+it("keeps slot overrides local to the React and Svelte parts that rename them", () => {
+  expect(portSlot("CommentTrigger", "count")).toBe("countBadge");
+  expect(portSlot("CommentPanel", "status")).toBe("messageStatus");
+  expect(portSlot("CommentThread", "status")).toBe("status");
+  expect(portSlot("CommentThread", "attachments")).toBe("replyAttachments");
+  expect(portSlot("Workbench", "surface")).toBe("renderSurface");
+});
+
 const docsRoot = resolve(import.meta.dirname, "..");
 const contentRoot = resolve(docsRoot, "content");
 const uiDocsRoot = resolve(contentRoot, "docs/ui");

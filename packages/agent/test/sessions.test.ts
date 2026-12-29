@@ -387,7 +387,9 @@ describe("importAgentSession", () => {
   })
 
   it("truncates oversized nested tool values without mutating the source session", async () => {
-    const huge = "x".repeat(40_000)
+    const prefix = "😀".repeat(16_384)
+    const huge = prefix + "x".repeat(7_232)
+    const excerpt = `${prefix}\n… 7232 more characters`
     const session = readProviderRuntimeSession(jsonl(
       { type: "meta", kind: "codex", threadId: "t-bound", startedAt: "2026-11-01T10:00:00.000Z" },
       { type: "tool-start", id: "tool-1", name: "custom", input: { items: ["short", huge] }, turnId: "turn-1", createdAt: "2026-11-01T10:00:01.000Z" },
@@ -398,8 +400,8 @@ describe("importAgentSession", () => {
     expect(record.titleSequence).toBe(3)
     const startObs = record.observations.find(obs => obs.name === "agent.tool.start")
     const finishObs = record.observations.find(obs => obs.name === "agent.tool.finish")
-    expect(startObs?.attributes?.["tool.input"]).toEqual({ items: ["short", expect.stringContaining("more characters")] })
-    expect(finishObs?.attributes?.["tool.output"]).toEqual({ nested: { ok: true, body: expect.stringContaining("more characters") } })
+    expect(startObs?.attributes?.["tool.input"]).toEqual({ items: ["short", excerpt] })
+    expect(finishObs?.attributes?.["tool.output"]).toEqual({ nested: { ok: true, body: excerpt } })
     expect((session.steps[0] as { input: { items: string[] } }).input.items[1]).toBe(huge)
   })
 })

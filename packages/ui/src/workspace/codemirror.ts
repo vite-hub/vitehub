@@ -117,6 +117,7 @@ export function createCodeEditor(options: CodeEditorOptions): CodeEditor {
   const editable = new Compartment();
   const wrapping = new Compartment();
   let path = options.path;
+  let lastDoc = options.doc;
   let applying = false;
   let readonly = options.readonly;
   let wrap = options.wrap;
@@ -145,7 +146,10 @@ export function createCodeEditor(options: CodeEditorOptions): CodeEditor {
     wrapping.of(wrap ? EditorView.lineWrapping : []),
     EditorView.contentAttributes.of({ "aria-label": `Edit ${path}` }),
     EditorView.updateListener.of((update) => {
-      if (update.docChanged && !applying) options.onChange(update.state.doc.toString());
+      if (update.docChanged && !applying) {
+        lastDoc = update.state.doc.toString();
+        options.onChange(lastDoc);
+      }
       if (update.docChanged || update.selectionSet) reportCursor(update.state);
     }),
   ];
@@ -169,6 +173,7 @@ export function createCodeEditor(options: CodeEditorOptions): CodeEditor {
     setDoc(doc, nextPath) {
       if (nextPath !== path) {
         path = nextPath;
+        lastDoc = doc;
         applying = true;
         view.setState(EditorState.create({ doc, extensions: extensions() }));
         applying = false;
@@ -176,6 +181,8 @@ export function createCodeEditor(options: CodeEditorOptions): CodeEditor {
         loadLanguage(path);
         return;
       }
+      if (doc === lastDoc) return;
+      lastDoc = doc;
       if (doc === view.state.doc.toString()) return;
       applying = true;
       view.dispatch({ changes: { from: 0, insert: doc, to: view.state.doc.length } });

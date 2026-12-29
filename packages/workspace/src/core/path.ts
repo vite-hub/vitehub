@@ -21,6 +21,13 @@ export function pathInWorkspaceRoots(path: string, roots: ReadonlySet<string>): 
   return false
 }
 
+export function createWorkspaceExclusionMatcher(excluded: readonly string[] = []) {
+  if (!excluded.length) return () => false
+  const roots = new Set(excluded.map(path => normalizeWorkspacePath(path)))
+  if (roots.has("")) return () => true
+  return (path: string) => pathInWorkspaceRoots(normalizeWorkspacePath(path), roots)
+}
+
 export function isExcludedWorkspacePath(path: string, excluded: readonly string[] = []): boolean {
   const normalized = normalizeWorkspacePath(path)
   return excluded.some((item) => {

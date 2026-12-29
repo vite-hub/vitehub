@@ -146,11 +146,16 @@ export function chatRegistrationOrigin(registration: AgentWebhookRegistrationDef
   return registration.channelId || registration.provider
 }
 
+interface ChatStateList {
+  nextExpiry: number
+  items: Array<{ expiresAt: number; value: unknown }>
+}
+
 class ViteHubInMemoryChatStateAdapter implements StateAdapter {
   readonly durable = false
   private cache = new Map<string, { expiresAt?: number; value: unknown }>()
   private connected = false
-  private lists = new Map<string, Array<{ expiresAt?: number; value: unknown }>>()
+  private lists = new Map<string, ChatStateList>()
   private locks = new Map<string, Lock>()
   private queues = new Map<string, QueueEntry[]>()
   private subscriptions = new Set<string>()
@@ -175,14 +180,27 @@ class ViteHubInMemoryChatStateAdapter implements StateAdapter {
     return lock
   }
 
+  private liveList(key: string) {
+    const list: ChatStateList = this.lists.get(key) ?? { nextExpiry: Infinity, items: [] }
+    if (isExpired(list.nextExpiry)) {
+      list.nextExpiry = Infinity
+      list.items = list.items.filter(item => {
+        if (isExpired(item.expiresAt)) return false
+        list.nextExpiry = Math.min(list.nextExpiry, item.expiresAt)
+        return true
+      })
+    }
+    return list
+  }
+
   async appendToList(key: string, value: unknown, options?: { maxLength?: number; ttlMs?: number }): Promise<void> {
     this.ensureConnected()
-    const expiresAt = options?.ttlMs ? Date.now() + options.ttlMs : undefined
-    const list = (this.lists.get(key) || []).filter((item) => !isExpired(item.expiresAt))
-    list.push({ expiresAt, value })
-    if (options?.maxLength && options.maxLength > 0) {
-      this.lists.set(key, list.slice(-options.maxLength))
-      return
+    const expiresAt = options?.ttlMs ? Date.now() + options.ttlMs : Infinity
+    const list = this.liveList(key)
+    list.items.push({ expiresAt, value })
+    list.nextExpiry = Math.min(list.nextExpiry, expiresAt)
+    if (options?.maxLength && options.maxLength > 0 && list.items.length > options.maxLength) {
+      list.items = list.items.slice(-options.maxLength)
     }
     this.lists.set(key, list)
   }
@@ -259,9 +277,7 @@ class ViteHubInMemoryChatStateAdapter implements StateAdapter {
 
   async getList<T = unknown>(key: string, parse?: (value: unknown) => T): Promise<T[]> {
     this.ensureConnected()
-    const list = (this.lists.get(key) || []).filter((item) => !isExpired(item.expiresAt))
-    this.lists.set(key, list)
-    return list.map((item) => {
+    return this.liveList(key).items.map((item) => {
       if (parse) return parse(item.value)
       // SAFETY: MemoryState returns the exact list values previously appended under this key.
       return item.value as T

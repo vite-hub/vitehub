@@ -4,7 +4,7 @@
     backdrop-filter: blur(12px);
     background: var(--vh-popover);
     border: 0;
-    border-radius: calc(var(--vh-radius) * 1.125);
+    border-radius: calc(var(--vh-radius) * 1.5);
     box-shadow: var(--vh-shadow-popover);
     color: var(--vh-text);
     font-size: 0.875rem;

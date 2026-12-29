@@ -13,6 +13,13 @@ icon: i-lucide-wifi
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="connection-status"}
+::
+
+### Vue package
+
 Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the parts. In Vue with Vite, import them from `vite-hub/ui`:
 
 ```ts

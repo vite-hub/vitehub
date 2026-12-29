@@ -1061,6 +1061,51 @@ describe("agent channels", () => {
     expect(publish).not.toHaveBeenCalled()
   })
 
+  it("publishes Workspace artifacts with bounded concurrency and honours concurrency: 1", async () => {
+    const { publishWorkspaceArtifacts } = await import("../src/channels.ts")
+    const workspace = {
+      fs: {
+        readFile: vi.fn(async (path: string) => new TextEncoder().encode(path)),
+        stat: vi.fn(async (path: string) => ({ mediaType: "image/png", path, type: "file" as const })),
+      },
+    } as never
+    const artifacts = Array.from({ length: 10 }, (_, index) => ({ path: `shots/img-${index}.png`, placement: "inline" as const }))
+
+    let inFlight = 0
+    let maxParallel = 0
+    const parallel = await publishWorkspaceArtifacts({ workspace }, artifacts, {
+      publish: async ({ pathname }) => {
+        inFlight += 1
+        maxParallel = Math.max(maxParallel, inFlight)
+        await new Promise(resolve => setTimeout(resolve, 5))
+        inFlight -= 1
+        return { url: `https://assets.example/${pathname}` }
+      },
+    })
+    expect(maxParallel).toBeGreaterThan(1)
+    expect(maxParallel).toBeLessThanOrEqual(6)
+    expect(parallel.map(item => item.path)).toEqual(artifacts.map(item => item.path))
+
+    const fallback = await publishWorkspaceArtifacts({ workspace }, artifacts, {
+      concurrency: Number.NaN,
+      publish: async ({ pathname }) => ({ url: `https://assets.example/${pathname}` }),
+    })
+    expect(fallback).toEqual(parallel)
+
+    let maxSerial = 0
+    await publishWorkspaceArtifacts({ workspace }, artifacts.slice(0, 4), {
+      concurrency: 1,
+      publish: async ({ pathname }) => {
+        inFlight += 1
+        maxSerial = Math.max(maxSerial, inFlight)
+        await new Promise(resolve => setTimeout(resolve, 5))
+        inFlight -= 1
+        return { url: `https://assets.example/${pathname}` }
+      },
+    })
+    expect(maxSerial).toBe(1)
+  })
+
   it("maps published delivery artifacts to Chat SDK attachments", async () => {
     const { deliveryArtifactAttachments } = await import("../src/delivery-artifacts.ts")
 
@@ -2127,6 +2172,7 @@ describe("agent channels", () => {
     const createdRefs: Array<Record<string, unknown>> = []
     const uploadedPaths: string[] = []
     const uploadedBodies: Array<Record<string, unknown>> = []
+    let writing = false
     const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const href = String(url)
       if (href.endsWith("/app/installations/456/access_tokens")) return installationToken()
@@ -2137,6 +2183,10 @@ describe("agent channels", () => {
         return Response.json({ ok: true }, { status: 201 })
       }
       if (href.includes("/contents/")) {
+        if (writing) return Response.json({ message: "Concurrent branch update" }, { status: 409 })
+        writing = true
+        await new Promise(resolve => setTimeout(resolve, 10))
+        writing = false
         uploadedPaths.push(href)
         uploadedBodies.push(JSON.parse(String(init?.body)))
         return Response.json({ content: { sha: "content-sha" } }, { status: 201 })

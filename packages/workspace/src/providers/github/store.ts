@@ -7,10 +7,11 @@ import { createWorkspaceGlobMatcher } from "../../core/glob.ts";
 import {
   contentStreamToBytes,
   contentToBytes,
-  isExcludedWorkspacePath,
+  createWorkspaceExclusionMatcher,
   normalizeSafeWorkspacePath,
   normalizeSafeWorkspacePattern,
   normalizeWorkspacePath,
+  pathInWorkspaceRoots,
 } from "../../core/path.ts";
 import { createSnapshotFromEntries, diffSnapshots } from "../../storage/utils.ts";
 import { workspaceStoreDiscard } from "../../storage/discard.ts";
@@ -302,9 +303,11 @@ class GitHubWorkspaceStore implements WorkspaceStore {
       );
       const revision = this.#baselineRefSha!;
       const paths = options?.paths;
-      const files = [...this.#remoteFiles.keys()].filter(path =>
-        !isReservedWorkspacePath(path) && (!paths || paths.some(root => path === root || path.startsWith(`${root}/`))),
-      ).length;
+      const roots = paths && new Set(paths);
+      let files = 0;
+      for (const path of this.#remoteFiles.keys()) {
+        if (!isReservedWorkspacePath(path) && (!roots || pathInWorkspaceRoots(path, roots))) files++;
+      }
       const archive = !this.#dirty && paths === undefined
         ? await waitForGitHubOperation(this.#readSessionArchive(revision), options?.abortSignal)
         : undefined;
@@ -431,7 +434,7 @@ class GitHubWorkspaceStore implements WorkspaceStore {
       await this.#ensure({ refresh: true });
       const file = this.#files.get(normalized);
       if (file && !isReservedWorkspacePath(normalized)) return this.#fileEntry(file);
-      if (this.#directoryExists(normalized)) return { path: normalized, type: "directory" };
+      if (!this.#publicDescendants(normalized).next().done) return { path: normalized, type: "directory" };
     });
   }
 
@@ -475,18 +478,14 @@ class GitHubWorkspaceStore implements WorkspaceStore {
         if (!options.recursive) return;
       }
 
-      const children = this.#publicDescendants(normalized);
-      const hasDirectory = children.length > 0;
-      if (!hasDirectory) {
-        if (removedFile || options.force) return;
-        throw workspaceError(`[vitehub] Workspace path does not exist: ${path}.`);
+      let removedChildren = false;
+      for (const child of this.#publicDescendants(normalized)) {
+        if (!options.recursive) throw workspaceError(`[vitehub] Workspace directory is not empty: ${path}.`);
+        this.#files.delete(child);
+        removedChildren = true;
       }
-      if (children.length && !options.recursive) {
-        throw workspaceError(`[vitehub] Workspace directory is not empty: ${path}.`);
-      }
-
-      for (const child of children) this.#files.delete(child);
-      this.#dirty = true;
+      if (removedChildren) this.#dirty = true;
+      else if (!removedFile && !options.force) throw workspaceError(`[vitehub] Workspace path does not exist: ${path}.`);
     });
   }
 
@@ -510,10 +509,8 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     const remoteFiles = new Map([...remote.files].filter(([path]) => !isFileMetadataPath(path)));
     const remoteMetadataFiles = new Map([...remote.files].filter(([path]) => isFileMetadataPath(path)));
     const remoteAttributes = await this.#readRemoteFileAttributes(remote.refSha, remoteMetadataFiles);
-    const takeRemote = options.takeRemote || [];
-    const shouldTakeRemote = (path: string) => takeRemote.some(
-      root => path === root || path.startsWith(`${root}/`),
-    );
+    const takeRemote = new Set(options.takeRemote);
+    const shouldTakeRemote = (path: string) => takeRemote.size > 0 && pathInWorkspaceRoots(path, takeRemote);
     const local = new Map(this.#files);
     const previousRemoteFiles = this.#remoteFiles;
     const previousRemoteMetadataFiles = this.#remoteMetadataFiles;
@@ -877,14 +874,15 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     options: ListOptions & { matches?: (path: string) => boolean },
     resolveSymlinks = true,
   ): Promise<WorkspaceEntry[]> {
+    const isExcluded = createWorkspaceExclusionMatcher(options.exclude);
     const entries = new Map<string, WorkspaceEntry>();
     for (const file of this.#files.values()) {
-      if (isReservedWorkspacePath(file.path) || isExcludedWorkspacePath(file.path, options.exclude)) continue;
+      if (isReservedWorkspacePath(file.path) || isExcluded(file.path)) continue;
       if (options.matches) {
         if (!options.matches(file.path)) continue;
       } else {
         for (const dir of parentDirectories(file.path)) {
-          if (isExcludedWorkspacePath(dir, options.exclude)) continue;
+          if (isExcluded(dir)) continue;
           if (this.#entryInPrefix(dir, prefix, options))
             entries.set(dir, { path: dir, type: "directory" });
         }
@@ -913,14 +911,11 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     };
   }
 
-  #directoryExists(path: string): boolean {
-    return this.#publicDescendants(path).length > 0;
-  }
-
-  #publicDescendants(path: string): string[] {
-    return [...this.#files.keys()].filter(
-      (key) => !isReservedWorkspacePath(key) && key.startsWith(`${path}/`),
-    );
+  *#publicDescendants(path: string) {
+    const prefix = `${path}/`;
+    for (const key of this.#files.keys()) {
+      if (key.startsWith(prefix) && !isReservedWorkspacePath(key)) yield key;
+    }
   }
 
   #metaPath(key: string): string {

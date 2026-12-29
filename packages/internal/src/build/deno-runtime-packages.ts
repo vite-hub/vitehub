@@ -12,8 +12,18 @@ import type { ViteAlias } from "./bundle-options.ts"
 import { bundleEsmEntry } from "./rolldown.ts"
 import { publishProviderSourcesToDeploymentOutputs } from "./provider-output-sources.ts"
 import { copyRuntimePackageFiles, runBounded } from "./runtime-package-files.ts"
+import {
+  analyzeImportSource,
+  collectCreateRequireFactories,
+  collectImportedCreateRequireFactories,
+  escapeRegExp,
+  isGuardedConciseArrow,
+  isStandaloneCall,
+  maskInertImportText,
+  type ImportSourceAnalysis,
+} from "./deno-relocated-imports.ts"
 import { scanModule, walk } from "./scan-module.ts"
-import type { CallExpression, Expression, NewExpression, Node, ScannedModule } from "./scan-module.ts"
+import type { Node, ScannedModule } from "./scan-module.ts"
 import { buildDiagnostics } from "../build-diagnostics.ts"
 import { invariant, invariantError } from "../invariant.ts"
 import { isPlainObject } from "../object.ts"
@@ -222,275 +232,6 @@ function packageNameFromSpecifier(specifier: string): string | undefined {
   return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]
 }
 
-function isStandaloneCall(source: string, start: number) {
-  const immediatePrefix = source[start - 1]
-  if (immediatePrefix && /[$_\p{ID_Continue}]/u.test(immediatePrefix))
-    return false
-
-  let prefixIndex = start - 1
-  while (prefixIndex >= 0 && /\s/.test(source[prefixIndex]!))
-    prefixIndex--
-  return source[prefixIndex] !== '.' && source[prefixIndex] !== '#'
-}
-
-function escapeRegExp(value: string) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-}
-
-const identifierStart = String.raw`(?:[$_\p{ID_Start}]|\\u[\da-fA-F]{4}|\\u\{[\da-fA-F]+\})`
-const identifierContinue = String.raw`(?:[$\u200C\u200D\p{ID_Continue}]|\\u[\da-fA-F]{4}|\\u\{[\da-fA-F]+\})`
-const bindingIdentifier = `${identifierStart}${identifierContinue}*`
-
-function collectImportedCreateRequireFactories(source: string): Set<string> {
-  const factories = new Set<string>()
-  for (const match of source.matchAll(/(?:^|[;\n])[^\S\r\n]*import\s*(?:[A-Za-z_$][\w$]*\s*,\s*)?\{([^}]*)\}\s*from\s*["'](?:node:)?module["']/gm)) {
-    for (const specifier of match[1]!.split(",")) {
-      const imported = /^\s*createRequire(?:\s+as\s+([A-Za-z_$][\w$]*))?\s*$/.exec(specifier)
-      if (imported) factories.add(imported[1] ?? "createRequire")
-    }
-  }
-  for (const match of source.matchAll(/(?:^|[;\n])[^\S\r\n]*import\s+(?:[A-Za-z_$][\w$]*\s*,\s*)?(?:\*\s+as\s+)?([A-Za-z_$][\w$]*)\s+from\s*["'](?:node:)?module["']/gm)) {
-    factories.add(`${match[1]}.createRequire`)
-  }
-  return factories
-}
-
-function collectCreateRequireFactories(source: string): Set<string> {
-  const factories = collectImportedCreateRequireFactories(source)
-  for (const match of source.matchAll(/\b(?:const|let|var)\s*\{[^}]*\bcreateRequire(?:\s*:\s*([A-Za-z_$][\w$]*))?[^}]*\}\s*=\s*(?:__require|require)\s*\(\s*["'](?:node:)?module["']\s*\)/g)) {
-    factories.add(match[1] ?? "createRequire")
-  }
-  for (const match of source.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:__require|require)\s*\(\s*["'](?:node:)?module["']\s*\)/g)) {
-    factories.add(`${match[1]}.createRequire`)
-  }
-  const dynamicModuleImport = String.raw`await\s+import\s*\(\s*["'](?:node:)?module["']\s*\)`
-  const dynamicDestructure = new RegExp(String.raw`\b(?:const|let|var)\s*\{[^}]*\bcreateRequire(?:\s*:\s*(${bindingIdentifier}))?[^}]*\}\s*=\s*${dynamicModuleImport}`, "gu")
-  for (const match of source.matchAll(dynamicDestructure)) {
-    factories.add(match[1] ?? "createRequire")
-  }
-  const dynamicNamespace = new RegExp(String.raw`\b(?:const|let|var)\s+(${bindingIdentifier})\s*=\s*${dynamicModuleImport}`, "gu")
-  for (const match of source.matchAll(dynamicNamespace)) {
-    factories.add(`${match[1]}.createRequire`)
-  }
-  return factories
-}
-
-function collectCreateRequireAliases(source: string): Set<string> {
-  const factories = collectCreateRequireFactories(source)
-  if (factories.size === 0) return new Set()
-
-  const aliases = new Set<string>()
-  const factoryPattern = [...factories].map(escapeRegExp).join("|")
-  const declaration = new RegExp(`\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*(?:${factoryPattern})\\s*\\(`, "g")
-  for (const match of source.matchAll(declaration)) aliases.add(match[1]!)
-  return aliases
-}
-
-interface ImportSourceAnalysis {
-  createRequireAliases: Set<string>
-  executableSource: string
-}
-
-function analyzeImportSource(source: string): ImportSourceAnalysis {
-  const module = scanModule(source, "output.mjs")
-  const createRequireAliases = collectCreateRequireAliases(maskInertImportText(module))
-  return {
-    createRequireAliases,
-    executableSource: maskInertImportText(module, createRequireAliases),
-  }
-}
-
-function isGuardedConciseArrow(source: string, expressionStart: number, expressionEnd: number): boolean {
-  const statementStart = source.lastIndexOf(";", expressionStart - 1) + 1
-  const prefix = source.slice(statementStart, expressionStart)
-  const arrow = prefix.lastIndexOf("=>")
-  if (arrow < 0 || /^\s*\{/.test(prefix.slice(arrow + 2))) return false
-
-  const precedingLines = prefix.slice(arrow + 2).split("\n")
-  if (precedingLines.length > 1) {
-    const completedLine = precedingLines.at(-2)!.trimEnd()
-    const continuationLine = precedingLines.at(-1)!.trimStart()
-    if (completedLine
-      && !/[([{,.:?+\-*/%&|^!~=<>]$/.test(completedLine)
-      && !/^(?:&&|\|\||\?\?|\?\.|[,+\-*/%&|^.:<>=])/.test(continuationLine)
-      && delimiterDepth(precedingLines.slice(0, -1).join("\n")) === 0) return false
-  }
-
-  let parentheses = 0
-  let brackets = 0
-  let braces = 0
-  for (const character of prefix.slice(arrow + 2)) {
-    if (character === "(") parentheses++
-    else if (character === ")") parentheses--
-    else if (character === "[") brackets++
-    else if (character === "]") brackets--
-    else if (character === "{") braces++
-    else if (character === "}") braces--
-    else if (character === "," && parentheses === 0 && brackets === 0 && braces === 0) return false
-  }
-
-  return !/^\s*\)+\s*(?:(?:\?\.)?\s*\(|\.\s*(?:call|apply)\s*\()/.test(source.slice(expressionEnd))
-}
-
-function delimiterDepth(source: string): number {
-  let depth = 0
-  for (const character of source) {
-    if (character === "(" || character === "[" || character === "{") depth++
-    else if (character === ")" || character === "]" || character === "}") depth--
-  }
-  return depth
-}
-
-interface LiteralDynamicImport {
-  literalEnd: number
-  specifier: string
-  start: number
-}
-
-function cookImportSpecifier(source: string): string {
-  let cooked = ""
-  for (let index = 0; index < source.length; index++) {
-    const character = source[index]!
-    if (character !== "\\") {
-      cooked += character
-      continue
-    }
-    const escape = source[++index]
-    invariant(escape !== undefined, "the import specifiers of bundler output are complete JavaScript module strings, so each escape sequence ends")
-    if (escape === "\n") continue
-    if (escape === "\r") {
-      if (source[index + 1] === "\n") index++
-      continue
-    }
-    const simpleEscapes: Record<string, string> = {
-      "0": "\0",
-      b: "\b",
-      f: "\f",
-      n: "\n",
-      r: "\r",
-      t: "\t",
-      v: "\v",
-    }
-    const simpleEscape = simpleEscapes[escape]
-    if (simpleEscape !== undefined) {
-      if (escape === "0" && /\d/.test(source[index + 1] || "")) {
-        throw invariantError("the import specifiers of bundler output are complete JavaScript module strings, which reject legacy octal escapes")
-      }
-      cooked += simpleEscape
-      continue
-    }
-    if (escape === "x") {
-      const digits = source.slice(index + 1, index + 3)
-      invariant(/^[\dA-Fa-f]{2}$/.test(digits), "the import specifiers of bundler output are complete JavaScript module strings, so each hexadecimal escape is valid")
-      cooked += String.fromCharCode(Number.parseInt(digits, 16))
-      index += 2
-      continue
-    }
-    if (escape === "u") {
-      if (source[index + 1] === "{") {
-        const end = source.indexOf("}", index + 2)
-        const digits = end === -1 ? "" : source.slice(index + 2, end)
-        const codePoint = /^[\dA-Fa-f]{1,6}$/.test(digits) ? Number.parseInt(digits, 16) : Number.NaN
-        if (!Number.isSafeInteger(codePoint) || codePoint > 0x10FFFF) {
-          throw invariantError("the import specifiers of bundler output are complete JavaScript module strings, so each Unicode escape is valid")
-        }
-        cooked += String.fromCodePoint(codePoint)
-        index = end
-        continue
-      }
-      const digits = source.slice(index + 1, index + 5)
-      invariant(/^[\dA-Fa-f]{4}$/.test(digits), "the import specifiers of bundler output are complete JavaScript module strings, so each Unicode escape is valid")
-      cooked += String.fromCharCode(Number.parseInt(digits, 16))
-      index += 4
-      continue
-    }
-    invariant(!/[1-9]/.test(escape), "the import specifiers of bundler output are complete JavaScript module strings, which reject legacy octal escapes")
-    cooked += escape
-  }
-  return cooked
-}
-
-function findLiteralDynamicImports(source: string): LiteralDynamicImport[] {
-  const imports: LiteralDynamicImport[] = []
-  for (const match of source.matchAll(/(?:^|[^\w$.#])import\s*\(\s*(["'`])/g)) {
-    const start = match.index! + match[0].indexOf("import")
-    if (!isStandaloneCall(source, start)) continue
-    const quote = match[1]!
-    const literalStart = match.index! + match[0].length - 1
-    let literalEnd = literalStart + 1
-    let interpolated = false
-    while (literalEnd < source.length) {
-      if (source[literalEnd] === "\\") literalEnd += 2
-      else if (quote === "`" && source[literalEnd] === "$" && source[literalEnd + 1] === "{") {
-        interpolated = true
-        break
-      }
-      else if (source[literalEnd++] === quote) break
-    }
-    if (interpolated) continue
-    if (source[literalEnd - 1] !== quote) continue
-    let cursor = literalEnd
-    while (/\s/.test(source[cursor] || "")) cursor++
-    if (source[cursor] !== ")" && source[cursor] !== ",") continue
-    let depth = 1
-    while (cursor < source.length && depth > 0) {
-      if (source[cursor] === "(") depth++
-      else if (source[cursor] === ")") depth--
-      cursor++
-    }
-    if (depth !== 0) continue
-    imports.push({
-      literalEnd,
-      specifier: cookImportSpecifier(source.slice(literalStart + 1, literalEnd - 1)),
-      start,
-    })
-  }
-  return imports
-}
-
-function isModuleRequestCall(node: CallExpression | NewExpression, packageCallNames: ReadonlySet<string>): boolean {
-  const callee = node.callee
-  if (node.type === "NewExpression") return callee.type === "Identifier" && callee.name === "URL"
-  const requireName = (value: Expression) => value.type === "Identifier" && (value.name === "require" || value.name === "__require" || packageCallNames.has(value.name))
-  if (requireName(callee)) return true
-  if (callee.type !== "MemberExpression" || callee.computed || callee.property.type !== "Identifier" || callee.property.name !== "resolve") return false
-  if (requireName(callee.object)) return true
-  return callee.object.type === "MetaProperty" && callee.object.meta.name === "import" && callee.object.property.name === "meta"
-}
-
-function maskInertImportText(module: ScannedModule, packageCallNames: ReadonlySet<string> = new Set()): string {
-  const { source } = module
-  const output = source.split("")
-  const mask = (start: number, end: number, operand: boolean) => {
-    let last = -1
-    for (let index = start; index < end; index++) {
-      if (output[index] === "\n") continue
-      output[index] = " "
-      last = index
-    }
-    if (operand && last >= 0) output[last] = "0"
-  }
-  for (const comment of module.comments) mask(comment.start, comment.end, false)
-  const specifiers = new Set<Node>()
-  walk(module.program, (node) => {
-    if ((node.type === "ImportDeclaration" || node.type === "ExportAllDeclaration" || node.type === "ExportNamedDeclaration") && node.source) specifiers.add(node.source)
-    else if (node.type === "ImportExpression") specifiers.add(node.source)
-    else if ((node.type === "CallExpression" || node.type === "NewExpression") && node.arguments[0] && isModuleRequestCall(node, packageCallNames)) specifiers.add(node.arguments[0])
-  })
-  walk(module.program, (node) => {
-    if (node.type === "TemplateLiteral") {
-      const staticModuleSpecifier = specifiers.has(node) && node.expressions.length === 0
-      if (staticModuleSpecifier) return false
-      for (const quasi of node.quasis) mask(quasi.start, quasi.end, false)
-      output[node.start] = " "
-      output[node.end - 1] = "0"
-      return undefined
-    }
-    if (node.type === "Literal" && (typeof node.value === "string" || "regex" in node) && !specifiers.has(node)) mask(node.start, node.end, true)
-  })
-  return output.join("")
-}
-
 function runtimePackageResolutionPlugin(
   rootDir: string,
   aliases: ViteAlias[] | undefined,
@@ -573,32 +314,62 @@ async function addServerRuntimePackages(
     }
     return resolution
   }
+  const externalTasks: Array<{ fromDir: string, index: number, name: string, required: boolean }> = []
   for (const { importer, required, specifier } of serverPackages.externalImports) {
     const name = packageNameFromSpecifier(specifier)
     if (!name) continue
-    const packageJsonPath = await resolveFrom(name, isAbsolute(importer) ? dirname(importer) : rootDir)
-    if (packageJsonPath) recordRuntimePackageResolution(packageJsonPaths, name, packageJsonPath)
-    addRuntimePackage(packages, { name, optional: !required, packageJsonPath })
+    externalTasks.push({ fromDir: isAbsolute(importer) ? dirname(importer) : rootDir, index: externalTasks.length, name, required })
   }
-  for (const packageDir of serverPackages.bundledPackageDirs) {
-    let packageJson: RuntimePackageJson
+  const externalResults: Array<{ name: string, packageJsonPath: string | undefined, required: boolean }> = Array.from({ length: externalTasks.length })
+  await runBounded(externalTasks, 16, async (task) => {
+    const packageJsonPath = await resolveFrom(task.name, task.fromDir)
+    externalResults[task.index] = { name: task.name, packageJsonPath, required: task.required }
+  })
+  for (const result of externalResults) {
+    if (result.packageJsonPath) recordRuntimePackageResolution(packageJsonPaths, result.name, result.packageJsonPath)
+    addRuntimePackage(packages, { name: result.name, optional: !result.required, packageJsonPath: result.packageJsonPath })
+  }
+
+  const manifestCache = new Map<string, Promise<RuntimePackageJson>>()
+  const readManifest = (path: string): Promise<RuntimePackageJson> => {
+    let pending = manifestCache.get(path)
+    if (!pending) {
+      pending = readFile(path, "utf8").then(parseRuntimePackageJson)
+      manifestCache.set(path, pending)
+    }
+    return pending
+  }
+  const bundledManifests: Array<RuntimePackageJson | undefined> = Array.from({ length: serverPackages.bundledPackageDirs.length })
+  await runBounded(serverPackages.bundledPackageDirs.entries(), 16, async ([index, packageDir]) => {
     try {
-      packageJson = parseRuntimePackageJson(await readFile(join(packageDir, "package.json"), "utf8"))
+      bundledManifests[index] = await readManifest(join(packageDir, "package.json"))
     }
     catch (error) {
-      // SAFETY: Node filesystem failures expose their stable error code through ErrnoException.
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue
+      if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return
       throw error
     }
+  })
+  const optionalTasks: Array<{ index: number, name: string, packageDir: string }> = []
+  for (const [index, packageDir] of serverPackages.bundledPackageDirs.entries()) {
+    const packageJson = bundledManifests[index]
+    if (!packageJson) continue
     for (const name of Object.keys(packageJson.optionalDependencies ?? {})) {
-      const packageJsonPath = await resolveFrom(name, packageDir)
-      if (!packageJsonPath) continue
-      const dependency = parseRuntimePackageJson(await readFile(packageJsonPath, "utf8"))
-      if (!dependency.os?.length && !dependency.cpu?.length) continue
-      if (!supportsDenoRuntime(dependency)) continue
-      recordRuntimePackageResolution(packageJsonPaths, name, packageJsonPath)
-      addRuntimePackage(packages, { name, optional: true, packageJsonPath })
+      optionalTasks.push({ index: optionalTasks.length, name, packageDir })
     }
+  }
+  const optionalResults: Array<{ name: string, packageJsonPath: string } | undefined> = Array.from({ length: optionalTasks.length })
+  await runBounded(optionalTasks, 16, async (task) => {
+    const packageJsonPath = await resolveFrom(task.name, task.packageDir)
+    if (!packageJsonPath) return
+    const dependency = await readManifest(packageJsonPath)
+    if (!dependency.os?.length && !dependency.cpu?.length) return
+    if (!supportsDenoRuntime(dependency)) return
+    optionalResults[task.index] = { name: task.name, packageJsonPath }
+  })
+  for (const result of optionalResults) {
+    if (!result) continue
+    recordRuntimePackageResolution(packageJsonPaths, result.name, result.packageJsonPath)
+    addRuntimePackage(packages, { name: result.name, optional: true, packageJsonPath: result.packageJsonPath })
   }
 }
 
@@ -855,8 +626,119 @@ function supportsConstraint(values: string[] | undefined, target: string): boole
   return included.length === 0 || included.includes(target)
 }
 
-export function assertSupportedRelocatedImports(source: string, outputName: string, allowedLocalImports: string[] = []): void {
-  const { createRequireAliases, executableSource } = analyzeImportSource(source)
+interface LiteralDynamicImport {
+  literalEnd: number
+  specifier: string
+  start: number
+}
+
+const simpleImportEscapes = new Map<string, string>([
+  ["0", "\0"],
+  ["b", "\b"],
+  ["f", "\f"],
+  ["n", "\n"],
+  ["r", "\r"],
+  ["t", "\t"],
+  ["v", "\v"],
+])
+
+function cookImportSpecifier(source: string): string {
+  let cooked = ""
+  for (let index = 0; index < source.length; index++) {
+    const character = source[index]!
+    if (character !== "\\") {
+      cooked += character
+      continue
+    }
+    const escape = source[++index]
+    invariant(escape !== undefined, "the import specifiers of bundler output are complete JavaScript module strings, so each escape sequence ends")
+    if (escape === "\n") continue
+    if (escape === "\r") {
+      if (source[index + 1] === "\n") index++
+      continue
+    }
+    const simpleEscape = simpleImportEscapes.get(escape)
+    if (simpleEscape !== undefined) {
+      if (escape === "0" && /\d/.test(source[index + 1] || "")) {
+        throw invariantError("the import specifiers of bundler output are complete JavaScript module strings, which reject legacy octal escapes")
+      }
+      cooked += simpleEscape
+      continue
+    }
+    if (escape === "x") {
+      const digits = source.slice(index + 1, index + 3)
+      invariant(/^[\dA-Fa-f]{2}$/.test(digits), "the import specifiers of bundler output are complete JavaScript module strings, so each hexadecimal escape is valid")
+      cooked += String.fromCharCode(Number.parseInt(digits, 16))
+      index += 2
+      continue
+    }
+    if (escape === "u") {
+      if (source[index + 1] === "{") {
+        const end = source.indexOf("}", index + 2)
+        const digits = end === -1 ? "" : source.slice(index + 2, end)
+        const codePoint = /^[\dA-Fa-f]{1,6}$/.test(digits) ? Number.parseInt(digits, 16) : Number.NaN
+        if (!Number.isSafeInteger(codePoint) || codePoint > 0x10FFFF) {
+          throw invariantError("the import specifiers of bundler output are complete JavaScript module strings, so each Unicode escape is valid")
+        }
+        cooked += String.fromCodePoint(codePoint)
+        index = end
+        continue
+      }
+      const digits = source.slice(index + 1, index + 5)
+      invariant(/^[\dA-Fa-f]{4}$/.test(digits), "the import specifiers of bundler output are complete JavaScript module strings, so each Unicode escape is valid")
+      cooked += String.fromCharCode(Number.parseInt(digits, 16))
+      index += 4
+      continue
+    }
+    invariant(!/[1-9]/.test(escape), "the import specifiers of bundler output are complete JavaScript module strings, which reject legacy octal escapes")
+    cooked += escape
+  }
+  return cooked
+}
+
+function findLiteralDynamicImports(source: string): LiteralDynamicImport[] {
+  const imports: LiteralDynamicImport[] = []
+  for (const match of source.matchAll(/(?:^|[^\w$.#])import\s*\(\s*(["'`])/g)) {
+    const start = match.index! + match[0].indexOf("import")
+    if (!isStandaloneCall(source, start)) continue
+    const quote = match[1]!
+    const literalStart = match.index! + match[0].length - 1
+    let literalEnd = literalStart + 1
+    let interpolated = false
+    while (literalEnd < source.length) {
+      if (source[literalEnd] === "\\") literalEnd += 2
+      else if (quote === "`" && source[literalEnd] === "$" && source[literalEnd + 1] === "{") {
+        interpolated = true
+        break
+      }
+      else if (source[literalEnd++] === quote) break
+    }
+    if (interpolated) continue
+    if (source[literalEnd - 1] !== quote) continue
+    let cursor = literalEnd
+    while (/\s/.test(source[cursor] || "")) cursor++
+    if (source[cursor] !== ")" && source[cursor] !== ",") continue
+    let depth = 1
+    while (cursor < source.length && depth > 0) {
+      if (source[cursor] === "(") depth++
+      else if (source[cursor] === ")") depth--
+      cursor++
+    }
+    if (depth !== 0) continue
+    imports.push({
+      literalEnd,
+      specifier: cookImportSpecifier(source.slice(literalStart + 1, literalEnd - 1)),
+      start,
+    })
+  }
+  return imports
+}
+
+function assertSupportedRelocatedImportsFromAnalysis(
+  { createRequireAliases, executableSource }: ImportSourceAnalysis,
+  outputName: string,
+  allowedLocalImports: string[],
+): void {
   for (const match of executableSource.matchAll(/new URL\(\s*(["'`])(\.[^"'`]*)\1\s*,\s*import\.meta\.url\s*\)/g)) {
     const specifier = cookImportSpecifier(match[2]!)
     if (allowedLocalImports.includes(specifier)) continue
@@ -881,6 +763,10 @@ export function assertSupportedRelocatedImports(source: string, outputName: stri
   }
 }
 
+export function assertSupportedRelocatedImports(source: string, outputName: string, allowedLocalImports: string[] = []): void {
+  assertSupportedRelocatedImportsFromAnalysis(analyzeImportSource(source), outputName, allowedLocalImports)
+}
+
 function isUnconditionalTopLevelExpression(source: string, expressionStart: number, expressionEnd: number): boolean {
   let braceDepth = 0
   for (let index = 0; index < expressionStart; index++) {
@@ -897,16 +783,16 @@ function isUnconditionalTopLevelExpression(source: string, expressionStart: numb
     && !/(^|[^?])\?(?![?.])/.test(statementPrefix)
 }
 
-function hasTopLevelRelocatableDynamicImport(source: string, specifier: string): boolean {
-  const { executableSource } = analyzeImportSource(source)
+function hasTopLevelRelocatableDynamicImport(analysis: ImportSourceAnalysis, specifier: string): boolean {
+  const { executableSource } = analysis
   if (findLiteralDynamicImports(executableSource)
     .some(entry => entry.specifier === specifier && isUnconditionalTopLevelExpression(executableSource, entry.start, entry.literalEnd))) return true
   return [...executableSource.matchAll(/(?:^|[^\w$.#])import\s*\(\s*new URL\(\s*(["'`])([^"'`]+)\1\s*,\s*import\.meta\.url\s*\)\.href\s*\)/g)]
     .some(match => cookImportSpecifier(match[2]!) === specifier && isUnconditionalTopLevelExpression(executableSource, match.index! + match[0].indexOf("import"), match.index! + match[0].length))
 }
 
-function hasRelocatableStaticImport(source: string, specifier: string): boolean {
-  const { executableSource } = analyzeImportSource(source)
+function hasRelocatableStaticImport(analysis: ImportSourceAnalysis, specifier: string): boolean {
+  const { executableSource } = analysis
   const patterns = [
     /(?:^|;)\s*import\s*["']([^"']+)["']/gm,
     /(?:^|;)\s*import[^;\n]*?\bfrom\s*["']([^"']+)["']/gm,
@@ -1124,17 +1010,18 @@ async function finalizeStagedDenoDeploymentOutput(
         await writeFile(temporaryApplicationOutput, defaultDenoApplicationEntry, "utf8")
       }
       const applicationBundle = await readFile(temporaryApplicationOutput, "utf8")
-      assertSupportedRelocatedImports(
-        applicationBundle,
+      const applicationAnalysis = analyzeImportSource(applicationBundle)
+      assertSupportedRelocatedImportsFromAnalysis(
+        applicationAnalysis,
         "application entrypoint",
         ["./schedule/deno-cron.mjs", "./server/index.mjs"],
       )
-      if (!hasTopLevelRelocatableDynamicImport(applicationBundle, "./schedule/deno-cron.mjs")
-        && !hasRelocatableStaticImport(applicationBundle, "./schedule/deno-cron.mjs")) {
+      if (!hasTopLevelRelocatableDynamicImport(applicationAnalysis, "./schedule/deno-cron.mjs")
+        && !hasRelocatableStaticImport(applicationAnalysis, "./schedule/deno-cron.mjs")) {
         throw buildDiagnostics.INTERNAL_B0031({ message: 'Deno Schedule output requires the project-root "main.ts" application entrypoint to import "./schedule/deno-cron.mjs".' })
       }
-      if (!hasTopLevelRelocatableDynamicImport(applicationBundle, "./server/index.mjs")
-        && !hasRelocatableStaticImport(applicationBundle, "./server/index.mjs")) {
+      if (!hasTopLevelRelocatableDynamicImport(applicationAnalysis, "./server/index.mjs")
+        && !hasRelocatableStaticImport(applicationAnalysis, "./server/index.mjs")) {
         throw buildDiagnostics.INTERNAL_B0032({ message: 'Deno Schedule output requires the project-root "main.ts" application entrypoint to import "./server/index.mjs".' })
       }
       await rename(temporaryApplicationOutput, applicationOutput)

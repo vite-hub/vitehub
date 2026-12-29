@@ -245,6 +245,20 @@ describe("stitchChannelConversation", () => {
       .toEqual([["reply-1", "run-1"], ["reply-5", "run-5"]])
   })
 
+  it("considers expired replies again for undated messages after timed matches", () => {
+    const messages = stitch({
+      invocations: [1, 5].map(minute => ({
+        createdAt: new Date(at(minute)).toISOString(), id: `run-${minute}`, replies: [`answer number ${minute}`],
+        status: "completed", updatedAt: new Date(at(minute)).toISOString(),
+      })),
+      provider: [
+        provider("late", "Bot: answer number 5", 6, true),
+        provider("undated", "Bot: answer number 1", 1, true, { metadata: {} }),
+      ],
+    })
+    expect(messages.map(message => [message.id, message.invocationId])).toEqual([["late", "run-5"], ["undated", "run-1"]])
+  })
+
   it("summarizes the people and the last message", () => {
     const messages = stitch({ provider: [provider("1", "q", 1), provider("2", "a", 9, true)] })
     expect(summarizeChannelConversation(messages)).toEqual({ lastMessageAt: new Date(at(9)).toISOString(), participants: ["Maxi"] })

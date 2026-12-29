@@ -1,6 +1,7 @@
 import { isRuntimeArrayBuffer } from "@vite-hub/runtime/internal/runtime-type"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
+import { bindTargetMembers } from "./bind-members.ts"
 
 const d1Limits = {
   boundParameters: 100,
@@ -124,27 +125,7 @@ function assertLibsqlStatement(statement: LibsqlStatement, args?: readonly unkno
 }
 
 function bindClientMembers<TClient extends object>(target: TClient, wrapper: Record<PropertyKey, unknown>): void {
-  const seen = new Set<PropertyKey>(Reflect.ownKeys(wrapper))
-  seen.add("constructor")
-  for (let current: object | null = target; current && current !== Object.prototype && current !== Function.prototype; current = Object.getPrototypeOf(current)) {
-    for (const key of Reflect.ownKeys(current)) {
-      if (seen.has(key)) continue
-      seen.add(key)
-      const descriptor = Object.getOwnPropertyDescriptor(current, key)
-      if (!descriptor) continue
-      if (typeof descriptor.get === "function" || typeof descriptor.set === "function") {
-        Object.defineProperty(wrapper, key, {
-          configurable: true,
-          enumerable: descriptor.enumerable,
-          ...(descriptor.get ? { get: () => descriptor.get!.call(target) } : {}),
-          ...(descriptor.set ? { set: value => descriptor.set!.call(target, value) } : {}),
-        })
-      }
-      else if (typeof descriptor.value === "function") {
-        Reflect.set(wrapper, key, descriptor.value.bind(target))
-      }
-    }
-  }
+  bindTargetMembers(target, wrapper)
 }
 
 /**

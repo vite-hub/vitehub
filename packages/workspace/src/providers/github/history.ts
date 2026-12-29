@@ -18,7 +18,7 @@ import {
 import {
   contentToBytes,
   decodeFile,
-  isExcludedWorkspacePath,
+  createWorkspaceExclusionMatcher,
   normalizeSafeWorkspacePath,
 } from "../../core/path.ts"
 import { workspaceErrorDiagnostics } from "../../error-diagnostics.ts"
@@ -632,6 +632,7 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
     const view = Object.freeze({
       revision: revisionValue,
       list: async (path = "", listOptions?: ListOptions): Promise<WorkspaceEntry[]> => {
+        const isExcluded = createWorkspaceExclusionMatcher(listOptions?.exclude)
         const prefix = viewPath(path)
         return [...directories.values(), ...entries.map(entry => ({
           path: entry.path,
@@ -643,7 +644,7 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
         }))]
           .filter(entry => entry.path && entry.path !== prefix
             && (!prefix || entry.path.startsWith(`${prefix}/`))
-            && !isExcludedWorkspacePath(entry.path, listOptions?.exclude)
+            && !isExcluded(entry.path)
             && (listOptions?.recursive || !entry.path.slice(prefix ? prefix.length + 1 : 0).includes("/")))
           .sort((left, right) => left.path.localeCompare(right.path))
       },

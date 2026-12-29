@@ -2,7 +2,7 @@ import { memoryStoreCapabilities } from "../core/capabilities.ts"
 import { assertWorkspaceDigest, workspaceConflictError, workspaceError } from "../core/errors.ts"
 import { copyJsonFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
-import { compareWorkspacePaths, isExcludedWorkspacePath, isWorkspaceBytes, normalizeWorkspacePath, sha256 } from "../core/path.ts"
+import { compareWorkspacePaths, createWorkspaceExclusionMatcher, isWorkspaceBytes, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { provideWorkspaceStoreTarget } from "./target.ts"
 import { replaceStorePath, type WorkspaceReplacement } from "./replacement.ts"
 import { diffSnapshots } from "./utils.ts"
@@ -82,8 +82,9 @@ class MemoryWorkspaceStore implements WorkspaceStore {
 
   async list(prefix = "", options: ListOptions = {}): Promise<WorkspaceEntry[]> {
     const normalizedPrefix = normalizeWorkspacePath(prefix)
+    const isExcluded = createWorkspaceExclusionMatcher(options.exclude)
     return await this.#entries((path) => {
-      if (path === normalizedPrefix || isExcludedWorkspacePath(path, options.exclude)) return false
+      if (path === normalizedPrefix || isExcluded(path)) return false
       if (normalizedPrefix && !path.startsWith(`${normalizedPrefix}/`)) return false
       return options.recursive || !normalizeWorkspacePath(path.slice(normalizedPrefix.length)).includes("/")
     })
@@ -166,6 +167,10 @@ class MemoryWorkspaceStore implements WorkspaceStore {
       if (!node) {
         if (options.force) return
         throw workspaceError(`[vitehub] Workspace path does not exist: ${path}.`)
+      }
+      if (node.type === "file" && !normalized.includes("//")) {
+        this.#nodes.delete(normalized)
+        return
       }
       if (node.type === "directory" && !options.recursive) {
         for (const key of this.#nodes.keys()) {

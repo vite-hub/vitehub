@@ -250,8 +250,9 @@ async function githubMentionTokens(body: string): Promise<string[]> {
   const mentions: string[] = []
   function collectMentions(node: MarkdownNode): void {
     if (typeof node === "string") {
-      const text = node
-        .replace(/[A-Za-z0-9._+-]+@[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+/g, email => /[A-Za-z0-9]$/.test(email) ? " " : email)
+      if (!node.includes("@")) return
+      const text = node.replace(/[A-Za-z0-9._+-]+(@[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+)?/g,
+        (word, domain) => domain && /[A-Za-z0-9]$/.test(domain) ? " " : word)
       for (const match of text.matchAll(githubMentionPattern)) mentions.push(match[2]!.toLowerCase())
       return
     }

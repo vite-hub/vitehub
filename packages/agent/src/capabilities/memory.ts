@@ -306,10 +306,11 @@ function createMemorySnippet(record: MemoryRecord, query: string) {
   return text.slice(Math.max(0, index - 80), index + Math.max(needle.length, 1) + 220)
 }
 
-function scoreMemoryRecord(record: MemoryRecord, query: string) {
-  const needle = query.toLowerCase()
+function scoreMemoryRecord(record: MemoryRecord, needle: string) {
   if (!needle) return 1
-  const haystack = [record.title, record.content, ...(record.tags || [])].filter(Boolean).join("\n").toLowerCase()
+  const haystack = record.title || record.tags?.length
+    ? [record.title, record.content, ...(record.tags || [])].filter(Boolean).join("\n").toLowerCase()
+    : record.content.toLowerCase()
   let score = 0
   let index = haystack.indexOf(needle)
   while (index >= 0) {
@@ -553,16 +554,44 @@ function reduceMemoryEventsToMap(events: readonly MemoryEvent[], scope: MemorySc
   return records
 }
 
-function filterMemoryRecords(records: MemoryRecord[], request: Omit<MemorySearchRequest, "scope" | "store">) {
+interface MemoryMatch {
+  record: MemoryRecord
+  score: number
+}
+
+function compareMemoryMatches(left: MemoryMatch, right: MemoryMatch) {
+  return right.score - left.score || right.record.updatedAt.localeCompare(left.record.updatedAt)
+}
+
+function searchMemoryRecords(records: Iterable<MemoryRecord>, request: MemorySearchRequest) {
+  const needle = request.query.toLowerCase()
+  const limit = Math.trunc(request.limit || 10)
+  const matches: MemoryMatch[] = []
+  const keepSorted = limit > 0 && limit <= 64
   const kinds = request.kinds ? new Set(request.kinds) : undefined
   const tags = request.tags ? new Set(request.tags) : undefined
   const after = request.after ? Date.parse(request.after) : undefined
   const before = request.before ? Date.parse(request.before) : undefined
-  return records
-    .filter(record => !kinds || kinds.has(record.kind))
-    .filter(record => !tags || record.tags?.some(tag => tags.has(tag)))
-    .filter(record => after === undefined || Date.parse(record.updatedAt) >= after)
-    .filter(record => before === undefined || Date.parse(record.updatedAt) <= before)
+  for (const record of records) {
+    if (kinds && !kinds.has(record.kind)) continue
+    if (tags && !record.tags?.some(tag => tags.has(tag))) continue
+    if (after !== undefined && !(Date.parse(record.updatedAt) >= after)) continue
+    if (before !== undefined && !(Date.parse(record.updatedAt) <= before)) continue
+    const score = scoreMemoryRecord(record, needle)
+    if (!score) continue
+    const match = { record, score }
+    if (!keepSorted) {
+      matches.push(match)
+      continue
+    }
+    const last = matches[limit - 1]
+    if (last && compareMemoryMatches(match, last) >= 0) continue
+    const index = matches.findIndex(current => compareMemoryMatches(match, current) < 0)
+    if (index < 0) matches.push(match)
+    else matches.splice(index, 0, match)
+    if (matches.length > limit) matches.pop()
+  }
+  return keepSorted ? matches : matches.sort(compareMemoryMatches).slice(0, limit)
 }
 
 export function workspaceJsonlMemoryStore(options: WorkspaceJsonlMemoryStoreOptions = {}): MemoryStoreFactory {
@@ -711,11 +740,8 @@ export function workspaceJsonlMemoryStore(options: WorkspaceJsonlMemoryStoreOpti
           return { item: (await getReducedMap(request.scope, request.store)).get(request.id) || null }
         },
         async search(request) {
-          const matches = filterMemoryRecords([...(await getReducedMap(request.scope, request.store)).values()], request)
-            .map(record => ({ record, score: scoreMemoryRecord(record, request.query) }))
-            .filter(match => !request.query || match.score > 0)
-            .sort((left, right) => right.score - left.score || right.record.updatedAt.localeCompare(left.record.updatedAt))
-            .slice(0, request.limit || 10)
+          const records = await getReducedMap(request.scope, request.store)
+          const matches = searchMemoryRecords(records.values(), request)
           return {
             items: matches.map(({ record, score }) => ({
               createdAt: record.createdAt,

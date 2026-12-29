@@ -479,16 +479,17 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     await composer.press("Enter")
     await composer.waitFor({ state: "detached", timeout: 5000 })
     const pins = page.locator("vitehub-comments [data-slot='comment-pin'][aria-label*='quote'], vitehub-comments [data-slot='comment-pin'][aria-label*='airport']")
-    await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelectorAll("[data-slot='comment-pin'][aria-label*='Second quote']").length === 1)
+    await page.locator("vitehub-comments [data-slot='comment-pin'][aria-label*='Second quote']:not([data-pending])").waitFor()
     const boxes = await pins.evaluateAll(elements => elements.map(pin => pin.getBoundingClientRect().y))
     assert.equal(boxes.length, 2)
     assert.ok(Math.abs(boxes[0] - boxes[1]) >= 28, JSON.stringify(boxes))
     for (const pin of await pins.all()) await pin.click({ trial: true, timeout: 5000 })
     const height = Math.ceil(Math.max(...boxes)) + 20
     await page.setViewportSize({ width: 1024, height })
-    await page.waitForTimeout(200)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())))
     const low = await pins.evaluateAll(elements => elements.map(pin => pin.getBoundingClientRect().bottom))
     await page.setViewportSize({ width: 1024, height: 720 })
+    assert.equal(low.length, 2)
     assert.ok(low.every(bottom => bottom <= height), `pins end at ${low} in a ${height}px screen`)
   })
 
@@ -772,8 +773,7 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     const eye = page.locator("vitehub-tool button.eye")
     assert.equal(await eye.count(), 0)
     await page.keyboard.press("Shift+c")
-    assert.equal(await eye.getAttribute("aria-label"), "Show comments")
-    assert.equal(await eye.getAttribute("title"), "Comments are hidden. Show comments (Shift+C)")
+    assert.equal(await eye.count(), 0)
     await page.waitForFunction(() => document.querySelectorAll("vitehub-comments").length && !document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-layer-item']"), undefined, { timeout: 5000 })
     assert.equal(await areas(), 0)
     assert.equal((await highlights(page))["vh-comment"] ?? 0, 0)
@@ -784,6 +784,8 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
 
     await page.keyboard.press("c")
     await page.locator("vitehub-comments [data-slot='comment-layer-overlay']").waitFor()
+    assert.equal(await eye.getAttribute("aria-label"), "Show comments")
+    assert.equal(await eye.getAttribute("title"), "Show comments (Shift+C)")
     assert.equal(await island.getAttribute("data-state"), "compose", "comment mode still offers the whole page while comments are hidden")
     const liveCard = island.locator("[data-slot='comment-page-island-card']:not([data-motion=none])")
     assert.equal(await liveCard.locator("[data-slot='comment-page-island-faces']").count(), 0)
@@ -792,10 +794,23 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     await page.mouse.click(box.x + box.width - 40, box.y + 8)
     await composer.waitFor({ timeout: 5000 })
     assert.equal(await items.count(), 0)
+    await page.mouse.move(5, 5)
+    const pin = items.first().locator("[data-slot='comment-pin'][data-pending]")
+    const save = Promise.withResolvers()
+    await page.route(url => url.pathname.endsWith("/_vitehub/comments/threads"), async (route) => {
+      await save.promise
+      await route.continue()
+    }, { times: 1 })
     await composer.fill("Only this one shows")
     await composer.press("Enter")
-    await page.mouse.move(5, 5)
-    await items.first().locator("[data-slot='comment-pin']").waitFor({ timeout: 5000 })
+    try {
+      await pin.dispatchEvent("pointerenter", {}, { timeout: 5000 })
+      await items.first().locator("[data-slot='comment-thread'][data-preview]").waitFor({ timeout: 5000 })
+    }
+    finally {
+      save.resolve()
+    }
+    await items.first().locator("[data-slot='comment-pin']:not([data-pending])").waitFor({ timeout: 5000 })
     await page.evaluate(() => {
       const root = document.querySelector("vitehub-comments").shadowRoot
       const start = performance.now()
@@ -829,8 +844,8 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     assert.equal(await eye.getAttribute("aria-label"), "Show comments")
     if (evidence) await page.screenshot({ path: `${evidence}/hidden-4-after.png` })
 
-    await page.keyboard.press("Escape")
     await eye.click()
+    await page.keyboard.press("Escape")
     await page.waitForFunction(count => document.querySelector("vitehub-comments").shadowRoot.querySelectorAll("[data-slot='comment-layer-item']").length === count, all + 1, { timeout: 5000 })
     assert.equal(await island.getAttribute("data-state"), "count", "the island comes back with the comments")
     assert.equal(await page.evaluate(() => localStorage.getItem("vitehub-comments-visibility")), null)

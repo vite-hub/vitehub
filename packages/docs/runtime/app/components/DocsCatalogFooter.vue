@@ -34,7 +34,7 @@ function isCurrent(section: DocsSection<DocsAppPage>) {
               :class="{ 'is-current': isCurrent(section) }"
               :aria-current="isCurrent(section) ? 'true' : undefined"
             >
-              <Icon :name="icons.section(section)" class="mt-[0.1875rem] size-4 shrink-0" />
+              <Icon :name="icons.section(section)" class="mt-[calc((1.375rem-1rem)/2)] size-4 shrink-0" />
               <span class="min-w-0">{{ section.title }}</span>
             </NuxtLink>
           </li>
@@ -92,7 +92,7 @@ function isCurrent(section: DocsSection<DocsAppPage>) {
   display: flex;
   align-items: flex-start;
   gap: 0.5rem;
-  padding: 0.1875rem 0;
+  padding: 0.25rem 0;
   color: var(--ui-text-muted);
   font-size: 0.8125rem;
   line-height: 1.375rem;
@@ -108,7 +108,7 @@ function isCurrent(section: DocsSection<DocsAppPage>) {
 /* 44px rows for fingers. The list has no gaps, so the rows grow instead of using hidden tap areas. */
 @media (pointer: coarse) {
   .vh-product-footer-link {
-    padding-block: 0.6875rem;
+    padding-block: calc((2.75rem - 1.375rem) / 2);
   }
 }
 

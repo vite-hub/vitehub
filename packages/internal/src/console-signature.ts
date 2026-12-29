@@ -134,21 +134,54 @@ export interface ConsoleSignatureMatch {
   bodySha256: string
 }
 
-function base64url(bytes: Uint8Array): string {
+const base64urlPattern = /^[\w-]*$/
+const base64urlRem2Last = "AQgw"
+const base64urlRem3Last = "AEIMQUYcgkosw048"
+
+type Base64Uint8Array = Uint8Array & {
+  toBase64?(options?: { alphabet?: "base64" | "base64url", omitPadding?: boolean }): string
+}
+
+type Base64Uint8ArrayConstructor = typeof Uint8Array & {
+  fromBase64?(value: string, options?: { alphabet?: "base64" | "base64url", lastChunkHandling?: "loose" | "strict" | "stop-before-partial" }): Uint8Array<ArrayBuffer>
+}
+
+const uint8ArrayWithBase64: Base64Uint8ArrayConstructor = Uint8Array
+
+function base64url(bytes: Base64Uint8Array): string {
+  if (bytes.toBase64) return bytes.toBase64({ alphabet: "base64url", omitPadding: true })
+  if (typeof Buffer !== "undefined") return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64url")
   let binary = ""
-  for (const byte of bytes) binary += String.fromCharCode(byte)
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
+  }
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
 }
 
 function fromBase64url(value: string): Uint8Array<ArrayBuffer> | undefined {
-  if (!/^[\w-]*$/.test(value) || value.length % 4 === 1) return undefined
-  const bytes = Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), character => character.charCodeAt(0))
-  return base64url(bytes) === value ? bytes : undefined
+  if (!base64urlPattern.test(value)) return undefined
+  const remainder = value.length & 3
+  if (remainder === 1) return undefined
+  if (remainder === 2 && !base64urlRem2Last.includes(value[value.length - 1]!)) return undefined
+  if (remainder === 3 && !base64urlRem3Last.includes(value[value.length - 1]!)) return undefined
+  if (uint8ArrayWithBase64.fromBase64) {
+    const padded = remainder === 2 ? `${value}==` : remainder === 3 ? `${value}=` : value
+    return uint8ArrayWithBase64.fromBase64(padded, { alphabet: "base64url", lastChunkHandling: "strict" })
+  }
+  if (typeof Buffer !== "undefined") {
+    const buffer = Buffer.from(value, "base64url")
+    return buffer.buffer instanceof ArrayBuffer ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength) : new Uint8Array(buffer)
+  }
+  const binary = atob(value.replace(/-/g, "+").replace(/_/g, "/"))
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+  return bytes
 }
 
 function bytesOf(body: string | ArrayBuffer | Uint8Array): Uint8Array<ArrayBuffer> {
   if (typeof body === "string") return encoder.encode(body)
-  return body instanceof Uint8Array ? Uint8Array.from(body) : new Uint8Array(body)
+  if (!(body instanceof Uint8Array)) return new Uint8Array(body)
+  return body.buffer instanceof ArrayBuffer ? new Uint8Array(body.buffer, body.byteOffset, body.byteLength) : new Uint8Array(body)
 }
 
 /** The SHA-256 of the exact body bytes, base64url. A request without a body hashes zero bytes. */

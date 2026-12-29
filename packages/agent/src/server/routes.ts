@@ -7,6 +7,7 @@ import { isChannelSimulated, simulatedChatUserId } from "../internal/channel-sim
 import { agentRecoverySweepGraceMs, reportAgentRecoveryFailure, startAgentRecoverySweep, type AgentRecoverySweep } from "./recovery-sweep.ts"
 import { agentWebhookRouteStartedAt } from "../process-host.ts"
 import { isDurableAgentState } from "../internal/state-lock.ts"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { invariantError } from "@vite-hub/internal/invariant"
 import { createExecutionContext, detectHost, isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { createRuntimeWaitUntilController } from "@vite-hub/runtime/internal/context"
@@ -454,10 +455,9 @@ async function channelTaskTarget(
 }
 
 async function settleSupersededChannelDeliveries(state: AgentWebhookQueueState, scope: string, fallback: WebhookQueueDelivery[] = []): Promise<void> {
-  const pending = await state.pendingWebhookDeliverySettlements?.(scope) ?? fallback
-  for (const delivery of pending) {
-    if (!delivery.channelDeliveryId) continue
-    const channelDelivery = await resumeAgentChannelDelivery(state, delivery.channelDeliveryId)
+  const pending = (await state.pendingWebhookDeliverySettlements?.(scope) ?? fallback).filter(delivery => Boolean(delivery.channelDeliveryId))
+  await mapWithLimit(pending, 8, async (delivery) => {
+    const channelDelivery = await resumeAgentChannelDelivery(state, delivery.channelDeliveryId!)
     try {
       await channelDelivery?.event({ type: "superseded" })
       await state.completeWebhookDeliverySettlement?.(scope, delivery.deliveryId)
@@ -465,7 +465,7 @@ async function settleSupersededChannelDeliveries(state: AgentWebhookQueueState, 
     finally {
       if (channelDelivery) detachAgentChannelDelivery(channelDelivery)
     }
-  }
+  })
 }
 
 function createChannelTaskQueue(

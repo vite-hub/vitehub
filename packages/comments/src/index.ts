@@ -1,11 +1,13 @@
+import * as v from "valibot"
 import { clientRateLimitIssue } from "@vite-hub/internal/runtime/client-rate-limit"
 
 import { reportAction } from "./operations-core/actions.ts"
 import { markCommentsDefinition } from "./operations-core/define.ts"
 import { commentsErrorDiagnostics } from "./operations-core/errors.ts"
-import { can, createThread, earlierReply, earlierThread, editMessage, replyToThread, scopeOf, suggest, threadChanged } from "./operations-core/service.ts"
+import { can, createThread, earlierReply, earlierThread, editMessage, replyToThread, requestIdSchema, scopeOf, suggest, threadChanged } from "./operations-core/service.ts"
 import { commentsErrors } from "./errors.ts"
 import { pendingKey, runtimeOf, runtimes } from "./installed.ts"
+import { replyMessageId } from "./reply-id.ts"
 import { normalizeCommentPage } from "./page.ts"
 
 import type { Result } from "@vite-hub/runtime"
@@ -159,6 +161,10 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
       }
     }),
     findReply: (threadId, requestId) => withRuntime(async (current) => {
+      if (current.store.getThreadMessage && v.is(requestIdSchema, requestId)) {
+        const found = await current.store.getThreadMessage(threadId, await replyMessageId(threadId, requestId))
+        return found ? [undefined, found.message] : notFound(threadId)
+      }
       const found = await current.store.getById(threadId)
       if (!found) return notFound(threadId)
       try {

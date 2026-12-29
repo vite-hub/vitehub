@@ -6,6 +6,7 @@ import { authClient as svelte } from "../../auth/src/svelte.svelte.ts"
 import { ada, backend } from "./auth-framework.ts"
 
 it("uses the registered polling and focus settings for seeded default clients", () => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.now())
   const timer = vi.spyOn(globalThis, "setTimeout")
   const events = vi.spyOn(document, "addEventListener")
   try {

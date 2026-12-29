@@ -40,6 +40,9 @@
     "example": [
       "relative-time",
       "activity-timeline",
+      "activity-timeline-states",
+      "comments",
+      "comments-layer",
       "comments-thread",
       "comments-panel",
       "comments-list"
@@ -53,6 +56,9 @@
     "example": [
       "relative-time",
       "activity-timeline",
+      "activity-timeline-states",
+      "comments",
+      "comments-layer",
       "comments-thread",
       "comments-panel",
       "comments-list"
@@ -66,6 +72,9 @@
     "example": [
       "relative-time",
       "activity-timeline",
+      "activity-timeline-states",
+      "comments",
+      "comments-layer",
       "comments-thread",
       "comments-panel",
       "comments-list"
@@ -85,6 +94,8 @@
       "chat-session",
       "chat-session-states",
       "code-block",
+      "comments",
+      "comments-layer",
       "comments-panel",
       "copy-button",
       "drop-field",
@@ -115,6 +126,8 @@
       "chat-session",
       "chat-session-states",
       "code-block",
+      "comments",
+      "comments-layer",
       "comments-panel",
       "copy-button",
       "drop-field",
@@ -145,6 +158,8 @@
       "chat-session",
       "chat-session-states",
       "code-block",
+      "comments",
+      "comments-layer",
       "copy-button",
       "drop-field",
       "editor-preview-states",
@@ -208,21 +223,21 @@
     "framework": "vue",
     "field": "logs",
     "match": "The trigger has no accessible name",
-    "example": "pull-request-view",
+    "example": ["pull-request-view", "pull-request-view-states"],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
   {
     "framework": "react",
     "field": "logs",
     "match": "The trigger has no accessible name",
-    "example": "pull-request-view",
+    "example": ["pull-request-view", "pull-request-view-states"],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
   {
     "framework": "svelte",
     "field": "logs",
     "match": "The trigger has no accessible name",
-    "example": "pull-request-view",
+    "example": ["pull-request-view", "pull-request-view-states"],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
   {
@@ -231,6 +246,27 @@
     "match": "resize observers: 1",
     "example": "motion",
     "reason": "The Svelte MotionList watches its children with a ResizeObserver to find their size changes, because Svelte has no child list to compare. The Vue MotionList does not use one. The observer is removed when the list unmounts."
+  },
+  {
+    "framework": "svelte",
+    "field": "resources",
+    "match": "media query listeners: 2",
+    "example": "comments-layer",
+    "reason": "When the page thread loads before Escape, comark-motion and ViteHub each keep one reduced-motion listener for the life of the page."
+  },
+  {
+    "framework": "svelte",
+    "field": "unmount",
+    "match": "media query listeners: 2",
+    "example": "comments-layer",
+    "reason": "When the page thread loads before Escape, comark-motion and ViteHub each keep one reduced-motion listener for the life of the page."
+  },
+  {
+    "framework": "svelte",
+    "field": "resources",
+    "match": "resize observers: 1",
+    "example": "comments",
+    "reason": "The Svelte MotionList observes the comment list until it unmounts."
   },
   {
     "framework": "svelte",
@@ -351,7 +387,7 @@
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a dialog's content renders inside a form. The picture stack of a comment box sits in the form of the box and opens its pictures in a dialog from there, so the dialog content belongs to that form. The Vue item logs the same warning, and a production build has no warning."
   },
   {
-    "example": "document-editor",
+    "example": "document-editor-states",
     "framework": "react",
     "field": "tree",
     "reference": " spellcheck=\"false\" value=\"Typed\">",
@@ -359,7 +395,7 @@
     "reason": "When the parent refuses an edit in the Markdown text area, Vue leaves the typed text in the field because the component does not render again, and the parent's value stays as it was. React writes the parent's value back into its controlled textarea. The parent's value is the same in both."
   },
   {
-    "example": "document-editor",
+    "example": "document-editor-states",
     "framework": "react",
     "field": "accessibility",
     "reference": "textbox \"Markdown\": Typed",
@@ -367,7 +403,7 @@
     "reason": "When the parent refuses an edit in the Markdown text area, Vue leaves the typed text in the field because the component does not render again, and the parent's value stays as it was. React writes the parent's value back into its controlled textarea. The parent's value is the same in both."
   },
   {
-    "example": "document-editor",
+    "example": "document-editor-states",
     "framework": "react",
     "field": "focus",
     "reference": " spellcheck=\"false\" value=\"Typed\">",

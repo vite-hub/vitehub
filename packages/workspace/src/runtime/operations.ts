@@ -1,3 +1,4 @@
+import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { redactInspectionText } from "@vite-hub/internal/inspect"
 
@@ -7,6 +8,7 @@ import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 import { normalizeHistoryPath } from "../core/history.ts"
 import { contentToBytes } from "../core/path.ts"
 import { openWorkspaceFiles } from "../core/use.ts"
+import { fromBase64 } from "../internal/base64.ts"
 import { readDerivedFrom, staleDerivedFiles } from "../lineage.ts"
 import { workspaceHistoryDefaultLimit } from "../results.ts"
 
@@ -84,9 +86,7 @@ function encodeContent(bytes: Uint8Array): Pick<WorkspaceHistoryContent, "conten
     return { content: utf8Decoder.decode(bytes), encoding: "utf8" }
   }
   catch {
-    let binary = ""
-    for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
-    return { content: btoa(binary), encoding: "base64" }
+    return { content: bytesToBase64(bytes), encoding: "base64" }
   }
 }
 
@@ -182,7 +182,7 @@ export interface WorkspaceCommitInput {
 
 function decodeContent(file: { content: string, encoding: "base64" | "utf8" }): string | Uint8Array {
   if (file.encoding === "utf8") return file.content
-  return Uint8Array.from(atob(file.content), character => character.charCodeAt(0))
+  return fromBase64(file.content)
 }
 
 async function filesOf(view: WorkspaceRevisionView): Promise<Map<string, WorkspaceEntry>> {

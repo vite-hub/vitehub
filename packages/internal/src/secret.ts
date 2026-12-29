@@ -29,6 +29,10 @@ export const viteHubSecretMinimumLength = 32
 /** HKDF salt for every ViteHub-derived secret. A different salt than Nuxt's keeps both derivations apart for one shared root. */
 export const viteHubSecretSalt = "vitehub"
 
+const viteHubSecretSaltBytes = secretEncoder.encode(viteHubSecretSalt)
+const derivedSecretCache = new Map<string, Promise<string>>()
+const derivedSecretCacheLimit = 64
+
 const hexTable: readonly string[] = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"))
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -57,13 +61,31 @@ export async function deriveViteHubSecret(root: string, purpose: string): Promis
     throw internalErrorDiagnostics.INTERNAL_SECRET_TOO_SHORT({ minimum: viteHubSecretMinimumLength })
   }
   if (!purpose) throw internalErrorDiagnostics.INTERNAL_SECRET_PURPOSE_MISSING()
-  const key = await globalThis.crypto.subtle.importKey("raw", secretEncoder.encode(root), "HKDF", false, ["deriveBits"])
-  return hex(await globalThis.crypto.subtle.deriveBits({
-    hash: "SHA-256",
-    info: secretEncoder.encode(purpose),
-    name: "HKDF",
-    salt: secretEncoder.encode(viteHubSecretSalt),
-  }, key, 256))
+  const cacheKey = `${root.length}:${root}\0${purpose}`
+  const cached = derivedSecretCache.get(cacheKey)
+  if (cached) {
+    derivedSecretCache.delete(cacheKey)
+    derivedSecretCache.set(cacheKey, cached)
+    return cached
+  }
+  const pending = (async () => {
+    const key = await globalThis.crypto.subtle.importKey("raw", secretEncoder.encode(root), "HKDF", false, ["deriveBits"])
+    return hex(await globalThis.crypto.subtle.deriveBits({
+      hash: "SHA-256",
+      info: secretEncoder.encode(purpose),
+      name: "HKDF",
+      salt: viteHubSecretSaltBytes,
+    }, key, 256))
+  })().catch((error) => {
+    if (derivedSecretCache.get(cacheKey) === pending) derivedSecretCache.delete(cacheKey)
+    throw error
+  })
+  if (derivedSecretCache.size >= derivedSecretCacheLimit) {
+    const oldest = derivedSecretCache.keys().next().value
+    if (oldest !== undefined) derivedSecretCache.delete(oldest)
+  }
+  derivedSecretCache.set(cacheKey, pending)
+  return pending
 }
 
 /** How a webhook signs its body with HMAC-SHA256. GitHub is `{ prefix: "sha256=" }`. */

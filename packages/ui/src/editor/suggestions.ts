@@ -20,6 +20,101 @@ const collator = new Intl.Collator(undefined, { sensitivity: "base", usage: "sea
 const canFoldAscii = collator.compare("I", "i") === 0;
 // eslint-disable-next-line no-control-regex
 const asciiOnly = /^[\x00-\x7F]*$/;
+const combiningMarks = /[\u0300-\u036f]/g;
+const compactStrip = /[\s_-]/g;
+
+interface PreparedForm {
+  nfc: string;
+  folded: string;
+  fast: boolean;
+}
+
+interface PreparedEntry {
+  direct: PreparedForm;
+  compact: PreparedForm | undefined;
+}
+
+interface CachedField {
+  strings: string[];
+  entries: PreparedEntry[];
+}
+
+const strokedLatin = new Map<string, string>([
+  ["\u00D0", "d"], ["\u00F0", "d"],
+  ["\u00D8", "o"], ["\u00F8", "o"],
+  ["\u0110", "d"], ["\u0111", "d"],
+  ["\u0126", "h"], ["\u0127", "h"],
+  ["\u0141", "l"], ["\u0142", "l"],
+  ["\u0166", "t"], ["\u0167", "t"],
+  ["\u0131", "i"],
+]);
+
+const charFoldCache = new Map<string, string | null>();
+const itemFieldCache = new WeakMap<EditorSuggestionMenuItem, Map<string, CachedField>>();
+
+function foldNonAsciiChar(ch: string): string | null {
+  const cached = charFoldCache.get(ch);
+  if (cached !== undefined) return cached;
+  const base = ch.normalize("NFD").replace(combiningMarks, "");
+  const folded = strokedLatin.get(base) ?? base.toLowerCase();
+  const result = folded.length === 1 && asciiOnly.test(folded) && collator.compare(ch, folded) === 0 ? folded : null;
+  charFoldCache.set(ch, result);
+  return result;
+}
+
+function prepareForm(value: string): PreparedForm {
+  if (asciiOnly.test(value)) {
+    return {
+      nfc: value,
+      folded: canFoldAscii ? value.toLowerCase() : "",
+      fast: canFoldAscii,
+    };
+  }
+  const nfc = value.normalize("NFC");
+  let folded = "";
+  if (canFoldAscii) {
+    for (let i = 0; i < nfc.length; i++) {
+      const code = nfc.charCodeAt(i);
+      const mapped = code < 128 ? nfc[i]!.toLowerCase() : foldNonAsciiChar(nfc[i]!);
+      if (mapped === null) return { nfc, folded: "", fast: false };
+      folded += mapped;
+    }
+  }
+  return { nfc, folded, fast: canFoldAscii };
+}
+
+function prepareEntry(text: string): PreparedEntry {
+  const direct = prepareForm(text);
+  const compactText = text.replace(compactStrip, "");
+  const compact = compactText !== text ? prepareForm(compactText) : undefined;
+  return { direct, compact };
+}
+
+function flattenStrings(value: unknown, out: string[]): void {
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) flattenStrings(value[i], out);
+  }
+  else {
+    out.push(String(value));
+  }
+}
+
+function preparedField(item: EditorSuggestionMenuItem, field: string, value: unknown): PreparedEntry[] {
+  let map = itemFieldCache.get(item);
+  if (!map) {
+    map = new Map();
+    itemFieldCache.set(item, map);
+  }
+  const cached = map.get(field);
+  if (typeof value === "string" && cached?.strings.length === 1 && cached.strings[0] === value) return cached.entries;
+  const strings: string[] = [];
+  flattenStrings(value, strings);
+  if (cached && cached.strings.length === strings.length && strings.every((text, index) => cached.strings[index] === text)) return cached.entries;
+  const entries = strings.map(prepareEntry);
+  map.set(field, { strings, entries });
+  return entries;
+}
+
 function containsNormalized(text: string, search: string): boolean {
   if (!search) return true;
   for (let index = 0; index + search.length <= text.length; index++) {
@@ -27,42 +122,46 @@ function containsNormalized(text: string, search: string): boolean {
   }
   return false;
 }
-function score(value: string, query: string, queryAscii: boolean, queryLower: string, queryNfc: string): number | undefined {
-  if (queryAscii && asciiOnly.test(value)) {
-    const lower = value.toLowerCase();
-    if (!lower.includes(queryLower)) return undefined;
-    if (lower.length === queryLower.length) return 0;
-    if (lower.startsWith(queryLower)) return 1;
+
+function scoreForm(form: PreparedForm, queryForm: PreparedForm): number | undefined {
+  if (form.fast && queryForm.fast) {
+    const needle = queryForm.folded;
+    if (!form.folded.includes(needle)) return undefined;
+    if (form.folded.length === needle.length) return 0;
+    if (form.folded.startsWith(needle)) return 1;
     return 2;
   }
-  const text = value.normalize("NFC");
+  const text = form.nfc;
+  const queryNfc = queryForm.nfc;
   if (!containsNormalized(text, queryNfc)) return undefined;
   if (containsNormalized(queryNfc, text)) return 0;
-  if (collator.compare(value.slice(0, query.length), query) === 0) return 1;
+  if (collator.compare(text.slice(0, queryNfc.length), queryNfc) === 0) return 1;
   return 2;
 }
+
 function rank(items: EditorSuggestionMenuItem[], query: string, fields: string[]): EditorSuggestionMenuItem[] {
   if (!query) return items;
-  const queryAscii = canFoldAscii && asciiOnly.test(query);
-  const queryLower = queryAscii ? query.toLowerCase() : "";
-  const queryNfc = queryAscii ? query : query.normalize("NFC");
+  const queryForm = prepareForm(query);
   const scored: Array<{ item: EditorSuggestionMenuItem, score: number }> = [];
-  for (const item of items) {
-    let best: number | undefined;
-    for (const field of fields) {
+  for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
+    const item = items[itemIndex]!;
+    let best = 3;
+    for (let f = 0; f < fields.length && best > 0; f++) {
+      const field = fields[f]!;
       const value = Reflect.get(item, field);
       if (value == null) continue;
-      for (const text of [value].flat().map(String)) {
-        const direct = score(text, query, queryAscii, queryLower, queryNfc) ?? 3;
-        let found = direct;
-        if (found > 0) {
-          const compact = text.replace(/[\s_-]/g, "");
-          if (compact !== text) found = Math.min(found, score(compact, query, queryAscii, queryLower, queryNfc) ?? 3);
+      const entries = preparedField(item, field, value);
+      for (let e = 0; e < entries.length && best > 0; e++) {
+        const entry = entries[e]!;
+        let found = scoreForm(entry.direct, queryForm) ?? 3;
+        if (found > 0 && entry.compact) {
+          const compactScore = scoreForm(entry.compact, queryForm);
+          if (compactScore !== undefined && compactScore < found) found = compactScore;
         }
-        if (best === undefined || found < best) best = found;
+        if (found < best) best = found;
       }
     }
-    if (best !== undefined && best < 3) scored.push({ item, score: best });
+    if (best < 3) scored.push({ item, score: best });
   }
   return scored.sort((a, b) => a.score - b.score).map(({ item }) => item);
 }
@@ -146,10 +245,22 @@ export interface SuggestionMenuOptions {
 
 /** What the "/" list shows for a query: the groups that keep a match, in rank order, and the position of each item in `items`. */
 export function suggestionGroups({ items, query, filterFields, limit }: SuggestionMenuOptions): { flat: EditorSuggestionMenuItem[], indexOf: Map<EditorSuggestionMenuItem, number>, groups: EditorSuggestionMenuItem[][] } {
-  const flat = groupsOf(items).flat();
-  const indexOf = new Map(flat.map((item, index) => [item, index]));
-  const order = new Map(rank(flat, query, filterFields).slice(0, limit).map((item, index) => [item, index]));
-  const groups = groupsOf(items)
+  const rawGroups = groupsOf(items);
+  const flat: EditorSuggestionMenuItem[] = [];
+  const indexOf = new Map<EditorSuggestionMenuItem, number>();
+  for (let g = 0; g < rawGroups.length; g++) {
+    const group = rawGroups[g]!;
+    for (let i = 0; i < group.length; i++) {
+      const item = group[i]!;
+      indexOf.set(item, flat.length);
+      flat.push(item);
+    }
+  }
+  const ranked = rank(flat, query, filterFields);
+  const order = new Map<EditorSuggestionMenuItem, number>();
+  const max = Math.min(limit, ranked.length);
+  for (let i = 0; i < max; i++) order.set(ranked[i]!, i);
+  const groups = rawGroups
     .map(group => group.filter(item => order.has(item)).sort((a, b) => order.get(a)! - order.get(b)!))
     .filter(group => group.some(choosable));
   return { flat, indexOf, groups };

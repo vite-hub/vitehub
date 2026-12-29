@@ -11,3 +11,5 @@ export type { CommentCardComposerHandle, CommentCardComposerProps, CommentCardPr
 export { CommentPanel } from "./panel.tsx";
 export type { CommentPanelProps } from "./panel.tsx";
 export type { CommentAttachmentLink, CommentAttachmentUrl, CommentGroup, CommentGroupSlotScope, CommentMentionEmptyScope, CommentMentionItemScope, CommentPanelVariant, CommentReplySlotScope, CommentSource, CommentStatusSlotScope, CommentThreadMenuItem, CommentThreadSlotScope } from "../types.ts";
+
+export { CommentLayer, type CommentLayerProps } from "./layer.tsx";

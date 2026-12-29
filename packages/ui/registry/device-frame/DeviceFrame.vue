@@ -19,11 +19,11 @@ const first = presets.value;
 const initial = (stored?: DeviceFrameSize) => initialSize(first, stored ?? props.defaultValue);
 const local = ref<DeviceFrameSize>(initial());
 const size = computed(() => props.modelValue ?? local.value);
-function update(next: Partial<DeviceFrameSize>) {
+function update(next: Partial<DeviceFrameSize>, persist = true) {
   const value = { ...size.value, ...next };
   if (props.modelValue === undefined) {
     local.value = value;
-    writeStoredSize(props.storageKey, value);
+    if (persist) writeStoredSize(props.storageKey, value);
   }
   emit("update:modelValue", value);
 }
@@ -46,7 +46,12 @@ onMounted(() => {
   local.value = initial(readStoredSize(props.storageKey));
   if (stage.value) stop = observeRoom(stage.value, (next) => { room.value = next; });
 });
-onBeforeUnmount(() => stop?.());
+onBeforeUnmount(() => {
+  cancelAnimationFrame(dragFrame);
+  dragFrame = 0;
+  pendingDrag = undefined;
+  stop?.();
+});
 watch(() => props.storageKey, () => {
   if (props.modelValue === undefined) local.value = initial(readStoredSize(props.storageKey));
 });
@@ -54,19 +59,46 @@ const held = ref<number | null>(null);
 const scale = computed(() => frameScale(held.value, size.value, room.value));
 
 let start: DeviceFrameGrab | undefined;
+let dragFrame = 0;
+let pendingDrag: { event: PointerEvent; edges: DeviceFrameEdges } | undefined;
+let dragDirty = false;
 function grab(event: PointerEvent) {
   if (event.currentTarget instanceof Element) event.currentTarget.setPointerCapture(event.pointerId);
   start = { x: event.clientX, y: event.clientY, width: size.value.width, height: size.value.height };
   held.value = scale.value;
+  dragDirty = false;
+}
+function applyDrag(event: PointerEvent, edges: DeviceFrameEdges) {
+  if (!start) return;
+  const next = draggedSize(start, event, edges, scale.value, size.value);
+  if (next.width === size.value.width && next.height === size.value.height) return;
+  dragDirty = true;
+  update(sized(presets.value, next.width, next.height), false);
 }
 function drag(event: PointerEvent, edges: DeviceFrameEdges) {
   if (!start) return;
-  const next = draggedSize(start, event, edges, scale.value, size.value);
-  setSize(next.width, next.height);
+  pendingDrag = { event, edges };
+  dragFrame ||= requestAnimationFrame(() => {
+    dragFrame = 0;
+    const pending = pendingDrag;
+    pendingDrag = undefined;
+    if (pending) applyDrag(pending.event, pending.edges);
+  });
 }
 function release() {
+  if (!start && held.value === null) return;
+  if (dragFrame) {
+    cancelAnimationFrame(dragFrame);
+    dragFrame = 0;
+  }
+  const pending = pendingDrag;
+  pendingDrag = undefined;
+  if (pending) applyDrag(pending.event, pending.edges);
+  const shouldPersist = dragDirty;
+  dragDirty = false;
   start = undefined;
   held.value = null;
+  if (shouldPersist && props.modelValue === undefined) writeStoredSize(props.storageKey, local.value);
 }
 function nudge(event: KeyboardEvent, edges: DeviceFrameEdges) {
   const next = nudgedSize(event, edges, size.value);
@@ -135,8 +167,10 @@ defineExpose<DeviceFrameExposed>({ rotate, fit: () => update({ zoom: null }) });
             tabindex="0"
             @keydown="nudge($event, handle.edges)"
             @lostpointercapture="release"
+            @pointercancel="release"
             @pointerdown="grab"
             @pointermove="drag($event, handle.edges)"
+            @pointerup="release"
           >
             <span v-if="handle.edge !== 'xy'" data-slot="device-frame-grip" />
           </div>

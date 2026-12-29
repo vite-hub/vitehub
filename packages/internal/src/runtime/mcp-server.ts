@@ -485,6 +485,25 @@ function stringRecord(value: unknown): Record<string, string> | undefined {
   return entries as Record<string, string>
 }
 
+export function mcpFailureDetails(error: unknown): { name: string, code?: string, stack?: string } {
+  if (!(error instanceof Error)) return { name: "Error" }
+  let name = "Error"
+  try {
+    const className = error.constructor.name
+    if (typeof className === "string" && /^[A-Za-z_$][\w$]{0,63}$/.test(className)) name = className
+    const prefix = Error.prototype.toString.call(error) + "\n"
+    const stack = error.stack
+    if (typeof stack !== "string" || !stack.startsWith(prefix)) return { name }
+    const frames = stack.slice(prefix.length).split("\n").filter(frame => /^\s+at .+:\d+:\d+\)?$/.test(frame))
+    if (!frames.length) return { name }
+    const code = Reflect.get(error, "code")
+    return { name, ...(typeof code === "string" && /^[A-Za-z][A-Za-z0-9_-]{0,47}$/.test(code) ? { code } : {}), stack: frames.join("\n") }
+  }
+  catch {
+    return { name }
+  }
+}
+
 type McpOutcome = { result: object } | { error: { code: number, message: string } }
 
 function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, params: Readonly<Record<string, unknown>>, observe: McpServer["observe"], stateless: boolean, serverInfo: McpServerInfo, cache?: McpCacheHint) {
@@ -497,7 +516,7 @@ function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, 
       await observe("error" in outcome ? { ...timing, error: outcome.error } : { ...timing, result: outcome.result as Record<string, unknown> })
     }
     catch (error) {
-      console.error(`[vitehub] MCP request observer failed for ${method}:`, error)
+      console.error("[vitehub] MCP request observer failed.", mcpFailureDetails(error))
     }
   }
   async function result(answer: McpJsonRpcResult): Promise<Response> {
@@ -521,7 +540,7 @@ function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, 
   async function failed(cause: unknown): Promise<Response> {
     const rpcCode = mcpMethodRpcCode(cause)
     if (rpcCode !== undefined && cause instanceof Error) return await error(rpcCode, cause.message, 200, Reflect.get(cause, "data"))
-    console.error("[vitehub] MCP request failed:", cause)
+    console.error("[vitehub] MCP request failed.", mcpFailureDetails(cause))
     return await error(-32603, "The request failed on the server.")
   }
   async function run(work: () => Promise<McpJsonRpcResult>): Promise<Response> {
@@ -727,7 +746,7 @@ async function callTool(request: Request, server: McpServer, tool: McpTool, inpu
       await sendFinal({ result: await result })
     }
     catch (error) {
-      console.error("[vitehub] MCP request failed:", error)
+      console.error("[vitehub] MCP request failed.", mcpFailureDetails(error))
       await sendFinal({ error: { code: -32603, message: "The request failed on the server." } })
     }
     finally {

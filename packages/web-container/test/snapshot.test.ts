@@ -109,6 +109,34 @@ describe("snapshots", () => {
     return stored
   }
 
+  it("stops sibling downloads after a part drops and leaves other loads and the cache alone", async () => {
+    const old = "https://docs.test/old.bin"
+    const stored = memoryCache([[old, new Response("old")]])
+    const dropped = new TypeError("connection closed")
+    const other = deferred<Response>()
+    const signals = new Map<string, AbortSignal>()
+    vi.stubGlobal("fetch", async (url: string, { signal }: { signal: AbortSignal }) => {
+      signals.set(url, signal)
+      if (url === "https://docs.test/other.bin") return other.promise
+      return new Response(new ReadableStream({
+        start(controller) {
+          if (url === "https://docs.test/drop.bin") controller.error(dropped)
+          else signal.addEventListener("abort", () => controller.error(signal.reason))
+        },
+      }))
+    })
+
+    const concurrent = fetchSnapshot(["https://docs.test/other.bin"])
+    const slow = "https://docs.test/slow.bin"
+    await expect(fetchSnapshot([slow, "https://docs.test/drop.bin"], { cache: "app" })).rejects.toBe(dropped)
+    expect(signals.get(slow)?.aborted).toBe(true)
+    expect(signals.get("https://docs.test/other.bin")?.aborted).toBe(false)
+    expect([...stored.keys()]).toEqual([old])
+    const data = new Uint8Array([1, 2, 3])
+    other.resolve(new Response(packSnapshot(data)[0]))
+    expect(await concurrent).toEqual(data)
+  })
+
   it.each([
     ["an HTML fallback page", () => new TextEncoder().encode("<!doctype html><title>Not found</title>")],
     ["a part cut short", (part: Uint8Array) => part.subarray(0, part.byteLength - 10)],

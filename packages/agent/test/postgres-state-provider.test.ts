@@ -199,7 +199,7 @@ describe("Postgres Agent State on PGlite", () => {
         return await run({
           unsafe: async (text, values) => {
             if (text.includes("to_regclass")) return [{ present: true }]
-            if (text.includes("COALESCE(MAX(version)")) return [{ version: 7 }]
+            if (text.includes("COALESCE(MAX(version)")) return [{ version: 8 }]
             if (text.includes("pg_advisory_xact_lock")) {
               const scope = String(values?.[1] ?? values?.[0] ?? "")
               seenScopes.push(scope)

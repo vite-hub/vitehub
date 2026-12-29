@@ -403,6 +403,46 @@ describe("Agent Invocation host recovery", () => {
     expect(list).toHaveBeenCalledTimes(2)
     expect(recover).toHaveBeenCalledOnce()
   })
+
+  it("skips getClaimToken for unclaimed recoveries, uses getSummary on blocked retries, and keeps actively claimed runs", async () => {
+    vi.useFakeTimers()
+    const store = createMemoryAgentInvocationStore()
+    for (let i = 0; i < 10; i++) {
+      await store.create({
+        createdAt,
+        id: `stale-${i}`,
+        observations: [{ attributes: { data: "x".repeat(1024) }, name: "agent.message.delta", sequence: 1, timestamp: createdAt, type: "run" }],
+        status: "running",
+        traceId: `trace-${i}`,
+        updatedAt: createdAt,
+      })
+    }
+    await store.claim("stale-0", "stopped-host", 100)
+    await store.claim("stale-1", "live-host", 100)
+
+    const getSpy = vi.spyOn(store, "get")
+    const getSummarySpy = vi.spyOn(store, "getSummary")
+    const getClaimTokenSpy = vi.spyOn(store, "getClaimToken")
+
+    const recovery = failInterruptedAgentInvocations(store, {
+      before: Date.parse("2026-08-30T11:00:00.000Z"),
+      claimLeaseMs: 20,
+      recoveryTimeoutMs: 20,
+      recover: async (invocation) => {
+        if (invocation.id === "stale-1" && getSummarySpy.mock.calls.some(([id]) => id === "stale-1")) {
+          await store.claim("stale-1", "live-host", 100, { replaceExisting: true })
+        }
+        return true
+      },
+    })
+    await vi.advanceTimersByTimeAsync(20)
+
+    await expect(recovery).resolves.toBe(9)
+    expect(getSpy).not.toHaveBeenCalled()
+    expect(getClaimTokenSpy).toHaveBeenCalledTimes(2)
+    expect(await store.getSummary("stale-0")).toMatchObject({ status: "failed" })
+    expect(await store.getSummary("stale-1")).toMatchObject({ status: "running" })
+  })
 })
 
 function invocationSummary(id: string, status: "cancelled" | "completed" | "failed" | "pending" | "running", createdAt: string) {

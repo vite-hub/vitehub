@@ -1,5 +1,5 @@
 type SigningKeyPromise = ReturnType<typeof crypto.subtle.importKey>;
-const tokenEncoder = new TextEncoder();
+const tokenEncoder = /*#__PURE__*/ new TextEncoder();
 const maxCachedSigningKeys = 32;
 const signingKeyCache = new Map<string, SigningKeyPromise>();
 

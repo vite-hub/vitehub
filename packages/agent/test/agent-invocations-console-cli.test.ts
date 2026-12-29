@@ -197,4 +197,31 @@ describe("vitehub agent invocations with a deployed Console", () => {
     expect(signedIn.stderr).toContain("[AGENT_R0511] Console denied the request with HTTP 403: Forbidden.\n")
     expect(signedIn.stderr).not.toContain(operationCredentialHint)
   })
+
+  it("exports Console invocations with bounded concurrency while preserving sorted output order", async () => {
+    const items = Array.from({ length: 24 }, (_, index) => ({
+      ...summary(`inv-${String(index).padStart(2, "0")}`, "completed"),
+      createdAt: `2026-10-06T10:${String(index).padStart(2, "0")}:00.000Z`,
+    }))
+    const byId = new Map(items.map(item => [item.id, item]))
+    let inFlight = 0
+    let maxInFlight = 0
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const envelope = operationRpcRequest(url, init?.body)
+      if (!isRuntimeRecord(envelope.input)) throw new Error("Invalid Console call")
+      if (envelope.operation === "invocations.list") {
+        return operationRpcResponse(url, { ok: true, output: { invocations: [...items].reverse() } })
+      }
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      await new Promise(resolve => setTimeout(resolve, 5))
+      inFlight -= 1
+      return operationRpcResponse(url, { ok: true, output: { invocation: byId.get(String(envelope.input.id)), observations: [] } })
+    })
+    const result = await run(["export", "--url", "https://agent.example.com"], fetch as unknown as typeof globalThis.fetch)
+    expect(result.exitCode, result.stderr).toBe(0)
+    expect(maxInFlight).toBeGreaterThan(1)
+    expect(maxInFlight).toBeLessThanOrEqual(12)
+    expect(result.stdout.trim().split("\n").map(line => JSON.parse(line).id)).toEqual(items.map(item => item.id))
+  })
 })

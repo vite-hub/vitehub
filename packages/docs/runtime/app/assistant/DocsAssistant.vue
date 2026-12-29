@@ -42,7 +42,7 @@ useShortcut(() => agent.value ? "mod+i" : null, () => toggle(), { description: "
 </template>
 
 <style scoped>
-/* A floating pill: the floating surface and shadow of the theme, one radius step above the button inside it. */
+/* A floating pill: the floating surface, shadow, and corner of the theme. */
 .vh-assistant-launcher {
   position: fixed;
   z-index: 30;
@@ -50,7 +50,7 @@ useShortcut(() => agent.value ? "mod+i" : null, () => toggle(), { description: "
   bottom: max(1rem, env(safe-area-inset-bottom));
   display: flex;
   padding: 0.25rem;
-  border-radius: calc(var(--ui-radius) * 2.5);
+  border-radius: calc(var(--ui-radius) * 3);
   background: var(--vh-floating);
   box-shadow: var(--vh-shadow-floating);
   backdrop-filter: blur(12px);

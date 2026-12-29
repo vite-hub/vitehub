@@ -30,6 +30,29 @@ describe("structured credential redaction", () => {
     }
   })
 
+  it("keeps authorization context across line breaks around the colon", () => {
+    expect(redactCredentialText('{"Authorization"\n: "basic abc123"}')).toBe('{"Authorization"\n: "basic [REDACTED]"}')
+    expect(redactCredentialText('{"Authorization":\n "basic dXNlcjpwYXNz"}')).toBe('{"Authorization":\n "basic [REDACTED]"}')
+    expect(redactCredentialText("Authorization:\n basic abcdef")).toBe("Authorization:\n basic [REDACTED]")
+    expect(redactCredentialText("Authorization:\n ApiKey sensitive-value")).toBe("Authorization:\n ApiKey [REDACTED]")
+    for (const key of ["password", '"password"']) {
+      expect(redactCredentialText(`"Authorization":\n${key}: |\n  sensitive-value`)).not.toContain("sensitive-value")
+    }
+    for (const indicator of ["|", ">"]) {
+      for (const key of ["password", '"password"']) {
+        expect(redactCredentialText(`Authorization:\n  - - ${key}: ${indicator}\n        sensitive-value`)).not.toContain("sensitive-value")
+      }
+      expect(redactCredentialText(`Authorization:\n  - password: ${indicator}\n      sensitive-value`)).not.toContain("sensitive-value")
+    }
+    for (const token of ["ghp_sensitive", "Custom-Auth sensitive-value"]) {
+      expect(redactCredentialText(`Authorization:\n ${token}`)).toBe("Authorization:\n [REDACTED]")
+    }
+    const prefix = "Proxy-Authorization\r\n :\n "
+    expect(redactCredentialText(prefix + 'basic "secret words"')).toBe(prefix + 'basic "[REDACTED]"')
+    expect(pendingCredentialQuote(prefix + 'basic "secret')).toBe('"')
+    expect(credentialTextLineContext(prefix)).toBe("Authorization:\n ")
+  })
+
   it("preserves quoted basic prose and uses preceding authorization context", () => {
     expect(redactCredentialText('Use basic "example words"')).toBe('Use basic "example words"')
     expect(pendingCredentialQuote('basic "example', "Use ")).toBeUndefined()
@@ -700,4 +723,69 @@ it.each(["<(printf hunter2)", ">(cat hunter2)", "<(printf $(echo hunter2))", ">(
 it.each(["bearer", "BEARER", "bEaReR", "basic", "BASIC"])("redacts completed alphabetic credentials for %s", (scheme) => {
   expect(redactCredentialText(`${scheme} abcdef`)).toBe(`${scheme} [REDACTED]`)
   expect(redactCredentialText(`${scheme} abcdef\nstatus=ok`)).toBe(`${scheme} [REDACTED]\nstatus=ok`)
+})
+
+describe("multiline YAML block transitions, edge-case secrets, and offset consumption", () => {
+  it.each(["\n", "\r\n", "\r"])("tracks multiple YAML literal/folded blocks (%j endings) across enter, body, and dedent", (nl) => {
+    const input = [
+      "sections:",
+      "  first: |",
+      '    password: "prose-in-literal"',
+      "    api_key: prose-literal-key",
+      "    token: prose-literal-token",
+      "  real_api_key: secret-one",
+      "  second: >-",
+      '    secret: "prose-in-folded"',
+      "    client_secret: prose-folded-secret",
+      "  password: secret-two",
+      "  third: |-",
+      "    key: prose-strip",
+      "    access_token: prose-strip-token",
+      "  fourth: >+",
+      "    api_token: prose-keep-token",
+      "  clientSecret: secret-three",
+      "  status: ok",
+    ].join(nl)
+
+    const expected = input
+      .replace("secret-one", "[REDACTED]")
+      .replace("secret-two", "[REDACTED]")
+      .replace("secret-three", "[REDACTED]")
+
+    expect(redactCredentialText(input)).toBe(expected)
+  })
+
+  it("handles multiline .netrc password context and single-line JSON with mixed keys", () => {
+    const netrc = "machine api.example.com\n  login deploy\n  password netrc-secret-value\nstatus=ok"
+    expect(redactCredentialText(netrc)).toBe("machine api.example.com\n  login deploy\n  password [REDACTED]\nstatus=ok")
+
+    const json = JSON.stringify({
+      key: "not-a-secret",
+      token: "also-ordinary",
+      apiKey: "real-api-key",
+      clientSecret: "real-client-secret",
+      authorization: "Bearer bearer-secret",
+      nested: { key: "still-ordinary", accessToken: "real-access-token" },
+    })
+    const redacted = redactCredentialText(json)
+    expect(redacted).toContain('"key":"not-a-secret"')
+    expect(redacted).toContain('"token":"also-ordinary"')
+    expect(redacted).toContain('"key":"still-ordinary"')
+    expect(redacted).not.toContain("real-api-key")
+    expect(redacted).not.toContain("real-client-secret")
+    expect(redacted).not.toContain("bearer-secret")
+    expect(redacted).not.toContain("real-access-token")
+  })
+
+  it("supports explicit startOffset in consumeCredentialAssignment and consumeAuthorization", () => {
+    const assignText = 'prefix api_key="secret value";status=ok'
+    const assignStart = assignText.indexOf('"')
+    const assignState = { escaped: false, started: false }
+    expect(consumeCredentialAssignment(assignText, assignState, assignStart)).toBe('"secret value"'.length)
+
+    const authText = 'prefix Authorization: Custom-Auth secret-token;status=ok'
+    const authStart = authText.indexOf("Custom-Auth")
+    const authState = { escaped: false }
+    expect(consumeAuthorization(authText, authState, authStart)).toBe("Custom-Auth secret-token".length)
+  })
 })

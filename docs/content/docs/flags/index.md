@@ -12,6 +12,41 @@ icon: i-lucide-flag
   :landing-demo{name="flags"}
 ::
 
+## How it works
+
+::how-it-works
+### [Define the flag](/docs/flags/configure#let-users-choose)
+
+With `userChoice`, each signed-in user can set their own value.
+
+```ts [server/flags.ts] {5} fragment
+newEditor: {
+  description: 'The new editor.',
+  default: false,
+  public: true,
+  userChoice: true,
+},
+```
+
+| User | Choice | `flags.newEditor` |
+| --- | --- | --- |
+| Ada | `true` | `true` |
+| Grace | None | `false` |
+
+### [Turn it off for everyone](/docs/flags/configure#change-a-flag-with-no-deploy)
+
+A rule without conditions wins over every choice. No deploy is necessary.
+
+```sh [Terminal] {1} fragment
+pnpm vitehub flags set newEditor false
+```
+
+| User | Choice | Next request |
+| --- | --- | --- |
+| Ada | `true` | `false` |
+| Grace | None | `false` |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -27,14 +62,6 @@ icon: i-lucide-flag
 ::
 
 Flags keeps rules and choices in the app's [Database](/docs/database).
-
-## What you get
-
-- [One file](/docs/flags/configure#define-the-flags): `server/flags.ts` declares each flag, its values, and its default in code.
-- [Rules with no deploy](/docs/flags/configure#change-a-flag-with-no-deploy): turn a flag on for everyone, some users, some roles, or a percent of users.
-- [User choice](/docs/flags/configure#let-users-choose): users set their own value when a flag has `userChoice: true`.
-- [Safe with caches](/docs/flags/configure#cached-pages): cached pages never hold another user's values.
-- [Typed values](/docs/flags/server-api): `useFlags()` returns the type of each flag.
 
 ## Limits
 

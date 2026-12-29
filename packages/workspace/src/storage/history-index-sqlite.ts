@@ -3,6 +3,7 @@ import { and, desc, eq, isNotNull, lt, sql } from "drizzle-orm"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 import { workspaceHistorySchema } from "./history-schema.ts"
 
+import type { SQL } from "drizzle-orm"
 import type { RuntimeDrizzleDatabase } from "@vite-hub/database"
 import type { HistoryIndex } from "./history-index.ts"
 
@@ -21,6 +22,18 @@ const revisionSummaryColumns = {
 
 /** A SQLite, libSQL, or D1 Drizzle database with the tables of `workspaceHistorySchema`. */
 export type SqliteHistoryDatabase = Pick<RuntimeDrizzleDatabase<Record<string, unknown>>, "all" | "batch" | "delete" | "insert" | "run" | "select" | "update" | "values">
+
+function fileChanged(left: SQL, right: SQL) {
+  return sql`(
+    ${left} <> ${right}
+    and (
+      json_extract(${left}, '$.digest') is not json_extract(${right}, '$.digest')
+      or json_extract(${left}, '$.size') is not json_extract(${right}, '$.size')
+      or json_extract(${left}, '$.mediaType') is not json_extract(${right}, '$.mediaType')
+      or json_extract(${left}, '$.metadata') is not json_extract(${right}, '$.metadata')
+    )
+  )`
+}
 
 function activeObject(workspace: string, digest: string | ReturnType<typeof sql>) {
   return sql`${objects.workspace} = ${workspace} and ${objects.size} >= 0
@@ -142,30 +155,25 @@ export function sqliteHistoryIndex(db: SqliteHistoryDatabase): HistoryIndex {
             and previous.committed = 1
         ), '{}')
       `
-      const pathFilter = path === undefined ? undefined : sql`(
-        exists (
-          select 1
-          from json_each(${revisions.entries}) as current_file
-          left join json_each(${previousEntries}) as previous_file
-            on previous_file.key = current_file.key
-          where (current_file.key = ${path} or substr(current_file.key, 1, length(${path}) + 1) = ${path} || '/')
-            and (
-              previous_file.key is null
-              or json_extract(current_file.value, '$.digest') is not json_extract(previous_file.value, '$.digest')
-              or json_extract(current_file.value, '$.size') is not json_extract(previous_file.value, '$.size')
-              or json_extract(current_file.value, '$.mediaType') is not json_extract(previous_file.value, '$.mediaType')
-              or json_extract(current_file.value, '$.metadata') is not json_extract(previous_file.value, '$.metadata')
-            )
-        )
-        or exists (
-          select 1
-          from json_each(${previousEntries}) as previous_file
-          left join json_each(${revisions.entries}) as current_file
-            on current_file.key = previous_file.key
-          where (previous_file.key = ${path} or substr(previous_file.key, 1, length(${path}) + 1) = ${path} || '/')
-            and current_file.key is null
-        )
-      )`
+      const prefixSize = 8
+      const matchesPath = (key: SQL) => sql`(${key} = ${path} or substr(${key}, 1, length(${path}) + 1) = ${path} || '/')`
+      const pathFilter = path === undefined ? undefined : sql`(exists (
+        select 1
+        from (select key, value from json_each(${revisions.entries}) limit ${prefixSize}) as current_file
+        join (select key, value from json_each(${previousEntries}) limit ${prefixSize}) as parent_file using (key)
+        where ${matchesPath(sql`current_file.key`)}
+          and ${fileChanged(sql`current_file.value`, sql`parent_file.value`)}
+      ) or exists (
+        select 1
+        from (
+          select key, value from json_each(${revisions.entries})
+          union all
+          select key, value from json_each(${previousEntries})
+        ) as file
+        where ${matchesPath(sql`file.key`)}
+        group by file.key
+        having count(*) = 1 or ${fileChanged(sql`min(file.value)`, sql`max(file.value)`)}
+      ))`
       return await db.select(revisionSummaryColumns).from(revisions).where(and(
         eq(revisions.workspace, workspace), eq(revisions.ref, ref), eq(revisions.committed, true),
         before === undefined ? undefined : lt(revisions.sequence, before),

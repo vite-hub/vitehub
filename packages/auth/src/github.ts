@@ -50,7 +50,8 @@ const githubErrors = /*#__PURE__*/ defineErrors({
   },
 })
 
-const activeMemberships = new Map<string, { checkedAt: number, expiresAt: number }>()
+const maxActiveMemberships = 4096
+const activeMemberships = new Map<string, number>()
 
 async function cacheKey(accessToken: string, org: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${org.toLowerCase()}\n${accessToken}`))
@@ -114,14 +115,30 @@ export async function checkGitHubOrgMember(accessToken: string | null | undefine
   if (!accessToken) return [githubErrors.AUTH_GITHUB_TOKEN_INVALID(), undefined]
   const cacheMs = options.cacheMs ?? 0
   if (cacheMs <= 0) return await fetchActiveMembership(accessToken, org, options.timeoutMs ?? 5000)
+  const check = await prepareGitHubMembership(accessToken, org, cacheMs, options.timeoutMs)
+  return check ? await check() : [undefined, undefined]
+}
+
+export async function prepareGitHubMembership(accessToken: string, org: string, cacheMs: number, timeoutMs = 5000): Promise<(() => Promise<Result<void, GitHubOrgMemberErrorCode>>) | undefined> {
   const key = await cacheKey(accessToken, org)
   const cached = activeMemberships.get(key)
-  if (cached && cached.checkedAt + cacheMs > Date.now()) return [undefined, undefined]
-  const result = await fetchActiveMembership(accessToken, org, options.timeoutMs ?? 5000)
+  if (cached !== undefined && cached + cacheMs > Date.now()) {
+    activeMemberships.delete(key)
+    activeMemberships.set(key, cached)
+    return undefined
+  }
+  return () => fetchAndCacheMembership(accessToken, org, key, timeoutMs)
+}
+
+async function fetchAndCacheMembership(accessToken: string, org: string, key: string, timeoutMs: number) {
+  const result = await fetchActiveMembership(accessToken, org, timeoutMs)
   if (!result[0]) {
-    const now = Date.now()
-    for (const [entry, membership] of activeMemberships) if (membership.expiresAt <= now) activeMemberships.delete(entry)
-    activeMemberships.set(key, { checkedAt: now, expiresAt: now + cacheMs })
+    activeMemberships.delete(key)
+    activeMemberships.set(key, Date.now())
+    if (activeMemberships.size > maxActiveMemberships) {
+      const oldest = activeMemberships.keys().next().value
+      if (oldest !== undefined) activeMemberships.delete(oldest)
+    }
   }
   return result
 }

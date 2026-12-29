@@ -17,6 +17,59 @@ install: >-
   :landing-demo{name="i18n"}
 ::
 
+## How it works
+
+::how-it-works
+### [Write text, not keys](/docs/i18n/configure#write-messages)
+
+The build finds each message. Numbered tags replace your markup, so translators cannot break a link.
+
+```vue [src/App.vue] {2} fragment
+<h1>{{ t`Deploy your agent` }}</h1>
+<p><Trans>Read the <a href="/docs">docs</a> first.</Trans></p>
+```
+
+| In the template | The translator sees |
+| --- | --- |
+| `t` | `Deploy your agent` |
+| `<Trans>` | `Read the <0>docs</0> first.` |
+
+### [Store each translation](/docs/i18n/configure#translate-the-messages)
+
+Each translation is one file. A message without one shows the English text.
+
+```json [locales/es/segments/52/5220fa743183ff60.json] {2} fragment
+"source": "Deploy your agent",
+"text": "Despliega tu agente",
+```
+
+```sh
+$ vitehub i18n status
+en           4 messages  source
+es           4 messages  75% translated, 1 missing  locales/es
+```
+
+### [Match the request locale](/docs/i18n/server-api#how-the-server-picks-the-locale)
+
+The cookie wins over the header. An unknown language gets the source locale.
+
+```ts [server/api/greeting.ts] {4} fragment
+export default defineEventHandler((event) => {
+  const count = Number(getQuery(event).count ?? 1)
+  return {
+    locale: getLocale(),
+    items: plural(count, { one: '# item', other: '# items' }),
+  }
+})
+```
+
+| `locale` cookie | `Accept-Language` | `locale` | `items`, with `?count=2` |
+| --- | --- | --- | --- |
+| None | `es-MX` | `es` | `2 artículos` |
+| `en` | `es` | `en` | `2 items` |
+| None | `fr` | `en` | `2 items` |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -31,14 +84,6 @@ install: >-
 ::
 
 Requires Nitro 3 with request async context.
-
-## What you get
-
-- [Write text, not keys](/docs/i18n/configure#write-messages): use `t` and `<Trans>` in Vue templates with no imports, or `msg` with `translate()` at module top level.
-- [Per-request locale](/docs/i18n/server-api#how-the-server-picks-the-locale): reads the `locale` cookie, `Accept-Language`, then source locale via Nitro async context.
-- [Diglot and PO catalogs](/docs/i18n/configure#translate-the-messages): keeps one Diglot JSON file per message, tracks gaps with `vitehub i18n status`, and imports PO files.
-- [Workspace catalogs](/docs/i18n/configure#store-translations-in-a-workspace): store drafts and published translations in a retained-history Workspace.
-- [Agent Capability](/docs/i18n/agent-capability): let an Agent inspect gaps, check placeholders, and save translation drafts.
 
 ## Limits
 

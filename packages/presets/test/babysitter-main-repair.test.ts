@@ -222,6 +222,57 @@ describe("Babysitter main repair", () => {
 });
 
 describe("Babysitter main repair in the runtime", () => {
+  it("retries a dropped deadline batch and preserves a failure delivered during the read", async () => {
+    const other = "acme/other";
+    const repositories = [repository, other, "acme/ignored"];
+    const { runtime, calls } = await createTestBabysitterRuntime({
+      agentOptions: { mainRepairBranchPrefix: prefix, mainRepair: { workflows: ["ci"], repositories: [repository.toUpperCase(), other] } },
+      runtime: { repositories, stallMs: 5000 },
+    });
+    const keys = [repository, other].map(name => `main-repair-next:${name}`);
+    const later = Date.now() + 60_000;
+    await runtime.inbox.setMetaMany(keys.map(key => [key, later]));
+    const tracked: Promise<unknown>[] = [];
+    const reconcile = () => runtime.reconcile("test", { track(work) { tracked.push(work); return work } });
+    const read = runtime.inbox.metaByKeys.bind(runtime.inbox);
+    const batch = vi.spyOn(runtime.inbox, "metaByKeys").mockRejectedValueOnce(new Error("disconnected"));
+    await expect(reconcile()).rejects.toThrow("disconnected");
+    expect(batch).toHaveBeenCalledWith(keys);
+    batch.mockImplementationOnce(async requested => {
+      const deadlines = await read(requested);
+      await runtime.observeMainRepair("workflow_run", {
+        action: "completed", repository: { full_name: repository, default_branch: "main" },
+        workflow_run: { name: "ci", event: "push", head_branch: "main", conclusion: "failure" },
+      });
+      return deadlines;
+    });
+    await reconcile();
+    expect(await runtime.inbox.meta(keys[0])).toBe(0);
+    await reconcile();
+    await Promise.all(tracked);
+    expect(await runtime.inbox.meta(keys[0])).toBeGreaterThan(later);
+    expect(await runtime.inbox.meta(keys[1])).toBe(later);
+    expect(calls.filter(call => call.path === `/repos/${repository}`)).toHaveLength(1);
+  });
+
+  it("skips a removed installation and schedules duplicate entries only once", async () => {
+    const removed = "acme/removed";
+    let known = [repository, removed, repository];
+    const { runtime, calls } = await createTestBabysitterRuntime({
+      agentOptions: { mainRepairBranchPrefix: prefix, mainRepair: { workflows: ["ci"] } },
+      runtime: { repositories: { source: "installations", current: async () => known, known: () => known, observe: () => false }, stallMs: 5000 },
+    });
+    vi.spyOn(runtime.inbox, "metaByKeys").mockImplementationOnce(async () => {
+      known = [repository];
+      return new Map();
+    });
+    const tracked: Promise<unknown>[] = [];
+    await runtime.reconcile("test", { track(work) { tracked.push(work); return work } });
+    await Promise.all(tracked);
+    expect(await runtime.inbox.meta(`main-repair-next:${removed}`)).toBeUndefined();
+    expect(calls.filter(call => call.path === `/repos/${repository}`)).toHaveLength(1);
+  });
+
   it("opens a repair on failure and closes it after CI passes", async () => {
     const root = await tempDir("vitehub-main-repair-");
     let open = false;

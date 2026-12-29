@@ -43,7 +43,9 @@
       const pill = document.querySelector("vitehub-pill")
       pill.style.transition = "none"
       await frame()
-      for (const [shadow, selector] of [[pill.querySelector("vitehub-account").shadowRoot, "button.who"], [pill.shadowRoot, "button.exit"]]) {
+      {
+        const shadow = pill.querySelector("vitehub-account").shadowRoot
+        const selector = "button.who"
         const button = shadow.querySelector(selector)
         const menu = shadow.getElementById(button.getAttribute("popovertarget"))
         const label = `${selector} ${edge} ${at}% (${innerWidth}x${innerHeight})`
@@ -82,7 +84,7 @@
       }
       await stop()
     }
-    result.textContent = `PASS: ${cases} account and exit menu placements stay 8px off the pill and close when the dock changes`
+    result.textContent = `PASS: ${cases} account menu placements stay 8px off the pill and close when the dock changes`
   } catch (error) {
     result.textContent = `FAIL: ${error.stack}`
     throw error

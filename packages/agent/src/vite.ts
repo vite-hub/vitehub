@@ -1139,10 +1139,7 @@ function generatedWorkspaceSourceRootHelper(name: string, workspaceDefinitionFro
     : "(agent, sourceRootDir, colocatedInstructions, colocatedSkills, projectSourceRoot = false)"
   return [
     `function ${name}${parameters} {`,
-    "  const skills = Object.fromEntries(Object.entries(colocatedSkills || {}).map(([key, source]) => {",
-    "    const { encoding, content, ...options } = source",
-    "    return [key, encoding === 'base64' ? { ...options, content: Uint8Array.from(atob(content), byte => byte.charCodeAt(0)) } : source]",
-    "  }))",
+    "  const skills = decodeColocatedAgentSkills(colocatedSkills) ?? {}",
     "  const skillsSymbol = Symbol.for('vitehub.agent.colocatedSkills')",
     "  const setDiscoveredSkills = Reflect.get(agent, Symbol.for('vitehub.agent.discoveredSkillsSetter'))",
     "  if (typeof setDiscoveredSkills === 'function') setDiscoveredSkills(skills)",
@@ -1911,6 +1908,7 @@ async function generateAgentDeploymentCatalog(
   const agentIdentityEntries = generatedAgentIdentityEntries(definitions)
   const serverInternalImports = [
     "agentGeneratedRuntimeError as vitehubAgentRuntimeError",
+    "decodeColocatedAgentSkills",
     "inheritAgentLayerOptions",
     "markDiscoveredAgentName",
     "resetPublicUrlAgentNames",

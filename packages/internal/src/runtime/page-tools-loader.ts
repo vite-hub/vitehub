@@ -62,7 +62,7 @@ export interface ViteHubPageToolContext {
   beforeExit(check: () => boolean): void
   /**
    * Turns the page tools off for this browser: removes the query, stops every tool, and leaves a small ViteHub mark
-   * where the pill was, on this page and the next ones, that turns them on again. The pill's exit button calls it, so a
+   * where the pill was, on this page and the next ones, that turns them on again. The Turn off menu item calls it, so a
    * tool does not draw its own.
    */
   exit(): void
@@ -160,7 +160,7 @@ export async function loadViteHubPageTools(options: LoadViteHubPageToolsOptions 
 let running = new AbortController()
 
 /**
- * Stops the pill, the tools, and the off mark of each load on this page, and removes them. Unlike the exit button, it
+ * Stops the pill, the tools, and the off mark of each load on this page, and removes them. Unlike Turn off, it
  * keeps the browser's choices. A page keeps its tools while it lives, so tests use it: call it before the test window
  * closes, so that no watcher of the page runs after the window is gone.
  */

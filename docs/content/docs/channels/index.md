@@ -12,6 +12,52 @@ icon: i-lucide-send
   :landing-demo{name="channels"}
 ::
 
+## How it works
+
+::how-it-works
+### [Receive each message once](/docs/channels/server-api#receive-webhooks)
+
+The file name sets the webhook URL. Slack can send the same event twice.
+
+```ts [server/channels/slack.ts] {2} fragment
+export default defineChannel({
+  adapter: slack({ adapter: createSlackAdapter() }),
+})
+```
+
+| `POST /_vitehub/channels/slack` | Result |
+| --- | --- |
+| A new event | Stored, and the Agent starts |
+| The same event again | `200`, and nothing runs |
+
+### [Let an Agent answer](/docs/channels/agent-channels#add-a-channel)
+
+The Agent lists the Channel by name. Its answer goes to the same thread.
+
+```ts [server/agents/support.ts] {2} fragment
+export default defineAgent({
+  channels: ['slack'],
+  driver: { model: 'openai/gpt-5.1-mini' },
+})
+```
+
+> Looking at order 8812 now. I will reply in this thread.
+
+### [Send from your code](/docs/channels/get-started#send-one-message)
+
+Any route can send. The receipt holds the message id from the adapter.
+
+```ts [server/api/build-finished.post.ts] {1} fragment
+const [error, receipt] = await useChannel('alerts').send('Build finished.', { label: 'release' })
+if (error) throw error
+return receipt
+```
+
+```json
+{ "channel": "alerts", "deliveryId": "...", "id": "log-release" }
+```
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,14 +72,6 @@ icon: i-lucide-send
 ::
 
 The matrix shows Agent routes. [Compare Channel adapters](/docs/channels/hosts).
-
-## What you get
-
-- [Verified inbound webhooks](/docs/channels/server-api#receive-webhooks): verify signatures, store delivery IDs in the Database, and drop repeats. Enable [Queue](/docs/queue) for standalone handler retries; otherwise handlers run inline and failures return HTTP 503.
-- [Handlers, Queues, or Agents](/docs/channels/server-api#start-a-trigger-from-code): route incoming events to handlers, Queues, Workflows, triggers, or Agents.
-- [Outbound sends with receipts](/docs/channels/server-api#send-a-message): `useChannel().send()` returns `[error, receipt]` with optional `idempotencyKey` and `interval` pacing.
-- [Platform capability checks](/docs/channels/hosts#check-a-flag-before-you-call): await `loadCapabilities()`, handle any error, then check the returned flags before calling `send`, `thread`, `update`, `delete`, or `react`.
-- [Agent Capability](/docs/channels/agent-capability): let Agents post and reply through the same Channel definitions.
 
 ## Limits
 

@@ -147,42 +147,71 @@ export async function materializeProviderSkills(skills: Map<string, ProviderSkil
   if (!skills.size || !extra || extra.kind === "none") return
   const skillRoot = extra.kind === "skill-root" ? directory : join(directory, ...extra.root.split("/"))
   await mkdir(skillRoot, { mode: 0o700, recursive: true })
+  const directories = new Set<string>()
+  const writes: Array<{ content: string | Uint8Array, path: string }> = []
+  const links: Array<{ directory: string, target: string }> = []
   for (const [name, skill] of skills) {
     const target = join(skillRoot, name)
     if ("files" in skill) {
       for (const [path, content] of skill.files) {
-        await mkdir(dirname(join(target, path)), { recursive: true })
-        await writeFile(join(target, path), content)
+        const fullPath = join(target, path)
+        const parent = dirname(fullPath)
+        if (parent !== skillRoot) directories.add(parent)
+        writes.push({ content, path: fullPath })
       }
       continue
     }
-    try {
-      await symlink(skill.directory, target, "dir")
-    }
-    catch (error) {
-      if (!isRuntimeRecord(error) || (error.code !== "EPERM" && error.code !== "EACCES")) throw error
-      await cp(skill.directory, target, { recursive: true })
-    }
+    links.push({ directory: skill.directory, target })
   }
+  await mapWithLimit([...directories], 16, dir => mkdir(dir, { recursive: true }))
+  await Promise.all([
+    mapWithLimit(writes, 16, ({ content, path }) => writeFile(path, content)),
+    mapWithLimit(links, 16, async ({ directory: source, target }) => {
+      try {
+        await symlink(source, target, "dir")
+      }
+      catch (error) {
+        if (!isRuntimeRecord(error) || (error.code !== "EPERM" && error.code !== "EACCES")) throw error
+        await cp(source, target, { recursive: true })
+      }
+    }),
+  ])
   return directory
 }
 
-async function readSkillFiles(directory: string, prefix = ""): Promise<Map<string, Uint8Array>> {
-  const files = new Map<string, Uint8Array>()
-  for (const entry of await readdir(join(directory, prefix), { withFileTypes: true })) {
+async function collectSkillFilePaths(directory: string, prefix = ""): Promise<string[]> {
+  const entries = await readdir(join(directory, prefix), { withFileTypes: true })
+  const paths: string[] = []
+  const nested: string[] = []
+  for (const entry of entries) {
     const path = prefix ? `${prefix}/${entry.name}` : entry.name
-    if (entry.isDirectory()) for (const [child, content] of await readSkillFiles(directory, path)) files.set(child, content)
-    else if (entry.isFile()) files.set(path, await readFile(join(directory, path)))
+    if (entry.isDirectory()) nested.push(path)
+    else if (entry.isFile()) paths.push(path)
   }
-  return files
+  if (nested.length) {
+    const children = await mapWithLimit(nested, 16, child => collectSkillFilePaths(directory, child))
+    for (const childPaths of children) paths.push(...childPaths)
+  }
+  return paths
+}
+
+async function readSkillFiles(directory: string): Promise<Map<string, Uint8Array>> {
+  const paths = await collectSkillFilePaths(directory)
+  const entries = await mapWithLimit(paths, 16, async path => [path, await readFile(join(directory, path))] as const)
+  return new Map(entries)
 }
 
 /** Adds the selected Skills to Sandbox Home under the one skill root that the provider reads. */
 export async function addProviderSandboxSkills(skills: Map<string, ProviderSkill>, provider: ProviderHarness, files: Record<string, string | Uint8Array>): Promise<void> {
   const root = providerHarnessProfile(provider).skills?.home
   if (!root) return
+  const directorySkills: Array<[string, string]> = []
   for (const [name, skill] of skills) {
-    const skillFiles = "files" in skill ? skill.files : await readSkillFiles(skill.directory)
+    if ("directory" in skill) directorySkills.push([name, skill.directory])
+  }
+  const loaded = new Map(await mapWithLimit(directorySkills, 16, async ([name, directory]) => [name, await readSkillFiles(directory)] as const))
+  for (const [name, skill] of skills) {
+    const skillFiles = "files" in skill ? skill.files : loaded.get(name)!
     for (const [path, content] of skillFiles) files[`${root}/${name}/${path}`] ??= content
   }
 }

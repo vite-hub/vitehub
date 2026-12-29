@@ -3,7 +3,7 @@ import { createClient } from "@libsql/client"
 import { sql } from "drizzle-orm"
 import { drizzle as drizzleLibsql } from "drizzle-orm/libsql"
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { useDatabaseRateLimit } from "../src/rate-limit.ts"
 import { schemaDatabaseKey } from "../src/runtime/after-commit.ts"
@@ -56,12 +56,22 @@ it("does not wait for another request's unfinished SQLite table creation", async
   expect(error).toMatchObject({ code: "RATE_LIMIT_LIMITED", data: { limit: policy.limit, retryAfter: 60, windowMs: 60_000 }, status: 429 })
 })
 
-describe.each([
-  ["libSQL", () => drizzleLibsql({ client: createClient({ url: ":memory:" }) }) as unknown as IdempotencyDatabase],
-  ["PGlite", () => drizzlePglite({ client: new PGlite() }) as unknown as IdempotencyDatabase],
-])("Database rate limit on %s", (_name, create) => {
+describe.each(["libSQL", "PGlite"])("Database rate limit on %s", (name) => {
+  let db: IdempotencyDatabase
+
+  beforeEach(async () => {
+    if (name === "PGlite") {
+      const client = new PGlite()
+      await client.waitReady
+      db = drizzlePglite({ client }) as unknown as IdempotencyDatabase
+      return () => client.close()
+    }
+    const client = createClient({ url: ":memory:" })
+    db = drizzleLibsql({ client }) as unknown as IdempotencyDatabase
+    return () => client.close()
+  })
+
   it("shares one budget between counters that have their own memory", async () => {
-    const db = create()
     const isolates = [createDatabaseRateLimit(db), createDatabaseRateLimit(db)]
 
     const results = []
@@ -73,7 +83,7 @@ describe.each([
 
   it("counts each name and key apart, and opens a new window after the old one ends", async () => {
     vi.useFakeTimers({ toFake: ["Date"] })
-    const check = createDatabaseRateLimit(create())
+    const check = createDatabaseRateLimit(db)
     await check(request, "forms", { key: "a", ...policy })
     await check(request, "forms", { key: "a", ...policy })
 
@@ -86,7 +96,6 @@ describe.each([
   })
 
   it("returns the error when the Database fails, so the caller can count in memory", async () => {
-    const db = create()
     const failing = { ...db, all: async () => { throw new Error("down") }, execute: db.execute ? async () => { throw new Error("down") } : undefined } as unknown as IdempotencyDatabase
     const [error, decision] = await createDatabaseRateLimit(failing)(request, "forms", { key: "a", ...policy })
 
@@ -96,7 +105,6 @@ describe.each([
 
   it("creates an expires_at index and sweeps expired rows in bounded batches of 1000", async () => {
     vi.useFakeTimers({ toFake: ["Date"] })
-    const db = create()
     const check = createDatabaseRateLimit(db)
     await check(request, "init", { key: "seed", limit: 2, window: "10m" })
 

@@ -143,6 +143,27 @@ describe("postgresHistoryIndex digest expression index on PGlite", () => {
     expect(deleteRefPlan).not.toContain("Seq Scan on workspace_history_objects")
   })
 
+  it("lists directory changes once per revision, including deletions and same-content renames", async () => {
+    const blob = createBlobStorage(createDriver({ driver: "fs", base: await tempDir("vitehub-pglite-path-") }))
+    const database = drizzle({ client: pglite as never })
+    const { history } = createBlobDatabaseWorkspaceStore({ blob, database: database as never, workspace: "directory-history" })
+    const files = Object.fromEntries(Array.from({ length: 64 }, (_, i) => {
+      const path = `docs/${i}.txt`
+      return [path, { path, content: "same" }]
+    }))
+    const first = await history.commit({ ifHead: null, files })
+    const extra = { path: "docs/extra.txt", content: "same" }
+    const add = await history.commit({ ifHead: first.id, files: { ...files, [extra.path]: extra } })
+    const renamed = { ...extra, path: "docs/new.txt" }
+    const rename = await history.commit({ ifHead: add.id, files: { ...files, [renamed.path]: renamed } })
+    const remove = await history.commit({ ifHead: rename.id, files })
+    await history.commit({ ifHead: remove.id, files: { ...files, "docs-old/a": { path: "docs-old/a", content: "other" } } })
+
+    const page = await history.list({ path: "docs", limit: 2 })
+    expect(page.revisions).toEqual([remove, rename])
+    expect((await history.list({ path: "docs", cursor: page.cursor })).revisions).toEqual([add, first])
+  })
+
   it("commits, reads, deletes refs, and drops marked objects end-to-end on PGlite", async () => {
     const root = await tempDir("vitehub-pglite-history-")
     const blob = createBlobStorage(createDriver({ driver: "fs", base: root }))

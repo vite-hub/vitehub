@@ -164,7 +164,7 @@ const items = computed(() => {
   flex: 1;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 0.875rem 0.75rem 1rem;
+  padding: 0.75rem 0.75rem 1rem;
 }
 
 .vh-files-body :deep(pre) {

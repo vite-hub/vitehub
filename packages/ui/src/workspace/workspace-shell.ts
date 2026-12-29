@@ -31,7 +31,8 @@ function separator(options: {
   orientation: "horizontal" | "vertical"
   splits: WorkspaceSplits
   container: () => HTMLElement | null
-  set: (name: keyof WorkspaceSplits, value: number) => void
+  set: (name: keyof WorkspaceSplits, value: number, persist?: boolean) => void
+  persist: () => void
   measure: (event: PointerEvent, rect: DOMRect) => number
 }): VNode {
   const { name, orientation, splits } = options;
@@ -60,15 +61,43 @@ function separator(options: {
       event.preventDefault();
       handle.setPointerCapture(event.pointerId);
       const rect = container.getBoundingClientRect();
-      const move = (next: PointerEvent) => options.set(name, options.measure(next, rect));
+      let frame = 0;
+      let pending: PointerEvent | undefined;
+      let dirty = false;
+      const apply = (next: PointerEvent) => {
+        dirty = true;
+        options.set(name, options.measure(next, rect), false);
+      };
+      const move = (next: PointerEvent) => {
+        pending = next;
+        frame ||= requestAnimationFrame(() => {
+          frame = 0;
+          const latest = pending;
+          pending = undefined;
+          if (latest) apply(latest);
+        });
+      };
       const end = () => {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        const latest = pending;
+        pending = undefined;
+        if (latest) apply(latest);
+        if (dirty) {
+          dirty = false;
+          options.persist();
+        }
         handle.removeEventListener("pointermove", move);
         handle.removeEventListener("pointerup", end);
         handle.removeEventListener("pointercancel", end);
+        handle.removeEventListener("lostpointercapture", end);
       };
       handle.addEventListener("pointermove", move);
       handle.addEventListener("pointerup", end);
       handle.addEventListener("pointercancel", end);
+      handle.addEventListener("lostpointercapture", end);
     },
   });
 }
@@ -137,9 +166,13 @@ export const WorkspaceShell = defineComponent({
       onCleanup(() => observer.disconnect());
     }, { flush: "post" });
 
-    function set(name: keyof WorkspaceSplits, value: number) {
-      splits.value = withSplit(splits.value, name, value, filesMax.value);
+    function persist() {
       writeSplits(key.value, splits.value);
+    }
+
+    function set(name: keyof WorkspaceSplits, value: number, save = true) {
+      splits.value = withSplit(splits.value, name, value, filesMax.value);
+      if (save) persist();
     }
 
     const items = computed(() => props.tabs ?? builtInTabs.filter(item => slots[item.value]));
@@ -218,6 +251,7 @@ export const WorkspaceShell = defineComponent({
                 measure: (event, rect) => event.clientX - rect.left,
                 name: "files",
                 orientation: "vertical",
+                persist,
                 set,
                 splits: s,
               }),
@@ -238,6 +272,7 @@ export const WorkspaceShell = defineComponent({
         measure: (event, rect) => ((event.clientX - rect.left) / rect.width) * 100,
         name: "code",
         orientation: "vertical",
+        persist,
         set,
         splits: s,
       });
@@ -258,6 +293,7 @@ export const WorkspaceShell = defineComponent({
                 measure: (event, rect) => ((event.clientY - rect.top) / rect.height) * 100,
                 name: "guide",
                 orientation: "horizontal",
+                persist,
                 set,
                 splits: s,
               }),

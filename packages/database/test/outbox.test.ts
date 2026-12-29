@@ -15,6 +15,7 @@ import { createLibsqlDrizzle } from "../src/runtime/libsql-drizzle.ts"
 import { createOutbox, defaultOutboxMaxAttempts } from "../src/runtime/outbox.ts"
 import { createDriverPostgresDatabase } from "../src/runtime/postgres-database.ts"
 import { trackPostgresTransactionScopes } from "../src/runtime/postgres-transaction.ts"
+import { stubWorkerRuntime } from "./support/worker.ts"
 
 import type { RuntimeDrizzleDatabaseConfig } from "../src/types.ts"
 
@@ -470,6 +471,7 @@ describe("Cloudflare Postgres outbox", () => {
   })
 
   it("reuses outbox schema readiness across Cloudflare Postgres requests on the same connection", async () => {
+    stubWorkerRuntime()
     const counts = { advisory: 0, ddl: 0 }
     const wrapBackend = (backend: PGlite) => {
       const origTransaction = backend.transaction.bind(backend)

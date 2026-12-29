@@ -125,6 +125,7 @@ async function githubBodyImageArtifacts<TRuntimeConfig extends AgentRuntimeConfi
   const pathPrefix = options.artifacts && options.artifacts.pathPrefix || "vitehub-agent-assets"
   await ensureGitHubArtifactBranch(provider, command, branch)
   return await publishWorkspaceArtifacts(context, paths.map(path => ({ path, placement: "inline" })), {
+    concurrency: 1,
     prefix: `${pathPrefix}/pr-${command.issueNumber}/${context.run?.runId || command.commentId}`,
     publish: async input => await publishGitHubArtifact(provider, command, branch, input),
   })

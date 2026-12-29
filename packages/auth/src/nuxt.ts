@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { kebabCase, pascalCase, splitByCase } from "scule"
 
 import { createEnvImportAliases, hubEnv } from "@vite-hub/env/vite"
-import { addNuxtVueImports, resolveNuxtAuthDiscovery, resolveNuxtServerDirs, resolveViteHubProjectRoot, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_SERVER_DIRS, type NuxtServerDirOptions, type NuxtVueImportContext } from "@vite-hub/internal/build/vite"
+import { addNuxtVueImports, resolveNuxtAuthDiscovery, resolveNuxtServerDirs, resolveViteHubProjectRoot, VITEHUB_APP_BASE_URL, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_SERVER_DIRS, type NuxtServerDirOptions, type NuxtVueImportContext } from "@vite-hub/internal/build/vite"
 
 import { assertNoCachedPageGuards, assertSignInPagesOpen, type NuxtPageLike } from "./page-guard-cache.ts"
 import { AUTH_VITE_PLUGIN_NAME, authSchemaModule, authSchemaSpecifiers, createAuthNitroConfig, hubAuth, resolveAuthViteConfig, writeNuxtAuthDefinition } from "./vite.ts"
@@ -58,6 +58,7 @@ type NuxtLike = {
     srcDir?: string
     ssr?: boolean
     vite?: {
+      [VITEHUB_APP_BASE_URL]?: string
       [VITEHUB_NUXT_AUTH_DISCOVERY]?: ReturnType<typeof resolveNuxtAuthDiscovery>
       [VITEHUB_SERVER_DIRS]?: string[]
       define?: Record<string, unknown>
@@ -179,6 +180,7 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
   const nuxtDiscovery = resolveNuxtAuthDiscovery(nuxt.options)
   nuxt.options.vite[VITEHUB_NUXT_AUTH_DISCOVERY] = nuxtDiscovery
   nuxt.options.vite[VITEHUB_SERVER_DIRS] ??= resolveNuxtServerDirs(nuxt.options)
+  nuxt.options.vite[VITEHUB_APP_BASE_URL] ??= nuxt.options.app?.baseURL || "/"
   const vitePlugins = nuxt.options.vite.plugins.flat(Infinity) as Array<{ name?: string }>
   const viteRoot = nuxt.options.vite.root || nuxt.options.rootDir || process.cwd()
   const configuredEnvProjectRoot = resolve(viteRoot, options.env === false ? "." : options.env?.projectRoot || ".")
@@ -219,6 +221,7 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
         }
       }
       Object.assign(nitroConfig, createAuthNitroConfig(authPlugin as ReturnType<typeof hubAuth>, {
+        appBaseURL: nuxt.options.vite?.[VITEHUB_APP_BASE_URL],
         nitro: nitroConfig,
         projectRoot: viteRoot,
         serverDirs: resolveNuxtServerDirs(nuxt.options),

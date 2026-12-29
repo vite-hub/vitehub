@@ -797,6 +797,27 @@ describe("@vite-hub/runtime", () => {
     expect(log.entries()[0]?.payload?.visibility).toBe("public")
   })
 
+  it("preserves invalid Dates and shared Date references in public traces", async () => {
+    const date = new Date(Number.NaN)
+    const payload = (await recordPublic([date, date]))?.payload
+    if (payload?.visibility !== "public" || !Array.isArray(payload.value)) throw new Error("Expected public Dates.")
+    const [first, second] = payload.value
+    expect(first).not.toBe(date)
+    expect(first).toBe(second)
+    expect(Date.prototype.getTime.call(first)).toBeNaN()
+  })
+
+  it("checks Date properties and containers with a borrowed Date prototype without reading getters", async () => {
+    const getter = vi.fn(() => "private")
+    const field = { enumerable: true, get: getter }
+    const nested = Object.defineProperty({}, "secret", field)
+    const disguised = Object.setPrototypeOf(new Map([["row", nested]]), Date.prototype)
+    for (const value of [Object.defineProperty(new Date(), "secret", field), disguised]) {
+      expect(await recordPublic(value)).toMatchObject(privatePayload)
+    }
+    expect(getter).not.toHaveBeenCalled()
+  })
+
   it("rejects cross-realm shared buffer payloads", async () => {
     expect((await recordPublic(runInNewContext("new SharedArrayBuffer(1)")))?.payload).toEqual({ visibility: "private" })
   })
@@ -906,6 +927,8 @@ describe("@vite-hub/runtime", () => {
     ["WebAssembly.Module payloads unsupported by telemetry", () => ({ module: createWasmModule() })],
     ["a public payload value cannot be snapshotted", () => () => "must not leak"],
     ["a public payload has symbol-keyed fields", () => ({ nested: { [Symbol("hidden")]: "must not disappear", visible: "kept" } })],
+    ["cloning drops a Date field", () => Object.assign(new Date(), { extra: 1 })],
+    ["a shared buffer borrows the Date prototype", () => Object.setPrototypeOf(new SharedArrayBuffer(1), Date.prototype)],
     ["cloning drops enumerable built-in fields", () => ({ error: Object.assign(new Error("failed"), { code: "must-not-disappear" }) })],
     ["cloning resets RegExp state", () => {
       const pattern = /trace/gu
@@ -1735,6 +1758,17 @@ describe("@vite-hub/runtime", () => {
       severityNumber: 13,
       severityText: "WARN",
     })
+  })
+
+  it("merges distinct metrics and keeps the latest values across a long step", () => {
+    const events = bulkRunEvents(5_000, index => ({
+      attributes: { "step.id": "task", [`metric.${index}`]: index, count: index },
+      name: "agent.task.progress",
+    }))
+
+    const step = deriveTraceRuns(events)[0]!.steps[0]!
+    expect(step.attributes).toMatchObject({ "metric.0": 0, "metric.4999": 4999, count: 4999 })
+    expect(Object.keys(step.attributes!)).toHaveLength(5_003)
   })
 
   it("keeps provider activity open through progress and fails terminal task errors", () => {

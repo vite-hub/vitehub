@@ -38,7 +38,7 @@ const spec: CodeResultSpec = {
   "rows": [
     {
       "id": "run",
-      "who": "run_8f2c",
+      "who": "wrun_8f2c",
       "req": "onboard-user · ada@example.com",
       "status": "queued"
     },

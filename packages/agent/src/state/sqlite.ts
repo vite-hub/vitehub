@@ -275,17 +275,17 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
       await this.sql(
         tx,
         `UPDATE ${this.tables.webhookQueue} AS candidate
-          SET status = CASE WHEN 1 = 1 THEN 'completed' ELSE status END,
+          SET status = CASE WHEN 1 = 1 THEN 'completed' ELSE status END, debounce_key = NULL,
               value = ${this.dialect.supersededValue}, lease_token = NULL, lease_expires_at = NULL
           WHERE candidate.scope = ? AND candidate.status != 'completed'
             AND candidate.status IN ('running', 'steering', 'notifying')
             AND COALESCE(candidate.lease_expires_at, 0) <= ${this.dialect.now}
-            AND ${this.dialect.json("candidate.value", "debounceKey")} IS NOT NULL
+            AND candidate.debounce_key IS NOT NULL
             AND EXISTS (
               SELECT 1 FROM ${this.tables.webhookQueue} AS newer
               WHERE newer.scope = candidate.scope AND newer.status != 'completed'
-                AND ${this.dialect.json("newer.value", "debounceKey")} IS NOT NULL
-                AND ${debounceMatch(this.dialect, "newer.value", "candidate.value")}
+                AND newer.debounce_key IS NOT NULL
+                AND ${debounceMatch(this.dialect, "newer.debounce_key", "candidate.debounce_key")}
                 AND newer.id > candidate.id
             )`,
         [scope],
@@ -297,11 +297,11 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
           FROM ${this.tables.webhookQueue} AS candidate
           WHERE candidate.scope = ? AND candidate.status != 'completed' AND candidate.available_at <= ${this.dialect.now}
             AND (candidate.status = 'queued' OR (candidate.status IN ('running', 'steering', 'notifying') AND COALESCE(candidate.lease_expires_at, 0) <= ${this.dialect.now}))
-            AND (${this.dialect.json("candidate.value", "debounceKey")} IS NULL OR NOT EXISTS (
+            AND (candidate.debounce_key IS NULL OR NOT EXISTS (
               SELECT 1 FROM ${this.tables.webhookQueue} AS newer
               WHERE newer.scope = candidate.scope AND newer.status != 'completed'
-                AND ${this.dialect.json("newer.value", "debounceKey")} IS NOT NULL
-                AND ${debounceMatch(this.dialect, "newer.value", "candidate.value")}
+                AND newer.debounce_key IS NOT NULL
+                AND ${debounceMatch(this.dialect, "newer.debounce_key", "candidate.debounce_key")}
                 AND newer.id > candidate.id
             ))
             AND (
@@ -355,9 +355,9 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
       return await this.executeWrite(
         `INSERT INTO ${this.tables.webhookQueue} (
           scope, delivery_id, value, concurrency_group, concurrency_key, concurrency_limit,
-          lease_ttl_ms, status, enqueued_at, available_at, attempts, lease_token, lease_expires_at
+          lease_ttl_ms, status, enqueued_at, available_at, attempts, lease_token, lease_expires_at, debounce_key
         ) SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS BIGINT),
-          CAST(? AS BIGINT), 'steering', CAST(? AS BIGINT), ${this.dialect.time}, 0, CAST(? AS TEXT), ${this.dialect.time}
+          CAST(? AS BIGINT), 'steering', CAST(? AS BIGINT), ${this.dialect.time}, 0, CAST(? AS TEXT), ${this.dialect.time}, CAST(? AS TEXT)
           WHERE NOT EXISTS (
             SELECT 1 FROM ${this.tables.webhookQueue}
             WHERE scope = ? AND concurrency_key = ? AND status = 'queued'
@@ -365,19 +365,12 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
           ON CONFLICT DO NOTHING
           RETURNING delivery_id`,
         [
-          delivery.scope,
-          delivery.deliveryId,
-          this.dialect.serializeWebhook(delivery),
-          delivery.concurrencyGroup,
-          delivery.concurrencyKey || null,
-          delivery.concurrencyLimit,
-          delivery.leaseTtlMs,
-          delivery.enqueuedAt,
-          untilHostTime(delivery.enqueuedAt),
-          leaseToken,
-          untilHostTime(leaseExpiresAt),
-          delivery.scope,
-          delivery.concurrencyKey || null,
+          delivery.scope, delivery.deliveryId, this.dialect.serializeWebhook(delivery),
+          delivery.concurrencyGroup, delivery.concurrencyKey || null, delivery.concurrencyLimit,
+          delivery.leaseTtlMs, delivery.enqueuedAt, untilHostTime(delivery.enqueuedAt),
+          leaseToken, untilHostTime(leaseExpiresAt),
+          delivery.debounceKey !== undefined ? this.dialect.encodeWebhookKey(delivery.debounceKey) : null,
+          delivery.scope, delivery.concurrencyKey || null,
         ],
         "webhook",
       )
@@ -396,7 +389,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         return await this.sql(
           tx,
           `UPDATE ${this.tables.webhookQueue}
-          SET status = 'completed', value = ?, lease_token = NULL, lease_expires_at = NULL
+          SET status = 'completed', debounce_key = NULL, value = ?, lease_token = NULL, lease_expires_at = NULL
           WHERE scope = ? AND delivery_id = ? AND status IN ('running', 'steering', 'notifying') AND lease_token = ?
           RETURNING delivery_id`,
           [failed ? FAILED_WEBHOOK_DELIVERY_VALUE : "{}", scope, deliveryId, leaseToken],
@@ -525,7 +518,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
 
   async completeWebhookDeliverySettlement(scope: string, deliveryId: string): Promise<void> {
     await retrySqliteBusy(async () => {
-      await this.executeWrite(`UPDATE ${this.tables.webhookQueue} SET value = '{}' WHERE scope = ? AND delivery_id = ? AND status = 'completed'`, [scope, deliveryId], "webhook")
+      await this.executeWrite(`UPDATE ${this.tables.webhookQueue} SET debounce_key = NULL, value = '{}' WHERE scope = ? AND delivery_id = ? AND status = 'completed'`, [scope, deliveryId], "webhook")
     })
   }
 
@@ -561,16 +554,16 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
           tx,
           `SELECT value FROM ${this.tables.webhookQueue}
             WHERE scope = ? AND status = 'queued' AND status != 'completed'
-              AND ${this.dialect.json("value", "debounceKey")} IS NOT NULL
+              AND debounce_key IS NOT NULL
               AND ${debounceMatch(this.dialect)}`,
           [scope, ...debounceArgs(this.dialect, debounceKey)],
         )
         await this.sql(
           tx,
           `UPDATE ${this.tables.webhookQueue}
-            SET status = 'completed', value = ${this.dialect.supersededValue}, lease_token = NULL, lease_expires_at = NULL
+            SET status = 'completed', debounce_key = NULL, value = ${this.dialect.supersededValue}, lease_token = NULL, lease_expires_at = NULL
             WHERE scope = ? AND status = 'queued' AND status != 'completed'
-              AND ${this.dialect.json("value", "debounceKey")} IS NOT NULL
+              AND debounce_key IS NOT NULL
               AND ${debounceMatch(this.dialect)}`,
           [scope, ...debounceArgs(this.dialect, debounceKey)],
         )
@@ -590,18 +583,13 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
       tx,
       `INSERT INTO ${this.tables.webhookQueue} (
         scope, delivery_id, value, concurrency_group, concurrency_key, concurrency_limit,
-        lease_ttl_ms, status, enqueued_at, available_at, attempts
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ${absoluteAvailableAt ? "?" : this.dialect.time}, 0) ON CONFLICT DO NOTHING RETURNING delivery_id`,
+        lease_ttl_ms, status, enqueued_at, available_at, attempts, debounce_key
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ${absoluteAvailableAt ? "?" : this.dialect.time}, 0, ?) ON CONFLICT DO NOTHING RETURNING delivery_id`,
       [
-        delivery.scope,
-        delivery.deliveryId,
-        this.dialect.serializeWebhook(delivery),
-        delivery.concurrencyGroup,
-        delivery.concurrencyKey || null,
-        delivery.concurrencyLimit,
-        delivery.leaseTtlMs,
-        delivery.enqueuedAt,
-        absoluteAvailableAt ? availableAt : untilHostTime(availableAt),
+        delivery.scope, delivery.deliveryId, this.dialect.serializeWebhook(delivery),
+        delivery.concurrencyGroup, delivery.concurrencyKey || null, delivery.concurrencyLimit,
+        delivery.leaseTtlMs, delivery.enqueuedAt, absoluteAvailableAt ? availableAt : untilHostTime(availableAt),
+        delivery.debounceKey !== undefined ? this.dialect.encodeWebhookKey(delivery.debounceKey) : null,
       ],
     )
     if (inserted.length === 0) return false
@@ -609,9 +597,9 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
       await this.sql(
         tx,
         `UPDATE ${this.tables.webhookQueue}
-          SET status = 'completed', value = ${this.dialect.supersededValue}, lease_token = NULL, lease_expires_at = NULL
+          SET status = 'completed', debounce_key = NULL, value = ${this.dialect.supersededValue}, lease_token = NULL, lease_expires_at = NULL
           WHERE scope = ? AND delivery_id != ? AND status != 'completed'
-            AND ${this.dialect.json("value", "debounceKey")} IS NOT NULL
+            AND debounce_key IS NOT NULL
             AND ${debounceMatch(this.dialect)}
             AND (status = 'queued' OR (status IN ('running', 'steering', 'notifying') AND lease_expires_at <= ${this.dialect.now}))`,
         [delivery.scope, delivery.deliveryId, ...debounceArgs(this.dialect, delivery.debounceKey)],

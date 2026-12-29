@@ -22,6 +22,7 @@ import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { readAgentErrorProperty } from "../agent-error.ts"
 import type { LanguageModelMiddleware } from "ai"
 import { loadAiSdk } from "./ai-sdk-runtime.ts"
+import { fromBase64 } from "./base64.ts"
 import { bytesToBase64 } from "@vite-hub/internal/base64"
 
 const formatVersion = "1"
@@ -72,12 +73,13 @@ function encodeStep(value: unknown): string {
 }
 
 function decodeStep(text: string): unknown {
+  if (!text.includes("$vitehub.") && !text.includes("\\u")) return JSON.parse(text)
   return JSON.parse(text, (_key, item: unknown) => {
     if (!item || typeof item !== "object") return item
     const date: unknown = Reflect.get(item, dateTag)
     if (typeof date === "string") return new Date(date)
     const bytes: unknown = Reflect.get(item, bytesTag)
-    if (typeof bytes === "string") return Uint8Array.from(atob(bytes), character => character.charCodeAt(0))
+    if (typeof bytes === "string") return fromBase64(bytes)
     return item
   })
 }

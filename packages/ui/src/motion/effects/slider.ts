@@ -2,7 +2,7 @@ import { isMotionOff } from "../layer.ts";
 import type { MotionEffect } from "../registry.ts";
 import { writeMotionStyle } from "../registry.ts";
 import { prefersReducedMotion } from "../reduced-motion.ts";
-import { createSpring } from "../spring.ts";
+import { cancelFrameFlush, createSpring, flushAfterFrame } from "../spring.ts";
 import type { Spring } from "../spring.ts";
 
 const followSpring = { stiffness: 520, damping: 38 };
@@ -30,9 +30,16 @@ interface ThumbMotion {
   axis: Axis;
   layout: number;
   length: number;
+  trackStart: number;
   zoom: number;
+  dirSign: 1 | -1;
   direction: 1 | -1;
   held: boolean;
+  thumbRadius: number;
+  rangeThickness: number;
+  siblings: Array<{ thumb: HTMLElement; staticCenter: number }>;
+  tailGeometry?: { cross: number; trackStart: number };
+  redraw: () => void;
   position: Spring;
   tail: Spring;
   ownTranslate: { raw: string; x: string; y: string };
@@ -40,7 +47,7 @@ interface ThumbMotion {
 }
 
 const motions = new WeakMap<HTMLElement, ThumbMotion>();
-const fills = new WeakMap<HTMLElement, { minSize: string; translate: string; scale: string; shift: number }>();
+const fills = new WeakMap<HTMLElement, { minSize: string; translate: string; scale: string; shift: number; size: number; start: number; dirty: boolean }>();
 
 function thumbOf(element: HTMLElement): HTMLElement | undefined {
   if (!(element instanceof HTMLInputElement)) return element;
@@ -77,11 +84,30 @@ function along(rect: Rect, axis: Axis): { start: number; size: number } {
 }
 
 function measure(motion: ThumbMotion): number {
-  const { thumb, track, axis } = motion;
+  const { thumb, track, axis, range } = motion;
   motion.zoom = zoomOf(track);
-  const shown = along(rectOf(thumb, motion), axis);
-  const trackBox = along(rectOf(track, motion), axis);
+  const thumbRect = rectOf(thumb, motion);
+  const trackRect = rectOf(track, motion);
+  const shown = along(thumbRect, axis);
+  const trackBox = along(trackRect, axis);
   motion.length = trackBox.size;
+  motion.trackStart = trackBox.start;
+  motion.dirSign = directionOf(motion) > 0 ? 1 : -1;
+  motion.thumbRadius = (axis === "x" ? thumbRect.height : thumbRect.width) / 2 / (motion.held ? heldScale : 1);
+  motion.rangeThickness = range ? (axis === "x" ? range.offsetHeight : range.offsetWidth) / 2 : 0;
+  motion.tailGeometry = undefined;
+  const siblings: Array<{ thumb: HTMLElement; staticCenter: number }> = [];
+  for (const value of trackValues(track)) {
+    const item = thumbOf(value);
+    if (!item) continue;
+    const box = item === thumb ? shown : along(rectOf(item, motion), axis);
+    siblings.push({ thumb: item, staticCenter: box.start + box.size / 2 });
+  }
+  motion.siblings = siblings;
+  if (range) {
+    const fill = fills.get(range);
+    if (fill) fill.dirty = true;
+  }
   return shown.start + shown.size / 2 - trackBox.start - (motions.get(thumb) === motion ? motion.position.value - motion.layout : 0);
 }
 
@@ -135,15 +161,21 @@ function start(thumb: HTMLElement, value: HTMLElement): ThumbMotion | undefined 
     axis,
     layout: 0,
     length: 0,
+    trackStart: 0,
     zoom: 1,
+    dirSign: 1,
     direction: 1,
     held: false,
+    thumbRadius: 0,
+    rangeThickness: 0,
+    siblings: [],
+    redraw: () => draw(motion),
     position: createSpring(0, (_value, velocity) => {
       if (Math.abs(velocity) > turnSpeed * motion.length) motion.direction = velocity > 0 ? 1 : -1;
       motion.tail.to(Math.min(tailMax, Math.abs(velocity) * tailPerSpeed));
-      draw(motion);
+      flushAfterFrame(motion.redraw);
     }, followSpring),
-    tail: createSpring(0, () => draw(motion), trail),
+    tail: createSpring(0, () => flushAfterFrame(motion.redraw), trail),
     ownTranslate: split(thumb.style.translate),
   };
   motion.layout = measure(motion);
@@ -154,6 +186,7 @@ function start(thumb: HTMLElement, value: HTMLElement): ThumbMotion | undefined 
 
 function finish(motion: ThumbMotion): void {
   motions.delete(motion.thumb);
+  cancelFrameFlush(motion.redraw);
   motion.position.stop();
   motion.tail.stop();
   writeMotionStyle(motion.thumb, { translate: motion.ownTranslate.raw || null, scale: null });
@@ -162,18 +195,24 @@ function finish(motion: ThumbMotion): void {
 }
 
 function drawRange(motion: ThumbMotion): void {
-  const { range, axis, track } = motion;
+  const { range, axis } = motion;
   if (!range) return;
-  const endpoints = [...trackValues(track)].flatMap(value => {
-    const thumb = thumbOf(value);
-    if (!thumb) return [];
-    const current = motions.get(thumb);
-    const box = along(rectOf(thumb, motion), axis);
-    return [{ center: box.start + box.size / 2, moving: !!current && Math.abs(current.position.value - current.layout) >= 0.01 }];
-  });
+  let anyMoving = false;
+  let from = Number.POSITIVE_INFINITY;
+  let to = Number.NEGATIVE_INFINITY;
+  let count = 0;
+  for (let i = 0; i < motion.siblings.length; i++) {
+    const sibling = motion.siblings[i]!;
+    const current = motions.get(sibling.thumb);
+    const center = current ? current.trackStart + current.position.value : sibling.staticCenter;
+    if (current && Math.abs(current.position.value - current.layout) >= 0.01) anyMoving = true;
+    if (center < from) from = center;
+    if (center > to) to = center;
+    count++;
+  }
   const minSize = axis === "x" ? "minWidth" : "minHeight";
   let fill = fills.get(range);
-  if (!endpoints.some(endpoint => endpoint.moving)) {
+  if (!anyMoving) {
     if (fill) {
       range.style[minSize] = fill.minSize;
       writeMotionStyle(range, { translate: fill.translate, scale: fill.scale });
@@ -182,20 +221,23 @@ function drawRange(motion: ThumbMotion): void {
     return;
   }
   if (!fill) {
-    fill = { minSize: range.style[minSize], scale: range.style.scale, translate: range.style.translate, shift: 0 };
+    fill = { minSize: range.style[minSize], scale: range.style.scale, translate: range.style.translate, shift: 0, size: 0, start: 0, dirty: true };
     fills.set(range, fill);
     range.style[minSize] = "1px";
   }
-  const size = Number.parseFloat(getComputedStyle(range)[axis === "x" ? "width" : "height"]);
+  if (fill.dirty) {
+    const size = Number.parseFloat(getComputedStyle(range)[axis === "x" ? "width" : "height"]);
+    if (!(size > 0)) return;
+    const box = along(rectOf(range, motion), axis);
+    fill.size = size;
+    fill.start = box.start + box.size / 2 - fill.shift - size / 2;
+    fill.dirty = false;
+  }
+  const { size, start } = fill;
   if (!(size > 0)) return;
-  const box = along(rectOf(range, motion), axis);
-  const start = box.start + box.size / 2 - fill.shift - size / 2;
   const end = start + size;
-  const centers = endpoints.map(endpoint => endpoint.center);
-  let from = Math.min(...centers);
-  let to = Math.max(...centers);
-  if (endpoints.length === 1) {
-    if (directionOf(motion) > 0) from = start;
+  if (count === 1) {
+    if (motion.dirSign > 0) from = start;
     else to = end;
   }
   const scale = Math.max(0, to - from) / size;
@@ -222,18 +264,27 @@ function drawTail(motion: ThumbMotion): void {
     path.style.fill = getComputedStyle(range ?? thumb).backgroundColor;
     svg.append(path);
     motion.lane = path;
+    motion.tailGeometry = undefined;
   }
   const svg = motion.lane.ownerSVGElement!;
-  if (!svg.isConnected) thumb.before(svg);
-  const origin = rectOf(svg, motion);
-  const trackRect = rectOf(track, motion);
-  const thumbRect = rectOf(thumb, motion);
-  const radius = (axis === "x" ? thumbRect.height : thumbRect.width) / 2 / (motion.held ? heldScale : 1);
-  const cross = axis === "x" ? thumbRect.top + thumbRect.height / 2 - origin.top : thumbRect.left + thumbRect.width / 2 - origin.left;
-  const trackStart = (axis === "x" ? trackRect.left - origin.left : trackRect.top - origin.top);
+  if (!svg.isConnected) {
+    thumb.before(svg);
+    motion.tailGeometry = undefined;
+  }
+  if (!motion.tailGeometry) {
+    const origin = rectOf(svg, motion);
+    const trackRect = rectOf(track, motion);
+    const thumbRect = rectOf(thumb, motion);
+    motion.tailGeometry = {
+      cross: axis === "x" ? thumbRect.top + thumbRect.height / 2 - origin.top : thumbRect.left + thumbRect.width / 2 - origin.left,
+      trackStart: axis === "x" ? trackRect.left - origin.left : trackRect.top - origin.top,
+    };
+  }
+  const { cross, trackStart } = motion.tailGeometry;
+  const radius = motion.thumbRadius;
   const at = Math.max(0, Math.min(length, motion.position.value));
   const reach = Math.min(tail, direction > 0 ? at : length - at);
-  const thinnest = direction > 0 && range ? (axis === "x" ? range.offsetHeight : range.offsetWidth) / 2 : 0;
+  const thinnest = direction > 0 && range ? motion.rangeThickness : 0;
   const one: string[] = [];
   const other: string[] = [];
   for (let index = 0; index <= tailPoints; index++) {

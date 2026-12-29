@@ -378,7 +378,12 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
   for (const repository of repositories.map(r => r.toLowerCase())) {
     const [owner, name] = repository.split('/')
     if (!owner || !name) continue
-    byOwner.set(owner, [...byOwner.get(owner) ?? [], { repository, owner, name, open: new Map(), cursors: new Set(), after: null }])
+    let reads = byOwner.get(owner)
+    if (!reads) {
+      reads = []
+      byOwner.set(owner, reads)
+    }
+    reads.push({ repository, owner, name, open: new Map(), cursors: new Set(), after: null })
   }
   const solo = soloRepositories.get(inbox) ?? new Set<string>()
   soloRepositories.set(inbox, solo)
@@ -505,10 +510,12 @@ export async function probeChangedSnapshots(inbox: PullRequestInbox, read: ReadG
   for (const item of due) {
     signal?.throwIfAborted()
     if (item.pending.settled ? settled >= settledLimit : selected.length - settled >= limit) continue
-    const snapshot = await inbox.get(item.repository, Number(item.number))
+    const snapshot = item.pending.fingerprint === 'closed'
+      ? await inbox.get(item.repository, Number(item.number))
+      : await inbox.getUnlessLeased(item.repository, Number(item.number))
     signal?.throwIfAborted()
     if (!snapshot) { await inbox.deleteMeta(item.key, signal); continue }
-    if (snapshot.lease && item.pending.fingerprint !== 'closed') continue
+    if (snapshot === 'leased') continue
     selected.push({ ...item, snapshot })
     if (item.pending.settled) settled++
   }

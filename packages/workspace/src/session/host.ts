@@ -3,7 +3,7 @@ import { posix } from "node:path"
 import { normalizeExecutionAuthority } from "@vite-hub/runtime"
 
 import { workspaceConflict, workspaceError } from "../core/errors.ts"
-import { contentToBytes, decodeFile, isExcludedWorkspacePath, normalizeSafeWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
+import { contentToBytes, decodeFile, createWorkspaceExclusionMatcher, normalizeSafeWorkspacePath, normalizeWorkspacePath, pathInWorkspaceRoots, sha256 } from "../core/path.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
 import { createSnapshotFromEntries, diffSnapshots } from "../storage/utils.ts"
 import { assertDiffInsideSessionPaths, assertPathInSessionScope, createSessionScope, filterSessionDiff, leafDirectories, pathInSessionScope, pathIntersectsSessionScope, scopedSearchQuery } from "./scope.ts"
@@ -421,13 +421,14 @@ async function listHostEntries(host: WorkspaceSessionHost, root: string, options
   abortSignal?.throwIfAborted()
   await assertHostWorkspaceRoot(host, root, abortSignal)
   const workspacePath = normalizeSafeWorkspacePath(path, { allowEmpty: true, allowReserved: true })
-  if (isExcludedWorkspacePath(workspacePath, excluded)) return []
+  const isExcluded = createWorkspaceExclusionMatcher(excluded)
+  if (isExcluded(workspacePath)) return []
   const hostExcluded = excluded.map(item => toHostPath(root, normalizeWorkspacePath(item)))
   const listed = await inspectHost(host, async () => await host.fs.list(toHostPath(root, workspacePath), { exclude: hostExcluded, recursive, signal: abortSignal }), abortSignal)
   const entries = listed
     .map(entry => ({ executable: entry.executable, workspaceEntry: toWorkspaceEntry(root, entry) }))
     .filter(({ workspaceEntry }) => workspaceEntry.path && (includeGit || !gitMetadataRoot(workspaceEntry.path)))
-    .filter(({ workspaceEntry }) => !isExcludedWorkspacePath(workspaceEntry.path, excluded) && (!include || include(workspaceEntry)))
+    .filter(({ workspaceEntry }) => !isExcluded(workspaceEntry.path) && (!include || include(workspaceEntry)))
     .sort((left, right) => left.workspaceEntry.path.localeCompare(right.workspaceEntry.path))
   if (options.resolveExecutable === false) return entries.map(entry => entry.workspaceEntry)
   return await mapHostInspections(host, entries, async ({ executable, workspaceEntry }, batch) => {
@@ -484,18 +485,14 @@ async function captureHostEntriesState(host: WorkspaceSessionHost, root: string,
   return { contents, snapshot: await createSnapshotFromEntries(files, name) }
 }
 
-function isInsideExcludedWriteBackPath(path: string, excluded: readonly string[]) {
-  return Boolean(gitMetadataRoot(path)) || excluded.some(item => path === item || path.startsWith(`${item}/`))
-}
-
-async function captureExcludedHostState(host: WorkspaceSessionHost, root: string, excluded: readonly string[], abortSignal?: AbortSignal) {
+async function captureExcludedHostState(host: WorkspaceSessionHost, root: string, excluded: ReturnType<typeof createSessionScope>, abortSignal?: AbortSignal) {
   abortSignal?.throwIfAborted()
   if (await isHostPath(host, root, "-L", abortSignal))
     throw workspaceError(`[vitehub] Workspace host root must be a directory: ${root}.`)
   if (!await inspectHost(host, async () => await host.fs.exists(root, { signal: abortSignal }), abortSignal)) return await captureHostEntriesState(host, root, [], "host-excluded", abortSignal)
   const entries = await listHostEntries(host, root, {
     recursive: true,
-    include: entry => isInsideExcludedWriteBackPath(entry.path, excluded),
+    include: entry => Boolean(gitMetadataRoot(entry.path)) || pathInSessionScope(entry.path, excluded),
     includeGit: true,
     signal: abortSignal,
   })
@@ -508,20 +505,20 @@ function mergeExcludedHostState(
   excluded: readonly string[],
 ) {
   const beforePaths = Object.keys(before.snapshot.entries)
-  const occupiedRoots = [...new Set([
-    ...excluded.filter(root => beforePaths.some(path => path === root || path.startsWith(`${root}/`))),
-    ...beforePaths.map(gitMetadataRoot).filter((path): path is string => Boolean(path)),
-  ])]
+  const existing = createSessionScope(beforePaths)
+  const occupiedRoots = new Set(excluded.filter(root => existing?.roots.has(root) || existing?.parents.has(root)))
+  for (const path of beforePaths) {
+    const gitRoot = gitMetadataRoot(path)
+    if (gitRoot) occupiedRoots.add(gitRoot)
+  }
   const entries = Object.fromEntries([
     ...Object.entries(materialized.snapshot.entries)
-      .filter(([path]) => !occupiedRoots.some(root => path === root || path.startsWith(`${root}/`))),
+      .filter(([path]) => !pathInWorkspaceRoots(path, occupiedRoots)),
     ...Object.entries(before.snapshot.entries),
   ])
-  const contents = new Map(materialized.contents)
-  for (const root of occupiedRoots) {
-    for (const path of contents.keys()) {
-      if (path === root || path.startsWith(`${root}/`)) contents.delete(path)
-    }
+  const contents = new Map<string, Uint8Array | string>()
+  for (const [path, content] of materialized.contents) {
+    if (!pathInWorkspaceRoots(path, occupiedRoots)) contents.set(path, content)
   }
   for (const [path, content] of before.contents) contents.set(path, content)
   return { contents, snapshot: { ...materialized.snapshot, entries } }
@@ -567,8 +564,8 @@ async function restoreExcludedHostState(
     resolveExecutable: false,
     signal: abortSignal,
   })).map(entry => gitMetadataRoot(entry.path)!)
-  const excludedRoots = [...new Set([...excluded, ...currentGitRoots])]
-  const roots = excludedRoots.filter((path, index) => !excludedRoots.some((parent, parentIndex) => parentIndex !== index && path.startsWith(`${parent}/`)))
+  const excludedRoots = new Set([...excluded, ...currentGitRoots])
+  const roots = [...excludedRoots].filter(path => !pathInWorkspaceRoots(posix.dirname(path), excludedRoots))
   for (const path of roots.sort((left, right) => right.length - left.length)) {
     abortSignal?.throwIfAborted()
     await removeHostPath(host, root, toHostPath(root, path), true, abortSignal)
@@ -607,21 +604,19 @@ async function resetHostWorkspaceRoot(host: WorkspaceSessionHost, root: string, 
   }
 }
 
-function isExcludedWriteBackPath(path: string, excluded: readonly string[]) {
-  return Boolean(gitMetadataRoot(path)) || excluded.some(item => path === item || path.startsWith(`${item}/`) || item.startsWith(`${path}/`))
-}
-
 const defaultExcludedSessionPaths = [".agent-runs", ".git", ".vitehub"] as const
+
+const defaultExcludedScope = createSessionScope([...defaultExcludedSessionPaths])
 
 function isExcludedSessionSourcePath(path: string): boolean {
   if (path === ".vitehub/sources" || path.startsWith(".vitehub/sources/")) return false
-  return isExcludedWriteBackPath(path, defaultExcludedSessionPaths)
+  return Boolean(gitMetadataRoot(path)) || pathIntersectsSessionScope(path, defaultExcludedScope)
 }
 
-function filterWriteBackDiff(diff: WorkspaceDiff, excluded: readonly string[]): WorkspaceDiff {
+function filterWriteBackDiff(diff: WorkspaceDiff, excluded: ReturnType<typeof createSessionScope>): WorkspaceDiff {
   return {
     ...diff,
-    entries: diff.entries.filter(entry => !isExcludedWriteBackPath(entry.path, excluded)),
+    entries: diff.entries.filter(entry => !gitMetadataRoot(entry.path) && !pathIntersectsSessionScope(entry.path, excluded)),
   }
 }
 
@@ -1041,7 +1036,8 @@ export async function createHostedWorkspaceSession(
     ...(options.writeBack && options.writeBack.exclude || []).map(path => normalizeSafeWorkspacePath(path, { allowReserved: true })),
   ]
   let closed = false
-  const existingExcludedState = await captureExcludedHostState(host, root, excludedWriteBackPaths, options.signal)
+  const excludedScope = createSessionScope(excludedWriteBackPaths)
+  const existingExcludedState = await captureExcludedHostState(host, root, excludedScope, options.signal)
   let attachedState = options.attach ? await captureHostState(host, root, "host-attach", options.signal) : undefined
   let materialization: { revision?: string, snapshot: WorkspaceSnapshot }
   let materializedExcludedState: Awaited<ReturnType<typeof captureExcludedHostState>> | undefined
@@ -1051,7 +1047,7 @@ export async function createHostedWorkspaceSession(
       ? { snapshot: attachedState.snapshot }
       : await materializeWorkspace(workspace, host, root, options, true, () => { setupMutatedHost = true })
     if (!attachedState)
-      materializedExcludedState = await captureExcludedHostState(host, root, excludedWriteBackPaths, options.signal)
+      materializedExcludedState = await captureExcludedHostState(host, root, excludedScope, options.signal)
   }
   catch (error) {
     if (attachedState || !setupMutatedHost || options.disposableTarget) throw error
@@ -1086,7 +1082,7 @@ export async function createHostedWorkspaceSession(
 
   async function currentDiff(abortSignal?: AbortSignal) {
     assertOpen()
-    return filterWriteBackDiff(diffSnapshots(baseline, await snapshotHost(host, root, "host-diff", abortSignal)), excludedWriteBackPaths)
+    return filterWriteBackDiff(diffSnapshots(baseline, await snapshotHost(host, root, "host-diff", abortSignal)), excludedScope)
   }
 
   return {
@@ -1200,7 +1196,7 @@ export async function createHostedWorkspaceSession(
       const abortSignal = commitOptions?.signal ?? options.signal
       abortSignal?.throwIfAborted()
       const capturedState = await captureHostState(host, root, commitOptions?.message || "host-commit", abortSignal)
-      const diff = filterWriteBackDiff(diffSnapshots(baseline, capturedState.snapshot), excludedWriteBackPaths)
+      const diff = filterWriteBackDiff(diffSnapshots(baseline, capturedState.snapshot), excludedScope)
       if (!diff.entries.length) return
       assertDiffInsideSessionPaths(diff, sessionPaths)
       const publicationDiff: WorkspaceDiff = {

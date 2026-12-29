@@ -1,10 +1,12 @@
+import { bytesToBase64 } from "@vite-hub/internal/base64";
+import { fromBase64 } from "../../internal/base64.ts";
 import type { Forge, ForgeFileChange, ForgeFileMode, GitHubProvider } from "@vite-hub/forge";
 import { abortable } from "@vite-hub/internal/abort";
 import { forgeEnv, forgeErrorStatus, forgeImportError, readForgeEnv } from "@vite-hub/internal/forge";
 import { getActiveCloudflareBinding } from "@vite-hub/internal/runtime/cloudflare-env";
 
 import { workspaceConflict, workspaceError } from "../../core/errors.ts";
-import { createGitHubReadMemory, fetchGitHubRead, fromBase64, githubKVKey, hasWorkspaceKV, readWorkspaceKV, toBase64, writeWorkspaceKV } from "./cache.ts";
+import { createGitHubReadMemory, fetchGitHubRead, githubKVKey, hasWorkspaceKV, readWorkspaceKV, writeWorkspaceKV } from "./cache.ts";
 import { readTarGz } from "./tar.ts";
 
 import type { GitHubReadMemory } from "./cache.ts";
@@ -458,7 +460,7 @@ export async function readGitHubArchive(repository: GitHubRepository, ref: strin
       const stream = await forgeArchive(provider, repo, { ref, signal });
       return new Uint8Array(await new Response(stream).arrayBuffer());
     });
-    if (kvKey && bytes.byteLength <= maxArchiveKVBytes) await writeWorkspaceKV(kvKey, toBase64(bytes));
+    if (kvKey && bytes.byteLength <= maxArchiveKVBytes) await writeWorkspaceKV(kvKey, bytesToBase64(bytes));
     return bytes;
   })();
   if (pinned) {
