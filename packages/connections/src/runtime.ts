@@ -1157,6 +1157,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const token = toStoredToken(now, response, previous?.success && !moved ? previous.output : undefined, chatgpt ? [] : [
         ...new Set([...(provider.identityScopes ?? []), ...(loaded.scopes ?? [])]),
       ])
+      if (!response.refresh_token && token.client?.id !== (provider.registered ? provider.clientId : undefined)) delete token.refreshToken
       if (provider.registered) token.client = { id: provider.clientId, key: provider.registered, ...(provider.clientSecret ? { secret: provider.clientSecret } : {}) }
       else delete token.client
       if (chatgpt && clientId && response.id_token) token.chatgpt = {

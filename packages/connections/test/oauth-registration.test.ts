@@ -237,6 +237,36 @@ describe("client registration", () => {
     }
   })
 
+  it("discards a pending path issuer before discovery when the root is pinned", async () => {
+    const server = authorizationServer()
+    const store = createStore()
+    const open = (issuer?: string) => createConnectionsRuntime({
+      definitions: { portal: defineConnection({ provider: { id: "portal", issuer, mcp: "https://acme.example.com/mcp" }, scopes: [] }) },
+      fetch: server.fetch, store,
+    })
+    const input = { actor: "user:owner", name: "portal", redirectUri: REDIRECT, via: "console" } as const
+    const { state } = await open().authorize(input)
+    server.log.length = 0
+    const pinned = open("https://acme.example.com")
+    expect(await pinned.pendingSignIn(input)).toBeUndefined()
+    await expect(pinned.complete({ actor: input.actor, state, code: "code" })).rejects.toMatchObject({ code: "CONNECTIONS_AUTHORIZATION_EXPIRED" })
+    expect(server.log).toEqual([])
+  })
+
+  it("drops the old refresh token when registration changes", async () => {
+    const server = authorizationServer({ secretTtl: 120 })
+    const now = { value: Date.now() }
+    const store = createStore()
+    const runtime = runtimeOf(server, store, now)
+    await connect(runtime, "portal:acme")
+    now.value += 61_000
+    server.tokenResponses.push({ body: { access_token: "next", token_type: "Bearer" } })
+    await connect(runtime, "portal:acme")
+    expect(server.registrations).toHaveLength(2)
+    const stored = await store.secrets.read("connection/portal:acme")
+    expect(JSON.parse(stored!.value)).not.toHaveProperty("refreshToken")
+  })
+
   it("does not refresh a discovered path issuer at the origin root", async () => {
     const server = authorizationServer()
     const store = createStore()

@@ -98,13 +98,16 @@ async function fingerprint(definition: ConnectionDefinition): Promise<string> {
 }
 
 export async function signInVerifier(definition: ConnectionDefinition, client: OAuthClient): Promise<string> {
-  const destination = await codeChallenge(JSON.stringify(grantAddress(definition, client) ?? {}))
-  return `${randomToken()}.${await fingerprint(definition)}.${destination.slice(0, 32)}`
+  const address = grantAddress(definition, client)
+  const destination = await codeChallenge(JSON.stringify(address ?? {}))
+  const implicitPath = address?.resolvedIssuer && address.resolvedIssuer !== address.issuer
+  return `${randomToken()}.${await fingerprint(definition)}.${destination.slice(0, 32)}${implicitPath ? ".path" : ""}`
 }
 
 /** A verifier from an earlier release has no fingerprint and lasts ten minutes. */
 export async function startedAt(definition: ConnectionDefinition, verifier: string): Promise<boolean> {
-  const started = verifier.split(".")[1]
+  const [, started, , implicitPath] = verifier.split(".")
+  if (implicitPath && oauthProvider(definition)?.issuer) return false
   return !started || started === await fingerprint(definition)
 }
 
