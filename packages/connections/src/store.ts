@@ -16,6 +16,7 @@ import * as v from "valibot"
 
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { resolveActivityRetention, type ResolvedActivityRetention } from "./internal/activity-retention.ts"
+import { ownerRemoval } from "./internal/owner-removal.ts"
 import { registerConnectedUse, type ConnectedUseInput, type ConnectedUseResult } from "./internal/store-fast-path.ts"
 
 import type { EnvAccessStore, EnvActivity, EnvBridge, EnvSecretStore } from "@vite-hub/env/bridge"
@@ -85,6 +86,10 @@ export interface ConnectionStore {
   bridge: EnvBridge
   /** Track shared OAuth records and remove a single Connection under its mutation lease. */
   removal?: {
+    /** Delete what belongs to no single Connection: discovery records, the ChatGPT host, activity and grants. `forgetAll()` calls it last. */
+    clear?: () => Promise<void>
+    /** Name every Connection that has stored data. `emptied` is true when only the record of `forgetUnresolved()` is left. */
+    names?: () => Promise<Array<{ emptied: boolean, name: string }>>
     retain: (name: string, key: string) => Promise<void>
     authorizationName: (state: string) => Promise<string | undefined>
     reconcile: (target: string, now: number, serverKey: (name: string) => Promise<string | undefined>) => Promise<{ preserveDiscovery: boolean }>
@@ -710,6 +715,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     secrets,
     bridge,
     removal: {
+      ...ownerRemoval({ activityScope, db, namespace, prepare: prepareReferences, scope, secrets, tables: [stateTable, authorizationTable, approvalTable], leaseTable }),
       retain,
       async authorizationName(state) {
         await initialize()

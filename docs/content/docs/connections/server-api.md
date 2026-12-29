@@ -21,7 +21,7 @@ Existing imports of `useConnection` from `vite-hub/connections/server` still wor
 
 `inspect()` returns `connectedAt`, `refreshedAt` and `expiresAt` as `Date` values. An approval has `createdAt` and `decidedAt` as `Date` values. Over JSON they are ISO strings.
 
-The runtime methods that make a decision are `approve`, `deny`, `authorize`, `complete`, `revoke`, and `setKey`. Each one requires `actor`, such as `user:<id>`, and records it as the manager. There is no default actor. Pass the signed-in user of your app:
+The runtime methods that make a decision are `approve`, `deny`, `authorize`, `complete`, `forget`, `forgetAll`, `revoke`, and `setKey`. Each one requires `actor`, such as `user:<id>`, and records it as the manager. `forgetAll` checks the actor too, but it also deletes the activity that names them. There is no default actor. Pass the signed-in user of your app:
 
 ```ts fragment
 const runtime = getConnectionsRuntime()

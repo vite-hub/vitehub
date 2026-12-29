@@ -32,3 +32,7 @@ export function chatgptHostId(secrets: EnvSecretStore): Promise<string> {
   }
   return pending
 }
+
+export function forgetChatgptHostId(secrets: EnvSecretStore): void {
+  hostIds.delete(secrets)
+}

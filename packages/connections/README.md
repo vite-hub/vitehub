@@ -182,6 +182,10 @@ Call `const { confirmed } = await connections.forget({ actor, name })` to remove
 
 Only a provider confirmation during this call sets `confirmed` to `true`. After an unconfirmed revoke, `forget()` removes the local record and releases that revocation's lease without sending another request. The earlier request may still affect a new grant. Check with the provider before connecting again. An unresolved refresh or code exchange still blocks a new connection.
 
+When a person deletes their account, first stop the app from starting new requests for that owner, and then call `await connections.forgetAll({ actor })`. It forgets every Connection that the store holds for that owner, also one that your app no longer defines. Then it deletes the rest: activity, grants, discovery records and the ChatGPT host identity. It returns `{ name, confirmed }` for each Connection. When `confirmed` is `false`, the person can still remove the access at the provider.
+
+The call rejects when something of the owner is left. If one Connection cannot be removed, it removes the others and keeps the activity; call it again later. The call accepts one thing that stays: while an earlier request can still answer, the store keeps its lease and an empty record with the name of that Connection, so that a late answer cannot store a credential. They hold no account data and no credential. A Connection with a fallback API key loses its revoked status here, so a new request for that owner uses the fallback key.
+
 ## Rotate the encryption key
 
 Each stored token records the id of the key that sealed it. `VITEHUB_CONNECTIONS_KEYS` takes a comma list of keys, the current key first. `VITEHUB_CONNECTIONS_KEY` still works, and when you set both, it joins the list after the keys of `VITEHUB_CONNECTIONS_KEYS`.

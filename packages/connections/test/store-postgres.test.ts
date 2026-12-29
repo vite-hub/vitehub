@@ -15,7 +15,7 @@ import { activityEvent, pendingApproval } from "./support/store.ts"
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
 const encryptionKeys = [new Uint8Array(32).fill(4)]
 const day = 24 * 60 * 60 * 1000
-const tables = ["vitehub_connection_state", "vitehub_connection_authorizations", "vitehub_connection_approvals", "vitehub_connection_refresh_leases", "vitehub_env_secrets", "vitehub_env_activity", "vitehub_env_grants"]
+const tables = ["vitehub_connection_state", "vitehub_connection_authorizations", "vitehub_connection_approvals", "vitehub_connection_refresh_leases", "vitehub_env_secrets", "vitehub_env_activity", "vitehub_env_grants", "vitehub_owned_connection_state", "vitehub_owned_connection_authorizations", "vitehub_owned_connection_approvals", "vitehub_owned_connection_refresh_leases", "vitehub_connection_oauth_refs"]
 
 const client = url ? postgres(url, { max: 4, onnotice: () => {} }) : undefined
 const db = client ? drizzle({ client }) : undefined
@@ -173,6 +173,20 @@ describe.skipIf(!url)("Connection store on Postgres", { timeout: 60_000 }, () =>
     expect(await store.access.grants("connection/mail")).toEqual([grant])
     await store.access.revokeGrant(grant.actor, "connection/mail")
     expect(await store.access.grants("connection/mail")).toEqual([])
+  })
+
+  it("names every stored Connection and clears the rest of one owner", async () => {
+    const open = (owner: string) => createDatabaseConnectionStore({ db: db!, encryptionKeys, owner })
+    const first = open("one")
+    const second = open("two")
+    for (const store of [first, second]) {
+      await store.approvals.create(approval("waiting", "notes"))
+      await store.secrets.replace({ key: "connection/mail", value: "token", expectedRevision: null })
+      await store.access.append(activityEvent())
+    }
+    expect(await first.removal!.names!()).toEqual([{ emptied: false, name: "mail" }, { emptied: false, name: "notes" }])
+    await first.removal!.clear!()
+    expect(await db!.execute(sql`SELECT namespace FROM vitehub_env_activity`)).toEqual([{ namespace: "connections:two" }])
   })
 
   it("creates its tables once when two stores start together", async () => {

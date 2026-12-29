@@ -3,10 +3,15 @@ import { privateDestination } from "@vite-hub/runtime/internal/egress"
 import * as v from "valibot"
 
 import { codeChallenge } from "./oauth-crypto.ts"
-import { isSafeEndpoint } from "../api-key.ts"
+import { isApiKeyProvider, isSafeEndpoint } from "../api-key.ts"
+import { isBlueskyProvider } from "../bluesky.ts"
+import { isChatGPTProvider } from "../chatgpt.ts"
 import { connectionsErrorDiagnostics } from "../error-diagnostics.ts"
+import { isFederatedProvider } from "../federated.ts"
+import { isDiscovered } from "./runtime-helpers.ts"
 
 import type { ConnectionStore } from "../store.ts"
+import type { ConnectionDefinition } from "../types.ts"
 
 const DISCOVERY_TIMEOUT_MS = 30_000
 
@@ -157,6 +162,12 @@ const storedServerSchema = v.object({
 
 export async function authorizationServerKey(mcp: string, expected?: string) {
   return `connections-server/${await codeChallenge(JSON.stringify([mcp, expected]))}`
+}
+
+/** The discovery record that a Connection of this provider uses. */
+export async function storedServerKey(provider: ConnectionDefinition["provider"] | undefined): Promise<string | undefined> {
+  if (!provider || isApiKeyProvider(provider) || isFederatedProvider(provider) || isBlueskyProvider(provider) || isChatGPTProvider(provider) || !provider.mcp || !isDiscovered(provider)) return
+  return await authorizationServerKey(provider.mcp, provider.issuer)
 }
 
 /** Keep discovery stable across workers, including the callback, refresh and revocation. */
