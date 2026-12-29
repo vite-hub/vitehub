@@ -455,6 +455,8 @@ export interface ViteHubConsoleDocumentCollection {
   kind?: "documents" | "singleton"
   /** The id of the one document when `kind` is `singleton`. */
   document?: string
+  /** A singleton can have a page URL that depends on its fields. */
+  routable?: boolean
   /** The page of a singleton with a fixed `url`, such as `/about`. The Console lists these singletons as pages. */
   url?: string
   /**

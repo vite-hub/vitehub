@@ -48,6 +48,9 @@ describe("Console document files", () => {
   })
 
   it("keeps pages out of settings in navigation and search", () => {
+    const pages = parseConsoleDocumentCollections([{ kind: "singleton", name: "landing", label: "Landing", document: "landing", path: "landing.json", schema: {}, routable: true }])
+    expect(pages.map(consoleDocumentDestination)).toEqual(["page"])
+    expect(pages.map(consoleSingularLabel)).toEqual(["Page"])
     expect(consoleDocumentDestination({ kind: "singleton", url: "/" })).toBe("page")
     expect(consoleDocumentDestination({ kind: "singleton" })).toBe("settings")
     expect(consoleDocumentDestination({ kind: "documents", url: "/blog/:id" })).toBe("collection")

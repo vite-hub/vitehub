@@ -482,6 +482,7 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
       workspace: await historyWorkspace(),
       collections: {
         people: documents({ path: "people/*.json", label: { singular: "Person", plural: "People" }, titleField: "name", fields: { handle: z.string(), name: z.string().optional() } }),
+        landing: singleton({ path: "landing.json", fields: { slug: z.string() }, url: ({ data }) => `/${data.slug}` }),
         settings: singleton({ path: "settings.json", label: "Site settings", fields: { title: z.string() } }),
         posts: documents({ path: "posts/*.md", fields: { title: z.string() } }),
       },
@@ -495,6 +496,7 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     const actions = createContentConsoleActions({ default: content })
     expect(await actions.collections(editor)).toEqual([
       expect.objectContaining({ name: "people", label: "People", singularLabel: "Person", titleField: "name" }),
+      expect.objectContaining({ name: "landing", kind: "singleton", routable: true }),
       expect.objectContaining({ name: "settings", label: "Site settings", kind: "singleton", titleField: "title" }),
       expect.objectContaining({ name: "posts", label: "Posts", titleField: "title" }),
     ])
