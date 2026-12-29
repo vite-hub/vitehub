@@ -110,49 +110,29 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     expect(await actions.collections(anonymous)).toEqual([])
   })
 
-  it("keeps collection order when a later read check finishes first", async () => {
-    const finished: string[] = []
+  it("checks three permissions at a time per list without blocking another user", async () => {
+    let active = 0
+    let peak = 0
+    let writerResumed = false
     const { actions } = await setup(undefined, undefined, async (context) => {
-      if (context.action === "read-draft") {
-        if (context.collection === "posts") await new Promise<void>(resolve => setImmediate(resolve))
-        finished.push(context.collection)
+      if (active === 6) throw new Error("Too many policy calls")
+      peak = Math.max(peak, ++active)
+      if (context.user?.id === writer.user.id) {
+        await new Promise<void>(resolve => setImmediate(resolve))
+        writerResumed = true
       }
+      else await Promise.resolve()
+      active--
+      if (context.user?.id === reader.user.id && context.collection === "notes") return false
       return roles(context)
     })
-    const collections = await actions.collections(writer)
-    expect(finished).toEqual(["notes", "posts"])
-    expect(collections.map(collection => collection.name)).toEqual(["posts", "notes"])
-  })
-
-  it("limits each list to six policy calls without blocking another user", async () => {
-    let writerResumed = false
-    const active = new Map<string, number>()
-    const content = defineContent({
-      workspace: await historyWorkspace(),
-      collections: Object.fromEntries(["posts", "notes", "pages"].map(name => [name, documents({ path: `${name}/*.md`, fields: {} })])),
-      authorize: async (context) => {
-        const id = String(context.user?.id)
-        const count = (active.get(id) ?? 0) + 1
-        if (count > 6) throw new Error("Too many policy calls")
-        active.set(id, count)
-        if (id === writer.user.id) {
-          await new Promise<void>(resolve => setImmediate(resolve))
-          writerResumed = true
-        }
-        else await Promise.resolve()
-        active.set(id, active.get(id)! - 1)
-        return context.collection !== "notes" || id === writer.user.id ? roles(context) : false
-      },
-      logger: false,
-    })
-    cleanup.push(() => content.dispose())
-    const actions = createContentConsoleActions({ default: content })
     const pending = actions.collections(writer)
     const visible = await actions.collections(reader)
-    expect(active.get(writer.user.id)).toBe(6)
+    expect(peak).toBe(6)
+    expect(active).toBe(3)
     expect(writerResumed).toBe(false)
-    expect(visible.map(entry => [entry.name, entry.access.write])).toEqual([["posts", false], ["pages", false]])
-    expect((await pending).map(entry => entry.name)).toEqual(["posts", "notes", "pages"])
+    expect(visible.map(entry => [entry.name, entry.access.write])).toEqual([["posts", false]])
+    expect((await pending).map(entry => entry.name)).toEqual(["posts", "notes"])
   })
 
   it("drains slow policy calls after a failure before an immediate retry", async () => {
@@ -160,7 +140,7 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     let offline = true
     const { actions } = await setup(undefined, undefined, async (context) => {
       if (context.collection === "posts" && context.action === "read-draft" && offline) throw new Error("Policy offline")
-      if (active === 6) throw new Error("Too many policy calls")
+      if (active === 3) throw new Error("Too many policy calls")
       active++
       if (context.collection === "posts") await new Promise<void>(resolve => setImmediate(resolve))
       active--

@@ -440,12 +440,13 @@ export function contentConsoleActions(content: ContentRuntime): ViteHubConsoleDo
 
   const actions: ViteHubConsoleDocumentActions = {
     async collections(context) {
-      const collections = await mapWithLimit(content.collections(), 2, async (collection) => {
+      const collections: ViteHubConsoleDocumentCollection[] = []
+      for (const collection of content.collections()) {
         const id = collection.kind === "singleton" ? collection.id : undefined
         const [read, write, publish] = await mapWithLimit(["read-draft", "write", "publish"] as const, 3, action =>
           content.can({ user: context.user, collection: collection.name, action, ...(id === undefined ? {} : { id }) }))
-        if (!read) return undefined
-        if (collection.kind === "singleton" && !await content.can({ user: context.user, collection: collection.name, action: "read-draft", id: collection.id })) return undefined
+        if (!read) continue
+        if (collection.kind === "singleton" && !await content.can({ user: context.user, collection: collection.name, action: "read-draft", id: collection.id })) continue
         const schema = json(collection.schema)
         const entry: ViteHubConsoleDocumentCollection = {
           name: collection.name,
@@ -470,9 +471,9 @@ export function contentConsoleActions(content: ContentRuntime): ViteHubConsoleDo
           return described
         })
         if (components.length) entry.components = components
-        return entry
-      })
-      return collections.filter(entry => entry !== undefined)
+        collections.push(entry)
+      }
+      return collections
     },
 
     async setup() {
