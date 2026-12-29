@@ -212,6 +212,16 @@ const moments = {
   },
 }
 
+it("does not record a late token response after owner removal", async () => {
+  const test = createTestRuntime()
+  const runtime = moments["after its request"](test, async () => {
+    test.now.value += 61_000
+    await test.runtime.forgetAll({ actor: input.actor })
+  })
+  await expect(connectWith(test, runtime)).rejects.toMatchObject({ code: "CONNECTIONS_STATE_CONFLICT" })
+  expect(await test.store.access.activity({ key: "connection/mail", limit: 10 })).toEqual([])
+})
+
 for (const [moment, pause] of Object.entries(moments)) {
   function lateRuntime(test: TestRuntime, definition?: ConnectionDefinition) {
     const results: unknown[] = []

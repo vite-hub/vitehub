@@ -26,7 +26,7 @@ function twoOwners() {
     ])
     return counts.reduce((total, count) => total + count, 0)
   }
-  return { client, first: open("one"), rows, second: open("two") }
+  return { client, first: open("one"), open, rows, second: open("two") }
 }
 
 async function fill(test: ReturnType<typeof createTestRuntime>) {
@@ -43,6 +43,16 @@ async function fill(test: ReturnType<typeof createTestRuntime>) {
   await test.store.approvals.create(pendingApproval({ id: "approval-2", name: "notes" }))
   await test.runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })
 }
+
+it("drops the host identity across stores for the same owner", async () => {
+  const { first, open } = twoOwners()
+  const other = open("one")
+  const old = await chatgptHostId(other.store.secrets)
+  await first.runtime.forgetAll({ actor })
+  const current = await chatgptHostId(other.store.secrets)
+  expect(current).not.toBe(old)
+  expect(await chatgptHostId(first.store.secrets)).toBe(current)
+})
 
 it("removes everything stored for one owner", async () => {
   const { first, rows, second } = twoOwners()

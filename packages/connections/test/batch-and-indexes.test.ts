@@ -338,7 +338,7 @@ describe("Connections D1 batching, indexes, backoff, and bad-condition invariant
     }
   })
 
-  it("memoizes chatgptHostId per store and retries after transient errors", async () => {
+  it("shares concurrent chatgptHostId reads per store and retries after transient errors", async () => {
     const metered = openMeteredSqlite()
     try {
       const store = createDatabaseConnectionStore({ db: metered.db, encryptionKeys })
@@ -356,8 +356,8 @@ describe("Connections D1 batching, indexes, backoff, and bad-condition invariant
       await expect(chatgptHostId(flakySecrets)).rejects.toThrow("transient failure")
       const first = await chatgptHostId(flakySecrets)
       const readSpy = vi.spyOn(flakySecrets, "read")
-      expect(await chatgptHostId(flakySecrets)).toBe(first)
-      expect(readSpy).not.toHaveBeenCalled()
+      expect(await Promise.all([chatgptHostId(flakySecrets), chatgptHostId(flakySecrets)])).toEqual([first, first])
+      expect(readSpy).toHaveBeenCalledTimes(1)
     }
     finally {
       metered.client.close()
