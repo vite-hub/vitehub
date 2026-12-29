@@ -86,3 +86,9 @@ it("keeps a hairline and shadow on floating dialogs without a theme", () => {
   expect(read("--vh-shadow-dialog", { "--shadow-dialog": "kit" })).toBe("kit");
   expect(read("--vh-shadow-dialog", { "--shadow-dialog": "kit", "--vh-ui-shadow-dialog": "own" })).toBe("own");
 });
+
+it("uses the same radius step override in copied components", async () => {
+  const registry = await readFile(new URL("../registry/core/vitehub.css", import.meta.url), "utf8");
+  expect(registry).toContain("--vh-radius-step: var(--vh-ui-radius-step, var(--radius));");
+  expect(registry).toContain(`--vh-radius: ${declarations.get("--vh-radius")};`);
+});

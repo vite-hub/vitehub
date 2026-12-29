@@ -299,7 +299,7 @@ function scanCorners(file: string, text: string): Finding[] {
   const source = cssWithoutComments(file, withoutComments(file, text))
   const findings: Finding[] = []
   const add = (index: number, text: string) => findings.push({ file, line: source.slice(0, index).split("\n").length, rule: "corner", text })
-  for (const match of source.matchAll(/(?<![\w-])border-(?:[a-z]+-){0,2}radius\s*:\s*([^;}"'`]+)/g)) {
+  for (const match of source.matchAll(/(?<![\w-])(?:border-(?:[a-z]+-){0,2}radius|borderRadius)\s*:\s*["'`]?([^;}"'`]+)/g)) {
     const value = match[1]!
     const literals = [...value.replace(/(?:calc|var|max|min)\((?:[^()]|\([^()]*\))*\)/g, "").matchAll(/(\d*\.?\d+)(rem|px)\b/g)]
     const fixed = file.startsWith("packages/ui/registry/") && literals.some(([, amount, unit]) => unit === "rem" ? Number(amount) !== 0 : Number(amount) > 3 && Number(amount) !== 9999)
@@ -321,7 +321,7 @@ function scanBorders(file: string, text: string): Finding[] {
 function scanBoxes(scanFile: (file: string, text: string) => Finding[], exempt: string[] = []): Finding[] {
   const files = new Set(boxSurfaces.flatMap((surface) => {
     const root = join(repoRoot, surface)
-    return surface.endsWith(".css") ? [root] : walkFiles(root, { ignoreDirs }).filter(file => sourceFile.test(file))
+    return surface.endsWith(".css") ? [root] : walkFiles(root, { ignoreDirs }).filter(file => sourceFile.test(file) || /\.(tsx|svelte)$/.test(file))
   }).map(file => relative(repoRoot, file)))
   return [...files].sort()
     .filter(path => !path.endsWith(".test.ts") && ![...allowed, ...exempt].some(prefix => path.startsWith(prefix)))
@@ -380,6 +380,8 @@ describe("design rules", () => {
       "<i class=\"rounded-[5px]\" />",
     ].join("\n"))).toEqual([2, 4, 5, 7, 9, 10])
     expect(lines("packages/ui/registry/example.css", ".a { border-radius: 0.375rem }\n.b { border-radius: 9999px }\n.c { border-radius: 6px }")).toEqual([1, 3])
+    expect(lines("packages/ui/registry/example.tsx", '<div style={{ borderRadius: "12px" }} />')).toEqual([1])
+    expect(lines("packages/ui/registry/example.svelte", '<div style="border-radius: 12px"></div>')).toEqual([1])
     expect(scanBorders("example.css", [
       ".a { border-top: 1px solid color-mix(in oklab, var(--vh-border) 60%, transparent) }",
       ".b { border: 1px solid color-mix(in oklab, var(--vh-error) 28%, var(--vh-border)) }",
