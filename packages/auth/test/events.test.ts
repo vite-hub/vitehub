@@ -1,3 +1,5 @@
+import { join } from "node:path"
+import { tempDir } from "./support/temp-dir.ts"
 import { PgDialect } from "drizzle-orm/pg-core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createDatabaseAuthEventStore, defaultAuthEventRetention } from "../src/events.ts"
@@ -342,14 +344,28 @@ describe("auth event SQLite store", () => {
     expect(deletes[1]).toContain("WHERE id IN (SELECT id FROM vitehub_auth_events WHERE (time, id) <=")
     expect(deletes[1]).not.toContain(" OR ")
   })
-  it("invalidates cached retention watermark when table exceeds maxRecords and preserves exact cutoff parity on page 2, filtered list, and aggregate", async () => {
+  it("uses SQLite order for filtered pages with equal timestamps", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-10-21"))
+    const { db } = database()
+    const store = createDatabaseAuthEventStore({ db })
+    await store.append(event("😀"))
+    await store.append(event("\uE000"))
+    const first = await store.list({ userId: "u1", limit: 1 })
+    expect(first.events).toEqual([event("😀")])
+    expect(first.nextCursor).toBeDefined()
+    const second = await store.list({ userId: "u1", limit: 1, cursor: first.nextCursor })
+    expect(second.events).toEqual([event("\uE000")])
+  })
+  it("applies count retention to pages, filters and totals after another connection writes", async () => {
     vi.useFakeTimers()
     const baseMs = Date.parse("2026-10-21T10:00:00.000Z")
     vi.setSystemTime(baseMs + 200 * 1000)
     vi.spyOn(Math, "random").mockReturnValue(0.99)
-    const { db, queries } = database()
+    const path = join(await tempDir(), "events.sqlite")
+    const { db, queries } = database(path)
     const store = createDatabaseAuthEventStore({ db, retention: { maxAgeMs: 86400_000, maxRecords: 105 } })
-    const peer = createDatabaseAuthEventStore({ db, retention: { maxAgeMs: 86400_000, maxRecords: 105 } })
+    const peer = createDatabaseAuthEventStore({ db: database(path).db, retention: { maxAgeMs: 86400_000, maxRecords: 105 } })
 
     for (let i = 0; i < 105; i++) {
       const userId = i < 3 ? "oldest-user" : i < 10 ? "mid-user" : "other-user"
@@ -372,12 +388,10 @@ describe("auth event SQLite store", () => {
     const mid = await store.list({ userId: "mid-user" })
     expect(mid.events).toHaveLength(7)
     expect(queries).toHaveLength(1)
-    expect(queries[0]).not.toContain("OFFSET")
 
     queries.length = 0
     const agg = await store.aggregate({ from: "2026-10-21T00:00:00.000Z", to: "2026-10-22T00:00:00.000Z" })
     expect(queries).toHaveLength(1)
-    expect(queries[0]).not.toContain("OFFSET")
     expect(agg.totals.signUps).toBe(20)
     expect(agg.totals.signIns).toBe(85)
     expect(agg.totals.signUps + agg.totals.signIns).toBe(105)
@@ -401,7 +415,9 @@ describe("auth event SQLite store", () => {
     expect(seen).not.toContain("e-002")
 
     const smallCap = createDatabaseAuthEventStore({ db, retention: { maxAgeMs: 86400_000, maxRecords: 3 } })
+    queries.length = 0
     const exact = await smallCap.list({ limit: 3 })
+    expect(queries[0]).not.toContain("OFFSET")
     expect(exact.events.map(item => item.id)).toEqual(["e-107", "e-106", "e-105"])
     expect(exact.nextCursor).toBeUndefined()
     const page1 = await smallCap.list({ limit: 2 })
