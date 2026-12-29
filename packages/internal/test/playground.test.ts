@@ -1,9 +1,9 @@
 import { deflateRawSync } from "node:zlib"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { decodePlaygroundDiff, decodePlaygroundLink, encodePlaygroundLink, isProjectPath, playgroundUrl, readPlaygroundHash, readZipFiles, workspacePageSlug } from "../src/playground.ts"
 
-interface Entry { name: string, data: string, method?: 0 | 8, mode?: number, flags?: number, crc?: number }
+interface Entry { name: string, data: string, method?: number, mode?: number, flags?: number, crc?: number, rawData?: Uint8Array, declaredSize?: number }
 
 const table = Array.from({ length: 256 }, (_, index) => {
   let value = index
@@ -25,7 +25,7 @@ function zip(entries: Entry[]): Uint8Array {
     const name = encoder.encode(entry.name)
     const raw = encoder.encode(entry.data)
     const method = entry.method ?? 0
-    const data = method === 8 ? new Uint8Array(deflateRawSync(raw)) : raw
+    const data = entry.rawData ?? (method === 8 ? new Uint8Array(deflateRawSync(raw)) : raw)
     const header = new DataView(new ArrayBuffer(30))
     header.setUint32(0, 0x04034B50, true)
     header.setUint16(4, 20, true)
@@ -33,7 +33,7 @@ function zip(entries: Entry[]): Uint8Array {
     header.setUint16(8, method, true)
     header.setUint32(14, entry.crc ?? crc32(raw), true)
     header.setUint32(18, data.length, true)
-    header.setUint32(22, raw.length, true)
+    header.setUint32(22, entry.declaredSize ?? raw.length, true)
     header.setUint16(26, name.length, true)
     local.push(new Uint8Array(header.buffer), name, data)
     const dir = new DataView(new ArrayBuffer(46))
@@ -110,6 +110,50 @@ describe("readZipFiles", () => {
     await expect(readZipFiles(zip([{ name: "a", data: "1" }, { name: "a", data: "2" }]))).rejects.toThrow("twice")
     await expect(readZipFiles(zip([{ name: "a", data: "1" }, { name: "b", data: "2" }]), { files: 1 })).rejects.toThrow("too many")
     await expect(readZipFiles(zip([{ name: "a", data: "x".repeat(100) }]), { fileBytes: 10 })).rejects.toThrow("too big")
+    await expect(readZipFiles(zip([{ name: "a", data: "x".repeat(8) }, { name: "b", data: "y".repeat(8) }]), { totalBytes: 10 })).rejects.toThrow("too big")
     await expect(readZipFiles(new Uint8Array(10))).rejects.toThrow("not a zip")
+  })
+
+  it("inflates many deflated entries concurrently in order and rejects corrupt, bad-CRC, or oversized streams in both Node and Web paths", async () => {
+    const encoder = new TextEncoder()
+    const entries: Entry[] = [
+      { name: "empty.txt", data: "", method: 8 },
+      ...Array.from({ length: 40 }, (_, index) => ({
+        name: `src/file-${String(index).padStart(2, "0")}.ts`,
+        data: `export const n = ${index}\n${"a".repeat(200 + index)}`,
+        method: 8,
+      })),
+      { name: "stored.txt", data: "plain", method: 0 },
+    ]
+    const archive = zip(entries)
+    const paddedArchive = new Uint8Array(archive.length + 4)
+    paddedArchive.set(archive, 2)
+    const subarrayArchive = paddedArchive.subarray(2, 2 + archive.length)
+    const expected = Object.fromEntries(entries.map(entry => [entry.name, encoder.encode(entry.data)]))
+
+    const corruptDeflate = zip([{ name: "corrupt.txt", data: "hello", method: 8, rawData: Uint8Array.of(0xFF, 0xFF, 0xFF) }])
+    const badCrcDeflate = zip([{ name: "bad-crc.txt", data: "hello world", method: 8, crc: 12345 }])
+    const bombDeflate = zip([{ name: "bomb.txt", data: "x".repeat(200), method: 8, declaredSize: 10 }])
+    const shortDeflate = zip([{ name: "short.txt", data: "hello", method: 8, declaredSize: 50 }])
+
+    const runAssertions = async () => {
+      const files = await readZipFiles(subarrayArchive)
+      expect(Object.keys(files)).toEqual(Object.keys(expected))
+      expect(files).toEqual(expected)
+      await expect(readZipFiles(corruptDeflate)).rejects.toThrow(/damaged/)
+      await expect(readZipFiles(badCrcDeflate)).rejects.toThrow(/checksum/)
+      await expect(readZipFiles(bombDeflate)).rejects.toThrow(/too big/)
+      await expect(readZipFiles(shortDeflate)).rejects.toThrow(/checksum/)
+    }
+
+    await runAssertions()
+
+    const builtinSpy = vi.spyOn(process, "getBuiltinModule").mockReturnValue(undefined)
+    try {
+      await runAssertions()
+    }
+    finally {
+      builtinSpy.mockRestore()
+    }
   })
 })
