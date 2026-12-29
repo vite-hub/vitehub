@@ -84,6 +84,19 @@ it("removes the other Connections and rejects when one cannot be removed", async
   expect(await rows("one")).toBe(0)
 })
 
+it("removes healthy Connections when another credential cannot be read", async () => {
+  const { first } = twoOwners()
+  await fill(first)
+  const read = first.store.secrets.read.bind(first.store.secrets)
+  first.store.secrets.read = async (key) => {
+    if (key === "connection/calendar") throw new Error("Unreadable credential")
+    return await read(key)
+  }
+  await expect(first.runtime.forgetAll({ actor })).rejects.toThrow()
+  expect(await read("connection/mail")).toBeUndefined()
+  expect(await read("connection/calendar")).toBeDefined()
+})
+
 it("requires an actor before it removes anything", async () => {
   const { first } = twoOwners()
   await fill(first)

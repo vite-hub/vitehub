@@ -39,7 +39,7 @@ export function ownerRemoval({ activityScope, db, leaseTable, namespace, prepare
       ) AS stored GROUP BY name ORDER BY name`)
       return await Promise.all(rows.map(async (row) => {
         const { filled, name } = v.parse(storedNameSchema, row)
-        return { emptied: !filled && isForgotten(await secrets.read(`connection/${name}`)), name }
+        return { emptied: !filled && isForgotten(await secrets.read(`connection/${name}`).catch(() => undefined)), name }
       }))
     },
   }

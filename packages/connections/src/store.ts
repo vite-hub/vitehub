@@ -747,7 +747,12 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         const tokens = await db.all(sql`SELECT key FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key LIKE 'connection/%'`)
         for (const row of tokens) {
           const { key } = v.parse(v.object({ key: identifier }), row)
-          const token = await secrets.read(key)
+          const token = await secrets.read(key).catch((error: unknown) => {
+            if (key === `connection/${target}`) throw error
+            return null
+          })
+          // An unreadable credential may share discovery records with the target.
+          if (token === null) return { preserveDiscovery: true }
           if (!token) continue
           const value = v.safeParse(v.pipe(v.string(), v.parseJson(), v.object({ accessToken: v.string(), client: v.optional(authorizationClientSchema) })), token.value)
           if (value.success) await restore(key.slice("connection/".length), value.output.client)

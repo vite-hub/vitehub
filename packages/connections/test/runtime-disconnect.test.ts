@@ -238,6 +238,7 @@ it("does not restore a key verified after owner removal", async () => {
   await expect(runtime.setKey({ ...input, key: "sk_live_late_key_1" })).rejects.toBeDefined()
   expect(removed).toBe(true)
   await expectForgotten(test.store)
+  expect(await test.store.access.activity({ key: "connection/mail", limit: 10 })).toEqual([])
 })
 
 for (const [moment, pause] of Object.entries(moments)) {

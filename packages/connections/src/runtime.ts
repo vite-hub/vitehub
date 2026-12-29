@@ -148,7 +148,7 @@ export interface ConnectionsRuntime {
   deny: (input: { actor: string, id: string }) => Promise<ConnectionApproval>
   /** Remove local credentials and pending requests. Only a confirmed provider revocation returns true. */
   forget: (input: { actor: string, name: string }) => Promise<{ confirmed: boolean }>
-  /** Remove everything stored for this owner, when their account ends. Rejects when something stays, after it removed the rest. */
+  /** Remove everything stored for this owner when their account ends. Rejects if cleanup is incomplete. */
   forgetAll: (input: { actor: string }) => Promise<Array<{ confirmed: boolean, name: string }>>
   inspect: (name: string) => Promise<ConnectionInspection>
   list: () => Promise<ConnectionInspection[]>
@@ -1397,9 +1397,8 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     if (!isApiKeyProvider(loaded.provider) && !bluesky) {
       throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ connection: name, problem: "oauth-key" })
     }
-    if (!API_KEY_PATTERN.test(input.key)) {
-      throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ problem: "api-key-format" })
-    }
+    if (!API_KEY_PATTERN.test(input.key)) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ problem: "api-key-format" })
+
     const connections = await getStore()
     const { owner, revision } = await claimMutationLease(name)
     let retainLease = false
@@ -1407,6 +1406,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     try {
       const session = bluesky ? await createBlueskySession(blueskyContext, bluesky, input.key, AbortSignal.timeout(REFRESH_WAIT_MS)) : undefined
       const account: ConnectionAccount | undefined = session ? { handle: session.handle, id: session.did } : await verifyKey(name, loaded.provider, input.key)
+      if (await wasForgotten(connections, name, revision)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "authorization" })
       const token: StoredToken = session
         ? { ...toStoredToken(await blueskyTokenResponse(session, now()), undefined, []), accountId: session.did, bluesky: { handle: session.handle, password: input.key, service: session.service }, grantId: randomToken() }
         : { accessToken: input.key, accountId: account?.id, grantId: randomToken(), scopes: [], tokenType: "api-key" }
