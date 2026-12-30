@@ -51,7 +51,7 @@ const envServerModuleId = "#vitehub/env/server"
 const envVitePluginName = "@vite-hub/env/vite"
 const generatedAuthAccessMiddlewareHandler = "auth/access-middleware.ts"
 const generatedAuthRouteHandler = "auth/route.ts"
-const generatedAuthSchema = ".vitehub/auth/schema.ts"
+const generatedAuthSchema = "auth/schema.ts"
 const cachedAccessRouteGuardName = "vite-hub/auth-cached-access-route-guard"
 const memoryDatabaseGuardName = "vite-hub/auth-memory-database-guard"
 const mergeNoExternal = createNoExternalAddition(authPackageName)
@@ -108,8 +108,8 @@ export type AuthVitePlugin = Plugin & {
 export const authSchemaSpecifiers = ["@vite-hub/auth/schema", "vite-hub/auth/schema"] as const
 
 /** The generated module of the Auth tables, which `authSchemaSpecifiers` resolve to when the Definition uses `authDatabase()`. */
-export function authSchemaModule(config: Pick<ResolvedAuthViteConfig, "projectRoot">): string {
-  return resolve(config.projectRoot, ".vitehub/auth/public-schema.ts")
+export function authSchemaModule(config: Pick<ResolvedAuthViteConfig, "projectRoot">, vitest = false): string {
+  return resolve(viteHubGeneratedCodeRoot(config.projectRoot, vitest ? "vitest" : "app"), "auth/public-schema.ts")
 }
 
 const columnAccess = (name: string): string => /^[A-Za-z_$][\w$]*$/.test(name) ? `.${name}` : `[${JSON.stringify(name)}]`
@@ -468,6 +468,7 @@ function mergeNitroAuthHandler(value: unknown, config: ResolvedAuthViteConfig | 
 
 export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModuleOptions = {}): AuthVitePlugin {
   const importBase = internalOptions.importBase ?? authPackageName
+  let vitest = false
   let resolved: ResolvedConfig | undefined
   let runtimeConfig: ResolvedAuthViteConfig | undefined
   let clientFile: string | undefined
@@ -496,7 +497,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
     }
   }
   const refreshGenerated = (projectRoot: string, config: ResolvedAuthViteConfig | undefined) =>
-    refreshAuthGeneratedFiles(projectRoot, resolved !== undefined && viteHubGeneratedOwner(resolved) === "vitest", config, { client: clientFile, clientExtensions: clientExtensions(), importBase, serverEnv })
+    refreshAuthGeneratedFiles(projectRoot, vitest, config, { client: clientFile, clientExtensions: clientExtensions(), importBase, serverEnv })
 
   function refreshRuntimeConfig(): ResolvedAuthViteConfig | undefined {
     if (!resolved) return
@@ -534,12 +535,12 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
         })
         if (!config?.tables) return []
         const { database, schema, manualModels } = config.tables
-        const schemaModule = resolve(config.projectRoot, generatedAuthSchema)
+        const schemaModule = resolve(viteHubGeneratedCodeRoot(config.projectRoot, vitest ? "vitest" : "app"), generatedAuthSchema)
         const { dialect, migrationsDir } = await readTargetDatabase(context, database)
         const tables = schema ? Object.fromEntries(Object.keys(resolveAuthTableSpecs(schema)).map(model => [model, authSqlName(model)])) : authTableNames
         const snapshot = dialect === "sqlite" ? readAuthExistingSnapshot(migrationsDir, Object.values(tables)) : undefined
         await writeFileIfChanged(schemaModule, renderAuthSchemaModule(schemaModule, schema ?? {}, snapshot, dialect))
-        const publicModule = authSchemaModule(config)
+        const publicModule = authSchemaModule(config, vitest)
         await writeFileIfChanged(publicModule, renderAuthSchemaModule(publicModule, schema ?? {}, undefined, dialect, true))
         return [{
           name: "auth",
@@ -575,6 +576,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       },
     },
     config(config, env) {
+      vitest = viteHubGeneratedOwner(config) === "vitest"
       const configRoot = config.root || process.cwd()
       const discovery = config as typeof config & {
         [VITEHUB_SERVER_DIRS]?: string[]
@@ -593,14 +595,14 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       const fallback = typeof appBase === "string" ? viteHubNitroBase({ base: appBase }, {}) : viteHubNitroBase(config)
       const input = "nitro" in config ? config.nitro : undefined
       const applicationBaseURL = authConfig ? nitroApplicationBaseURL(input, fallback) : undefined
-      const nitro = mergeNitroAuthHandler(input, authConfig, dev, viteHubGeneratedOwner(config) === "vitest", applicationBaseURL)
+      const nitro = mergeNitroAuthHandler(input, authConfig, dev, vitest, applicationBaseURL)
       const hasNitroHandlers = Boolean(authConfig && (authConfig.route !== false || authConfig.access.routes.length > 0))
       const hasMemoryDatabaseGuard = Boolean(authConfig?.implicitMemory && !dev)
       if (hasNitroHandlers || applicationBaseURL || hasMemoryDatabaseGuard) {
         Object.assign(config, { nitro })
       }
       const contribution: UserConfig = {
-        ...(authConfig?.tables ? { resolve: { alias: authSchemaSpecifiers.map(find => ({ find, replacement: authSchemaModule(authConfig) })) } } : {}),
+        ...(authConfig?.tables ? { resolve: { alias: authSchemaSpecifiers.map(find => ({ find, replacement: authSchemaModule(authConfig, vitest) })) } } : {}),
         optimizeDeps: {
           exclude: [authPackageName, "vite-hub/auth"],
           include: [`${authPackageName} > better-auth/vue`],
@@ -623,6 +625,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
     },
     async configResolved(config) {
       resolved = config
+      vitest = viteHubGeneratedOwner(config) === "vitest"
       serverEnv = hasServerEnvIntegration(config)
       const runtimeConfig = refreshRuntimeConfig()
       const projectRoot = resolveViteHubProjectRoot(config.root)

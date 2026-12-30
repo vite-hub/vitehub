@@ -3,7 +3,6 @@ import { dirname, relative, resolve } from "pathe"
 
 import {
   createDirectoryDefinitionSource,
-  createGeneratedDefinitionPath,
   discoverDefinitions,
   normalizeSuffixDefinitionName,
   sanitizeDefinitionFilename,
@@ -774,7 +773,7 @@ function renderObject(entries: Array<[string, string | undefined]>): string {
 }
 
 function writeConfiguredDefaultDatabase(rootDir: string, options: PostgresDefaultOptions, packageDir: string): string {
-  const file = createGeneratedDefinitionPath(rootDir, { fileName: "definition/default.ts", productName: "database" })
+  const file = resolve(rootDir, "database/definition/default.ts")
   const { cloudflare, connection } = options
   const replicas = connection?.replicas?.flatMap(replica => renderConfigValueExpression(replica) ?? [])
   const definition = renderObject([
@@ -818,6 +817,7 @@ export interface DatabaseDiscoveryOptions {
    * plugin sets it, because an enabled database always has a default Database.
    */
   implicitDefault?: boolean
+  generatedRoot?: string
   /** The `database` option. Without a Definition file, `dialect: "postgresql"` describes the implicit default Database. */
   options?: DatabaseBuildOptions
   serverDirs?: string[]
@@ -852,7 +852,7 @@ export function discoverDatabaseDefinitions(rootDir: string, options: DatabaseDi
   const implicit = postgres || options.implicitDefault || implicitDefaultDatabaseContributions(options.contributions).length > 0
   if (!implicit) return []
   const contributed = resolveImplicitDefaultDialect(options.contributions)
-  return [implicitDefaultDatabase(postgres ? "postgresql" : contributed, rootDir, postgres)]
+  return [implicitDefaultDatabase(postgres ? "postgresql" : contributed, options.generatedRoot ?? resolve(rootDir, ".vitehub"), postgres)]
 }
 
 export interface AppDatabaseDiscoveryOptions extends Omit<DatabaseDiscoveryOptions, "options"> {
@@ -949,20 +949,6 @@ function resolveDefinitionConnection(file: string, name: string, fallback?: Data
   }
 }
 
-function createGeneratedSchemaFile(rootDir: string, name: string) {
-  return createGeneratedDefinitionPath(rootDir, {
-    fileName: `schema/${sanitizeDefinitionFilename(name)}.ts`,
-    productName: "database",
-  })
-}
-
-function createGeneratedDrizzleConfigFile(rootDir: string, name: string) {
-  return createGeneratedDefinitionPath(rootDir, {
-    fileName: `drizzle/${sanitizeDefinitionFilename(name)}.config.ts`,
-    productName: "database",
-  })
-}
-
 /** Fails for a `database.driver` other than "cloudflare", such as the former "d1", which ViteHub would ignore. */
 export function assertDatabaseOptionsDriver(options: { dialect?: unknown, driver?: unknown } | false | undefined): void {
   if (!options) return
@@ -984,6 +970,7 @@ export function resolveDBViteConfig(
     contributions?: Partial<CollectedDatabaseContributions>
     /** Without a Database Definition, resolve the implicit default Database. See `discoverDatabaseDefinitions()`. */
     implicitDefault?: boolean
+    generatedRoot?: string
     /** Replaces the Provision State read from `provisionRoot`. Inspection passes `{}` to see configured ids only. */
     provisionState?: ProvisionState
     provisionRoot?: string
@@ -993,7 +980,9 @@ export function resolveDBViteConfig(
   if (options === false) return
   assertDatabaseOptionsDriver(options)
 
+  const generatedRoot = context.generatedRoot ?? resolve(rootDir, ".vitehub")
   const definitions = discoverDatabaseDefinitions(rootDir, {
+    generatedRoot,
     contributions: context.contributions,
     implicitDefault: context.implicitDefault,
     options,
@@ -1013,8 +1002,8 @@ export function resolveDBViteConfig(
   const definitionCloudflareByName = new Map<string, DefinitionCloudflareConfig>()
   for (const definition of definitions) {
     const migrationsDir = getDefaultMigrationsDir(rootDir, definition, context.serverDirs)
-    const generatedSchemaFile = createGeneratedSchemaFile(rootDir, definition.name)
-    generatedDrizzleConfigFilesByDatabase[definition.name] = createGeneratedDrizzleConfigFile(rootDir, definition.name)
+    const generatedSchemaFile = resolve(generatedRoot, "database/schema", `${sanitizeDefinitionFilename(definition.name)}.ts`)
+    generatedDrizzleConfigFilesByDatabase[definition.name] = resolve(generatedRoot, "database/drizzle", `${sanitizeDefinitionFilename(definition.name)}.config.ts`)
     generatedSchemaFilesByDatabase[definition.name] = generatedSchemaFile
     if (readDatabaseDefinitionDialect(definition.handler) === "postgresql") {
       const driver = readDatabaseDefinitionDriver(definition.handler)
@@ -1121,10 +1110,7 @@ export function resolveDBViteConfig(
     databases,
     definitionDefaults,
     definitions,
-    generatedDrizzleConfigFile: createGeneratedDefinitionPath(rootDir, {
-      fileName: "drizzle.config.ts",
-      productName: "database",
-    }),
+    generatedDrizzleConfigFile: resolve(generatedRoot, "database/drizzle.config.ts"),
     generatedDrizzleConfigFilesByDatabase,
     generatedSchemaFilesByDatabase,
     migrationContributionsByDatabase,
