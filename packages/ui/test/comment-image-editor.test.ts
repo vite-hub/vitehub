@@ -258,9 +258,11 @@ describe("CommentImageEditor while drawing and saving", () => {
     await wrapper.get("[data-part=comment-image-editor-send]").trigger("click");
     const buttons = ["[data-slot=comment-image-editor-cancel]", "[data-part=comment-image-editor-remove]", "[aria-label=Undo]"];
     for (const button of buttons) expect(wrapper.get(button).attributes("disabled")).toBeDefined();
+    expect(wrapper.get("textarea").element.readOnly).toBe(true);
     save!();
     await vi.waitFor(() => expect(wrapper.emitted("send")).toHaveLength(1));
     for (const button of buttons) expect(wrapper.get(button).attributes("disabled")).toBeUndefined();
+    expect(wrapper.get("textarea").element.readOnly).toBe(false);
   });
 
   it("leaves Escape to the input method and keeps the stroke on a redo shortcut", async () => {

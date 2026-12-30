@@ -199,7 +199,7 @@ export const CommentImageEditor = defineComponent({
               },
               onKeydown: textKeydown,
               placeholder: props.placeholder,
-              readonly: props.busy,
+              readonly: props.busy || saving.value,
               value: props.modelValue,
             }),
           ]),
