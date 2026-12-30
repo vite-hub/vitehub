@@ -220,6 +220,12 @@ order, retention, and deletion.
 | Vercel, Netlify, and `agent.runtime: "deno"` output | None. Set a durable `VITEHUB_AGENT_STATE_URL` or an explicit Agent State provider URL before stateful traffic. A Vercel or Netlify build warns if State needs a URL and the variable is not visible to the build. This does not check the deployed function's environment. If the function also lacks the URL, State fails with `AGENT_R0893`. On Netlify, use the Functions scope for the target deploy context. |
 | `vite dev` | Local SQLite at `.vitehub/data/agent-state.sqlite`. On Nitro's `miniflare` dev runner, which cannot open files, none: conversations stay in memory, and queued Channel tasks and triggers are off. |
 
+SQLite, libSQL, and Postgres State also hold the webhook queue. Durable Object and
+memory State have no webhook queue. With them, a Trigger result that sets
+`serialize` or `concurrencyLimit` answers `503`, and Channel tasks and queued
+triggers fail with `AGENT_CHANNEL_STATE_QUEUE_UNSUPPORTED`. To queue webhooks on
+Cloudflare, set `agent.providers.state.url` to a remote libSQL database.
+
 Cloudflare, Vercel, and Netlify production output reject `file:` URLs, because
 their filesystems are temporary.
 

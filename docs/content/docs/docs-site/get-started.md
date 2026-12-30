@@ -198,14 +198,4 @@ Change the `title` in `install.md` and save. The server restarts, and the sideba
 
 ::
 
-## Next steps
-
-::card-group
-:::card{title="Configure" icon="i-lucide-sliders-horizontal" to="/docs/docs-site/configure"}
-Change the layout of a page, turn off the navigation or the outline, and replace a component.
-:::
-
-:::card{title="Docs assistant" icon="i-lucide-bot" to="/docs/docs-site/assistant"}
-Answer reader questions from your pages with an Agent.
-:::
-::
+Next, [configure the docs site](/docs/docs-site/configure) or [add the docs assistant](/docs/docs-site/assistant).

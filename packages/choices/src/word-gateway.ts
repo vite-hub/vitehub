@@ -1,23 +1,23 @@
+/*
+ * The offline gateways match lowercase literals at Unicode word boundaries.
+ * Keep long names on the regular expression path so engine size errors still reach the caller.
+ */
 import { answers } from "@vite-hub/gateways/testing"
 
 import type { AiGatewayAsk, AskAnswers, AskQuestion } from "@vite-hub/gateways"
 import type { ChoicesPlan } from "./types.ts"
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-}
-
+const maxNameLengthForPrefilter = 1024
 const edge = String.raw`[\p{L}\p{M}\p{N}_]`
-
-function wordPattern(pattern: string): RegExp {
-  return new RegExp(`(?<!${edge})${pattern}(?!${edge})`, "u")
-}
+const wordPattern = (pattern: string) => new RegExp(`(?<!${edge})${pattern}(?!${edge})`, "u")
 
 function matchOption(text: string, option: { aliases?: readonly string[], label: string }): "exclude" | "include" | "none" {
   let named = false
   for (const name of [option.label, ...option.aliases ?? []]) {
     if (!name.trim()) continue
-    const pattern = escapeRegExp(name.toLowerCase())
+    const lower = name.toLowerCase()
+    if (lower.length <= maxNameLengthForPrefilter && !text.includes(lower)) continue
+    const pattern = lower.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
     if (!wordPattern(pattern).test(text)) continue
     if (wordPattern(String.raw`(?:except|not|without)\s+(?:${edge}+\s+)?${pattern}`).test(text)) return "exclude"
     named = true

@@ -69,6 +69,7 @@ export function findPreviousTranslations(messages: SourceMessages, records: Tran
     group.push({ id, record, grams: bigrams(record.source) })
     unused.set(key, group)
   }
+  if (!unused.size) return new Map()
   const candidates: Array<{ next: string } & PreviousTranslation> = []
   for (const [next, message] of missing) {
     const signature = placeholders(message.message)

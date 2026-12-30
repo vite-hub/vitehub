@@ -2,10 +2,10 @@
  * Resolves the active Auth Definition and extensions without running app code.
  * Supplies the resolved configuration to the Vite and Nuxt integrations.
  */
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { existsSync, statSync } from "node:fs"
 import { dirname, relative, resolve } from "node:path"
 
-import { defaultExportExpression, dynamic, nodeText, objectProperties, scanModule, staticString, staticValue, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
+import { defaultExportExpression, dynamic, nodeText, objectProperties, scanSourceFile, staticString, staticValue, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
 
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 import type { CallExpression, Expression, Node, ObjectExpression, ScannedModule } from "@vite-hub/internal/build/scan-module"
@@ -422,7 +422,7 @@ function readDefinitionSchemaPlugins(definition: ScannedModule, scan: ScanContex
   const modules = new Map<string, ScannedModule>([[definition.file, definition]])
   const moduleOf = (file: string): ScannedModule => {
     let module = modules.get(file)
-    if (!module) modules.set(file, module = scanModule(readFileSync(file, "utf8"), file))
+    if (!module) modules.set(file, module = scanSourceFile(file))
     return module
   }
   const bindingsByFile = new Map<string, ModuleBindings>()
@@ -469,21 +469,18 @@ function readDefinitionSchemaPlugins(definition: ScannedModule, scan: ScanContex
   return { plugins, pluginFields }
 }
 
+function directReturnArguments(block: Extract<Node, { type: "BlockStatement" }>): Array<Expression | null | undefined> {
+  const returned: Array<Expression | null | undefined> = []
+  walk(block, (node) => {
+    if (node.type === "FunctionDeclaration" || node.type === "FunctionExpression" || node.type === "ArrowFunctionExpression") return false
+    if (node.type === "ReturnStatement") returned.push(node.argument)
+  })
+  return returned
+}
+
 function readReturnedObject(callback: Expression): ObjectExpression | undefined {
   if (callback.type !== "ArrowFunctionExpression") return
-  if (callback.body.type !== "BlockStatement") {
-    const body = unwrapExpression(callback.body)
-    return body.type === "ObjectExpression" ? body : undefined
-  }
-  let returned: Expression | null | undefined
-  walk(callback.body, (node) => {
-    if (returned !== undefined) return false
-    if (node.type === "FunctionDeclaration" || node.type === "FunctionExpression" || node.type === "ArrowFunctionExpression") return false
-    if (node.type === "ReturnStatement") {
-      returned = node.argument
-      return false
-    }
-  })
+  const returned = callback.body.type === "BlockStatement" ? directReturnArguments(callback.body)[0] : callback.body
   const value = returned ? unwrapExpression(returned) : undefined
   return value?.type === "ObjectExpression" ? value : undefined
 }
@@ -515,21 +512,26 @@ function readPluginCalls(module: ScannedModule, body: ObjectExpression | undefin
 }
 
 function readDefinitionObjectBody(file: string, scan: ScanContext): DefinitionObjectBody | undefined {
-  const module = scanModule(readFileSync(file, "utf8"), file)
+  const module = scanSourceFile(file)
   const authDatabase = readAuthDatabaseImports(module)
   const call = exportedDefineAuthCall(module)
   if (!call) return
   const argument = call.arguments[0]
   if (argument === undefined || argument.type === "SpreadElement") return
   const options = unwrapExpression(argument)
-  if (options.type === "ObjectExpression") {
-    assertAuthDatabasePlacement(options, options, authDatabase)
-    return { authDatabase, body: options, callback: false, file, pluginCalls: readPluginCalls(module, options), ...readDefinitionSchemaPlugins(module, { ...scan, ownsTables: Boolean(readAuthDatabaseCall(options, authDatabase)) }, options, options) }
+  const callback = options.type !== "ObjectExpression"
+  const body = callback ? readReturnedObject(options) : options
+  assertAuthDatabasePlacement(options, body, authDatabase)
+  if (callback) assertOneReturnWithPages(options)
+  if (!body) return
+  return {
+    authDatabase,
+    body,
+    callback,
+    file,
+    pluginCalls: readPluginCalls(module, body),
+    ...readDefinitionSchemaPlugins(module, { ...scan, ownsTables: Boolean(readAuthDatabaseCall(body, authDatabase)) }, options, body),
   }
-  const returned = readReturnedObject(options)
-  assertAuthDatabasePlacement(options, returned, authDatabase)
-  assertOneReturnWithPages(options)
-  return returned === undefined ? undefined : { authDatabase, body: returned, callback: true, file, pluginCalls: readPluginCalls(module, returned), ...readDefinitionSchemaPlugins(module, { ...scan, ownsTables: Boolean(readAuthDatabaseCall(returned, authDatabase)) }, options, returned) }
 }
 
 function assertAuthDatabasePlacement(options: Expression, body: ObjectExpression | undefined, names: ReadonlySet<string>): void {
@@ -540,13 +542,8 @@ function assertAuthDatabasePlacement(options: Expression, body: ObjectExpression
   if (!calls.length) return
   if (calls.length !== 1 || calls[0] !== readAuthDatabaseCall(body, names)) throw authDatabasePlacementError()
   if (options.type === "ArrowFunctionExpression" && options.body.type === "BlockStatement") {
-    let returns = 0
-    walk(options.body, (node) => {
-      if (node.type === "FunctionDeclaration" || node.type === "FunctionExpression" || node.type === "ArrowFunctionExpression") return false
-      if (node.type === "ReturnStatement") returns++
-    })
     const unconditional = options.body.body.some(statement => statement.type === "ReturnStatement" && statement.argument && unwrapExpression(statement.argument) === body)
-    if (returns !== 1 || !unconditional) throw authDatabasePlacementError()
+    if (directReturnArguments(options.body).length !== 1 || !unconditional) throw authDatabasePlacementError()
   }
   assertAuthDatabaseIdStrategy(readAuthGenerateId(body))
 }
@@ -693,11 +690,7 @@ function readAuthAccessSignInConfig(body: ObjectExpression | undefined): Pick<Re
 
 function assertOneReturnWithPages(options: Expression): void {
   if (options.type !== "ArrowFunctionExpression" || options.body.type !== "BlockStatement") return
-  const returned: (Expression | null | undefined)[] = []
-  walk(options.body, (node) => {
-    if (node.type === "FunctionDeclaration" || node.type === "FunctionExpression" || node.type === "ArrowFunctionExpression") return false
-    if (node.type === "ReturnStatement") returned.push(node.argument)
-  })
+  const returned = directReturnArguments(options.body)
   const declaresPages = (argument: Expression | null | undefined) => {
     const body = objectLiteral(argument ? unwrapExpression(argument) : undefined)
     if (!hasObjectProperty(body, "access")) return false
@@ -748,7 +741,7 @@ function readAuthDatabaseCall(body: ObjectExpression | undefined, authDatabase: 
 }
 
 function readAuthExtension(file: string, scan: ScanContext): AuthExtensionParts {
-  const module = scanModule(readFileSync(file, "utf8"), file)
+  const module = scanSourceFile(file)
   const invalid = (option?: string) => authErrorDiagnostics.AUTH_EXTENSION_OPTION_INVALID({ file: relative(scan.rootDir, file), option })
   const call = defaultExportExpression(module)
   const argument = call?.type === "CallExpression" && call.callee.type === "Identifier" && call.callee.name === "extendAuth" ? call.arguments[0] : undefined
@@ -914,7 +907,7 @@ export function usesAuthDatabase(project: AuthDiscovery & { projectRoot: string,
  */
 export function readAuthClientSources(client: string | undefined, extensions: readonly string[], rootDir: string): AuthSourceSummary[] {
   const read = (file: string, part: boolean): AuthSourceSummary => {
-    const module = scanModule(readFileSync(file, "utf8"), file)
+    const module = scanSourceFile(file)
     const name = relativeDefinitionFile(rootDir, file)
     const call = defaultExportExpression(module)
     const argument = call?.type === "CallExpression" ? call.arguments[0] : undefined

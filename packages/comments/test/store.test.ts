@@ -1,9 +1,13 @@
+import { DatabaseSync } from "node:sqlite"
+
 import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { countCommentThreads, createCommentsStore } from "../src/operations-core/store.ts"
-import { ada, anchor, commentsMigration, createD1LimitedDatabase, grace } from "./harness.ts"
+import { tenantCommentsStore } from "../src/operations-core/tenant-store.ts"
+import { commentsTables } from "../src/tables.ts"
+import { ada, anchor, commentsMigration, createComments, createD1LimitedDatabase, grace } from "./harness.ts"
 
 import type { Client } from "@libsql/client"
 import type { CommentsDatabase, NewMessage } from "../src/operations-core/store.ts"
@@ -30,12 +34,44 @@ async function countedStore() {
   }) satisfies Client
   const db = drizzle({ client: counted }) as unknown as CommentsDatabase
   const store = createCommentsStore(db)
-  return { calls, db, store }
+  return { calls, client, db, store }
 }
 
 let next = 0
 const message = (body: string, author = ada): NewMessage => ({ attachments: [], author, body, id: `message-${++next}`, mentions: [], now: Date.now() })
 const thread = (body: string) => ({ ...message(body), anchor, scope: "site", subject: { kind: "page", id: "/" }, threadId: `thread-${++next}` })
+
+it("reads one row for a reply retry and sees edits and deletions", async () => {
+  const { calls, client, db } = await countedStore()
+  const comments = await createComments({}, db)
+  const [, parent] = await comments.create({ page: "/", author: ada, body: "First" })
+  const [, reply] = await comments.reply(parent!.id, { author: grace, body: "Sent", requestId: "retry" })
+  await comments.reply(parent!.id, { author: ada, body: "Later" })
+
+  calls.count = 0
+  const read = vi.spyOn(client, "execute")
+  expect(await comments.findReply(parent!.id, "retry")).toEqual([undefined, reply])
+  expect(calls.count).toBe(1)
+  expect((await read.mock.results[0]!.value).rows).toHaveLength(1)
+  read.mockRestore()
+
+  await comments.edit(reply!.id, { body: "Changed" }, { by: grace })
+  expect((await comments.findReply(parent!.id, "retry"))[1]?.body).toBe("Changed")
+  await comments.removeMessage(reply!.id, { by: grace })
+  expect(await comments.findReply(parent!.id, "retry")).toEqual([undefined, null])
+  expect((await comments.findReply(parent!.id, ""))[0]?.code).toBe("COMMENTS_INVALID_INPUT")
+  expect((await comments.findReply("missing", ""))[0]?.code).toBe("COMMENTS_NOT_FOUND")
+})
+
+it("matches both the thread and the tenant when reading one message", async () => {
+  const store = createCommentsStore(createD1LimitedDatabase())
+  const first = await store.createThread({ ...thread("First"), scope: "a" })
+  const other = await store.createThread({ ...thread("Other"), scope: "b" })
+  const tenant = tenantCommentsStore(store, { tenant: "a" })
+  expect(await tenant.getThreadMessage!(first.id, first.messages[0]!.id)).toEqual({ message: first.messages[0] })
+  expect(await tenant.getThreadMessage!(first.id, other.messages[0]!.id)).toEqual({ message: null })
+  expect(await tenant.getThreadMessage!(other.id, other.messages[0]!.id)).toBeNull()
+})
 
 it("reads threads and their messages in one round trip", async () => {
   const { calls, store } = await countedStore()
@@ -73,25 +109,21 @@ it("loads messages only for the threads inside the limit", async () => {
 
 it("removes threads before messages in transactions so an interleaved reply cannot survive", async () => {
   const client = createClient({ url: ":memory:" })
-  try {
-    await client.executeMultiple(commentsMigration)
-    const db = new Proxy(drizzle({ client }), { get: (target, key, receiver) => key === "batch" ? undefined : Reflect.get(target, key, receiver) })
-    const store = createCommentsStore(db)
-    const first = await store.createThread(thread("Delete this"))
-    const other = await store.createThread({ ...thread("Keep this"), scope: "other" })
-    await client.execute(`CREATE TRIGGER interleaved_reply AFTER DELETE ON vitehub_comment_messages BEGIN
+  onTestFinished(() => client.close())
+  await client.executeMultiple(commentsMigration)
+  const db = new Proxy(drizzle({ client }), { get: (target, key, receiver) => key === "batch" ? undefined : Reflect.get(target, key, receiver) })
+  const store = createCommentsStore(db)
+  const first = await store.createThread(thread("Delete this"))
+  const other = await store.createThread({ ...thread("Keep this"), scope: "other" })
+  await client.execute(`CREATE TRIGGER interleaved_reply AFTER DELETE ON vitehub_comment_messages BEGIN
       INSERT INTO vitehub_comment_messages (id, thread_id, body, author_id, mentions, attachments, created_at)
       SELECT 'racing-reply', OLD.thread_id, 'Concurrent reply', 'grace', '[]', '[]', 1
       FROM vitehub_comment_threads WHERE id = OLD.thread_id;
     END`)
-    expect(await store.deleteScope("site")).toEqual([first.id])
-    expect((await client.execute({ sql: "SELECT id FROM vitehub_comment_messages WHERE thread_id = ?", args: [first.id] })).rows).toEqual([])
-    expect((await store.getById(other.id))?.messages).toHaveLength(1)
-    expect((await store.createThread(thread("Next"))).n).toBe(2)
-  }
-  finally {
-    client.close()
-  }
+  expect(await store.deleteScope("site")).toEqual([first.id])
+  expect((await client.execute({ sql: "SELECT id FROM vitehub_comment_messages WHERE thread_id = ?", args: [first.id] })).rows).toEqual([])
+  expect((await store.getById(other.id))?.messages).toHaveLength(1)
+  expect((await store.createThread(thread("Next"))).n).toBe(2)
 })
 
 it("inserts one thread when two creates with the same requestId race", async () => {
@@ -198,23 +230,19 @@ describe("on a Database with the D1 limit of 50 bytes per LIKE pattern", () => {
 
 it("checks for surviving replies and the current resolver after locking the thread", async () => {
   const client = createClient({ url: ":memory:" })
-  try {
-    await client.executeMultiple(commentsMigration)
-    const store = createCommentsStore(drizzle({ client }))
-    const opened = await store.createThread(thread("Ada asks"))
-    await store.setStatus(opened.id, "resolved", ada, Date.now())
-    await client.execute(`CREATE TRIGGER reply_before_thread_lock BEFORE UPDATE OF id ON vitehub_comment_threads BEGIN
+  onTestFinished(() => client.close())
+  await client.executeMultiple(commentsMigration)
+  const store = createCommentsStore(drizzle({ client }))
+  const opened = await store.createThread(thread("Ada asks"))
+  await store.setStatus(opened.id, "resolved", ada, Date.now())
+  await client.execute(`CREATE TRIGGER reply_before_thread_lock BEFORE UPDATE OF id ON vitehub_comment_threads BEGIN
       INSERT INTO vitehub_comment_messages (id, thread_id, body, author_id, mentions, attachments, created_at)
       VALUES ('racing-reply', OLD.id, 'Grace answers', 'grace', '[]', '[]', 1);
       UPDATE vitehub_comment_threads SET resolved_by = '{"id":"grace"}' WHERE id = OLD.id;
     END`)
 
-    await expect(store.deleteUser("ada")).resolves.toEqual([opened.id])
-    expect(await store.getById(opened.id)).toMatchObject({ resolvedBy: { id: "grace" }, messages: [{ body: "Grace answers" }] })
-  }
-  finally {
-    client.close()
-  }
+  await expect(store.deleteUser("ada")).resolves.toEqual([opened.id])
+  expect(await store.getById(opened.id)).toMatchObject({ resolvedBy: { id: "grace" }, messages: [{ body: "Grace answers" }] })
 })
 
 describe.each(["batch", "statements"] as const)("people search with %s reads", (driver) => {
@@ -260,94 +288,74 @@ describe.each(["batch", "statements"] as const)("people search with %s reads", (
 
   it("finds the newest readable name of each person, checks a denied thread once, and reads candidate threads together", async () => {
     const { calls, client, ids, store } = await peopleStore()
-    try {
-      const checked: string[] = []
-      const evenThreads = async (found: { id: string }) => {
-        checked.push(found.id)
-        return ids.indexOf(found.id) % 2 === 0
-      }
-      const checkedAgain = () => checked.filter((id, index) => checked.indexOf(id) !== index)
-      calls.count = 0
-      expect(await store.knownUsers("", 16, evenThreads)).toEqual([{ id: "ada", name: "Ada 58" }, { id: "grace", name: "Grace" }])
-      expect(checkedAgain().every(id => ids.indexOf(id) % 2 === 0 && checked.filter(other => other === id).length === 2)).toBe(true)
-      expect(calls.count).toBeLessThanOrEqual(driver === "batch" ? 9 : 16)
+    onTestFinished(() => client.close())
+    const checked: string[] = []
+    const evenThreads = async (found: { id: string }) => {
+      checked.push(found.id)
+      return ids.indexOf(found.id) % 2 === 0
+    }
+    const checkedAgain = () => checked.filter((id, index) => checked.indexOf(id) !== index)
+    calls.count = 0
+    expect(await store.knownUsers("", 16, evenThreads)).toEqual([{ id: "ada", name: "Ada 58" }, { id: "grace", name: "Grace" }])
+    expect(checkedAgain().every(id => ids.indexOf(id) % 2 === 0 && checked.filter(other => other === id).length === 2)).toBe(true)
+    expect(calls.count).toBeLessThanOrEqual(driver === "batch" ? 9 : 16)
 
-      checked.length = 0
-      calls.count = 0
-      expect(await store.knownUsersByIds(["lin", "grace", "ada"], evenThreads)).toEqual([{ id: "ada", name: "Ada 58" }, { id: "grace", name: "Grace" }])
-      expect(checkedAgain().every(id => ids.indexOf(id) % 2 === 0 && checked.filter(other => other === id).length === 2)).toBe(true)
-      expect(calls.count).toBeLessThanOrEqual(driver === "batch" ? 8 : 15)
-    }
-    finally {
-      client.close()
-    }
+    checked.length = 0
+    calls.count = 0
+    expect(await store.knownUsersByIds(["lin", "grace", "ada"], evenThreads)).toEqual([{ id: "ada", name: "Ada 58" }, { id: "grace", name: "Grace" }])
+    expect(checkedAgain().every(id => ids.indexOf(id) % 2 === 0 && checked.filter(other => other === id).length === 2)).toBe(true)
+    expect(calls.count).toBeLessThanOrEqual(driver === "batch" ? 8 : 15)
   })
 
   it("reads one thread when the newest candidate is readable", async () => {
     const { calls, client, store } = await peopleStore()
-    try {
-      calls.count = 0
-      expect(await store.knownUsers("ada", 1, async () => true)).toEqual([{ id: "ada", name: "Ada 59" }])
-      expect(calls.count).toBe(driver === "batch" ? 2 : 3)
-    }
-    finally {
-      client.close()
-    }
+    onTestFinished(() => client.close())
+    calls.count = 0
+    expect(await store.knownUsers("ada", 1, async () => true)).toEqual([{ id: "ada", name: "Ada 59" }])
+    expect(calls.count).toBe(driver === "batch" ? 2 : 3)
   })
 
   it("skips a candidate thread that is deleted during the search", async () => {
     const { client, ids, store } = await peopleStore()
-    try {
-      const deleted = ids[58]!
-      const readable = async (found: { id: string }) => {
-        if (found.id === ids[59]) {
-          await deleteThread(client, deleted)
-          return false
-        }
-        return true
+    onTestFinished(() => client.close())
+    const deleted = ids[58]!
+    const readable = async (found: { id: string }) => {
+      if (found.id === ids[59]) {
+        await deleteThread(client, deleted)
+        return false
       }
-      expect(await store.knownUsers("ada", 1, readable)).toEqual([{ id: "ada", name: "Ada 57" }])
+      return true
     }
-    finally {
-      client.close()
-    }
+    expect(await store.knownUsers("ada", 1, readable)).toEqual([{ id: "ada", name: "Ada 57" }])
   })
 
   it.each(["knownUsers", "knownUsersByIds"] as const)("%s skips a thread that was read with an earlier one and deleted before its check ends", async (lookup) => {
     const { client, ids, store } = await peopleStore()
-    try {
-      const readable = async (found: { id: string }) => {
-        if (found.id === ids[59]) return false
-        if (found.id === ids[58]) {
-          await deleteThread(client, ids[57]!)
-          return false
-        }
-        return true
+    onTestFinished(() => client.close())
+    const readable = async (found: { id: string }) => {
+      if (found.id === ids[59]) return false
+      if (found.id === ids[58]) {
+        await deleteThread(client, ids[57]!)
+        return false
       }
-      const found = lookup === "knownUsers" ? await store.knownUsers("ada", 1, readable) : await store.knownUsersByIds(["ada"], readable)
-      expect(found).toEqual([{ id: "ada", name: "Ada 56" }])
+      return true
     }
-    finally {
-      client.close()
-    }
+    const found = lookup === "knownUsers" ? await store.knownUsers("ada", 1, readable) : await store.knownUsersByIds(["ada"], readable)
+    expect(found).toEqual([{ id: "ada", name: "Ada 56" }])
   })
 
   it.each(["knownUsers", "knownUsersByIds"] as const)("%s reads one thread at a time when a read of several threads is too large", async (lookup) => {
     const { client, ids, limits, store } = await peopleStore()
-    try {
-      limits.threadsPerMessageRead = 1
-      const checked: string[] = []
-      const readable = async (found: { id: string }) => {
-        checked.push(found.id)
-        return found.id !== ids[59] && found.id !== ids[58]
-      }
-      const found = lookup === "knownUsers" ? await store.knownUsers("ada", 1, readable) : await store.knownUsersByIds(["ada"], readable)
-      expect(found).toEqual([{ id: "ada", name: "Ada 57" }])
-      expect(checked.slice(0, 3)).toEqual([ids[59], ids[58], ids[57]])
+    onTestFinished(() => client.close())
+    limits.threadsPerMessageRead = 1
+    const checked: string[] = []
+    const readable = async (found: { id: string }) => {
+      checked.push(found.id)
+      return found.id !== ids[59] && found.id !== ids[58]
     }
-    finally {
-      client.close()
-    }
+    const found = lookup === "knownUsers" ? await store.knownUsers("ada", 1, readable) : await store.knownUsersByIds(["ada"], readable)
+    expect(found).toEqual([{ id: "ada", name: "Ada 57" }])
+    expect(checked.slice(0, 3)).toEqual([ids[59], ids[58], ids[57]])
   })
 })
 
@@ -376,4 +384,157 @@ it("counts only the requested subjects and scopes, without fetching replies or c
   const kinds = ["page", ...Array.from({ length: 50 }, (_, i) => String(i)), "image", "page"]
   expect(await countCommentThreads(db, { ids, kinds, status: "open" })).toEqual(new Map([["/", 3]]))
   expect(await countCommentThreads(db, { ids: [], kinds: ["page"] })).toEqual(new Map())
+})
+
+it("loads threads by ids in chunks without hitting D1 parameter limits, and isolates tenants", async () => {
+  const { calls, store } = await countedStore()
+  const createdIds: string[] = []
+  for (let index = 0; index < 105; index++) {
+    const created = await store.createThread({ ...thread(`Bulk ${index}`), scope: index < 100 ? "tenant-a" : "tenant-b" })
+    createdIds.push(created.id)
+  }
+
+  calls.count = 0
+  expect(await store.getByIds([])).toEqual([])
+  expect(calls.count).toBe(0)
+
+  calls.count = 0
+  const loaded = await store.getByIds([...createdIds, createdIds[0]!, "missing-id"])
+  expect(loaded).toHaveLength(105)
+  expect(new Set(loaded.map(item => item.id))).toEqual(new Set(createdIds))
+  expect(calls.count).toBe(2)
+
+  const tenant = tenantCommentsStore(store, { tenant: "tenant-a", scope: "site" })
+  const owned = await tenant.getByIds(createdIds)
+  expect(owned).toHaveLength(100)
+  expect(owned.every(item => item.scope === "site")).toBe(true)
+})
+
+it("batches thread reads in getByAttachment while keeping candidate order", async () => {
+  const { calls, store } = await countedStore()
+  const key = "comments/batch/diagram.png"
+  const expected: string[] = []
+  for (let index = 0; index < 30; index++) {
+    const created = await store.createThread({
+      ...thread(`Shot ${index}`),
+      id: `msg-${String(index).padStart(3, "0")}`,
+      attachments: [key],
+    })
+    expected.push(created.id)
+  }
+
+  calls.count = 0
+  const page = await store.getByAttachment(key)
+  expect(page.threads.map(entry => entry.id)).toEqual(expected)
+  expect(calls.count).toBe(2)
+})
+
+it("uses composite indexes without temporary sorting on hot SQLite list, user, and deleteUser queries", () => {
+  const sqlite = new DatabaseSync(":memory:")
+  onTestFinished(() => sqlite.close())
+  for (const statement of commentsTables) sqlite.exec(statement)
+  const plan = (query: string, ...params: string[]) => (sqlite.prepare(`EXPLAIN QUERY PLAN ${query}`).all(...params) as Array<{ detail: string }>).map(row => row.detail)
+
+  const allPlan = plan("SELECT * FROM vitehub_comment_threads ORDER BY updated_at DESC, id DESC LIMIT 50")
+  expect(allPlan.join(" | ")).toContain("vitehub_comment_threads_updated")
+  expect(allPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+  const scopePlan = plan("SELECT * FROM vitehub_comment_threads WHERE scope = ? ORDER BY updated_at DESC, id DESC LIMIT 50", "site")
+  expect(scopePlan.join(" | ")).toContain("vitehub_comment_threads_scope_updated")
+  expect(scopePlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+  const subjectPlan = plan("SELECT * FROM vitehub_comment_threads WHERE subject_kind = ? AND subject_id = ? ORDER BY updated_at DESC, id DESC LIMIT 50", "page", "/")
+  expect(subjectPlan.join(" | ")).toContain("vitehub_comment_threads_subject_updated")
+  expect(subjectPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+  const scopeSubjectPlan = plan("SELECT * FROM vitehub_comment_threads WHERE scope = ? AND subject_kind = ? AND subject_id = ? ORDER BY updated_at DESC, id DESC LIMIT 50", "tenant-a", "page", "/")
+  expect(scopeSubjectPlan.join(" | ")).toContain("vitehub_comment_threads_scope_subject_updated")
+  expect(scopeSubjectPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+  const scopedAuthorsPlan = plan("SELECT m.created_at, m.id, m.author_id, m.thread_id FROM vitehub_comment_messages m INNER JOIN vitehub_comment_threads t ON t.id = m.thread_id WHERE instr(lower(coalesce(m.author_name, m.author_id)), ?) > 0 AND t.scope = ? AND m.author_id NOT LIKE 'guest:%' ORDER BY m.created_at DESC, m.id DESC LIMIT 200", "ada", "tenant-a")
+  expect(scopedAuthorsPlan.join(" | ")).not.toContain("SCAN vitehub_comment_messages")
+  expect(scopedAuthorsPlan.join(" | ")).toContain("vitehub_comment_messages_thread")
+
+  const scopedAttachmentPlan = plan("SELECT m.id, m.thread_id, m.attachments FROM vitehub_comment_messages m INNER JOIN vitehub_comment_threads t ON t.id = m.thread_id WHERE m.attachments <> '[]' AND instr(m.attachments, ?) > 0 AND t.scope = ? ORDER BY m.id ASC LIMIT 200", '"att/shot.png"', "tenant-a")
+  expect(scopedAttachmentPlan.join(" | ")).not.toContain("SCAN vitehub_comment_messages")
+
+  const unscopedAttachmentPlan = plan("SELECT id, thread_id, attachments FROM vitehub_comment_messages WHERE attachments <> '[]' AND instr(attachments, ?) > 0 ORDER BY id ASC LIMIT 200", '"att/shot.png"')
+  expect(unscopedAttachmentPlan.join(" | ")).toContain("COVERING INDEX vitehub_comment_messages_attachments")
+  expect(unscopedAttachmentPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+  const unscopedAttachmentCursorPlan = plan("SELECT id, thread_id, attachments FROM vitehub_comment_messages WHERE attachments <> '[]' AND instr(attachments, ?) > 0 AND id > ? ORDER BY id ASC LIMIT 200", '"att/shot.png"', "m-10")
+  expect(unscopedAttachmentCursorPlan.join(" | ")).toContain("COVERING INDEX vitehub_comment_messages_attachments")
+  expect(unscopedAttachmentCursorPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+  const minePlan = plan("SELECT * FROM vitehub_comment_threads WHERE author_id IN (?) ORDER BY updated_at DESC, id DESC LIMIT 50", "ada")
+  expect(minePlan.join(" | ")).toContain("vitehub_comment_threads_author_updated")
+  expect(minePlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+  const authorsPlan = plan("SELECT m.created_at, m.id, m.author_id, m.thread_id FROM vitehub_comment_messages m INNER JOIN vitehub_comment_threads t ON t.id = m.thread_id WHERE m.author_id IN (?) AND m.author_id NOT LIKE 'guest:%' ORDER BY m.created_at DESC, m.id DESC", "ada")
+  expect(authorsPlan.join(" | ")).toContain("vitehub_comment_messages_author_created")
+  expect(authorsPlan.join(" | ")).not.toContain("TEMP B-TREE")
+
+  const deleteMessagesPlan = plan("SELECT DISTINCT thread_id FROM vitehub_comment_messages WHERE author_id = ?", "ada")
+  expect(deleteMessagesPlan.join(" | ")).toContain("vitehub_comment_messages_author_created")
+
+  const deleteThreadsPlan = plan("SELECT id FROM vitehub_comment_threads WHERE author_id = ? AND (author_name IS NOT NULL OR author_image IS NOT NULL)", "ada")
+  expect(deleteThreadsPlan.join(" | ")).toContain("vitehub_comment_threads_author_updated")
+})
+
+it("pushes tenant scope into SQL for knownUsers, knownUsersByIds, and getByAttachment without hydrating other tenants", async () => {
+  const { calls, store } = await countedStore()
+  const key = "comments/shared/diagram.png"
+  const ownedThread = await store.createThread({
+    ...thread("Owned note"),
+    id: "m-zzz-owned",
+    scope: "tenant-a",
+    author: { id: "ada", name: "Ada Tenant A" },
+    attachments: [key],
+  })
+  await store.addMessage(ownedThread.id, { ...message("Reply from Grace", { id: "grace", name: "Grace Tenant A" }), id: "m-zzz-reply" })
+
+  for (let index = 0; index < 205; index++) {
+    await store.createThread({
+      ...thread(`Other ${index}`),
+      id: `m-aaa-${String(index).padStart(3, "0")}`,
+      scope: "tenant-b",
+      author: { id: index === 0 ? "ada" : `other-${index}`, name: `Ada Other ${index}` },
+      attachments: [key],
+    })
+  }
+
+  const tenantA = tenantCommentsStore(store, { tenant: "tenant-a", scope: "site" })
+
+  const checkedUsers: string[] = []
+  calls.count = 0
+  const foundUsers = await tenantA.knownUsers("ada", 5, async (found) => {
+    checkedUsers.push(found.id)
+    return true
+  })
+  expect(foundUsers).toEqual([{ id: "ada", name: "Ada Tenant A" }])
+  expect(checkedUsers).toEqual([ownedThread.id])
+  expect(calls.count).toBe(2)
+
+  checkedUsers.length = 0
+  calls.count = 0
+  const foundByIds = await tenantA.knownUsersByIds(["ada", "grace", "other-1"], async (found) => {
+    checkedUsers.push(found.id)
+    return true
+  })
+  expect(foundByIds).toEqual([{ id: "grace", name: "Grace Tenant A" }, { id: "ada", name: "Ada Tenant A" }])
+  expect(checkedUsers).toEqual([ownedThread.id])
+  expect(calls.count).toBe(2)
+
+  calls.count = 0
+  const attachmentPage = await tenantA.getByAttachment(key)
+  expect(attachmentPage.threads.map(entry => ({ id: entry.id, scope: entry.scope }))).toEqual([{ id: ownedThread.id, scope: "site" }])
+  expect(attachmentPage.cursor).toBeUndefined()
+  expect(calls.count).toBe(2)
+
+  expect(await store.knownUsers("ada", 5, async () => true, "tenant-a")).toEqual([{ id: "ada", name: "Ada Tenant A" }])
+  expect(await store.knownUsersByIds(["ada", "other-1"], async () => true, "tenant-a")).toEqual([{ id: "ada", name: "Ada Tenant A" }])
+  expect((await store.getByAttachment(key, undefined, "tenant-a")).threads.map(entry => entry.id)).toEqual([ownedThread.id])
+  expect(await tenantA.knownUsers("ada", 5, async () => true, "other-scope")).toEqual([])
+  expect(await tenantA.knownUsersByIds(["ada"], async () => true, "other-scope")).toEqual([])
+  expect(await tenantA.getByAttachment(key, undefined, "other-scope")).toEqual({ threads: [] })
 })

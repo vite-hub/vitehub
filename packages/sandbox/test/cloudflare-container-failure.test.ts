@@ -1,16 +1,14 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import { sandboxErrorDiagnostics } from "../src/error-diagnostics.ts";
-import { createCloudflareSandboxDurableObject, type CloudflareContainer } from "../src/internal/cloudflare-durable-object.ts";
+import type { CloudflareContainer } from "../src/internal/cloudflare-durable-object.ts";
 import { canRetryCloudflareRequest, readCloudflareFailure } from "../src/internal/cloudflare-failure.ts";
 import { withCloudflareRequest } from "../src/internal/cloudflare-transport.ts";
 import { toSandboxTaskError } from "../src/task/runtime/error-normalization.ts";
+import { deferred } from "./support/fs.ts";
+import { createDurableObjectSandbox } from "./support/providers.ts";
 
 afterEach(() => vi.useRealTimers());
-
-class FakeDurableObject {
-  constructor(readonly ctx: unknown, readonly env: unknown) {}
-}
 
 function containerThatStopsWhileStarting() {
   let failStart!: (error: Error) => void;
@@ -43,15 +41,8 @@ function containerThatStopsWhileStarting() {
   return container;
 }
 
-function sandboxObject(container: CloudflareContainer | undefined) {
-  const Implementation = createCloudflareSandboxDurableObject({
-    DurableObject: FakeDurableObject,
-    Files: class {} as never,
-    outboundEntrypoint: "SandboxOutbound",
-    SandboxFileError: { is: (_cause: unknown): _cause is Error & { code: string } => false },
-  });
-  return new Implementation({ container, exports: { SandboxOutbound: () => ({}) }, id: { toString: () => "id" }, storage: { get: async () => undefined, put: async () => {} } }, {});
-}
+const sandboxObject = (container: CloudflareContainer | undefined) =>
+  createDurableObjectSandbox({ container, exports: { SandboxOutbound: () => ({}) } });
 
 function readyContainer() {
   return {
@@ -121,18 +112,22 @@ it("does not leave a monitor running after a successful start", async () => {
 });
 
 it("can start again immediately after destroy() interrupts allowlist setup", async () => {
-  let release!: () => void;
+  const blocked = deferred();
+  let entered = false;
   const container = Object.assign(readyContainer(), {
-    interceptOutboundHttp: vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; })),
+    interceptOutboundHttp: vi.fn().mockImplementationOnce(() => {
+      entered = true;
+      return blocked.promise;
+    }),
     async interceptOutboundHttps() {},
   });
   const object = sandboxObject(container);
   await object.configure({ networkPolicy: { allow: ["example.com"] } });
 
   const pending = object.exec("echo hi").catch((error: unknown) => error);
-  await vi.waitFor(() => expect(release).toBeDefined());
+  await vi.waitFor(() => expect(entered).toBe(true));
   await object.destroy();
-  release();
+  blocked.resolve();
   expect(await pending).toBeInstanceOf(Error);
   expect(await pending).not.toMatchObject({ code: "SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED" });
   await expect(object.exec("echo hi")).resolves.toMatchObject({ success: true });

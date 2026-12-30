@@ -1,0 +1,83 @@
+import type { RuleSpec } from "../types";
+
+const definition = `import { asc, gt } from 'drizzle-orm'
+import { useDatabase } from 'vite-hub/database'
+import { defineSearch } from 'vite-hub/search'
+
+export default defineSearch({
+  fields: ['title', 'body'],
+  rows: ({ after, limit }) => {
+    const { db, schema } = useDatabase('default')
+    return db.select({ id: schema.posts.id, title: schema.posts.title, body: schema.posts.body })
+      .from(schema.posts)
+      .where(after ? gt(schema.posts.id, after) : undefined)
+      .orderBy(asc(schema.posts.id))
+      .limit(limit)
+  },
+})`;
+
+const route = `import { desc, eq } from 'drizzle-orm'
+import { defineEventHandler, getQuery } from 'vite-hub/server'
+import { useDatabase } from 'vite-hub/database'
+import { useSearch } from 'vite-hub/search'
+
+export default defineEventHandler(async (event) => {
+  const { db, schema } = useDatabase('default')
+  const match = useSearch('posts').match(String(getQuery(event).q ?? ''))
+  return await db.select({ title: schema.posts.title, snippet: match.snippet })
+    .from(schema.posts)
+    .innerJoin(match, eq(match.id, schema.posts.id))
+    .where(eq(schema.posts.published, true))
+    .orderBy(desc(match.score))
+    .limit(20)
+})`;
+
+const spec: RuleSpec = {
+  key: "search",
+  type: "rule",
+  summary: "The query finds words by their start, with no case and no accents. The draft post matches the words. The route leaves it out while Published only is checked.",
+  files: [
+    { path: "server/search/posts.ts", code: definition },
+    { path: "server/api/search.get.ts", code: route },
+  ],
+  code: [
+    {
+      path: "server/search/posts.ts",
+      lines: ["fields: ['title', 'body'],"],
+    },
+    {
+      path: "server/api/search.get.ts",
+      lines: [
+        "const match = useSearch('posts').match(String(getQuery(event).q ?? ''))",
+        ".innerJoin(match, eq(match.id, schema.posts.id))",
+        ".where(eq(schema.posts.published, true))",
+      ],
+    },
+  ],
+  rows: [
+    {
+      id: "prefix",
+      req: "GET /api/search?q=block edi",
+      status: "200",
+      tone: "ok",
+      verdict: "allow",
+      body: "[{ \"title\": \"Block editor\", \"snippet\": \"[Block] [editor] for long posts\" }]",
+    },
+    {
+      id: "draft",
+      req: "GET /api/search?q=block edi",
+      status: "200",
+      verdict: "deny",
+      body: "The draft post matches, but it is not published",
+    },
+  ],
+  primaryFiles: {
+    prefix: "server/api/search.get.ts",
+  },
+  steps: [
+    { line: [0, 1, 2], show: "prefix", hot: "prefix" },
+    { line: 3, show: "draft", hot: "draft" },
+  ],
+};
+
+export default spec;

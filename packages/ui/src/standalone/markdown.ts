@@ -7,8 +7,28 @@ function safeLink(href: string, label: string): VNode {
   return h("a", { href, rel: "noopener noreferrer", target: "_blank" }, label);
 }
 
+const emptyPeople: readonly MentionName[] = [];
+
+function resolveMentionPeople(plugins: readonly object[] | undefined): readonly MentionName[] {
+  if (!plugins || plugins.length === 0) return emptyPeople;
+  let single: readonly MentionName[] | undefined;
+  let merged: MentionName[] | undefined;
+  for (const plugin of plugins) {
+    const names = mentionNamesOf(toRaw(plugin));
+    if (!names || names.length === 0) continue;
+    if (!single) {
+      single = names;
+    }
+    else {
+      if (!merged) merged = [...single];
+      merged.push(...names);
+    }
+  }
+  return merged ?? single ?? emptyPeople;
+}
+
 function text(value: string, people: readonly MentionName[], chip: Component | undefined): Array<string | VNode> {
-  if (!chip || people.length === 0) return [value];
+  if (!chip || people.length === 0 || !value.includes("@")) return [value];
   return splitMentions(value, people).map(part => typeof part === "string" ? part : h(chip, { label: part.name, user: part.id }));
 }
 
@@ -44,7 +64,7 @@ export const Markdown = defineComponent({
   },
   setup(props, { attrs }) {
     return () => {
-      const people = (props.plugins ?? []).flatMap(plugin => mentionNamesOf(toRaw(plugin)) ?? []);
+      const people = resolveMentionPeople(props.plugins);
       const chip = props.components?.["comment-mention"];
       return h(
         "div",

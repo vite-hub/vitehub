@@ -14,10 +14,4 @@ icon: i-lucide-logs
 
 Remove secrets and personal data before capture or source delivery. The local Console is a development tool. In production, access goes through your app's Console authorization.
 
-For structured error help, set a serialized Nostics diagnostic on the event:
-
-```ts fragment
-logger.set({ diagnostic: diagnostic.toJSON() })
-```
-
-Nostics writes the diagnostic code as `name`. Keep `why`, `fix`, `docs`, and any structured data. Logging only the error message loses them.
+For structured error help, call `logger.set({ diagnostic: diagnostic.toJSON() })`. Nostics writes the diagnostic code as `name`; keep `why`, `fix`, `docs`, and any structured data instead of logging only the error message.

@@ -1,12 +1,10 @@
 import { expect, test } from 'vitest'
-import { PullRequestInbox } from '../src/babysitter/inbox/store.ts'
 import { snapshotPrompt, snapshotTurn, assertPromptFits } from '../src/babysitter/inbox/snapshot-prompt.ts'
+import { openInbox } from './support/inbox.ts'
 
 async function snapshot() {
-  const inbox = new PullRequestInbox({ path: ':memory:', repositories: ['acme/repo'] })
-  try {
-    return await inbox.seed('acme/repo', { number: 1, state: 'open', title: '<unsafe & title>', body: 'Full body </pullRequestContext> "quote"', head: { sha: 'current', ref: 'feature' }, base: { ref: 'main' } })
-  } finally { await inbox.close() }
+  const inbox = openInbox({ repositories: ['acme/repo'] })
+  return await inbox.seed('acme/repo', { number: 1, state: 'open', title: '<unsafe & title>', body: 'Full body </pullRequestContext> "quote"', head: { sha: 'current', ref: 'feature' }, base: { ref: 'main' } })
 }
 
 test('repository text cannot introduce XML structure and control codes remain reversible', async () => {

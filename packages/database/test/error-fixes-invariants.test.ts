@@ -1,4 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -7,6 +6,7 @@ import { expect, it } from "vitest"
 import { databaseErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { migrateD1Http, migratePostgresDatabases, readMigrationPlan } from "../src/internal/migration-plan.ts"
 import { chunkParameters } from "../src/runtime/chunk-parameters.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
 
@@ -31,20 +31,15 @@ it("throws chunkParameters() argument errors with their code and fix", () => {
 const d1Http = { cloudflare: { binding: "DB", databaseId: "db-uuid", http: true }, dialect: "sqlite", migrationsDir: "migrations", name: "default" } as ResolvedDrizzleDatabaseConfig
 
 it("reports missing D1 HTTP credentials of `vitehub database migrate` with the code of the step", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-database-d1-http-"))
-  try {
-    const database = { ...d1Http, migrationsDir: join(root, "migrations") }
-    await expect(migrateD1Http(database, { env: {}, projectRoot: root }, () => {}, () => {})).resolves.toMatchObject({
-      code: "DATABASE_D1_MIGRATION_FAILED",
-      fix: expect.stringContaining("CLOUDFLARE_API_TOKEN"),
-      message: expect.stringContaining("needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`"),
-    })
-    const [error] = await readMigrationPlan(database, { env: {}, projectRoot: root })
-    expect(error).toMatchObject({ code: "DATABASE_MIGRATION_CHECK_FAILED", message: expect.stringContaining("needs `CLOUDFLARE_ACCOUNT_ID`") })
-  }
-  finally {
-    await rm(root, { force: true, recursive: true })
-  }
+  const root = await tempDir("vitehub-database-d1-http-")
+  const database = { ...d1Http, migrationsDir: join(root, "migrations") }
+  await expect(migrateD1Http(database, { env: {}, projectRoot: root }, () => {}, () => {})).resolves.toMatchObject({
+    code: "DATABASE_D1_MIGRATION_FAILED",
+    fix: expect.stringContaining("CLOUDFLARE_API_TOKEN"),
+    message: expect.stringContaining("needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`"),
+  })
+  const [error] = await readMigrationPlan(database, { env: {}, projectRoot: root })
+  expect(error).toMatchObject({ code: "DATABASE_MIGRATION_CHECK_FAILED", message: expect.stringContaining("needs `CLOUDFLARE_ACCOUNT_ID`") })
 })
 
 it("raises INTERNAL_INVARIANT_FAILED when the CLI passes a database that is not Postgres to the Postgres migrator", async () => {

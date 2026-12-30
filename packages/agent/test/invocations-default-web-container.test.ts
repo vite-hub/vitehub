@@ -1,5 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createClient } from "@libsql/client"
@@ -13,19 +11,16 @@ vi.mock("@libsql/client", async importOriginal => {
 
 import { defineAgent, runAgent } from "../src/index.ts"
 import { createDefaultAgentInvocations } from "../src/invocations/default.ts"
-
-const tempDirs: string[] = []
+import { tempDir } from "./support/temp-dir-g.ts"
 
 afterEach(async () => {
   vi.restoreAllMocks()
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
 it.each([undefined, "1MB"] as const)("keeps the default journal in a local file with SQLite WASM (maxSize: %s)", async (maxSize) => {
   vi.spyOn(console, "warn").mockImplementation(() => {})
   vi.mocked(createClient).mockClear()
-  const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-agent-journal-wasm-"))
-  tempDirs.push(projectRoot)
+  const projectRoot = await tempDir("vitehub-agent-journal-wasm-")
   const invocations = createDefaultAgentInvocations({ env: {}, projectRoot, retention: maxSize ? { maxSize } : {} })
 
   const [error, result] = await runAgent(defineAgent({ driver: { run: () => "Hello, Ada." }, invocations, runtime: false }), {})
@@ -45,8 +40,7 @@ it.each([undefined, "1MB"] as const)("keeps the default journal in a local file 
 })
 
 it("rejects size retention for a WASM journal opened in memory", async () => {
-  const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-agent-journal-wasm-"))
-  tempDirs.push(projectRoot)
+  const projectRoot = await tempDir("vitehub-agent-journal-wasm-")
   const invocations = createDefaultAgentInvocations({ databaseUrl: "file:journal.sqlite?mode=memory", env: {}, projectRoot, retention: { maxSize: "1MB" } })
 
   await expect(invocations.list()).rejects.toMatchObject({ code: "AGENT_R0632" })

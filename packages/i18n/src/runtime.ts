@@ -72,13 +72,29 @@ export function getI18n(): I18n {
   return current.app
 }
 
+const proxyMethods = new Map<PropertyKey, (...args: unknown[]) => unknown>()
+
+function ambientMethod(key: PropertyKey): (...args: unknown[]) => unknown {
+  let fn = proxyMethods.get(key)
+  if (!fn) {
+    fn = (...args: unknown[]) => {
+      const target = getI18n()
+      const value: unknown = Reflect.get(target, key, target)
+      if (typeof value !== "function") return value
+      return Reflect.apply(value, target, args)
+    }
+    proxyMethods.set(key, fn)
+  }
+  return fn
+}
+
 // SAFETY: Every property read forwards to a real I18n instance.
 export const i18n: I18n = new Proxy({} as I18n, {
   get(_target, key) {
     state().track?.()
     const target = getI18n()
     const value: unknown = Reflect.get(target, key, target)
-    return typeof value === "function" ? value.bind(target) : value
+    return typeof value === "function" ? ambientMethod(key) : value
   },
 })
 
@@ -172,22 +188,20 @@ function browserDocument(): BrowserDocument | undefined {
   return (globalThis as { document?: BrowserDocument }).document
 }
 
+function pickLocale(cookie: string | undefined, preferred: () => readonly string[], config: I18nLocaleConfig): string {
+  return (cookie && matchLocale([cookie], config.locales)) || matchLocale(preferred(), config.locales) || config.sourceLocale
+}
+
 /** The locale that the browser should start with: the saved cookie, then the browser languages, then the source locale. */
 export function resolveBrowserLocale(config: I18nLocaleConfig): string {
   const page = browserDocument()
-  const cookie = page ? readCookie(page.cookie, config.cookie) : undefined
   const languages = typeof navigator === "undefined" ? [] : navigator.languages ?? [navigator.language]
-  return (cookie && matchLocale([cookie], config.locales))
-    || matchLocale(languages, config.locales)
-    || config.sourceLocale
+  return pickLocale(page ? readCookie(page.cookie, config.cookie) : undefined, () => languages, config)
 }
 
 /** The locale for a request: the cookie that `setLocale()` wrote, then `Accept-Language`, then the source locale. */
 export function resolveRequestLocale(headers: { get(name: string): string | null }, config: I18nLocaleConfig): string {
-  const picked = readCookie(headers.get("cookie"), config.cookie)
-  return (picked && matchLocale([picked], config.locales))
-    || matchLocale(parseAcceptLanguage(headers.get("accept-language")), config.locales)
-    || config.sourceLocale
+  return pickLocale(readCookie(headers.get("cookie"), config.cookie), () => parseAcceptLanguage(headers.get("accept-language")), config)
 }
 
 /**

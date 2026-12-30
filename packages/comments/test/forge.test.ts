@@ -1,6 +1,12 @@
+import { DatabaseSync } from "node:sqlite"
+
+import { PGlite } from "@electric-sql/pglite"
+import { createClient } from "@libsql/client"
+import { drizzle } from "drizzle-orm/libsql"
+import { drizzle as drizzlePostgres } from "drizzle-orm/pglite"
 import { Window } from "happy-dom"
 import { marked } from "marked"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { hasViteHubPageToolsHint } from "@vite-hub/internal/runtime/page-tools"
 import { setEvlogBridge } from "@vite-hub/internal/runtime/request-log"
@@ -8,11 +14,17 @@ import { setEvlogBridge } from "@vite-hub/internal/runtime/request-log"
 import { commentsSchema } from "../src/database.ts"
 import { createGitHubClient } from "../src/forge/github.ts"
 import { previewUrl, renderComment, renderSummary, unlinked } from "../src/forge/render.ts"
+import { createForgeSync } from "../src/forge/sync.ts"
 import { forgetGitHubToken, rememberGitHubToken } from "../src/forge/tokens.ts"
 import { defineComments, defineCommentSubject } from "../src/index.ts"
 import { installComments } from "../src/install.ts"
-import { ada, anchor, createComments, createDatabase, grace } from "./harness.ts"
+import { commentsPostgresSchema } from "../src/operations-core/database/postgres.ts"
+import { createCommentsStore } from "../src/operations-core/store.ts"
+import { commentsTables } from "../src/tables.ts"
+import { ada, anchor, commentsMigration, createComments, createDatabase, grace } from "./harness.ts"
 
+import type { Client } from "@libsql/client"
+import type { CommentsDatabase, CommentsTables } from "../src/operations-core/store.ts"
 import type { CommentContext, CommentsForgeOptions, CommentThread } from "../src/types.ts"
 
 interface FakeComment {
@@ -163,6 +175,17 @@ async function forgeComments(github: ReturnType<typeof fakeGitHub>, forge: Parti
   return await createComments({ forge: { provider: "github", fetch: github.fetch, ...forge } })
 }
 
+async function twoIsolates() {
+  const github = fakeGitHub()
+  const database = await createDatabase()
+  const options = { forge: { provider: "github", fetch: github.fetch } } satisfies { forge: CommentsForgeOptions }
+  const first = defineComments(options)
+  const second = defineComments(options)
+  installComments(first, { database })
+  installComments(second, { database })
+  return { database, github, options, first, second }
+}
+
 describe("forge sync", () => {
   beforeEach(() => {
     vi.stubEnv("VITEHUB_GITHUB_TOKEN", "app-token")
@@ -213,17 +236,13 @@ describe("forge sync", () => {
     const github = fakeGitHub()
     const comments = await forgeComments(github, { token: () => { throw Object.assign(new Error("Vault has no token for ada@acme.dev"), { code: "VAULT_MISSING" }) } })
 
-    try {
-      await comments.create({ page: "/forecast", anchor, context: context(), body: "Cut off.", author: ada })
-      await comments.flush()
+    onTestFinished(() => setEvlogBridge(undefined))
+    await comments.create({ page: "/forecast", anchor, context: context(), body: "Cut off.", author: ada })
+    await comments.flush()
 
-      expect(events).toEqual([{ action: "comments", message: "Comments could not get the forge token of an author", comments: { hook: "forgeSync", step: "author-token", code: "VAULT_MISSING" } }])
-      expect(JSON.stringify(events)).not.toMatch(/ada|Vault|Cut off/)
-      expect(warn).not.toHaveBeenCalled()
-    }
-    finally {
-      setEvlogBridge(undefined)
-    }
+    expect(events).toEqual([{ action: "comments", message: "Comments could not get the forge token of an author", comments: { hook: "forgeSync", step: "author-token", code: "VAULT_MISSING" } }])
+    expect(JSON.stringify(events)).not.toMatch(/ada|Vault|Cut off/)
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it("posts as a person who signed in with GitHub, with the token of their last request", async () => {
@@ -339,13 +358,7 @@ describe("forge sync", () => {
   })
 
   it.each(["resolve", "reopen"] as const)("keeps the latest status when an older %s finishes last in another isolate", async (action) => {
-    const github = fakeGitHub()
-    const database = await createDatabase()
-    const options = { forge: { provider: "github", fetch: github.fetch } } satisfies { forge: CommentsForgeOptions }
-    const first = defineComments(options)
-    const second = defineComments(options)
-    installComments(first, { database })
-    installComments(second, { database })
+    const { github, first, second } = await twoIsolates()
     const [, thread] = await first.create({ page: "/forecast", anchor, context: context(), body: "Visibility.", author: ada })
     await first.flush()
     if (action === "reopen") {
@@ -514,13 +527,7 @@ describe("forge sync", () => {
     { kind: "summary", remove: true },
     { kind: "comment", remove: true },
   ] as const)("reconciles an expired $kind create (delete: $remove)", async ({ kind, remove }) => {
-    const github = fakeGitHub()
-    const database = await createDatabase()
-    const options = { forge: { provider: "github", fetch: github.fetch } } satisfies { forge: CommentsForgeOptions }
-    const first = defineComments(options)
-    const second = defineComments(options)
-    installComments(first, { database })
-    installComments(second, { database })
+    const { database, github, first, second } = await twoIsolates()
     const held = github.holdNextCreate(kind, false)
     const [, thread] = await first.create({ page: "/forecast", anchor, context: context(), body: "Late create.", author: ada })
     await held.started
@@ -550,13 +557,7 @@ describe("forge sync", () => {
     { kind: "summary", remove: true },
     { kind: "comment", remove: true },
   ] as const)("retries failed cleanup of an expired $kind create (delete: $remove)", async ({ kind, remove }) => {
-    const github = fakeGitHub()
-    const database = await createDatabase()
-    const options = { forge: { provider: "github", fetch: github.fetch } } satisfies { forge: CommentsForgeOptions }
-    const first = defineComments(options)
-    const second = defineComments(options)
-    installComments(first, { database })
-    installComments(second, { database })
+    const { database, github, options, first, second } = await twoIsolates()
     const held = github.holdNextCreate(kind, false)
     const [, thread] = await first.create({ page: "/forecast", anchor, context: context(), body: "Late create.", author: ada })
     await held.started
@@ -584,13 +585,7 @@ describe("forge sync", () => {
   })
 
   it.each(["summary", "comment"] as const)("keeps the latest edit when an older %s PATCH finishes last in another isolate", async (kind) => {
-    const github = fakeGitHub()
-    const database = await createDatabase()
-    const options = { forge: { provider: "github", fetch: github.fetch } } satisfies { forge: CommentsForgeOptions }
-    const first = defineComments(options)
-    const second = defineComments(options)
-    installComments(first, { database })
-    installComments(second, { database })
+    const { github, first, second } = await twoIsolates()
     const [, thread] = await first.create({ page: "/forecast", anchor, context: context(), body: "Initial.", author: ada })
     await first.flush()
     const held = github.holdNextUpdate(kind)
@@ -634,13 +629,7 @@ describe("forge sync", () => {
   })
 
   it("waits for another isolate's initial summary before posting its thread", async () => {
-    const github = fakeGitHub()
-    const database = await createDatabase()
-    const options = { forge: { provider: "github", fetch: github.fetch } } satisfies { forge: CommentsForgeOptions }
-    const first = defineComments(options)
-    const second = defineComments(options)
-    installComments(first, { database })
-    installComments(second, { database })
+    const { github, first, second } = await twoIsolates()
     const held = github.holdNextCreate("summary", false)
     await first.create({ page: "/forecast", anchor, context: context(), body: "First.", author: ada })
     await held.started
@@ -719,6 +708,138 @@ describe("forge sync", () => {
     await comments.create({ page: "/alerts", anchor, body: "Not here.", author: ada })
     await comments.flush()
     expect(github.calls.filter(call => call.startsWith("POST /repos"))).toEqual(["POST /repos/acme/app/issues/12/comments", "POST /repos/acme/app/issues/12/comments"])
+  })
+
+  it("retries cleanup rows with special characters via an indexed range scan without touching adjacent ids", async () => {
+    const sqlite = new DatabaseSync(":memory:")
+    onTestFinished(() => sqlite.close())
+    for (const statement of commentsTables) sqlite.exec(statement)
+    const plan = (sqlite.prepare("EXPLAIN QUERY PLAN SELECT * FROM vitehub_comment_forge WHERE id >= 'cleanup:' AND id < 'cleanup;'").all() as Array<{ detail: string }>).map(row => row.detail)
+    expect(plan.join(" | ")).toContain("SEARCH vitehub_comment_forge USING INDEX")
+    expect(plan.join(" | ")).not.toContain("SCAN vitehub_comment_forge")
+
+    const github = fakeGitHub()
+    const database = await createDatabase()
+    const comments = await forgeComments(github)
+    installComments(comments, { database })
+    github.comments.set(201, { id: 201, body: "Special", token: "app-token", minimized: false, pullRequest: 7 })
+    github.comments.set(202, { id: 202, body: "Unicode", token: "app-token", minimized: false, pullRequest: 7 })
+    github.comments.set(203, { id: 203, body: "Adjacent", token: "app-token", minimized: false, pullRequest: 7 })
+    const now = Date.now()
+    await database.insert(commentsSchema.vitehubCommentForge).values([
+      { id: "cleanup:acme/app#201_%?*", threadId: null, repository: "acme/app", pullRequest: 7, remoteId: "201", updatedAt: now },
+      { id: "cleanup:acme/app#202:café", threadId: null, repository: "acme/app", pullRequest: 7, remoteId: "202", updatedAt: now },
+      { id: "cleanup;adjacent", threadId: "t-keep", repository: "acme/app", pullRequest: 7, remoteId: "203", updatedAt: now },
+    ])
+
+    await comments.sync("missing-thread")
+    expect([...github.comments.keys()]).toEqual([203])
+    expect((await database.select().from(commentsSchema.vitehubCommentForge)).map(row => row.id)).toEqual(["cleanup;adjacent"])
+  })
+
+  it("retries cleanup rows on Postgres using C collation safely", async () => {
+    const pg = new PGlite()
+    onTestFinished(async () => { await pg.close() })
+    for (const statement of commentsTables) {
+      await pg.exec(statement.replaceAll("`", "\"").replaceAll(" integer DEFAULT false", " boolean DEFAULT false").replaceAll(" integer", " bigint"))
+    }
+    const db = drizzlePostgres({ client: pg }) as unknown as CommentsDatabase
+    const store = createCommentsStore(db, {
+      commentCounters: commentsPostgresSchema.vitehubCommentCounters,
+      commentMessages: commentsPostgresSchema.vitehubCommentMessages,
+      commentThreads: commentsPostgresSchema.vitehubCommentThreads,
+    } as unknown as CommentsTables)
+    const github = fakeGitHub()
+    github.comments.set(301, { id: 301, body: "Gone", token: "app-token", minimized: false, pullRequest: 7 })
+    github.comments.set(302, { id: 302, body: "Keep", token: "app-token", minimized: false, pullRequest: 7 })
+    await pg.exec(`
+      INSERT INTO "vitehub_comment_forge" ("id", "thread_id", "repository", "pull_request", "remote_id", "minimized", "updated_at")
+      VALUES
+        ('cleanup:acme/app#301_%', NULL, 'acme/app', 7, '301', false, 1),
+        ('cleanup;adjacent', 't-keep', 'acme/app', 7, '302', false, 1);
+    `)
+    const forge = createForgeSync({ provider: "github", fetch: github.fetch }, {
+      database: db,
+      store,
+      table: commentsPostgresSchema.vitehubCommentForge as unknown as typeof commentsSchema.vitehubCommentForge,
+    })
+
+    await forge.sync("missing-thread")
+    expect([...github.comments.keys()]).toEqual([302])
+    const remaining = await pg.query<{ id: string }>("SELECT id FROM vitehub_comment_forge")
+    expect(remaining.rows.map(row => row.id)).toEqual(["cleanup;adjacent"])
+  })
+
+  it("batches summaryBody thread reads and skips unchanged replies during syncThread", async () => {
+    const client = createClient({ url: ":memory:" })
+    onTestFinished(() => client.close())
+    await client.executeMultiple(commentsMigration)
+    const calls = { count: 0 }
+    const counted = new Proxy(client, {
+      get(target, key) {
+        const value: unknown = Reflect.get(target, key)
+        if (typeof value !== "function") return value
+        return (...args: unknown[]) => {
+          if (key === "execute" || key === "batch") calls.count++
+          return Reflect.apply(value, target, args)
+        }
+      },
+    }) satisfies Client
+    const db = drizzle({ client: counted }) as unknown as CommentsDatabase
+    const github = fakeGitHub()
+    const comments = defineComments({ authorize: () => true, forge: { provider: "github", fetch: github.fetch } })
+    installComments(comments, { database: db })
+
+    const [, mainThread] = await comments.create({ page: "/forecast", anchor, context: context(), body: "Root thread.", author: ada })
+    let lastReplyId = ""
+    for (let index = 0; index < 19; index++) {
+      const [, reply] = await comments.reply(mainThread!.id, { body: `Reply ${index}.`, author: ada })
+      lastReplyId = reply!.id
+    }
+    for (let index = 0; index < 19; index++) {
+      await comments.create({ page: "/forecast", anchor, context: context(), body: `Other thread ${index}.`, author: ada })
+    }
+    await comments.flush()
+
+    const rawStore = createCommentsStore(db)
+    await rawStore.editMessage(mainThread!.id, lastReplyId, { body: "Reply 18 edited.", mentions: [], now: Date.now() + 1_000 })
+
+    calls.count = 0
+    github.calls.length = 0
+    await comments.sync(mainThread!.id)
+    expect(github.calls.filter(call => call.startsWith("PATCH"))).toHaveLength(1)
+    expect(calls.count).toBeLessThanOrEqual(16)
+  })
+
+  it("coalesces concurrent summary updates while one PATCH is in flight so final state is always fresh", async () => {
+    const github = fakeGitHub()
+    const comments = await forgeComments(github)
+    const threads: Array<{ id: string, messageId: string }> = []
+    for (let index = 0; index < 8; index++) {
+      const [, thread] = await comments.create({ page: "/forecast", anchor, context: context(), body: `Initial ${index}.`, author: ada })
+      threads.push({ id: thread!.id, messageId: thread!.messages[0]!.id })
+    }
+    await comments.flush()
+
+    github.calls.length = 0
+    const held = github.holdNextUpdate("summary")
+    await comments.edit(threads[0]!.messageId, { body: "Fresh 0." })
+    await held.started
+
+    for (let index = 1; index < threads.length; index++) {
+      await comments.edit(threads[index]!.messageId, { body: `Fresh ${index}.` })
+    }
+    await new Promise(resolve => setTimeout(resolve, 25))
+    held.release()
+    await comments.flush()
+
+    const summaryId = [...github.comments.values()].find(comment => comment.body.endsWith("<!-- vitehub-comments summary -->"))!.id
+    const summaryPatches = github.calls.filter(call => call === `PATCH /repos/acme/app/issues/comments/${summaryId}`)
+    expect(summaryPatches).toHaveLength(2)
+    const summary = github.comments.get(summaryId)!.body
+    for (let index = 0; index < threads.length; index++) {
+      expect(summary).toContain(`Fresh ${index}.`)
+    }
   })
 })
 

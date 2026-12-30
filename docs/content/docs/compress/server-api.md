@@ -73,7 +73,7 @@ The script prints `200 identity:threshold`. Change the header to `gzip, identity
 | `identity:negotiated` | The request selected no encoding or preferred uncompressed data. |
 | `identity:type` | The media type does not qualify for compression. |
 | `identity:no-transform` | The response forbids transformation. |
-| `identity:live` | The encoder cannot flush each chunk of a live stream. |
+| `identity:live` | The encoder cannot flush when a live stream pauses. |
 | `identity:error` | The encoder failed to compress the body or start the stream. The original body was sent. |
 | `identity:host` | ViteHub left compression to the host, or you passed `encodings: []`. |
 | `identity:dev`, `identity:off` | The managed wrapper skipped compression in development or by configuration. |
@@ -135,9 +135,11 @@ The `etag` must be a quoted entity-tag such as `W/"v1"` or `"v1"`. A bare value 
 ViteHub streams large and live bodies without generating an ETag.
 
 - **Large** bodies have a `Content-Length` over 1 MiB or exceed 1 MiB while ViteHub buffers them. They can use the selected encoder even on Web hosts.
-- **Live** bodies pause for a chunk while the buffer still holds 1 MiB or less. The encoder must be able to flush each chunk.
+- **Live** bodies pause for a chunk while the buffer still holds 1 MiB or less. The encoder must be able to flush when the source pauses.
 
-On Node, `node:zlib` flushes each chunk. On Web hosts, `CompressionStream` cannot do this. ViteHub sends live streams uncompressed when allowed. If the client refuses that fallback, see [HTTP 406](/docs/compress/limits-and-errors#http-406).
+On Node, `node:zlib` can combine chunks written in the same event loop turn. It flushes when the source pauses, even for large bodies.
+
+On Web hosts, `CompressionStream` cannot flush on demand. It can hold compressed data from large bodies until the stream ends. ViteHub sends live streams uncompressed when allowed. If the client refuses that fallback, see [HTTP 406](/docs/compress/limits-and-errors#http-406).
 
 ## Native Node handlers
 

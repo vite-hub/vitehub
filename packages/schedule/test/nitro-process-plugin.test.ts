@@ -1,14 +1,13 @@
-import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile, stat, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { transform } from "esbuild"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { tempRoot } from "./support/temp-root.ts"
 import { hubSchedule } from "../src/vite.ts"
 import { logScheduleRuntimeError, normalizeScheduleRuntimeError } from "../src/runtime/static.ts"
+import { deferred, runPluginConfig, scheduleProject } from "./support/setup.ts"
 
 interface RuntimeController {
   close: () => Promise<void> | void
@@ -42,21 +41,17 @@ const harnessGlobal = globalThis as typeof globalThis & {
 
 afterEach(() => {
   delete harnessGlobal.__vitehubSchedulePluginHarness
+  vi.restoreAllMocks()
 })
 
 async function loadProcessPlugin(installProcessScheduleRuntime: PluginHarness["installProcessScheduleRuntime"], catchUp?: "0s") {
-  const root = await tempRoot("vitehub-schedule-process-plugin-", tmpdir())
-  await mkdir(join(root, "server"), { recursive: true })
-
+  const root = await scheduleProject("vitehub-schedule-process-plugin-", {}, ["server"])
   const plugin = hubSchedule({
     projectRoot: root,
     providerOutput: false,
     runtime: { driver: "process", ...(catchUp === undefined ? {} : { catchUp }) },
   })
-  await (plugin.config as (config: Record<string, unknown>, env: { command: "serve", mode: string }) => Promise<unknown>)(
-    { root },
-    { command: "serve", mode: "development" },
-  )
+  await runPluginConfig(plugin, { root }, "serve")
 
   const generated = await readFile(join(root, ".vitehub", "nitro", "schedule", "plugin.ts"), "utf8")
   const imports = [
@@ -139,22 +134,17 @@ describe("generated Nitro Process Runtime plugin", () => {
       throw new Error("Nitro capture failed")
     })
 
-    try {
-      expect(() => plugin(app)).not.toThrow()
+    expect(() => plugin(app)).not.toThrow()
 
-      const runtimeError = consoleError.mock.calls[0]?.[1]
-      expect(runtimeError).toBeInstanceOf(Error)
-      expect(runtimeError).toMatchObject({ message: "scheduled handler failed" })
-      expect(consoleError).toHaveBeenCalledWith("[vitehub:schedule]", runtimeError)
-      expect(app.captureError).toHaveBeenCalledWith(runtimeError, { tags: ["vitehub-schedule"] })
-    }
-    finally {
-      consoleError.mockRestore()
-    }
+    const runtimeError = consoleError.mock.calls[0]?.[1]
+    expect(runtimeError).toBeInstanceOf(Error)
+    expect(runtimeError).toMatchObject({ message: "scheduled handler failed" })
+    expect(consoleError).toHaveBeenCalledWith("[vitehub:schedule]", runtimeError)
+    expect(app.captureError).toHaveBeenCalledWith(runtimeError, { tags: ["vitehub-schedule"] })
   })
 
   it("preserves Nitro error capture when stderr logging fails", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {
       throw new Error("stderr unavailable")
     })
     const runtimeFailure = new Error("scheduled handler failed")
@@ -164,13 +154,8 @@ describe("generated Nitro Process Runtime plugin", () => {
     })
     const { app } = createNitroApp()
 
-    try {
-      expect(() => plugin(app)).not.toThrow()
-      expect(app.captureError).toHaveBeenCalledWith(runtimeFailure, { tags: ["vitehub-schedule"] })
-    }
-    finally {
-      consoleError.mockRestore()
-    }
+    expect(() => plugin(app)).not.toThrow()
+    expect(app.captureError).toHaveBeenCalledWith(runtimeFailure, { tags: ["vitehub-schedule"] })
   })
 
   it("installs without a fetch method on the Nitro app", async () => {
@@ -181,18 +166,15 @@ describe("generated Nitro Process Runtime plugin", () => {
   })
 
   it("does not hold requests while the runtime installs", async () => {
-    let resolveInstallation!: (controller: RuntimeController) => void
-    const installation = new Promise<RuntimeController>((resolve) => {
-      resolveInstallation = resolve
-    })
-    const plugin = await loadProcessPlugin(() => installation)
+    const installation = deferred<RuntimeController>()
+    const plugin = await loadProcessPlugin(() => installation.promise)
     const { app, hooks } = createNitroApp()
     const close = vi.fn()
 
     plugin(app)
     expect(hooks.has("request")).toBe(false)
 
-    resolveInstallation({ close })
+    installation.resolve({ close })
     await hooks.get("close")?.()
     expect(close).toHaveBeenCalledOnce()
   })
@@ -237,16 +219,14 @@ describe("generated Nitro Process Runtime plugin", () => {
 
 describe("generated Nitro Process Runtime files", () => {
   it("keeps unchanged files untouched when another process resolves the same config", async () => {
-    const root = await tempRoot("vitehub-schedule-process-files-", tmpdir())
-    await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "server", "schedules", "daily-report.ts"), "export default { cron: '0 8 * * *', run() {} }\n")
-    const configure = async () => {
-      const plugin = hubSchedule({ projectRoot: root, providerOutput: false, runtime: { driver: "process" } })
-      await (plugin.config as (config: Record<string, unknown>, env: { command: "serve", mode: string }) => Promise<unknown>)(
-        { root },
-        { command: "serve", mode: "development" },
-      )
-    }
+    const root = await scheduleProject("vitehub-schedule-process-files-", {
+      "server/schedules/daily-report.ts": "export default { cron: '0 8 * * *', run() {} }\n",
+    })
+    const configure = () => runPluginConfig(
+      hubSchedule({ projectRoot: root, providerOutput: false, runtime: { driver: "process" } }),
+      { root },
+      "serve",
+    )
     const files = ["plugin.ts", "static-registry.js", "static-registry.d.ts"].map(file => join(root, ".vitehub", "nitro", "schedule", file))
 
     await configure()

@@ -1,16 +1,10 @@
-import { createHmac } from "node:crypto"
-import { fileURLToPath } from "node:url"
-
 import { passkey } from "@better-auth/passkey"
 import { defineAuth } from "@vite-hub/auth"
 import { createAuthForRequest, resetAuth } from "@vite-hub/auth/internal/server"
 import { authSqliteSchema } from "@vite-hub/auth/schema"
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
-import { createClient } from "@libsql/client"
 import { drizzleAdapter } from "better-auth/adapters/drizzle"
-import { drizzle } from "drizzle-orm/libsql"
-import { migrate } from "drizzle-orm/libsql/migrator"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { GenericEndpointContext } from "better-auth"
 import { adoptGitHubEmail, bindGitHubInvitations, githubInvitationEmail, passkeySignUp, readConsoleAccount, sessionTeam } from "../src/accounts.ts"
@@ -18,19 +12,20 @@ import { acceptConsoleInvitation, consoleOrganization, writeInvitationApps } fro
 import { createConsoleProjectStore } from "../src/projects.ts"
 
 import signInMethods from "../server/api/sign-in-methods.get.ts"
+import { cookieHeader, jsonPost, signedSessionCookie } from "./support/auth.ts"
+import { consoleExampleOrigin, consoleTestSecret, openConsoleDatabase } from "./support/database.ts"
 
 const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }))
 vi.mock("vite-hub/auth/server", () => ({ useAuth }))
 
-const origin = "https://console.example.com"
-const clients: ReturnType<typeof createClient>[] = []
+const origin = consoleExampleOrigin
+const authSecret = "console-members-gate-tests-secret-1234567890"
 
 afterEach(() => {
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   useAuth.mockReset()
   resetAuth()
-  clients.splice(0).forEach(client => client.close())
 })
 
 function stubGitHub(account: { id: number, email: string, membership: number | "network", token?: string, verified?: boolean }) {
@@ -48,14 +43,10 @@ function stubGitHub(account: { id: number, email: string, membership: number | "
 }
 
 async function createConsoleAuth() {
-  const client = createClient({ url: ":memory:" })
-  clients.push(client)
-  await client.execute("PRAGMA foreign_keys = ON")
-  const db = drizzle({ client })
-  await migrate(db, { migrationsFolder: fileURLToPath(new URL("../server/databases/default/migrations/", import.meta.url)) })
+  const { db } = await openConsoleDatabase()
   await db.insert(authSqliteSchema.verification).values({ id: "open-sign-ups", identifier: "vitehub-sign-up-mode", value: "open", expiresAt: new Date("9999-12-31T00:00:00Z") })
   const options = {
-    secret: "console-members-gate-tests-secret-1234567890",
+    secret: authSecret,
     logger: { disabled: true },
     database: drizzleAdapter(db, { provider: "sqlite", schema: authSqliteSchema }),
     socialProviders: { github: { clientId: "client", clientSecret: "secret" } },
@@ -91,23 +82,8 @@ async function createConsoleAuth() {
 
 type ConsoleAuth = ReturnType<Awaited<ReturnType<typeof createConsoleAuth>>["auth"]>
 
-function cookieHeader(...responses: Response[]) {
-  const cookies = new Map<string, string>()
-  for (const value of responses.flatMap(response => response.headers.getSetCookie())) {
-    const pair = value.split(";")[0]!
-    const name = pair.slice(0, pair.indexOf("="))
-    if (/;\s*max-age=0(?:;|$)/i.test(value)) cookies.delete(name)
-    else cookies.set(name, pair)
-  }
-  return [...cookies.values()].join("; ")
-}
-
 async function githubSignIn(auth: ConsoleAuth, callbackURL = "/") {
-  const start = await auth.handler(new Request(`${origin}/api/auth/sign-in/social`, {
-    body: JSON.stringify({ provider: "github", callbackURL, errorCallbackURL: "/sign-in" }),
-    headers: { "content-type": "application/json", origin },
-    method: "POST",
-  }))
+  const start = await auth.handler(jsonPost(`${origin}/api/auth/sign-in/social`, { provider: "github", callbackURL, errorCallbackURL: "/sign-in" }, { origin }))
   expect(start.status).toBe(200)
   const { url } = await start.json() as { url: string }
   const state = new URL(url).searchParams.get("state")
@@ -125,8 +101,9 @@ function passkeyOptions(auth: ConsoleAuth, cookie?: string) {
 }
 
 describe("Console sign-in with VITEHUB_MEMBERS=github-org:<org>", () => {
+  beforeEach(() => vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme"))
+
   it("lets in an active member of the organization, asks for read:org, and lets the member add a passkey", async () => {
-    vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
     stubGitHub({ id: 101, email: "ada@example.com", membership: 200 })
     const { auth, users } = await createConsoleAuth()
 
@@ -139,7 +116,6 @@ describe("Console sign-in with VITEHUB_MEMBERS=github-org:<org>", () => {
   })
 
   it("refuses a person who is not a member, and keeps no account", async () => {
-    vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
     stubGitHub({ id: 102, email: "eve@example.com", membership: 404 })
     const { auth, users } = await createConsoleAuth()
 
@@ -148,7 +124,6 @@ describe("Console sign-in with VITEHUB_MEMBERS=github-org:<org>", () => {
   })
 
   it.each([503, "network"] as const)("refuses the sign-in when GitHub cannot answer the membership check (%s)", async (membership) => {
-    vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
     stubGitHub({ id: membership === 503 ? 103 : 104, email: "ada@example.com", membership })
     const { auth, users } = await createConsoleAuth()
 
@@ -157,7 +132,6 @@ describe("Console sign-in with VITEHUB_MEMBERS=github-org:<org>", () => {
   })
 
   it("checks the membership again on the next sign-in", async () => {
-    vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
     stubGitHub({ id: 105, email: "ada@example.com", membership: 200 })
     const { auth } = await createConsoleAuth()
     expect((await githubSignIn(auth())).error).toBeNull()
@@ -168,7 +142,6 @@ describe("Console sign-in with VITEHUB_MEMBERS=github-org:<org>", () => {
   })
 
   it("refuses passkey sign-up of a new account before the browser makes a passkey", async () => {
-    vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
     const { auth, users } = await createConsoleAuth()
 
     const response = await passkeyOptions(auth())
@@ -191,7 +164,6 @@ describe("Console sign-in with VITEHUB_MEMBERS=github-org:<org>", () => {
   })
 
   it("refuses to create a passkey account after verification while the list is set", async () => {
-    vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
     const { auth } = await createConsoleAuth()
     const createUser = vi.fn()
     const context = await auth().$context
@@ -232,11 +204,8 @@ describe("Console invitations at sign-in", () => {
     return { id: row.id, teamId: row.organizationId, stored }
   }
 
-  const accept = (auth: ConsoleAuth, cookie: string, invitationId: string) => auth.handler(new Request(`${origin}/api/auth/organization/accept-invitation`, {
-    body: JSON.stringify({ invitationId }),
-    headers: { "content-type": "application/json", cookie, origin },
-    method: "POST",
-  }))
+  const accept = (auth: ConsoleAuth, cookie: string, invitationId: string) =>
+    auth.handler(jsonPost(`${origin}/api/auth/organization/accept-invitation`, { invitationId }, { cookie, origin }))
 
   it("takes the email of the account that signs in with that GitHub id, and Better Auth accepts it", async () => {
     stubGitHub({ id: 201, email: "Octo@Example.com", membership: 200 })
@@ -281,7 +250,7 @@ describe("Console invitations at sign-in", () => {
     stubGitHub({ id: 201, email: "Octo@Example.com", membership: 200 })
     const { auth, db, signInAccount } = await createConsoleAuth()
     const { id, teamId, stored } = await waitingInvitation(auth(), 201)
-    const projects = createConsoleProjectStore(db, "s".repeat(64), teamId)
+    const projects = createConsoleProjectStore(db, consoleTestSecret, teamId)
     const shop = await projects.create({ createdBy: "owner", url: "https://shop.example.com" })
     await projects.create({ createdBy: "owner", url: "https://other.example.com" })
     await writeInvitationApps(db, id, [shop!.id], { [shop!.id]: ["logs:read"] })
@@ -375,14 +344,8 @@ describe("Console invitations at sign-in", () => {
     const { internalAdapter } = await auth().$context
     const passkeyUser = await internalAdapter.createUser({ email: "p1@passkey.invalid", emailVerified: false, name: "Passkey person" }, { method: "passkey" })
     const session = await internalAdapter.createSession(passkeyUser.id)
-    const secret = "console-members-gate-tests-secret-1234567890"
-    const signature = createHmac("sha256", secret).update(session.token).digest("base64")
-    const cookie = `__Secure-better-auth.session_token=${encodeURIComponent(`${session.token}.${signature}`)}`
-    const start = await auth().handler(new Request(`${origin}/api/auth/link-social`, {
-      body: JSON.stringify({ provider: "github", callbackURL: "/" }),
-      headers: { "content-type": "application/json", cookie, origin },
-      method: "POST",
-    }))
+    const cookie = signedSessionCookie(session.token, authSecret, true)
+    const start = await auth().handler(jsonPost(`${origin}/api/auth/link-social`, { provider: "github", callbackURL: "/" }, { cookie, origin }))
     expect(start.status).toBe(200)
     const { url } = await start.json() as { url: string }
     const callback = await auth().handler(new Request(`${origin}/api/auth/callback/github?code=code&state=${new URL(url).searchParams.get("state")}`, { headers: { cookie: cookieHeader(start) } }))

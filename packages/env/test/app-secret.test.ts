@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
@@ -13,25 +12,17 @@ import { secretCliFeatures } from "../src/secret-cli.ts"
 import { unseal } from "../src/index.ts"
 import { deriveSecret } from "../src/server.ts"
 import { hubEnv } from "../src/vite.ts"
-
-const roots: string[] = []
+import { tempDir } from "./support/env.ts"
+import { createCliContext, runConfigHook } from "./support/vite.ts"
 
 async function runConfig(command: "build" | "serve"): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-env-secret-"))
-  roots.push(root)
-  const configHook = hubEnv().config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
-  await configHook({ root }, { command, mode: command === "serve" ? "development" : "production" })
+  const root = await tempDir("vitehub-env-secret-")
+  await runConfigHook(hubEnv(), { root }, command)
   return root
 }
 
-function output() {
-  let text = ""
-  return { stream: { write: (chunk: unknown) => { text += String(chunk) } }, text: () => text }
-}
-
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 describe("root app secret", () => {
@@ -60,8 +51,7 @@ describe("root app secret", () => {
     vi.stubEnv("VITEHUB_SECRET", "")
     vi.stubEnv("NUXT_APP_SECRET", "")
     vi.stubEnv("VITEHUB_SECRET_GENERATED", "")
-    const root = await mkdtemp(join(tmpdir(), "vitehub-env-seal-dev-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-env-seal-dev-")
     await writeFile(join(root, "package.json"), JSON.stringify({ name: "seal-dev-app", type: "module" }))
     await mkdir(join(root, "node_modules", "@vite-hub"), { recursive: true })
     await symlink(fileURLToPath(new URL("..", import.meta.url)), join(root, "node_modules", "@vite-hub", "env"), "dir")
@@ -79,8 +69,7 @@ describe("root app secret", () => {
   it("isolates generated, configured, and later generated projects", async () => {
     vi.stubEnv("VITEHUB_SECRET", undefined)
     vi.stubEnv("VITEHUB_SECRET_GENERATED", "")
-    const projectRoots = await Promise.all(["first", "configured", "last"].map(name => mkdtemp(join(tmpdir(), `vitehub-${name}-`))))
-    roots.push(...projectRoots)
+    const projectRoots = await Promise.all(["first", "configured", "last"].map(name => tempDir(`vitehub-${name}-`)))
     const [first, configured, last] = projectRoots
     const configuredSecret = "configured-project-root-at-least-32-characters"
     await writeFile(join(configured!, ".env.development"), `VITEHUB_SECRET=${configuredSecret}\n`)
@@ -101,8 +90,7 @@ describe("root app secret", () => {
   it("honors a project VITEHUB_SECRET and preserves shell precedence", async () => {
     const name = "VITEHUB_SECRET"
     vi.stubEnv(name, undefined)
-    const root = await mkdtemp(join(tmpdir(), "vitehub-configured-secret-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-configured-secret-")
     const projectSecret = "project-root-secret-at-least-32-characters"
     await writeFile(join(root, ".env.development"), `${name}=${projectSecret}\n`)
     const config = await resolveConfig({ configFile: false, root, plugins: [hubEnv()] }, "serve")
@@ -144,25 +132,25 @@ describe("root app secret", () => {
 
   it("generates a root secret and derives purpose secrets from the CLI", async () => {
     const [generate, derive] = secretCliFeatures
-    const generated = output()
-    expect(await generate!.run([], { env: {}, stderr: output().stream, stdout: generated.stream } as never)).toBe(0)
-    expect(Buffer.from(generated.text().trim(), "base64")).toHaveLength(32)
+    const generated = createCliContext()
+    expect(await generate!.run([], generated.context)).toBe(0)
+    expect(Buffer.from(generated.output.stdout.trim(), "base64")).toHaveLength(32)
 
-    const derived = output()
     const env = { VITEHUB_SECRET: "cli-root-secret-at-least-32-characters-long" }
-    expect(await derive!.run(["app:webhooks"], { env, stderr: output().stream, stdout: derived.stream } as never)).toBe(0)
-    expect(derived.text().trim()).toBe(await deriveViteHubSecret(env.VITEHUB_SECRET, "app:webhooks"))
+    const derived = createCliContext("/app", env)
+    expect(await derive!.run(["app:webhooks"], derived.context)).toBe(0)
+    expect(derived.output.stdout.trim()).toBe(await deriveViteHubSecret(env.VITEHUB_SECRET, "app:webhooks"))
 
-    const missing = output()
-    expect(await derive!.run(["app:webhooks"], { env: {}, stderr: missing.stream, stdout: output().stream } as never)).toBe(1)
-    expect(missing.text()).toContain("Set VITEHUB_SECRET")
+    const missing = createCliContext()
+    expect(await derive!.run(["app:webhooks"], missing.context)).toBe(1)
+    expect(missing.output.stderr).toContain("Set VITEHUB_SECRET")
   })
 
   it("prints a Console key pair whose private key signs requests that the public key verifies", async () => {
     const consoleKey = secretCliFeatures.find(feature => feature.name === "console-key")!
-    const printed = output()
-    expect(await consoleKey.run(["ci"], { env: {}, stderr: output().stream, stdout: printed.stream } as never)).toBe(0)
-    const lines = Object.fromEntries(printed.text().split("\n").filter(line => line && !line.startsWith("#")).map(line => line.split("=") as [string, string]))
+    const printed = createCliContext()
+    expect(await consoleKey.run(["ci"], printed.context)).toBe(0)
+    const lines = Object.fromEntries(printed.output.stdout.split("\n").filter(line => line && !line.startsWith("#")).map(line => line.split("=") as [string, string]))
     expect(Object.keys(lines)).toEqual(["VITEHUB_CONSOLE_KEY_CI", "VITEHUB_CONSOLE_PRIVATE_KEY_CI"])
     const key = readConsoleSigningKey({ VITEHUB_CONSOLE_PRIVATE_KEY_CI: lines.VITEHUB_CONSOLE_PRIVATE_KEY_CI })!
     const url = "https://app.example.com/_vitehub/rpc/project.get"
@@ -177,8 +165,8 @@ describe("root app secret", () => {
       ok: true,
     })
 
-    const refused = output()
-    expect(await consoleKey.run(["a", "b"], { env: {}, stderr: refused.stream, stdout: output().stream } as never)).toBe(1)
-    expect(refused.text()).toContain("Usage: vitehub secret console-key [name]")
+    const refused = createCliContext()
+    expect(await consoleKey.run(["a", "b"], refused.context)).toBe(1)
+    expect(refused.output.stderr).toContain("Usage: vitehub secret console-key [name]")
   })
 })

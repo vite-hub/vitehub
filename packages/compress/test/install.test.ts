@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import { installCompress as installPublicWebCompress } from "../src/nitro.ts"
 import { installCompress as installPublicNodeCompress } from "../src/nitro.node.ts"
-import { resolveCompressPlan, type CompressHost } from "../src/plan.ts"
+import { compressHosts, resolveCompressPlan } from "../src/plan.ts"
 import { installCompress as installWebCompress } from "../src/runtime/install.ts"
 import { installCompress as installNodeCompress } from "../src/runtime/install.node.ts"
 import { isExcludedPath, type CompressInstallOptions, type NitroAppLike } from "../src/runtime/shared.ts"
@@ -293,8 +293,7 @@ describe("guards and policy semantics", () => {
   })
 
   it("skips coding and emits Server-Timing desc=\"identity:dev\" for dev auto on every host", async () => {
-    const hosts: readonly CompressHost[] = ["node", "cloudflare", "vercel", "netlify", "deno"]
-    for (const host of hosts) {
+    for (const host of compressHosts) {
       const plan = resolveCompressPlan({ mode: "auto" }, host, { dev: true })
       if (!plan) throw new Error(`expected dev auto plan for ${host}`)
       const app = createH3Fixture(toInstallOptions(plan))

@@ -1,14 +1,13 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createTraceEventLog } from "@vite-hub/runtime"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { runAgentInvocationsCli } from "../src/internal/agent-invocations-cli.ts"
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
 import { invocationActivityLimits } from "../src/invocations/activity.ts"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 import { type AgentTraceContext, createAgentStreamEventTracer } from "../src/trace.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { StreamEvent } from "../src/messages.ts"
 
@@ -22,11 +21,6 @@ function stream() {
     },
   }
 }
-
-const directories: string[] = []
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(directory => rm(directory, { force: true, recursive: true })))
-})
 
 async function traced(events: StreamEvent[]) {
   const traceLog = createTraceEventLog({ content: "content" })
@@ -67,8 +61,7 @@ function modelEvents(): StreamEvent[] {
 }
 
 async function fixtureJournal() {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-invocation-activity-"))
-  directories.push(directory)
+  const directory = await tempDir("vitehub-invocation-activity-")
   const path = join(directory, "journal.sqlite")
   const store = createLibsqlAgentInvocationStore({ maxAge: false, maxRecords: false, url: `file:${path}` })
   const base = { agentName: "dev", status: "completed" as const, updatedAt: "2026-11-10T10:05:00.000Z" }

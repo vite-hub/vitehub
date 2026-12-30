@@ -2,14 +2,13 @@ import { normalizeWorkspacePath } from "./path.ts"
 
 import type { WorkspaceSearchHit, WorkspaceSearchQuery } from "./types.ts"
 
-function toSearchRegExp(query: WorkspaceSearchQuery): RegExp {
+export function createSearchRegExp(query: WorkspaceSearchQuery): RegExp {
   const source = query.regex ? query.pattern : escapeRegExp(query.pattern)
   return new RegExp(source, query.caseSensitive ? "g" : "gi")
 }
 
-export function searchText(path: string, content: string, query: WorkspaceSearchQuery, seenHits?: Set<string>): WorkspaceSearchHit[] {
+export function searchText(path: string, content: string, query: WorkspaceSearchQuery, seenHits?: Set<string>, expression = createSearchRegExp(query)): WorkspaceSearchHit[] {
   const result: WorkspaceSearchHit[] = []
-  const expression = toSearchRegExp(query)
   const limit = query.limit ?? 100
 
   let start = 0

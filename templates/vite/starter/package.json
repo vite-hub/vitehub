@@ -15,7 +15,7 @@
     "vite-hub": "*"
   },
   "devDependencies": {
-    "@types/node": "^24.19.2",
+    "@types/node": "^24.19.5",
     "typescript": "^6.0.3",
     "vite": "^8.0.0"
   }

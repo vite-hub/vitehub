@@ -2,12 +2,12 @@ import { channelDeliveryHandlers } from "../src/internal/channel-delivery-handle
 import { asUnknownBoundary } from "../src/internal/runtime-type.ts"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { Readable } from "node:stream"
 
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
-import { createAgentEvalInclude, discoverAgentDefinitions, discoverAgentEvalFiles, discoverOpenChannelAuthority } from "../src/discovery.ts"
+import { agentsMayDeclareWebhookPaths, createAgentEvalInclude, discoverAgentDefinitions, discoverAgentEvalFiles, discoverOpenChannelAuthority } from "../src/discovery.ts"
 import { getMessageText } from "../src/messages.ts"
 import { installStubPackages } from "./support/stub-packages.ts"
 
@@ -25,7 +25,41 @@ import { readWorkspaceDevToken, workspaceDevTokenHeader, workspaceDevTokenServer
 import { resolveConfig } from "vite"
 
 async function createTempRoot(prefix: string) {
-  return await mkdtemp(join(tmpdir(), prefix))
+  const root = await mkdtemp(join(tmpdir(), prefix))
+  onTestFinished(() => rm(root, { force: true, recursive: true }))
+  return root
+}
+
+async function writeFileAt(root: string, path: string, content: string) {
+  const file = join(root, path)
+  await mkdir(dirname(file), { recursive: true })
+  await writeFile(file, content, "utf8")
+}
+
+function discoverServerAgents(root: string) {
+  return discoverAgentDefinitions({
+    mode: "server-agents",
+    scanDirs: [join(root, "server")],
+  })
+}
+
+async function serverAgentRoot(prefix: string, agentName = "support") {
+  const root = await createTempRoot(prefix)
+  await mkdir(join(root, "server", "agents"), { recursive: true })
+  await writeFile(join(root, "server", "agents", `${agentName}.ts`), "export default {}", "utf8")
+  return root
+}
+
+function userMessages(text: string) {
+  return [{
+    id: "user-1",
+    parts: [{ text, type: "text" }],
+    role: "user",
+  }]
+}
+
+function streamEvents(response: { body: string }) {
+  return response.body.trim().split("\n").map(line => JSON.parse(line))
 }
 
 it("escapes glob syntax in Agent Eval roots", () => {
@@ -35,27 +69,20 @@ it("escapes glob syntax in Agent Eval roots", () => {
 
 it("discovers executable Agent Eval files without treating fixture directories as evals", async () => {
   const root = await createTempRoot("vitehub-agent-evals-")
-  try {
-    await mkdir(join(root, "evals"), { recursive: true })
-    await mkdir(join(root, "server", "agents", "support"), { recursive: true })
-    await writeFile(join(root, "evals", "cases.json"), "[]\n", "utf8")
-    await writeFile(join(root, "evals", "reference.xlsx"), "fixture", "utf8")
-    await writeFile(join(root, "server", "agents", "support", "EVAL.TS"), "export default defineEval({})", "utf8")
+  await writeFileAt(root, "evals/cases.json", "[]\n")
+  await writeFileAt(root, "evals/reference.xlsx", "fixture")
+  await writeFileAt(root, "server/agents/support/EVAL.TS", "export default defineEval({})")
 
-    expect(discoverAgentEvalFiles([root])).toEqual([])
+  expect(discoverAgentEvalFiles([root])).toEqual([])
 
-    const suffixEval = join(root, "server", "agents", "support.eval.ts")
-    const folderEval = join(root, "server", "agents", "support", "eval.mts")
-    const tsxEval = join(root, "server", "agents", "support.eval.tsx")
-    await writeFile(suffixEval, "export default defineEval({})", "utf8")
-    await writeFile(folderEval, "export default defineEval({})", "utf8")
-    await writeFile(tsxEval, "export default defineEval({})", "utf8")
+  const suffixEval = join(root, "server", "agents", "support.eval.ts")
+  const folderEval = join(root, "server", "agents", "support", "eval.mts")
+  const tsxEval = join(root, "server", "agents", "support.eval.tsx")
+  await writeFile(suffixEval, "export default defineEval({})", "utf8")
+  await writeFile(folderEval, "export default defineEval({})", "utf8")
+  await writeFile(tsxEval, "export default defineEval({})", "utf8")
 
-    expect(discoverAgentEvalFiles([root])).toEqual([suffixEval, tsxEval, folderEval])
-  }
-  finally {
-    await rm(root, { force: true, recursive: true })
-  }
+  expect(discoverAgentEvalFiles([root])).toEqual([suffixEval, tsxEval, folderEval])
 })
 
 function responseChunkText(chunk: unknown) {
@@ -99,6 +126,12 @@ async function configurePluginServer(plugin: { configureServer?: unknown }, serv
   else if (hook && typeof hook === "object" && "handler" in hook && typeof hook.handler === "function") {
     await hook.handler(server)
   }
+}
+
+async function startDevLoop(root: string, module: unknown) {
+  const { handlers, server } = createFakeServer(root, module)
+  await configurePluginServer(hubAgent(), server)
+  return { handlers, server }
 }
 
 async function invokeMiddleware(
@@ -168,6 +201,33 @@ async function invokeMiddleware(
   return result
 }
 
+async function invokeDevLoop(handlers: readonly Connect.NextHandleFunction[], root: string, body: Record<string, unknown>) {
+  return await invokeMiddleware(handlers, body, agentInvocationStreamRoute, {
+    "content-type": "application/json",
+    [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
+    ...await devLoopTokenHeaders(root),
+  })
+}
+
+function textRunEvents(agent: string, trigger: string, text: unknown) {
+  return [
+    expect.objectContaining({ agent, trigger, type: "start" }),
+    { text, type: "text-delta" },
+    { type: "finish" },
+    { type: "done" },
+  ]
+}
+
+async function invokeCliDevLoop(
+  handlers: readonly Connect.NextHandleFunction[],
+  root: string,
+  name: string,
+  argv: string[],
+  body: Record<string, unknown> = {},
+) {
+  return await invokeDevLoop(handlers, root, { agent: "chat", cli: { argv, name }, ...body })
+}
+
 describe("open Channel authority", () => {
   const agent = (options: string) => `import { defineAgent } from "@vite-hub/agent"\nexport default defineAgent({ ${options} })\n`
 
@@ -186,27 +246,22 @@ describe("open Channel authority", () => {
 
   it("reports a distinct build warning for each affected Agent with named Channels", async () => {
     const root = await createTempRoot("vitehub-channel-authority-")
-    try {
-      await mkdir(join(root, "server", "agents"), { recursive: true })
-      await mkdir(join(root, "server", "channels"))
-      for (const name of ["one", "two"]) {
-        await writeFile(join(root, "server", "agents", `${name}.ts`), agent(`channels: ["${name}"], capabilities: [email()]`))
-        await writeFile(join(root, "server", "channels", `${name}.ts`), `export default defineChannel({ adapter: slack() })`)
-      }
-      await writeFile(join(root, "server", "agents", "portal.ts"), agent(`channels: ["portal"], capabilities: [email()]`))
-      await writeFile(join(root, "server", "channels", "portal.ts"), `export default defineChannel({ adapter: webChat() })`)
-      await resolveConfig({ configFile: false, logLevel: "silent", plugins: [hubAgent()], root }, "build")
-      const { hints } = JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8"))
-      expect(hints).toEqual(expect.arrayContaining(["one", "two"].map(name => expect.objectContaining({
-        code: "AGENT_CHANNELS_REFUSE_ALL_AUTHORS",
-        sources: [`server/agents/${name}.ts:1:1`],
-        why: expect.stringContaining(`Agent ${name}`),
-      }))))
-      expect(hints).not.toContainEqual(expect.objectContaining({ sources: ["server/agents/portal.ts:1:1"] }))
+    await mkdir(join(root, "server", "agents"), { recursive: true })
+    await mkdir(join(root, "server", "channels"))
+    for (const name of ["one", "two"]) {
+      await writeFile(join(root, "server", "agents", `${name}.ts`), agent(`channels: ["${name}"], capabilities: [email()]`))
+      await writeFile(join(root, "server", "channels", `${name}.ts`), `export default defineChannel({ adapter: slack() })`)
     }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    await writeFile(join(root, "server", "agents", "portal.ts"), agent(`channels: ["portal"], capabilities: [email()]`))
+    await writeFile(join(root, "server", "channels", "portal.ts"), `export default defineChannel({ adapter: webChat() })`)
+    await resolveConfig({ configFile: false, logLevel: "silent", plugins: [hubAgent()], root }, "build")
+    const { hints } = JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8"))
+    expect(hints).toEqual(expect.arrayContaining(["one", "two"].map(name => expect.objectContaining({
+      code: "AGENT_CHANNELS_REFUSE_ALL_AUTHORS",
+      sources: [`server/agents/${name}.ts:1:1`],
+      why: expect.stringContaining(`Agent ${name}`),
+    }))))
+    expect(hints).not.toContainEqual(expect.objectContaining({ sources: ["server/agents/portal.ts:1:1"] }))
   })
 
   it("names the Capabilities that act with the owner's authority when adapter Channels have no access({ chat })", () => {
@@ -229,12 +284,25 @@ describe("open Channel authority", () => {
 })
 
 describe("agent discovery", () => {
+  it.each([
+    ["export default defineAgent({ options: {}, configure: () => defineAgent({ channels: { support: discord({ webhooks: { path: '/hook' } }) } }) })", true],
+    ["const opts = {}; opts.webhooks = { path: '/hook' }; export default defineAgent({ channels: { support: discord(opts) } })", true],
+    ["export default defineAgent({ channels: { support: discord({ triggers: { event: { webhooks: { path: '/hook' } } } }) } })", true],
+    ["export default defineAgent({ channels: { support: discord({}) } })", false],
+  ] as const)("checks webhook paths in %s", async (source, expected) => {
+    const root = await createTempRoot("vitehub-webhook-discovery-")
+    await writeFileAt(root, "server/agents/support.ts", [
+      "import { defineAgent } from 'vite-hub/agent'",
+      "import { discord } from 'vite-hub/agent/channels'",
+      source,
+    ].join("\n"))
+    expect(agentsMayDeclareWebhookPaths(discoverServerAgents(root))).toBe(expected)
+  })
+
   it("discovers Vite suffix agents without scanning server files", async () => {
     const root = await createTempRoot("vitehub-agent-vite-")
-    await mkdir(join(root, "src"), { recursive: true })
-    await mkdir(join(root, "server"), { recursive: true })
-    await writeFile(join(root, "src", "triager.agent.ts"), "export default {}", "utf8")
-    await writeFile(join(root, "server", "ignored.agent.ts"), "export default {}", "utf8")
+    await writeFileAt(root, "src/triager.agent.ts", "export default {}")
+    await writeFileAt(root, "server/ignored.agent.ts", "export default {}")
 
     expect(discoverAgentDefinitions({ rootDir: root })).toEqual([
       expect.objectContaining({
@@ -244,9 +312,32 @@ describe("agent discovery", () => {
     ])
   })
 
+  it("leaves a route file that ends in .agent.ts to its framework", async () => {
+    const root = await createTempRoot("vitehub-agent-route-file-")
+    await mkdir(join(root, "app", "routes"), { recursive: true })
+    await mkdir(join(root, "src"), { recursive: true })
+    await writeFile(join(root, "app", "routes", "api.agent.ts"), "export async function action() {\n  return Response.json({ default: 1 })\n}\n", "utf8")
+    await writeFile(join(root, "src", "triager.agent.ts"), "export default defineAgent({})\n", "utf8")
+    await writeFile(join(root, "src", "shared.agent.ts"), "export { default } from \"./triager.agent.ts\"\n", "utf8")
+
+    expect(discoverAgentDefinitions({ rootDir: root }).map(definition => definition.name)).toEqual(["shared", "triager"])
+  })
+
+  it("applies the Agent name limit only to suffix Definitions", async () => {
+    const rootDir = await createTempRoot("vitehub-agent-long-route-")
+    const directory = join(rootDir, "app", "routes", ...Array<string>(6).fill("a".repeat(90)))
+    await mkdir(directory, { recursive: true })
+    const file = join(directory, "api.agent.ts")
+    await writeFile(file, 'export function loader() { return "Use defineAgent()" }')
+    expect(discoverAgentDefinitions({ rootDir })).toEqual([])
+
+    await writeFile(file, "export default {}")
+    expect(() => discoverAgentDefinitions({ rootDir })).toThrow("Agent names cannot exceed 512 characters.")
+  })
+
   it("normalizes file-derived Agent identities", async () => {
     const root = await createTempRoot("vitehub-agent-normalized-name-")
-    await writeFile(join(root, "review .agent.ts"), "export default {}", "utf8")
+    await writeFileAt(root, "review .agent.ts", "export default {}")
 
     expect(discoverAgentDefinitions({ rootDir: root })).toEqual([
       expect.objectContaining({ name: "review", source: "vite-suffix" }),
@@ -258,7 +349,7 @@ describe("agent discovery", () => {
     const segments = Array.from({ length: 6 }, (_, index) => `${index}-${"a".repeat(90)}`)
     const directory = join(root, "server", "agents", ...segments)
     await mkdir(directory, { recursive: true })
-    await writeFile(join(directory, "index.ts"), "export default {}", "utf8")
+    await writeFileAt(directory, "index.ts", "export default {}")
 
     expect(() => discoverAgentDefinitions({ mode: "server-agents", scanDirs: [join(root, "server")] }))
       .toThrow("[vitehub] Agent names cannot exceed 512 characters.")
@@ -266,15 +357,10 @@ describe("agent discovery", () => {
 
   it("discovers server agent files and colocated workspace configs", async () => {
     const root = await createTempRoot("vitehub-agent-server-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await mkdir(join(root, "server", "agents", "docs"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
-    await writeFile(join(root, "server", "agents", "docs", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/support.ts", "export default {}")
+    await writeFileAt(root, "server/agents/docs/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "docs", source: "server-agent-workspace", workspace: "docs" }),
       expect.objectContaining({ name: "support", source: "server-agents" }),
     ])
@@ -284,11 +370,9 @@ describe("agent discovery", () => {
     const root = await createTempRoot("vitehub-agent-flat-source-root-")
     const layer = await createTempRoot("vitehub-agent-flat-source-root-layer-")
     const serverDir = join(root, "src", "backend")
-    await mkdir(join(serverDir, "agents", "support"), { recursive: true })
-    await mkdir(join(layer, "server", "agents"), { recursive: true })
-    await writeFile(join(serverDir, "agents", "assistant.ts"), "export default defineAgent({ driver: { model } })", "utf8")
-    await writeFile(join(serverDir, "agents", "support", "agent.ts"), "export default defineAgent({ driver: { model } })", "utf8")
-    await writeFile(join(layer, "server", "agents", "triage.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFileAt(serverDir, "agents/assistant.ts", "export default defineAgent({ driver: { model } })")
+    await writeFileAt(serverDir, "agents/support/agent.ts", "export default defineAgent({ driver: { model } })")
+    await writeFileAt(layer, "server/agents/triage.ts", "export default defineAgent({ driver: { model } })")
 
     const options = {
       mode: "server-agents" as const,
@@ -304,85 +388,60 @@ describe("agent discovery", () => {
 
   it("does not discover folder Agents from nested Git worktrees", async () => {
     const root = await createTempRoot("vitehub-agent-nested-worktree-")
-    await mkdir(join(root, "server", "agents", "support"), { recursive: true })
-    await mkdir(join(root, "server", "agents", "unrelated-worktree"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support", "agent.ts"), "export default defineAgent({ driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "unrelated-worktree", ".git"), "gitdir: /tmp/unrelated.git\n", "utf8")
-    await writeFile(join(root, "server", "agents", "unrelated-worktree", "agent.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/support/agent.ts", "export default defineAgent({ driver: { model } })")
+    await writeFileAt(root, "server/agents/unrelated-worktree/.git", "gitdir: /tmp/unrelated.git\n")
+    await writeFileAt(root, "server/agents/unrelated-worktree/agent.ts", "export default defineAgent({ driver: { model } })")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "support", source: "server-agents" }),
     ])
   })
 
   it("discovers a flat Agent named agent", async () => {
     const root = await createTempRoot("vitehub-agent-flat-agent-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "agent.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/agent.ts", "export default defineAgent({ driver: { model } })")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "agent", source: "server-agents" }),
     ])
   })
 
   it("discovers config files as flat Agents", async () => {
     const root = await createTempRoot("vitehub-agent-config-")
-    await mkdir(join(root, "server", "agents", "support"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support", "config.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/support/config.ts", "export default defineAgent({ driver: { model } })")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "support/config", source: "server-agents" }),
     ])
   })
 
   it("does not discover TypeScript files inside Agent Skill trees", async () => {
     const root = await createTempRoot("vitehub-agent-server-skills-")
-    await mkdir(join(root, "server", "agents", "review", "skills", "helper", "scripts"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "review", "agent.ts"), "export default {}", "utf8")
-    await writeFile(join(root, "server", "agents", "review", "skills", "helper", "agent.ts"), "export default {}", "utf8")
-    await writeFile(join(root, "server", "agents", "review", "skills", "helper", "scripts", "run.ts"), "export {}", "utf8")
+    await writeFileAt(root, "server/agents/review/agent.ts", "export default {}")
+    await writeFileAt(root, "server/agents/review/skills/helper/agent.ts", "export default {}")
+    await writeFileAt(root, "server/agents/review/skills/helper/scripts/run.ts", "export {}")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "review", source: "server-agents" }),
     ])
   })
 
   it("allows a top-level folder Agent named skills", async () => {
     const root = await createTempRoot("vitehub-agent-server-skills-name-")
-    await mkdir(join(root, "server", "agents", "skills"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "skills", "agent.ts"), "export default {}", "utf8")
+    await writeFileAt(root, "server/agents/skills/agent.ts", "export default {}")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "skills", source: "server-agents" }),
     ])
   })
 
   it("discovers an Agent in a folder named home", async () => {
     const root = await createTempRoot("vitehub-agent-server-home-")
-    await mkdir(join(root, "server", "agents", "review", "home", "tools"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "review", "agent.ts"), "export default {}", "utf8")
-    await writeFile(join(root, "server", "agents", "review", "home", "agent.ts"), "export default {}", "utf8")
-    await writeFile(join(root, "server", "agents", "review", "home", "tools", "index.ts"), "export default {}", "utf8")
+    await writeFileAt(root, "server/agents/review/agent.ts", "export default {}")
+    await writeFileAt(root, "server/agents/review/home/agent.ts", "export default {}")
+    await writeFileAt(root, "server/agents/review/home/tools/index.ts", "export default {}")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "review", source: "server-agents" }),
       expect.objectContaining({ name: "review/home", source: "server-agents" }),
     ])
@@ -390,35 +449,26 @@ describe("agent discovery", () => {
 
   it("ignores eval definitions during server agent discovery", async () => {
     const root = await createTempRoot("vitehub-agent-server-eval-")
-    await mkdir(join(root, "server", "agents", "support"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "support", "agent.eval.ts"), "export default defineEval({})", "utf8")
-    await writeFile(join(root, "server", "agents", "support", "eval.ts"), "export default defineEval({})", "utf8")
-    await writeFile(join(root, "server", "agents", "support.eval.ts"), "export default defineEval({})", "utf8")
+    await writeFileAt(root, "server/agents/support/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
+    await writeFileAt(root, "server/agents/support/agent.eval.ts", "export default defineEval({})")
+    await writeFileAt(root, "server/agents/support/eval.ts", "export default defineEval({})")
+    await writeFileAt(root, "server/agents/support.eval.ts", "export default defineEval({})")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "support", source: "server-agent-workspace", workspace: "support" }),
     ])
   })
 
   it("ignores helper files inside folder Agents", async () => {
     const root = await createTempRoot("vitehub-agent-server-helpers-")
-    await mkdir(join(root, "server", "agents", "chat", "workspace"), { recursive: true })
-    await mkdir(join(root, "server", "agents", "review"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "chat", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "chat", "access.ts"), "export const access = {}", "utf8")
-    await writeFile(join(root, "server", "agents", "chat", "audience.test.ts"), "export const test = {}", "utf8")
-    await writeFile(join(root, "server", "agents", "chat", "prompts.ts"), "export default { system: 'help' }", "utf8")
-    await writeFile(join(root, "server", "agents", "chat", "workspace", "config.ts"), "export const sources = {}", "utf8")
-    await writeFile(join(root, "server", "agents", "review", "agent.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/chat/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
+    await writeFileAt(root, "server/agents/chat/access.ts", "export const access = {}")
+    await writeFileAt(root, "server/agents/chat/audience.test.ts", "export const test = {}")
+    await writeFileAt(root, "server/agents/chat/prompts.ts", "export default { system: 'help' }")
+    await writeFileAt(root, "server/agents/chat/workspace/config.ts", "export const sources = {}")
+    await writeFileAt(root, "server/agents/review/agent.ts", "export default defineAgent({ driver: { model } })")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "chat", source: "server-agent-workspace", workspace: "chat" }),
       expect.objectContaining({ name: "review", source: "server-agents" }),
     ])
@@ -426,40 +476,28 @@ describe("agent discovery", () => {
 
   it("uses folder identity for colocated workspace agents", async () => {
     const root = await createTempRoot("vitehub-agent-workspace-name-")
-    await mkdir(join(root, "server", "agents", "docs"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "docs", "agent.ts"), "export default defineAgent({ workspace: {}, name: 'context', driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/docs/agent.ts", "export default defineAgent({ workspace: {}, name: 'context', driver: { model } })")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "docs", source: "server-agent-workspace", workspace: "docs" }),
     ])
   })
 
   it("discovers nested agents named workspace when no parent agent owns the source root", async () => {
     const root = await createTempRoot("vitehub-agent-nested-workspace-")
-    await mkdir(join(root, "server", "agents", "team", "workspace"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "team", "workspace", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/team/workspace/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "team/workspace", source: "server-agent-workspace", workspace: "team/workspace" }),
     ])
   })
 
   it("discovers nested agents named workspace below plain folder Agents", async () => {
     const root = await createTempRoot("vitehub-agent-plain-parent-workspace-")
-    await mkdir(join(root, "server", "agents", "team", "workspace"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "team", "agent.ts"), "export default defineAgent({ driver: { run: () => 'ok' } })", "utf8")
-    await writeFile(join(root, "server", "agents", "team", "workspace", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/team/agent.ts", "export default defineAgent({ driver: { run: () => 'ok' } })")
+    await writeFileAt(root, "server/agents/team/workspace/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "team", source: "server-agents", workspace: undefined }),
       expect.objectContaining({ name: "team/workspace", source: "server-agent-workspace", workspace: "team/workspace" }),
     ])
@@ -467,15 +505,11 @@ describe("agent discovery", () => {
 
   it("discovers nested file Agents below folder Agents", async () => {
     const root = await createTempRoot("vitehub-agent-nested-file-agent-")
-    await mkdir(join(root, "server", "agents", "team"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "team", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "team", "access.ts"), "export const access = {}", "utf8")
-    await writeFile(join(root, "server", "agents", "team", "review.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/team/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
+    await writeFileAt(root, "server/agents/team/access.ts", "export const access = {}")
+    await writeFileAt(root, "server/agents/team/review.ts", "export default defineAgent({ driver: { model } })")
 
-    const definitions = discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })
+    const definitions = discoverServerAgents(root)
 
     expect(definitions).toHaveLength(2)
     expect(definitions).toEqual(expect.arrayContaining([
@@ -486,15 +520,11 @@ describe("agent discovery", () => {
 
   it("discovers nested re-exported file Agents below folder Agents", async () => {
     const root = await createTempRoot("vitehub-agent-nested-reexport-agent-")
-    await mkdir(join(root, "server", "agents", "team"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "team", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "team", "prompts.ts"), "export default { system: 'help' }", "utf8")
-    await writeFile(join(root, "server", "agents", "team", "review.ts"), "export { default } from './review-agent'", "utf8")
+    await writeFileAt(root, "server/agents/team/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
+    await writeFileAt(root, "server/agents/team/prompts.ts", "export default { system: 'help' }")
+    await writeFileAt(root, "server/agents/team/review.ts", "export { default } from './review-agent'")
 
-    const definitions = discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })
+    const definitions = discoverServerAgents(root)
 
     expect(definitions).toHaveLength(2)
     expect(definitions).toEqual(expect.arrayContaining([
@@ -504,68 +534,47 @@ describe("agent discovery", () => {
   })
 
   it("throws on duplicate server agent names", async () => {
-    const root = await createTempRoot("vitehub-agent-duplicate-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
-    await writeFile(join(root, "server", "agents", "support.js"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-duplicate-")
+    await writeFileAt(root, "server/agents/support.js", "export default {}")
 
-    expect(() => discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toThrow("Duplicate agent name")
+    expect(() => discoverServerAgents(root)).toThrow("Duplicate agent name")
   })
 
   it("throws when a folder Agent also has an index definition", async () => {
     const root = await createTempRoot("vitehub-agent-folder-index-duplicate-")
-    await mkdir(join(root, "server", "agents", "support"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "support", "index.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/support/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
+    await writeFileAt(root, "server/agents/support/index.ts", "export default defineAgent({ driver: { model } })")
 
-    expect(() => discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toThrow("Duplicate agent name")
+    expect(() => discoverServerAgents(root)).toThrow("Duplicate agent name")
   })
 
   it("keeps skill scripts out of index-based Agent discovery", async () => {
     const root = await createTempRoot("vitehub-agent-index-skills-")
-    await mkdir(join(root, "server", "agents", "review", "skills", "helper", "scripts"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "review", "index.ts"), "export default defineAgent({ driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "review", "skills", "helper", "scripts", "run.ts"), "export default {}", "utf8")
+    await writeFileAt(root, "server/agents/review/index.ts", "export default defineAgent({ driver: { model } })")
+    await writeFileAt(root, "server/agents/review/skills/helper/scripts/run.ts", "export default {}")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "review", source: "server-agents" }),
     ])
   })
 
   it("keeps helper indexes out of folder Agent discovery", async () => {
     const root = await createTempRoot("vitehub-agent-helper-index-")
-    await mkdir(join(root, "server", "agents", "support", "lib"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support", "agent.ts"), "export default defineAgent({ driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "support", "lib", "index.ts"), "export * from './helper'", "utf8")
+    await writeFileAt(root, "server/agents/support/agent.ts", "export default defineAgent({ driver: { model } })")
+    await writeFileAt(root, "server/agents/support/lib/index.ts", "export * from './helper'")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "support", source: "server-agents" }),
     ])
   })
 
   it("throws when a nested folder Agent also has an index definition", async () => {
     const root = await createTempRoot("vitehub-agent-nested-folder-index-duplicate-")
-    await mkdir(join(root, "server", "agents", "team", "review"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "team", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "team", "review", "agent.ts"), "export default defineAgent({ workspace: {}, driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "team", "review", "index.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFileAt(root, "server/agents/team/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
+    await writeFileAt(root, "server/agents/team/review/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
+    await writeFileAt(root, "server/agents/team/review/index.ts", "export default defineAgent({ driver: { model } })")
 
-    expect(() => discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toThrow("Duplicate agent name")
+    expect(() => discoverServerAgents(root)).toThrow("Duplicate agent name")
   })
 })
 
@@ -596,19 +605,14 @@ describe("agent chat capability discovery", () => {
       "export const legacy = defineAgent({ capabilities: [chat({ concurrency: 'queue', events: ['directMessage'] })] })",
     ].join("\n"), "utf8")
 
-    expect(discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server")],
-    })).toEqual([
+    expect(discoverServerAgents(root)).toEqual([
       expect.objectContaining({ name: "docs", source: "server-agent-workspace", workspace: "docs" }),
       expect.objectContaining({ name: "support", source: "server-agents" }),
     ])
   })
 
   it("serves Agent Invocation Stream events from the Vite endpoint", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-")
 
     let abortSignal: AbortSignal | undefined
     const agent = defineAgent({
@@ -618,76 +622,42 @@ describe("agent chat capability discovery", () => {
           return "hello from stream"
         } },
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-    await configurePluginServer(plugin, server)
-
-    const response = await invokeMiddleware(handlers, {
-      messages: [{
-        id: "user-1",
-        parts: [{ text: "hello", type: "text" }],
-        role: "user",
-      }],
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
+    const response = await invokeDevLoop(handlers, root, {
+      messages: userMessages("hello"),
     })
-    const events = response.body
-      .trim()
-      .split("\n")
-      .map(line => JSON.parse(line))
+    const events = streamEvents(response)
 
-    expect(events).toEqual([
-      expect.objectContaining({ agent: "support", trigger: "chat.message", type: "start" }),
-      { text: "hello from stream", type: "text-delta" },
-      { type: "finish" },
-      { type: "done" },
-    ])
+    expect(events).toEqual(textRunEvents("support", "chat.message", "hello from stream"))
     expect(abortSignal).toBeInstanceOf(AbortSignal)
   }, 15_000)
 
   it("rejects inherited Agent Trigger names", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-trigger-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "plain.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-trigger-", "plain")
 
     const agentRuntime = await import("../src/index.ts")
     const { defineAgent } = agentRuntime
     const resolveTriggerInvocation = vi.spyOn(agentRuntime, "resolveAgentTriggerInvocation")
     const agent = defineAgent({ driver: { run: () => "unused" } })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-    await configurePluginServer(plugin, server)
+    onTestFinished(() => { resolveTriggerInvocation.mockRestore() })
+    const response = await invokeDevLoop(handlers, root, {
+      trigger: "toString",
+      messages: [{ id: "user-1", parts: [{ text: "hello", type: "text" }], role: "user" }],
+    })
+    const events = streamEvents(response)
 
-    try {
-      const response = await invokeMiddleware(handlers, {
-        trigger: "toString",
-        messages: [{ id: "user-1", parts: [{ text: "hello", type: "text" }], role: "user" }],
-      }, agentInvocationStreamRoute, {
-        "content-type": "application/json",
-        [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-        ...await devLoopTokenHeaders(root),
-      })
-      const events = response.body.trim().split("\n").map(line => JSON.parse(line))
-
-      expect(events).toEqual([
-        { code: "INTERNAL", error: "Agent Invocation Stream failed.", type: "error" },
-        { type: "done" },
-      ])
-      expect(resolveTriggerInvocation).not.toHaveBeenCalled()
-    }
-    finally {
-      resolveTriggerInvocation.mockRestore()
-    }
+    expect(events).toEqual([
+      { code: "INTERNAL", error: "Agent Invocation Stream failed.", type: "error" },
+      { type: "done" },
+    ])
+    expect(resolveTriggerInvocation).not.toHaveBeenCalled()
   })
 
   it("passes prior chat history to second-turn Agent Dev Loop invocations", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-history-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-history-")
 
     const agent = defineAgent({
       capabilities: [chat({ triggerHistory: { maxMessages: 3, source: "thread" } })],
@@ -695,12 +665,9 @@ describe("agent chat capability discovery", () => {
         run: ({ messages }) => messages.map(message => `${message.role}:${getMessageText(message)}`).join(" | "),
       },
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-    await configurePluginServer(plugin, server)
-
-    const response = await invokeMiddleware(handlers, {
+    const response = await invokeDevLoop(handlers, root, {
       messages: [
         {
           id: "user-1",
@@ -718,28 +685,14 @@ describe("agent chat capability discovery", () => {
           role: "user",
         },
       ],
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
     })
-    const events = response.body
-      .trim()
-      .split("\n")
-      .map(line => JSON.parse(line))
+    const events = streamEvents(response)
 
-    expect(events).toEqual([
-      expect.objectContaining({ agent: "support", trigger: "chat.message", type: "start" }),
-      { text: "user:remember blue | assistant:blue is remembered | user:what did I ask you to remember?", type: "text-delta" },
-      { type: "finish" },
-      { type: "done" },
-    ])
+    expect(events).toEqual(textRunEvents("support", "chat.message", "user:remember blue | assistant:blue is remembered | user:what did I ask you to remember?"))
   }, 10_000)
 
   it("runs invocation-resolved Capability CLI commands through the Vite endpoint", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-cli-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-cli-", "chat")
 
     const agent = defineAgent({
       capabilities: [
@@ -766,22 +719,9 @@ describe("agent chat capability discovery", () => {
       ],
       driver: { run: () => "chat fallback" },
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-    await configurePluginServer(plugin, server)
-
-    const response = await invokeMiddleware(handlers, {
-      agent: "chat",
-      cli: {
-        argv: ["items", "list", "--json"],
-        name: "inventory",
-      },
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
-    })
+    const response = await invokeCliDevLoop(handlers, root, "inventory", ["items", "list", "--json"])
 
     expect(response.statusCode).toBe(200)
     expect(JSON.parse(response.body)).toMatchObject({
@@ -798,9 +738,7 @@ describe("agent chat capability discovery", () => {
   })
 
   it("propagates client aborts to Capability CLI runs", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-cli-abort-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-cli-abort-", "chat")
 
     let closeResponse: (() => void) | undefined
     let commandSignal: AbortSignal | undefined
@@ -830,10 +768,7 @@ describe("agent chat capability discovery", () => {
       ],
       driver: { run: () => "chat fallback" },
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
-
-    await configurePluginServer(plugin, server)
+    const { handlers } = await startDevLoop(root, { default: agent })
 
     const response = await invokeMiddleware(handlers, {
       agent: "chat",
@@ -858,70 +793,49 @@ describe("agent chat capability discovery", () => {
   })
 
   it("preserves model driver context for Capability CLI dev runs", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-model-cli-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-model-cli-", "chat")
     const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ customers: ["acme"] }), {
       headers: { "content-type": "application/json" },
       status: 200,
     }))
 
-    try {
-      const agent = defineAgent({
-        capabilities: [
-          openapi({
-            cli: { name: "portal" },
-            operations: ["listCustomers"],
-            spec: {
-              paths: {
-                "/customers": {
-                  get: {
-                    operationId: "listCustomers",
-                    summary: "List customers.",
-                  },
+    onTestFinished(() => { request.mockRestore() })
+    const agent = defineAgent({
+      capabilities: [
+        openapi({
+          cli: { name: "portal" },
+          operations: ["listCustomers"],
+          spec: {
+            paths: {
+              "/customers": {
+                get: {
+                  operationId: "listCustomers",
+                  summary: "List customers.",
                 },
               },
-              servers: [{ url: "https://portal.example.com/runtime" }],
             },
-          }),
-        ],
-        driver: { model: {} as never },
-      })
-      const { handlers, server } = createFakeServer(root, { default: agent })
-      const plugin = hubAgent()
+            servers: [{ url: "https://portal.example.com/runtime" }],
+          },
+        }),
+      ],
+      driver: { model: {} as never },
+    })
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-      await configurePluginServer(plugin, server)
+    const response = await invokeCliDevLoop(handlers, root, "portal", ["list-customers", "--json"])
 
-      const response = await invokeMiddleware(handlers, {
-        agent: "chat",
-        cli: {
-          argv: ["list-customers", "--json"],
-          name: "portal",
-        },
-      }, agentInvocationStreamRoute, {
-        "content-type": "application/json",
-        [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-        ...await devLoopTokenHeaders(root),
-      })
-
-      expect(response.statusCode).toBe(200)
-      expect(JSON.parse(response.body)).toMatchObject({
-        cli: "portal",
-        command: "portal list-customers --json",
-        exitCode: 0,
-        json: { customers: ["acme"] },
-      })
-      expect(request.mock.calls[0]?.[0]).toBe("https://portal.example.com/runtime/customers")
-    }
-    finally {
-      request.mockRestore()
-    }
+    expect(response.statusCode).toBe(200)
+    expect(JSON.parse(response.body)).toMatchObject({
+      cli: "portal",
+      command: "portal list-customers --json",
+      exitCode: 0,
+      json: { customers: ["acme"] },
+    })
+    expect(request.mock.calls[0]?.[0]).toBe("https://portal.example.com/runtime/customers")
   })
 
   it("previews Channel Delivery Effects for Capability CLI dev runs", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-cli-effects-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-cli-effects-", "chat")
 
     const reactionEffect = vi.fn()
     const agent = defineAgent({
@@ -950,22 +864,10 @@ describe("agent chat capability discovery", () => {
       },
       driver: { run: () => "chat fallback" },
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-    await configurePluginServer(plugin, server)
-
-    const response = await invokeMiddleware(handlers, {
-      agent: "chat",
-      cli: {
-        argv: ["list", "--json"],
-        name: "inventory",
-      },
+    const response = await invokeCliDevLoop(handlers, root, "inventory", ["list", "--json"], {
       run: { channelId: "github", origin: "dev", runId: "dev-run" },
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
     })
 
     expect(response.statusCode).toBe(200)
@@ -981,9 +883,7 @@ describe("agent chat capability discovery", () => {
   })
 
   it("passes invoker profile selection into Capability CLI dev runs", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-cli-invoker-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-cli-invoker-", "chat")
 
     const agent = defineAgent({
       capabilities: [
@@ -1008,23 +908,9 @@ describe("agent chat capability discovery", () => {
       },
       driver: { run: () => "chat fallback" },
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-    await configurePluginServer(plugin, server)
-
-    const response = await invokeMiddleware(handlers, {
-      agent: "chat",
-      cli: {
-        argv: ["whoami", "--json"],
-        name: "inventory",
-      },
-      invokerProfileId: "support-technical",
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
-    })
+    const response = await invokeCliDevLoop(handlers, root, "inventory", ["whoami", "--json"], { invokerProfileId: "support-technical" })
 
     expect(response.statusCode).toBe(200)
     expect(JSON.parse(response.body)).toMatchObject({
@@ -1033,9 +919,7 @@ describe("agent chat capability discovery", () => {
   })
 
   it("bypasses output renderers for Capability CLI endpoint envelopes", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-cli-renderer-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-cli-renderer-", "chat")
 
     const renderOutput = vi.fn(() => ({ wrapped: true }))
     const agent = defineAgent({
@@ -1058,22 +942,9 @@ describe("agent chat capability discovery", () => {
       ],
       driver: { run: () => "chat fallback" },
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-    await configurePluginServer(plugin, server)
-
-    const response = await invokeMiddleware(handlers, {
-      agent: "chat",
-      cli: {
-        argv: ["list", "--json"],
-        name: "inventory",
-      },
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
-    })
+    const response = await invokeCliDevLoop(handlers, root, "inventory", ["list", "--json"])
 
     expect(response.statusCode).toBe(200)
     expect(JSON.parse(response.body)).toMatchObject({
@@ -1088,9 +959,7 @@ describe("agent chat capability discovery", () => {
   })
 
   it("bypasses tool transforms for Capability CLI endpoint dispatch", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-cli-transform-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-cli-transform-", "chat")
 
     const agent = defineAgent({
       capabilities: [
@@ -1112,22 +981,9 @@ describe("agent chat capability discovery", () => {
       ],
       driver: { run: () => "chat fallback" },
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-    await configurePluginServer(plugin, server)
-
-    const response = await invokeMiddleware(handlers, {
-      agent: "chat",
-      cli: {
-        argv: ["list", "--json"],
-        name: "inventory",
-      },
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
-    })
+    const response = await invokeCliDevLoop(handlers, root, "inventory", ["list", "--json"])
 
     expect(response.statusCode).toBe(200)
     expect(JSON.parse(response.body)).toMatchObject({
@@ -1139,9 +995,7 @@ describe("agent chat capability discovery", () => {
   })
 
   it("preserves handled Responses from Capability CLI invocations", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-cli-response-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-cli-response-", "chat")
 
     const agent = defineAgent({
       capabilities: [
@@ -1162,31 +1016,16 @@ describe("agent chat capability discovery", () => {
       ],
       driver: { run: () => "chat fallback" },
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-    await configurePluginServer(plugin, server)
-
-    const response = await invokeMiddleware(handlers, {
-      agent: "chat",
-      cli: {
-        argv: ["list"],
-        name: "inventory",
-      },
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
-    })
+    const response = await invokeCliDevLoop(handlers, root, "inventory", ["list"])
 
     expect(response.statusCode).toBe(409)
     expect(JSON.parse(response.body)).toEqual({ reason: "blocked" })
   })
 
   it("enforces Capability CLI invocation timeouts", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-cli-timeout-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-cli-timeout-", "chat")
 
     const agent = defineAgent({
       capabilities: [
@@ -1204,32 +1043,16 @@ describe("agent chat capability discovery", () => {
       ],
       driver: { run: () => "chat fallback" },
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-    await configurePluginServer(plugin, server)
-
-    const response = await invokeMiddleware(handlers, {
-      agent: "chat",
-      cli: {
-        argv: ["slow"],
-        name: "inventory",
-      },
-      timeout: 1,
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
-    })
+    const response = await invokeCliDevLoop(handlers, root, "inventory", ["slow"], { timeout: 1 })
 
     expect(response.statusCode).toBe(504)
     expect(response.body).toBe("Agent Invocation Stream timed out after 1ms.")
   })
 
   it("keeps a nested TimeoutError from a Capability CLI command as its own failure", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-cli-nested-timeout-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "chat.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-cli-nested-timeout-", "chat")
 
     const agent = defineAgent({
       capabilities: [
@@ -1249,32 +1072,16 @@ describe("agent chat capability discovery", () => {
       ],
       driver: { run: () => "chat fallback" },
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-    await configurePluginServer(plugin, server)
-
-    const response = await invokeMiddleware(handlers, {
-      agent: "chat",
-      cli: {
-        argv: ["nested"],
-        name: "inventory",
-      },
-      timeout: 60_000,
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
-    })
+    const response = await invokeCliDevLoop(handlers, root, "inventory", ["nested"], { timeout: 60_000 })
 
     expect(response.statusCode).not.toBe(504)
     expect(response.body).not.toContain("Agent Invocation Stream timed out")
   })
 
   it("normalizes Agent Invocation Stream usage before serializing endpoint events", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-usage-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-usage-")
 
     const usage = { inputTokens: 2, outputTokens: 3, totalTokens: 5 }
     const agent = defineAgent({
@@ -1285,26 +1092,12 @@ describe("agent chat capability discovery", () => {
         }
       },
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-    await configurePluginServer(plugin, server)
-
-    const response = await invokeMiddleware(handlers, {
-      messages: [{
-        id: "user-1",
-        parts: [{ text: "hello", type: "text" }],
-        role: "user",
-      }],
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
+    const response = await invokeDevLoop(handlers, root, {
+      messages: userMessages("hello"),
     })
-    const events = response.body
-      .trim()
-      .split("\n")
-      .map(line => JSON.parse(line))
+    const events = streamEvents(response)
 
     expect(events).toEqual([
       expect.objectContaining({ agent: "support", type: "start" }),
@@ -1316,9 +1109,7 @@ describe("agent chat capability discovery", () => {
   })
 
   it("passes Agent Dev Loop payload into message-shaped channel invocations", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-payload-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-payload-")
 
     const headers = {
       "content-type": "application/json",
@@ -1330,10 +1121,7 @@ describe("agent chat capability discovery", () => {
       },
       driver: { run: ({ context, invoker, messages }) => `payload ${context.get("chat")?.meta?.audience} ${invoker.id} ${getMessageText(messages[0]!)}` },
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
-
-    await configurePluginServer(plugin, server)
+    const { handlers } = await startDevLoop(root, { default: agent })
 
     const discovery = await invokeMiddleware(handlers, {}, agentInvocationStreamRoute, {
       [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
@@ -1352,29 +1140,15 @@ describe("agent chat capability discovery", () => {
         meta: { audience: "technical" },
         user: { id: "github:onmax" },
       },
-      messages: [{
-        id: "user-1",
-        parts: [{ text: "/summary", type: "text" }],
-        role: "user",
-      }],
+      messages: userMessages("/summary"),
     }, agentInvocationStreamRoute, { ...headers, ...await devLoopTokenHeaders(root) })
-    const events = response.body
-      .trim()
-      .split("\n")
-      .map(line => JSON.parse(line))
+    const events = streamEvents(response)
 
-    expect(events).toEqual([
-      expect.objectContaining({ agent: "support", trigger: "chat.message", type: "start" }),
-      { text: "payload technical dev:github:onmax /summary", type: "text-delta" },
-      { type: "finish" },
-      { type: "done" },
-    ])
+    expect(events).toEqual(textRunEvents("support", "chat.message", "payload technical dev:github:onmax /summary"))
   })
 
   it("does not require Telegram webhook secrets for Agent Dev Loop chat invocations", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-telegram-dev-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "nuxt.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-telegram-dev-", "nuxt")
 
     const agent = defineAgent({
       channels: {
@@ -1385,40 +1159,19 @@ describe("agent chat capability discovery", () => {
       },
       driver: { run: ({ messages }) => `nuxt ${getMessageText(messages[0]!)}` },
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-    await configurePluginServer(plugin, server)
-
-    const response = await invokeMiddleware(handlers, {
+    const response = await invokeDevLoop(handlers, root, {
       agent: "nuxt",
-      messages: [{
-        id: "user-1",
-        parts: [{ text: "difference between useFetch and lazy use fetch?", type: "text" }],
-        role: "user",
-      }],
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
+      messages: userMessages("difference between useFetch and lazy use fetch?"),
     })
-    const events = response.body
-      .trim()
-      .split("\n")
-      .map(line => JSON.parse(line))
+    const events = streamEvents(response)
 
-    expect(events).toEqual([
-      expect.objectContaining({ agent: "nuxt", trigger: "chat.message", type: "start" }),
-      { text: "nuxt difference between useFetch and lazy use fetch?", type: "text-delta" },
-      { type: "finish" },
-      { type: "done" },
-    ])
+    expect(events).toEqual(textRunEvents("nuxt", "chat.message", "nuxt difference between useFetch and lazy use fetch?"))
   })
 
   it("passes Agent Dev Loop payload and prompt into explicit channel trigger invocations", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-channel-payload-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "review.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-channel-payload-", "review")
 
     const triggerInputs: unknown[] = []
     const agent = defineAgent({
@@ -1444,48 +1197,27 @@ describe("agent chat capability discovery", () => {
       },
       driver: { run: ({ context, input }) => `context ${context.get("review.context")?.number} ${input.prompt}` },
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-    await configurePluginServer(plugin, server)
-
-    const response = await invokeMiddleware(handlers, {
+    const response = await invokeDevLoop(handlers, root, {
       agent: "review",
       payload: {
         "review.context": { number: 42 },
       },
-      messages: [{
-        id: "user-1",
-        parts: [{ text: "/review", type: "text" }],
-        role: "user",
-      }],
+      messages: userMessages("/review"),
       trigger: "github.webhook",
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
     })
-    const events = response.body
-      .trim()
-      .split("\n")
-      .map(line => JSON.parse(line))
+    const events = streamEvents(response)
 
     expect(triggerInputs).toEqual([expect.objectContaining({
       "review.context": { number: 42 },
       prompt: "/review",
     })])
-    expect(events).toEqual([
-      expect.objectContaining({ agent: "review", trigger: "github.webhook", type: "start" }),
-      { text: "context 42 /review", type: "text-delta" },
-      { type: "finish" },
-      { type: "done" },
-    ])
+    expect(events).toEqual(textRunEvents("review", "github.webhook", "context 42 /review"))
   })
 
   it("treats inherited Standard Schema markers as plain Dev Loop trigger inputs", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-inherited-schema-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "review.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-inherited-schema-", "review")
 
     const triggerInputs: unknown[] = []
     const inheritedInput = Object.create({ "~standard": { vendor: "forged" } })
@@ -1506,20 +1238,13 @@ describe("agent chat capability discovery", () => {
       },
       driver: { run: ({ input }) => input.prompt },
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-    await configurePluginServer(plugin, server)
-
-    const response = await invokeMiddleware(handlers, {
+    const response = await invokeDevLoop(handlers, root, {
       agent: "review",
       payload: { value: "raw" },
       text: "review this",
       trigger: "review.requested",
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
     })
 
     expect(triggerInputs).toHaveLength(1)
@@ -1529,9 +1254,7 @@ describe("agent chat capability discovery", () => {
   })
 
   it("recognizes Standard Schema class getters in Dev Loop triggers", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-class-schema-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "review.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-class-schema-", "review")
 
     class ClassSchema {
       get ["~standard"]() {
@@ -1566,14 +1289,10 @@ describe("agent chat capability discovery", () => {
     const plugin = hubAgent()
     await configurePluginServer(plugin, server)
 
-    const response = await invokeMiddleware(handlers, {
+    const response = await invokeDevLoop(handlers, root, {
       agent: "review",
       payload: { prompt: "  review this  " },
       trigger: "review.requested",
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
     })
 
     expect(triggerInputs).toEqual([{ prompt: "review this" }])
@@ -1581,9 +1300,7 @@ describe("agent chat capability discovery", () => {
   })
 
   it("validates strict typed Dev Loop payloads without runtime metadata", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-typed-payload-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "review.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-typed-payload-", "review")
 
     const v = await import("valibot")
     const invoke = vi.fn((_context: unknown, input: { text: string, prompt: string }) => ({ input: { prompt: `${input.prompt}: ${input.text}` } }))
@@ -1617,19 +1334,15 @@ describe("agent chat capability discovery", () => {
     await configurePluginServer(plugin, server)
 
     for (const payload of [{ text: "  review this  " }, { text: "review this", unexpected: true }]) {
-      const response = await invokeMiddleware(handlers, {
+      const response = await invokeDevLoop(handlers, root, {
         agent: "review",
         payload,
         text: "Please review",
         invokerProfileId: "technical",
         meta: { source: "dev-loop" },
         trigger: "review.requested",
-      }, agentInvocationStreamRoute, {
-        "content-type": "application/json",
-        [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-        ...await devLoopTokenHeaders(root),
       })
-      const events = response.body.trim().split("\n").map(line => JSON.parse(line))
+      const events = streamEvents(response)
       if ("unexpected" in payload) {
         expect(events).toContainEqual(expect.objectContaining({ type: "error" }))
       } else {
@@ -1641,9 +1354,7 @@ describe("agent chat capability discovery", () => {
   })
 
   it("derives built-in GitHub webhook dev input from webhook payload", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-github-payload-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "review.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-github-payload-", "review")
 
     const agent = defineAgent({
       channels: {
@@ -1655,12 +1366,9 @@ describe("agent chat capability discovery", () => {
           return `context ${github?.repository}#${pullRequest?.pullRequest.number} ${github?.command} ${input.prompt}`
         } },
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-    await configurePluginServer(plugin, server)
-
-    const response = await invokeMiddleware(handlers, {
+    const response = await invokeDevLoop(handlers, root, {
       agent: "review",
       payload: {
         github: { event: "issue_comment" },
@@ -1682,28 +1390,15 @@ describe("agent chat capability discovery", () => {
         },
       },
       trigger: "github.webhook",
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
     })
-    const events = response.body
-      .trim()
-      .split("\n")
-      .map(line => JSON.parse(line))
+    const events = streamEvents(response)
 
-    expect(events).toEqual([
-      expect.objectContaining({ agent: "review", trigger: "github.webhook", type: "start" }),
-      { text: expect.stringContaining("context quiverdk/portal#709 /review Work on PR #709 in quiverdk/portal."), type: "text-delta" },
-      { type: "finish" },
-      { type: "done" },
-    ])
+    expect(events).toEqual(textRunEvents("review", "github.webhook", expect.stringContaining("context quiverdk/portal#709 /review Work on PR #709 in quiverdk/portal.")))
   })
 
   it("accepts declared workspace agent names as dev loop aliases", async () => {
     const root = await createTempRoot("vitehub-agent-invocation-stream-alias-")
-    await mkdir(join(root, "server", "agents", "review"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "review", "agent.ts"), "export default {}", "utf8")
+    await writeFileAt(root, "server/agents/review/agent.ts", "export default {}")
 
     const headers = {
       "content-type": "application/json",
@@ -1714,10 +1409,7 @@ describe("agent chat capability discovery", () => {
       driver: { run: () => "ok" },
       workspace: {},
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
-
-    await configurePluginServer(plugin, server)
+    const { handlers } = await startDevLoop(root, { default: agent })
 
     const discovery = await invokeMiddleware(handlers, {}, agentInvocationStreamRoute, {
       [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
@@ -1733,16 +1425,9 @@ describe("agent chat capability discovery", () => {
     for (const name of ["summary", "review"]) {
       const response = await invokeMiddleware(handlers, {
         agent: name,
-        messages: [{
-          id: "user-1",
-          parts: [{ text: "hello", type: "text" }],
-          role: "user",
-        }],
+        messages: userMessages("hello"),
       }, agentInvocationStreamRoute, { ...headers, ...await devLoopTokenHeaders(root) })
-      const events = response.body
-        .trim()
-        .split("\n")
-        .map(line => JSON.parse(line))
+      const events = streamEvents(response)
 
       expect(events).toEqual([
         expect.objectContaining({ agent: "review", type: "start" }),
@@ -1757,9 +1442,8 @@ describe("agent chat capability discovery", () => {
 
   it("prefers exact dev loop agent names over aliases", async () => {
     const root = await createTempRoot("vitehub-agent-invocation-stream-exact-name-")
-    await mkdir(join(root, "server", "agents", "review"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "review", "agent.ts"), "export default {}", "utf8")
-    await writeFile(join(root, "server", "agents", "summary.ts"), "export default {}", "utf8")
+    await writeFileAt(root, "server/agents/review/agent.ts", "export default {}")
+    await writeFileAt(root, "server/agents/summary.ts", "export default {}")
 
     const headers = {
       "content-type": "application/json",
@@ -1783,16 +1467,9 @@ describe("agent chat capability discovery", () => {
 
     const response = await invokeMiddleware(handlers, {
       agent: "summary",
-      messages: [{
-        id: "user-1",
-        parts: [{ text: "hello", type: "text" }],
-        role: "user",
-      }],
+      messages: userMessages("hello"),
     }, agentInvocationStreamRoute, { ...headers, ...await devLoopTokenHeaders(root) })
-    const events = response.body
-      .trim()
-      .split("\n")
-      .map(line => JSON.parse(line))
+    const events = streamEvents(response)
 
     expect(events).toEqual([
       expect.objectContaining({ agent: "summary", type: "start" }),
@@ -1803,9 +1480,7 @@ describe("agent chat capability discovery", () => {
   })
 
   it("previews trigger Channel Delivery Effects for Agent Dev Loop channel invocations", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-effects-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "review.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-effects-", "review")
 
     const reactionEffect = vi.fn()
     const replyEffect = vi.fn()
@@ -1851,25 +1526,15 @@ describe("agent chat capability discovery", () => {
     reactionEffect.mockClear()
     replyEffect.mockClear()
 
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-    await configurePluginServer(plugin, server)
-
-    const response = await invokeMiddleware(handlers, {
+    const response = await invokeDevLoop(handlers, root, {
       agent: "review",
       payload: { prompt: "review" },
       timeout: 1234,
       trigger: "github.webhook",
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
     })
-    const events = response.body
-      .trim()
-      .split("\n")
-      .map(line => JSON.parse(line))
+    const events = streamEvents(response)
 
     expect(events).toEqual(expect.arrayContaining([
       expect.objectContaining({ agent: "review", trigger: "github.webhook", type: "start" }),
@@ -1887,9 +1552,7 @@ describe("agent chat capability discovery", () => {
   })
 
   it("serves plain Agent Definitions from the Agent Invocation Stream endpoint", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-plain-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "ping.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-plain-", "ping")
 
     let abortSignal: AbortSignal | undefined
     const agent = defineAgent({
@@ -1898,26 +1561,12 @@ describe("agent chat capability discovery", () => {
           return { text: `plain ${input.messages?.[0] ? getMessageText(input.messages[0]) : ""}` }
         } },
     })
-    const { handlers, server } = createFakeServer(root, { default: agent })
-    const plugin = hubAgent()
+    const { handlers } = await startDevLoop(root, { default: agent })
 
-    await configurePluginServer(plugin, server)
-
-    const response = await invokeMiddleware(handlers, {
-      messages: [{
-        id: "user-1",
-        parts: [{ text: "ping", type: "text" }],
-        role: "user",
-      }],
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
+    const response = await invokeDevLoop(handlers, root, {
+      messages: userMessages("ping"),
     })
-    const events = response.body
-      .trim()
-      .split("\n")
-      .map(line => JSON.parse(line))
+    const events = streamEvents(response)
 
     expect(events).toEqual([
       expect.objectContaining({ agent: "ping", type: "start" }),
@@ -1930,9 +1579,7 @@ describe("agent chat capability discovery", () => {
   })
 
   it("blocks browser-safe POSTs to the Agent Invocation Stream endpoint", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-guard-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-guard-")
 
     const { handlers, server } = createFakeServer(root, {
       default: defineAgent({
@@ -1945,20 +1592,14 @@ describe("agent chat capability discovery", () => {
     await configurePluginServer(plugin, server)
 
     const response = await invokeMiddleware(handlers, {
-      messages: [{
-        id: "user-1",
-        parts: [{ text: "hello", type: "text" }],
-        role: "user",
-      }],
+      messages: userMessages("hello"),
     }, agentInvocationStreamRoute)
 
     expect(response.statusCode).toBe(403)
   })
 
   it("blocks Agent Invocation Stream discovery before loading agents", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-get-guard-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-get-guard-")
 
     const { handlers, server } = createFakeServer(root, {
       default: defineAgent({
@@ -1977,9 +1618,7 @@ describe("agent chat capability discovery", () => {
   })
 
   it("serves Agent inspection through the guarded Agent Dev Loop endpoint", async () => {
-    const root = await createTempRoot("vitehub-agent-inspection-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-inspection-")
 
     const { handlers, server } = createFakeServer(root, {
       default: defineAgent({
@@ -2014,51 +1653,44 @@ describe("agent chat capability discovery", () => {
 
   it("initializes standalone Agent cancellation credentials before discovery", async () => {
     const root = await createTempRoot("vitehub-agent-cancel-discovery-")
-    try {
-      const serverId = workspaceDevTokenServerId(3000)
-      expect(await readWorkspaceDevToken(root, { serverId })).toBeUndefined()
-      const { handlers, server } = createFakeServer(root, {})
-      const dispatchFetch = vi.fn(async (_request: Request) => Response.json({ outcome: "not-found" }))
+    const serverId = workspaceDevTokenServerId(3000)
+    expect(await readWorkspaceDevToken(root, { serverId })).toBeUndefined()
+    const { handlers, server } = createFakeServer(root, {})
+    const dispatchFetch = vi.fn(async (_request: Request) => Response.json({ outcome: "not-found" }))
 
-      const plugin = hubAgent()
-      if (typeof plugin.configResolved === "function") {
-        await plugin.configResolved.call({} as never, { command: "serve", root, server: { port: 3000 } } as never)
-      }
-      await configurePluginServer(plugin, { ...server, environments: { nitro: { dispatchFetch } } })
-      const discovery = await invokeMiddleware(handlers, {}, agentInvocationsDevRoute, {
-        [agentInvocationsDevHeader]: "1",
-      }, "GET")
-      expect(discovery.statusCode).toBe(200)
-      expect(JSON.parse(discovery.body)).toEqual({ root, runtime: "nitro", workspaceDevTokenServerId: serverId })
-
-      const token = await readWorkspaceDevToken(root, { serverId })
-      if (!token) throw new Error("Discovery must publish a readable private token")
-      const body = { id: "ainv_missing", operation: "cancel" }
-      const headers = { "content-type": "application/json", [agentInvocationsDevHeader]: "1", [agentInvocationsDevTokenServerHeader]: serverId }
-      expect((await invokeMiddleware(handlers, body, agentInvocationsDevRoute, headers)).statusCode).toBe(403)
-      expect(dispatchFetch).not.toHaveBeenCalled()
-
-      const response = await invokeMiddleware(handlers, body, agentInvocationsDevRoute, {
-        ...headers,
-        [workspaceDevTokenHeader]: token,
-      })
-      expect(response.statusCode).toBe(200)
-      expect(JSON.parse(response.body)).toEqual({ outcome: "not-found" })
-      const request = dispatchFetch.mock.calls[0]![0]
-      expect(new URL(request.url).pathname).toBe(agentInvocationsDevRuntimeRoute)
-      expect(request.headers.get(workspaceDevTokenHeader)).toBe(token)
-      expect(request.headers.get(agentInvocationsDevTokenServerHeader)).toBe(serverId)
-      expect(await request.json()).toEqual(body)
+    const plugin = hubAgent()
+    if (typeof plugin.configResolved === "function") {
+      await plugin.configResolved.call({} as never, { command: "serve", root, server: { port: 3000 } } as never)
     }
-    finally {
-      await rm(root, { recursive: true, force: true })
-    }
+    await configurePluginServer(plugin, { ...server, environments: { nitro: { dispatchFetch } } })
+    const discovery = await invokeMiddleware(handlers, {}, agentInvocationsDevRoute, {
+      [agentInvocationsDevHeader]: "1",
+    }, "GET")
+    expect(discovery.statusCode).toBe(200)
+    expect(JSON.parse(discovery.body)).toEqual({ root, runtime: "nitro", workspaceDevTokenServerId: serverId })
+
+    const token = await readWorkspaceDevToken(root, { serverId })
+    if (!token) throw new Error("Discovery must publish a readable private token")
+    const body = { id: "ainv_missing", operation: "cancel" }
+    const headers = { "content-type": "application/json", [agentInvocationsDevHeader]: "1", [agentInvocationsDevTokenServerHeader]: serverId }
+    expect((await invokeMiddleware(handlers, body, agentInvocationsDevRoute, headers)).statusCode).toBe(403)
+    expect(dispatchFetch).not.toHaveBeenCalled()
+
+    const response = await invokeMiddleware(handlers, body, agentInvocationsDevRoute, {
+      ...headers,
+      [workspaceDevTokenHeader]: token,
+    })
+    expect(response.statusCode).toBe(200)
+    expect(JSON.parse(response.body)).toEqual({ outcome: "not-found" })
+    const request = dispatchFetch.mock.calls[0]![0]
+    expect(new URL(request.url).pathname).toBe(agentInvocationsDevRuntimeRoute)
+    expect(request.headers.get(workspaceDevTokenHeader)).toBe(token)
+    expect(request.headers.get(agentInvocationsDevTokenServerHeader)).toBe(serverId)
+    expect(await request.json()).toEqual(body)
   })
 
   it("provides generated runtime Capabilities to Agent Dev Loop invocations", async () => {
-    const root = await createTempRoot("vitehub-agent-dev-runtime-capabilities-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "calories.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-dev-runtime-capabilities-", "calories")
     await installStubPackages(root, ["@vite-hub/database/runtime/registry"])
 
     const initialAgentDb = { query: vi.fn() }
@@ -2091,16 +1723,8 @@ describe("agent chat capability discovery", () => {
     }
     await configurePluginServer(plugin, server)
 
-    const response = await invokeMiddleware(handlers, {
-      messages: [{
-        id: "user-1",
-        parts: [{ text: "hello", type: "text" }],
-        role: "user",
-      }],
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
+    const response = await invokeDevLoop(handlers, root, {
+      messages: userMessages("hello"),
     })
 
     expect(response.body.trim().split("\n").map(line => JSON.parse(line))).toEqual([
@@ -2116,20 +1740,14 @@ describe("agent chat capability discovery", () => {
 
     const refreshedAgentDb = { query: vi.fn() }
     agentDb = refreshedAgentDb
-    await invokeMiddleware(handlers, {
+    await invokeDevLoop(handlers, root, {
       messages: [{ id: "user-2", parts: [{ text: "again", type: "text" }], role: "user" }],
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
     })
     expect(runtimeDbs).toEqual([initialAgentDb, refreshedAgentDb])
   })
 
   it("consumes Response outputs from the Agent Invocation Stream endpoint", async () => {
-    const root = await createTempRoot("vitehub-agent-invocation-stream-response-")
-    await mkdir(join(root, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
+    const root = await serverAgentRoot("vitehub-agent-invocation-stream-response-")
 
     const finish = vi.fn()
     const { handlers, server } = createFakeServer(root, {
@@ -2143,28 +1761,12 @@ describe("agent chat capability discovery", () => {
 
     await configurePluginServer(plugin, server)
 
-    const response = await invokeMiddleware(handlers, {
-      messages: [{
-        id: "user-1",
-        parts: [{ text: "hello", type: "text" }],
-        role: "user",
-      }],
-    }, agentInvocationStreamRoute, {
-      "content-type": "application/json",
-      [agentInvocationStreamHeader]: agentInvocationStreamHeaderValue,
-      ...await devLoopTokenHeaders(root),
+    const response = await invokeDevLoop(handlers, root, {
+      messages: userMessages("hello"),
     })
-    const events = response.body
-      .trim()
-      .split("\n")
-      .map(line => JSON.parse(line))
+    const events = streamEvents(response)
 
-    expect(events).toEqual([
-      expect.objectContaining({ agent: "support", trigger: "chat.message", type: "start" }),
-      { text: "hello from response", type: "text-delta" },
-      { type: "finish" },
-      { type: "done" },
-    ])
+    expect(events).toEqual(textRunEvents("support", "chat.message", "hello from response"))
     expect(finish).toHaveBeenCalledTimes(1)
   })
 
@@ -2199,15 +1801,10 @@ it.each([
   ['export default defineAgent({ driver: { providerSettings: { workspace: {} } } })', false],
 ])("discovers Workspace ownership from the selected exported Agent: %s", async (source, workspace) => {
   const root = await createTempRoot("vitehub-agent-preset-discovery-")
-  try {
-    const folder = join(root, "server", "agents", "notes")
-    await mkdir(folder, { recursive: true })
-    await writeFile(join(folder, "agent.ts"), source)
-    const definitions = discoverAgentDefinitions({ mode: "server-agents", scanDirs: [join(root, "server")] })
-    expect(definitions).toHaveLength(1)
-    expect(definitions[0].workspace).toBe(workspace ? "notes" : undefined)
-  }
-  finally {
-    await rm(root, { force: true, recursive: true })
-  }
+  const folder = join(root, "server", "agents", "notes")
+  await mkdir(folder, { recursive: true })
+  await writeFile(join(folder, "agent.ts"), source)
+  const definitions = discoverAgentDefinitions({ mode: "server-agents", scanDirs: [join(root, "server")] })
+  expect(definitions).toHaveLength(1)
+  expect(definitions[0].workspace).toBe(workspace ? "notes" : undefined)
 })

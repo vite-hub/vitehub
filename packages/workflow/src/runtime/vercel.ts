@@ -14,13 +14,14 @@
  * Event delivery: `sendEvent()` waits up to `eventHookWaitMs` (10s) for the run's event hook because DevKit creates the
  * hook at the run's first suspension (step, sleep, or wait), which can occur after `start()` returns.
  */
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isRecord } from "@vite-hub/internal/object"
 
 import { vercelCapabilities } from "../capabilities.ts"
 import { createWorkflowError } from "../errors.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { vercelEventToken } from "../integrations/vercel.ts"
-import { startEachWorkflowRun, toWorkflowRunSummary, unsupportedDriverOperation } from "./driver.ts"
+import { toWorkflowRunSummary, unsupportedDriverOperation } from "./driver.ts"
 import { isWorkflowBoundaryError, runWorkflowProviderOperation } from "./provider-operation.ts"
 import { toWorkflowRunError } from "./run-error.ts"
 
@@ -430,6 +431,8 @@ const devKitListStatuses: Readonly<Record<NonNullable<WorkflowDriverListOptions[
   waiting: "running",
 }
 
+const vercelBatchConcurrency = 10
+
 async function listRuns(runtime: VercelWorkflowRuntime, workflowId: string, name: string, { cursor, limit, status }: WorkflowDriverListOptions): Promise<WorkflowRunList> {
   const devKitStatus = status === undefined ? undefined : devKitListStatuses[status]
   if (status !== undefined && devKitStatus === undefined) return { cursor: null, items: [] }
@@ -439,7 +442,7 @@ async function listRuns(runtime: VercelWorkflowRuntime, workflowId: string, name
     ...(devKitStatus === undefined ? {} : { status: devKitStatus }),
     workflowName: workflowId,
   }))
-  const runs = await Promise.all(page.data.map(async (record): Promise<WorkflowRun> => {
+  const runs = await mapWithLimit(page.data, vercelBatchConcurrency, async (record): Promise<WorkflowRun> => {
     if (!isRecord(record)) throw invalidVercelResult("run")
     const runId = normalizeRunId(record.runId)
     const attributes = isRecord(record.attributes) ? record.attributes : {}
@@ -458,7 +461,7 @@ async function listRuns(runtime: VercelWorkflowRuntime, workflowId: string, name
       startedAt: normalizeDate(record.startedAt ?? undefined, "start date"),
       status: runStatus,
     }
-  }))
+  })
   return {
     cursor: page.hasMore && page.cursor ? page.cursor : null,
     items: (status === undefined ? runs : runs.filter(run => run.status === status)).map(toWorkflowRunSummary),
@@ -467,27 +470,57 @@ async function listRuns(runtime: VercelWorkflowRuntime, workflowId: string, name
 
 /**
  * The driver of a Workflow that the Vercel build compiled into the DevKit entry `workflowId`. A delayed run sleeps
- * until `startAt` before `run` starts. `startBatch()` starts the runs one by one.
+ * until `startAt` before `run` starts. `startBatch()` runs distinct starts with bounded concurrency and serializes
+ * duplicate custom IDs in input order.
  */
 export function createVercelDriver(workflowId: string, onDispatch?: () => void): WorkflowRuntimeDriver {
+  async function startOne<TPayload>(runtime: VercelWorkflowRuntime, request: WorkflowDriverStartRequest<TPayload>): Promise<WorkflowRun<TPayload>> {
+    const { customId, name, payload, startAt } = request
+    const input: VercelRunInput = { ...(customId ? { id: request.id } : {}), payload, ...(startAt === undefined ? {} : { startAt }) }
+    onDispatch?.()
+    if (customId) {
+      const existing = await startCustomIdRun(runtime, workflowId, request, input)
+      // SAFETY: The run of this custom ID belongs to this Workflow, so it has its payload type.
+      if (existing) return existing as WorkflowRun<TPayload>
+      return { driver: "vercel", id: request.id, metadata: { workflow: name }, name, payload, status: "queued" }
+    }
+    const id = await runWorkflowProviderOperation("vercel", "start", async () => normalizeRunId((await runtime.start({ workflowId }, [input])).runId))
+    return { driver: "vercel", id, metadata: { workflow: name }, name, payload, status: "queued" }
+  }
+
   const driver: WorkflowRuntimeDriver = {
     driver: "vercel",
     capabilities: vercelCapabilities,
     async start<TPayload>(request: WorkflowDriverStartRequest<TPayload>): Promise<WorkflowRun<TPayload>> {
-      const { customId, name, payload, startAt } = request
-      const runtime = await getVercelWorkflowRuntime()
-      const input: VercelRunInput = { ...(customId ? { id: request.id } : {}), payload, ...(startAt === undefined ? {} : { startAt }) }
-      onDispatch?.()
-      if (customId) {
-        const existing = await startCustomIdRun(runtime, workflowId, request, input)
-        // SAFETY: The run of this custom ID belongs to this Workflow, so it has its payload type.
-        if (existing) return existing as WorkflowRun<TPayload>
-        return { driver: "vercel", id: request.id, metadata: { workflow: name }, name, payload, status: "queued" }
-      }
-      const id = await runWorkflowProviderOperation("vercel", "start", async () => normalizeRunId((await runtime.start({ workflowId }, [input])).runId))
-      return { driver: "vercel", id, metadata: { workflow: name }, name, payload, status: "queued" }
+      return await startOne(await getVercelWorkflowRuntime(), request)
     },
-    startBatch: async requests => await startEachWorkflowRun(driver, requests),
+    async startBatch<TPayload>(requests: Array<WorkflowDriverStartRequest<TPayload>>): Promise<Array<WorkflowRun<TPayload>>> {
+      if (!requests.length) return []
+      const runtime = await getVercelWorkflowRuntime()
+      const results: Array<WorkflowRun<TPayload>> = Array.from({ length: requests.length })
+      const lanes: Array<Array<{ index: number, request: WorkflowDriverStartRequest<TPayload> }>> = []
+      const customIdLanes = new Map<string, Array<{ index: number, request: WorkflowDriverStartRequest<TPayload> }>>()
+      for (let index = 0; index < requests.length; index++) {
+        const request = requests[index]!
+        if (!request.customId) {
+          lanes.push([{ index, request }])
+          continue
+        }
+        let lane = customIdLanes.get(request.id)
+        if (!lane) {
+          lane = []
+          customIdLanes.set(request.id, lane)
+          lanes.push(lane)
+        }
+        lane.push({ index, request })
+      }
+      await mapWithLimit(lanes, vercelBatchConcurrency, async (lane) => {
+        for (const { index, request } of lane) {
+          results[index] = await startOne(runtime, request)
+        }
+      })
+      return results
+    },
     get: async target => await inspectRun(await getVercelWorkflowRuntime(), workflowId, target),
     list: async ({ name }, options) => await listRuns(await getVercelWorkflowRuntime(), workflowId, name, options),
     sendEvent: async (target, event) => await sendEvent(await getVercelWorkflowRuntime(), workflowId, target, event),

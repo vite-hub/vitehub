@@ -68,7 +68,10 @@ async function install(page) {
   await page.route(url => url.origin === origin && url.pathname.startsWith("/api/"), async (route) => {
     const url = new URL(route.request().url())
     const name = /^\/api\/operations\/(.+)$/.exec(url.pathname)?.[1]
-    if (name) return route.fulfill(json({ ok: true, value: operations[decodeURIComponent(name)]?.() ?? {} }))
+    if (name) {
+      const operation = decodeURIComponent(name)
+      return route.fulfill(json({ changed: "no", durationMs: 0, ok: true, operation, output: operations[operation]?.() ?? {} }))
+    }
     if (url.pathname === "/api/account") return route.fulfill(json(account))
     if (url.pathname === "/api/sign-in-methods") return route.fulfill(json({ github: true }))
     if (url.pathname === "/api/auth/passkey/list-user-passkeys") return route.fulfill(json([{ id: "pk1", name: "ViteHub Console", createdAt: "2026-10-01T00:00:00Z" }, { id: "pk2", name: "ViteHub Console", createdAt: "2026-11-20T00:00:00Z" }]))
@@ -128,8 +131,8 @@ for (const screen of screens) {
       await page.clock.install({ time: now })
       await install(page)
       await page.goto(`${origin}${screen.path}`)
-      await page.getByText(screen.ready, { exact: false }).first().waitFor({ timeout: 20_000 }).catch(() => undefined)
-      if (screen.wait) await page.getByText(screen.wait, { exact: false }).first().waitFor({ timeout: 10_000 }).catch(() => undefined)
+      await page.getByText(screen.ready, { exact: false }).first().waitFor({ timeout: 20_000 })
+      if (screen.wait) await page.getByText(screen.wait, { exact: false }).first().waitFor({ timeout: 10_000 })
       await page.evaluate(() => document.fonts.ready)
       await page.waitForTimeout(800)
       await screen.act?.(page).catch(error => console.warn(`${screen.name}: ${error.message.split("\n")[0]}`))

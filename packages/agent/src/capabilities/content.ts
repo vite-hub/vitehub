@@ -1,3 +1,4 @@
+import { contentRequestRuntime } from "@vite-hub/internal/content-host"
 import { ViteHubError } from "@vite-hub/runtime"
 import * as v from "valibot"
 
@@ -333,7 +334,7 @@ function isContentPrimitive(value: unknown): value is ContentPrimitive {
 }
 
 function contentPrimitive(context: AgentCapabilityContext): ContentPrimitive {
-  const handle = requirePrimitive(context, "content")
+  const handle = contentRequestRuntime(Object(requirePrimitive(context, "content")))
   if (!isContentPrimitive(handle)) {
     throw agentDiagnostics.AGENT_R1011({ message: "[vitehub] The content primitive must be the Content runtime from defineContent() with collections." })
   }
@@ -555,6 +556,7 @@ function contentTools(
       return target && id !== undefined ? await can("write", target.name, id) : true
     }
     const entries = tool === "unschedule" ? (await findSchedule(value.schedule))?.expect ?? [] : Array.isArray(value.documents) ? value.documents : []
+    const checks: Promise<boolean>[] = []
     for (const entry of entries) {
       const document = isRuntimeRecord(entry) ? entry : {}
       const target = findCollection(document.collection)
@@ -563,9 +565,9 @@ function contentTools(
         continue
       }
       const id = documentId(target, document.id)
-      if (id !== undefined && !await can("publish", target.name, id)) return false
+      if (id !== undefined) checks.push(can("publish", target.name, id))
     }
-    return true
+    return (await Promise.all(checks)).every(Boolean)
   }
   const writePolicy = (tool: WriteTool): ContentCapabilityToolPolicy => async (policyContext) => {
     if (!await permitted(tool, policyContext.input)) return "deny"
@@ -874,7 +876,7 @@ function contentTools(
       execute: async (input) => {
         const expected = pinned(input?.documents)
         if (!Array.isArray(expected)) return expected
-        for (const document of expected) await authorize("publish", document.collection, document.id)
+        await Promise.all(expected.map(document => authorize("publish", document.collection, document.id)))
         try {
           const result = await runtime.publish({ expect: expected, metadata: await authorMetadata() })
           const documents = await Promise.all(result.documents.map(async ({ renamedFrom, ...document }) => renamedFrom !== undefined && await can("read-draft", document.collection, renamedFrom) ? { ...document, renamedFrom } : document))
@@ -905,7 +907,7 @@ function contentTools(
         if (!Array.isArray(expected)) return expected
         if (String(input.at) !== input.at || !input.at) return invalidInput("at", hints.scheduleAt)
         if (input.message !== undefined && String(input.message) !== input.message) return invalidInput("message", "message must be a string.")
-        for (const document of expected) await authorize("publish", document.collection, document.id)
+        await Promise.all(expected.map(document => authorize("publish", document.collection, document.id)))
         try {
           const schedule = await runtime.schedule({
             at: input.at,
@@ -941,10 +943,9 @@ function contentTools(
         const schedule = await findSchedule(input?.schedule)
         const gone = { error: { code: "CONTENT_NOT_FOUND", message: `No schedule ${JSON.stringify(input?.schedule)}. It already ran or was cancelled.` }, ok: false as const }
         if (!schedule) return gone
-        for (const document of schedule.expect) {
-          if (!findCollection(document.collection)) throw denied("publish", document.collection, document.id)
-          await authorize("publish", document.collection, document.id)
-        }
+        const missing = schedule.expect.find(document => !findCollection(document.collection))
+        if (missing) throw denied("publish", missing.collection, missing.id)
+        await Promise.all(schedule.expect.map(document => authorize("publish", document.collection, document.id)))
         try {
           await runtime.unschedule(schedule.id, { metadata: await authorMetadata() })
           return { ok: true as const, schedule: schedule.id }

@@ -3,7 +3,7 @@ import { consoleCredentialsFile, consoleTeamVariable, consoleTokenVariable, date
 import type { ConsoleFormatters, ConsoleNamespaceDescriptions } from "./formatter.ts"
 
 export const descriptions: ConsoleNamespaceDescriptions = {
-  whoami: `Show the person, the key, and the team that the call acts on, for the Console API key: ${consoleTokenVariable}, else the key of \`vitehub login\`. A key from \`vitehub login\` is account-wide: it acts on any team that you are in, the default team of the key unless --team or ${consoleTeamVariable} names one.`,
+  whoami: `Show the person, the key, and the team that Console calls act as. The key is ${consoleTokenVariable}, else the key of \`vitehub login\`. A key from \`vitehub login\` is account-wide: it acts on any team that you are in, the default team of the key unless --team or ${consoleTeamVariable} names one.`,
   account: "Manage your account in the ViteHub Console. Each command matches a tool of the Console MCP. Needs `vitehub login`.",
 }
 

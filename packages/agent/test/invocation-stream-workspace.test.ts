@@ -1,6 +1,5 @@
 import { channelDeliveryHandlers } from "../src/internal/channel-delivery-handlers.ts"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { Readable } from "node:stream"
 
@@ -16,6 +15,7 @@ import { channelAdapter } from "../src/channels.ts"
 import { defineAgent } from "../src/index.ts"
 import { hubAgent } from "../src/vite.ts"
 import { defineCollection } from "../../source/src/index.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const order = vi.hoisted(() => [] as string[])
 const diff = vi.hoisted(() => vi.fn(async () => {
@@ -188,24 +188,19 @@ async function invokeMiddleware(
 
 describe("Agent Invocation cancellation discovery", () => {
   it("publishes the server token ID through the guarded dev endpoint", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-cancel-discovery-"))
-    try {
-      const { handlers, server } = createFakeServer(root, {})
-      const plugin = hubAgent()
-      if (typeof plugin.configResolved === "function") {
-        await plugin.configResolved.call({} as never, { command: "serve", root, server: { port: 3000 } } as never)
-      }
-      await configurePluginServer(plugin, server)
-      const response = await invokeMiddleware(handlers, {}, agentInvocationsDevRoute, {
-        host: "localhost:3000",
-        [agentInvocationsDevHeader]: agentInvocationsDevHeaderValue,
-      }, { onRequest: req => { req.method = "GET" } })
-      expect(response.statusCode).toBe(200)
-      expect(JSON.parse(response.body)).toMatchObject({ root, workspaceDevTokenServerId: workspaceDevTokenServerId(3000) })
+    const root = await tempDir("vitehub-agent-cancel-discovery-")
+    const { handlers, server } = createFakeServer(root, {})
+    const plugin = hubAgent()
+    if (typeof plugin.configResolved === "function") {
+      await plugin.configResolved.call({} as never, { command: "serve", root, server: { port: 3000 } } as never)
     }
-    finally {
-      await rm(root, { recursive: true, force: true })
-    }
+    await configurePluginServer(plugin, server)
+    const response = await invokeMiddleware(handlers, {}, agentInvocationsDevRoute, {
+      host: "localhost:3000",
+      [agentInvocationsDevHeader]: agentInvocationsDevHeaderValue,
+    }, { onRequest: req => { req.method = "GET" } })
+    expect(response.statusCode).toBe(200)
+    expect(JSON.parse(response.body)).toMatchObject({ root, workspaceDevTokenServerId: workspaceDevTokenServerId(3000) })
   })
 })
 
@@ -234,7 +229,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
   })
 
   it("previews trigger finish effects before write workspace auto-commit completes", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-invocation-stream-workspace-"))
+    const root = await tempDir("vitehub-agent-invocation-stream-workspace-")
     await mkdir(join(root, "server", "agents", "review", "workspace"), { recursive: true })
     await writeFile(join(root, "server", "agents", "review", "agent.ts"), "export default defineAgent({ workspace: { mode: \"write\" } })", "utf8")
 
@@ -311,7 +306,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
   })
 
   it("requires the private token before Agent Workspace commands, streams, Channel replay, and inspection", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-workspace-command-token-"))
+    const root = await tempDir("vitehub-agent-workspace-command-token-")
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
@@ -347,7 +342,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
   })
 
   it("installs GitHub workspace stores before Agent Workspace commands", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-workspace-command-github-store-"))
+    const root = await tempDir("vitehub-agent-workspace-command-github-store-")
     await mkdir(join(root, "server", "agents", "support"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support", "agent.ts"), "export default {}", "utf8")
 
@@ -379,7 +374,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
   })
 
   it("rejects Agent Workspace commands when the Agent Workspace is read-only", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-workspace-command-read-"))
+    const root = await tempDir("vitehub-agent-workspace-command-read-")
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
@@ -408,7 +403,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
   })
 
   it("runs Agent Workspace commands through prepared Workspace access", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-workspace-command-"))
+    const root = await tempDir("vitehub-agent-workspace-command-")
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
@@ -470,7 +465,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
   })
 
   it("runs Agent Workspace commands for an Agent with the external Driver", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-workspace-command-external-"))
+    const root = await tempDir("vitehub-agent-workspace-command-external-")
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "coding-agent.ts"), "export default {}", "utf8")
 
@@ -495,7 +490,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
   })
 
   it("installs hosted workspace runtime before hosted Agent Workspace commands", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-workspace-command-hosted-"))
+    const root = await tempDir("vitehub-agent-workspace-command-hosted-")
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
@@ -530,7 +525,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
   it.each(["BLOB_READ_WRITE_TOKEN", "BLOB_STORE_ID"])("installs hosted workspace runtime for Agent Workspace commands with env-default Vercel Blob storage from %s", async (envName) => {
     vi.stubEnv(envName, "runtime-value")
 
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-workspace-command-env-hosted-"))
+    const root = await tempDir("vitehub-agent-workspace-command-env-hosted-")
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
@@ -565,7 +560,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
   it("installs hosted workspace runtime for string Agent Workspace shorthand with env-default Vercel Blob storage", async () => {
     vi.stubEnv("BLOB_READ_WRITE_TOKEN", "runtime-token")
 
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-workspace-command-env-string-hosted-"))
+    const root = await tempDir("vitehub-agent-workspace-command-env-string-hosted-")
     await mkdir(join(root, "server", "agents", "support"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support", "agent.ts"), "export default {}", "utf8")
 
@@ -598,7 +593,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
   })
 
   it("aborts Agent Workspace commands when the request closes", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-workspace-command-abort-"))
+    const root = await tempDir("vitehub-agent-workspace-command-abort-")
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
 
@@ -663,7 +658,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
 
 describe("Agent Invocation Stream Channel replay", () => {
   it("describes and replays Channel history for vitehub channels replay", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-dev-replay-"))
+    const root = await tempDir("vitehub-agent-dev-replay-")
     await mkdir(join(root, "server", "agents", "support"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support", "agent.ts"), "export default {}", "utf8")
 

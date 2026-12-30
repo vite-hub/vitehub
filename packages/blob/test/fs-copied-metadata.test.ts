@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process"
-import { cp, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { cp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { promisify } from "node:util"
 
@@ -8,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createDriver } from "../src/drivers/fs.ts"
 import { generationSidecars, sidecarFolder } from "./fs-sidecars.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>()
@@ -17,19 +17,13 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
 
 const run = promisify(execFile)
-const tempDirs: string[] = []
 
-afterEach(async () => {
+afterEach(() => {
   vi.mocked(readdir).mockReset().mockImplementation(fs.readdir)
   vi.mocked(rename).mockReset().mockImplementation(fs.rename)
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
-async function tempDir() {
-  const dir = await mkdtemp(join(tmpdir(), "vitehub-blob-copy-"))
-  tempDirs.push(dir)
-  return dir
-}
+const tempDir = () => tempRoot("vitehub-blob-copy-")
 
 async function copyPreserved(from: string, to: string) {
   await run("cp", ["-a", from, to])

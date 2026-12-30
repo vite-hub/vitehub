@@ -78,7 +78,7 @@ function isShellOperator(arg: string) {
 }
 
 function isRedirectOperator(arg: string) {
-  return /^(?:\d*)[<>]+&?\d*$/.test(arg) || /^(?:\d*)[<>]/.test(arg)
+  return /^\d*[<>]/.test(arg)
 }
 
 function isSeparateRedirectOperator(arg: string) {
@@ -132,64 +132,30 @@ function searchPathArgumentsAfterTerminator(args: string[], sawPattern: boolean)
   return pathArgumentsUntilShellBoundary(args.slice(1))
 }
 
+const grepValueOptions = new Set([
+  "-A", "-B", "-C", "-e", "-f", "-m", "-d",
+  "--after-context", "--before-context", "--context", "--directories",
+  "--exclude", "--exclude-dir", "--exclude-from", "--file", "--include", "--max-count", "--regexp",
+])
+
+const rgExtraValueOptions = new Set([
+  "-g", "-t", "-T", "--glob", "--iglob", "--ignore-file",
+  "--max-depth", "--max-filesize", "--pre", "--type", "--type-add", "--type-clear", "--type-not",
+])
+
+const grepInlineValueOptions = new Set(["--directories", "--exclude", "--exclude-dir", "--exclude-from", "--include"])
+const rgExtraInlineValueOptions = new Set(["--iglob", "--ignore-file", "--max-depth", "--max-filesize", "--pre", "--type", "--type-add", "--type-clear", "--type-not"])
+
 function takesOptionValue(command: string, arg: string) {
-  const grepOptions = [
-    "-A",
-    "-B",
-    "-C",
-    "-e",
-    "-f",
-    "-m",
-    "-d",
-    "--after-context",
-    "--before-context",
-    "--context",
-    "--directories",
-    "--exclude",
-    "--exclude-dir",
-    "--exclude-from",
-    "--file",
-    "--include",
-    "--max-count",
-    "--regexp",
-  ]
-  const rgOptions = [
-    ...grepOptions,
-    "-g",
-    "-t",
-    "-T",
-    "--glob",
-    "--iglob",
-    "--ignore-file",
-    "--max-depth",
-    "--max-filesize",
-    "--pre",
-    "--type",
-    "--type-add",
-    "--type-clear",
-    "--type-not",
-  ]
-  return (command === "grep" ? grepOptions : rgOptions).includes(arg)
+  return grepValueOptions.has(arg) || (command !== "grep" && rgExtraValueOptions.has(arg))
 }
 
 function takesInlineOptionValue(command: string, arg: string) {
-  const shared = (arg.startsWith("-d") && arg !== "-d")
-    || arg.startsWith("--directories=")
-    || arg.startsWith("--exclude=")
-    || arg.startsWith("--exclude-dir=")
-    || arg.startsWith("--exclude-from=")
-    || arg.startsWith("--include=")
-  if (command === "grep") return shared
-  return shared
-    || arg.startsWith("--iglob=")
-    || arg.startsWith("--ignore-file=")
-    || arg.startsWith("--max-depth=")
-    || arg.startsWith("--max-filesize=")
-    || arg.startsWith("--pre=")
-    || arg.startsWith("--type=")
-    || arg.startsWith("--type-add=")
-    || arg.startsWith("--type-clear=")
-    || arg.startsWith("--type-not=")
+  if (arg.startsWith("-d") && arg !== "-d") return true
+  const eq = arg.indexOf("=")
+  if (eq < 0) return false
+  const flag = arg.slice(0, eq)
+  return grepInlineValueOptions.has(flag) || (command !== "grep" && rgExtraInlineValueOptions.has(flag))
 }
 
 function takesSearchPatternOptionValue(arg: string) {

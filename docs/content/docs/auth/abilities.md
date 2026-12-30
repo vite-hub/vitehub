@@ -95,14 +95,6 @@ const { data: post } = await useFetch(`/api/posts/${route.params.id}`)
 
 Pass rule arguments in `args`, in the same order as on the server. For one argument, use `:args="[post]"`; for two, use `:args="[from, to]"`. Omit `args` when the rule takes no arguments or all its arguments are optional. The types check the rule name and its argument tuple. Use `v-if` to wait for data, or set `:pending="!post"` to show nothing while it loads.
 
-For the allowed case alone, use default content:
-
-```vue fragment
-<AuthPermission check="posts.edit" :args="[post]">
-  <button>Edit</button>
-</AuthPermission>
-```
-
 In Nuxt, the server reads the session for the page, so server rendering shows the right slot. In a Vue app without server rendering, the component shows nothing until Better Auth answers.
 
 Nuxt registers `<AuthPermission>` only when the app or a layer has `shared/abilities.ts`. Adding or removing that file in development restarts Nuxt. An app component with the same name wins. To rename it, set `components.prefix` in the Auth Definition. This one registers `<CustomAuthPermission>` with the same types:
@@ -125,6 +117,49 @@ import { createAuthClient, provideAuthClient } from 'vite-hub/auth/vue'
 const client = createAuthClient({ basePath: '/auth' })
 provideAuthClient(client)
 ```
+
+## Check a rule in React and Svelte
+
+`vite-hub/auth/react` and `vite-hub/auth/svelte` have the same `<AuthPermission>` and `useAbility()`. Neither branch renders while the session is unknown or `pending` is true. To render the right branch on the server, [pass the session of the request to the provider](/docs/auth/server-api#react-and-svelte).
+
+::tabs
+:::tabs-item{label="React"}
+```tsx [app/components/EditPost.tsx] fragment
+import { AuthPermission } from 'vite-hub/auth/react'
+
+export function EditPost({ post }: { post: { authorId: string } }) {
+  return (
+    <AuthPermission
+      check="posts.edit"
+      args={[post]}
+      denied={({ code }) => <p>{code === 'signed-out' ? 'Sign in to edit this post.' : 'Only the author can edit this post.'}</p>}
+    >
+      <button>Edit</button>
+    </AuthPermission>
+  )
+}
+```
+:::
+
+:::tabs-item{label="Svelte"}
+```svelte [src/lib/EditPost.svelte]
+<script lang="ts">
+  import { AuthPermission } from 'vite-hub/auth/svelte'
+
+  let { post }: { post: { authorId: string } } = $props()
+</script>
+
+<AuthPermission check="posts.edit" args={[post]}>
+  <button>Edit</button>
+  {#snippet denied({ code })}
+    <p>{code === 'signed-out' ? 'Sign in to edit this post.' : 'Only the author can edit this post.'}</p>
+  {/snippet}
+</AuthPermission>
+```
+:::
+::
+
+These checks only decide what the page shows. The route that changes the post still calls `requireAbility(event, 'posts.edit', post)`.
 
 ## Refuse a page
 

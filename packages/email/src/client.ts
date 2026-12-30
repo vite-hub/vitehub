@@ -2,6 +2,7 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { parseDelay } from "@vite-hub/runtime/duration"
 import { withRetryable } from "@vite-hub/runtime"
 
+import { posthogCapabilities } from "./capabilities.ts"
 import { emailProviderError, isEmailProviderError } from "./provider.ts"
 import { createEmailDriverResolver } from "./driver.ts"
 import { customEmailCapabilities, unresolvedEmailCapabilities } from "./driver-capabilities.ts"
@@ -53,14 +54,16 @@ function missingEnvDetail(error: EmailProviderError): string | undefined {
 
 const optionFlags = ["idempotencyKey", "metadata", "delay", "tags"] as const
 
-function recipientCount(message: EmailMessage): number {
-  return [message.to, message.cc, message.bcc].reduce((count, list) => count + (list === undefined ? 0 : Array.isArray(list) ? list.length : 1), 0)
+function listLength(list: EmailMessage["cc"]): number {
+  return list === undefined ? 0 : Array.isArray(list) ? list.length : 1
 }
 
 function unsupportedOption(message: EmailMessage, capabilities: EmailCapabilities): keyof EmailCapabilities | undefined {
   const option = optionFlags.find(flag => message[flag] !== undefined && !capabilities[flag])
   if (option) return option
-  return !capabilities.multipleRecipients && recipientCount(message) > 1 ? "multipleRecipients" : undefined
+  if (capabilities.multipleRecipients) return undefined
+  const copies = capabilities === posthogCapabilities ? 0 : listLength(message.cc) + listLength(message.bcc)
+  return listLength(message.to) + copies > 1 ? "multipleRecipients" : undefined
 }
 
 export function sendError(error: unknown, driver: string): EmailError {
@@ -75,6 +78,11 @@ export function sendError(error: unknown, driver: string): EmailError {
 }
 
 const storedTtl = "1d"
+const defaultSingleBatchConcurrency = 8
+const driverSingleBatchConcurrency = new Map<string, number>([
+  ["resend", 5],
+  ["smtp", 5],
+])
 
 /** The template that `email.send({ template })` rendered a message from. The driver gets it as `context.meta.template`. */
 export const messageTemplates: WeakMap<EmailMessage, string> = new WeakMap()
@@ -240,16 +248,42 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
               }
             }
           }
-          for (const index of single) {
-            checkDeadline()
-            delivering = true
-            try {
-              outcomes[index] = toOutcome(driver.name, await deliver(driver, native, messages[index]!, signal))
+          if (single.length > 0) {
+            const limit = driverSingleBatchConcurrency.get(driver.name) ?? defaultSingleBatchConcurrency
+            const groups: number[][] = []
+            const keyed = new Map<string, number[]>()
+            for (const index of single) {
+              const key = messages[index]!.idempotencyKey
+              const group = key === undefined ? undefined : keyed.get(key)
+              if (group) group.push(index)
+              else {
+                const indices = [index]
+                groups.push(indices)
+                if (key !== undefined) keyed.set(key, indices)
+              }
             }
-            catch (error) {
-              if (signal?.aborted) throw error
-              outcomes[index] = [sendError(error, driver.name), undefined]
+            let next = 0
+            let abortedError: unknown
+            const worker = async () => {
+              while (!abortedError && next < groups.length) {
+                for (const index of groups[next++]!) {
+                  try {
+                    checkDeadline()
+                    delivering = true
+                    outcomes[index] = toOutcome(driver.name, await deliver(driver, native, messages[index]!, signal))
+                  }
+                  catch (error) {
+                    if (signal?.aborted) {
+                      abortedError ??= error
+                      return
+                    }
+                    outcomes[index] = [sendError(error, driver.name), undefined]
+                  }
+                }
+              }
             }
+            await Promise.all(Array.from({ length: Math.min(limit, groups.length) }, worker))
+            if (abortedError) throw abortedError
           }
         })
       }

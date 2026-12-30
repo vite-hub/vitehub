@@ -7,6 +7,7 @@ import { executeStaticSchedule } from "../src/runtime/static.ts"
 import { resetScheduleRuntime, setScheduleRunStore } from "../src/runtime/state.ts"
 import { createKVScheduleRunStore } from "../src/runtime/store.ts"
 import { installInlineStartedSchedules } from "./started-runtime.ts"
+import { createTestKVStore } from "./support/setup.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { ScheduleRunContext } from "../src/types.ts"
@@ -75,7 +76,7 @@ describe("the run context", () => {
 describe("statuses", () => {
   it("uses the Workflow names", async () => {
     const statuses: string[] = []
-    const store = createKVScheduleRunStore({ kvStore: memoryKV() })
+    const store = createKVScheduleRunStore({ kvStore: createTestKVStore({ clone: true }) })
     setScheduleRunStore(store)
     const ok = defineSchedule({ cron: "0 9 * * *", async run(context) { statuses.push((await store.getRun(context.id))!.status) } })
     const completed = await executeSchedule({ definition: ok, scheduleId: "ok", source: "static", target: "ok" })
@@ -88,7 +89,7 @@ describe("statuses", () => {
   })
 
   it("reads records that an older version stored", async () => {
-    const kv = memoryKV()
+    const kv = createTestKVStore({ clone: true })
     const store = createKVScheduleRunStore({ kvStore: kv })
     const run = await store.createRun({ attemptCount: 0, createdAt: new Date(), id: "srun_old", scheduleId: "old", scheduledAt: new Date(), status: "queued", target: "old", updatedAt: new Date() })
     for (const [key, value] of kv.entries()) {
@@ -177,15 +178,3 @@ describe("defineSchedule({ run, schema })", () => {
     }
   })
 })
-
-function memoryKV() {
-  const values = new Map<string, unknown>()
-  return {
-    entries: () => [...values.entries()],
-    async delete(key: string) { return values.delete(key) },
-    async get(key: string) { return values.has(key) ? structuredClone(values.get(key)) : null },
-    async has(key: string) { return values.has(key) },
-    async keys(prefix = "") { return [...values.keys()].filter(key => key.startsWith(prefix)) },
-    async set(key: string, value: unknown) { values.set(key, structuredClone(value)) },
-  }
-}

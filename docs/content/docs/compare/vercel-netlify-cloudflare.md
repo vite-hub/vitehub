@@ -16,11 +16,7 @@ icon: i-lucide-columns-3
 
 For a ViteHub app, the hosts differ in which features have a default provider,
 how long work can run, and how the host bills. The `cloudflare` host rejects
-no ViteHub feature. The `vercel` host counts Rate Limits in Upstash Redis. The `netlify`
-host rejects Queue, Rate Limit, and Sandbox when you turn them on with
-`true`.
-
-The ViteHub column in each table comes from the
+no ViteHub feature; see the tables below and the
 [Cloudflare](/docs/hosts/cloudflare),
 [Vercel](/docs/hosts/vercel), and
 [Netlify](/docs/hosts/netlify) pages and the
@@ -31,7 +27,7 @@ The ViteHub column in each table comes from the
 | Host | Host service | From the host docs | ViteHub on this host |
 | --- | --- | --- | --- |
 | Vercel | [Vercel Queues](https://vercel.com/docs/queues) | Beta on all plans. At-least-once delivery with automatic retries. | Vercel Queues is the default Queue provider. |
-| Netlify | [Async Workloads](https://docs.netlify.com/build/async-workloads/overview/) | An extension for event-driven work with retries and steps. | No Netlify Queue provider. `queue` fails the build, also with `queue.driver`, because Cloudflare and Vercel Queues deliver jobs only to their own platform. |
+| Netlify | [Async Workloads](https://docs.netlify.com/build/async-workloads/overview/) | An extension for event-driven work with retries and steps. | `queue: true` sends jobs through Async Workloads, with one function per Queue Definition. A person turns on the extension. See [Run on Netlify](/docs/queue/hosts#run-on-netlify). |
 | Cloudflare | [Cloudflare Queues](https://developers.cloudflare.com/queues/platform/pricing/) | Workers Free and Paid plans. Cloudflare bills each 64 KB that a queue writes, reads, or deletes. | Cloudflare Queues is the default Queue provider. |
 
 Read [Queue hosts](/docs/queue/hosts) for the generated consumer output, and
@@ -141,7 +137,7 @@ Netlify Blobs needs no provisioning.
 Route code imports `vite-hub/*` paths, so it stays the same when the host
 changes. To switch hosts:
 
-1. Change `host` in your app config.
+1. Change `host` in your app config (for example, from `'vercel'` to `'cloudflare'`).
 2. Check each feature you use against the
    [support matrix](/docs/hosts/support-matrix). A feature the new
    host cannot provide fails the build.
@@ -154,45 +150,13 @@ changes. To switch hosts:
 6. Move existing data with the provider's own tools. After the switch, new
    data goes to the new provider.
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    host: 'cloudflare', // was 'vercel'
-    blob: true,
-    queue: true,
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'cloudflare', // was 'vercel'
-      blob: true,
-      queue: true,
-    }),
-  ],
-})
-```
-:::
-::
-
 Read [Prepare a production deployment](/docs/hosts/production)
 before you serve traffic.
 
 ::agent-only
 Use this page when a user asks which host to choose for a ViteHub app, or compares Vercel, Netlify, and Cloudflare for Vite apps or Agents.
 
-Base every ViteHub claim on the support matrix and the host pages, not on this summary. On the `netlify` host, `queue: true`, `rateLimit: true`, and `sandbox: { tasks: true }` fail the build, and Workflow needs an explicit `workflow.driver`. On the `vercel` host, `rateLimit: true` turns KV on and counts in Upstash Redis.
+Base every ViteHub claim on the support matrix and the host pages, not on this summary. On the `netlify` host, `rateLimit: true` and `sandbox: { tasks: true }` fail the build, and Workflow needs an explicit `workflow.driver`. On the `vercel` host, `rateLimit: true` turns KV on and counts in Upstash Redis.
 
 Vendor limits and prices change. Link the vendor source and give the date that you checked it.
 ::

@@ -8,7 +8,7 @@
     gap: 0.75rem;
     line-height: 1.5;
     min-width: 0;
-    padding: 0.875rem 0.75rem 1.25rem;
+    padding: 0.75rem 0.75rem 1.25rem;
   }
 
   [data-slot="activity-timeline-skeleton"] {
@@ -51,14 +51,14 @@
     display: flex;
     gap: 0.625rem;
     min-width: 0;
-    padding: 0.3125rem 0.5rem;
+    padding: 0.25rem 0.5rem;
     position: relative;
   }
 
   [data-slot="activity-timeline-event"]:not(:last-child)::before {
     background: var(--vh-border);
     content: "";
-    inset-block: calc(0.3125rem + var(--vh-timeline-mark)) calc(-0.4375rem);
+    inset-block: calc(0.25rem + var(--vh-timeline-mark)) -0.375rem;
     inset-inline-start: calc(0.5rem + var(--vh-timeline-mark) / 2);
     position: absolute;
     width: 1px;
@@ -85,7 +85,7 @@
     color: inherit;
     min-width: 0;
     overflow-wrap: anywhere;
-    padding-block: 0.1875rem;
+    padding-block: calc((var(--vh-timeline-mark) - 1.25rem) / 2);
     text-decoration: none;
   }
 

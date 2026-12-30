@@ -1,14 +1,10 @@
 import { expect, it } from "vitest"
 import { apiKey } from "../src/api-key.ts"
 import { connectionsErrorDiagnostics } from "../src/error-diagnostics.ts"
-import { createConnectionsRuntime } from "../src/runtime.ts"
-import { createStore, fakeProvider } from "./helpers.ts"
-import { defineConnection } from "../src/definition.ts"
+import { apiKeyRuntime } from "./support/runtime.ts"
 
 function runtimeWithVerify(verify: () => Promise<never>) {
-  const provider = fakeProvider()
-  const definition = defineConnection({ provider: apiKey({ origins: ["https://api.example.com"], verify }) })
-  return createConnectionsRuntime({ definitions: { executor: definition }, fetch: provider.fetch, store: createStore() })
+  return apiKeyRuntime(apiKey({ origins: ["https://api.example.com"], verify })).runtime
 }
 
 it("keeps a Connections error from API-key verify", async () => {

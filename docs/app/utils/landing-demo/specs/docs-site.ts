@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "docs-site",
   "type": "code-result",
-  "label": "Node · Nuxt",
   "summary": "install.md becomes the Install Lumen page in the Guide section. Each page has a Markdown copy at /raw, and llms.txt uses the site name Lumen. A page with no file returns 404.",
   "files": [
     {
@@ -54,7 +53,7 @@ const spec: CodeResultSpec = {
       "req": "GET /raw/docs/guide/install.md",
       "status": "200",
       "tone": "ok",
-      "body": "title: Install Lumen\nInstall the binary globally:"
+      "body": "# Install Lumen\nInstall the binary globally:"
     },
     {
       "id": "llms",
@@ -100,15 +99,6 @@ const spec: CodeResultSpec = {
       "hot": "miss"
     }
   ],
-  "hosts": [
-    [
-      "Node"
-    ],
-    [
-      "Cloudflare"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

@@ -97,7 +97,7 @@ function requiredEnv<TPreset extends AiGatewayEnvPreset>(
   }
 }
 
-function apiKeyFromEnv(gateway: "alibaba" | "anthropic" | "cliproxy" | "deepseek" | "google" | "litellm" | "minimax" | "moonshot" | "openai" | "openrouter" | "typesafe" | "vercel" | "zai"): AiGatewaySecret {
+function apiKeyFromEnv(gateway: "alibaba" | "anthropic" | "cliproxy" | "deepseek" | "google" | "litellm" | "minimax" | "moonshot" | "openai" | "openrouter" | "trustedrouter" | "typesafe" | "vercel" | "zai"): AiGatewaySecret {
   // SAFETY: The environment holds a string or a sealed secret for these fields, which resolveAiGatewaySecret accepts.
   return requiredEnv(gateway, "apiKey", (names) => {
     throw gatewayDiagnostics.GATEWAYS_R0002({ message: `[vitehub] Gateway "${gateway}" needs an API key. Set ${names}, or pass apiKey.` })
@@ -348,6 +348,15 @@ export function openrouter(options?: AiGatewayPresetOptions): AiModelGateway<Hos
   }, options))
 }
 
+/** [TrustedRouter](https://trustedrouter.com/docs). Serves Codex and Claude Code. Reads `TRUSTEDROUTER_API_KEY`. */
+export function trustedrouter(options?: AiGatewayPresetOptions): AiModelGateway<HostedRoutes> {
+  return modelGateway<HostedRoutes>(preset({
+    name: "trustedrouter",
+    baseURL: { "codex": "https://api.trustedrouter.com/v1", "claude-code": "https://api.trustedrouter.com", "openai-compatible": "https://api.trustedrouter.com/v1" },
+    apiKey: apiKeyFromEnv("trustedrouter"),
+  }, options))
+}
+
 /**
  * [Vercel AI Gateway](https://vercel.com/docs/ai-gateway). Serves Codex, Claude Code, and AI SDK models, and answers
  * Jev questions as `typesafe-ai/jev`. Reads `AI_GATEWAY_API_KEY`, then `VERCEL_OIDC_TOKEN`, then the OIDC token that
@@ -367,8 +376,9 @@ export function vercel(options?: VercelGatewayOptions): AiGateway<{ ask: true, r
     apiKey: async context => await resolveAiGatewaySecret(apiKey, context) ?? await resolveAiGatewaySecret(oidcToken, context),
   }, options)
   const modelCredentials: AiGatewayModelCredentialsResolver = async (context) => {
-    const resolvedKey = await resolveAiGatewaySecret(explicitKey ? definition.apiKey : apiKey, context)
-    const token = resolvedKey || explicitKey ? undefined : await resolveAiGatewaySecret(oidcToken, context)
+    if (explicitKey) return { headers: [["ai-gateway-auth-method", "api-key"]] }
+    const resolvedKey = await resolveAiGatewaySecret(apiKey, context)
+    const token = resolvedKey ? undefined : await resolveAiGatewaySecret(oidcToken, context)
     return { apiKey: resolvedKey ?? token, headers: [["ai-gateway-auth-method", token ? "oidc" : "api-key"]] }
   }
   const route = jevRoute("vercel", {

@@ -1,9 +1,9 @@
 import { defineComponent, h, nextTick, onBeforeUnmount, onMounted, type PropType, ref, type SlotsType, useId, type VNode, watch } from "vue";
+import type { WorkspaceSidebarAction } from "../internal/workspace-core.ts";
 import { ring } from "../motion/helpers/ring.ts";
 import { ViteHubButton } from "../ui-sdk/components.ts";
 
-/** An action at the bottom of the sidebar. */
-export type WorkspaceSidebarAction = "reset" | "download" | "copy-link" | "run-locally";
+export type { WorkspaceSidebarAction };
 
 const tabbable = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 

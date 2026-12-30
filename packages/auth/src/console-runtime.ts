@@ -1,7 +1,21 @@
-import type { AuthContext, BetterAuthOptions, DBAdapter, User, Where } from "better-auth";
+import type { AuthContext, BetterAuthOptions, User, Where } from "better-auth";
 import type { Result } from "@vite-hub/runtime";
+import { signedSessionToken } from "./console-session-token.ts";
 import { authConsoleError, isAuthConsoleRequestError, result, type AuthConsoleErrorCode } from "./console-errors.ts";
+import {
+  chunks,
+  findLastActiveByUser,
+  findManyByIds,
+  findProvidersByUser,
+  findUserSummaries,
+  providersFromAccounts,
+  userSummary,
+  type ConsoleAdapter,
+  type ConsoleRow as Row,
+  type ConsoleUserSummary,
+} from "./console-queries.ts";
 import { defineGrant } from "@vite-hub/runtime/internal/grant";
+import { isRecord } from "@vite-hub/internal/object";
 import { userAgentDevice } from "@vite-hub/internal/runtime/user-agent";
 import { adminClaimPluginId } from "./admin-claim.ts";
 import { adminClaimVariable } from "./admin-claim-code.ts";
@@ -80,9 +94,6 @@ export interface AuthConsole {
   session(request: Request): Promise<Result<AuthConsoleSessionUser | null, AuthConsoleErrorCode>>;
 }
 
-type ConsoleAdapter = Pick<DBAdapter, "findMany" | "findOne" | "count">;
-
-type Row = Record<string, unknown>;
 const string = (value: unknown): string => (typeof value === "string" ? value : "");
 const date = (value: unknown): string => {
   const parsed =
@@ -91,8 +102,10 @@ const date = (value: unknown): string => {
       : new Date(typeof value === "string" || typeof value === "number" ? value : NaN);
   return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : "";
 };
-const record = (value: unknown): Row =>
-  value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Row) : {};
+const record = (value: unknown): Row => (isRecord(value) ? value : {});
+const timestamp = (value: unknown): number => new Date(date(value)).getTime();
+const pluginOptions = (plugins: BetterAuthOptions["plugins"], id: string): Row =>
+  record(plugins?.find((plugin) => plugin.id === id)?.options);
 const disabled = (reason: string): AuthConsoleCapability => ({ enabled: false, reason });
 const policyReason = (
   policy: AuthConsolePolicy | AuthConsoleRoles | undefined,
@@ -102,12 +115,6 @@ const policyReason = (
     : typeof policy === "object"
       ? policy.reason || "Read-only in the Auth Definition."
       : undefined;
-const userSummary = (user: Row) => ({
-  id: string(user.id),
-  name: string(user.name),
-  email: string(user.email),
-  image: typeof user.image === "string" ? user.image : null,
-});
 const publicUser = (row: Row): User => ({
   ...userSummary(row),
   emailVerified: row.emailVerified === true,
@@ -249,10 +256,7 @@ export function describeAuthConsoleFields(
 }
 
 function adminsAccess(plugins: BetterAuthOptions["plugins"]): string[] {
-  const options: unknown = plugins?.find((plugin) => plugin.id === adminsPluginId)?.options;
-  if (!options || typeof options !== "object") return [];
-  const admins: unknown = Reflect.get(options, "admins");
-  const role: unknown = Reflect.get(options, "role");
+  const { admins, role } = pluginOptions(plugins, adminsPluginId);
   if (!Array.isArray(admins) || typeof role !== "string") return [];
   const emails = admins.filter((entry) => typeof entry === "string" && entry.includes("@")).length;
   const listed = [...admins.filter((entry) => typeof entry === "string" && !entry.includes("@")), ...(emails ? [`${emails} verified ${emails === 1 ? "email" : "emails"}`] : [])];
@@ -260,14 +264,12 @@ function adminsAccess(plugins: BetterAuthOptions["plugins"]): string[] {
 }
 
 function firstAdminAccess(plugins: BetterAuthOptions["plugins"]): string[] {
-  const options: unknown = plugins?.find((plugin) => plugin.id === firstAdminPluginId)?.options;
-  const role: unknown = options && typeof options === "object" ? Reflect.get(options, "role") : undefined;
+  const { role } = pluginOptions(plugins, firstAdminPluginId);
   return typeof role === "string" ? [`firstUserAdmin gives the ${role} role to the first user of an empty database.`] : [];
 }
 
 function membersAccess(plugins: BetterAuthOptions["plugins"]): string[] {
-  const options: unknown = plugins?.find((plugin) => plugin.id === accessPolicyPluginId)?.options;
-  const members: unknown = options && typeof options === "object" ? Reflect.get(options, "members") : undefined;
+  const { members } = pluginOptions(plugins, accessPolicyPluginId);
   if (!Array.isArray(members) || !members.length) return [];
   const emails = members.filter((entry) => typeof entry === "string" && /^[^@]+@/.test(entry)).length;
   const listed = [...(emails ? [`${emails} ${emails === 1 ? "email" : "emails"}`] : []), ...members.filter((entry) => typeof entry === "string" && !/^[^@]+@/.test(entry))];
@@ -275,8 +277,7 @@ function membersAccess(plugins: BetterAuthOptions["plugins"]): string[] {
 }
 
 function adminClaimAccess(plugins: BetterAuthOptions["plugins"]): string[] {
-  const options: unknown = plugins?.find((plugin) => plugin.id === adminClaimPluginId)?.options;
-  const role: unknown = options && typeof options === "object" ? Reflect.get(options, "role") : undefined;
+  const { role } = pluginOptions(plugins, adminClaimPluginId);
   return typeof role === "string" ? [`${adminClaimVariable} gives the ${role} role to the first signed-in user who enters its code.`] : [];
 }
 
@@ -304,7 +305,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     const session = sessionId ? await find("session", equality("id", sessionId)) : null;
     if (
       !session || session.userId !== user.id ||
-      !(new Date(date(session.expiresAt)).getTime() > Date.now()) || !string(session.token)
+      !(timestamp(session.expiresAt) > Date.now()) || !string(session.token)
     )
       throw authConsoleError(401, "Auth changes need the OAuth user's live login session.");
     if (session.impersonatedBy)
@@ -326,8 +327,8 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
         `No app user has the email of your Console account${email ? `, ${email}` : ""}. Auth changes run as your app account, so sign up to the app with that email and give it an admin role.`,
       );
     const session = (await storedSessions(string(user.id)))
-      .filter((row) => !row.impersonatedBy && string(row.token) && new Date(date(row.expiresAt)).getTime() > Date.now())
-      .sort((left, right) => new Date(date(right.createdAt)).getTime() - new Date(date(left.createdAt)).getTime())[0];
+      .filter((row) => !row.impersonatedBy && string(row.token) && timestamp(row.expiresAt) > Date.now())
+      .sort((left, right) => timestamp(right.createdAt) - timestamp(left.createdAt))[0];
     if (!session)
       throw authConsoleError(
         401,
@@ -376,116 +377,133 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
       rows.map((row) => [string(row.id), string(computed[string(row.id)]) || string(row.role)]),
     );
   }
+  type AppSession = { session: Row; user: Row };
+  type PermissionCheck = { ok: true; allowed: boolean } | { ok: false };
   function endpoint(name: string) {
-    const call: unknown = Reflect.get(auth.api, name);
-    if (typeof call !== "function") return undefined;
-    return call as (input: {
-      headers: Headers;
-      body?: Row;
-      asResponse?: boolean;
-      query?: Row;
-    }) => Promise<unknown>;
+    const fn: unknown = Reflect.get(auth.api, name);
+    if (typeof fn !== "function") return undefined;
+    // SAFETY: Better Auth plugin endpoints on auth.api accept `{ headers?, body?, query?, asResponse? }` and return a Promise.
+    return fn as (input: { headers?: Headers; body?: Row; asResponse?: boolean; query?: Row }) => Promise<unknown>;
   }
-  async function call(
-    name: string,
-    request: Request,
-    body?: Row,
-    asResponse = false,
-  ): Promise<unknown> {
+  async function call(name: string, request: Request, body?: Row, asResponse = false): Promise<unknown> {
     const run = endpoint(name);
-    if (!run)
-      throw authConsoleError(409, "The required Better Auth plugin endpoint is not installed.");
+    if (!run) throw authConsoleError(409, "The required Better Auth plugin endpoint is not installed.");
     return await run({ headers: request.headers, body, query: { disableRefresh: true }, asResponse });
   }
   /** The stored app session of the request, without a cookie cache read or a refresh write. */
-  async function appSession(request: Request): Promise<{ session: Row; user: Row } | null> {
-    const value = record(
-      await endpoint("getSession")!({
-        headers: request.headers,
-        query: { disableCookieCache: true, disableRefresh: true },
-      }),
-    );
-    return value.session && value.user
-      ? { session: record(value.session), user: record(value.user) }
-      : null;
+  async function appSession(request: Request): Promise<AppSession | null> {
+    const getSession = endpoint("getSession");
+    if (!getSession) return null;
+    const value = record(await getSession({ headers: request.headers, query: { disableCookieCache: true, disableRefresh: true } }));
+    return value.session && value.user ? { session: record(value.session), user: record(value.user) } : null;
   }
-  async function permitted(request: Request, permissions: Record<string, string[]>) {
+  const sessionPreservingPlugins = new Set(["admin", "vitehub-impersonation", "vitehub-request-log", adminsPluginId, firstAdminPluginId, signUpModePluginId, accessPolicyPluginId]);
+  async function evaluatePermission(ctx: AuthContext<Options>, request: Request, session: AppSession | null, required: Record<string, string[]>): Promise<PermissionCheck> {
+    const run = endpoint("userHasPermission");
+    if (!run) return { ok: false };
     try {
-      return record(await call("userHasPermission", request, { permissions })).success === true;
+      const needsHeaders =
+        typeof ctx.options.baseURL === "object" ||
+        ctx.options.hooks?.before ||
+        ctx.options.hooks?.after ||
+        ctx.options.plugins?.some((plugin) =>
+          plugin.endpoints?.getSession || (plugin.hooks && !sessionPreservingPlugins.has(plugin.id)),
+        );
+      if (session && !needsHeaders) {
+        const admin = adminPlugin(ctx.options);
+        const role = string(session.user.role);
+        if (!admin.userIds.includes(string(session.user.id)) && role) {
+          return { ok: true, allowed: record(await run({ body: { role, permissions: required } })).success === true };
+        }
+      }
+      return { ok: true, allowed: record(await call("userHasPermission", request, { permissions: required })).success === true };
     } catch {
-      return false;
+      return { ok: false };
     }
+  }
+  async function permitted(request: Request, required: Record<string, string[]>, session?: AppSession | null) {
+    if (session === null) return false;
+    const checked = await evaluatePermission(await context(), request, session ?? null, required);
+    return checked.ok && checked.allowed;
+  }
+  const storageCapability = (ctx: AuthContext<Options>): AuthConsoleCapability =>
+    ctx.options.database
+      ? { enabled: true }
+      : disabled("Auth has no durable database. Configure a Better Auth database adapter to inspect stored users and sessions.");
+  async function actionReason(
+    action: AuthConsoleAction,
+    state: { storage: AuthConsoleCapability; request?: Request; noSession?: string; session: AppSession | null; hasPermission: (required: Record<string, string[]>) => Promise<PermissionCheck> },
+  ): Promise<string | undefined> {
+    let reason =
+      action === "impersonate" && host.bearer
+        ? "Impersonation needs the browser's app session."
+        : action === "impersonate" && !host.impersonation
+          ? "Impersonation is off in the Console configuration."
+          : undefined;
+    reason ??= policyReason(policy.actions?.[action]) ?? (action === "setRole" ? policyReason(policy.roles) : undefined);
+    if (!reason && !state.storage.enabled) reason = state.storage.reason;
+    if (!reason && action === "revokeConsent")
+      reason = "Better Auth has no admin endpoint to revoke one user's client grant. Deleting a consent alone does not revoke issued tokens.";
+    if (!reason && action !== "revokeConsent" && !endpoint(endpoints[action])) reason = "Enable the Better Auth admin plugin.";
+    if (!reason && action === "impersonate" && !events) reason = "Add events.store to defineAuth() so that impersonation is recorded.";
+    if (!reason && !state.request) reason = state.noSession ?? "Sign in with an app session to run this action.";
+    if (!reason && action === "impersonate" && string(state.session?.session.impersonatedBy))
+      reason = "This browser already impersonates a user. Stop impersonating first.";
+    if (!reason && state.request && action !== "revokeConsent") {
+      if (!state.session) return "Sign in with an app admin session to run this action.";
+      const checked = await state.hasPermission(permissions[action]);
+      if (!checked.ok) return "Sign in with an app admin session to run this action.";
+      if (!checked.allowed) return "Your app session does not have this Better Auth permission.";
+    }
+    return reason;
   }
   async function features() {
     const ctx = await context();
     const ids = new Set(ctx.options.plugins?.map((plugin) => plugin.id));
-    return {
-      ctx,
-      organization: ids.has("organization"),
-      oauth: ids.has("oauth-provider"),
-      mcp: ids.has("mcp"),
-    };
+    return { ctx, organization: ids.has("organization"), oauth: ids.has("oauth-provider"), mcp: ids.has("mcp") };
   }
   /** `noSession` is why the actions are off when there is no acting request, such as no live session of the actor. */
   async function describe(request?: Request, noSession?: string): Promise<AuthConsoleDescription> {
     const { ctx, organization, oauth, mcp } = await features();
-    const storage = ctx.options.database
-      ? { enabled: true }
-      : disabled(
-          "Auth has no durable database. Configure a Better Auth database adapter to inspect stored users and sessions.",
-        );
-    const actions = {} as Record<AuthConsoleAction, AuthConsoleCapability>;
-    const session =
-      host.impersonation && request && storage.enabled
-        ? await appSession(request).catch(() => null)
-        : null;
+    const storage = storageCapability(ctx);
+    const signUpPlugin = ctx.options.plugins?.find((plugin) => plugin.id === signUpModePluginId);
+    const [session, signUpMode] = await Promise.all([
+      request && storage.enabled ? appSession(request).catch(() => null) : null,
+      signUpPlugin ? readSignUpMode(ctx) : undefined,
+    ]);
     const impersonatedBy = string(session?.session.impersonatedBy);
+    const permissionCache = new Map<string, Promise<PermissionCheck>>();
+    const hasPermission = (required: Record<string, string[]>): Promise<PermissionCheck> => {
+      if (!request) return Promise.resolve({ ok: false });
+      const key = JSON.stringify(required);
+      let pending = permissionCache.get(key);
+      if (!pending) {
+        pending = evaluatePermission(ctx, request, session, required);
+        permissionCache.set(key, pending);
+      }
+      return pending;
+    };
+    // SAFETY: The Promise.all loop below populates every key in authConsoleActionNames before actions is read.
+    const actions = {} as Record<AuthConsoleAction, AuthConsoleCapability>;
     await Promise.all(
       authConsoleActionNames.map(async (action) => {
-        let reason =
-          action === "impersonate" && host.bearer
-            ? "Impersonation needs the browser's app session."
-            : action === "impersonate" && !host.impersonation
-              ? "Impersonation is off in the Console configuration."
-              : undefined;
-        reason ??=
-          policyReason(policy.actions?.[action]) ??
-          (action === "setRole" ? policyReason(policy.roles) : undefined);
-        if (!reason && !storage.enabled) reason = storage.reason;
-        if (!reason && action === "revokeConsent")
-          reason =
-            "Better Auth has no admin endpoint to revoke one user's client grant. Deleting a consent alone does not revoke issued tokens.";
-        if (!reason && action !== "revokeConsent" && !endpoint(endpoints[action]))
-          reason = "Enable the Better Auth admin plugin.";
-        if (!reason && action === "impersonate" && !events)
-          reason = "Add events.store to defineAuth() so that impersonation is recorded.";
-        if (!reason && !request) reason = noSession ?? "Sign in with an app session to run this action.";
-        if (!reason && action === "impersonate" && impersonatedBy)
-          reason = "This browser already impersonates a user. Stop impersonating first.";
-        if (!reason && request && action !== "revokeConsent") {
-          try {
-            const result = record(
-              await call("userHasPermission", request, { permissions: permissions[action] }),
-            );
-            if (result.success !== true)
-              reason = "Your app session does not have this Better Auth permission.";
-          } catch {
-            reason = "Sign in with an app admin session to run this action.";
-          }
-        }
+        const reason = await actionReason(action, { storage, request, noSession, session, hasPermission });
         actions[action] = reason ? disabled(reason) : { enabled: true };
       }),
     );
-    const signUpPlugin = ctx.options.plugins?.find((plugin) => plugin.id === signUpModePluginId);
-    const signUps: AuthConsoleSignUps | undefined = signUpPlugin
+    const signUps: AuthConsoleSignUps | undefined = signUpPlugin && signUpMode
       ? {
-          mode: await readSignUpMode(ctx),
+          mode: signUpMode,
           invitations: organization,
           edit: !request
             ? disabled(noSession ?? "Sign in with an app session to change sign-ups.")
-            : (await permitted(request, permissions.setRole))
-              ? { enabled: true }
-              : disabled("Your app session does not have this Better Auth permission."),
+            : !session
+              ? disabled("Your app session does not have this Better Auth permission.")
+              : await hasPermission(permissions.setRole).then((checked) =>
+                  checked.ok && checked.allowed
+                    ? { enabled: true }
+                    : disabled("Your app session does not have this Better Auth permission."),
+                ),
         }
       : undefined;
     const fields = describeAuthConsoleFields(ctx.options, policy).map((field) => ({
@@ -531,10 +549,9 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? seconds : 3600;
   }
   /** Better Auth refuses banned users and, unless the admin plugin allows it, administrators. */
-  async function impersonationTarget(row: Row, request?: Request): Promise<AuthConsoleCapability> {
+  async function impersonationTarget(row: Row, request?: Request, session?: AppSession | null): Promise<AuthConsoleCapability> {
     if (host.bearer) return disabled("Impersonation needs the browser's app session.");
-    const ban = new Date(date(row.banExpires) || NaN).getTime();
-    if (row.banned === true && !(ban < Date.now()))
+    if (row.banned === true && !(timestamp(row.banExpires) < Date.now()))
       return disabled("Better Auth does not open sessions for banned users.");
     const admin = adminPlugin((await context()).options);
     const id = string(row.id);
@@ -543,7 +560,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
       (isAdmin(admin, id, string(row.role)) ||
         (computed !== undefined && isAdmin(admin, id, computed))) &&
       admin.settings.allowImpersonatingAdmins !== true &&
-      !(request && (await permitted(request, { user: ["impersonate-admins"] })))
+      !(request && (await permitted(request, { user: ["impersonate-admins"] }, session)))
     )
       return disabled("Better Auth does not impersonate administrators.");
     return { enabled: true };
@@ -575,12 +592,18 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     const ctx = await context();
     const rows =
       ctx.options.database && ids.length
-        ? await ctx.adapter.findMany<Row>({
-            model: "user",
-            where: [{ field: "id", operator: "in", value: ids }],
-            select: ["id", "name"],
-            limit: ids.length,
-          })
+        ? (
+            await Promise.all(
+              chunks(ids).map((batch) =>
+                ctx.adapter.findMany<Row>({
+                  model: "user",
+                  where: [{ field: "id", operator: "in", value: batch }],
+                  select: ["id", "name"],
+                  limit: batch.length,
+                }),
+              ),
+            )
+          ).flat()
         : [];
     const names = new Map(rows.map((row) => [string(row.id), string(row.name)]));
     const user = (id: string): AuthConsoleEventUser => ({
@@ -669,6 +692,20 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
   async function find(model: string, where: Where[]): Promise<Row | null> {
     return await (await adapter()).findOne<Row>({ model, where });
   }
+  async function requireOrganization() {
+    if (!(await features()).organization) throw authConsoleError(404, "Enable the Better Auth organization plugin.");
+  }
+  async function callActionHeaders(name: string, request: Request, body: Row | undefined, fallbackError: string, copyCookies: boolean): Promise<Headers> {
+    const response = await call(name, request, body, true);
+    if (!(response instanceof Response)) throw authConsoleError(502, "Better Auth returned an invalid action response.");
+    if (!response.ok) {
+      const failure = record(await response.json().catch(() => ({})));
+      throw authConsoleError(response.status, string(failure.message) || fallbackError);
+    }
+    const headers = new Headers({ "cache-control": "no-store" });
+    if (copyCookies) for (const cookie of response.headers.getSetCookie()) headers.append("set-cookie", cookie);
+    return headers;
+  }
   async function list(
     model: string,
     query: AuthConsoleQuery,
@@ -712,58 +749,71 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
       !ctx.options.plugins?.some((plugin) => plugin.id === "admin")
     )
       return { ...pagination(query), total: 0, items: [] };
+    const search = query.search?.trim();
+    const searchWhere: Where[] | undefined = search
+      ? [
+          { field: "name", operator: "contains", value: search, mode: "insensitive", connector: "OR" },
+          { field: "email", operator: "contains", value: search, mode: "insensitive", connector: "OR" },
+        ]
+      : undefined;
+    if (searchWhere && where.length === 0 && query.filter !== "admins" && query.filter !== "agents") {
+      const result = await list("user", query, searchWhere);
+      return { ...result, items: await enrichUsers(result.items) };
+    }
     let matches: string[] | undefined;
-    if (query.search?.trim())
-      matches = await ids("user", "id", [
-        {
-          field: "name",
-          operator: "contains",
-          value: query.search.trim(),
-          mode: "insensitive",
-          connector: "OR",
-        },
-        {
-          field: "email",
-          operator: "contains",
-          value: query.search.trim(),
-          mode: "insensitive",
-          connector: "OR",
-        },
-      ]);
-    if (query.filter === "admins" && readRoles) {
-      const adminIds = await computedAdminIds(adminPlugin(ctx.options));
-      matches = matches ? matches.filter((id) => adminIds.has(id)) : [...adminIds].sort();
-    } else if (query.filter === "admins") {
+    let verifiedUserIds = false;
+    if (searchWhere) {
+      matches = await ids("user", "id", searchWhere);
+      verifiedUserIds = true;
+    }
+    const filterMatches = (allowed: ReadonlySet<string>, fallback?: string[]) =>
+      matches ? matches.filter((id) => allowed.has(id)) : (fallback ?? [...allowed].sort());
+    if (query.filter === "admins") {
       const admin = adminPlugin(ctx.options);
-      const matchesRole = adminRoleFilter(admin.roles);
-      const adminIds = new Set([
-        ...(matchesRole.length ? await ids("user", "id", matchesRole) : []),
-        ...admin.userIds,
-      ]);
-      matches = matches ? matches.filter((id) => adminIds.has(id)) : [...adminIds].sort();
+      const adminIds = readRoles
+        ? await computedAdminIds(admin)
+        : new Set([
+            ...(adminRoleFilter(admin.roles).length ? await ids("user", "id", adminRoleFilter(admin.roles)) : []),
+            ...admin.userIds,
+          ]);
+      if (!matches && (readRoles || admin.userIds.length === 0)) verifiedUserIds = true;
+      matches = filterMatches(adminIds);
     }
     if (query.filter === "agents") {
       const approved = oauth || mcp ? await ids("oauthConsent", "userId") : [];
-      const approvedSet = new Set(approved);
-      matches = matches ? matches.filter((id) => approvedSet.has(id)) : approved;
+      matches = filterMatches(new Set(approved), approved);
     }
     let result: AuthConsoleList<Row>;
     if (!matches) result = await list("user", query, where);
-    else {
+    else if (where.length === 0 && verifiedUserIds) {
       const { offset, limit } = pagination(query);
+      const db = await adapter();
+      const items: Row[] = [];
+      for (const batchIds of chunks(matches.slice(offset, offset + limit))) {
+        items.push(...await db.findMany<Row>({ model: "user", where: [{ field: "id", operator: "in" as const, value: batchIds }], limit: batchIds.length, sortBy: { field: "id", direction: "asc" } }));
+      }
+      result = { offset, limit, total: matches.length, items };
+    } else {
+      const { offset, limit } = pagination(query);
+      const db = await adapter();
+      const batches = chunks(matches);
       result = { offset, limit, total: 0, items: [] };
-      for (let start = 0; start < matches.length; start += 400) {
-        const batchWhere = [
-          ...where,
-          { field: "id", operator: "in" as const, value: matches.slice(start, start + 400) },
-        ];
-        const batch = await list(
-          "user",
-          { offset: Math.max(0, offset - result.total), limit },
-          batchWhere,
-        );
+      for (let index = 0; index < batches.length; index++) {
+        const remaining = limit - result.items.length;
+        if (remaining === 0) {
+          const counts = await Promise.all(batches.slice(index).map((batchIds) => db.count({ model: "user", where: [...where, { field: "id", operator: "in" as const, value: batchIds }] })));
+          for (const total of counts) result.total += total;
+          break;
+        }
+        const batchIds = batches[index]!;
+        const batchWhere = [...where, { field: "id", operator: "in" as const, value: batchIds }];
+        if (offset - result.total >= batchIds.length) {
+          result.total += await db.count({ model: "user", where: batchWhere });
+          continue;
+        }
+        const batch = await list("user", { offset: Math.max(0, offset - result.total), limit: remaining }, batchWhere);
         result.total += batch.total;
-        result.items.push(...batch.items.slice(0, limit - result.items.length));
+        result.items.push(...batch.items.slice(0, remaining));
       }
     }
     return { ...result, items: await enrichUsers(result.items) };
@@ -784,113 +834,89 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
       if (rows.length < 500) return result;
     }
   }
-  async function enrichUsers(rows: Row[]): Promise<AuthConsoleUser[]> {
+  async function enrichUsers(rows: Row[], preloadedProviders?: Promise<Map<string, Set<string>> | undefined>): Promise<AuthConsoleUser[]> {
     const db = await adapter();
     const fields = describeAuthConsoleFields((await context()).options, policy);
     const computed = new Map<string, Readonly<Record<string, AuthConsoleValue>>>();
     const publicUsers = rows.map(publicUser);
-    const [roles] = await Promise.all([
+    const userIds = rows.map((row) => string(row.id));
+    const [roles, providersByUser, lastActiveByUser] = await Promise.all([
       rolesOf(rows),
+      preloadedProviders ? preloadedProviders.then((cached) => cached ?? findProvidersByUser(db, userIds)) : findProvidersByUser(db, userIds),
+      findLastActiveByUser(db, userIds),
       ...Object.entries(policy.columns ?? {}).map(async ([key, column]) => {
         computed.set(key, await column.read(publicUsers));
       }),
     ]);
-    return await Promise.all(
-      rows.map(async (row) => {
-        const userId = string(row.id);
-        const [accounts, recent] = await Promise.all([
-          db.findMany<Row>({
-            model: "account",
-            where: equality("userId", userId),
-            select: ["providerId"],
-            limit: 100,
-          }),
-          db.findMany<Row>({
-            model: "session",
-            where: equality("userId", userId),
-            select: ["updatedAt"],
-            limit: 1,
-            sortBy: { field: "updatedAt", direction: "desc" },
-          }),
-        ]);
-        return {
-          ...userSummary(row),
-          role: roles.get(userId) || "user",
-          banned: row.banned === true,
-          banReason: typeof row.banReason === "string" ? row.banReason : null,
-          banExpires: date(row.banExpires) || null,
-          createdAt: date(row.createdAt),
-          lastActive: date(recent[0]?.updatedAt) || null,
-          providers: [...new Set(accounts.map((account) => string(account.providerId)))],
-          fields: Object.fromEntries(
-            fields.map((field) => [
-              field.key,
-              valueFor(field.computed ? computed.get(field.key)?.[userId] : row[field.key], field),
-            ]),
-          ),
-        };
-      }),
-    );
+    return rows.map((row) => {
+      const userId = string(row.id);
+      return {
+        ...userSummary(row),
+        role: roles.get(userId) || "user",
+        banned: row.banned === true,
+        banReason: typeof row.banReason === "string" ? row.banReason : null,
+        banExpires: date(row.banExpires) || null,
+        createdAt: date(row.createdAt),
+        lastActive: lastActiveByUser.get(userId) || null,
+        providers: [...(providersByUser.get(userId) ?? [])],
+        fields: Object.fromEntries(
+          fields.map((field) => [
+            field.key,
+            valueFor(field.computed ? computed.get(field.key)?.[userId] : row[field.key], field),
+          ]),
+        ),
+      };
+    });
   }
   async function sessions(
     query: AuthConsoleQuery = {},
+    knownUsers?: ReadonlyMap<string, ConsoleUserSummary>,
   ): Promise<AuthConsoleList<AuthConsoleSession>> {
     const rows = await list("session", query, [
       { field: "expiresAt", operator: "gt", value: new Date() },
       ...(query.userId ? equality("userId", query.userId) : []),
     ]);
+    const usersById = await findUserSummaries(await adapter(), rows.items.map((row) => row.userId), knownUsers);
     return {
       ...rows,
-      items: await Promise.all(
-        rows.items.map(async (row) => ({
-          id: string(row.id),
-          user: userSummary(
-            (await find("user", equality("id", string(row.userId)))) ?? { id: row.userId },
-          ),
-          device: userAgentDevice(string(row.userAgent)),
-          createdAt: date(row.createdAt),
-          expiresAt: date(row.expiresAt),
-          updatedAt: date(row.updatedAt),
-        })),
-      ),
+      items: rows.items.map((row) => ({
+        id: string(row.id),
+        user: usersById.get(string(row.userId)) ?? userSummary({ id: row.userId }),
+        device: userAgentDevice(string(row.userAgent)),
+        createdAt: date(row.createdAt),
+        expiresAt: date(row.expiresAt),
+        updatedAt: date(row.updatedAt),
+      })),
     };
   }
-  async function agents(query: AuthConsoleQuery = {}): Promise<AuthConsoleList<AuthConsoleAgent>> {
+  async function agents(
+    query: AuthConsoleQuery = {},
+    knownUsers?: ReadonlyMap<string, ConsoleUserSummary>,
+  ): Promise<AuthConsoleList<AuthConsoleAgent>> {
     const { oauth, mcp } = await features();
     if (!oauth && !mcp)
-      throw authConsoleError(
-        404,
-        "Enable the OAuth provider or MCP plugin to inspect approved clients.",
-      );
-    const rows = await list(
-      "oauthConsent",
-      query,
-      query.userId ? equality("userId", query.userId) : [],
-    );
+      throw authConsoleError(404, "Enable the OAuth provider or MCP plugin to inspect approved clients.");
+    const rows = await list("oauthConsent", query, query.userId ? equality("userId", query.userId) : []);
+    const db = await adapter();
+    const [clients, usersById] = await Promise.all([
+      findManyByIds(db, oauth ? "oauthClient" : "oauthApplication", "clientId", rows.items.map((row) => string(row.clientId)), ["clientId", "name"]),
+      findUserSummaries(db, rows.items.map((row) => row.userId), knownUsers),
+    ]);
+    const clientNames = new Map(clients.map((client) => [string(client.clientId), string(client.name)]));
     return {
       ...rows,
-      items: await Promise.all(
-        rows.items.map(async (row) => {
-          const clientId = string(row.clientId);
-          const client = await find(
-            oauth ? "oauthClient" : "oauthApplication",
-            equality("clientId", clientId),
-          );
-          return {
-            id: string(row.id),
-            clientId,
-            name: string(client?.name) || clientId,
-            user: userSummary(
-              (await find("user", equality("id", string(row.userId)))) ?? { id: row.userId },
-            ),
-            scopes: Array.isArray(row.scopes)
-              ? row.scopes.filter((value): value is string => typeof value === "string")
-              : string(row.scopes).split(/[ ,]+/).filter(Boolean),
-            createdAt: date(row.createdAt),
-            lastUsed: date(row.lastUsedAt) || null,
-          };
-        }),
-      ),
+      items: rows.items.map((row) => {
+        const clientId = string(row.clientId);
+        return {
+          id: string(row.id),
+          clientId,
+          name: clientNames.get(clientId) || clientId,
+          user: usersById.get(string(row.userId)) ?? userSummary({ id: row.userId }),
+          scopes: Array.isArray(row.scopes) ? strings(row.scopes) : string(row.scopes).split(/[ ,]+/).filter(Boolean),
+          createdAt: date(row.createdAt),
+          lastUsed: date(row.lastUsedAt) || null,
+        };
+      }),
     };
   }
   function organizationRow(row: Row): AuthConsoleOrganization {
@@ -904,8 +930,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
   async function organizations(
     query: AuthConsoleQuery = {},
   ): Promise<AuthConsoleList<AuthConsoleOrganization>> {
-    if (!(await features()).organization)
-      throw authConsoleError(404, "Enable the Better Auth organization plugin.");
+    await requireOrganization();
     const rows = await list("organization", query);
     return { ...rows, items: rows.items.map(organizationRow) };
   }
@@ -913,8 +938,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     id: string,
     query: AuthConsoleQuery = {},
   ): Promise<AuthConsoleOrganizationDetail> {
-    if (!(await features()).organization)
-      throw authConsoleError(404, "Enable the Better Auth organization plugin.");
+    await requireOrganization();
     const row = await find("organization", equality("id", id));
     if (!row) throw authConsoleError(404, "Organization not found.");
     const [members, invitations] = await Promise.all([
@@ -925,19 +949,19 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
         { field: "expiresAt", value: new Date(), operator: "gt" },
       ]),
     ]);
+    const usersById = await findUserSummaries(
+      await adapter(),
+      members.items.map((member) => member.userId),
+    );
     return {
       ...organizationRow(row),
       membersTotal: members.total,
       invitationsTotal: invitations.total,
-      members: await Promise.all(
-        members.items.map(async (member) => ({
-          id: string(member.id),
-          role: string(member.role),
-          user: userSummary(
-            (await find("user", equality("id", string(member.userId)))) ?? { id: member.userId },
-          ),
-        })),
-      ),
+      members: members.items.map((member) => ({
+        id: string(member.id),
+        role: string(member.role),
+        user: usersById.get(string(member.userId)) ?? userSummary({ id: member.userId }),
+      })),
       invitations: invitations.items.map((invitation) => ({
         id: string(invitation.id),
         email: string(invitation.email),
@@ -950,16 +974,28 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     const row = await find("user", equality("id", id));
     if (!row) throw authConsoleError(404, "User not found.");
     const { oauth, mcp, organization } = await features();
+    const summary = userSummary(row);
+    const knownUsers = new Map([[summary.id, summary]]);
+    const accountsPromise = list("account", { limit: 100 }, equality("userId", id));
+    const preloadedProviders = accountsPromise.then((fetched) =>
+      fetched.total > fetched.items.length ? undefined : providersFromAccounts(fetched.items),
+    );
     const [enriched, sessionRows, accounts, agentRows, memberships, target] = await Promise.all([
-      enrichUsers([row]),
-      sessions({ userId: id }),
-      list("account", { limit: 100 }, equality("userId", id)),
-      oauth || mcp ? agents({ userId: id }) : { items: [], total: 0, offset: 0, limit: 25 },
-      organization
-        ? list("member", { limit: 100 }, equality("userId", id))
-        : { items: [], total: 0 },
+      enrichUsers([row], preloadedProviders),
+      sessions({ userId: id }, knownUsers),
+      accountsPromise,
+      oauth || mcp ? agents({ userId: id }, knownUsers) : { items: [], total: 0, offset: 0, limit: 25 },
+      organization ? list("member", { limit: 100 }, equality("userId", id)) : { items: [], total: 0 },
       host.impersonation ? impersonationTarget(row, request) : undefined,
     ]);
+    const orgRows = await findManyByIds(
+      await adapter(),
+      "organization",
+      "id",
+      memberships.items.map((membership) => string(membership.organizationId)),
+      ["id", "name", "slug", "createdAt"],
+    );
+    const orgsById = new Map(orgRows.map((org) => [string(org.id), org]));
     return {
       ...(target ? { impersonation: target } : {}),
       emailVerified: row.emailVerified === true,
@@ -974,34 +1010,31 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
         createdAt: date(account.createdAt),
       })),
       agents: agentRows,
-      organizations: (
-        await Promise.all(
-          memberships.items.map(async (membership) => {
-            const org = await find(
-              "organization",
-              equality("id", string(membership.organizationId)),
-            );
-            return org ? { ...organizationRow(org), role: string(membership.role) } : undefined;
-          }),
-        )
-      ).filter((org): org is AuthConsoleOrganization & { role: string } => Boolean(org)),
+      organizations: memberships.items
+        .map((membership) => {
+          const org = orgsById.get(string(membership.organizationId));
+          return org ? { ...organizationRow(org), role: string(membership.role) } : undefined;
+        })
+        .filter((org): org is AuthConsoleOrganization & { role: string } => Boolean(org)),
     };
   }
   const actionGrant = defineGrant(
     "vitehub.auth.console.action",
     (action: AuthConsoleAction) => action,
   );
-  async function authorize(input: AuthConsoleMutation, request: Request) {
+  async function authorize(input: AuthConsoleMutation, request: Request, ctx: AuthContext<Options>, actor: AppSession | null) {
     if (input.action === "impersonate" && host.actor)
       throw authConsoleError(403, "Impersonation needs the browser's app session. Start it from the Console.");
-    const description = await describe(request);
-    if (!description.actions[input.action]?.enabled)
-      throw authConsoleError(
-        403,
-        description.actions[input.action]?.reason ?? "Action not supported.",
-      );
+    if (!authConsoleActionNames.includes(input.action)) throw authConsoleError(403, "Action not supported.");
+    const reason = await actionReason(input.action, {
+      storage: storageCapability(ctx),
+      request,
+      session: actor,
+      hasPermission: (required) => evaluatePermission(ctx, request, actor, required),
+    });
+    if (reason) throw authConsoleError(403, reason);
     if (input.action === "editField") {
-      const field = description.fields.find((field) => field.key === input.field);
+      const field = describeAuthConsoleFields(ctx.options, policy).find((candidate) => candidate.key === input.field);
       if (!field?.edit.enabled || field.computed)
         throw authConsoleError(403, field?.edit.reason ?? "Field not editable.");
       if (input.value === null ? field.required : valueFor(input.value, field) === null)
@@ -1011,17 +1044,12 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     }
     if (input.action === "impersonate" && readRoles) {
       const target = await find("user", equality("id", input.userId));
-      const allowed = target ? await impersonationTarget(target, request) : { enabled: true };
-      if (!allowed.enabled)
-        throw authConsoleError(403, allowed.reason ?? "Action not supported.");
+      const allowed = target ? await impersonationTarget(target, request, actor) : { enabled: true };
+      if (!allowed.enabled) throw authConsoleError(403, allowed.reason ?? "Action not supported.");
     }
     return actionGrant.issue(input.action);
   }
-  async function mutate(
-    input: AuthConsoleMutation,
-    request: Request,
-    grant: ReturnType<typeof actionGrant.issue>,
-  ): Promise<Response> {
+  async function mutate(input: AuthConsoleMutation, request: Request, grant: ReturnType<typeof actionGrant.issue>, actor: AppSession | null): Promise<Response> {
     if (actionGrant.consume(grant) !== input.action)
       throw authConsoleError(403, "The action grant does not match.");
     let name: string;
@@ -1057,7 +1085,6 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
         name = endpoints[input.action];
         body = { userId: input.userId };
     }
-    const actor = await appSession(request);
     const actorId = string(actor?.user.id);
     if (!actor || !actorId)
       throw authConsoleError(401, "Sign in with an app session to run this action.");
@@ -1072,19 +1099,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
       if (string(current.role) !== string(actor.user.role))
         throw authConsoleError(403, "Your app role changed. Sign in to the app again before changing roles.");
     }
-    const result = await call(name, request, body, true);
-    if (!(result instanceof Response))
-      throw authConsoleError(502, "Better Auth returned an invalid action response.");
-    if (!result.ok) {
-      const failure = record(await result.json().catch(() => ({})));
-      throw authConsoleError(
-        result.status,
-        string(failure.message) || "Better Auth rejected the action.",
-      );
-    }
-    const headers = new Headers({ "cache-control": "no-store" });
-    if (input.action === "impersonate")
-      for (const cookie of result.headers.getSetCookie()) headers.append("set-cookie", cookie);
+    const headers = await callActionHeaders(name, request, body, "Better Auth rejected the action.", input.action === "impersonate");
     return Response.json(
       {
         action: input.action,
@@ -1100,8 +1115,9 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     const ctx = await context();
     if (!ctx.options.plugins?.some((plugin) => plugin.id === signUpModePluginId))
       throw authConsoleError(409, "Auth gates sign-ups only with a database and the admin() plugin.");
-    if (!(await appSession(request))) throw authConsoleError(401, "Sign in with an app session to change sign-ups.");
-    if (!(await permitted(request, permissions.setRole)))
+    const session = await appSession(request);
+    if (!session) throw authConsoleError(401, "Sign in with an app session to change sign-ups.");
+    if (!(await permitted(request, permissions.setRole, session)))
       throw authConsoleError(403, "Your app session does not have this Better Auth permission.");
     await writeSignUpMode(ctx, mode);
     return { mode };
@@ -1121,18 +1137,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
       throw authConsoleError(403, "Impersonation needs the browser's app session.");
     if (!host.impersonation)
       throw authConsoleError(403, "Impersonation is off in the Console configuration.");
-    const response = await call("stopImpersonating", request, undefined, true);
-    if (!(response instanceof Response))
-      throw authConsoleError(502, "Better Auth returned an invalid action response.");
-    if (!response.ok) {
-      const failure = record(await response.json().catch(() => ({})));
-      throw authConsoleError(
-        response.status,
-        string(failure.message) || "Better Auth could not stop the impersonation.",
-      );
-    }
-    const headers = new Headers({ "cache-control": "no-store" });
-    for (const cookie of response.headers.getSetCookie()) headers.append("set-cookie", cookie);
+    const headers = await callActionHeaders("stopImpersonating", request, undefined, "Better Auth could not stop the impersonation.", true);
     return Response.json({ action: "stopImpersonating", ok: true }, { headers });
   }
   return {
@@ -1160,18 +1165,13 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     execute: (input, request) =>
       result(async () => {
         const acting = await actingRequest(request);
-        return await mutate(input, acting, await authorize(input, acting));
+        const ctx = await context();
+        const actor = ctx.options.database ? await appSession(acting).catch(() => null) : null;
+        return await mutate(input, acting, await authorize(input, acting, ctx, actor), actor);
       }),
     setSignUpMode: (mode, request) =>
       result(async () => changeSignUpMode(mode, await actingRequest(request))),
     stopImpersonating: (request) => result(() => stopImpersonating(request)),
     session: (request) => result(() => sessionUser(request)),
   };
-}
-
-async function signedSessionToken(secret: string, token: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(token)));
-  return encodeURIComponent(`${token}.${btoa(String.fromCharCode(...signature))}`);
 }

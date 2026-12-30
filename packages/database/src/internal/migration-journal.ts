@@ -4,12 +4,23 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "pathe"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
-import { findDataLoss, isNoTransactionMigration, migrationParts, splitSqlStatements } from "./migration-sql.ts"
+import { findDataLossFromSplit, isNoTransactionMigration, migrationParts, splitSqlStatements } from "./migration-sql.ts"
 import { readOldMigrationsLayout } from "./migrations-layout.ts"
 
 import type { DatabaseDialect } from "../types.ts"
 import type { DataLossStatement, ReferencingKey, TableColumns, TableReferences } from "./migration-sql.ts"
 import { hasObjectTag } from "./d1-ledger.ts"
+
+const indexOnlyStatement = /^\s*(?:CREATE\s+(?:UNIQUE\s+)?INDEX\s|DROP\s+INDEX\s)/i
+const snapshotStatement = /^(?:DROP\s+TABLE|DELETE\s+FROM)\b/i
+
+/** Shared per-run caches for `readPendingMigration()` so snapshots and SQL files are read at most once. */
+export interface PendingMigrationReadContext {
+  entryIndex?: ReadonlyMap<string, number>
+  skipDataLoss?: boolean
+  snapshots?: Map<string, { columns: TableColumns, references: TableReferences } | undefined>
+  sqlByTag?: ReadonlyMap<string, string>
+}
 
 /** A migration in the migrations folder that the database has not applied. */
 export interface PendingMigration {
@@ -46,18 +57,29 @@ export function migrationSqlFile(migrationsDir: string, tag: string): string {
  * folder of flat `.sql` files, which only D1 HTTP applies itself; Drizzle skips them.
  */
 export function readMigrations(migrationsDir: string, database?: string, options: { flat?: boolean } = {}): MigrationEntry[] {
-  if (!existsSync(migrationsDir)) return []
+  return readMigrationsWithSql(migrationsDir, database, options).entries
+}
+
+/** Same as `readMigrations()`, also returning the already-read `migration.sql` text by tag. */
+export function readMigrationsWithSql(migrationsDir: string, database?: string, options: { flat?: boolean } = {}): { entries: MigrationEntry[], sqlByTag: Map<string, string> } {
+  const sqlByTag = new Map<string, string>()
+  if (!existsSync(migrationsDir)) return { entries: [], sqlByTag }
   const layout = readOldMigrationsLayout(migrationsDir, { existsSync, readdirSync })
   if (layout && !(layout === "flat" && options.flat)) throw databaseErrorDiagnostics.DATABASE_MIGRATIONS_OLD_LAYOUT({ database, dir: migrationsDir, layout })
-  return readdirSync(migrationsDir, { withFileTypes: true })
+  const entries = readdirSync(migrationsDir, { withFileTypes: true })
     .filter(entry => entry.isDirectory() && (/^\d{14}_/.test(entry.name) || existsSync(join(migrationsDir, entry.name, "migration.sql"))))
     .map(entry => entry.name)
     .sort((a, b) => a.localeCompare(b))
-    .map(tag => ({
-      hash: createHash("sha256").update(readFileSync(join(migrationsDir, tag, "migration.sql"), "utf8")).digest("hex"),
-      tag,
-      when: folderMillis(tag),
-    }))
+    .map((tag) => {
+      const sql = readFileSync(join(migrationsDir, tag, "migration.sql"), "utf8")
+      sqlByTag.set(tag, sql)
+      return {
+        hash: createHash("sha256").update(sql).digest("hex"),
+        tag,
+        when: folderMillis(tag),
+      }
+    })
+  return { entries, sqlByTag }
 }
 
 function readSnapshotTables(migrationsDir: string, tag: string): { columns: TableColumns, references: TableReferences } | undefined {
@@ -92,22 +114,47 @@ function readSnapshotTables(migrationsDir: string, tag: string): { columns: Tabl
   return { columns: tables, references }
 }
 
+function readCachedSnapshotTables(
+  migrationsDir: string,
+  tag: string,
+  cache: Map<string, { columns: TableColumns, references: TableReferences } | undefined> | undefined,
+): { columns: TableColumns, references: TableReferences } | undefined {
+  if (cache?.has(tag)) return cache.get(tag)
+  const snapshot = readSnapshotTables(migrationsDir, tag)
+  cache?.set(tag, snapshot)
+  return snapshot
+}
+
 /** Reads one migration with the parts that Drizzle runs one by one, see `migrationParts()`, and the statements that lose data. */
-export function readPendingMigration(migrationsDir: string, tag: string, entries: readonly MigrationEntry[], dialect: DatabaseDialect): PendingMigration {
-  const sql = readFileSync(migrationSqlFile(migrationsDir, tag), "utf8")
+export function readPendingMigration(
+  migrationsDir: string,
+  tag: string,
+  entries: readonly MigrationEntry[],
+  dialect: DatabaseDialect,
+  context?: PendingMigrationReadContext,
+): PendingMigration {
+  const sql = context?.sqlByTag?.get(tag) ?? readFileSync(migrationSqlFile(migrationsDir, tag), "utf8")
   const noTransaction = dialect === "postgresql" && isNoTransactionMigration(sql)
   const statements = noTransaction ? splitSqlStatements(sql, dialect) : migrationParts(sql, dialect)
-  const index = entries.findIndex(entry => entry.tag === tag)
-  let before: TableColumns | undefined = index < 0 ? undefined : new Map<string, string[]>()
+  if (context?.skipDataLoss) return { dataLoss: [], name: tag, ...noTransaction && { noTransaction }, statements }
+  const split = noTransaction ? statements : statements.flatMap(part => splitSqlStatements(part, dialect))
+  const needsSnapshot = split.some(statement => snapshotStatement.test(statement))
+  let before: TableColumns | undefined
   let references: TableReferences | undefined
-  for (let previous = index - 1; previous >= 0; previous--) {
-    const snapshot = readSnapshotTables(migrationsDir, entries[previous]!.tag)
-    before = snapshot?.columns
-    references = snapshot?.references
-    if (before) break
-    const intervening = splitSqlStatements(readFileSync(migrationSqlFile(migrationsDir, entries[previous]!.tag), "utf8"), dialect)
-    if (!intervening.every(statement => /^\s*(?:CREATE\s+(?:UNIQUE\s+)?INDEX\s|DROP\s+INDEX\s)/i.test(statement))) break
-    before = new Map<string, string[]>()
+  if (needsSnapshot) {
+    const index = context?.entryIndex ? (context.entryIndex.get(tag) ?? -1) : entries.findIndex(entry => entry.tag === tag)
+    before = index < 0 ? undefined : new Map<string, string[]>()
+    for (let previous = index - 1; previous >= 0; previous--) {
+      const prevTag = entries[previous]!.tag
+      const snapshot = readCachedSnapshotTables(migrationsDir, prevTag, context?.snapshots)
+      before = snapshot?.columns
+      references = snapshot?.references
+      if (before) break
+      const prevSql = context?.sqlByTag?.get(prevTag) ?? readFileSync(migrationSqlFile(migrationsDir, prevTag), "utf8")
+      const intervening = splitSqlStatements(prevSql, dialect)
+      if (!intervening.every(statement => indexOnlyStatement.test(statement))) break
+      before = new Map<string, string[]>()
+    }
   }
-  return { dataLoss: findDataLoss(statements, before, references, dialect), name: tag, ...noTransaction && { noTransaction }, statements }
+  return { dataLoss: findDataLossFromSplit(split, before, references), name: tag, ...noTransaction && { noTransaction }, statements }
 }

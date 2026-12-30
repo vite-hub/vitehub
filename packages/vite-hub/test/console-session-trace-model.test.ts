@@ -22,9 +22,28 @@ import {
   traceEventId,
   traceSpanEndMs,
   traceStartBoundaryMs,
+  traceToolItem,
 } from "../src/console/runtime/components/console-session-trace-model";
 
+function indexLifecycles<Observation extends Parameters<typeof indexTraceLifecycles>[0][number]>(
+  starts: Observation[],
+  observations: Observation[],
+) {
+  return indexTraceLifecycles(starts, observations, (start) => lifecycleTerminalNames(start.name));
+}
+
 describe("Console session trace model", () => {
+  it("reads flat and wrapped tool payloads without copying their fields", () => {
+    const item = { command: "echo hello", exitCode: 1 };
+    expect(traceToolItem(item)).toBe(item);
+    expect(traceToolItem({ item, exitCode: 0 })).toBe(item);
+    const flat = { ...item, item: [] };
+    expect(traceToolItem(flat)).toBe(flat);
+    expect(traceToolItem([])).toBeUndefined();
+    expect(traceToolItem("output")).toBeUndefined();
+    expect(traceToolItem(null)).toBeUndefined();
+  });
+
   it("indexes lifecycle terminals and correlated observations with linear identity reads", () => {
     let identityReads = 0;
     const observations = Array.from({ length: 100 }, (_, index) => {
@@ -47,9 +66,7 @@ describe("Console session trace model", () => {
       isLifecycleStartObservation(observation.name),
     );
 
-    const lifecycles = indexTraceLifecycles(starts, observations, (start) =>
-      lifecycleTerminalNames(start.name),
-    );
+    const lifecycles = indexLifecycles(starts, observations);
 
     expect(lifecycles).toHaveLength(100);
     expect(lifecycles.at(-1)?.finish?.sequence).toBe(300);
@@ -71,9 +88,7 @@ describe("Console session trace model", () => {
     ];
     const starts = [observations[0]!, observations[2]!];
 
-    const lifecycles = indexTraceLifecycles(starts, observations, (start) =>
-      lifecycleTerminalNames(start.name),
-    );
+    const lifecycles = indexLifecycles(starts, observations);
 
     expect(
       lifecycles.map(({ finish, observations: events }) => ({
@@ -97,9 +112,7 @@ describe("Console session trace model", () => {
     ];
     const starts = [observations[0]!, observations[1]!];
 
-    const lifecycles = indexTraceLifecycles(starts, observations, (start) =>
-      lifecycleTerminalNames(start.name),
-    );
+    const lifecycles = indexLifecycles(starts, observations);
 
     expect(
       lifecycles.map(({ observations: events }) =>
@@ -129,9 +142,7 @@ describe("Console session trace model", () => {
     ];
     const starts = [observations[0]!, observations[1]!];
 
-    const lifecycles = indexTraceLifecycles(starts, observations, (start) =>
-      lifecycleTerminalNames(start.name),
-    );
+    const lifecycles = indexLifecycles(starts, observations);
 
     expect(
       lifecycles.map(({ finish, observations: events }) => ({

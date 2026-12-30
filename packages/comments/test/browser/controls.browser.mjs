@@ -14,14 +14,14 @@ const handlerFile = fileURLToPath(new URL("../../src/runtime/handler.ts", import
 const maxi = { id: "u1", name: "Maxi" }
 
 function commentsApi() {
-  let comments
-  const ready = async (server) => {
-    if (comments) return comments
+  let ready
+  const seed = async (server) => {
     const { createComments } = await server.ssrLoadModule(harness)
-    comments = await createComments({ storeAttachment: file => `files/${file.name}`, readAttachment: () => null })
+    const comments = await createComments({ storeAttachment: file => `files/${file.name}`, readAttachment: () => null })
     for (const body of ["The rental desk part is too long", "Say when to order the cozido"]) await comments.create({ page: "/", body, author: maxi })
     const [, done] = await comments.create({ page: "/", body: "Fix the bus count", author: maxi })
-    await comments.resolve(done.id, { by: maxi })
+    const [error] = await comments.resolve(done.id, { by: maxi })
+    assert.ifError(error)
     return comments
   }
   return {
@@ -29,7 +29,7 @@ function commentsApi() {
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         if (!req.url.startsWith("/_vitehub/comments/")) return next()
-        const [store, { createCommentsHandler }, { H3 }] = await Promise.all([ready(server), server.ssrLoadModule(handlerFile), import("h3")])
+        const [store, { createCommentsHandler }, { H3 }] = await Promise.all([ready ??= seed(server), server.ssrLoadModule(handlerFile), import("h3")])
         const app = new H3().all("/_vitehub/comments/**", createCommentsHandler({ comments: store, realtime: false, session: async () => maxi }))
         const chunks = []
         for await (const chunk of req) chunks.push(chunk)
@@ -41,8 +41,7 @@ function commentsApi() {
   }
 }
 
-const controls = page => page.evaluate(() => [...document.querySelector("vitehub-tool").shadowRoot.querySelector(".toolbar").querySelectorAll(":scope > button, :scope > [data-slot]")]
-  .map(item => item.dataset.action ?? item.getAttribute("aria-label") ?? item.dataset.slot ?? item.textContent.trim()))
+const controls = page => page.locator("vitehub-actions button").evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-label") ?? button.dataset.action))
 
 async function menuItem(page, name) {
   const more = page.locator("vitehub-account button.who")
@@ -52,7 +51,7 @@ async function menuItem(page, name) {
 
 const menuLabels = async (page) => {
   await menuItem(page, "")
-  const labels = await page.locator("vitehub-account [role=menuitem] > span").allTextContents()
+  const labels = await page.locator("vitehub-account [role^=menuitem] > span:not(.end)").allTextContents()
   await page.keyboard.press("Escape")
   return labels
 }
@@ -84,9 +83,9 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
   page.on("pageerror", error => errors.push(error.message))
   const copyPromptPinnedOnBar = JSON.stringify({ bar: { "comments.prompt": true } })
   await page.addInitScript(layout => localStorage.setItem("controls-test-layout", layout), copyPromptPinnedOnBar)
-  await page.goto(`http://127.0.0.1:${port}/`)
-  const tool = page.locator("vitehub-tool")
-  const copyButton = tool.locator("[data-action='copy-page-prompt']")
+  await page.goto(`http://127.0.0.1:${port}/`, { timeout: 90_000 })
+  const tool = page.locator("vitehub-actions")
+  const copyButton = tool.locator("[data-action='comments.prompt']")
   await copyButton.waitFor({ timeout: 60_000 })
   const clipboard = () => page.evaluate(() => navigator.clipboard.readText())
   const commentMode = () => page.evaluate(() => document.documentElement.classList.contains("vitehub-comment-mode"))
@@ -98,20 +97,20 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
   let prompt
 
   await t.test("view mode shows Comments and Copy prompt in the bar, and the rest in the menu", async () => {
-    assert.deepEqual(await controls(page), ["Comments, 2 open", "copy-page-prompt"])
-    assert.deepEqual(await menuLabels(page), ["Highlight", "Hide comments", "All comments"])
+    assert.deepEqual(await controls(page), ["Comments, 2 open", "comments.prompt"])
+    assert.deepEqual(await menuLabels(page), ["Highlight", "Hide comments", "All comments", "Customize pill…"])
     assert.match(await copyButton.textContent(), /Copy prompt/)
     await copyButton.click()
     prompt = await clipboard()
-    assert.match(prompt, /The rental desk part is too long|\/_vitehub|Console/)
+    assert.deepEqual(new URL(prompt).searchParams.getAll("comment").sort(), ["1", "2"])
     await shot("pill-view")
   })
 
   await t.test("comment mode keeps the same bar, with no Click anywhere label", async () => {
     await page.keyboard.press("c")
     await page.waitForFunction(() => document.documentElement.classList.contains("vitehub-comment-mode"))
-    assert.deepEqual(await controls(page), ["Comments, 2 open", "copy-page-prompt"])
-    assert.equal((await tool.locator("button").first().textContent()).trim().startsWith("Comments"), true)
+    assert.deepEqual(await controls(page), ["Hide comments", "Comments, 2 open", "comments.prompt"])
+    assert.equal((await tool.locator("[data-comment-trigger]").textContent()).trim().startsWith("Comments"), true)
     await page.evaluate(() => navigator.clipboard.writeText(""))
     await copyButton.click()
     assert.equal(await clipboard(), prompt)
@@ -120,14 +119,16 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
 
   await t.test("Shift+C hides and shows comments with a toast, and plain c still toggles comment mode", async () => {
     const eye = tool.locator("button.eye")
-    assert.equal(await eye.count(), 0)
+    assert.equal(await eye.count(), 1)
+    await tool.locator("[data-action='comments.comments']").focus()
     await page.keyboard.down("Shift")
     await page.keyboard.down("C")
     await page.keyboard.down("C")
     await page.keyboard.up("C")
     await page.keyboard.up("Shift")
     assert.equal(await commentMode(), true)
-    assert.deepEqual([await eye.getAttribute("aria-label"), await eye.getAttribute("title")], ["Show comments", "Comments are hidden. Show comments (Shift+C)"])
+    assert.deepEqual([await eye.getAttribute("aria-label"), await eye.getAttribute("title")], ["Show comments", "Show comments (Shift+C)"])
+    assert.equal(await eye.getAttribute("aria-pressed"), "true")
     assert.equal(await eye.getAttribute("aria-keyshortcuts"), "Shift+C")
     const toast = page.locator("vitehub-comments .toast")
     await toast.waitFor({ timeout: 5000 })
@@ -137,7 +138,7 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
     assert.ok(luminance(fill) > 200, `the hidden eye is filled: ${fill}`)
     await shot("pill-hidden")
     await page.keyboard.press("Shift+C")
-    await eye.waitFor({ state: "detached", timeout: 5000 })
+    assert.equal(await eye.getAttribute("aria-label"), "Hide comments")
     await toast.waitFor({ state: "detached", timeout: 5000 })
     await page.keyboard.press("c")
     await page.waitForFunction(() => !document.documentElement.classList.contains("vitehub-comment-mode"))
@@ -162,7 +163,7 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
     assert.equal(await pageKeys(), 1)
     assert.equal(await commentMode(), false)
     await page.keyboard.press("Shift+C")
-    assert.equal(await eye.getAttribute("aria-label"), "Show comments")
+    assert.equal(await eye.count(), 0)
     assert.equal(await pageKeys(), 1)
     await fold("Show")
     await page.keyboard.press("Shift+C")
@@ -270,20 +271,22 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
     assert.equal(await windowHost.isHidden(), true)
   })
 
-  await t.test("a cached loader without menu or theme sync still exposes Comments actions", async () => {
-    await page.goto(`http://127.0.0.1:${port}/?legacy-loader`)
-    await tool.getByTitle("Comment on the page (C)").waitFor({ timeout: 5000 })
-    const more = tool.getByRole("button", { name: "More" })
-    await more.click({ timeout: 5000 })
-    const surface = await tool.getByRole("menu").evaluate((menu) => {
+  await t.test("the shared menu toggles visibility and opens resolved comments", async () => {
+    await page.setViewportSize({ width: 1024, height: 720 })
+    await page.goto(`http://127.0.0.1:${port}/`, { timeout: 90_000 })
+    await copyButton.waitFor()
+    const account = page.locator("vitehub-account")
+    await account.getByRole("button", { name: /^More/ }).click()
+    const surface = await account.getByRole("menu").evaluate((menu) => {
       const { backgroundColor, borderRadius, boxShadow } = getComputedStyle(menu)
       return { backgroundColor, borderRadius, boxShadow }
     })
-    assert.deepEqual(surface, { backgroundColor: "rgb(23, 23, 23)", borderRadius: "12px", boxShadow: "rgba(0, 0, 0, 0.3) 0px 16px 40px 0px" })
-    await tool.getByRole("menuitem", { name: "Hide comments" }).click({ timeout: 5000 })
-    await tool.getByRole("button", { name: "Show comments" }).click({ timeout: 5000 })
-    await more.click({ timeout: 5000 })
-    await tool.getByRole("menuitem", { name: "All comments" }).click({ timeout: 5000 })
+    assert.deepEqual(surface, { backgroundColor: "rgb(17, 17, 17)", borderRadius: "12px", boxShadow: "rgba(0, 0, 0, 0.25) 0px 8px 24px 0px" })
+    const hide = await menuItem(page, "Hide comments")
+    assert.equal(await hide.getAttribute("aria-keyshortcuts"), "Shift+C")
+    await hide.click()
+    await (await menuItem(page, "Show comments")).click()
+    await (await menuItem(page, "All comments")).click()
     await panel.getByRole("radio", { name: /Resolved/ }).click({ timeout: 5000 })
     await panel.getByText("Fix the bus count").waitFor({ timeout: 5000 })
   })
@@ -299,7 +302,7 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
       await touchPage.route("**/sign-out", route => route.fulfill({ status: 204 }))
       for (const edge of ["top", "bottom", "left", "right"]) {
         await touchPage.goto(`http://127.0.0.1:${port}/?signed-in&dock=${edge}`)
-        await touchPage.locator("vitehub-tool").getByRole("button", { name: /^Comments/ }).waitFor({ timeout: 5000 })
+        await touchPage.locator("vitehub-actions").getByRole("button", { name: /^Comments/ }).waitFor({ timeout: 5000 })
         assert.equal(await touchPage.locator("vitehub-pill").getAttribute("edge"), edge)
         const account = touchPage.locator("vitehub-account")
         await account.getByRole("button", { name: /^More/ }).tap({ timeout: 5000 })

@@ -1,15 +1,10 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { join, resolve } from "node:path"
+import { writeFile } from "node:fs/promises"
+import { join } from "node:path"
 
 import { createProgram, flattenDiagnosticMessageText, getPreEmitDiagnostics, ModuleKind, ModuleResolutionKind, ScriptTarget } from "typescript"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
-const tempDirs: string[] = []
-const packageRoot = resolve(import.meta.dirname, "..")
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
+import { packageRoot, tempDir, vitestTmpDir } from "./support/temp.ts"
 
 describe.each(["src/index.ts", "dist/index.d.ts", "src/runtime/registry.ts"])("useDatabase types from %s", (entry) => {
   it.each([
@@ -18,10 +13,7 @@ describe.each(["src/index.ts", "dist/index.d.ts", "src/runtime/registry.ts"])("u
     { names: ["analytics", "reports"], selected: undefined },
     { names: [], selected: undefined },
   ])("matches omitted and explicit lookups for $names", async ({ names, selected }) => {
-    const baseDir = resolve(packageRoot, "../../.vitest-tmp")
-    await mkdir(baseDir, { recursive: true })
-    const root = await mkdtemp(join(baseDir, "database-lookup-types-"))
-    tempDirs.push(root)
+    const root = await tempDir("database-lookup-types-", vitestTmpDir)
     const file = join(root, "lookup.ts")
     await writeFile(file, [
       "import { useDatabase } from '@vite-hub/database'",

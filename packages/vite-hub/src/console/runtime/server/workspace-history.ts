@@ -187,9 +187,7 @@ export async function readHistoricalFile(view: WorkspaceHistoryView, path: strin
 /** One file that differs between two revisions, by digest. */
 export type WorkspaceChange = { path: string, status: "added" | "deleted" | "modified" }
 
-/** The visible files of a revision with their digests, or `undefined` when the history does not record digests. */
-export async function revisionDigests(view: WorkspaceHistoryView): Promise<Map<string, string> | undefined> {
-  const entries = await view.list("", { recursive: true })
+function digestsFromEntries(entries: unknown): Map<string, string> | undefined {
   if (!Array.isArray(entries)) throw failure(502, "Workspace history returned an invalid file list.")
   const digests = new Map<string, string>()
   for (const entry of entries) {
@@ -199,6 +197,11 @@ export async function revisionDigests(view: WorkspaceHistoryView): Promise<Map<s
     digests.set(entry.path, digest)
   }
   return digests
+}
+
+/** The visible files of a revision with their digests, or `undefined` when the history does not record digests. */
+export async function revisionDigests(view: WorkspaceHistoryView): Promise<Map<string, string> | undefined> {
+  return digestsFromEntries(await view.list("", { recursive: true }))
 }
 
 /** The files that a revision adds, changes, or deletes compared with a base revision. */
@@ -233,7 +236,8 @@ export async function readWorkspaceRevision(
   if (metadata) descriptor.history = metadata
   const baseHead = options.base && options.base !== ref ? metadata?.refs.find(item => item.name === options.base)?.head : undefined
   if (baseHead && baseHead.id !== revision.id) {
-    const [before, after] = await Promise.all([history.open(baseHead.id).then(revisionDigests), revisionDigests(view)])
+    const after = digestsFromEntries(entries)
+    const before = after ? await history.open(baseHead.id).then(revisionDigests) : undefined
     descriptor.base = { ref: options.base!, revision: baseHead.id }
     if (before && after) descriptor.changes = revisionChanges(before, after)
   }

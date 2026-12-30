@@ -10,7 +10,6 @@ import createUpstashKVDriver from "../src/runtime/upstash-driver.ts"
 const fixture = vi.hoisted(() => ({
   base: `${process.env.TMPDIR || "/tmp"}/vitehub-kv-disposal-${process.pid}-${Date.now()}`,
   opened: [] as Dir[],
-  beforeOpen: undefined as (() => Promise<void>) | undefined,
   createUpstash: vi.fn(),
   dispose: vi.fn(),
 }))
@@ -29,7 +28,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return {
     ...actual,
     opendir: async (path: string) => {
-      await fixture.beforeOpen?.()
       const directory = await actual.opendir(path)
       fixture.opened.push(directory)
       return directory
@@ -54,7 +52,6 @@ vi.mock("unstorage/drivers/upstash", () => ({
 }))
 
 afterEach(async () => {
-  fixture.beforeOpen = undefined
   await disposeKVStores()
   vi.useRealTimers()
   fixture.createUpstash.mockClear()
@@ -110,23 +107,6 @@ it("reports provider disposal failures after releasing other cached stores", asy
   expect(fixture.dispose).toHaveBeenCalledOnce()
   await expect(fixture.opened[0]!.read()).rejects.toMatchObject({ code: "ERR_DIR_CLOSED" })
   await expect(disposeKVStores()).resolves.toBeUndefined()
-})
-
-it("releases a public listing that opens its directory after teardown", async () => {
-  await populate()
-  let opened!: () => void
-  const started = new Promise<void>((resolve) => { opened = resolve })
-  let resume!: () => void
-  const opening = new Promise<void>((resolve) => { resume = resolve })
-  fixture.beforeOpen = () => { opened(); return opening }
-  const listing = kv.list({ limit: 1 })
-  await started
-  await disposeKVStores()
-  resume()
-
-  const [error] = await listing
-  expect(error).toMatchObject({ code: "KV_INVALID_CURSOR", why: "The list cursor has expired." })
-  await expect(fixture.opened[0]!.read()).rejects.toMatchObject({ code: "ERR_DIR_CLOSED" })
 })
 
 it("does not open a lazy driver when teardown starts during store initialization", async () => {

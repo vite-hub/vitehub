@@ -8,14 +8,12 @@ import {
 } from "../src/runtime/console.ts"
 import { createEmailDevOutboxDriver } from "../src/runtime/outbox.ts"
 import { emailProviderError } from "../src/provider.ts"
+import { captureToOutbox, driverContext } from "./support/drivers.ts"
+import { clearOutboxGlobals } from "./support/env.ts"
 
 import type { EmailDriver, EmailMessage } from "../src/types.ts"
 
-const outboxState = Symbol.for("vitehub.email.outbox")
-
-afterEach(() => {
-  Reflect.deleteProperty(globalThis, outboxState)
-})
+afterEach(clearOutboxGlobals)
 
 const message: EmailMessage = {
   attachments: [{ content: "x".repeat(2048), contentType: "application/pdf", filename: "invoice.pdf" }],
@@ -27,12 +25,7 @@ const message: EmailMessage = {
   to: "ada@example.com",
 }
 
-async function capture(input: EmailMessage = message, limit?: number): Promise<void> {
-  const driver: EmailDriver = await createEmailDevOutboxDriver({ deliver: false, driver: () => {
-    throw new Error("The provider driver must not be created.")
-  }, limit, provider: "resend" })
-  await driver.send(input, { attempt: 1, driver: driver.name, meta: {} })
-}
+const capture = (input: EmailMessage = message, limit?: number) => captureToOutbox(input, { limit })
 
 describe("Email outbox runtime reader", () => {
   it("returns no records without an outbox", () => {
@@ -69,7 +62,7 @@ describe("Email outbox runtime reader", () => {
   it("names the delivery state in one status word and keeps the details in the Delivery field", async () => {
     const send = async (driver: EmailDriver) => {
       const outbox = await createEmailDevOutboxDriver({ deliver: true, driver: () => driver, provider: "resend" })
-      await outbox.send(message, { attempt: 1, driver: outbox.name, meta: {} })
+      await outbox.send(message, driverContext(outbox.name))
     }
     await send({ name: "resend", send: () => [undefined, { at: new Date(), driver: "resend", id: "re_1" }] })
     await send({ name: "resend", send: () => [emailProviderError("resend", "AUTH", "Resend rejected the API key."), undefined] })

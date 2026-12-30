@@ -1,22 +1,9 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { describe, expect, it } from "vitest"
 
-import { afterEach, describe, expect, it } from "vitest"
-
-import { createDriver as createFsDriver } from "../src/drivers/fs.ts"
-import { createBlobStorage } from "../src/storage.ts"
-
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
+import { fsStorage as createFsStorage } from "./support/storage.ts"
 
 async function fsStorage(pathnames = ["a.txt", "b.txt", "c.txt"]) {
-  const base = await mkdtemp(join(tmpdir(), "vitehub-blob-list-limit-"))
-  tempDirs.push(base)
-  const storage = createBlobStorage(createFsDriver({ base, driver: "fs" }), "default")
+  const { storage } = await createFsStorage("vitehub-blob-list-limit-", {})
   for (const pathname of pathnames) await storage.put(pathname, "x")
   return storage
 }

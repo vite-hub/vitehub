@@ -1,29 +1,22 @@
-import { createHash } from "node:crypto"
-import { mkdtemp, open, readdir, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { open, readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterEach, expect, it, vi } from "vitest"
 
-import { createDriver } from "../src/drivers/fs.ts"
+import { fsDriver, sha256 } from "./support/storage.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>()
   return { ...fs, open: vi.fn(fs.open), readFile: vi.fn(fs.readFile) }
 })
 
-const directories: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   vi.mocked(readFile).mockClear()
   vi.mocked(open).mockReset()
-  await Promise.all(directories.splice(0).map(directory => rm(directory, { recursive: true, force: true })))
 })
 
 async function fixture() {
-  const base = await mkdtemp(join(tmpdir(), "vitehub-blob-fs-multipart-"))
-  directories.push(base)
-  const driver = createDriver({ base, driver: "fs" })
+  const { base, driver } = await fsDriver("vitehub-blob-fs-multipart-")
   if (!driver.createMultipartUpload) throw new Error("The fs driver must support multipart uploads.")
   const upload = await driver.createMultipartUpload("media/clip.bin", { contentType: "video/mp4", metadata: { owner: "ana" } })
   const second = await upload.uploadPart(2, new Uint8Array(70 * 1024).fill(2))
@@ -43,7 +36,7 @@ it("streams parts into the final file without reading whole files", async () => 
   expect(object).toMatchObject({
     contentType: "video/mp4",
     metadata: { owner: "ana" },
-    etag: `"${createHash("sha256").update(bytes).digest("hex")}"`,
+    etag: `"${sha256(bytes)}"`,
     pathname: "media/clip.bin",
     size: bytes.length,
   })

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest"
 
 const { createDiscordAdapter, createTeamsAdapter, createTelegramAdapter } = vi.hoisted(() => ({
   createDiscordAdapter: vi.fn(),
@@ -126,14 +126,10 @@ describe("Discord adapter from Server Env", () => {
 
 it("marks a send with the Discord adapter package missing as non-retryable", async () => {
   vi.doMock("@chat-adapter/discord", () => { throw new Error("Cannot find package") })
-  try {
-    const channel = createChannel("discord", { adapter: discord({ adapter: true }) })
-    const [error] = await channel.send("Hello", { recipient: "discord:channel" })
-    expect(error).toMatchObject({ code: "CHANNEL_SEND_FAILED", cause: { code: "CHANNEL_CHAT_PACKAGE_MISSING", isRetryable: false } })
-  }
-  finally {
-    vi.doMock("@chat-adapter/discord", () => ({ createDiscordAdapter }))
-  }
+  onTestFinished(() => { vi.doMock("@chat-adapter/discord", () => ({ createDiscordAdapter })) })
+  const channel = createChannel("discord", { adapter: discord({ adapter: true }) })
+  const [error] = await channel.send("Hello", { recipient: "discord:channel" })
+  expect(error).toMatchObject({ code: "CHANNEL_SEND_FAILED", cause: { code: "CHANNEL_CHAT_PACKAGE_MISSING", isRetryable: false } })
 })
 
 describe("Teams adapter from Server Env", () => {

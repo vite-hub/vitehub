@@ -1,12 +1,128 @@
 {
-  "version": 2,
-  "fingerprintScheme": 5,
-  "doctorVersion": "0.3.3",
+  "version": 3,
+  "fingerprintScheme": 6,
+  "doctorVersion": "0.9.3",
+  "projectRoot": "../../playground/console",
   "diagnostics": [
     {
+      "code": "TS0015",
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "channels-fixture.ts",
+      "fingerprint": "c45922bfa6ef56c14ba5b1b65359fd37b78b7c30fc447abe8853154539dd3006"
+    },
+    {
+      "code": "TS0015",
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "mock-api.ts",
+      "fingerprint": "022103fd6679da3955c03500bde27a86eb3bd5d156137576c10202c9e3569034"
+    },
+    {
+      "code": "TS0015",
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "mock-api.ts",
+      "fingerprint": "2f4e2b7e61a409e12f6d4ea5d22f537e2e401412a8e94a34ac16a68e9aa60275"
+    },
+    {
+      "code": "TS0015",
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "mock-api.ts",
+      "fingerprint": "47b482a7d1d80078fccd3051fed7155640a6d1c13a6e55f108157a86319345f1"
+    },
+    {
+      "code": "TS0015",
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "mock-api.ts",
+      "fingerprint": "5505c1aee9113e8f8c0c4f8425bae7b1177a6ed07acd16088ed2b0b8a65230f7"
+    },
+    {
+      "code": "TS0015",
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "mock-api.ts",
+      "fingerprint": "6bf990d3e3c9728eacfe4cda99fb86de9e782ccd33300248c5570a4b3801a3d3"
+    },
+    {
+      "code": "TS0015",
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "mock-api.ts",
+      "fingerprint": "890935eefb6448c10aab31d151f3077c33f24d7d6e393d76fd33995f7eb2e282"
+    },
+    {
+      "code": "TS0015",
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "mock-api.ts",
+      "fingerprint": "941e431e464995dab14cb5699c86102f2ef63d848528ad48a6dcb1c975b69674"
+    },
+    {
+      "code": "TS0015",
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "mock-api.ts",
+      "fingerprint": "bd67afbc3b19c28d2281d64cb7eef832769e84c09c59208088f2d6b3808e66a2"
+    },
+    {
+      "code": "TS0015",
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "rpc.ts",
+      "fingerprint": "55dab6d4f9f85171eca9923f033e741c03efd8858d43d72f461287ca1b16ac1b"
+    },
+    {
+      "code": "TS0015",
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "rpc.ts",
+      "fingerprint": "7491565012953e8d99fe8130c3d3ae06ebe0985475b88b935e7476e5daf99835"
+    },
+    {
+      "code": "TS0015",
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "rpc.ts",
+      "fingerprint": "bf6143603e80f0836071cedc58ab31c24c7b4029d8065b04d7afdabec9d8b9b2"
+    },
+    {
+      "code": "TS0005",
+      "ruleId": "typescript/boundaries/no-unvalidated-deserialization",
+      "file": "auth-fixture.ts",
+      "fingerprint": "81aec9e2ebe8ebd44801c71890bb186e95f860e7f1d6fb93b34b0e5cbeef9f66"
+    },
+    {
+      "code": "TS0008",
+      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
+      "file": "auth-fixture.ts",
+      "fingerprint": "1c3dbf80a01f4e2095db416f044b8767b97ed6f448de0a087d62d61d140da141"
+    },
+    {
+      "code": "TS0008",
+      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
+      "file": "auth-fixture.ts",
+      "fingerprint": "84bc8c2cfcfb50c11a8e8fe9ceb41c1d1767a71660febbd19186c4858e92d655"
+    },
+    {
+      "code": "TS0008",
+      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
+      "file": "auth-fixture.ts",
+      "fingerprint": "85667014ac0c661df0cc6684d61654a497aba20d0bfad325640895b6e76732c3"
+    },
+    {
+      "code": "TS0008",
+      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
+      "file": "auth-fixture.ts",
+      "fingerprint": "bca7d6981e6d778c8fb1b22241412ebc9e69354810323228281359d39da853d7"
+    },
+    {
+      "code": "TS0008",
+      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
+      "file": "comments.ts",
+      "fingerprint": "96d57cb1d4efaec114fe5dbe838ca5d6b854526e05b42c58599a514d43b476a2"
+    },
+    {
+      "code": "VHUB0001",
       "ruleId": "vitehub/no-internal-imports",
       "file": "content-fixture.ts",
       "fingerprint": "151b3c0a999ae542897593382238b1b08152ed7438c95ac749a6086d2fde623f"
+    },
+    {
+      "code": "VUE0023",
+      "ruleId": "vue/template/prefer-same-name-prop-shorthand",
+      "file": "icons.vue",
+      "fingerprint": "ef52010431f7ffca1e6d60870334e1e5a92c82f1f3e2a4bb08452576da00cfc9"
     }
   ]
 }

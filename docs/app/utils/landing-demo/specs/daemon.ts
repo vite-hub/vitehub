@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "daemon",
   "type": "code-result",
-  "label": "Node · Database lease",
   "summary": "With a shared Database, web-1 saves cursor 5. On deploy, it runs onStop before releasing the Lease. If it crashes instead, web-2 waits for the Lease to expire, then resumes from cursor 5.",
   "files": [
     {
@@ -69,24 +68,6 @@ const spec: CodeResultSpec = {
     { "line": 2, "show": "crash", "hot": "crash" },
     { "line": [0, 3], "show": "takeover", "hot": "takeover" }
   ],
-  "hosts": [
-    [
-      "Node, Docker",
-      "Nitro plugin"
-    ],
-    [
-      "Cloudflare",
-      "Durable Object"
-    ],
-    [
-      "Vercel",
-      "Vercel Daemon"
-    ]
-  ],
-  "off": [
-    "Netlify",
-    "Deno"
-  ]
 };
 
 export default spec;

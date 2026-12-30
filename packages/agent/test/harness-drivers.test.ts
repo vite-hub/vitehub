@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
@@ -12,6 +11,7 @@ import { colocatedAgentSkillsSymbol, inspectAgentSkillFiles, withColocatedAgentS
 import { providerHarnessProfile, providerHarnessProfiles } from "../src/internal/provider-profiles.ts"
 import { assertProviderSkillDelivery, materializeProviderSkills, selectProviderSkills } from "../src/internal/provider-skills.ts"
 import { providerRuntimeSettings } from "../src/provider-agent.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const context = { purpose: "inspection" } as never
 const gateway = () => cliproxy({ url: "http://proxy", apiKey: "k" })
@@ -115,53 +115,43 @@ describe("harness gateway environments", () => {
 
   async function materialized(harness: "gemini" | "kimi", gatewayValue: Parameters<typeof resolveAgentDriverGateway>[0], model: string) {
     const resolved = await resolveAgentDriverGateway(gatewayValue, harness, context, { model })
-    const root = await mkdtemp(join(tmpdir(), `vitehub-${harness}-home-`))
+    const root = await tempDir(`vitehub-${harness}-home-`)
     const home = join(root, "gateway-home")
     const result = await materializeAgentDriverGatewayHome(resolved, home)
     const files = Object.fromEntries(await Promise.all(Object.keys(resolved.home?.files ?? {}).map(async path => {
       expect((await stat(join(home, path))).mode & 0o777).toBe(0o600)
       return [path, await readFile(join(home, path), "utf8")] as const
     })))
-    return { files, home, resolved: result, root }
+    return { files, home, resolved: result }
   }
 
   it.each(presets)("runs Gemini CLI in a Home that selects API-key auth through %s", async (_name, preset) => {
-    const { files, home, resolved, root } = await materialized("gemini", preset(), "gemini-3.8-flash-high")
-    try {
-      expect(Object.keys(files)).toEqual([".gemini/settings.json"])
-      const settings = JSON.parse(files[".gemini/settings.json"] ?? "")
-      expect(settings.security.auth.selectedType).toBe("gemini-api-key")
-      expect(settings.model.name).toBe("gemini-3.8-flash-high")
-      expect(resolved.environment.GEMINI_CLI_HOME).toBe(home)
-      expect(resolved.environment.GEMINI_API_KEY).toBe(secret)
-      expect(resolved.environment.GEMINI_API_KEY_AUTH_MECHANISM).toBe("x-goog-api-key")
-      expect(resolved.environment.GOOGLE_GEMINI_BASE_URL).toBe(preset().name === "google" ? "https://generativelanguage.googleapis.com" : "http://proxy")
-      expect(Object.keys(resolved.environment).sort()).toEqual(providerHarnessProfile("gemini").gateway?.ownedEnv.slice().sort())
-      expect(files[".gemini/settings.json"]).not.toContain(secret)
-      expect(Object.entries(resolved.environment).filter(([name]) => name !== "GEMINI_API_KEY").map(([, value]) => value).join("\n")).not.toContain(secret)
-    }
-    finally {
-      await rm(root, { recursive: true, force: true })
-    }
+    const { files, home, resolved } = await materialized("gemini", preset(), "gemini-3.8-flash-high")
+    expect(Object.keys(files)).toEqual([".gemini/settings.json"])
+    const settings = JSON.parse(files[".gemini/settings.json"] ?? "")
+    expect(settings.security.auth.selectedType).toBe("gemini-api-key")
+    expect(settings.model.name).toBe("gemini-3.8-flash-high")
+    expect(resolved.environment.GEMINI_CLI_HOME).toBe(home)
+    expect(resolved.environment.GEMINI_API_KEY).toBe(secret)
+    expect(resolved.environment.GEMINI_API_KEY_AUTH_MECHANISM).toBe("x-goog-api-key")
+    expect(resolved.environment.GOOGLE_GEMINI_BASE_URL).toBe(preset().name === "google" ? "https://generativelanguage.googleapis.com" : "http://proxy")
+    expect(Object.keys(resolved.environment).sort()).toEqual(providerHarnessProfile("gemini").gateway?.ownedEnv.slice().sort())
+    expect(files[".gemini/settings.json"]).not.toContain(secret)
+    expect(Object.entries(resolved.environment).filter(([name]) => name !== "GEMINI_API_KEY").map(([, value]) => value).join("\n")).not.toContain(secret)
   })
 
   it.each(presets)("runs Kimi Code in a Home whose provider reads the key from the environment through %s", async (_name, preset) => {
-    const { files, home, resolved, root } = await materialized("kimi", preset(), "kimi-k3")
-    try {
-      expect(Object.keys(files)).toEqual(["config.toml"])
-      const config = files["config.toml"] ?? ""
-      expect(config).toContain('default_model = "vitehub/kimi-k3"')
-      expect(config).toContain('[providers.vitehub]\ntype = "openai"')
-      expect(config).toContain(`base_url = "${preset().name === "google" ? "https://generativelanguage.googleapis.com/v1beta/openai" : "http://proxy/v1"}"`)
-      expect(config).toContain('api_key_env = "VITEHUB_GATEWAY_API_KEY"')
-      expect(config).toContain('[models."vitehub/kimi-k3"]\nprovider = "vitehub"\nmodel = "kimi-k3"')
-      expect(agentDriverSessionModel(resolved, "kimi-k3")).toBe("vitehub/kimi-k3")
-      expect(resolved.environment).toEqual({ KIMI_CODE_CUSTOM_HEADERS: "", KIMI_CODE_HOME: home, VITEHUB_GATEWAY_API_KEY: secret })
-      expect(config).not.toContain(secret)
-    }
-    finally {
-      await rm(root, { recursive: true, force: true })
-    }
+    const { files, home, resolved } = await materialized("kimi", preset(), "kimi-k3")
+    expect(Object.keys(files)).toEqual(["config.toml"])
+    const config = files["config.toml"] ?? ""
+    expect(config).toContain('default_model = "vitehub/kimi-k3"')
+    expect(config).toContain('[providers.vitehub]\ntype = "openai"')
+    expect(config).toContain(`base_url = "${preset().name === "google" ? "https://generativelanguage.googleapis.com/v1beta/openai" : "http://proxy/v1"}"`)
+    expect(config).toContain('api_key_env = "VITEHUB_GATEWAY_API_KEY"')
+    expect(config).toContain('[models."vitehub/kimi-k3"]\nprovider = "vitehub"\nmodel = "kimi-k3"')
+    expect(agentDriverSessionModel(resolved, "kimi-k3")).toBe("vitehub/kimi-k3")
+    expect(resolved.environment).toEqual({ KIMI_CODE_CUSTOM_HEADERS: "", KIMI_CODE_HOME: home, VITEHUB_GATEWAY_API_KEY: secret })
+    expect(config).not.toContain(secret)
   })
 
   it("configures Antigravity with Gemini API key auth through google() and custom gemini gateways", async () => {
@@ -226,18 +216,13 @@ describe("harness gateway environments", () => {
     const resolved = await resolveAgentDriverGateway(gateway(), "pi", context, { model: "gpt-oss-120b" })
     expect(resolved.model).toBe("vitehub/gpt-oss-120b")
     expect(resolved.environment).toEqual({ VITEHUB_GATEWAY_API_KEY: "k" })
-    const root = await mkdtemp(join(tmpdir(), "vitehub-pi-home-"))
-    try {
-      const home = join(root, "gateway-home")
-      const materialized = await materializeAgentDriverGatewayHome(resolved, home)
-      expect(materialized.environment.PI_CODING_AGENT_DIR).toBe(home)
-      const models = JSON.parse(await readFile(join(home, "models.json"), "utf8"))
-      expect(models.providers.vitehub).toMatchObject({ baseUrl: "http://proxy/v1", api: "openai-completions", apiKey: "$VITEHUB_GATEWAY_API_KEY", models: [{ id: "gpt-oss-120b" }] })
-      expect((await stat(join(home, "models.json"))).mode & 0o777).toBe(0o600)
-    }
-    finally {
-      await rm(root, { recursive: true, force: true })
-    }
+    const root = await tempDir("vitehub-pi-home-")
+    const home = join(root, "gateway-home")
+    const materialized = await materializeAgentDriverGatewayHome(resolved, home)
+    expect(materialized.environment.PI_CODING_AGENT_DIR).toBe(home)
+    const models = JSON.parse(await readFile(join(home, "models.json"), "utf8"))
+    expect(models.providers.vitehub).toMatchObject({ baseUrl: "http://proxy/v1", api: "openai-completions", apiKey: "$VITEHUB_GATEWAY_API_KEY", models: [{ id: "gpt-oss-120b" }] })
+    expect((await stat(join(home, "models.json"))).mode & 0o777).toBe(0o600)
   })
 })
 
@@ -249,7 +234,7 @@ describe("harness Skills in a private gateway Home", () => {
     ["gemini", "GEMINI_CLI_HOME", ".gemini/skills", "gemini-3.8-flash-high"],
     ["kimi", "KIMI_CODE_HOME", "skills", "kimi-k3"],
   ] as const)("writes the Agent's Skills into the %s Home and keeps the user's Home out", async (harness, homeEnv, skillRoot, model) => {
-    const root = await mkdtemp(join(tmpdir(), `vitehub-${harness}-skills-`))
+    const root = await tempDir(`vitehub-${harness}-skills-`)
     const userHome = join(root, "user-home")
     const cwd = join(root, "work")
     await mkdir(join(userHome, skillRoot, "user-skill"), { recursive: true })
@@ -285,7 +270,6 @@ describe("harness Skills in a private gateway Home", () => {
     finally {
       if (previous === undefined) delete process.env[homeEnv]
       else process.env[homeEnv] = previous
-      await rm(root, { recursive: true, force: true })
     }
   })
 

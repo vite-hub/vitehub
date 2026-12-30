@@ -19,13 +19,14 @@ You need a Nuxt 4.7 app with the `nitro` package and ViteHub 0.5.1 or newer, or 
 pnpm add vite-hub @vite-hub/docs
 ```
 
-Register the module and give the docs a name.
+Register the module and give the docs a name. Turn on the docs header, section rail, and search for this tutorial.
 
 ```ts [nuxt.config.ts]
 export default defineNuxtConfig({
   modules: ['vite-hub/docs/nuxt'],
   docs: {
     site: { name: 'Acme', url: 'https://acme.dev' },
+    embed: { header: true, rail: true, search: 'own' },
   },
 })
 ```
@@ -62,17 +63,7 @@ title: Acme docs
 description: Set up Acme and ship your first project.
 ---
 
-Start with the [guide](/docs/guide).
-```
-
-```md [content/docs/guide/index.md]
----
-title: Guide
-description: Install Acme.
-navigation.title: Overview
----
-
-Read [Install](/docs/guide/install) first.
+Start with [Install](/docs/guide/install).
 ```
 
 ````md [content/docs/guide/install.md]
@@ -132,11 +123,50 @@ It also adds these routes at the root of the app: `/raw/**` for the Markdown cop
 
 To serve the docs at another prefix, rename the folder and set `base`: `content/help/` with `docs: { base: '/help' }` is at `/help`. To make the docs the whole site, leave out `content/docs/` and write the sections in `content/`. See [Organize the content](/docs/docs-site/configure#organize-the-content).
 
+## Put the docs in your own shell
+
+A host app that has its own header, section links, and `⌘K` search can keep them. In an app with its own `app.vue`, the docs draw only the sidebar and the page. Remove `embed` from the tutorial configuration in `nuxt.config.ts` to use these defaults.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `header` | `false` | Draws the docs header. Off, `--ui-header-height` is `0px`. |
+| `rail` | `false` | Draws the rail of sections. Off, the sidebar lists every section. |
+| `search` | `'host'` | `'own'` keeps the docs search dialog. `'host'` leaves it to the app. |
+
+The mobile menu is part of the docs header. Without the header, narrow screens have no docs menu, so the app adds its own button for the sidebar.
+
+With `search: 'host'`, the docs search button sets the `docs:search` state. Set the same state to `true` in your app’s `⌘K` handler. Mount `<HostSearch />` in `app.vue` and fill it with `useDocsSearchResults()`. It queries the index of the docs dialog. Each hit has a `title`, a `section`, a `snippet`, and a `path` for `navigateTo()`. An empty query gives an empty list:
+
+```vue [app/components/HostSearch.vue] fragment
+<script setup lang="ts">
+const open = useState('docs:search', () => false)
+const query = ref('')
+const search = useDocsSearchResults()
+const results = ref<Awaited<ReturnType<typeof search>>>([])
+watch(query, async value => { results.value = await search(value) })
+</script>
+
+<template>
+  <dialog :open="open">
+    <button type="button" @click="open = false">Close</button>
+    <input v-model="query" placeholder="Search" />
+    <ul>
+      <li v-for="hit in results" :key="hit.path">
+        <NuxtLink :to="hit.path" @click="open = false">{{ hit.title }}</NuxtLink>
+        <p>{{ hit.snippet }}</p>
+      </li>
+    </ul>
+  </dialog>
+</template>
+```
+
+Place the GitHub star count and the social icons in your own footer with `<DocsFooterLinks />`. It reads `socials` and `github` from the docs config. `DocsArticle` and `DocsOutline` are public too, for an app that draws docs pages in its own layout.
+
 ## Use without ViteHub
 
 Before configuring the module, install any missing peers from `comark`, `@comark/vue`, `@comark/html`, and `comark-ui`. On Nuxt 4.7, install `nitro` too. Without it, setup stops with [`DOCS_NITRO_3_MISSING`](/docs/docs-site/diagnostics/docs_nitro_3_missing).
 
-The module also works in a Nuxt app without `vite-hub`. Install `@vite-hub/docs` and add `@vite-hub/docs/nuxt` to `modules`:
+The module also works in a Nuxt app without `vite-hub`. Install `@vite-hub/docs` and replace `vite-hub/docs/nuxt` with `@vite-hub/docs/nuxt` in `modules`, keeping your app's other modules and styles:
 
 ```bash pm [commands/install-alone]
 pnpm add @vite-hub/docs
@@ -148,7 +178,5 @@ export default defineNuxtConfig({
   docs: { site: { name: 'Lumen' } },
 })
 ```
-
-If you are adapting the earlier example, replace only `vite-hub/docs/nuxt`; keep your app's other modules and styles.
 
 Import the other paths from `@vite-hub/docs` too, such as `createDocsManifest()` from `@vite-hub/docs/server`. Without `vite-hub/nuxt`, the site has no [Comments](/docs/docs-site/configure#comments) and no [assistant](/docs/docs-site/assistant).

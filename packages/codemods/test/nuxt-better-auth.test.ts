@@ -1,28 +1,13 @@
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { mkdir, symlink } from "node:fs/promises"
+import { join } from "node:path"
 import { runInNewContext } from "node:vm"
 
-import { afterAll, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
-import { detectCodemods, formatMigrationReport, formatReport, runCodemod, runMigration } from "../src/index.ts"
+import { detectCodemods, formatMigrationReport, runCodemod, runMigration } from "../src/index.ts"
 import { pageRoute, pathMatches } from "../src/nuxt-better-auth/pages.ts"
-import { withVersionPlaceholder } from "./fixture-version.ts"
-
-const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url))
-const scratch = fileURLToPath(new URL("../.tmp/nuxt-better-auth-test/", import.meta.url))
-
-afterAll(() => rm(scratch, { recursive: true, force: true }))
-
-async function createApp(files: Record<string, string>) {
-  await mkdir(scratch, { recursive: true })
-  const cwd = await mkdtemp(join(scratch, "app-"))
-  for (const [file, code] of Object.entries(files)) {
-    await mkdir(dirname(join(cwd, file)), { recursive: true })
-    await writeFile(join(cwd, file), code)
-  }
-  return cwd
-}
+import { editAfter, expectFixtureSnapshot } from "./support/codemod.ts"
+import { copyFixture, createApp, readText } from "./support/temp.ts"
 
 const serverConfig = "import { defineServerAuth } from '@nuxtjs/better-auth/config'\n\nexport default defineServerAuth({ emailAndPassword: { enabled: true } })\n"
 
@@ -42,8 +27,8 @@ describe("nuxt-better-auth", () => {
       [`base/${file}`]: source,
     })
     await expect(runCodemod("nuxt-better-auth", { cwd })).rejects.toThrow(message)
-    expect(await readFile(join(cwd, "nuxt.config.ts"), "utf8")).toBe(config)
-    expect(await readFile(join(cwd, `base/${file}`), "utf8")).toBe(source)
+    expect(await readText(cwd, "nuxt.config.ts")).toBe(config)
+    expect(await readText(cwd, `base/${file}`)).toBe(source)
   })
 
   it.each([
@@ -63,8 +48,8 @@ describe("nuxt-better-auth", () => {
     const source = `const loginPath = '/sign-in'\nexport default defineNuxtConfig({ modules: ['@nuxtjs/better-auth'], ${config} })\n`
     const cwd = await createApp({ "nuxt.config.ts": source, "server/auth.config.ts": serverConfig })
     await expect(runCodemod("nuxt-better-auth", { cwd })).rejects.toThrow(message)
-    expect(await readFile(join(cwd, "nuxt.config.ts"), "utf8")).toBe(source)
-    expect(await readFile(join(cwd, "server/auth.config.ts"), "utf8")).toBe(serverConfig)
+    expect(await readText(cwd, "nuxt.config.ts")).toBe(source)
+    expect(await readText(cwd, "server/auth.config.ts")).toBe(serverConfig)
   })
 
   it("leaves the app unchanged when an extends entry overrides Auth", async () => {
@@ -75,8 +60,8 @@ describe("nuxt-better-auth", () => {
       "server/auth.config.ts": serverConfig,
     })
     await expect(runCodemod("nuxt-better-auth", { cwd })).rejects.toThrow("extends overrides")
-    expect(await readFile(join(cwd, "nuxt.config.ts"), "utf8")).toBe(config)
-    expect(await readFile(join(cwd, "server/auth.config.ts"), "utf8")).toBe(serverConfig)
+    expect(await readText(cwd, "nuxt.config.ts")).toBe(config)
+    expect(await readText(cwd, "server/auth.config.ts")).toBe(serverConfig)
   })
 
   it.each([
@@ -100,8 +85,8 @@ describe("nuxt-better-auth", () => {
       [file]: source,
     })
     await expect(runCodemod("nuxt-better-auth", { cwd })).rejects.toThrow(message)
-    expect(await readFile(join(cwd, "nuxt.config.ts"), "utf8")).toBe(config)
-    expect(await readFile(join(cwd, file), "utf8")).toBe(source)
+    expect(await readText(cwd, "nuxt.config.ts")).toBe(config)
+    expect(await readText(cwd, file)).toBe(source)
   })
 
   it("emits a plain redirect literal without Nuxt config types in a page", async () => {
@@ -111,7 +96,7 @@ describe("nuxt-better-auth", () => {
       "app/pages/reports.vue": "<template><div /></template>",
     })
     const run = await runCodemod("nuxt-better-auth", { cwd, dryRun: true })
-    const page = run.result.edits.find(edit => edit.path === "app/pages/reports.vue")?.after
+    const page = editAfter(run, "app/pages/reports.vue")
     expect(page).toContain("definePageMeta({ auth: { only: 'user', redirectTo: '/sign-in' } })")
     expect(page).not.toContain("loginPath")
   })
@@ -122,9 +107,9 @@ describe("nuxt-better-auth", () => {
       "server/auth.config.ts": serverConfig,
     })
     const run = await runCodemod("nuxt-better-auth", { cwd, dryRun: true })
-    const definition = run.result.edits.find(edit => edit.path === "server/auth.ts")?.after
+    const definition = editAfter(run, "server/auth.ts")
     expect(definition).toContain("access: { routes: ['/api/**'], public: ['/api/health', '/api/auth/**'] }")
-    expect(run.result.edits.find(edit => edit.path === "nuxt.config.ts")?.after).not.toContain("routeRules")
+    expect(editAfter(run, "nuxt.config.ts")).not.toContain("routeRules")
   })
 
   it("moves a guest redirect into the Auth Definition without API route rules", async () => {
@@ -133,15 +118,15 @@ describe("nuxt-better-auth", () => {
       "server/auth.config.ts": serverConfig,
     })
     const run = await runCodemod("nuxt-better-auth", { cwd, dryRun: true })
-    expect(run.result.edits.find(edit => edit.path === "server/auth.ts")?.after).toContain("access: { afterSignIn: '/dashboard' }")
-    expect(run.result.edits.find(edit => edit.path === "nuxt.config.ts")?.after).not.toContain("redirects")
+    expect(editAfter(run, "server/auth.ts")).toContain("access: { afterSignIn: '/dashboard' }")
+    expect(editAfter(run, "nuxt.config.ts")).not.toContain("redirects")
   })
 
   it("leaves the app unchanged when a global redirect is not an app path", async () => {
     const config = "export default defineNuxtConfig({ modules: ['@nuxtjs/better-auth'], auth: { redirects: { login: 'https://example.com/sign-in' } } })"
     const cwd = await createApp({ "nuxt.config.ts": config, "server/auth.config.ts": serverConfig })
     await expect(runCodemod("nuxt-better-auth", { cwd })).rejects.toThrow("auth.redirects.login must be a literal app path")
-    expect(await readFile(join(cwd, "nuxt.config.ts"), "utf8")).toBe(config)
+    expect(await readText(cwd, "nuxt.config.ts")).toBe(config)
   })
 
   it("does not move a catch-all guard around a custom Auth basePath", async () => {
@@ -149,8 +134,8 @@ describe("nuxt-better-auth", () => {
     const definition = "export default defineServerAuth({ basePath: '/api/login' })"
     const cwd = await createApp({ "nuxt.config.ts": config, "server/auth.config.ts": definition })
     await expect(runCodemod("nuxt-better-auth", { cwd })).rejects.toThrow("custom Auth basePath")
-    expect(await readFile(join(cwd, "nuxt.config.ts"), "utf8")).toBe(config)
-    expect(await readFile(join(cwd, "server/auth.config.ts"), "utf8")).toBe(definition)
+    expect(await readText(cwd, "nuxt.config.ts")).toBe(config)
+    expect(await readText(cwd, "server/auth.config.ts")).toBe(definition)
   })
 
   it.each(["getUserSession", "getRequestSession"])("forwards cookies and preserves the optional result of %s", async (helper) => {
@@ -160,7 +145,7 @@ describe("nuxt-better-auth", () => {
       "server/api/session.js": `const readSession = (cookie) => ${helper}(cookie)`,
     })
     const run = await runCodemod("nuxt-better-auth", { cwd, dryRun: true })
-    const handler = run.result.edits.find(edit => edit.path === "server/api/session.js")?.after
+    const handler = editAfter(run, "server/api/session.js")
     expect(handler).toBeTypeOf("string")
     const requestHeaders = new Headers()
     const responseHeaders = new Headers({ "set-cookie": "existing=1" })
@@ -179,25 +164,17 @@ describe("nuxt-better-auth", () => {
   })
 
   it("migrates the Auth configs, route rules, pages, server helpers, and a layer", async () => {
-    const input = join(fixtures, "nuxt-better-auth", "input")
-    const run = await runCodemod("nuxt-better-auth", { cwd: input, dryRun: true })
-    for (const edit of run.result.edits) {
-      if (edit.before !== undefined) expect(edit.before).toBe(await readFile(join(input, edit.path), "utf8"))
-      if (edit.after !== null) await expect(withVersionPlaceholder(edit.after)).toMatchFileSnapshot(join(fixtures, "nuxt-better-auth", "output", edit.path))
-    }
-    await expect(formatReport(run)).toMatchFileSnapshot(join(fixtures, "nuxt-better-auth", "output", "report.txt"))
+    await expectFixtureSnapshot("nuxt-better-auth")
   })
 
   it("runs after nuxthub in a full migration, and a second run finds nothing", async () => {
-    await mkdir(scratch, { recursive: true })
-    const cwd = await mkdtemp(join(scratch, "migrate-"))
-    await cp(join(fixtures, "nuxt-better-auth", "input"), cwd, { recursive: true })
+    const cwd = await copyFixture("nuxt-better-auth")
     const found = await detectCodemods(cwd)
     expect(found.map(entry => entry.codemod.name)).toEqual(["nuxthub", "nuxt-better-auth"])
     const migration = await runMigration({ cwd })
     expect(migration.steps.map(step => `${step.codemod.name}: ${step.error ?? "ok"}`)).toEqual(["nuxthub: ok", "nuxt-better-auth: ok", "nuxt-server-imports: ok"])
-    expect(await readFile(join(cwd, "server/auth.ts"), "utf8")).toContain("database: authDatabase()")
-    expect(await readFile(join(cwd, "server/api/me.get.ts"), "utf8")).toMatch(/^import \{ useAuth \} from "vite-hub\/auth\/server"\n/)
+    expect(await readText(cwd, "server/auth.ts")).toContain("database: authDatabase()")
+    expect(await readText(cwd, "server/api/me.get.ts")).toMatch(/^import \{ useAuth \} from "vite-hub\/auth\/server"\n/)
     expect(formatMigrationReport(migration)).toContain("moved 1 Auth config to server/auth.ts")
     expect(await detectCodemods(cwd)).toEqual([])
   })
@@ -209,7 +186,7 @@ describe("nuxt-better-auth", () => {
     const cwd = await createApp({ "nuxt.config.ts": `export default defineNuxtConfig({ modules: ['@nuxtjs/better-auth'], ${override} })\n`, "server/auth.config.ts": serverConfig })
     const run = await runCodemod("nuxt-better-auth", { cwd, dryRun: true })
     expect(run.result.summary).toContain("moved 1 Auth config")
-    expect(run.result.edits.find(edit => edit.path === "nuxt.config.ts")?.after).toContain(override)
+    expect(editAfter(run, "nuxt.config.ts")).toContain(override)
   })
 
   it.each([
@@ -223,7 +200,7 @@ describe("nuxt-better-auth", () => {
     const source = `export default defineNuxtConfig({ modules: ['@nuxtjs/better-auth'], ${override} })\n`
     const cwd = await createApp({ "nuxt.config.ts": source, "server/auth.config.ts": serverConfig })
     await expect(runCodemod("nuxt-better-auth", { cwd })).rejects.toThrow(`Nuxt environment override ${message}`)
-    expect(await readFile(join(cwd, "nuxt.config.ts"), "utf8")).toBe(source)
+    expect(await readText(cwd, "nuxt.config.ts")).toBe(source)
   })
 
   const packageLayer = (files: Record<string, string>) => Object.fromEntries(Object.entries({
@@ -265,8 +242,8 @@ describe("nuxt-better-auth", () => {
     const config = "export default defineNuxtConfig({ extends: ['@acme/ui-layer'], modules: ['@nuxtjs/better-auth'], routeRules: { '/admin': { auth: 'user' } } })\n"
     const cwd = await createApp({ "nuxt.config.ts": config, "server/auth.config.ts": serverConfig, "app/pages/admin.vue": "<template><div /></template>\n", ...packageLayer({ [file]: source }) })
     await expect(runCodemod("nuxt-better-auth", { cwd })).rejects.toThrow(message)
-    expect(await readFile(join(cwd, "nuxt.config.ts"), "utf8")).toBe(config)
-    expect(await readFile(join(cwd, "node_modules/@acme/ui-layer", file), "utf8")).toBe(source)
+    expect(await readText(cwd, "nuxt.config.ts")).toBe(config)
+    expect(await readText(cwd, join("node_modules/@acme/ui-layer", file))).toBe(source)
   })
 
   it.each(["@acme/ui-layer", "@acme/ui-layer/custom"])("checks the exact export for %s instead of main or a neighboring config", async (source) => {
@@ -293,7 +270,7 @@ describe("nuxt-better-auth", () => {
     await mkdir(join(cwd, "node_modules/@acme"), { recursive: true })
     await symlink(join(cwd, "layers/ui"), join(cwd, "node_modules/@acme/ui-layer"), "junction")
     await expect(runCodemod("nuxt-better-auth", { cwd })).rejects.toThrow("does not edit a layer that extends names by package")
-    expect(await readFile(join(cwd, "layers/ui/nuxt.config.ts"), "utf8")).toBe(config)
+    expect(await readText(cwd, "layers/ui/nuxt.config.ts")).toBe(config)
   })
 
   it("reports independent blockers in options and route rules", async () => {
@@ -337,8 +314,8 @@ describe("nuxt-better-auth", () => {
     const run = await runCodemod("nuxt-better-auth", { cwd, dryRun: true })
     const paths = run.result.edits.map(edit => `${edit.path}${edit.after === null ? " (deleted)" : ""}`)
     expect(paths).toEqual(expect.arrayContaining(["nuxt.config.ts", "base/nuxt.config.ts", "base/server/auth.config.ts (deleted)", "base/server/auth.ts"]))
-    expect(run.result.edits.find(edit => edit.path === "nuxt.config.ts")?.after).toContain("modules: ['vite-hub/nuxt'],")
-    expect(run.result.edits.find(edit => edit.path === "base/nuxt.config.ts")?.after).not.toContain("better-auth")
+    expect(editAfter(run, "nuxt.config.ts")).toContain("modules: ['vite-hub/nuxt'],")
+    expect(editAfter(run, "base/nuxt.config.ts")).not.toContain("better-auth")
   })
 
   it("rewrites a callback context identifier and keeps requestOrigin", async () => {
@@ -347,7 +324,7 @@ describe("nuxt-better-auth", () => {
       "server/auth.config.ts": "export default defineServerAuth((ctx) => ({\n  appName: ctx.runtimeConfig.public.appName,\n  trustedOrigins: [ctx.requestOrigin],\n}))\n",
     })
     const run = await runCodemod("nuxt-better-auth", { cwd, dryRun: true })
-    const definition = run.result.edits.find(edit => edit.path === "server/auth.ts")?.after
+    const definition = editAfter(run, "server/auth.ts")
     expect(definition).toBe([
       "import { defineAuth } from \"vite-hub/auth\"",
       "import { useRuntimeConfig } from \"nitro/runtime-config\"",

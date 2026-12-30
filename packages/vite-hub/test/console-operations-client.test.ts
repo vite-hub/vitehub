@@ -5,6 +5,7 @@ import { consoleOperation } from "../src/console/runtime/client/operations.ts"
 import { memoryProjectStorage } from "../src/console/runtime/client/projects.ts"
 import { startConsoleProjects } from "../src/console/runtime/client/project-session.ts"
 import { ConsoleRequestError } from "../src/console/runtime/client/request.ts"
+import { stubOperationFetch } from "./support/operation-rpc.ts"
 
 interface Call { body: unknown, name: string }
 
@@ -14,12 +15,12 @@ function answer(status: number, body: unknown): Response {
 
 function stubFetch(answers: Record<string, Response>): Call[] {
   const calls: Call[] = []
-  vi.stubGlobal("fetch", vi.fn(async (url: string | URL, init: RequestInit) => {
+  stubOperationFetch(async (url: string | URL, init: RequestInit) => {
     const path = new URL(url, "https://console.example.com").pathname
     const name = path.startsWith("/api/operations/") ? decodeURIComponent(path.slice("/api/operations/".length)) : path
     calls.push({ body: JSON.parse(String(init.body)), name })
     return answers[name]?.clone() ?? answer(500, {})
-  }))
+  })
   return calls
 }
 

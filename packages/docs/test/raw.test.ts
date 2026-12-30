@@ -1141,4 +1141,48 @@ describe("toRawMarkdown", () => {
     expect(convert("---\r\n---\r\n# Heading\r\nBody.")).toBe("# Heading\nBody.\n")
     expect(convert("---\ntitle: Guide\n---\nBody.")).toBe("# Guide\n\nBody.\n")
   })
+
+  it("preserves fenced u-page-grid examples while tracking list indentation across consecutive grids", () => {
+    const grid = (indent: string, title: string, to: string) => [
+      `${indent}::u-page-grid`,
+      `${indent}:::u-page-card`,
+      `${indent}---`,
+      `${indent}title: ${title}`,
+      `${indent}to: ${to}`,
+      `${indent}---`,
+      `${indent}:::`,
+      `${indent}::`,
+    ].join("\n")
+    const markdown = [
+      "- Outer item",
+      "",
+      grid("  ", "First list grid", "/docs/first"),
+      "",
+      grid("  ", "Second list grid", "/docs/second"),
+      "",
+      "  List continuation text.",
+      "",
+      grid("      ", "Code-indented inside list", "/docs/indented-in-list"),
+      "",
+      "```md",
+      grid("", "Fenced grid", "/docs/fenced"),
+      "```",
+      "",
+      "Paragraph resets list state.",
+      "",
+      grid("    ", "Top-level indented code grid", "/docs/top-indented"),
+      "",
+      grid("", "Final grid", "/docs/final"),
+    ].join("\n")
+    const raw = convert(markdown)
+    expect(raw).toContain("  - [First list grid](https://vitehub.dev/docs/first)")
+    expect(raw).toContain("  - [Second list grid](https://vitehub.dev/docs/second)")
+    expect(raw).toContain("      ::u-page-grid")
+    expect(raw).toContain("title: Code-indented inside list")
+    expect(raw).toContain("```md\n::u-page-grid")
+    expect(raw).toContain("title: Fenced grid")
+    expect(raw).toContain("    ::u-page-grid")
+    expect(raw).toContain("title: Top-level indented code grid")
+    expect(raw).toContain("- [Final grid](https://vitehub.dev/docs/final)")
+  })
 })

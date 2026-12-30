@@ -8,10 +8,24 @@ export const rateLimitAlgorithms: readonly RateLimitAlgorithm[] = ["fixed-window
 
 export const rateLimitPolicyKeys: ReadonlySet<string> = new Set(["algorithm", "enforcement", "failure", "limit", "window"])
 
+const maxParsedWindowCache = 256
+const parsedWindowCache = new Map<string, number>()
+
 export function parseRateLimitWindow(value: Duration): number {
+  if (typeof value === "string") {
+    const cached = parsedWindowCache.get(value)
+    if (cached !== undefined) return cached
+  }
   const windowMs = parseDuration(value, "window", "ceil")
   if (windowMs <= 0 || windowMs > 8.64e15) {
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0032({ message: "[vitehub] Rate Limit window must resolve to milliseconds greater than zero and at most 8640000000000000." })
+  }
+  if (typeof value === "string") {
+    if (parsedWindowCache.size >= maxParsedWindowCache) {
+      const oldest = parsedWindowCache.keys().next().value
+      if (oldest !== undefined) parsedWindowCache.delete(oldest)
+    }
+    parsedWindowCache.set(value, windowMs)
   }
   return windowMs
 }
@@ -51,9 +65,12 @@ export function normalizeRateLimitPolicy(policy: RateLimitPolicy): ResolvedRateL
   }
 }
 
+export function resolvedRateLimitPolicyKey(policy: ResolvedRateLimitPolicy): string {
+  return JSON.stringify([policy.algorithm, policy.enforcement, policy.failure, policy.limit, policy.windowMs])
+}
+
 export function rateLimitPolicyKey(policy: RateLimitPolicy): string {
-  const { algorithm, enforcement, failure, limit, windowMs } = normalizeRateLimitPolicy(policy)
-  return JSON.stringify([algorithm, enforcement, failure, limit, windowMs])
+  return resolvedRateLimitPolicyKey(normalizeRateLimitPolicy(policy))
 }
 
 export function declaredRateLimitPolicy(policy: ResolvedRateLimitPolicy): RateLimitPolicy {

@@ -60,6 +60,15 @@ export const denoScheduleCapabilities: ScheduleCapabilities = defineDriverCapabi
   start: "The Deno.cron output runs without Nitro plugins, so it has no Workflow for started Schedules.",
 })
 
+const noLambdaScheduler = "ViteHub has no Schedule driver for AWS Lambda."
+const lambdaCapabilities = defineDriverCapabilities("aws-lambda", { catchUp: false, details: false, history: false, list: false, start: false }, {
+  catchUp: noLambdaScheduler,
+  details: noLambdaScheduler,
+  history: noLambdaScheduler,
+  list: noLambdaScheduler,
+  start: noLambdaScheduler,
+})
+
 const capabilities: Readonly<Record<ScheduleDriver, ScheduleCapabilities>> = {
   cloudflare: cloudflareScheduleCapabilities,
   deno: denoScheduleCapabilities,
@@ -72,5 +81,6 @@ const capabilities: Readonly<Record<ScheduleDriver, ScheduleCapabilities>> = {
 export function scheduleCapabilities(): ScheduleCapabilities {
   if (getProcessScheduleDefinitions()) return processScheduleCapabilities
   const host = detectHost()
+  if (host === "aws-lambda") return lambdaCapabilities
   return host && host !== "node" ? capabilities[host] : processScheduleCapabilities
 }

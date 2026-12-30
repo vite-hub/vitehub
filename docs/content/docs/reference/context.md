@@ -111,11 +111,8 @@ export default defineEventHandler(async (event) => {
 The adapter accepts any event with [Standard Context](#standard-context), which includes H3 2 events in a ViteHub app. It reads the request, Cloudflare bindings, and the host's `waitUntil` from `event["~standard"]`, and gives the invocation a new memo cache.
 
 - Options can set `runtime`, `runtimeConfig`, `capabilities`, provider context, `request`, `memo`, or `waitUntil`.
-- Request data and provider resources stay in Runtime Context, not in invocation input.
-- An event without a request throws `RUNTIME_R0015`.
-- Bindings come only from this event. The adapter does not copy bindings from another request or change the active binding context.
-
-Authenticate the caller and add a trusted identity in the route before you call an Agent.
+- An event without a request throws `RUNTIME_R0015`. Bindings come only from this event, never copied from another request or mutating active bindings.
+- Authenticate the caller and add a trusted identity in the route before calling an Agent.
 
 ### Standard Context
 
@@ -178,12 +175,4 @@ await runtime.flushWaitUntil()
 
 It gives memo storage, tracked background work, and default `capabilities` and `runtimeConfig` objects. Use `createExecutionContext()` for hosts that already have their own memo and lifetime controls.
 
-## Runtime Context is not a Capability
-
-A Runtime Capability handle passes an implementation between packages. An Agent Capability gives an Agent one ability. It can use Runtime Context without showing it to the model.
-
-## Inspect the handoff
-
-The generated route or custom server call that starts the operation shows where the runtime, background work, provider resources, and trace data come from.
-
-See [Runtime events](/docs/reference/events) for the records in Runtime Context and [Agent Invocations](/docs/agents/invocations) for the request record.
+See [Runtime Capabilities](/docs/reference/runtime-server-api#runtime-capabilities) for capability handles, [Runtime events](/docs/reference/events) for trace records, and [Agent Invocations](/docs/agents/invocations) for invocation records.

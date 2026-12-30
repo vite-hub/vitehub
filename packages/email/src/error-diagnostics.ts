@@ -110,7 +110,7 @@ export const emailErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ detail, driver }: { detail?: string, driver?: string }) => driver === undefined
         ? "No Email provider is configured."
         : `The options of the ${driver} Email driver are not valid.${detail ? ` ${detail}` : ""}`,
-      fix: "Set `vitehub({ email: { driver, options } })`, and check the driver options. Set a missing value, such as the API key, on the host. Read `email.canSend` to skip the send while it is not set.",
+      fix: ({ driver }: { driver?: string }) => `Set \`vitehub({ email: { driver, options } })\`, and check the driver options. Set a missing value, such as the API key, on the host.${driver === "posthog" ? " The PostHog `apiKey` is a project secret API key that starts with `phs_`, not the project token that starts with `phc_`." : ""} Read \`email.canSend\` to skip the send while it is not set.`,
     },
 
     // Build errors.

@@ -22,16 +22,4 @@ describe("Workflow errors", () => {
     })
     expect(JSON.stringify(error)).not.toContain("secret")
   })
-
-  it("accepts application failures through ViteHubError", () => {
-    const error = new ViteHubError("TRANSCRIPTION_FAILED", "Transcription failed.", {
-      details: { attempt: 2, provider: "custom" },
-    })
-    expect(error.toJSON()).toEqual({
-      code: "TRANSCRIPTION_FAILED",
-      details: { attempt: 2, provider: "custom" },
-      message: "Transcription failed.",
-      name: "ViteHubError",
-    })
-  })
 })

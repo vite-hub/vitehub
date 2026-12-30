@@ -1,29 +1,29 @@
 import { execFile } from "node:child_process"
-import { copyFile, cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { copyFile, cp, mkdir, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
 import { build } from "esbuild"
 import { expect, it } from "vitest"
+import { tempRoot } from "./support/temp-root.ts"
 
 const execFileAsync = promisify(execFile)
 
 it("resolves the startup plugin, dispatches definitions and executes step.do() without src", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-package-"))
+  const root = await tempRoot("vitehub-workflow-package-", tmpdir())
   const packageRoot = join(import.meta.dirname, "..")
   const installed = join(root, "node_modules/@vite-hub/workflow")
-  try {
-    await mkdir(installed, { recursive: true })
-    await cp(join(packageRoot, "dist"), join(installed, "dist"), { recursive: true })
-    await copyFile(join(packageRoot, "package.json"), join(installed, "package.json"))
-    await symlink(join(packageRoot, "node_modules"), join(installed, "node_modules"), "dir")
-    await writeFile(join(root, "package.json"), '{"type":"module"}')
-    await mkdir(join(root, "server/workflows"), { recursive: true })
-    await writeFile(join(root, "server/workflows/demo.mjs"), 'import { defineWorkflow } from "@vite-hub/workflow"; export default defineWorkflow({ run: async () => "ok" })')
-    await writeFile(join(root, "server/workflows/pipeline.mjs"), 'import { defineWorkflow } from "@vite-hub/workflow"; export default defineWorkflow({ run: async (event, step) => await step.do("first", () => event.payload + 1) })')
-    const script = join(root, "check.mjs")
-    await writeFile(script, `
+  await mkdir(installed, { recursive: true })
+  await cp(join(packageRoot, "dist"), join(installed, "dist"), { recursive: true })
+  await copyFile(join(packageRoot, "package.json"), join(installed, "package.json"))
+  await symlink(join(packageRoot, "node_modules"), join(installed, "node_modules"), "dir")
+  await writeFile(join(root, "package.json"), '{"type":"module"}')
+  await mkdir(join(root, "server/workflows"), { recursive: true })
+  await writeFile(join(root, "server/workflows/demo.mjs"), 'import { defineWorkflow } from "@vite-hub/workflow"; export default defineWorkflow({ run: async () => "ok" })')
+  await writeFile(join(root, "server/workflows/pipeline.mjs"), 'import { defineWorkflow } from "@vite-hub/workflow"; export default defineWorkflow({ run: async (event, step) => await step.do("first", () => event.payload + 1) })')
+  const script = join(root, "check.mjs")
+  await writeFile(script, `
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { pathToFileURL } from "node:url"
@@ -71,20 +71,16 @@ try {
 }
 console.log("packaged worker and dispatch passed")
 `)
-    const result = await execFileAsync(process.execPath, [script], { timeout: 20_000 })
-    expect(result.stdout).toContain("packaged worker and dispatch passed")
-    await build({
-      absWorkingDir: root,
-      entryPoints: [join(root, ".vitehub/nitro/workflow/build-plugin.mjs")],
-      bundle: true,
-      packages: "external",
-      platform: "node",
-      format: "esm",
-      write: false,
-      logLevel: "silent",
-    })
-  }
-  finally {
-    await rm(root, { recursive: true, force: true })
-  }
+  const result = await execFileAsync(process.execPath, [script], { timeout: 20_000 })
+  expect(result.stdout).toContain("packaged worker and dispatch passed")
+  await build({
+    absWorkingDir: root,
+    entryPoints: [join(root, ".vitehub/nitro/workflow/build-plugin.mjs")],
+    bundle: true,
+    packages: "external",
+    platform: "node",
+    format: "esm",
+    write: false,
+    logLevel: "silent",
+  })
 }, 30_000)

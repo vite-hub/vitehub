@@ -178,4 +178,15 @@ export default function ({ test, open, rects, near }) {
     await page.keyboard.press("Tab")
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Wrap lines")
   })
+
+  for (const [section, name, label] of [["6", "the examples button", ".vh-ws-examples-current"], ["7", "the title", ".vh-ws-bar-title"]]) {
+    test(`Workspace section ${section} on a phone: a long example name shortens in ${name} and the bar actions stay on screen`, async () => {
+      const page = await open("workspace", { section }, { hasTouch: true, isMobile: true, viewport: { height: 844, width: 390 } })
+      const got = await rects(page, { more: ".vh-ws-topbar [aria-label='More actions']", reset: ".vh-ws-topbar [aria-label=Reset]" })
+      near(got.more.x + got.more.w, 382, "More ends at the padding of the bar")
+      for (const button of [got.more, got.reset]) near(button.w, 44, "action width")
+      assert.ok(await page.locator(label).evaluate(element => element.scrollWidth > element.clientWidth), "the name is cut with an ellipsis")
+    })
+  }
+
 }
