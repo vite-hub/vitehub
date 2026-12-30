@@ -93,4 +93,26 @@ describe("acquireFileLock", () => {
     await release();
     expect(await readdir(root)).toEqual([]);
   });
+
+  it("keeps the next holder safe during cleanup and retry", async () => {
+    const root = await mkdtemp(join(tmpdir(), "file-lock-"));
+    roots.push(root);
+    const path = join(root, "lock");
+    let next: (() => Promise<void>) | undefined;
+    const release = await acquireFileLock(path, undefined, {
+      rm: async (target, options) => {
+        if (!next) {
+          next = await acquireFileLock(path, AbortSignal.timeout(1000));
+          throw new Error("cleanup failed");
+        }
+        await rm(target, options);
+      },
+    });
+
+    await expect(release()).rejects.toThrow("cleanup failed");
+    await release();
+    expect(await readdir(path)).toEqual(["owner.json"]);
+    await next?.();
+    expect(await readdir(root)).toEqual([]);
+  });
 });

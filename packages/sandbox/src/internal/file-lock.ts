@@ -13,7 +13,7 @@ import { runtimeRecord } from "./runtime-type.ts";
 export async function acquireFileLock(
   path: string,
   abortSignal?: AbortSignal,
-  options: { rename?: typeof rename; rmdir?: typeof rmdir; writeFile?: typeof writeFile } = {},
+  options: { rename?: typeof rename; rm?: typeof rm; rmdir?: typeof rmdir; writeFile?: typeof writeFile } = {},
 ): Promise<() => Promise<void>> {
   const moveLock = options.rename ?? rename;
   const removeLock = options.rmdir ?? rmdir;
@@ -53,10 +53,15 @@ export async function acquireFileLock(
     await rm(pending, { force: true, recursive: true }).catch(() => undefined);
     throw error;
   }
+  let detached = false;
   let released = false;
   return async () => {
     if (released) return;
-    await rm(path, { force: true, recursive: true });
+    if (!detached) {
+      await rename(path, pending);
+      detached = true;
+    }
+    await (options.rm ?? rm)(pending, { force: true, recursive: true });
     released = true;
   };
 }
