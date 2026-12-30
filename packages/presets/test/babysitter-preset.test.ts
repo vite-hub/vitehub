@@ -1972,6 +1972,44 @@ describe("Babysitter preset runtime", () => {
     } finally { vi.useRealTimers(); await f.runtime.inbox.close(); }
   });
 
+  const queueActor = { __typename: "Bot", login: "github-merge-queue" };
+  it.each([
+    ["GitHub drops it", [{ at: 10, reason: "failed_checks", actor: queueActor }], 2, 40, "Waiting", "checks everything again at"],
+    ["its stack fails", [{ at: 10, reason: "stack_invalidated", actor: queueActor }], 2, 40, "Waiting", "another pull request of its stack failed"],
+    ["GitHub drops it every time", [10, 150, 290, 430, 570].map(at => ({ at, reason: "failed_checks", actor: queueActor })), 3, 330, "Action needed to merge", "dropped this pull request 3 times, the last time because its checks failed"],
+    ["GitHub is merging it", [{ at: 30, reason: "merged", actor: queueActor }], 1, 40, "Waiting", "Waiting for a definitive GitHub merge queue outcome"],
+    ["a person removes it", [{ at: 10, reason: "manual", actor: { __typename: "User", login: "mia" } }], 1, 40, "Action needed to merge", "mia removed this pull request from the merge queue"],
+    ["a person removes it after GitHub dropped it", [{ at: 10, reason: "failed_checks", actor: queueActor }, { at: 70, reason: "manual", actor: { __typename: "User", login: "mia" } }], 1, 140, "Action needed to merge", "mia removed this pull request from the merge queue"],
+    ["another app removes it", [{ at: 10, reason: "manual", actor: { __typename: "Bot", login: "release-bot" } }], 1, 80, "Action needed to merge", "release-bot removed this pull request from the merge queue (reason from GitHub: manual)"],
+    ["no removal is on record", [], 1, 60, "Action needed to merge", "GitHub lists no removal after the Babysitter's request"],
+  ])("requests an enqueued merge again only when GitHub dropped it: %s", async (_name, removals, requested, shownAt, title, summary) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const f = await fixture(false, false, { merge: "direct", verifyHostIdentity: true });
+    const command = f.command.getMockImplementation()!;
+    const started = Date.now();
+    const events = removals.map(({ at, ...removal }) => ({ __typename: "RemovedFromMergeQueueEvent", createdAt: new Date(started + at * 60_000).toISOString(), ...removal }));
+    f.command.mockImplementation(async (args, request) => {
+      if (args.includes("repos/acme/app/pulls/12/merge-async")) return { stdout: JSON.stringify({ status: "enqueued", details: {} }), stderr: "" };
+      if (args.some(arg => arg.includes("mergeQueueEntry"))) return { stdout: JSON.stringify({ data: { repository: { pullRequest: { state: "OPEN", headRefOid: "a".repeat(40), mergeQueueEntry: null,
+        timelineItems: { nodes: events.filter(event => Date.parse(event.createdAt) <= Date.now()) } } } } }), stderr: "" };
+      return command(args, request);
+    });
+    const requests = () => f.command.mock.calls.filter(([args]) => args.includes("PUT")).length;
+    try {
+      for (let minutes = 0; minutes <= 11 * 60; minutes += 10) {
+        vi.setSystemTime(started + minutes * 60_000);
+        await f.reconcile();
+        if (minutes !== shownAt) continue;
+        const deliveries = await f.runtime.inbox.pendingStatusDeliveries();
+        const { notice, summary: shown } = babysitterActivity(deliveries.at(-1)!, (await f.runtime.inbox.get("acme/app", 12))!);
+        expect(notice.title).toBe(title);
+        expect(shown).toContain(summary);
+      }
+      expect(requests()).toBe(requested);
+      expect(openSession).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); await f.runtime.inbox.close(); }
+  });
+
   it("parks an uncertain async merge while live mergeability is recalculated", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const f = await fixture(false, false, { merge: "direct" });
