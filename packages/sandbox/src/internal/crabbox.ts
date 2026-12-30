@@ -651,7 +651,6 @@ async function acquireRemoteState(
     "trap 'stop_vitehub_state 129' HUP",
     "trap 'stop_vitehub_state 130' INT",
     "trap 'stop_vitehub_state 143' TERM",
-    // Once the stale link exists, no other waiter can finish this token's recovery.
     "recover_vitehub_lock() {",
     "  recovering=1",
     "  (",
