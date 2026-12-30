@@ -86,6 +86,26 @@ export async function readHeadChecks(read: ReadGitHubSnapshot, repository: strin
   }
 }
 
+/** The comments, reviews and review threads that GitHub reports for one pull request now. */
+export async function readFeedback(read: ReadGitHubSnapshot, repository: string, number: number, readThreads?: ReadThreads, activityAuthors: readonly string[] = [], signal?: AbortSignal): Promise<Omit<SnapshotPatch, 'pr'>> {
+  const [comments, reviews, reviewComments, threads] = await Promise.all([
+    read(`repos/${repository}/issues/${number}/comments?per_page=100`, undefined, signal),
+    read(`repos/${repository}/pulls/${number}/reviews?per_page=100`, undefined, signal),
+    read(`repos/${repository}/pulls/${number}/comments?per_page=100`, undefined, signal),
+    readThreads?.(repository, number, signal),
+  ])
+  signal?.throwIfAborted()
+  const normalizedActivityAuthors = new Set(activityAuthors.map(author => author.trim().toLowerCase()))
+  const ownStatus = (comment: GitHubEvidence) => normalizedActivityAuthors.has(String(comment.user?.login ?? comment.author?.login ?? '').trim().toLowerCase())
+    && String(comment.body ?? '').startsWith('<!-- vitehub-agent-activity:')
+  return {
+    comments: index(comments.map(parseEvidence).filter(comment => !ownStatus(comment))),
+    reviews: index(reviews.map(parseEvidence)),
+    reviewComments: index(reviewComments.map(parseEvidence)),
+    ...threads ? { threads, threadsHydrated: true, feedbackRefresh: false } : {},
+  }
+}
+
 /** REST snapshots fill webhook gaps without asking an LLM to poll GitHub. */
 export async function readSnapshot(read: ReadGitHubSnapshot, repository: string, number: number, readThreads?: ReadThreads, activityAuthors: readonly string[] = [], signal?: AbortSignal): Promise<import('./store.ts').SnapshotPatch & { pr: GitHubPullRequestRecord }> {
   const prefix = `repos/${repository}`
@@ -95,21 +115,11 @@ export async function readSnapshot(read: ReadGitHubSnapshot, repository: string,
   const pr = parsePullRequest(raw)
   if (!pr.head?.sha) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_GITHUB_HEAD_MISSING()
   if (pr.state !== 'open') return { pr }
-  const [comments, reviews, reviewComments, headChecks, threads] = await Promise.all([
-    read(`${prefix}/issues/${number}/comments?per_page=100`, undefined, signal),
-    read(`${prefix}/pulls/${number}/reviews?per_page=100`, undefined, signal),
-    read(`${prefix}/pulls/${number}/comments?per_page=100`, undefined, signal),
+  const [feedback, headChecks] = await Promise.all([
+    readFeedback(read, repository, number, readThreads, activityAuthors, signal),
     readHeadChecks(read, repository, pr.head.sha, signal),
-    readThreads?.(repository, number, signal),
   ])
-  signal?.throwIfAborted()
-  const normalizedActivityAuthors = new Set(activityAuthors.map(author => author.trim().toLowerCase()))
-  const snapshot = { pr, comments: index(comments.map(parseEvidence).filter(comment => !((normalizedActivityAuthors.has(String(comment.user?.login ?? comment.author?.login ?? '').trim().toLowerCase())) && String(comment.body ?? '').startsWith('<!-- vitehub-agent-activity:')))), reviews: index(reviews.map(parseEvidence)),
-    reviewComments: index(reviewComments.map(parseEvidence)),
-    ...headChecks, hydrated: true,
-  }
-  if (threads) Object.assign(snapshot, { threads, threadsHydrated: true, feedbackRefresh: false })
-  return snapshot
+  return { pr, ...feedback, ...headChecks, hydrated: true }
 }
 
 export async function hydrateSnapshot(inbox: PullRequestInbox, claim: Claim, read: ReadGitHubSnapshot, readThreads?: ReadThreads, activityAuthors: readonly string[] = [], signal?: AbortSignal): Promise<boolean> {

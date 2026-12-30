@@ -28,7 +28,7 @@ import { matchesBabysitterPullRequestFilter } from "./pull-request-filter.ts";
 import { snapshotPrompt, snapshotTurn, assertPromptFits } from "./inbox/snapshot-prompt.ts";
 import { snapshotPullRequest, createClaimStopCheck, claimStopReason, claimStateOf } from "./inbox/claim-state.ts";
 import { mergeQueueWait, readMergeQueueEntry } from "./merge-queue.ts";
-import { hydrateSnapshot, readHeadChecks, reconcileOneSnapshot, readForgePullRequestThreads, detectChangedPullRequests, probeChangedSnapshots, type ReadGraphql } from "./inbox/snapshot-sync.ts";
+import { hydrateSnapshot, readFeedback, readHeadChecks, reconcileOneSnapshot, readForgePullRequestThreads, detectChangedPullRequests, probeChangedSnapshots, type ReadGraphql } from "./inbox/snapshot-sync.ts";
 import type { PullRequestInboxStorage } from "./inbox/storage.ts";
 import { actionLocation, hydrateFailedCiEvidence, newestCheckRun } from "./inbox/ci-evidence.ts";
 import type { PullRequestWake } from "./inbox/wait-state.ts";
@@ -1165,19 +1165,18 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           return pending?.asynchronous ? await parkMerge(`Unconfirmed fold is waiting: ${reason}.`) : "not-ready";
         }
       }
-      if (everyCheckGates) {
-        const reported = await readHeadChecks((path, projection) => readRest(path, projection, signal), repository, decision.head, signal);
-        const fresh: Snapshot = { ...snapshot, ...reported };
-        const freshEvaluation = await checkEvaluation(fresh, policy, signal);
-        const freshDecision = readiness(fresh, freshEvaluation.state, freshEvaluation.inheritedCheckIds);
-        if (!freshDecision.ready) {
-          mergeSkipped(`GitHub reports checks the inbox lacks: ${freshDecision.reason}`);
-          if (await pullRequestInbox.hydrate(claim, reported)) {
-            return pending ? await parkMerge(`Unconfirmed merge is waiting for ${freshDecision.reason}.`) : "not-ready";
-          }
-          await pullRequestInbox.release(claim);
-          return "blocked";
+      const read = (path: string, projection?: string) => readRest(path, projection, signal);
+      const reported = { ...await readFeedback(read, repository, number, readThreads, activityAuthors, signal), ...everyCheckGates ? await readHeadChecks(read, repository, decision.head, signal) : {} };
+      const fresh: Snapshot = { ...snapshot, ...reported };
+      const freshEvaluation = everyCheckGates ? await checkEvaluation(fresh, policy, signal) : evaluation;
+      const freshDecision = readiness(fresh, freshEvaluation.state, freshEvaluation.inheritedCheckIds);
+      if (!freshDecision.ready) {
+        mergeSkipped(`GitHub reports checks or feedback the inbox lacks: ${freshDecision.reason}`);
+        if (await pullRequestInbox.hydrate(claim, reported)) {
+          return pending ? await parkMerge(`Unconfirmed merge is waiting for ${freshDecision.reason}.`) : "not-ready";
         }
+        await pullRequestInbox.release(claim);
+        return "blocked";
       }
       if (!(await pullRequestInbox.isClaimCurrent(claim))) {
         mergeSkipped("claim changed before merge");

@@ -1441,8 +1441,30 @@ describe("Babysitter preset runtime", () => {
     try {
       await f.reconcile();
       expect(merged(f)).toBe(false);
-      expect(f.events).toHaveBeenCalledWith("babysitter.direct_merge.skipped", expect.objectContaining({ reason: expect.stringContaining("GitHub reports checks the inbox lacks") }));
+      expect(f.events).toHaveBeenCalledWith("babysitter.direct_merge.skipped", expect.objectContaining({ reason: expect.stringContaining("GitHub reports checks or feedback the inbox lacks") }));
       expect((await f.runtime.inbox.get("acme/app", 12))?.checks["check_run:2"]).toMatchObject({ name: "test", status: "in_progress" });
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it.each([
+    ["comment", "repos/acme/app/issues/12/comments", { id: 71, body: "Do not merge this yet." }],
+    ["review", "repos/acme/app/pulls/12/reviews", { id: 72, state: "COMMENTED", body: "Do not merge this yet." }],
+    ["review comment", "repos/acme/app/pulls/12/comments", { id: 73, body: "Do not merge this yet.", path: "a.ts", line: 1 }],
+  ])("reads a new %s before it merges when its webhook has not arrived", async (_kind, path, feedback) => {
+    const f = await fixture(false, false, { merge: "direct" });
+    let written = false;
+    const command = f.command.getMockImplementation()!;
+    f.command.mockImplementation(async (args, request) => {
+      if (args.includes("repos/acme/app/pulls?state=open&base=fix&per_page=100&page=1")) written = true;
+      if (written && args.some(arg => arg.startsWith(`${path}?`))) return { stdout: JSON.stringify({ ...feedback, user: { login: "maintainer", type: "User" } }), stderr: "" };
+      return command(args, request);
+    });
+    try {
+      await f.reconcile();
+      expect(written).toBe(true);
+      expect(merged(f)).toBe(false);
+      expect(f.events).toHaveBeenCalledWith("babysitter.direct_merge.skipped", expect.objectContaining({ reason: expect.stringContaining("1 new feedback item needs assessment") }));
+      expect(openSession).toHaveBeenCalled();
     } finally { await f.runtime.inbox.close(); }
   });
 
