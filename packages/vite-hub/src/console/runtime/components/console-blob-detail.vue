@@ -47,7 +47,7 @@ const metadata = computed(() => sorted(props.object?.metadata));
       <h2 class="min-w-0 flex-1 truncate text-sm font-semibold text-highlighted" :title="file.pathname">{{ file.name }}</h2>
       <!-- The list opens a file with a double click. This button is the keyboard and touch way to do the same. -->
       <ConsoleTooltip text="Open in a new tab">
-        <Button :aria-label="`Open ${file.name} in a new tab`" data-variant="ghost" data-size="sm" data-square @click="emit('open')"><Icon name="i-lucide-arrow-up-right" data-slot="leadingIcon" /></Button>
+        <Button :aria-label="`Open ${file.name} in a new tab`" data-variant="ghost" data-size="sm" data-square @click="emit('open')"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /></Button>
       </ConsoleTooltip>
       <ConsoleTooltip text="Close" :kbds="['esc']">
         <Button aria-label="Close details" data-variant="ghost" data-size="sm" data-square @click="emit('close')"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
