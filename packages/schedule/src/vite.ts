@@ -982,6 +982,7 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
 
 export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
   const internalOptions = options as InternalScheduleVitePluginOptions
+  let generatedOwner: ViteHubGeneratedOwner = "app"
   let resolved: ResolvedConfig | undefined
   let emitStandaloneProviderOutput = true
   let projectRoot: string | undefined
@@ -1016,7 +1017,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
     const startable = discoverStartableScheduleDefinitions({ ...discoveryOptionsFor(roots), timers: options.timers })
     if (checkWorkflow) assertScheduleWorkflowPlugin(plugins, startable)
     const definitions = discoverScheduleDefinitions(discoveryOptionsFor(roots))
-    await writeScheduleTypes(roots.projectRoot, definitions, startable, internalOptions.importBase)
+    if (generatedOwner !== "vitest") await writeScheduleTypes(roots.projectRoot, definitions, startable, internalOptions.importBase)
     emitStandaloneProviderOutput = (options.runtime === undefined || options.providerOutput === "standalone") && shouldEmitStandaloneProviderOutput(definitions, options)
     standaloneProviderSource = selectStandaloneProviderSource(definitions, options)
   }
@@ -1041,12 +1042,13 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
       command = env.command
       serverDirs = config[VITEHUB_SERVER_DIRS] ?? serverDirs
       const roots = resolveSchedulePluginRoots(config.root || process.cwd(), options)
+      generatedOwner = viteHubGeneratedOwner(config)
       await syncDiscovery(roots, config.plugins, command === "build")
       const nitroOptions: InternalScheduleNitroConfigOptions = {
         ...options,
         command: env.command,
         contributions,
-        generatedOwner: viteHubGeneratedOwner(config),
+        generatedOwner,
         nitroOwnsPaths: hasNitroConfigContext(config),
         nitro: (config as { nitro?: unknown }).nitro,
         ...processStorageOptions(typeof Reflect.get(config, VITEHUB_NUXT_HINTS) === "function"
@@ -1067,6 +1069,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
       const roots = resolveSchedulePluginRoots(config.root, options)
       projectRoot = roots.projectRoot
       viteRoot = roots.viteRoot
+      generatedOwner = viteHubGeneratedOwner(config)
       await syncDiscovery(roots, config.plugins)
       const storage = processStorageOptions(name => hasVitePlugin(config.plugins, name))
       const replay = typeof Reflect.get(config, VITEHUB_NUXT_HINTS) === "function"
@@ -1080,7 +1083,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
           command: resolvedCommand,
           contributions,
           nitro: (config as ResolvedConfig & { nitro?: unknown }).nitro,
-          generatedOwner: viteHubGeneratedOwner(config),
+          generatedOwner,
           nitroOwnsPaths: hasNitroConfigContext(config),
           ...storage,
           ...(name !== undefined && storage.leaseDatabaseImport ? { runDatabase: { name, from: `${storage.leaseDatabaseImport}/schedule-storage` } } : {}),
@@ -1122,7 +1125,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
         environment.moduleGraph.invalidateModule(registry)
         if (environment.config.consumer === "server") environment.hot.send({ type: "full-reload" })
       }
-      if (projectRoot && viteRoot) {
+      if (projectRoot && viteRoot && generatedOwner !== "vitest") {
         const roots = { projectRoot, viteRoot }
         return writeScheduleTypes(projectRoot, discoverRegistrySchedules(), discoverStartableScheduleDefinitions({ ...discoveryOptionsFor(roots), timers: options.timers }), internalOptions.importBase)
       }

@@ -475,7 +475,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         if (!definitionFile && !registryDependency) return
         const definitions = devDefinitions(rootDir, workflowConfig)
         const { changed } = await writeDevRegistry(rootDir, workflowConfig, definitions)
-        await writeWorkflowTypes(rootDir, definitions, internalOptions.importBase)
+        if (generatedOwner !== "vitest") await writeWorkflowTypes(rootDir, definitions, internalOptions.importBase)
         const filesToInvalidate = new Set([
           ...changed,
           resolve(workflowDevGeneratedDirectory(rootDir, generatedOwner), "dev-registry.mjs"),
@@ -546,7 +546,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         addVercelWorkflowWebhookRoute()
         await writeDevRegistry(devRootDir, startupWorkflow(vercel), definitions, vercel)
       }
-      await writeWorkflowTypes(projectRoot, definitions, internalOptions.importBase)
+      if (generatedOwner !== "vitest") await writeWorkflowTypes(projectRoot, definitions, internalOptions.importBase)
     },
     configEnvironment(name, config) {
       if (!isServerEnvironment(name, config)) {

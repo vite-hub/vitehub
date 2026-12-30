@@ -22,6 +22,7 @@ export default defineConfig(({ mode }) => ({
     },
     kv: true,
     host: "node",
+    observability: { service: "app-test" },
     queue: true,
     schedule: true,
     workflow: true,

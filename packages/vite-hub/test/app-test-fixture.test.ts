@@ -24,7 +24,7 @@ async function copyAppFixture() {
 it("runs the app against the test backends without replacing the dev server's files", async () => {
   const root = await copyAppFixture()
   const development = 'export const store = "private"\n'
-  const files = ["nitro/blob/runtime.mjs", "types/blob.d.ts", "nitro/console/app-dev.mjs", "nitro/result-error-handler.mjs", "nitro/queue/plugin.ts", "nitro/schedule/plugin.ts", "nitro/schedule/static-registry.js"]
+  const files = ["nitro/blob/runtime.mjs", "types/blob.d.ts", "nitro/console/app-dev.mjs", "nitro/result-error-handler.mjs", "nitro/queue/plugin.ts", "nitro/schedule/plugin.ts", "nitro/schedule/static-registry.js", "schedule.d.ts", "workflow.d.ts", "types/env.d.ts", "types/env-accessors.d.ts", "env/public.d.ts", "env/server.d.ts", "nitro/observability/plugin.mjs"]
   for (const file of files) {
     const path = join(root, ".vitehub", file)
     await mkdir(dirname(path), { recursive: true })
@@ -40,6 +40,7 @@ it("runs the app against the test backends without replacing the dev server's fi
   for (const file of files) {
     expect(await readFile(join(root, ".vitehub", file), "utf8"), file).toBe(development)
   }
+  expect(existsSync(join(root, ".vitehub/vitest/nitro/observability/plugin.mjs"))).toBe(true)
   expect(await readFile(join(root, ".vitehub/vitest/nitro/blob/runtime.mjs"), "utf8")).not.toContain('"private"')
 }, 120_000)
 

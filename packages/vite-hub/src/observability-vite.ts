@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { resolveHost } from "@vite-hub/internal/hosting"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
-import { getDeploymentHost, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT } from "@vite-hub/internal/build/vite"
+import { getDeploymentHost, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, viteHubNitroCodeDir } from "@vite-hub/internal/build/vite"
 
 import type { EnvVariableDeclaration } from "@vite-hub/env"
 import type { Plugin } from "vite"
@@ -92,7 +92,6 @@ export interface ObservabilityOptions {
 
 type ObservabilityTelemetryOptions = Omit<ObservabilityOptions, "browserErrors" | "otlp"> & { service: string }
 
-const generatedObservabilityPlugin = ".vitehub/nitro/observability/plugin.mjs"
 
 function renderObservabilityNitroPlugin(options: ObservabilityTelemetryOptions): string {
   const papercuts = options.papercuts === true ? {} : options.papercuts
@@ -169,7 +168,7 @@ export function observabilityVitePlugin(options: Omit<ObservabilityOptions, "bro
         const projectRoot = typeof viteConfig[VITEHUB_PROJECT_ROOT] === "string"
           ? resolve(viteConfig[VITEHUB_PROJECT_ROOT])
           : resolveViteHubProjectRoot(config.root || process.cwd())
-        const plugin = resolve(projectRoot, generatedObservabilityPlugin)
+        const plugin = resolve(projectRoot, viteHubNitroCodeDir(config), "nitro/observability/plugin.mjs")
         await writeFileIfChanged(plugin, renderObservabilityNitroPlugin(telemetry))
         kit.addPlugin(plugin)
       }
