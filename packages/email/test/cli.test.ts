@@ -388,4 +388,20 @@ describe("vitehub email preview", () => {
     await expect(runEmailPreviewCli([], usage.context)).resolves.toBe(1)
     expect(usage.stderr.output()).toContain("Missing template name.")
   })
+
+  it.each(["constructor", "toString"])("treats prototype-named positional template %j as a template name, not a flag", async (name) => {
+    const root = await templateProject()
+    await writeFile(join(root, "server", "emails", `${name}.md`), `---\nsubject: Proto ${name}\n---\nBody for ${name}\n`)
+    const run = context(root)
+    await expect(runEmailPreviewCli([name, "--text"], run.context)).resolves.toBe(0)
+    expect(run.stderr.output()).toBe("")
+    expect(run.stdout.output()).toBe(`Body for ${name}\n`)
+  })
+
+  it("treats __proto__ as a positional template name rather than a format flag", async () => {
+    const root = await templateProject()
+    const run = context(root)
+    await expect(runEmailPreviewCli(["__proto__", "--json"], run.context)).resolves.toBe(1)
+    expect(JSON.parse(run.stdout.output())).toMatchObject({ error: { code: "EMAIL_TEMPLATE_NOT_FOUND" } })
+  })
 })

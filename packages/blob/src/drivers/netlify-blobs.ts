@@ -413,7 +413,6 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
       const limit = listOptions.limit ?? 1000
       const selected: NetlifyListBlob[] = []
       const folders = new Set<string>()
-      let hasMore = false
       let nextCursor: FoldedCursor | undefined
       let providerCursor = cursor.providerCursor
       const seenProviderCursors = new Set<string>(providerCursor ? [providerCursor] : [])
@@ -437,16 +436,19 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
         }
         for (let blobIndex = startIndex; blobIndex < blobs.length; blobIndex++) {
           if (selected.length === limit) {
-            hasMore = true
             nextCursor = { directoriesConsumed, index: blobIndex, providerCursor: pageCursor }
             break
           }
           selected.push(blobs[blobIndex]!)
         }
-        if (hasMore) break
+        if (nextCursor) break
         if (!page.next_cursor) break
         if (seenProviderCursors.has(page.next_cursor)) {
           throw blobErrorDiagnostics.BLOB_LIST_CURSOR_REPEATED({ message: "Netlify Blobs listing returned a repeated pagination cursor." })
+        }
+        if (!listOptions.folded && limit > 0 && selected.length === limit) {
+          nextCursor = { directoriesConsumed: false, index: 0, providerCursor: page.next_cursor }
+          break
         }
         seenProviderCursors.add(page.next_cursor)
         providerCursor = page.next_cursor
@@ -454,7 +456,7 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
         directoriesConsumed = false
       }
       return {
-        cursor: hasMore && nextCursor ? encodeCursor(nextCursor) : null,
+        cursor: nextCursor ? encodeCursor(nextCursor) : null,
         folders: listOptions.folded ? [...folders] : [],
         items: selected.map(listedBlobObject),
       }

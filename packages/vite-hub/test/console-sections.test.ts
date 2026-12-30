@@ -185,6 +185,7 @@ describe("Console Go to shortcuts", () => {
     ).toEqual({
       auth: "g h",
       agents: "g a",
+      analytics: "g z",
       content: "g t",
       skills: "g i",
       comments: "g n",

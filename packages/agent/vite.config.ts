@@ -6,6 +6,7 @@ const privateEntryExports = new Set([
   "./internal/workspace/internal/runtime/hosted",
   "./internal/workspace/internal/runtime/hosted-vercel-blob",
   "./internal/workspace/runtime",
+  "./invocations/user-data",
   "./operations",
   "./provider-agent",
   "./runtime/invocations-dev",
@@ -34,6 +35,7 @@ export default defineConfig({
         groups: [
           { name: "vitehub-grants", test: /[/\\](?:access-runtime|channel-delivery-ownership)\.ts$/ },
           { includeDependenciesRecursively: false, name: "invocation-rerun", test: /[/\\]src[/\\]invocation-rerun\.ts$/ },
+          { includeDependenciesRecursively: false, name: "state-diagnostics", test: /[/\\]src[/\\](?:state-diagnostics|agent-diagnostic-options|lazy-diagnostics)\.ts$/ },
         ],
       },
     },
@@ -94,10 +96,13 @@ export default defineConfig({
       "src/invocations/app.ts",
       "src/invocations/database.ts",
       "src/invocations/drizzle.ts",
+      "src/invocations/install.ts",
       "src/invocations/postgres.ts",
+      "src/invocations/user-data.ts",
       "src/state.ts",
       "src/state/postgres.ts",
       "src/cloudflare/state.ts",
+      "src/cloudflare/tracing.ts",
       "src/runtime/registry.ts",
       "src/runtime/invocations-dev.ts",
       "src/runtime/recovery-leases.ts",
@@ -113,12 +118,15 @@ export default defineConfig({
       "src/ui/vue.ts",
       "src/usage.ts",
       "src/vue.ts",
+      "src/react.ts",
+      "src/svelte.svelte.ts",
       "src/vite.ts",
     ],
     exports: {
       customExports(exports) {
         return normalizePackageExports(Object.fromEntries(
-          Object.entries(exports).filter(([key]) => !privateEntryExports.has(key)).map(([key, value]) => {
+          Object.entries(exports).filter(([key]) => !privateEntryExports.has(key)).map(([entry, value]) => {
+            const key = entry.replace(/\.svelte$/, "");
             if (typeof value !== "string" || !value.endsWith(".js")) {
               return [key, value];
             }

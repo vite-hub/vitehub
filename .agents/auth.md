@@ -51,6 +51,7 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 
 - **The request logger in Better Auth hooks.** When `addressedRequest` replaces a request, keep its `context`. Evlog reads the logger from `ctx.request.context.log` (`src/client-address.ts:52-54`, #6946, `test/request-log.test.ts:68`).
 - **Exports of `#vitehub/auth/server`.** Each name that generated code imports must be in the module source (`src/vite.ts:214`, `test/vite.test.ts:155`, #5203). Declare its type as `export const x: typeof import(...).x` (`src/vite.ts:299`, #5201). TypeScript drops an `export ... from` with a file path (TS2439), and the importers get `any`.
+- **`#vitehub/auth/client` always has the generated shape.** The default client of the React and Svelte entries reads `extensions` from it, so the plugin serves `renderAuthClientModule()` also without `auth.client.ts` and without an extension file (`src/vite.ts:639`, `src/internal/default-client.ts:5`, `test/client-build.test.ts`). The unit tests alias the id to `empty-client.ts`, which hid a build error in 0.17.1.
 - **Virtual module ids for the browser.** A client module id has no `#` (`src/vite.ts:44`, #4610). The browser cuts the `/@id/` URL at `#`, so the client entry did not load.
 
 ## Rejected designs

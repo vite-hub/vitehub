@@ -1,8 +1,11 @@
+import { join } from "node:path"
+
 import { createRule } from "vite-doctor/extension"
 import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 
 import frameworkPackageManifest from "../../../package.json" with { type: "json" }
 import { moduleSourceVisitors, vitehubModule } from "../ast.ts"
+import { workspacePrefix } from "../config-object.ts"
 import { diagnostics, scriptMeta } from "../diagnostics.ts"
 import { dependsOn } from "./integrations.ts"
 
@@ -42,13 +45,17 @@ export const noInternalImports: DoctorRule = createRule({
 const serverOnlyAliases = new Set(["#vitehub/env/server", "#vitehub/auth/server"])
 const serverOnlyModules = new Set([
   "agent", "agent/capabilities", "agent/channels", "agent/mcp",
+  "analytics", "analytics/database", "analytics/operations", "analytics/runtime",
   "blob", "browser", "channels", "channels/adapters", "channels/operations", "comments", "content",
-  "choices", "daemon", "daemon/cloudflare", "daemon/database", "daemon/operations", "daemon/runtime", "database", "email", "forms", "forms/database", "forms/operations", "forms/runtime",
+  "choices", "daemon", "daemon/cloudflare", "daemon/database", "daemon/operations", "daemon/runtime", "database", "email", "flags", "flags/database", "flags/operations", "flags/runtime", "forms", "forms/database", "forms/operations", "forms/runtime",
+  "payments", "payments/database", "payments/operations", "payments/runtime",
   "env", "env/bridge", "env/database", "env/seal", "events",
-  "forge", "gateways", "kv", "markdown-template/file", "queue", "rate-limit",
+  "forge", "gateways", "kv", "markdown-template/file", "queue", "quotas", "quotas/database", "quotas/operations", "quotas/runtime", "rate-limit",
   "sandbox", "sandbox/ssh", "sandbox/task",
   "schedule", "schedule/os",
+  "search", "search/operations", "search/runtime",
   "sync", "sync/database", "sync/operations", "sync/runtime",
+  "web-push", "web-push/database", "web-push/runtime",
   "webhooks", "webhooks/database", "webhooks/operations", "webhooks/runtime",
   "workflow", "workspace", "workspace/runtime",
 ])
@@ -92,11 +99,17 @@ const h3Imports = new Set(["h3", "nitro/h3"])
 /** The `vite-hub` package and the owner packages import each other through `@vite-hub/*`. */
 export const viteHubPackage: RegExp = /^(?:vite-hub|@vite-hub\/.+)$/
 
+function owningPackageName(ctx: RuleContext): string {
+  const manifest = ctx.fs.readJson(join(workspacePrefix(ctx), "package.json"))
+  const name: unknown = manifest && typeof manifest === "object" ? Reflect.get(manifest, "name") : undefined
+  return typeof name === "string" ? name : ""
+}
+
 export const preferViteHubImports: DoctorRule = createRule({
   meta: scriptMeta("vitehub/prefer-vite-hub-imports", "Import ViteHub features from vite-hub/*", "warn", "imports"),
   create(ctx) {
     if (generatedFile.test(ctx.file.relativePath)) return
-    if (viteHubPackage.test(ctx.project.packageName ?? "") || !dependsOn(ctx, "vite-hub")) return
+    if (viteHubPackage.test(owningPackageName(ctx)) || !dependsOn(ctx, "vite-hub")) return
     return moduleSourceVisitors((node, { specifier }) => {
       if (h3Imports.has(specifier)) {
         ctx.report(diagnostics.VHUB0036({

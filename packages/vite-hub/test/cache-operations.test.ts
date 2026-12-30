@@ -1,5 +1,6 @@
 import { setImmediate } from "node:timers/promises"
 
+import { createStorage, prefixStorage } from "unstorage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { collectOperationContributions, operationCliPath, operationsOf } from "@vite-hub/internal/operations"
@@ -63,6 +64,25 @@ afterEach(() => {
 })
 
 describe("cache operations", () => {
+  it("passes only capped relative keys to the KV driver behind a prefixed cache", async () => {
+    const root = createStorage()
+    const keys = Array.from({ length: 1_001 }, (_, index) => `group:${String(index).padStart(4, "0")}`)
+    const driver = {
+      name: "vitehub-kv",
+      getKeys: () => keys,
+      hasItem: () => true,
+      getItem: () => null,
+      removeItem: vi.fn(),
+      removeItems: vi.fn(async () => {}),
+    }
+    root.mount("cache", driver)
+    mount.storage = prefixStorage(root, "cache")
+    const result = await call("cache.delete", { prefix: "group:" })
+    expect(result.body).toMatchObject({ value: { deleted: 1_000, more: true } })
+    expect(driver.removeItems).toHaveBeenCalledExactlyOnceWith(keys.slice(0, 1_000))
+    expect(driver.removeItem).not.toHaveBeenCalled()
+  })
+
   it("are the `vitehub cache` commands of the cache plugin", async () => {
     const contributed = await collectOperationContributions([viteHubCachePlugin()])
     const operations = operationsOf(await contributed[0]!.load!())
@@ -145,6 +165,27 @@ describe("cache operations", () => {
     expect((await call("cache.delete", { prefix: ":" })).body).toMatchObject({ code: "CACHE_INVALID_INPUT", ok: false })
   })
 
+  it("lists entries at most 16 at a time", async () => {
+    const items = Array.from({ length: 50 }, (_, index) => [`group:page:${String(index).padStart(2, "0")}.json`, { value: index }] as const)
+    const map = new Map<string, unknown>(items)
+    let running = 0
+    let peak = 0
+    mount.storage = {
+      ...cacheMount(),
+      getKeys: async () => [...map.keys()],
+      getItem: async (key) => {
+        peak = Math.max(peak, ++running)
+        await setImmediate()
+        running--
+        return map.get(key)
+      },
+    }
+    const response = (await call("cache.list", { limit: 50 })).body as { ok: boolean, value: { entries: unknown[] } }
+    expect(response.ok).toBe(true)
+    expect(response.value.entries).toHaveLength(50)
+    expect(peak).toBe(16)
+  })
+
   it("removes the entries under a prefix 16 at a time", async () => {
     const items = new Set(Array.from({ length: 100 }, (_, index) => `group:page:${index}.json`))
     let running = 0
@@ -178,5 +219,73 @@ describe("cache operations", () => {
     expect((await call("cache.get", { key: "nitrohandlers.Rk2Tn0:posts:posts.S8IZ.json" })).status).toBe(200)
     expect((await call("cache.delete", { key: "nitrohandlers.Rk2Tn0:posts:posts.S8IZ.json" })).status).toBe(403)
     expect(await mount.storage!.hasItem("nitrohandlers.Rk2Tn0:posts:posts.S8IZ.json")).toBe(true)
+  })
+
+  it("batches cache.list with getItems while preserving sorted key order and handling errors", async () => {
+    const items = new Map<string, unknown>([
+      ["group:fn:a.json", { mtime: now, value: 1 }],
+      ["group:fn:b.json", { mtime: now, value: 2 }],
+      ["group:fn:c.json", { mtime: now, value: 3 }],
+    ])
+    const getItem = vi.fn(async (key: string) => items.get(key) ?? null)
+    const getItems = vi.fn(async (keys: string[]) =>
+      [...keys].reverse().filter(key => key !== "group:fn:b.json").map(key => ({ key: key.replaceAll(":", "/"), value: items.get(key) ?? null })),
+    )
+    mount.storage = {
+      getItem,
+      getItems,
+      getKeys: async () => [...items.keys()],
+      hasItem: async key => items.has(key),
+      removeItem: async (key) => { items.delete(key) },
+    }
+    const listed = await call("cache.list", { limit: 3, prefix: "group:fn:" })
+    expect(listed.status).toBe(200)
+    expect(getItems).toHaveBeenCalledTimes(1)
+    expect(getItems).toHaveBeenCalledWith(["group:fn:a.json", "group:fn:b.json", "group:fn:c.json"])
+    expect(getItem).not.toHaveBeenCalled()
+    expect(listed.body).toMatchObject({
+      ok: true,
+      value: {
+        entries: [
+          { key: "group:fn:a.json" },
+          { key: "group:fn:b.json", size: 4 },
+          { key: "group:fn:c.json" },
+        ],
+      },
+    })
+
+    getItems.mockClear()
+    const empty = await call("cache.list", { prefix: "missing:" })
+    expect(empty.body).toMatchObject({ ok: true, value: { entries: [] } })
+    expect(getItems).not.toHaveBeenCalled()
+
+    mount.storage = { ...mount.storage, getItems: () => Promise.reject(new Error("batch read failed")) }
+    expect((await call("cache.list", { prefix: "group:fn:" })).body).toMatchObject({ code: "CACHE_STORAGE_FAILED", ok: false, status: 502 })
+  })
+
+  it("batches cache.delete with removeItems when supported and wraps failures", async () => {
+    const items = new Set(Array.from({ length: 50 }, (_, index) => `group:page:${String(index).padStart(2, "0")}.json`))
+    const removeItem = vi.fn(async (key: string) => { items.delete(key) })
+    const removeItems = vi.fn(async (keys: readonly string[]) => {
+      for (const key of keys) items.delete(key)
+    })
+    mount.storage = {
+      ...cacheMount(),
+      getKeys: async () => [...items],
+      removeItem,
+      removeItems,
+    }
+    expect((await call("cache.delete", { prefix: "missing:" })).body).toMatchObject({ ok: true, value: { deleted: 0 } })
+    expect(removeItems).not.toHaveBeenCalled()
+
+    expect((await call("cache.delete", { prefix: "group:page:" })).body).toMatchObject({ ok: true, value: { deleted: 50 } })
+    expect(removeItems).toHaveBeenCalledTimes(1)
+    expect(removeItems.mock.calls[0]?.[0]).toHaveLength(50)
+    expect(removeItem).not.toHaveBeenCalled()
+    expect(items.size).toBe(0)
+
+    items.add("group:page:00.json")
+    mount.storage = { ...mount.storage, removeItems: () => Promise.reject(new Error("batch delete failed")) }
+    expect((await call("cache.delete", { prefix: "group:page:" })).body).toMatchObject({ code: "CACHE_STORAGE_FAILED", ok: false, status: 502 })
   })
 })

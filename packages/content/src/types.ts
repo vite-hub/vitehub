@@ -44,11 +44,11 @@ const regenerateEvents = ["file:bulk:load", "file:upsert", "file:remove"] as con
 
 /**
  * A Nitro plugin for development that sends Content types to the host through `write` when the server starts, and again after
- * Content changes. `load` returns the Content runtime of `server/content.ts`. ViteHub generates the plugin in
+ * Content changes. `load` returns the Content runtime of `server/content.ts`, and the types come from its base Sources. ViteHub generates the plugin in
  * `.vitehub/content/types.mjs`. Generation reads every Source and the `published` ref of every collection, so it runs
  * in the background and never delays a request.
  */
-export function defineContentTypesPlugin(load: () => Promise<ContentTypesHost>, write: (declarations: string) => Promise<void>, options: ContentTypesOptions = {}): () => void {
+export function defineContentTypesPlugin(load: () => Promise<ContentTypesHost | { readonly base: ContentTypesHost }>, write: (declarations: string) => Promise<void>, options: ContentTypesOptions = {}): () => void {
   return () => {
     let content: ContentTypesHost | undefined
     let generating = false
@@ -60,7 +60,8 @@ export function defineContentTypesPlugin(load: () => Promise<ContentTypesHost>, 
       generating = true
       try {
         if (!content) {
-          content = await load()
+          const host = await load()
+          content = "base" in host ? host.base : host
           for (const instance of content.instances) {
             for (const event of regenerateEvents) instance.hooks.hook(event, () => schedule(500))
           }

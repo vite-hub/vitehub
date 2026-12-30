@@ -32,7 +32,7 @@ vi.mock("#docs/manifest", async () => {
   const { createDocsManifest } = await import("../src/manifest.ts")
   return { default: await createDocsManifest({ dir: fixtures, base: "/docs" }) }
 })
-vi.mock("#docs/content", () => ({ content }))
+vi.mock("#docs/content", () => ({ content: { [Symbol.for("vitehub.content.request-runtime")]: content } }))
 vi.mock("#docs/example-sources", () => ({ default: {} }))
 vi.mock("#docs/image-sizes", () => ({ default: {} }))
 vi.mock("#docs/agent", () => ({ default: { llms: {} } }))

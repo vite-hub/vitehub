@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { bluesky } from "../src/bluesky.ts"
 import { defineConnection } from "../src/definition.ts"
 import { createConnectionsRuntime } from "../src/runtime.ts"
-import { createStore } from "./helpers.ts"
+import { createStore, mailConnection } from "./helpers.ts"
 import { startHttpServer } from "./support/fs.ts"
 
 import type { ConnectionsRuntime } from "../src/runtime.ts"
@@ -109,6 +109,19 @@ describe("bluesky()", () => {
     evil = await listen((_hit, response) => json(response, 200, {}))
     pds = await fakePds(clock, evil)
     store = createStore()
+  })
+
+  it("connects another OAuth account after replacing Bluesky", async () => {
+    const actor = "user:admin"
+    await runtime().setKey({ actor, key: PASSWORD, name: "bluesky" })
+    const moved = createConnectionsRuntime({
+      definitions: { bluesky: mailConnection() },
+      fetch: async () => Response.json({ access_token: "mail-access", expires_in: 3600, id_token: "mail-account", token_type: "Bearer" }),
+      now: () => clock.value,
+      store,
+    })
+    const { state } = await moved.authorize({ actor, name: "bluesky", redirectUri: "https://app.example.com/callback" })
+    await expect(moved.complete({ actor, code: "code", state })).resolves.toMatchObject({ account: { id: "mail-account" } })
   })
 
   it("signs in with the app password and inspects the DID and handle without secrets", async () => {

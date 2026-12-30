@@ -8,7 +8,7 @@
     "packages/kv/src/runtime/preview.ts": 2,
     "packages/kv/src/runtime/lock.ts": 1,
     "packages/kv/src/runtime/redis-driver.ts": 1,
-    "packages/kv/src/runtime/storage.ts": 1,
+    "packages/kv/src/runtime/storage.ts": 2,
     "packages/kv/src/runtime/upstash-driver.ts": 1
   }
 }

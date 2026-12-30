@@ -1,10 +1,12 @@
 import * as v from "valibot"
+import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { isVitehubOwnedPath } from "@vite-hub/internal/owned-paths"
 import { redactInspectionText, redactInspectionValue } from "@vite-hub/internal/inspect"
 import { blob } from "@vite-hub/blob"
 import { getBlobRuntimeConfig } from "@vite-hub/blob/runtime/state"
 
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
+import { base64ToBytes } from "../internal/base64.ts"
 import { blobError } from "../errors.ts"
 
 import {
@@ -110,6 +112,7 @@ export interface BlobOperationInput {
   /** `put`: `false` refuses to replace a blob that exists. Default: replace. */
   overwrite?: boolean
   pathname?: string
+  pathnames?: string[]
   prefix?: string
   /** `list`: also show the objects that ViteHub keeps for itself. */
   showVitehub?: boolean
@@ -215,13 +218,7 @@ function decodeUpload(data: string | undefined): Uint8Array {
   if (size > blobDevMaximumUploadBytes) {
     throw blobErrorDiagnostics.BLOB_UPLOAD_TOO_LARGE({ limit: blobDevMaximumUploadBytes, size })
   }
-  return Uint8Array.from(atob(data), character => character.charCodeAt(0))
-}
-
-function encodeBase64(bytes: Uint8Array): string {
-  let binary = ""
-  for (let index = 0; index < bytes.byteLength; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
-  return btoa(binary)
+  return base64ToBytes(data)
 }
 
 /**
@@ -299,7 +296,7 @@ async function runOperation(operation: BlobDevOperation, input: BlobOperationInp
       if (bytes.byteLength > blobDevMaximumUploadBytes) {
         throw blobErrorDiagnostics.BLOB_DOWNLOAD_TOO_LARGE({ limit: blobDevMaximumUploadBytes, pathname, size: bytes.byteLength })
       }
-      const result: BlobDevGetResult = { data: encodeBase64(bytes), pathname, size: bytes.byteLength, store: selected.name }
+      const result: BlobDevGetResult = { data: bytesToBase64(bytes), pathname, size: bytes.byteLength, store: selected.name }
       if (file.type) result.contentType = file.type
       return result
     }
@@ -330,6 +327,12 @@ async function runOperation(operation: BlobDevOperation, input: BlobOperationInp
       return result
     }
     case "delete": {
+      if (input.pathnames) {
+        const pathnames = input.pathnames.map(pathname => requirePathname(operation, { pathname }))
+        for (const pathname of pathnames) requireWritablePath(operation, pathname)
+        unwrap(await selected.storage.delete(pathnames))
+        return { processed: pathnames.length, pathnames, store: selected.name }
+      }
       const pathname = requirePathname(operation, input)
       requireWritablePath(operation, pathname)
       const existed = await headOrUndefined(selected.storage, pathname)

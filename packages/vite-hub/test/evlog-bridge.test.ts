@@ -120,8 +120,15 @@ describe("ViteHub failures with the real evlog", () => {
     const storage = createBlobStorage(driver, "photos")
     const pathname = "passport.txt"
     await storage.put(pathname, "photo", { contentType: "text/plain" })
+    const getStream = driver.getStream?.bind(driver)
     const get = driver.get.bind(driver)
     const put = driver.put.bind(driver)
+    if (getStream) {
+      vi.spyOn(driver, "getStream").mockImplementation(async (path, readOptions) => {
+        if (path.startsWith("_vitehub/derived/")) throw Object.assign(new Error("read failed"), { code: "EIO" })
+        return getStream(path, readOptions)
+      })
+    }
     vi.spyOn(driver, "get").mockImplementation(async (path) => {
       if (path.startsWith("_vitehub/derived/")) throw Object.assign(new Error("read failed"), { code: "EIO" })
       return get(path)

@@ -120,3 +120,49 @@ it("does not execute replay when claimed trigger metadata cannot be persisted", 
   expect(await replayChannel(agent, "mailbox")).toMatchObject({ failed: 0, processed: 1 })
   expect(run).toHaveBeenCalledOnce()
 })
+
+it("keeps origin undefined for non-Gmail triggers that omit origin", async () => {
+  const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+  const noOriginChannel = channelAdapter("mailbox", {
+    history: {
+      collection: defineCollection(async () => [{ id: "m1" }], { route: false, cursor: item => item.id, cursorSchema: v.string() }),
+      key: item => item.id,
+    },
+    triggers: {
+      received: defineChannelTrigger({
+        input: v.object({ id: v.string() }),
+        invoke: () => ({ input: { prompt: "hello" }, run: { channelId: "mailbox", runId: "trigger-run" } }),
+      }),
+    },
+  })
+  const agent = defineAgent({ channels: { mailbox: noOriginChannel }, driver: { run: () => "done" }, invocations, name: "no-origin", runtime: false })
+  const runtime = { memo: <T>(_key: string, create: () => T) => create(), runtime: "unknown" as const, waitUntil: () => {} }
+  expect(await dispatchChannelItems(agent, runtime, "mailbox", [{ input: { id: "m1" }, key: "m1" }], { trigger: "received" })).toMatchObject({ failed: 0, processed: 1 })
+  const stored = await invocations.getByRunId(channelMessageRunId("mailbox", "m1"), "no-origin")
+  expect(stored?.origin).toBeUndefined()
+})
+
+it("handles AGENT_INVOCATION_CLAIM_CONFLICT safely when dispatchChannelItems runs with prechecked: true", async () => {
+  const backing = createMemoryAgentInvocationStore()
+  const getSummary = vi.fn(backing.getSummary.bind(backing))
+  const invocations = defineAgentInvocations({ store: { ...backing, getSummary } })
+  let releaseFirst!: () => void
+  const firstHold = new Promise<void>(resolve => { releaseFirst = resolve })
+  let firstStarted!: () => void
+  const started = new Promise<void>(resolve => { firstStarted = resolve })
+  const run = vi.fn(async () => {
+    firstStarted()
+    await firstHold
+    return "done"
+  })
+  const agent = defineAgent({ channels: { mailbox: channel() }, driver: { run }, invocations, name: "prechecked-race", runtime: false })
+  const runtime = { memo: <T>(_key: string, create: () => T) => create(), runtime: "unknown" as const, waitUntil: () => {} }
+  const first = dispatchChannelItems(agent, runtime, "mailbox", [{ input: { id: "m1" }, key: "m1" }], { prechecked: true, trigger: "received" })
+  await started
+  const second = await dispatchChannelItems(agent, runtime, "mailbox", [{ input: { id: "m1" }, key: "m1" }], { prechecked: true, trigger: "received" })
+  releaseFirst()
+  const firstResult = await first
+  expect(firstResult).toMatchObject({ failed: 0, processed: 1, skipped: 0 })
+  expect(second).toMatchObject({ failed: 0, processed: 0, skipped: 1, items: [{ key: "m1", reason: "existing", status: "skipped" }] })
+  expect(run).toHaveBeenCalledOnce()
+})

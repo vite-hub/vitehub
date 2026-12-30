@@ -73,11 +73,13 @@ export const extensionsSchema = jsonRecord(jsonObjectSchema)
 /**
  * The form of a `command` value, or `undefined` when it is not one executable token. A plugin-relative token starts
  * with `./` and can contain spaces. A bare name has no path separator and no whitespace, so a shell command string
- * such as `node server.js` is not a token.
+ * such as `node server.js` is not a token. A token has no NUL, a bare name is not `.` or `..`, and a plugin-relative
+ * path names a file, so it does not end in `/`, `.` or `..`.
  */
 export function commandTokenForm(command: string): "bare" | "plugin-relative" | undefined {
-  if (command.startsWith("./")) return command.length > 2 ? "plugin-relative" : undefined
-  return /^[^\s/\\]+$/.test(command) ? "bare" : undefined
+  if (command.includes("\0")) return undefined
+  if (command.startsWith("./")) return /(?:^|\/)\.{0,2}$/.test(command.slice(2)) ? undefined : "plugin-relative"
+  return /^[^\s/\\]+$/.test(command) && command !== "." && command !== ".." ? "bare" : undefined
 }
 
 export const commandSchema = v.pipe(
@@ -113,4 +115,20 @@ export function readComponentDocument(kind: "mcp" | "hooks", field: string, inpu
   const members = input[field]
   if (!isPlainRecord(members)) return fail("invalid", `Expected "${field}" to be an object.`, [field])
   return { version, members }
+}
+
+export function optionalSkillFieldProblem(frontmatter: Record<string, unknown>): string | undefined {
+  const { compatibility, metadata } = frontmatter
+  if (compatibility !== undefined && (typeof compatibility !== "string" || !compatibility.trim() || compatibility.length > 500)) {
+    return "`compatibility` must be a non-empty string of at most 500 characters."
+  }
+  if (metadata !== undefined && (metadata === null || typeof metadata !== "object" || Array.isArray(metadata) || Object.values(metadata).some(value => typeof value !== "string"))) {
+    return "`metadata` must map string keys to string values."
+  }
+  for (const field of ["license", "allowed-tools"]) {
+    if (frontmatter[field] !== undefined && typeof frontmatter[field] !== "string") {
+      return `\`${field}\` must be a string.`
+    }
+  }
+  return undefined
 }

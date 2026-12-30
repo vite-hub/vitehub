@@ -463,12 +463,16 @@ async function runCapabilities(args: string[], context: InspectContext): Promise
     context.stderr.write(`Unknown primitive: ${names[0]}\nAvailable primitives: ${primitives.join(", ")}\n`)
     return 1
   }
+  const settled = await Promise.allSettled(readers.map(reader => reader.read({ rootDir: context.rootDir })))
   const reports: Array<{ driver: string, flags: Record<string, unknown>, primitive: string, reasons: Record<string, string> }> = []
-  for (const reader of readers) {
-    try {
-      for (const report of await reader.read({ rootDir: context.rootDir })) reports.push({ primitive: reader.primitive, ...report })
+  for (let index = 0; index < readers.length; index++) {
+    const reader = readers[index]!
+    const result = settled[index]!
+    if (result.status === "fulfilled") {
+      for (const report of result.value) reports.push({ primitive: reader.primitive, ...report })
     }
-    catch (cause) {
+    else {
+      const cause = result.reason
       context.stderr.write(`${reader.primitive}: ${cause instanceof Error ? cause.message : String(cause)}\n`)
       if (names.length) return 1
     }
@@ -494,7 +498,7 @@ async function runCapabilities(args: string[], context: InspectContext): Promise
 /** Built-in namespace that renders package-owned inspection data. */
 export function createInspectNamespace(plugins: readonly unknown[], operations: readonly AnyOperation[] = [], handlers: readonly unknown[] = []): ViteHubCliCommandNamespace {
   return {
-    description: "Inspect the final ViteHub options, discovered Definitions, host resources, server routes, and generated Provider Output.",
+    description: "Inspect what ViteHub resolves for this app. It shows the final ViteHub options, discovered Definitions, host resources, server routes, and generated Provider Output.",
     features: [
       {
         description: "Show what the driver of each primitive can do, with the reason for each missing capability.",

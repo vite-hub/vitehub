@@ -4,6 +4,7 @@
  * A result that holds a stream finishes only after the caller reads the stream to its end.
  * This module does not prepare or run an Invocation. `index.ts` does.
  */
+import { filteredStreamText, hasNonAssistantContent } from "../internal/output-content.ts"
 import { isRuntimeRecord, isRuntimeObject } from "../internal/runtime-type.ts"
 import type {
   AgentRuntimeConfig,
@@ -31,7 +32,7 @@ import {
 import { validateAgentOutput } from "../internal/agent-structured-output.ts"
 import type { StreamEvent } from "../messages.ts"
 import type { WritableWorkspaceFacade } from "@vite-hub/workspace"
-import { workspaceAutoCommitDisabled, workspaceDefinitionWithAutoCommitRules } from "../workspace-agent.ts"
+import { workspaceAutoCommitDisabled, workspaceDefinitionWithAutoCommitRules } from "../workspace-agent-options.ts"
 import { applyOutputRenderers, createAgentInvocationExtensions, withResponseCleanup, withCapabilityCleanup } from "../capability-runtime.ts"
 import type { TraceActivityContext } from "@vite-hub/runtime"
 import { traceAgentInvocationError, traceAgentChannelDeliveryEffect, traceAgentInvocationCancelled, traceAgentInvocationFinish } from "../trace.ts"
@@ -50,7 +51,7 @@ import { responseTitleFallbackContextKey } from "../internal/final-channel-outpu
 import { createBoundedTextAccumulator } from "../internal/bounded-text.ts"
 import { toReadableAsyncIterableStream, cloneWithPropertyDescriptors } from "../internal/stream-result.ts"
 import type { AgentOutputEventObserver } from "../internal/agent-output-events.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { registerAgentBackgroundTask } from "./telemetry.ts"
 import { resultWithResolvedUsageRecord, resultWithUsageRecord, assignResolvedUsageRecord, withStreamedResult } from "./stream-results.ts"
 import { invocationFailureWasCancelled } from "./failure-cancellation.ts"
@@ -69,12 +70,19 @@ import {
   runWithinDurableFailureDeadline,
 } from "./finish-delivery.ts"
 import { agentInvocationScope, traceAgentInvocationChildFinish } from "./parent-scope.ts"
-import { withEagerStreamUsageExtensions } from "./stream-usage.ts"
+import { immediateAgentUsageRecord, withEagerStreamUsageExtensions } from "./stream-usage.ts"
 
 function agentStructuredResult(result: unknown, text: string | undefined): unknown {
   if (text !== undefined || result === undefined) return undefined
   if (Array.isArray(result)) return result
   if (!isRuntimeRecord(result)) return undefined
+  const seen = new Set<object>()
+  let source: unknown = result
+  while (isRuntimeRecord(source) && !seen.has(source)) {
+    seen.add(source)
+    if (hasNonAssistantContent(source) || source[filteredStreamText]) return
+    source = Object.getOwnPropertyDescriptor(source, "raw")?.value
+  }
   const prototype: unknown = Object.getPrototypeOf(result)
   return prototype === Object.prototype || prototype === null ? result : undefined
 }
@@ -91,16 +99,15 @@ export async function finishStreamAgentInvocation<
   outputExtensions = new Map<string, unknown>(),
 ): Promise<void> {
   if (outcome.status !== "success") {
-    await lifecycle.finish(outcome)
+    await lifecycle.finish({ ...outcome, result })
     return
   }
-  if (context.deliveryReminderRunner) {
-    result = await context.deliveryReminderRunner(result)
-  }
+  const beforeReminder = result
   let finishResult: unknown
   let finishUsage: AgentUsageRecord | undefined
   try {
-    const usageRecord = outcome.usageResolved
+    if (context.deliveryReminderRunner) result = await context.deliveryReminderRunner(result)
+    const usageRecord = outcome.usageResolved && result === beforeReminder
       ? outcome.usage && await resolveAgentUsageRecord({ usageRecord: outcome.usage }, context.run)
       : await resolveFinishUsageRecord(context, result)
     finishUsage = usageRecord
@@ -124,7 +131,7 @@ export async function finishStreamAgentInvocation<
       : resultWithUsageRecord(finishResult, usageRecord)
   }
   catch (finishError) {
-    await lifecycle.fail({ error: finishError, status: "error" }, finishError, failureMessage)
+    await lifecycle.fail({ error: finishError, status: "error", usage: finishUsage }, finishError, failureMessage)
   }
   const finishOutcome: Parameters<typeof lifecycle.finish>[0] = {
     result: finishResult,
@@ -153,7 +160,7 @@ export function hasFinishWork<
   TRuntimeConfig extends AgentRuntimeConfig,
   CALL_OPTIONS,
 >(context: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>): boolean {
-  return Boolean(context.errorHook) || hasFinishConsumer(context) || context.finishExtensionProviders.some(provider => provider.eager)
+  return Boolean(context.settleQuota || context.errorHook) || hasFinishConsumer(context) || context.finishExtensionProviders.some(provider => provider.eager)
 }
 
 export async function resolveFinishUsageRecord<
@@ -164,7 +171,7 @@ export async function resolveFinishUsageRecord<
   result: unknown,
 ): Promise<Extract<StreamEvent, { type: "usage" }>["usageRecord"] | undefined> {
   if (hasFinishConsumer(context)) return await resolveAgentUsageRecord(result, context.run)
-  if (!context.runtimeContext.traceLog && !context.finishExtensionProviders.some(provider => provider.eager)) return undefined
+  if (!context.settleQuota && !context.runtimeContext.traceLog && !context.finishExtensionProviders.some(provider => provider.eager)) return undefined
   try {
     return await resolveAgentUsageRecord(result, context.run)
   }
@@ -173,13 +180,14 @@ export async function resolveFinishUsageRecord<
   }
 }
 
-export type AgentInvocationFinishOutcome =
-  | { result?: unknown, status: "cancelled", usage?: AgentUsageRecord, usageResolved?: boolean }
-  | { result?: unknown, status: "success", usage?: AgentUsageRecord, usageResolved?: boolean }
-  | { error: unknown, status: "error" }
+export type AgentInvocationFinishOutcome = {
+  result?: unknown
+  usage?: AgentUsageRecord
+  usageResolved?: boolean
+} & ({ status: "cancelled" } | { status: "success" } | { error: unknown, status: "error" })
 
 export function finishOutcomeFromCleanup(outcome: { completed?: boolean, failed: false } | { error: unknown, failed: true }, result?: unknown): AgentInvocationFinishOutcome {
-  if (outcome.failed) return { error: outcome.error, status: "error" }
+  if (outcome.failed) return { error: outcome.error, result, status: "error" }
   if (outcome.completed !== false) return { result, status: "success" }
   const usage = result && typeof result === "object"
     ? toAgentRunResult(result).usageRecord
@@ -266,6 +274,28 @@ export async function finishAgentInvocation<
   let result = outcome.status === "error" ? undefined : outcome.result
   let usage = outcome.status === "error" ? undefined : outcome.usage
   const usageResolved = outcome.status !== "error" && outcome.usageResolved
+  const settleQuota = async (status: "completed" | "failed" | "cancelled") => {
+    const settle = context.settleQuota
+    if (!settle) return
+    context.settleQuota = undefined
+    try {
+      let primary = usage ?? outcome.usage ?? immediateAgentUsageRecord(outcome.result, context.run)
+      if (!usage && !primary?.usage && !primary?.calls?.length && error !== undefined) {
+        primary = await Promise.race([
+          resolveAgentUsageRecord(outcome.result, context.run).catch(() => undefined)
+            .then(record => record?.usage || record?.calls?.length ? record : resolveAgentUsageRecord(error, context.run).catch(() => undefined)),
+          new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 0)),
+        ]) ?? primary
+      }
+      const reported = usage ?? invocationUsageWithAuxiliaryCalls(context.context, primary)
+      const previous = context.pendingReminderUsage
+      const record = previous && reported ? { calls: [previous, reported] } : previous ?? reported
+      await settle(context.input.abortSignal?.aborted ? "cancelled" : status, record)
+    }
+    catch {
+      console.warn("[vitehub] Could not settle the Agent quota. The hold will expire.")
+    }
+  }
   let runResult = failed || result === undefined ? undefined : toAgentRunResult(result)
   let text = runResult?.text
   let closeError: unknown
@@ -339,7 +369,7 @@ export async function finishAgentInvocation<
         ...(result !== undefined ? { result } : {}),
         runtime: context.runtimeContext,
         ...(text !== undefined ? { text: hasChatMessageHeaders(context.input.messages) ? stripEchoedChatMessageMetadata(text) : text } : {}),
-        toolResults: [...context.toolResults],
+        toolResults: context.toolResults.snapshot(),
       } satisfies Omit<AgentFinishEvent<TRuntimeConfig, CALL_OPTIONS>, "extensions">
       const provisionalEvent = provisionalFinishEvent(context, eventBase)
       const provisionallyActiveDeliveryProviders = await runFinishActivity(
@@ -502,6 +532,7 @@ export async function finishAgentInvocation<
     }
     await traceAgentInvocationChildFinish(context, status, durationMs, failed ? error : undefined)
     await context.activity?.update(status, error, text)
+    await settleQuota(status)
     await context.invocationJournal?.finish(status, error)
     if (closeError !== undefined) {
       throwingCloseError = true
@@ -522,6 +553,7 @@ export async function finishAgentInvocation<
     }
     await traceAgentInvocationChildFinish(context, status, durationMs, failed ? error : finishError)
     await context.activity?.update(status, failed ? error : finishError)
+    await settleQuota(status)
     await context.invocationJournal?.finish(status, failed ? error : finishError)
     if (closeError !== undefined && !throwingCloseError) {
       throw new AggregateError([closeError, finishError], "[vitehub] Capability cleanup and Agent finish lifecycle both failed.")
@@ -640,7 +672,7 @@ export async function finalizeAgentInvocationResult<
     return finalized.value
   }
   catch (error) {
-    return await lifecycle.fail({ error, status: "error" }, error, failureMessage)
+    return await lifecycle.fail({ error, result, status: "error" }, error, failureMessage)
   }
 }
 
@@ -709,7 +741,7 @@ export async function materializeAgentStructuredOutput(
       if (output && rejectedText !== undefined && streamError?.name === "AI_NoObjectGeneratedError") await validateAgentOutput(output, rejectedText)
       throw streamError ?? agentDiagnostics.AGENT_R0438({ message: event.error })
     }
-    if (event.type === "text-delta") text += event.text
+    if (event.type === "text-delta" && (event.role ?? "assistant") === "assistant") text += event.text
     if (event.type === "usage") usageRecord = event.usageRecord
   }
   return resultWithUsageRecord(text, usageRecord)

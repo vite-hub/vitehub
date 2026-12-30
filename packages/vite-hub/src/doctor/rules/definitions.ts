@@ -18,7 +18,7 @@ const namedCalls: readonly NamedCall[] = [
   { modules: ["sandbox/task"], names: ["useSandboxTask"], kind: "sandboxTask", label: "Sandbox Task" },
   { modules: ["schedule"], names: ["useSchedule"], kind: "schedule", label: "Schedule" },
   { modules: ["connections", "connections/server"], names: ["useConnection"], kind: "connection", label: "Connection" },
-  { modules: ["agent/vue"], names: ["useAgent"], kind: "agent", label: "Agent" },
+  { modules: ["agent/vue", "agent/react", "agent/svelte"], names: ["useAgent"], kind: "agent", label: "Agent" },
 ]
 
 function namedCall(reference: ViteHubReference | undefined): NamedCall | undefined {

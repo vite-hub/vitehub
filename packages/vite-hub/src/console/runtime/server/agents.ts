@@ -13,10 +13,25 @@ export const consoleAgentDefinitionsKey: unique symbol = Symbol.for("vitehub.con
 export const consoleInvokeEnabledKey: unique symbol = Symbol.for("vitehub.console.invoke-enabled")
 export const consoleAgentCapabilitiesKey: unique symbol = Symbol.for("vitehub.console.agent-capabilities")
 
-export type ConsoleAgentDefinitionEntry = {
-  definition: unknown
-  fallbackName: string
+export type ConsoleAgentDefinitionEntry =
+  | {
+      definition: unknown
+      fallbackName: string
+    }
+  | {
+      fallbackName: string
+      load: () => Promise<unknown>
+    }
+
+interface PendingConsoleAgentDefinitions {
+  entries: readonly ConsoleAgentDefinitionEntry[]
+  installation: ConsoleAgentDefinitionInstallation
+  pending?: Promise<void>
 }
+
+const pendingAgentsKey: unique symbol = Symbol.for("vitehub.console.agents.pending")
+// SAFETY: Only this module writes the pending lazy agent loader slot on the global object.
+const pendingAgentsScope = globalThis as typeof globalThis & { [pendingAgentsKey]?: PendingConsoleAgentDefinitions }
 
 /** The Agent capabilities of a Console invocation, or a loader that imports them on the first invocation. */
 export type ConsoleAgentCapabilities = RuntimeCapabilities | (() => Promise<RuntimeCapabilities>)
@@ -58,7 +73,7 @@ const agentDefinitionSchema = v.custom<AgentInput>((value) => {
 })
 
 function resolveConsoleAgentDefinition(
-  entry: ConsoleAgentDefinitionEntry,
+  entry: { definition: unknown, fallbackName: string },
 ): ResolvedConsoleAgentDefinition {
   const { definition, fallbackName } = entry
   const module = record(definition)
@@ -119,8 +134,8 @@ export function installConsoleAgents(
   return agents
 }
 
-export function installConsoleAgentDefinitions(
-  entries: readonly ConsoleAgentDefinitionEntry[],
+function applyConsoleAgentDefinitions(
+  entries: readonly { definition: unknown, fallbackName: string }[],
   installation: ConsoleAgentDefinitionInstallation,
 ): readonly string[] {
   const definitions = entries.map(resolveConsoleAgentDefinition)
@@ -150,6 +165,48 @@ export function installConsoleAgentDefinitions(
   }))
   consoleInvocations[consoleInvokeEnabledKey] = "invoke" in installation && installation.invoke === true
   return installed
+}
+
+function isLazyAgentEntry(entry: ConsoleAgentDefinitionEntry): entry is { fallbackName: string, load: () => Promise<unknown> } {
+  return "load" in entry && typeof entry.load === "function"
+}
+
+export function installConsoleAgentDefinitions(
+  entries: readonly ConsoleAgentDefinitionEntry[],
+  installation: ConsoleAgentDefinitionInstallation,
+): readonly string[] {
+  if (entries.some(isLazyAgentEntry)) {
+    pendingAgentsScope[pendingAgentsKey] = { entries: [...entries], installation }
+    return [...new Set(entries.map(entry => entry.fallbackName.trim()).filter(Boolean))].sort()
+  }
+  delete pendingAgentsScope[pendingAgentsKey]
+  const eager = entries.map(entry => ({
+    definition: isLazyAgentEntry(entry) ? undefined : entry.definition,
+    fallbackName: entry.fallbackName,
+  }))
+  return applyConsoleAgentDefinitions(eager, installation)
+}
+
+/** Loads any lazy Agent Definition modules registered through `installConsoleAgentDefinitions()` once, retrying on failure. */
+export async function loadConsoleAgents(): Promise<void> {
+  while (true) {
+    const state = pendingAgentsScope[pendingAgentsKey]
+    if (!state) return
+    await (state.pending ??= Promise.all(
+      state.entries.map(async entry => ({
+        definition: isLazyAgentEntry(entry) ? await entry.load() : entry.definition,
+        fallbackName: entry.fallbackName,
+      })),
+    ).then((loaded) => {
+      if (pendingAgentsScope[pendingAgentsKey] !== state) return
+      applyConsoleAgentDefinitions(loaded, state.installation)
+      if (pendingAgentsScope[pendingAgentsKey] === state) delete pendingAgentsScope[pendingAgentsKey]
+    }).catch((error: unknown) => {
+      if (pendingAgentsScope[pendingAgentsKey] === state) state.pending = undefined
+      throw error
+    }))
+    if (pendingAgentsScope[pendingAgentsKey] !== state) return
+  }
 }
 
 export async function getConsoleAgentCapabilities(): Promise<RuntimeCapabilities> {

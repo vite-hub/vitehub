@@ -6,6 +6,7 @@ import { createApp, defineComponent, nextTick } from "vue"
 
 import { useConsoleProjects } from "../src/console/runtime/client/project-session"
 import ConsoleAccountTeamSettings from "../src/console/runtime/components/console-account-team-settings.vue"
+import { stubOperationFetch } from "./support/operation-rpc.ts"
 
 const { document, Event } = new Window()
 const projects = useConsoleProjects()
@@ -24,7 +25,7 @@ function answer(body: unknown, wait: boolean) {
 }
 
 function mount(wait = false, hasLogo = true) {
-  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => answer(JSON.parse(String(init.body)), wait))
+  stubOperationFetch(async (_path: string, init: RequestInit) => answer(JSON.parse(String(init.body)), wait))
   account.value = {
     user: { id: "user", name: "Ada", email: "ada@example.com" },
     hasEmail: true,

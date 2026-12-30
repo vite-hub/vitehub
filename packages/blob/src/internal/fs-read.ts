@@ -1,12 +1,13 @@
 import type { BigIntStats } from "node:fs"
-import { createHash } from "node:crypto"
 import { constants } from "node:fs"
-import { open } from "node:fs/promises"
+import { copyFile, open } from "node:fs/promises"
 import { Readable } from "node:stream"
 
 import type { BlobDriverByteRange } from "../types.ts"
+import { blobErrorDiagnostics } from "../error-diagnostics.ts"
 import { checkBlobReadSize } from "./bounded-read.ts"
 import { byteRangeBounds } from "./byte-range.ts"
+import { hashFileContents } from "./fs-hash.ts"
 
 const readFlags = constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0)
 
@@ -29,11 +30,30 @@ export async function readBoundedPayload(path: string, pathname: string, maxByte
   return bytes
 }
 
-export async function sha256File(path: string) {
-  const hash = createHash("sha256")
+export async function sha256File(path: string, size = Number.POSITIVE_INFINITY) {
   await using file = await open(path, readFlags)
-  for await (const chunk of file.createReadStream({ autoClose: false })) hash.update(chunk)
-  return hash.digest("hex")
+  return await hashFileContents(file, size)
+}
+
+const sourceChanged = new Error("Copy source changed")
+
+export async function retryCopy<T>(copy: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await copy()
+    }
+    catch (error) {
+      if (error !== sourceChanged) throw error
+    }
+  }
+  throw blobErrorDiagnostics.BLOB_OBJECT_CHANGED_DURING_READ({ step: "contents" })
+}
+
+export async function copyPayload(path: string, temporary: string, expectedHash: string) {
+  await copyFile(path, temporary, constants.COPYFILE_EXCL)
+  const hash = await sha256File(temporary)
+  if (hash !== expectedHash) throw sourceChanged
+  return hash
 }
 
 export async function streamPayload(path: string, stats: BigIntStats, range?: BlobDriverByteRange) {

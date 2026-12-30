@@ -84,6 +84,7 @@ export async function createNodeModulesSnapshot(options: CreateNodeModulesSnapsh
     if (options.lockfile !== undefined) await writeFile(lockPath, frozen ? options.lockfile : withoutFilePackages(options.lockfile))
     else await rm(lockPath, { force: true })
 
+    let wasmTargets: WasmPackageTarget[] = []
     for (let round = 0; ; round++) {
       await writeFile(manifestPath, `${JSON.stringify({ ...manifest, dependencies: withoutAliases(manifest.dependencies), optionalDependencies: { ...withoutAliases(manifest.optionalDependencies), ...aliases } }, null, 2)}\n`)
       await rm(modules, { recursive: true, force: true })
@@ -98,18 +99,16 @@ export async function createNodeModulesSnapshot(options: CreateNodeModulesSnapsh
         }
         throw error
       }
-      const needed = await neededAliases(modules)
-      if (sameRecord(needed, aliases)) break
+      const scanned = await neededAliases(modules)
+      wasmTargets = scanned.targets
+      if (sameRecord(scanned.needed, aliases)) break
       if (frozen) throw webContainerErrorDiagnostics.WEB_CONTAINER_SNAPSHOT_LOCKFILE_MISMATCH({ wasm: true })
       invariant(round <= 1, "the second install pins every wasm alias, so the wasm builds settle on one set of versions")
-      aliases = needed
+      aliases = scanned.needed
     }
 
-    for (const { name, path } of await packageDirs(modules)) {
-      const wasm = wasmBuilds.get(name)
-      const target = wasm ?? wasmBindings.get(name)
-      if (!target) continue
-      const alias = join(modules, aliasName(target, await packageVersion(path)))
+    for (const { path, target, version, wasm } of wasmTargets) {
+      const alias = join(modules, aliasName(target, version))
       const destination = wasm ? path : join(path, "node_modules", target)
       if (wasm) await rm(path, { recursive: true, force: true })
       await cp(alias, destination, { recursive: true, verbatimSymlinks: true })
@@ -134,15 +133,26 @@ interface Manifest {
 
 
 
-async function neededAliases(modules: string): Promise<Record<string, string>> {
+interface WasmPackageTarget {
+  path: string
+  target: string
+  version: string
+  wasm: boolean
+}
+
+async function neededAliases(modules: string): Promise<{ needed: Record<string, string>, targets: WasmPackageTarget[] }> {
   const needed: Record<string, string> = {}
-  for (const { name, path } of await packageDirs(modules)) {
-    const target = wasmBuilds.get(name) ?? wasmBindings.get(name)
-    if (!target) continue
-    const version = await packageVersion(path)
-    needed[aliasName(target, version)] = `npm:${target}@${version}`
-  }
-  return needed
+  const matched = (await packageDirs(modules)).flatMap(({ name, path }) => {
+    const wasm = wasmBuilds.get(name)
+    const target = wasm ?? wasmBindings.get(name)
+    return target ? [{ path, target, wasm: Boolean(wasm) }] : []
+  })
+  const targets = await Promise.all(matched.map(async (item) => {
+    const version = await packageVersion(item.path)
+    return { ...item, version }
+  }))
+  for (const item of targets) needed[aliasName(item.target, item.version)] = `npm:${item.target}@${item.version}`
+  return { needed, targets }
 }
 
 
@@ -166,22 +176,19 @@ async function packageVersion(path: string): Promise<string> {
   return version
 }
 
-async function packageDirs(modules: string, nested = true): Promise<{ name: string, path: string }[]> {
-  const found: { name: string, path: string }[] = []
+async function packageDirs(modules: string): Promise<{ name: string, path: string }[]> {
   const entries = await readdir(modules, { withFileTypes: true }).catch((error) => {
     if (error.code === "ENOENT") return []
     throw error
   })
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith(".")) continue
+  const groups = await Promise.all(entries.map(async (entry) => {
+    if (!entry.isDirectory() || entry.name.startsWith(".")) return []
     const path = join(modules, entry.name)
     const packages = entry.name.startsWith("@")
       ? (await readdir(path, { withFileTypes: true })).filter(scoped => scoped.isDirectory()).map(scoped => ({ name: `${entry.name}/${scoped.name}`, path: join(path, scoped.name) }))
       : [{ name: entry.name, path }]
-    for (const item of packages) {
-      found.push(item)
-      if (nested) found.push(...await packageDirs(join(item.path, "node_modules")))
-    }
-  }
-  return found
+    const children = await Promise.all(packages.map(item => packageDirs(join(item.path, "node_modules"))))
+    return packages.flatMap((item, index) => [item, ...children[index]!])
+  }))
+  return groups.flat()
 }

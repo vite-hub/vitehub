@@ -30,6 +30,9 @@ icon: i-lucide-code-2
 | `useAbility`, `AuthPermission` from `vite-hub/auth/vue` | Check a rule of `shared/abilities.ts` in Vue. `useAbility()` returns `can()`, `cannot()`, `authorize()`, and `ready`. |
 | `useUserSession`, `createAuthClient`, `loadAuthClient` from `vite-hub/auth/vue` | Read session state and call Better Auth from Vue. Better Auth loads on first use. |
 | `defineAuthClient` from `vite-hub/auth/vue` | Set the [client plugins](#client-plugins) of the default client in `auth.client.ts`. |
+| `AuthProvider`, `useUserSession`, `useAbility`, `AuthPermission` from `vite-hub/auth/react` | The same session state and ability checks in React. See [React and Svelte](#react-and-svelte). |
+| `provideAuthClient`, `useUserSession`, `useAbility`, `AuthPermission` from `vite-hub/auth/svelte` | The same session state and ability checks in Svelte 5. |
+| `browserSession` from `vite-hub/auth/server` | Remove the session token from a session before a loader sends it to the page. |
 | `authenticated` from `vite-hub/auth/agent` | Turn a Better Auth session into an Agent Invoker (who calls the Agent). |
 | `agentAuth` from `vite-hub/auth/agent` | The `auth` primitive that generated Agent routes pass to Capabilities. `agentAuth.user(actor)` reads the Auth user from `actor.meta.authUserId`, else from the `id` of an `authUser` Actor, or returns `null`. `authenticated()` sets `authUserId` for a request with a session, and for a run without a request that names `{ id, kind: "authUser" }` in `context.invoker`, such as a Schedule run. Channel and anonymous Actors have none, unless your `invoker.resolve` adds it. |
 | `getViteHubErrorShape` from `vite-hub/runtime` | Handle missing sessions and provider failures by Auth error code. |
@@ -72,6 +75,76 @@ import { onSignOut } from 'vite-hub/auth/vue'
 
 onSignOut(() => localStorage.removeItem('drafts'))
 ```
+
+### React and Svelte
+
+`vite-hub/auth/react` and `vite-hub/auth/svelte` export the same names as `vite-hub/auth/vue`: `createAuthClient`, `loadAuthClient`, `authClient`, `defineAuthClient`, `extendAuthClient`, `useAuthClient`, `useUserSession`, `onSignOut`, `useAbility`, and `AuthPermission`. React needs `react` 18 or 19, and Svelte needs `svelte` 5.31 or later. Better Auth loads on first use.
+
+In React, `useUserSession()` returns plain values that follow the session. In Svelte, it returns one object, so read `session.user` from it: a destructured value does not update.
+
+To render the session on the server, read it in the loader of the page and give it to the provider. `browserSession()` removes the session token, which the browser must not see. With a session, or `null` for a signed-out visitor, the page renders settled on the server and the browser sends no first request. Without the `session` option, the session is pending on the server and the browser reads it once.
+
+In Svelte, the lazy client's `useSession()` and plugin hooks return readable stores with `get()`, `value`, `subscribe()` and `listen()`. Listeners receive the current and previous values. Only `subscribe()` calls the listener immediately.
+
+The session initializes the browser store once per client. If a server action changes the session, call `refresh()` on the object from `useUserSession()` in React or Svelte after the action completes. A later loader result alone does not replace the live session.
+
+::tabs
+:::tabs-item{label="React"}
+```tsx [app/root.tsx] fragment
+import { AuthProvider } from 'vite-hub/auth/react'
+import { browserSession, useAuth } from 'vite-hub/auth/server'
+import { Outlet, useLoaderData } from 'react-router'
+
+export async function loader({ request }: { request: Request }) {
+  const session = await useAuth(request).api.getSession({ headers: request.headers })
+  return { session: browserSession(session) }
+}
+
+export default function App() {
+  const { session } = useLoaderData<typeof loader>()
+  return <AuthProvider session={session}><Outlet /></AuthProvider>
+}
+```
+
+```tsx [app/components/UserMenu.tsx] fragment
+import { useUserSession } from 'vite-hub/auth/react'
+
+export function UserMenu() {
+  const { loggedIn, user, signOut } = useUserSession()
+  if (!loggedIn) return null
+  return <button onClick={() => signOut({ redirectTo: '/' })}>Sign out {user?.name}</button>
+}
+```
+:::
+
+:::tabs-item{label="Svelte"}
+```ts [src/routes/+layout.server.ts] fragment
+import { browserSession, useAuth } from 'vite-hub/auth/server'
+
+export async function load({ request }: { request: Request }) {
+  const session = await useAuth(request).api.getSession({ headers: request.headers })
+  return { session: browserSession(session) }
+}
+```
+
+```svelte [src/routes/+layout.svelte]
+<script lang="ts">
+  import { provideAuthClient, useUserSession } from 'vite-hub/auth/svelte'
+
+  let { data, children } = $props()
+  provideAuthClient({ session: data.session })
+  const session = useUserSession()
+</script>
+
+{#if session.loggedIn}
+  <button onclick={() => session.signOut({ redirectTo: '/' })}>Sign out {session.user?.name}</button>
+{/if}
+{@render children()}
+```
+:::
+::
+
+The provider keeps the session of one request apart from every other request. On the server, a hook outside a provider has no session.
 
 ### Sign in and out with a link
 

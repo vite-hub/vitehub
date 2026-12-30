@@ -13,7 +13,7 @@ interface FederatedCredentialBinding {
 
 export type SendRequest = (request: Request) => Promise<Response>
 
-export async function loadFilesSdk(driver: "gcs" | "s3"): Promise<typeof import("files-sdk")> {
+export async function loadFilesSdk(driver: "azure" | "gcs" | "s3"): Promise<typeof import("files-sdk")> {
   return await importOptionalPeer(() => import("files-sdk"), "files-sdk", driver)
 }
 
@@ -35,9 +35,9 @@ export function exchangeFailed(message: string): Error {
   return blobErrorDiagnostics.BLOB_OIDC_EXCHANGE_FAILED({ message })
 }
 
-export function statusError(Files: typeof import("files-sdk"), provider: string, status: number): FilesError {
+export function statusError(Files: typeof import("files-sdk"), provider: string, status: number, cause?: unknown): FilesError {
   const code = status === 404 ? "NotFound" : status === 409 || status === 412 ? "Conflict" : status === 401 || status === 403 ? "Unauthorized" : "Provider"
-  return new Files.FilesError(code, `${provider} answered HTTP ${status}.`)
+  return new Files.FilesError(code, `${provider} answered HTTP ${status}.`, cause)
 }
 
 export function publicObjectUrl(base: string, key: string): string {

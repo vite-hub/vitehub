@@ -51,7 +51,8 @@ describe("AutoForm", () => {
     const root = document.createElement("div")
     document.body.append(root)
     const sent = vi.fn()
-    const app = createApp(AutoForm, { name: "contact", schema: clientSchema, onSent: sent })
+    const updated = vi.fn()
+    const app = createApp(AutoForm, { name: "contact", schema: clientSchema, onSent: sent, onVnodeUpdated: updated })
     app.mount(root)
     await nextTick()
     const element = <T extends Element>(selector: string) => root.querySelector<T>(selector)!
@@ -72,8 +73,23 @@ describe("AutoForm", () => {
       await new Promise(resolve => setTimeout(resolve, 0))
       await nextTick()
     }
-    return { app, root, store, sent, element, type, submit }
+    return { app, root, store, sent, element, type, submit, updated }
   }
+
+  it("updates the edited control without rendering the whole form again", async () => {
+    const { app, root, type, submit, updated } = await mount()
+    updated.mockClear()
+    await type("input[name=email]", "ada")
+    expect(updated).not.toHaveBeenCalled()
+
+    await submit()
+    expect(root.textContent).toContain("Enter a valid email.")
+    updated.mockClear()
+    await type("input[name=email]", "ada@example.com")
+    await vi.waitFor(() => expect(root.textContent).not.toContain("Enter a valid email."))
+    expect(updated).not.toHaveBeenCalled()
+    app.unmount()
+  })
 
   it("initializes and restores defaults inside optional wrappers", async () => {
     const schema = v.object({ topic: v.optional(v.nullable(v.picklist(["bug", "idea"]), "idea")) })

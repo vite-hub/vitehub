@@ -217,6 +217,16 @@ describe("teams.archive", () => {
     expect((await send("trash.restore", { id: "t1", kind: "team" }, asUser("owner"))).status).toBe(404)
   })
 
+  it("lists and restores the only team of a person who then has no team", async () => {
+    await setup()
+    const teamless = { origin: consoleOrigin, "x-test-team": "", "x-test-user": "u-admin" }
+    expect((await send("teams.archive", { team: "t1" }, asUser("owner"))).status).toBe(200)
+    expect((await send("teams.list", {}, teamless)).json.output).toEqual({ teams: [] })
+    expect(await send("trash.list", {}, teamless)).toMatchObject({ json: { output: { items: [{ id: "t1", kind: "team", name: "Acme", purgeable: false }] } }, status: 200 })
+    expect((await send("trash.restore", { id: "t1", kind: "team" }, teamless)).status).toBe(200)
+    expect((await send("teams.list", {}, teamless)).json.output).toMatchObject({ teams: [{ id: "t1" }] })
+  })
+
   it("answers 401 to an API key of the team while the team is in Trash", async () => {
     const { db } = await setup()
     const bound = (await createConsoleApiKey(db, { name: "CI", teamId: "t1", userId: "u-admin" }))!

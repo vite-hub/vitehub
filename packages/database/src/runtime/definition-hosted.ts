@@ -7,8 +7,9 @@ import type { DatabaseDefinition, RuntimeDrizzleDatabase, RuntimeDrizzleDatabase
 
 export function createDefinitionRuntime<TSchema extends Record<string, unknown>, TRelations extends AnyRelations>(
   definition: DatabaseDefinition<TSchema, TRelations>,
+  defaults?: Parameters<typeof runtimeConfig>[1],
 ): RuntimeDrizzleDatabase<TSchema, TRelations> {
-  return createConfiguredDatabase(runtimeConfig(definition), definition.relations)
+  return createConfiguredDatabase(runtimeConfig(definition, defaults), definition.relations)
 }
 
 /** The Drizzle database of a resolved config. A hosted runtime has no local file, so it needs a remote connection. */

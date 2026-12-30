@@ -14,7 +14,7 @@ Use this guide for an app that already has `nitro()` in `vite.config.ts` and a `
 Add ViteHub to this Nitro app with `vitehub()` before `nitro()` in `vite.config.ts`, keep `nitro.config.ts`, and check that `GET /api/health` answers. Follow https://vitehub.dev/docs/frameworks/nitro#quick-start
 ::
 
-The app must run Nitro 3 with Vite. ViteHub supports `nitro` `3.0.261102-rc`, `^3.0.261103-rc`, and `^3.0.261211-rc`.
+The app must run Nitro 3 with Vite. ViteHub supports `nitro` `3.0.261102-rc`, `^3.0.261103-rc`, `^3.0.261211-rc`, and `^3.0.261221-rc`.
 
 ### 1. Install
 
@@ -48,11 +48,11 @@ import { defineEventHandler } from "nitro/h3"
 export default defineEventHandler(() => ({ ok: true }))
 ```
 
-Start the dev server with your `dev` script. Vite prints the URL, `http://localhost:5173` by default. In a second terminal, send a request:
+Start the dev server with your `dev` script. Vite prints the URL, `http://localhost:3000` by default, because Nitro sets that port. In a second terminal, send a request:
 
 ```bash [Terminal]
 pnpm dev
-curl http://localhost:5173/api/health
+curl http://localhost:3000/api/health
 ```
 
 You get `{"ok":true}`. Your existing routes answer as before.

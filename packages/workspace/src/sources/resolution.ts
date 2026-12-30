@@ -7,6 +7,7 @@ import { mergeEntries, resolveWorkspaceWriteToolOperations } from "../core/use.t
 import { createWorkspaceHistory, createWorkspaceHistoryReader, forwardWorkspaceHistoryFiles, forwardWorkspaceHistoryMerge } from "../core/history.ts"
 import { createWorkspaceWritePolicy } from "../core/rules.ts"
 import { appendCondition, appendWorkspaceFile, copyWorkspacePath, type AppendWriteOptions } from "../fs-ops.ts"
+import { createSessionScope, pathInSessionScope, pathIntersectsSessionScope } from "../session/scope.ts"
 import { createBasicWorkspaceSession } from "../session/basic.ts"
 import { createMemoryWorkspaceStore } from "../storage/memory.ts"
 import { registerWorkspaceStoreAlias } from "../storage/identity.ts"
@@ -1081,11 +1082,20 @@ function selectedScopeCanSee(scope: WorkspaceSelectedScope | undefined, path: st
 }
 
 function filterScopedEntries(scope: WorkspaceSelectedScope | undefined, entries: WorkspaceEntry[]): WorkspaceEntry[] {
-  return entries.filter(entry => selectedScopeCanSee(scope, entry.path))
+  if (!scope || scope.all || !entries.length) return entries
+  if (!scope.paths?.length) return []
+  const selected = createSessionScope(scope.paths.map(normalizeWorkspacePath))
+  return entries.filter((entry) => {
+    const path = normalizeWorkspacePath(entry.path)
+    return !path || pathIntersectsSessionScope(path, selected)
+  })
 }
 
 function filterScopedHits(scope: WorkspaceSelectedScope | undefined, hits: WorkspaceSearchHit[]): WorkspaceSearchHit[] {
-  return hits.filter(hit => selectedScopeCanRead(scope, hit.path))
+  if (!scope || scope.all || !hits.length) return hits
+  if (!scope.paths?.length) return []
+  const selected = createSessionScope(scope.paths.map(normalizeWorkspacePath))
+  return hits.filter(hit => pathInSessionScope(normalizeWorkspacePath(hit.path), selected))
 }
 
 function mergeHits(base: WorkspaceSearchHit[], source: WorkspaceSearchHit[]): WorkspaceSearchHit[] {

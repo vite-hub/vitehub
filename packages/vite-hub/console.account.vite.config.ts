@@ -3,7 +3,7 @@ import ui from "@vite-hub/ui/vite";
 import vue from "@vitejs/plugin-vue";
 import { renameSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { bundledLanguagesInfo } from "shiki/langs";
 import { defineConfig } from "vite";
 
@@ -49,6 +49,32 @@ export const createHighlighter = createBundledHighlighter({ engine: createJavaSc
   };
 }
 
+const pierreThemesId = "\0vitehub-console-pierre-themes:";
+
+function consolePierreThemes(): Plugin {
+  const variants = ["dark", "light"].flatMap(scheme => ["", "-soft", "-vibrant", "-protanopia-deuteranopia", "-tritanopia"].map(suffix => `pierre-${scheme}${suffix}`));
+  return {
+    name: "vitehub-console-pierre-themes",
+    enforce: "pre",
+    resolveId: {
+      filter: { id: /^@pierre\/(?:theming\/themes|highlights\/themes\/loader)$/ },
+      async handler(id, importer) {
+        const resolved = await this.resolve(id, importer, { skipSelf: true });
+        if (resolved) return pierreThemesId + resolved.id;
+      },
+    },
+    load: {
+      filter: { id: /^\0vitehub-console-pierre-themes:/ },
+      handler(id) {
+        const dir = dirname(id.slice(pierreThemesId.length));
+        if (id.endsWith("loader.js")) return `export const themes = {${variants.map(name => `${JSON.stringify(name)}: () => import(${JSON.stringify(resolve(dir, `${name}.js`))})`).join(", ")}};`;
+        return `export { pierreThemes, pierreThemes as themes } from ${JSON.stringify(resolve(dir, "collections/pierre.js"))};
+export { createTheme } from ${JSON.stringify(resolve(dir, "modules/createTheme.js"))};`;
+      },
+    },
+  };
+}
+
 const katexStyleImport = /^@import\s+["']katex\/dist\/katex\.min\.css["'];?\s*$/m;
 const accountEntryPattern = /(?:account\.html|[\\/]console[\\/]runtime[\\/]client[\\/]main\.js)(?:\?|$)/;
 
@@ -64,6 +90,7 @@ const consoleConfig = (local: boolean, outDir: string) => defineConfig({
       "@vite-hub/kit/styles/tailwind.css": resolve(import.meta.dirname, "../kit/src/styles/tailwind.css"),
       "@vite-hub/ui/editor": resolve(import.meta.dirname, "../ui/src/editor.ts"),
       "@vite-hub/ui/primitive-rail": resolve(import.meta.dirname, "../ui/src/primitive-rail.ts"),
+      "@vite-hub/ui/motion/core": resolve(import.meta.dirname, "../ui/src/motion-core.ts"),
       "@vite-hub/ui/motion": resolve(import.meta.dirname, "../ui/src/motion.ts"),
       "vite-hub/agent/vue": resolve(import.meta.dirname, "../agent/src/vue.ts"),
       "vite-hub/source/client": resolve(import.meta.dirname, "../source/src/client.ts"),
@@ -94,6 +121,7 @@ const consoleConfig = (local: boolean, outDir: string) => defineConfig({
       },
     },
     consoleShiki(),
+    consolePierreThemes(),
     vue(),
     tailwindcss(),
     consoleIcons(),

@@ -840,9 +840,12 @@ describe("the comments outbox", () => {
     const { browser, client, store } = setup()
     browser.online = false
     await client.create({ subject, anchor, body: "Only in memory" })
-    await vi.waitFor(async () => expect(await store.list(ana.id)).toHaveLength(1))
+    await client.create({ subject, anchor, body: "Second draft" })
+    await vi.waitFor(async () => expect(await store.list(ana.id)).toHaveLength(2))
     expect(page.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false)
     await client.outbox.clear()
+    expect(client.outbox.entries).toEqual([])
+    expect(client.threads).toEqual([])
     expect(page.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true)
   })
 
@@ -1140,17 +1143,6 @@ describe("the comments outbox", () => {
     setup({ browser, server, store })
     await vi.waitFor(() => expect(server.creates).toHaveLength(1))
     expect(await Promise.all(server.creates[0]!.files!.map(file => file.text()))).toEqual(["picked"])
-  })
-
-  it("clears every entry of the account", async () => {
-    const { browser, client } = setup()
-    browser.online = false
-    await client.create({ subject, anchor, body: "One" })
-    await client.create({ subject, anchor, body: "Two" })
-    expect(client.outbox.queued).toHaveLength(2)
-    await client.outbox.clear()
-    expect(client.outbox.entries).toEqual([])
-    expect(client.threads).toEqual([])
   })
 })
 

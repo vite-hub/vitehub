@@ -84,7 +84,8 @@ describe("Console Schedule runs", () => {
     await writeConsoleAppModule({ file: plugin, projectRoot: root, sections: ["schedules"], catalog, blobStores: [] })
     const invokeDisabled = await readFile(plugin, "utf8")
 
-    expect(invokeEnabled).toContain(`{ installConsoleDefinitions, installConsoleSchedules }`)
+    expect(invokeEnabled).toContain(`{ installConsoleDefinitions }`)
+    expect(invokeEnabled).toContain(`{ installConsoleSchedules }`)
     expect(invokeEnabled).toContain(`import(${JSON.stringify(generatedModules.consoleDefinitions)})`)
     expect(invokeEnabled).toContain(`installConsoleSchedules(${JSON.stringify(root)}, { ["sync"]: () => import(${JSON.stringify(pathToFileURL(handler).href)}) })`)
     expect(invokeDisabled).toContain(`installConsoleSchedules(${JSON.stringify(root)}, {})`)
@@ -169,7 +170,7 @@ describe("Console Schedule runs", () => {
     const generated = await readFile(plugin, "utf8")
     expect(generated).toContain(`{ readScheduleConsoleRecords: vitehubConsoleRuntimeReader0 }`)
     expect(generated).toMatch(/import\("[^"]*[\\/]schedule[\\/](?:src|dist)[\\/]runtime[\\/]console\.(?:ts|js)"\)/)
-    expect(generated).toContain(`{ "schedules": vitehubConsoleRuntimeReader0 }`)
+    expect(generated).toContain(`{ "schedules": async () => { const { readScheduleConsoleRecords: vitehubConsoleRuntimeReader0 }`)
 
     const timeZone = (): Promise<string[]> => schedules()
       .then(content => content.kind === "record-table" ? content.records.map(record => `${record.cells.timing} / ${record.fields.find(field => field.label === "Time zone")?.value}`) : [])

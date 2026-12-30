@@ -159,7 +159,7 @@ export function createNativePackageLoading(ssrPackageEntries: readonly string[] 
       }
       if (name !== "nitro") return false
       const runner = nitro?.options.devServer?.runner || process.env.NITRO_DEV_RUNNER || "node-worker"
-      native = env.command === "serve" && (runner === "node-worker" || runner === "node-process")
+      native = env.command === "serve" && (runner === "node-worker" || runner === "node-process" || runner === "self")
       return native
     },
     load(id: string, environmentName: string | undefined): string | undefined {

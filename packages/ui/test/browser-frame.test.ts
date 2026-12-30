@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { expect, it } from "vitest";
-import { type DefineComponent, h } from "vue";
-import { BrowserFrame as BrowserFrameSFC, type BrowserFrameProps } from "../src/index.ts";
-import { mountTest, stubResizeObserver } from "./support/dom.ts";
+import { type DefineComponent, h, nextTick } from "vue";
+import { BrowserFrame as BrowserFrameSFC, type BrowserFramePage, type BrowserFrameProps } from "../src/index.ts";
+import { mountTest, type ResizeObserverCallback, stubResizeObserver } from "./support/dom.ts";
 
 const BrowserFrame = BrowserFrameSFC as DefineComponent<BrowserFrameProps>;
 
@@ -36,6 +36,18 @@ it("sizes the same page to a phone and back", async () => {
   await button(wrapper, "Desktop").trigger("click");
   expect(page(wrapper).attributes("style")).toBeUndefined();
   expect(wrapper.get("iframe").element).toBe(iframe);
+});
+
+it("gives the page its viewport, size in CSS pixels, and scale", async () => {
+  let resized: ResizeObserverCallback = () => {};
+  stubResizeObserver((callback) => { resized = callback; });
+  let seen: BrowserFramePage | undefined;
+  const wrapper = mountTest(BrowserFrame, { slots: { default: (scope: BrowserFramePage) => { seen = scope; return h("iframe", { title: "Page" }); } } });
+  resized([{ contentRect: { width: 800, height: 426 } }]);
+  await nextTick();
+  expect(seen).toEqual({ viewport: "desktop", width: 800, height: 426, scale: 1 });
+  await button(wrapper, "Mobile").trigger("click");
+  expect(seen).toEqual({ viewport: "mobile", width: 393, height: 852, scale: 0.5 });
 });
 
 it("starts from the default viewport and rulers when they are not bound", async () => {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { forceReducedMotion } from "../src/motion/reduced-motion.ts";
-import { createSpring, setMotionSlowFactor, springs } from "../src/motion/spring.ts";
+import { cancelFrameFlush, createSpring, flushAfterFrame, setMotionSlowFactor, springs } from "../src/motion/spring.ts";
 import { stubAnimationFrames } from "./support/dom.ts";
 
 let raf: ReturnType<typeof stubAnimationFrames>;
@@ -199,5 +199,32 @@ describe("createSpring", () => {
 
   it("refuses a slow factor that is not above 0", () => {
     expect(() => setMotionSlowFactor(0)).toThrow(RangeError);
+  });
+
+  it("coalesces multiple springs sharing one flushAfterFrame callback into a single draw per frame", () => {
+    let draws = 0;
+    const draw = () => { draws++; };
+    const a = createSpring(0, () => flushAfterFrame(draw));
+    const b = createSpring(0, () => flushAfterFrame(draw));
+    const c = createSpring(0, () => flushAfterFrame(draw));
+    a.to(10);
+    b.to(20);
+    c.to(30);
+    tick(1);
+    expect(draws).toBe(1);
+    tick(1);
+    expect(draws).toBe(2);
+    a.set(5);
+    expect(draws).toBe(3);
+    a.to(10);
+    b.to(20);
+    const cancelled = createSpring(0, () => {
+      flushAfterFrame(draw);
+      cancelFrameFlush(draw);
+    });
+    cancelled.to(1);
+    tick(1);
+    expect(draws).toBe(3);
+    framesUntilIdle();
   });
 });

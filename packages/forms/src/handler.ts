@@ -1,7 +1,9 @@
+import { isRecord } from "@vite-hub/internal/object"
+import { isResponse } from "@vite-hub/runtime/internal/response"
 import { back, fail, guardRequest, json } from "./guard.ts"
 
 import { formsDiagnostics, isFormsDiagnostic } from "./errors.ts"
-import { checkForm, coerceFormFields } from "./fields.ts"
+import { checkForm, coerceFormFields, isJsonValue } from "./fields.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { FormAuthUser, FormDefinition, FormEmailMessage, FormIdentity, FormServices, FormSubmission, FormUser } from "./types.ts"
@@ -48,20 +50,16 @@ function canonicalizeJson(value: unknown): unknown {
   return sorted
 }
 
+function isAnswerObject(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  const prototype: unknown = Object.getPrototypeOf(value)
+  return prototype === null || Object.getPrototypeOf(prototype) === null
+}
+
 function canonicalJson(value: unknown): string {
   const serialized = JSON.stringify(value)
   if (serialized === undefined) return ""
   return JSON.stringify(canonicalizeJson(JSON.parse(serialized)))
-}
-
-function checkJson(value: unknown, seen: Set<object>): void {
-  if (value === null || typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return
-  if (typeof value !== "object" || seen.has(value)) throw formsDiagnostics.FORMS_SUBMIT_ANSWER_INVALID()
-  const prototype: unknown = Object.getPrototypeOf(value)
-  if (!Array.isArray(value) && prototype !== null && Object.getPrototypeOf(prototype) !== null) throw formsDiagnostics.FORMS_SUBMIT_ANSWER_INVALID()
-  seen.add(value)
-  for (const entry of Array.isArray(value) ? value : Object.values(value)) checkJson(entry, seen)
-  seen.delete(value)
 }
 
 /**
@@ -80,19 +78,23 @@ export async function handleFormRequest<TSchema extends StandardSchemaV1>(name: 
     ...(options.honeypot !== undefined && options.honeypot !== true ? { honeypot: options.honeypot } : {}),
     ...(options.maxBytes ? { maxBytes: options.maxBytes } : {}),
     ...(options.rateLimit !== undefined && options.rateLimit !== true ? { rateLimit: options.rateLimit } : {}),
-    check: async (incoming) => {
-      const identity = services.identify ? await services.identify(incoming) : null
-      if (identity instanceof Response) return identity
-      caller.identity = identity
-      const { authorize } = options
-      if (!authorize) return undefined
-      const allowed = authorize === true
-        ? identity !== null
-        : await authorize({ request: incoming, user: identity?.user ?? null, session: identity?.session ?? null })
-      if (allowed instanceof Response) return allowed
-      if (allowed === true) return undefined
-      return identity ? { status: 403, message: "You may not send this form." } : { status: 401, message: "Sign in to send this form." }
-    },
+    ...(services.identify || options.authorize
+      ? {
+          check: async (incoming) => {
+            const identity = services.identify ? await services.identify(incoming) : null
+            if (isResponse(identity)) return identity
+            caller.identity = identity
+            const { authorize } = options
+            if (!authorize) return undefined
+            const allowed = authorize === true
+              ? identity !== null
+              : await authorize({ request: incoming, user: identity?.user ?? null, session: identity?.session ?? null })
+            if (isResponse(allowed)) return allowed
+            if (allowed === true) return undefined
+            return identity ? { status: 403, message: "You may not send this form." } : { status: 401, message: "Sign in to send this form." }
+          },
+        }
+      : {}),
   }, services)
   if (stopped) return stopped
   const { body: fields, page, anchor, html } = guarded
@@ -149,10 +151,7 @@ export async function handleFormRequest<TSchema extends StandardSchemaV1>(name: 
       prepared.answer = result
       return false
     }
-    if (result !== undefined) {
-      if (!result || typeof result !== "object" || Array.isArray(result)) throw formsDiagnostics.FORMS_SUBMIT_ANSWER_INVALID()
-      checkJson(result, new Set())
-    }
+    if (result !== undefined && (!isRecord(result) || !isJsonValue(result, isAnswerObject))) throw formsDiagnostics.FORMS_SUBMIT_ANSWER_INVALID()
     prepared.success = html ? back(request, page, "sent", name) : json(201, { ...result, id: key ?? submission.id })
     const message = emailMessage(name, definition, submission)
     if (message) prepared.message = message

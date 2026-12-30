@@ -969,6 +969,57 @@ describe("remote Sandbox providers", () => {
     await expect(session.fs.exists("/workspace/missing.txt")).resolves.toBe(false);
     await expect(session.fs.readFile("/workspace/missing.txt")).resolves.toBeNull();
   });
+
+  it("lists Vercel files with bounded concurrent lstat calls and skips excluded subtrees", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const readdirCalls: string[] = [];
+    const lstatCalls: string[] = [];
+    const fileNames = Array.from({ length: 32 }, (_, index) => `file-${String(index).padStart(2, "0")}.txt`);
+    const instance = vercelInstance();
+    instance.fs = {
+      async lstat(path) {
+        lstatCalls.push(path);
+        inFlight++;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        await new Promise(resolve => setTimeout(resolve, 5));
+        inFlight--;
+        const isDir = path === "/workspace/sub" || path === "/workspace/excluded";
+        return {
+          isDirectory: () => isDir,
+          isFile: () => !isDir,
+          isSymbolicLink: () => false,
+          size: isDir ? 0 : 12,
+        };
+      },
+      async mkdir() {},
+      async readFile() { return new Uint8Array(); },
+      async readdir(path) {
+        readdirCalls.push(path);
+        if (path === "/workspace") return ["excluded", "sub", ...fileNames];
+        if (path === "/workspace/sub") return ["child.txt"];
+        return [];
+      },
+      async rename() {},
+      async rm() {},
+      async stat() {
+        return { isDirectory: () => false, isFile: () => true, isSymbolicLink: () => false, size: 12 };
+      },
+      async writeFile() {},
+    };
+    const session = await openVercelSession(instance);
+    const listed = await session.fs.list("/workspace", {
+      exclude: ["/workspace/excluded"],
+      recursive: true,
+    });
+
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(16);
+    expect(readdirCalls).toEqual(["/workspace", "/workspace/sub"]);
+    expect(lstatCalls).not.toContain("/workspace/excluded");
+    expect(listed).toHaveLength(34);
+    expect(listed.map(entry => entry.path)).toContain("/workspace/sub/child.txt");
+  });
 });
 
 function hostError(message: string, flags: { overloaded?: boolean; retryable?: boolean }) {

@@ -9,6 +9,7 @@ import { writeRecord } from "@diglot/store"
 import { compileMessage } from "@lingui/message-utils/compileMessage"
 import { VITEHUB_GENERATED_ROOT } from "@vite-hub/internal/build/vite"
 import { toResponse } from "@vite-hub/runtime/internal/response"
+import { useWorkspace } from "@vite-hub/workspace"
 import { rolldown } from "vite/rolldown"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
@@ -19,7 +20,6 @@ import { messageId, readRecords } from "../src/records.ts"
 import { configureI18n, getI18n, setLocale, translate } from "../src/runtime.ts"
 import { getCatalogStatus, i18nCatalogResponse, installI18nServer, useTranslations } from "../src/server.ts"
 import { hubI18n } from "../src/vite.ts"
-import { useWorkspace } from "../../workspace/src/core/use-tools.ts"
 import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
@@ -48,7 +48,8 @@ async function settle<T>(run: () => Promise<T>): Promise<Result<T>> {
   }
 }
 
-function memoryWorkspace() {
+function memoryWorkspace(withDigests = false) {
+  const fileReads: string[] = []
   const revisions = new Map<string, Record<string, string>>()
   const heads = new Map<string, string>()
   let failing = false
@@ -64,8 +65,11 @@ function memoryWorkspace() {
       async open(id) {
         const files = revisions.get(id)!
         return {
-          list: async (folder, options) => Object.keys(files).filter(path => path.startsWith(`${folder}/`) && (options?.recursive || !path.slice(folder.length + 1).includes("/"))).map(path => ({ path, type: "file" })),
-          readFile: async path => files[path]!,
+          list: async (folder, options) => Object.keys(files).filter(path => path.startsWith(`${folder}/`) && (options?.recursive || !path.slice(folder.length + 1).includes("/"))).map(path => ({ path, type: "file", digest: withDigests ? files[path] : undefined })),
+          readFile: async (path) => {
+            fileReads.push(path)
+            return files[path]!
+          },
         }
       },
       async commit({ ref, ifHead, onHeadConflict, changes }) {
@@ -97,7 +101,7 @@ function memoryWorkspace() {
       commit: options => settle(() => raw.history.commit(options)),
     },
   }
-  return { workspace, raw, heads, fail: (value: boolean) => { failing = value }, reads: () => reads }
+  return { workspace, raw, heads, fileReads, fail: (value: boolean) => { failing = value }, reads: () => reads }
 }
 
 const config = { ...resolveI18nLocaleConfig({ locales: ["en", "es"] }), catalogs: {} }
@@ -120,12 +124,21 @@ async function tempRoot(prefix: string) {
   return root
 }
 
-function installWorkspaceServer(store: ReturnType<typeof memoryWorkspace>, sources?: Record<string, { message: string, hash: string, origins: string[] }>) {
-  installI18nServer({ hooks: { hook: () => undefined } }, {
-    config,
-    messages: {},
+const emptyHooks = { hooks: { hook: () => undefined } }
+
+function installWorkspaceServer(
+  store: ReturnType<typeof memoryWorkspace>,
+  options: {
+    config?: typeof config
+    messages?: Parameters<typeof installI18nServer>[1]["messages"]
+    workspace?: Partial<NonNullable<Parameters<typeof installI18nServer>[1]["workspace"]>>
+  } = {},
+) {
+  installI18nServer(emptyHooks, {
+    config: options.config ?? config,
+    messages: options.messages ?? {},
     current: () => undefined,
-    workspace: { name: "translations", open: () => store.workspace, clientIds: null, interval: 0, ...(sources && { sources }) },
+    workspace: { name: "translations", open: () => store.workspace, clientIds: null, interval: 0, ...options.workspace },
   })
 }
 
@@ -222,12 +235,7 @@ describe("Workspace records", () => {
         await bundle.close()
       }
       expect(exports.clientIds).toEqual([deploy.id])
-      installI18nServer({ hooks: { hook: () => undefined } }, {
-        config,
-        messages: {},
-        current: () => undefined,
-        workspace: { name: "translations", open: () => store.workspace, ...exports },
-      })
+      installWorkspaceServer(store, { workspace: { interval: undefined, ...exports } })
       const [error, missing] = await useTranslations().missing("es")
       expect(error).toBeUndefined()
       expect(missing?.items).toMatchObject([{ id: note.id, source: note.message }])
@@ -257,15 +265,47 @@ describe("Workspace records", () => {
       }
     })
     await store.raw.history.commit({ ref: "published", ifHead: null, changes: {}, message: "Start translations" })
-    installI18nServer({ hooks: { hook: () => undefined } }, {
-      config: { ...config, locales: ["en", "es", "fr"] },
-      messages: {},
-      current: () => undefined,
-      workspace: { name: "translations", open: () => store.workspace, clientIds: null },
-    })
+    installWorkspaceServer(store, { config: { ...config, locales: ["en", "es", "fr"] }, workspace: { interval: undefined } })
     const [error, page] = await useTranslations().missing("es")
     expect(error).toBeUndefined()
     expect(page).toMatchObject({ items: [], total: 0 })
+  })
+
+  it("returns empty catalogs for inherited locale names before and after refresh", async () => {
+    const store = memoryWorkspace()
+    const live = createLive(store, { clientIds: null })
+    expect(live.messages("constructor")).toEqual({})
+    expect(live.clientMessages("toString")).toEqual({})
+
+    await publishRecords(store, translationPut("Primera"))
+    await live.refresh()
+    expect(live.messages("constructor")).toEqual({})
+    expect(live.clientMessages("toString")).toEqual({})
+  })
+
+  it.each([true, false])("reuses records only with matching digests and drops deleted messages (digests: %s)", async (withDigests) => {
+    const store = memoryWorkspace(withDigests)
+    const deployPath = recordPath("es", deploy.hash)
+    const notePath = recordPath("es", note.hash)
+    const first = await publishRecords(store, {
+      ...translationPut("Primera"),
+      [notePath]: JSON.stringify(record(note.message, "Nota")),
+    })
+    const snapshot = { [deploy.id]: compileMessage("Original") }
+    const live = createLive(store, { snapshot: { es: snapshot } })
+    await live.refresh()
+    store.fileReads.length = 0
+
+    const second = await publishRecords(store, translationPut("Segunda"), first.id)
+    await Promise.all([live.refresh(), live.refresh()])
+    expect(store.fileReads).toEqual(withDigests ? [deployPath] : [deployPath, notePath])
+    expect(live.messages("es")).toEqual({ [deploy.id]: compileMessage("Segunda"), [note.id]: compileMessage("Nota") })
+    expect(live.clientMessages("es")).toEqual({ [deploy.id]: compileMessage("Segunda") })
+
+    await store.raw.history.commit({ ref: "published", ifHead: second.id, changes: { delete: [deployPath] } })
+    await live.refresh()
+    expect(live.messages("es")).toEqual({ ...snapshot, [note.id]: compileMessage("Nota") })
+    expect(live.clientMessages("es")).toEqual({})
   })
 
   it("skips invalid ICU without blocking valid translations in later revisions", async () => {
@@ -329,13 +369,7 @@ describe("forced Workspace refreshes", () => {
       await release.promise
       return revision
     })
-    const live = createLiveTranslations({
-      workspace: () => store.workspace,
-      locales: ["en", "es"],
-      sourceLocale: "en",
-      snapshot: {},
-      clientIds: [deploy.id],
-    })
+    const live = createLive(store, { interval: undefined })
     const pending = live.refresh()
     await entered.promise
     const second = await publishRecords(store, translationPut("Segunda"), first.id)
@@ -580,6 +614,56 @@ describe("translations in a Workspace", () => {
     expect((await catalogResponse(undefined, "fr")).status).toBe(404)
   })
 
+  it("shares a cold catalog but checks each request's ETag separately", async () => {
+    installWorkspaceServer(memoryWorkspace(), { messages: { es: { id: ["Hola"] } } })
+    const digest = vi.spyOn(crypto.subtle, "digest")
+    onTestFinished(() => { digest.mockRestore() })
+    const etag = '"build-4dbd91250d06e594c2e99b43b5454997"'
+    const [fresh, cached] = await Promise.all([catalogResponse(), catalogResponse({ "if-none-match": etag })])
+    expect(digest).toHaveBeenCalledTimes(1)
+    expect(fresh.status).toBe(200)
+    expect(fresh.headers.get("etag")).toBe(etag)
+    expect(await fresh.text()).toBe('{"revision":"build","messages":{"id":["Hola"]}}')
+    expect(cached.status).toBe(304)
+    expect(cached.headers.get("etag")).toBe(etag)
+    expect(await cached.text()).toBe("")
+  })
+
+  it("retries after a shared catalog digest fails", async () => {
+    installWorkspaceServer(memoryWorkspace())
+    const error = new Error("digest failed")
+    const digest = vi.spyOn(crypto.subtle, "digest").mockRejectedValueOnce(error)
+    onTestFinished(() => { digest.mockRestore() })
+    const failed = await Promise.allSettled([catalogResponse(), catalogResponse()])
+    expect(failed).toEqual(Array.from({ length: 2 }, () => ({ status: "rejected", reason: error })))
+    expect((await catalogResponse()).status).toBe(200)
+    expect(digest).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(["resolves", "rejects"])("keeps the published catalog when an older digest %s late", async (outcome) => {
+    const store = memoryWorkspace()
+    installWorkspaceServer(store)
+    const started = deferred()
+    const release = deferred()
+    const digest = vi.spyOn(crypto.subtle, "digest").mockImplementationOnce(async () => {
+      started.resolve()
+      await release.promise
+      if (outcome === "rejects") throw new Error("old digest failed")
+      return new ArrayBuffer(32)
+    })
+    onTestFinished(() => { digest.mockRestore() })
+    const old = catalogResponse()
+    await started.promise
+    const { id } = await publishRecords(store, translationPut("Publica tu agente"))
+    const current = await catalogResponse()
+    expect(await current.json()).toEqual({ revision: id, messages: { [deploy.id]: ["Publica tu agente"] } })
+    release.resolve()
+    if (outcome === "rejects") await expect(old).rejects.toThrow("old digest failed")
+    else expect(await (await old).json()).toEqual({ revision: "build", messages: {} })
+    expect((await catalogResponse({ "if-none-match": current.headers.get("etag")! })).status).toBe(304)
+    expect(digest).toHaveBeenCalledTimes(2)
+  })
+
   it("answers a catalog request with 304 for every If-None-Match form that names the ETag", async () => {
     const { translations } = setup()
     await translations.save({ locale: "es", source: "Deploy your agent", translation: "Publica tu agente" })
@@ -604,14 +688,8 @@ describe("translations in a Workspace", () => {
         [note.id]: compileMessage("Nota del servidor"),
       },
     }
-    const installBuild = (clientIds: readonly string[] | null) => {
-      installI18nServer({ hooks: { hook: () => undefined } }, {
-        config,
-        messages: snapshot,
-        current: () => undefined,
-        workspace: { name: "translations", open: () => store.workspace, clientIds, interval: 0 },
-      })
-    }
+    const installBuild = (clientIds: readonly string[] | null) =>
+      installWorkspaceServer(store, { messages: snapshot, workspace: { clientIds } })
 
     let expectedRevision = "build"
     if (mode === "published") {
@@ -670,7 +748,7 @@ describe("translations in a Workspace", () => {
   })
 
   it.each(["list", "readFile"] as const)("keeps every catalog and the revision when a revision %s fails", async (method) => {
-    const store = memoryWorkspace()
+    const store = memoryWorkspace(true)
     const first = await publishRecords(store, translationPut("Primera", ["es", "fr"]))
     const onError = vi.fn()
     const live = createLive(store, { locales: ["en", "es", "fr"], onError })
@@ -703,7 +781,7 @@ describe("translations in a Workspace", () => {
 
 describe("useTranslations() without a Workspace", () => {
   it("throws a config error", () => {
-    installI18nServer({ hooks: { hook: () => undefined } }, { config, messages: {}, current: () => undefined })
+    installI18nServer(emptyHooks, { config, messages: {}, current: () => undefined })
     expect(() => useTranslations()).toThrow(expect.objectContaining({ code: "I18N_NO_WORKSPACE" }))
   })
 })
@@ -880,7 +958,9 @@ describe("missing translations for Agents", () => {
 
   it("does not count rejected records as translations", async () => {
     const store = memoryWorkspace()
-    installWorkspaceServer(store, { [deploy.id]: { message: deploy.message, hash: deploy.hash, origins: [] } })
+    installWorkspaceServer(store, {
+      workspace: { sources: { [deploy.id]: { message: deploy.message, hash: deploy.hash, origins: [] } } },
+    })
     const translations = useTranslations()
     await translations.save({ locale: "es", source: deploy.message, translation: "Despliega tu agente" })
     await translations.publish()
@@ -896,7 +976,7 @@ describe("missing translations for Agents", () => {
     const store = memoryWorkspace()
     const messages = ["Archive", "Build", "Cancel", "Delete", "Edit", "Find"]
     const sources = Object.fromEntries(messages.map(message => [messageId(message), { message, hash: messageSegment(message).hash, origins: [] }]))
-    installWorkspaceServer(store, sources)
+    installWorkspaceServer(store, { workspace: { sources } })
     const translations = useTranslations()
     const seen: string[] = []
     let cursor: string | undefined
@@ -918,7 +998,7 @@ describe("missing translations for Agents", () => {
       [deploy.id]: { message: deploy.message, hash: deploy.hash, origins: ["src/App.vue:3"] },
       [messageId("{count, plural, one {Item} other {Items}}")]: { message: "{count, plural, one {Item} other {Items}}", hash: messageSegment("{count, plural, one {Item} other {Items}}").hash, origins: ["src/List.vue:2"] },
     }
-    installWorkspaceServer(store, sources)
+    installWorkspaceServer(store, { workspace: { sources } })
     const translations = useTranslations()
     await translations.save({ locale: "es", source: "Search agents", translation: "Buscar agentes" })
     await translations.publish()
@@ -971,7 +1051,7 @@ describe("missing translations for Agents", () => {
 
 describe("live catalog runtime status", () => {
   it("reports build source without a Workspace and transitions to workspace after a live refresh", async () => {
-    installI18nServer({ hooks: { hook: () => undefined } }, { config, messages: {}, current: () => undefined })
+    installI18nServer(emptyHooks, { config, messages: {}, current: () => undefined })
     expect(getCatalogStatus()).toEqual(buildStatus)
 
     const { store, request } = setup()
@@ -1027,5 +1107,73 @@ describe("live catalog runtime status", () => {
     headSpy.mockRestore()
     await live.refresh()
     expect(live.status()).toMatchObject({ source: "workspace", revision: first.id, lastErrorCode: null })
+  })
+
+  it("isolates direct catalog changes across requests", async () => {
+    const { request } = setup()
+    await request(() => {
+      getI18n().load("es", { [deploy.id]: "Private" })
+      getI18n().loadAndActivate({ locale: "es", messages: { [deploy.id]: "Other" } })
+    })
+    expect(await request(() => translate(deploy))).toBe("Despliega tu agente")
+  })
+
+  it("isolates setLocale() across concurrent SSR requests", async () => {
+    const { request } = setup()
+    const started = deferred()
+    const release = deferred()
+
+    const first = request(async () => {
+      const before = getI18n()
+      expect(translate(deploy)).toBe("Deploy your agent")
+      started.resolve()
+      await release.promise
+      const [error, next] = await setLocale("es")
+      expect(error).toBeUndefined()
+      expect(next).toBe("es")
+      expect(getI18n()).toBe(before)
+      return translate(deploy)
+    }, "en")
+
+    const second = request(async () => {
+      await started.promise
+      const shared = getI18n()
+      release.resolve()
+      await first
+      expect(getI18n()).toBe(shared)
+      return translate(deploy)
+    }, "en")
+
+    expect(await Promise.all([first, second])).toEqual(["Despliega tu agente", "Deploy your agent"])
+    expect(await request(() => translate(deploy), "en")).toBe("Deploy your agent")
+  })
+
+  it("caches lineage across paginated missing() calls at the same revisions and invalidates after save()", async () => {
+    const store = memoryWorkspace()
+    const sources: SourceMessages = {}
+    for (let index = 0; index < 6; index++) {
+      const message = `Action item number ${index}`
+      sources[messageId(message)] = { message, hash: messageSegment(message).hash, origins: [`app.ts:${index + 1}`] }
+    }
+    await publishRecords(store, {
+      [recordPath("es", messageSegment("Action item number 0 old").hash)]: JSON.stringify(record("Action item number 0 old", "Elemento 0")),
+    })
+    const openSpy = vi.spyOn(store.raw.history, "open")
+    installWorkspaceServer(store, { workspace: { sources } })
+    const translations = useTranslations()
+
+    const [, page1] = await translations.missing("es", { limit: 2 })
+    expect(page1?.items).toHaveLength(2)
+    expect(page1?.cursor).toBeTruthy()
+    const opensAfterPage1 = openSpy.mock.calls.length
+
+    const [, page2] = await translations.missing("es", { limit: 2, cursor: page1!.cursor! })
+    expect(page2?.items).toHaveLength(2)
+    expect(openSpy.mock.calls.length).toBe(opensAfterPage1)
+
+    await translations.save({ locale: "es", source: page1!.items[0]!.source, translation: "Elemento guardado" })
+    const [, afterSave] = await translations.missing("es", { limit: 10 })
+    expect(afterSave?.total).toBe(5)
+    expect(openSpy.mock.calls.length).toBeGreaterThan(opensAfterPage1)
   })
 })

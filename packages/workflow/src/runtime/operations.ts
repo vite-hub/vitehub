@@ -314,8 +314,10 @@ async function inspectOpenWorkflowRun(config: ResolvedWorkflowOptions, operation
   requireUnambiguousRun(runId, [...stored, ...recorded])
   const [run] = stored
   if (run) {
-    const inspect = operation === "get" ? getOpenWorkflowRun : cancelOpenWorkflowRun
-    return { run: await toWorkflowRunView(await inspect(config, run.workflow, run.id, "provider-id"), run.workflow) }
+    const resolved = operation === "get"
+      ? await getOpenWorkflowRun(config, run.workflow, run.id, "provider-id", { includeSteps: false })
+      : await cancelOpenWorkflowRun(config, run.workflow, run.id, "provider-id")
+    return { run: await toWorkflowRunView(resolved, run.workflow) }
   }
   const [record] = recorded
   if (record) {

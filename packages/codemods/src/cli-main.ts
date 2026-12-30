@@ -1,9 +1,6 @@
 import { readFileSync } from "node:fs"
 
-import { formatMigrationReport, runMigration } from "./migrate.ts"
 import { codemods } from "./registry.ts"
-import { formatDiff, formatReport, runCodemod } from "./runner.ts"
-import { isCodemodError } from "./error-diagnostics.ts"
 
 export interface CliOutput {
   stdout: (text: string) => void
@@ -70,6 +67,10 @@ export async function runCli(argv: readonly string[], output: CliOutput = defaul
     output.stderr(`Too many arguments: ${extra.join(" ")}.\n\n${helpText()}`)
     return 1
   }
+  const [{ isCodemodError }, { formatDiff, formatReport, runCodemod }] = await Promise.all([
+    import("./error-diagnostics.ts"),
+    import("./runner.ts"),
+  ])
   try {
     if (single) {
       const run = await runCodemod(first, { cwd: rest[0], dryRun, nuxtNightly })
@@ -77,6 +78,7 @@ export async function runCli(argv: readonly string[], output: CliOutput = defaul
       output.stdout(formatReport(run))
       return 0
     }
+    const { formatMigrationReport, runMigration } = await import("./migrate.ts")
     const migration = await runMigration({ cwd: first, dryRun, nuxtNightly })
     if (migration.dryRun && migration.edits.length) output.stdout(`${formatDiff({ edits: migration.edits })}\n`)
     output.stdout(formatMigrationReport(migration))

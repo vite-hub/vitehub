@@ -853,7 +853,10 @@ describe("agent message protocol", () => {
     expect(finish.mock.calls[0]![0].runtime.trace).toBe(trace)
     expect(finish.mock.calls[0]![0].runtime.traceLog).toBe(traceLog)
     expect(onEntry).toHaveBeenCalledTimes(2)
-    expect(new Set(traceLog.entries().map(entry => entry.trace))).toEqual(new Set([trace]))
+    const traces = traceLog.entries().map(entry => entry.trace)
+    expect(traces).toEqual([trace, trace])
+    expect(traces).not.toContain(trace)
+    expect(traces[0]).not.toBe(traces[1])
   })
 
   it("records driver and finish-hook failures in default invocation traces", async () => {
@@ -1773,11 +1776,10 @@ describe("agent message protocol", () => {
         constructor(private settings: Record<string, unknown>) {}
 
         async generate() {
-          const telemetry = this.settings.telemetry as { integrations: import("ai").Telemetry[] }
-          for (const integration of telemetry.integrations) {
-            await integration.onToolExecutionStart?.({ toolCallId: "local-1", toolName: "search" } as never)
-            await integration.onToolExecutionEnd?.({ toolCallId: "local-1", toolName: "search", toolOutput: { type: "text", value: "done" } } as never)
-          }
+          const callbacks = this.settings as Record<string, (event: unknown) => Promise<void>>
+          const toolCall = { toolCallId: "local-1", toolName: "search" }
+          await callbacks.onToolExecutionStart!({ toolCall })
+          await callbacks.onToolExecutionEnd!({ toolCall, toolOutput: { type: "tool-result", output: "done" } })
           return { text: "done" }
         }
       },
@@ -1966,13 +1968,11 @@ describe("agent message protocol", () => {
         }
 
         async generate() {
-          const telemetry = this.settings.telemetry as { integrations: Array<Record<string, (event: unknown) => Promise<void>>> }
-          const viteHubTelemetry = telemetry.integrations.at(-1)!
-          await viteHubTelemetry.onToolExecutionStart?.({
-            toolCall: { toolCallId: "call-1", toolName: "search" },
-          })
-          await viteHubTelemetry.onToolExecutionEnd?.({
-            toolCall: { toolCallId: "call-1", toolName: "search" },
+          const callbacks = this.settings as Record<string, (event: unknown) => Promise<void>>
+          const toolCall = { toolCallId: "call-1", toolName: "search" }
+          await callbacks.onToolExecutionStart!({ toolCall })
+          await callbacks.onToolExecutionEnd!({
+            toolCall,
             toolOutput: { error: new Error("lookup failed"), type: "tool-error" },
           })
           return { finishReason: "stop", text: "ok" }
@@ -5337,6 +5337,11 @@ describe("agent message protocol", () => {
     retained.append("a".repeat(8_000))
     retained.append("b".repeat(8_000))
     expect(retained.value()).toBe(`${"a".repeat(4_000)}${"b".repeat(8_000)}`)
+    retained.append("c".repeat(9_000))
+    expect(retained.value()).toBe(`${"b".repeat(3_000)}${"c".repeat(9_000)}`)
+    retained.append("d".repeat(30_000))
+    retained.append("😀")
+    expect(retained.value()).toBe(`${"d".repeat(11_998)}😀`)
     const agent = defineAgent({
       channels: {
         work: channelAdapter("work", {

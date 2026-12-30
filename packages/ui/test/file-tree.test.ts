@@ -2,6 +2,7 @@
 
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { FileTree, type FileTreeModel, useFileTree } from "../src/components/file-tree.ts";
+import { createPierreFileTree } from "../src/internal/pierre-file-tree-core.ts";
 import { PierreFileTree } from "../src/file-tree.ts";
 import { mountTest } from "./support/dom.ts";
 
@@ -10,6 +11,10 @@ function managedTree(options: Parameters<typeof useFileTree>[0]): FileTreeModel 
   onTestFinished(() => model.cleanUp());
   return model;
 }
+
+type FileTreeSort = Extract<NonNullable<Parameters<typeof useFileTree>[0]["sort"]>, (...values: never[]) => unknown>;
+const oldDecoration = () => ({ text: "old" });
+const newDecoration = () => ({ text: "new" });
 
 describe("FileTree", () => {
   it("applies the engine default only to an owned model without a controlled path", () => {
@@ -111,6 +116,58 @@ describe("FileTree", () => {
     expect(getInput()?.getAttribute("aria-label")).toBe("Search workspace files");
   });
 
+  it("keeps the model and calls the newest handlers when the options are new objects with the same content", async () => {
+    const calls: string[] = [];
+    const optionsOf = (turn: number) => ({
+      composition: { contextMenu: { enabled: true, onOpen: () => calls.push(`open ${turn}`) } },
+      initialExpandedPaths: ["src"],
+      onSelectionChange: () => calls.push(`select ${turn}`),
+    });
+    const wrapper = mountTest(FileTree, { props: { paths: ["src/index.ts", "README.md"], options: optionsOf(0) } });
+    const model: FileTreeModel = wrapper.vm.$.exposed?.getModel();
+    const cleanUp = vi.spyOn(model, "cleanUp");
+
+    for (let turn = 1; turn <= 10; turn++) await wrapper.setProps({ options: optionsOf(turn) });
+    expect(wrapper.vm.$.exposed?.getModel()).toBe(model);
+    expect(cleanUp).not.toHaveBeenCalled();
+    model.getItem("README.md")?.select();
+    expect(calls).toEqual(["select 10"]);
+
+    await wrapper.setProps({ options: { ...optionsOf(11), initialExpandedPaths: [] } });
+    expect(wrapper.vm.$.exposed?.getModel()).not.toBe(model);
+    expect(cleanUp).toHaveBeenCalledOnce();
+  });
+
+  it("sorts again and draws the new decoration when those functions change", async () => {
+    const ascending: FileTreeSort = (left, right) => left.basename.localeCompare(right.basename);
+    const descending: FileTreeSort = (left, right) => right.basename.localeCompare(left.basename);
+    const optionsOf = (sort: FileTreeSort, text: string) => ({
+      initialExpansion: "closed" as const,
+      renderRowDecoration: text === "old" ? oldDecoration : newDecoration,
+      sort,
+    });
+    const paths = ["a.ts", "b.ts", "lib/c.ts", "lib/d.ts"];
+    const wrapper = mountTest(FileTree, { attachTo: document.body, props: { paths, options: optionsOf(ascending, "old") } });
+    const model = (): FileTreeModel => wrapper.vm.$.exposed?.getModel();
+    const shown = () => model().getVisibleRows(0, 10).map((row) => row.path);
+    const first = model();
+    const lib = first.getItem("lib/");
+    if (lib && "expand" in lib) lib.expand();
+    first.getItem("b.ts")?.select();
+    expect(shown()).toEqual(["a.ts", "b.ts", "lib/", "lib/c.ts", "lib/d.ts"]);
+    expect(wrapper.element.shadowRoot?.textContent).toContain("old");
+
+    await wrapper.setProps({ options: optionsOf(descending, "old") });
+    expect(shown()).toEqual(["lib/", "lib/d.ts", "lib/c.ts", "b.ts", "a.ts"]);
+    expect(model()).toBe(first);
+    expect(model().getSelectedPaths()).toEqual(["b.ts"]);
+
+    await wrapper.setProps({ options: optionsOf(descending, "new") });
+    await vi.waitFor(() => expect(wrapper.element.shadowRoot?.textContent).toContain("new"));
+    expect(wrapper.element.shadowRoot?.textContent).not.toContain("old");
+    expect(shown().slice(-2)).toEqual(["b.ts", "a.ts"]);
+  });
+
   it("selects the file of selectedPath, opens its folders, and reports the viewer's selection", async () => {
     const wrapper = mountTest(FileTree, {
       props: {
@@ -144,5 +201,58 @@ describe("FileTree", () => {
 
     await wrapper.setProps({ paths: ["deleted.ts", "README.md"] });
     expect(model.getSelectedPaths()).toEqual(["deleted.ts"]);
+  });
+
+  it("checks paths once without listing array keys when the selection changes", () => {
+    const view = createPierreFileTree(() => {});
+    onTestFinished(() => view.destroy());
+    const host = document.createElement("file-tree-container");
+    const keys = vi.fn(Reflect.ownKeys);
+    const first = vi.fn(() => "a.ts");
+    const paths = new Proxy<string[]>(["a.ts", "b.ts"], {
+      ownKeys: keys,
+      get: (target, key, receiver) => key === "0" ? first() : Reflect.get(target, key, receiver),
+    });
+    const input = { paths, label: "Files", searchLabel: "Search", selectedPath: "a.ts" };
+    view.render(host, input);
+    keys.mockClear();
+    first.mockClear();
+    view.render(host, { ...input, selectedPath: "b.ts" });
+    expect(keys).not.toHaveBeenCalled();
+    expect(first).toHaveBeenCalledOnce();
+    expect(view.model(input).getSelectedPaths()).toEqual(["b.ts"]);
+  });
+
+  it("syncs appended and replaced paths without remounting", () => {
+    const view = createPierreFileTree(() => {});
+    onTestFinished(() => view.destroy());
+    const host = document.createElement("file-tree-container");
+    const paths = ["a.ts"];
+    const input = { paths, label: "Files", searchLabel: "Search" };
+    view.render(host, input);
+    const model = view.model(input);
+    const render = vi.spyOn(model, "render");
+    paths.push("b.ts");
+    view.render(host, input);
+    expect(model.getItem("b.ts")).toBeTruthy();
+    paths[1] = "c.ts";
+    view.render(host, input);
+    expect(model.getItem("c.ts")).toBeTruthy();
+    expect(model.getItem("b.ts")).toBeFalsy();
+    expect(render).not.toHaveBeenCalled();
+  });
+
+  it("short-circuits redundant model.render calls when inputs are unchanged", async () => {
+    const paths = ["src/a.ts", "src/b.ts"];
+    const options = { initialExpansion: "open" as const };
+    const wrapper = mountTest(FileTree, { props: { options, paths } });
+    const model: FileTreeModel = wrapper.vm.$.exposed?.getModel();
+    const renderSpy = vi.spyOn(model, "render");
+
+    for (let i = 0; i < 10; i++) {
+      wrapper.vm.$forceUpdate();
+      await wrapper.vm.$nextTick();
+    }
+    expect(renderSpy).not.toHaveBeenCalled();
   });
 });

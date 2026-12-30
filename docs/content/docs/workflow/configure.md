@@ -128,6 +128,7 @@ Without `driver`, ViteHub picks the driver of the host:
 | `driver` | all | inferred | `'cloudflare'`, `'vercel'`, or `'openworkflow'`. |
 | `binding` | Cloudflare | generated | The Workflow binding name. Only for an app with one Workflow. |
 | `name` | Cloudflare | file name | The Cloudflare Workflow name. Only for an app with one Workflow. |
+| `namePrefix` | Cloudflare | none | Prefix of every generated Cloudflare Workflow name: `<namePrefix>workflow--<hex-name>`. See [Share a Cloudflare account](#share-a-cloudflare-account). |
 | `postgres.url` | OpenWorkflow | none | The Postgres URL. A string or an env declaration. |
 | `postgres.schema` | OpenWorkflow | OpenWorkflow's | The Postgres schema. |
 | `sqlite.path` | OpenWorkflow | `.vitehub/data/openworkflow.sqlite.db` | The SQLite file. Set `sqlite.path` or `postgres.url`, not both. |
@@ -137,6 +138,50 @@ Without `driver`, ViteHub picks the driver of the host:
 | `remote` | OpenWorkflow | `false` | Lets `vite dev` use the configured Postgres instead of the local SQLite file. |
 
 [Hosts](/docs/workflow/hosts) tells how each driver works, and how OpenWorkflow picks its storage.
+
+## Share a Cloudflare account
+
+Cloudflare keeps one Workflow per name in an account. ViteHub names a Workflow `workflow--<hex-name>` from its file name only, so two apps with `server/workflows/welcome.ts`, or two Agents with the same file name, ask for the same Cloudflare Workflow. The second deploy takes the Workflow from the first Worker. In a terminal, Wrangler warns and asks before it continues. In CI and in other shells without a terminal, it warns and continues.
+
+Set `namePrefix` when two apps, or the staging and production builds of one app, deploy to the same account:
+
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    host: 'cloudflare',
+    workflow: { namePrefix: 'shop-staging-' },
+  },
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      host: 'cloudflare',
+      workflow: { namePrefix: 'shop-staging-' },
+    }),
+  ],
+})
+```
+:::
+::
+
+The prefix goes on every generated Workflow name, including the recovery Workflow that ViteHub adds for each Agent. Use only letters, numbers, and dashes, and start with a letter or number, or the build fails with `WORKFLOW_NAME_PREFIX_INVALID`. A name over 64 characters becomes its first 47 characters plus a digest. Binding names and class names do not change, so your code does not change.
+
+Without `namePrefix`, the names stay as they are. Changing `namePrefix` on a deployed app renames its Workflows:
+
+- The next deploy creates new Cloudflare Workflows with no runs. The Worker bindings point at them, so `useWorkflow(name).get(id)` does not find a run that started under the old name.
+- Wrangler does not delete the old Workflows. They stay in the account with their runs until you run `wrangler workflows delete <old-name>`, which also deletes the runs.
+- Cloudflare does not document what happens to a run that is in progress under the old name. Let the runs finish before you change the prefix.
 
 ## Upgrade OpenWorkflow storage
 

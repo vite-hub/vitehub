@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { h, ref, type Ref } from "vue";
+import { h, nextTick, ref, type Ref } from "vue";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -245,6 +245,24 @@ describe("TagsInput", () => {
     expect(tags.value).toEqual(["vue"]);
   });
 
+  it("keeps focus when the form name changes", async () => {
+    const name = ref<string>();
+    const tags = ["vue", "nuxt"];
+    const { host, unmount } = mount(() =>
+      h("form", null, h(TagsInput, { defaultValue: tags, name: name.value }, () => h(TagsInputInput))),
+    );
+    cleanup = unmount;
+    const input = one<HTMLInputElement>(host, "input");
+    input.focus();
+    name.value = "stack";
+    await nextTick();
+    expect(new FormData(one<HTMLFormElement>(host, "form")).getAll("stack")).toEqual(tags);
+    name.value = undefined;
+    await nextTick();
+    expect(one(host, "input")).toBe(input);
+    expect(document.activeElement).toBe(input);
+  });
+
   it("submits each tag under its name", async () => {
     const tags = ref(["vue", "nuxt"]);
     const { host } = render(tags, { name: "stack" });
@@ -259,5 +277,16 @@ describe("TagsInput", () => {
     await click(one(host, '[data-slot="tags-input-item-delete"]'));
     expect(tags.value).toEqual(["vue"]);
     expect(one(host, '[data-slot="tags-input-item"]').hasAttribute("data-disabled")).toBe(true);
+  });
+
+  it("deduplicates and enforces max limit during large pastes with existing tags", async () => {
+    const existing = Array.from({ length: 20 }, (_, i) => `t${i}`);
+    const tags = ref([...existing]);
+    const { input } = render(tags, { max: 23, addOnPaste: true });
+    expect(paste(input, "t0, new1,  new1 , t19, new2, new3, new4").defaultPrevented).toBe(true);
+    expect(tags.value).toEqual([...existing, "new1", "new2", "new3"]);
+    expect(input.value).toBe("t0,  new1 , t19, new4");
+    await nextTick();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
   });
 });

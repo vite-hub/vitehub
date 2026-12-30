@@ -30,11 +30,12 @@ import { resolveWorkspaceAutoCommit } from "@vite-hub/workspace/internal/workspa
 import type { Session, Turn } from "ai-harnesses"
 import type { WorkspaceSession } from "@vite-hub/workspace"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 import { setAgentWorkspaceDiff } from "../agent-workspace-runtime.ts"
 import { traceAgentEvent } from "../trace.ts"
 import type { StreamEvent } from "../messages.ts"
 import type { AgentAdapterRunContext, AgentProviderLaunchCommand } from "../types.ts"
-import { workspaceAutoCommitDisabled, workspaceDefinitionWithAutoCommitRules } from "../workspace-agent.ts"
+import { workspaceAutoCommitDisabled, workspaceDefinitionWithAutoCommitRules } from "../workspace-agent-options.ts"
 import type { startChatGPTTransport } from "./chatgpt-transport.ts"
 import { isAuxiliaryAgentAdapterContext } from "./channels.ts"
 import type { ProviderSandboxRelay, ProviderSandboxSession } from "./provider-sandbox.ts"
@@ -97,7 +98,22 @@ export interface PartitionedProviderSessionStore {
   begin: (state: ProviderResumeState, messageId: string) => Promise<void>
   commit: (state: ProviderResumeState) => Promise<void>
   consume: (messageId?: string) => Promise<ProviderResumeState | undefined>
+  restore: () => Promise<void>
   invalidate: () => Promise<void>
+}
+
+export function createProviderRootScavenger(scan: () => Promise<void>): () => Promise<void> {
+  let previous = Promise.resolve()
+  let queued: Promise<void> | undefined
+  return () => {
+    if (queued) return queued
+    queued = previous.then(() => {
+      queued = undefined
+      return scan()
+    })
+    previous = queued.catch(() => undefined)
+    return queued
+  }
 }
 
 export const providerCleanupTimeoutMs = 10_000
@@ -561,7 +577,15 @@ export async function finishProviderRun(state: ProviderRunState): Promise<Stream
     ? Promise.allSettled(deferredResourceCleanups).then(() => undefined)
     : undefined
   if (state.preservesProviderSession && state.sessionKey) {
-    if (state.completed && state.caught === undefined && cleanupErrors.length === 0 && !deferredCleanup && state.pendingResumeCursor !== undefined) {
+    if (pluginDiagnostics.AGENT_PLUGIN_PROMPT_DENIED.is(state.caught)) {
+      try {
+        await state.sessionStore?.restore()
+      }
+      catch (error) {
+        cleanupErrors.push(error)
+      }
+    }
+    else if (state.completed && state.caught === undefined && cleanupErrors.length === 0 && !deferredCleanup && state.pendingResumeCursor !== undefined) {
       try {
         const resumeState = { cursor: state.pendingResumeCursor, ...(state.developerInstructionsDigest === undefined ? {} : { instructions: state.developerInstructionsDigest }) }
         await state.sessionStore?.commit(resumeState)
@@ -606,6 +630,7 @@ export async function finishProviderRun(state: ProviderRunState): Promise<Stream
       type: "error",
     })
     if (recoverable) return { error: cleanupError.message, recoverable, type: "error" }
+    if (pluginDiagnostics.AGENT_PLUGIN_PROMPT_DENIED.is(state.caught)) throw state.caught
     throw cleanupError
   }
 }

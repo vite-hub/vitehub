@@ -2,13 +2,13 @@ import { resolve } from "node:path"
 
 import {
   createDirectoryDefinitionSource,
-  createSuffixDefinitionSource,
   discoverDefinitions,
   mergeDefinitions,
   normalizePathDefinitionName,
   normalizeSuffixDefinitionName,
   resolveDefinitionScanRoots,
 } from "@vite-hub/internal/definition-catalog"
+import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
 
 import type { DiscoveredDefinition } from "@vite-hub/internal/definition-catalog"
 
@@ -37,7 +37,7 @@ export function discoverBrowserDefinitions(options: {
   const serverScanDirs = options.serverDirs ?? serverRoots.map(root => resolve(root, "server"))
   const browserDirectories = serverScanDirs.map(directory => `${resolve(directory, "browsers").replace(/\\/g, "/")}/`)
   const suffixDefinitions = (discoverDefinitions("browser", [
-    createSuffixDefinitionSource("vite-suffix", roots, browserSuffixPattern, normalizeSuffixBrowserName),
+    createModuleSuffixDefinitionSource("vite-suffix", roots, browserSuffixPattern, normalizeSuffixBrowserName),
   ]) as DiscoveredBrowserDefinition[]).filter((definition) => {
     const handler = resolve(definition.handler).replace(/\\/g, "/")
     return !browserDirectories.some(directory => handler.startsWith(directory))

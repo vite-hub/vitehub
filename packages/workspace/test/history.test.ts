@@ -1,6 +1,5 @@
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { homedir } from "node:os"
 import { runInNewContext } from "node:vm"
 import { createClient } from "@libsql/client"
 import { drizzle as drizzleLibsql } from "drizzle-orm/libsql"
@@ -25,6 +24,7 @@ import { createWorkspaceSourceResolutionFacade } from "../src/sources/resolution
 import { createWorkspaceSourceView } from "../src/sources/view.ts"
 import { sha256 } from "../src/core/path.ts"
 import type { SqliteHistoryDatabase } from "../src/storage/history-index-sqlite.ts"
+import { homeTempBase, tempDir } from "./support/temp.ts"
 
 const cleanup: Array<() => Promise<void> | void> = []
 const migration = await readFile(new URL("fixtures/history.sql", import.meta.url), "utf8")
@@ -36,9 +36,7 @@ afterEach(async () => {
 })
 
 async function setup(driver: "libsql" | "d1" | "d1-http", workspace = "drop-1", recordQueries = false) {
-  await mkdir(join(homedir(), ".cache/fleet/tmp"), { recursive: true })
-  const root = await mkdtemp(join(homedir(), ".cache/fleet/tmp/workspace-history-"))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const root = await tempDir("workspace-history-", homeTempBase)
   const queries: string[] = []
   const logger = recordQueries ? { logQuery(query: string) { queries.push(query) } } : undefined
   let database: SqliteHistoryDatabase
@@ -95,6 +93,22 @@ async function setup(driver: "libsql" | "d1" | "d1-http", workspace = "drop-1", 
 function rawFiles(files: Record<string, string | Uint8Array>) {
   return Object.fromEntries(Object.entries(files).map(([path, content]) => [path, { path, content }]))
 }
+
+it("compares stored sizes as numbers and metadata as JSON on both sides of the early scan", async () => {
+  const { database, facade } = await setup("libsql")
+  const workspace = facade()
+  const files = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`docs/${i}`, { content: "x", metadata: { tags: ["a", null] } }]))
+  const first = await workspace.history.commit({ ifHead: null, files })
+  const same = await workspace.history.commit({ ifHead: first.id, files })
+  const revisions = workspaceHistorySchema.workspaceHistoryRevisions
+  await database.update(revisions).set({ entries: sql`replace(${revisions.entries}, '"size":1,', '"size":1.0,')` }).where(eq(revisions.id, same.id))
+  const changed = await workspace.history.commit({
+    ifHead: same.id,
+    files: { ...files, "docs/9": { content: "x", metadata: { tags: ["a", "null"] } } },
+  })
+  expect((await workspace.history.list({ path: "docs" })).revisions).toEqual([changed, first])
+  expect((await workspace.history.list({ path: "docs/0" })).revisions).toEqual([first])
+})
 
 it.each(["published", "draft"])("observes its own head rejection but not a post-write conflict on %s", async (ref) => {
   const { store } = await setup("libsql")
@@ -243,6 +257,21 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
     expect((await workspace.history.list({ path: "docs/guide.md" })).revisions.map(revision => revision.id)).toEqual([rename.id, metadata.id, mediaType.id, content.id, first.id])
     expect((await workspace.history.list({ path: "docs-old" })).revisions.map(revision => revision.id)).toEqual([unrelated.id, first.id])
     await expect(workspace.history.list({ path: "../docs" })).rejects.toMatchObject({ code: "WORKSPACE_PATH_INVALID" })
+  })
+
+  it("checks the rest of the directory when the first keys differ or stay unchanged", async () => {
+    const { facade } = await setup(driver)
+    const workspace = facade()
+    const files = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`docs/file-${i}`, "same"]))
+    const first = await workspace.history.commit({ ifHead: null, files })
+    const outside = await workspace.history.commit({ ifHead: first.id, files: { ...files, "a.txt": "outside" } })
+    const change = await workspace.history.commit({ ifHead: outside.id, files: { ...files, "docs/file-9": "changed" } })
+    const remove = await workspace.history.commit({ ifHead: change.id, files: { "docs/file-0": "same" } })
+
+    const page = await workspace.history.list({ path: "docs", limit: 2 })
+    expect(page.revisions).toEqual([remove, change])
+    expect(await workspace.history.list({ path: "docs", cursor: page.cursor })).toEqual({ revisions: [first] })
+    expect((await workspace.history.list({ path: "docs/file-0" })).revisions).toEqual([first])
   })
 
   it("treats LIKE metacharacters as literal path characters", async () => {
@@ -617,6 +646,8 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
     expect(page).toEqual({ revisions: [second], cursor: second.id })
     expect(await runQueries(() => workspace.history.list({ cursor: page.cursor, limit: 1 }), 2)).toEqual({ revisions: [first] })
     expect(await runQueries(() => workspace.history.list({ path: "docs/b.md" }), 1, true)).toEqual({ revisions: [first] })
+    expect(await runQueries(() => workspace.history.list({ path: "docs" }), 1, true)).toEqual({ revisions: [second, first] })
+    expect(queries[0]).not.toMatch(/join json_each\(/i)
 
     expect(await (await workspace.history.open(first.id)).readFile("docs/a.md")).toBe("alpha")
 
@@ -660,6 +691,18 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
     await view.preload?.(["docs/doc-0.md"])
     await fresh().delete()
     await expect(view.readFile("docs/doc-0.md")).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" })
+  })
+
+  it("finds the object of each digest with a primary key search", async () => {
+    const { database, facade, queries } = await setup(driver, "drop-1", true)
+    await facade().history.commit({ ifHead: null, files: { "docs/a.md": "alpha" } })
+    const lookup = queries.find(query => query.includes("as needed"))!
+    const plan = await database.all<{ detail: string }>(sql.raw(`explain query plan ${lookup.replaceAll("?", "''")}`))
+
+    expect(plan.map(step => step.detail)).toEqual([
+      expect.stringMatching(/^SCAN needed/),
+      expect.stringMatching(/^SEARCH workspace_history_objects USING INDEX \S+ \(workspace=\? AND digest>\? AND digest<\?\)$/),
+    ])
   })
 })
 

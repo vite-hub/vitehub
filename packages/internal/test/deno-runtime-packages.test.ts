@@ -1321,6 +1321,25 @@ load("@img/sharp-linux-x64/sharp.node")
     await expect(readFile(join(root, ".output/node_modules/shared-peer/package.json"), "utf8").then(JSON.parse)).resolves.toMatchObject({ version: "2.0.0" })
   })
 
+  it("drops nested dependencies of a superseded hoisted peer", async () => {
+    const root = await temporaryProject("vitehub-deno-replaced-peer-")
+    await writePeerConsumer(root, "peer-consumer-a", "^1", "1.1.0")
+    await writePeerConsumer(root, "peer-consumer-b", "^1.2", "1.2.0")
+    const first = join(root, "node_modules/peer-consumer-a/node_modules/shared-peer")
+    await writeJson(join(first, "package.json"), { dependencies: { obsolete: "1", retained: "1" }, name: "shared-peer", version: "1.1.0" })
+    await writeRuntimePackage(root, "retained", { version: "1.0.0" })
+    await writeJson(join(root, "node_modules/peer-consumer-b/node_modules/shared-peer/package.json"), { dependencies: { retained: "1" }, name: "shared-peer", version: "1.2.0" })
+    await writeRuntimePackage(first, "obsolete", { version: "1.0.0" })
+    await writeServerEntry(root, 'import "peer-consumer-a"\nimport "peer-consumer-b"\n', "index.ts")
+
+    await finalize({ rootDir: root, serverPackages: serverImports(join(root, "server/api.ts"), { "peer-consumer-a": true, "peer-consumer-b": true }) })
+
+    const peer = join(root, ".output/node_modules/shared-peer")
+    await expect(readFile(join(peer, "package.json"), "utf8").then(JSON.parse)).resolves.toMatchObject({ version: "1.2.0" })
+    expect(existsSync(join(peer, "node_modules/retained/package.json"))).toBe(true)
+    await expect(stat(join(peer, "node_modules/obsolete"))).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
   it("selects one compatible installation for overlapping required peer ranges", async () => {
     const root = await temporaryProject("vitehub-deno-package-compatible-peers-")
     for (const [name, version] of [["peer-consumer-a", "1.1.0"], ["peer-consumer-b", "1.2.0"]]) {
@@ -1493,4 +1512,48 @@ process.exit(0)
     await execFile("deno", ["run", "-A", join(output, "server/index.mjs")], { cwd: output })
     await execFile("deno", ["run", "-A", join(output, "server/index.ts")], { cwd: output })
   }, 30_000)
+
+  it("masks nested template literals and comments accurately when validating relocated imports", () => {
+    expect(() => assertSupportedRelocatedImports(
+      'const safe = `outer ${/* import(x) */ "require(y)" + `inner ${"import(z)"}`}\nline2`\nimport "./schedule/deno-cron.mjs"\n',
+      "application entrypoint",
+      ["./schedule/deno-cron.mjs"],
+    )).not.toThrow()
+
+    expect(() => assertSupportedRelocatedImports(
+      'const nested = `outer ${`inner ${await import(dynamicTarget)}`}`\n',
+      "application entrypoint",
+    )).toThrow("unsupported computed import")
+
+    expect(() => assertSupportedRelocatedImports(
+      'import { createRequire } from "node:module"\nconst customReq = createRequire(import.meta.url)\nconst msg = `a\n${customReq(target)}`\n',
+      "application entrypoint",
+    )).toThrow("unsupported computed require")
+  })
+
+  it("validates non-trivial Deno relocated dynamic imports and rejects guarded ones in a single analysis pass", async () => {
+    const root = await temporaryProject("vitehub-deno-relocated-dynamic-")
+    await writeNodeTypesFixture(root)
+    await mkdir(join(root, ".vitehub/schedule"), { recursive: true })
+    await mkdir(join(root, ".output/server"), { recursive: true })
+    await writeFile(join(root, ".vitehub/schedule/deno-cron.mjs"), "export const scheduled = true\n", "utf8")
+    await writeFile(join(root, ".output/server/index.mjs"), "export default {}\n", "utf8")
+    await writeFile(join(root, "main.ts"), [
+      '/* fake import(bad) inside comment */',
+      'const banner = `prefix ${"import(nope)"}\nline2`',
+      'await import(new URL("./schedule/deno-cron.mjs", import.meta.url).href)',
+      'await import(`./server/index.mjs`)',
+      'export { banner }',
+    ].join("\n"), "utf8")
+
+    await finalize({ rootDir: root })
+    expect(existsSync(join(root, ".output/main.ts"))).toBe(true)
+
+    await writeFile(join(root, "main.ts"), [
+      'const enabled = Boolean(globalThis.Deno)',
+      'if (enabled) await import(new URL("./schedule/deno-cron.mjs", import.meta.url).href)',
+      'import "./server/index.mjs"',
+    ].join("\n"), "utf8")
+    await expect(finalize({ rootDir: root })).rejects.toThrow('./schedule/deno-cron.mjs')
+  })
 })

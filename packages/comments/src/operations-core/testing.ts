@@ -226,7 +226,7 @@ function view(store: Store, user: CommentUser): MemoryTransport {
     async users(input) {
       const query = input.query.trim().toLowerCase()
       return store.users
-        .filter(person => (person.name ?? person.id).toLowerCase().includes(query))
+        .filter(person => (person.name ?? person.id).toLowerCase().includes(query) || person.username?.toLowerCase().includes(query))
         .slice(0, input.limit ?? 5)
         .map(copy)
     },

@@ -13,7 +13,7 @@ Set `host: 'cloudflare'` in `vitehub()`, and add `server/auth.ts` with `defineAu
 
 | Storage | Use it when | Limits |
 | --- | --- | --- |
-| Cloudflare D1 | You need email and password, revocable sessions, or plugins that add tables. | You create the database and apply the generated migration. |
+| Cloudflare D1 | You need email and password, revocable sessions, or plugins that add tables. | Each schema change needs a new migration. |
 | `stateless()` cookies | Users sign in only with social providers, and there is no database. | You cannot revoke one session. Email and password fails with `AUTH_C0046`. |
 
 ## Set up Better Auth with D1
@@ -74,29 +74,20 @@ Start the server with `pnpm dev`, then sign up and read the session as in [Creat
 
 ## Deploy Better Auth to Cloudflare
 
-Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in your terminal, then create the D1 database. Provision writes its id to `.vitehub/provision.json`:
+To apply D1 migrations on deploy, replace `database: true` with `database: { migrateOnDeploy: true }` in the `vitehub` section of `nuxt.config.ts` or in the `vitehub()` call in `vite.config.ts`.
+
+Sign in to Cloudflare, then deploy:
 
 ```bash [Terminal]
-pnpm vitehub provision run --host cloudflare --dry-run
-pnpm vitehub provision run --host cloudflare
+pnpm wrangler login
+pnpm vitehub deploy
 ```
 
-The build adds the `DB` binding to `.output/server/wrangler.json` and copies the migration SQL next to it. Apply the migrations with Wrangler, then deploy:
+`vitehub deploy` creates the D1 database, builds the app, applies the migrations, and deploys the Worker. It asks before it creates a resource. If `VITEHUB_SECRET` is not set, it also asks to generate one, saves it in `.env.production.local`, and uploads it with the Worker. Keep that file, because the next deploy reads the secret from it. Git must ignore it.
 
-```bash [Terminal]
-pnpm build
-pnpm exec wrangler d1 migrations apply my-app-auth --remote --config .output/server/wrangler.json
-pnpm exec nitro deploy --prebuilt
-```
+Auth signs sessions with a secret derived from `VITEHUB_SECRET`. `BETTER_AUTH_SECRET` wins if set. With no secret, Auth fails in production. See [App secret](/docs/env/app-secret) and [Deploy from your machine](/docs/cli/project#deploy-from-your-machine).
 
-Auth signs sessions with a secret derived from `VITEHUB_SECRET`. After the deploy, generate a value of at least 32 characters and store it as a Worker secret:
-
-```bash [Terminal]
-pnpm vitehub secret generate
-pnpm exec wrangler secret put VITEHUB_SECRET --config .output/server/wrangler.json
-```
-
-Auth reads `VITEHUB_SECRET` from each request's Cloudflare bindings. `BETTER_AUTH_SECRET` wins if set. With no secret, Better Auth fails in production. See [App secret](/docs/env/app-secret) and [Cloudflare](/docs/hosts/cloudflare).
+A new `workers.dev` address can answer `404` with `error code: 1042` for the first minute. Wait, then try again.
 
 ### Get the first admin
 
@@ -117,7 +108,7 @@ Store `GITHUB_CLIENT_SECRET` and `VITEHUB_SECRET` with `wrangler secret put`. Th
 ## Limits worth knowing
 
 - D1 allows 50 queries per Worker invocation on Workers Free and 1,000 on Workers Paid. A database holds 500 MB on Free and 10 GB on Paid. See [D1 limits](https://developers.cloudflare.com/d1/platform/limits/).
-- Wrangler applies D1 migrations, not `vitehub database migrate`. Run `wrangler d1 migrations apply` after each schema change, before the new Worker gets traffic.
+- `vitehub database migrate` does not run on a native D1 binding. With `migrateOnDeploy: true`, each deploy applies new migrations before the new Worker gets traffic. See [Migrate when you deploy](/docs/database/migrations#migrate-when-you-deploy).
 
 See [Auth limits and errors](/docs/auth/limits-and-errors) for all error codes and session limits.
 

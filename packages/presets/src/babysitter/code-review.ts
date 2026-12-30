@@ -2,15 +2,23 @@
  * In-pass code review for the Babysitter. Owns the reviewer instructions, the `codeReview` option
  * check, the worker prompt block that asks a pass to review the commit it leaves with a read-only
  * reviewer subagent, and the `codeReview` field a pass reports. It records the last reviewed head per
- * PR in inbox meta so a later pass on that head skips the review. The worker runs the reviewer; the
- * host neither starts it nor enforces the round cap, and nothing here posts to GitHub.
+ * PR in inbox meta so a later pass on that head skips the review, and tells a direct merge whether the
+ * PR's current change had one. A host reviewer receives only the checkout and range the pass owns.
+ * Nothing here posts to GitHub.
  */
+import { forgeErrorStatus } from "@vite-hub/forge";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
+import type { BaseFreshnessReader } from "./base-freshness.ts";
+import type { Snapshot } from "./inbox/store.ts";
 
 /** In-pass code review: the worker starts a read-only reviewer subagent instead of waiting for a review bot. */
 export interface BabysitterCodeReview {
   /** Reviewer rounds one pass may start. Defaults to 3. */
   maxRounds?: number;
+  /** Limit review to these owner/repo names. An empty list turns review off. */
+  repositories?: readonly string[];
+  /** Run the reviewer on the host with its own permissions. The worker calls reviewCommit with no arguments. */
+  review?: (request: { cwd: string; base: string; head: string; instructions: string; signal: AbortSignal }) => Promise<string>;
   /** Replaces the built-in reviewer instructions. */
   instructions?: string;
 }
@@ -62,35 +70,102 @@ The verdict is "blocking" with any P0 or P1, "minor" with only P2 findings, and 
 export function validCodeReview(value: unknown): value is false | BabysitterCodeReview {
   if (value === false) return true;
   if (!isRuntimeRecord(value)) return false;
-  return Object.keys(value).every(key => key === "maxRounds" || key === "instructions")
+  return Object.keys(value).every(key => key === "maxRounds" || key === "instructions" || key === "repositories" || key === "review")
+    && (value.repositories === undefined || (Array.isArray(value.repositories) && value.repositories.every(name => typeof name === "string" && /^[\w.-]+\/[\w.-]+$/.test(name))))
+    && (value.review === undefined || typeof value.review === "function")
     && (value.maxRounds === undefined || (Number.isSafeInteger(value.maxRounds) && Number(value.maxRounds) >= 1))
     && (value.instructions === undefined || (hasRuntimeType(value.instructions, "string") && value.instructions.trim() !== ""));
 }
 
-type CodeReviewStore = { meta(key: string): Promise<unknown>; setMeta(key: string, value: unknown): Promise<void> };
-const reviewKey = (repository: string, number: number) => `code-review:${repository}#${number}`;
+export function repositoryReview(options: false | BabysitterCodeReview, repository: string): BabysitterCodeReview | undefined {
+  return options && (!options.repositories || options.repositories.some(name => name.toLowerCase() === repository.toLowerCase())) ? options : undefined;
+}
 
-/** Records the head a pass reviewed, so the next pass on that head skips the review, and returns the event properties. */
-export async function recordCodeReview(store: CodeReviewStore, repository: string, number: number, report: BabysitterCodeReviewReport): Promise<Record<string, unknown>> {
-  await store.setMeta(reviewKey(repository, number), { head: report.head, verdict: report.verdict });
+export function hostReview(options: BabysitterCodeReview | undefined, base: string, signal: AbortSignal, checkout: () => Promise<{ cwd: string; head: string }>): (() => Promise<unknown>) | undefined {
+  const review = options?.review;
+  if (!review) return;
+  let rounds = 0;
+  let running = false;
+  return async () => {
+    if (running) return { skipped: "review in progress" };
+    if (rounds >= (options.maxRounds ?? defaultCodeReviewRounds)) return { skipped: "round limit" };
+    running = true;
+    try {
+      const { cwd, head } = await checkout();
+      rounds++;
+      const result = await review({ cwd, base, head, instructions: options.instructions ?? codeReviewInstructions, signal });
+      return { head, rounds, result };
+    } finally {
+      running = false;
+    }
+  };
+}
+
+type CodeReviewStore = { meta(key: string): Promise<unknown>; setMeta(key: string, value: unknown): Promise<void> };
+const reviewKey = (pr: { repository: string; number: number; baseRef: string }) => `reviewed-change:${pr.repository}#${pr.number}:${pr.baseRef}`;
+
+/**
+ * Records the head whose change a pass reviewed and returns the event properties. `head` is the commit
+ * the pass left on the PR: its own fixes after the last round need no other review. A report with an
+ * open P0 or P1 clears the record, so the PR does not merge and its next pass reviews again.
+ */
+export async function recordCodeReview(store: CodeReviewStore, pr: { repository: string; number: number; baseRef: string }, report: BabysitterCodeReviewReport, head: string = report.head): Promise<Record<string, unknown>> {
+  await store.setMeta(reviewKey(pr), report.findings.P0 || report.findings.P1 ? null : { head, verdict: report.verdict });
   return { reviewed_head: report.head, rounds: report.rounds, verdict: report.verdict, ...report.findings };
 }
 
+const githubCompareFileLimit = 300;
+
+async function changeWithoutLineNumbers(reader: Pick<BaseFreshnessReader, "page">, repository: string, base: string, head: string, signal: AbortSignal): Promise<string | undefined> {
+  const compare = await reader.page(`repos/${repository}/compare/${encodeURIComponent(base)}...${head}?per_page=1`, signal).catch((error: unknown) => {
+    if (forgeErrorStatus(error) === 404) return undefined;
+    throw error;
+  });
+  if (!isRuntimeRecord(compare) || !Array.isArray(compare.files) || compare.files.length >= githubCompareFileLimit) return undefined;
+  return JSON.stringify(compare.files.map(file => isRuntimeRecord(file)
+    ? [file.filename, file.previous_filename, file.status, hasRuntimeType(file.patch, "string") ? file.patch.replace(/^@@ .*? @@/gm, "@@") : file.sha]
+    : file));
+}
+
+/** Why a direct merge waits for a pass when `codeReviewMissing`. */
+export const codeReviewMissingReason = "a code review of the current change";
+
+/**
+ * Whether no pass reviewed what the PR changes now. A new head with the same change, such as one that
+ * only merged the base, keeps the review of the earlier head. A new base branch needs a new review.
+ */
+export async function codeReviewMissing(store: CodeReviewStore, reader: Pick<BaseFreshnessReader, "page">, { repository, number, pr }: Pick<Snapshot, "repository" | "number" | "pr">, signal: AbortSignal): Promise<boolean> {
+  const head = pr?.head?.sha;
+  const base = pr?.base?.ref;
+  if (!head || !base) return true;
+  const key = reviewKey({ repository, number, baseRef: base });
+  const reviewed = await store.meta(key);
+  if (!isRuntimeRecord(reviewed) || !hasRuntimeType(reviewed.head, "string")) return true;
+  if (reviewed.head === head) return false;
+  const [before, now] = await Promise.all([reviewed.head, head].map(sha => changeWithoutLineNumbers(reader, repository, base, sha, signal)));
+  if (before === undefined || before !== now) return true;
+  await store.setMeta(key, { ...reviewed, head });
+  return false;
+}
+
 /** The worker prompt block that asks the pass to run its own code review. */
-export async function codeReviewContext(options: BabysitterCodeReview, store: CodeReviewStore, pr: { repository: string; number: number; base: string; head: string }): Promise<string> {
-  const previous = await store.meta(reviewKey(pr.repository, pr.number));
+export async function codeReviewContext(options: BabysitterCodeReview, store: CodeReviewStore, pr: { repository: string; number: number; base: string; baseRef: string; head: string }): Promise<string> {
+  const previous = await store.meta(reviewKey(pr));
   const rounds = options.maxRounds ?? defaultCodeReviewRounds;
   const done = isRuntimeRecord(previous) && previous.head === pr.head && verdictOf(previous.verdict)
     ? `\nHEAD ${pr.head} already had its code review in an earlier pass, with verdict ${String(previous.verdict)}. Start a reviewer only for commits this pass adds.`
     : "";
+  const reviewer = options.review
+    ? "Call reviewCommit without arguments. Only the host runs the reviewer. Never spawn a subagent or substitute a different reviewer. If the tool fails or skips review, do not claim a verdict."
+    : `To review, start a reviewer subagent (spawn_agent in Codex, the Task tool in Claude Code) and give it only the reviewer instructions below and the range: base ${pr.base} and the commit to review. Do not summarize your changes or pick files for it. Wait for its JSON, then close the reviewer.`;
   return `\n\n<code-review>
-No review bot reviews this PR: you run its code review. Review the commit you leave: before pushRepair, review the commit you are about to push; in a pass that does not push, review HEAD ${pr.head}. To review, start a reviewer subagent (spawn_agent in Codex, the Task tool in Claude Code) and give it only the reviewer instructions below and the range: base ${pr.base} and the commit to review. Do not summarize your changes or pick files for it. Wait for its JSON, then close the reviewer.${done}
-Verify each finding before you act on it. Fix valid P0 and P1 findings in this pass, and a P2 only when the fix is small and inside this PR's scope. After you fix a P0, or a P1 whose fix changes behavior beyond a few lines, start another reviewer for the incremental range: pass since (the commit the last round reviewed) and the last round's findings. Do not start another round when only P2 findings remain or the fix was mechanical. Start at most ${rounds} reviewer rounds in this pass.
+Review the commit you leave before pushRepair. In a pass that does not push, review HEAD ${pr.head}. ${reviewer}${done}
+Verify each finding before you act on it. Fix valid P0 and P1 findings in this pass, and a P2 only when the fix is small and inside this PR's scope. After you fix a P0, or a P1 whose fix changes behavior beyond a few lines, ${options.review ? "call reviewCommit again after commitRepair." : "start another reviewer for the incremental range: pass since (the commit the last round reviewed) and the last round's findings."} Do not start another round when only P2 findings remain or the fix was mechanical. Start at most ${rounds} reviewer rounds in this pass.
 Do not post the review or its findings on GitHub. Report it in the JSON result as codeReview: {"head": "<commit the last round reviewed>", "rounds": <rounds started>, "verdict": "<last round's verdict>", "findings": {"P0": <open>, "P1": <open>, "P2": <open>}}, counting the findings still open after your fixes. Omit codeReview when no reviewer ran.
-</code-review>
+</code-review>${options.review ? "" : `
 <reviewer-instructions>
 ${options.instructions ?? codeReviewInstructions}
-</reviewer-instructions>`;
+</reviewer-instructions>`}`;
 }
 
 const count = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0;

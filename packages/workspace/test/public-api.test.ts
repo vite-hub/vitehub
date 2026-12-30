@@ -74,6 +74,11 @@ describe("workspace public API", () => {
     expect(() => defineWorkspace({ name: "api" } as never)).toThrow("Workspace names are inferred")
   })
 
+  it("reads GitHub ignore defaults without loading the Source authoring entry", async () => {
+    const config = await readBuiltSourceModule("src/sources/github-ignore.ts")
+    expect(config).not.toContain('from "@vite-hub/source"')
+  })
+
   it("exports runtime useWorkspace without the source authoring entry", async () => {
     const builtRuntimeState = await readFile(new URL("../dist/runtime/state.js", import.meta.url), "utf8")
     expect(builtRuntimeState).not.toContain("@vite-hub/source")

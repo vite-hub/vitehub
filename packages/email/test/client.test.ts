@@ -1,6 +1,7 @@
 import { runInNewContext } from "node:vm"
 import { describe, expect, expectTypeOf, it, vi } from "vitest"
 
+import { smtpCapabilities } from "../src/capabilities.ts"
 import { createEmail, email } from "../src/index.ts"
 import { emailProviderError } from "../src/provider.ts"
 import { createFixtureDriver } from "./support/drivers.ts"
@@ -283,6 +284,61 @@ describe("createEmail", () => {
     expect(error).toMatchObject({ code: "EMAIL_RATE_LIMITED", why: expect.stringContaining("custom") })
     expectTypeOf(error?.toJSON().retryable).toEqualTypeOf<boolean | undefined>()
     expect(error?.toJSON().retryable).toBe(true)
+  })
+
+  it("finishes a stored send before reusing its idempotency key", async () => {
+    const active = new Set<string>()
+    const sends: string[] = []
+    const client = createEmail({
+      driver: {
+        name: "keyed",
+        capabilities: smtpCapabilities,
+        async send(item) {
+          sends.push(item.subject)
+          return [undefined, { at: new Date(), driver: "keyed", id: item.subject }]
+        },
+      },
+      idempotency: async (key, run) => {
+        if (active.has(key)) throw new Error("Key already in progress")
+        active.add(key)
+        const result = await run()
+        active.delete(key)
+        return [undefined, result]
+      },
+    })
+    const result = await client.sendBatch(["first", "second"].map(subject => ({ from: "hello@example.com", to: "ada@example.com", text: "Hello", subject, idempotencyKey: "same" })))
+    expect(result.errors).toEqual([])
+    expect(sends).toEqual(["first", "second"])
+  })
+
+  it("runs single-send batch fallbacks with bounded concurrency and preserves result indices", async () => {
+    let inFlight = 0
+    let maxInFlight = 0
+    const driver: EmailDriver = {
+      name: "concurrent-single",
+      async send(item) {
+        inFlight += 1
+        maxInFlight = Math.max(maxInFlight, inFlight)
+        await new Promise(resolve => setTimeout(resolve, 15))
+        inFlight -= 1
+        if (item.subject === "fail-3") return [emailProviderError("concurrent-single", "PROVIDER", "rejected"), undefined]
+        return [undefined, { at: new Date(), driver: "concurrent-single", id: item.subject }]
+      },
+    }
+    const client = createEmail({ driver })
+    const batch = Array.from({ length: 16 }, (_, index) => ({
+      ...message,
+      subject: index === 3 ? "fail-3" : `msg-${index}`,
+    }))
+
+    const result = await client.sendBatch(batch)
+
+    expect(maxInFlight).toBeGreaterThan(1)
+    expect(maxInFlight).toBeLessThanOrEqual(8)
+    expect(result.created.map(item => [item.index, item.id])).toEqual(
+      batch.flatMap((item, index) => index === 3 ? [] : [[index, item.subject]]),
+    )
+    expect(result.errors).toMatchObject([{ index: 3, error: { code: "EMAIL_PROVIDER_FAILED" } }])
   })
 })
 

@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
 
+import { createContainerRuntime } from "../src/internal/container.ts";
 import { resolveSandbox } from "../src/internal/resolve.ts";
 import type { ContainerSandboxOptions } from "../src/drivers/container.ts";
 import { writeExecutable } from "./support/fs.ts";
@@ -210,10 +211,68 @@ describe("container Sandbox runtime", () => {
     }
     const calls = (await fake.calls()).map(call => call.argv);
     expect(calls.filter(argv => argv[0] === "ps")).toHaveLength(1);
+    expect(calls.filter(argv => argv[0] === "version")).toHaveLength(2);
+    expect(calls.filter(argv => argv[0] === "info")).toHaveLength(2);
     expect(calls).toContainEqual(["rm", "-f", "vitehub-sandbox-a", "vitehub-sandbox-a-broker"]);
     expect(calls).toContainEqual(["network", "rm", "vitehub-sandbox-a-net"]);
     const run = calls.find(argv => argv[0] === "run" && argv.includes("node:24"))!;
     expect(run).toEqual(expect.arrayContaining(["--label", `dev.vitehub.sandbox.owner=${host}:${process.pid}:${Math.round(performance.timeOrigin)}`]));
+  });
+
+  it("rejects a switch to Docker Desktop between isolated sessions", async () => {
+    const root = await tempRoot("vitehub-container-context-");
+    const selectDaemon = (os: string) => writeExecutable(root, "docker", `case "$1" in
+  version) echo 29.1.3 ;;
+  info) echo '{"KernelVersion":"6.8","OSType":"linux","OperatingSystem":"${os}","SecurityOptions":[]}' ;;
+esac`);
+    const docker = await selectDaemon("Ubuntu");
+    const sandbox = await resolveSandbox({ runtime: { docker, image: "node:24", kind: "container", networkPolicy: "deny-all" } }, {});
+    const first = await sandbox.open();
+    await first.close();
+    await selectDaemon("Docker Desktop");
+    await expect(sandbox.open()).rejects.toThrow(/requires rootful Docker Engine on native Linux/);
+  });
+
+  it("probes Docker on each explicit readiness check", async () => {
+    const fake = await fakeDocker();
+    const runtime = createContainerRuntime({ docker: fake.docker, image: "node:24", networkPolicy: "allow-all" });
+    await runtime.check();
+    await runtime.check();
+    expect((await fake.calls()).filter(call => call.argv[0] === "version")).toHaveLength(2);
+  });
+
+  it("evicts the cached daemon check after a daemon error", async () => {
+    const root = await tempRoot("vitehub-container-evict-");
+    const log = join(root, "calls.jsonl");
+    const state = join(root, "fail-next");
+    const docker = await writeExecutable(root, "docker", `#!/usr/bin/env node
+const { appendFileSync, existsSync, unlinkSync, writeSync } = require("node:fs")
+const argv = process.argv.slice(2)
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(argv) + "\\n")
+if (argv[0] === "version") { writeSync(1, "29.1.3"); process.exit(0) }
+if (argv[0] === "network" && argv[1] === "create" && existsSync(${JSON.stringify(state)})) {
+  unlinkSync(${JSON.stringify(state)})
+  writeSync(2, "daemon restarted")
+  process.exit(1)
+}
+process.exit(0)
+`);
+    const sandbox = await resolveSandbox({ runtime: { docker, networkPolicy: "allow-all", image: "node:24", kind: "container" } }, {});
+    const first = await sandbox.open();
+    await first.close();
+    const second = await sandbox.open();
+    await second.close();
+
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(state, "1");
+    await expect(sandbox.open()).rejects.toThrow(/daemon restarted/);
+
+    const third = await sandbox.open();
+    await third.close();
+
+    const calls = (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line) as string[]);
+    expect(calls.filter(argv => argv[0] === "version")).toHaveLength(2);
+    expect(calls.filter(argv => argv[0] === "info")).toHaveLength(0);
   });
 
   it("keeps credential values off the Docker command line and out of the Sandbox", async () => {

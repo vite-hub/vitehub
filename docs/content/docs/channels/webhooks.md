@@ -58,6 +58,8 @@ A task `agent` is a definition, or a resolver that returns a definition or its d
 
 - Use a lazy import, as above, when the target Agent lists this Channel.
 - ViteHub resolves the Agent before it binds the task callbacks, and stores the resolved Agent name with queued deliveries.
+- The name is the `name` of the Agent. An Agent file without `name` uses its discovered name, such as `triage` for `server/agents/triage.ts`.
+- A task whose Agent has no name fails with `AGENT_TASK_AGENT_NAME_MISSING` when a delivery selects it. The other tasks and routes keep working.
 - Do not import the owning Agent statically in the Channel or its helpers. ViteHub reports import cycles through local modules at build time.
 
 ## Keep webhook State when a Channel moves

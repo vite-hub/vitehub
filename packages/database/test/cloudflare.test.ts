@@ -9,8 +9,15 @@ import { resolveDevRemoteConfig } from "../src/internal/cloudflare-config.ts"
 import { tempDir, writeProjectFile } from "./support/temp.ts"
 
 const createTempProject = () => tempDir("vitehub-db-cloudflare-")
+const provisionedD1 = (d1: Record<string, string>) => ({ provisionState: { cloudflare: { d1 } } })
+const d1Entry = (binding: string, id: string, name: string, extra?: Record<string, string>) => ({
+  binding,
+  database_id: id,
+  database_name: name,
+  ...extra,
+})
 
-async function writeDefinition(rootDir: string, name: string, cloudflare: string) {
+async function writeDefinition(rootDir: string, name: string, cloudflare: Record<string, string>) {
   const table = `${name.replace(/[^a-z0-9_]/gi, "_")}Items`
   await writeProjectFile(join(rootDir, "server", "databases", name, "index.ts"), [
     "import { defineDatabase } from '@vite-hub/database'",
@@ -18,12 +25,18 @@ async function writeDefinition(rootDir: string, name: string, cloudflare: string
     `const ${table} = sqliteTable('${name}_items', { title: text('title') })`,
     "export default defineDatabase({",
     `  name: ${JSON.stringify(name)},`,
-    "  cloudflare: {",
-    cloudflare,
-    "  },",
+    `  cloudflare: ${JSON.stringify(cloudflare)},`,
     `  schema: { ${table} },`,
     "})",
   ])
+}
+
+async function createProjectWithDefinitions(definitions: Record<string, Record<string, string>>) {
+  const rootDir = await createTempProject()
+  for (const [name, cloudflare] of Object.entries(definitions)) {
+    await writeDefinition(rootDir, name, cloudflare)
+  }
+  return rootDir
 }
 
 afterEach(() => {
@@ -32,103 +45,58 @@ afterEach(() => {
 
 describe("Cloudflare D1 binding projections", () => {
   it("resolves plain D1 binding projections without a ViteHub database definition", () => {
-    expect(resolveCloudflareD1Binding({
-      database: "content",
-      databaseName: "content-db",
-      databaseId: "content-id",
-    })).toEqual({
+    expect(resolveCloudflareD1Binding({ database: "content", databaseName: "content-db", databaseId: "content-id" })).toEqual({
       bindingName: "DB_CONTENT",
-      d1Database: {
-        binding: "DB_CONTENT",
-        database_id: "content-id",
-        database_name: "content-db",
-      },
+      d1Database: d1Entry("DB_CONTENT", "content-id", "content-db"),
     })
 
-    expect(resolveCloudflareD1Binding({
-      database: "content",
-      binding: "DB",
-      databaseName: "content-db",
-    })).toEqual({
+    expect(resolveCloudflareD1Binding({ database: "content", binding: "DB", databaseName: "content-db" })).toEqual({
       bindingName: "DB",
       missingDatabaseId: true,
-      d1Database: {
-        binding: "DB",
-        database_name: "content-db",
-      },
+      d1Database: { binding: "DB", database_name: "content-db" },
     })
   })
 
   it("treats whitespace D1 ids and names as missing", () => {
-    expect(resolveCloudflareD1Binding({
-      database: "blank-id",
-      databaseId: "   ",
-      databaseName: "blank-id-db",
-    })).toEqual({
+    expect(resolveCloudflareD1Binding({ database: "blank-id", databaseId: "   ", databaseName: "blank-id-db" })).toEqual({
       bindingName: "DB_BLANK_ID",
       missingDatabaseId: true,
       d1Database: { binding: "DB_BLANK_ID", database_name: "blank-id-db" },
     })
 
-    expect(resolveCloudflareD1Binding({
-      database: "blank-name",
-      databaseId: "blank-name-id",
-      databaseName: "   ",
-    })).toEqual({
+    expect(resolveCloudflareD1Binding({ database: "blank-name", databaseId: "blank-name-id", databaseName: "   " })).toEqual({
       bindingName: "DB_BLANK_NAME",
       unresolved: { binding: "DB_BLANK_NAME", database: "blank-name" },
     })
   })
 
   it("resolves Wrangler D1 bindings from explicit IDs and Provision State fallback IDs", async () => {
-    const rootDir = await createTempProject()
-    await writeDefinition(rootDir, "primary", [
-      "    binding: 'DB_PRIMARY',",
-      "    databaseName: 'primary-db',",
-      "    databaseId: 'primary-id',",
-      "    previewDatabaseId: 'primary-preview-id',",
-      "    migrationsTable: 'custom_migrations',",
-    ].join("\n"))
-    await writeDefinition(rootDir, "analytics", [
-      "    binding: 'DB_ANALYTICS',",
-      "    databaseName: 'analytics-db',",
-    ].join("\n"))
-
-    const config = resolveDBViteConfig(undefined, rootDir)!
-    const projection = resolveCloudflareD1Bindings(config, {
-      provisionState: { cloudflare: { d1: { analytics: "analytics-id" } } },
+    const rootDir = await createProjectWithDefinitions({
+      primary: {
+        binding: "DB_PRIMARY",
+        databaseName: "primary-db",
+        databaseId: "primary-id",
+        previewDatabaseId: "primary-preview-id",
+        migrationsTable: "custom_migrations",
+      },
+      analytics: { binding: "DB_ANALYTICS", databaseName: "analytics-db" },
     })
 
+    const projection = resolveCloudflareD1Bindings(resolveDBViteConfig(undefined, rootDir)!, provisionedD1({ analytics: "analytics-id" }))
     expect(projection.unresolved).toEqual([])
     expect(projection.d1Databases).toEqual([
-      {
-        binding: "DB_ANALYTICS",
-        database_id: "analytics-id",
-        database_name: "analytics-db",
-        migrations_dir: "server/databases/analytics/migrations",
-      },
-      {
-        binding: "DB_PRIMARY",
-        database_id: "primary-id",
-        database_name: "primary-db",
+      d1Entry("DB_ANALYTICS", "analytics-id", "analytics-db", { migrations_dir: "server/databases/analytics/migrations" }),
+      d1Entry("DB_PRIMARY", "primary-id", "primary-db", {
         migrations_dir: "server/databases/primary/migrations",
         migrations_table: "custom_migrations",
         preview_database_id: "primary-preview-id",
-      },
+      }),
     ])
   })
 
   it("does not replace an explicitly blank ID with a provisioned ID", async () => {
-    const rootDir = await createTempProject()
-    await writeDefinition(rootDir, "blank", [
-      "    databaseId: '   ',",
-      "    databaseName: 'blank-db',",
-    ].join("\n"))
-
-    const config = resolveDBViteConfig(undefined, rootDir)!
-    const projection = resolveCloudflareD1Bindings(config, {
-      provisionState: { cloudflare: { d1: { blank: "provisioned-id" } } },
-    })
+    const rootDir = await createProjectWithDefinitions({ blank: { databaseId: "   ", databaseName: "blank-db" } })
+    const projection = resolveCloudflareD1Bindings(resolveDBViteConfig(undefined, rootDir)!, provisionedD1({ blank: "provisioned-id" }))
 
     expect(projection.d1Databases).toEqual([{ binding: "DB_BLANK", database_name: "blank-db", migrations_dir: "server/databases/blank/migrations" }])
     expect(projection.unresolved).toEqual([])
@@ -145,7 +113,7 @@ describe("Cloudflare D1 binding projections", () => {
     const input = field === "databaseId"
       ? { databaseId: value, databaseName: "resource-db" }
       : { databaseId: "resource-id", databaseName: value }
-    const result = resolveCloudflareD1Binding(input, { provisionState: { cloudflare: { d1: { default: "provisioned-id" } } } })
+    const result = resolveCloudflareD1Binding(input, provisionedD1({ default: "provisioned-id" }))
 
     expect(result.d1Database).toEqual(field === "databaseId" ? { binding: "DB", database_name: "resource-db" } : undefined)
     expect(result.unresolved).toEqual(field === "databaseId" ? undefined : { binding: "DB", database: "default" })
@@ -163,73 +131,59 @@ describe("Cloudflare D1 binding projections", () => {
     const result = resolveCloudflareD1Binding({
       databaseId: createRuntimeEnvConfigValue(["VITEHUB_TEST_REQUIRED_D1_IDENTITY"]),
       databaseName: "resource-db",
-    }, { provisionState: { cloudflare: { d1: { default: "provisioned-id" } } } })
+    }, provisionedD1({ default: "provisioned-id" }))
 
     expect(result.d1Database).toMatchObject({ database_id: "provisioned-id", database_name: "resource-db" })
   })
 
   it("leaves out a whitespace-only provisioned D1 id", () => {
-    const result = resolveCloudflareD1Binding({ databaseName: "resource-db" }, {
-      provisionState: { cloudflare: { d1: { default: " \t\n" } } },
-    })
-
+    const result = resolveCloudflareD1Binding({ databaseName: "resource-db" }, provisionedD1({ default: " \t\n" }))
     expect(result).toEqual({ bindingName: "DB", missingDatabaseId: true, d1Database: { binding: "DB", database_name: "resource-db" } })
   })
 
   it("writes a named D1 binding without an id, and reports a binding without a name", async () => {
-    const rootDir = await createTempProject()
-    await writeDefinition(rootDir, "draft", [
-      "    binding: 'DB_DRAFT',",
-      "    databaseName: 'draft-db',",
-    ].join("\n"))
-    await writeDefinition(rootDir, "unnamed", [
-      "    binding: 'DB_UNNAMED',",
-      "    databaseId: 'unnamed-id',",
-    ].join("\n"))
+    const rootDir = await createProjectWithDefinitions({
+      draft: { binding: "DB_DRAFT", databaseName: "draft-db" },
+      unnamed: { binding: "DB_UNNAMED", databaseId: "unnamed-id" },
+    })
 
-    const config = resolveDBViteConfig(undefined, rootDir)!
-    const projection = resolveCloudflareD1Bindings(config)
-
+    const projection = resolveCloudflareD1Bindings(resolveDBViteConfig(undefined, rootDir)!)
     expect(projection.d1Databases).toEqual([
       { binding: "DB_DRAFT", database_name: "draft-db", migrations_dir: "server/databases/draft/migrations" },
     ])
     expect(projection.unresolved).toEqual([
-      {
-        binding: "DB_UNNAMED",
-        database: "unnamed",
-        migrationsDir: "server/databases/unnamed/migrations",
-      },
+      { binding: "DB_UNNAMED", database: "unnamed", migrationsDir: "server/databases/unnamed/migrations" },
     ])
   })
 
   it("assigns per-name bindings to owned resources instead of the host binding", async () => {
-    const rootDir = await createTempProject()
-    for (const name of ["alpha", "beta"]) {
-      await writeDefinition(rootDir, name, `databaseId: '${name}-id', databaseName: '${name}-db',`)
-    }
+    const rootDir = await createProjectWithDefinitions({
+      alpha: { databaseId: "alpha-id", databaseName: "alpha-db" },
+      beta: { databaseId: "beta-id", databaseName: "beta-db" },
+    })
     const config = resolveDBViteConfig({ driver: "cloudflare", binding: "HOST_DB", databaseId: "host-id", databaseName: "host-db" }, rootDir)!
 
     expect(resolveCloudflareD1Bindings(config).d1Databases).toMatchObject([
-      { binding: "DB_ALPHA", database_id: "alpha-id", database_name: "alpha-db" },
-      { binding: "DB_BETA", database_id: "beta-id", database_name: "beta-db" },
+      d1Entry("DB_ALPHA", "alpha-id", "alpha-db"),
+      d1Entry("DB_BETA", "beta-id", "beta-db"),
     ])
   })
 
   it.each(["explicit", "explicit-equal", "normalized"] as const)("rejects duplicate generated native bindings from %s names", async (form) => {
-    const rootDir = await createTempProject()
     const names = form === "normalized" ? ["alpha-beta", "alpha.beta"] : ["alpha", "beta"]
-    for (const name of names) {
+    const definitions = Object.fromEntries(names.map((name) => {
       const resource = form === "explicit-equal" ? "shared" : name
-      await writeDefinition(rootDir, name, `${form === "normalized" ? "" : "binding: 'HOST_DB',"} databaseId: '${resource}-id', databaseName: '${resource}-db',`)
-    }
+      return [name, { ...(form === "normalized" ? {} : { binding: "HOST_DB" }), databaseId: `${resource}-id`, databaseName: `${resource}-db` }]
+    }))
+    const rootDir = await createProjectWithDefinitions(definitions)
     expect(() => resolveDBViteConfig(undefined, rootDir)).toThrowError(expect.objectContaining({ code: "DATABASE_BINDING_CONFLICT" }))
   })
 
   it("rejects bindings that collide after configuration resolution", async () => {
-    const rootDir = await createTempProject()
-    for (const name of ["alpha", "beta"]) {
-      await writeDefinition(rootDir, name, `databaseId: '${name}-id', databaseName: '${name}-db',`)
-    }
+    const rootDir = await createProjectWithDefinitions({
+      alpha: { databaseId: "alpha-id", databaseName: "alpha-db" },
+      beta: { databaseId: "beta-id", databaseName: "beta-db" },
+    })
     const config = resolveDBViteConfig(undefined, rootDir)!
     config.databases.beta!.cloudflare!.binding = config.databases.alpha!.cloudflare!.binding
 
@@ -238,78 +192,48 @@ describe("Cloudflare D1 binding projections", () => {
 
   it("replaces generated D1 bindings by binding name when merging with host config", () => {
     expect(mergeCloudflareD1Bindings([
-      {
-        binding: "BEFORE",
-        database_id: "before-id",
-        database_name: "before-db",
-      },
-      {
-        binding: "DB",
-        database_id: "old-id",
-        database_name: "old-db",
-        preview_database_id: "old-preview-id",
-      },
-      {
-        binding: "DB",
-        database_id: "duplicate-id",
-        database_name: "duplicate-db",
-      },
-      {
-        binding: "OTHER",
-        database_id: "other-id",
-        database_name: "other-db",
-      },
+      d1Entry("BEFORE", "before-id", "before-db"),
+      d1Entry("DB", "old-id", "old-db", { preview_database_id: "old-preview-id" }),
+      d1Entry("DB", "duplicate-id", "duplicate-db"),
+      d1Entry("OTHER", "other-id", "other-db"),
     ], [
-      {
-        binding: "DB",
-        database_id: "new-id",
-        database_name: "new-db",
-      },
+      d1Entry("DB", "new-id", "new-db"),
     ])).toEqual([
-      {
-        binding: "BEFORE",
-        database_id: "before-id",
-        database_name: "before-db",
-      },
-      {
-        binding: "DB",
-        database_id: "new-id",
-        database_name: "new-db",
-      },
-      {
-        binding: "OTHER",
-        database_id: "other-id",
-        database_name: "other-db",
-      },
+      d1Entry("BEFORE", "before-id", "before-db"),
+      d1Entry("DB", "new-id", "new-db"),
+      d1Entry("OTHER", "other-id", "other-db"),
     ])
   })
 })
 
 describe("resolveDevRemoteConfig", () => {
   const base = { connection: { url: "file:.vitehub/data/database/sqlite.db" }, name: "default" }
+  const remoteConfig = (cloudflare: { binding?: string, databaseId: string, http?: true | { authToken: string, url: string } }) => ({
+    ...base,
+    cloudflare,
+  })
 
   it("keeps local SQLite when nothing asks for the remote database", () => {
-    const config = { ...base, cloudflare: { binding: "DB", databaseId: "database-id" } }
+    const config = remoteConfig({ binding: "DB", databaseId: "database-id" })
     expect(resolveDevRemoteConfig(config, undefined)).toBe(config)
     expect(resolveDevRemoteConfig(config, false)).toBe(config)
   })
 
   it("turns remote: true into D1 over HTTP with the Cloudflare API credentials", () => {
-    expect(resolveDevRemoteConfig({ ...base, cloudflare: { binding: "DB", databaseId: "database-id" } }, true)).toEqual({
-      ...base,
-      cloudflare: { binding: "DB", databaseId: "database-id", http: true },
+    expect(resolveDevRemoteConfig(remoteConfig({ binding: "DB", databaseId: "database-id" }), true)).toEqual({
+      ...remoteConfig({ binding: "DB", databaseId: "database-id", http: true }),
       remote: true,
     })
   })
 
   it("keeps a D1 proxy and treats cloudflare.http as remote", () => {
     const http = { authToken: "token", url: "https://d1.example.com/raw" }
-    expect(resolveDevRemoteConfig({ ...base, cloudflare: { databaseId: "database-id", http } }, undefined)).toMatchObject({ cloudflare: { http }, remote: true })
-    expect(resolveDevRemoteConfig({ ...base, cloudflare: { databaseId: "database-id", http } }, true)).toMatchObject({ cloudflare: { http }, remote: true })
+    expect(resolveDevRemoteConfig(remoteConfig({ databaseId: "database-id", http }), undefined)).toMatchObject({ cloudflare: { http }, remote: true })
+    expect(resolveDevRemoteConfig(remoteConfig({ databaseId: "database-id", http }), true)).toMatchObject({ cloudflare: { http }, remote: true })
   })
 
   it("rejects remote: false when the integration sets cloudflare.http", () => {
-    expect(() => resolveDevRemoteConfig({ ...base, cloudflare: { databaseId: "database-id", http: true } }, false))
+    expect(() => resolveDevRemoteConfig(remoteConfig({ databaseId: "database-id", http: true }), false))
       .toThrow(expect.objectContaining({ code: "DATABASE_REMOTE_CONFLICT" }))
   })
 })

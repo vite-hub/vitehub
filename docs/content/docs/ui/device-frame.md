@@ -13,6 +13,13 @@ icon: i-lucide-smartphone
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="device-frame"}
+::
+
+### Vue package
+
 Install `@vite-hub/ui` as described in [Installation](/docs/ui/installation). `vite-hub/nuxt` auto-imports the parts. In Vue with Vite, import them from `vite-hub/ui`:
 
 ```ts
@@ -99,7 +106,7 @@ Renders a `div` with `data-slot="device-frame"`, and `data-on` while device mode
 
 | Slot | Description |
 | --- | --- |
-| `default` | The page. |
+| `default` | The page. Receives `{ width, height, scale }`: its size in CSS pixels and the scale that fits it. |
 | `toolbar` | The bar while device mode is on. The default is `DeviceFrameToolbar`. Leave it empty to hide the bar. |
 
 ### DeviceFrameToolbar

@@ -20,7 +20,7 @@ You need Node.js 24.15 or newer and pnpm.
 
 In a new folder, create `package.json` with `"type": "module"` and scripts as in [Installation](/docs/getting-started/installation#set-up-the-app-by-hand).
 
-Install ViteHub, Nitro, Vite, and TypeScript. `nitro` is a peer of `vite-hub`, so ViteHub runs on your app's Nitro. It supports `3.0.261102-rc`, `^3.0.261103-rc`, and `^3.0.261211-rc`.
+Install ViteHub, Nitro, Vite, and TypeScript. `nitro` is a peer of `vite-hub`, so ViteHub runs on your app's Nitro. It supports `3.0.261102-rc`, `^3.0.261103-rc`, `^3.0.261211-rc`, and `^3.0.261221-rc`.
 
 ```bash pm [Terminal]
 pnpm add vite-hub nitro@3.0.261103-rc

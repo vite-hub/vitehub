@@ -2,7 +2,7 @@ import { createDatabaseEnvStore } from "@vite-hub/env/database"
 import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/d1"
 import { SQLiteDialect } from "drizzle-orm/sqlite-core"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createDatabaseConnectionStore } from "../src/store.ts"
 import { createTestRuntime, mailConnection } from "./helpers.ts"
@@ -29,6 +29,7 @@ describe("Connections store on D1", () => {
     const first = await store.secrets.replace({ key, value: "first-token", expectedRevision: null })
     expect(await store.secrets.read(key)).toMatchObject({ value: "first-token", revision: first.revision })
     const leases = await Promise.all(["one", "two"].map(owner => store.refreshLeases.claim({ name: "gmail", owner, revision: first.revision, now: 1000, expiresAt: 31000 })))
+    onTestFinished(() => store.refreshLeases.release("gmail", leases[0] === "acquired" ? "one" : "two"))
     expect(leases.filter(result => result === "acquired")).toHaveLength(1)
     expect(leases.filter(result => result === "busy")).toHaveLength(1)
     const replacements = await Promise.allSettled(["second-token", "third-token"].map(value => store.secrets.replace({ key, value, expectedRevision: first.revision })))
@@ -45,8 +46,19 @@ describe("Connections store on D1", () => {
     expect(await store.refreshLeases.claim({ name: "gmail", owner: "other", revision: current!.revision, now: 32000, expiresAt: 62000 })).toBe("expired")
   })
 
+  it("takes over an expired repeatable refresh and refuses its late token", async () => {
+    const key = "connection/google"
+    const { revision } = await store.secrets.replace({ key, value: "token", expectedRevision: null })
+    const claim = (owner: string, now: number) => store.refreshLeases.claim({ name: "google", owner, revision, now, expiresAt: now + 30 })
+    expect(await claim("repeatable:stopped", 0)).toBe("acquired")
+    expect(await claim("early", 20)).toBe("busy")
+    expect(await Promise.all([claim("next-0", 40), claim("next-1", 40)])).not.toContain("expired")
+    await expect(store.secrets.replace({ key, value: "late-token", expectedRevision: revision })).rejects.toMatchObject({ code: "ENV_BRIDGE_CONFLICT" })
+    expect(await store.secrets.read(key)).toMatchObject({ value: "token" })
+  })
+
   it("consumes each pending authorization once through mutation RETURNING", async () => {
-    const authorization = { actor: "user:admin", expiresAt: 10000, name: "gmail", redirectUri: "https://app.example/callback", state: "state-1", verifier: "verifier-1" }
+    const authorization = { actor: "user:admin", expiresAt: 10000, name: "mail", redirectUri: "https://app.example/callback", state: "state-1", verifier: "verifier-1" }
     await store.authorizations.put(authorization)
     const consumes = await Promise.all([store.authorizations.take(authorization.state), store.authorizations.take(authorization.state)])
     expect(consumes.filter(Boolean)).toEqual([authorization])
@@ -87,6 +99,8 @@ describe("Connections store on D1", () => {
   it("finds the events to prune through the Connections indexes on D1", async () => {
     const d1 = await worker.getD1Database("DB")
     const { prunes, recording } = recordSqlitePrunes(drizzle(d1))
+    const random = vi.spyOn(Math, "random").mockReturnValue(0)
+    onTestFinished(() => random.mockRestore())
     await createDatabaseConnectionStore({ db: recording, encryptionKeys }).access.append(gmailEvent("planned"))
     expect(prunes).toHaveLength(1)
     const plan = await d1.prepare(`EXPLAIN QUERY PLAN ${prunes[0]!.sql}`).bind(...prunes[0]!.params).all<{ detail: string }>()
@@ -96,6 +110,30 @@ describe("Connections store on D1", () => {
     expect(details.filter(detail => /^SCAN vitehub_env_activity\b/.test(detail))).toEqual([])
   })
 
+  it("reads no kept activity on an event that skips the maxRecords cutoff", async () => {
+    const d1 = await worker.getD1Database("DB")
+    const db = drizzle(d1)
+    await createDatabaseConnectionStore({ db, encryptionKeys }).access.append(gmailEvent("creates-tables"))
+    await d1.prepare(`WITH RECURSIVE seed(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM seed WHERE i < 10000)
+      INSERT INTO vitehub_env_activity (namespace, key, id, payload) SELECT 'connections', 'connection/gmail', 'seed-' || i, json_object('timestamp', ?) FROM seed`).bind(new Date().toISOString()).run()
+    const rowsRead: number[] = []
+    const recording: EnvDatabase = {
+      all: query => db.all(query),
+      async run(query) {
+        const result: unknown = await db.run(query)
+        if (new SQLiteDialect().sqlToQuery(query).sql.startsWith("DELETE FROM vitehub_env_activity")) rowsRead.push(metaCount(result, "rows_read"))
+        return result
+      },
+    }
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5)
+    onTestFinished(() => random.mockRestore())
+    await createDatabaseConnectionStore({ db: recording, encryptionKeys }).access.append(gmailEvent("skips-cutoff"))
+    expect(rowsRead).toHaveLength(1)
+    expect(rowsRead[0]).toBeGreaterThanOrEqual(0)
+    expect(rowsRead[0]).toBeLessThan(10)
+    await db.run(sql`DELETE FROM vitehub_env_activity`)
+  })
+
   it("adds no index writes to the activity of other namespaces", async () => {
     const db = drizzle(await worker.getD1Database("DB"))
     const rowsWritten: number[] = []
@@ -103,7 +141,7 @@ describe("Connections store on D1", () => {
       all: query => db.all(query),
       async run(query) {
         const result: unknown = await db.run(query)
-        if (new SQLiteDialect().sqlToQuery(query).sql.startsWith("INSERT INTO vitehub_env_activity")) rowsWritten.push(writtenRows(result))
+        if (new SQLiteDialect().sqlToQuery(query).sql.startsWith("INSERT INTO vitehub_env_activity")) rowsWritten.push(metaCount(result, "rows_written"))
         return result
       },
     }
@@ -119,8 +157,10 @@ describe("Connections store on D1", () => {
   })
 })
 
-function writtenRows(result: unknown): number {
+function metaCount(result: unknown, name: "rows_read" | "rows_written"): number {
   if (typeof result !== "object" || result === null || !("meta" in result)) return -1
   const meta: unknown = result.meta
-  return typeof meta === "object" && meta !== null && "rows_written" in meta && typeof meta.rows_written === "number" ? meta.rows_written : -1
+  if (typeof meta !== "object" || meta === null || !(name in meta)) return -1
+  const value: unknown = Reflect.get(meta, name)
+  return typeof value === "number" ? value : -1
 }

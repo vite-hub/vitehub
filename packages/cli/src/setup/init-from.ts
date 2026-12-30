@@ -3,6 +3,7 @@ import { existsSync } from "node:fs"
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 
+import { isLoopbackHostname } from "@vite-hub/internal/loopback"
 import { decodePlaygroundDiff, isProjectPath, readPlaygroundHash, readZipFiles, workspacePageSlug } from "@vite-hub/internal/playground"
 import { basename, dirname, extname, join, resolve, sep } from "pathe"
 import * as v from "valibot"
@@ -74,7 +75,7 @@ function parsePageUrl(from: string): URL {
   catch {
     throw failed(from, "It is not a valid URL.")
   }
-  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1"
+  const local = isLoopbackHostname(url.hostname)
   if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) throw failed(from, `The scheme ${url.protocol} is not allowed. Use https:, or http: on localhost.`)
   return url
 }

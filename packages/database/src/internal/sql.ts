@@ -82,7 +82,31 @@ export async function openSqlConnection(database: ResolvedDrizzleDatabaseConfig,
 }
 
 function toObjectRows(columns: readonly string[], rows: ArrayLike<unknown>[]): Array<Record<string, unknown>> {
-  return rows.map(row => Object.fromEntries(columns.map((column, index) => [column, row[index]])))
+  const colCount = columns.length
+  let hasProto = false
+  for (let i = 0; i < colCount; i++) {
+    if (columns[i] === "__proto__") {
+      hasProto = true
+      break
+    }
+  }
+  const result: Array<Record<string, unknown>> = []
+  for (let r = 0; r < rows.length; r++) {
+    const values = rows[r]!
+    const row: Record<string, unknown> = {}
+    if (hasProto) {
+      for (let i = 0; i < colCount; i++) {
+        const name = columns[i]!
+        if (name === "__proto__") Object.defineProperty(row, "__proto__", { configurable: true, enumerable: true, value: values[i], writable: true })
+        else row[name] = values[i]
+      }
+    }
+    else {
+      for (let i = 0; i < colCount; i++) row[columns[i]!] = values[i]
+    }
+    result.push(row)
+  }
+  return result
 }
 
 async function openLibsql(config: { authToken?: string, url: string }, target: string): Promise<SqlConnection> {

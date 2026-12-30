@@ -10,8 +10,8 @@ import { toTraceContext } from "./context.ts"
 import type { InvocationRunContext } from "./context.ts"
 import { agentToolStreamDefaults, toAgentStreamEvent, isAsyncIterable, hasTraceableStreamResult, streamAgentOutputToEvents } from "../agent-output.ts"
 import { createAgentStreamEventTracer } from "../trace.ts"
-import { cloneWithPropertyDescriptors } from "../internal/stream-result.ts"
-import { normalizeUiMessageStream, isUIMessageStreamResult } from "../stream-output.ts"
+import { cloneWithPropertyDescriptors, isUIMessageStreamResult } from "../internal/stream-result.ts"
+import { normalizeUiMessageStream } from "../stream-output.ts"
 
 export function maybeTraceAgentStream<
   TRuntimeConfig extends AgentRuntimeConfig,

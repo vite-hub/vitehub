@@ -1006,6 +1006,9 @@ describe("schedule provider output", () => {
     await generate(rootDir)
     const configFile = join(cloudflareRoot, "wrangler.json")
     const config = await readJson<{ triggers: { crons: string[] } }>(configFile)
+    await writeFile(configFile, "null", "utf8")
+    await expect(generate(rootDir, { definitions: [] })).rejects.toThrow("Expected a JSON object")
+    expect(existsSync(join(cloudflareRoot, "index.js"))).toBe(true)
     await writeFile(configFile, JSON.stringify({
       ...config,
       custom: "keep",

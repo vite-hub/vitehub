@@ -3,7 +3,6 @@ import type { ChatSpec } from "../types";
 const spec: ChatSpec = {
   "key": "gateways",
   "type": "chat",
-  "label": "Node · OpenRouter",
   "summary": "The first request fails with GATEWAYS_R0002 because OPENROUTER_API_KEY is not set. After the key is set, the same route asks Gemini through OpenRouter and returns the text.",
   "files": [
     {
@@ -78,8 +77,6 @@ const spec: ChatSpec = {
       "hot": "reply"
     }
   ],
-  "hosts": [],
-  "off": []
 };
 
 export default spec;

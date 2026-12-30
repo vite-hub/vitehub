@@ -67,6 +67,8 @@ describe("checkWorkflowSource", () => {
 describe("checkWorkflowSource step use", () => {
   it.each([
     ["passes step to a function", workflowWith("    return await notify(step)", "declare function notify(step: unknown): Promise<void>")],
+    ["passes step to a function in an enum initializer", workflowWith("    enum Status { Ready = Number(Boolean(step)) }")],
+    ["saves step in a constructor parameter property", workflowWith("    class Holder { constructor(public saved = step) {} }")],
     ["saves step in a variable", workflowWith("    const s = step\n    return await s.do(\"charge\", async () => 1)")],
     ["reads a method without a call", workflowWith("    const run = step.do\n    return await run(\"charge\", async () => 1)")],
     ["calls a method by a computed key", workflowWith("    return await step[\"do\"](\"charge\", async () => 1)")],
@@ -77,6 +79,16 @@ describe("checkWorkflowSource step use", () => {
   it("accepts step method calls and a property that is named step", () => {
     const source = workflowWith("    await step.sleep(\"pause\", \"1m\")\n    const row = { step: 1 }\n    return await step.do(\"charge\", async () => row.step)")
     expect(checkWorkflowSource(source, file).steps).toHaveLength(1)
+  })
+
+  it("accepts a type with a field that is named step", () => {
+    const source = workflowWith("    let failure: { step: string, detail: string } | undefined\n    return await step.do(\"charge\", async () => 1)")
+    expect(checkWorkflowSource(source, file).steps).toHaveLength(1)
+  })
+
+  it.each(["step as unknown", "step!", "step satisfies object"])("rejects `%s` saved in a variable", (expression) => {
+    const source = workflowWith(`    const saved = ${expression}\n    return saved`)
+    expect(() => checkWorkflowSource(source, file)).toThrow(expect.objectContaining({ code: "WORKFLOW_VERCEL_RUN_UNSUPPORTED" }))
   })
 })
 

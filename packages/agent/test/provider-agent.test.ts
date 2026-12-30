@@ -1,3 +1,4 @@
+import { setPluginHooks } from "../src/internal/plugin-hooks.ts"
 import type { AgentProviderCredentialContext } from "../src/types.ts"
 import { readColocatedAgentSkills } from "../src/vite/colocated-agent-skills.ts"
 import { decodeColocatedAgentSkills } from "../src/internal/colocated-agent-skills.ts"
@@ -1054,9 +1055,13 @@ describe("Provider Agent Driver", () => {
     it("does not run the next Driver after the Invocation timed out", async () => {
       const onFallback = vi.fn()
       const adapter = createProviderAgentAdapter({ provider: "codex", fallbacks: [{ provider: "claude-code" }], onFallback })
-      runtime("fallback-timeout", [failed()], { beforeEvent: () => new Promise(resolve => setTimeout(resolve, 100)) })
+      const deadline = new AbortController()
+      const timer = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal)
+      onTestFinished(() => timer.mockRestore())
+      runtime("fallback-timeout", [failed()], { beforeEvent: async () => deadline.abort(new DOMException("Timed out", "TimeoutError")) })
       const run = context("fallback-timeout")
-      await expect(collect(await adapter.stream!({ ...run, input: { ...run.input, timeout: 20 } } as never))).rejects.toThrow()
+      await expect(collect(await adapter.stream!({ ...run, input: { ...run.input, timeout: 30_000 } } as never))).rejects.toThrow()
+      expect(timer).toHaveBeenCalledWith(30_000)
       expect(launched()).toEqual(["codex"])
       expect(onFallback).not.toHaveBeenCalled()
     })
@@ -1505,7 +1510,7 @@ describe("Provider Agent Driver", () => {
 
     const failure = await rejection(createProviderAgentAdapter({
       launch: {
-        args: ["-e", `process.stderr.write("x".repeat(${stderrBytes}),()=>process.exit(9))`],
+        args: ["-e", `process.stderr.write("x".repeat(${stderrBytes} - 4) + "last",()=>process.exit(9))`],
         command: process.execPath,
       },
       provider: "codex",
@@ -1519,7 +1524,7 @@ describe("Provider Agent Driver", () => {
         stderrTruncated: true,
       },
     })
-    expect(getViteHubErrorShape(failure)?.details?.stderr).toHaveLength(16_384)
+    expect(getViteHubErrorShape(failure)?.details?.stderr).toBe("x".repeat(16_384 - 4) + "last")
   })
 
   it("stops signal-ignoring descendants before a provider launcher exits", async () => {
@@ -1815,6 +1820,14 @@ describe("Provider Agent Driver", () => {
       vi.unstubAllEnvs()
     })
 
+    it("keeps inherited plugins off when Codex generates a title", async () => {
+      const threadId = "thread-isolated-title"
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+      const auxiliary = markAuxiliaryMessageChannelInstructionContext(context(threadId, { input: { prompt: "name the thread" } }))
+      await createProviderAgentAdapter({ provider: "codex", isolated: true, plugins: ["demo"] }).generate(auxiliary as never)
+      expect(connectHarness.mock.lastCall![0].settings?.launchArgs).toContain(codexConfigArg("features.plugins", "false"))
+    })
+
     it("gives Codex a private Home and turns off the host features", async () => {
       vi.stubEnv("CODEX_HOME", "/var/lib/ambient-codex")
       const { environment, settings, homeMode } = await launchIsolated("thread-isolated-codex-home")
@@ -1984,6 +1997,27 @@ describe("Provider Agent Driver", () => {
 
     expect(resumed.open).toHaveBeenCalledWith(expect.objectContaining({ cursor: "durable-cursor" }))
     expect(resumed.start).toHaveBeenCalledWith(expect.objectContaining({ text: "continue" }))
+  })
+
+  it.each(["memory", "durable"])("keeps the %s session across a denied prompt without repeating SessionStart", async (storage) => {
+    const threadId = crypto.randomUUID()
+    const options = { provider: "codex" as const, sessionStorePath: storage === "durable" ? `.vitehub/${threadId}.sqlite` : undefined }
+    const adapter = createProviderAgentAdapter(options)
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], { terminalCursor: "saved" })
+    await adapter.generate(context(threadId) as never)
+
+    const denied = runtime(threadId, [])
+    const request = context(threadId)
+    const run = vi.fn().mockResolvedValue({ result: { decision: "deny", reasons: ["Denied"] }, handlers: [] })
+    setPluginHooks(request.context, { run, close: vi.fn(), report: vi.fn() })
+    await expect(adapter.generate(request as never)).rejects.toMatchObject({ code: "AGENT_PLUGIN_PROMPT_DENIED" })
+    expect(denied.start).not.toHaveBeenCalled()
+    expect(run.mock.calls.map(call => call[0])).toEqual(["UserPromptSubmit"])
+
+    const resumed = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    const next = storage === "durable" ? createProviderAgentAdapter(options) : adapter
+    await next.generate(context(threadId) as never)
+    expect(resumed.open).toHaveBeenCalledWith(expect.objectContaining({ cursor: "saved" }))
   })
 
   it("consumes a durable cursor before starting each resumed invocation", async () => {
@@ -2928,6 +2962,33 @@ cli_auth_credentials_store = "keyring"
     await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
 
     await expect(access(staleRoot)).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
+  it("checks a shared credential owner once per scan and retries an unavailable identity", async () => {
+    const directory = await temporaryDirectory("vitehub-owner-check-")
+    vi.stubEnv("TMPDIR", directory)
+    vi.stubEnv("PATH", `${directory}${delimiter}${process.env.PATH}`)
+    onTestFinished(() => void vi.unstubAllEnvs())
+    const ps = join(directory, "ps")
+    const log = join(directory, "checks")
+    await writeFile(ps, '#!/bin/sh\necho checked >> "$TMPDIR/checks"\nexit 1\n', { mode: 0o700 })
+    const owner = { pid: process.ppid, startedAt: "original" }
+    const first = await abandonedCredentialRoot(owner)
+    const second = await abandonedCredentialRoot(owner)
+    const adapter = createProviderAgentAdapter({ provider: "codex" })
+    const threadId = "thread-shared-owner"
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    await adapter.generate(context(threadId) as never)
+    expect(await readFile(log, "utf8")).toBe("checked\n")
+    await access(first)
+    await access(second)
+
+    await writeFile(ps, '#!/bin/sh\necho checked >> "$TMPDIR/checks"\necho replacement\n')
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    await adapter.generate(context(threadId) as never)
+    expect(await readFile(log, "utf8")).toBe("checked\nchecked\n")
+    await expect(access(first)).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(access(second)).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   it("preserves a live credential root when the scavenger locale differs", async () => {
@@ -4808,12 +4869,13 @@ cli_auth_credentials_store = "keyring"
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], { turnResumeCursor: "opaque-history-cursor" })
     const second = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const fetchEarlier = vi.fn(async () => new Uint8Array([1]))
+    const earlierParts = vi.fn(() => [{ fetchData: fetchEarlier, mediaType: "image/png", name: "earlier.png", type: "image" }])
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
     await adapter.generate(context(threadId) as never)
     await adapter.generate(context(threadId, {
       messages: [
-        { parts: [{ fetchData: fetchEarlier, mediaType: "image/png", name: "earlier.png", type: "image" }], role: "user" },
+        { get parts() { return earlierParts() }, role: "user" },
         { parts: [{ text: "seen it", type: "text" }], role: "assistant" },
         { parts: [{ text: "continue", type: "text" }], role: "user" },
       ],
@@ -4821,6 +4883,7 @@ cli_auth_credentials_store = "keyring"
     }) as never)
 
     expect(second.open).toHaveBeenCalledWith(expect.objectContaining({ cursor: "opaque-history-cursor" }))
+    expect(earlierParts).not.toHaveBeenCalled()
     expect(fetchEarlier).not.toHaveBeenCalled()
     expect(second.start).toHaveBeenCalledWith(expect.objectContaining({ text: "continue" }))
     expect(second.start).toHaveBeenCalledWith(expect.not.objectContaining({ attachments: expect.anything() }))
@@ -6365,6 +6428,40 @@ cli_auth_credentials_store = "keyring"
     await createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)
   })
 
+  it.each(["codex", "claude-code"] as const)("gives %s the inline Workspace Skills in driver.cwd without writing them there", async (provider) => {
+    const threadId = `thread-provider-cwd-inline-skills-${provider}`
+    const cwd = await mkdtemp(join(tmpdir(), "vitehub-cwd-skills-"))
+    let skillRoot = ""
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
+      async onStartSession(input) {
+        const launchArgs = String(connectHarness.mock.lastCall?.[0].settings?.launchArgs ?? "")
+        skillRoot = provider === "codex" ? input.skillRoots![0]! : join(/--add-dir "([^"]+)"/.exec(launchArgs)![1]!, ".claude/skills")
+        await expect(readFile(join(skillRoot, "check/SKILL.md"), "utf8")).resolves.toBe("# Check\n")
+        await expect(readFile(join(skillRoot, "check/scripts/check.mjs"), "utf8")).resolves.toBe("export {}\n")
+        await expect(readdir(cwd)).resolves.toEqual([])
+      },
+    })
+    const materializeSources = vi.fn(async () => ({ bytes: 0, directories: 0, durationMs: 0, files: 0, path: "", sources: [] }))
+    try {
+      await createProviderAgentAdapter({ cwd, provider }).generate(context(threadId, {
+        workspace: { fs: {}, materializeSources, tools: {} },
+        workspaceDefinition: {
+          name: "docs",
+          sources: {
+            "mcp.skills.docs:.agents/skills/check/SKILL.md": { content: "# Check\n", workspacePath: ".agents/skills/check/SKILL.md" },
+            "mcp.skills.docs:.agents/skills/check/scripts/check.mjs": { content: "export {}\n", workspacePath: ".agents/skills/check/scripts/check.mjs" },
+            notes: { content: "not a skill", workspacePath: "notes.md" },
+          },
+        },
+      }) as never)
+      await expect(readdir(cwd)).resolves.toEqual([])
+      await expect(access(skillRoot)).rejects.toMatchObject({ code: "ENOENT" })
+    }
+    finally {
+      await rm(cwd, { force: true, recursive: true })
+    }
+  })
+
   it("runs in driver.cwd without a temporary root or Workspace session and keeps the directory", async () => {
     const threadId = "thread-provider-cwd"
     const cwd = await temporaryDirectory("vitehub-cwd-test-")
@@ -7155,6 +7252,24 @@ cli_auth_credentials_store = "keyring"
     expect(parts.map(part => part.type === "text" ? part.text : part.type)).toEqual(["Checking.", "tool-search", "Done."])
   })
 
+  it("cancels between provider events even when the next event never arrives", async () => {
+    const threadId = "thread-cancel-between-events"
+    const provider = runtime(threadId, [
+      { type: "text", id: "assistant_text:message-1:0", text: "Checking.", phase: "commentary", messageId: "message-1" },
+    ], { afterEvents: () => new Promise(() => {}) })
+    const controller = new AbortController()
+    const output = createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId, {
+      input: { abortSignal: controller.signal, prompt: "hello" },
+    }) as never) as AsyncIterable<unknown>
+    const stream = output[Symbol.asyncIterator]()
+    await expect(stream.next()).resolves.toMatchObject({ value: { type: "text-delta" } })
+
+    controller.abort("cancelled between events")
+    await expect(stream.next()).rejects.toBe("cancelled between events")
+    expect(provider.interrupt).toHaveBeenCalledOnce()
+    expect(provider.close).toHaveBeenCalledOnce()
+  })
+
   it("cancels when the provider emits no terminal event", async () => {
     const threadId = "thread-cancel-race"
     const path = `.vitehub/${threadId}-${crypto.randomUUID()}.sqlite`
@@ -7275,7 +7390,10 @@ cli_auth_credentials_store = "keyring"
   })
 
   it("times out a provider turn and releases its resources", async () => {
-    fakeTimers()
+    const deadline = new AbortController()
+    const timeout = AbortSignal.timeout.bind(AbortSignal)
+    const timer = vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => ms === 250 ? deadline.signal : timeout(ms))
+    onTestFinished(() => timer.mockRestore())
     const threadId = "thread-timeout"
     let reportTurnStarted!: () => void
     const turnStarted = new Promise<void>((resolve) => { reportTurnStarted = resolve })
@@ -7290,7 +7408,8 @@ cli_auth_credentials_store = "keyring"
 
     const rejected = expect(result).rejects.toMatchObject({ name: "TimeoutError" })
     await turnStarted
-    await vi.advanceTimersByTimeAsync(250)
+    expect(timer).toHaveBeenCalledWith(250)
+    deadline.abort(new DOMException("Timed out", "TimeoutError"))
     await rejected
     expect(provider.interrupt).toHaveBeenCalledOnce()
     expect(provider.close).toHaveBeenCalledOnce()

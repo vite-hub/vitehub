@@ -121,16 +121,26 @@ export function pnpmWorkspaceFile(root: string): string | undefined {
   return parentFolders(root).map(folder => join(folder, "pnpm-workspace.yaml")).find(existsSync)
 }
 
-export async function resolveDependencySpecifier(root: string, name: string, specifier: unknown): Promise<string | undefined> {
+export type PnpmCatalogResolver = (name: string, specifier: string) => string | undefined
+
+/** Parses `pnpm-workspace.yaml` once so catalog lookups do not re-read or re-parse the file per dependency. */
+export function createPnpmCatalogResolver(yamlText: string): PnpmCatalogResolver {
+  const workspace = parseDocument(yamlText)
+  if (workspace.errors.length) return () => undefined
+  return (name, specifier) => {
+    const catalog = specifier.slice("catalog:".length)
+    const entry: unknown = workspace.getIn(catalog && catalog !== "default" ? ["catalogs", catalog, name] : ["catalog", name])
+    return typeof entry === "string" ? entry : undefined
+  }
+}
+
+export async function resolveDependencySpecifier(root: string, name: string, specifier: unknown, catalogResolver?: PnpmCatalogResolver): Promise<string | undefined> {
   if (typeof specifier !== "string") return undefined
   if (!specifier.startsWith("catalog:")) return specifier
+  if (catalogResolver) return catalogResolver(name, specifier)
   const file = pnpmWorkspaceFile(root)
   if (!file) return undefined
-  const workspace = parseDocument(await readFile(file, "utf8"))
-  if (workspace.errors.length) return undefined
-  const catalog = specifier.slice("catalog:".length)
-  const entry: unknown = workspace.getIn(catalog && catalog !== "default" ? ["catalogs", catalog, name] : ["catalog", name])
-  return typeof entry === "string" ? entry : undefined
+  return createPnpmCatalogResolver(await readFile(file, "utf8"))(name, specifier)
 }
 
 async function readManifest(root: string): Promise<PackageManifest | undefined> {

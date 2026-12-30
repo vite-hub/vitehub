@@ -1001,14 +1001,14 @@ describe("Agent Invocation cancel", () => {
     let waiting = true
     const store = {
       ...backing,
-      async getSummary(id: string) {
-        const snapshot = await backing.getSummary(id)
+      async claim(...args: Parameters<typeof backing.claim>) {
+        const owned = await backing.claim(...args)
         if (waiting) {
           waiting = false
           entered.resolve()
           await release.promise
         }
-        return snapshot
+        return owned
       },
     }
     const invocations = defineAgentInvocations({ store })
@@ -1300,5 +1300,83 @@ describe("Agent Invocation cancel", () => {
   it("reports missing Invocations", async () => {
     const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
     expect(await invocations.cancel("missing")).toEqual({ id: "missing", outcome: "not-found" })
+  })
+
+  it.each([false, true])("releases an already completed claim before setup, capacity=%s", async capacity => {
+    const backing = createMemoryAgentInvocationStore()
+    const release = vi.fn(backing.release.bind(backing))
+    const invocations = defineAgentInvocations({ store: {
+      ...backing,
+      release,
+      async claim(...args: Parameters<typeof backing.claim>) {
+        await backing.update(args[0], { status: "completed", timestamp: new Date().toISOString() })
+        return backing.claim(...args)
+      },
+    } })
+    const prepare = vi.fn()
+    const agent = defineAgent({ invocations, driver: { capacity: capacity ? { concurrency: 1 } : undefined, run: () => "unexpected" }, capabilities: [defineCapability({ id: "setup", prepare })] })
+    await expect(runAgentWithContext(agent, runtime("completed-before-claim"), {})).rejects.toBeDefined()
+    expect(prepare).not.toHaveBeenCalled()
+    expect(release).toHaveBeenCalled()
+  })
+
+  it("checks strict cancellation before setup without a capacity queue", async () => {
+    const store = { ...createMemoryAgentInvocationStore(), getSummary: async () => undefined }
+    const invocations = defineAgentInvocations({ enforcement: "strict", store })
+    const prepare = vi.fn()
+    const agent = defineAgent({ invocations, driver: modelDriver, capabilities: [defineCapability({ id: "setup", prepare })] })
+    await expect(runAgentWithContext(agent, runtime("strict-no-capacity"), { prompt: "Hi" })).rejects.toMatchObject({ code: "AGENT_R0973" })
+    expect(prepare).not.toHaveBeenCalled()
+  })
+
+  it("skips redundant getSummary reads on a new invocation without capacity while preserving pre-dispatch check", async () => {
+    const backing = createMemoryAgentInvocationStore()
+    const getSummary = vi.fn(backing.getSummary.bind(backing))
+    const invocations = defineAgentInvocations({ store: { ...backing, getSummary } })
+    modelGenerate.mockResolvedValueOnce({ text: "ok" })
+    await expect(runAgentWithContext(defineAgent({ driver: modelDriver, invocations }), runtime("single-summary-new"), { prompt: "Hi" })).resolves.toMatchObject({ text: "ok" })
+    expect(getSummary).toHaveBeenCalledTimes(1)
+  })
+
+  it("still reads getSummary on renewal for a resumed invocation with pending cancelRequestedAt", async () => {
+    const backing = createMemoryAgentInvocationStore()
+    const runId = "resumed-pending-cancel"
+    const id = await agentInvocationId(runId)
+    const timestamp = new Date().toISOString()
+    await backing.create({ createdAt: timestamp, id, observations: [], status: "pending", traceId: runId, updatedAt: timestamp })
+    const getSummary = vi.fn(backing.getSummary.bind(backing))
+    let injected = false
+    const store = {
+      ...backing,
+      async claim(...args: Parameters<typeof backing.claim>) {
+        const owned = await backing.claim(...args)
+        if (!injected) {
+          injected = true
+          await backing.update(id, { cancelRequestedAt: new Date().toISOString(), timestamp: new Date().toISOString() })
+        }
+        return owned
+      },
+      getSummary,
+    }
+    const invocations = defineAgentInvocations({ store })
+    const journal = await bindAgentInvocations(invocations, runtime(runId))
+    expect(journal?.createdNew).toBe(false)
+    expect(getSummary).toHaveBeenCalledTimes(1)
+    expect(journal?.abortSignal.aborted).toBe(true)
+    await journal?.finish("cancelled")
+  })
+
+  it("detects cancellation on nested watchCancellation after a deferred initial watch", async () => {
+    const backing = createMemoryAgentInvocationStore()
+    const invocations = defineAgentInvocations({ store: backing })
+    const runId = "nested-watch-cancel"
+    const journal = await bindAgentInvocations(invocations, runtime(runId))
+    if (!journal) throw new Error("Expected journal")
+    await journal.watchCancellation({ enforced: true, name: "model" }, { deferPoll: true })
+    expect(journal.abortSignal.aborted).toBe(false)
+    await backing.update(journal.id, { cancelRequestedAt: new Date().toISOString(), timestamp: new Date().toISOString() })
+    await journal.watchCancellation({ enforced: true, name: "model" })
+    expect(journal.abortSignal.aborted).toBe(true)
+    await journal.finish("cancelled")
   })
 })

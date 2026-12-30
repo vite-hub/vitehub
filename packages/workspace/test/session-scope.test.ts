@@ -33,6 +33,34 @@ describe("workspace session scope", () => {
     await expect(session.commit()).rejects.toThrow("outside the session scope")
   })
 
+  it("keeps literal path boundaries when a selection is reused and changed", async () => {
+    const workspace = createWorkspace({ name: "docs", store: { driver: "memory" } })
+    const allowed = ["a/b/doc.md", "a/b/deep/note.md", "a/[x]/子.md"]
+    const hidden = ["a/b-extra/doc.md", "a/[x]/子.md.bak", "a/x/子.md"]
+    for (const path of [...allowed, ...hidden]) await workspace.writeFile(path, "needle")
+    await workspace.snapshot({ name: "baseline" })
+
+    const paths = ["a/b", "a/b/deep", "a/b", "a/[x]/子.md"]
+    const session = await workspace.startSession({ paths })
+    paths.splice(0, paths.length, "a/x")
+    const other = await workspace.startSession({ paths })
+    const listed = await session.list("", { recursive: true })
+    expect(listed.map(entry => entry.path).sort()).toEqual([...allowed, "a", "a/b", "a/b/deep", "a/[x]"].sort())
+    expect((await session.search({ pattern: "needle", cwd: "a" })).map(hit => hit.path).sort()).toEqual(allowed.sort())
+    await expect(other.readFile("a/x/子.md")).resolves.toBe("needle")
+    await expect(other.readFile("a/b/doc.md")).rejects.toThrow("does not exist")
+    for (const path of hidden) {
+      await expect(session.readFile(path)).rejects.toThrow("does not exist")
+      await expect(session.writeFile(path, "outside")).rejects.toThrow("outside the session scope")
+    }
+    await expect(session.writeFile("a", "parent")).rejects.toThrow("outside the session scope")
+    await session.writeFile("a/b/new.md", "ok")
+    await session.commit()
+    await expect(workspace.readFile("a/b/new.md")).resolves.toBe("ok")
+    await other.close()
+    await session.close()
+  })
+
   it("allows scoped file sessions to create missing parent directories", async () => {
     const workspace = createWorkspace({
       ...defineWorkspace({ store: { driver: "memory" } }),

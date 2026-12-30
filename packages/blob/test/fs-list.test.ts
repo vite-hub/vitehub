@@ -1,4 +1,4 @@
-import { mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, open, opendir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterEach, expect, it, vi } from "vitest"
@@ -8,12 +8,13 @@ import { fsDriver, fsStorage, sha256 } from "./support/storage.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>()
-  return { ...fs, open: vi.fn(fs.open), readdir: vi.fn(fs.readdir), readFile: vi.fn(fs.readFile), stat: vi.fn(fs.stat) }
+  return { ...fs, open: vi.fn(fs.open), opendir: vi.fn(fs.opendir), readdir: vi.fn(fs.readdir), readFile: vi.fn(fs.readFile), stat: vi.fn(fs.stat) }
 })
 
 const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
 
 afterEach(() => {
+  vi.mocked(opendir).mockReset()
   vi.mocked(readdir).mockClear()
   vi.mocked(readFile).mockClear()
   vi.mocked(open).mockClear()
@@ -23,13 +24,14 @@ afterEach(() => {
 it("hashes only the files in each requested page", async () => {
   const { base, driver } = await fsDriver("vitehub-blob-fs-list-")
   const names = Array.from({ length: 16 }, (_, index) => `${String(index).padStart(2, "0")}.txt`)
-  const bytes = Buffer.alloc(64 * 1024, "x")
+  const bytes = Buffer.alloc(128 * 1024 + 1, "x")
   await Promise.all(names.map(name => writeFile(join(base, name), bytes)))
   const paths = new Set(names.map(name => join(base, name)))
   let cursor: string | null | undefined
 
   for (let offset = 0; offset < names.length; offset += 2) {
     vi.mocked(open).mockClear()
+    vi.mocked(readFile).mockClear()
     const page = await driver.list({ cursor, limit: 2 })
     expect(page.items.map(blob => blob.pathname)).toEqual(names.slice(offset, offset + 2))
     expect(page.items).toEqual(names.slice(offset, offset + 2).map(pathname => expect.objectContaining({
@@ -38,6 +40,7 @@ it("hashes only the files in each requested page", async () => {
       size: bytes.length,
     })))
     const payloadReads = vi.mocked(open).mock.calls.filter(([path]) => paths.has(String(path)))
+    expect(vi.mocked(readFile).mock.calls.filter(([path]) => paths.has(String(path)))).toHaveLength(0)
     expect(payloadReads).toHaveLength(2)
     expect(page.cursor !== null).toBe(offset + 2 < names.length)
     cursor = page.cursor
@@ -84,6 +87,7 @@ it("reads only the direct blobs selected for each folded page", async () => {
 
   for (let index = 0; index < direct.length; index++) {
     vi.mocked(open).mockClear()
+    vi.mocked(readFile).mockClear()
     const page = await driver.list({ cursor, folded: true, limit: 1 })
     expect(page.items).toEqual([expect.objectContaining({
       etag: `"${sha256(bytes)}"`,
@@ -93,6 +97,7 @@ it("reads only the direct blobs selected for each folded page", async () => {
     expect(page.folders).toEqual(index === 0 ? ["a-folder/"] : [])
     expect(page.cursor !== null).toBe(index === 0)
     const payloadReads = vi.mocked(open).mock.calls.filter(([path]) => paths.has(String(path)))
+    expect(vi.mocked(readFile).mock.calls.filter(([path]) => paths.has(String(path)))).toHaveLength(0)
     expect(payloadReads).toHaveLength(1)
     cursor = page.cursor
   }
@@ -121,6 +126,34 @@ it("reads only the directories on the prefix path", async () => {
 
   expect(page.items.map(blob => blob.pathname)).toEqual(["f3/0.txt", "f3/1.txt", "f3/2.txt"])
   expect(blobDirectoryReads(base)).toEqual([base, join(base, "f3")])
+})
+
+it("skips the root scan when deleting a blob without a derived cache", async () => {
+  const { base, storage } = await fsStorage()
+  await writeFile(join(base, "photo.jpg"), "photo")
+  vi.mocked(readdir).mockClear()
+
+  expect(await storage.delete("photo.jpg")).toEqual([undefined, undefined])
+  expect(blobDirectoryReads(base)).not.toContain(base)
+  await expect(stat(join(base, "photo.jpg"))).rejects.toMatchObject({ code: "ENOENT" })
+})
+
+it("checks read permission on the parent even when the prefix is missing", async () => {
+  const { base, driver } = await folderFixture(1, 1)
+  const failure = Object.assign(new Error("Permission denied"), { code: "EACCES" })
+  vi.mocked(opendir).mockRejectedValueOnce(failure)
+
+  await expect(driver.list({ prefix: "f0/missing/" })).rejects.toBe(failure)
+  expect(opendir).toHaveBeenCalledWith(join(base, "f0"))
+})
+
+it("matches complete folder names exactly and keeps partial prefixes", async () => {
+  const { driver } = await folderFixture(2, 2)
+  expect((await driver.list({ prefix: "F0/" })).items).toEqual([])
+  const first = await driver.list({ prefix: "f0/", limit: 1 })
+  const next = await driver.list({ prefix: "f0/", cursor: first.cursor })
+  expect(next.items.map(item => item.pathname)).toEqual(["f0/1.txt"])
+  expect((await driver.list({ prefix: "f", folded: true })).folders).toEqual(["f0/", "f1/"])
 })
 
 it("reads only the directories a page reaches", async () => {

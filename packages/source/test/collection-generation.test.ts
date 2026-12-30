@@ -311,3 +311,27 @@ it("counts a Content module that does not parse as defining every handler, and f
   expect(await inspectContentEntry(file)).toEqual({ route: true, collections: true, sitemap: true, robots: true, markdown: true, rss: true, mcp: "unknown", llms: true, live: true, previews: true, sqlite: false, github: false })
   await expect(inspectContentEntry(join(projectRoot, "missing.ts"))).rejects.toMatchObject({ code: "ENOENT" })
 })
+
+it("skips Content lookups only for plain globs with default Markdown negotiation", async () => {
+  const root = await tempRoot("source-markdown-", tmpdir())
+  await mkdir(join(root, "server"))
+  const generate = async (options: string) => {
+    await writeFile(join(root, "server/content.ts"), [
+      'import { defineContent } from "vite-hub/content"',
+      'import { glob as pages } from "vite-hub/source"',
+      `export default defineContent(${options})`,
+    ].join("\n"))
+    await prepareSourceGeneration({ projectRoot: root })
+    return await readFile(join(root, ".vitehub/content/markdown.mjs"), "utf8")
+  }
+  const sources = 'sources: { docs: pages("docs/*.md"), news: pages("news/*.md") }'
+  expect(await generate(`{ ${sources}, seo: { markdown: true } }`)).toContain("routesOnly: true")
+  for (const options of [
+    `{ ${sources}, seo: { markdown: { userAgents: [] } } }`,
+    `{ ${sources}, seo: { markdown: true }, tenants: { resolve } }`,
+    `{ ${sources}, seo: { markdown: true }, collections: { posts } }`,
+    '{ sources: { docs: contentSource(pages("docs/*.md"), { url: "/:id" }) }, seo: { markdown: true } }',
+    '{ sources: { ...sources }, seo: { markdown: true } }',
+    '{ sources: { docs: pages("docs/*.md") }, seo: settings }',
+  ]) expect(await generate(options)).not.toContain("routesOnly")
+})

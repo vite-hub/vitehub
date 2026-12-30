@@ -2,6 +2,7 @@ import { existsSync } from "node:fs"
 import { join, matchesGlob, resolve } from "node:path"
 
 import { contentSource, defineContent } from "@vite-hub/content"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { glob, useSource } from "@vite-hub/source"
 import { parseFrontmatter } from "comark/plugins/frontmatter"
 import yaml from "comark-content/plugins/yaml"
@@ -126,23 +127,28 @@ interface DocsContentFile {
   index: number;
 }
 
+const CONTENT_READ_CONCURRENCY = 16
+
 async function listDocsContent(content: ContentRuntime, sources: readonly ResolvedDocsSource[]): Promise<DocsContentFile[]> {
-  const files: DocsContentFile[] = []
-  for (const [index, source] of sources.entries()) {
+  const perSource = await Promise.all(sources.map(async (source, index) => {
     const name = contentName(index)
     const reader = content.getSource(name)!
-    const listed = new Map((await content.list(name)).map(file => [file.meta.key.slice(name.length + 1), file.data]))
-    for (const file of (await reader.keys()).sort()) {
+    const [listedItems, keys] = await Promise.all([content.list(name), reader.keys()])
+    const listed = new Map(listedItems.map(file => [file.meta.key.slice(name.length + 1), file.data]))
+    const candidates = [...keys].sort().filter((file) => {
       const navigation = file === ".navigation.yml" || file.endsWith("/.navigation.yml")
-      if (!navigation && !file.endsWith(".md")) continue
-      if (source.exclude?.some((pattern) => matchesGlob(file, pattern))) continue
+      if (!navigation && !file.endsWith(".md")) return false
+      return !source.exclude?.some(pattern => matchesGlob(file, pattern))
+    })
+    return await mapWithLimit(candidates, CONTENT_READ_CONCURRENCY, async (file): Promise<DocsContentFile> => {
+      const navigation = file === ".navigation.yml" || file.endsWith("/.navigation.yml")
       const markdown = !navigation && (source.frontmatter || source.source || !listed.has(file)) ? String(await reader.getItem(file)) : undefined
       const data = listed.get(file) ?? (markdown === undefined ? {} : parseFrontmatter(markdown).data)
       const label = source.dir ? join(source.dir, file) : file
-      files.push({ file, label, data, ...(markdown === undefined ? {} : { markdown }), source, index })
-    }
-  }
-  return files
+      return { file, label, data, ...(markdown === undefined ? {} : { markdown }), source, index }
+    })
+  }))
+  return perSource.flat()
 }
 
 /** The manifest, and the Markdown of each page of a Content Source, which the server cannot read from a folder. */

@@ -1,4 +1,4 @@
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { defineCapability, eagerFinishExtensionSymbol } from "../capability-runtime.ts"
 import { defaultModelsDevPricing, enrichAgentUsageCost } from "../internal/usage-pricing.ts"
 import { ViteHubError } from "@vite-hub/runtime"

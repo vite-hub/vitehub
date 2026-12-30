@@ -13,6 +13,7 @@ const hostVariables = [
   "VITEHUB_HOST_SOURCE",
   "NITRO_PRESET",
   "SERVER_PRESET",
+  "AWS_LAMBDA_FUNCTION_NAME",
   "CF_PAGES",
   "WORKERS_CI",
   "NETLIFY",
@@ -81,6 +82,8 @@ describe("vitehub() without a host", () => {
   }
 
   it.each([
+    ["AWS_LAMBDA_FUNCTION_NAME", "app", "aws-lambda", "aws-lambda"],
+    ["NITRO_PRESET", "aws_lambda", "aws-lambda", "aws-lambda"],
     ["WORKERS_CI", "1", "cloudflare", "cloudflare-module"],
     ["VERCEL", "1", "vercel", "vercel"],
     ["NETLIFY", "true", "netlify", "netlify"],

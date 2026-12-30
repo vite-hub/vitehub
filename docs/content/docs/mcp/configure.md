@@ -58,6 +58,8 @@ export default defineConfig({
 
 An icon `src` or a `websiteUrl` that starts with `/` is a path on the origin of the request, so one build serves the right URL on each domain. Include the application base in the path when the app has one.
 
+A person who opens the MCP route in a browser goes to `websiteUrl`: a `GET` that accepts `text/html` gets a `302` redirect before the auth check. Without `websiteUrl`, the server checks auth first. A missing token on a protected route returns `401`. If auth passes, the server returns `405`.
+
 ## Sign in with MCP OAuth
 
 The MCP server needs an access token, so set `auth` in `vitehub()`. Install `@better-auth/oauth-provider` at the same version as ViteHub's `better-auth`. Then add `mcpOAuth()` to the Auth, with the URL of the server as its resource:

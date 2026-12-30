@@ -112,7 +112,7 @@ const transcript = computed(() => lines.map(line => {
 </script>
 
 <template>
-  <figure ref="walkthrough" class="overflow-clip rounded-2xl border border-accented bg-default" aria-label="Walkthrough: create Northping, let the Agent save a draft, review it in Console and publish it">
+  <figure ref="walkthrough" class="overflow-clip rounded-xl border border-accented bg-default" aria-label="Walkthrough: create Northping, let the Agent save a draft, review it in Console and publish it">
     <div class="flex min-h-13 items-center gap-2 border-b border-accented bg-neutral-950 px-4 text-sm text-neutral-50 sm:px-6">
       <Icon :name="scene === 'terminal' ? 'i-lucide-terminal' : scene === 'site' ? 'i-lucide-globe' : 'i-lucide-panels-top-left'" class="size-4 shrink-0" />
       <span class="truncate">{{ location }}</span>

@@ -38,7 +38,7 @@ export const internalErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     INTERNAL_B0049: {
-      fix: "Set `cli: { namespace, command }` on one of the two operations.",
+      fix: "Set `cli: { command: [\"group\", \"verb\"] }` on one of the two operations, so each runs as a different `vitehub group verb` command.",
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     INTERNAL_B0050: {
@@ -141,6 +141,10 @@ export const internalErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     INTERNAL_SQLITE_INTEGER_UNSAFE: {
       why: "Received integer which cannot be safely represented as a JavaScript number",
       fix: "Create the client with `intMode: \"bigint\"` or `intMode: \"string\"`, or read the column with `CAST(column AS TEXT)` in the query.",
+    },
+    INTERNAL_TAR_INVALID: {
+      why: ({ field }: { field: string }) => `Invalid tar ${field}.`,
+      fix: "Recreate the archive with tar and check that the download completed before reading it.",
     },
     INTERNAL_VALIBOT_JSON_SCHEMA_TARGET_UNSUPPORTED: {
       why: ({ target }: { target: string }) => `[vitehub] Valibot cannot convert a schema to the ${target} JSON Schema target.`,

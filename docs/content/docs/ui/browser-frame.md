@@ -13,6 +13,13 @@ icon: i-lucide-app-window
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="browser-frame"}
+::
+
+### Vue package
+
 ```ts
 import { BrowserFrame } from "vite-hub/ui";
 ```
@@ -44,7 +51,7 @@ const reloads = ref(0);
 
 ## Controls
 
-`controls` lists the parts of the bar. The default is `["reload", "address", "viewport", "rulers", "open"]`. Add `"dots"` for the three window dots of a desktop window. `["address"]` is a plain address bar, and `[]` with no bar slot shows the page alone. Open in a new tab shows only with an `href`.
+`controls` lists the parts of the bar. The default is `["reload", "address", "viewport", "rulers", "open"]`. Add `"dots"` for the three window dots of a desktop window. `["address"]` is a plain address bar, and `[]` with no bar slot shows the page alone. Open in a new tab shows only with an `href`. The list only picks what shows: the order of the bar is fixed.
 
 ```vue
 <template>
@@ -56,6 +63,8 @@ const reloads = ref(0);
 ```
 
 Put your own controls in `#start`, `#actions`, and `#end`. The address takes an icon in `#address-leading` and a badge in `#address-trailing`.
+
+The default slot receives `{ viewport, width, height, scale }`: the viewport, the page's size in CSS pixels, and how much the frame scales it down to fit. Multiply a position inside the page by `scale` to draw a highlight over it from outside the frame.
 
 ## Rulers
 
@@ -102,7 +111,7 @@ Renders a `div` with `data-slot="browser-frame"`, `data-viewport`, and `data-rul
 
 | Slot | Description |
 | --- | --- |
-| `default` | The page. |
+| `default` | The page. Receives `{ viewport, width, height, scale }`. |
 | `start` | Controls at the start of the bar, after the dots. |
 | `actions` | Controls between the address and the viewport switch. |
 | `end` | Controls at the end of the bar. |

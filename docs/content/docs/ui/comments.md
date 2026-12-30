@@ -22,6 +22,15 @@ The built-in live-site overlay uses a different thread and anchor format.
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+For Vue, React and Svelte, `comments` and `example-comments` require `@vite-hub/ui` at `>0.18.0 <1.0.0`. Version 0.18.0 lacks the helpers that position the pins.
+
+::ui-registry{name="comments"}
+::
+
+### Vue package
+
 Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows, then add the client:
 
 ```bash

@@ -1,5 +1,5 @@
 import type { AgentDriverCapacityOptions } from "../types.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 
 type AgentCapacityRelease = () => void
 

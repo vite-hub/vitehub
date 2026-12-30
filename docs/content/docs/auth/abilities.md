@@ -118,6 +118,49 @@ const client = createAuthClient({ basePath: '/auth' })
 provideAuthClient(client)
 ```
 
+## Check a rule in React and Svelte
+
+`vite-hub/auth/react` and `vite-hub/auth/svelte` have the same `<AuthPermission>` and `useAbility()`. Neither branch renders while the session is unknown or `pending` is true. To render the right branch on the server, [pass the session of the request to the provider](/docs/auth/server-api#react-and-svelte).
+
+::tabs
+:::tabs-item{label="React"}
+```tsx [app/components/EditPost.tsx] fragment
+import { AuthPermission } from 'vite-hub/auth/react'
+
+export function EditPost({ post }: { post: { authorId: string } }) {
+  return (
+    <AuthPermission
+      check="posts.edit"
+      args={[post]}
+      denied={({ code }) => <p>{code === 'signed-out' ? 'Sign in to edit this post.' : 'Only the author can edit this post.'}</p>}
+    >
+      <button>Edit</button>
+    </AuthPermission>
+  )
+}
+```
+:::
+
+:::tabs-item{label="Svelte"}
+```svelte [src/lib/EditPost.svelte]
+<script lang="ts">
+  import { AuthPermission } from 'vite-hub/auth/svelte'
+
+  let { post }: { post: { authorId: string } } = $props()
+</script>
+
+<AuthPermission check="posts.edit" args={[post]}>
+  <button>Edit</button>
+  {#snippet denied({ code })}
+    <p>{code === 'signed-out' ? 'Sign in to edit this post.' : 'Only the author can edit this post.'}</p>
+  {/snippet}
+</AuthPermission>
+```
+:::
+::
+
+These checks only decide what the page shows. The route that changes the post still calls `requireAbility(event, 'posts.edit', post)`.
+
 ## Refuse a page
 
 `useAbility().authorize(name, ...args)` checks a rule and throws when it refuses. The error has the status and the `{ code, details }` data that `requireAbility()` sends from the server. In Nuxt, the error is fatal, so the visitor sees the error page with that status. Call it in the page after the data loads:

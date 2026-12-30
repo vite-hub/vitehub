@@ -108,6 +108,27 @@ const textarea = (wrapper: Page) => wrapper.get("textarea");
 const pinComposer = (wrapper: Page) => wrapper.find("[data-slot=comment-card][data-kind=composer] [data-slot=comment-composer]");
 
 describe("comment mode", () => {
+  it("hides pin placement and an existing pin composer while read-only", async () => {
+    const { wrapper } = await layer([thread(1)], { canComment: false });
+    await drop(wrapper);
+    expect(pinComposer(wrapper).exists()).toBe(true);
+    await textarea(wrapper).setValue("Keep this draft");
+    await wrapper.setProps({ readOnly: true });
+    expect(pinComposer(wrapper).exists()).toBe(false);
+    expect(press("c", {}, target)).toBe(true);
+    expect(press("Enter", {}, target)).toBe(true);
+    await wrapper.get("[data-slot=comment-toolbar-mode]").trigger("click");
+    expect(press("Enter", {}, target)).toBe(true);
+    await flushPromises();
+    expect(wrapper.find("[data-slot=comment-layer-overlay]").exists()).toBe(false);
+    expect(wrapper.find("textarea").exists()).toBe(false);
+    await wrapper.get("[data-slot=comment-pin]").trigger("click");
+    expect(wrapper.find("[data-slot=comment-thread]").exists()).toBe(true);
+    await wrapper.setProps({ readOnly: false });
+    await flushPromises();
+    expect((textarea(wrapper).element as HTMLTextAreaElement).value).toBe("Keep this draft");
+  });
+
   it("enters with C and returns focus on Escape from the composer", async () => {
     const { wrapper } = await layer();
     const root = wrapper.get("[data-slot=comment-layer]");
@@ -1490,6 +1511,28 @@ describe("comment boundaries", () => {
     await wrapper.get(selector).setValue("");
     await link.trigger("click", { detail: 0 });
     expect(navigate).toHaveBeenCalledWith("/about?comment=2");
+  });
+
+  it("skips thread permission checks while typing and still reacts to permission changes", async () => {
+    const allowed = ref(true);
+    const can = vi.fn(() => allowed.value);
+    const wrapper = mountTest(CommentThread, { attachTo: document.body, global, props: { can, thread: thread(1), user: ana } });
+    const field = wrapper.get("textarea");
+    field.element.focus();
+    can.mockClear();
+    await field.setValue("A draft");
+    expect(can).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field.element);
+
+    await wrapper.setProps({ thread: thread(1, { messages: [...thread(1).messages, ...thread(2, { id: "thread-1" }).messages] }) });
+    expect(wrapper.findAll("[data-slot=comment-reply]")).toHaveLength(2);
+    expect(document.activeElement).toBe(field.element);
+    allowed.value = false;
+    await nextTick();
+    expect(wrapper.find("textarea").exists()).toBe(false);
+    allowed.value = true;
+    await nextTick();
+    expect(wrapper.get("textarea").element.value).toBe("A draft");
   });
 
   it("keeps a reply until a submit handler is available", async () => {

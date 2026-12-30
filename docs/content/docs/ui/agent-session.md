@@ -13,6 +13,13 @@ icon: i-ph-layout-light
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="agent-session"}
+::
+
+### Vue package
+
 Import the components and package styles as described in [Installation](/docs/ui/installation):
 
 ```ts

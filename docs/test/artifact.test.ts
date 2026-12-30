@@ -1,10 +1,12 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import { resolve, sep } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestHarness } from "wrangler";
 
 import { cmsAvailability } from "../app/components/landing/cms-availability";
 import { supportMatrixGroups } from "../app/data/support-matrix";
+import { usedIconCollection } from "../modules/vitehub-docs/used-icons";
 
 import type { Unstable_RawConfig } from "wrangler";
 
@@ -33,6 +35,16 @@ describe("Cloudflare docs artifact", () => {
     expect(response.status).toBe(200);
     const html = await response.text();
     expect(Array.from(html.matchAll(/<tr\b[^>]*\bdata-row="([^"]+)"/g), match => match[1])).toEqual(rows);
+  });
+
+  it.each(["simple-icons", "vscode-icons"])("serves each %s icon the sources name without bundling the rest of the set", async (prefix) => {
+    const used = Object.keys(usedIconCollection(prefix).icons);
+    const full: { icons: Record<string, object> } = JSON.parse(readFileSync(createRequire(import.meta.url).resolve(`@iconify-json/${prefix}/icons.json`), "utf8"));
+    const unused = Object.keys(full.icons).find(name => !used.includes(name))!;
+    const response = await server.fetch(`/api/_nuxt_icon/${prefix}.json?icons=${[...used, unused].join(",")}`);
+    expect(response.status).toBe(200);
+    const served: { icons: Record<string, object> } = await response.json();
+    expect(Object.keys(served.icons).sort()).toEqual(used.sort());
   });
 
   it("excludes Worker sourcemaps from the deployment", () => {

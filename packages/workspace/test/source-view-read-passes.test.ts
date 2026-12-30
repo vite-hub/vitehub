@@ -1,6 +1,8 @@
 import { expect, it, vi } from "vitest"
 
 import { custom } from "../src/index.ts"
+import { normalizeWorkspaceSources } from "../src/sources/config.ts"
+import { hasCurrentSourceSnapshot, materializeWorkspaceSources } from "../src/sources/materialization.ts"
 import { createWorkspaceSourceView } from "../src/sources/view.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 
@@ -114,4 +116,103 @@ it.each([false, true])("reads a mounted startup file without inspecting sibling 
   await other.materializeSources()
   await view.list("docs")
   await expect(store.readFile("docs/second.md")).resolves.toMatchObject({ content: "second" })
+})
+
+it("checks assertNoSourceClaims from entry.metadata without calling readFile, and bounds concurrency on metadata-less fallback", async () => {
+  const store = createMemoryWorkspaceStore()
+  for (let index = 0; index < 40; index++) {
+    await store.writeFile(`notes/file-${index}.md`, {
+      path: `notes/file-${index}.md`,
+      content: `body-${index}`,
+      metadata: { custom: index },
+    })
+  }
+  const readFileSpy = vi.spyOn(store, "readFile")
+  const view = createWorkspaceSourceView({
+    name: "claims-meta",
+    sources: { docs: custom({ files: [{ content: "doc", path: "a.md" }], materialize: "lazy", mount: "docs" }) },
+  }, store)
+
+  await expect(view.assertWritable("notes")).resolves.toBeDefined()
+  expect(readFileSpy).not.toHaveBeenCalled()
+
+  await store.writeFile("notes/claimed.md", {
+    path: "notes/claimed.md",
+    content: "owned",
+    metadata: { source: "docs" },
+  })
+  readFileSpy.mockClear()
+  await expect(view.assertWritable("notes")).rejects.toMatchObject({ code: "WORKSPACE_SOURCE_READ_ONLY" })
+  expect(readFileSpy).not.toHaveBeenCalled()
+
+  const fallbackStore = createMemoryWorkspaceStore()
+  for (let index = 0; index < 32; index++) {
+    await fallbackStore.writeFile(`plain/file-${index}.md`, { path: `plain/file-${index}.md`, content: `plain-${index}` })
+  }
+  const originalRead = fallbackStore.readFile.bind(fallbackStore)
+  let active = 0
+  let maxActive = 0
+  fallbackStore.readFile = async (path) => {
+    active++
+    maxActive = Math.max(maxActive, active)
+    try {
+      await new Promise(resolve => setTimeout(resolve, 2))
+      return await originalRead(path)
+    }
+    finally {
+      active--
+    }
+  }
+  const fallbackView = createWorkspaceSourceView({
+    name: "claims-fallback",
+    sources: { docs: custom({ files: [{ content: "doc", path: "a.md" }], materialize: "lazy", mount: "docs" }) },
+  }, fallbackStore)
+
+  await expect(fallbackView.assertWritable("plain")).resolves.toBeDefined()
+  expect(maxActive).toBeGreaterThan(1)
+  expect(maxActive).toBeLessThanOrEqual(16)
+})
+
+it("verifies snapshot ownership with bounded concurrency and exits early on mismatch", async () => {
+  const store = createMemoryWorkspaceStore()
+  const files = Array.from({ length: 48 }, (_, index) => ({
+    path: `page-${String(index).padStart(2, "0")}.md`,
+    content: `content-${index}`,
+  }))
+  const definition = {
+    name: "snap-concurrency",
+    sources: { docs: custom({ files, materialize: "startup", mount: "docs" }) },
+  }
+  await materializeWorkspaceSources(definition, store)
+  const [source] = normalizeWorkspaceSources(definition.sources)
+
+  const originalGetMeta = store.getMeta!.bind(store)
+  let active = 0
+  let maxActive = 0
+  let ownerMetaCalls = 0
+  store.getMeta = async (key) => {
+    if (key.startsWith("workspace-file-owner:")) {
+      ownerMetaCalls++
+      active++
+      maxActive = Math.max(maxActive, active)
+      try {
+        await new Promise(resolve => setTimeout(resolve, 2))
+        return await originalGetMeta(key)
+      }
+      finally {
+        active--
+      }
+    }
+    return await originalGetMeta(key)
+  }
+
+  await expect(hasCurrentSourceSnapshot(store, definition.name, source!, "workspace")).resolves.toBe(true)
+  expect(ownerMetaCalls).toBe(48)
+  expect(maxActive).toBeGreaterThan(1)
+  expect(maxActive).toBeLessThanOrEqual(16)
+
+  await store.rm("docs/page-00.md")
+  ownerMetaCalls = 0
+  await expect(hasCurrentSourceSnapshot(store, definition.name, source!, "workspace")).resolves.toBe(false)
+  expect(ownerMetaCalls).toBeLessThan(30)
 })

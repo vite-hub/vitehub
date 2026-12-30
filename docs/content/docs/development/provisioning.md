@@ -238,6 +238,7 @@ them in the same job:
 | Workers KV | `KV_NAMESPACE_ID`, or a separate `namespaceName` with both `namespaceId` and `KV_NAMESPACE_ID` unset |
 | R2 | `BLOB_BUCKET_NAME` |
 | Cloudflare Queues | `queue.namePrefix` |
+| Cloudflare Workflows | `workflow.namePrefix` |
 
 For D1, leave `cloudflare.databaseId` unset to use the provisioned id, or set
 it to the preview id directly or with an Env declaration. A set

@@ -1,5 +1,5 @@
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
-import { quoteIdentifier } from "./migration-sql.ts"
+import { quoteIdentifier } from "./sql-identifier.ts"
 import type { PostgresMigrationSql } from "../runtime/migrate-on-start.ts"
 
 export const defaultLedgerSchema = "drizzle"
@@ -28,6 +28,25 @@ export interface PostgresLedgerEntry {
 
 export function insertPostgresLedgerRow(table: string, { hash, name, when }: PostgresLedgerEntry): string {
   return `INSERT INTO ${table} ("hash", "created_at", "name") VALUES (${sqlString(hash)}, ${when}, ${sqlString(name)})`
+}
+
+const postgresLedgerInsertChunkSize = 10_000
+
+/** Inserts multiple Postgres ledger rows in chunked multi-row INSERT statements. */
+export async function insertPostgresLedgerRows(sql: PostgresMigrationSql, ledger: string, rows: readonly PostgresLedgerEntry[]): Promise<void> {
+  if (!rows.length) return
+  for (let offset = 0; offset < rows.length; offset += postgresLedgerInsertChunkSize) {
+    const chunk = rows.slice(offset, offset + postgresLedgerInsertChunkSize)
+    const placeholders: string[] = []
+    const params: Array<number | string> = []
+    for (let index = 0; index < chunk.length; index++) {
+      const row = chunk[index]!
+      const base = index * 3
+      placeholders.push(`($${base + 1}, $${base + 2}, $${base + 3})`)
+      params.push(row.hash, row.when, row.name)
+    }
+    await sql.unsafe(`insert into ${ledger} ("hash", "created_at", "name") values ${placeholders.join(", ")}`, params)
+  }
 }
 
 interface PostgresSchemaAccess {

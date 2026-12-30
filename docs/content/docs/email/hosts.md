@@ -8,14 +8,14 @@ icon: i-lucide-cloud-cog
 
 ## What each driver can do
 
-Read `email.capabilities` in server code to see what the driver accepts. A send with an option that the driver lacks returns `EMAIL_OPERATION_UNSUPPORTED` with the reason, and sends nothing. `to`, `replyTo`, `headers`, `attachments`, and `unsubscribe` work on every driver. `cc` and `bcc` work on every driver with `multipleRecipients`.
+Read `email.capabilities` in server code to see what the driver accepts. A send with an option that the driver lacks returns `EMAIL_OPERATION_UNSUPPORTED` with the reason, and sends nothing. `to`, `replyTo`, `headers`, `attachments`, and `unsubscribe` work on every driver. `cc` and `bcc` work on every driver with `multipleRecipients`, and on PostHog with one `to` recipient.
 
 | Capability | Resend | PostHog | SMTP | Cloudflare | Log |
 | --- | --- | --- | --- | --- | --- |
 | `delay` | Yes. Resend sends the message later, up to 30 days. | Yes. PostHog Cloud sends the message later, up to 7 days. | No. SMTP sends at once. | No. The binding sends at once. | Yes. The log prints it and sends nothing. |
 | `idempotencyKey` | Yes. Resend keeps a key for 24 hours. | Yes. PostHog keeps a key for 7 days. | No. Add a Database to make it work. | No. Add a Database to make it work. | Yes. The log prints it and sends nothing. |
 | `metadata` | Yes. | No. PostHog has no metadata field. Use `tags`. | No. SMTP has no field for it. | No. The binding has no field for it. | Yes. |
-| `multipleRecipients` | Yes. | No. One `to` recipient only, with no `cc` or `bcc`. | Yes. | Yes. The structured builder sends all recipients in one call. | Yes. |
+| `multipleRecipients` | Yes. | No. One `to` recipient only. `cc` and `bcc` take up to 10 addresses each. | Yes. | Yes. The structured builder sends all recipients in one call. | Yes. |
 | `tags` | Yes. | Yes. PostHog attaches them to email events. | No. SMTP has no field for it. | No. The binding has no field for it. | Yes. |
 
 With a [Database](/docs/database), `idempotencyKey` works on every driver. ViteHub runs the send through `withIdempotency()` and keeps the key for one day, so a repeat returns the first result and sends nothing. A failed send frees the key. Without a Database, `email.capabilities.idempotencyKey` is `false` for SMTP and Cloudflare.

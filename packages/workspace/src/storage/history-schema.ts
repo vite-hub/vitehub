@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm"
 import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
 export interface HistoryManifestFile {
@@ -41,7 +42,10 @@ const objects = sqliteTable("workspace_history_objects", {
   workspace: text("workspace").notNull(),
   digest: text("digest").notNull(),
   size: integer("size").notNull(),
-}, table => [primaryKey({ columns: [table.workspace, table.digest] })])
+}, table => [
+  primaryKey({ columns: [table.workspace, table.digest] }),
+  index("workspace_history_objects_marked").on(table.workspace, table.digest).where(sql`${table.size} < 0`),
+])
 
 const metadata = sqliteTable("workspace_history_metadata", {
   workspace: text("workspace").notNull(),

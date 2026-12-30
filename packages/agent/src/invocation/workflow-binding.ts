@@ -8,11 +8,11 @@
  */
 import { agentEnvIdentity, createAgentEnvIdentity } from "../internal/env-identity.ts"
 import { agentInvocationName } from "../internal/agent-invocation-name.ts"
-import { withForgeAccess } from "../internal/forge-access.ts"
+import { withForgeAccess } from "../internal/forge-access-key.ts"
 import { readDiscoveredAgentIdentity, readDiscoveredAgentName } from "../internal/discovered-agent-name.ts"
 import { agentParentNames } from "../internal/agent-definition-identity.ts"
 import { isRuntimeObject } from "../internal/runtime-type.ts"
-import { bytesToBase64 } from "../internal/base64.ts"
+import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { cloneWorkflowJsonValue } from "../internal/workflow-portability.ts"
 import { agentChannelDeliveryWorkflowContextKey, isAgentChannelDeliveryWorkflowBinding } from "../internal/channel-delivery.ts"
 import type { AgentInvocationSnapshot, AgentInvocationStatus } from "../agent-invocation.ts"
@@ -22,7 +22,7 @@ import { retainedUserMessages } from "../internal/input-attachments.ts"
 import { type Message, materializeMessageAttachmentData, isAttachmentPart, isAttachmentBlob, isArrayBufferValue, isUint8ArrayValue } from "../messages.ts"
 import { agentInvokerInputReplayProvenance, portableResolvedAgentInvokerInput } from "../invoker.ts"
 import { requireAgentWorkflowContextKey } from "../internal/final-channel-output.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import type {
   AgentRuntimeContext,
   AgentRunInput,

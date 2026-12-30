@@ -257,6 +257,25 @@ With the evlog Nitro module, added through `vitehub({ observability })` or by ha
 
 A request with only successful limiter checks gets no `rateLimit` field. Without evlog, nothing is set.
 
+## Track refusal reports
+
+With [Analytics](/docs/analytics) on, `requireRateLimit()` and `checkRateLimit()` record a `vitehub.rate_limited` event when they refuse a client. The property `name` is the ID of the Rate Limit. In the Console, each Rate Limit shows these events for the last 30 days. You can read them in the app too:
+
+```ts
+import { analytics } from "vite-hub/analytics"
+
+const [error, days] = await analytics.query({
+  event: "vitehub.rate_limited",
+  where: { "props.name": "image-upload" },
+  every: "day",
+  since: "7d",
+})
+```
+
+Each server process reports at most 120 refusals per minute. It remembers the last 10,000 reported pairs of limit and client key and skips repeats until the reset time returned by the driver. If the driver gives no reset time, it skips repeats for one window from the first report.
+
+The chart counts these sampled reports. A client can count again on another process, after a restart or after its entry leaves the cache. The cap can also leave out clients. The event never contains the key.
+
 ## Use a direct driver
 
 Use `createRateLimiter()` when you choose the policy or driver yourself, outside managed Provider Output. With `vite-hub` installed, import from `vite-hub/rate-limit` as below. For standalone use without `vite-hub`, install `@vite-hub/rate-limit` (and `@vite-hub/kv` for `kvRateLimitDriver`) and import from `@vite-hub/rate-limit/*` and `@vite-hub/kv`:

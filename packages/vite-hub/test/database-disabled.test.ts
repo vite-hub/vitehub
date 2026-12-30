@@ -229,6 +229,6 @@ export default defineAuth({ database: "memory" })` } : {},
     const root = await createProject({ "src/server.ts": "export {}\n" })
     const result = await runDb(root, vitehub({ host: "node", env: false }), ["database", "--help"])
     expect(result.exitCode).toBe(1)
-    expect(result.stderr).toContain("Unknown ViteHub CLI namespace: database")
+    expect(result.stderr).toContain("Unknown ViteHub CLI command: database")
   })
 })

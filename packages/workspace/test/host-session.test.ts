@@ -1128,6 +1128,27 @@ describe("workspace host sessions", () => {
     await session.close()
   })
 
+  it("tracks added, changed, removed and untouched files across host commits", async () => {
+    const { docs, host } = memoryWorkspace()
+    const session = await docs.startSession({ host })
+    await session.writeFile("changed.txt", "before")
+    await session.writeFile("removed.txt", "before")
+    await session.writeFile("untouched.txt", "before")
+    await session.commit()
+
+    await session.rm("removed.txt")
+    await session.writeFile("changed.txt", "after")
+    await session.writeFile("added.txt", "after")
+    await session.commit()
+
+    await expect(session.diff()).resolves.toMatchObject({ entries: [] })
+    await expect(docs.readFile("changed.txt")).resolves.toBe("after")
+    await expect(docs.readFile("added.txt")).resolves.toBe("after")
+    await expect(docs.readFile("untouched.txt")).resolves.toBe("before")
+    await expect(docs.exists("removed.txt")).resolves.toBe(false)
+    await session.close()
+  })
+
   it("keeps the provider revision after a no-op publication", async () => {
     const docs = workspace()
     const targetParent = await mkdtemp(join(tmpdir(), "vitehub-revision-target-"))
@@ -1248,6 +1269,23 @@ describe("workspace host sessions", () => {
     ]))
   })
 
+  it("keeps similarly named siblings writable beside nested write-back exclusions", async () => {
+    const { docs, host } = memoryWorkspace()
+    const session = await docs.startSession({
+      host,
+      writeBack: { exclude: ["packages/app/private", "packages/app/private/local"] },
+    })
+
+    await session.exec("write", ["packages/app/private/local/key", "secret"])
+    await session.exec("write", ["packages/app/private.txt", "public"])
+    await expect(session.diff()).resolves.toMatchObject({ entries: [{ path: "packages/app/private.txt" }] })
+    await session.commit({ message: "publish sibling" })
+    await session.close()
+
+    await expect(docs.readFile("packages/app/private.txt")).resolves.toBe("public")
+    await expect(docs.exists("packages/app/private/local/key")).resolves.toBe(false)
+  })
+
   it("preserves an excluded subtree when its parent is removed", async () => {
     const docs = workspace()
     await docs.writeFile("skills/persisted/skill.md", "persisted")
@@ -1263,6 +1301,27 @@ describe("workspace host sessions", () => {
 
     await expect(docs.readFile("skills/persisted/skill.md")).resolves.toBe("persisted")
     await expect(docs.exists("skills/transient.md")).resolves.toBe(false)
+  })
+
+  it("restores occupied exclusions and nested Git metadata beside newly materialized siblings", async () => {
+    const { docs, host } = memoryWorkspace()
+    await docs.writeFile("app/dist/generated", "generated")
+    await writeBaseline(docs, "app/dist-old/generated", "sibling")
+    await host.fs.mkdir("/workspace/app/dist/cache", { recursive: true })
+    await host.fs.writeFile("/workspace/app/dist/cache/key", new TextEncoder().encode("local"))
+    await host.fs.mkdir("/workspace/app/.Git", { recursive: true })
+    await host.fs.writeFile("/workspace/app/.Git/config", new TextEncoder().encode("checkout"))
+
+    const session = await docs.startSession({
+      host,
+      writeBack: { exclude: ["app/dist", "app/dist/cache", "app/dist-old"] },
+    })
+    await session.close()
+
+    expect(host.readText("/workspace/app/dist/cache/key")).toBe("local")
+    expect(host.readText("/workspace/app/dist/generated")).toBeUndefined()
+    expect(host.readText("/workspace/app/dist-old/generated")).toBe("sibling")
+    expect(host.readText("/workspace/app/.Git/config")).toBe("checkout")
   })
 
   it("restores an excluded host file named __proto__", async () => {
@@ -1702,6 +1761,91 @@ describe("workspace host sessions", () => {
 
     await expect(starting).rejects.toBe(reason)
     expect(startedBeforeCleanup).toBe(2)
+  })
+
+  it("creates each leaf directory once before copying files", async () => {
+    const docs = workspace()
+    await docs.writeFile("top.txt", "top")
+    await docs.writeFile("a/b/one.txt", "1")
+    await docs.writeFile("a/b/two.txt", "2")
+    await docs.writeFile("a/c/three.txt", "3")
+    await docs.mkdir("empty/inner")
+    await docs.snapshot({ name: "baseline" })
+    const host = Object.assign(memoryHost(), { materializationConcurrency: 4 })
+    const mkdir = host.fs.mkdir.bind(host.fs)
+    const created: string[] = []
+    host.fs.mkdir = async (path, options) => {
+      created.push(path)
+      await mkdir(path, options)
+    }
+
+    const session = await docs.startSession({ host, target: "/workspace", writeBack: false })
+    const startup = [...created]
+    await session.close()
+
+    expect(startup.filter(path => path !== "/workspace").sort()).toEqual(["/workspace/a/b", "/workspace/a/c", "/workspace/empty/inner"])
+    expect(host.readText("/workspace/top.txt")).toBe("top")
+    expect(host.readText("/workspace/a/b/two.txt")).toBe("2")
+  })
+
+  it("fails startup with the same error when one of several parallel copies fails", async () => {
+    const failures = []
+    for (const materializationConcurrency of [1, 8]) {
+      const docs = workspace()
+      await writeNumberedBaseline(docs, 12)
+      const host = Object.assign(memoryHost(), { materializationConcurrency })
+      const write = host.fs.writeFile.bind(host.fs)
+      host.fs.writeFile = async (path, content, options) => {
+        if (path.endsWith("/files/5.txt")) throw new Error("copy failed")
+        await write(path, content, options)
+      }
+      failures.push(await docs.startSession({ host, writeBack: false }).catch(error => error))
+    }
+
+    expect(failures[0]).toBeInstanceOf(Error)
+    expect(failures[1].message).toBe(failures[0].message)
+    expect(failures[1].errors.map(String)).toEqual(failures[0].errors.map(String))
+    expect(String(failures[1].errors[0])).toContain("copy failed")
+  })
+
+  it("reads search files in ordered batches and stops at the limit", async () => {
+    const docs = workspace()
+    for (let index = 0; index < 40; index++) await docs.writeFile(`files/${String(index).padStart(2, "0")}.txt`, `needle ${index}`)
+    await docs.snapshot({ name: "baseline" })
+    const host = Object.assign(memoryHost(), { inspectionConcurrency: 4 })
+    const session = await docs.startSession({ host })
+    const read = host.fs.readFile.bind(host.fs)
+    const probe = concurrencyProbe(1)
+    const reads: string[] = []
+    host.fs.readFile = async (path, options) => {
+      reads.push(path)
+      return await probe.track(async () => await read(path, options))
+    }
+
+    const hits = await session.search({ pattern: "needle", limit: 6 })
+
+    expect(hits.map(hit => hit.path)).toEqual(Array.from({ length: 6 }, (_, index) => `files/0${index}.txt`))
+    expect(reads).toHaveLength(8)
+    expect(probe.maximum).toBe(4)
+    await session.close()
+  })
+
+  it("keeps a read failure past the search limit from failing the search", async () => {
+    const docs = workspace()
+    for (let index = 0; index < 4; index++) await docs.writeFile(`files/${index}.txt`, `needle ${index}`)
+    await docs.snapshot({ name: "baseline" })
+    const host = Object.assign(memoryHost(), { inspectionConcurrency: 4 })
+    const session = await docs.startSession({ host })
+    const read = host.fs.readFile.bind(host.fs)
+    host.fs.readFile = async (path, options) => {
+      if (path.endsWith("files/3.txt")) throw new Error("read failed")
+      return await read(path, options)
+    }
+
+    await expect(session.search({ pattern: "needle", limit: 2 })).resolves.toHaveLength(2)
+    await expect(session.search({ pattern: "needle" })).rejects.toThrow("read failed")
+    host.fs.readFile = read
+    await session.close()
   })
 
   it("rejects invalid host materialization concurrency", async () => {

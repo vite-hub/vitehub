@@ -3,7 +3,6 @@ import type { PinsSpec } from "../types";
 const spec: PinsSpec = {
   "key": "comments",
   "type": "pins",
-  "label": "Node · Database",
   "summary": "Ben pins thread #1 on the /pricing heading. Ada replies. A guest without write access is denied.",
   "files": [
     {
@@ -98,25 +97,6 @@ const spec: PinsSpec = {
       "hot": "g"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker",
-      "Database"
-    ],
-    [
-      "Cloudflare",
-      "Database"
-    ],
-    [
-      "Vercel",
-      "Database + libSQL, D1, or Postgres"
-    ],
-    [
-      "Netlify",
-      "Database + libSQL, D1, or Postgres"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

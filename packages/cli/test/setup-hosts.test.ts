@@ -29,6 +29,7 @@ interface HostForm {
 }
 
 const viteFixtures: Record<Host, string> = {
+  "aws-lambda": "aws-lambda",
   cloudflare: "cloudflare",
   deno: "deno",
   netlify: "netlify",
@@ -66,6 +67,11 @@ type AddResult = SetupAddPlan & { error?: SetupError, missing?: SetupMissing[], 
 
 async function project(form: HostForm, id?: FeatureId): Promise<string> {
   let code = await form.config()
+  if (id === "blob" && form.framework === "vite" && form.host === "aws-lambda") {
+    const edited = editViteHubConfig(form.configFile, code, [{ key: "blob", op: "delete" }])
+    if (!edited.ok) throw new Error(edited.reason)
+    code = edited.code
+  }
   if (id === "observability" && form.host === "netlify") {
     const edited = editViteHubConfig(form.configFile, code, [{ key: "agent", op: "set", value: false }])
     if (!edited.ok) throw new Error(edited.reason)
@@ -115,7 +121,7 @@ it.each(forms)("adds the Content starter without a content key on $host ($framew
   expect(status.features.find(item => item.id === "content")?.enabled).toBe("on")
 })
 
-it.each(forms.filter(({ host }) => host === "deno" || host === "netlify"))("writes the GitHub Workspace store from the hint on $host ($framework)", async (form) => {
+it.each(forms.filter(({ host }) => host === "aws-lambda" || host === "deno" || host === "netlify"))("writes the GitHub Workspace store from the hint on $host ($framework)", async (form) => {
   const root = await project(form)
   const first = await add(["workspace"], root)
 
@@ -258,6 +264,7 @@ describe.each(forms)("setup commands on $host ($framework)", (form) => {
     })
     const env: Record<Host, NodeJS.ProcessEnv> = {
       cloudflare: { CLOUDFLARE_ACCOUNT_ID: cloudflareAccount, CLOUDFLARE_API_TOKEN: token },
+      "aws-lambda": {},
       deno: {},
       netlify: { NETLIFY_AUTH_TOKEN: token },
       node: {},
@@ -267,7 +274,8 @@ describe.each(forms)("setup commands on $host ($framework)", (form) => {
     const linked = await runSetup<SetupLinkResult & { error?: SetupError }>(["link", "--json"], root, env[form.host], { fetch: api.fetch })
     expect(linked.stdout).not.toContain(token)
     for (const request of api.requests) expect(request.authorization).toBe(`Bearer ${token}`)
-    if (form.host === "node") {
+    const supportsLink = form.host !== "node" && form.host !== "aws-lambda"
+    if (!supportsLink) {
       expect(linked.exitCode).toBe(3)
       expect(linked.json.error?.code).toBe("SETUP_LINK_HOST_UNSUPPORTED")
       expect(existsSync(join(root, ".vitehub/link.json"))).toBe(false)
@@ -283,7 +291,7 @@ describe.each(forms)("setup commands on $host ($framework)", (form) => {
 
     const unlinked = await runSetup<{ removed: boolean }>(["unlink", "--json"], root)
     expect(unlinked.exitCode).toBe(0)
-    expect(unlinked.json.removed).toBe(form.host !== "node")
+    expect(unlinked.json.removed).toBe(supportsLink)
     expect(existsSync(join(root, ".vitehub/link.json"))).toBe(false)
     expect((await runSetup<{ removed: boolean }>(["unlink", "--json"], root)).json.removed).toBe(false)
   })

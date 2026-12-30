@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import { d1DatabaseCapabilities, readDatabaseCapabilities } from "../src/runtime/capabilities.ts"
 import { createCloudflareD1HttpResolver } from "../src/runtime/d1-http.ts"
-import { assertD1Statement } from "../src/runtime/d1-limits.ts"
+import { assertD1Statement, checkD1Limits } from "../src/runtime/d1-limits.ts"
 import { createDrizzleSqliteAdapter } from "../src/runtime/drizzle-adapter.ts"
 import { localLibsql } from "../src/runtime/local-client.ts"
 import { hubDatabase } from "../src/vite.ts"
@@ -146,6 +146,33 @@ describe("D1 limits on a D1 binding", () => {
     expect(batch).not.toHaveBeenCalled()
     await expect(deleteNotes(1)).resolves.toHaveLength(1)
     expect(batch).toHaveBeenCalledTimes(1)
+  })
+
+  it("unwraps unbound prepared statements in batch() while enforcing parameter limits", async () => {
+    class NativeStatement {
+      constructor(readonly query: string, readonly params: unknown[] = []) {}
+      bind(...params: unknown[]) { return new NativeStatement(this.query, params) }
+      async all() { return { results: [] } }
+      async raw() { return [] }
+      async run() { return {} }
+      async first() { return null }
+    }
+    const received: unknown[] = []
+    const checked = checkD1Limits({
+      prepare: (query: string) => new NativeStatement(query),
+      batch: async (statements: readonly unknown[]) => {
+        received.push(...statements)
+        return statements.map(() => ({ results: [] }))
+      },
+    })
+
+    const unbound = checked.prepare("DELETE FROM notes")
+    const bound = checked.prepare("SELECT ?").bind(1)
+    await checked.batch([unbound, bound])
+    expect(received.every(item => item instanceof NativeStatement)).toBe(true)
+    expect(() => checked.prepare("SELECT ?").bind(...ids(101))).toThrow(expect.objectContaining({
+      code: "DATABASE_D1_TOO_MANY_PARAMETERS",
+    }))
   })
 })
 

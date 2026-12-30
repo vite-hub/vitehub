@@ -16,6 +16,12 @@ vi.mock("../src/console/runtime/components/console-usage.vue", () => ({ default:
 import ConsoleApp from "../src/console/runtime/components/console-app.vue"
 
 interface AgentsState {
+  agentNames: string[]
+  agentInvocationOptions: Record<string, { profiles: never[] }>
+  selectedAgentName: string | undefined
+  selectedInvocationId: string | undefined
+  newChatAgentName: string | undefined
+  startNewChat: () => Promise<void>
   detailsMaximized: boolean
   detailsOpen: boolean
   inspectorActiveSurface: string
@@ -23,7 +29,8 @@ interface AgentsState {
   inspectorOpenPaths: string[]
   inspectorSelectedPath: string | undefined
   inspectorTab: string
-  selectCapability: (id?: string) => void
+  triggeredByValues: string[]
+  updateSessionFilters: (ids: string[]) => void
   selectedCapabilityId: string | undefined
   selectedTriggeredBy: string | undefined
   selectInvocation: (invocation: { agent: string, id: string }) => Promise<void>
@@ -50,6 +57,28 @@ async function mountAgents(path: string) {
   await nextTick()
   return { push, router, state }
 }
+
+it.each(["unnamed", "all"])("clears the previous invocation when the %s scope is empty", async (scope) => {
+  const { router, state } = await mountAgents("/agents/support/invocations/existing")
+  expect(state.selectedInvocationId).toBe("existing")
+  await router.push({ path: "/agents", query: { scope } })
+  await nextTick()
+  expect(state.selectedInvocationId).toBeUndefined()
+})
+
+it("starts a new chat without restoring the unnamed invocation during navigation", async () => {
+  const { router, state } = await mountAgents("/agents?invocation=otlp_old&scope=unnamed")
+  state.agentNames = ["support"]
+  state.agentInvocationOptions = { support: { profiles: [] } }
+  await nextTick()
+  expect(state.selectedInvocationId).toBe("otlp_old")
+  await state.startNewChat()
+  await nextTick()
+  expect(router.currentRoute.value.fullPath).toBe("/agents/support")
+  expect(state.selectedAgentName).toBe("support")
+  expect(state.newChatAgentName).toBe("support")
+  expect(state.selectedInvocationId).toBeUndefined()
+})
 
 it("restores the session filters, the details panel, and its tab from the URL", async () => {
   const { state } = await mountAgents("/agents/support/invocations/i1?capability=web&triggeredBy=Maxi&tab=trace&details=max&sessions=open")
@@ -82,7 +111,8 @@ it("keeps the filters and the details panel when another session opens, and Back
 
 it("writes a changed filter and closes the details panel", async () => {
   const { router, state } = await mountAgents("/agents/support/invocations/i1?capability=web&triggeredBy=Maxi&details=open")
-  state.selectCapability(undefined)
+  state.triggeredByValues = ["Maxi"]
+  state.updateSessionFilters(["triggeredBy:Maxi"])
   await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe("/agents/support?triggeredBy=Maxi"))
   expect(state.detailsOpen).toBe(false)
 })

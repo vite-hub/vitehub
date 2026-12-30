@@ -2,6 +2,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 
+import { readSourceOrigin } from "@vite-hub/internal/object"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
@@ -185,6 +186,27 @@ afterEach(() => {
 })
 
 describe("Workspace Source Resolution", () => {
+  it("filters each listing and search against the current selected paths", async () => {
+    const definition: WorkspaceDefinition = { name: "docs", store: { driver: "memory" } }
+    const base = createWorkspace(definition)
+    await base.writeFile("docs/team/a.md", "needle")
+    await base.writeFile("docs/team-two/b.md", "needle")
+    const paths = ["/docs/team/"]
+    const { workspace } = await resolveOverlay(facade(base), definition, scope("team", paths))
+
+    const list = async () => (await workspace.fs.list("", { recursive: true })).map(entry => entry.path)
+    const search = async () => (await workspace.fs.search({ pattern: "needle" })).map(hit => hit.path)
+    expect(await list()).toEqual(["docs", "docs/team", "docs/team/a.md"])
+    expect(await search()).toEqual(["docs/team/a.md"])
+
+    paths.pop()
+    expect(await list()).toEqual([])
+    expect(await search()).toEqual([])
+
+    paths.push("")
+    expect(await search()).toEqual(["docs/team-two/b.md", "docs/team/a.md"])
+  })
+
   it("keeps renamed write tools disabled in a Source overlay", async () => {
     const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     const resolved = await resolveOverlay(writableFacade(base), { name: "support" })
@@ -1784,4 +1806,11 @@ describe("Workspace Source Resolution", () => {
       await session.close()
     }
   })
+})
+
+it("keeps the GitHub pin when a subset intersects an existing include filter", () => {
+  const ref = "a".repeat(40)
+  const source = github({ repo: "acme/tools", include: "plugins/**", ref })
+  const subset = source.subset!(["plugins/tool/**"])
+  expect(readSourceOrigin(subset)).toMatchObject({ kind: "github", ref })
 })

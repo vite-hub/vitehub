@@ -2,7 +2,7 @@ import * as v from "valibot"
 import { createMessage, isAttachmentData, isAttachmentPart } from "./messages.ts"
 import { normalizeAgentInvoker } from "./invoker.ts"
 import { chatMessageHeaderPartType } from "./internal/chat-message-header.ts"
-import { chatOmittedAttachments } from "./internal/input-attachments.ts"
+import { chatOmittedAttachments, type ChatOmittedAttachment } from "./internal/input-attachments.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 
 import type {
@@ -17,7 +17,7 @@ import type {
   AgentRuntimeConfig,
 } from "./types.ts"
 import type { AttachmentData, AttachmentPart, Message, MessagePart } from "./messages.ts"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 
 const retainedQueueMetadataSchema = v.object({
   chat: v.object({ skippedCount: v.pipe(v.number(), v.safeInteger(), v.minValue(1)) }),
@@ -161,7 +161,7 @@ function uiAttachmentPartToAgentPart(part: Record<string, unknown>): MessagePart
 
 function uiMessagePartsToAgentParts(message: UIMessageLike): Array<MessagePart | string> {
   const parts = Array.isArray(message.parts) ? message.parts : []
-  return parts.flatMap((part, index): Array<MessagePart | string> => {
+  const converted = parts.map((part, index): Array<MessagePart | string> => {
     if (!part || typeof part !== "object") return []
     const record = part as Record<string, unknown>
     if (record.type === "text" && typeof record.text === "string") return [record.text]
@@ -240,6 +240,20 @@ function uiMessagePartsToAgentParts(message: UIMessageLike): Array<MessagePart |
     }
     return []
   })
+  const ordered: Array<MessagePart | string> = []
+  let stepAnswers: MessagePart[] = []
+  for (const [index, agentParts] of converted.entries()) {
+    if (isRuntimeRecord(parts[index]) && parts[index].type === "step-start") {
+      ordered.push(...stepAnswers)
+      stepAnswers = []
+    }
+    for (const part of agentParts) {
+      const answersApproval = typeof part !== "string" && (part.type === "approval-decision" || (part.type === "tool-result" && stepAnswers.length > 0))
+      if (answersApproval) stepAnswers.push(part)
+      else ordered.push(part)
+    }
+  }
+  return [...ordered, ...stepAnswers]
 }
 
 export function uiMessagesToAgentMessages(messages: UIMessageLike[]): Message[] {
@@ -438,13 +452,19 @@ function selectChatHistory(messages: UIMessageLike[], triggerHistory: AgentChatT
   return { ageDropped: sessionMessages.slice(0, sessionMessages.length - recent.length), selected: recent.slice(-limit) }
 }
 
-function carryAgeOmissions(messages: Message[], ageDropped: UIMessageLike[]): Message[] {
-  const expired = ageDropped.flatMap(message => (message.parts ?? []).flatMap(part => {
-    if (part?.type !== chatMessageHeaderPartType || !("data" in part)) return []
-    return chatOmittedAttachments(part.data)
-      .filter(item => item.reason === "max-age")
-      .map(item => ({ ...item, messageId: message.id }))
-  }))
+function carryAgeOmissions(messages: Message[], ageDropped: UIMessageLike[], selected: UIMessageLike[]): Message[] {
+  const expired: ChatOmittedAttachment[] = []
+  let selectedSet: Set<UIMessageLike> | undefined
+  for (const message of ageDropped) {
+    for (const part of message.parts ?? []) {
+      if (part?.type !== chatMessageHeaderPartType || !("data" in part)) continue
+      for (const item of chatOmittedAttachments(part.data)) {
+        if (item.reason !== "max-age") continue
+        selectedSet ??= new Set(selected)
+        if (!selectedSet.has(message)) expired.push({ ...item, messageId: message.id })
+      }
+    }
+  }
   if (!expired.length) return messages
   const current = messages.at(-1)
   if (!current || current.role !== "user") return messages
@@ -532,7 +552,7 @@ export function createChatMessageTriggerInput<TRuntimeConfig extends AgentRuntim
           user: triggerInput?.user,
         },
       },
-      messages: carryAgeOmissions(uiMessagesToAgentMessages(selectedMessages), ageDropped.filter(message => !selectedMessages.includes(message))),
+      messages: carryAgeOmissions(uiMessagesToAgentMessages(selectedMessages), ageDropped, selectedMessages),
       timeout: triggerInput?.timeout,
     },
     selectedMessages,

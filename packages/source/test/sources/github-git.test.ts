@@ -50,6 +50,38 @@ describe("@vite-hub/source GitHub git materialization", () => {
     ])
   })
 
+  it("pre-filters entries with shouldInclude while preserving executable bits, PAX paths, and archive validation", () => {
+    const longPath = `docs/${"nested/".repeat(20)}guide.md`
+    const archive = createTarGz({
+      "docs/run.sh": "#!/bin/sh\necho ok\n",
+      [longPath]: "# Long\n",
+      "packages/ignored.ts": "export const ignored = true\n",
+    }, "archive-main/", ["docs/run.sh"])
+
+    const seen: string[] = []
+    const files = parseGitHubArchive(archive, (path) => {
+      seen.push(path)
+      return path.startsWith("docs/")
+    })
+
+    expect(seen).toEqual(["docs/run.sh", longPath, "packages/ignored.ts"])
+    expect(files).toEqual([
+      { content: new Uint8Array(Buffer.from("#!/bin/sh\necho ok\n")), executable: true, path: "docs/run.sh" },
+      { content: new Uint8Array(Buffer.from("# Long\n")), path: longPath },
+    ])
+
+    const validHeader = Buffer.alloc(512)
+    validHeader.write("archive-main/docs/ok.md", 0)
+    validHeader.write("0", 124)
+    validHeader[156] = 48
+    const corruptSkippedHeader = Buffer.alloc(512)
+    corruptSkippedHeader.write("archive-main/packages/bad.ts", 0)
+    corruptSkippedHeader.write("77777", 124)
+    corruptSkippedHeader[156] = 48
+    expect(() => parseGitHubArchive(gzipSync(Buffer.concat([validHeader, corruptSkippedHeader])), path => path.startsWith("docs/")))
+      .toThrow(expect.objectContaining({ code: "SOURCE_GITHUB_ARCHIVE_INVALID" }))
+  })
+
   it("archives simple sparse source paths without putting auth in git arguments", async () => {
     const calls: Array<{
       args: string[]

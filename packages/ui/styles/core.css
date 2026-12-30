@@ -35,6 +35,7 @@
 @import "../registry/pull-request-view/pull-request-view.css";
 @import "../registry/ticket-view/ticket-view.css";
 @import "../registry/activity-timeline/activity-timeline.css";
+@import "../registry/line-chart/line-chart.css";
 @import "./tokens.css";
 @import "./page-pill.css";
 @import "./image.css";

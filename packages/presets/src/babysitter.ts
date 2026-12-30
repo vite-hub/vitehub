@@ -66,8 +66,11 @@ export interface BabysitterPlacementLease {
 
 /** Chooses a host for each pass before the Babysitter installs dependencies on this one. */
 export interface BabysitterPlacement {
-  /** Throw `BabysitterPlacementCapacityError` when no host can take the pass now; the PR waits and is claimed again. */
-  place(pullRequest: { repository: string; number: number; localPaused?: boolean }): BabysitterPlacementLease | Promise<BabysitterPlacementLease>;
+  /**
+   * Throw `BabysitterPlacementCapacityError` when no host can take the pass now; the PR waits and is claimed again.
+   * `warm` is true when `warmWorkspaces` kept a workspace for the current head, so a pass on this host starts without a clone or a cold install.
+   */
+  place(pullRequest: { repository: string; number: number; warm?: boolean; localPaused?: boolean }): BabysitterPlacementLease | Promise<BabysitterPlacementLease>;
   /** Passes currently placed on other hosts. They hold a concurrency slot but no local memory. */
   remoteActive?(): number;
   /**
@@ -178,10 +181,12 @@ export interface BabysitterOptions {
    */
   ignoreAssessedBotThreads: boolean;
   /**
-   * Each pass reviews the commit it leaves with a read-only reviewer subagent that follows
+   * Each selected pass reviews the commit it leaves with a reviewer that follows
    * `codeReviewInstructions` (or `instructions`), fixes the valid P0 and P1 findings, and starts
    * another round for the new commits after a P0 or a large P1 fix, up to `maxRounds` per pass.
-   * Findings stay in the pass and its result, not on GitHub. `false` disables it. Defaults to `false`.
+   * Findings stay in the pass and its result, not on GitHub. With `merge: "direct"`, a selected PR
+   * merges only after a review of its current change that left no P0 or P1 open. `false` disables it.
+   * Defaults to `false`.
    */
   codeReview: false | BabysitterCodeReview;
   /**
@@ -205,6 +210,8 @@ export interface BabysitterOptions {
    * case-insensitively. Defaults to none.
    */
   priorityLabels: string[];
+  /** Minutes to add to queue age by owner/name, after all other priorities. Does not waive budgets. */
+  repositoryPriorityMinutes: Record<string, number>;
   /**
    * Set a GitHub login to prioritize PRs that GitHub links to issues they close. Other authors
    * come first, then this login, then ordinary PRs. Main repairs and priority labels still lead.
@@ -527,6 +534,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
     dailyPushBudget: false,
     priorityLabels: [],
     issuePriorityOwner: undefined,
+    repositoryPriorityMinutes: {},
     mainRepairBranchPrefix: undefined,
     mainRepair: false,
     counterparts: false,
@@ -546,7 +554,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
     providerCooldownMs: 5 * 60_000,
     status: {},
   },
-  configure: ({ filter, lifecycle, driver, failedRepairModel, merge, reviewChecks, noFindingsReviews, mentionAllowlist, ignoreFeedbackAuthors, noProgressBudget, reviewPushBudget, minorReviewRounds, reviewConvergencePushes, ignoreAssessedBotThreads, codeReview, dailyPassBudget, dailyPushBudget, priorityLabels, issuePriorityOwner, mainRepairBranchPrefix, mainRepair, counterparts, providerRetries, deferWhilePending, install, concurrency, admission, placement, webhookPressure, ciRecovery, warmWorkspaces, repairStackChildren, status, modelConcurrency, providerCooldownMs }) => {
+  configure: ({ filter, lifecycle, driver, failedRepairModel, merge, reviewChecks, noFindingsReviews, mentionAllowlist, ignoreFeedbackAuthors, noProgressBudget, reviewPushBudget, minorReviewRounds, reviewConvergencePushes, ignoreAssessedBotThreads, codeReview, dailyPassBudget, dailyPushBudget, priorityLabels, issuePriorityOwner, repositoryPriorityMinutes, mainRepairBranchPrefix, mainRepair, counterparts, providerRetries, deferWhilePending, install, concurrency, admission, placement, webhookPressure, ciRecovery, warmWorkspaces, repairStackChildren, status, modelConcurrency, providerCooldownMs }) => {
     if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "concurrency", expected: "a positive integer" });
     }
@@ -581,7 +589,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "ignoreAssessedBotThreads", expected: "a boolean" });
     }
     if (!validCodeReview(codeReview)) {
-      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "codeReview", expected: "false or { maxRounds, instructions } with a positive integer and a non-empty string" });
+      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "codeReview", expected: "false or { maxRounds, instructions, repositories, review } with a positive round count, non-empty instructions, owner/repo names and a reviewer function" });
     }
     if (dailyPassBudget !== false && (!Number.isSafeInteger(dailyPassBudget) || dailyPassBudget < 1)) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "dailyPassBudget", expected: "a positive integer or false" });
@@ -594,6 +602,10 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
     }
     if (!Array.isArray(priorityLabels) || priorityLabels.some(label => !hasRuntimeType(label, "string") || !label.trim())) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "priorityLabels", expected: "a list of GitHub label names" });
+    }
+    if (!isRuntimeRecord(repositoryPriorityMinutes) || Array.isArray(repositoryPriorityMinutes)
+      || Object.entries(repositoryPriorityMinutes).some(([name, minutes]) => !/^[\w.-]+\/[\w.-]+$/.test(name) || !Number.isSafeInteger(minutes) || minutes < 0)) {
+      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "repositoryPriorityMinutes", expected: "a map of owner/name to non-negative whole minutes" });
     }
     if (mainRepairBranchPrefix !== undefined && !(hasRuntimeType(mainRepairBranchPrefix, "string") && mainRepairBranchPrefix.trim())) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "mainRepairBranchPrefix", expected: "a non-empty branch name prefix" });

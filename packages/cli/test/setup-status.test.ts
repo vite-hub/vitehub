@@ -214,6 +214,23 @@ describe("vitehub status", () => {
   })
 
   it.each([
+    ['export function loader() { return "Use defineAgent()" }', "off"],
+    ['export { default as loader } from "./shared"', "off"],
+    ['export { loader, default } from "./shared"', "on"],
+    ["export const loader = ;", "on"],
+  ])("checks Daemon route exports in %s", async (source, enabled) => {
+    const root = await nuxtProject('modules: ["vite-hub/nuxt"]', { "app/routes/status.daemon.ts": source })
+    const { json } = await status(root)
+    expect(feature(json, "daemon").enabled).toBe(enabled)
+  })
+
+  it("keeps a JavaScript Daemon with a TypeScript syntax error", async () => {
+    const root = await nuxtProject('modules: ["vite-hub/nuxt"]', { "src/poller.daemon.js": "export const loader: number = 1" })
+    const { json } = await status(root)
+    expect(feature(json, "daemon").enabled).toBe("on")
+  })
+
+  it.each([
     ["site/src/poller.daemon.ts", "on"],
     ["src/poller.daemon.ts", "off"],
   ])("scans only the Nuxt root for Daemon suffixes in %s", async (file, enabled) => {

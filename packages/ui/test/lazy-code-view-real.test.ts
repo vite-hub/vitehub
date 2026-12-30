@@ -32,6 +32,30 @@ describe("lazy Pierre renderer", () => {
     wrapper.unmount();
   });
 
+  it("reuses equivalent parse options and tracks nested header edits", async () => {
+    const { PierreDiff } = await import("../src/internal/pierre-code-view.ts");
+    const { FileDiff: Model } = await import("@pierre/diffs");
+    const options = () =>
+      reactive({
+        parseDiffOptions: {
+          headerOptions: { includeIndex: false, includeUnderline: true, includeFileHeaders: true },
+        },
+      });
+    const wrapper = mount(PierreDiff, { props: { oldFile, newFile, options: options() } });
+    const render = vi.spyOn(Model.prototype, "render");
+    try {
+      const next = options();
+      await wrapper.setProps({ options: next });
+      expect(render).not.toHaveBeenCalled();
+      next.parseDiffOptions.headerOptions.includeIndex = true;
+      await wrapper.vm.$nextTick();
+      expect(render).toHaveBeenCalled();
+    } finally {
+      render.mockRestore();
+      wrapper.unmount();
+    }
+  });
+
   it("expands unchanged lines in complete file comparisons", async () => {
     const wrapper = mount(MultiFileDiff, {
       props: { oldFile, newFile, options: { expandUnchanged: false, parseDiffOptions: { context: 0 } } },
@@ -220,5 +244,18 @@ describe("lazy Pierre renderer", () => {
       wrapper.unmount();
       scrollIntoView.mockRestore();
     }
+  });
+});
+
+describe("React and Svelte ports", () => {
+  it("render the host tags that Pierre registers", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { DIFFS_TAG_NAME } = await import("@pierre/diffs");
+    const { FILE_TREE_TAG_NAME } = await import("@pierre/trees");
+    const read = (path: string) => readFileSync(`${import.meta.dirname}/../registry/${path}`, "utf8");
+    expect(read("code-view/react/code-view.tsx")).toContain(`const hostTag = "${DIFFS_TAG_NAME}"`);
+    expect(read("code-view/svelte/PatchDiff.svelte")).toContain(`<${DIFFS_TAG_NAME} `);
+    expect(read("file-tree/react/file-tree.tsx")).toContain(`createElement("${FILE_TREE_TAG_NAME}"`);
+    expect(read("file-tree/svelte/FileTree.svelte")).toContain(`<${FILE_TREE_TAG_NAME} `);
   });
 });

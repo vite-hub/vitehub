@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineAuth } from "../src/definition.ts"
 import { handleAuthRequest, resetAuth } from "../src/internal/server.ts"
+import { memoryTables, signUpRequest } from "./support/http.ts"
 
 import type { AuthDefinition } from "../src/types.ts"
 import type { AuthPageMeta } from "../src/nuxt-types.ts"
@@ -56,11 +57,7 @@ afterEach(() => {
 })
 
 async function signUp(definition: AuthDefinition, url: string, headers: Record<string, string>): Promise<{ cookie: string, names: string[] }> {
-  const response = await handleAuthRequest(definition, new Request(`${url}/api/auth/sign-up/email`, {
-    body: JSON.stringify({ email: "ada@example.com", name: "Ada", password: "passwordpassword" }),
-    headers: { "content-type": "application/json", origin: site, ...headers },
-    method: "POST",
-  }))
+  const response = await handleAuthRequest(definition, signUpRequest(url, {}, { origin: site, ...headers }))
   expect(response.status).toBe(200)
   const pairs = response.headers.getSetCookie().map(cookie => cookie.split(";", 1)[0]!)
   return { cookie: pairs.join("; "), names: pairs.map(pair => pair.slice(0, pair.indexOf("="))) }
@@ -87,7 +84,7 @@ describe("Nuxt page guard on an https site", () => {
     },
   ])("lets a signed-in visitor open a guarded page with $name", async ({ auth, publicUrl, url = site, headers = {} }) => {
     if (publicUrl) vi.stubGlobal("__VITEHUB_PUBLIC_URL__", publicUrl)
-    const definition = auth(memoryAdapter({ account: [], session: [], user: [], verification: [] }))
+    const definition = auth(memoryAdapter(memoryTables()))
     nitro.serverFetch.mockImplementation(request => handleAuthRequest(definition, request))
     const { cookie, names } = await signUp(definition, url, headers)
     expect(names).toContain("__Secure-better-auth.session_token")

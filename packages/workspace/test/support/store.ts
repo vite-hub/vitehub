@@ -1,15 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { onTestFinished } from "vitest"
 import type { WorkspaceStore } from "../../src/core/types.ts"
 import { createMemoryWorkspaceStore } from "../../src/storage/memory.ts"
 
-export async function tempDir(prefix: string) {
-  const dir = await mkdtemp(join(tmpdir(), prefix))
-  onTestFinished(() => rm(dir, { recursive: true, force: true }))
-  return dir
-}
+export { tempDir } from "./temp.ts"
 
 export function failMeta(store: WorkspaceStore, shouldFail: (key: string) => boolean | Promise<boolean>, message = "metadata unavailable") {
   const setMeta = store.setMeta!.bind(store)

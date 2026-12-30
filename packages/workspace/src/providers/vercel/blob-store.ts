@@ -1,6 +1,6 @@
 import { vercelStoreCapabilities } from "../../core/capabilities.ts"
 import { workspaceConflict, workspaceError } from "../../core/errors.ts"
-import { contentToBytes, isExcludedWorkspacePath, normalizeSafeWorkspacePath, normalizeSafeWorkspacePattern, normalizeWorkspacePath, sha256 } from "../../core/path.ts"
+import { contentToBytes, createWorkspaceExclusionMatcher, normalizeSafeWorkspacePath, normalizeSafeWorkspacePattern, normalizeWorkspacePath, sha256 } from "../../core/path.ts"
 import { createWorkspaceGlobMatcher } from "../../core/glob.ts"
 import { ownedBlobPrefix } from "../../storage/owned-blob-prefix.ts"
 import { resolveRuntimeVercelBlobWorkspaceStore } from "../../storage/provider.ts"
@@ -25,7 +25,10 @@ import type {
   WorkspaceStore,
 } from "../../core/types.ts"
 import { workspaceErrorDiagnostics } from "../../error-diagnostics.ts"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isRecord } from "@vite-hub/internal/object"
+
+const vercelBlobConcurrency = 16
 
 type BlobListItem = {
   key: string
@@ -283,10 +286,11 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
     const attributeKeys = new Set<string>()
     const entries = new Map<string, WorkspaceEntry>()
 
+    const isExcluded = createWorkspaceExclusionMatcher(options.exclude)
     for (const blob of files) {
       const path = normalizeWorkspacePath(blob.key.slice(base.length))
       if (!path) continue
-      if (isExcludedWorkspacePath(path, options.exclude)) continue
+      if (isExcluded(path)) continue
       if (!path.startsWith(directoryPrefix)) continue
       const firstSlash = path.indexOf("/", directoryPrefix.length)
       for (let end = firstSlash; end !== -1; end = path.indexOf("/", end + 1)) {
@@ -325,8 +329,8 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
 
   async glob(pattern: string | string[], options: GlobOptions = {}): Promise<WorkspaceEntry[]> {
     const patterns = Array.isArray(pattern) ? pattern.map(normalizeSafeWorkspacePattern) : normalizeSafeWorkspacePattern(pattern)
-    const { cwd, matches } = createWorkspaceGlobMatcher(patterns, options)
-    return await this.#listEntries(cwd, { recursive: true }, matches)
+    const { root, matches } = createWorkspaceGlobMatcher(patterns, options)
+    return await this.#listEntries(root, { recursive: true }, matches)
   }
 
   async stat(path: string): Promise<WorkspaceStat | undefined> {
@@ -343,8 +347,11 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
         type: "file",
       }
     }
-    const children = await this.list(normalized, { recursive: false })
-    return children.length ? { path: normalized, type: "directory" } : undefined
+    const directoryPrefix = `${this.#fileKey(normalized)}/`
+    const result = await (await this.#client()).list({ limit: 1, prefix: directoryPrefix })
+    return result.items.some(blob => Boolean(normalizeWorkspacePath(blob.key.slice(directoryPrefix.length))))
+      ? { path: normalized, type: "directory" }
+      : undefined
   }
 
   async mkdir(path: string, _options: MkdirOptions = {}): Promise<void> {
@@ -372,40 +379,62 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
     if (!removeTree) return await this.writeFile(path, files[0]!)
     const client = await this.#client()
     const targets = await this.#removalTargets(normalizeSafeWorkspacePath(path), true)
-    const incoming = new Set(files.map(file => this.#fileKey(file.path)))
-    for (const file of files) targets.set(this.#fileKey(file.path), this.#fileAttributesKey(file.path))
+    const incoming = new Set(files.map(file => this.#fileKey(normalizeSafeWorkspacePath(file.path))))
     const previous = new Map<string, Blob | undefined>()
-    for (const [fileKey, attributesKey] of targets) {
-      previous.set(fileKey, await client.download(fileKey))
-      previous.set(attributesKey, await client.download(attributesKey))
-    }
+    const existingKeys = [...targets].flatMap(([fileKey, attributesKey]) => [fileKey, attributesKey])
+    await mapWithLimit(existingKeys, vercelBlobConcurrency, async (key) => {
+      previous.set(key, await client.download(key))
+    })
     const touched = new Set<string>()
     try {
-      for (const file of files) {
-        touched.add(this.#fileKey(file.path))
-        touched.add(this.#fileAttributesKey(file.path))
-        await this.writeFile(file.path, file)
-      }
-      for (const [fileKey, attributesKey] of targets) {
-        if (incoming.has(fileKey)) continue
+      await mapWithLimit(files, vercelBlobConcurrency, async (file) => {
+        const normalized = normalizeSafeWorkspacePath(file.path)
+        const fileKey = this.#fileKey(normalized)
+        const attributesKey = this.#fileAttributesKey(normalized)
+        await serializeFileMutation(fileKey, async () => {
+          const attributes = {
+            ...(file.mediaType ? { mediaType: file.mediaType } : {}),
+            ...(file.metadata ? { metadata: file.metadata } : {}),
+          }
+          const serializedAttributes = Object.keys(attributes).length > 0 ? JSON.stringify(attributes) : undefined
+          touched.add(fileKey)
+          await client.upload(fileKey, new Blob([new Uint8Array(contentToBytes(file.content))]), {
+            contentType: contentType(normalized, file.mediaType),
+          })
+          if (serializedAttributes !== undefined) {
+            touched.add(attributesKey)
+            await client.upload(attributesKey, serializedAttributes, { contentType: "application/json; charset=utf-8" })
+          }
+          else if (previous.get(attributesKey) !== undefined) {
+            touched.add(attributesKey)
+            await client.delete(attributesKey).catch((error: unknown) => {
+              if (!client.isMissing(error)) throw error
+            })
+          }
+        })
+      })
+      const obsolete = [...targets].filter(([fileKey]) => !incoming.has(fileKey))
+      await mapWithLimit(obsolete, vercelBlobConcurrency, async ([fileKey, attributesKey]) => {
         await serializeFileMutation(fileKey, async () => {
           touched.add(fileKey)
           await client.delete(fileKey)
-          touched.add(attributesKey)
-          await client.delete(attributesKey)
+          if (previous.get(attributesKey) !== undefined) {
+            touched.add(attributesKey)
+            await client.delete(attributesKey)
+          }
         })
-      }
+      })
     }
     catch (error) {
       const failures: unknown[] = []
-      for (const key of touched) {
+      await mapWithLimit([...touched], vercelBlobConcurrency, async (key) => {
         const blob = previous.get(key)
         try {
           if (blob) await client.upload(key, blob, { contentType: blob.type })
           else await client.delete(key)
         }
         catch (failure) { failures.push(failure) }
-      }
+      })
       if (failures.length) throw replacementRecoveryError(path, error, failures)
       throw error
     }

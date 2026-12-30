@@ -25,3 +25,15 @@ it("scopes bundled hits to cwd before applying the limit unless paths select ano
     expect(root.map(hit => hit.path).sort()).toEqual(["a.md", file, sibling].sort())
   }), propertyRuns())
 })
+
+it("searches overlapping file and directory selections once and honors a mixed root", async () => {
+  const assets = createWorkspaceAssets({
+    "docs/a.md": { load: async () => "needle" },
+    "docs-old/b.md": { load: async () => "needle" },
+    "src/c.md": { load: async () => "needle" },
+  })
+  const paths = ["/docs/", "docs/a.md", "src\\c.md", "src/c.md"]
+  const hits = await assets.search({ pattern: "needle", paths })
+  expect(hits.map(hit => hit.path)).toEqual(["docs/a.md", "src/c.md"])
+  expect(await assets.search({ pattern: "needle", paths: [...paths, "/"] })).toEqual(await assets.search({ pattern: "needle" }))
+})

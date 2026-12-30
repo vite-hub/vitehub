@@ -161,3 +161,28 @@ it("keeps a missing template as an error of its item and sends the other message
   expect(result.errors).toMatchObject([{ index: 1, error: { code: "EMAIL_INVALID_MESSAGE" } }])
   expect(listEmailOutbox(emailOutboxRuntimeId).messages).toHaveLength(1)
 })
+
+it("prepares templates concurrently in sendBatch while preserving order and partial errors", async () => {
+  const { email, emailOutboxRuntimeId } = await loadDevEmail()
+
+  const result = await email.sendBatch([
+    { ...envelope, template: "welcome", data: { trial: true, user: { name: "Ada" } } },
+    // @ts-expect-error An untyped caller can pass a missing template name.
+    { ...envelope, template: "missing" },
+    { ...envelope, subject: "Plain", text: "Hello" },
+    { ...envelope, template: "invite", data: { name: "Grace", team: "Core" } } as unknown as EmailSendMessage,
+    // @ts-expect-error An untyped caller can omit required template data.
+    { ...envelope, template: "welcome" },
+  ])
+
+  expect(result.created.map(item => item.index)).toEqual([0, 2, 3])
+  expect(result.errors).toMatchObject([
+    { index: 1, error: { code: "EMAIL_INVALID_MESSAGE" } },
+    { index: 4, error: { code: "EMAIL_TEMPLATE_RENDER_FAILED" } },
+  ])
+  expect(result.created.map(item => getEmailOutboxMessage(item.id, emailOutboxRuntimeId)?.text)).toEqual([
+    "# Welcome Ada\n\nYour trial is active.",
+    "Hello",
+    "Hi Grace, join Core.",
+  ])
+})

@@ -287,6 +287,35 @@ describe("workspace CLI", () => {
     })
   })
 
+  it("reads multiple progress lines and a final result split inside a UTF-8 character without a trailing newline", async () => {
+    const rootDir = await tempDir("vitehub-workspace-cli-")
+    const stdout = stream()
+    const stderr = stream()
+    const serverId = "pid-1:4321"
+    await refreshWorkspaceDevToken(rootDir, { serverId })
+    const progress = JSON.stringify({ type: "progress", event: { id: "read", label: "Reading", status: "started" } })
+    const result = JSON.stringify({ type: "result", result: { stdout: "東京", exitCode: 7 } })
+    const bytes = new TextEncoder().encode(`${progress}\r\n\n${progress}\n${result}`)
+    const split = bytes.indexOf(0xe6) + 1
+    const fetchWorkspaceDev = async (_url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method !== "POST") return Response.json({ root: rootDir, workspaceDevTokenServerId: serverId, workspaces: [{ name: "docs" }] })
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(bytes.subarray(0, 5))
+          controller.enqueue(bytes.subarray(5, split))
+          controller.enqueue(bytes.subarray(split))
+          controller.close()
+        },
+      }), { headers: { "content-type": "application/x-ndjson" } })
+    }
+    const exitCode = await runWorkspaceDevCli(["docs", "exec", "cat", "README.md"], {
+      cwd: rootDir, rootDir, env: { ...devServerEnv }, stdout, stderr,
+    }, { fetch: fetchWorkspaceDev })
+    expect(exitCode).toBe(7)
+    expect(stdout.output()).toBe("東京")
+    expect(stderr.output()).toContain("[workspace] Reading...\n".repeat(2))
+  })
+
   it("rejects bare Workspace Dev command args with exec guidance", async () => {
     const stderr = stream()
     const stdout = stream()

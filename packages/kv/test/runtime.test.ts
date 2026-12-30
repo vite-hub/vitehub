@@ -70,6 +70,8 @@ async function withFsLiteDriver(prefix: string, files: Record<string, string>, r
   const root = await mkdtemp(join(tmpdir(), prefix))
   try {
     for (const [name, value] of Object.entries(files)) await writeFile(join(root, name), value)
+    const { default: createFsLiteDriver } = await vi.importActual<typeof import("unstorage/drivers/fs-lite")>("unstorage/drivers/fs-lite")
+    fsLiteDriver = createFsLiteDriver({ base: root })
     const { default: createFsLiteKVDriver } = await import("../src/runtime/fs-lite.ts")
     await run(await createFsLiteKVDriver({ base: root, driver: "fs-lite" }))
   }
@@ -664,7 +666,7 @@ describe("kv runtime", () => {
       cursor: expect.any(String),
     })
     expect(upstashScan).toHaveBeenCalledOnce()
-    expect(upstashScan).toHaveBeenCalledWith("0", { count: 2, match: "app:user:\\*\\?\\[\\\\*" })
+    expect(upstashScan).toHaveBeenCalledWith("0", { count: 1000, match: "app:user:\\*\\?\\[\\\\*" })
   })
 
   it("carries oversized Upstash scan replies in the cursor", async () => {
@@ -690,7 +692,7 @@ describe("kv runtime", () => {
 
     expect(first).toMatchObject({ keys: ["one", "two"], cursor: expect.any(String) })
     expect(second).toEqual({ keys: ["four", "three"] })
-    expect(upstashScan).toHaveBeenNthCalledWith(2, "7", { count: 2, match: "app:*" })
+    expect(upstashScan).toHaveBeenNthCalledWith(2, "7", { count: 100, match: "app:*" })
   })
 
   it("rejects an Upstash scan cursor that does not advance", async () => {

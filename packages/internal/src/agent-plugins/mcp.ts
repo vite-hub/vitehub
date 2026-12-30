@@ -8,6 +8,7 @@
  */
 import * as v from "valibot"
 
+import { isLoopbackHostname } from "../loopback.ts"
 import { jsonRecord } from "../valibot.ts"
 import { isLexicallyContained, stdioCwdForm } from "./lexical.ts"
 import { commandSchema, extensionsSchema, issueReports, ownSchema, readComponentDocument } from "./shared.ts"
@@ -21,7 +22,7 @@ import type { AgentPluginsVersion, PluginParseResult } from "./shared.ts"
 export function isMcpServerUrl(value: string): boolean {
   if (!/^https?:\/\/[^\s/?#@]+(?:[/?][^\s#]*)?$/i.test(value) || !URL.canParse(value)) return false
   const { protocol, hostname } = new URL(value)
-  return protocol === "https:" || hostname === "localhost" || hostname === "[::1]" || /^127(?:\.\d+){3}$/.test(hostname)
+  return protocol === "https:" || isLoopbackHostname(hostname)
 }
 
 function isHeaderName(name: string): boolean {

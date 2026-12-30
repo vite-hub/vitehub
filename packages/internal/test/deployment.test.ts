@@ -1,12 +1,14 @@
 import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
-import { resolve } from "node:path"
+import { dirname, resolve } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
+import { finalizeDenoDeploymentOutput } from "../src/build/deno-runtime-packages.ts"
 import { collectDeploymentEnv, finalizeDeploymentPlanOutput, mergeDeploymentEnv } from "../src/build/deployment-plan-output.ts"
 import {
   assertDeploymentService,
+  detectHost,
   findProviderHostConflict,
   hostFromNitroPreset,
   resolveDeploymentPlan,
@@ -29,6 +31,7 @@ async function stagePlan(
 
 describe("built-in deployment plans", () => {
   it.each([
+    ["aws-lambda", "aws-lambda", "node"],
     ["cloudflare", "cloudflare-module", "workerd"],
     ["netlify", "netlify", "node"],
     ["vercel", "vercel", "node"],
@@ -60,26 +63,34 @@ describe("built-in deployment plans", () => {
     )
   })
   it("says which presets provide Browser and Realtime", () => {
-    const presets = ["cloudflare", "deno", "netlify", "node", "vercel"] as const
+    const presets = ["aws-lambda", "cloudflare", "deno", "netlify", "node", "vercel"] as const
     expect(Object.fromEntries(presets.map(preset => [preset, resolveDeploymentPlan(preset).services.browser.supported]))).toEqual({
-      cloudflare: true, deno: false, netlify: false, node: true, vercel: true,
+      "aws-lambda": false, cloudflare: true, deno: false, netlify: false, node: true, vercel: true,
     })
     expect(Object.fromEntries(presets.map(preset => [preset, resolveDeploymentPlan(preset).services.realtime.supported]))).toEqual({
-      cloudflare: true, deno: false, netlify: false, node: true, vercel: true,
+      "aws-lambda": false, cloudflare: true, deno: false, netlify: false, node: true, vercel: true,
     })
   })
   it("keeps legacy hosting detection limited to hosted providers", () => {
     expect(
-      ["cloudflare-module", "netlify", "vercel", "deno-deploy", "node-server"].map(
+      ["cloudflare-module", "netlify", "vercel", "deno-deploy", "node-server", "aws-lambda"].map(
         getHostingProvider,
       ),
-    ).toEqual(["cloudflare", "netlify", "vercel", undefined, undefined])
+    ).toEqual(["cloudflare", "netlify", "vercel", undefined, undefined, undefined])
   })
-  it("normalizes only the five built-in preset families", () => {
+  it("normalizes only the built-in preset families", () => {
+    expect(hostFromNitroPreset("aws_lambda")).toBe("aws-lambda")
+    expect(hostFromNitroPreset("aws-amplify")).toBeUndefined()
     expect(hostFromNitroPreset("cloudflare_module")).toBe("cloudflare")
     expect(hostFromNitroPreset("deno-deploy")).toBe("deno")
     expect(hostFromNitroPreset("node-server")).toBe("node")
     expect(hostFromNitroPreset("bun")).toBeUndefined()
+  })
+  it("detects Lambda from its function name, never from generic AWS credentials or region", () => {
+    expect(detectHost({ AWS_LAMBDA_FUNCTION_NAME: "app" })).toBe("aws-lambda")
+    expect(detectHost({ AWS_LAMBDA_FUNCTION_NAME: "app", NETLIFY: "true" })).toBe("netlify")
+    expect(detectHost({ AWS_LAMBDA_FUNCTION_NAME: "app", VERCEL: "1" })).toBe("vercel")
+    expect(detectHost({ AWS_REGION: "eu-north-1", AWS_PROFILE: "default" })).toBeUndefined()
   })
   it("finds a provider variable that names another host", () => {
     expect(findProviderHostConflict("node", { VERCEL: "1" })).toEqual({ host: "vercel", variable: "VERCEL" })
@@ -93,7 +104,7 @@ describe("built-in deployment plans", () => {
     expect(findProviderHostConflict("node", { NETLIFY: "true", NITRO_PRESET: "node-server" })).toBeUndefined()
   })
   it("validates and records the whole output contract", async () => {
-    for (const preset of ["cloudflare", "netlify", "vercel", "deno", "node"] as const) {
+    for (const preset of ["aws-lambda", "cloudflare", "netlify", "vercel", "deno", "node"] as const) {
       const { plan, readManifest, rootDir } = await stagePlan(preset, "vitehub-plan-output-")
       await finalizeDeploymentPlanOutput({ plan, rootDir })
       expect(await readManifest()).toMatchObject({ host: preset, output: plan.output, runtime: plan.runtime, services: plan.services })
@@ -103,6 +114,40 @@ describe("built-in deployment plans", () => {
     const { outputDir, plan, readManifest, rootDir } = await stagePlan("node", "vitehub-plan-custom-output-", "custom-output")
     await finalizeDeploymentPlanOutput({ outputDir, plan, rootDir })
     expect((await readManifest()).output).toEqual({ ...plan.output, directory: "custom-output" })
+  })
+  it("reads the host entry from the resolved Nitro server directory", async () => {
+    for (const host of ["cloudflare", "vercel", "node"] as const) {
+      const rootDir = await tempDir("vitehub-plan-server-dir-")
+      const plan = resolveDeploymentPlan(host)
+      const outputDir = resolve(rootDir, "dist")
+      const serverDir = resolve(outputDir, "_worker.js")
+      await writeText(resolve(serverDir, "index.mjs"), "export {}\n")
+      await finalizeDeploymentPlanOutput({ outputDir, plan, rootDir, serverDir })
+      expect((await readJson(resolve(outputDir, "deployment.json"))).output).toEqual({ ...plan.output, directory: "dist", entry: "_worker.js/index.mjs" })
+    }
+  })
+  it("rejects a custom Nitro server directory in the Deno packaging that runs before the manifest check", async () => {
+    const rootDir = await tempDir("vitehub-plan-deno-server-dir-")
+    const outputDir = resolve(rootDir, "dist")
+    const serverDir = resolve(outputDir, "_worker.js")
+    await writeText(resolve(serverDir, "index.mjs"), "export {}\n")
+
+    await expect(finalizeDenoDeploymentOutput({ outputDir, rootDir, serverDir, serverPackages: { bundledPackageDirs: [], externalImports: [] } })).rejects.toMatchObject({
+      code: "INTERNAL_DENO_SERVER_DIR_UNSUPPORTED",
+      message: expect.stringContaining(resolve(outputDir, "server")),
+    })
+    expect(existsSync(resolve(outputDir, "server"))).toBe(false)
+    expect(existsSync(resolve(outputDir, "deployment.json"))).toBe(false)
+  })
+
+  it("keeps the recorded entry when Nitro uses the default server directory", async () => {
+    for (const host of ["cloudflare", "netlify", "vercel", "deno", "node"] as const) {
+      const { outputDir, plan, readManifest, rootDir } = await stagePlan(host, "vitehub-plan-default-server-dir-")
+      const nitroOutputDir = host === "netlify" ? resolve(outputDir, "v1/functions") : outputDir
+      const serverDir = host === "netlify" ? resolve(nitroOutputDir, "server") : dirname(resolve(outputDir, plan.output.entry!))
+      await finalizeDeploymentPlanOutput({ outputDir: nitroOutputDir, plan, rootDir, serverDir })
+      expect((await readManifest()).output).toEqual(plan.output)
+    }
   })
   it("records caller-resolved identity and service metadata", async () => {
     const { plan, readManifest, rootDir } = await stagePlan("node", "vitehub-plan-services-")

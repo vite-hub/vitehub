@@ -26,6 +26,8 @@ export interface StatusDelivery {
   lease?: string;
   leaseUntil?: number;
   lastError?: string;
+  /** When the pass runs again. Set for a retry that found nothing wrong with the pull request, such as a network error. */
+  retryAt?: number;
   activity: {
     runId: string;
     status: "queued" | "running" | "failed" | "completed" | "waiting";
@@ -44,6 +46,7 @@ export const statusDeliverySchema: v.GenericSchema<unknown, StatusDelivery> = v.
   workerLease: v.optional(v.string()),
   lease: v.optional(v.string()), leaseUntil: v.optional(v.number()),
   lastError: v.optional(v.string()),
+  retryAt: v.optional(v.number()),
   activity: v.object({
     runId: v.string(), status: v.picklist(["queued", "running", "failed", "completed", "waiting"]), startedAt: v.optional(v.string()),
     updatedAt: v.string(), links: v.array(v.object({ label: v.string(), url: v.string() })),
@@ -51,7 +54,7 @@ export const statusDeliverySchema: v.GenericSchema<unknown, StatusDelivery> = v.
   }),
 });
 
-export const statusAcknowledgementSchema: v.GenericSchema<unknown, { contentKey: string; generation?: number; runId: string; status: StatusDelivery["activity"]["status"] }> = v.object({ contentKey: v.string(), generation: v.optional(v.number()), runId: v.string(), status: v.picklist(["queued", "running", "failed", "completed", "waiting"]) });
+export const statusAcknowledgementSchema: v.GenericSchema<unknown, { contentKey: string; generation?: number; runId: string; status: StatusDelivery["activity"]["status"]; retryAt?: number }> = v.object({ contentKey: v.string(), generation: v.optional(v.number()), runId: v.string(), status: v.picklist(["queued", "running", "failed", "completed", "waiting"]), retryAt: v.optional(v.number()) });
 
 /** Project only the current head's scheduler decision and verified repair into the managed comment. */
 export function babysitterActivity(pending: StatusDelivery, snapshot: Snapshot): StatusDelivery["activity"] & { notice: NonNullable<AgentActivityUpdate["notice"]> } {
@@ -87,7 +90,7 @@ export function babysitterActivity(pending: StatusDelivery, snapshot: Snapshot):
     return notice("Waiting to merge", wait.reason);
   }
   if (wait.reasonCode === "review-threads") return notice("Needs review", activity.summary, true);
-  if (wait.reasonCode === "automatic" || wait.retryAt && (wait.reasonCode?.startsWith("install-") || wait.reasonCode === "placement-capacity")) return notice("Waiting", activity.summary);
+  if (wait.reasonCode === "automatic" || wait.reasonCode === "ci-queue" || wait.retryAt && (wait.reasonCode?.startsWith("install-") || wait.reasonCode === "placement-capacity")) return notice("Waiting", activity.summary);
   if (wait.kind === "external" || wait.reasonCode === "action") {
     const summary = ["stack-parent", "native-stack-trunk", "unverified-counterpart", "draft", "non-default-base"].includes(wait.reason) ? activity.summary : wait.reason;
     if (wait.wake?.kind === "pull-request") {

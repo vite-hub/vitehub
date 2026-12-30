@@ -107,21 +107,6 @@ export function hasDefinitionFiles(path: string): boolean {
   return statSync(path).isFile() || listSourceFiles(path).length > 0
 }
 
-const daemonSuffixPattern = /\.daemon\.(?:c|m)?[jt]s$/i
-
-function daemonSources(options: { rootDir: string, serverDirs?: readonly string[] }): DefinitionCatalogSource<DiscoveredDefinition>[] {
-  const serverDirs = [...new Set((options.serverDirs ?? ["server"]).map(dir => resolve(options.rootDir, dir)))]
-  return [
-    createSuffixDefinitionSource("vite-suffix", [options.rootDir], daemonSuffixPattern, (root, file) => normalizeSuffixDefinitionName(root, file, daemonSuffixPattern, { stripPrefix: "src/" })),
-    createDirectoryDefinitionSource("server-daemons", serverDirs, "daemons"),
-  ]
-}
-
-/** Finds Daemon definitions, even when the optional Daemon package is not installed. */
-export function discoverDaemons(options: { rootDir: string, serverDirs?: readonly string[] }): DiscoveredDefinition[] {
-  return discoverDefinitions("daemon", daemonSources(options))
-}
-
 /** The module names that Forms, Sync, and Webhooks accept directly in their server folder. */
 export function isFlatDefinitionSourceFile(name: string): boolean {
   return /\.m?[jt]s$/.test(name) && isDefinitionSourceFile(name)
@@ -134,18 +119,8 @@ export function listFlatDefinitions(folder: string): Array<{ file: string, name:
     .map(({ name }) => ({ file: resolve(folder, name), name: name.slice(0, name.lastIndexOf(".")) }))
 }
 
-function hasFlatDefinitionFiles(folder: string): boolean {
+export function hasFlatDefinitionFiles(folder: string): boolean {
   return listFlatDefinitions(folder).length > 0
-}
-
-/** Files or folders that enable a feature, even when its optional package is absent. */
-export function findDefinitionActivations(discovery: FeatureDiscovery | undefined, rootDir: string, serverDirs: readonly string[]): string[] {
-  if (!discovery) return []
-  if (discovery.layout === "daemon") {
-    return [...new Set(daemonSources({ rootDir, serverDirs }).flatMap(source => Array.from(scanDefinitions(source), definition => definition.handler)))].sort()
-  }
-  const has = discovery.layout === "database" ? hasServerDatabaseDefinitions : discovery.layout === "flat" ? hasFlatDefinitionFiles : hasDefinitionFiles
-  return serverDirs.flatMap(directory => discovery.entries.map(name => resolve(rootDir, directory, name))).filter(has)
 }
 
 const databaseExtension = /\.(?:c|m)?[jt]s$/i
@@ -306,7 +281,7 @@ function* scanDirectoryDefinitions<TDefinition extends DiscoveredDefinition>(
   }
 }
 
-function scanDefinitions<TDefinition extends DiscoveredDefinition>(source: DefinitionCatalogSource<TDefinition>) {
+export function scanDefinitions<TDefinition extends DiscoveredDefinition>(source: DefinitionCatalogSource<TDefinition>): Generator<TDefinition, void, undefined> {
   return source.kind === "suffix" ? scanSuffixDefinitions(source) : scanDirectoryDefinitions(source)
 }
 
@@ -451,4 +426,24 @@ export async function writeFileIfChanged(file: string, contents: string): Promis
   }
   await writeFile(file, contents, "utf8")
   return true
+}
+
+const daemonSuffixPattern = /\.daemon\.(?:c|m)?[jt]s$/i
+
+export function daemonSources(hasNamedExportsOnly: (file: string) => boolean, options: { rootDir: string, serverDirs?: readonly string[] }): DefinitionCatalogSource<DiscoveredDefinition>[] {
+  const serverDirs = [...new Set((options.serverDirs ?? ["server"]).map(dir => resolve(options.rootDir, dir)))]
+  return [
+    createSuffixDefinitionSource("vite-suffix", [options.rootDir], daemonSuffixPattern, (root, file) => hasNamedExportsOnly(file) ? undefined : normalizeSuffixDefinitionName(root, file, daemonSuffixPattern, { stripPrefix: "src/" })),
+    createDirectoryDefinitionSource("server-daemons", serverDirs, "daemons"),
+  ]
+}
+
+/** Files or folders that enable a feature, even when its optional package is absent. */
+export function findDefinitionActivations(discovery: FeatureDiscovery | undefined, rootDir: string, serverDirs: readonly string[], hasNamedExportsOnly: (file: string) => boolean): string[] {
+  if (!discovery) return []
+  if (discovery.layout === "daemon") {
+    return [...new Set(daemonSources(hasNamedExportsOnly, { rootDir, serverDirs }).flatMap(source => Array.from(scanDefinitions(source), definition => definition.handler)))].sort()
+  }
+  const has = discovery.layout === "database" ? hasServerDatabaseDefinitions : discovery.layout === "flat" ? hasFlatDefinitionFiles : hasDefinitionFiles
+  return serverDirs.flatMap(directory => discovery.entries.map(name => resolve(rootDir, directory, name))).filter(has)
 }

@@ -5,10 +5,10 @@ import * as v from "valibot";
 import { chatgptTransfers } from "./chatgpt-transfer.ts";
 
 import { getViteHubErrorShape, resolvePublicUrl } from "@vite-hub/runtime";
+import { isLoopbackHostname } from "@vite-hub/internal/loopback";
 import { isViteHubSecretEqual } from "@vite-hub/internal/secret";
 
 import { isConnectionError, type ConnectionsCatalogCode } from "../errors.ts";
-import { connectionsErrorDiagnostics } from "../error-diagnostics.ts";
 import { connectionNameSchema } from "../types.ts";
 import { connectionsRuntimeFor } from "./http-access.ts";
 import { readBodyBytes } from "./http-body.ts";
@@ -20,7 +20,6 @@ import type { ConnectionsRuntime } from "../runtime.ts";
 import type { ConnectionsAccess } from "./http-access.ts";
 
 const STATE_COOKIE = "vitehub_connection_state";
-const MAX_APPROVAL_COUNT_PAGES = 10_000;
 
 const name = connectionNameSchema;
 const id = v.pipe(v.string(), v.minLength(1), v.maxLength(256));
@@ -72,6 +71,7 @@ const errorStatuses: Partial<Record<ConnectionsCatalogCode, number>> = {
   CONNECTIONS_FORBIDDEN: 403,
   CONNECTIONS_NEEDS_RECONNECT: 409,
   CONNECTIONS_NOT_CONNECTED: 409,
+  CONNECTIONS_OIDC_EXCHANGE_FAILED: 502,
   CONNECTIONS_PROVIDER_FAILED: 502,
   CONNECTIONS_UNAVAILABLE: 502,
 };
@@ -297,7 +297,7 @@ const action: ConnectionsRoute = {
         const publicOrigin = resolvePublicUrl({ agentName: access.agentName, request });
         if (!publicOrigin) return json({ error: managementErrorBody("CONNECTIONS_ORIGIN_REJECTED", unknownHostMessage) }, 403);
         const url = new URL(publicOrigin);
-        const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+        const loopback = isLoopbackHostname(url.hostname);
         if (url.protocol !== "https:" && !loopback) {
           return json({ error: managementErrorBody("CONNECTIONS_FORBIDDEN", "Credential transfer requires HTTPS or a loopback host.") }, 403);
         }
@@ -324,38 +324,8 @@ const action: ConnectionsRoute = {
         const result = await connections.approvals(input);
         return json({ ...result, approvals: result.approvals.map(approvalSummary) });
       }
-      case "approval-counts": {
-        const counts: Record<string, number> = Object.create(null);
-        for (const connection of await connections.list()) {
-          let before: string | undefined;
-          const seenCursors = new Set<string>();
-          const seenApprovalIds = new Set<string>();
-          let count = 0;
-          let pageCount = 0;
-          do {
-            const result = await connections.approvals({ name: connection.name, status: "pending", before });
-            pageCount++;
-            count += result.approvals.length;
-            if (result.nextCursor && seenCursors.has(result.nextCursor)) {
-              throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_STORED_DATA({ problem: "pagination" });
-            }
-            if (result.nextCursor && pageCount >= MAX_APPROVAL_COUNT_PAGES) {
-              throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_STORED_DATA({ problem: "pagination-end" });
-            }
-            if (
-              result.nextCursor &&
-              (result.approvals.length === 0 || result.approvals.every((approval) => seenApprovalIds.has(approval.id)))
-            ) {
-              throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_STORED_DATA({ problem: "pagination" });
-            }
-            for (const approval of result.approvals) seenApprovalIds.add(approval.id);
-            before = result.nextCursor;
-            if (before) seenCursors.add(before);
-          } while (before);
-          counts[connection.name] = count;
-        }
-        return json({ counts });
-      }
+      case "approval-counts":
+        return json({ counts: await connections.pendingCounts() });
       case "approve":
         return json(await connections.approve({ actor, id: input.id }));
       case "deny":

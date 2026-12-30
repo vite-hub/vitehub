@@ -1,6 +1,4 @@
 import { randomUUID } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { sql } from "drizzle-orm"
@@ -13,6 +11,7 @@ import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { createBlobDatabaseWorkspaceStore } from "../src/blob-database.ts"
 import { blobDatabaseStoreCapabilities } from "../src/core/capabilities.ts"
 import { defineStoreConformance } from "./store-conformance.ts"
+import { tempDir } from "./support/temp.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
 const cleanup: Array<() => Promise<void> | void> = []
@@ -23,6 +22,8 @@ const migration = [
   "CREATE TABLE workspace_history_revisions (workspace text NOT NULL, id text NOT NULL, ref text NOT NULL, parent_id text, sequence integer NOT NULL, created_at text NOT NULL, message text, metadata json, files integer NOT NULL, bytes bigint NOT NULL, entries json NOT NULL, file_index jsonb NOT NULL, committed boolean NOT NULL DEFAULT false, PRIMARY KEY (workspace, id))",
   "CREATE INDEX workspace_history_timeline ON workspace_history_revisions (workspace, ref, committed, sequence)",
   "CREATE TABLE workspace_history_objects (workspace text NOT NULL, digest text NOT NULL, size bigint NOT NULL, PRIMARY KEY (workspace, digest))",
+  "CREATE INDEX workspace_history_objects_live_digest ON workspace_history_objects (workspace, left(digest, 64)) WHERE size >= 0",
+  "CREATE INDEX workspace_history_objects_marked ON workspace_history_objects (workspace, digest) WHERE size < 0",
   "CREATE TABLE workspace_history_metadata (workspace text NOT NULL, key text NOT NULL, value json NOT NULL, PRIMARY KEY (workspace, key))",
   "CREATE TABLE workspace_history_partitions (parent text NOT NULL, partition text NOT NULL, workspace text NOT NULL UNIQUE, PRIMARY KEY (parent, partition))",
 ]
@@ -43,8 +44,7 @@ async function createStore() {
   cleanup.push(() => client.end())
   const database = drizzle({ client })
   for (const statement of migration) await database.execute(sql.raw(statement))
-  const root = await mkdtemp(join(tmpdir(), "vitehub-store-blob-database-pg-"))
-  cleanup.push(() => rm(root, { force: true, recursive: true }))
+  const root = await tempDir("vitehub-store-blob-database-pg-")
   return createBlobDatabaseWorkspaceStore({ blob: createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") })), database, workspace: "conformance" })
 }
 

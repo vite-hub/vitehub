@@ -114,7 +114,10 @@ describe("useComments without a client", () => {
     await flushPromises();
 
     const target = { thread: comments.pageThreads.value[0]!, message: comments.pageThreads.value[0]!.messages[0] };
-    expect(["reply", "resolve", "edit", "delete"].map(action => comments.can(action as "reply", target))).toEqual([false, false, true, false]);
+    expect(comments.can("reply", target)).toBe(false);
+    expect(comments.can("resolve", target)).toBe(false);
+    expect(comments.can("edit", target)).toBe(false);
+    expect(comments.can("delete", target)).toBe(false);
   });
 
   it("refreshes the session permissions when the subject changes", async () => {

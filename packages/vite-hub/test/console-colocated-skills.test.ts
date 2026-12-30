@@ -34,25 +34,30 @@ it("loads colocated Skills into the production Console definition", async () => 
     const definition = defineAgent({ driver: codexDriver(), runtime: false, workspace: {} })
     const source = generated
       .replace(/^import .+$/gm, "")
-      .replace(`import(${JSON.stringify(generatedModules.consoleOperations)})`, "Promise.resolve({ installConsoleOperations: installOperations })")
+      .replace(`import(${JSON.stringify(generatedModules.consoleOperations)})`, "Promise.resolve({ consoleOperationRegistry: () => ({ get: () => undefined }), installConsoleOperations: installOperations, isHeldBackConsoleOperation: () => false })")
       .replace(`import(${JSON.stringify(generatedModules.consoleAgentOperations)})`, "Promise.resolve({ agentConsoleOperations: [] })")
-      .replace(`import("vite-hub/console/server")`, "Promise.resolve({ installConsoleAgentDefinitions: installAgents })")
+      .replace(`import("vite-hub/console/server")`, "Promise.resolve({ installConsoleAgentDefinitions: installAgents, loadConsoleAgents: loadAgents })")
       .replace(`import(${JSON.stringify(skillsImport)})`, "Promise.resolve({ agentWithColocatedSkills: withSkills })")
       .replace(`import(${JSON.stringify(agentUrl)})`, "Promise.resolve(agentModule)")
       .replace("export default function", "function")
-    const execute = new Function("installConsoleSections", "installOperations", "installConsoleRuntime", "installConsoleProjectName", "installConsoleBuild", "installConsoleDevelopment", "installAgents", "withSkills", "agentModule", "installConsoleClient", "installConsoleVersion", source)
+    const execute = new Function("installConsoleSections", "installOperations", "installConsoleRuntime", "installConsoleProjectName", "installConsoleBuild", "installConsoleDevelopment", "installAgents", "loadAgents", "withSkills", "agentModule", "installConsoleClient", "installConsoleVersion", source)
     const installOperations = vi.fn()
-    let loadRuntime: (() => Promise<() => void>) | undefined
-    execute(() => {}, installOperations, (load: () => Promise<() => void>) => { loadRuntime = load }, () => {}, () => {}, () => {}, install, agentWithColocatedSkills, { default: definition }, () => {}, () => {})
-    expect(installOperations).not.toHaveBeenCalled()
-    const installRuntime = await loadRuntime?.()
+    const loadAgents = vi.fn(async () => {})
+    let descriptor: { operations: { entries: Array<{ load: () => Promise<unknown> }>, invoke?: boolean, loadInstaller: () => Promise<{ installConsoleOperations: typeof installOperations }> }, parts?: { agents?: () => Promise<() => Promise<void>> } } | undefined
+    execute(() => {}, installOperations, (runtime: typeof descriptor) => { descriptor = runtime }, () => {}, () => {}, () => {}, install, loadAgents, agentWithColocatedSkills, { default: definition }, () => {}, () => {})
     expect(installOperations).not.toHaveBeenCalled()
     expect(install).not.toHaveBeenCalled()
-    installRuntime?.()
+    const installer = await descriptor?.operations.loadInstaller()
+    const loadedOps = await Promise.all((descriptor?.operations.entries ?? []).map(entry => entry.load()))
+    installer?.installConsoleOperations(loadedOps as never, { invoke: descriptor?.operations.invoke })
     expect(installOperations).toHaveBeenCalledWith([expect.objectContaining({ plugin: "vite-hub" })], { invoke: true })
-    expect(install).toHaveBeenCalledWith([expect.objectContaining({ fallbackName: "bot-dev" })], expect.objectContaining({ invoke: true, projectRoot: root }))
-    const installed = install.mock.calls[0]?.[0]?.[0]?.definition
-    expect(installed?.[Symbol.for("vitehub.agent.colocatedSkills")]).toMatchObject({
+    expect(install).not.toHaveBeenCalled()
+    const installAgentPart = await descriptor?.parts?.agents?.()
+    await installAgentPart?.()
+    expect(install).toHaveBeenCalledWith([expect.objectContaining({ fallbackName: "bot-dev", load: expect.any(Function) })], expect.objectContaining({ invoke: true, projectRoot: root }))
+    expect(loadAgents).toHaveBeenCalledOnce()
+    const loadedAgent = await install.mock.calls[0]?.[0]?.[0]?.load()
+    expect(loadedAgent?.[Symbol.for("vitehub.agent.colocatedSkills")]).toMatchObject({
       "__vitehubAgentSkill:.agents/skills/review/SKILL.md": { content: new TextEncoder().encode("# Review\n"), materialize: "startup", workspacePath: ".agents/skills/review/SKILL.md" },
       "__vitehubAgentSkill:.agents/skills/review/references/evidence.md": { content: new TextEncoder().encode("Use the mounted evidence.\n"), materialize: "startup", workspacePath: ".agents/skills/review/references/evidence.md" },
     })

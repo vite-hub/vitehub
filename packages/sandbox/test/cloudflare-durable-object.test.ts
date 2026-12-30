@@ -744,4 +744,178 @@ describe("Cloudflare Sandbox Durable Object", () => {
     expect(parseDuration("250ms")).toBe(250);
     expect(() => parseDuration("soon")).toThrow("Invalid Cloudflare sleepAfter");
   });
+
+  it("evicts old finished processes by count, retained bytes, and retention ttl", async () => {
+    vi.useFakeTimers();
+    const { objects, runtime } = setup();
+    await openSession({ runtime });
+    const object = objects.get("Task-1")!;
+
+    const ids: string[] = [];
+    for (let index = 0; index < 24; index++) {
+      const command = await object.startProcess(`short-${index}`);
+      await command.waitForExit();
+      ids.push(command.id);
+    }
+    await vi.advanceTimersByTimeAsync(0);
+
+    await expect(object.streamProcessLogs(ids[0]!)).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_PROCESS_NOT_FOUND" });
+    await expect(object.streamProcessLogs(ids[7]!)).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_PROCESS_NOT_FOUND" });
+    const newest = await object.streamProcessLogs(ids.at(-1)!);
+    await expect(new Response(newest).text()).resolves.toContain("short-23");
+    await expect(object.streamProcessLogs(ids.at(-1)!)).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_PROCESS_NOT_FOUND" });
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect(object.streamProcessLogs(ids.at(-2)!)).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_PROCESS_NOT_FOUND" });
+  });
+
+  it("evicts finished processes when buffered output exceeds the 16 MiB retention budget", async () => {
+    const encoder = new TextEncoder();
+    const payload = encoder.encode("x".repeat(4 * 1024 * 1024));
+    const { container, objects, runtime } = setup();
+    await openSession({ runtime });
+    const object = objects.get("Task-1")!;
+    container.exec = async () => ({
+      exitCode: Promise.resolve(0),
+      stderr: new ReadableStream({ start(controller) { controller.close(); } }),
+      stdin: null,
+      stdout: new ReadableStream({
+        start(controller) {
+          controller.enqueue(payload);
+          controller.close();
+        },
+      }),
+      kill() {},
+      async output() {
+        return { exitCode: 0, stderr: new ArrayBuffer(0), stdout: new ArrayBuffer(0) };
+      },
+    });
+
+    const ids: string[] = [];
+    for (let index = 0; index < 5; index++) {
+      const command = await object.startProcess(`big-${index}`);
+      await command.waitForExit();
+      ids.push(command.id);
+    }
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    let retained = 0;
+    for (const id of ids) {
+      const outcome = await object.streamProcessLogs(id).then(
+        async (stream) => {
+          await stream.cancel();
+          return "retained";
+        },
+        (error: unknown) => (error && typeof error === "object" && "code" in error ? String(error.code) : String(error)),
+      );
+      if (outcome === "retained") retained++;
+      else expect(outcome).toBe("SANDBOX_CLOUDFLARE_PROCESS_NOT_FOUND");
+    }
+    expect(retained).toBeLessThanOrEqual(2);
+  });
+
+  it("preserves the exact 8 MiB stdout tail and 16 MiB event buffer cap across high-volume chunks", async () => {
+    const encoder = new TextEncoder();
+    const { container, objects, runtime } = setup();
+    await openSession({ runtime });
+    const object = objects.get("Task-1")!;
+    const chunkSize = 8193;
+    const totalChunks = 2500;
+    const chunks = Array.from({ length: totalChunks }, (_, index) => {
+      const label = `${String(index).padStart(6, "0")}:`;
+      return `${label}${"x".repeat(chunkSize - label.length)}`;
+    });
+    container.exec = async () => {
+      let sent = 0;
+      let finish!: (code: number) => void;
+      const exitCode = new Promise<number>(resolve => { finish = resolve; });
+      return {
+        exitCode,
+        stderr: new ReadableStream({ start(controller) { controller.close(); } }),
+        stdin: null,
+        stdout: new ReadableStream({
+          pull(controller) {
+            if (sent < chunks.length) controller.enqueue(encoder.encode(chunks[sent++]!));
+            else {
+              controller.close();
+              finish(0);
+            }
+          },
+        }),
+        kill() {},
+        async output() {
+          return { exitCode: 0, stderr: new ArrayBuffer(0), stdout: new ArrayBuffer(0) };
+        },
+      };
+    };
+
+    const command = await object.startProcess("noisy");
+    await command.waitForExit();
+    const stream = await object.streamProcessLogs(command.id);
+    const sseText = await new Response(stream).text();
+    const logs = await command.getLogs();
+
+    const maxOutput = 8 * 1024 * 1024;
+    const expectedTail = chunks.slice(-Math.ceil(maxOutput / chunkSize)).join("").slice(-maxOutput);
+    expect(logs.stdout.length).toBe(maxOutput);
+    expect(logs.stdout).toBe(expectedTail);
+
+    const parsedEvents = sseText.trim().split("\n\n").map(block => JSON.parse(block.replace(/^data: /, "")) as { data?: string; type: string });
+    const stdoutEvents = parsedEvents.filter(event => event.type === "stdout");
+    const bufferedChars = stdoutEvents.reduce((sum, event) => sum + (event.data?.length ?? 0), 0);
+    expect(bufferedChars).toBeLessThanOrEqual(2 * maxOutput);
+    expect(stdoutEvents.at(-1)?.data).toBe(chunks.at(-1));
+    expect(parsedEvents.at(-1)).toEqual({ exitCode: 0, type: "exit" });
+  });
+
+  it("parses SSE log streams when CRLF and LF delimiters are split across chunks", async () => {
+    const encoder = new TextEncoder();
+    const fragments = [
+      'data: {"type":"stdout","data":"one"}\r',
+      '\n\r\ndata: {"type":"stderr","data":"two"}\r\n',
+      '\r\ndata: {"type":"stdout","data":"thr',
+      'ee"}\r\n\r',
+      '\ndata: {"type":"stdout","data":"four"}\n',
+      '\ndata: {"type":"stdout","data":"five"}\n\r',
+      '\ndata: {"type":"exit","exitCode":0}\r\n\r\n',
+    ];
+    const stub = {
+      async cancelExec() {},
+      async destroy() {},
+      async exec() { return { exitCode: 0, stderr: "", stdout: "", success: true }; },
+      async readFile() { return { content: "", success: true }; },
+      async startProcess() {
+        return {
+          id: "split-sse",
+          async getLogs() { return { stderr: "", stdout: "" }; },
+          async kill() {},
+          async waitForExit() { return { exitCode: 0 }; },
+        };
+      },
+      async streamProcessLogs() {
+        let index = 0;
+        return new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (index >= fragments.length) return controller.close();
+            controller.enqueue(encoder.encode(fragments[index++]!));
+          },
+        });
+      },
+      async writeFile() { return { success: true }; },
+    };
+    const runtime = createCloudflareRuntime({
+      getSandbox: () => stub,
+      namespace: { get: () => stub, idFromName: name => name },
+    });
+    const session = await openSession({ runtime });
+    const proc = await session.spawn!("split");
+    const [stdout, stderr] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    await expect(proc.wait()).resolves.toEqual({ code: 0 });
+    expect(stdout).toBe("onethreefourfive");
+    expect(stderr).toBe("two");
+    await session.close();
+  });
 });

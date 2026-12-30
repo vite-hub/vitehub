@@ -2,9 +2,11 @@ import { defineNuxtConfig } from "nuxt/config";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { publishedTemplates, templateCommand } from "./app/data/examples.ts";
 import { docsIcons } from "./app/utils/docs-sidebar-icons.ts";
 import { capabilityReferences, expandCapabilityTools } from "./modules/vitehub-docs/capability-references.ts";
 import { expandLandingDemos } from "./modules/vitehub-docs/landing-demo-markdown.ts";
+import { iconSourceFiles, usedIconCollection } from "./modules/vitehub-docs/used-icons.ts";
 import { releases } from "./modules/vitehub-docs/release-data.ts";
 
 import type { ModuleOptions as IconOptions } from "@nuxt/icon";
@@ -42,8 +44,12 @@ export async function docsWorkerFirst(publicDir: string) {
 export default defineNuxtConfig({
   modules: [
     (_options, nuxt) => {
-      if (!nuxt.options.nitro.static) return;
       const options = nuxt.options as typeof nuxt.options & { icon?: IconOptions };
+      if (!nuxt.options.dev) {
+        const files = iconSourceFiles();
+        options.icon = { ...options.icon, serverBundle: { collections: ["lucide", usedIconCollection("simple-icons", files), usedIconCollection("vscode-icons", files)] } };
+      }
+      if (!nuxt.options.nitro.static) return;
       options.icon = {
         ...options.icon,
         clientBundle: {
@@ -167,6 +173,15 @@ export default defineNuxtConfig({
               href: "https://vitehub.dev/raw/docs/agents/harness.md",
             },
           ],
+        },
+        {
+          title: "Templates",
+          description: "Each template is a full app. The command creates it in a new folder without questions.",
+          links: publishedTemplates().map(template => ({
+            title: `${template.name} template`,
+            description: `${template.description} Run \`${templateCommand(template.slug, "pnpm", true)}\`, then open \`${template.startPath}\`.`,
+            href: `https://vitehub.dev/raw/templates/${template.slug}.md`,
+          })),
         },
         {
           title: "ViteHub developer resources",

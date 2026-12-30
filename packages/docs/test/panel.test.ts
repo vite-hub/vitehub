@@ -8,15 +8,20 @@ import { createDocsManifest } from "../src/manifest.ts"
 import {
   docsIndexedPages,
   docsManifestPages,
+  docsPageNavigation,
   docsPanelGroupWindow,
   docsPanelOf,
   docsPanelPages,
+  docsPanelSearchSections,
   docsPanelSidebarGroups,
   docsRailTarget,
   docsRawSectionLinks,
   docsSectionPanels,
   docsSidebarGroups,
+  findDocsPage,
+  loadDocsPanels,
 } from "../src/navigation.ts"
+import { docsAppManifest } from "../src/manifest.ts"
 import { docsPageResponse } from "../src/page.ts"
 import { writeFilesSync } from "./support/temp.ts"
 
@@ -141,5 +146,129 @@ describe("docsPanelGroupWindow", () => {
     expect(docsPanelGroupWindow(pages, "/docs/agents/diagnostics/agent_r0199").map(page => page.path)).toEqual(pages.slice(140).map(page => page.path))
     expect(docsPanelGroupWindow(pages, "/docs/kv")).toEqual([])
     expect(docsPanelGroupWindow(pages.slice(0, 10), "/docs/agents/diagnostics/agent_r0003")).toHaveLength(10)
+  })
+
+  it("invalidates the cached path index when loadDocsPanels adds panel pages dynamically", async () => {
+    const { manifest: appManifest, panels } = docsAppManifest(manifest, { panels: true })
+    const loaders = Object.fromEntries(panels.map(panel => [panel.path, async () => ({ default: panel.pages })]))
+    expect(findDocsPage(appManifest, "/docs/queue")).not.toBeNull()
+    expect(findDocsPage(appManifest, "/docs/queue/diagnostics/queue_disabled")).toBeNull()
+    await loadDocsPanels(appManifest, "/docs/queue/diagnostics/queue_disabled", loaders)
+    expect(findDocsPage(appManifest, "/docs/queue/diagnostics/queue_disabled")?.page.title).toBe("QUEUE_DISABLED")
+    expect(findDocsPage(appManifest, "/docs/queue/diagnostics/queue_missing_region/")?.section?.id).toBe("queue")
+  })
+})
+
+describe("docsSectionPanels", () => {
+  const makePage = (id: string, extra: Partial<Parameters<typeof docsSectionPanels>[0]["pages"][number]> = {}) => ({
+    id,
+    path: `/docs/test/${id}`,
+    title: id,
+    sourceTitle: id,
+    description: null,
+    icon: null,
+    layout: "article" as const,
+    sidebar: true as const,
+    toc: true,
+    kind: null,
+    group: null,
+    navigation: true,
+    order: 0,
+    ...extra,
+  })
+
+  it("counts listed pages per top-level panel while excluding nested panels, hidden panels, and prefix lookalikes", () => {
+    const pages = [
+      makePage("index"),
+      makePage("panel-1", { panel: true }),
+      makePage("panel-1/a"),
+      makePage("panel-1/b"),
+      makePage("panel-1/hidden", { navigation: false }),
+      makePage("panel-1/nested", { panel: true }),
+      makePage("panel-1/nested/leaf"),
+      makePage("panel-10", { panel: true }),
+      makePage("panel-10/only"),
+      makePage("hidden-panel", { panel: true, navigation: false }),
+      makePage("hidden-panel/child"),
+      makePage("hidden-panel/sub-panel", { panel: true }),
+      makePage("hidden-panel/sub-panel/leaf"),
+      makePage("preset", { panel: true, panelSize: 7 }),
+      makePage("preset/ignored-because-panelSize"),
+      makePage("preset-zero", { panel: true, panelSize: 0 }),
+      makePage("preset-zero/ignored-too"),
+      makePage("empty-panel", { panel: true }),
+      makePage("empty-panel/unlisted", { navigation: false }),
+    ]
+
+    expect(docsSectionPanels({ pages }).map(entry => [entry.page.id, entry.count])).toEqual([
+      ["panel-1", 2],
+      ["panel-10", 1],
+      ["preset", 7],
+      ["preset-zero", 0],
+      ["empty-panel", 0],
+    ])
+  })
+
+  it("returns an empty list for sections with no panels", () => {
+    expect(docsSectionPanels({ pages: [] })).toEqual([])
+    expect(docsSectionPanels({ pages: [makePage("index"), makePage("guide")] })).toEqual([])
+  })
+
+  it("auto-invalidates manifest and section panel indexes when loadDocsPanels pushes pages or manifest mutates", async () => {
+    const makeFullPage = (id: string, extra: Partial<Parameters<typeof docsSectionPanels>[0]["pages"][number]> = {}) => ({
+      ...makePage(id, extra),
+      file: `${id}.md`,
+      keywords: [] as string[],
+      tagline: null,
+      eyebrow: null,
+      credits: null,
+    })
+    const panelOverview = makeFullPage("diagnostics", { path: "/docs/test/diagnostics", panel: true })
+    const loadedCode = makeFullPage("diagnostics/err_01", { path: "/docs/test/diagnostics/err_01" })
+    const mutableSection = {
+      id: "test",
+      path: "/docs/test",
+      title: "Test",
+      description: null,
+      icon: null,
+      category: null,
+      group: null,
+      fold: false,
+      related: [],
+      order: 0,
+      pages: [makeFullPage("index", { path: "/docs/test" }), panelOverview],
+    }
+    const mutableManifest = {
+      base: "/docs",
+      root: null as ReturnType<typeof makeFullPage> | null,
+      sections: [mutableSection],
+      pages: [] as ReturnType<typeof makeFullPage>[],
+    }
+
+    expect(findDocsPage(mutableManifest, "/docs/test/diagnostics/err_01")).toBeNull()
+    expect(docsPanelPages(mutableSection, panelOverview).map(p => p.id)).toEqual(["diagnostics"])
+
+    await loadDocsPanels(mutableManifest, "/docs/test/diagnostics/err_01", {
+      "/docs/test/diagnostics": async () => ({ default: [loadedCode] }),
+    })
+    expect(findDocsPage(mutableManifest, "/docs/test/diagnostics/err_01")?.page).toBe(loadedCode)
+    expect(docsPanelOf(mutableSection, loadedCode)).toBe(panelOverview)
+    expect(docsPanelPages(mutableSection, panelOverview).map(p => p.id)).toEqual(["diagnostics", "diagnostics/err_01"])
+    expect(docsPageNavigation({ page: loadedCode, section: mutableSection }).index).toBe(1)
+
+    const standalone = makeFullPage("standalone", { path: "/standalone" })
+    mutableManifest.pages.push(standalone)
+    expect(findDocsPage(mutableManifest, "/standalone")).toEqual({ page: standalone, section: null })
+    const rootPage = makeFullPage("index", { path: "/docs" })
+    mutableManifest.root = rootPage
+    expect(findDocsPage(mutableManifest, "/docs")).toEqual({ page: rootPage, section: null })
+
+    const marked = docsPanelSearchSections(mutableManifest, [
+      { id: "/docs/test/diagnostics", title: "Diagnostics", titles: [], level: 1, content: "" },
+      { id: "/docs/test/diagnostics/err_01#fix", title: "Fix", titles: [], level: 2, content: "" },
+      { id: "/docs/test/diagnostics-extra", title: "Extra", titles: [], level: 1, content: "" },
+      { id: "/docs/test", title: "Test", titles: [], level: 1, content: "" },
+    ])
+    expect(marked.map(r => Boolean(r.panel))).toEqual([true, true, false, false])
   })
 })
