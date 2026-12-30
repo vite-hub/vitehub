@@ -154,7 +154,10 @@ it.each([undefined, 60])("keeps the previous metadata and TTL when a shorter-liv
   const rename = promises.rename
   const failure = Object.assign(new Error("Cannot publish value"), { code: "ENOSPC" })
   vi.spyOn(promises, "rename").mockImplementation(async (from, to) => {
-    if (to === join(base, "key-ticket")) throw failure
+    if (to === join(base, "key-ticket")) {
+      vi.spyOn(promises, "writeFile").mockRejectedValue(failure)
+      throw failure
+    }
     return rename(from, to)
   })
 
@@ -184,4 +187,5 @@ it("keeps the original deadline and reports the first write error while the disk
   vi.setSystemTime(Date.now() + 2000)
   await expect(driver.getItem("ticket", {})).resolves.toBe("old")
   await expect(driver.expiryItem!("ticket")).resolves.toBe(deadline)
+  expect((await driver.listKeys!({ limit: 10 })).details?.get("ticket")?.metadata).toEqual({ version: 1 })
 })
