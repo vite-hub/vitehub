@@ -146,3 +146,21 @@ it("omits a value swept before the listing reads its expiry", async () => {
   })
   expect((await driver.listKeys({ limit: 10 })).keys).toEqual([])
 })
+
+it.each([undefined, 60])("keeps the previous metadata and TTL when a shorter-lived replacement fails (ttl: %s)", async (ttl) => {
+  const driver = await openFsLiteDriver(base)
+  await driver.setItem!("ticket", "old", { ttl, metadata: { version: 1 } })
+  const deadline = await driver.expiryItem!("ticket")
+  const rename = promises.rename
+  const failure = Object.assign(new Error("Cannot publish value"), { code: "ENOSPC" })
+  vi.spyOn(promises, "rename").mockImplementation(async (from, to) => {
+    if (to === join(base, "key-ticket")) throw failure
+    return rename(from, to)
+  })
+
+  await expect(driver.setItem!("ticket", "new", { ttl: 1, metadata: { version: 2 } })).rejects.toBe(failure)
+  vi.setSystemTime(Date.now() + 2000)
+  await expect(driver.getItem("ticket", {})).resolves.toBe("old")
+  await expect(driver.expiryItem!("ticket")).resolves.toBe(deadline)
+  expect((await driver.listKeys!({ limit: 10 })).details?.get("ticket")?.metadata).toEqual({ version: 1 })
+})
