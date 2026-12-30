@@ -13,6 +13,13 @@ icon: i-lucide-message-square-text
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="chat-message"}
+::
+
+### Vue package
+
 Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the component. In Vue with Vite, import it from `vite-hub/ui`:
 
 ```ts
@@ -20,10 +27,6 @@ import { ChatMessage } from "vite-hub/ui";
 ```
 
 ## Usage
-
-```ts
-import { ChatMessage } from "vite-hub/ui";
-```
 
 ```vue
 <ChatMessage :message="message" :streaming="status === 'streaming'">
@@ -47,12 +50,6 @@ Message, aligned to the end for the user and to the start for others
     │   └── assistant and system: MessageParts
     └── MessageFooter, with the actions slot
 ```
-
-## Features
-
-- Passes the part slots to `MessageParts`.
-- Optional header, avatar, and action slots.
-- Takes its accessible name from the message role.
 
 ## User Message with a Header
 
@@ -100,6 +97,4 @@ Other attributes, such as `class`, go to the `Message` root.
 
 ## Related
 
-- [Message parts](/docs/ui/message-parts) renders the content of a message.
-- [Chat](/docs/ui/chat) renders a list of messages.
-- [Markdown](/docs/ui/markdown) renders text parts.
+See [Message parts](/docs/ui/message-parts), [Chat](/docs/ui/chat), and [Markdown](/docs/ui/markdown).

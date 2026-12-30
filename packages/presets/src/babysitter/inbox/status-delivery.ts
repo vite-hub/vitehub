@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { AgentActivityUpdate } from "@vite-hub/agent/channels";
 import * as v from "valibot";
 import { approvalRequirement } from "../approval.ts";
@@ -25,6 +26,8 @@ export interface StatusDelivery {
   lease?: string;
   leaseUntil?: number;
   lastError?: string;
+  /** When the pass runs again. Set for a retry that found nothing wrong with the pull request, such as a network error. */
+  retryAt?: number;
   activity: {
     runId: string;
     status: "queued" | "running" | "failed" | "completed" | "waiting";
@@ -43,6 +46,7 @@ export const statusDeliverySchema: v.GenericSchema<unknown, StatusDelivery> = v.
   workerLease: v.optional(v.string()),
   lease: v.optional(v.string()), leaseUntil: v.optional(v.number()),
   lastError: v.optional(v.string()),
+  retryAt: v.optional(v.number()),
   activity: v.object({
     runId: v.string(), status: v.picklist(["queued", "running", "failed", "completed", "waiting"]), startedAt: v.optional(v.string()),
     updatedAt: v.string(), links: v.array(v.object({ label: v.string(), url: v.string() })),
@@ -50,7 +54,7 @@ export const statusDeliverySchema: v.GenericSchema<unknown, StatusDelivery> = v.
   }),
 });
 
-export const statusAcknowledgementSchema: v.GenericSchema<unknown, { contentKey: string; runId: string; status: StatusDelivery["activity"]["status"] }> = v.object({ contentKey: v.string(), runId: v.string(), status: v.picklist(["queued", "running", "failed", "completed", "waiting"]) });
+export const statusAcknowledgementSchema: v.GenericSchema<unknown, { contentKey: string; generation?: number; runId: string; status: StatusDelivery["activity"]["status"]; retryAt?: number }> = v.object({ contentKey: v.string(), generation: v.optional(v.number()), runId: v.string(), status: v.picklist(["queued", "running", "failed", "completed", "waiting"]), retryAt: v.optional(v.number()) });
 
 /** Project only the current head's scheduler decision and verified repair into the managed comment. */
 export function babysitterActivity(pending: StatusDelivery, snapshot: Snapshot): StatusDelivery["activity"] & { notice: NonNullable<AgentActivityUpdate["notice"]> } {
@@ -86,7 +90,7 @@ export function babysitterActivity(pending: StatusDelivery, snapshot: Snapshot):
     return notice("Waiting to merge", wait.reason);
   }
   if (wait.reasonCode === "review-threads") return notice("Needs review", activity.summary, true);
-  if (wait.reasonCode === "automatic" || wait.retryAt && (wait.reasonCode?.startsWith("install-") || wait.reasonCode === "placement-capacity")) return notice("Waiting", activity.summary);
+  if (wait.reasonCode === "automatic" || wait.reasonCode === "ci-queue" || wait.retryAt && (wait.reasonCode?.startsWith("install-") || wait.reasonCode === "placement-capacity")) return notice("Waiting", activity.summary);
   if (wait.kind === "external" || wait.reasonCode === "action") {
     const summary = ["stack-parent", "native-stack-trunk", "unverified-counterpart", "draft", "non-default-base"].includes(wait.reason) ? activity.summary : wait.reason;
     if (wait.wake?.kind === "pull-request") {
@@ -110,6 +114,16 @@ export function statusProjectionText(snapshot: Snapshot): string {
   return "New pull request evidence is queued.";
 }
 
+export function statusContentKey(snapshot: Snapshot, head: string | undefined = snapshot.wait?.headSha ?? snapshot.pr?.head?.sha): string {
+  return resultKey(snapshot, head);
+}
+
+function resultKey(snapshot: Snapshot, head: string | undefined, legacyGeneration?: number): string {
+  const identity = legacyGeneration === undefined ? [head] : [head, legacyGeneration];
+  const { status, lastResult, wait, mergedHead } = snapshot;
+  return createHash("sha256").update(JSON.stringify([...identity, status, lastResult, wait?.reasonCode, wait?.reason, wait?.wake, mergedHead])).digest("hex");
+}
+
 /** The publisher and acknowledgement transaction use the same snapshot fence. */
 export function isStatusDeliveryCurrent(pending: StatusDelivery, snapshot: Snapshot | undefined): boolean {
   if (!snapshot || snapshot.pr?.head?.sha !== pending.head
@@ -121,6 +135,9 @@ export function isStatusDeliveryCurrent(pending: StatusDelivery, snapshot: Snaps
     && snapshot.generation === pending.generation + 1
     && snapshot.reasons.every(reason => reason === "bootstrap" || reason === "pull_request:synchronize");
   const terminalResult = snapshot.status === "terminal" && pending.activity.status === "completed";
-  return snapshot.lastResult === pending.text
-    && (snapshot.generation === pending.generation || Boolean(repairHeadObserved) || terminalResult);
+  const acknowledgedWait = snapshot.status === "waiting" && snapshot.generation === snapshot.handled;
+  const sameGeneration = snapshot.generation === pending.generation;
+  if (snapshot.lastResult !== pending.text || !(sameGeneration || acknowledgedWait || repairHeadObserved || terminalResult)) return false;
+  return pending.contentKey === statusContentKey(snapshot, pending.head)
+    || sameGeneration && pending.contentKey === resultKey(snapshot, pending.head, pending.generation);
 }

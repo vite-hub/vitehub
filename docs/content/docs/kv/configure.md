@@ -55,7 +55,7 @@ export default defineConfig({
 | `kv: { driver: 'cloudflare', binding?: string, namespaceId?: string, namespaceName?: string }` | Uses Cloudflare KV. Default `binding`: `KV`. `namespaceId` can come from `KV_NAMESPACE_ID`. |
 | `kv: { driver: 'deno-kv', path?: string }` | Uses native Deno KV through `Deno.openKv()`. |
 | `kv: { driver: 'redis', url?: string, base?: string }` | Uses Redis 6 or later over TCP. Default `url`: `env:REDIS_URL`, read when the store starts. `env:<NAME>` reads another variable; a literal URL enters the build output. `base` prefixes keys (default `vitehub:kv:<store>`) so non-ViteHub keys stay separate and `kv.clear()` deletes only this store. Two apps on one Redis database share the default prefix, so give each app its own database or `base`. |
-| `kv: { driver: 'database', database?: string }` | Stores keys in the `vitehub_kv` table of a Database (default: `default`), creating the table if missing. Supports Postgres (postgres.js, node-postgres, or PGlite), libSQL, and native D1 bindings or sessions, not D1 over HTTP. On Cloudflare, [use a D1 binding for atomic operations](/docs/kv/limits-and-errors#kv_operation_unsupported). |
+| `kv: { driver: 'database', database?: string }` | Stores keys in the `vitehub_kv` table of a Database (default: `default`), creating the table if missing. On UTF-8 Postgres databases with the libc locale `C` or `POSIX` and the default key collation, prefix lists use the standard KV primary key. Other UTF-8 Postgres databases use the extra index `vitehub_kv_key_bytes`. If the app role cannot create it, prefix lists still work but can be slower. Non-UTF-8 databases use substring matching for prefix lists and clears. Supports Postgres (postgres.js, node-postgres, or PGlite), libSQL, and native D1 bindings or sessions, not D1 over HTTP. On Cloudflare, [use a D1 binding for atomic operations](/docs/kv/limits-and-errors#kv_operation_unsupported). |
 | `kv: { driver: 'upstash', url?: string, token?: string, base?: string }` | Uses Upstash REST KV. Reads `KV_REST_API_URL` and `KV_REST_API_TOKEN`, or `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` when the first pair is unset. `base` defaults to `vitehub:kv:<store>`, so `kv.clear()` deletes only this store. Upstash requires whole seconds, so KV rounds TTLs up. |
 | `kv: { remote?: boolean }` | Infers the driver from the host and the env. `remote: true` lets `vite dev` use the inferred hosted store. See [Development stays local](#development-stays-local). |
 | `kv: { stores: Record<string, KVStoreConfig> }` | Defines named KV Stores. `stores.default` is required. |
@@ -77,10 +77,7 @@ A store takes only the keys in its row. Another key fails with `KV_UNKNOWN_STORE
 
 ### Node picks a shared store
 
-Several Node processes share KV keys only through a shared store. Without a `driver`, a Node build picks the store in this order:
-
-1. `database` when the app has a Default Database on Postgres. The build reads the Database integration's resolved configuration, without running the Database.
-2. `fs-lite` in `.vitehub/data/kv`, which only one host can read.
+Several Node processes share KV keys only through a shared store. Without a `driver`, a Node build picks `database` when the app has a Postgres Default Database (reading the Database integration's resolved configuration without running it), else `fs-lite` in `.vitehub/data/kv` (one host only).
 
 ViteHub selects the driver at build time. To use Redis, set `kv: { driver: 'redis' }` and provide the same `REDIS_URL` on every process. A missing URL fails instead of falling back to another store. Setting `REDIS_URL` for another service does not move KV keys or change the driver. When a Node or Vercel build has no `driver` and sees `REDIS_URL` or a `rediss://` `KV_URL`, the build prints [`KV_REDIS_URL_UNUSED`](/docs/kv/diagnostics/kv_redis_url_unused) and writes it to `.vitehub/hints.json` with the fix: `kv: { driver: 'redis' }`, or `kv: { driver: 'redis', url: 'env:KV_URL' }`. Apps migrating from NuxtHub need this line if they kept KV in Redis.
 

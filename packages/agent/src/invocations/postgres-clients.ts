@@ -1,6 +1,6 @@
 import { trackNodePostgresClient, trackPgliteClient, trackPostgresClient } from "@vite-hub/database/runtime/request-stats"
 
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 
 import type { AgentInvocationPostgresClient, AgentInvocationPostgresQuery } from "./postgres-store.ts"
 

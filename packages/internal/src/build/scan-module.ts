@@ -3,9 +3,9 @@
  * the oxc parser that Vite ships through Rolldown, and never runs it. Values that are not static literals read as
  * `dynamic`, so callers can report their own diagnostics.
  */
-import { parseSync } from "vite"
+import { createRequire } from "node:module"
 
-import type { ESTree } from "vite"
+import type { ESTree, parseSync as ParseSync } from "vite"
 
 import { deriveFromSource, readSourceText } from "../source-files.ts"
 import { moduleLanguage, unwrapExpression, walk } from "./ast-walk.ts"
@@ -15,7 +15,8 @@ export { unwrapExpression, walk }
 export type Argument = ESTree.Argument
 export type CallExpression = ESTree.CallExpression
 export type NewExpression = ESTree.NewExpression
-export type Comment = ReturnType<typeof parseSync>["comments"][number]
+export type Comment = ReturnType<typeof ParseSync>["comments"][number]
+export type StaticExport = ReturnType<typeof ParseSync>["module"]["staticExports"][number]
 export type Expression = ESTree.Expression
 export type Node = ESTree.Node
 export type ObjectExpression = ESTree.ObjectExpression
@@ -29,8 +30,17 @@ export interface ScannedModule {
   readonly source: string
   readonly program: Program
   readonly comments: readonly Comment[]
+  readonly staticExports: readonly StaticExport[]
   /** Syntax errors. The program is partial or empty when this list is not empty. */
   readonly errors: readonly { message: string }[]
+}
+
+let vite: typeof import("vite") | undefined
+
+const parseSync: typeof ParseSync = (...args) => {
+  const loaded: typeof import("vite") = vite ?? createRequire(import.meta.url)("vite")
+  vite = loaded
+  return loaded.parseSync(...args)
 }
 
 /** The value of an expression that the scanner cannot read without running the module. */
@@ -42,7 +52,7 @@ export type StaticValue = string | number | boolean | bigint | null | undefined 
 /** Parses a module once. `file` selects the grammar from its extension and defaults to TypeScript. */
 export function scanModule(source: string, file = "module.ts"): ScannedModule {
   const result = parseSync(file, source, { lang: moduleLanguage(file), preserveParens: false, sourceType: "module" })
-  return { comments: result.comments, errors: result.errors, file, program: result.program, source }
+  return { comments: result.comments, errors: result.errors, file, program: result.program, source, staticExports: result.module.staticExports }
 }
 
 /**
@@ -60,16 +70,19 @@ export function scanModuleText(source: string, file: string): ScannedModule {
 
 /** Lists the names that a module exports. A default export reads as `default`. Type-only exports are left out. */
 export function exportNames(source: string, file = "module.ts"): string[] {
-  return [...deriveFromSource("export-names", file, source, () => readExportNames(source, file))]
+  return [...deriveFromSource("export-names", file, source, () => extractExportNames(scanModuleText(source, file).staticExports))]
 }
 
-function readExportNames(source: string, file: string): readonly string[] {
-  const { module } = parseSync(file, source, { lang: moduleLanguage(file), sourceType: "module" })
-  return module.staticExports.flatMap(statement => statement.entries).flatMap((entry) => {
-    if (entry.isType) return []
-    if (entry.exportName.kind === "Default") return ["default"]
-    return entry.exportName.name === null ? [] : [entry.exportName.name]
-  })
+function extractExportNames(staticExports: readonly StaticExport[]): readonly string[] {
+  const names: string[] = []
+  for (const statement of staticExports) {
+    for (const entry of statement.entries) {
+      if (entry.isType) continue
+      if (entry.exportName.kind === "Default") names.push("default")
+      else if (entry.exportName.name !== null) names.push(entry.exportName.name)
+    }
+  }
+  return names
 }
 
 /** The source text of a node. */
@@ -274,13 +287,29 @@ function literalSpans(module: ScannedModule): Span[] {
  * terminators and all positions stay the same, so text matches map back to the source.
  */
 export function maskLiterals(module: ScannedModule): string {
-  const output = module.source.split("")
-  for (const span of literalSpans(module)) {
-    for (let index = span.start; index < span.end; index++) {
-      if (!isLineTerminator(output[index] ?? "")) output[index] = " "
+  const { source } = module
+  const spans = literalSpans(module)
+  if (!spans.length) return source
+  const chunks: string[] = []
+  let cursor = 0
+  for (const span of spans) {
+    const start = span.start > cursor ? span.start : cursor
+    if (start >= span.end) continue
+    if (start > cursor) chunks.push(source.slice(cursor, start))
+    let segmentStart = start
+    for (let index = start; index < span.end; index++) {
+      const code = source.charCodeAt(index)
+      if (code === 10 || code === 13 || code === 0x2028 || code === 0x2029) {
+        if (index > segmentStart) chunks.push(" ".repeat(index - segmentStart))
+        chunks.push(source[index]!)
+        segmentStart = index + 1
+      }
     }
+    if (span.end > segmentStart) chunks.push(" ".repeat(span.end - segmentStart))
+    cursor = span.end
   }
-  return output.join("")
+  if (cursor < source.length) chunks.push(source.slice(cursor))
+  return chunks.join("")
 }
 
 export interface ModuleTokens {

@@ -12,6 +12,7 @@ icon: i-lucide-circle-alert
 - Read secrets for private origins, such as a GitHub token, from Server Env or a trusted `auth` callback, never from model input. Without `auth`, `github()` reads `VITEHUB_GITHUB_TOKEN`, then `FORGES_GITHUB_TOKEN`.
 - Paths are relative to the root. On every host, ViteHub rejects absolute paths, `..`, Windows drive paths such as `C:secrets.txt`, and null bytes.
 - `file()` follows a symlink only when its target stays inside the root. `glob()` rejects an item when the file or a parent folder is a symlink, unless `followSymlinks: true` and the target stays inside the root. These checks select files; they do not guard against changes made at the same time.
+- `glob()` fails with `SOURCE_GLOB_CWD_MISSING` when its `cwd` folder does not exist, and with `SOURCE_GLOB_CWD_OUTSIDE_ROOT` when `cwd` resolves outside the root of the app.
 - Local Workspace stores are stricter and reject symlinks.
 - Name each `cachedSource()` cache after its origin and access scope. Do not share a cache name between callers who see different data.
 - `cursor` and `limit` are reserved Collection query parameters. Invalid limits, cursors, and filters return HTTP `400`.

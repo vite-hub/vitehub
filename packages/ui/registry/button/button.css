@@ -51,7 +51,7 @@
 
   [data-slot="button"][data-size="lg"] {
     height: 2.25rem;
-    padding-inline: 0.875rem;
+    padding-inline: 1rem;
   }
 
   [data-slot="button"] > :is(svg, .iconify) {

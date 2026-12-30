@@ -1,5 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -20,8 +19,7 @@ import { consoleDocumentPath, consolePageLink, consoleScriptSource } from "../sr
 import { asksForPublished, contentDraftUrl, contentPageView, contentPublishedUrl, readContentDraftCheck, readContentDraftSession } from "../src/page/content-view.ts"
 import { vitehub } from "../src/index.ts"
 import { readViteHubVersion } from "../src/version.ts"
-
-import type { Plugin } from "vite"
+import { findPlugin, runConfigHook, tempDir } from "./support/temp-dir.ts"
 
 async function tools(app: object, query = "") {
   const request = new Request(`http://site.test/portal/_vitehub/page/tools${query}`)
@@ -156,28 +154,19 @@ describe("vitehub() with Comments", () => {
     { consoleOn: false, overlay: true, authorize: false },
     { consoleOn: true, overlay: false, authorize: false },
   ])("generates the Comments setup with Console=$consoleOn, overlay=$overlay, authorize=$authorize", async ({ consoleOn, overlay, authorize }) => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-pill-comments-"))
-    try {
-      await writeFile(join(root, "package.json"), "{}\n")
-      const plugins = vitehub({ comments: overlay ? true : { overlay: false }, console: consoleOn && { auth: false, ...(authorize ? { authorize: "./authorize.ts" } : {}) }, host: "node" }).flat(3) as Plugin[]
-      const comments = plugins.find(plugin => plugin?.name === "@vite-hub/comments/vite")
-      const hook = comments?.config
-      if (!hook) throw new TypeError("Expected the Comments config hook.")
-      await Reflect.apply("handler" in hook ? hook.handler : hook, {}, [{ root, nitro: { plugins: [] } }, { command: "build", mode: "production" }])
-      const generated = await readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")
-      if (consoleOn && overlay) {
-        expect(generated).toMatch(/import \{ installConsolePill as pillSegment0 \} from "[^"]+\/console\/runtime\/server\/pill\.(?:ts|js)"/)
-        expect(generated).toContain(`...{"version":${JSON.stringify(readViteHubVersion())},"content":true}`)
-      }
-      else {
-        expect(generated).not.toContain("installConsolePill")
-      }
-      if (consoleOn && !overlay) expect(generated).toMatch(/siteVisitor: async \(request\) => \(await import\("[^"]+\/console\/runtime\/server\/site-visitor\.(?:ts|js)"\)\)\.readConsoleSiteVisitor/)
-      else expect(generated).not.toContain("siteVisitor:")
+    const root = await tempDir("vitehub-console-pill-comments-", { "package.json": "{}\n" })
+    const plugins = vitehub({ comments: overlay ? true : { overlay: false }, console: consoleOn && { auth: false, ...(authorize ? { authorize: "./authorize.ts" } : {}) }, host: "node" })
+    await runConfigHook(findPlugin(plugins, "@vite-hub/comments/vite"), { root, nitro: { plugins: [] } })
+    const generated = await readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")
+    if (consoleOn && overlay) {
+      expect(generated).toMatch(/import \{ installConsolePill as pillSegment0 \} from "[^"]+\/console\/runtime\/server\/pill\.(?:ts|js)"/)
+      expect(generated).toContain(`...{"version":${JSON.stringify(readViteHubVersion())},"content":true}`)
     }
-    finally {
-      await rm(root, { force: true, recursive: true })
+    else {
+      expect(generated).not.toContain("installConsolePill")
     }
+    if (consoleOn && !overlay) expect(generated).toMatch(/siteVisitor: async \(request\) => \(await import\("[^"]+\/console\/runtime\/server\/site-visitor\.(?:ts|js)"\)\)\.readConsoleSiteVisitor/)
+    else expect(generated).not.toContain("siteVisitor:")
   })
 })
 
@@ -216,49 +205,36 @@ describe("the Console link", () => {
 
 describe("a Console app without Comments", () => {
   it("has a Console app module with no Nitro plugin and no page tool", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-page-tools-app-module-"))
-    try {
-      const file = join(root, "app.mjs")
-      await writeConsoleAppModule({ file, projectRoot: root, sections: ["kv"], catalog: { agents: [], content: {} }, blobStores: [], access: { mode: "token" }, site: true })
-      const generated = await readFile(file, "utf8")
-      expect(generated).not.toContain("export default")
-      const code = generated.replace(/"(?:[^"\\]|\\.)*"/g, '""')
-      expect(code).not.toMatch(/pageTool|consolePill/i)
-      const registration = /installConsoleSections\([^,]+, (\[[^\n]*?\])/.exec(generated)
-      expect(registration?.[1]).toBe('["kv","site"]')
-      installConsoleSections(root, JSON.parse(registration![1]!))
-      expect(generated).toContain("siteAccessOperations")
-      installConsoleOperations([{ operations: siteAccessOperations, plugin: "vite-hub" }])
-      const project = await readConsoleProject({ app: { access: { mode: "token", sections: "all" }, user: null }, caller: "ui" })
-      expect(project.operations).toContain("site.access")
-      await writeConsoleAppModule({ file, projectRoot: root, sections: ["kv"], catalog: { agents: [], content: {} }, blobStores: [], access: { mode: "token", hiddenSections: ["site"] }, site: true })
-      expect(await readFile(file, "utf8")).toContain(`installConsoleSections(${JSON.stringify(root)}, ["kv"])`)
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const root = await tempDir("vitehub-page-tools-app-module-")
+    const file = join(root, "app.mjs")
+    await writeConsoleAppModule({ file, projectRoot: root, sections: ["kv"], catalog: { agents: [], content: {} }, blobStores: [], access: { mode: "token" }, site: true })
+    const generated = await readFile(file, "utf8")
+    expect(generated).not.toContain("export default")
+    const code = generated.replace(/"(?:[^"\\]|\\.)*"/g, '""')
+    expect(code).not.toMatch(/pageTool|consolePill/i)
+    const registration = /installConsoleSections\([^,]+, (\[[^\n]*?\])/.exec(generated)
+    expect(registration?.[1]).toBe('["kv","site"]')
+    installConsoleSections(root, JSON.parse(registration![1]!))
+    expect(generated).toContain("siteAccessOperations")
+    installConsoleOperations([{ operations: siteAccessOperations, plugin: "vite-hub" }])
+    const project = await readConsoleProject({ app: { access: { mode: "token", sections: "all" }, user: null }, caller: "ui" })
+    expect(project.operations).toContain("site.access")
+    await writeConsoleAppModule({ file, projectRoot: root, sections: ["kv"], catalog: { agents: [], content: {} }, blobStores: [], access: { mode: "token", hiddenSections: ["site"] }, site: true })
+    expect(await readFile(file, "utf8")).toContain(`installConsoleSections(${JSON.stringify(root)}, ["kv"])`)
   })
 
   it("serves no page tools route or public /_vitehub assets", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-page-routes-"))
-    try {
-      await writeFile(join(root, "package.json"), "{}\n")
-      const nitro = async (options: Parameters<typeof consoleVitePlugin>[0]) => {
-        const hook = consoleVitePlugin(options).config
-        if (!hook) throw new TypeError("Expected a Console config hook.")
-        const config: { root: string, base: string, nitro?: { handlers?: Array<{ route?: string }>, plugins?: string[], publicAssets?: Array<{ baseURL?: string }> } } = { root, base: "/" }
-        await Reflect.apply("handler" in hook ? hook.handler : hook, {}, [config, { command: "serve", mode: "development" }])
-        return config.nitro
-      }
-      for (const [options, plugins] of [[{ console: {}, sections: [] }, ["hosted-comments-loader.js", "operation-loader.js"]], [{ sections: [] }, ["operation-loader.js"]]] as const) {
-        const config = await nitro(options)
-        expect(config?.handlers?.map(handler => handler.route)).not.toContain("/_vitehub/page/tools")
-        expect((config?.plugins ?? []).map(plugin => basename(plugin))).toEqual(plugins)
-        expect(config?.publicAssets ?? []).toEqual([])
-      }
+    const root = await tempDir("vitehub-console-page-routes-", { "package.json": "{}\n" })
+    const nitro = async (options: Parameters<typeof consoleVitePlugin>[0]) => {
+      const config: { root: string, base: string, nitro?: { handlers?: Array<{ route?: string }>, plugins?: string[], publicAssets?: Array<{ baseURL?: string }> } } = { root, base: "/" }
+      await runConfigHook(consoleVitePlugin(options), config, { command: "serve", mode: "development" })
+      return config.nitro
     }
-    finally {
-      await rm(root, { force: true, recursive: true })
+    for (const [options, plugins] of [[{ console: {}, sections: [] }, ["hosted-comments-loader.js", "operation-loader.js"]], [{ sections: [] }, ["operation-loader.js"]]] as const) {
+      const config = await nitro(options)
+      expect(config?.handlers?.map(handler => handler.route)).not.toContain("/_vitehub/page/tools")
+      expect((config?.plugins ?? []).map(plugin => basename(plugin))).toEqual(plugins)
+      expect(config?.publicAssets ?? []).toEqual([])
     }
   })
 })

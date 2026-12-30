@@ -61,8 +61,4 @@ Every `ask_<name>` tool accepts `{ message: string }` (a one-sentence explanatio
 - Anyone in the Slack thread can submit the form within 24 hours; the submission passes through `access()` and `messages.filter` as a message from that person.
 - Multi-instance deployments require shared Chat State so modal submissions validate on any server instance.
 
-## Related pages
-
-- [Channel attachments and forms](/docs/channels/attachments-and-forms#ask-a-person-to-fill-in-a-form)
-- [One schema in MCP and chat](/docs/forms/mcp-and-chat)
-- [Forms server API](/docs/forms/server-api)
+See [Channel attachments and forms](/docs/channels/attachments-and-forms#ask-a-person-to-fill-in-a-form), [One schema in MCP and chat](/docs/forms/mcp-and-chat), and [Forms server API](/docs/forms/server-api).

@@ -85,7 +85,7 @@ it("centers one line of a small row box on its 28px buttons, and gives a wrapped
   const small = /\[data-slot="comment-composer"\]\[data-size="sm"\]\[data-layout="row"\] \{[\s\S]*?& \[data-slot="prompt-input-textarea"\] \{([^}]*)\}/.exec(stylesheet)?.[1];
   expect(small).toContain("line-height: 1.3125rem;");
   expect(small).toContain("min-height: 1.75rem;");
-  expect(small).toContain("padding: 0.21875rem 0.25rem;");
+  expect(small).toContain("padding: calc((1.75rem - 1.3125rem) / 2) 0.25rem;");
   const wrapped = /\[data-slot="comment-composer"\]\[data-layout="row"\]\[data-multiline="true"\] \{([\s\S]*?)\n  \}\n/.exec(stylesheet)?.[1];
   expect(wrapped).toMatch(/& \[data-slot="prompt-input-textarea"\] \{[^}]*flex-basis: 100%;[^}]*padding-block-end: 0;/);
   expect(wrapped).not.toContain("order:");

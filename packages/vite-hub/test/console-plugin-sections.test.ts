@@ -1,7 +1,3 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import * as v from "valibot"
 import { afterEach, describe, expect, it } from "vitest"
 import { defineOperation } from "@vite-hub/internal/operations"
@@ -15,17 +11,15 @@ import { listConsoleSections } from "../src/console/runtime/server/sections.get.
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts"
 import { requestEvent } from "./console-event.ts"
 import { consoleAccess } from "./support/console-access.ts"
+import { tempDir } from "./support/temp-dir.ts"
 
 import type { AnyOperation, OperationApp, OperationRegistry } from "@vite-hub/internal/operations"
 import type { OperationConsoleSection } from "@vite-hub/internal/operation-definition"
 import { operationResultOf } from "./support/operation-rpc.ts"
 
-const roots: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   installConsoleOperations([])
   for (const key of [consoleStateKey, Symbol.for("vitehub.console.access")]) Reflect.deleteProperty(globalThis, key)
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 const reports = [
@@ -96,8 +90,7 @@ function reportsPlugin(sections: readonly OperationConsoleSection[] = [reportsSe
 }
 
 async function catalogOf(plugins: readonly unknown[]) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-plugin-sections-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-plugin-sections-")
   return await discoverConsoleBuildCatalog({ discoveryRoot: root, plugins, projectRoot: root, sections: ["env"] })
 }
 
@@ -116,13 +109,11 @@ async function call(registry: OperationRegistry, name: string, input: unknown, r
 
 describe("plugin Console sections in the build", () => {
   it("packages a viewer from the app and only serves it to a reader of its section", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-console-viewer-"))
-    roots.push(root)
-    const pkg = join(root, "node_modules", "fixture-reports")
-    await mkdir(pkg, { recursive: true })
-    await writeFile(join(pkg, "package.json"), JSON.stringify({ exports: { "./console": "./console.js" } }))
-    await writeFile(join(pkg, "console.js"), 'import { h } from "vue"; import "./viewer.css"; export default { render() { return h("p", "Weekly") } }')
-    await writeFile(join(pkg, "viewer.css"), ".report { color: green }")
+    const root = await tempDir("vitehub-console-viewer-", {
+      "node_modules/fixture-reports/package.json": JSON.stringify({ exports: { "./console": "./console.js" } }),
+      "node_modules/fixture-reports/console.js": 'import { h } from "vue"; import "./viewer.css"; export default { render() { return h("p", "Weekly") } }',
+      "node_modules/fixture-reports/viewer.css": ".report { color: green }",
+    })
     const entry = "fixture-reports/console"
     const section = reportsSection({ view: { ...reportsSection().view, component: entry, detail: undefined } })
     const catalog = await discoverConsoleBuildCatalog({ discoveryRoot: root, plugins: [reportsPlugin([section])], projectRoot: root, sections: [] })
@@ -181,6 +172,45 @@ describe("plugin Console sections in the build", () => {
   it("refuses a section whose detail operation another plugin defines", async () => {
     const other = { name: "fixture-other", vitehub: { operations: [{ export: "default", load: async () => [getReport], module: "fixture-other/operations" }] } }
     await expect(catalogOf([reportsPlugin(undefined, [listReports]), other])).rejects.toThrow("the plugin \"fixture-other\" defines")
+  })
+
+  it("preserves deterministic section and viewer order when building multiple plugin sections concurrently", async () => {
+    const ids = ["gamma-reports", "alpha-reports", "delta-reports", "beta-reports"] as const
+    const expectedOrder = ["alpha-reports", "beta-reports", "delta-reports", "gamma-reports"]
+    const files: Record<string, string> = {}
+    const sections = ids.map((id, index) => {
+      files[`node_modules/fixture-${id}/package.json`] = JSON.stringify({ exports: { "./console": "./console.js" } })
+      files[`node_modules/fixture-${id}/console.js`] = `import { h } from "vue"; export default { render() { return h("p", "${id}-${index}") } }`
+      return reportsSection({
+        id,
+        label: id,
+        view: {
+          ...reportsSection().view,
+          component: `fixture-${id}/console`,
+          detail: undefined,
+          operation: `${id}.list`,
+        },
+      })
+    })
+    const ops = ids.map(id => defineOperation({
+      description: `List ${id}.`,
+      input: v.strictObject({}),
+      kind: "read",
+      mcp: { catalog: true },
+      name: `${id}.list`,
+      run: () => [],
+    }))
+    const root = await tempDir("vitehub-console-parallel-order-", files)
+    const catalog = await discoverConsoleBuildCatalog({
+      discoveryRoot: root,
+      plugins: [reportsPlugin(sections, ops)],
+      projectRoot: root,
+      sections: ["env"],
+    })
+
+    expect(catalog.entries).toEqual(expectedOrder)
+    expect(catalog.viewers?.map(viewer => viewer.section)).toEqual(expectedOrder)
+    expect(Object.keys(catalog.sectionOverrides ?? {})).toEqual(expectedOrder)
   })
 })
 

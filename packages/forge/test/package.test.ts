@@ -23,7 +23,7 @@ describe("published Forge package", () => {
     expect(output.trim()).toBe("ok")
   })
 
-  it("loads its entry and every provider without consumer-installed forges", () => {
+  it("loads its entries and every provider without consumer-installed forges", () => {
     const entry = fileURLToPath(new URL("../dist/index.js", import.meta.url))
     const output = execFileSync(process.execPath, ["--input-type=module", "-e", `
       import assert from "node:assert/strict"
@@ -47,6 +47,11 @@ describe("published Forge package", () => {
         })
         await assert.rejects(provider.repos.get({ owner: "owner", name: "repo" }), NotFoundError)
       }
+      const { airtableTickets, githubTickets } = await import(new URL("./tickets.js", pathToFileURL(process.argv[1])).href)
+      const github = await forgeProvider({ forge: "github", fetch: async () => new Response("Not Found", { status: 404 }) })
+      assert.equal(await githubTickets(github).get({ source: "github", key: "owner/repo#1" }), undefined)
+      const airtable = airtableTickets({ token: "pat", baseId: "app", table: "tbl", fields: { key: "Key", title: "Title" }, fetch: async () => Response.json({ records: [] }) })
+      assert.equal(await airtable.get({ source: "airtable", key: "NOR-1" }), undefined)
       console.log("ok")
     `, entry], { encoding: "utf8", timeout: 15_000 })
     expect(output.trim()).toBe("ok")

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNotNull, isNull, ne } from "drizzle-orm"
+import { and, asc, desc, eq, isNotNull, isNull, ne, not, sql } from "drizzle-orm"
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 import { createConsoleKeyPair } from "@vite-hub/internal/console-signature"
@@ -11,6 +11,7 @@ import { consoleMemberApps, memberReaches, removeMemberApp } from "./member-apps
 import { openProjectKey, sealProjectKey } from "./token-box.ts"
 
 import type { ConsoleSigningKey } from "@vite-hub/internal/console-signature"
+import type { RuntimeDrizzleDatabase } from "@vite-hub/database"
 
 import type { AnyRelations } from "drizzle-orm"
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core"
@@ -35,6 +36,8 @@ export const consoleProjects = sqliteTable("console_projects", {
 }, table => [
   index("console_projects_team_idx").on(table.teamId),
   uniqueIndex("console_projects_team_url_uidx").on(table.teamId, table.url),
+  index("console_projects_public_key_idx").on(table.publicKey),
+  index("console_projects_url_idx").on(table.url),
 ])
 
 /**
@@ -64,6 +67,7 @@ export const consoleSchema = { consoleProjects, consoleApiKeys, deviceCode: cons
 
 /** A Drizzle SQLite Database: libSQL, D1, or the Database of a ViteHub app. */
 export type ConsoleDatabase = SQLiteAsyncDatabase<"async", unknown, AnyRelations>
+type BatchConsoleDatabase = ConsoleDatabase & Pick<RuntimeDrizzleDatabase<Record<string, never>>, "batch">
 
 interface ConsoleProjectDetails {
   id: string
@@ -250,24 +254,22 @@ export interface ConsoleProjectMove {
  * Returns `"exists"` when the new team linked the same URL, `"in-trash"` when that link is in its Trash, and `undefined`
  * when the old team has no such project.
  */
-export async function moveConsoleProject(db: ConsoleDatabase, id: string, fromTeamId: string, toTeamId: string): Promise<ConsoleProjectMove | "exists" | "in-trash" | undefined> {
+export async function moveConsoleProject(db: BatchConsoleDatabase, id: string, fromTeamId: string, toTeamId: string): Promise<ConsoleProjectMove | "exists" | "in-trash" | undefined> {
   const [found] = await db.select().from(consoleProjects).where(and(eq(consoleProjects.teamId, fromTeamId), eq(consoleProjects.id, id), projectNotInTrash)).limit(1)
   if (!found) return undefined
   const [taken] = await db.select({ archivedAt: consoleProjects.archivedAt }).from(consoleProjects).where(and(eq(consoleProjects.teamId, toTeamId), eq(consoleProjects.url, found.url))).limit(1)
   if (taken) return taken.archivedAt === null ? "exists" : "in-trash"
   const [moved] = await db.update(consoleProjects).set({ teamId: toTeamId }).where(and(eq(consoleProjects.teamId, fromTeamId), eq(consoleProjects.id, id))).returning()
   if (!moved) return undefined
-  const keys = await db.select({ id: consoleApiKeys.id, projectIds: consoleApiKeys.projectIds }).from(consoleApiKeys)
-    .where(and(eq(consoleApiKeys.teamId, fromTeamId), isNotNull(consoleApiKeys.projectIds)))
-  let revokedKeys = 0
-  for (const key of keys.filter(key => key.projectIds?.includes(id))) {
-    const rest = (key.projectIds ?? []).filter(projectId => projectId !== id)
-    if (rest.length) await db.update(consoleApiKeys).set({ projectIds: rest }).where(eq(consoleApiKeys.id, key.id))
-    else {
-      await db.delete(consoleApiKeys).where(eq(consoleApiKeys.id, key.id))
-      revokedKeys++
-    }
-  }
+  const scoped = and(eq(consoleApiKeys.teamId, fromTeamId), isNotNull(consoleApiKeys.projectIds))
+  const listed = sql`exists (select 1 from json_each(${consoleApiKeys.projectIds}) where value = ${id})`
+  const hasOther = sql`exists (select 1 from json_each(${consoleApiKeys.projectIds}) where value <> ${id})`
+  const [revoked] = await db.batch([
+    db.delete(consoleApiKeys).where(and(scoped, listed, not(hasOther))).returning({ id: consoleApiKeys.id }),
+    db.update(consoleApiKeys)
+      .set({ projectIds: sql`(select json_group_array(value) from json_each(${consoleApiKeys.projectIds}) where value <> ${id})` })
+      .where(and(scoped, listed, hasOther)),
+  ])
   await removeMemberApp(db, fromTeamId, id)
-  return { project: toProject(moved), revokedKeys }
+  return { project: toProject(moved), revokedKeys: revoked.length }
 }

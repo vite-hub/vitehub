@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -13,17 +12,15 @@ import { workspaceErrorDiagnostics } from "../src/error-diagnostics.ts"
 
 import type { DiscoveredWorkspaceDefinition } from "../src/build/discovery.ts"
 import type { WorkspaceRegistry } from "../src/core/registry.ts"
+import { tempDir } from "./support/temp.ts"
 
-const tempDirs: string[] = []
 
 afterEach(async () => {
   resetWorkspaceRegistry()
-  await Promise.all(tempDirs.splice(0).map(path => rm(path, { force: true, recursive: true })))
 })
 
 async function writeRegistry(eager: boolean) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-registry-load-"))
-  tempDirs.push(root)
+  const root = await tempDir("vitehub-workspace-registry-load-")
   const module = join(root, "owner", "workspace.mjs")
   await mkdir(join(root, "owner"), { recursive: true })
   await writeFile(module, "export const other = {}\n")

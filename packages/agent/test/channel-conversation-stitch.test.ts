@@ -35,6 +35,34 @@ const stitch = (input: Partial<Parameters<typeof stitchChannelConversation>[0]>)
 const show = (messages: ReturnType<typeof stitch>) => messages.map(message => `${message.source}:${message.id}:${message.text}`)
 
 describe("stitchChannelConversation", () => {
+  it("inserts a single missing prompt and reply between provider messages", () => {
+    const time = new Date(at(2)).toISOString()
+    const messages = stitch({
+      invocations: [{ createdAt: time, id: "run", prompt: "ask", replies: ["answer"], sourceMessageId: "missing", status: "completed", updatedAt: time }],
+      provider: [provider("first", "before", 1), provider("last", "after", 3)],
+    })
+    expect(messages.map(message => message.text)).toEqual(["before", "ask", "answer", "after"])
+  })
+
+  it("orders synthesized messages with tied times before undated messages", () => {
+    const time = new Date(at(1)).toISOString()
+    const messages = stitch({
+      invocations: ["b", "a"].map(id => ({
+        createdAt: time, id, prompt: id, replies: [id + "1", id + "2"], sourceMessageId: id, status: "completed", updatedAt: time,
+      })),
+      provider: [provider("missing", "undated", 2, false, { metadata: {} }), provider("earlier", "first", 1)],
+    })
+    expect(messages.map(message => message.text)).toEqual(["first", "a", "b", "a1", "a2", "b1", "b2", "undated"])
+  })
+
+  it("keeps an assistant reply already linked to its invocation once", () => {
+    const messages = stitch({
+      invocations: [{ createdAt: new Date(at(1)).toISOString(), id: "run", replies: ["Done"], status: "completed", updatedAt: new Date(at(2)).toISOString() }],
+      provider: [provider("1", "Done", 2, true, { invocationId: "run" })],
+    })
+    expect(show(messages)).toEqual(["provider:1:Done"])
+  })
+
   it("keeps a message once when two sources have it, by id or by role, text, and time", () => {
     const messages = stitch({
       provider: [provider("2", "second", 2), provider("3", "reply", 3, true)],
@@ -57,6 +85,23 @@ describe("stitchChannelConversation", () => {
       ],
     })
     expect(show(messages)).toEqual(["transcript:7:ok", "transcript:transcript:c:ok"])
+  })
+
+  it("absorbs duplicates in source order within an inclusive minute, once per message", () => {
+    const messages = stitch({
+      provider: [provider("late", " yes   please ", 3), provider("early", "yes please", 1)],
+      transcripts: [
+        transcript("first", "user", "yes please", at(2)),
+        transcript("late-copy", "user", "yes please", at(3)),
+        transcript("outside", "user", "yes please", at(2) + 1),
+        transcript("other-role", "assistant", "yes please", at(1)),
+        transcript("early-copy", "user", "yes please", at(0)),
+        transcript("extra", "user", "yes please", at(0)),
+      ],
+    })
+    expect(messages.map(message => message.id)).toEqual([
+      "transcript:extra", "early", "transcript:other-role", "transcript:outside", "late", "transcript:late-copy",
+    ])
   })
 
   it("lets a later entry with the same id replace an earlier one, since an edit appends again", () => {
@@ -198,6 +243,20 @@ describe("stitchChannelConversation", () => {
     })
     expect(messages.filter(message => message.role === "assistant").map(message => [message.id, message.invocationId]))
       .toEqual([["reply-1", "run-1"], ["reply-5", "run-5"]])
+  })
+
+  it("considers expired replies again for undated messages after timed matches", () => {
+    const messages = stitch({
+      invocations: [1, 5].map(minute => ({
+        createdAt: new Date(at(minute)).toISOString(), id: `run-${minute}`, replies: [`answer number ${minute}`],
+        status: "completed", updatedAt: new Date(at(minute)).toISOString(),
+      })),
+      provider: [
+        provider("late", "Bot: answer number 5", 6, true),
+        provider("undated", "Bot: answer number 1", 1, true, { metadata: {} }),
+      ],
+    })
+    expect(messages.map(message => [message.id, message.invocationId])).toEqual([["late", "run-5"], ["undated", "run-1"]])
   })
 
   it("summarizes the people and the last message", () => {

@@ -15,10 +15,17 @@ export interface DocsMarkdownCopy {
  * links of its section. `siteUrl` is the public origin with the app base, such as `https://docs.example.com/portal`.
  */
 export function docsAgentCopy(manifest: DocsManifest, page: DocsPage, source: string, siteUrl: string, report?: string | null): DocsMarkdownCopy {
-  const links = docsRawSectionLinks(manifest, page.path, siteUrl)
+  const markdown = toRawMarkdown(source, { siteUrl, pagePath: page.path })
+  let cachedFooter: string | undefined
   return {
-    markdown: toRawMarkdown(source, { siteUrl, pagePath: page.path }),
-    footer: report ? `${links}\n${docsReportFooter(report)}\n` : links,
+    markdown,
+    get footer() {
+      if (cachedFooter === undefined) {
+        const links = docsRawSectionLinks(manifest, page.path, siteUrl)
+        cachedFooter = report ? `${links}\n${docsReportFooter(report)}\n` : links
+      }
+      return cachedFooter
+    },
   }
 }
 

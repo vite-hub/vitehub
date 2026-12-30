@@ -1,31 +1,16 @@
-import { spawn as spawnProcess } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { createClient } from "@libsql/client"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { createDbCliContributor } from "../src/cli.ts"
 import { serverDatabaseDefinitionName as serverDatabaseName } from "@vite-hub/internal/definition-catalog"
+import { createCliOutput, spawnCli } from "./support/cli.ts"
+import { tempDir, testDir } from "./support/temp.ts"
 
 import type { ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
-
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
-
-function realSpawn(command: string, args: string[], options: { cwd?: string, env?: NodeJS.ProcessEnv } = {}) {
-  return new Promise<{ exitCode: number | null }>((resolve, reject) => {
-    const child = spawnProcess(command, args, { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "pipe"] })
-    child.stdout.resume()
-    child.stderr.resume()
-    child.on("error", reject)
-    child.on("close", exitCode => resolve({ exitCode }))
-  })
-}
 
 const seedFile = [
   "export default async ({ db, schema }) => {",
@@ -35,8 +20,7 @@ const seedFile = [
 ].join("\n")
 
 async function createProject(name = "default") {
-  const rootDir = await mkdtemp(join(import.meta.dirname, ".db-seed-"))
-  tempDirs.push(rootDir)
+  const rootDir = await tempDir(".db-seed-", testDir)
   const url = name === "default" ? "file:.vitehub/data/database/sqlite.db" : `file:.vitehub/data/database/${name}.sqlite.db`
   const databaseDir = join(rootDir, "server/databases", name)
   await mkdir(databaseDir, { recursive: true })
@@ -70,23 +54,19 @@ async function createProject(name = "default") {
     rootDir,
   }) as unknown as ResolvedDBViteConfig)!
 
-  const text = (write: ReturnType<typeof vi.fn>) => write.mock.calls.map(([chunk]) => String(chunk)).join("")
-
   async function run(feature: string, args: string[] = []) {
-    const stdout = { write: vi.fn() }
-    const stderr = { write: vi.fn() }
+    const output = createCliOutput()
     const command = contributor.namespaces[0]!.features.find(candidate => candidate.name === feature)
     if (!command) return { exitCode: undefined, stderr: `Unknown command: vitehub database ${feature}`, stdout: "" }
-    const exitCode = await command.run(args, { cwd: rootDir, env: { ...process.env }, rootDir, spawn: realSpawn, stderr, stdout } as never)
-    return { exitCode, stderr: text(stderr.write), stdout: text(stdout.write) }
+    const exitCode = await command.run(args, { cwd: rootDir, env: { ...process.env }, rootDir, spawn: spawnCli, stderr: output.stderr, stdout: output.stdout } as never)
+    return output.result(exitCode)
   }
 
   async function seed(options: { database?: string, env?: NodeJS.ProcessEnv, remote?: boolean } = {}) {
-    const stdout = { write: vi.fn() }
-    const stderr = { write: vi.fn() }
+    const output = createCliOutput()
     const env = options.env ?? { ...process.env }
-    const exitCode = await contributor.seeds![0]!.run({ env, remote: options.remote ?? false, ...(options.database ? { database: options.database } : {}) }, { cwd: rootDir, env, rootDir, spawn: realSpawn, stderr, stdout } as never)
-    return { exitCode, stderr: text(stderr.write), stdout: text(stdout.write) }
+    const exitCode = await contributor.seeds![0]!.run({ env, remote: options.remote ?? false, ...(options.database ? { database: options.database } : {}) }, { cwd: rootDir, env, rootDir, spawn: spawnCli, stderr: output.stderr, stdout: output.stdout } as never)
+    return output.result(exitCode)
   }
 
   async function titles() {

@@ -68,6 +68,7 @@ export function fakeProvider(): FakeProvider {
       if (url === "https://auth.example.com/revoke") return new Response(null, { status: 200 })
       const authorization = new Headers(init?.headers).get("authorization") ?? ""
       if (!provider.valid.has(authorization.replace(/^Bearer /, ""))) return Response.json({ error: { message: "Invalid credentials" } }, { status: 401 })
+      if (url === "https://mail.example.com/mcp") return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [] } })
       if (url.includes("/labels")) return Response.json({ labels: [{ id: "INBOX" }] })
       return Response.json({ id: "message-1" })
     },

@@ -13,36 +13,7 @@ A Source points your server at read-only data, such as a folder of Markdown file
 In this tutorial, you define a Source for a `docs` folder and read `docs/intro.md` from an API route. The route returns the raw Markdown without converting it to HTML.
 
 > [!NOTE] Before you start
-> Start with the app from [Installation](/docs/getting-started/installation) and run commands from the app root. Everything stays on your computer, with no account needed. If your app also needs to write files, use [Workspace](/docs/workspace) instead.
-
-::tutorial-step{title="Configure"}
-## Configure
-
-Source ships with `vite-hub`, so you install nothing extra. Check that `nuxt.config.ts` or `vite.config.ts` adds ViteHub alongside your other plugins. You need no `source` option: ViteHub discovers Sources in `server/sources/`.
-
-:::tabs{sync="framework"}
-::::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {},
-})
-```
-::::
-
-::::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub()],
-})
-```
-::::
-:::
-
-::
+> Start with the app from [Installation](/docs/getting-started/installation) and run commands from the app root. Source ships with `vite-hub`, so you install nothing extra and need no `source` option: ViteHub discovers Sources in `server/sources/`. Everything stays on your computer, with no account needed. If your app also needs to write files, use [Workspace](/docs/workspace) instead.
 
 ::tutorial-step{title="Define a Source"}
 ## Define a Source
@@ -107,14 +78,4 @@ The response returns your `intro.md` file with the `# Hello from Source` heading
 
 ::
 
-## Next steps
-
-::card-group
-:::card{title="Configure" icon="i-lucide-sliders-horizontal" to="/docs/source/configure"}
-Load data from GitHub, collections, or your own data store.
-:::
-
-:::card{title="Server API" icon="i-lucide-code" to="/docs/source/server-api"}
-Read items, combine Sources, and serve a typed Collection.
-:::
-::
+Next, read [Configure](/docs/source/configure) for GitHub and custom loaders, or [Server API](/docs/source/server-api) to combine Sources and serve typed Collections.

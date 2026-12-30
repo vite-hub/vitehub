@@ -43,6 +43,7 @@ const sectionFeatureAliases: Readonly<Record<string, FeatureId>> = {
   cms: "content",
   logs: "observability",
   "rate-limit": "rateLimit",
+  "web-push": "webPush",
   workflows: "workflow",
 };
 

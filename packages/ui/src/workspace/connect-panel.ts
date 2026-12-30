@@ -1,50 +1,10 @@
-import type { Connect, ConnectProvider, ConnectProviderKind, ConnectProviderName } from "@vite-hub/web-container/connect";
+import type { Connect, ConnectProvider, ConnectProviderName } from "@vite-hub/web-container/connect";
 import { computed, defineComponent, h, nextTick, type PropType, ref, useId, type VNode } from "vue";
+import { connectProviderLabel, type ConnectProviderState, type ConnectProviderStatus, defaultState, groups, providerInfo } from "../internal/workspace-connect-core.ts";
 import { icon, providerLogo } from "./icons.ts";
 import { ViteHubButton, ViteHubInput } from "../ui-sdk/components.ts";
 
-/**
- * - `idle`: no token yet.
- * - `connecting`: the app checks the token.
- * - `connected`: the token works. Set `account`.
- * - `error`: the provider rejected the token. Set `message` to override the default copy.
- * - `blocked`: the provider blocked a browser request. Offer a relay or a command to run locally.
- * - `needs-relay`: the provider does not accept browser requests at all.
- * - `unavailable`: this step cannot run in a browser. Set `command`.
- */
-export type ConnectProviderStatus = "idle" | "connecting" | "connected" | "error" | "blocked" | "needs-relay" | "unavailable";
-
-export interface ConnectProviderState {
-  status: ConnectProviderStatus
-  /** The connected account, such as a user or team name. */
-  account?: string
-  message?: string
-  /** A command the reader runs on their machine, for `blocked` and `unavailable`. */
-  command?: string
-}
-
-const providerInfo: Record<ConnectProviderName, { label: string, tokenUrl: string }> = {
-  anthropic: { label: "Anthropic", tokenUrl: "https://console.anthropic.com/settings/keys" },
-  cloudflare: { label: "Cloudflare", tokenUrl: "https://dash.cloudflare.com/profile/api-tokens" },
-  github: { label: "GitHub", tokenUrl: "https://github.com/settings/personal-access-tokens/new" },
-  netlify: { label: "Netlify", tokenUrl: "https://app.netlify.com/user/applications#personal-access-tokens" },
-  openai: { label: "OpenAI", tokenUrl: "https://platform.openai.com/api-keys" },
-  vercel: { label: "Vercel", tokenUrl: "https://vercel.com/account/settings/tokens" },
-};
-
-const groups: readonly { kind: ConnectProviderKind, label: string }[] = [
-  { kind: "deploy", label: "Deploy" },
-  { kind: "source", label: "Source" },
-  { kind: "model", label: "Model keys" },
-];
-
-export function connectProviderLabel(name: ConnectProviderName): string {
-  return providerInfo[name].label;
-}
-
-function defaultState(provider: ConnectProvider): ConnectProviderState {
-  return { status: provider.reach === "relay" ? "needs-relay" : "idle" };
-}
+export { connectProviderLabel, type ConnectProviderState, type ConnectProviderStatus };
 
 function copyButton(text: string, onCopy: (text: string) => void): VNode {
   return h(ViteHubButton, { color: "neutral", label: "Copy command", size: "sm", variant: "outline", onClick: () => onCopy(text) }, { leading: () => icon("copy") });

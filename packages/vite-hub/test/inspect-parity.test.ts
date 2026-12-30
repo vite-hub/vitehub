@@ -17,9 +17,14 @@ afterEach(async () => {
   await Promise.all(directories.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
-async function writeProjectFile(root: string, file: string, contents: string) {
-  await mkdir(join(root, file, ".."), { recursive: true })
-  await writeFile(join(root, file), contents)
+async function createProject(name: string, files: Record<string, string>) {
+  const root = await mkdtemp(join(tmpdir(), `vitehub-inspect-${name}-`))
+  directories.push(root)
+  for (const [file, contents] of Object.entries({ "package.json": "{}\n", ...files })) {
+    await mkdir(join(root, file, ".."), { recursive: true })
+    await writeFile(join(root, file), contents)
+  }
+  return root
 }
 
 const sectionByKind = {
@@ -34,16 +39,15 @@ const sectionByKind = {
 
 describe("Definition inspection parity", () => {
   it("lists the same Definitions in `vitehub inspect` and the Console", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-inspect-parity-"))
-    directories.push(root)
-    await writeProjectFile(root, "package.json", "{}\n")
-    await writeProjectFile(root, "server/databases/default.ts", "export default defineDatabase({ schema: { notes } })\n")
-    await writeProjectFile(root, "server/queues/email.ts", "export default defineQueue({ run() {} })\n")
-    await writeProjectFile(root, "server/api/login.post.ts", 'export default defineHandler(async (event) => { await requireRateLimit(event, "login", { limit: 5, window: "1m" }) })\n')
-    await writeProjectFile(root, "src/runner.sandbox-task.ts", "export default defineSandboxTask({ run: async () => ({}) })\n")
-    await writeProjectFile(root, "server/schedules/adhoc.ts", "export default defineSchedule({ cron: '0 9 * * *', run() {} })\n")
-    await writeProjectFile(root, "server/workflows/welcome.ts", "export default defineWorkflow({ run: async () => {} })\n")
-    await writeProjectFile(root, "server/workspaces/docs/config.ts", "export default { store: { driver: 'memory' } }\n")
+    const root = await createProject("parity", {
+      "server/databases/default.ts": "export default defineDatabase({ schema: { notes } })\n",
+      "server/queues/email.ts": "export default defineQueue({ run() {} })\n",
+      "server/api/login.post.ts": 'export default defineHandler(async (event) => { await requireRateLimit(event, "login", { limit: 5, window: "1m" }) })\n',
+      "src/runner.sandbox-task.ts": "export default defineSandboxTask({ run: async () => ({}) })\n",
+      "server/schedules/adhoc.ts": "export default defineSchedule({ cron: '0 9 * * *', run() {} })\n",
+      "server/workflows/welcome.ts": "export default defineWorkflow({ run: async () => {} })\n",
+      "server/workspaces/docs/config.ts": "export default { store: { driver: 'memory' } }\n",
+    })
 
     const config = await resolveConfig({
       logLevel: "silent",
@@ -85,12 +89,11 @@ describe("Definition inspection parity", () => {
   }, 60_000)
 
   it("marks contributed Database tables in `vitehub inspect` and the Console", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-inspect-contributed-tables-"))
-    directories.push(root)
-    await writeProjectFile(root, "package.json", "{}\n")
-    await writeProjectFile(root, "server/databases/default.ts", "export default defineDatabase({ schema: { notes } })\n")
+    const root = await createProject("contributed-tables", {
+      "server/databases/default.ts": "export default defineDatabase({ schema: { notes } })\n",
+      "vendor/history.mjs": "export const historySchema = {}\n",
+    })
     const tables = join(root, "vendor/history.mjs")
-    await writeProjectFile(root, "vendor/history.mjs", "export const historySchema = {}\n")
     const historyOwner = {
       name: "history-owner/vite",
       vitehub: { databases: () => [{ definition: { export: "historySchema", module: tables }, name: "history" }] },
@@ -110,16 +113,15 @@ describe("Definition inspection parity", () => {
   }, 60_000)
 
   it("lists contributed Workspaces in `vitehub inspect` and the Console", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-inspect-contributed-"))
-    directories.push(root)
-    await writeProjectFile(root, "package.json", "{}\n")
-    await writeProjectFile(root, "server/workspaces/docs.ts", "export default { store: { driver: 'memory' } }\n")
-    await writeProjectFile(root, "node_modules/content-owner/package.json", JSON.stringify({
-      exports: { "./workspace": "./workspace.mjs" },
-      name: "content-owner",
-      type: "module",
-    }))
-    await writeProjectFile(root, "node_modules/content-owner/workspace.mjs", "export const contentWorkspace = { store: { driver: 'memory' } }\n")
+    const root = await createProject("contributed", {
+      "server/workspaces/docs.ts": "export default { store: { driver: 'memory' } }\n",
+      "node_modules/content-owner/package.json": JSON.stringify({
+        exports: { "./workspace": "./workspace.mjs" },
+        name: "content-owner",
+        type: "module",
+      }),
+      "node_modules/content-owner/workspace.mjs": "export const contentWorkspace = { store: { driver: 'memory' } }\n",
+    })
     const contentOwner = {
       name: "content-owner/vite",
       vitehub: { workspaces: () => [{ definition: { export: "contentWorkspace", module: "content-owner/workspace" }, name: "content" }] },
@@ -142,11 +144,10 @@ describe("Definition inspection parity", () => {
   }, 60_000)
 
   it("lists contributed Schedules in `vitehub inspect` and the Console", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-inspect-contributed-schedule-"))
-    directories.push(root)
-    await writeProjectFile(root, "package.json", "{}\n")
-    await writeProjectFile(root, "server/schedules/report.ts", "export default defineSchedule({ cron: '0 9 * * *', run() {} })\n")
-    await writeProjectFile(root, ".vitehub/content/publish-schedule.ts", "export default defineSchedule({ cron: '*/5 * * * *', manual: true, run() {} })\n")
+    const root = await createProject("contributed-schedule", {
+      "server/schedules/report.ts": "export default defineSchedule({ cron: '0 9 * * *', run() {} })\n",
+      ".vitehub/content/publish-schedule.ts": "export default defineSchedule({ cron: '*/5 * * * *', manual: true, run() {} })\n",
+    })
     const contentOwner = {
       name: "content-owner/vite",
       vitehub: { schedules: () => [{ definition: { module: join(root, ".vitehub/content/publish-schedule.ts") }, name: "content/publish", reason: "The default store publishes due documents." }] },

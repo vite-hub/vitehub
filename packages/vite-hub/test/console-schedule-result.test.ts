@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs"
 
-import { compile, createRenderer, createSSRApp, defineComponent, h, ssrContextKey } from "vue"
+import { compile, createSSRApp, defineComponent, h } from "vue"
 import { renderToString } from "vue/server-renderer"
-import { createMemoryHistory, createRouter } from "vue-router"
 import { expect, it, vi } from "vitest"
 
 import { consoleScheduleRunDescription } from "../src/console/runtime/client/schedule-run"
 import type { ConsoleScheduleRunView } from "../src/console/runtime/client/schedule-run"
+import { memoryRouter, mountHeadless } from "./support/console-harness.ts"
 
 vi.mock("../src/console/runtime/client/request", () => ({ requestConsole: async () => ({ sections: ["schedules"], operations: [] }) }))
 vi.mock("../src/console/runtime/client/read-only", () => ({ isConsoleSectionReadOnly: async () => false }))
@@ -20,25 +20,12 @@ const start = source.indexOf('<article v-if="selectedRecord"')
 const template = source.slice(start, source.indexOf("</article>", start) + "</article>".length)
 
 async function componentRunStatus(): Promise<unknown> {
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/schedules", component: {} }] })
-  await router.push("/schedules")
-  const renderer = createRenderer({
-    createComment: () => ({}), createElement: () => ({}), createText: () => ({}),
-    insert() {}, nextSibling: () => null, parentNode: () => null,
-    patchProp() {}, remove() {}, setElementText() {}, setText() {},
-  })
-  const app = renderer.createApp({ ...Definitions, render: () => null }, {
+  const router = await memoryRouter([{ path: "/schedules", component: {} }], "/schedules")
+  const { state } = mountHeadless(Definitions, {
     agentsBase: "/agents", definitionsBase: "/definitions", kvBase: "/kv", searchBase: "/search", sectionsBase: "/sections",
     details: { id: "schedules", label: "Schedules", icon: "i-lucide-calendar", description: "Schedules", view: { kind: "definition-catalog", notice: "Schedule metadata" } },
-  })
-  app.use(router)
-  app.provide(ssrContextKey, {})
-  try {
-    return Reflect.get((app.mount({}).$ as unknown as { setupState: object }).setupState, "runStatus")
-  }
-  finally {
-    app.unmount()
-  }
+  }, { plugins: [router] })
+  return state.runStatus
 }
 
 async function renderResult(selectedRun?: ConsoleScheduleRunView) {

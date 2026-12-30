@@ -35,7 +35,15 @@ let loaded = false
 function restore() {
   restored ??= caches.open(CACHE).then(cache => cache.match(STATE)).then(response => response ? response.json() : {}).then((state) => {
     if (lastPort === null && Number.isInteger(state.port)) lastPort = state.port
-    for (const [id, port] of Array.isArray(state.frames) ? state.frames : []) if (!frames.has(id)) frames.set(id, port)
+    // Saved frames are older than the ones this worker has seen since it started, so they go first and the cap drops them first.
+    const current = [...frames]
+    frames.clear()
+    for (const [id, port] of Array.isArray(state.frames) ? state.frames : []) frames.set(id, port)
+    for (const [id, port] of current) {
+      frames.delete(id)
+      frames.set(id, port)
+    }
+    while (frames.size > 64) frames.delete(frames.keys().next().value)
   }).catch(() => {}).then(() => { loaded = true })
   return restored
 }

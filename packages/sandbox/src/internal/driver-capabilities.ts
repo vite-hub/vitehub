@@ -4,8 +4,7 @@ import type { SandboxCapabilities } from "../capabilities.ts"
 
 const remoteHome = "The Sandbox runs on another machine and starts with no files of the host."
 
-export const trustedHostFlags = {
-  execStdin: true,
+export const hostProcessFlags = {
   spawn: true,
   ports: true,
   rename: true,
@@ -21,7 +20,9 @@ export const trustedHostFlags = {
   pty: false,
   resume: false,
   snapshot: false,
-} satisfies SandboxCapabilities
+} satisfies Omit<SandboxCapabilities, "execStdin">
+
+export const trustedHostFlags = { execStdin: true, ...hostProcessFlags } satisfies SandboxCapabilities
 
 export const trustedHostReasons = {
   resources: "Commands run as processes of the host and use all of its CPU and memory.",

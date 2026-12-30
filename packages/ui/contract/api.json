@@ -2,6 +2,94 @@
   "package": "@vite-hub/ui",
   "components": [
     {
+      "name": "ActivityTimeline",
+      "entries": [
+        "."
+      ],
+      "source": "registry/activity-timeline/ActivityTimeline.vue",
+      "props": [
+        {
+          "name": "emptyLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"No activity yet\""
+        },
+        {
+          "name": "events",
+          "type": "readonly ActivityTimelineEvent[]",
+          "required": true
+        },
+        {
+          "name": "label",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Activity\""
+        },
+        {
+          "name": "loading",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "locale",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"en\""
+        },
+        {
+          "name": "order",
+          "type": "ActivityTimelineOrder | undefined",
+          "required": false,
+          "values": [
+            "newest",
+            "oldest"
+          ],
+          "default": "\"oldest\""
+        },
+        {
+          "name": "timeZone",
+          "type": "string | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "select",
+          "type": "[selection: { item: ActivityTimelineEvent; event: MouseEvent; }]"
+        }
+      ],
+      "slots": [
+        "empty",
+        "icon"
+      ],
+      "dataSlots": [
+        "activity-timeline",
+        "activity-timeline-actor",
+        "activity-timeline-date",
+        "activity-timeline-day",
+        "activity-timeline-empty",
+        "activity-timeline-event",
+        "activity-timeline-icon",
+        "activity-timeline-skeleton",
+        "activity-timeline-summary",
+        "activity-timeline-text",
+        "activity-timeline-time"
+      ],
+      "rootDataSlots": [
+        "activity-timeline"
+      ],
+      "dataAttributes": [
+        "data-kind",
+        "data-order",
+        "data-source"
+      ],
+      "types": [
+        "ActivityTimelineProps",
+        "ActivityTimelineEmits",
+        "ActivityTimelineSlots"
+      ]
+    },
+    {
       "name": "AgentSession",
       "entries": [
         "."
@@ -70,7 +158,7 @@
         },
         {
           "name": "surfaces",
-          "type": "AgentSessionSurface[] | undefined",
+          "type": "AgentSessionSurface<Component>[] | undefined",
           "required": false,
           "default": "[]"
         },
@@ -265,14 +353,21 @@
       ],
       "dataSlots": [
         "agent-session-assistant",
+        "agent-session-bubble",
+        "agent-session-bubble-more",
+        "agent-session-bubble-text",
         "agent-session-divider",
         "agent-session-item",
-        "agent-session-timeline"
+        "agent-session-sr",
+        "agent-session-timeline",
+        "agent-session-user"
       ],
       "rootDataSlots": [
         "agent-session-timeline"
       ],
-      "dataAttributes": [],
+      "dataAttributes": [
+        "data-folded"
+      ],
       "types": [
         "AgentSessionTimelineProps",
         "AgentSessionTimelineSlots"
@@ -799,6 +894,7 @@
         "browser-frame-address",
         "browser-frame-address-icon",
         "browser-frame-bar",
+        "browser-frame-button",
         "browser-frame-dots",
         "browser-frame-spinner",
         "browser-frame-url",
@@ -1275,7 +1371,6 @@
       ],
       "events": [],
       "slots": [
-        "*",
         "actions",
         "composer",
         "default",
@@ -2207,7 +2302,10 @@
         "comment-composer-extra",
         "comment-composer-mention",
         "comment-composer-mention-empty",
+        "comment-composer-mention-kind",
+        "comment-composer-mention-label",
         "comment-composer-mention-name",
+        "comment-composer-mention-username",
         "comment-composer-mentions",
         "comment-composer-status",
         "prompt-input-attachments"
@@ -2228,6 +2326,8 @@
         "data-variant"
       ],
       "types": [
+        "CommentComposerProps",
+        "CommentComposerEmits",
         "CommentComposerSlots"
       ]
     },
@@ -2240,7 +2340,7 @@
       "props": [
         {
           "name": "comments",
-          "type": "s | undefined",
+          "type": "n | undefined",
           "required": false
         }
       ],
@@ -2417,7 +2517,7 @@
       "props": [
         {
           "name": "comments",
-          "type": "s | undefined",
+          "type": "n | undefined",
           "required": false
         },
         {
@@ -2438,12 +2538,17 @@
       ],
       "dataSlots": [
         "comment-list",
+        "comment-list-body",
+        "comment-list-detached",
         "comment-list-empty",
         "comment-list-header",
         "comment-list-item",
         "comment-list-items",
+        "comment-list-meta",
+        "comment-list-number",
         "comment-list-scope",
-        "comment-list-scopes"
+        "comment-list-scopes",
+        "comment-list-text"
       ],
       "rootDataSlots": [
         "comment-list"
@@ -2473,6 +2578,11 @@
         {
           "name": "accept",
           "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "activeSources",
+          "type": "string[] | undefined",
           "required": false
         },
         {
@@ -2508,6 +2618,11 @@
           "default": "true"
         },
         {
+          "name": "defaultActiveSources",
+          "type": "string[] | undefined",
+          "required": false
+        },
+        {
           "name": "group",
           "type": "CommentGroup | undefined",
           "required": false
@@ -2517,6 +2632,12 @@
           "type": "boolean | undefined",
           "required": false,
           "default": "true"
+        },
+        {
+          "name": "inline",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
         },
         {
           "name": "people",
@@ -2535,6 +2656,11 @@
           "type": "boolean | undefined",
           "required": false,
           "default": "false"
+        },
+        {
+          "name": "sources",
+          "type": "CommentSource[] | undefined",
+          "required": false
         },
         {
           "name": "status",
@@ -2562,6 +2688,12 @@
           "default": "\"Comments\""
         },
         {
+          "name": "unnumbered",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
           "name": "upload",
           "type": "CommentUpload | undefined",
           "required": false
@@ -2585,6 +2717,10 @@
       "events": [
         {
           "name": "select",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:activeSources",
           "type": "unknown[]"
         },
         {
@@ -2625,7 +2761,10 @@
         "comment-panel-header",
         "comment-panel-item",
         "comment-panel-items",
-        "comment-panel-title"
+        "comment-panel-source",
+        "comment-panel-sources",
+        "comment-panel-title",
+        "icon"
       ],
       "rootDataSlots": [
         "comment-panel"
@@ -2640,6 +2779,8 @@
         "data-view"
       ],
       "types": [
+        "CommentPanelProps",
+        "CommentPanelEmits",
         "CommentPanelSlots"
       ]
     },
@@ -2834,6 +2975,7 @@
         "data-size"
       ],
       "types": [
+        "CommentReplyProps",
         "CommentReplySlots"
       ]
     },
@@ -3118,6 +3260,8 @@
         "data-status"
       ],
       "types": [
+        "CommentThreadProps",
+        "CommentThreadEmits",
         "CommentThreadSlots"
       ]
     },
@@ -3130,7 +3274,7 @@
       "props": [
         {
           "name": "comments",
-          "type": "s | undefined",
+          "type": "n | undefined",
           "required": false
         },
         {
@@ -4061,6 +4205,185 @@
       "types": []
     },
     {
+      "name": "EditorPreview",
+      "entries": [
+        "./editor-preview"
+      ],
+      "source": "registry/editor-preview/EditorPreview.vue",
+      "props": [
+        {
+          "name": "accept",
+          "type": "((file: File) => boolean) | undefined",
+          "required": false
+        },
+        {
+          "name": "activePath",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "components",
+          "type": "false | Record<string, ComponentInfo> | undefined",
+          "required": false
+        },
+        {
+          "name": "defaultActivePath",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "defaultHoveredPath",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "defaultRulers",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "defaultViewport",
+          "type": "BrowserFrameViewport | undefined",
+          "required": false,
+          "values": [
+            "desktop",
+            "mobile"
+          ]
+        },
+        {
+          "name": "editLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Edit\""
+        },
+        {
+          "name": "editorLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Editor\""
+        },
+        {
+          "name": "extensions",
+          "type": "AnyExtension[] | undefined",
+          "required": false
+        },
+        {
+          "name": "field",
+          "type": "((field: K) => VNodeChild) | undefined",
+          "required": false
+        },
+        {
+          "name": "hoveredPath",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "modelValue",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "previewLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Preview\""
+        },
+        {
+          "name": "revealLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Show in preview\""
+        },
+        {
+          "name": "rulers",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "upload",
+          "type": "string | MarkdownEditorUpload | undefined",
+          "required": false
+        },
+        {
+          "name": "url",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "viewport",
+          "type": "BrowserFrameViewport | undefined",
+          "required": false,
+          "values": [
+            "desktop",
+            "mobile"
+          ]
+        },
+        {
+          "name": "windowUrl",
+          "type": "string | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "error",
+          "type": "[event: MarkdownEditorError]"
+        },
+        {
+          "name": "update:activePath",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:hoveredPath",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:modelValue",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:rulers",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:viewport",
+          "type": "unknown[]"
+        }
+      ],
+      "slots": [
+        "default",
+        "editor",
+        "preview",
+        "status"
+      ],
+      "dataSlots": [
+        "editor-preview",
+        "editor-preview-edit",
+        "editor-preview-editor",
+        "editor-preview-editor-scroll",
+        "editor-preview-panes",
+        "editor-preview-preview",
+        "editor-preview-reveal",
+        "editor-preview-status"
+      ],
+      "rootDataSlots": [
+        "editor-preview"
+      ],
+      "dataAttributes": [
+        "data-window"
+      ],
+      "types": [
+        "EditorPreviewProps",
+        "EditorPreviewEmits",
+        "EditorPreviewSlots"
+      ]
+    },
+    {
       "name": "EditorSuggestionMenu",
       "entries": [
         "./editor"
@@ -4306,7 +4629,12 @@
         "icon"
       ],
       "dataSlots": [
-        "empty"
+        "empty",
+        "empty-content",
+        "empty-description",
+        "empty-header",
+        "empty-media",
+        "empty-title"
       ],
       "rootDataSlots": [
         "empty"
@@ -4808,6 +5136,110 @@
       ]
     },
     {
+      "name": "LineChart",
+      "entries": [
+        "."
+      ],
+      "source": "registry/line-chart/LineChart.vue",
+      "props": [
+        {
+          "name": "bands",
+          "type": "readonly LineChartBand[] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "description",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "format",
+          "type": "((value: number) => string) | undefined",
+          "required": false,
+          "default": "formatChartNumber"
+        },
+        {
+          "name": "formatX",
+          "type": "((x: number) => string) | undefined",
+          "required": false,
+          "default": "formatChartNumber"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "legend",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "markers",
+          "type": "readonly LineChartMarker[] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "max",
+          "type": "number | undefined",
+          "required": false
+        },
+        {
+          "name": "series",
+          "type": "readonly LineChartSeries[]",
+          "required": true
+        },
+        {
+          "name": "ticks",
+          "type": "readonly LineChartTick[] | undefined",
+          "required": false,
+          "default": "[]"
+        }
+      ],
+      "events": [],
+      "slots": [
+        "tooltip"
+      ],
+      "dataSlots": [
+        "line-chart",
+        "line-chart-band",
+        "line-chart-crosshair",
+        "line-chart-cursor",
+        "line-chart-description",
+        "line-chart-dot",
+        "line-chart-fade",
+        "line-chart-grid",
+        "line-chart-key",
+        "line-chart-label",
+        "line-chart-labels",
+        "line-chart-legend",
+        "line-chart-line",
+        "line-chart-plot",
+        "line-chart-tick",
+        "line-chart-ticks",
+        "line-chart-tooltip",
+        "line-chart-tooltip-row",
+        "line-chart-tooltip-title",
+        "line-chart-tooltip-value",
+        "line-chart-values"
+      ],
+      "rootDataSlots": [
+        "line-chart"
+      ],
+      "dataAttributes": [
+        "data-dashed",
+        "data-end",
+        "data-side",
+        "data-tone"
+      ],
+      "types": [
+        "LineChartProps",
+        "LineChartSlots"
+      ]
+    },
+    {
       "name": "Markdown",
       "entries": [
         "."
@@ -4888,7 +5320,7 @@
         },
         {
           "name": "field",
-          "type": "((field: ComponentField) => VNodeChild) | undefined",
+          "type": "((field: K) => VNodeChild) | undefined",
           "required": false
         },
         {
@@ -5561,6 +5993,37 @@
       ]
     },
     {
+      "name": "PagePill",
+      "entries": [
+        "."
+      ],
+      "source": "src/components/page-pill.ts",
+      "props": [
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "events": [],
+      "slots": [
+        "default",
+        "tab"
+      ],
+      "dataSlots": [
+        "page-pill",
+        "page-pill-tab"
+      ],
+      "rootDataSlots": [
+        "page-pill"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PagePillProps",
+        "PagePillSlots"
+      ]
+    },
+    {
       "name": "PatchDiff",
       "entries": [
         "."
@@ -5879,6 +6342,11 @@
           "default": "\"Close\""
         },
         {
+          "name": "collapsed",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
           "name": "defaultOpen",
           "type": "boolean | undefined",
           "required": false
@@ -5895,6 +6363,11 @@
         },
         {
           "name": "open",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "pinned",
           "type": "boolean | undefined",
           "required": false
         }
@@ -5920,7 +6393,8 @@
         "data-dismissed",
         "data-expanded",
         "data-motion-panel",
-        "data-open"
+        "data-open",
+        "data-pinned"
       ],
       "types": [
         "PrimitiveRailProps",
@@ -6315,7 +6789,14 @@
         "."
       ],
       "source": "registry/prompt-input/PromptInputSubmit.vue",
-      "props": [],
+      "props": [
+        {
+          "name": "disabled",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        }
+      ],
       "events": [],
       "slots": [
         "default"
@@ -6380,6 +6861,188 @@
       "types": [
         "PromptInputToolbarProps",
         "PromptInputToolbarSlots"
+      ]
+    },
+    {
+      "name": "PullRequestView",
+      "entries": [
+        "."
+      ],
+      "source": "registry/pull-request-view/PullRequestView.vue",
+      "props": [
+        {
+          "name": "approveLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Approve\""
+        },
+        {
+          "name": "busy",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "canReview",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "checks",
+          "type": "readonly PullRequestViewCheck[] | undefined",
+          "required": false
+        },
+        {
+          "name": "commentLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Comment\""
+        },
+        {
+          "name": "defaultSummary",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"\""
+        },
+        {
+          "name": "loading",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "maxChecks",
+          "type": "number | undefined",
+          "required": false,
+          "default": "5"
+        },
+        {
+          "name": "mergeState",
+          "type": "PullRequestViewMergeState | undefined",
+          "required": false,
+          "values": [
+            "behind",
+            "blocked",
+            "clean",
+            "conflicts"
+          ]
+        },
+        {
+          "name": "pending",
+          "type": "number | undefined",
+          "required": false,
+          "default": "0"
+        },
+        {
+          "name": "pull",
+          "type": "PullRequestViewThread | undefined",
+          "required": false
+        },
+        {
+          "name": "requestChangesLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Request changes\""
+        },
+        {
+          "name": "reviewLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Your review\""
+        },
+        {
+          "name": "summary",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "summaryLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Review summary\""
+        },
+        {
+          "name": "summaryPlaceholder",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Add a summary (optional)\""
+        }
+      ],
+      "events": [
+        {
+          "name": "open",
+          "type": "[request: { target: \"diff\"; }]"
+        },
+        {
+          "name": "submit",
+          "type": "[review: { event: PullRequestViewReviewEvent; body: string; }]"
+        },
+        {
+          "name": "update:summary",
+          "type": "[summary: string]"
+        }
+      ],
+      "slots": [
+        "before",
+        "default",
+        "description",
+        "review-note"
+      ],
+      "dataSlots": [
+        "pull-request-view",
+        "pull-request-view-actions",
+        "pull-request-view-additions",
+        "pull-request-view-author",
+        "pull-request-view-author-name",
+        "pull-request-view-body",
+        "pull-request-view-branch",
+        "pull-request-view-branches",
+        "pull-request-view-check",
+        "pull-request-view-check-icon",
+        "pull-request-view-check-name",
+        "pull-request-view-check-state",
+        "pull-request-view-checks",
+        "pull-request-view-checks-chevron",
+        "pull-request-view-checks-list",
+        "pull-request-view-checks-more",
+        "pull-request-view-checks-summary",
+        "pull-request-view-checks-toggle",
+        "pull-request-view-deletions",
+        "pull-request-view-description",
+        "pull-request-view-head",
+        "pull-request-view-label",
+        "pull-request-view-labels",
+        "pull-request-view-merge",
+        "pull-request-view-meta",
+        "pull-request-view-number",
+        "pull-request-view-refs",
+        "pull-request-view-repo",
+        "pull-request-view-review",
+        "pull-request-view-review-head",
+        "pull-request-view-reviewer",
+        "pull-request-view-reviewer-name",
+        "pull-request-view-reviewer-state",
+        "pull-request-view-reviewers",
+        "pull-request-view-skeleton",
+        "pull-request-view-state",
+        "pull-request-view-stats",
+        "pull-request-view-summary",
+        "pull-request-view-title",
+        "pull-request-view-top",
+        "pull-request-view-updated"
+      ],
+      "rootDataSlots": [
+        "pull-request-view"
+      ],
+      "dataAttributes": [
+        "data-check",
+        "data-checks",
+        "data-loading",
+        "data-merge",
+        "data-review"
+      ],
+      "types": [
+        "PullRequestViewProps",
+        "PullRequestViewEmits",
+        "PullRequestViewSlots"
       ]
     },
     {
@@ -6504,6 +7167,17 @@
       ],
       "dataSlots": [
         "review-diff",
+        "review-diff-additions",
+        "review-diff-annotation",
+        "review-diff-chevron",
+        "review-diff-deletions",
+        "review-diff-file",
+        "review-diff-file-body",
+        "review-diff-file-header",
+        "review-diff-file-note",
+        "review-diff-file-path",
+        "review-diff-file-stats",
+        "review-diff-file-status",
         "review-diff-group",
         "review-diff-group-header",
         "review-diff-group-summary",
@@ -6512,7 +7186,10 @@
       "rootDataSlots": [
         "review-diff"
       ],
-      "dataAttributes": [],
+      "dataAttributes": [
+        "data-open",
+        "data-status"
+      ],
       "types": [
         "ReviewDiffProps",
         "ReviewDiffEmits",
@@ -6893,6 +7570,109 @@
       ]
     },
     {
+      "name": "TicketView",
+      "entries": [
+        "."
+      ],
+      "source": "registry/ticket-view/TicketView.vue",
+      "props": [
+        {
+          "name": "busy",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "canCheck",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "canSetState",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "loading",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "stateLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Ticket state\""
+        },
+        {
+          "name": "ticket",
+          "type": "TicketViewTicket | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "check",
+          "type": "[change: { item: TicketViewChecklistItem; done: boolean; }]"
+        },
+        {
+          "name": "move",
+          "type": "[change: { state: TicketViewState; }]"
+        },
+        {
+          "name": "open",
+          "type": "[request: { pullRequest: TicketViewPullRequest; event: MouseEvent; }]"
+        }
+      ],
+      "slots": [
+        "before",
+        "default",
+        "description"
+      ],
+      "dataSlots": [
+        "ticket-view",
+        "ticket-view-assignees",
+        "ticket-view-bar",
+        "ticket-view-body",
+        "ticket-view-checklist",
+        "ticket-view-checklist-item",
+        "ticket-view-description",
+        "ticket-view-head",
+        "ticket-view-key",
+        "ticket-view-label",
+        "ticket-view-labels",
+        "ticket-view-meta",
+        "ticket-view-person",
+        "ticket-view-person-name",
+        "ticket-view-priority",
+        "ticket-view-pull-request",
+        "ticket-view-pull-request-link",
+        "ticket-view-pull-request-name",
+        "ticket-view-pull-request-state",
+        "ticket-view-pull-request-title",
+        "ticket-view-pull-requests",
+        "ticket-view-skeleton",
+        "ticket-view-source",
+        "ticket-view-state",
+        "ticket-view-states",
+        "ticket-view-title",
+        "ticket-view-top"
+      ],
+      "rootDataSlots": [
+        "ticket-view"
+      ],
+      "dataAttributes": [
+        "data-done",
+        "data-level",
+        "data-loading",
+        "data-pull",
+        "data-type"
+      ],
+      "types": [
+        "TicketViewProps",
+        "TicketViewEmits",
+        "TicketViewSlots"
+      ]
+    },
+    {
       "name": "ToolList",
       "entries": [
         "."
@@ -6926,7 +7706,10 @@
         "tool-list-chevron",
         "tool-list-count",
         "tool-list-icon",
-        "tool-list-row"
+        "tool-list-properties",
+        "tool-list-row",
+        "tool-list-schema",
+        "tool-list-unavailable"
       ],
       "rootDataSlots": [
         "tool-list"
@@ -7324,6 +8107,11 @@
           "default": "false"
         },
         {
+          "name": "home",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
           "name": "keepMounted",
           "type": "boolean | undefined",
           "required": false
@@ -7363,7 +8151,7 @@
         },
         {
           "name": "surfaces",
-          "type": "WorkbenchSurface[] | undefined",
+          "type": "WorkbenchSurface<Component>[] | undefined",
           "required": false,
           "default": "[]"
         }
@@ -7387,7 +8175,11 @@
       ],
       "dataSlots": [
         "workbench",
+        "workbench-column-header",
+        "workbench-columns",
         "workbench-controls",
+        "workbench-drag-ghost",
+        "workbench-drop-zone",
         "workbench-main",
         "workbench-new-tab",
         "workbench-panel",
@@ -7396,10 +8188,13 @@
         "workbench-panel-toggle",
         "workbench-resize-shield",
         "workbench-resizer",
+        "workbench-status",
+        "workbench-surface",
         "workbench-tab",
         "workbench-tab-button",
         "workbench-tab-close",
         "workbench-tab-icon",
+        "workbench-tab-menu",
         "workbench-tabs",
         "workbench-window",
         "workbench-window-bar",
@@ -7413,11 +8208,18 @@
         "data-action",
         "data-active",
         "data-closable",
-        "data-docking",
+        "data-column",
+        "data-draggable",
+        "data-empty",
+        "data-mark",
         "data-motion",
         "data-moving",
+        "data-panel-body",
         "data-panel-open",
+        "data-place",
         "data-resizing",
+        "data-tab",
+        "data-tabbed",
         "data-window-body"
       ],
       "types": [

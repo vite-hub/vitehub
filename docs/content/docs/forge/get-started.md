@@ -84,18 +84,4 @@ Set `VITEHUB_GITHUB_APP_ID` on your host and provide the private key at runtime 
 - On Cloudflare, store the PEM in a `VITEHUB_GITHUB_PRIVATE_KEY` secret binding. Remove the local `VITEHUB_GITHUB_PRIVATE_KEY_PATH` setting, because a deployed Worker does not have your local `github-app.pem` file. `useForge()` reads the request bindings.
 - On hosts where a private key file is available at runtime, set `VITEHUB_GITHUB_PRIVATE_KEY_PATH` to that file. Otherwise, store the PEM in `VITEHUB_GITHUB_PRIVATE_KEY` in the host's secret settings.
 
-When an App has multiple installations, `useForge()` looks up the installation for each repository. To skip that lookup, see [Installations](/docs/forge/configure#installations).
-
-::card-group
-:::card{title="Configure" icon="i-lucide-sliders-horizontal" to="/docs/forge/configure"}
-Set the env for GitHub, GitLab, Forgejo, and Gitea.
-:::
-
-:::card{title="Server API" icon="i-lucide-code-2" to="/docs/forge/server-api"}
-Get a token for git or gh, and know who the App is.
-:::
-
-:::card{title="Forge capability" icon="i-lucide-git-pull-request" to="/docs/agents/capabilities/forge"}
-Give an Agent tools for repositories, pull requests, and issues.
-:::
-::
+When an App has multiple installations, `useForge()` looks up the installation for each repository. To skip that lookup, see [Installations](/docs/forge/configure#installations). Next, read [Forge server API](/docs/forge/server-api) to get tokens for `git` or `gh`, or [Forge capability](/docs/agents/capabilities/forge) to give an Agent repository and pull request tools.

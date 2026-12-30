@@ -28,8 +28,8 @@ icon: i-lucide-circle-alert
 ## Collections
 
 - Collections need a Workspace Store that keeps history, such as the Blob + Database Store. Other Stores fail on first use with `CONTENT_R0007`.
-- The [GitHub store](/docs/cms/configure#github-store) keeps history in Git. It has no schedules (`schedule()` throws `CONTENT_R0016`). With `publish: 'pr'`, `publish()` returns a pending result with a `pullRequest`, and documents stay pending until it merges. Digests are Git blob shas. Reads and writes use the GitHub API, so rate limits apply. Enable KV so new server instances share what they read ([Reads on serverless hosts](/docs/cms/configure#reads-on-serverless-hosts)).
-- Content owns its Workspace's `draft`, `published`, and `schedules` refs. Other writers can commit to them, and the validation hook checks their files, but `revisions()` credits only commits made through Content.
+- The [GitHub store](/docs/cms/configure#github-store) keeps history in Git. It has no schedules (`schedule()` throws `CONTENT_R0016`) and no trash: `remove()` and `restore(id, revision)` work, while `trash()`, `restore(id)` without a revision, `purge()`, and `purgeTrash()` throw `CONTENT_TRASH_UNSUPPORTED`. With `publish: 'pr'`, `publish()` returns a pending result with a `pullRequest`, and documents stay pending until it merges. Digests are Git blob shas. Reads and writes use the GitHub API, so rate limits apply. Enable KV so new server instances share what they read ([Reads on serverless hosts](/docs/cms/configure#reads-on-serverless-hosts)).
+- Content owns its Workspace's `draft`, `published`, `schedules`, and `trash` refs. Other writers can commit to them, and the validation hook checks their files, but `revisions()` credits only commits made through Content. The `trash` ref holds one JSON file per removed document, without its text: `restore(id)` reads the last draft revision that held it, and a purge drops only the record.
 - Only the draft accepts fields that fail validation. `status()` reads each draft file once per digest to count issues.
 - Validation starts when `server/content.ts` loads, so an earlier writer, for example in a fresh server instance, is not checked. `publish()` validates every file, so invalid files never reach `published`.
 - A file on `published` can stop validating when `fields` change, or when a Git commit writes it. `published` reads leave it out. [`vitehub content check`](/docs/content/cli#check) lists each one as an error, and a `reference()` value with no target as a warning. The check reads every document of every collection into memory.
@@ -37,6 +37,7 @@ icon: i-lucide-circle-alert
 - Each read checks the `published` head with one Database query, so it sees publishes from other instances.
 - `updatedAt` walks the ref back once per revision per runtime, with one Database query per 100 revisions plus one per outside commit. It stops at a cached answer, and reports `null` past 5,000 revisions.
 - Frontmatter is YAML, and values must survive a JSON round trip. A `Date` is stored as an ISO string.
+- When the frontmatter of one Markdown file does not parse, every read of its Source fails with `CONTENT_R0060`, which names the file. Run [`vitehub content check`](/docs/content/cli#check) to list files that do not parse. For a `github()` Source, the check stops at the first parse failure. A live `github()` head keeps serving its last good commit.
 - A field without a Standard JSON Schema, such as an async Valibot schema, shows as `{}` in `schema`, and `defineContent()` warns once per field. Content converts synchronous Valibot schemas itself.
 - `/api/content/**` serves published documents, or drafts with a valid [preview cookie](/docs/content/preview). With a policy, it, the SEO routes except `/robots.txt`, and preview URLs ask `authorize` for `read` first, and a denied request gets `401` or `403`. Content has no write routes, and runtime methods do not call `authorize`.
 - When a read fails, `/api/content/**` answers `500` with `{ error: "internal_error", message }`. A ViteHub error also gives its `code`, `fix`, and `docs` link, such as `WORKSPACE_R0072` for a GitHub Store without a token.
@@ -58,6 +59,15 @@ icon: i-lucide-circle-alert
 - Session tokens are 8 to 128 letters, digits, `-`, or `_`. User names keep their first 256 characters, images their first 2,048.
 - `save()`, `remove()`, and `restore()` run one more Database query for the lease check, except with `editing: { lease: false }` or `lease: 'override'`. It runs once before the commit, so a lease taken during the commit does not stop that write.
 - Workspace commits to the draft, such as `vitehub push` or raw history commits, check leases with one Database query per document in a collection with leases. Workspace `fs` writes to the working tree do not check leases.
+
+## Tenants
+
+- [Tenants](/docs/cms/tenants) need the Blob + Database store. `tenants` with the GitHub store throws `CONTENT_TENANTS_STORE_UNSUPPORTED` when `defineContent()` runs.
+- Tenant ids are 1 to 63 lower-case letters, digits, dots, and dashes. They start and end with a letter or digit, and have no `..`. Other ids throw `CONTENT_TENANT_ID_INVALID`.
+- A runtime keeps up to 64 tenant runtimes and drops the least recently used one. A tenant runtime that your code still holds keeps reading and writing, but its `onChange` listeners no longer hear writes made through the runtime that replaced it.
+- Live rooms belong to the tenant of the request: editors of one tenant share a room, and a room of another tenant gets 403. A preview, a preview frame, or a share link works only on the tenant that signed it. With `tenants`, `content.base.publishDue()` publishes the schedules of the base content only. Call `content.tenant(id).publishDue()` for a tenant.
+- With `tenants`, a read or write on `content` itself, such as `content.list()`, throws `CONTENT_TENANT_REQUIRED`. Use `await content.forRequest(request)`, `content.tenant(id)`, or `content.base`.
+- `content.tenants.remove(id)` keeps the tenant's rows in `vitehub_content_sessions` until they expire.
 
 ## Errors
 

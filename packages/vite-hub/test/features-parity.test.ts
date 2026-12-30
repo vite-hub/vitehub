@@ -7,7 +7,7 @@ import { featureConfigKeys, features, featureSupport } from "@vite-hub/internal/
 import { resolveCacheStorage } from "../src/cache-storage.ts"
 import { optionalFeaturePackages } from "../src/internal/optional-owners.ts"
 
-const presets: ViteHubHost[] = ["cloudflare", "deno", "netlify", "node", "vercel"]
+const presets: ViteHubHost[] = ["aws-lambda", "cloudflare", "deno", "netlify", "node", "vercel"]
 
 describe("feature catalog parity with vite-hub", () => {
   it("names the same packages as optionalFeaturePackages", () => {

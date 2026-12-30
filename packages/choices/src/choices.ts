@@ -65,8 +65,8 @@ function gatewayFailed(cause: unknown): ChoicesError {
 }
 
 function isProduction(): boolean {
-  if ((import.meta as ImportMeta & { dev?: boolean }).dev === false) return true
-  return globalThis.process?.env?.NODE_ENV === "production"
+  // SAFETY: Vite sets import.meta.dev to false in production builds.
+  return (import.meta as ImportMeta & { dev?: boolean }).dev === false || globalThis.process?.env?.NODE_ENV === "production"
 }
 
 function missingKey(cause: unknown): string | undefined {
@@ -102,26 +102,23 @@ function checkDefinition(definition: ChoicesDefinition<ChoiceGroups>, limits: Ch
   return model === undefined ? gateway as { ask: AiGatewayAsk } : askWithModel(model)
 }
 
-function isAliasList(value: unknown): boolean {
-  if (!Array.isArray(value)) return false
-  for (const alias of value) if (typeof alias !== "string") return false
-  return true
-}
-
 async function loadGroups(definition: ChoicesDefinition<ChoiceGroups>, limits: ChoicesLimits, context: unknown): Promise<Loaded> {
-  const keys = Object.keys(definition.groups)
+  const entries = Object.entries(definition.groups)
+  const settled = await Promise.allSettled(entries.map(async ([, group]) => {
+    if (typeof group.options !== "function") return group.options
+    // SAFETY: `resolve()` checks that `context` satisfies every group's `options` parameter type at the call site.
+    const load = group.options as (context: unknown) => readonly ChoiceOption[] | Promise<readonly ChoiceOption[]>
+    return await load(context)
+  }))
   const loaded: LoadedGroup[] = []
   let total = 0
-  for (const key of keys) {
-    const group = definition.groups[key]!
-    let options: readonly ChoiceOption[]
-    try {
-      // SAFETY: An `options` function receives the `context` of the request. `resolve()` types it from the function parameter.
-      options = typeof group.options === "function" ? await group.options(context as never) : group.options
+  for (let index = 0; index < entries.length; index++) {
+    const [key, group] = entries[index]!
+    const result = settled[index]!
+    if (result.status === "rejected") {
+      return { error: choicesDiagnostics.DECISIONS_R0002({ message: `[vitehub] The options of group "${key}" failed to load.`, cause: result.reason }) }
     }
-    catch (cause) {
-      return { error: choicesDiagnostics.DECISIONS_R0002({ message: `[vitehub] The options of group "${key}" failed to load.`, cause }) }
-    }
+    const options = result.value
     if (!Array.isArray(options)) return { error: fail("DECISIONS_R0002", `The options of group "${key}" must be a list.`) }
     if (options.length > limits.options) return { error: fail("DECISIONS_R0002", `Group "${key}" has ${options.length} options. The limit is ${limits.options}. Narrow the options before you ask.`) }
     const multiple = group.multiple !== false
@@ -131,7 +128,7 @@ async function loadGroups(definition: ChoicesDefinition<ChoiceGroups>, limits: C
       if (typeof option !== "object" || option === null) return { error: fail("DECISIONS_R0002", `An option of group "${key}" is not an object.`) }
       if (typeof option.label !== "string" || !option.label.trim()) return { error: fail("DECISIONS_R0002", `An option of group "${key}" has no label.`) }
       if (typeof option.value !== "string" && !(typeof option.value === "number" && Number.isFinite(option.value))) return { error: fail("DECISIONS_R0002", `The option "${option.label}" of group "${key}" needs a value that is text or a finite number.`) }
-      if (option.aliases !== undefined && !isAliasList(option.aliases)) return { error: fail("DECISIONS_R0002", `The option "${option.label}" of group "${key}" has aliases that are not a list of text.`) }
+      if (option.aliases !== undefined && (!Array.isArray(option.aliases) || Array.from(option.aliases, (alias: unknown) => typeof alias !== "string").includes(true))) return { error: fail("DECISIONS_R0002", `The option "${option.label}" of group "${key}" has aliases that are not a list of text.`) }
       if (option.description !== undefined && typeof option.description !== "string") return { error: fail("DECISIONS_R0002", `The option "${option.label}" of group "${key}" has a description that is not text.`) }
       if (values.has(option.value)) return { error: fail("DECISIONS_R0002", `Group "${key}" has the value ${JSON.stringify(option.value)} twice. Values must be unique within a group.`) }
       values.add(option.value)
@@ -148,18 +145,14 @@ async function loadGroups(definition: ChoicesDefinition<ChoiceGroups>, limits: C
   return { groups: loaded }
 }
 
-function describe(option: ChoiceOption): string {
-  return option.aliases?.length ? `${option.label} (also ${option.aliases.map(alias => JSON.stringify(alias)).join(", ")})` : option.label
-}
-
 function optionCriteria(option: ChoiceOption): string | null {
-  const parts = [option.description?.trim(), option.aliases?.length ? `Also called ${option.aliases.join(", ")}.` : undefined].filter(Boolean)
-  return parts.length ? parts.join(" ") : null
+  return [option.description?.trim(), option.aliases?.length ? `Also called ${option.aliases.join(", ")}.` : undefined].filter(Boolean).join(" ") || null
 }
 
 function optionInstructions(group: LoadedGroup, option: ChoiceOption, hints: string): string {
+  const named = option.aliases?.length ? `${option.label} (also ${option.aliases.map(alias => JSON.stringify(alias)).join(", ")})` : option.label
   return [
-    `For the ${JSON.stringify(group.group.label)} group, does the text directly request or directly negate the option ${JSON.stringify(describe(option))} (value ${JSON.stringify(option.value)})?`,
+    `For the ${JSON.stringify(group.group.label)} group, does the text directly request or directly negate the option ${JSON.stringify(named)} (value ${JSON.stringify(option.value)})?`,
     option.description?.trim() && `The option means: ${option.description.trim()}`,
     "Evaluate this option separately from all others. A requested prefix or suffix applies to every matching option. If the text names a different group for a phrase, do not reuse that phrase to select this option.",
     group.group.hints,
@@ -168,17 +161,11 @@ function optionInstructions(group: LoadedGroup, option: ChoiceOption, hints: str
 }
 
 function singleInstructions(group: LoadedGroup, hints: string): string {
-  if (group.infer) {
-    return [
-      `For the ${JSON.stringify(group.group.label)} group, which one option fits the text best?`,
-      "The text does not have to name the option. Infer it from what the text is about, every fact in the text, and the option descriptions. Prefer the most specific option that fits.",
-      group.group.hints,
-      hints,
-    ].filter(Boolean).join(" ")
-  }
   return [
-    `For the ${JSON.stringify(group.group.label)} group, which one option does the text choose?`,
-    `Choose ${JSON.stringify(noneLabel)} when the text does not name an option of this group. Do not infer an option from context or from other groups.`,
+    `For the ${JSON.stringify(group.group.label)} group, ${group.infer ? "which one option fits the text best?" : "which one option does the text choose?"}`,
+    group.infer
+      ? "The text does not have to name the option. Infer it from what the text is about, every fact in the text, and the option descriptions. Prefer the most specific option that fits."
+      : `Choose ${JSON.stringify(noneLabel)} when the text does not name an option of this group. Do not infer an option from context or from other groups.`,
     group.group.hints,
     hints,
   ].filter(Boolean).join(" ")

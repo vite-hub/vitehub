@@ -3,6 +3,7 @@ import "../core/vitehub.css";
 import "./sidebar.css";
 import { computed, onBeforeUnmount, onMounted, provide, ref } from "vue";
 import { sidebarKey } from "./context.ts";
+import { isSidebarShortcut, watchSidebarMobile } from "./core.ts";
 import type { SidebarProviderEmits, SidebarProviderProps, SidebarProviderSlots } from "./types.ts";
 
 const { defaultCollapsed = false } = defineProps<SidebarProviderProps>();
@@ -29,27 +30,19 @@ function closeMobile() {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (event.defaultPrevented || event.repeat || event.isComposing || event.key.toLowerCase() !== "b" || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
-  const target = event.composedPath()[0];
-  if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [role="textbox"]'))) return;
+  if (!isSidebarShortcut(event)) return;
   event.preventDefault();
   toggle();
 }
 
-let query: MediaQueryList | undefined;
-function onQuery() {
-  isMobile.value = query?.matches ?? false;
-}
-
+let stop: (() => void) | undefined;
 onMounted(() => {
-  query = window.matchMedia("(max-width: 767px)");
-  onQuery();
-  query.addEventListener("change", onQuery);
+  stop = watchSidebarMobile((matches) => {
+    isMobile.value = matches;
+  });
 });
 
-onBeforeUnmount(() => {
-  query?.removeEventListener("change", onQuery);
-});
+onBeforeUnmount(() => stop?.());
 
 provide(sidebarKey, { collapsed: isCollapsed, openMobile, isMobile, toggle });
 </script>

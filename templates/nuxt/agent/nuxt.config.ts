@@ -1,4 +1,5 @@
 import tailwindcss from "@tailwindcss/vite"
+import { detectHost } from "vite-hub"
 import { env } from "vite-hub/env"
 
 import { rules } from "./emulator"
@@ -15,9 +16,9 @@ export default defineNuxtConfig({
       models: process.env.AI_GATEWAY_API_KEY ? {} : { emulate: { rules } },
     },
     blob: true,
-    browser: process.env.NITRO_PRESET?.startsWith("cloudflare") ?? false,
+    browser: detectHost() === "cloudflare",
     connections: { management: { actor: "./server/connections-actor.ts" } },
-    database: process.env.NITRO_PRESET?.startsWith("cloudflare") ? true : {
+    database: detectHost() === "cloudflare" ? true : {
       connection: {
         url: env({ default: "file:.vitehub/data/database/sqlite.db", source: env.source("TURSO_DATABASE_URL"), description: "Stores users and Connections in Turso. Without it, the app uses a SQLite file. Vercel needs it." }),
         authToken: env({ optional: true, secret: true, source: env.source("TURSO_AUTH_TOKEN"), description: "The token of the Turso database." }),

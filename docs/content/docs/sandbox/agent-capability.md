@@ -77,8 +77,4 @@ To read and change Workspace files, use [`workspaceShell()`](/docs/workspace/age
 | --- | --- | --- | --- |
 | `commands` | `string[]` | required | Allowed program names. At least one. Each must match `[A-Za-z0-9_.-]+`. |
 
-## Related pages
-
-- [Sandbox primitive](/docs/sandbox)
-- [workspaceShell()](/docs/workspace/agent-capability)
-- [Official capabilities](/docs/agents/capabilities/official)
+See [Official capabilities](/docs/agents/capabilities/official) for the full Capability list.

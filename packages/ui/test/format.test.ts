@@ -1,16 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { formatDuration, initials } from "../src/internal/format.ts";
+import { stubGlobalValue } from "./support/dom.ts";
 
 describe("display formatters", () => {
   it("loads and formats in a browser without Intl.DurationFormat", async () => {
-    vi.stubGlobal("Intl", Object.create(Intl, { DurationFormat: { value: undefined } }));
+    stubGlobalValue("Intl", Object.create(Intl, { DurationFormat: { value: undefined } }));
     vi.resetModules();
-    try {
-      const fresh = await import("../src/internal/format.ts");
-      expect(fresh.formatDuration(95_000)).toBe("1m 35s");
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const fresh = await import("../src/internal/format.ts");
+    expect(fresh.formatDuration(95_000)).toBe("1m 35s");
   });
 
   it.each([

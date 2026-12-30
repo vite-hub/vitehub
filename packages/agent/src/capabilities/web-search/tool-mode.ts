@@ -2,6 +2,7 @@ import type { AgentToolSet } from "../../types.ts"
 import type {
   WebReadToolInput,
   WebSearchProviderInput,
+  WebSearchResult,
   WebSearchToolInput,
 } from "./types.ts"
 import { resolveWebSearchProvider } from "./credentials.ts"
@@ -85,6 +86,7 @@ export function createWebSearchToolSet(provider: WebSearchProviderInput): AgentT
   return {
     web_read: {
       description: "Read a web page by URL and return normalized Markdown or text.",
+      pluginProfile: { name: "web.fetch", input: input => ({ url: new URL(normalizeReadInput(input).url).href }) },
       name: "web_read",
       replay: "safe",
       async execute(input) {
@@ -106,6 +108,15 @@ export function createWebSearchToolSet(provider: WebSearchProviderInput): AgentT
     },
     web_search: {
       description: "Search the web with the configured provider.",
+      pluginProfile: {
+        name: "web.search",
+        input: input => ({ queries: [normalizeSearchInput(input).query] }),
+        result(output) {
+          // SAFETY: `result` receives what `execute` returned, the `WebSearchResult[]` of `searchProvider.search()`.
+          const results = output as WebSearchResult[]
+          return { items: results.map(({ snippet, title, url }) => ({ title, url, ...(typeof snippet === "string" ? { snippet } : {}) })) }
+        },
+      },
       name: "web_search",
       replay: "safe",
       async execute(input) {

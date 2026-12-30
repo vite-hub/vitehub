@@ -6,6 +6,7 @@ import { updateAgentChatStreamedParts } from "../src/internal/chat-data.ts"
 import { useAgent, useChat } from "../src/vue.ts"
 
 import type { ChatTransport, UIMessage } from "ai"
+import type { EffectScope } from "vue"
 import type { AgentChatInit } from "../src/vue.ts"
 
 function deferred<T = void>() {
@@ -14,7 +15,24 @@ function deferred<T = void>() {
   return { promise, resolve }
 }
 
-afterEach(() => vi.unstubAllGlobals())
+const scopes: EffectScope[] = []
+
+function runInScope<T>(create: () => T) {
+  const scope = effectScope()
+  scopes.push(scope)
+  return scope.run(create)!
+}
+
+function stubFetch(implementation?: typeof globalThis.fetch) {
+  const fetch = vi.fn<typeof globalThis.fetch>(implementation)
+  vi.stubGlobal("fetch", fetch)
+  return fetch
+}
+
+afterEach(() => {
+  for (const scope of scopes.splice(0)) scope.stop()
+  vi.unstubAllGlobals()
+})
 
 describe("Agent Vue clients", () => {
   it("bounds retained transient chat data by part type", () => {
@@ -35,7 +53,7 @@ describe("Agent Vue clients", () => {
   })
 
   it("sends Agent chat requests to the generated route and streams reactive messages", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => createUIMessageStreamResponse({
+    const fetch = stubFetch(async () => createUIMessageStreamResponse({
       headers: { "x-vitehub-invocation-id": "invocation-1" },
       stream: createUIMessageStream({
         execute({ writer }) {
@@ -45,9 +63,7 @@ describe("Agent Vue clients", () => {
         },
       }),
     }))
-    vi.stubGlobal("fetch", fetch)
-    const scope = effectScope()
-    const chat = scope.run(() => useChat(useAgent("team/review"), { id: "chat-1" }))!
+    const chat = runInScope(() => useChat(useAgent("team/review"), { id: "chat-1" }))
 
     await chat.sendMessage({ text: "Hello" })
 
@@ -66,32 +82,26 @@ describe("Agent Vue clients", () => {
       role: "assistant",
     })
 
-    scope.stop()
   })
 
   it("keeps active chat state and stop ownership across same-id reactive updates", async () => {
-    let finish!: () => void
-    const finished = new Promise<void>((resolve) => {
-      finish = resolve
-    })
-    const fetch = vi.fn<typeof globalThis.fetch>(async (input) => createUIMessageStreamResponse({
+    const finished = deferred()
+    const fetch = stubFetch(async (input) => createUIMessageStreamResponse({
       stream: createUIMessageStream(String(input) === "/chat/first"
         ? {
             async execute() {
-              await finished
+              await finished.promise
             },
           }
         : { execute() {} }),
     }))
-    vi.stubGlobal("fetch", fetch)
     const api = ref("/chat/first")
     const messages = ref<UIMessage[]>([])
-    const scope = effectScope()
-    const chat = scope.run(() => useChat(useAgent("support"), () => ({
+    const chat = runInScope(() => useChat(useAgent("support"), () => ({
       api: api.value,
       id: "chat-1",
       messages: messages.value,
-    })))!
+    })))
 
     const request = chat.sendMessage({ text: "Hello" })
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
@@ -103,27 +113,24 @@ describe("Agent Vue clients", () => {
     expect(chat.status.value).toBe("submitted")
     expect(chat.messages.value).toHaveLength(1)
     chat.stop()
-    finish()
+    finished.resolve()
     await request
     expect(chat.status.value).toBe("ready")
     await chat.sendMessage({ text: "Again" })
     expect(fetch).toHaveBeenLastCalledWith("/chat/second", expect.anything())
-    scope.stop()
   })
 
   it("applies same-id reactive configuration and message replacements", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => createUIMessageStreamResponse({
+    const fetch = stubFetch(async () => createUIMessageStreamResponse({
       stream: createUIMessageStream({ execute() {} }),
     }))
-    vi.stubGlobal("fetch", fetch)
     const api = ref("/chat/first")
     const messages = ref<UIMessage[]>([])
-    const scope = effectScope()
-    const chat = scope.run(() => useChat(useAgent("support"), () => ({
+    const chat = runInScope(() => useChat(useAgent("support"), () => ({
       api: api.value,
       id: "chat-1",
       messages: messages.value,
-    })))!
+    })))
 
     messages.value = [{ id: "replacement", parts: [{ text: "Restored", type: "text" }], role: "user" }]
     api.value = "/chat/second"
@@ -132,12 +139,11 @@ describe("Agent Vue clients", () => {
 
     await chat.sendMessage({ text: "Continue" })
     expect(fetch).toHaveBeenCalledWith("/chat/second", expect.anything())
-    scope.stop()
   })
 
   it("derives reactive data from persistent and transient data parts", async () => {
     const onData = vi.fn()
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => createUIMessageStreamResponse({
+    stubFetch(async () => createUIMessageStreamResponse({
       stream: createUIMessageStream({
         execute({ writer }) {
           writer.write({ data: { title: "Provisional" }, id: "title", transient: true, type: "data-title" })
@@ -147,9 +153,7 @@ describe("Agent Vue clients", () => {
         },
       }),
     }))
-    vi.stubGlobal("fetch", fetch)
-    const scope = effectScope()
-    const chat = scope.run(() => useChat(useAgent("support"), { onData }))!
+    const chat = runInScope(() => useChat(useAgent("support"), { onData }))
 
     await chat.sendMessage({ text: "Check inventory" })
 
@@ -161,11 +165,10 @@ describe("Agent Vue clients", () => {
     chat.messages.value = []
     expect(chat.data.value.get("title")).toBeUndefined()
     expect(chat.data.value.get("progress-summary")).toEqual({ revision: 2, summary: "Inventory checked" })
-    scope.stop()
   })
 
   it("clears provisional data through the serialized UI transport", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => createUIMessageStreamResponse({
+    stubFetch(async () => createUIMessageStreamResponse({
       stream: createUIMessageStream({
         execute({ writer }) {
           writer.write({ data: { title: "Provisional" }, id: "title", transient: true, type: "data-title" })
@@ -173,15 +176,12 @@ describe("Agent Vue clients", () => {
         },
       }),
     }))
-    vi.stubGlobal("fetch", fetch)
-    const scope = effectScope()
-    const chat = scope.run(() => useChat(useAgent("support")))!
+    const chat = runInScope(() => useChat(useAgent("support")))
 
     await chat.sendMessage({ text: "Check inventory" })
 
     expect(chat.status.value).toBe("ready")
     expect(chat.data.value.get("title")).toBeUndefined()
-    scope.stop()
   })
 
   it("prefers an explicit transport over the API option", async () => {
@@ -194,54 +194,45 @@ describe("Agent Vue clients", () => {
       reconnectToStream: async () => null,
       sendMessages,
     }
-    const scope = effectScope()
-    const chat = scope.run(() => useChat(useAgent("support"), {
+    const chat = runInScope(() => useChat(useAgent("support"), {
       api: "/unused",
       transport,
-    }))!
+    }))
 
     await chat.sendMessage({ text: "Hello" })
 
     expect(sendMessages).toHaveBeenCalledOnce()
-    scope.stop()
   })
 
   it("reconnects resumable chats through the default route and exposes the pending state", async () => {
     vi.stubGlobal("window", {})
-    let finishReconnect!: (response: Response) => void
-    const reconnectResponse = new Promise<Response>((resolve) => {
-      finishReconnect = resolve
-    })
-    const fetch = vi.fn<typeof globalThis.fetch>(async (_input, request) => {
-      if (request?.method === "GET") return await reconnectResponse
+    const reconnect = deferred<Response>()
+    const fetch = stubFetch(async (_input, request) => {
+      if (request?.method === "GET") return await reconnect.promise
       return new Response(null, { status: 204 })
     })
-    vi.stubGlobal("fetch", fetch)
     const messages: UIMessage[] = [{ id: "user-1", parts: [{ text: "Hello", type: "text" }], role: "user" }]
-    const scope = effectScope()
-    const chat = scope.run(() => useChat(useAgent("support"), {
+    const chat = runInScope(() => useChat(useAgent("support"), {
       api: "/chat/support?source=portal",
       id: "chat-1",
       messages,
       resume: true,
-    }))!
+    }))
 
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
     expect(fetch).toHaveBeenCalledWith("/chat/support?source=portal&id=chat-1", expect.objectContaining({ method: "GET" }))
     expect(chat.status.value).toBe("submitted")
 
-    finishReconnect(new Response(null, { status: 204 }))
+    reconnect.resolve(new Response(null, { status: 204 }))
     await vi.waitFor(() => expect(chat.status.value).toBe("ready"))
-    scope.stop()
   })
 
   it("does not reconnect after immediate scope disposal", async () => {
     vi.stubGlobal("window", {})
-    const fetch = vi.fn<typeof globalThis.fetch>(async (_input, request) => {
+    const fetch = stubFetch(async (_input, request) => {
       if (request?.method === "DELETE") return new Response(null, { status: 204 })
       throw new Error("unexpected reconnect")
     })
-    vi.stubGlobal("fetch", fetch)
     const messages: UIMessage[] = [{ id: "user-1", parts: [{ text: "Hello", type: "text" }], role: "user" }]
     const scope = effectScope()
     const chat = scope.run(() => useChat(useAgent("support"), {
@@ -260,21 +251,19 @@ describe("Agent Vue clients", () => {
   it("discards a stale replay stream after a reactive chat change", async () => {
     vi.stubGlobal("window", {})
     const responses = new Map<string, (response: Response) => void>()
-    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const fetch = stubFetch(async (input, init) => {
       if (init?.method === "DELETE") return new Response(null, { status: 204 })
       return await new Promise<Response>((resolve) => {
         responses.set(String(input), resolve)
       })
     })
-    vi.stubGlobal("fetch", fetch)
     const id = ref("chat-a")
     const messages: UIMessage[] = [{ id: "user-1", parts: [{ text: "Hello", type: "text" }], role: "user" }]
-    const scope = effectScope()
-    const chat = scope.run(() => useChat(useAgent("support"), () => ({
+    const chat = runInScope(() => useChat(useAgent("support"), () => ({
       id: id.value,
       messages,
       resume: true,
-    })))!
+    })))
 
     await vi.waitFor(() => expect(responses.has("/_vitehub/agents/support/chat?id=chat-a")).toBe(true))
     id.value = "chat-b"
@@ -311,24 +300,21 @@ describe("Agent Vue clients", () => {
       credentials: "same-origin",
       method: "DELETE",
     })
-    scope.stop()
   })
 
   it("keeps the current reconnect pending when an older reconnect settles first", async () => {
     vi.stubGlobal("window", {})
     const responses = new Map<string, (response: Response) => void>()
-    const fetch = vi.fn<typeof globalThis.fetch>(async input => await new Promise<Response>((resolve) => {
+    stubFetch(async input => await new Promise<Response>((resolve) => {
       responses.set(String(input), resolve)
     }))
-    vi.stubGlobal("fetch", fetch)
     const id = ref("chat-a")
     const messages: UIMessage[] = [{ id: "user-1", parts: [{ text: "Hello", type: "text" }], role: "user" }]
-    const scope = effectScope()
-    const chat = scope.run(() => useChat(useAgent("support"), () => ({
+    const chat = runInScope(() => useChat(useAgent("support"), () => ({
       id: id.value,
       messages,
       resume: true,
-    })))!
+    })))
 
     await vi.waitFor(() => expect(responses.has("/_vitehub/agents/support/chat?id=chat-a")).toBe(true))
     id.value = "chat-b"
@@ -341,7 +327,6 @@ describe("Agent Vue clients", () => {
 
     responses.get("/_vitehub/agents/support/chat?id=chat-b")!(new Response(null, { status: 204 }))
     await vi.waitFor(() => expect(chat.status.value).toBe("ready"))
-    scope.stop()
   })
 
   it.each([
@@ -349,22 +334,18 @@ describe("Agent Vue clients", () => {
     ["empty history", true, []],
   ])("releases pending status after changing to a chat with %s", async (_case, resume, nextMessages) => {
     vi.stubGlobal("window", {})
-    let finishReconnect!: (response: Response) => void
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => await new Promise<Response>((resolve) => {
-      finishReconnect = resolve
-    }))
-    vi.stubGlobal("fetch", fetch)
+    const reconnect = deferred<Response>()
+    stubFetch(async () => await reconnect.promise)
     const id = ref("chat-a")
     const messages = ref<UIMessage[]>([
       { id: "user-1", parts: [{ text: "Hello", type: "text" }], role: "user" },
     ])
     const shouldResume = ref(true)
-    const scope = effectScope()
-    const chat = scope.run(() => useChat(useAgent("support"), () => ({
+    const chat = runInScope(() => useChat(useAgent("support"), () => ({
       id: id.value,
       messages: messages.value,
       resume: shouldResume.value,
-    })))!
+    })))
 
     await vi.waitFor(() => expect(chat.status.value).toBe("submitted"))
     id.value = "chat-b"
@@ -373,26 +354,21 @@ describe("Agent Vue clients", () => {
     await nextTick()
 
     expect(chat.status.value).toBe("ready")
-    finishReconnect(new Response(null, { status: 204 }))
+    reconnect.resolve(new Response(null, { status: 204 }))
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(chat.status.value).toBe("ready")
-    scope.stop()
   })
 
   it("releases pending status after changing to a chat that omits messages", async () => {
     vi.stubGlobal("window", {})
-    let finishReconnect!: (response: Response) => void
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => await new Promise<Response>((resolve) => {
-      finishReconnect = resolve
-    }))
-    vi.stubGlobal("fetch", fetch)
+    const reconnect = deferred<Response>()
+    stubFetch(async () => await reconnect.promise)
     const id = ref("chat-a")
     const omitMessages = ref(false)
     const messages: UIMessage[] = [
       { id: "user-1", parts: [{ text: "Hello", type: "text" }], role: "user" },
     ]
-    const scope = effectScope()
-    const chat = scope.run(() => useChat(useAgent("support"), () => {
+    const chat = runInScope(() => useChat(useAgent("support"), () => {
       const next = {
         id: id.value,
         resume: true,
@@ -403,7 +379,7 @@ describe("Agent Vue clients", () => {
         messages,
         resume: next.resume,
       }
-    }))!
+    }))
 
     await vi.waitFor(() => expect(chat.status.value).toBe("submitted"))
     omitMessages.value = true
@@ -411,21 +387,17 @@ describe("Agent Vue clients", () => {
     await nextTick()
 
     expect(chat.status.value).toBe("ready")
-    finishReconnect(new Response(null, { status: 204 }))
+    reconnect.resolve(new Response(null, { status: 204 }))
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(chat.status.value).toBe("ready")
-    scope.stop()
   })
 
   it("discards a pending replay after a fresh send to the same chat", async () => {
     vi.stubGlobal("window", {})
-    let finishReconnect!: (response: Response) => void
-    const reconnectResponse = new Promise<Response>((resolve) => {
-      finishReconnect = resolve
-    })
+    const reconnect = deferred<Response>()
     let submittedSubmissionId: string | undefined
-    const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
-      if (init?.method === "GET") return await reconnectResponse
+    const fetch = stubFetch(async (_input, init) => {
+      if (init?.method === "GET") return await reconnect.promise
       if (init?.method === "DELETE") return new Response(null, { status: 204 })
       submittedSubmissionId = new Headers(init?.headers).get("x-vitehub-submission-id") || undefined
       expect(submittedSubmissionId).toBeTruthy()
@@ -440,20 +412,18 @@ describe("Agent Vue clients", () => {
         }),
       })
     })
-    vi.stubGlobal("fetch", fetch)
-    const scope = effectScope()
-    const chat = scope.run(() => useChat(useAgent("support"), {
+    const chat = runInScope(() => useChat(useAgent("support"), {
       id: "chat-1",
       messages: [{ id: "user-1", parts: [{ text: "Old question", type: "text" }], role: "user" }],
       resume: true,
-    }))!
+    }))
 
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith(
       "/_vitehub/agents/support/chat?id=chat-1",
       expect.objectContaining({ method: "GET" }),
     ))
     await chat.sendMessage({ text: "New question" })
-    finishReconnect(createUIMessageStreamResponse({
+    reconnect.resolve(createUIMessageStreamResponse({
       headers: {
         "x-vitehub-invocation-id": "invocation-stale",
         "x-vitehub-message-id": "user-1",
@@ -480,25 +450,22 @@ describe("Agent Vue clients", () => {
       credentials: "same-origin",
       method: "DELETE",
     })
-    scope.stop()
   })
 
   it("stops the submission selected by the pending replay, not the latest submission", async () => {
     vi.stubGlobal("window", {})
     const replay = deferred<Response>()
-    const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+    const fetch = stubFetch(async (_input, init) => {
       if (init?.method === "DELETE") return new Response(null, { status: 204 })
       const response = await replay.promise
       init?.signal?.throwIfAborted()
       return response
     })
-    vi.stubGlobal("fetch", fetch)
-    const scope = effectScope()
-    const chat = scope.run(() => useChat(useAgent("support"), {
+    const chat = runInScope(() => useChat(useAgent("support"), {
       id: "chat-1",
       messages: [{ id: "user-1", parts: [{ text: "Hello", type: "text" }], role: "user" }],
       resume: true,
-    }))!
+    }))
 
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
     const stopping = chat.stop()
@@ -515,12 +482,11 @@ describe("Agent Vue clients", () => {
       credentials: "same-origin",
       method: "DELETE",
     })
-    scope.stop()
   })
 
   it("replaces a restored partial assistant message when replaying its stream", async () => {
     vi.stubGlobal("window", {})
-    const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+    const fetch = stubFetch(async (_input, init) => {
       if (init?.method === "DELETE") return new Response(null, { status: 204 })
       return createUIMessageStreamResponse({
         headers: { "x-vitehub-message-id": "user-1", "x-vitehub-submission-id": "submission-1" },
@@ -533,17 +499,15 @@ describe("Agent Vue clients", () => {
         }),
       })
     })
-    vi.stubGlobal("fetch", fetch)
     const messages: UIMessage[] = [
       { id: "user-1", parts: [{ text: "Hello", type: "text" }], role: "user" },
       { id: "assistant-1", parts: [{ text: "Partial answer", type: "text" }], role: "assistant" },
     ]
-    const scope = effectScope()
-    const chat = scope.run(() => useChat(useAgent("support"), {
+    const chat = runInScope(() => useChat(useAgent("support"), {
       id: "chat-1",
       messages,
       resume: true,
-    }))!
+    }))
 
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
     await vi.waitFor(() => expect(chat.messages.value.at(-1)).toMatchObject({
@@ -556,63 +520,55 @@ describe("Agent Vue clients", () => {
       credentials: "same-origin",
       method: "DELETE",
     })
-    scope.stop()
   })
 
   it("keeps a restored assistant message when no replay stream exists", async () => {
     vi.stubGlobal("window", {})
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status: 204 }))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch(async () => new Response(null, { status: 204 }))
     const messages: UIMessage[] = [
       { id: "user-1", parts: [{ text: "Hello", type: "text" }], role: "user" },
       { id: "assistant-1", parts: [{ text: "Complete answer", type: "text" }], role: "assistant" },
     ]
-    const scope = effectScope()
-    const chat = scope.run(() => useChat(useAgent("support"), {
+    const chat = runInScope(() => useChat(useAgent("support"), {
       id: "chat-1",
       messages,
       resume: true,
-    }))!
+    }))
 
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
     expect(chat.messages.value).toEqual(messages)
-    scope.stop()
   })
 
   it("keeps resumable reconnect and stop ownership with an explicit transport", async () => {
     vi.stubGlobal("window", {})
-    const fetch = vi.fn<typeof globalThis.fetch>()
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch()
     const reconnectToStream = vi.fn(async () => null)
     const transport: ChatTransport<UIMessage> = {
       reconnectToStream,
       sendMessages: async () => new ReadableStream({ start: controller => controller.close() }),
     }
-    const scope = effectScope()
-    const chat = scope.run(() => useChat(useAgent("support"), {
+    const chat = runInScope(() => useChat(useAgent("support"), {
       id: "chat-1",
       messages: [{ id: "user-1", parts: [{ text: "Hello", type: "text" }], role: "user" }],
       resume: true,
       transport,
-    }))!
+    }))
 
     await vi.waitFor(() => expect(reconnectToStream).toHaveBeenCalledOnce())
     await chat.stop()
 
     expect(fetch).not.toHaveBeenCalled()
-    scope.stop()
   })
 
   it("cancels a resumable server run only through the public stop helper", async () => {
     vi.stubGlobal("window", {})
     let submissionId: string | undefined
-    const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+    const fetch = stubFetch(async (_input, init) => {
       if (init?.method !== "POST") return new Response(null, { status: 204 })
       submissionId = new Headers(init.headers).get("x-vitehub-submission-id") || undefined
       expect(submissionId).toBeTruthy()
       return createUIMessageStreamResponse({ stream: createUIMessageStream({ execute() {} }) })
     })
-    vi.stubGlobal("fetch", fetch)
     const scope = effectScope()
     const chat = scope.run(() => useChat(useAgent("support"), {
       api: "/chat/support",
@@ -639,7 +595,7 @@ describe("Agent Vue clients", () => {
   ])("cancels a resumable %s with its submission identity", async (_name, trigger, messageId) => {
     vi.stubGlobal("window", {})
     let submissionId: string | undefined
-    const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+    const fetch = stubFetch(async (_input, init) => {
       if (init?.method === "DELETE") return new Response(null, { status: 204 })
       const body: unknown = JSON.parse(String(init?.body))
       expect(body).toMatchObject({ messageId, trigger })
@@ -648,8 +604,6 @@ describe("Agent Vue clients", () => {
       expect(submissionId).toBeTruthy()
       return createUIMessageStreamResponse({ stream: createUIMessageStream({ execute() {} }) })
     })
-    vi.stubGlobal("fetch", fetch)
-    const scope = effectScope()
     const messages = [{
       id: "assistant-1",
       parts: trigger === "submit-message"
@@ -666,7 +620,7 @@ describe("Agent Vue clients", () => {
     if (trigger === "submit-message") {
       options.sendAutomaticallyWhen = vi.fn().mockReturnValueOnce(true).mockReturnValue(false)
     }
-    const chat = scope.run(() => useChat(useAgent("support"), options))!
+    const chat = runInScope(() => useChat(useAgent("support"), options))
 
     const request = trigger === "regenerate-message" ? chat.regenerate({ messageId }) : undefined
     if (trigger === "submit-message") await chat.addToolOutput({ output: "sunny", tool: "weather", toolCallId: "tool-1" })
@@ -679,36 +633,29 @@ describe("Agent Vue clients", () => {
       credentials: "same-origin",
       method: "DELETE",
     })
-    scope.stop()
   })
 
   it("uses an explicit API instead of the conventional generated route", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => createUIMessageStreamResponse({
+    const fetch = stubFetch(async () => createUIMessageStreamResponse({
       stream: createUIMessageStream({ execute() {} }),
     }))
-    vi.stubGlobal("fetch", fetch)
-    const scope = effectScope()
-    const chat = scope.run(() => useChat(useAgent("team/review"), { api: "/chat/team-review" }))!
+    const chat = runInScope(() => useChat(useAgent("team/review"), { api: "/chat/team-review" }))
 
     await chat.sendMessage({ text: "Hello" })
 
     expect(fetch).toHaveBeenCalledWith("/chat/team-review", expect.anything())
-    scope.stop()
   })
 
   it("prefixes the generated chat route with the application base URL", async () => {
     vi.stubGlobal("__VITEHUB_APP_BASE_URL__", "/portal/")
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => createUIMessageStreamResponse({
+    const fetch = stubFetch(async () => createUIMessageStreamResponse({
       stream: createUIMessageStream({ execute() {} }),
     }))
-    vi.stubGlobal("fetch", fetch)
-    const scope = effectScope()
-    const chat = scope.run(() => useChat(useAgent("support")))!
+    const chat = runInScope(() => useChat(useAgent("support")))
 
     await chat.sendMessage({ text: "Hello" })
 
     expect(fetch).toHaveBeenCalledWith("/portal/_vitehub/agents/support/chat", expect.anything())
-    scope.stop()
   })
 
   it.each([false, true])("stops an active stream when its Vue scope is disposed (resume: %s)", async (resume) => {

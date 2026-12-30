@@ -92,9 +92,4 @@ Inspection metadata reports `runtime: 'auto'` when the runtime depends on the Dr
 | `skillPath` | `string` | `".agents/skills/agent-browser/SKILL.md"` | Workspace path for the Skill. |
 | `sourceKey` | `string` | `"skill.browser"` | Workspace Source key for the Skill file. |
 
-## Related pages
-
-- [Browser primitive](/docs/browser)
-- [Agent Drivers](/docs/agents/agent-drivers)
-- [skills()](/docs/agents/capabilities/skills)
-- [Official Capabilities](/docs/agents/capabilities/official)
+See the [Browser primitive](/docs/browser), [Agent Drivers](/docs/agents/agent-drivers), [skills()](/docs/agents/capabilities/skills), and [Official Capabilities](/docs/agents/capabilities/official).

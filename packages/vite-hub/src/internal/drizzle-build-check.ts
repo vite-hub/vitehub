@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { findPackageJSON } from "node:module"
-import { isAbsolute } from "node:path"
+import { basename, isAbsolute } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { isPlainObject } from "@vite-hub/internal/object"
@@ -16,6 +16,7 @@ export function drizzleBuildCheckPlugin(): Plugin {
     enforce: "pre",
     resolveId: {
       order: "pre",
+      filter: { id: /^drizzle-orm\/(?:libsql|d1)\/codecs$/ },
       handler(source, importer) {
         if (source !== "drizzle-orm/libsql/codecs" && source !== "drizzle-orm/d1/codecs") return
         const path = importer?.split("?", 1)[0]
@@ -24,7 +25,7 @@ export function drizzleBuildCheckPlugin(): Plugin {
         let manifest: string | undefined
         try {
           const owner = findPackageJSON(from)
-          if (!owner) return
+          if (!owner || basename(owner) !== "package.json") return
           const ownerPackage: unknown = JSON.parse(readFileSync(owner, "utf8"))
           if (!isPlainObject(ownerPackage)) return
           if (ownerPackage.name !== "@vite-hub/agent" && ownerPackage.name !== "@vite-hub/database") return

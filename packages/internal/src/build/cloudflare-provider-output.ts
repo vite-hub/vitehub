@@ -1,7 +1,7 @@
 import { mergeProviderOutputConfig } from "./provider-output-config.ts"
 import { collapseWranglerConfigFile, wranglerEntrySpecs } from "./wrangler-bindings.ts"
 import type { CloudflareProviderOutputValue, ProviderOutputCatalog } from "./provider-output-catalog.ts"
-import { internalErrorDiagnostics } from "../error-diagnostics.ts"
+import { buildDiagnostics } from "../build-diagnostics.ts"
 import { cloneRecord } from "../object.ts"
 
 function isDeepStrictEqual(left: unknown, right: unknown): boolean {
@@ -47,11 +47,11 @@ function compatibleEntries<T extends Record<string, unknown>>(existing: unknown,
       return true
     }
     if (conflictKeys.some((key) => !isDeepStrictEqual(match[key], entry[key]))) {
-      throw internalErrorDiagnostics.INTERNAL_B0001({ message: `[vitehub] Cloudflare ${identityKey} ${JSON.stringify(identity)} from ${owner} is already assigned to an incompatible resource.` })
+      throw buildDiagnostics.INTERNAL_B0001({ message: `[vitehub] Cloudflare ${identityKey} ${JSON.stringify(identity)} from ${owner} is already assigned to an incompatible resource.` })
     }
     const differentKey = setKeys.find(key => entry[key] !== undefined && !isDeepStrictEqual(match[key], entry[key]))
     if (differentKey) {
-      throw internalErrorDiagnostics.INTERNAL_B0001({ message: `[vitehub] The Cloudflare ${identityKey} ${JSON.stringify(identity)} in the app's Wrangler config has ${differentKey} ${JSON.stringify(match[differentKey]) ?? "unset"}, but ${owner} sets ${JSON.stringify(entry[differentKey])}. Remove the entry from the Wrangler config, because ViteHub writes it, or give it the same value.` })
+      throw buildDiagnostics.INTERNAL_B0001({ message: `[vitehub] The Cloudflare ${identityKey} ${JSON.stringify(identity)} in the app's Wrangler config has ${differentKey} ${JSON.stringify(match[differentKey]) ?? "unset"}, but ${owner} sets ${JSON.stringify(entry[differentKey])}. Remove the entry from the Wrangler config, because ViteHub writes it, or give it the same value.` })
     }
     return false
   })

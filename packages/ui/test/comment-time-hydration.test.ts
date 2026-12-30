@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 
 import type { CommentMessage } from "@vite-hub/comments/client";
-import { afterEach, expect, it, vi } from "vitest";
-import { type App, createSSRApp, h, nextTick } from "vue";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { createSSRApp, h, nextTick } from "vue";
 import { renderToString } from "@vue/server-renderer";
 import { CommentReply } from "../src/index.ts";
+import { fakeTimers, useBodyCleanup } from "./support/dom.ts";
 
 const message: CommentMessage = {
   attachments: [],
@@ -16,19 +17,11 @@ const message: CommentMessage = {
   threadId: "thread-1",
 };
 const timeZone = process.env.TZ;
-const mounted: App[] = [];
-
-afterEach(() => {
-  for (const app of mounted.splice(0)) app.unmount();
-  vi.useRealTimers();
-  vi.restoreAllMocks();
-  process.env.TZ = timeZone;
-  document.body.innerHTML = "";
-});
 
 async function hydrate(server: { now: number, timeZone: string }, client: { now: number, timeZone: string }) {
+  useBodyCleanup();
   const app = () => createSSRApp({ render: () => h(CommentReply, { compact: true, message }) });
-  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  fakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   vi.setSystemTime(server.now);
   process.env.TZ = server.timeZone;
   const html = await renderToString(app());
@@ -43,7 +36,11 @@ async function hydrate(server: { now: number, timeZone: string }, client: { now:
   document.body.append(container);
   const browser = app();
   browser.mount(container);
-  mounted.push(browser);
+  onTestFinished(() => {
+    browser.unmount();
+    vi.restoreAllMocks();
+    process.env.TZ = timeZone;
+  });
   await nextTick();
   const time = container.querySelector("time");
   if (!time) throw new Error("CommentReply rendered no <time>.");

@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { redactInspectionText } from "@vite-hub/internal/inspect"
 
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
@@ -7,15 +8,20 @@ export const cacheDefaultListLimit = 50
 export const cacheMaximumListLimit = 100
 /** Largest number of entries that one `cache.delete` with a prefix removes. Run it again to remove more. */
 export const cacheMaximumDeleteCount = 1_000
+const storageConcurrency = 16
 const maximumValueBytes = 256 * 1_024
 const maximumKeyLength = 2_048
+const textEncoder = new TextEncoder()
+const textDecoder = new TextDecoder()
 
 /** The part of Nitro's `useStorage("cache")` that the `cache.*` operations read and change. */
 export interface CacheStorage {
   getItem(key: string): Promise<unknown>
+  getItems?(keys: string[]): Promise<readonly { key: string, value: unknown }[]>
   getKeys(base?: string): Promise<string[]>
   hasItem(key: string): Promise<boolean>
   removeItem(key: string): Promise<void>
+  removeItems?(keys: readonly string[]): Promise<void>
 }
 
 /** One entry of Nitro's `cache` mount, as `defineCachedFunction()` and `defineCachedHandler()` write it. */
@@ -124,7 +130,7 @@ function describeEntry(key: string, stored: unknown): CacheEntrySummary {
     expired: typeof entry?.expires === "number" && entry.expires < Date.now(),
     key,
     ...(mtime ? { mtime } : {}),
-    size: new TextEncoder().encode(typeof stored === "string" ? stored : jsonText(stored)).byteLength,
+    size: textEncoder.encode(typeof stored === "string" ? stored : jsonText(stored)).byteLength,
   }
 }
 
@@ -144,7 +150,19 @@ export async function listCacheEntries(storage: CacheStorage, input: { cursor?: 
   const cursor = input.cursor ? requireKey(input.cursor, "cursor") : undefined
   const keys = (await matchingKeys(storage, prefix)).filter(key => cursor === undefined || key > cursor)
   const page = keys.slice(0, limit)
-  const entries = await Promise.all(page.map(async key => describeEntry(key, await readCache("read an entry", () => storage.getItem(key)))))
+  let entries: CacheEntrySummary[]
+  if (page.length === 0) {
+    entries = []
+  }
+  else if (storage.getItems) {
+    const items = await readCache("read an entry", () => storage.getItems!(page))
+    const values = new Map<string, unknown>()
+    for (const item of items) values.set(normalizeCacheKey(item.key), item.value)
+    entries = page.map(key => describeEntry(key, values.has(key) ? values.get(key) : null))
+  }
+  else {
+    entries = await mapWithLimit(page, storageConcurrency, async key => describeEntry(key, await readCache("read an entry", () => storage.getItem(key))))
+  }
   return {
     ...(keys.length > limit ? { cursor: page.at(-1)! } : {}),
     entries,
@@ -161,14 +179,14 @@ export async function getCacheEntry(storage: CacheStorage, input: { key: string 
   if (stored === null || stored === undefined) return { found: false, key }
   const entry = record(stored)
   const value = jsonText(entry && "value" in entry ? entry.value : stored)
-  const bytes = new TextEncoder().encode(value)
+  const bytes = textEncoder.encode(value)
   const truncated = bytes.byteLength > maximumValueBytes
   return {
     entry: describeEntry(key, stored),
     found: true,
     key,
     ...(truncated ? { truncated: true as const } : {}),
-    value: truncated ? new TextDecoder().decode(bytes.subarray(0, maximumValueBytes)) : value,
+    value: truncated ? textDecoder.decode(bytes.subarray(0, maximumValueBytes)) : value,
   }
 }
 
@@ -190,6 +208,13 @@ export async function deleteCacheEntries(storage: CacheStorage, input: { key?: s
   if (!prefix) throw invalidInput("Name a prefix. There is no operation that clears the whole cache.")
   const keys = await matchingKeys(storage, prefix)
   const removed = keys.slice(0, cacheMaximumDeleteCount)
-  for (const key of removed) await readCache("remove an entry", () => storage.removeItem(key))
+  if (removed.length > 0) {
+    if (storage.removeItems) {
+      await readCache("remove an entry", () => storage.removeItems!(removed))
+    }
+    else {
+      await mapWithLimit(removed, storageConcurrency, key => readCache("remove an entry", () => storage.removeItem(key)))
+    }
+  }
   return { deleted: removed.length, ...(keys.length > removed.length ? { more: true as const } : {}), prefix }
 }

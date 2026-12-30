@@ -1,33 +1,11 @@
-import { relative } from "node:path"
-
 import { describe, expect, it, vi } from "vitest"
-import { runProjectFixture, runRuleFixture } from "vite-doctor/testkit"
-import type { DoctorRule } from "vite-doctor/extension"
 
-import vitehubDoctorExtension from "../src/doctor.ts"
 import { includeGeneratedTypes, noOwnedTableWrites, preferBuiltInCommands, preferBuiltIns } from "../src/doctor/rules/built-ins.ts"
-import { doctorTestTimeout, projectCodes } from "./doctor-helpers.ts"
+import { codes, doctorTestTimeout, lines, projectCodes, reportProject, reportRule as report, viteHubManifest as manifest } from "./support/doctor-fixtures.ts"
 
 vi.setConfig({ testTimeout: doctorTestTimeout })
 
-const lines = (...source: string[]) => `${source.join("\n")}\n`
-const manifest = (fields: { dependencies?: Record<string, string>, scripts?: Record<string, string> } = {}) =>
-  JSON.stringify({ type: "module", ...fields, dependencies: { "vite": "^8.0.0", "vite-hub": "*", ...fields.dependencies } }, null, 2)
 const app = manifest()
-
-async function report(rule: DoctorRule, files: Record<string, string>, framework: "nuxt" | "vite" = "vite") {
-  const result = await runRuleFixture({ rule, framework, files })
-  return result.diagnostics.map(diagnostic => ({
-    code: diagnostic.code,
-    file: relative(result.root, diagnostic.file),
-    line: diagnostic.range?.line,
-    fix: diagnostic.suggestion,
-  }))
-}
-
-async function codes(rule: DoctorRule, files: Record<string, string>) {
-  return (await report(rule, files)).map(diagnostic => diagnostic.code)
-}
 
 describe("vitehub/include-generated-types", () => {
   it("reports a files override that drops the inherited declaration", async () => {
@@ -202,10 +180,7 @@ describe("vitehub/prefer-built-ins", () => {
 
   describe("evlog/better-auth", () => {
     const authDefinition = "import { defineAuth } from \"vite-hub/auth\"\nexport default defineAuth({})\n"
-    const project = async (files: Record<string, string>, framework: "vite" | "nuxt" = "vite") => {
-      const result = await runProjectFixture({ framework, files, dependencies: { "vite-hub": "*" }, extensions: [vitehubDoctorExtension], run: { rules: preferBuiltIns.meta.id } })
-      return result.diagnostics.filter(diagnostic => diagnostic.code.startsWith("VHUB"))
-    }
+    const project = (files: Record<string, string>, framework: "vite" | "nuxt" = "vite") => reportProject(preferBuiltIns, files, framework)
     const identify = lines("import { identifyUser } from \"evlog/better-auth\"", "export const identify = identifyUser")
 
     it("reports a value import when ViteHub Auth is enabled", async () => {

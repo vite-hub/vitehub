@@ -1,8 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { runAgentInline } from "../src/internal/agent-run.ts"
 import { defineAgent } from "../src/index.ts"
@@ -10,20 +8,15 @@ import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
 import type { AgentInvocationStore } from "../src/server.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const leaseMs = 300
 const never = new Promise<never>(() => {})
-const directories: string[] = []
-
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(directory => rm(directory, { force: true, recursive: true })))
-})
 
 const stores: Array<[string, () => Promise<AgentInvocationStore>]> = [
   ["memory store", async () => createMemoryAgentInvocationStore()],
   ["SQLite store", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-interrupted-turn-"))
-    directories.push(directory)
+    const directory = await tempDir("vitehub-interrupted-turn-")
     return createLibsqlAgentInvocationStore({ maxAge: false, maxRecords: false, url: `file:${join(directory, "journal.sqlite")}` })
   }],
 ]

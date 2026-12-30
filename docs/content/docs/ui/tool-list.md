@@ -13,17 +13,20 @@ icon: i-lucide-wrench
 
 ## Installation
 
-Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the component. In Vue with Vite, import it from `vite-hub/ui`:
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
 
-```ts
-import { ToolList } from "vite-hub/ui";
-```
+::ui-registry{name="tool-list"}
+::
 
-## Usage
+### Vue package
+
+Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the component. In Vue with Vite, import it (and `AgentToolInspection`) from `vite-hub/ui`:
 
 ```ts
 import { ToolList, type AgentToolInspection } from "vite-hub/ui";
 ```
+
+## Usage
 
 ```vue
 <template>
@@ -31,11 +34,7 @@ import { ToolList, type AgentToolInspection } from "vite-hub/ui";
 </template>
 ```
 
-## Features
-
-- Shows the name, label, icon, and call count of each tool.
-- A tool with a description or schemas expands to show them, with a table of input fields.
-- MCP tools show their server and original tool name.
+A tool with a description or schemas expands to show them (with a table of input fields), and MCP tools show their server and original tool name.
 
 ## Contracts Without Usage
 
@@ -81,12 +80,6 @@ Renders tool contracts with optional call counts.
 | -------- | -------------- | ------------------------------------------------- |
 | `select` | `{ tool }`     | The call count of a used tool was selected. |
 
-#### Slots
-
-| Slot | Props | Description |
-| ---- | ----- | ----------- |
-| `icon` | `name: string` | Renders a tool's configured icon with your icon component. |
-
 #### Types
 
 ```ts
@@ -111,5 +104,4 @@ interface AgentToolInspection {
 
 ## Related
 
-- [Console](/docs/console) groups the tools of a run by Capability.
-- [Code block](/docs/ui/code-block) shows the input and output of a tool call.
+See [Console](/docs/console) (grouping tools of a run by Capability) and [Code block](/docs/ui/code-block).

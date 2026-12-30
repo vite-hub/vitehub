@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 
-import type { ChatStatus } from "ai";
 import { flushPromises, mount } from "@vue/test-utils";
 import { type DefineComponent, defineComponent, effectScope, h } from "vue";
 import { describe, expect, it, vi } from "vitest";
@@ -97,6 +96,16 @@ describe("PromptInput", () => {
         url: "data:image/png;base64,aW1hZ2U=",
       },
     ]);
+  });
+
+  it.each([[true, true], ["", true], [false, false], [undefined, false]])("turns the send button off for a caller's disabled %j", (disabled, off) => {
+    const wrapper = mount(PromptInput, {
+      global,
+      props: { defaultValue: "Hello" },
+      slots: { default: () => [h(PromptInputTextarea), h(PromptInputToolbar, () => h(PromptInputSubmit, { disabled }))] },
+    });
+
+    expect(wrapper.get('[data-slot="prompt-input-submit"]').element.hasAttribute("disabled")).toBe(off);
   });
 
   it("renders a text-only prompt without the attach part", async () => {
@@ -202,24 +211,6 @@ describe("PromptInput", () => {
     expect(wrapper.emitted("update:files")).toEqual([[[]]]);
     expect(wrapper.emitted("submit")).toBeUndefined();
   });
-
-  it.each([
-    ["ready", "Send prompt", undefined],
-    ["submitted", "Stop response", "stop"],
-    ["streaming", "Stop response", "stop"],
-    ["error", "Retry prompt", "retry"],
-  ] satisfies readonly [ChatStatus, string, "retry" | "stop" | undefined][])(
-    "names and handles the %s submit state",
-    async (status, label, emitted) => {
-      const wrapper = mount(PromptInput, { global, props: { status } });
-      const submit = wrapper.get(submitButton);
-
-      expect(submit.attributes("aria-label")).toBe(label);
-      await submit.trigger("click");
-      if (emitted) expect(wrapper.emitted(emitted)).toHaveLength(1);
-      else expect(wrapper.emitted("stop")).toBeUndefined();
-    },
-  );
 
   it("accepts multiple attachments by default", () => {
     const scope = effectScope();

@@ -1,38 +1,53 @@
 import * as v from "valibot"
 
 import { invariantError } from "@vite-hub/internal/invariant"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { journalDiagnostics } from "./journal-diagnostics.ts"
 
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { agentUsageCostParts, agentUsageFractionDigits, agentUsageMetrics, agentUsageStatement, usageIdBindings } from "./invocations/usage-sql.ts"
+import {
+  addUsageDecimal,
+  configuredModelOf,
+  finishUsage,
+  invocationUsage,
+  summaryUsageFields,
+  usageDecimal,
+  usageDecimalString,
+  usageNode,
+  usageProjection,
+  usageString,
+  withRecordedCost,
+  type AgentInvocationUsage,
+  type AgentUsageCost,
+  type AgentUsageDecimal,
+  type AgentUsageObservation,
+  type AgentUsageSource,
+} from "./usage-summary.ts"
 
-export interface AgentUsageCost {
-  display: string
-  estimated: boolean
-  source: string
-  usd: string
+export {
+  addUsageDecimal,
+  finishUsage,
+  invocationUsage,
+  summaryUsageFields,
+  usageDecimal,
+  usageDecimalString,
+  usageNode,
+  usageString,
+  withRecordedCost,
+  type AgentInvocationUsage,
+  type AgentUsageCost,
+  type AgentUsageDecimal,
+  type AgentUsageObservation,
+  type AgentUsageSource,
 }
 
-export interface AgentInvocationUsage {
-  cacheWriteTokens?: number
-  cachedInputTokens?: number
-  calls?: AgentInvocationUsage[]
-  cost?: AgentUsageCost
-  inputTokens?: number
-  model?: string
-  outputTokens?: number
-  reasoningTokens?: number
-  totalTokens?: number
-}
-
-export interface AgentUsageTotal {
+interface AgentUsageTotalFields {
   cacheWriteTokensAvailable: boolean
   cacheWriteTokens: number
   cachedInputTokensAvailable: boolean
   cachedInputTokens: number
   costAvailable: boolean
   costEstimated: boolean
-  cost: AgentUsageDecimal
   inputTokensAvailable: boolean
   inputTokens: number
   invocations: number
@@ -45,31 +60,14 @@ export interface AgentUsageTotal {
   totalTokens: number
 }
 
-export interface AgentUsageDecimal {
-  scale: number
-  units: bigint
+export interface AgentUsageTotal extends AgentUsageTotalFields {
+  cost: AgentUsageDecimal
 }
 
-export interface AgentUsageTotals {
-  cacheWriteTokensAvailable: boolean
-  cacheWriteTokens: number
-  cachedInputTokensAvailable: boolean
-  cachedInputTokens: number
-  costAvailable: boolean
-  costEstimated: boolean
+export interface AgentUsageTotals extends AgentUsageTotalFields {
   costUsd: string
   averageCostUsd?: string
-  inputTokensAvailable: boolean
-  inputTokens: number
   invocationsAvailable: boolean
-  invocations: number
-  pricedInvocations: number
-  outputTokensAvailable: boolean
-  outputTokens: number
-  reasoningTokensAvailable: boolean
-  reasoningTokens: number
-  totalTokensAvailable: boolean
-  totalTokens: number
 }
 
 export type AgentUsageWindowName = "24h" | "7d" | "14d" | "30d" | "90d"
@@ -77,6 +75,7 @@ export type AgentUsageWindowName = "24h" | "7d" | "14d" | "30d" | "90d"
 export type AgentUsageStatus = "completed" | "failed" | "cancelled"
 
 export interface AgentUsageQuery {
+  /** An empty string selects unnamed sessions. Omit to include every Agent. */
   agentName?: string
   cursor?: string
   now?: Date | number | string
@@ -130,7 +129,7 @@ export interface AgentUsageSummary {
   sessions: AgentUsageSession[]
   sessionCount: number
   costSupported: boolean
-  agents: Array<AgentUsageTotals & { agent: string }>
+  agents: Array<AgentUsageTotals & { agent: string, errors?: number, models?: string[] }>
   runs: AgentUsageRun[]
   cursor?: string
   expensive: AgentUsageRun[]
@@ -143,28 +142,6 @@ export interface AgentUsageSummary {
   resolution: AgentUsageWindow["bucket"]
   to: string
   totals: AgentUsageTotals
-}
-
-/** An observation as the usage projection reads it. */
-export interface AgentUsageObservation {
-  name?: string
-  attributes?: Readonly<Record<string, unknown>>
-}
-
-/**
- * A journal row that the usage projection reads: an Invocation summary and its usage observations.
- * An `AgentInvocationRecord` is a source. A source without `observations` is a row whose record could not be read.
- */
-export interface AgentUsageSource {
-  id: string
-  agentName?: string
-  title?: string
-  status: string
-  createdAt: string
-  completedAt?: string
-  updatedAt: string
-  annotations?: Readonly<Record<string, unknown>>
-  observations?: readonly AgentUsageObservation[]
 }
 
 /** The usage of one Invocation, projected from its source. `summarizeAgentUsage()` adds these rows up. */
@@ -291,145 +268,14 @@ function compareSessions(left: { at: string, id: string }, right: { at: string, 
   return Date.parse(right.at) - Date.parse(left.at) || compareText(right.id, left.id)
 }
 
-const finiteNumberSchema = v.pipe(v.number(), v.check((value: number) => Number.isFinite(value)), v.minValue(0))
-const stringSchema = v.string()
-
 function object(value: unknown): Record<string, unknown> | undefined {
   return value instanceof Object && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : undefined
 }
 
-function finiteNumber(value: unknown): number | undefined {
-  const result = v.safeParse(finiteNumberSchema, value)
-  return result.success ? result.output : undefined
-}
-
-function detailNumber(details: unknown, ...keys: string[]): number | undefined {
-  const value = object(details)
-  if (!value) return
-  for (const key of keys) {
-    const resolved = finiteNumber(value[key])
-    if (resolved !== undefined) return resolved
-  }
-}
-
-export function usageDecimal(value: string | undefined): AgentUsageDecimal | undefined {
-  if (!value || !/^\d+(?:\.\d+)?$/.test(value)) return
-  const [whole, fraction = ""] = value.split(".")
-  return { scale: fraction.length, units: BigInt(`${whole}${fraction}`) }
-}
-
-export function usageString(value: unknown): string | undefined {
-  const result = v.safeParse(stringSchema, value)
-  return result.success ? result.output : undefined
-}
-
-export function addUsageDecimal(left: AgentUsageDecimal, right: AgentUsageDecimal): AgentUsageDecimal {
-  const scale = Math.max(left.scale, right.scale)
-  return {
-    scale,
-    units: left.units * 10n ** BigInt(scale - left.scale) + right.units * 10n ** BigInt(scale - right.scale),
-  }
-}
-
-export function usageDecimalString(value: AgentUsageDecimal): string {
-  if (value.scale === 0) return value.units.toString()
-  const scale = 10n ** BigInt(value.scale)
-  const whole = value.units / scale
-  const fraction = (value.units % scale).toString().padStart(value.scale, "0").replace(/0+$/, "")
-  return fraction ? `${whole}.${fraction}` : whole.toString()
-}
-
-function compareUsageCost(left?: AgentUsageCost, right?: AgentUsageCost): number {
-  const a = usageDecimal(left?.usd) ?? { scale: 0, units: 0n }
-  const b = usageDecimal(right?.usd) ?? { scale: 0, units: 0n }
+function costsMore(a: AgentUsageDecimal, b: AgentUsageDecimal): boolean {
+  if (a.scale === b.scale) return a.units > b.units
   const scale = Math.max(a.scale, b.scale)
-  const difference = a.units * 10n ** BigInt(scale - a.scale) - b.units * 10n ** BigInt(scale - b.scale)
-  return difference > 0n ? 1 : difference < 0n ? -1 : 0
-}
-
-function allPresent<T>(values: Array<T | undefined>): values is T[] {
-  return values.every(value => value !== undefined)
-}
-
-function sumNumber(values: Array<number | undefined>): number | undefined {
-  if (!values.length || !allPresent(values)) return
-  return values.reduce((total, value) => total + value, 0)
-}
-
-function sumCost(values: Array<AgentUsageCost | undefined>): AgentUsageCost | undefined {
-  const decimals = values.map(value => usageDecimal(value?.usd))
-  if (!decimals.length || !allPresent(decimals)) return
-  const total = decimals.reduce(addUsageDecimal, { scale: 0, units: 0n })
-  const estimated = values.some(value => value?.estimated === true)
-  const sources = [...new Set(values.flatMap(value => (value?.source ? [value.source] : [])))]
-  const usd = usageDecimalString(total)
-  return {
-    display: `${estimated ? "~" : ""}$${usd}`,
-    estimated,
-    source: sources.length === 1 && sources[0] ? sources[0] : "mixed",
-    usd,
-  }
-}
-
-/** Projects a `usage.record` value: token counts, cost and per-call rows. */
-export function usageNode(value: unknown, includeCalls = true, inheritedModel?: string): AgentInvocationUsage | undefined {
-  const record = object(value)
-  if (!record) return
-  const usage = object(record.usage)
-  const inputDetails = object(usage?.inputTokenDetails)
-  const outputDetails = object(usage?.outputTokenDetails)
-  const usageDetails = object(usage?.details)
-  const cost = object(record.cost)
-  const costUsd = usageString(cost?.usd)
-  const costValue = usageDecimal(costUsd)
-  const projectedCost: AgentUsageCost | undefined = costValue === undefined || costUsd === undefined
-    ? undefined
-    : {
-        display: usageString(cost?.display) ?? `$${costUsd}`,
-        estimated: cost?.estimated === true,
-        source: usageString(cost?.source) ?? "provider",
-        usd: costUsd,
-      }
-  const model = usageString(record.model)?.trim() || inheritedModel
-  const rawCalls = includeCalls && Array.isArray(record.calls) ? record.calls : []
-  const directCalls = rawCalls.map(call => usageNode(call, true, model))
-  const calls = directCalls.flatMap(projected => projected?.calls?.length ? projected.calls : [projected ?? {}])
-  const inputTokens = finiteNumber(usage?.inputTokens)
-  const outputTokens = finiteNumber(usage?.outputTokens)
-  const totalTokens = finiteNumber(usage?.totalTokens)
-  const reasoningTokens = detailNumber(outputDetails, "reasoningTokens", "reasoningOutputTokens", "reasoning")
-    ?? detailNumber(usageDetails, "reasoningOutputTokens")
-  const cachedInputTokens = detailNumber(inputDetails, "cacheReadTokens", "cacheRead", "cachedTokens")
-    ?? detailNumber(usageDetails, "cachedInputTokens")
-  const cacheWriteTokens = detailNumber(inputDetails, "cacheWriteTokens", "cacheWrite")
-  const projected: AgentInvocationUsage = {
-    ...(model ? { model } : {}),
-    ...(inputTokens !== undefined ? { inputTokens } : {}),
-    ...(outputTokens !== undefined ? { outputTokens } : {}),
-    ...(totalTokens !== undefined
-      ? { totalTokens }
-      : inputTokens !== undefined && outputTokens !== undefined
-        ? { totalTokens: inputTokens + outputTokens }
-        : {}),
-    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
-    ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
-    ...(projectedCost ? { cost: projectedCost } : {}),
-    ...(calls.length ? { calls } : {}),
-  }
-  if (reasoningTokens !== undefined) projected.reasoningTokens = reasoningTokens
-  if (rawCalls.length && allPresent(directCalls)) {
-    const assign = <Key extends keyof AgentInvocationUsage>(key: Key, value: AgentInvocationUsage[Key]) => {
-      if (projected[key] === undefined && value !== undefined) projected[key] = value
-    }
-    assign("inputTokens", sumNumber(directCalls.map(call => call.inputTokens)))
-    assign("outputTokens", sumNumber(directCalls.map(call => call.outputTokens)))
-    assign("totalTokens", sumNumber(directCalls.map(call => call.totalTokens)))
-    assign("cachedInputTokens", sumNumber(directCalls.map(call => call.cachedInputTokens)))
-    assign("cacheWriteTokens", sumNumber(directCalls.map(call => call.cacheWriteTokens)))
-    assign("reasoningTokens", sumNumber(directCalls.map(call => call.reasoningTokens)))
-    assign("cost", sumCost(directCalls.map(call => call.cost)))
-  }
-  return Object.keys(projected).length ? projected : undefined
+  return a.units * 10n ** BigInt(scale - a.scale) > b.units * 10n ** BigInt(scale - b.scale)
 }
 
 /** Combines auxiliary calls per Invocation and model before run averages. */
@@ -458,63 +304,6 @@ export function modelUsage(usage: AgentInvocationUsage): Map<string, AgentInvoca
   ]))
 }
 
-/**
- * Projects the usage record of a finish observation. A long result text also marks the observation truncated, but
- * the Agent keeps the scalar totals of `usage.record` when it bounds the observation. A truncated observation keeps
- * those totals and drops per-call rows, because a bounded call list can be incomplete.
- */
-export function finishUsage(value: unknown, truncated: boolean, configuredModel?: string): AgentInvocationUsage | undefined {
-  const projected = usageNode(value, !truncated, configuredModel)
-  if (!truncated || !projected) return projected
-  const { calls: _calls, ...scalar } = projected
-  return scalar
-}
-
-/**
- * Adds the cost of the `agent.usage.recorded` observations to a finish usage without one. An imported session can
- * price its usage after the run. Every usage observation must carry a cost, or the cost stays unknown.
- */
-export function withRecordedCost(
-  usage: AgentInvocationUsage | undefined,
-  observations: readonly AgentUsageObservation[],
-): AgentInvocationUsage | undefined {
-  if (!usage || usage.cost) return usage
-  const costs = observations
-    .filter(observation => observation.name === "agent.usage.recorded")
-    .map(({ attributes }) => {
-      const usd = usageString(attributes?.["usage.costUsd"])
-      if (!usd || attributes?.["usage.hasCost"] === false || usageDecimal(usd) === undefined) return undefined
-      const source = usageString(attributes?.["usage.costSource"])
-      return { display: "", estimated: attributes?.["usage.costEstimated"] === true, source: source ?? "provider", usd }
-    })
-  const cost = sumCost(costs)
-  return cost ? { ...usage, cost } : usage
-}
-
-function configuredModelOf(source: Pick<AgentUsageSource, "annotations">): string | undefined {
-  return usageString(object(source.annotations)?.[modelAnnotation])?.trim()
-}
-
-function usageProjection(source: AgentUsageSource): { incomplete: boolean, usage?: AgentInvocationUsage } {
-  const observations = source.observations ?? []
-  for (let index = observations.length - 1; index >= 0; index--) {
-    const observation = observations[index]
-    if (!observation) continue
-    const partial = (observation.name === "agent.invocation.cancelled" || observation.name === "agent.invocation.error")
-      && observation.attributes?.["usage.partial"] === true
-    if (!partial && observation.name !== "agent.invocation.finish") continue
-    const incomplete = partial || observation.attributes?.["vitehub.observation.truncated"] === true
-    const usage = finishUsage(observation.attributes?.["usage.record"], incomplete, configuredModelOf(source))
-    return { incomplete, usage: partial ? usage : withRecordedCost(usage, observations) }
-  }
-  return { incomplete: false }
-}
-
-/** The usage of one Invocation record, from its last terminal usage observation. */
-export function invocationUsage(source: AgentUsageSource): AgentInvocationUsage | undefined {
-  return usageProjection(source).usage
-}
-
 function usageTime(record: Pick<AgentUsageSource, "completedAt" | "createdAt" | "updatedAt">): string {
   return record.completedAt || record.updatedAt || record.createdAt
 }
@@ -522,7 +311,12 @@ function usageTime(record: Pick<AgentUsageSource, "completedAt" | "createdAt" | 
 /** Projects one journal row into the usage row that `summarizeAgentUsage()` adds up. */
 export function agentUsageRow(source: AgentUsageSource): AgentUsageRow {
   const configuredModel = configuredModelOf(source)
-  const projection = source.observations ? usageProjection(source) : { incomplete: false }
+  const hasSummaryUsage = source.observations === undefined && source.usageIncomplete !== undefined
+  const projection = source.observations
+    ? usageProjection(source)
+    : hasSummaryUsage
+      ? { incomplete: source.usageIncomplete === true, ...(source.usage ? { usage: source.usage } : {}) }
+      : { incomplete: false }
   return {
     id: source.id,
     agentName: source.agentName ?? "",
@@ -534,7 +328,7 @@ export function agentUsageRow(source: AgentUsageSource): AgentUsageRow {
     ...(configuredModel ? { configuredModel } : {}),
     ...(projection.usage ? { usage: projection.usage } : {}),
     incomplete: projection.incomplete,
-    ...(source.observations ? {} : { missing: true }),
+    ...(source.observations || hasSummaryUsage ? {} : { missing: true }),
   }
 }
 
@@ -691,7 +485,7 @@ export function matchesAgentUsageQuery(row: Pick<AgentUsageRow, "id" | "agentNam
   const timestamp = Date.parse(row.at)
   return agentUsageStatuses.some(status => status === row.status)
     && (!options.status || row.status === options.status)
-    && (!options.agentName || row.agentName === options.agentName)
+    && (options.agentName === undefined || row.agentName === options.agentName)
     && matchesUsageSearch(row, options.search)
     && timestamp >= Date.parse(period.from)
     && timestamp <= period.now.valueOf()
@@ -701,7 +495,31 @@ function usageRun(row: AgentUsageRow): AgentUsageRun {
   return { id: row.id, agent: row.agentName, status: row.status, at: row.at, ...(row.usage ? { usage: row.usage } : {}) }
 }
 
+function expensiveRuns(selected: AgentUsageRow[]): AgentUsageRun[] {
+  const top: { row: AgentUsageRow, cost: AgentUsageDecimal }[] = []
+  for (const row of selected) {
+    if (row.missing || !row.usage?.cost) continue
+    const cost = usageDecimal(row.usage.cost.usd) ?? { scale: 0, units: 0n }
+    if (top.length === 10 && !costsMore(cost, top[9]!.cost)) continue
+    const index = top.findIndex(entry => costsMore(cost, entry.cost))
+    if (index < 0) top.push({ row, cost })
+    else top.splice(index, 0, { row, cost })
+    if (top.length > 10) top.pop()
+  }
+  return top.map(entry => usageRun(entry.row))
+}
+
+function agentEvidence() {
+  const values = new Map<string, { errors: number, models: Set<string> }>()
+  return (agent: string) => {
+    const entry = values.get(agent) ?? { errors: 0, models: new Set<string>() }
+    values.set(agent, entry)
+    return entry
+  }
+}
+
 interface UsageParts {
+  evidence: ReturnType<typeof agentEvidence>
   agents: Map<string, AgentUsageTotal>
   bucketModels: Map<string, Map<string, AgentUsageTotal>>
   buckets: Map<string, AgentUsageTotal>
@@ -727,7 +545,7 @@ function usageSummary(parts: UsageParts, options: AgentUsageQuery, period: Agent
     sessions: sessions.map(rowSession),
     sessionCount: parts.sessionCount,
     costSupported: totals.pricedInvocations > 0,
-    agents: [...parts.agents].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([agent, total]) => ({ agent, ...publicUsageTotals(total) })),
+    agents: [...parts.agents].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([agent, total]) => ({ agent, errors: parts.evidence(agent).errors, models: [...parts.evidence(agent).models].sort(), ...publicUsageTotals(total) })),
     runs: sessions.filter(row => !row.missing).map(usageRun),
     ...(page.length > 50 && last ? { cursor: agentUsageCursor(options, to, last) } : {}),
     expensive: parts.expensive,
@@ -756,6 +574,7 @@ export function summarizeAgentUsage(rows: Iterable<AgentUsageRow>, options: Agen
   const buckets = new Map<string, AgentUsageTotal>()
   const bucketModels = new Map<string, Map<string, AgentUsageTotal>>()
   const models = new Map<string, AgentUsageTotal>()
+  const evidence = agentEvidence()
   const agents = new Map<string, AgentUsageTotal>()
   const selected: AgentUsageRow[] = []
   let partial = false
@@ -768,6 +587,9 @@ export function summarizeAgentUsage(rows: Iterable<AgentUsageRow>, options: Agen
 
   for (const row of rows) {
     if (!matchesAgentUsageQuery(row, options, period)) continue
+    const entry = evidence(row.agentName)
+    if (row.status === "failed") entry.errors++
+    if (!row.usage && row.configuredModel) entry.models.add(row.configuredModel)
     const bucket = bucketStart(row.at, period.window.bucket)
     if (row.missing) {
       if (bucket) {
@@ -793,6 +615,7 @@ export function summarizeAgentUsage(rows: Iterable<AgentUsageRow>, options: Agen
     addUsage(totals, usage)
     add(buckets, bucket, usage)
     for (const [model, call] of modelUsage(usage)) {
+      entry.models.add(model)
       add(models, model, call)
       const periodModels = bucketModels.get(bucket) ?? new Map<string, AgentUsageTotal>()
       add(periodModels, model, call)
@@ -804,13 +627,10 @@ export function summarizeAgentUsage(rows: Iterable<AgentUsageRow>, options: Agen
   const { after } = period
   return usageSummary({
     agents,
+    evidence,
     bucketModels,
     buckets,
-    expensive: selected
-      .filter(row => !row.missing && row.usage?.cost)
-      .sort((a, b) => compareUsageCost(b.usage?.cost, a.usage?.cost))
-      .slice(0, 10)
-      .map(usageRun),
+    expensive: expensiveRuns(selected),
     models,
     page: selected.filter(row => !after || compareSessions(row, after) > 0).slice(0, 51),
     partial,
@@ -900,7 +720,7 @@ export async function readAgentUsage(
   settings: { table?: string } = {},
 ): Promise<AgentUsageSummary> {
   const table = settings.table ?? "vitehub_agent_invocations"
-  if (!/^[A-Za-z_]\w*$/.test(table)) throw agentDiagnostics.AGENT_INVOCATIONS_TABLE_PREFIX_INVALID()
+  if (!/^[A-Za-z_]\w*$/.test(table)) throw journalDiagnostics.AGENT_INVOCATIONS_TABLE_PREFIX_INVALID()
   const idBindings = options.search === undefined ? undefined : usageIdBindings(await searchedUsageIds(client, table, options, period))
   const readEvidence = async () => {
     const exact = await client.execute(agentUsageStatement(table, options, period, idBindings, "exact"))
@@ -912,6 +732,7 @@ export async function readAgentUsage(
   let partial = false
   const buckets = new Map<string, AgentUsageTotal>()
   const bucketModels = new Map<string, Map<string, AgentUsageTotal>>()
+  const evidence = agentEvidence()
   const agents = new Map<string, AgentUsageTotal>()
   const models = new Map<string, AgentUsageTotal>()
   const page: AgentUsageRow[] = []
@@ -926,11 +747,19 @@ export async function readAgentUsage(
       partial = Number(data.partial ?? 0) === 1
     }
     else if (row.kind === "bucket") buckets.set(key, sqlUsageTotal(data))
-    else if (row.kind === "agent") agents.set(key, sqlUsageTotal(data))
-    else if (row.kind === "model") models.set(model, sqlUsageTotal(data))
+    else if (row.kind === "agent") {
+      agents.set(key, sqlUsageTotal(data))
+      const entry = evidence(key)
+      entry.errors = Number(data.errors ?? 0)
+      if (Array.isArray(data.configuredModels)) for (const name of data.configuredModels) entry.models.add(name)
+    }
+    else if (row.kind === "model") {
+      models.set(model, sqlUsageTotal(data))
+      if (Array.isArray(data.agents)) for (const agent of data.agents) evidence(agent).models.add(model)
+    }
     else if (row.kind === "bucketModel") bucketModels.set(key, (bucketModels.get(key) ?? new Map()).set(model, sqlUsageTotal(data)))
     else if (row.kind === "page") page.push(sqlUsageRow(data))
     else if (row.kind === "expensive") expensive.push(usageRun(sqlUsageRow(data)))
   }
-  return usageSummary({ agents, bucketModels, buckets, expensive, models, page, partial, sessionCount: totals.invocations, totals }, options, period)
+  return usageSummary({ agents, evidence, bucketModels, buckets, expensive, models, page, partial, sessionCount: totals.invocations, totals }, options, period)
 }

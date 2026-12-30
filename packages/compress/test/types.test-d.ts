@@ -43,7 +43,7 @@ describe("@vite-hub/compress types", () => {
     expectTypeOf<Encoding>().toEqualTypeOf<"zstd" | "br" | "gzip">()
     expectTypeOf<CompressMode>().toEqualTypeOf<"auto" | "always" | "off">()
     expectTypeOf<CompressOption>().toEqualTypeOf<boolean | CompressOptions>()
-    expectTypeOf<CompressHost>().toEqualTypeOf<"node" | "cloudflare" | "vercel" | "netlify" | "deno">()
+    expectTypeOf<CompressHost>().toEqualTypeOf<"node" | "cloudflare" | "vercel" | "netlify" | "deno" | "aws-lambda">()
 
     expectTypeOf<CompressPolicy>().toEqualTypeOf<{
       compressor: "server" | "host" | "off"

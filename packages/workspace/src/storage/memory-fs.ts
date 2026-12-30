@@ -178,7 +178,11 @@ export class MemoryFS {
 
   deleteTree(path: string) {
     const target = this.normalize(path)
-    const removed = [...this.entries.keys()].filter(key => key === target || key.startsWith(`${target}/`))
+    const entry = this.entries.get(target)
+    if (!entry) return 0
+    const removed = entry.kind === "file"
+      ? [target]
+      : [...this.entries.keys()].filter(key => key === target || key.startsWith(`${target}/`))
     for (const key of removed.sort((a, b) => b.length - a.length)) {
       if (key === "/") continue
       this.entries.delete(key)

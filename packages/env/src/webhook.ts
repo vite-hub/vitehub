@@ -2,7 +2,7 @@ import { githubHmacSignatureFormat, verifyViteHubHmacSignature, verifyViteHubStr
 import { defineErrors, parseDuration } from "@vite-hub/runtime"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
-import { runtimeEnv, standardSource } from "./internal/runtime-env.ts"
+import { readRuntimeEnvValue, standardSource } from "./internal/runtime-env.ts"
 
 import type { Duration, Result } from "@vite-hub/runtime"
 import type { RequestEvent } from "./internal/runtime-env.ts"
@@ -75,6 +75,10 @@ export type VerifyWebhookSchemaOptions<TBody> = VerifyWebhookOptions & {
   schema: StandardSchemaV1<TBody>
 }
 
+const webhookEncoder = new TextEncoder()
+const webhookDecoder = new TextDecoder()
+const hexBytes = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"))
+
 function readSecrets(value: unknown): string[] {
   return typeof value === "string" ? value.split(",").map(secret => secret.trim()).filter(Boolean) : []
 }
@@ -123,7 +127,7 @@ export async function verifyWebhook(event: RequestEvent, options: VerifyWebhookO
   const toleranceSeconds = options.provider === "stripe" && options.tolerance !== undefined ? parseDuration(options.tolerance, "tolerance") / 1000 : undefined
   const source = standardSource(event)
   const name = options.secret
-  const secrets = readSecrets(runtimeEnv(source)[name])
+  const secrets = readSecrets(readRuntimeEnvValue(name, source))
   if (!secrets.length) return [webhookErrors.ENV_WEBHOOK_SECRET_UNSET({ name }), undefined]
   const request = getStandardContext(source).req
   const headerName = signatureHeader(options)
@@ -133,7 +137,7 @@ export async function verifyWebhook(event: RequestEvent, options: VerifyWebhookO
   let valid = false
   for (const secret of secrets) valid = await verifySignature(options, secret, header, body, toleranceSeconds) || valid
   if (!valid) return [webhookErrors.ENV_WEBHOOK_SIGNATURE_INVALID({ header: headerName, name }), undefined]
-  const json = webhookJson(options, request.headers, new TextDecoder().decode(body))
+  const json = webhookJson(options, request.headers, webhookDecoder.decode(body))
   if (json === null) return [webhookErrors.ENV_WEBHOOK_BODY_INVALID(), undefined]
   let parsed: unknown
   try {
@@ -159,7 +163,9 @@ export interface SignWebhookOptions {
 }
 
 function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("")
+  let out = ""
+  for (let index = 0; index < bytes.length; index++) out += hexBytes[bytes[index]!]!
+  return out
 }
 
 /**
@@ -176,12 +182,12 @@ function toHex(bytes: Uint8Array): string {
  * ```
  */
 export async function signWebhook(body: string | Uint8Array<ArrayBuffer>, options: SignWebhookOptions): Promise<Record<string, string>> {
-  const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body
+  const bytes = typeof body === "string" ? webhookEncoder.encode(body) : body
   if (options.provider === "github") {
     return { "x-hub-signature-256": `sha256=${toHex(await viteHubHmacSha256(options.secret, bytes))}` }
   }
   const timestamp = options.timestamp ?? Math.floor(Date.now() / 1000)
-  const prefix = new TextEncoder().encode(`${timestamp}.`)
+  const prefix = webhookEncoder.encode(`${timestamp}.`)
   const payload = new Uint8Array(prefix.length + bytes.length)
   payload.set(prefix)
   payload.set(bytes, prefix.length)

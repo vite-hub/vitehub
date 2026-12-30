@@ -67,6 +67,11 @@ export type CloudflareQueueBatchErrorAction =
 
 export interface CloudflareQueueBatchHandlerOptions<T = unknown> {
   concurrency?: number
+  /**
+   * The Queue Definition that takes a message after its last retry, as `deadLetter` of `defineQueue()`. With it, a message
+   * that has no retry left sends no `queue.failed`, because that Queue runs it next.
+   */
+  deadLetter?: string
   onError?: (error: unknown, message: CloudflareQueueMessage<T>, batch: CloudflareQueueMessageBatch<T>) => CloudflareQueueBatchErrorAction | void | Promise<CloudflareQueueBatchErrorAction | void>
   onMessage: (message: CloudflareQueueMessage<T>, batch: CloudflareQueueMessageBatch<T>) => unknown | Promise<unknown>
   /** The Queue Definition name in delivery error reports. Defaults to the name that `batch.queue` encodes. */
@@ -514,6 +519,7 @@ export interface QueueOutboxStore {
   statement: (message: QueueOutboxMessage, onCommit: (id: string) => unknown) => Promise<{ id: string, statement: object }>
   claim: (options?: { id?: string, limit?: number, now?: number }) => Promise<QueueOutboxEntry[]>
   settle: (entry: QueueOutboxEntry, options?: { error?: string, maxAttempts?: number, now?: number }) => Promise<QueueOutboxEntry["state"] | undefined>
+  settleMany?: (items: ReadonlyArray<{ entry: QueueOutboxEntry, options?: { error?: string, maxAttempts?: number, now?: number } }>) => Promise<Array<QueueOutboxEntry["state"] | undefined>>
   list: (filter?: { limit?: number, state?: QueueOutboxEntry["state"], topic?: string }) => Promise<QueueOutboxEntry[]>
   retry: (id: string) => Promise<boolean>
   prune: (before: number) => Promise<number>

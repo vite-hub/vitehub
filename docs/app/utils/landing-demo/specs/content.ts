@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "content",
   "type": "code-result",
-  "label": "Node · SQLite search",
   "summary": "GET /api/intro returns the /intro page and a menu. A search for hello finds /intro. An edit while Ada holds the lease fails with CONTENT_LEASE_HELD.",
   "files": [
     {
@@ -75,24 +74,6 @@ const spec: CodeResultSpec = {
       "hot": "lease"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker"
-    ],
-    [
-      "Cloudflare"
-    ],
-    [
-      "Vercel"
-    ],
-    [
-      "Netlify"
-    ],
-    [
-      "Deno"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

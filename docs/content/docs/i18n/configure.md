@@ -44,25 +44,13 @@ export default defineConfig({
 | `cookie` | `"locale"` | The cookie that stores the locale that a person picks with `setLocale()`. |
 | `workspace` | None | The name of a Workspace with retained history that stores live translations. See [Store translations in a Workspace](#store-translations-in-a-workspace). |
 
-Install `@vite-hub/i18n` in the app. `vite-hub` declares it as an optional package, and the build stops with an install command when it is missing.
-
-```bash [Terminal]
-pnpm add @vite-hub/i18n
-```
+Install `@vite-hub/i18n` in the app (`pnpm add @vite-hub/i18n`). `vite-hub` declares it as an optional package, and the build stops with an install command when it is missing.
 
 i18n needs Nitro 3. Use Vite with Nitro 3, Nuxt 4.7 with the `nitro` package, or Nuxt 5. An unsupported host stops the build with [`I18N_UNSUPPORTED_HOST`](/docs/i18n/limits-and-errors#i18n_unsupported_host).
 
 ## Add i18n to a Vue app
 
-In a Vite app, install the Vue plugin before you mount the app. `createI18n()` picks the locale, loads its catalog, and returns the plugin:
-
-```ts [src/main.ts]
-import { createApp } from "vue"
-import { createI18n } from "vite-hub/i18n/vue"
-import App from "./App.vue"
-
-createApp(App).use(await createI18n()).mount("#app")
-```
+In a Vite app, install the Vue plugin before you mount the app with `createApp(App).use(await createI18n()).mount("#app")` (see [Write the page in English](/docs/i18n/get-started#write-the-page-in-english)). `createI18n()` picks the locale, loads its catalog, and returns the plugin.
 
 The browser starts with the `locale` cookie, then the browser languages, then the source locale. After that, `t` and `<Trans>` work in every template with no import.
 
@@ -88,20 +76,7 @@ const { locale, locales, setLocale } = useLocale()
 
 Use Nuxt 4.7 with the `nitro` package, or Nuxt 5. Set the locales as in [Choose the locales](#choose-the-locales).
 
-The `vite-hub/nuxt` module installs the Vue plugin for you, so you do not call `createI18n()`. The server renders each page in the locale of the request. The page then loads in the browser in the same locale, so the HTML does not change after load. The module also sets `<html lang>` and auto-imports `useLocale()`.
-
-```vue [app/pages/index.vue]
-<script setup lang="ts">
-const { locale, setLocale } = useLocale()
-</script>
-
-<template>
-  <h1>{{ t`Deploy your agent` }}</h1>
-  <button @click="setLocale(locale === 'en' ? 'es' : 'en')">{{ locale }}</button>
-</template>
-```
-
-Server routes import `t` from `vite-hub/i18n`, as in a Vite app.
+The `vite-hub/nuxt` module installs the Vue plugin for you, so you do not call `createI18n()`. The server renders each page in the locale of the request. The page then loads in the browser in the same locale, so the HTML does not change after load. The module also sets `<html lang>` and auto-imports `useLocale()`, so pages use ``t`...` ``, `<Trans>`, and `useLocale()` without imports. Server routes import `t` from `vite-hub/i18n`, as in a Vite app.
 
 ## Write messages
 
@@ -144,7 +119,7 @@ export function deployStatus(name: string, count: number, role: string, place: n
 | `plural(count, forms)` | A form for each plural category. `other` is required. `#` is the number. |
 | `selectOrdinal(place, forms)` | Ordinal forms, such as 1st, 2nd, and 3rd. |
 | `select(value, forms)` | A form for each value. `other` is required. |
-| ``msg`Text` `` | A message that you translate later. See [Messages outside a request](#messages-outside-a-request). |
+| ``msg`Text` `` | A message that you translate later. See [msg and translate](/docs/i18n/server-api#msg-and-translate). |
 
 In `<script setup>`, a `t` call runs once, when the component starts. To follow `setLocale()`, wrap it in `computed`. Templates follow the locale on their own.
 
@@ -158,20 +133,6 @@ const title = computed(() => t`Deploy your agent`)
 ```
 
 Give a placeholder a name for translators with an object: ``t`Hello ${{ name: user.name }}` `` shows `Hello {name}` in the catalog.
-
-### Messages outside a request
-
-A `t` call translates when the code runs. At the top level of a module, no request and no page locale exist yet. Declare the message with `msg` there, and call `translate()` when the code runs:
-
-```ts [server/utils/statuses.ts]
-import { msg, translate } from "vite-hub/i18n"
-
-const labels = { draft: msg`Draft`, live: msg`Live` }
-
-export function statusLabel(status: keyof typeof labels) {
-  return translate(labels[status])
-}
-```
 
 ## Translate the messages
 
@@ -246,44 +207,13 @@ To add a locale, add it to `i18n.locales`. It starts with every message untransl
 
 If your app already has `locales/<locale>.po` catalogs, import them after updating ViteHub and before your next development server or production build. ViteHub reads only Diglot records now. Until you import the catalogs, their translations show the source text.
 
-Run this for each translation locale in `i18n.locales`, using its existing PO file:
-
-```bash [Terminal]
-pnpm vitehub i18n import es locales/es.po --by ana
-pnpm vitehub i18n status --json
-```
+Run `pnpm vitehub i18n import <locale> locales/<locale>.po --by <name>` for each translation locale in `i18n.locales`, then check `pnpm vitehub i18n status --json`.
 
 The old catalogs have no export baseline comments. They can create records without overwriting translations that are already saved. Import exits with `1` if an entry is refused; fix the reported entry before continuing. Keep the old catalogs until every locale imports successfully and you have checked the translations. Commit the new `locales/<locale>/segments/` records, then remove the old PO catalogs. Use `export` for subsequent PO edits so they carry the record baselines.
 
 ## Store translations in a Workspace
 
-By default, translations are files in your repository, and a new translation needs a deploy. To change translations without a deploy, store them in a [Workspace](/docs/workspace) with retained history, such as the Blob and Database store or the GitHub store:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ["vite-hub/nuxt"],
-  vitehub: { i18n: { locales: ["en", "es"], workspace: "translations" } },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import vue from "@vitejs/plugin-vue"
-import { defineConfig } from "vite"
-import { vitehub } from "vite-hub"
-
-export default defineConfig({
-  plugins: [
-    vue(),
-    vitehub({ i18n: { locales: ["en", "es"], workspace: "translations" } }),
-  ],
-})
-```
-:::
-::
+By default, translations are files in your repository, and a new translation needs a deploy. To change translations without a deploy, store them in a [Workspace](/docs/workspace) with retained history, such as the Blob and Database store or the GitHub store, by setting `workspace` under `i18n` (for example `{ i18n: { locales: ["en", "es"], workspace: "translations" } }`).
 
 `i18n.workspace` must name a Workspace that the app defines. Otherwise `vite dev` and `vite build` stop with [`I18N_UNKNOWN_WORKSPACE`](/docs/i18n/limits-and-errors#i18n_unknown_workspace).
 

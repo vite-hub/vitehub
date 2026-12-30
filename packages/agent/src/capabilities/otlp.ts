@@ -12,7 +12,7 @@ import { agentDiagnostics } from "../agent-diagnostics.ts"
 
 export interface OtlpCapabilityOptions<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig>
   extends OtlpHttpJsonOptions<TRuntimeConfig> {
-  content?: AgentTelemetryContentOptions
+  content?: AgentTelemetryContentOptions | boolean
   live?: boolean
 }
 

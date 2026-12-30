@@ -1,0 +1,222 @@
+/* Maps Agent spans to Cloudflare OTLP and exports only the content selected by this Capability. */
+import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+// doctor-disable-next-line vitehub/prefer-vite-hub-imports -- The standalone Agent package depends on Runtime directly and cannot require the app facade.
+import type { OpenTelemetrySpanView } from "@vite-hub/runtime"
+
+import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { defineCapability } from "../capability-runtime.ts"
+import { isRuntimeRecord } from "../internal/runtime-type.ts"
+import { driverMessageKeys, driverMessages, inputMessages, textMessage } from "../invocation/telemetry-messages.ts"
+import { agentTelemetryContentPolicy, selectedGenAiContent, selectedToolOutput, type AgentTelemetryContentPolicy } from "../invocation/telemetry.ts"
+import { otlpTracesRequest } from "../telemetry.ts"
+import type { AgentCapabilityDefinition, AgentTelemetryContentOptions } from "../types.ts"
+
+export interface CloudflareTracingOptions {
+  /** Name of the `otlp` binding in the Worker config. Defaults to `OTLP`. */
+  binding?: string
+  /** Defaults to metadata only. See `AgentTelemetryContentOptions`. */
+  content?: AgentTelemetryContentOptions | boolean
+  /** Stable id of the agent instance. Defaults to the Agent name. */
+  agentId?: string
+  /** Conversation id. Defaults to the thread id of the run. */
+  conversationId?: string
+}
+
+interface CloudflareOtlpBinding {
+  ingest: (payload: unknown) => Promise<Pick<Response, "ok" | "status">>
+}
+
+const ERROR_MESSAGE_LIMIT = 500
+const agentOperations = new Set(["chat", "execute_tool", "invoke_agent"])
+
+function isOtlpBinding(value: unknown): value is CloudflareOtlpBinding {
+  return isRuntimeRecord(value) && typeof value.ingest === "function"
+}
+
+function stringValue(value: unknown): string {
+  if (typeof value === "string") return value
+  const ancestors: object[] = []
+  return JSON.stringify(value, function (this: unknown, _key, item: unknown) {
+    if (typeof item === "bigint") return String(item)
+    if (!item || typeof item !== "object") return item
+    while (ancestors.length && ancestors.at(-1) !== this) ancestors.pop()
+    if (ancestors.includes(item)) return "[Circular]"
+    ancestors.push(item)
+    return item
+  })
+}
+
+function operationOf(span: OpenTelemetrySpanView): string | undefined {
+  if (span.name === "vitehub.run") return "invoke_agent"
+  if (span.name.startsWith("agent.approval")) return "execute_tool"
+  const operation = span.attributes?.["gen_ai.operation.name"]
+  return typeof operation === "string" && agentOperations.has(operation) ? operation : undefined
+}
+
+function chatContent(run: OpenTelemetrySpanView, chats: OpenTelemetrySpanView[], policy: AgentTelemetryContentPolicy) {
+  const content = new Map<string, Record<string, string>>()
+  const first = chats[0]
+  if (!first) return content
+  const shared: Record<string, string> = {}
+  const outputs = new Map<string, Map<unknown, string>>()
+  let input: unknown
+  let result = run.attributes?.["result.text"]
+  for (const event of run.events ?? []) {
+    const attributes = event.attributes ?? {}
+    const config = attributes["vitehub.agent.configuration"]
+    if (isRuntimeRecord(config)) {
+      if (policy.systemInstructions && Array.isArray(config.instructions)) {
+        shared["gen_ai.system_instructions"] = JSON.stringify(config.instructions.map(content => ({ type: "text", content })))
+      }
+      if (policy.tools && Array.isArray(config.tools)) {
+        shared["gen_ai.tool.definitions"] = JSON.stringify(config.tools.filter(isRuntimeRecord).map(tool => ({
+          type: "function", name: tool.name, description: tool.description, parameters: tool.inputSchema,
+        })))
+      }
+    }
+    result ??= attributes["result.text"]
+    input ??= attributes["input.messages"] ?? attributes["input.prompt"]
+    const text = attributes["message.content"]
+    if (typeof text !== "string") continue
+    if (attributes["message.role"] === "user") {
+      input ??= text
+      continue
+    }
+    if (!policy.messageOutputs || attributes["message.role"] !== "assistant" || attributes["message.phase"] === "reasoning") continue
+    const callId = attributes["message.model.call.id"]
+    const matched = typeof callId === "string" ? chats.find(item => item.attributes?.["model.call.id"] === callId) : undefined
+    const chat = matched ?? chats.findLast(item => item.startTime <= event.time) ?? first
+    const messages = outputs.get(chat.spanId) ?? new Map<unknown, string>()
+    const id = attributes["message.id"]
+    messages.set(id, (messages.get(id) ?? "") + text)
+    outputs.set(chat.spanId, messages)
+  }
+  const last = chats.at(-1)
+  if (policy.messageOutputs && last && typeof result === "string" && result.length > 0) {
+    const earlier = chats.slice(0, -1).flatMap(chat => Array.from(outputs.get(chat.spanId)?.values() ?? [])).join("")
+    const observed = Array.from(outputs.get(last.spanId)?.values() ?? []).join("")
+    const answer = earlier && result.startsWith(earlier) && result !== observed ? result.slice(earlier.length) : result
+    if (answer && (!observed || !earlier || answer.length > observed.length)) {
+      outputs.set(last.spanId, new Map([[last.spanId, answer]]))
+    }
+  }
+  for (const chat of chats) {
+    const attributes = { ...shared }
+    if (chat === first && input !== undefined && policy.messageInputs) {
+      attributes["gen_ai.input.messages"] = stringValue(inputMessages(input, policy))
+    }
+    const messages = outputs.get(chat.spanId)
+    if (messages) attributes["gen_ai.output.messages"] = JSON.stringify(Array.from(messages.values(), content => textMessage("assistant", content)))
+    content.set(chat.spanId, attributes)
+  }
+  return content
+}
+
+function exportStatus(span: OpenTelemetrySpanView, attributes: Record<string, unknown>, policy: AgentTelemetryContentPolicy) {
+  const status = span.status
+  if (!policy.errors) return status.message ? { ...status, message: status.message.slice(0, ERROR_MESSAGE_LIMIT) } : status
+  for (const source of [span.attributes, ...(span.events ?? []).map(event => event.attributes)]) {
+    for (const key of ["error.message", "tool.error", "error.stack", "exception.stacktrace"]) {
+      if (source?.[key] !== undefined) attributes[key] = source[key]
+    }
+  }
+  const message = attributes["error.message"] ?? attributes["tool.error"]
+  return status.code === "ERROR" && typeof message === "string" ? { ...status, message } : status
+}
+
+function cloudflareSpans(spans: readonly OpenTelemetrySpanView[], policy: AgentTelemetryContentPolicy, identity: { agentId?: string, agentName?: string, conversationId?: string }): OpenTelemetrySpanView[] {
+  const byId = new Map(spans.map(span => [span.spanId, span]))
+  const kept = new Set<string>()
+  const tools = new Map<string, string>()
+  const chats = new Map<string, Record<string, string>>()
+  for (const span of spans) {
+    const operation = operationOf(span)
+    if (operation) kept.add(span.spanId)
+    if (span.name === "vitehub.run") {
+      const calls = spans.filter(item => item.parentSpanId === span.spanId && operationOf(item) === "chat")
+      for (const [id, content] of chatContent(span, calls, policy)) chats.set(id, content)
+    }
+    const callId = span.attributes?.["gen_ai.tool.call.id"] ?? span.attributes?.["tool.id"]
+    if (operation === "execute_tool" && !span.name.startsWith("agent.approval") && typeof callId === "string") {
+      tools.set(`${span.parentSpanId}:${callId}`, span.spanId)
+    }
+  }
+  const keptParent = (span: OpenTelemetrySpanView): string | undefined => {
+    for (let id = span.parentSpanId; id; id = byId.get(id)?.parentSpanId) {
+      if (kept.has(id) || !byId.has(id)) return id
+    }
+  }
+  return spans.flatMap((span) => {
+    const operation = operationOf(span)
+    if (!operation) return []
+    const source = span.attributes ?? {}
+    const approval = span.name.startsWith("agent.approval")
+    const attributes: Record<string, unknown> = Object.fromEntries(Object.entries(source).filter(([key]) => key.startsWith("gen_ai.") && (selectedGenAiContent(key, policy) ?? true)))
+    for (const key of driverMessageKeys) {
+      if (!Object.hasOwn(attributes, key)) continue
+      const messages = driverMessages(attributes[key], policy)
+      attributes[key] = messages === undefined ? undefined : stringValue(messages)
+    }
+    const parent = keptParent(span)
+    const callId = source["gen_ai.tool.call.id"]
+    const toolParent = approval && typeof callId === "string" ? tools.get(`${parent}:${callId}`) : undefined
+    for (const [key, value] of Object.entries(chats.get(span.spanId) ?? {})) {
+      if (!Object.hasOwn(attributes, key) || attributes[key] == null) attributes[key] = value
+    }
+    attributes["gen_ai.operation.name"] = operation
+    if (policy.toolInputs && source["tool.input"] !== undefined) attributes["gen_ai.tool.call.arguments"] = stringValue(source["tool.input"])
+    if (!selectedToolOutput(policy, source, span.status.code === "ERROR" || span.events?.some(event => event.name === "agent.tool.error") === true)) {
+      delete attributes["gen_ai.tool.call.result"]
+    }
+    else if (source["tool.output"] !== undefined) attributes["gen_ai.tool.call.result"] = stringValue(source["tool.output"])
+    if (operation !== "execute_tool") {
+      attributes["gen_ai.agent.name"] = identity.agentName
+      attributes["gen_ai.agent.id"] = identity.agentId
+      attributes["gen_ai.conversation.id"] = identity.conversationId
+    }
+    const tool = approval ? source["approval.name"] : attributes["gen_ai.tool.name"]
+    if (approval && typeof tool === "string") attributes["gen_ai.tool.name"] = tool
+    const name = operation === "invoke_agent"
+      ? [operation, identity.agentName].filter(Boolean).join(" ")
+      : approval ? `tool_approval ${typeof tool === "string" ? tool : ""}`.trim() : span.name
+    const status = exportStatus(span, attributes, policy)
+    const { events: _events, ...rest } = span
+    return [{
+      ...rest,
+      attributes: Object.fromEntries(Object.entries(attributes).filter(([, value]) => value !== undefined)),
+      name,
+      parentSpanId: toolParent ?? parent,
+      status,
+    }]
+  })
+}
+
+/**
+ * Sends the agent spans of each run to the Cloudflare `otlp` binding, so they show in the Agents tab of the dashboard.
+ * Add the binding to the Worker config: `"otlp": { "binding": "OTLP" }`.
+ */
+export function cloudflareTracing(options: CloudflareTracingOptions = {}): AgentCapabilityDefinition {
+  const bindingName = options.binding ?? "OTLP"
+  return defineCapability({
+    id: "cloudflare-tracing",
+    instructionCoverage: false,
+    metadata: { binding: bindingName, signals: ["traces"] },
+    telemetry: {
+      ...(options.content ? { content: options.content } : {}),
+      exporter: async (context) => {
+        if (context.signal !== "traces") return
+        const binding = (context.runtime.cloudflare?.env ?? getActiveCloudflareEnv())?.[bindingName]
+        if (!isOtlpBinding(binding)) throw agentDiagnostics.AGENT_CLOUDFLARE_TRACING_BINDING({ binding: bindingName })
+        const agentName = context.agent.name
+        const spans = cloudflareSpans(context.spans, agentTelemetryContentPolicy(options.content), {
+          agentId: options.agentId ?? agentName,
+          agentName,
+          conversationId: options.conversationId ?? context.run?.threadId,
+        })
+        if (!spans.length) return
+        const response = await binding.ingest(await otlpTracesRequest(spans, { "service.name": agentName || "vitehub-agent" }))
+        if (!response.ok) throw agentDiagnostics.AGENT_CLOUDFLARE_TRACING_REJECTED({ status: response.status })
+      },
+    },
+  })
+}

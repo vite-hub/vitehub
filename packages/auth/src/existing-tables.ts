@@ -8,9 +8,11 @@ export interface AuthExistingColumn {
   default?: string
 }
 
+export type AuthExistingIndexColumn = string | { readonly expression: string }
+
 export interface AuthExistingIndex {
   name: string
-  columns: readonly string[]
+  columns: readonly AuthExistingIndexColumn[]
   unique: boolean
   where?: string
 }
@@ -101,8 +103,16 @@ export function readAuthExistingSnapshot(migrationsDir: string, tableNames: read
       target.columns[entity.name] = { notNull: entity.notNull === true, ...(typeof entity.default === "string" ? { default: entity.default } : {}) }
     }
     else if (entity.entityType === "indexes" && Array.isArray(entity.columns)) {
-      const columns = entity.columns.filter(isRecord).flatMap(column => column.isExpression !== true && typeof column.value === "string" ? [column.value] : [])
-      if (!columns.length || columns.length !== entity.columns.length) continue
+      const columns: AuthExistingIndexColumn[] = []
+      let valid = true
+      for (const column of entity.columns) {
+        if (!isRecord(column) || typeof column.value !== "string") {
+          valid = false
+          break
+        }
+        columns.push(column.isExpression === true ? { expression: column.value } : column.value)
+      }
+      if (!valid || !columns.length) continue
       target.indexes.push({
         name: entity.name,
         columns,

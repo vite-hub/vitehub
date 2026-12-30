@@ -76,71 +76,15 @@ An entry without a valid `loc` or `lastmod` makes `/sitemap.xml` fail with `SEO_
 
 ## Leave pages out
 
-`exclude` lists path prefixes to leave out of the sitemap. A prefix also leaves out the paths below it:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { publicUrl: 'https://shop.example.com', seo: { sitemap: { exclude: ['/admin', '/account'] } } },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ publicUrl: 'https://shop.example.com', seo: { sitemap: { exclude: ['/admin', '/account'] } } })],
-})
-```
-:::
-::
-
-`/admin` and `/admin/orders` are left out. `/administrators` stays. `exclude` does not block crawlers: `/robots.txt` still allows every path.
+Set `seo: { sitemap: { exclude: ['/admin', '/account'] } }` to leave path prefixes and paths below them out of the sitemap: `/admin` and `/admin/orders` are omitted, while `/administrators` stays. `exclude` does not block crawlers; `/robots.txt` still allows every path.
 
 ## List only your own pages
 
-`pages: false` turns off the Nuxt pages and the prerender routes. The sitemap then holds only the Content pages and the entries of `server/sitemap.ts`. Use it when only some pages may be indexed:
-
-```ts [server/sitemap.ts]
-import { defineSitemap } from 'vite-hub/seo'
-
-const indexed = ['/', '/docs', '/docs/get-started']
-
-export default defineSitemap(indexed.map(loc => ({ loc })))
-```
-
-The function form runs on each request, so it can read runtime config, such as a switch that turns indexing on for one deployment only. Return `[]` to serve an empty sitemap.
+Set `pages: false` to omit Nuxt pages and prerender routes so the sitemap holds only Content pages and `server/sitemap.ts` entries, such as `defineSitemap(['/', '/docs', '/docs/get-started'].map(loc => ({ loc })))`. The function form runs on each request, so it can read runtime config (such as a per-deployment indexing switch) or return `[]` for an empty sitemap.
 
 ## Keep crawlers out of paths
 
-`robots: { disallow }` lists paths that `/robots.txt` keeps crawlers out of:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { seo: { sitemap: { pages: false }, robots: { disallow: ['/api/'] } } },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ seo: { sitemap: { pages: false }, robots: { disallow: ['/api/'] } } })],
-})
-```
-:::
-::
+Set `robots: { disallow }` (for example `seo: { sitemap: { pages: false }, robots: { disallow: ['/api/'] } }`) to block paths in `/robots.txt`:
 
 ```txt [/robots.txt]
 User-agent: *

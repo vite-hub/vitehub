@@ -1,5 +1,5 @@
 import { runInNewContext } from "node:vm"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 const modelGenerate = vi.hoisted(() => vi.fn())
 
@@ -59,18 +59,16 @@ describe("Agent Invocation cancel", () => {
   it("recognizes genuine abort errors when the native Error brand check is unavailable", () => {
     const original = Object.getOwnPropertyDescriptor(Error, "isError")
     Object.defineProperty(Error, "isError", { configurable: true, value: undefined })
-    try {
-      expect(isAgentInvocationAbortError(Object.assign(new Error("Aborted"), { name: "AbortError" }))).toBe(true)
-      expect(isAgentInvocationAbortError(runInNewContext("Object.assign(new Error('Aborted'), { name: 'AbortError' })"))).toBe(true)
-      expect(isAgentInvocationAbortError(new DOMException("Aborted", "AbortError"))).toBe(true)
-      expect(isAgentInvocationAbortError({ name: "AbortError" })).toBe(false)
-      expect(isAgentInvocationAbortError({ name: "AbortError", [Symbol.toStringTag]: "Error" })).toBe(false)
-      expect(isAgentInvocationAbortError({ name: "AbortError", [Symbol.toStringTag]: "DOMException" })).toBe(false)
-    }
-    finally {
+    onTestFinished(async () => {
       if (original) Object.defineProperty(Error, "isError", original)
       else Reflect.deleteProperty(Error, "isError")
-    }
+    })
+    expect(isAgentInvocationAbortError(Object.assign(new Error("Aborted"), { name: "AbortError" }))).toBe(true)
+    expect(isAgentInvocationAbortError(runInNewContext("Object.assign(new Error('Aborted'), { name: 'AbortError' })"))).toBe(true)
+    expect(isAgentInvocationAbortError(new DOMException("Aborted", "AbortError"))).toBe(true)
+    expect(isAgentInvocationAbortError({ name: "AbortError" })).toBe(false)
+    expect(isAgentInvocationAbortError({ name: "AbortError", [Symbol.toStringTag]: "Error" })).toBe(false)
+    expect(isAgentInvocationAbortError({ name: "AbortError", [Symbol.toStringTag]: "DOMException" })).toBe(false)
   })
 
   it.each([
@@ -87,18 +85,16 @@ describe("Agent Invocation cancel", () => {
     const remoteInvocations = defineAgentInvocations({ store: { ...store } })
     const journal = await bindAgentInvocations(invocations, runtime(runId))
     if (!journal) throw new Error("Expected recovered invocation journal")
-    try {
-      await journal.watchCancellation(driver)
-      await journal.running()
-      journal.driverStarted()
-      await vi.waitFor(async () => expect((await invocations.get(id))?.cancelNotEnforcedBy).toBe(expected))
-      const result = await remoteInvocations.cancel(id)
-      expect(result).toMatchObject({ delivery: "journal", outcome: "requested", status: "running" })
-      expect(result.notEnforcedBy).toBe(expected)
-    }
-    finally {
+    onTestFinished(async () => {
       await journal.finish("cancelled")
-    }
+    })
+    await journal.watchCancellation(driver)
+    await journal.running()
+    journal.driverStarted()
+    await vi.waitFor(async () => expect((await invocations.get(id))?.cancelNotEnforcedBy).toBe(expected))
+    const result = await remoteInvocations.cancel(id)
+    expect(result).toMatchObject({ delivery: "journal", outcome: "requested", status: "running" })
+    expect(result.notEnforcedBy).toBe(expected)
   })
 
   it("aborts a running model Driver in this process", async () => {
@@ -473,20 +469,18 @@ describe("Agent Invocation cancel", () => {
     const { id } = await recordWithStatus(invocations, runId, "running")
     await vi.waitFor(() => expect(signal).toBeDefined())
     getSummary.mockRejectedValueOnce(failure)
-    try {
-      await expect(invocations.cancel(id)).rejects.toBe(failure)
-      expect(signal?.aborted).toBe(true)
-      expect((await backing.get(id))?.cancelRequestedAt).toEqual(expect.any(String))
-      if (!enforced) expect((await backing.get(id))?.status).toBe("running")
-      release.resolve("Custom result")
-      await settled
-      expect((await backing.get(id))?.status).toBe(enforced ? "cancelled" : "completed")
-    }
-    finally {
+    onTestFinished(async () => {
       abortLocalAgentInvocation(store, id, new Error("Cancellation was requested during fixture cleanup"))
       release.resolve("Custom result")
       await settled
-    }
+    })
+    await expect(invocations.cancel(id)).rejects.toBe(failure)
+    expect(signal?.aborted).toBe(true)
+    expect((await backing.get(id))?.cancelRequestedAt).toEqual(expect.any(String))
+    if (!enforced) expect((await backing.get(id))?.status).toBe("running")
+    release.resolve("Custom result")
+    await settled
+    expect((await backing.get(id))?.status).toBe(enforced ? "cancelled" : "completed")
   })
 
   it.each([true, false])("aborts local work while propagating a failed cancel persistence write, enforced=%s", async enforced => {
@@ -512,20 +506,18 @@ describe("Agent Invocation cancel", () => {
     const settled = enforced ? expect(run).rejects.toThrow("Cancellation was requested") : expect(run).resolves.toBe("Custom result")
     const { id } = await recordWithStatus(invocations, runId, "running")
     await vi.waitFor(() => expect(signal).toBeDefined())
-    try {
-      await expect(invocations.cancel(id)).rejects.toBe(failure)
-      expect(signal?.aborted).toBe(true)
-      expect((await backing.get(id))?.cancelRequestedAt).toBeUndefined()
-      if (!enforced) expect((await backing.get(id))?.status).toBe("running")
-      release.resolve("Custom result")
-      await settled
-      expect((await backing.get(id))?.status).toBe(enforced ? "cancelled" : "completed")
-    }
-    finally {
+    onTestFinished(async () => {
       abortLocalAgentInvocation(store, id, new Error("Cancellation was requested during fixture cleanup"))
       release.resolve("Custom result")
       await settled
-    }
+    })
+    await expect(invocations.cancel(id)).rejects.toBe(failure)
+    expect(signal?.aborted).toBe(true)
+    expect((await backing.get(id))?.cancelRequestedAt).toBeUndefined()
+    if (!enforced) expect((await backing.get(id))?.status).toBe("running")
+    release.resolve("Custom result")
+    await settled
+    expect((await backing.get(id))?.status).toBe(enforced ? "cancelled" : "completed")
   })
 
   it("delivers a cancel request through the journal when another instance holds the claim", async () => {
@@ -650,19 +642,17 @@ describe("Agent Invocation cancel", () => {
     await markerEntered.promise
     let reported = false
     const cancellation = remote.cancel(id).then(result => { reported = true; return result })
-    try {
-      await requestRecorded.promise
-      await new Promise<void>(resolve => setImmediate(resolve))
-      expect(driver).toHaveBeenCalledOnce()
-      expect(reported).toBe(false)
-      releaseMarker.resolve()
-      expect(await cancellation).toMatchObject({ delivery: "journal", notEnforcedBy: "run", outcome: "requested", status: "running" })
-    }
-    finally {
+    onTestFinished(async () => {
       releaseMarker.resolve()
       releaseDriver.resolve("Done")
       await Promise.all([settled, cancellation])
-    }
+    })
+    await requestRecorded.promise
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(driver).toHaveBeenCalledOnce()
+    expect(reported).toBe(false)
+    releaseMarker.resolve()
+    expect(await cancellation).toMatchObject({ delivery: "journal", notEnforcedBy: "run", outcome: "requested", status: "running" })
   })
 
   it.each(["failure", "timeout"] as const)("retries a started Driver warning after its first store %s before reporting remote cancellation", async failure => {
@@ -843,17 +833,19 @@ describe("Agent Invocation cancel", () => {
     const agent = defineAgent({ invocations, driver: { capacity: { concurrency: 1 }, run: driver }, capabilities: [defineCapability({ id: "setup", prepare })] })
     const started = kind === "run" ? runAgentWithContext(agent, runtime(runId), {}) : streamAgentInline(agent, runtime(runId), {})
     const settled = started.then(result => result, error => error)
-    try {
-      await entered.promise
-      const id = await agentInvocationId(runId)
-      const cancellation = remote.cancel(id).then(result => result, error => error)
-      await vi.waitFor(async () => expect((await backing.getSummary(id))?.cancelRequestedAt).toEqual(expect.any(String)))
+    onTestFinished(async () => {
       releaseRenewal.resolve()
-      expect(await settled).toMatchObject({ code: "AGENT_R0973" })
-      expect(prepare).not.toHaveBeenCalled()
-      expect(driver).not.toHaveBeenCalled()
-      await cancellation
-    } finally { releaseRenewal.resolve(); await settled }
+      await settled
+    })
+    await entered.promise
+    const id = await agentInvocationId(runId)
+    const cancellation = remote.cancel(id).then(result => result, error => error)
+    await vi.waitFor(async () => expect((await backing.getSummary(id))?.cancelRequestedAt).toEqual(expect.any(String)))
+    releaseRenewal.resolve()
+    expect(await settled).toMatchObject({ code: "AGENT_R0973" })
+    expect(prepare).not.toHaveBeenCalled()
+    expect(driver).not.toHaveBeenCalled()
+    await cancellation
   })
 
   it.each(["rejected", "missing", "timeout"] as const)("prevents custom dispatch when pre-dispatch running writes are %s", async failure => {
@@ -1009,14 +1001,14 @@ describe("Agent Invocation cancel", () => {
     let waiting = true
     const store = {
       ...backing,
-      async getSummary(id: string) {
-        const snapshot = await backing.getSummary(id)
+      async claim(...args: Parameters<typeof backing.claim>) {
+        const owned = await backing.claim(...args)
         if (waiting) {
           waiting = false
           entered.resolve()
           await release.promise
         }
-        return snapshot
+        return owned
       },
     }
     const invocations = defineAgentInvocations({ store })
@@ -1308,5 +1300,83 @@ describe("Agent Invocation cancel", () => {
   it("reports missing Invocations", async () => {
     const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
     expect(await invocations.cancel("missing")).toEqual({ id: "missing", outcome: "not-found" })
+  })
+
+  it.each([false, true])("releases an already completed claim before setup, capacity=%s", async capacity => {
+    const backing = createMemoryAgentInvocationStore()
+    const release = vi.fn(backing.release.bind(backing))
+    const invocations = defineAgentInvocations({ store: {
+      ...backing,
+      release,
+      async claim(...args: Parameters<typeof backing.claim>) {
+        await backing.update(args[0], { status: "completed", timestamp: new Date().toISOString() })
+        return backing.claim(...args)
+      },
+    } })
+    const prepare = vi.fn()
+    const agent = defineAgent({ invocations, driver: { capacity: capacity ? { concurrency: 1 } : undefined, run: () => "unexpected" }, capabilities: [defineCapability({ id: "setup", prepare })] })
+    await expect(runAgentWithContext(agent, runtime("completed-before-claim"), {})).rejects.toBeDefined()
+    expect(prepare).not.toHaveBeenCalled()
+    expect(release).toHaveBeenCalled()
+  })
+
+  it("checks strict cancellation before setup without a capacity queue", async () => {
+    const store = { ...createMemoryAgentInvocationStore(), getSummary: async () => undefined }
+    const invocations = defineAgentInvocations({ enforcement: "strict", store })
+    const prepare = vi.fn()
+    const agent = defineAgent({ invocations, driver: modelDriver, capabilities: [defineCapability({ id: "setup", prepare })] })
+    await expect(runAgentWithContext(agent, runtime("strict-no-capacity"), { prompt: "Hi" })).rejects.toMatchObject({ code: "AGENT_R0973" })
+    expect(prepare).not.toHaveBeenCalled()
+  })
+
+  it("skips redundant getSummary reads on a new invocation without capacity while preserving pre-dispatch check", async () => {
+    const backing = createMemoryAgentInvocationStore()
+    const getSummary = vi.fn(backing.getSummary.bind(backing))
+    const invocations = defineAgentInvocations({ store: { ...backing, getSummary } })
+    modelGenerate.mockResolvedValueOnce({ text: "ok" })
+    await expect(runAgentWithContext(defineAgent({ driver: modelDriver, invocations }), runtime("single-summary-new"), { prompt: "Hi" })).resolves.toMatchObject({ text: "ok" })
+    expect(getSummary).toHaveBeenCalledTimes(1)
+  })
+
+  it("still reads getSummary on renewal for a resumed invocation with pending cancelRequestedAt", async () => {
+    const backing = createMemoryAgentInvocationStore()
+    const runId = "resumed-pending-cancel"
+    const id = await agentInvocationId(runId)
+    const timestamp = new Date().toISOString()
+    await backing.create({ createdAt: timestamp, id, observations: [], status: "pending", traceId: runId, updatedAt: timestamp })
+    const getSummary = vi.fn(backing.getSummary.bind(backing))
+    let injected = false
+    const store = {
+      ...backing,
+      async claim(...args: Parameters<typeof backing.claim>) {
+        const owned = await backing.claim(...args)
+        if (!injected) {
+          injected = true
+          await backing.update(id, { cancelRequestedAt: new Date().toISOString(), timestamp: new Date().toISOString() })
+        }
+        return owned
+      },
+      getSummary,
+    }
+    const invocations = defineAgentInvocations({ store })
+    const journal = await bindAgentInvocations(invocations, runtime(runId))
+    expect(journal?.createdNew).toBe(false)
+    expect(getSummary).toHaveBeenCalledTimes(1)
+    expect(journal?.abortSignal.aborted).toBe(true)
+    await journal?.finish("cancelled")
+  })
+
+  it("detects cancellation on nested watchCancellation after a deferred initial watch", async () => {
+    const backing = createMemoryAgentInvocationStore()
+    const invocations = defineAgentInvocations({ store: backing })
+    const runId = "nested-watch-cancel"
+    const journal = await bindAgentInvocations(invocations, runtime(runId))
+    if (!journal) throw new Error("Expected journal")
+    await journal.watchCancellation({ enforced: true, name: "model" }, { deferPoll: true })
+    expect(journal.abortSignal.aborted).toBe(false)
+    await backing.update(journal.id, { cancelRequestedAt: new Date().toISOString(), timestamp: new Date().toISOString() })
+    await journal.watchCancellation({ enforced: true, name: "model" })
+    expect(journal.abortSignal.aborted).toBe(true)
+    await journal.finish("cancelled")
   })
 })

@@ -67,7 +67,7 @@ describe("vitehub agent invocations wait-idle", () => {
     const result = await waitIdle([], endpoint.fetch)
 
     expect(result).toMatchObject({ exitCode: 0, sleeps: [], stdout: "Idle: no pending or running Agent Invocations.\n" })
-    expect(endpoint.inputs).toEqual([{ limit: 100 }])
+    expect(endpoint.inputs).toEqual([{ limit: 100, status: ["pending", "running"] }])
   })
 
   it("waits until the running Invocations finish and prints them once", async () => {
@@ -116,6 +116,37 @@ describe("vitehub agent invocations wait-idle", () => {
     const result = await waitIdle(["--timeout", "1s"], endpoint.fetch)
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain("  late running")
+  })
+
+  it("falls back once for an older strict Console and still finds work on later pages", async () => {
+    const inputs: unknown[] = []
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const input = operationRpcRequest(url, init?.body).input as ListInput & { status?: string[] }
+      inputs.push(input)
+      if (input.status) return operationRpcResponse(url, { ok: false, failure: {
+        code: "WHOCALLS_INVALID_INPUT", issues: [{ path: "status", message: "Invalid key" }], why: "Invalid key",
+      } })
+      return operationRpcResponse(url, { ok: true, output: input.cursor
+        ? { invocations: [summary("late", "running")] }
+        : { cursor: "next", invocations: [summary("done", "completed")] } })
+    })
+    const result = await waitIdle(["--timeout", "1s"], fetch as unknown as typeof globalThis.fetch)
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("late running")
+    const page = [{ limit: 100 }, { limit: 100, cursor: "next" }]
+    expect(inputs).toEqual([{ limit: 100, status: ["pending", "running"] }, ...page, ...page])
+  })
+
+  it.each(["disconnect", "auth", "cursor"])("does not retry without filters or report idle on %s errors", async (failure) => {
+    const fetch = vi.fn(async (url: string) => {
+      if (failure === "disconnect") throw new Error("Connection reset")
+      if (failure === "auth") return operationRpcResponse(url, { ok: false, failure: { code: "UNAUTHORIZED", why: "Unauthorized", status: 401 } })
+      return operationRpcResponse(url, { ok: false, failure: {
+        code: "WHOCALLS_INVALID_INPUT", issues: [{ path: "cursor", message: "Invalid cursor" }], why: "Invalid cursor",
+      } })
+    })
+    expect(await waitIdle([], fetch as unknown as typeof globalThis.fetch)).toMatchObject({ exitCode: 1, stdout: "" })
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   it("times out when a paginated idle scan finishes after the deadline", async () => {

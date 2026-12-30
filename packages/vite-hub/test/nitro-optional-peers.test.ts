@@ -27,7 +27,7 @@ it("externalizes only absent optional dependencies declared by the importing pac
   await writeFile(join(root, "node_modules/present/package.json"), JSON.stringify({ name: "present", exports: { import: "./index.js" } }))
   await writeFile(join(root, "node_modules/present/index.js"), "export default true")
   const plugin = nitroOptionalPeers()
-  const resolveId = plugin.resolveId
+  const resolveId = typeof plugin.resolveId === "function" ? plugin.resolveId : plugin.resolveId?.handler
   if (typeof resolveId !== "function") throw new TypeError("Expected a resolver")
   const resolveDependency = vi.fn(async () => null)
   const resolve = (source: string, from = importer) => Reflect.apply(resolveId, { resolve: resolveDependency }, [source, from])
@@ -42,7 +42,8 @@ it("externalizes only absent optional dependencies declared by the importing pac
   expect(await resolve("node:fs")).toBeUndefined()
   expect(await resolve("#virtual")).toBeUndefined()
   expect(await resolve("@channel/missing", "\0virtual")).toBeUndefined()
-  const aliasResolver = nitroOptionalPeers({ alias: { "@channel/missing": "/custom-adapter.js" } }).resolveId
+  const aliasHook = nitroOptionalPeers({ alias: { "@channel/missing": "/custom-adapter.js" } }).resolveId
+  const aliasResolver = typeof aliasHook === "function" ? aliasHook : aliasHook?.handler
   if (typeof aliasResolver !== "function") throw new TypeError("Expected a resolver")
   expect(await Reflect.apply(aliasResolver, {}, ["@channel/missing", importer])).toBeUndefined()
   expect(await Reflect.apply(aliasResolver, {}, ["@channel/missing/subpath", importer])).toBeUndefined()
@@ -74,7 +75,8 @@ it.skipIf(nodeMajor < 24)("preserves optional packages supplied by registered re
   try {
     expect(() => findPackageJSON("pnp-peer/package.json", pathToFileURL(importer))).toThrow()
     const resolve = vi.fn(async (source: string, from: string) => ({ id: createRequire(from).resolve(source) }))
-    const resolveId = nitroOptionalPeers().resolveId
+    const resolveHook = nitroOptionalPeers().resolveId
+    const resolveId = typeof resolveHook === "function" ? resolveHook : resolveHook?.handler
     if (typeof resolveId !== "function") throw new TypeError("Expected a resolver")
     const options = { custom: { fixture: true }, isEntry: false }
     expect(await Reflect.apply(resolveId, { resolve }, ["pnp-peer", importer, options])).toEqual({ id: installed })

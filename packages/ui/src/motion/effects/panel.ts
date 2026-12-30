@@ -1,6 +1,6 @@
 import { prefersReducedMotion } from "../reduced-motion.ts";
+import { panelAttribute, panelSync, writeMotionStyle } from "../registry.ts";
 import type { MotionEffect, MotionRoot } from "../registry.ts";
-import { writeMotionStyle } from "../registry.ts";
 import { createSpring } from "../spring.ts";
 import type { Spring } from "../spring.ts";
 
@@ -9,11 +9,18 @@ interface Resize {
   frame: number;
 }
 
+interface RootTracker {
+  track(element: HTMLElement): void;
+  untrack(element: HTMLElement): void;
+  prune(): void;
+}
+
 const resizeSpring = { stiffness: 420, damping: 30 };
-const panelSelector = "[data-motion-panel]";
+const panelSelector = `[${panelAttribute}]`;
 const resizes = new WeakMap<HTMLElement, Resize>();
 const widths = new WeakMap<HTMLElement, number>();
 const tracking = new WeakMap<HTMLElement, number>();
+const rootTrackers = new Set<RootTracker>();
 const unit = 100;
 
 function stopResize(element: HTMLElement): void {
@@ -41,7 +48,7 @@ function watchPanels(root: MotionRoot): () => void {
     resize.observe(element, { box: "border-box" });
   }
   function untrack(element: HTMLElement): void {
-    panels.delete(element);
+    if (!panels.delete(element)) return;
     resize.unobserve(element);
     const count = tracking.get(element) ?? 1;
     if (count > 1) {
@@ -52,27 +59,35 @@ function watchPanels(root: MotionRoot): () => void {
     stopResize(element);
     widths.delete(element);
   }
-  const observer = new MutationObserver(records => {
-    for (const element of panels) {
-      if (!root.contains(element) || !element.matches(panelSelector)) untrack(element);
-    }
-    for (const record of records) {
-      if (record.type === "attributes" && record.target instanceof HTMLElement) track(record.target);
-      for (const node of record.addedNodes) {
-        if (!(node instanceof HTMLElement)) continue;
-        track(node);
-        for (const element of node.querySelectorAll<HTMLElement>(panelSelector)) track(element);
+  const tracker: RootTracker = {
+    track,
+    untrack,
+    prune() {
+      for (const element of panels) {
+        if (!root.contains(element) || !element.matches(panelSelector)) untrack(element);
       }
-    }
-  });
+    },
+  };
+  rootTrackers.add(tracker);
   if (root instanceof HTMLElement) track(root);
   for (const element of root.querySelectorAll<HTMLElement>(panelSelector)) track(element);
-  observer.observe(root, { subtree: true, childList: true, attributeFilter: ["data-motion-panel"] });
   return () => {
-    observer.disconnect();
+    rootTrackers.delete(tracker);
     for (const element of panels) untrack(element);
     resize.disconnect();
   };
+}
+
+function syncPanels(target?: HTMLElement): void {
+  if (target) {
+    const matched = target.matches(panelSelector);
+    for (const tracker of rootTrackers) {
+      if (matched) tracker.track(target);
+      else tracker.untrack(target);
+    }
+    return;
+  }
+  for (const tracker of rootTrackers) tracker.prune();
 }
 
 function frameOf(element: HTMLElement): number {
@@ -85,11 +100,14 @@ function write(element: HTMLElement, resize: Resize): void {
   writeMotionStyle(element, { width: `${resize.spring.value * unit - resize.frame}px` });
 }
 
-export const panel: MotionEffect = {
+export const panel: MotionEffect = Object.assign({
   name: "panel",
   selector: panelSelector,
   watch: watchPanels,
-  state(element) {
+  enter(element: HTMLElement) {
+    for (const tracker of rootTrackers) tracker.track(element);
+  },
+  state(element: HTMLElement) {
     let resize = resizes.get(element);
     const from = resize?.spring.active ? resize.spring.value * unit : widths.get(element);
     if (resize?.spring.active) writeMotionStyle(element, { width: null });
@@ -115,4 +133,4 @@ export const panel: MotionEffect = {
     resize.spring.to(to / unit);
     if (resize.spring.active) write(element, resize);
   },
-};
+}, { [panelSync]: syncPanels });
