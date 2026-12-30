@@ -146,7 +146,7 @@ Returned text becomes model input. Treat `args` as untrusted.
 | --- | --- | --- | --- |
 | `commands` | `Record<string, InputCommand>` | required unless `debug` is `true` | Command map keyed by lowercase stable command names. |
 | `commands.*.call` | `(input) => Partial<AgentRunInput> \| Response \| string \| void` | remove command text | Handler that rejects, transforms, enriches, or answers the request. Receives `args`, `command`, `context`, `input`, `message`, `name`, and `text`. |
-| `commands.*.channels` | `string[]` | all Channels | Configured Channel ID allowlist. |
+| `commands.*.channels` | `string[]` | all Channels | Configured Channel ID allowlist. IDs must be non-empty. |
 | `commands.*.description` | `string` | none | Command description for metadata and inspection. |
 | `commands.*.hooks` | `{ 'agent:input'?, 'agent:finish'? }` | none | Command-scoped lifecycle hooks with `ctx.message.reply/update/react` delivery helpers. |
 | `debug` | `boolean` | `false` | Add `/debug`, which replies with the Console link of the previous Invocation. |
