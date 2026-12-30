@@ -14,6 +14,7 @@
  *
  * This module does not handle non-chat webhooks, webhook queues, or the web chat HTTP route.
  */
+import { invariantError } from "@vite-hub/internal/invariant"
 import type { Adapter, Chat, Message as ChatSdkMessage, StateAdapter, WebhookOptions } from "chat"
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 
@@ -68,6 +69,7 @@ import { hasActiveWorkflowRuntime, resolveChatAdapters } from "./webhook-queue.t
 import {
   drainInlineChatInvocations,
   interruptedChatIndexKey,
+  interruptedChatStepsKey,
   isInterruptedChatRecord,
   resumeInterruptedChatInvocation,
   updateInterruptedChatIndex,
@@ -160,9 +162,12 @@ export async function saveInterruptedChatSteps(
     const records = await state.get<Record<string, InterruptedChatRecord>>(interruptedChatIndexKey(titleKeyPrefix))
     for (const record of Object.values(records ?? {})) {
       if (record.agentName !== agentName || record.channelId !== registration.channelId || await agentInvocationId(record.runId, agentName) !== id) continue
-      await updateInterruptedChatIndex(state, titleKeyPrefix, (current) => {
+      await updateInterruptedChatIndex(state, titleKeyPrefix, (current, mutations) => {
         const existing = Object.hasOwn(current, record.runId) ? current[record.runId] : undefined
-        if (existing && !existing.recoveryToken && existing.startedAt === record.startedAt) existing.steps = steps
+        if (!existing || existing.recoveryToken || existing.startedAt !== record.startedAt) return
+        mutations.push({ type: "set", key: interruptedChatStepsKey(titleKeyPrefix, record.runId), value: steps })
+        const { steps: _steps, ...saved } = existing
+        current[record.runId] = { ...saved, hasSteps: true }
       })
       return
     }
@@ -206,7 +211,8 @@ export async function resumeInterruptedChatInvocations(
     await Promise.all(records.map(async (record) => {
       const recoveryToken = randomToken()
       let claimed = false
-      await updateInterruptedChatIndex(state.state, state.titleKeyPrefix, (current) => {
+      let steps: readonly AgentInvocationStep[] | undefined
+      await updateInterruptedChatIndex(state.state, state.titleKeyPrefix, async (current) => {
         const existing = Object.hasOwn(current, record.runId) ? current[record.runId] : undefined
         if (!existing || existing.recoveryToken !== record.recoveryToken || existing.startedAt !== record.startedAt) return
         const remaining = Date.parse(existing.startedAt) + agentRecoverySweepGraceMs - Date.now()
@@ -214,13 +220,23 @@ export async function resumeInterruptedChatInvocations(
           revisit?.(existing, remaining)
           return
         }
+        steps = existing.steps
+        if (existing.hasSteps) {
+          const saved = await state.state.get<AgentInvocationStep[]>(interruptedChatStepsKey(state.titleKeyPrefix, record.runId))
+          if (!Array.isArray(saved)) throw invariantError("An interrupted chat with saved steps requires its step log.")
+          steps = saved
+        }
         record.steps = existing.steps
+        record.hasSteps = existing.hasSteps
         current[record.runId] = { ...existing, recoveryToken, startedAt: new Date().toISOString() }
         claimed = true
+      }).catch((error) => {
+        claimed = false
+        reportAgentRecoveryFailure("[vitehub] Interrupted chat invocation could not be claimed.", error)
       })
       if (!claimed) return
       const accepted = await resumeInterruptedChatInvocation({
-        adapter, agent, agentName, chat, chatOptions, record, waitUntil: context.waitUntil,
+        adapter, agent, agentName, chat, chatOptions, record: { ...record, steps }, waitUntil: context.waitUntil,
         async renew() {
           let owned = false
           await updateInterruptedChatIndex(state.state, state.titleKeyPrefix, (current) => {

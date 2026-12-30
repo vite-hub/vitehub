@@ -659,7 +659,7 @@ describe("step log of an inline Chat turn", () => {
     first.wake()
   })
 
-  it("keeps the steps when another starting process claims the Chat retry", async () => {
+  it.each(["its own key", "an older inline index record"])("keeps the steps in %s when another starting process claims the Chat retry", async (storage) => {
     const { files, id, order, restarted, turns } = await interruptOrderTurn(true)
     const other = await startProcess(files, [], { order, stepLog: true })
     await drainInlineChatInvocations({ timeoutMs: 0 })
@@ -680,8 +680,20 @@ describe("step log of an inline Chat turn", () => {
       restarted.boot()
       await vi.waitFor(() => expect(released).toBe(true), { timeout: 5_000 })
       expect(await other.store.getSummary(id)).toMatchObject({ status: "failed" })
+      const records = await other.state.get<Record<string, { hasSteps?: boolean, runId: string }>>(indexKey)
+      const [saved] = Object.values(records ?? {})
+      expect(saved?.hasSteps).toBe(true)
+      expect(saved).not.toHaveProperty("steps")
+      const key = `${indexKey}:steps:${saved!.runId}`
+      expect(await other.state.get(key)).toHaveLength(stepKeys.length)
+      if (storage === "an older inline index record") {
+        const inline = Object.fromEntries(Object.entries(saved!).filter(([name]) => name !== "hasSteps"))
+        await other.state.set(indexKey, { ...records, [saved!.runId]: { ...inline, steps: await other.state.get(key) } })
+        await other.state.delete(key)
+      }
       other.boot()
       await vi.waitFor(async () => expect((await turns()).map(turn => turn.status).sort()).toEqual(["completed", "failed"]), { timeout: 10_000 })
+      expect(await other.state.get(key)).toBeNull()
       expect(order.prompts[1]).toContain("AGENT_TOOL_CALL_INTERRUPTED")
       expect(order.lookup).toHaveBeenCalledOnce()
       expect(order.charge).toHaveBeenCalledOnce()
@@ -689,6 +701,23 @@ describe("step log of an inline Chat turn", () => {
     finally {
       resume()
     }
+  })
+
+  it("reports an interrupted chat that lost its saved steps and resumes the others", async () => {
+    const reported = vi.spyOn(console, "error").mockImplementation(() => {})
+    const files = await sharedFiles()
+    const prompts: string[] = []
+    const process = await startProcess(files, prompts)
+    await writeInterruptedTurn(files, "lost-steps", 3001, 456, { status: "failed" })
+    await writeInterruptedTurn(files, "healthy", 3002, 457, { status: "failed" })
+    const records = (await process.state.get<Record<string, object>>(indexKey))!
+    await process.state.set(indexKey, { ...records, "lost-steps": { ...records["lost-steps"], hasSteps: true } })
+
+    process.boot()
+    await vi.waitFor(async () => expect(Object.keys((await process.state.get<Record<string, unknown>>(indexKey)) ?? {})).toEqual(["lost-steps"]), { timeout: 5_000 })
+
+    expect(prompts).toHaveLength(1)
+    expect(reported).toHaveBeenCalledWith("[vitehub] Interrupted chat invocation could not be claimed.", expect.objectContaining({ message: expect.stringContaining("requires its step log") }))
   })
 
   it("fails before calling the model again when a non-replayable result exceeded the step limit", async () => {
