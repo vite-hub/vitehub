@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 import { presetsBuildRevision } from "../internal/build-revision.ts";
 import { presetsErrorDiagnostics } from "../error-diagnostics.ts";
 import { invariant } from "@vite-hub/internal/invariant";
-import * as v from "valibot";
 import { join, resolve } from "node:path";
 import { forgeBranchRules, forgeErrorStatus, forgeMerge, MergeBlockedError, RateLimitedError, repoRef, retargetPullRequest, type ThreadRef } from "@vite-hub/forge";
 import type { GitHubConflictResolution, GitHubHost } from "../github/index.ts";
@@ -28,6 +27,7 @@ import { PullRequestInbox, normalizePullRequest, type Claim, type ClaimCandidate
 import { matchesBabysitterPullRequestFilter } from "./pull-request-filter.ts";
 import { snapshotPrompt, snapshotTurn, assertPromptFits } from "./inbox/snapshot-prompt.ts";
 import { snapshotPullRequest, createClaimStopCheck, claimStopReason, claimStateOf } from "./inbox/claim-state.ts";
+import { mergeQueueWait, readMergeQueueEntry } from "./merge-queue.ts";
 import { hydrateSnapshot, readHeadChecks, reconcileOneSnapshot, readForgePullRequestThreads, detectChangedPullRequests, probeChangedSnapshots, type ReadGraphql } from "./inbox/snapshot-sync.ts";
 import type { PullRequestInboxStorage } from "./inbox/storage.ts";
 import { actionLocation, hydrateFailedCiEvidence, newestCheckRun } from "./inbox/ci-evidence.ts";
@@ -957,6 +957,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       return await parkMerge(`${reason}, but GitHub Actions already has at least ${queuedRunLimit} queued runs; the host updates the branch when the queue is shorter.`, Date.now() + 10 * 60_000, { reasonCode: "ci-queue" });
     };
     const stoppedKey = `direct-merge-stopped:${repository}#${number}`;
+    const queueKey = `merge-queue-since:${repository}#${number}`;
     const firstCheckKey = `first-check-wait:${repository}#${number}`;
     if (pending) {
       try {
@@ -970,23 +971,17 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           return "merged";
         }
         const reconcileEnqueued = async (): Promise<"merged" | "blocked"> => {
-          const [repositoryOwner, name] = repository.split("/");
-          const { provider } = await forge(repository, signal);
-          const query = `query BabysitterMergeQueueEntry($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state headRefOid mergeQueueEntry{id}}}}`;
-          const response = (await provider.request<unknown>("POST", "/graphql", { body: { query, operationName: "BabysitterMergeQueueEntry", variables: { owner: repositoryOwner, name, number } }, signal })).data;
-          if (isRuntimeRecord(response) && Array.isArray(response.errors) && response.errors.length > 0) {
-            const messages = response.errors.map(error => isRuntimeRecord(error) && hasRuntimeType(error.message, "string") ? error.message : String(error));
-            throw presetsErrorDiagnostics.PRESETS_BABYSITTER_MERGE_QUEUE_QUERY_FAILED({ errors: messages.join("; ") });
-          }
-          const queued = v.parse(v.object({ repository: v.object({ pullRequest: v.object({
-            state: v.string(), headRefOid: v.string(), mergeQueueEntry: v.nullable(v.object({ id: v.string() })),
-          }) }) }), isRuntimeRecord(response) && "data" in response ? response.data : response).repository.pullRequest;
+          const queued = await readMergeQueueEntry(readGraphql(repository, signal), repository, number);
           const terminal = queued.state === "MERGED" || queued.state === "CLOSED";
           const headChanged = /^[a-f\d]{40}$/i.test(queued.headRefOid) && queued.headRefOid !== pending.head;
-          if (!terminal && !headChanged) return await parkMerge("Waiting for a definitive GitHub merge queue outcome.");
+          const saved = await pullRequestInbox.meta(queueKey);
+          const since = isRuntimeRecord(saved) && saved.head === pending.head ? Number(saved.since) : pending.startedAt;
+          if (!isRuntimeRecord(saved) || saved.head !== pending.head) await pullRequestInbox.setMeta(queueKey, { head: pending.head, since });
+          const wait = terminal || headChanged ? undefined : mergeQueueWait(queued, { ...pending, since }, pullRequestInbox.now());
+          if (wait) return await parkMerge(wait.reason, wait.retryAt, wait.blocker);
           await pullRequestInbox.hydrate(claim, { refresh: true });
           await pullRequestInbox.clearDirectMerge(repository, number, pending.token);
-          await pullRequestInbox.finish(claim, { text: `Enqueued merge reconciled: ${terminal ? queued.state.toLowerCase() : "expected head changed"}.`, terminal, retry: !terminal,
+          await pullRequestInbox.finish(claim, { text: `Enqueued merge reconciled: ${terminal ? queued.state.toLowerCase() : headChanged ? "expected head changed" : "the merge queue dropped it, so every merge check runs again"}.`, terminal, retry: !terminal,
             mergedHead: queued.state === "MERGED" ? queued.headRefOid : undefined });
           if (queued.state === "MERGED") schedulerEvent("babysitter.owner.merged", { ...owner, head_sha: pending.head, avoided_invocation: true });
           return queued.state === "MERGED" ? "merged" : "blocked";
