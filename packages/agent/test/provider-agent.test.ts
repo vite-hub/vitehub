@@ -4949,6 +4949,7 @@ cli_auth_credentials_store = "keyring"
       type: "object",
       properties: {
         format: { type: "string", format: "custom", description: "It's a \"short\" name" },
+        range: { type: "array", items: [{ type: "number" }, { type: "number" }], minItems: 2 },
         verdict: { oneOf: [{ const: "pass" }, { type: "string", pattern: "^fail" }] },
       },
       required: ["format"],
@@ -4966,10 +4967,13 @@ cli_auth_credentials_store = "keyring"
       type: "object",
       properties: {
         format: { type: "string", description: "It's a \"short\" name" },
+        range: { type: "array", minItems: 2 },
         verdict: { anyOf: [{ const: "pass" }, { type: "string" }] },
       },
       required: ["format"],
     })
+    expect(await launchArgs("claude-code", { type: "object", properties: { "first name": { type: "string" } } })).not.toContain("--json-schema")
+    expect(await launchArgs("claude-code", { type: "object", oneOf: [{ required: ["a"] }, { required: ["b"] }] })).not.toContain("--json-schema")
     expect(await launchArgs("claude-code", { type: "string" })).not.toContain("--json-schema")
     expect(await launchArgs("claude-code", jsonSchema, { nativeStructuredOutput: false })).not.toContain("--json-schema")
     expect(await launchArgs("codex", jsonSchema)).not.toContain("--json-schema")
