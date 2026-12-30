@@ -1103,6 +1103,29 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
+  it.each([
+    ["REVIEW_REQUIRED", "Needs maintainer approval", "The rules of main require an approving review of aaaaaaa"],
+    [null, "Waiting to merge", "mergeable_state blocked"],
+  ])("tells a person what a merge that GitHub blocks waits for (review decision %s)", async (reviewDecision, title, summary) => {
+    const f = await fixture(false, false, { merge: "direct", mergeableState: "blocked", verifyHostIdentity: true, result: { disposition: "park", text: "Reviewed", reviewedHead: "a".repeat(40) } });
+    const command = f.command.getMockImplementation()!;
+    f.command.mockImplementation(async (args, request) => args.some(arg => arg.includes("BabysitterReviewDecision"))
+      ? { stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewDecision } } } }), stderr: "" } : command(args, request));
+    try {
+      await f.reconcile();
+      const clock = vi.spyOn(Date, "now").mockReturnValue((await f.runtime.inbox.get("acme/app", 12))!.wait!.retryAt! + 1);
+      try {
+        await f.reconcile();
+        const [delivery] = await f.runtime.inbox.pendingStatusDeliveries();
+        const activity = babysitterActivity(delivery!, (await f.runtime.inbox.get("acme/app", 12))!);
+        expect(activity.notice.title).toBe(title);
+        expect(activity.summary).toContain(summary);
+        expect(f.passes).toHaveLength(1);
+        expect(f.command.mock.calls.some(([args]) => args.includes("PUT"))).toBe(false);
+      } finally { clock.mockRestore(); }
+    } finally { await f.runtime.inbox.close(); }
+  });
+
   it("opens an action notice when a reviewed source's required counterpart closes unmerged", async () => {
     const f = await fixture(false, false, {
       merge: { strategy: "direct", ready: () => true }, verifyHostIdentity: true,

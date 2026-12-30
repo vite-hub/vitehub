@@ -49,7 +49,7 @@ import { createGitHubRequiredCheckPolicyReader, evaluateGitHubRequiredChecks, ty
 import { approvalReviewers } from "./approval.ts";
 import { babysitterActivity, statusProjectionText } from "./inbox/status-delivery.ts";
 import { applyCounterpartOutcome, createCounterparts } from "./counterpart.ts";
-import { directMergeReadiness, feedbackFingerprints, foldCheckPolicy, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey, mergeResultStatus, pendingMergeRetryAt } from "./merge.ts";
+import { directMergeReadiness, feedbackFingerprints, foldCheckPolicy, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey, mergeResultStatus, pendingMergeRetryAt, mergeRefusal } from "./merge.ts";
 import { checksDependencyEvidence, checksStillRunning, conflictOnlyBlockers, createCheckWait, dailyPassExemption, failedConclusions, failureKeys, hasNewFailure, hasPendingChecks, humanFeedbackExemption, latestCheckSignals, missingRequiredChecks, pushCause, severeReviewSettled, reviewCheckRunning, reviewPushBudgetSpent, reviewPushBudgetWork, wakeReasons, type BabysitterWaitPolicy } from "./wait.ts";
 import { dailyPassResumeAt, nextReviewPushBudget, repairPushAllowance, type ProgressOutcome } from "./inbox/budgets.ts";
 import { createForgeQuota, createProviderQuota, isProviderFailure, isProviderInfrastructureError, isProviderRateLimit } from "./provider-quota.ts";
@@ -1099,7 +1099,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         conventionalTitles,
       });
       if (!current.ready) {
-        mergeSkipped(current.reason);
+        mergeSkipped(...await mergeRefusal(readGraphql(repository, signal), { repository, number, base, head: decision.head, reason: current.reason }));
         if (!pending && current.reason === "mergeable_state behind") {
           if (!await ciHasRoom(repository, number, signal)) return await parkForCiQueue(`${base} requires up-to-date branches`);
           if (!await updateBranch(owner, repository, number, decision.head, signal, live, { reopenFork: false })) return "not-ready";

@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
+import * as v from "valibot";
 import type { MergeBlockedError } from "@vite-hub/forge";
 import type { GitHubCheckEvidence, GitHubRequiredCheckPolicy, GitHubRequiredCheckState } from "../github/index.ts";
 import type { GitHubEvidence, GitHubReviewThread } from "./inbox/types.ts";
 import type { Snapshot } from "./inbox/store.ts";
+import type { ReadGraphql } from "./inbox/snapshot-sync.ts";
 import { presetsErrorDiagnostics } from "../error-diagnostics.ts";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 import { newestCheckRun } from "./inbox/ci-evidence.ts";
@@ -438,6 +440,22 @@ export function liveMergeReadiness(live: unknown, head: string, reviewPolicy: { 
   if (!hasRuntimeType(target, "string") || base?.ref !== target) return no(`base ${String(base?.ref ?? "unknown")} is not the default branch`);
   if (live.mergeable_state !== "clean" && live.mergeable_state !== "unstable") return no(`mergeable_state ${String(live.mergeable_state ?? "unknown")}`);
   return { ready: true, head };
+}
+
+const reviewDecisionSchema = v.object({ data: v.object({ repository: v.object({ pullRequest: v.object({ reviewDecision: v.nullable(v.string()) }) }) }) });
+
+/**
+ * The reason a person reads for a merge that GitHub's live state refuses, as `mergeSkipped()` arguments. The REST
+ * pull request says only that it is blocked, so this asks for the review decision and names a missing approval.
+ */
+export async function mergeRefusal(graphql: ReadGraphql, { repository, number, base, head, reason }: { repository: string; number: number; base: string; head: string; reason: string }): Promise<[reason: string, fromPolicy?: boolean, action?: "approval"]> {
+  if (reason !== "mergeable_state blocked") return [reason];
+  const [owner = "", name = ""] = repository.split("/");
+  const response = await graphql("query BabysitterReviewDecision($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewDecision}}}", { owner, name, number }).catch(() => undefined);
+  const parsed = v.safeParse(reviewDecisionSchema, response);
+  const decision = parsed.success ? parsed.output.data.repository.pullRequest.reviewDecision : null;
+  if (decision !== "REVIEW_REQUIRED" && decision !== "CHANGES_REQUESTED") return [reason];
+  return [`The rules of ${base} require an approving review of ${head.slice(0, 7)} before it can merge.`, false, "approval"];
 }
 
 /**
