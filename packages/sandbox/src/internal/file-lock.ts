@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 
@@ -8,7 +8,7 @@ import { runtimeRecord } from "./runtime-type.ts";
 
 /**
  * Acquire a cross-process lock directory. A lock whose owner process is gone
- * on this host, or whose owner record stays unreadable, is treated as stale.
+ * on this host, or whose owner record stays missing or malformed, is treated as stale.
  */
 export async function acquireFileLock(
   path: string,
@@ -21,24 +21,26 @@ export async function acquireFileLock(
   const token = randomUUID();
   const pending = `${path}.pending-${token}`;
   abortSignal?.throwIfAborted();
+  const record = join(pending, "owner.json");
   await mkdir(pending, { mode: 0o700 });
   try {
     await writeOwner(
-      join(pending, "owner.json"),
+      record,
       JSON.stringify({ host: hostname(), pid: process.pid, token }),
       { flag: "wx", mode: 0o600 },
     );
     while (true) {
       abortSignal?.throwIfAborted();
+      let created = false;
       try {
-        await rename(pending, path);
+        await mkdir(path, { mode: 0o700 });
+        created = true;
+        await link(record, join(path, "owner.json"));
         break;
       } catch (error) {
         if (!(error instanceof Error && "code" in error)) throw error;
-        if (error.code !== "EEXIST" && error.code !== "ENOTEMPTY") {
-          if (error.code !== "EPERM" || !(await stat(path).catch(() => undefined))?.isDirectory())
-            throw error;
-        }
+        if (created && error.code === "ENOENT") continue;
+        if (error.code !== "EEXIST") throw error;
       }
       const staleToken = await staleLock(path);
       if (staleToken && (await staleLock(path)) === staleToken) {
@@ -58,7 +60,7 @@ export async function acquireFileLock(
   return async () => {
     if (released) return;
     if (!detached) {
-      await rename(path, pending);
+      await rename(path, join(pending, "released"));
       detached = true;
     }
     await (options.rm ?? rm)(pending, { force: true, recursive: true });
@@ -75,8 +77,9 @@ async function staleLock(path: string) {
         return undefined;
       }
     },
-    () => undefined,
+    (error: NodeJS.ErrnoException) => error.code === "ENOENT" ? undefined : null,
   );
+  if (owner === null) return undefined;
   if (!owner) {
     const item = await stat(path).catch(() => undefined);
     return item && Date.now() - item.mtimeMs > 5_000

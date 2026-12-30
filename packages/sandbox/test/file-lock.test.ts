@@ -115,4 +115,27 @@ describe("acquireFileLock", () => {
     await next?.();
     expect(await readdir(root)).toEqual([]);
   });
+
+  it("leaves a fresh empty directory for an older writer", async () => {
+    const root = await mkdtemp(join(tmpdir(), "file-lock-"));
+    roots.push(root);
+    const path = join(root, "lock");
+    await mkdir(path);
+    await expect(acquireFileLock(path, AbortSignal.timeout(100))).rejects.toMatchObject({
+      name: "TimeoutError",
+    });
+    expect(await readdir(path)).toEqual([]);
+  });
+
+  it("does not reclaim an old directory on an owner read error", async () => {
+    const root = await mkdtemp(join(tmpdir(), "file-lock-"));
+    roots.push(root);
+    const path = join(root, "lock");
+    await mkdir(join(path, "owner.json"), { recursive: true });
+    await utimes(path, 1, 1);
+    await expect(acquireFileLock(path, AbortSignal.timeout(100))).rejects.toMatchObject({
+      name: "TimeoutError",
+    });
+    expect(await readdir(root)).toEqual(["lock"]);
+  });
 });
