@@ -4974,6 +4974,9 @@ cli_auth_credentials_store = "keyring"
     })
     expect(await launchArgs("claude-code", { type: "object", properties: { "first name": { type: "string" } } })).not.toContain("--json-schema")
     expect(await launchArgs("claude-code", { type: "object", oneOf: [{ required: ["a"] }, { required: ["b"] }] })).not.toContain("--json-schema")
+    const node = { type: "object", properties: { next: { $ref: "#/definitions/node" } } }
+    expect(await launchArgs("claude-code", { ...node, definitions: { node } })).toContain("--json-schema")
+    expect(await launchArgs("claude-code", { type: "object", properties: { a: { oneOf: [{ type: "string" }] }, b: { $ref: "#/properties/a/oneOf/0" } } })).not.toContain("--json-schema")
     expect(await launchArgs("claude-code", { type: "string" })).not.toContain("--json-schema")
     expect(await launchArgs("claude-code", jsonSchema, { nativeStructuredOutput: false })).not.toContain("--json-schema")
     expect(await launchArgs("codex", jsonSchema)).not.toContain("--json-schema")

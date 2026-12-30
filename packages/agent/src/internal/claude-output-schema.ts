@@ -22,10 +22,12 @@ function compatible(schema: unknown): unknown {
   }))
 }
 
+const movedReference = /"\$ref":"#\/(?!(?:\$defs|definitions)\/[^/"]+")/
 const propertyName = /^[\w.-]{1,64}$/
 
-function refusedByAnthropic(schema: Record<string, unknown>): boolean {
+function staysInInstructions(schema: Record<string, unknown>): boolean {
   return ["allOf", "anyOf", "oneOf"].some(key => key in schema)
+    || movedReference.test(JSON.stringify(schema))
     || (isRuntimeRecord(schema.properties) && Object.keys(schema.properties).some(name => !propertyName.test(name)))
 }
 
@@ -34,8 +36,9 @@ function refusedByAnthropic(schema: Record<string, unknown>): boolean {
  * object schemas only and does not start with a keyword or format it does not know, so those are
  * removed, and so are tuple `items`, which Anthropic refuses. Without them a value can match two `oneOf` branches, so `oneOf` becomes `anyOf`. ViteHub validates the answer against the full schema afterwards.
  * Anthropic refuses the whole run when the root is a union or a field name is not a plain identifier, so those schemas stay in the instructions only.
+ * So do schemas with a `$ref` to a place other than a definition, because the changes above can move that place.
  */
 export function claudeOutputSchemaArg(output: AgentOutputDefinition | undefined): string | undefined {
   const schema = output && agentOutputJsonSchema(output.schema)
-  return schema?.type === "object" && !refusedByAnthropic(schema) ? `--json-schema ${JSON.stringify(JSON.stringify(compatible(schema)))}` : undefined
+  return schema?.type === "object" && !staysInInstructions(schema) ? `--json-schema ${JSON.stringify(JSON.stringify(compatible(schema)))}` : undefined
 }
