@@ -697,6 +697,44 @@ exit $status`,
     });
   }, 30_000);
 
+  it("finishes stale lock recovery before exiting on TERM", async () => {
+    const root = await temporaryRoot();
+    const workspace = join(root, "workspace");
+    const stateRoot = join(root, "remote-state");
+    const bin = join(root, "bin");
+    await Promise.all([mkdir(workspace), mkdir(bin), mkdir(stateRoot, { mode: 0o755 })]);
+    await fakeCrabbox(bin);
+
+    const key = "portable-sandbox-test/term-during-recovery";
+    const lock = join(stateRoot, `${createHash("sha256").update(key).digest("hex")}.lock`);
+    const deadPid = (await execFileAsync("sh", ["-c", "true & echo $!; wait"])).stdout.trim();
+    await writeFile(lock, `${deadPid}\ntoken-dead\n`);
+    const realLn = (await execFileAsync("sh", ["-c", "command -v ln"])).stdout.trim();
+    await executable(
+      bin,
+      "ln",
+      `"${realLn}" "$@" || exit 1
+if [ "$3" = "${lock}.stale-token-dead" ]; then kill -TERM "$PPID"; fi`,
+    );
+
+    await withEnvironment({ PATH: `${bin}:${process.env.PATH || ""}` }, async () => {
+      const sandbox = await resolveSandbox(
+        {
+          cwd: workspace,
+          home: { state: { ".acme": { key } } },
+          runtime: createCrabboxRuntime({ profile: "babysitter", stateRoot }),
+        },
+        {},
+      );
+      const provider = sandboxProvider(sandbox);
+      await expect(provider.createSession()).rejects.toBeInstanceOf(Error);
+      await access(`${lock}.stale-token-dead`);
+      await expect(access(lock)).rejects.toMatchObject({ code: "ENOENT" });
+      const session = await provider.createSession();
+      await session.destroy?.();
+    });
+  }, 30_000);
+
   it("exits a lock wait when the shell receives TERM", async () => {
     const root = await temporaryRoot();
     const workspace = join(root, "workspace");
