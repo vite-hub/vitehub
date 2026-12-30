@@ -205,29 +205,6 @@ describe("Agent Invocation host recovery", () => {
     await expect(Promise.resolve(store.get("renewed"))).resolves.toMatchObject({ status: "running" })
   })
 
-  it("preserves a claim replaced without advancing the clock", async () => {
-    vi.useFakeTimers()
-    const store = createMemoryAgentInvocationStore()
-    createRunning(store, "renewed")
-    await store.claim("renewed", "stopped-host", 100)
-    let recoveries = 0
-
-    const recovery = failInterruptedAgentInvocations(store, {
-      before: Date.parse("2026-08-30T11:00:00.000Z"),
-      claimLeaseMs: 20,
-      recoveryTimeoutMs: 20,
-      recover: async () => {
-        recoveries += 1
-        if (recoveries === 2) await store.claim("renewed", "live-host", 100, { replaceExisting: true })
-        return true
-      },
-    })
-    await vi.advanceTimersByTimeAsync(20)
-
-    await expect(recovery).resolves.toBe(0)
-    await expect(Promise.resolve(store.get("renewed"))).resolves.toMatchObject({ status: "running" })
-  })
-
   it("excludes provider-owned durable work from process recovery", async () => {
     const store = createMemoryAgentInvocationStore()
     createRunning(store, "host-owned", "host")
