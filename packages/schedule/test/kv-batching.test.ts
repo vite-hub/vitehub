@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { executeSchedule } from "../src/runtime/execute.ts"
+import { createScheduleRun, executeSchedule } from "../src/runtime/execute.ts"
 import { createScheduleKVStorage } from "../src/runtime/kv-storage.ts"
 import { createKVScheduleRunStore } from "../src/runtime/store.ts"
 
@@ -105,6 +105,40 @@ describe("KV Schedule Run Store batching", () => {
     const newestEntry = [...data.entries()].find(([key]) => key.includes("/newest-run/"))?.[1]
     expect(newestEntry?.ttl).toBeUndefined()
     expect(newestEntry?.value).toMatchObject({ id: nextRun.id })
+  })
+
+  it.each(["create", "execute"])("indexes the run when KV loses the reply to %s", async (action) => {
+    const { kv } = createCountedViteHubKV()
+    const setIfAbsent = kv.setIfAbsent
+    kv.setIfAbsent = async (...args) => {
+      await setIfAbsent(...args)
+      return [new Error("Connection closed"), undefined]
+    }
+    const runStore = createKVScheduleRunStore({ kvStore: createScheduleKVStorage(kv) })
+    const options = { runStore, scheduleId: "job", source: "static" as const, target: "job" }
+    const run = action === "create"
+      ? await createScheduleRun(options)
+      : await executeSchedule({ ...options, definition: { cron: "*/5 * * * *", run: async () => "ok" } })
+
+    expect(await runStore.listRuns({ scheduleId: "job" })).toEqual([run])
+    expect(await runStore.listRuns({ idPrefix: "srun_static_", limit: 1, scheduleId: "job" })).toEqual([run])
+  })
+
+  it("does not claim another worker's run after a lost reply", async () => {
+    const { kv } = createCountedViteHubKV()
+    kv.setIfAbsent = async (key, value) => {
+      if (value && typeof value === "object") await kv.set(key, { ...value, creationId: "other" })
+      return [new Error("Connection closed"), undefined]
+    }
+    const runStore = createKVScheduleRunStore({ kvStore: createScheduleKVStorage(kv) })
+    await expect(executeSchedule({
+      definition: { cron: "*/5 * * * *", run: async () => "ok" },
+      runStore,
+      scheduleId: "job",
+      source: "static",
+      target: "job",
+    })).rejects.toThrow("Connection closed")
+    expect(await runStore.listRuns({ scheduleId: "job" })).toEqual([])
   })
 
   it("keeps the running run as newest when a batch writes everything except the attempt", async () => {
