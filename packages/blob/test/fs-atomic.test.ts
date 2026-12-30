@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterEach, expect, it, vi } from "vitest"
@@ -9,7 +9,7 @@ import { createGate, fsDriver } from "./support/storage.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>()
-  return { ...actual, rm: vi.fn(actual.rm), readFile: vi.fn(actual.readFile), rename: vi.fn(actual.rename), writeFile: vi.fn(actual.writeFile) }
+  return { ...actual, copyFile: vi.fn(actual.copyFile), rm: vi.fn(actual.rm), readFile: vi.fn(actual.readFile), rename: vi.fn(actual.rename), writeFile: vi.fn(actual.writeFile) }
 })
 
 const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
@@ -35,6 +35,7 @@ async function expectFile(
 }
 
 afterEach(() => {
+  vi.mocked(copyFile).mockReset().mockImplementation(actual.copyFile)
   vi.mocked(rm).mockReset().mockImplementation(actual.rm)
   vi.mocked(readFile).mockReset().mockImplementation(actual.readFile)
   vi.mocked(rename).mockReset().mockImplementation(actual.rename)
@@ -75,6 +76,37 @@ it.each(["bytes", "metadata", "publication"] as const)("keeps partial %s hidden 
     await publication
   }
   await expectFile(driver, "complete", "application/custom", "new")
+})
+
+it("copies the replacement's bytes and metadata when the source changes once", async () => {
+  const { driver } = await fsDriver()
+  await driver.put("source", "old", { contentType: "text/plain", metadata: { version: "old" } })
+  vi.mocked(copyFile).mockImplementationOnce(async (...args) => {
+    await driver.put("source", "new", { contentType: "text/html", metadata: { version: "new" } })
+    await actual.copyFile(...args)
+  })
+
+  await driver.copy!("source", "destination")
+  expect(await (await driver.get("destination"))?.text()).toBe("new")
+  await expect(driver.head("destination")).resolves.toMatchObject({ contentType: "text/html", metadata: { version: "new" } })
+})
+
+it("keeps the previous destination when the source changes on all three copy attempts", async () => {
+  const { base, driver } = await fsDriver()
+  await driver.put("source", "old")
+  await driver.put("destination", "keep", { metadata: { version: "original" } })
+  let attempts = 0
+  vi.mocked(copyFile).mockImplementation(async (...args) => {
+    expect(await readdir(join(base, ".vitehub", "blob-writes"))).toEqual([])
+    await driver.put("source", String(++attempts))
+    await actual.copyFile(...args)
+  })
+
+  await expect(driver.copy!("source", "destination")).rejects.toMatchObject({ code: "BLOB_OBJECT_CHANGED_DURING_READ" })
+  expect(attempts).toBe(3)
+  expect(await readdir(join(base, ".vitehub", "blob-writes"))).toEqual([])
+  expect(await (await driver.get("destination"))?.text()).toBe("keep")
+  await expect(driver.head("destination")).resolves.toMatchObject({ metadata: { version: "original" } })
 })
 
 it("retries a read spanning publication and deletes only the observed generation", async () => {
