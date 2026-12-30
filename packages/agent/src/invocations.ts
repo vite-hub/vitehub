@@ -53,8 +53,8 @@ import { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, AGENT_INVOCATION_TRUN
 import { namedTruncationAttributes, serializedObservationsByteLength, utf8ByteLength } from "./internal/invocation-observation-bytes.ts"
 import { agentInvocationJournalContentTraceLogSymbol, agentInvocationJournalTraceLogSymbol } from "./trace.ts"
 import { createInvocationClaimId, failInterruptedAgentInvocations } from "./server/invocation-health.ts"
-import { createAgentStepLog } from "./internal/step-log.ts"
-import type { AgentStepLog } from "./internal/step-log.ts"
+import { gmailRetriesAnnotation, pendingAgentInvocationAnnotation, pendingGmailRetry } from "./internal/channel-item-reservation.ts"
+import { type AgentStepLog, createAgentStepLog, createGmailResultStep } from "./internal/step-log.ts"
 
 import type { AgentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
 import type { InlineChatTurn } from "./internal/inline-chat-step-log.ts"
@@ -535,7 +535,7 @@ export const exclusiveAgentInvocation: unique symbol = Symbol("vitehub.exclusive
 /** Marks a queued attempt and whether earlier/later attempts can reuse this Invocation. */
 export const queuedAgentInvocation: unique symbol = Symbol("vitehub.queuedAgentInvocation")
 export const inheritedAgentInvocationClaim: unique symbol = Symbol("vitehub.inheritedAgentInvocationClaim")
-export const pendingAgentInvocationAnnotation = "vitehub.invocation.executionPending"
+export { pendingAgentInvocationAnnotation }
 export const workflowDispatchAttemptedAnnotation = "vitehub.invocation.workflowDispatchAttempted"
 
 export function pendingAgentInvocationAnnotations(input: AgentRunMetadata["annotations"]): NonNullable<AgentRunMetadata["annotations"]> {
@@ -563,6 +563,7 @@ export interface AgentInvocationJournal<TRuntimeConfig extends AgentRuntimeConfi
   readonly claimStatus?: "owned" | "conflict" | "unavailable"
   /** The step log of this Workflow turn or inline Chat turn. Absent unless the journal sets `stepLog` and the store keeps steps. */
   readonly stepLog?: AgentStepLog
+  readonly gmailResult?: ReturnType<typeof createGmailResultStep>
   /**
    * Loads the step log of the interrupted attempt and clears {@link driverInterrupted}, so the Driver continues from it.
    * Returns false, and changes nothing, unless this journal holds the claim of a record that is still `running`
@@ -672,7 +673,7 @@ function isStringRecord(value: unknown): value is Record<string, unknown> {
 function normalizeAnnotations(input: AgentRunMetadata["annotations"]): Record<string, AgentInvocationAnnotationValue> | undefined {
   if (!input || typeof input !== "object") return
   const annotations: Record<string, AgentInvocationAnnotationValue> = {}
-  const reserved = new Set([pendingAgentInvocationAnnotation, workflowDispatchAttemptedAnnotation, "vitehub.channel.key", "vitehub.channel.thread", "triggeredBy"])
+  const reserved = new Set([pendingAgentInvocationAnnotation, workflowDispatchAttemptedAnnotation, gmailRetriesAnnotation, "vitehub.channel.key", "vitehub.channel.thread", "triggeredBy"])
   const entries = Object.entries(input)
   for (const [key, value] of [...entries.filter(([key]) => reserved.has(key)), ...entries.filter(([key]) => !reserved.has(key))]) {
     if (Object.keys(annotations).length >= MAX_ANNOTATIONS) break
@@ -1612,6 +1613,7 @@ function applyStoreUpdate(
   if (appended && record.origin === "otlp" && (otlpHarness || appended.attributes?.["otlp.span.id"])) {
     reconcileOtlpMetadata(updated, appended, otlpHarness, otlpAgentName)
   }
+  if (record.error && input.status && !input.error && typeof record.annotations?.[gmailRetriesAnnotation] === "number") delete updated.error
   if (input.retryPending && status === "failed") updated.retryPending = true
   else if (input.status || Object.hasOwn(input, "retryPending")) delete updated.retryPending
   for (const field of ["authUserId", "channelId", "origin", "threadId"] as const) {
@@ -2481,8 +2483,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             throw error
           }
         })
-        const recorded = result === true
-        stepsRecorded ||= recorded
+        stepsRecorded ||= result === true
         return result === storeOperationTimedOut ? undefined : result
       }
       const stepLog = options.stepLog && (bindOptions.driverAtMostOnce || bindOptions.inlineChatTurn) && getSteps && putStep
@@ -2492,6 +2493,11 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             timestamp: new Date().toISOString(),
             type: "lifecycle",
           }), (key, value) => recordStep({ key, value }))
+        : undefined
+      const gmailRetries = latestAnnotations?.[gmailRetriesAnnotation]
+      const gmailResult = bindOptions.executionMode === "inline" && typeof gmailRetries === "number" && getSteps && putStep
+        ? createGmailResultStep(gmailRetries, async () => createdNew ? [] : await boundedStore(() => getSteps.call(store, recordId)), recordStep,
+            () => update({ annotations: { ...latestAnnotations, [gmailRetriesAnnotation]: 0 }, timestamp: new Date().toISOString() }))
         : undefined
       const owner: { authUserId?: string } = {}
       const supportsBatchObservations = () => storeSupportsBatchObservationUpdates(store)
@@ -2764,6 +2770,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         get driverInterrupted() { return driverInterrupted },
         get claimStatus() { return ownsRecord ? "owned" : claimConflict ? "conflict" : claimUnavailable ? "unavailable" : "conflict" },
         ...(stepLog ? { stepLog } : {}),
+        ...(gmailResult ? { gmailResult } : {}),
         async resumeInterruptedDriver() {
           if (!stepLog || !getSteps || !interruptedWhileRunning || !ownsRecord) return false
           const steps = await boundedStore(() => getSteps.call(store, recordId))
@@ -2880,12 +2887,14 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           if (runningRequested && !runningPersisted && !stoppedBeforeDriver) {
             runningPersisted = await update({ cancelNotEnforcedBy: cancelNotEnforcedBy ?? null, cancelWarningPending: cancellationDriver?.enforced === false && !driverDispatched, cancelWarningOwnerId: cancellationOwnerId, status: "running", timestamp: new Date().toISOString() })
           }
-          const outcome: Pick<AgentInvocationStoreUpdateInput, "status"> = (status === "cancelled" && !cancellation.signal.aborted && isWebhookQueueStop(error))
+          const retryPending = status === "failed" && (bindOptions.retryPending === true || (typeof bindOptions.retryPending === "function" && bindOptions.retryPending(error)))
+          const gmailRetry = status === "failed" && gmailResult?.saved && !cancellation.signal.aborted ? pendingGmailRetry(latestAnnotations, retryPending) : undefined
+          const outcome: Pick<AgentInvocationStoreUpdateInput, "status" | "annotations"> = (status === "cancelled" && !cancellation.signal.aborted && isWebhookQueueStop(error))
             || (status === "cancelled" && stepsRecorded && bindOptions.inlineChatTurn?.retryPending())
             || (status === "failed" && stoppedBeforeDriver)
             ? {}
-            : { status }
-          const failure = outcome.status ? redactedError(error) : undefined
+            : gmailRetry ?? { status }
+          const failure = outcome.status && (!gmailRetry || retryPending) ? redactedError(error) : undefined
           if (!batchInFinish) {
             for (const observation of pendingOutcomes.slice(0, -1)) {
               const persisted = await update({ observation, timestamp: observation.timestamp })
@@ -2907,7 +2916,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
               ...(atomicRelease && hasDiscardedObservations() ? { observationsTruncated: true } : {}),
               cancelNotEnforcedBy: cancelNotEnforcedBy ?? null,
               cancelWarningPending: false,
-              retryPending: outcome.status === "failed" && (bindOptions.retryPending === true || (typeof bindOptions.retryPending === "function" && bindOptions.retryPending(error))),
+              retryPending: outcome.status === "failed" && retryPending,
               ...outcome,
               timestamp: new Date().toISOString(),
             }
@@ -3084,7 +3093,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         async setRunMetadata(run) {
           if (finished || finishing) return false
           return await update({
-            annotations: normalizeAnnotations(run.annotations),
+            annotations: normalizeAnnotations(typeof gmailRetries === "number" ? { ...run.annotations, [gmailRetriesAnnotation]: gmailRetries } : run.annotations),
             channelId: run.channelId,
             origin: run.origin,
             threadId: run.threadId,

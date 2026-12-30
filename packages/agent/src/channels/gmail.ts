@@ -14,6 +14,7 @@ import type { AgentConnectionClientContext } from "../capabilities/connection.ts
 import { channelsConsoleHost } from "../channels-console-host.ts"
 import { agentChannelOptions } from "../internal/agent-definition-options.ts"
 import { untrackedChannelWebhook } from "../internal/channel-delivery.ts"
+import { gmailRetriesAnnotation } from "../internal/channel-item-reservation.ts"
 import { channelMessageRunId } from "../internal/channel-run-id.ts"
 import { withAgentChannelStatusDefinition, type AgentChannelStatus } from "../internal/channel-status.ts"
 import { getChannelSyncDefinition, withChannelSyncDefinition } from "@vite-hub/channels/server/internal/sync"
@@ -26,6 +27,7 @@ import {
 } from "@vite-hub/channels/server/internal/gmail"
 import type { GmailChannelAdapter, GmailClient, GmailLabelSettings, GmailMessage, GmailModifyInput, GmailSettings } from "@vite-hub/channels/adapters"
 import { gmailConnectionHistory, gmailHistoryCollection, gmailMessagePrompt } from "../internal/gmail-history.ts"
+import type { GmailMailboxSync } from "../internal/gmail-channel.ts"
 import { agentHostCapabilities } from "../internal/host-capabilities.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import type {
@@ -190,14 +192,11 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
       return wrote
     }
   }
-  const dispatchReceived = (context: Pick<AgentChannelTriggerContext<AgentRuntimeConfig>, "dispatch">) => async (
-    messages: GmailMessage[],
-    dispatchOptions?: { prechecked?: true },
-  ) => {
-    const forwardOptions: AgentChannelDispatchOptions & { prechecked?: true } = {
+  const dispatchReceived = (context: Pick<AgentChannelTriggerContext<AgentRuntimeConfig>, "dispatch">): GmailMailboxSync["dispatch"] => async (messages, dispatchOptions) => {
+    const forwardOptions: AgentChannelDispatchOptions = {
       trigger: "received",
       ...(options.dryRun ? { dryRun: true } : {}),
-      ...(dispatchOptions?.prechecked ? { prechecked: true } : {}),
+      ...dispatchOptions,
     }
     return await context.dispatch(
       messages.map(message => ({ input: message, key: message.id })),
@@ -211,8 +210,12 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
     const channelId = context.trigger.channelId
     return async (ids: readonly string[]): Promise<ReadonlySet<string>> => {
       if (!ids.length) return new Set()
+      const { agentInvocationId, pendingAgentInvocationAnnotation, recoverInterruptedAgentInvocations } = await import("../invocations.ts")
+      const awaitingRecovery = (run: AgentInvocationSummary) => run.status === "running" && run.origin === "gmail"
+        && run.executionMode !== "workflow" && !run.workflow && typeof run.annotations?.[gmailRetriesAnnotation] === "number"
+      const handled = new Set<string>()
+      const interrupted: AgentInvocationSummary[] = []
       try {
-        const { agentInvocationId, pendingAgentInvocationAnnotation } = await import("../invocations.ts")
         const isSummaryHandled = (existing: AgentInvocationSummary | undefined): boolean => {
           if (!existing || existing.status === "failed") return false
           return !((existing.status === "pending" || existing.status === "running") && existing.annotations?.[pendingAgentInvocationAnnotation] === true)
@@ -228,15 +231,21 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
         const summaries = batch ?? (await Promise.allSettled(uniqueInvocationIds.map(async id => await bound.invocations.getSummary(id))))
           .flatMap(result => result.status === "fulfilled" && result.value ? [result.value] : [])
         const byInvocationId = new Map(summaries.map(summary => [summary.id, summary]))
-        const handled = new Set<string>()
         for (const pair of pairs) {
-          if (isSummaryHandled(byInvocationId.get(pair.invocationId))) handled.add(pair.id)
+          const existing = byInvocationId.get(pair.invocationId)
+          if (existing && awaitingRecovery(existing)) interrupted.push(existing)
+          else if (isSummaryHandled(existing)) handled.add(pair.id)
         }
-        return handled
       }
       catch {
         return new Set()
       }
+      for (const target of interrupted) {
+        await recoverInterruptedAgentInvocations(bound.invocations, { target, recover: awaitingRecovery, failureCode: "AGENT_HOST_INTERRUPTED" })
+        const current = await bound.invocations.getSummary(target.id)
+        if (current && awaitingRecovery(current)) throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
+      }
+      return handled
     }
   }
   const history = gmailHistoryCollection(() => resolveClient(), bodyLimit)

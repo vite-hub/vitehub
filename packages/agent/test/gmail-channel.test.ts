@@ -29,7 +29,8 @@ import { defineConnection } from "../../connections/src/definition.ts"
 import { google as googleProvider } from "../../connections/src/google.ts"
 import { createConnectionsRuntime } from "../../connections/src/runtime.ts"
 import { createDatabaseConnectionStore } from "../../connections/src/store.ts"
-import { channelMessageRunId, createMemoryAgentInvocationStore, defineAgentInvocations, replayChannel } from "../src/server.ts"
+import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
+import { channelMessageRunId, createMemoryAgentInvocationStore, defineAgentInvocations, failInterruptedAgentInvocations, replayChannel } from "../src/server.ts"
 
 import type { Lock, StateAdapter } from "chat"
 import type { GmailClient } from "@vite-hub/channels/adapters"
@@ -2858,16 +2859,290 @@ describe("gmail({ connection })", () => {
     expect(fake.calls.filter(call => call.path === "profile")).toHaveLength(1)
   })
 
-  it("reopens the same Invocation after a Connection recovers from a denied finish hook", async () => {
+  it.each(["before answer", "before label", "sync first", "claim held", "after label", "cancelled", "attempts spent", "no steps", "save refused", "forced replay"])("recovers an interrupted Gmail sync (%s)", async (cut) => {
+    stubGmailPubSubEnv()
+    const fake = await createGoogle()
+    const connection = await createGmailConnection(fake.fetch, agentAccess)
+    silenceConsoleErrors()
+    const driver = vi.fn(() => ({ label: "Work" }))
+    const applied: string[] = []
+    const runId = channelMessageRunId("gmail", "m1")
+    const makeStore = () => {
+      const store = createMemoryAgentInvocationStore()
+      if (cut === "no steps") return { ...store, getSteps: undefined, putStep: undefined }
+      if (cut === "save refused") store.putStep = () => false
+      return store
+    }
+    let store = makeStore()
+    const start = async (interrupt: boolean) => {
+      const current = store
+      const invocations = defineAgentInvocations({ store: current, redact: () => undefined })
+      const stop = async () => {
+        const record = await invocations.getByRunId(runId, "labeller")
+        if (!record) throw new Error("Missing Invocation")
+        store = makeStore()
+        await store.create(record)
+        await store.claim(record.id, "copy", 30_000)
+        for (const step of await current.getSteps?.(record.id) ?? []) await store.putStep!(record.id, "copy", step)
+        await store.release(record.id, "copy")
+        if (cut === "cancelled") await store.update(record.id, { cancelRequestedAt: record.createdAt, timestamp: record.updatedAt })
+        throw new Error("Process stopped")
+      }
+      const agent = defineAgent({
+        channels: { gmail: gmail({ connection: "google", fetch: fake.fetch, maxAttempts: 2 }) },
+        driver: {
+          async run() {
+            if (interrupt && cut === "before answer") await stop()
+            return driver()
+          },
+        },
+        hooks: {
+          async "agent:finish"({ message, result }) {
+            if (message?.channel !== "gmail") return
+            if (interrupt && !["after label", "no steps", "save refused"].includes(cut)) await stop()
+            if (!result || typeof result !== "object" || !("label" in result)) throw new Error("Missing label")
+            const label = String(result.label)
+            applied.push(label)
+            await message.label(label)
+            if (interrupt) await stop()
+          },
+        },
+        invocations,
+        name: "labeller",
+      })
+      if (!interrupt && cut === "forced replay") {
+        const runtime: AgentRuntimeContext = { ...createRuntimeContext({ runtime: "unknown" }), agentIdentity: { name: "labeller" }, capabilities: connection.capabilities, runtime: "unknown" }
+        const replay = await replayChannel(agent, "gmail", { force: true, query: { ids: ["m1"] }, runtime })
+        expect(replay.items[0]?.status).toBe("completed")
+      }
+      const handler = await createDurableGmailWebhookHandler(agent)
+      const push = async (historyId: number) => await handler(await pushRequest(fake, historyId, String(historyId)), "gmail", {
+        agentName: "labeller", capabilities: connection.capabilities, waitUntil: vi.fn(),
+      })
+      await push(100)
+      fake.history.set("100", { historyId: "105", ids: ["m1"] })
+      if (!interrupt && cut === "claim held") {
+        const previous = await invocations.getByRunId(runId, "labeller")
+        await store.claim(previous!.id, "active", 30_000)
+        await push(104)
+        expect(applied).toEqual([])
+        await store.release(previous!.id, "active")
+      }
+      await push(105)
+      return await invocations.getByRunId(runId, "labeller")
+    }
+    const recover = () => failInterruptedAgentInvocations(store, { before: Date.now() + 1, recover: () => true, waitForBlocked: false })
+    await start(true)
+    driver.mockImplementation(() => ({ label: "STARRED" }))
+    if (cut !== "sync first" && cut !== "claim held") await Promise.all([recover(), recover()])
+    if (cut === "attempts spent") {
+      const previous = store
+      await start(true)
+      expect(store).not.toBe(previous)
+      await recover()
+    }
+    const final = await start(false)
+    if (cut === "forced replay") {
+      expect(applied).toEqual(["STARRED"])
+      expect(driver).toHaveBeenCalledTimes(2)
+      return
+    }
+    if (cut === "no steps" || cut === "save refused") {
+      expect(applied).toEqual(["Work"])
+      expect(driver).toHaveBeenCalledOnce()
+      expect(final?.status).toBe("failed")
+      return
+    }
+    const retry = cut !== "cancelled" && cut !== "attempts spent"
+    expect(final?.status === "completed").toBe(retry)
+    expect(driver).toHaveBeenCalledOnce()
+    expect(applied).toEqual(!retry ? [] : cut === "before answer" ? ["STARRED"] : cut === "after label" ? ["Work", "Work"] : ["Work"])
+    expect(await store.getSteps!(final!.id)).toEqual([])
+  }, 15_000)
+
+  it.each([["same process", "lost reply"], ["restarted host", "lost reply"], ["same process", "hook"], ["restarted host", "hook"]])("reuses the answer after a failed Gmail finish (%s, %s)", async (mode, fault) => {
+    stubGmailPubSubEnv()
+    const fake = await createGoogle()
+    let dropped = false
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const response = await fake.fetch(input, init)
+      if (fault === "lost reply" && !dropped && String(input).includes("/modify")) {
+        dropped = true
+        throw new TypeError("Lost Gmail reply")
+      }
+      return response
+    }
+    const connection = await createGmailConnection(fetch, agentAccess)
+    const state = await durableState("lost-reply")
+    const directory = await tempDir("vitehub-gmail-answer-")
+    silenceConsoleErrors()
+    const driver = vi.fn(() => "Work")
+    const labels: string[] = []
+    const start = () => {
+      const client = createClient({ url: `file:${join(directory, "invocations.db")}` })
+      onTestFinished(() => client.close())
+      const invocations = defineAgentInvocations({ store: createLibsqlAgentInvocationStore({ client }) })
+      const handler = createChannelWebhookRouteHandler(defineAgent({
+        channels: { gmail: gmail({ connection: "google", fetch: fake.fetch, maxAttempts: 2 }) },
+        driver: { run: driver },
+        hooks: {
+          async "agent:finish"({ message, result }) {
+            if (message?.channel !== "gmail") return
+            labels.push(String(result))
+            await message.label(String(result))
+            if (fault === "hook" && labels.length === 1) throw new Error("Finish failed")
+          },
+        },
+        invocations,
+        name: "labeller",
+      }))
+      return async (id: number) => (await handler(await pushRequest(fake, id, String(id)), "gmail", {
+        agentName: "labeller", capabilities: connection.capabilities, waitUntil: vi.fn(), webhookState: () => state,
+      })).status
+    }
+    const push = start()
+    expect(await push(100)).toBe(204)
+    fake.history.set("100", { historyId: "105", ids: ["m1"] })
+    expect(await push(105)).toBe(fault === "lost reply" ? 503 : 204)
+    expect(labels).toEqual(["Work"])
+    driver.mockReturnValue("STARRED")
+    const retry = mode === "same process" ? push : start()
+    expect(await retry(106)).toBe(204)
+    expect(driver).toHaveBeenCalledOnce()
+    expect(labels).toEqual(["Work", "Work"])
+  }, 15_000)
+
+  it.each(["stale worker", "forced replay", "failed replay"])("serializes Gmail labels during recovery (%s)", async scenario => {
+    stubGmailPubSubEnv()
+    const fake = await createGoogle()
+    const connection = await createGmailConnection(fake.fetch, agentAccess)
+    silenceConsoleErrors()
+    const store = createMemoryAgentInvocationStore()
+    const invocations = defineAgentInvocations({ store })
+    const [paused, pause] = createGate()
+    const [resumed, resume] = createGate()
+    const labels: string[] = []
+    let calls = 0
+    let firstFinish = true
+    const makeAgent = () => defineAgent({
+      channels: { gmail: gmail({ connection: "google", fetch: fake.fetch, maxAttempts: 2 }) },
+      driver: {
+        async run() {
+          const attempt = ++calls
+          if (attempt === (scenario === "stale worker" ? 1 : 2)) {
+            pause()
+            await resumed
+          }
+          return attempt === 1 ? "Work" : "STARRED"
+        },
+      },
+      hooks: {
+        async "agent:finish"({ message, result }) {
+          if (message?.channel !== "gmail") return
+          if (scenario !== "stale worker" && firstFinish) {
+            firstFinish = false
+            throw new Error("Interrupted finish")
+          }
+          if (scenario === "failed replay" && result === "STARRED") throw new Error("Replay failed")
+          labels.push(String(result))
+          await message.label(String(result))
+        },
+      },
+      invocations,
+      name: "labeller",
+    })
+    const start = async () => {
+      const handler = await createDurableGmailWebhookHandler(makeAgent())
+      const push = async (id: number) => await handler(await pushRequest(fake, id, crypto.randomUUID()), "gmail", { agentName: "labeller", capabilities: connection.capabilities, waitUntil: vi.fn() })
+      await push(100)
+      fake.history.set("100", { historyId: "105", ids: ["m1"] })
+      await push(105)
+      return push
+    }
+    const initial = start()
+    if (scenario === "stale worker") {
+      await paused
+      await failInterruptedAgentInvocations(store, { before: Date.now() + 1, recover: () => true, recoveryTimeoutMs: 50 })
+      await start()
+      resume()
+      await initial
+    }
+    else {
+      await initial
+      const runtime: AgentRuntimeContext = { ...createRuntimeContext({ runtime: "unknown" }), agentIdentity: { name: "labeller" }, capabilities: connection.capabilities, runtime: "unknown" }
+      const replay = replayChannel(makeAgent(), "gmail", { force: true, query: { ids: ["m1"] }, runtime })
+      await paused
+      const push = await start()
+      await push(106)
+      resume()
+      expect((await replay).items[0]?.status).toBe(scenario === "failed replay" ? "failed" : "completed")
+      expect(labels).toEqual(scenario === "failed replay" ? [] : ["STARRED"])
+      const sweep = await failInterruptedAgentInvocations(store, { before: Date.now() + 1, recover: () => true, waitForBlocked: false })
+      expect(sweep).toBe(0)
+      await push(107)
+    }
+    expect(labels).toEqual([scenario === "failed replay" ? "Work" : "STARRED"])
+    expect(calls).toBe(2)
+  }, 15_000)
+
+  it.each(["oversized", "bigint", "cyclic", "refused", "throwing", "both refused", "both throwing"])("checks retry safety when the Gmail answer cannot be saved (%s)", async fault => {
+    stubGmailPubSubEnv()
+    const fake = await createGoogle()
+    const connection = await createGmailConnection(fake.fetch, agentAccess)
+    silenceConsoleErrors()
+    const store = createMemoryAgentInvocationStore()
+    if (fault === "refused") store.putStep = () => false
+    if (fault === "throwing") store.putStep = () => { throw new Error("Write failed") }
+    const unsafe = fault.startsWith("both")
+    if (unsafe) {
+      store.putStep = () => false
+      const update = store.update.bind(store)
+      store.update = (id, input, claimId) => {
+        if (input.annotations?.["vitehub.gmail.retries"] !== 0 || input.status) return update(id, input, claimId)
+        if (fault === "both throwing") throw new Error("Write failed")
+        return undefined
+      }
+    }
+    const invocations = defineAgentInvocations({ store })
+    const answer: Record<string, unknown> = { label: "Work" }
+    if (fault === "oversized") answer.data = "x".repeat(1_200_000)
+    if (fault === "bigint") answer.data = 10n
+    if (fault === "cyclic") answer.data = answer
+    const agent = defineAgent({
+      channels: { gmail: gmail({ connection: "google", fetch: fake.fetch }) },
+      driver: { run: () => answer },
+      hooks: {
+        async "agent:finish"({ message }) {
+          if (message?.channel === "gmail") await message.label("Work")
+        },
+      },
+      invocations,
+      name: "labeller",
+    })
+    const handler = await createDurableGmailWebhookHandler(agent)
+    const push = async (id: number) => await handler(await pushRequest(fake, id, String(id)), "gmail", { agentName: "labeller", capabilities: connection.capabilities, waitUntil: vi.fn() })
+    await push(100)
+    fake.history.set("100", { historyId: "105", ids: ["m1"] })
+    await push(105)
+    if (unsafe) {
+      expect(fake.writes()).toEqual(["POST watch"])
+      await expect(invocations.getByRunId(channelMessageRunId("gmail", "m1"), "labeller")).resolves.toMatchObject({ status: "failed" })
+      return
+    }
+    expect(fake.writes()).toEqual(["POST watch", "POST messages/m1/modify"])
+    await expect(invocations.getByRunId(channelMessageRunId("gmail", "m1"), "labeller")).resolves.toMatchObject({ status: "completed" })
+  }, 15_000)
+
+  it.each([1, 2])("reopens the same Invocation after a Connection recovers from a denied finish hook (limit %i)", async maxAttempts => {
     stubGmailPubSubEnv()
     const fake = await createGoogle()
     const connection = await createGmailConnection(fake.fetch, { "agent:labeller": { approve: false, read: true } })
     const repaired = await createGmailConnection(fake.fetch, agentAccess)
     const errors = silenceConsoleErrors()
     const driver = vi.fn(() => "Work")
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore(), redactError: () => undefined })
+    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore(), redactError: maxAttempts === 1 ? () => undefined : undefined })
     const agent = defineAgent({
-      channels: { gmail: gmail({ connection: "google", fetch: fake.fetch, maxAttempts: 1 }) },
+      channels: { gmail: gmail({ connection: "google", fetch: fake.fetch, maxAttempts }) },
       driver: { run: driver },
       hooks: {
         async "agent:finish"(event) {
@@ -2881,13 +3156,15 @@ describe("gmail({ connection })", () => {
     const push = async (historyId: number, capabilities: typeof connection.capabilities, messageId: string) => (await handler(await pushRequest(fake, historyId, messageId), "gmail", { agentName: "labeller", capabilities, waitUntil: vi.fn() })).status
     expect(await push(100, repaired.capabilities, "hook-initial")).toBe(204)
     fake.history.set("100", { historyId: "105", ids: ["m1"] })
-    expect(await push(105, connection.capabilities, "hook-retry")).toBe(503)
+    for (let attempt = 0; attempt < (maxAttempts === 1 ? 1 : 3); attempt++) expect(await push(105, connection.capabilities, "hook-retry")).toBe(503)
     const runId = channelMessageRunId("gmail", "m1")
-    await expect(invocations.getByRunId(runId, "labeller")).resolves.toMatchObject({ status: "failed", retryPending: true })
+    if (maxAttempts === 1) await expect(invocations.getByRunId(runId, "labeller")).resolves.toMatchObject({ status: "failed", retryPending: true })
+    else await expect(invocations.getByRunId(runId, "labeller")).resolves.toMatchObject({ status: "pending", error: { message: expect.stringContaining("Gmail POST") } })
     const recovered = await push(105, repaired.capabilities, "hook-retry")
     expect(recovered, JSON.stringify(errors.mock.calls)).toBe(204)
     await expect(invocations.getByRunId(runId, "labeller")).resolves.toMatchObject({ status: "completed" })
-    expect(driver).toHaveBeenCalledTimes(2)
+    expect((await invocations.getByRunId(runId, "labeller"))?.error).toBeUndefined()
+    expect(driver).toHaveBeenCalledTimes(maxAttempts === 1 ? 2 : 1)
     expect(fake.writes()).toEqual(["POST watch", "POST messages/m1/modify"])
   }, 15_000)
 

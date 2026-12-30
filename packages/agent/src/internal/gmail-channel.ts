@@ -48,7 +48,7 @@ export interface GmailMailboxSync {
    */
   didWrite?: () => boolean
   /** Starts one Invocation per message with a stable Invocation ID. */
-  dispatch: (messages: GmailMessage[], options?: { prechecked?: true }) => Promise<ReplayChannelResult>
+  dispatch: (messages: GmailMessage[], options?: { prechecked: true, gmailRetries: number }) => Promise<ReplayChannelResult>
   /**
    * Optional batched pre-check run before fetching a page of messages from Gmail. Returns the subset of `ids` that
    * already have a handled Invocation and do not need to be fetched or dispatched again.
@@ -329,7 +329,6 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
   const dispatchMessageIds = async (ids: readonly string[], retrying = false): Promise<boolean> => {
     if (!ids.length) return true
     const prechecked = Boolean(sync.areHandled || sync.isHandled)
-    const dispatchOptions = prechecked ? { prechecked: true as const } : undefined
     const deferredSettlements: SettlementEntry[] = []
     let lastCheckpointAt = Date.now()
     const handleFetchFailure = async (id: string, reason: unknown, batchSettlements: SettlementEntry[]): Promise<void> => {
@@ -459,8 +458,8 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
             const entry = toDispatch[nextIndex++]!
             try {
               lease.assertOwner()
-              const result = dispatchOptions
-                ? await sync.dispatch([entry.message], dispatchOptions)
+              const result = prechecked
+                ? await sync.dispatch([entry.message], { prechecked: true, gmailRetries: maxAttempts - (progress.attempts?.[entry.id]?.attempts ?? 0) - 1 })
                 : await sync.dispatch([entry.message])
               const failed = result.failed > 0 || result.items.some(item => item.reason === "existing" && item.invocationStatus === "failed")
               batchSettlements.push({ dispatched: true, failure: failed ? "The Invocation failed." : undefined, id: entry.id })

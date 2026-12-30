@@ -65,6 +65,31 @@ describe("Agent Invocation host recovery", () => {
     expect(failures).toEqual([{ event: "invocation.failed", agent: null, invocationId: "old-pending", error: { message: "The host stopped before this Agent Invocation finished." }, failedAt: expect.any(String) }])
   })
 
+  it.each(["chat", "manual", "gmail"])("does not retry an interrupted %s run outside mailbox sync", async (origin) => {
+    const store = createMemoryAgentInvocationStore()
+    await store.create({
+      annotations: { "vitehub.channel.key": "m1" },
+      createdAt, executionMode: "inline", id: origin, observations: [], origin, status: "running", traceId: origin, updatedAt: createdAt,
+    })
+    expect(await failInterruptedAgentInvocations(store, { recover: () => true })).toBe(1)
+    expect((await store.getSummary(origin))?.retryPending).toBeFalsy()
+  })
+
+  it("recovers a Gmail handoff lost before running and spends the retry only once", async () => {
+    const store = createMemoryAgentInvocationStore()
+    await store.create({
+      annotations: { "vitehub.channel.key": "m1", "vitehub.gmail.retries": 1, "vitehub.invocation.executionPending": false },
+      createdAt, id: "handoff", observations: [], origin: "gmail", status: "pending", traceId: "handoff", updatedAt: createdAt,
+    })
+    for (let sweep = 0; sweep < 2; sweep++) {
+      expect(await failInterruptedAgentInvocations(store, { recover: () => true })).toBe(0)
+      expect(await store.getSummary("handoff")).toMatchObject({
+        annotations: { "vitehub.gmail.retries": 0, "vitehub.invocation.executionPending": true },
+        status: "pending",
+      })
+    }
+  })
+
   it("scopes shared-store recovery to the owning process host", async () => {
     const store = createMemoryAgentInvocationStore()
     store.create({ agentName: "babysitter-worker", createdAt, id: "worker", observations: [], status: "running", traceId: "worker", updatedAt: createdAt })

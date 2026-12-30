@@ -1,8 +1,24 @@
 import { invariant } from "@vite-hub/internal/invariant"
-import type { AgentInvocationJournal } from "../invocations.ts"
+import type { AgentInvocationJournal, AgentInvocationRecord, AgentInvocationSummary } from "../invocations.ts"
 import type { AgentInput, AgentRuntimeConfig, AgentRuntimeContext } from "../types.ts"
 
-export const channelItemRetryFailure = Symbol("channelItemRetryFailure")
+export const gmailRetriesAnnotation = "vitehub.gmail.retries"
+export const pendingAgentInvocationAnnotation = "vitehub.invocation.executionPending"
+
+export function isPendingGmailRetry(run: AgentInvocationSummary): boolean {
+  return run.status === "pending" && run.annotations?.[pendingAgentInvocationAnnotation] === true && typeof run.annotations[gmailRetriesAnnotation] === "number"
+}
+
+export function pendingGmailRetry(annotations: AgentInvocationRecord["annotations"], connectionError = false): Pick<AgentInvocationRecord, "annotations" | "status"> | undefined {
+  const retries = annotations?.[gmailRetriesAnnotation]
+  if (typeof retries !== "number" || (!connectionError && retries <= 0)) return
+  return {
+    annotations: { ...annotations, [pendingAgentInvocationAnnotation]: true, [gmailRetriesAnnotation]: connectionError ? retries : retries - 1 },
+    status: "pending",
+  }
+}
+
+export const channelItemRetryFailure: unique symbol = Symbol("channelItemRetryFailure")
 export type RetryableChannelItemContext = { [channelItemRetryFailure]?: (error: unknown) => boolean }
 
 export const reservedAgentInvocationJournal: unique symbol = Symbol("reservedAgentInvocationJournal")

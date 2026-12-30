@@ -352,6 +352,7 @@ export async function finishAgentInvocation<
     }
     if (hasFinishWork(context)) {
       await context.invocationJournal?.ready()
+      if (!failed && context.finishHook && context.invocationJournal?.gmailResult) await context.invocationJournal.gmailResult.save(result)
       const details = failed ? agentErrorDetails(error) : undefined
       const eventBase = {
         ...(failed ? { error } : {}),

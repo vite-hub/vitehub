@@ -2213,9 +2213,9 @@ async function createAgentInvocationContext<
     }
     await validateCapabilityInput()
     const intercept = internalDefinition?.[baseAgentIntercept]
-    if (!capabilities.response && !intercept) await knownUnavailable(capabilities)
+    let intercepted = invocationJournal?.gmailResult && await invocationJournal.gmailResult.read()
+    if (!capabilities.response && !intercept && !intercepted) await knownUnavailable(capabilities)
     const inputHook = definition?.hooks?.["agent:input"]
-    let intercepted: { value: unknown } | undefined
     if ((inputHook || intercept) && !capabilities.response) {
       const observedHooks = asObservedHooks(definition?.hooks)
       const hookContext = () => ({
@@ -2235,7 +2235,7 @@ async function createAgentInvocationContext<
           }, () => inputHook(hookContext()))
         }
         await validateCapabilityInput(false)
-        if (intercept) {
+        if (intercept && !intercepted) {
           const channelMessage = capabilities.input.data === undefined && !internalDefinition?.[baseAgentData] && activeChannelContext
             ? await channelMessageData(
               activeChannelContext.channel,

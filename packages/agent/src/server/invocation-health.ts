@@ -9,6 +9,7 @@ import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { getInstanceId } from "@vite-hub/runtime"
 import { emitRunFailed } from "@vite-hub/runtime/internal/run-failed"
 
+import { isPendingGmailRetry, pendingGmailRetry } from "../internal/channel-item-reservation.ts"
 import { invocationDiagnostics } from "../invocation-diagnostics.ts"
 import { reportAgentRecoveryFailure } from "./recovery-sweep.ts"
 
@@ -61,6 +62,14 @@ export async function failInterruptedAgentInvocations(
       const current = await store.getSummary(invocation.id)
       if (!canRecover() || (current?.status !== "pending" && current?.status !== "running")) return false
       if (!await options.recover(current) || !canRecover()) return false
+      if (store.getSteps && store.putStep && current.executionMode !== "workflow" && !current.workflow && current.origin === "gmail" && !current.cancelRequestedAt) {
+        if (isPendingGmailRetry(current)) return false
+        const retry = pendingGmailRetry(current.annotations)
+        if (retry) {
+          await store.update(current.id, { ...retry, timestamp }, claimId)
+          return false
+        }
+      }
       if (options.interruptedSteps) {
         try {
           const steps = await store.getSteps?.(invocation.id)

@@ -20,6 +20,7 @@
  */
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { readAgentErrorProperty } from "../agent-error.ts"
+import type { AgentInvocationStep } from "../invocations.ts"
 import type { LanguageModelMiddleware } from "ai"
 import { loadAiSdk } from "./ai-sdk-runtime.ts"
 import { fromBase64 } from "./base64.ts"
@@ -72,6 +73,11 @@ function encodeStep(value: unknown): string {
   })
 }
 
+function encodeBoundedStep(value: unknown): string | undefined {
+  const text = encodeStep(value)
+  if (3 * text.length <= maxStepLength || (text.length <= maxStepLength && new TextEncoder().encode(text).byteLength <= maxStepLength)) return text
+}
+
 function decodeStep(text: string): unknown {
   if (!text.includes("$vitehub.") && !text.includes("\\u")) return JSON.parse(text)
   return JSON.parse(text, (_key, item: unknown) => {
@@ -82,6 +88,43 @@ function decodeStep(text: string): unknown {
     if (typeof bytes === "string") return fromBase64(bytes)
     return item
   })
+}
+
+export function createGmailResultStep(
+  retries: number,
+  load: () => Promise<AgentInvocationStep[] | symbol | undefined>,
+  put: (step: AgentInvocationStep) => Promise<boolean | undefined>,
+  disableRetry: () => Promise<boolean>,
+): {
+  readonly saved: boolean
+  read(): Promise<{ value: unknown } | undefined>
+  save(value: unknown): Promise<void>
+} {
+  const key = "gmail.result"
+  let recorded = false
+  return {
+    get saved() { return recorded },
+    async read() {
+      const steps = await load()
+      if (!Array.isArray(steps)) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "read the Gmail answer" })
+      const saved = steps.find(step => step.key === key)
+      if (!saved) return
+      recorded = true
+      // SAFETY: save wraps the answer so even an undefined result has a step.
+      return decodeStep(saved.value) as { value: unknown }
+    },
+    async save(value: unknown) {
+      if (recorded || retries <= 0) return
+      try {
+        const encoded = encodeBoundedStep({ value })
+        recorded = encoded !== undefined && await put({ key, value: encoded }) === true
+      }
+      catch {
+        recorded = false
+      }
+      if (!recorded && !await disableRetry()) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "disable the Gmail retry" })
+    },
+  }
 }
 
 function collectStreamedStep(): (part: StreamPart) => ModelStep | undefined {
@@ -150,9 +193,8 @@ export function createAgentStepLog(id: string, report: (event: ReplayEvent) => v
     return true
   }
   const record = async (key: string, value: unknown): Promise<boolean> => {
-    const text = encodeStep(value)
-    const maxUtf8Bytes = 3 * text.length
-    if (maxUtf8Bytes <= maxStepLength || (text.length <= maxStepLength && new TextEncoder().encode(text).byteLength <= maxStepLength)) return await put(key, text) === true
+    const text = encodeBoundedStep(value)
+    if (text !== undefined) return await put(key, text) === true
     report("oversized")
     console.warn(`[vitehub] Invocation ${id} exceeded the ${maxStepLength} bytes per step limit. The turn continues, but it cannot resume from its step log.`)
     return await stop()

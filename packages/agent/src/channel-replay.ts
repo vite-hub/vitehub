@@ -4,7 +4,7 @@ import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { agentErrorMessage } from "./agent-error.ts"
 import { channelsConsoleHost } from "./channels-console-host.ts"
 import "./index.ts"
-import { channelItemRetryFailure, isInlineChannelItemReservation, reserveAgentChannelItem, reservedAgentInvocationJournal } from "./internal/channel-item-reservation.ts"
+import { channelItemRetryFailure, gmailRetriesAnnotation, isInlineChannelItemReservation, isPendingGmailRetry, reserveAgentChannelItem, reservedAgentInvocationJournal } from "./internal/channel-item-reservation.ts"
 import { runAgentWithContext } from "./internal/agent-run.ts"
 import { agentDefinitionEnvIdentity } from "./internal/agent-definition-identity.ts"
 import { agentInvocationId, type AgentInvocationSummary, exclusiveAgentInvocation, inheritedAgentInvocationClaim, type AgentInvocationJournal, type AgentInvocationRecordStatus, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations } from "./invocations.ts"
@@ -238,6 +238,7 @@ interface ChannelItemRun<TRuntimeConfig extends AgentRuntimeConfig> {
   dryRun?: boolean
   force?: boolean
   label?: string
+  gmailRetries?: number
   retryFailure?: (error: unknown) => boolean
   verifyWebhook?: false
   invocations: AgentInput<AgentRuntimeContext<TRuntimeConfig>>["invocations"]
@@ -322,10 +323,12 @@ async function runChannelItem<TRuntimeConfig extends AgentRuntimeConfig>(
   }
   const id = run.force ? `${stableId}:${crypto.randomUUID()}` : stableId
   let reservation: AgentInvocationJournal<TRuntimeConfig> | undefined
+  let waitingRetry: AgentInvocationJournal<TRuntimeConfig> | undefined
   try {
     const seededOrigin = run.runtime.run?.origin ?? run.defaultOrigin
     const itemRuntime = { ...run.runtime, ...(run.invocations ? { [exclusiveAgentInvocation]: true } : {}), ...(run.retryFailure ? { [channelItemRetryFailure]: run.retryFailure } : {}), memo: createMemo(), run: { ...run.runtime.run, channelId: run.channel, ...(seededOrigin !== undefined ? { origin: seededOrigin } : {}), runId: id, annotations: {
       ...run.runtime.run?.annotations,
+      ...(run.gmailRetries !== undefined ? { [gmailRetriesAnnotation]: run.gmailRetries } : {}),
       "vitehub.channel.key": key,
       ...(run.label !== undefined ? { triggeredBy: run.label } : {}),
     } } }
@@ -357,6 +360,12 @@ async function runChannelItem<TRuntimeConfig extends AgentRuntimeConfig>(
     const inlineReuse = reservation !== undefined && isInlineChannelItemReservation(run.agent, itemRuntime)
     const token = inlineReuse ? undefined : await reservation?.handoffClaim()
     if (reservation && !inlineReuse && !token) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "transfer the Invocation execution claim" })
+    if (run.force && !run.dryRun && run.defaultOrigin === "gmail" && run.invocations) {
+      const previous = await run.invocations.getSummary(await agentInvocationId(stableId, run.agentName))
+      if (previous && isPendingGmailRetry(previous)) {
+        waitingRetry = await reserveAgentChannelItem(run.agent, { ...itemRuntime, run: { ...itemRuntime.run, runId: stableId } })
+      }
+    }
     const output = await runAgentWithContext(run.agent, {
       ...itemRuntime,
       ...(inlineReuse
@@ -368,13 +377,20 @@ async function runChannelItem<TRuntimeConfig extends AgentRuntimeConfig>(
       ...(run.invoker ? { context: { ...invocation.input.context, invoker: run.invoker } } : {}),
       ...(run.dryRun ? { dryRun: true } : {}),
     })
-    return isWorkflowRun(output) ? { id, key, status: "started" } : { id, key, output, status: "completed" }
+    if (isWorkflowRun(output)) {
+      await waitingRetry?.releaseClaim()
+      return { id, key, status: "started" }
+    }
+    await waitingRetry?.finish("cancelled")
+    return { id, key, output, status: "completed" }
   }
   catch (error) {
+    await waitingRetry?.releaseClaim()
     await reservation?.releaseClaim()
     if (run.retryFailure?.(error) || (retryPending && !reservation)) throw error
     if (isRuntimeRecord(error) && error.code === "AGENT_INVOCATION_CLAIM_CONFLICT") {
       const conflicting = await run.invocations?.getSummary(await agentInvocationId(id, run.agentName))
+      if (run.gmailRetries !== undefined && conflicting && isPendingGmailRetry(conflicting)) throw error
       if (run.retryFailure && conflicting?.status === "failed" && conflicting.retryPending === true) throw error
       if (conflicting && !(conflicting.status === "pending" && conflicting.annotations?.[pendingAgentInvocationAnnotation] === true)) {
         return { id, invocationStatus: conflicting.status, key, reason: "existing", status: "skipped" }
@@ -571,7 +587,7 @@ export async function dispatchChannelItems<TRuntimeConfig extends AgentRuntimeCo
   runtime: AgentRuntimeContext<TRuntimeConfig>,
   channel: string,
   items: readonly AgentChannelDispatchItem[],
-  options: AgentChannelDispatchOptions & { prechecked?: boolean },
+  options: AgentChannelDispatchOptions & { prechecked?: boolean, gmailRetries?: number },
 ): Promise<ReplayChannelResult> {
   const definition = agentChannelOptions(agent)[channel]
   if (!definition?.triggers || !Object.hasOwn(definition.triggers, options.trigger)) {
@@ -596,6 +612,7 @@ export async function dispatchChannelItems<TRuntimeConfig extends AgentRuntimeCo
     channel,
     ...(defaultOrigin ? { defaultOrigin } : {}),
     dryRun: options.dryRun,
+    gmailRetries: defaultOrigin === "gmail" ? options.gmailRetries : undefined,
     invocations: agent.invocations,
     ...(definition.history && gmailConnectionHistory.has(definition.history.collection) ? { retryFailure: isGmailConnectionError } : {}),
     runtime: base,
