@@ -1111,7 +1111,7 @@ describe("Babysitter preset runtime", () => {
     const f = await fixture(false, false, { merge: "direct", mergeableState: "blocked", verifyHostIdentity: true, result: { disposition: "park", text: "Reviewed", reviewedHead: "a".repeat(40) } });
     const command = f.command.getMockImplementation()!;
     f.command.mockImplementation(async (args, request) => args.some(arg => arg.includes("BabysitterReviewDecision"))
-      ? { stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewDecision } } } }), stderr: "" } : command(args, request));
+      ? { stdout: JSON.stringify({ data: { repository: { pullRequest: { headRefOid: "a".repeat(40), baseRefName: "main", reviewDecision } } } }), stderr: "" } : command(args, request));
     try {
       await f.reconcile();
       const clock = vi.spyOn(Date, "now").mockReturnValue((await f.runtime.inbox.get("acme/app", 12))!.wait!.retryAt! + 1);

@@ -49,7 +49,7 @@ import { createGitHubRequiredCheckPolicyReader, evaluateGitHubRequiredChecks, ty
 import { approvalReviewers } from "./approval.ts";
 import { babysitterActivity, statusProjectionText } from "./inbox/status-delivery.ts";
 import { applyCounterpartOutcome, createCounterparts } from "./counterpart.ts";
-import { directMergeReadiness, feedbackFingerprints, foldCheckPolicy, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey, mergeResultStatus, pendingMergeRetryAt, mergeRefusal } from "./merge.ts";
+import { directMergeReadiness, feedbackFingerprints, foldCheckPolicy, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey, mergeResultStatus, pendingMergeRetryAt, mergeRefusal, reviewRefusal } from "./merge.ts";
 import { checksDependencyEvidence, checksStillRunning, conflictOnlyBlockers, createCheckWait, dailyPassExemption, failedConclusions, failureKeys, hasNewFailure, hasPendingChecks, humanFeedbackExemption, latestCheckSignals, missingRequiredChecks, pushCause, severeReviewSettled, reviewCheckRunning, reviewPushBudgetSpent, reviewPushBudgetWork, wakeReasons, type BabysitterWaitPolicy } from "./wait.ts";
 import { dailyPassResumeAt, nextReviewPushBudget, repairPushAllowance, type ProgressOutcome } from "./inbox/budgets.ts";
 import { createForgeQuota, createProviderQuota, isProviderFailure, isProviderInfrastructureError, isProviderRateLimit } from "./provider-quota.ts";
@@ -1191,8 +1191,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       if (bypass && isRuntimeRecord(live)) {
         const proof = await verifyInheritedMerge(snapshot, live, signal);
         if ("refused" in proof) {
-          mergeSkipped(proof.refused);
-          return pending?.asynchronous ? await parkMerge("Unconfirmed merge is waiting for inherited-check verification.") : "not-ready";
+          mergeSkipped(proof.refused, false, proof.action);
+          return pending?.asynchronous ? await parkMerge(proof.action ? proof.refused : "Unconfirmed merge is waiting for inherited-check verification.", undefined, proof.action ? mergeBlockWait({ reason: proof.refused, action: proof.action }) : undefined) : "not-ready";
         }
         inheritedProof = proof;
         const verified = readiness(inheritedProof.fresh, inheritedProof.evaluation.state, inheritedProof.evaluation.inheritedCheckIds);
@@ -1253,7 +1253,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
    * repeat on the base branch tip, where the merge lands: the PR's `base.sha` can be a day old and have no
    * CI runs. Every other branch rule must be known and satisfied. Returns why it cannot.
    */
-  async function verifyInheritedMerge(snapshot: Snapshot, live: Record<string, unknown>, signal: AbortSignal): Promise<{ fresh: Snapshot; evaluation: InheritedCheckEvaluation; baseSha: string } | { refused: string }> {
+  async function verifyInheritedMerge(snapshot: Snapshot, live: Record<string, unknown>, signal: AbortSignal): Promise<{ fresh: Snapshot; evaluation: InheritedCheckEvaluation; baseSha: string } | { refused: string; action?: "approval" | "required" }> {
     const { repository, number } = snapshot;
     const head = isRuntimeRecord(live.head) ? live.head.sha : undefined;
     const prBase = isRuntimeRecord(live.base) ? live.base : {};
@@ -1273,10 +1273,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       return { refused: "Inherited-check bypass head or base changed during verification." };
     }
     const freshChecks = async () => {
-      const [runs, statuses] = await Promise.all([
-        readRest(`repos/${repository}/commits/${head}/check-runs?per_page=100`, ".check_runs[]", signal),
-        readRest(`repos/${repository}/commits/${head}/statuses?per_page=100`, ".[]", signal),
-      ]);
+      const [runs, statuses] = await Promise.all([readRest(`repos/${repository}/commits/${head}/check-runs?per_page=100`, ".check_runs[]", signal), readRest(`repos/${repository}/commits/${head}/statuses?per_page=100`, ".[]", signal)]);
       return {
         checks: Object.fromEntries(runs.map(parseEvidence).map(check => [`check_run:${String(check.id)}`, check])),
         statuses: Object.fromEntries(statuses.map(parseEvidence).map((status, index) => [`status:${String(status.id ?? index)}`, { ...status, sha: head }])),
@@ -1292,7 +1289,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const ancestry = await readOnePage(`repos/${repository}/compare/${baseSha}...${head}?per_page=1`, signal);
     const safety = inheritedBypassSafety({ protection, rules, reviewDecision: data.reviewDecision ?? null, threadsResolved: threads.every(thread => thread.isResolved === true),
       method: merge.mode === "direct" ? merge.method : "squash", upToDate: isRuntimeRecord(ancestry) && ancestry.behind_by === 0 });
-    if (safety !== true) return { refused: `Inherited-check bypass refused: ${safety}.` };
+    if (safety !== true) {
+      const [refused, , action] = reviewRefusal(safety === "required review not satisfied" ? data.reviewDecision : null, base, head, `Inherited-check bypass refused: ${safety}.`);
+      return { refused, action };
+    }
     return { fresh, evaluation, baseSha };
   }
 
