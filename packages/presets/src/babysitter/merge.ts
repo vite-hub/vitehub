@@ -448,13 +448,14 @@ const reviewDecisionSchema = v.object({ data: v.object({ repository: v.object({ 
  * The reason a person reads for a merge that GitHub's live state refuses, as `mergeSkipped()` arguments. The REST
  * pull request says only that it is blocked, so this asks for the review decision and names a missing approval.
  */
-export async function mergeRefusal(graphql: ReadGraphql, { repository, number, base, head, reason }: { repository: string; number: number; base: string; head: string; reason: string }): Promise<[reason: string, fromPolicy?: boolean, action?: "approval"]> {
+export async function mergeRefusal(graphql: ReadGraphql, { repository, number, base, head, reason }: { repository: string; number: number; base: string; head: string; reason: string }): Promise<[reason: string, fromPolicy?: boolean, action?: "approval" | "required"]> {
   if (reason !== "mergeable_state blocked") return [reason];
   const [owner = "", name = ""] = repository.split("/");
   const response = await graphql("query BabysitterReviewDecision($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewDecision}}}", { owner, name, number }).catch(() => undefined);
   const parsed = v.safeParse(reviewDecisionSchema, response);
   const decision = parsed.success ? parsed.output.data.repository.pullRequest.reviewDecision : null;
-  if (decision !== "REVIEW_REQUIRED" && decision !== "CHANGES_REQUESTED") return [reason];
+  if (decision === "CHANGES_REQUESTED") return [`A reviewer requested changes on this pull request into ${base}. Address the changes and ask that reviewer to approve ${head.slice(0, 7)}, or have an authorized maintainer dismiss the blocking review.`, false, "required"];
+  if (decision !== "REVIEW_REQUIRED") return [reason];
   return [`The rules of ${base} require an approving review of ${head.slice(0, 7)} before it can merge.`, false, "approval"];
 }
 

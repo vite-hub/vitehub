@@ -1082,8 +1082,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         signal.throwIfAborted();
         live = await readPull(repository, number, signal);
       }
-      const liveReviews = await readRest(`repos/${repository}/pulls/${number}/reviews?per_page=100`, ".[]", signal);
-      const reviews = liveReviews.map(parseEvidence);
+      const reviews = (await readRest(`repos/${repository}/pulls/${number}/reviews?per_page=100`, ".[]", signal)).map(parseEvidence);
       const counterpartBlock = await counterparts.mergeBlock({ repository, number, live, reviews, head: decision.head, bypass, fold: foldInto !== undefined, signal });
       if (counterpartBlock) {
         mergeSkipped(counterpartBlock.reason, false, counterpartBlock.action);
@@ -1099,14 +1098,15 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         conventionalTitles,
       });
       if (!current.ready) {
-        mergeSkipped(...await mergeRefusal(readGraphql(repository, signal), { repository, number, base, head: decision.head, reason: current.reason }));
+        const [reason, fromPolicy, action] = await mergeRefusal(readGraphql(repository, signal), { repository, number, base, head: decision.head, reason: current.reason });
+        mergeSkipped(reason, fromPolicy, action);
         if (!pending && current.reason === "mergeable_state behind") {
           if (!await ciHasRoom(repository, number, signal)) return await parkForCiQueue(`${base} requires up-to-date branches`);
           if (!await updateBranch(owner, repository, number, decision.head, signal, live, { reopenFork: false })) return "not-ready";
           schedulerEvent("babysitter.branch.updated", { ...owner, reason: "behind" });
           return await parkMerge(`Updated the branch with ${base} because ${base} requires up-to-date branches; waiting for checks on the new head.`);
         }
-        return pending?.asynchronous ? await parkMerge(`Unconfirmed merge is waiting for ${current.reason}.`) : "not-ready";
+        return pending?.asynchronous ? await parkMerge(action ? reason : `Unconfirmed merge is waiting for ${reason}.`, undefined, action ? mergeBlockWait({ reason, action }) : undefined) : "not-ready";
       }
       if (!pending && isRuntimeRecord(live) && isRuntimeRecord(live.head) && hasRuntimeType(live.head.sha, "string") && isRuntimeRecord(live.base) && hasRuntimeType(live.base.ref, "string")) {
         const overlap = await staleBaseOverlap(freshnessReader, snapshot, { head: { sha: live.head.sha }, base: { ref: live.base.ref } }, signal, bypass ? new Set(["success", ...failedConclusions]) : undefined);

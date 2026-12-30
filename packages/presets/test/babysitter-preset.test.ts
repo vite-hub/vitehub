@@ -1105,6 +1105,7 @@ describe("Babysitter preset runtime", () => {
 
   it.each([
     ["REVIEW_REQUIRED", "Needs maintainer approval", "The rules of main require an approving review of aaaaaaa"],
+    ["CHANGES_REQUESTED", "Action needed to merge", "ask that reviewer to approve aaaaaaa"],
     [null, "Waiting to merge", "mergeable_state blocked"],
   ])("tells a person what a merge that GitHub blocks waits for (review decision %s)", async (reviewDecision, title, summary) => {
     const f = await fixture(false, false, { merge: "direct", mergeableState: "blocked", verifyHostIdentity: true, result: { disposition: "park", text: "Reviewed", reviewedHead: "a".repeat(40) } });
