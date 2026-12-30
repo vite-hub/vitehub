@@ -406,7 +406,7 @@ const app = createApp(App, { sectionsBase })
   .provide(consoleAppearanceKey, appearance)
   .provide(consoleAccountViewsKey, accountViews)
   .use(router)
-  .use(createViteHubUIWithDeferredMotion({ iconComponent: ConsoleIcon, icons: { external: "i-lucide-arrow-up-right" }, motion: !deferSignInMotion }));
+  .use(createViteHubUIWithDeferredMotion({ iconComponent: ConsoleIcon, motion: !deferSignInMotion }));
 if (deferSignInMotion) {
   let stopped = false;
   let uninstall;

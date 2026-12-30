@@ -3,9 +3,9 @@ import { Window } from "happy-dom"
 import { createApp, defineComponent, h, ref, type Component } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-const mocks = vi.hoisted(() => ({ requestConsole: vi.fn() }))
+const mocks = vi.hoisted(() => ({ collection: undefined as object | undefined, requestConsole: vi.fn(), refresh: vi.fn() }))
 vi.mock("vite-hub/source/client", () => ({
-  useCollection: () => ({ error: ref(), items: ref([]), pending: ref(false), refresh: vi.fn() }),
+  useCollection: () => mocks.collection ?? { error: ref(), items: ref([]), pending: ref(false), refresh: mocks.refresh },
 }))
 vi.mock("vue-router", () => ({
   useRoute: () => ({ name: "vitehub-console", params: {} }),
@@ -81,7 +81,56 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it("shows the deployed commit subject as text inside Build details", async () => {
+it("refreshes session counts when the overview becomes visible again", async () => {
+  const tab = stubDocument()
+  mocks.requestConsole.mockResolvedValue({ sections: ["agents"] })
+  const { app } = mount(ConsoleHome, {
+    agentsBase: "/agents", definitionsBase: "/definitions", kvBase: "/kv", searchBase: "/search", sectionsBase: "/poll/sections",
+  })
+  try {
+    await vi.waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce())
+    tab.show()
+    expect(mocks.refresh).toHaveBeenCalledTimes(2)
+  }
+  finally {
+    app.unmount()
+  }
+})
+
+it("shows no session counts until a session request succeeds", async () => {
+  const error = ref<Error>()
+  const pending = ref(false)
+  let finish = (_failure?: Error) => {}
+  mocks.collection = { error, items: ref([]), pending, refresh: async () => {
+    error.value = undefined
+    pending.value = true
+    error.value = await new Promise<Error | undefined>((done) => { finish = done })
+    pending.value = false
+    return error.value ? undefined : { items: [] }
+  } }
+  mocks.requestConsole.mockResolvedValue({ sections: ["agents"] })
+  const { app, root } = mount(ConsoleHome, {
+    agentsBase: "/agents", definitionsBase: "/definitions", kvBase: "/kv", searchBase: "/search", sectionsBase: "/counts/sections",
+  })
+  const summary = () => root.querySelector("[aria-label=Summary]")?.textContent
+  try {
+    await vi.waitFor(() => expect(summary()).toContain("Primitives"))
+    finish(new Error("The app is offline."))
+    await vi.waitFor(() => expect(root.textContent).toContain("Could not load recent sessions."))
+    const retry = [...root.querySelectorAll("button")].find(button => button.textContent?.includes("Try again"))
+    retry?.click()
+    await vi.waitFor(() => expect(root.textContent).not.toContain("Could not load recent sessions."))
+    expect(summary()).not.toContain("Sessions running")
+    finish()
+    await vi.waitFor(() => expect(summary()).toContain("Sessions running"))
+  }
+  finally {
+    app.unmount()
+    mocks.collection = undefined
+  }
+})
+
+it("shows the deployed commit subject in the deployment widget", async () => {
   const { info } = useConsoleProjects()
   const previous = info.value
   const subject = "Fix the app greeting"
@@ -107,9 +156,8 @@ it("shows the deployed commit subject as text inside Build details", async () =>
     expect(root.querySelector("main h1")?.textContent).toBe("Demo")
     expect([...root.querySelectorAll("[aria-label=Primitives] .vh-section-letter")].map(letter => letter.textContent)).toEqual(["S"])
     expect(root.querySelector(".vitehub-page-header")).toBeNull()
-    const build = root.querySelector("main details")
-    expect(build?.querySelector("summary")?.textContent).not.toContain(subject)
-    expect(build?.querySelector("dl")?.textContent).toContain(subject)
+    expect(root.querySelector('[aria-labelledby="console-home-deployment"]')?.textContent).toContain(subject)
+    expect(root.querySelector(".vitehub-overview__kpis")?.textContent).not.toContain(subject)
   }
   finally {
     app.unmount()

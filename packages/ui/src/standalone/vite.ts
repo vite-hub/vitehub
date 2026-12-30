@@ -30,7 +30,6 @@ const empty = ["ViteHubInput", "ViteHubTabs"];
 const icons: Record<string, string> = Object.fromEntries([
   "arrow-left",
   "arrow-up",
-  "arrow-up-right",
   "check",
   "chevron-left",
   "chevron-right",

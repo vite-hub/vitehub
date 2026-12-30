@@ -28,6 +28,6 @@ const items = computed<ConsoleMenuItem[][]>(() => [
 
 <template>
   <ConsoleMenu :items="items" :content="{ side: 'top', align: 'start', sideOffset: 4 }" :ui="{ content: 'w-56' }">
-    <ConsoleSidebarItem icon-only label="Preferences" icon="i-lucide-settings-2" />
+    <ConsoleSidebarItem icon-only label="Preferences" icon="i-lucide-settings" />
   </ConsoleMenu>
 </template>

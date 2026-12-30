@@ -27,18 +27,8 @@ Answer from inspected Workspace evidence before using outside knowledge.
 When the docs do not answer the question, say that directly.
 ```
 
-```ts [server/agents/support/agent.ts]
-import { defineAgent } from 'vite-hub/agent'
-
-export default defineAgent({
-  driver: {
-    model: 'openai/gpt-5.1-mini',
-  },
-})
-```
-
-ViteHub uses this file when `driver.instructions` is not set, and parses it as
-Markdown with Comark. How each Driver gets it:
+When `server/agents/support/agent.ts` omits `driver.instructions`, ViteHub loads
+this file and parses it as Markdown with Comark. How each Driver gets it:
 
 - Codex gets it as developer instructions. Codex puts them before the working
   directory in its prompt, so it can reuse the cached prompt prefix. ViteHub
@@ -54,24 +44,8 @@ Markdown with Comark. How each Driver gets it:
   `AGENTS.md` in the Workspace.
 - A model Driver with a Workspace reads it from `AGENTS.md` in the Workspace.
 
-Use `driver.instructions` for short text:
-
-```ts [server/agents/support.ts]
-import { defineAgent } from 'vite-hub/agent'
-
-export default defineAgent({
-  driver: {
-    model: 'openai/gpt-5.1-mini',
-    instructions: [
-      'You are a support engineer.',
-      'Answer from inspected evidence. State when evidence is missing.',
-    ],
-  },
-})
-```
-
-It takes a string, an array of strings, or a callback that returns them per
-Invocation.
+For inline text, set `driver.instructions` to a string, an array of strings, or
+a callback that returns them per Invocation.
 
 ## Split reusable guidance
 
@@ -176,15 +150,8 @@ request fields, environment variables, or JavaScript expressions.
 ### Reserve a custom instruction slot
 
 To let a host add trusted Markdown per invocation, write the exact
-`{{{ context.customInstructions }}}` slot in the document:
-
-```md [server/agents/support/instructions.md]
-Answer from the support policy.
-
-{{{ context.customInstructions }}}
-```
-
-The slot is optional when no custom instructions are given. A given value must
+`{{{ context.customInstructions }}}` slot in the document. The slot is optional
+when no custom instructions are given. A given value must
 be a string, and the document must have at least one slot outside a fenced,
 inline, or HTML code example. The Markdown is added after template rendering,
 so its bindings and directives stay plain text. Generic
@@ -275,7 +242,3 @@ text to the prompt.
 Read [Agent Drivers](/docs/agents/agent-drivers) for each Driver. Run
 `vitehub agent get <name>` to see the resolved instructions and
 coverage warnings. See the [CLI development loop](/docs/cli).
-
-## Next steps
-
-[Attach Capabilities](/docs/agents/capabilities) for tools. Then pick [Chat History](/docs/agents/chat-history-sessions) or [Workspace context](/docs/agents/workspace-context) for the evidence the Driver needs.

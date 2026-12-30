@@ -2,7 +2,7 @@
 import "../core/vitehub.css";
 import "./inline-edit.css";
 import { shake } from "@vite-hub/ui/motion/core";
-import { LoaderCircle, RotateCw } from "@lucide/vue";
+import { LoaderCircle, RefreshCw } from "@lucide/vue";
 import { nextTick, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch } from "vue";
 import { announce, prepareAnnouncer } from "../core/announce.ts";
 import type {
@@ -199,7 +199,7 @@ defineExpose<InlineEditExposed>({
           data-slot="inline-edit-retry"
           @click="commit"
         >
-          <RotateCw aria-hidden="true" />
+          <RefreshCw aria-hidden="true" />
           {{ retryLabel }}
         </button>
       </span>

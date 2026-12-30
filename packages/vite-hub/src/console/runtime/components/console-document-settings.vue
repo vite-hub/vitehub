@@ -34,7 +34,7 @@ const firstLoad = computed(() => props.loading && !props.singletons.length);
   <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
     <ConsoleState
       v-if="!error && !firstLoad && !singletons.length"
-      icon="i-lucide-settings-2"
+      icon="i-lucide-settings"
       title="No singletons"
       description="A singleton is one document at a fixed path, such as site settings."
       :prompt="consoleEmptyPrompt('singletons')"

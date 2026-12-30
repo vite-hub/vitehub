@@ -11,30 +11,7 @@ When an Invocation (one Agent run) starts, `access()` accepts or rejects Channel
 
 ## Configure access
 
-Put `access()` before Workspace and storage Capabilities, so the Workspace is already limited when `workspaceShell()` adds its tools.
-
-```ts [server/agents/support.ts] fragment
-import { defineAgent } from 'vite-hub/agent'
-import { access, workspaceShell } from 'vite-hub/agent/capabilities'
-
-export default defineAgent({
-  driver: { model },
-  workspace,
-  capabilities: [
-    access({
-      workspace: {
-        defaultScope: 'support',
-        scopes: {
-          support: { paths: ['support'] },
-        },
-      },
-    }),
-    workspaceShell({ mode: 'read' }),
-  ],
-})
-```
-
-To choose the scope for each run, read trusted data about the caller:
+Put `access()` before Workspace and storage Capabilities, so the Workspace is already limited when `workspaceShell()` adds its tools. Set `defaultScope` for a static scope, or add `resolve` callbacks to admit chat authors and choose a scope from trusted caller data:
 
 ```ts [server/agents/support.ts] fragment
 import { defineAgent } from 'vite-hub/agent'
@@ -90,7 +67,7 @@ For each message that an adapter-backed Channel receives, ViteHub calls `chat.re
 
 ```ts [server/agents/assistant.ts]
 import { defineAgent } from 'vite-hub/agent'
-import { access } from 'vite-hub/agent/capabilities'
+import { access, gmail } from 'vite-hub/agent/capabilities'
 import { slack } from 'vite-hub/channels/adapters'
 
 export default defineAgent({
@@ -102,6 +79,7 @@ export default defineAgent({
         resolve: ({ invoker, simulated }) => simulated || invoker?.id === `slack:${process.env.SLACK_OWNER_ID}`,
       },
     }),
+    gmail(),
   ],
 })
 ```
@@ -111,20 +89,6 @@ ViteHub sets `simulated` from the adapter that delivered the message, not from t
 Chat Channels refuse authors until `access({ chat })` admits them if the Agent or the active Channel has a Capability that writes (`mode: "write"`, such as `email()`, `operations()`, or `forge({ mode: "write" })`), uses Connections (such as `gmail()`, or `mcp()` and `openapi()` with a `connection`), or writes to the Workspace (such as `browser()`, `git()`, or `workspaceShell({ commands })`). A per-Invocation Capability resolver, an MCP server resolver, or a transcription options resolver also requires explicit chat admission: any of those resolvers could select owner authority after admission. ViteHub records those messages as rejected deliveries with the reason `no-chat-access`, and the server logs `AGENT_CHANNELS_REFUSE_ALL_AUTHORS` the first time a Channel refuses one. The build warns with the same code when it can read the Capabilities from the source; it cannot when a Capability is imported from another module. An author that `access({ chat })` refuses gets the reason `unauthorized`. Web chat routes use their own admission, and trigger Channels such as `gmail()` and `github()` have no chat authors, so the rule does not apply to them.
 
 If the Agent uses a per-Invocation `capabilities` resolver, put `access({ chat })` first in each Chat Channel's `capabilities` list. ViteHub checks admission before it calls the Agent's Capability resolver.
-
-```ts [server/agents/assistant.ts]
-import { access, gmail } from 'vite-hub/agent/capabilities'
-import { defineAgent } from 'vite-hub/agent'
-
-export default defineAgent({
-  channels: ['slack'],
-  capabilities: [
-    access({ chat: { resolve: ({ invoker }) => invoker?.id === `slack:${process.env.OWNER_SLACK_ID}` } }),
-    gmail(),
-  ],
-  driver: { model: 'openai/gpt-5.1-mini' },
-})
-```
 
 ### Instructions
 
@@ -182,11 +146,4 @@ Write guidance for each scope in the Agent Driver Instructions or an imported in
 
 A selection object accepts the same grant fields as a scope definition.
 
-## Related pages
-
-- [Workspace primitive](/docs/workspace)
-- [Workspace context](/docs/agents/workspace-context)
-- [Channels](/docs/channels/agent-channels)
-- [Trusted Invokers](/docs/agents/trusted-invokers)
-- [workspaceShell()](/docs/workspace/agent-capability)
-- [Official Capabilities](/docs/agents/capabilities/official)
+See [Workspace context](/docs/agents/workspace-context), [Trusted Invokers](/docs/agents/trusted-invokers), [`workspaceShell()`](/docs/workspace/agent-capability), and [Official Capabilities](/docs/agents/capabilities/official).

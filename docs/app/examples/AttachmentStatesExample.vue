@@ -49,7 +49,7 @@ import { Icon } from "@vite-hub/ui";
         <AttachmentDescription>Upload failed. Try again.</AttachmentDescription>
       </AttachmentContent>
       <AttachmentActions>
-        <AttachmentAction label="Retry the upload of financial-model.xlsx"><Icon name="i-lucide-rotate-cw" /></AttachmentAction>
+        <AttachmentAction label="Retry the upload of financial-model.xlsx"><Icon name="i-lucide-refresh-cw" /></AttachmentAction>
         <AttachmentAction label="Remove financial-model.xlsx" />
       </AttachmentActions>
     </Attachment>

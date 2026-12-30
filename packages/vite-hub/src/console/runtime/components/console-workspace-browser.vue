@@ -318,7 +318,7 @@ onBeforeUnmount(() => {
             </Button>
           </ConsoleTooltip>
           <ConsoleTooltip text="Reload">
-            <Button aria-label="Reload Workspace" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-rotate-cw" data-slot="leadingIcon" /></Button>
+            <Button aria-label="Reload Workspace" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
           </ConsoleTooltip>
         </div>
       </header>

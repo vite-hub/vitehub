@@ -135,7 +135,7 @@ function copyFailed(): void {
     <template v-if="chosen" #footer>
       <div class="flex w-full items-center justify-between gap-2">
         <Button data-variant="ghost" data-size="sm" @click="choose(undefined)"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /><span data-slot="label">Back</span></Button>
-        <a data-slot="button" data-variant="outline" data-size="sm" :href="chosen.docs" target="_blank" rel="noreferrer"><span data-slot="label">Docs</span><Icon name="i-lucide-arrow-up-right" data-slot="trailingIcon" /></a>
+        <a data-slot="button" data-variant="outline" data-size="sm" :href="chosen.docs" target="_blank" rel="noreferrer"><span data-slot="label">Docs</span><Icon name="i-lucide-external-link" data-slot="trailingIcon" /></a>
       </div>
     </template>
   </ConsoleDialog>
