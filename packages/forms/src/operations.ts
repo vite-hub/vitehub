@@ -5,16 +5,13 @@ import * as v from "valibot"
 import { formsDiagnostics } from "./errors.ts"
 
 import type { AnyOperation, OperationDefinition, OperationInit } from "@vite-hub/internal/operations"
+import type { FormsInbox } from "./inbox.ts"
 import type { FormReservation, FormReservationResolveAction, FormSubmission, ResolveFormReservationResult } from "./types.ts"
 
-async function inbox() {
+async function runInbox<T>(call: (store: FormsInbox) => Promise<[Error, undefined] | [undefined, T]>): Promise<T> {
   const installed = (await import("./runtime.ts")).installedForms()
   if (!installed) throw formsDiagnostics.FORMS_NOT_INSTALLED()
-  return installed.inbox
-}
-
-async function unwrap<T>(result: Promise<[Error, undefined] | [undefined, T]>): Promise<T> {
-  const [error, value] = await result
+  const [error, value] = await call(installed.inbox)
   if (error) throw error
   return value as T
 }
@@ -67,7 +64,7 @@ const list = defineFormsOperation<{ form?: string, status?: "open" | "done" | "s
   kind: "read",
   mcp: { catalog: true },
   name: "forms.list",
-  run: async input => await unwrap((await inbox()).list(input)),
+  run: input => runInbox(store => store.list(input)),
 })
 
 const get = defineFormsOperation<{ id: string }, FormSubmission>({
@@ -77,7 +74,7 @@ const get = defineFormsOperation<{ id: string }, FormSubmission>({
   kind: "read",
   mcp: { catalog: true },
   name: "forms.get",
-  run: async input => await unwrap((await inbox()).get(input.id)),
+  run: input => runInbox(store => store.get(input.id)),
 })
 
 const mark = defineFormsOperation<{ id: string, status: "open" | "done" | "spam" }, FormSubmission>({
@@ -87,7 +84,7 @@ const mark = defineFormsOperation<{ id: string, status: "open" | "done" | "spam"
   kind: "write",
   mcp: { catalog: true },
   name: "forms.mark",
-  run: async input => await unwrap((await inbox()).setStatus(input.id, input.status)),
+  run: input => runInbox(store => store.setStatus(input.id, input.status)),
   report: row => `Marked ${row.id} ${row.status}.`,
 })
 
@@ -119,7 +116,7 @@ const reservationsList = defineFormsOperation<{ form?: string, minAgeMs?: number
   kind: "read",
   mcp: { catalog: true },
   name: "forms.reservations-list",
-  run: async input => await unwrap((await inbox()).reservations.list(input)),
+  run: input => runInbox(store => store.reservations.list(input)),
 })
 
 const reservationsResolve = defineFormsOperation<{ id: string, expectedRevision: string, action: FormReservationResolveAction }, ResolveFormReservationResult>({
@@ -133,7 +130,7 @@ const reservationsResolve = defineFormsOperation<{ id: string, expectedRevision:
   kind: "destructive",
   mcp: { catalog: true },
   name: "forms.reservations-resolve",
-  run: async input => await unwrap((await inbox()).reservations.resolve(input.id, { expectedRevision: input.expectedRevision, action: input.action })),
+  run: input => runInbox(store => store.reservations.resolve(input.id, { expectedRevision: input.expectedRevision, action: input.action })),
   report: (_output, input) => `Resolved the reservation ${input.id} with ${input.action}.`,
 })
 

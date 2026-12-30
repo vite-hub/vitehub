@@ -1,10 +1,9 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { executeStaticSchedule } from "../src/runtime.ts"
 import { executeStaticSchedule as executeProviderStaticSchedule } from "../src/runtime/static.ts"
-import { installProcessScheduleRuntime } from "../src/runtime/process.ts"
 import { getScheduleRunStore, resetScheduleRuntime } from "../src/runtime/state.ts"
-import { createMemoryScheduleRunStore } from "../src/runtime/store.ts"
+import { deferred, installManagedProcessRuntime } from "./support/setup.ts"
 
 async function flushAsyncWork(): Promise<void> {
   await Promise.resolve()
@@ -123,7 +122,7 @@ describe("Schedule waitUntil", () => {
         resolve()
       })
     })
-    const controller = await installProcessScheduleRuntime({
+    const controller = await installManagedProcessRuntime({
       now: () => scheduledAt,
       onError,
       registry: {
@@ -135,7 +134,6 @@ describe("Schedule waitUntil", () => {
           },
         }),
       },
-      scheduleRunStore: createMemoryScheduleRunStore(),
     })
 
     await vi.waitFor(() => expect(onError).toHaveBeenCalledWith(expect.objectContaining({
@@ -157,30 +155,33 @@ describe("Schedule waitUntil", () => {
 
   it("waits for active wakes to register deferred work before closing", async () => {
     const scheduledAt = new Date("2026-07-11T09:00:00.000Z")
-    let releaseHandler: (() => void) | undefined
-    let releaseDeferred: (() => void) | undefined
-    const controller = await installProcessScheduleRuntime({
+    const handlerGate = deferred()
+    const deferredGate = deferred()
+    let handlerStarted = false
+    let deferredRegistered = false
+    const controller = await installManagedProcessRuntime({
       now: () => scheduledAt,
       registry: {
         report: async () => ({
           cron: "0 9 * * *",
           run: async ({ waitUntil }) => {
-            await new Promise<void>(resolve => { releaseHandler = resolve })
-            waitUntil(new Promise<void>(resolve => { releaseDeferred = resolve }))
+            handlerStarted = true
+            await handlerGate.promise
+            deferredRegistered = true
+            waitUntil(deferredGate.promise)
           },
         }),
       },
-      scheduleRunStore: createMemoryScheduleRunStore(),
     })
 
-    await vi.waitFor(() => expect(releaseHandler).toBeTypeOf("function"))
+    await vi.waitFor(() => expect(handlerStarted).toBe(true))
     let closed = false
     const closing = controller.close().then(() => { closed = true })
-    releaseHandler!()
-    await vi.waitFor(() => expect(releaseDeferred).toBeTypeOf("function"))
+    handlerGate.resolve()
+    await vi.waitFor(() => expect(deferredRegistered).toBe(true))
     await flushAsyncWork()
     expect(closed).toBe(false)
-    releaseDeferred!()
+    deferredGate.resolve()
     await closing
     expect(closed).toBe(true)
   })
@@ -212,6 +213,7 @@ describe.each([
 
   it("preserves the handler error and logs the deferred failure when both fail", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    onTestFinished(() => log.mockRestore())
     const handlerError = new Error("handler failure")
     await expect(execute({
       cron: "0 10 * * *",
@@ -225,21 +227,19 @@ describe.each([
       name: "error-precedence",
     })).rejects.toBe(handlerError)
     expect(log).toHaveBeenCalledWith("[vitehub:schedule] Deferred work failed after the handler failed.", expect.objectContaining({ message: "deferred failure" }))
-    log.mockRestore()
   })
 
   it("leaves deferred settlement to the supplied host", async () => {
-    let resolveDeferred!: () => void
-    const deferred = new Promise<void>(resolve => { resolveDeferred = resolve })
+    const work = deferred()
     const hostWaitUntil = vi.fn()
     await execute({
       cron: "0 10 * * *",
-      definition: { cron: "0 10 * * *", run({ waitUntil }) { waitUntil(deferred) } },
+      definition: { cron: "0 10 * * *", run({ waitUntil }) { waitUntil(work.promise) } },
       name: "host-deferred",
       waitUntil: hostWaitUntil,
     })
 
-    expect(hostWaitUntil).toHaveBeenCalledWith(deferred)
-    resolveDeferred()
+    expect(hostWaitUntil).toHaveBeenCalledWith(work.promise)
+    work.resolve()
   })
 })

@@ -24,7 +24,7 @@ in the ViteHub options in `nuxt.config.ts` or `vite.config.ts`, as in
 On Node and Vercel, `auto` uses `REDIS_URL` first, then `KV_URL` if it starts
 with `redis://` or `rediss://`. Next it uses `REALTIME_POSTGRES_URL` or borrows
 the postgres.js client of a Default Database with `dialect: 'postgresql'` and
-no `driver` override. To use a Postgres bus with `driver: 'node-postgres'` on
+no `driver` override, or with `driver: 'supabase'`. To use a Postgres bus with `driver: 'node-postgres'` on
 the Default Database, set `REALTIME_POSTGRES_URL` separately. Realtime does not
 read `DATABASE_URL` itself. The server prints its choice when it starts:
 
@@ -97,6 +97,9 @@ connections, do not support `LISTEN`. Realtime does not probe notification
 delivery at startup. Use `REALTIME_POSTGRES_URL` with a direct or session-mode
 URL when the Default Database uses a transaction pooler. The Default Database
 can keep its pooled URL.
+
+Supabase needs no second URL. On its transaction pooler (port 6543), Realtime
+opens the listener on the session port of the same host.
 
 Room locks use a separate pool with the same resolved connection settings.
 A borrowed Database with `max=1` can still serve adapter queries while a save

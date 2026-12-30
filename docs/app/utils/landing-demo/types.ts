@@ -24,14 +24,11 @@ export interface DemoStep<Patch = never> {
 
 interface DemoBase {
   key: string;
-  label: string;
   summary: string;
   files: DemoFile[];
   config?: DemoConfig;
   code: DemoExcerpt[];
   primaryFiles?: Record<string, string>;
-  hosts: [host: string, provider?: string, setup?: "needs configuration"][];
-  off: string[];
 }
 
 export interface ResultRow {

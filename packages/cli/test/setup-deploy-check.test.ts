@@ -1,15 +1,14 @@
 import { createServer } from "node:http"
-import { readFile } from "node:fs/promises"
-import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 
 import { rollbackFor, runDeployChecks, submitIndexNow } from "../src/setup/deploy/after.ts"
 import { wranglerTargetUrl } from "../src/setup/deploy/cloudflare.ts"
 import { builtProject, fakeHosts } from "./setup-deploy-helpers.ts"
 import { runSetup } from "./setup-helpers.ts"
+import { readHostFixture } from "./support/host.ts"
 
-import type { IncomingMessage, Server, ServerResponse } from "node:http"
+import type { IncomingMessage, ServerResponse } from "node:http"
 import type { SetupDeployOutput, SetupError } from "../src/setup/index.ts"
 
 type DeployJson = SetupDeployOutput & { error?: SetupError }
@@ -20,12 +19,7 @@ const cloudflareLink = { account: { id: ACCOUNT }, host: "cloudflare", linkedAt:
 
 interface Recorded { method: string, path: string, body: string }
 
-const servers: Server[] = []
-afterEach(async () => {
-  await Promise.all(servers.splice(0).map(server => new Promise(resolve => server.close(resolve))))
-})
-
-async function localSite(handler: (request: IncomingMessage, response: ServerResponse, body: string) => void): Promise<{ origin: string, requests: Recorded[] }> {
+async function localSite(handler: (request: IncomingMessage, response: ServerResponse, body: string) => void): Promise<{ close: () => void, origin: string, requests: Recorded[] }> {
   const requests: Recorded[] = []
   const server = createServer((request, response) => {
     let body = ""
@@ -34,11 +28,14 @@ async function localSite(handler: (request: IncomingMessage, response: ServerRes
       handler(request, response, body)
     })
   })
-  servers.push(server)
+  onTestFinished(() => new Promise<void>(resolve => {
+    if (server.listening) server.close(() => resolve())
+    else resolve()
+  }))
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
   const address = server.address()
   if (!address || typeof address === "string") throw new Error("no port")
-  return { origin: `http://127.0.0.1:${address.port}`, requests }
+  return { close: () => { server.close() }, origin: `http://127.0.0.1:${address.port}`, requests }
 }
 
 function routedFetch(local: string, origins: readonly string[]): typeof fetch {
@@ -55,7 +52,7 @@ function routedFetch(local: string, origins: readonly string[]): typeof fetch {
     }
     const fixture = url.origin === "https://api.cloudflare.com" ? fixtures[url.pathname] : undefined
     if (!fixture) throw new Error(`unexpected request to ${url.href}`)
-    return new Response(await readFile(join(import.meta.dirname, "fixtures/host-api", fixture), "utf8"), { headers: { "content-type": "application/json" } })
+    return new Response(await readHostFixture(fixture), { headers: { "content-type": "application/json" } })
   }
 }
 
@@ -90,7 +87,7 @@ describe("deploy checks", () => {
 
   it("reports a server that does not answer", async () => {
     const site = await localSite((_request, response) => response.end())
-    servers.pop()!.close()
+    site.close()
     const [check] = await runDeployChecks(site.origin, ["/"], fetch, [])
     expect(check).toMatchObject({ ok: false, path: "/" })
     expect(check!.error).toBeTypeOf("string")

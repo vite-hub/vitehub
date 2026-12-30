@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "forge",
   "type": "code-result",
-  "label": "Node · GitHub App",
   "summary": "Without the App variables, the first call fails with FORGE_MISSING_ENV. With them, useForge() signs the App JWT, finds the acme/web installation, and opens issue #41.",
   "files": [
     {
@@ -91,8 +90,6 @@ const spec: CodeResultSpec = {
       "hot": "issue"
     }
   ],
-  "hosts": [],
-  "off": []
 };
 
 export default spec;

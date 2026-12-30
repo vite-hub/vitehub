@@ -3,7 +3,6 @@ import { contentDraftSessionKey, contentPageToolId, viteHubPageToolsQuery } from
 
 import { consoleImpersonation } from "./access.ts"
 import { consoleRequestError, type ConsoleRequestEvent } from "./request.ts"
-import { loadConsoleRuntime } from "./runtime.ts"
 import { getConsoleSections } from "./sections.ts"
 import { html, seeOther, siteFailurePage, siteIcon, siteIconPolicy, sitePageHeaders, siteProblemPage } from "./site-pages.ts"
 
@@ -103,7 +102,6 @@ async function openPreview(match: SiteTokenMatch, headers: Headers): Promise<Res
 export async function openSiteAction(input: { match: SiteTokenMatch, request: Request, event: ConsoleRequestEvent, app: string, headers: Headers }): Promise<Response> {
   const { match, headers } = input
   try {
-    await loadConsoleRuntime()
     if (match.claims.kind === "preview") return await openPreview(match, headers)
     return await impersonate(match, input.request, input.event, `${input.app}/`, headers)
   }

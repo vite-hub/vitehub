@@ -53,14 +53,15 @@
   --ui-ring-offset: 2px;
   --ui-overlay: var(--vh-overlay);
   /* `--radius` is the base step: 6px controls, 12px menus, popovers, and dialogs. */
-  --ui-radius: calc(var(--radius) * 1.5);
-  --ui-radius-popup: calc(var(--radius) * 3);
+  --vh-radius-step: var(--vh-ui-radius-step, var(--radius));
+  --ui-radius: calc(var(--vh-radius-step) * 1.5);
+  --ui-radius-popup: calc(var(--vh-radius-step) * 3);
   --ui-font-size: 0.875rem;
   --ui-font-sans: var(--font-sans);
   --ui-font-mono: var(--font-mono);
 
   /* The item stylesheets read `--vh-*`. Set `--vh-ui-*` on an element to change the items inside it. */
-  --vh-radius: var(--vh-ui-radius, calc(var(--radius) * 2));
+  --vh-radius: var(--vh-ui-radius, calc(var(--vh-radius-step) * 2));
   --vh-border: var(--vh-ui-border, var(--border));
   --vh-border-accented: var(--vh-ui-border-accented, var(--input));
   --vh-muted: var(--vh-ui-muted, var(--muted-foreground));

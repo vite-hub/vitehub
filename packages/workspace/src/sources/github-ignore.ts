@@ -1,4 +1,4 @@
-import { sourceIgnores } from "@vite-hub/source"
+import { sourceIgnores } from "@vite-hub/source/internal/ignores"
 import { workspaceError } from "../core/errors.ts"
 
 export function resolveGitHubIgnore(ignore: unknown): string[] | undefined {

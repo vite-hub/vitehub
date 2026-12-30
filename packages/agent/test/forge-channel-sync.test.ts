@@ -430,5 +430,5 @@ it("recognizes GitLab disabled_until through the real client without writing", a
   })
   const provider = await sync("gitlab")
   await expect(provider.plan({ desiredUrl: url, fetch: transport, force: true })).rejects.toThrow("Re-enable it with a successful test request")
-  expect(transport).toHaveBeenCalledTimes(1)
+  expect(transport).toHaveBeenCalledTimes(options.sync!.repositories.length)
 })

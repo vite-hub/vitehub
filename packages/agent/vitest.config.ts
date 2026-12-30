@@ -14,6 +14,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    execArgv: ["--no-wasm-tier-up", "--no-wasm-lazy-compilation"],
     exclude: ["test/output/**", "test/local/**"],
     include: ["test/**/*.test.ts"],
     setupFiles: ["./test/support/setup.ts"],

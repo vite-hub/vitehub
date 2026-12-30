@@ -144,9 +144,7 @@ A pass rate does not say how much a server costs. Give `runMcpEval` budgets, and
 
 ```ts [evals/mcp.ts] fragment
 await runMcpEval({
-  server: { url: 'https://docs.example.com/mcp' },
-  cases: new URL('./cases.ndjson', import.meta.url),
-  models: { sonnet: anthropic('claude-sonnet-4-6') },
+  // ...
   budgets: {
     toolListTokens: 4000,
     resultTokens: 800,
@@ -184,16 +182,11 @@ With `--baseline`, put the baseline's `results.jsonl` next to the selected basel
 
 ### Run it in CI
 
-A model run costs tokens, so run it on your machine and commit the result:
+A model run costs tokens, so run it on your machine and commit `run.json` as your baseline, then run `--dry-run` in CI without an API key:
 
 ```bash [Terminal]
 node evals/mcp.ts --model sonnet --out .data/mcp-eval/latest
 cp .data/mcp-eval/latest/run.json evals/baseline.json
-```
-
-On each pull request, CI runs the dry run. It uses no tokens and needs no API key:
-
-```bash [Terminal]
 node evals/mcp.ts --dry-run --baseline evals/baseline.json
 ```
 

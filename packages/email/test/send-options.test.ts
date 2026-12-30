@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import { createEmail } from "../src/client.ts"
 import { createMemoryEmailDriver } from "../src/test.ts"
 import { resendCapabilities, smtpCapabilities } from "../src/capabilities.ts"
+import { useFakeTimers } from "./support/env.ts"
 
 import type { EmailCapabilities } from "../src/capabilities.ts"
 import type { EmailDriver, EmailMessage } from "../src/types.ts"
@@ -70,34 +71,29 @@ describe("send options", () => {
     ["sendBatch", "factory"],
     ["sendBatch", "initializer"],
   ])("stops %s when the synchronous %s reaches the deadline before the timer fires", async (method, stage) => {
-    vi.useFakeTimers({ toFake: ["performance"] })
-    try {
-      const driver = createMemoryEmailDriver()
-      const initialize = vi.fn(() => {
-        if (stage === "initializer") vi.advanceTimersByTime(10)
-      })
-      const client = createEmail({
-        driver: () => {
-          if (stage === "factory") vi.advanceTimersByTime(10)
-          return { ...driver, initialize }
-        },
-      })
-      const timeout = { code: "EMAIL_TIMEOUT", retryable: true }
-      if (method === "send") {
-        await expect(client.send(message, { timeout: "10ms" })).resolves.toMatchObject([timeout, undefined])
-      }
-      else {
-        await expect(client.sendBatch([message], { timeout: "10ms" })).resolves.toMatchObject({
-          created: [],
-          errors: [{ index: 0, error: timeout }],
-        })
-      }
-      expect(initialize).toHaveBeenCalledTimes(stage === "factory" ? 0 : 1)
-      expect(driver.messages).toEqual([])
+    useFakeTimers({ toFake: ["performance"] })
+    const driver = createMemoryEmailDriver()
+    const initialize = vi.fn(() => {
+      if (stage === "initializer") vi.advanceTimersByTime(10)
+    })
+    const client = createEmail({
+      driver: () => {
+        if (stage === "factory") vi.advanceTimersByTime(10)
+        return { ...driver, initialize }
+      },
+    })
+    const timeout = { code: "EMAIL_TIMEOUT", retryable: true }
+    if (method === "send") {
+      await expect(client.send(message, { timeout: "10ms" })).resolves.toMatchObject([timeout, undefined])
     }
-    finally {
-      vi.useRealTimers()
+    else {
+      await expect(client.sendBatch([message], { timeout: "10ms" })).resolves.toMatchObject({
+        created: [],
+        errors: [{ index: 0, error: timeout }],
+      })
     }
+    expect(initialize).toHaveBeenCalledTimes(stage === "factory" ? 0 : 1)
+    expect(driver.messages).toEqual([])
   })
 
   it("does not run the driver factory when the signal is already aborted", async () => {
@@ -141,20 +137,15 @@ describe("send options", () => {
   })
 
   it("still enforces a deadline above the timer limit", async () => {
-    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] })
-    try {
-      const driver: EmailDriver = { name: "stalled", send: () => new Promise(() => {}) }
-      const pending = createEmail({ driver }).send(message, { timeout: "4w" })
-      const settled = vi.fn()
-      void pending.then(settled)
-      await vi.advanceTimersByTimeAsync(2_419_199_999)
-      expect(settled).not.toHaveBeenCalled()
-      await vi.advanceTimersByTimeAsync(1)
-      expect(settled).toHaveBeenCalledWith([expect.objectContaining({ code: "EMAIL_TIMEOUT", retryable: false }), undefined])
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] })
+    const driver: EmailDriver = { name: "stalled", send: () => new Promise(() => {}) }
+    const pending = createEmail({ driver }).send(message, { timeout: "4w" })
+    const settled = vi.fn()
+    void pending.then(settled)
+    await vi.advanceTimersByTimeAsync(2_419_199_999)
+    expect(settled).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(settled).toHaveBeenCalledWith([expect.objectContaining({ code: "EMAIL_TIMEOUT", retryable: false }), undefined])
   })
 
   it("does not call the driver when the signal is already aborted", async () => {

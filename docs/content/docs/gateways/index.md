@@ -12,6 +12,44 @@ icon: i-lucide-waypoints
   :landing-demo{name="gateways"}
 ::
 
+## How it works
+
+::how-it-works
+### [Pick a preset](/docs/gateways/configure#presets)
+
+The preset sets the URL and the key. The route code stays the same.
+
+```ts [server/api/answer.get.ts] {1} fragment
+const model = languageModel(openrouter(), 'google/gemini-3.8-flash')
+const { text } = await generateText({ model, prompt: 'What is a Server Primitive?' })
+return { text }
+```
+
+| Preset | Sends the request to | Key |
+| --- | --- | --- |
+| `openrouter()` | `openrouter.ai` | `OPENROUTER_API_KEY` |
+| `vercel()` | `ai-gateway.vercel.sh` | `AI_GATEWAY_API_KEY` |
+| `ollama()` | `localhost:11434` | Not needed |
+
+### [Ask for typed data](/docs/gateways/server-api#get-typed-data-from-a-model)
+
+`ask()` checks the answer against your schema before you get it.
+
+```ts [receipt.ts] {3} fragment
+const [error, receipt] = await ask('MERCADONA 23.10 -34.90 EUR', {
+  model: languageModel(openrouter(), 'google/gemini-3.8-flash'),
+  schema: z.object({ merchant: z.string(), amount: z.number(), date: z.string() }),
+})
+if (error) throw error
+```
+
+| The request | You get |
+| --- | --- |
+| Gets the right shape | `{ merchant: 'MERCADONA', amount: -34.9, date: '23.10' }` |
+| Gets another shape | `GATEWAYS_ASK_OUTPUT_INVALID` |
+| Fails | `GATEWAYS_ASK_MODEL_FAILED` |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,14 +64,6 @@ icon: i-lucide-waypoints
 ::
 
 Runs on server hosts with outbound `fetch()`. On Workers, pass binding credentials explicitly for direct calls. [Configure credentials](/docs/gateways/configure#credentials).
-
-## What you get
-
-- [Typed provider presets](/docs/gateways/configure#presets): Vercel, Cloudflare, OpenRouter, CLIProxyAPI, Ollama, OpenAI, Anthropic, Google, and TypeSafe; types block invalid routes.
-- [AI SDK and Agents](/docs/gateways/agents): pass a gateway to `languageModel()` or set `driver.gateway` on CLI Drivers like Codex.
-- [Structured single calls](/docs/gateways/server-api#get-typed-data-from-a-model): `ask(prompt, { model, schema })` returns `[error, data]` validated with Standard Schema.
-- [TypeSafe Jev questions](/docs/gateways/server-api#ask-questions): `gateway.ask()` answers typed choices and booleans on `typesafe()`, `vercel()`, and `cloudflare()`.
-- [Per-request keys](/docs/gateways/configure#credentials): presets read server env keys on each request so rotations apply at once.
 
 ## Limits
 

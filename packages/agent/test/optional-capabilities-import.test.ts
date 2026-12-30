@@ -53,3 +53,16 @@ it("imports the Agent sandbox lookup without loading the TCP relay", async () =>
   `], { cwd: new URL("..", import.meta.url) })
   expect(stdout.trim()).toBe("function")
 })
+
+it.each(["sessions", "usage"])("imports %s without loading the Agent runtime", async (entry) => {
+  const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "--eval", `
+    import { registerHooks } from "node:module"
+    registerHooks({ resolve(specifier, context, nextResolve) {
+      if (specifier === "@vite-hub/runtime") throw new Error("Unexpected Agent runtime dependency")
+      return nextResolve(specifier, context)
+    } })
+    const reader = await import("@vite-hub/agent/${entry}")
+    console.log(typeof (reader.readAgentSession ?? reader.readAgentUsage))
+  `], { cwd: new URL("..", import.meta.url) })
+  expect(stdout.trim()).toBe("function")
+})

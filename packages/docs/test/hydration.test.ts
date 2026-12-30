@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { runInNewContext } from "node:vm"
 
-import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
 import { expect, it, vi } from "vitest"
 import * as vue from "vue"
 import { compileScript, compileTemplate, parse } from "vue/compiler-sfc"
 import * as serverRenderer from "vue/server-renderer"
+
+import { evalTsModule, loadRuntimeComponent } from "./support/vue-vm.ts"
 
 function compile(file: string, ssr: boolean): vue.ComponentOptions {
   const filename = resolve(import.meta.dirname, "../runtime/app", file)
@@ -16,9 +16,11 @@ function compile(file: string, ssr: boolean): vue.ComponentOptions {
     ? compileTemplate({ source: descriptor.template.content, filename, id: "test", ssr, isProd: true, compilerOptions: { comments: false, bindingMetadata: script?.bindings } }).code
     : ""
   const source = `${(script?.content ?? "export default {}").replace("export default", "const component =")}\n${template}\nexport default component`
-  const { outputText } = transpileModule(source, { compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext } })
-  const exports: { default?: vue.ComponentOptions, render?: vue.ComponentOptions["render"], ssrRender?: vue.ComponentOptions["ssrRender"] } = {}
-  runInNewContext(outputText, { ...vue, exports, require: (id: string) => id === "vue/server-renderer" ? serverRenderer : vue })
+  const exports = evalTsModule<{ default?: vue.ComponentOptions, render?: vue.ComponentOptions["render"], ssrRender?: vue.ComponentOptions["ssrRender"] }>(
+    source,
+    { vue, "vue/server-renderer": serverRenderer },
+    { ...vue },
+  )
   return { ...exports.default, ...exports.render && { render: exports.render }, ...exports.ssrRender && { ssrRender: exports.ssrRender } }
 }
 
@@ -38,16 +40,16 @@ it.each([false, true])("renders an HTML-only block's HTML on the server the same
 })
 
 it.each([true, false])("loads only the first example when rendering a tab group (ssr=%s)", async (ssr) => {
-  const filename = resolve(import.meta.dirname, "../runtime/app/components/content/Examples.vue")
-  const { descriptor } = parse(readFileSync(filename, "utf8"), { filename })
-  const script = compileScript(descriptor, { id: "examples", isProd: true, inlineTemplate: true, templateOptions: { ssr } }).content
-  const { outputText } = transpileModule(script, { compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext } })
-  const exports: { default?: vue.Component } = {}
-  runInNewContext(outputText, { ...vue, exports, require: (id: string) => id === "vue/server-renderer" ? serverRenderer : vue })
+  const Examples = loadRuntimeComponent(
+    "components/content/Examples.vue",
+    { "vue/server-renderer": serverRenderer, "@vite-hub/ui": vue },
+    {},
+    { id: "examples", isProd: true, templateOptions: { ssr } },
+  )
   const first = vi.fn(async () => ({ render: () => vue.h("p", "First preview") }))
   const second = vi.fn(async () => ({ render: () => vue.h("p", "Second preview") }))
   const examples = [vue.defineAsyncComponent(first), vue.defineAsyncComponent(second)]
-  const app = vue.createSSRApp({ render: () => vue.h(exports.default!, null, { default: () => examples.map(example => vue.h(example)) }) })
+  const app = vue.createSSRApp({ render: () => vue.h(Examples, null, { default: () => examples.map(example => vue.h(example)) }) })
 
   const html = await serverRenderer.renderToString(app)
   expect(html).toContain("First preview")

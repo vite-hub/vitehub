@@ -3,7 +3,7 @@ import { visualCopy } from "./helpers/visual-copy.ts";
 import { isMotionOff } from "./layer.ts";
 import { prefersReducedMotion } from "./reduced-motion.ts";
 import { writeMotionStyle } from "./registry.ts";
-import { createSpring, springs } from "./spring.ts";
+import { cancelFrameFlush, createSpring, flushAfterFrame, springs } from "./spring.ts";
 import type { Spring, SpringPreset } from "./spring.ts";
 
 const grow: SpringPreset = { stiffness: 380, damping: 26 };
@@ -56,6 +56,7 @@ interface ItemMotion {
   y: Spring;
   grow: Spring;
   from: { x: number; y: number; scale: number };
+  flush: () => void;
 }
 
 interface Snapshot {
@@ -116,12 +117,16 @@ export function createMotionList(container: HTMLElement, options: MotionListOpti
   function motionOf(element: HTMLElement): ItemMotion {
     let motion = motions.get(element);
     if (motion) return motion;
-    const draw = () => motion && write(element, motion);
+    const flush = () => {
+      if (motion && motions.get(element) === motion) write(element, motion);
+    };
+    const draw = () => flushAfterFrame(flush);
     motion = {
       x: createSpring(0, draw, springs.snappy),
       y: createSpring(0, draw, springs.snappy),
       grow: createSpring(1, draw, grow),
       from: { x: 0, y: 0, scale: 1 },
+      flush,
     };
     motions.set(element, motion);
     return motion;
@@ -131,6 +136,7 @@ export function createMotionList(container: HTMLElement, options: MotionListOpti
     const motion = motions.get(element);
     if (!motion) return;
     motions.delete(element);
+    cancelFrameFlush(motion.flush);
     motion.x.stop();
     motion.y.stop();
     motion.grow.stop();
@@ -143,24 +149,30 @@ export function createMotionList(container: HTMLElement, options: MotionListOpti
     spring.to(0, { preset: springs.snappy, velocity });
   }
 
-  function leave(element: HTMLElement, before: DOMRect, target: Element | null | undefined): void {
-    if (!onScreen(before)) return;
-    const box = container.getBoundingClientRect();
-    if (getComputedStyle(container).position === "static") container.style.position = "relative";
+  interface LeaveBatch {
+    offsetX: number;
+    offsetY: number;
+    needsRelative: boolean;
+    reduced: boolean;
+    targetCenter: { x: number; y: number } | undefined;
+    fragment: DocumentFragment;
+  }
+
+  function leave(element: HTMLElement, before: DOMRect, batch: LeaveBatch): void {
     const ghost = visualCopy(element);
     ghost.setAttribute(ghostAttribute, "");
     Object.assign(ghost.style, {
       boxSizing: "border-box",
       height: `${before.height}px`,
-      left: `${before.left - box.left - container.clientLeft + container.scrollLeft}px`,
+      left: `${before.left - batch.offsetX}px`,
       margin: "0",
       pointerEvents: "none",
       position: "absolute",
-      top: `${before.top - box.top - container.clientTop + container.scrollTop}px`,
+      top: `${before.top - batch.offsetY}px`,
       width: `${before.width}px`,
     });
     writeMotionStyle(ghost, { translate: null, scale: null, opacity: null, filter: null });
-    container.append(ghost);
+    batch.fragment.append(ghost);
     const entry = { element: ghost, stop: () => {} };
     const end = () => {
       entry.stop();
@@ -169,14 +181,14 @@ export function createMotionList(container: HTMLElement, options: MotionListOpti
     };
     ghosts.add(entry);
 
-    if (prefersReducedMotion()) {
+    if (batch.reduced) {
       const tween = playTween(0.15, p => writeMotionStyle(ghost, { opacity: (1 - p).toFixed(3) }));
       entry.stop = tween.stop;
       void tween.done.then(end);
       return;
     }
-    if (target) {
-      const to = center(target.getBoundingClientRect());
+    if (batch.targetCenter) {
+      const to = batch.targetCenter;
       const from = center(before);
       const tween = playTween(leaveDuration, (p) => {
         writeMotionStyle(ghost, {
@@ -221,16 +233,36 @@ export function createMotionList(container: HTMLElement, options: MotionListOpti
         const now = center(rect);
         return { element, rect, layout: { x: now.x - shift.x, y: now.y - shift.y } };
       });
+      const sharedOriginRect = play.origin && typeof play.origin !== "function" ? play.origin.getBoundingClientRect() : undefined;
       const origins = reads.map(({ element }) => {
         if (before.has(element) || !play.origin) return undefined;
-        const origin = typeof play.origin === "function" ? play.origin(element) : play.origin;
-        return origin?.getBoundingClientRect();
+        if (typeof play.origin !== "function") return sharedOriginRect;
+        return play.origin(element)?.getBoundingClientRect();
       });
 
+      let leaveBatch: LeaveBatch | undefined;
       for (const [element, { rect }] of before) {
         if (present.has(element)) continue;
         stopItem(element);
-        if (!off && !options.movesOnly && !element.hasAttribute("data-motion-leaving")) leave(element, rect, play.target);
+        if (!off && !options.movesOnly && !element.hasAttribute("data-motion-leaving") && onScreen(rect)) {
+          if (!leaveBatch) {
+            const box = container.getBoundingClientRect();
+            const reduced = prefersReducedMotion();
+            leaveBatch = {
+              offsetX: box.left + container.clientLeft - container.scrollLeft,
+              offsetY: box.top + container.clientTop - container.scrollTop,
+              needsRelative: getComputedStyle(container).position === "static",
+              reduced,
+              targetCenter: !reduced && play.target ? center(play.target.getBoundingClientRect()) : undefined,
+              fragment: document.createDocumentFragment(),
+            };
+          }
+          leave(element, rect, leaveBatch);
+        }
+      }
+      if (leaveBatch) {
+        if (leaveBatch.needsRelative) container.style.position = "relative";
+        container.append(leaveBatch.fragment);
       }
       starting = true;
       reads.forEach(({ element, rect, layout }, index) => {

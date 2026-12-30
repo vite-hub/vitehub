@@ -1,5 +1,6 @@
 import { inject } from "vue";
 import type { InjectionKey, Ref } from "vue";
+import { sidebarContextError } from "./core.ts";
 
 export interface SidebarContext {
   collapsed: Ref<boolean>;
@@ -12,6 +13,6 @@ export const sidebarKey: InjectionKey<SidebarContext> = Symbol("vitehub-sidebar"
 
 export function useSidebar(): SidebarContext {
   const context = inject(sidebarKey, null);
-  if (!context) throw new Error("useSidebar() needs a <SidebarProvider> above it. Wrap the layout in <SidebarProvider>.");
+  if (!context) throw new Error(sidebarContextError);
   return context;
 }

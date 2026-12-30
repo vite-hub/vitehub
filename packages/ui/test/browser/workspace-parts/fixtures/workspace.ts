@@ -1,6 +1,6 @@
-// `Workspace` as each section of the prototype, `?section=1..5`, on the fake WebContainer of the ui-sdk page:
+// `Workspace` as each section of the prototype, `?section=1..7`, on the fake WebContainer of the ui-sdk page:
 // 1 the examples and a sidebar in the `side` layout, 2 a lesson with the guide over the code, 3 a lesson with the guide
-// in a column, 4 the start screen, and 5 the `render()` runner. `&theme=dark` puts the page in dark mode.
+// in a column, 4 the start screen, 5 the `render()` runner, and 6 and 7 a long example name with two examples and with one. `&theme=dark` puts the page in dark mode.
 import { defineComponent, h, type PropType } from "vue";
 
 import { render } from "../../../../src/workspace/runners/render.ts";
@@ -60,6 +60,11 @@ const component = defineComponent({
           h(WorkspaceTask, () => "Translate the greeting to German."),
         ],
       });
+    }
+    if (section === "6" || section === "7") {
+      const tagger = render(async files => ({ html: `<pre>${Object.keys(files).join("\n")}</pre>`, issues: [] }));
+      const long = { ...model, label: "Name tagger for people, places and companies" };
+      return () => h(Workspace, { examples: section === "6" ? [long, { ...model, id: "second", label: "Second" }] : [long], name: "demo", runner: tagger });
     }
     if (section === "5") {
       const tagger = render(async files => ({ html: `<pre>${Object.keys(files).join("\n")}</pre>`, issues: [] }));

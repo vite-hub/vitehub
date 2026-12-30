@@ -9,6 +9,10 @@ import media from "comark-content/plugins/media"
 import { H3 } from "h3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { z } from "zod"
+import { documents } from "../src/collections.ts"
+import { contentTenantRequests } from "../src/tenant-request.ts"
+import { historyWorkspace } from "./history-workspace.ts"
 import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 import { mergeGeneratedSourceNitroConfig, prepareSourceGeneration } from "../../source/src/vite.ts"
 import { contentRefTokenParameter, defineContent, defineContentPreviewRoutesPlugin, parseContentPreviewPath, registerContentKV, rewriteContentLinks } from "../src/index.ts"
@@ -196,6 +200,27 @@ describe("content.sources.route()", () => {
     expect(response.headers.get("cache-control")).toBe("public, max-age=60")
   })
 
+  it("limits the preview commit and rewritten links to the tenant of the request", async () => {
+    repository()
+    const content = defineContent({
+      access: "public", previews: true, logger: false,
+      workspace: await historyWorkspace(cleanup),
+      tenants: { resolve: () => "a" },
+      collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+      sources: { docs: github({ repo: "acme/docs", ref: "main" }) },
+    })
+    cleanup.push(() => content.dispose())
+    const request = new Request("https://docs.example/tree/feat/open/-/guide")
+    const response = await contentTenantRequests(content).run(request, () => content.sources.route(request, async () => {
+      const reads = await Promise.all([content.tenant("a"), content.tenant("b"), content.base].map(async runtime => {
+        const document = await runtime.get("/guide")
+        return [document?.data.title, hrefs(JSON.stringify(document))[0]]
+      }))
+      return Response.json(reads)
+    }))
+    expect(await response.json()).toEqual([["Guide on feat/open", "/tree/feat/open/-/next"], ["Guide", "/next"], ["Guide", "/next"]])
+  })
+
   it("serves a branch at /tree/<branch>/-/<path>", async () => {
     repository()
     const content = server()
@@ -278,7 +303,7 @@ describe("content.sources.route()", () => {
     expect(denied.response.status).toBe(401)
     expect(denied.response.headers.get("cache-control")).toBe("private, no-store")
     expect(denied.seen).toEqual([])
-    expect(policy).toHaveBeenLastCalledWith({ user: null, action: "read" })
+    expect(policy).toHaveBeenLastCalledWith({ user: null, action: "read", tenant: null })
     const ben = await content.sources.route(new Request(url), app(content), { user: () => ({ id: "ben" }) })
     expect(ben.status).toBe(403)
     const ana = await content.sources.route(new Request(url), app(content), { user: () => ({ id: "ana" }) })

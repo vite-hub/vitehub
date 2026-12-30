@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
-import { consoleSecretProblem, openProjectKey, sealProjectKey } from "../src/token-box.ts"
+import { consoleSecretProblem, openConsoleValue, openProjectKey, sealConsoleValue, sealProjectKey } from "../src/token-box.ts"
 
 const secret = "a".repeat(64)
 
@@ -39,5 +39,21 @@ describe("project key box", () => {
 
   it("accepts a secret of 32 characters or more", () => {
     expect(consoleSecretProblem(secret)).toBeUndefined()
+  })
+
+  it("caches HKDF-derived keys per trimmed secret and purpose", async () => {
+    const uniqueSecret = `cache-${crypto.randomUUID()}-${"x".repeat(32)}`
+    const derive = vi.spyOn(crypto.subtle, "deriveKey")
+    const sealedProject = await sealConsoleValue(uniqueSecret, "project key", "p1", "val-1")
+    const sealedMcp = await sealConsoleValue(uniqueSecret, "mcp records", "m1", "val-2")
+    expect(derive).toHaveBeenCalledTimes(2)
+
+    for (let index = 0; index < 10; index++) {
+      await expect(openConsoleValue(` ${uniqueSecret} `, "project key", "p1", sealedProject)).resolves.toBe("val-1")
+      await expect(openConsoleValue(uniqueSecret, "mcp records", "m1", sealedMcp)).resolves.toBe("val-2")
+    }
+    expect(derive).toHaveBeenCalledTimes(2)
+    await expect(openConsoleValue(uniqueSecret, "mcp records", "p1", sealedProject)).resolves.toBeUndefined()
+    derive.mockRestore()
   })
 })

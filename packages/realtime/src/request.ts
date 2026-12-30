@@ -128,7 +128,9 @@ export function toDurableRequestReply(result: RealtimeRoomRequestResult): Durabl
 
 /** The part of a Durable Object's state that lists its sockets. They outlive hibernation, unlike the rooms in memory. */
 export interface DurableSockets {
-  getWebSockets(): DurableSocket[]
+  getWebSockets(tag?: string): DurableSocket[]
+  /** The tags passed to `acceptWebSocket(ws, tags)` when this socket joined, if the runtime exposes them. */
+  getTags?(socket: DurableSocket): string[]
   /** When the runtime last answered the socket's keepalive ping without waking the Durable Object, or `null`. */
   getWebSocketAutoResponseTimestamp?(socket: DurableSocket): Date | null
 }

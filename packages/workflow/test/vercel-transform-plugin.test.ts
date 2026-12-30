@@ -1,16 +1,11 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { createVercelWorkflowTransformPlugin } from "../src/internal/vite-build.ts"
-
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
 
 async function loadHook(rootDir: string, mode?: "step"): Promise<(id: string) => Promise<unknown>> {
   const plugin = await createVercelWorkflowTransformPlugin(rootDir, undefined, undefined, mode)
@@ -22,8 +17,7 @@ async function loadHook(rootDir: string, mode?: "step"): Promise<(id: string) =>
 
 describe("Vercel Workflow transform plugin", () => {
   it("creates a startable Workflow reference without replay globals", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-transform-"))
-    roots.push(rootDir)
+    const rootDir = await tempRoot("vitehub-workflow-transform-", tmpdir())
     const workflow = join(rootDir, "welcome.mjs")
     await writeFile(workflow, `
       async function greet() {
@@ -45,8 +39,7 @@ describe("Vercel Workflow transform plugin", () => {
   })
 
   it("transforms only files with Workflow code", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-transform-"))
-    roots.push(rootDir)
+    const rootDir = await tempRoot("vitehub-workflow-transform-", tmpdir())
     const plain = join(rootDir, "plain.ts")
     const steps = join(rootDir, "steps.ts")
     await writeFile(plain, "export const value: number = 1\n")

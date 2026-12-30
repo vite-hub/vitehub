@@ -55,25 +55,14 @@ export default defineConnection({
 })
 ```
 
-Connections keeps the grant in the app Database. If the app has only named Databases, pick one with `connections: { database: 'users' }`. If it has none, add a Database Definition:
-
-```ts [server/databases/default.ts]
-import { defineDatabase } from 'vite-hub/database'
-
-export default defineDatabase({ schema: {} })
-```
+Connections keeps the grant in the app Database. If the app has only named Databases, pick one with `connections: { database: 'users' }`. If it has none, add a default Database in `server/databases/default.ts` (see [Database get started](/docs/database/get-started)).
 
 The Agent and the Connection are normal app files, so the ViteHub CLI and the Console show them. The Connection lets the Agent use your ChatGPT plan, and that permission stays in your code. `docs.assistant` adds the panel and checks this setup.
 
-Connections encrypts the grant with `VITEHUB_CONNECTIONS_KEY`. Set it to 32 random bytes in `.env` and keep it across restarts:
-
-```bash [commands/connections-key]
-echo "VITEHUB_CONNECTIONS_KEY=$(openssl rand -hex 32)" >> .env
-```
-
-Start the app, then sign in once from the app folder:
+Connections encrypts the grant with `VITEHUB_CONNECTIONS_KEY` (32 random bytes in `.env`, kept across restarts). Set the key, start the app, then sign in once from the app folder:
 
 ```bash [commands/connect-chatgpt]
+echo "VITEHUB_CONNECTIONS_KEY=$(openssl rand -hex 32)" >> .env
 pnpm vitehub connections connect chatgpt --url http://localhost:3000
 ```
 
@@ -129,7 +118,7 @@ export default defineAgent({
 })
 ```
 
-Your settings follow the [Agent merge rules](/docs/presets/inheritance#extend-an-agent): Capabilities merge by id, Channels and Sources merge by key, and a `driver` key replaces the inherited value. Your Capabilities join the defaults. `docsRateLimit()` has the id `docs-rate-limit`, so it replaces the default limit.
+Your settings follow the [Agent merge rules](/docs/presets/inheritance#extend-an-agent). `docsRateLimit()` has the id `docs-rate-limit`, so it replaces the default limit.
 
 To use another Agent name, name the file, for example `server/agents/support.ts`, and set `docs: { assistant: { agent: 'support' } }`. Give that Agent access in the Connection: `'agent:support': { read: true }`.
 

@@ -22,7 +22,7 @@ const job = computed(() => heroJobs.find((item) => item.id === activeJob.value) 
 <template>
   <div class="flex h-full min-w-0 flex-col overflow-hidden rounded-lg border border-default">
     <TabList v-model="activeJob" :items="jobItems" class="hero-tabs font-mono" aria-label="Job" />
-    <div class="flex min-h-8 items-center border-b border-default bg-muted px-3.5 font-mono text-xs text-muted">
+    <div class="flex min-h-8 items-center border-b border-default bg-muted px-4 font-mono text-xs text-muted">
       <MorphText :text="job.path" class="truncate" />
     </div>
     <div class="grid flex-1 border-b border-default bg-muted">
@@ -91,7 +91,7 @@ const job = computed(() => heroJobs.find((item) => item.id === activeJob.value) 
 .hero-line {
   display: block;
   min-height: 1.7em;
-  padding-inline: 0.875rem;
+  padding-inline: 1rem;
   white-space: pre;
   box-shadow: inset 2px 0 0 transparent;
 }
@@ -107,7 +107,7 @@ const job = computed(() => heroJobs.find((item) => item.id === activeJob.value) 
   min-height: 2.5rem;
   align-items: center;
   gap: 0.625rem;
-  padding: 0.5rem 0.875rem;
+  padding: 0.5rem 1rem;
   font-family: var(--font-mono);
   font-size: 0.75rem;
 }

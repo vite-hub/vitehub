@@ -6,6 +6,7 @@ import { findProperty, keyName, parseProgram } from "@vite-hub/internal/ast"
 import { createJiti } from "jiti"
 
 import { codemodError, isCodemodError } from "../error-diagnostics.ts"
+import { getDetectCache } from "./detect.ts"
 
 import type { ArrayExpression, File, Node, ObjectExpression, ObjectProperty } from "@babel/types"
 
@@ -29,6 +30,19 @@ export function findNuxtConfigName(cwd: string): string | undefined {
 }
 
 export async function readNuxtConfig(cwd: string): Promise<NuxtConfigFile> {
+  const cache = getDetectCache()
+  if (cache) {
+    let pending = cache.nuxtConfigs.get(cwd)
+    if (!pending) {
+      const fileName = findNuxtConfigName(cwd)
+      pending = fileName
+        ? readConfigFile(cwd, fileName, "defineNuxtConfig")
+        : Promise.reject(codemodError(`Cannot find nuxt.config in ${cwd}. Pass the Nuxt app directory as the first argument.`))
+      pending.catch(() => undefined)
+      cache.nuxtConfigs.set(cwd, pending)
+    }
+    return await pending
+  }
   const fileName = findNuxtConfigName(cwd)
   if (!fileName) throw codemodError(`Cannot find nuxt.config in ${cwd}. Pass the Nuxt app directory as the first argument.`)
   return readConfigFile(cwd, fileName, "defineNuxtConfig")

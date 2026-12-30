@@ -1,22 +1,16 @@
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 
-import { createConnectionsRuntime } from "../src/runtime.ts"
-import { connect, createTestRuntime, mailConnection } from "./helpers.ts"
-
-function deferred() {
-  let resolve!: () => void
-  const promise = new Promise<void>(done => { resolve = done })
-  return { promise, resolve }
-}
+import { createTestRuntime } from "./helpers.ts"
+import { deferred } from "./support/fs.ts"
+import { AUTH_TOKEN_URL, connectMail, runtimePair } from "./support/runtime.ts"
 
 it("serializes rotating refresh grants across independent runtimes", async () => {
-  const test = createTestRuntime()
-  await connect(test, { expires_in: 1 })
+  const test = await connectMail(undefined, { expires_in: 1 })
   const entered = deferred()
   const release = deferred()
   let refreshCalls = 0
   const providerFetch: typeof fetch = async (input, init) => {
-    if (String(input) === "https://auth.example.com/token" && String(init?.body).includes("grant_type=refresh_token")) {
+    if (String(input) === AUTH_TOKEN_URL && String(init?.body).includes("grant_type=refresh_token")) {
       if (++refreshCalls > 1) return Response.json({ error: "invalid_grant" }, { status: 400 })
       entered.resolve()
       await release.promise
@@ -26,9 +20,7 @@ it("serializes rotating refresh grants across independent runtimes", async () =>
     }
     return await test.provider.fetch(input, init)
   }
-  const options = { definitions: { mail: mailConnection() }, fetch: providerFetch, now: () => test.now.value, store: test.store }
-  const first = createConnectionsRuntime(options)
-  const second = createConnectionsRuntime({ ...options, store: { ...test.store } })
+  const [first, second] = runtimePair(test, providerFetch)
   const calls = Promise.allSettled([
     first.client("mail", {}).call("mail.labels.list", { userId: "me" }),
     second.client("mail", {}).call("mail.labels.list", { userId: "me" }),
@@ -41,8 +33,7 @@ it("serializes rotating refresh grants across independent runtimes", async () =>
 })
 
 it("requires reconnect after an expired refresh for the same token revision", async () => {
-  const test = createTestRuntime()
-  await connect(test, { expires_in: 1 })
+  const test = await connectMail(undefined, { expires_in: 1 })
   const token = await test.store.secrets.read("connection/mail")
   if (!token?.revision) throw new Error("Expected connected token revision")
   await test.store.refreshLeases.claim({ expiresAt: test.now.value + 10, name: "mail", now: test.now.value, owner: "crashed-owner", revision: token.revision })
@@ -69,8 +60,7 @@ it("fences release and refuses expired leases even for a newer token revision", 
 })
 
 it("does not reuse a refresh grant when its replacement cannot be persisted", async () => {
-  const test = createTestRuntime()
-  await connect(test, { expires_in: 1 })
+  const test = await connectMail(undefined, { expires_in: 1 })
   const replace = test.store.bridge.replace
   test.store.bridge.replace = (context, input) => context.actor.id === "connections" ? Promise.reject(new Error("Token persistence unavailable")) : replace(context, input)
   test.provider.tokenResponses.push({ body: { access_token: "rotated-access", refresh_token: "rotated-refresh", expires_in: 3600 } })
@@ -82,8 +72,7 @@ it("does not reuse a refresh grant when its replacement cannot be persisted", as
 })
 
 it("keeps the Connection usable when one lease release fails after a settled refresh", async () => {
-  const test = createTestRuntime()
-  await connect(test, { expires_in: 1 })
+  const test = await connectMail(undefined, { expires_in: 1 })
   const release = test.store.refreshLeases.release
   let failures = 1
   test.store.refreshLeases.release = async (name, owner) => {
@@ -99,4 +88,61 @@ it("keeps the Connection usable when one lease release fails after a settled ref
   test.provider.valid.add("second-access")
   await call()
   expect(await test.runtime.inspect("mail")).toMatchObject({ status: "connected" })
+})
+
+it("rechecks connected state and checks token revision without decrypting during proactive refresh", async () => {
+  const test = await connectMail(undefined, { expires_in: 1 })
+  test.provider.tokenResponses.push({ body: { access_token: "rotated-access", refresh_token: "rotated-refresh", expires_in: 3600 } })
+  test.provider.valid.add("rotated-access")
+  const stateGet = vi.spyOn(test.store.state, "get")
+  const secretRead = vi.spyOn(test.store.secrets, "read")
+  const secretInspect = vi.spyOn(test.store.secrets, "inspect")
+
+  await expect(test.runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })).resolves.toEqual({ labels: [{ id: "INBOX" }] })
+
+  expect(stateGet).toHaveBeenCalledTimes(2)
+  expect(secretRead).not.toHaveBeenCalled()
+  expect(secretInspect).toHaveBeenCalledTimes(1)
+})
+
+it("detects a concurrent token revision change via secrets.inspect before calling the provider", async () => {
+  const test = await connectMail(undefined, { expires_in: 1 })
+  const original = await test.store.secrets.read("connection/mail")
+  if (!original?.revision) throw new Error("Expected connected token revision")
+  const claim = test.store.refreshLeases.claim
+  let replaced = false
+  test.store.refreshLeases.claim = async (input) => {
+    const result = await claim(input)
+    if (!replaced && result === "acquired") {
+      replaced = true
+      const parsed = JSON.parse(original.value) as Record<string, unknown>
+      await test.store.secrets.replace({
+        expectedRevision: original.revision!,
+        key: "connection/mail",
+        value: JSON.stringify({ ...parsed, accessToken: "concurrent-access", expiresAt: test.now.value + 3600_000 }),
+      })
+    }
+    return result
+  }
+  test.provider.valid.add("concurrent-access")
+  const beforeCalls = test.provider.calls.filter(call => call.url === AUTH_TOKEN_URL).length
+
+  await expect(test.runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })).resolves.toEqual({ labels: [{ id: "INBOX" }] })
+
+  expect(test.provider.calls.filter(call => call.url === AUTH_TOKEN_URL)).toHaveLength(beforeCalls)
+  expect(test.provider.calls.at(-1)?.headers.get("authorization")).toBe("Bearer concurrent-access")
+})
+
+it("does not refresh a grant quarantined before lease acquisition", async () => {
+  const test = await connectMail(undefined, { expires_in: 1 })
+  const claim = test.store.refreshLeases.claim
+  test.store.refreshLeases.claim = async (input) => {
+    const state = await test.store.state.get(input.name)
+    if (!state) throw new Error("Expected connected state")
+    await test.store.state.putForToken({ ...state, status: "reauth_required" }, input.revision)
+    return await claim(input)
+  }
+  const before = test.provider.calls.length
+  await expect(test.runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+  expect(test.provider.calls).toHaveLength(before)
 })

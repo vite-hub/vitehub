@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { agentInvocationId } from "@vite-hub/agent";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   createGitHubPullRequestRun,
   createGitHubPullRequests,
@@ -27,15 +28,17 @@ const snapshot = {
 };
 
 async function host(node: unknown = feedback(), pullRequest: unknown = snapshot, route?: (request: GitHubTestRequest) => unknown) {
+  const combined = pullRequest && typeof pullRequest === "object" && node && typeof node === "object"
+    ? { ...pullRequest, ...node }
+    : pullRequest
   const github = await githubForge(request => route?.(request) ?? (request.operationName === "PullRequestSnapshot"
-    ? { repository: { pullRequest } }
+    ? { repository: { pullRequest: combined } }
     : { repository: { pullRequest: node } }));
   return { forge: vi.fn(async () => github.provider), calls: github.calls };
 }
 
 describe("GitHub pull request snapshots", () => {
   it("links non-slug Agent names to the Console invocation", async () => {
-    const { agentInvocationId } = await import("@vite-hub/agent")
     const run = await createGitHubPullRequestRun("acme/app", snapshot, {
       agentName: "team/support",
       publicUrl: "https://agent.example.test",
@@ -49,20 +52,15 @@ describe("GitHub pull request snapshots", () => {
   })
 
   it("defaults the session link to vitehub({ publicUrl })", async () => {
-    const { agentInvocationId } = await import("@vite-hub/agent")
     vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { babysitter: "https://agents.example.test" } })
-    try {
-      const linked = await createGitHubPullRequestRun("acme/app", snapshot, { agentName: "babysitter", runId: "delivery-2" })
-      expect(linked.activity?.links).toEqual([{
-        label: "Current session",
-        url: hostedConsoleLink("https://agents.example.test", `/agents/babysitter/invocations/${await agentInvocationId("delivery-2", "babysitter")}`),
-      }])
-      const unlinked = await createGitHubPullRequestRun("acme/app", snapshot, { agentName: "other", runId: "delivery-2" })
-      expect(unlinked.activity?.links).toEqual([])
-    }
-    finally {
-      vi.unstubAllGlobals()
-    }
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const linked = await createGitHubPullRequestRun("acme/app", snapshot, { agentName: "babysitter", runId: "delivery-2" })
+    expect(linked.activity?.links).toEqual([{
+      label: "Current session",
+      url: hostedConsoleLink("https://agents.example.test", `/agents/babysitter/invocations/${await agentInvocationId("delivery-2", "babysitter")}`),
+    }])
+    const unlinked = await createGitHubPullRequestRun("acme/app", snapshot, { agentName: "other", runId: "delivery-2" })
+    expect(unlinked.activity?.links).toEqual([])
   })
 
   it("keeps failures actionable when another check is pending", () => {
@@ -71,17 +69,16 @@ describe("GitHub pull request snapshots", () => {
   });
 
   it("reads required checks only when the full rollup has not passed", async () => {
-    const pending = { ...snapshot, commits: rollup([{ name: "optional", status: "IN_PROGRESS" }]) }
-    const github = await host(feedback(), pending, request => request.operationName === "PullRequestRequiredChecks"
-      ? { repository: { pullRequest: { commits: rollup([{ name: "test", status: "COMPLETED", conclusion: "SUCCESS", isRequired: true }, { name: "optional", status: "IN_PROGRESS", isRequired: false }]) } } }
-      : undefined)
+    const pending = { ...snapshot, commits: rollup([{ name: "test", status: "COMPLETED", conclusion: "SUCCESS", isRequired: true }, { name: "optional", status: "IN_PROGRESS", isRequired: false }]) }
+    const github = await host(feedback(), pending)
     const pullRequest = await createGitHubPullRequests(github).read("acme/app", 1)
     expect(pullRequest.requiredStatusCheckRollup).toEqual([{ name: "test", status: "COMPLETED", conclusion: "SUCCESS", isRequired: true }])
     expect(pullRequestCheckState(pullRequest.requiredStatusCheckRollup, "passed")).toBe("passed")
-    expect(github.calls.find(call => call.operationName === "PullRequestRequiredChecks")?.variables).toEqual({ owner: "acme", name: "app", number: 1 })
+    expect(github.calls.map(call => call.operationName)).toEqual(["PullRequestSnapshot"])
     const passed = await host()
-    await createGitHubPullRequests(passed).read("acme/app", 1)
-    expect(passed.calls.some(call => call.operationName === "PullRequestRequiredChecks")).toBe(false)
+    const passedPullRequest = await createGitHubPullRequests(passed).read("acme/app", 1)
+    expect(passedPullRequest.requiredStatusCheckRollup).toBeUndefined()
+    expect(passed.calls.map(call => call.operationName)).toEqual(["PullRequestSnapshot"])
   });
 
   it("ignores activity only from configured identities", async () => {
@@ -144,16 +141,55 @@ it("collects each feedback connection across pages", async () => {
   const first = feedback();
   const second = feedback("Second comment");
   second.comments.nodes[0]!.id = "c2";
-  const github = await host(undefined, undefined, request => request.operationName === "PullRequestFeedback"
-    ? { repository: { pullRequest: request.variables?.comments === "cursor" ? second : {
-      ...first,
-      comments: { ...first.comments, pageInfo: { hasNextPage: true, endCursor: "cursor" } },
-    } } }
-    : undefined);
+  const page1 = {
+    ...snapshot,
+    ...first,
+    comments: { ...first.comments, pageInfo: { hasNextPage: true, endCursor: "cursor" } },
+  };
+  const github = await host(undefined, undefined, request => request.operationName === "PullRequestSnapshot"
+    ? { repository: { pullRequest: page1 } }
+    : request.operationName === "PullRequestFeedback"
+      ? { repository: { pullRequest: request.variables?.comments === "cursor" ? second : page1 } }
+      : undefined);
   const combined = feedback();
   combined.comments.nodes.push(...second.comments.nodes);
   const expected = await createGitHubPullRequests(await host(combined)).read("acme/app", 1);
   const actual = await createGitHubPullRequests(github).read("acme/app", 1);
   expect(actual.feedback).toEqual(expected.feedback);
-  expect(github.calls.map(call => call.operationName).sort()).toEqual(["PullRequestFeedback", "PullRequestFeedback", "PullRequestSnapshot"]);
+  expect(github.calls.map(call => call.operationName)).toEqual(["PullRequestSnapshot", "PullRequestFeedback"]);
+});
+
+it("batches required-check lookups and resumes paginated feedback in list()", async () => {
+  const first = feedback();
+  const second = feedback("Page 2 comment");
+  second.comments.nodes[0]!.id = "c2";
+  const pending1 = {
+    ...snapshot,
+    number: 1,
+    commits: rollup([{ name: "optional", status: "IN_PROGRESS" }]),
+    ...first,
+    comments: { ...first.comments, pageInfo: { hasNextPage: true, endCursor: "c-page-1" } },
+  };
+  const pending2 = { ...snapshot, number: 2, commits: rollup([{ name: "ci", status: "IN_PROGRESS" }]), ...feedback() };
+  const github = await host(undefined, undefined, (request) => {
+    if (request.operationName === "PullRequestList") return { repository: { pullRequests: { nodes: [pending1, pending2] } } };
+    if (request.operationName === "PullRequestFeedback") {
+      expect(request.variables?.comments).toBe("c-page-1");
+      return { repository: { pullRequest: second } };
+    }
+    if (request.operationName === "PullRequestRequiredChecksBatch") {
+      return {
+        repository: {
+          p0: { commits: rollup([{ name: "test", status: "COMPLETED", conclusion: "SUCCESS", isRequired: true }]) },
+          p1: { commits: rollup([{ name: "ci", status: "IN_PROGRESS", isRequired: true }]) },
+        },
+      };
+    }
+    return undefined;
+  });
+  const listed = await createGitHubPullRequests(github).list("acme/app");
+  expect(listed).toHaveLength(2);
+  expect(listed[0]?.requiredStatusCheckRollup).toEqual([{ name: "test", status: "COMPLETED", conclusion: "SUCCESS", isRequired: true }]);
+  expect(listed[1]?.requiredStatusCheckRollup).toEqual([{ name: "ci", status: "IN_PROGRESS", isRequired: true }]);
+  expect(github.calls.map(call => call.operationName)).toEqual(["PullRequestList", "PullRequestFeedback", "PullRequestRequiredChecksBatch"]);
 });

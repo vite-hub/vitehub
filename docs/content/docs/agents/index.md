@@ -15,6 +15,38 @@ icon: i-lucide-bot
 
 The demo uses [Codex](/docs/agents/codex-sdk) and a [GitHub App](/docs/agents/github-pull-requests).
 
+## How it works
+
+::how-it-works
+### [Choose what starts it](/docs/agents/github-pull-requests#reconcile-github-pull-requests)
+
+A Channel starts the Agent when an event arrives.
+
+```ts [server/agents/review.ts] {4} fragment
+channels: {
+  github: github({
+    app: true,
+    pullRequest: { reconcile: { events: ['opened'] } },
+  }),
+},
+```
+
+| Event in `lumen/web` | Agent |
+| --- | --- |
+| Pull request #48 opened | `review` starts |
+
+### [Choose what does the work](/docs/agents/agent-drivers#codex)
+
+The Driver works on the files of the Workspace.
+
+```ts [server/agents/review.ts] {1} fragment
+driver: codexDriver(),
+workspace: { mode: 'write' },
+```
+
+> Sample comment from `review`: Please add a test for submitting the form with an empty email.
+::
+
 ## Use it when
 
 | You need | Use |
@@ -29,14 +61,6 @@ The demo uses [Codex](/docs/agents/codex-sdk) and a [GitHub App](/docs/agents/gi
 ::
 
 See [Process hosts](/docs/agents/process-hosts) and [Provider status](/docs/agents/provider-status).
-
-## What you get
-
-- [Drivers](/docs/agents/agent-drivers) run a model, coding CLI, typed questions, or function.
-- [Capabilities](/docs/agents/capabilities) add search, memory, storage, or MCP tools.
-- [Workspaces](/docs/agents/workspace-context) mount project or GitHub files.
-- [Channels](/docs/channels/agent-channels) connect chat, GitHub, or Gmail.
-- [Invocation storage](/docs/agents/invocation-storage) keeps runs, traces, and usage.
 
 ## Limits
 

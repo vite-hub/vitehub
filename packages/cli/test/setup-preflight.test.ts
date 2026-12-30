@@ -1,10 +1,11 @@
 import { existsSync } from "node:fs"
-import { readdir, readFile } from "node:fs/promises"
+import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
 import { createProject, pnpmManifest, runSetup, viteConfig } from "./setup-helpers.ts"
+import { nuxtProject, readText, viteProject } from "./support/temp.ts"
 
 import type { SetupAddPlan, SetupCatalog, SetupError, SetupInitPlan, SetupMissing } from "../src/setup/index.ts"
 
@@ -51,7 +52,7 @@ describe("setup feature inputs", () => {
     expect(result.json.stack.command).toContain("--option mcp.auth=false")
     expect(result.json.stack.command).toContain("'mcp.instructions=[Read-only] Search project docs.'")
     expect(result.json.stack.command).toContain("'mcp.serverInfo.name=[\"Docs\"]'")
-    const config = await readFile(join(root, "app/vite.config.ts"), "utf8")
+    const config = await readText(root, "app/vite.config.ts")
     expect(config).toContain('i18n: { locales: ["en", "es-MX"] }')
     expect(config).toContain('instructions: "[Read-only] Search project docs."')
     expect(config).toContain('serverInfo: { name: "[\\"Docs\\"]" }')
@@ -74,7 +75,7 @@ describe("setup feature inputs", () => {
     expect(adopted.exitCode, adopted.stdout).toBe(2)
     expect(adopted.json.missing).toEqual([{ field: "i18n.locales" }])
     expect(await readdir(join(parent, "app"))).toEqual(["package.json", "vite.config.ts"])
-    expect(await readFile(join(parent, "app/vite.config.ts"), "utf8")).toBe(before)
+    expect(await readText(parent, "app/vite.config.ts")).toBe(before)
   })
 
   it("keeps valid literal locales on adopt and rejects empty locales on add before writing", async () => {
@@ -86,11 +87,11 @@ describe("setup feature inputs", () => {
     expect(existsSync(join(root, "app/README.md"))).toBe(false)
     const adopted = await runSetup<Result>([...init("i18n"), "--no-install"], root)
     expect(adopted.exitCode, adopted.stdout).toBe(0)
-    expect(await readFile(join(root, "app/vite.config.ts"), "utf8")).toBe(before)
+    expect(await readText(root, "app/vite.config.ts")).toBe(before)
     const result = await runSetup<Result>(["add", "i18n", "queue", "--name", "jobs", "--option", "i18n.locales=[]", ...flags], join(root, "app"))
     expect(result.exitCode, result.stdout).toBe(2)
     expect(result.json.missing).toEqual([{ field: "i18n.locales" }])
-    expect(await readFile(join(root, "app/vite.config.ts"), "utf8")).toBe(before)
+    expect(await readText(root, "app/vite.config.ts")).toBe(before)
     expect(existsSync(join(root, "app/server/queues/jobs.ts"))).toBe(false)
   })
 
@@ -106,14 +107,14 @@ describe("setup feature inputs", () => {
 
   it("requires a deliberate MCP auth choice before adding it without Auth", async () => {
     const before = viteConfig('{ host: "node", auth: false }')
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": before })
+    const root = await viteProject('{ host: "node", auth: false }')
     const result = await runSetup<Result>(["add", "mcp", ...flags], root)
     expect(result.exitCode, result.stdout).toBe(2)
     expect(result.json.missing).toEqual([{ choices: ["true", "optional", "false"], field: "mcp.auth" }])
     expect(result.json.error?.fix).toContain("anyone")
     expect(result.json.rerun).toBeUndefined()
     expect(await readdir(root)).toEqual(["package.json", "vite.config.ts"])
-    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(before)
+    expect(await readText(root, "vite.config.ts")).toBe(before)
   })
 
   it.each([
@@ -121,26 +122,24 @@ describe("setup feature inputs", () => {
     ['{ host: "node", auth: true, mcp: { auth: "optional" } }', "publicRoute=/mcp/public"],
   ])("rejects a public route on an unsigned or optional MCP endpoint (%s)", async (config, option) => {
     const before = viteConfig(config)
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": before })
+    const root = await viteProject(config)
     const result = await runSetup<Result>(["add", "mcp", "--option", option, ...flags], root)
     expect(result.exitCode, result.stdout).toBe(2)
     expect(result.json.missing).toEqual([{ field: "mcp.publicRoute" }])
     expect(result.json.error?.fix).toContain("mcp.auth=true")
     expect(result.json.rerun).toBeUndefined()
     expect(await readdir(root)).toEqual(["package.json", "vite.config.ts"])
-    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(before)
+    expect(await readText(root, "vite.config.ts")).toBe(before)
   })
 
   it("uses the runtime MCP default with an existing Auth Definition and names that file", async () => {
-    const root = await createProject({
-      "nuxt.config.ts": 'export default defineNuxtConfig({ modules: ["vite-hub/nuxt"], serverDir: "backend", vitehub: { host: "node" } })',
-      "package.json": pnpmManifest,
+    const root = await nuxtProject('modules: ["vite-hub/nuxt"], serverDir: "backend", vitehub: { host: "node" }', {
       "backend/auth.mts": "throw new Error('Do not evaluate Definitions in setup')",
     })
     const result = await runSetup<SetupAddPlan>(["add", "mcp", "--no-install", ...flags], root)
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json.nextSteps).toEqual(expect.arrayContaining([expect.stringMatching(/mcpOAuth.*backend\/auth\.mts/u)]))
-    expect(await readFile(join(root, "nuxt.config.ts"), "utf8")).toContain("mcp: true")
+    expect(await readText(root, "nuxt.config.ts")).toContain("mcp: true")
   })
 
   it("asks for a manual Auth check when the Auth setting is opaque", async () => {
@@ -151,21 +150,19 @@ describe("setup feature inputs", () => {
     expect(result.json.error?.code).toBe("SETUP_CONFIG_MANUAL")
     expect(result.json.error?.fix).toContain("Confirm Auth is enabled")
     expect(result.loadConfig).not.toHaveBeenCalled()
-    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(before)
+    expect(await readText(root, "vite.config.ts")).toBe(before)
   })
 
   it("asks for a manual Auth check when a Nuxt layer can supply the Definition", async () => {
-    const before = 'export default defineNuxtConfig({ modules: ["vite-hub/nuxt"], vitehub: { host: "node" } })'
-    const root = await createProject({
+    const before = 'export default defineNuxtConfig({ modules: ["vite-hub/nuxt"], vitehub: { host: "node" } })\n'
+    const root = await nuxtProject('modules: ["vite-hub/nuxt"], vitehub: { host: "node" }', {
       "layers/base/server/auth.ts": "throw new Error('Do not evaluate Definitions in setup')",
-      "nuxt.config.ts": before,
-      "package.json": pnpmManifest,
     })
     const result = await runSetup<Result>(["add", "mcp", "--option", "mcp.auth=optional", ...flags], root)
     expect(result.exitCode, result.stdout).toBe(3)
     expect(result.json.error?.code).toBe("SETUP_CONFIG_MANUAL")
     expect(result.json.error?.fix).toContain("mcpOAuth()")
     expect(result.loadConfig).not.toHaveBeenCalled()
-    expect(await readFile(join(root, "nuxt.config.ts"), "utf8")).toBe(before)
+    expect(await readText(root, "nuxt.config.ts")).toBe(before)
   })
 })

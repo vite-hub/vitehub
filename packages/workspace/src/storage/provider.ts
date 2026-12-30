@@ -1,6 +1,7 @@
 import { defu } from "defu"
 import { resolve } from "node:path"
 
+import { detectHost } from "@vite-hub/internal/deployment"
 import { forgeEnv, readForgeEnv } from "@vite-hub/internal/forge"
 import { readEnv, trimmed } from "@vite-hub/internal/env"
 
@@ -226,6 +227,7 @@ export function createWorkspaceStoreFromProvider(definition: WorkspaceDefinition
     throw workspaceError(`[vitehub] Hosted workspace store "${store.driver}" is not available in this runtime.`)
   }
 
+  if (process.env.VITEHUB_WORKSPACE_DEV !== "true" && detectHost() === "aws-lambda") throw workspaceErrorDiagnostics.WORKSPACE_LAMBDA_LOCAL_STORE()
   const root = store?.root
     ? resolve(rootDir, store.root)
     : runtimeConfig

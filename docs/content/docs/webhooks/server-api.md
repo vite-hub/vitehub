@@ -54,15 +54,12 @@ The body is the same bytes for each attempt, so the signature stays valid. ViteH
 
 ## How a delivery moves
 
-1. `sendWebhook()` stores the delivery as `pending` in `vitehub_webhook_deliveries`, then puts a wake job on the `vitehub-webhooks` Queue with the debounce as its delay.
-2. With a debounce, a later send with the same key replaces the body, raises the revision, and puts a new wake on the Queue. Only the wake of the latest revision delivers.
-3. The wake claims the delivery as `sending` and posts it, with 10 seconds for an answer.
-4. A 2xx answer marks it `sent`. Any other answer, a timeout, or a network error sets it back to `pending` and the Queue tries again. After 4 attempts it is `dead`.
-5. A variable that is missing when the wake runs marks the delivery `dead` at once, because a retry cannot help. Set the variable, then redeliver.
+1. `sendWebhook()` stores the delivery as `pending` in `vitehub_webhook_deliveries`, then puts a wake job on the `vitehub-webhooks` Queue with the debounce as its delay. With a [debounce](/docs/webhooks/configure#debounce), later sends with the same key replace the body and only the latest wake delivers.
+2. The wake claims the delivery as `sending` and posts it with a 10-second timeout.
+3. A 2xx answer marks it `sent`; other failures retry up to 4 attempts before marking it `dead`. See [Delivery](/docs/webhooks/limits-and-errors#delivery) for retry and at-least-once deduplication rules.
+4. A variable that is missing when the wake runs marks the delivery `dead` at once, because a retry cannot help. Set the variable, then redeliver.
 
 A delivery is `pending`, `sending`, `sent`, `dead`, or `cancelled`.
-
-Delivery is at least once. A receiver can get the same delivery twice, for example when it answers after the 10 seconds. Drop a request whose `x-vitehub-delivery` you already handled.
 
 ## Inspect and operate
 

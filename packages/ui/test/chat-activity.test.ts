@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
-import { mount } from "@vue/test-utils";
-import { type DefineComponent, defineComponent, h } from "vue";
+import { type DefineComponent } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UIMessage } from "ai";
 
 import { Chat as ChatSFC, chatActivity, type ChatProps } from "../src/components/chat.ts";
+import { mountTest } from "./support/dom.ts";
+import { ButtonStub } from "./support/stubs.ts";
 
 const Chat = ChatSFC as DefineComponent<ChatProps>;
 
@@ -22,11 +23,7 @@ const started = { data: { kind: "turn.started", value: {} }, id: "run", type: "d
 const note = { state: "done", text: "I'll check the installation page.", type: "text" } as const;
 const running = { input: { command: "cat install.md" }, state: "input-available", title: "cat install.md", toolCallId: "t1", type: "tool-command_execution" } as const;
 const ran = { ...running, output: "# Install Lumen", state: "output-available" } as const;
-const global = {
-  stubs: {
-    ViteHubButton: defineComponent({ setup: (_, { attrs, slots }) => () => h("button", attrs, slots.default?.()) }),
-  },
-};
+const global = { stubs: { ViteHubButton: ButtonStub } };
 
 describe("chatActivity", () => {
   it.each([
@@ -46,12 +43,8 @@ describe("chatActivity", () => {
 });
 
 describe("Chat activity line", () => {
-  afterEach(async () => {
-    await vi.dynamicImportSettled();
-  });
-
   it("shows one still line under the last message while the Agent works, then removes it", async () => {
-    const wrapper = mount(Chat, { global, props: { messages: [question, reply(started)], status: "streaming" } });
+    const wrapper = mountTest(Chat, { global, props: { messages: [question, reply(started)], status: "streaming" } });
     const content = wrapper.get("[data-slot=message-scroller-content]");
 
     expect(content.element.lastElementChild?.getAttribute("data-slot")).toBe("chat-status");
@@ -69,11 +62,10 @@ describe("Chat activity line", () => {
 
     await wrapper.setProps({ status: "ready" });
     expect(wrapper.find("[data-slot=chat-status]").exists()).toBe(false);
-    wrapper.unmount();
   });
 
   it("lets the status slot draw the line and keeps it out of the message slots", () => {
-    const wrapper = mount(Chat, {
+    const wrapper = mountTest(Chat, {
       global,
       props: { messages: [question], status: "submitted" },
       slots: { status: ({ label }: { label: string }) => `Agent: ${label}` },
@@ -81,6 +73,5 @@ describe("Chat activity line", () => {
 
     expect(wrapper.get("[data-slot=message-scroller-content]").text()).toContain("Agent: Working");
     expect(wrapper.text().match(/Agent: Working/g)).toHaveLength(1);
-    wrapper.unmount();
   });
 });

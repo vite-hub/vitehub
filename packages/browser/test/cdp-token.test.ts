@@ -15,7 +15,10 @@ const token = "fixture-token"
 const servers: Server[] = []
 
 afterEach(async () => {
-  await Promise.all(servers.splice(0).map(server => new Promise(resolve => server.close(resolve))))
+  await Promise.all(servers.splice(0).map((server) => {
+    server.closeAllConnections()
+    return new Promise(resolve => server.close(resolve))
+  }))
 })
 
 function frame(text: string): Buffer {

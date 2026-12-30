@@ -24,6 +24,9 @@ const pagesAllowingH3Imports: Record<string, string> = {
 
 const singleFramework: Record<string, string> = {
   "reference/config-file.md vitehub.config.ts": "The same standalone config file is loaded by Nuxt and Vite.",
+  "analytics/index.md nuxt.config.ts": "A how-it-works step shows one option. The setup pages show both configs.",
+  "env/index.md vite.config.ts": "A how-it-works step shows one option. The setup pages show both configs.",
+  "logs/index.md vite.config.ts": "A how-it-works step shows one option. The setup pages show both configs.",
   "development/testing.md vite.config.ts": "Vitest reads a Vite plugin config, including when the app uses Nuxt.",
   "hosts/node-self-hosted.md vite.config.ts": "The systemd unit is checked for vitehub() in vite.config.ts builds only, not for the Nuxt module yet.",
   "blob/media.md nuxt.config.ts": "The Nuxt Image section is about @nuxt/image, which is a Nuxt module.",
@@ -37,6 +40,10 @@ const singleFramework: Record<string, string> = {
   "frameworks/nuxt.md nuxt.config.ts": "The page is about the Nuxt module.",
   "frameworks/vite.md vite.config.ts": "The page is about vitehub() in a Vite app.",
   "frameworks/nitro.md vite.config.ts": "The page is about vitehub() in an app that already has nitro().",
+  "frameworks/tanstack-start.md vite.config.ts": "The page is about vitehub() in a TanStack Start app.",
+  "frameworks/solidstart.md vite.config.ts": "The page is about vitehub() in a SolidStart app.",
+  "frameworks/react-router.md vite.config.ts": "The page is about vitehub() in a React Router app.",
+  "frameworks/analog.md vite.config.ts": "The page is about vitehub() in an Analog app.",
   "compare/nuxthub.md nuxt.config.ts": "The page migrates a NuxtHub app, which is a Nuxt app.",
   "codemods/nuxt-modules.md nuxt.config.ts": "The codemods migrate Nuxt modules, so they rewrite nuxt.config.ts only.",
   "codemods/index.md vite.config.ts": "The owner-plugins codemod rewrites the plugins array of vite.config.ts only.",

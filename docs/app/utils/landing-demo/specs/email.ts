@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "email",
   "type": "code-result",
-  "label": "vite dev · outbox",
   "summary": "The welcome template renders with Ada's name. In vite dev the email goes to the outbox and nothing is sent. A wrong address returns EMAIL_INVALID_MESSAGE.",
   "files": [
     {
@@ -95,29 +94,6 @@ const spec: CodeResultSpec = {
       "hot": "bad"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker",
-      "Resend, SMTP, or custom"
-    ],
-    [
-      "Cloudflare",
-      "Cloudflare Email"
-    ],
-    [
-      "Vercel",
-      "Resend"
-    ],
-    [
-      "Netlify",
-      "Resend"
-    ],
-    [
-      "Deno",
-      "Resend"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

@@ -1,29 +1,21 @@
-import { mkdir, mkdtemp, rm, truncate, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, truncate, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createBlobCliSeeds } from "../src/cli.ts"
 import { blobDevMaximumUploadBytes } from "../src/results.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { cliStream } from "./support/storage.ts"
+import { tempRoot } from "./support/temp-root.ts"
 
 import type { ViteHubCliContext, ViteHubCliSeedOptions } from "@vite-hub/internal/cli"
 
 let rootDir: string
 
 beforeEach(async () => {
-  rootDir = await mkdtemp(join(tmpdir(), "vitehub-blob-seed-"))
+  rootDir = await tempRoot("vitehub-blob-seed-")
 })
-
-afterEach(async () => {
-  await rm(rootDir, { force: true, recursive: true })
-})
-
-function stream() {
-  let value = ""
-  return { output: () => value, write: (chunk: string | Uint8Array) => (value += String(chunk), true) }
-}
 
 function app() {
   return vi.fn(async (url: string | URL | Request, request?: RequestInit) => {
@@ -34,8 +26,8 @@ function app() {
 
 async function seed(options: Partial<ViteHubCliSeedOptions> = {}) {
   const fetch = app()
-  const stdout = stream()
-  const stderr = stream()
+  const stdout = cliStream()
+  const stderr = cliStream()
   const context = { cwd: rootDir, env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }, fetch, rootDir, stderr, stdout } as unknown as ViteHubCliContext
   const exitCode = await createBlobCliSeeds()[0]!.run({ env: context.env, remote: false, ...options }, context)
   const calls = fetch.mock.calls.map(([url, request]) => ({ url: String(url), ...(operationRpcRequest(url, request?.body) as { input: Record<string, unknown>, operation: string }) }))
@@ -74,7 +66,7 @@ describe("Blob seed of vitehub seed", () => {
 
   it("reads the folder in the project root that the plugin gives, not the Vite root", async () => {
     await write("server/seed/blob/logo.svg", "<svg/>")
-    const context = { cwd: rootDir, env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }, fetch: app(), rootDir: join(rootDir, "app"), stderr: stream(), stdout: stream() } as unknown as ViteHubCliContext
+    const context = { cwd: rootDir, env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }, fetch: app(), rootDir: join(rootDir, "app"), stderr: cliStream(), stdout: cliStream() } as unknown as ViteHubCliContext
     await expect(createBlobCliSeeds({ projectRoot: () => rootDir })[0]!.run({ env: context.env, remote: false }, context)).resolves.toBe(0)
   })
 

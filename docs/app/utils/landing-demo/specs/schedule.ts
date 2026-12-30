@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "schedule",
   "type": "code-result",
-  "label": "Node · Process Runtime",
   "summary": "The Node server runs daily-report in its own process without a host cron trigger. On Dec 1 it runs at 08:00 UTC, because the cron uses UTC unless timeZone is set.",
   "files": [
     {
@@ -81,29 +80,6 @@ const spec: CodeResultSpec = {
       }
     }
   ],
-  "hosts": [
-    [
-      "Cloudflare",
-      "Cron Triggers"
-    ],
-    [
-      "Vercel",
-      "Vercel Cron"
-    ],
-    [
-      "Netlify",
-      "Scheduled functions"
-    ],
-    [
-      "Node, Docker",
-      "process"
-    ],
-    [
-      "Deno",
-      "Deno.cron"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

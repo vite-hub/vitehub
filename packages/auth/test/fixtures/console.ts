@@ -6,23 +6,22 @@ import { getAuthForDefinition } from "../../src/internal/server.ts";
 import { createAuthConsole } from "../../src/console-runtime.ts";
 import { writeSignUpMode } from "../../src/sign-up-mode.ts";
 import { defineFixedAuth } from "../fixed-auth.ts"
+import { cookieHeader, memoryTables, signUpRequest } from "../support/http.ts"
 
 const origin = "http://localhost:3000";
 export async function fixture(options: { admin?: boolean } = {}) {
-  const db: Record<string, Record<string, unknown>[]> = {
-    user: [],
-    account: [],
-    session: [],
-    verification: [],
-    organization: [],
-    member: [],
-    invitation: [],
-    jwks: [],
-    oauthClient: [],
-    oauthConsent: [],
-    oauthAccessToken: [],
-    oauthRefreshToken: [],
-  };
+  const db = memoryTables({
+    extra: {
+      organization: [],
+      member: [],
+      invitation: [],
+      jwks: [],
+      oauthClient: [],
+      oauthConsent: [],
+      oauthAccessToken: [],
+      oauthRefreshToken: [],
+    },
+  });
   const updated = vi.fn();
   const definition = defineFixedAuth({
     emailAndPassword: { enabled: true },
@@ -50,18 +49,9 @@ export async function fixture(options: { admin?: boolean } = {}) {
   const auth = getAuthForDefinition(definition);
   await writeSignUpMode(await auth.$context, "open");
   const signup = async (name: string, email: string) => {
-    const response = await auth.handler(
-      new Request(`${origin}/api/auth/sign-up/email`, {
-        method: "POST",
-        headers: { "content-type": "application/json", origin },
-        body: JSON.stringify({ name, email, password: "passwordpassword" }),
-      }),
-    );
+    const response = await auth.handler(signUpRequest(origin, { name, email }));
     expect(response.status).toBe(200);
-    const cookie = response.headers
-      .getSetCookie()
-      .map((value) => value.split(";")[0])
-      .join("; ");
+    const cookie = cookieHeader(response);
     const body = (await response.json()) as { user: { id: string } };
     return {
       id: body.user.id,

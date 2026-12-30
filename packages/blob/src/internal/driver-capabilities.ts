@@ -1,7 +1,7 @@
 import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
 
 import { s3Capabilities } from "../capabilities.ts"
-import { s3CompatibleCapabilities } from "./capability-variants.ts"
+import { s3CompatibleCapabilities, supabaseCapabilities } from "./capability-variants.ts"
 
 import type { BlobCapabilities } from "../capabilities.ts"
 import type { BlobDriverAdapter } from "../types.ts"
@@ -16,7 +16,13 @@ function isAwsEndpoint(endpoint: string | undefined): boolean {
   }
 }
 
+/** Whether an S3 endpoint belongs to Supabase Storage, hosted or self-hosted. Its S3 API is always at this path. */
+export function isSupabaseStorageEndpoint(endpoint: string | undefined): boolean {
+  return endpoint !== undefined && URL.canParse(endpoint) && /\/storage\/v1\/s3\/?$/.test(new URL(endpoint).pathname)
+}
+
 export function s3StoreCapabilities(endpoint: string | undefined): BlobCapabilities {
+  if (isSupabaseStorageEndpoint(endpoint)) return supabaseCapabilities
   return isAwsEndpoint(endpoint) ? s3Capabilities : s3CompatibleCapabilities
 }
 

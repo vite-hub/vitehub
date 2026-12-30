@@ -17,9 +17,7 @@ Open a [section](/docs/console/sections) for a feature your app uses. For exampl
 
 - With Nuxt `app.baseURL` or Vite `base` set to `/portal/`, open `/portal/_vitehub/console/`.
 - `/_vitehub` still opens the [configured Console or page tools](/docs/console/site-access#open-the-console-from-the-app).
-- Omit `console` to use the local Console and CLI on this machine only. Set `console: false` to disable both the page and the Operations endpoint.
-
-A production build excludes the local page. To give your team access, [link a deployed app](/docs/console/get-started#link-a-deployed-app).
+- See [Choose the console option](/docs/console/get-started#choose-the-console-option) for when the local Console is enabled. Production builds exclude it; [link a deployed app](/docs/console/get-started#link-a-deployed-app) for team access.
 
 ## Turn off signatures in development
 
@@ -27,11 +25,7 @@ A production build excludes the local page. To give your team access, [link a de
 Allow unsigned calls only in local development: keep production settings and existing Console options, enable the Console there if needed, and test an unsigned read the local policy allows. Follow https://vitehub.dev/docs/console/development#turn-off-signatures-in-development
 ::
 
-With `console: true` or an options object, the local page and unsigned calls work on this machine while the server has no `VITEHUB_CONSOLE_KEY_<NAME>`. Your [`console.authorize` policy](/docs/console/access) applies to the page, its files, and each operation. If your policy allows KV reads, try this command.
-
-```bash [Terminal]
-pnpm vitehub kv list
-```
+With `console: true` or an options object, the local page and unsigned calls work on this machine while the server has no `VITEHUB_CONSOLE_KEY_<NAME>`. Your [`console.authorize` policy](/docs/console/access) applies to the page, its files, and each operation (test with `pnpm vitehub kv list` if your policy allows KV reads).
 
 With a key and the default signature check, the terminal omits the local link and the browser gets `401`. Use the [signed CLI](/docs/console/signed-requests#sign-calls-to-a-development-server). You can also set `console.auth` to `false` in development only, without replacing the other Console options. A production build refuses it.
 
@@ -61,11 +55,7 @@ A forwarder that copies raw TCP bytes, such as `ssh -R` or `tailscale serve --tc
 
 ## The development user
 
-```ts fragment
-context.user = { id: 'local', name: 'You' }
-```
-
-In development, unsigned operations that request a user get this local identity. Production builds never add it.
+In development, unsigned operations that request a user get `context.user = { id: 'local', name: 'You' }`. Production builds never add it.
 
 > [!NOTE]
 > The Content editor still checks your [Content access policy](/docs/content/configure#access). With `authorize: 'console'`, the local developer can edit and publish within the Content permissions that `console.authorize` grants. Agents do not inherit this access. A deployed app requires a signed Console member. The [Content CLI](/docs/content/cli#publish) skips this policy for unsigned calls to the local dev server.

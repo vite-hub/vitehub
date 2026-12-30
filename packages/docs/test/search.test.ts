@@ -1,6 +1,5 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { readdir, readFile } from "node:fs/promises"
+import { resolve } from "node:path"
 
 import { defineContent } from "@vite-hub/content"
 import { useSource, glob } from "@vite-hub/source"
@@ -9,6 +8,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 import { createDocsManifest } from "../src/manifest.ts"
 import { docsMarkdown, docsSearchSections } from "../src/markdown.ts"
 import { createDocsSearch, docsIndexedPages, docsManifestPages, docsPanelSearchSections, docsUnindexedSearchSections } from "../src/navigation.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { DocsSearchSection } from "../src/types.ts"
 
@@ -120,38 +120,119 @@ describe("docs search on the vitehub.dev content", () => {
   })
 
   it("lists a panel's Overview and pages, such as error codes, after the section's own pages", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "vitehub-docs-panel-search-"))
-    try {
-      const files: Record<string, string> = {
-        "docs/kv/.navigation.yml": "title: KV\n",
-        "docs/kv/index.md": "---\ntitle: KV\n---\nKV.\n",
-        "docs/kv/server-api.md": "---\ntitle: Server API\n---\nRead and write keys.\n",
-        "docs/kv/diagnostics/index.md": "---\ntitle: KV diagnostics\nnavigation.panel: true\n---\nKV codes.\n",
-        "docs/kv/diagnostics/kv_disabled.md": "---\ntitle: KV_DISABLED\n---\nKV is off.\n",
-      }
-      for (const [file, source] of Object.entries(files)) {
-        await mkdir(dirname(join(dir, file)), { recursive: true })
-        await writeFile(join(dir, file), source)
-      }
-      const manifest = await createDocsManifest({ dir, base: "/" })
-      const records: DocsSearchSection[] = [
-        ...docsManifestPages(manifest).map(page => ({ id: page.path, title: page.sourceTitle, titles: ["KV"], level: 1, content: "" })),
-        { id: "/docs/kv/server-api#kv_disabled", title: "KV_DISABLED", titles: ["KV", "Server API"], level: 3, content: "KV is off." },
-      ]
-      const order = (index: readonly DocsSearchSection[], query = "kv") => createDocsSearch(index)(query, 12).map(record => record.id)
-      expect(order(records).indexOf("/docs/kv/server-api")).toBeGreaterThan(order(records).indexOf("/docs/kv/diagnostics/kv_disabled"))
-      const marked = docsPanelSearchSections(manifest, records)
-      expect(order(marked).filter(id => !id.includes("#"))).toEqual(["/docs/kv", "/docs/kv/server-api", "/docs/kv/diagnostics", "/docs/kv/diagnostics/kv_disabled"])
-      expect(order(marked, "KV_DISABLED")[0]).toBe("/docs/kv/diagnostics/kv_disabled")
-    }
-    finally {
-      await rm(dir, { recursive: true, force: true })
-    }
+    const dir = await tempDir("vitehub-docs-panel-search-", {
+      "docs/kv/.navigation.yml": "title: KV\n",
+      "docs/kv/index.md": "---\ntitle: KV\n---\nKV.\n",
+      "docs/kv/server-api.md": "---\ntitle: Server API\n---\nRead and write keys.\n",
+      "docs/kv/diagnostics/index.md": "---\ntitle: KV diagnostics\nnavigation.panel: true\n---\nKV codes.\n",
+      "docs/kv/diagnostics/kv_disabled.md": "---\ntitle: KV_DISABLED\n---\nKV is off.\n",
+    })
+    const manifest = await createDocsManifest({ dir, base: "/" })
+    const records: DocsSearchSection[] = [
+      ...docsManifestPages(manifest).map(page => ({ id: page.path, title: page.sourceTitle, titles: ["KV"], level: 1, content: "" })),
+      { id: "/docs/kv/server-api#kv_disabled", title: "KV_DISABLED", titles: ["KV", "Server API"], level: 3, content: "KV is off." },
+    ]
+    const order = (index: readonly DocsSearchSection[], query = "kv") => createDocsSearch(index)(query, 12).map(record => record.id)
+    expect(order(records).indexOf("/docs/kv/server-api")).toBeGreaterThan(order(records).indexOf("/docs/kv/diagnostics/kv_disabled"))
+    const marked = docsPanelSearchSections(manifest, records)
+    expect(order(marked).filter(id => !id.includes("#"))).toEqual(["/docs/kv", "/docs/kv/server-api", "/docs/kv/diagnostics", "/docs/kv/diagnostics/kv_disabled"])
+    expect(order(marked, "KV_DISABLED")[0]).toBe("/docs/kv/diagnostics/kv_disabled")
   })
 
   it("needs every word and returns nothing for an unknown word", () => {
     expect(ids("kv zzqqxxnotaword")).toEqual([])
     expect(ids("")).toEqual([])
     expect(ids("kv", 3)).toHaveLength(3)
+  })
+
+  it("matches 1-char transposition, insertion, deletion, and handles long vocabulary tokens", () => {
+    const longToken = `prefix${"a".repeat(270)}suffix`
+    const records: DocsSearchSection[] = [
+      { id: "/deploy", title: "Deploy", titles: [], level: 1, content: "Ship code." },
+      { id: "/cache", title: "Cache", titles: [], level: 1, content: "Fast reads." },
+      { id: "/schedule", title: "Schedule", titles: [], level: 1, content: "Cron jobs." },
+      { id: "/long", title: longToken, titles: [], level: 1, content: "" },
+    ]
+    const local = createDocsSearch(records)
+    expect(local("delpoy", 5).map(r => r.id)).toEqual(["/deploy"])
+    expect(local("deploxy", 5).map(r => r.id)).toEqual(["/deploy"])
+    expect(local("deply", 5).map(r => r.id)).toEqual(["/deploy"])
+    expect(local("cahce", 5).map(r => r.id)).toEqual(["/cache"])
+    expect(local("schedle", 5).map(r => r.id)).toEqual(["/schedule"])
+    expect(local(longToken.slice(0, -1), 5).map(r => r.id)).toEqual(["/long"])
+    expect(local(`${longToken}x`, 5).map(r => r.id)).toEqual(["/long"])
+    expect(local("z".repeat(282), 5)).toEqual([])
+  })
+})
+
+describe("createDocsSearch scoring and tie-breakers", () => {
+  it("ranks exact > prefix > fuzzy > substring and keeps substring below fuzzy even within edit distance", () => {
+    const records: DocsSearchSection[] = [
+      { id: "/substring", title: "xabcd", titles: [], level: 1, content: "" },
+      { id: "/fuzzy", title: "abce", titles: [], level: 1, content: "" },
+      { id: "/prefix", title: "abcdef", titles: [], level: 1, content: "" },
+      { id: "/exact", title: "abcd", titles: [], level: 1, content: "" },
+    ]
+    const local = createDocsSearch(records)
+    expect(local("abcd", 10).map(record => record.id)).toEqual(["/exact", "/prefix", "/fuzzy", "/substring"])
+  })
+
+  it("applies typo thresholds by query length and skips fuzzy matching in body content", () => {
+    const records: DocsSearchSection[] = [
+      { id: "/short", title: "cat", titles: [], level: 1, content: "" },
+      { id: "/mid-del", title: "schedle", titles: [], level: 1, content: "" },
+      { id: "/mid-swap", title: "schdeule", titles: [], level: 1, content: "" },
+      { id: "/mid-trans", title: "chatgtp", titles: [], level: 1, content: "" },
+      { id: "/mid-content", title: "Other", titles: [], level: 1, content: "schedule chatgpt" },
+      { id: "/long-two-typos", title: "observability", titles: [], level: 1, content: "" },
+      { id: "/body-only", title: "Unrelated", titles: [], level: 1, content: "observability" },
+    ]
+    const local = createDocsSearch(records)
+    expect(local("car", 10)).toEqual([])
+    expect(local("at", 10)).toEqual([])
+    expect(local("chatgpt", 10).map(record => record.id)).toEqual(["/mid-trans", "/mid-content"])
+    expect(local("chatgtq", 10).map(record => record.id)).toEqual(["/mid-trans"])
+    expect(local("schedule", 10).map(record => record.id)).toEqual(["/mid-del", "/mid-swap", "/mid-content"])
+    expect(local("obsrvablity", 10).map(record => record.id)).toEqual(["/long-two-typos"])
+    expect(local("xbzrvqblity", 10)).toEqual([])
+  })
+
+  it("matches exact, prefix, substring, and fuzzy across keywords and trail, and keeps tie-breakers deterministic", () => {
+    const records: DocsSearchSection[] = [
+      { id: "/tie-long", title: "Alpha Beta Gamma", titles: [], level: 1, content: "" },
+      { id: "/tie-short-b", title: "Alpha Beta", titles: [], level: 1, content: "" },
+      { id: "/tie-short-a", title: "Alpha Delta", titles: [], level: 1, content: "" },
+      { id: "/trail-hit", title: "Other", titles: ["Alpha"], level: 2, content: "" },
+      { id: "/kw-hit", title: "Other", titles: [], level: 2, content: "", keywords: ["alpha"] },
+      { id: "/content-hit", title: "Other", titles: [], level: 1, content: "alpha" },
+      { id: "/panel-exact", title: "Alpha", titles: [], level: 1, content: "", panel: true },
+      { id: "/panel-nested", title: "Alpha Extra", titles: [], level: 1, content: "", panel: true },
+    ]
+    const local = createDocsSearch(records)
+    expect(local("alpha", 10).map(record => record.id)).toEqual([
+      "/panel-exact",
+      "/tie-short-b",
+      "/tie-short-a",
+      "/tie-long",
+      "/kw-hit",
+      "/trail-hit",
+      "/panel-nested",
+      "/content-hit",
+    ])
+    expect(local("alpha alpha", 10).map(record => record.id)).toEqual(local("alpha", 10).map(record => record.id))
+    expect(local("   ---!!!   ", 10)).toEqual([])
+    expect(local("alpha", 0)).toEqual([])
+  })
+
+  it("handles non-ASCII words and multi-word queries across repeated invocations", () => {
+    const records: DocsSearchSection[] = [
+      { id: "/cafe", title: "Café Résumé", titles: ["Straße"], level: 1, content: "Naïve guide" },
+      { id: "/plain", title: "Cafe", titles: [], level: 1, content: "" },
+    ]
+    const local = createDocsSearch(records)
+    expect(local("café résumé", 5).map(record => record.id)).toEqual(["/cafe"])
+    expect(local("straße", 5).map(record => record.id)).toEqual(["/cafe"])
+    expect(local("naïve", 5).map(record => record.id)).toEqual(["/cafe"])
+    expect(local("caf", 5).map(record => record.id)).toEqual(["/plain", "/cafe"])
   })
 })

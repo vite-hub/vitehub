@@ -13,21 +13,44 @@ function withCapabilities<TEntry extends object>(entry: TEntry): WithCapabilitie
   return entry as WithCapabilities<TEntry>
 }
 
+function readOwnEntry<TEntry extends object>(databases: Readonly<Record<string, TEntry>>, key: string): TEntry | undefined {
+  return Object.hasOwn(databases, key) ? databases[key] : undefined
+}
+
 /**
  * Creates `useDatabase()` for a runtime registry. Each entry gets `capabilities`, read from its database on each access. `names` are the Databases that have a Definition. `databases` can hold
  * more entries, such as the placeholder `default` that backs the `db` export, but `useDatabase()` only returns these.
  */
 export function createUseDatabase<TEntry extends object>(databases: Readonly<Record<string, TEntry>>, names: readonly string[]) {
+  const configured = new Set(names)
+  const defaultResolution = resolveDefaultDatabase(names)
+  const entries = new Map<string, WithCapabilities<TEntry>>()
+  function lookup(key: string) {
+    const cached = entries.get(key)
+    if (cached) return cached
+    const entry = readOwnEntry(databases, key)
+    if (!entry) return
+    const result = withCapabilities(entry)
+    entries.set(key, result)
+    return result
+  }
+  let sortedNames: string[] | undefined
   return function useDatabase(name?: PropertyKey): WithCapabilities<TEntry> {
     if (name === undefined) {
-      const resolution = resolveDefaultDatabase(names)
-      if (resolution.status === "resolved") return withCapabilities(databases[resolution.name]!)
-      throw resolution.status === "ambiguous"
-        ? databaseErrorDiagnostics.DATABASE_NAME_REQUIRED({ choices: resolution.names })
+      if (defaultResolution.status === "resolved") {
+        const entry = lookup(defaultResolution.name)
+        if (entry) return entry
+      }
+      throw defaultResolution.status === "ambiguous"
+        ? databaseErrorDiagnostics.DATABASE_NAME_REQUIRED({ choices: defaultResolution.names })
         : databaseErrorDiagnostics.DATABASE_NOT_FOUND({ choices: [], database: "default" })
     }
-    if (typeof name === "string" && names.includes(name)) return withCapabilities(databases[name]!)
-    throw databaseErrorDiagnostics.DATABASE_NOT_FOUND({ choices: [...names].sort(), database: String(name) })
+    if (typeof name === "string" && configured.has(name)) {
+      const entry = lookup(name)
+      if (entry) return entry
+    }
+    sortedNames ??= [...names].sort()
+    throw databaseErrorDiagnostics.DATABASE_NOT_FOUND({ choices: sortedNames, database: String(name) })
   }
 }
 

@@ -1,12 +1,16 @@
 import { createHmac } from "node:crypto"
 import type { Duration } from "@vite-hub/runtime"
-import { describe, expect, it, vi } from "vitest"
+import { signDelivery } from "forges/testing"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { defineChatCapability as chat } from "../src/chat-trigger.ts"
+import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
 import { defineAgent, runAgentTrigger } from "../src/index.ts"
-import { verifyAgentWebhookRequest } from "../src/trigger-runtime.ts"
+import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
+import { resolveAgentTriggers, verifyAgentWebhookRequest } from "../src/trigger-runtime.ts"
 import type { ForgejoChannelOptions } from "@vite-hub/channels/adapters"
 import { createAgentRuntimeContext } from "../src/runtime/context.ts"
+import { forgejo, github, gitlab } from "./support/forge-channels.ts"
 
 function runtime(request?: Request) {
   return {
@@ -295,7 +299,6 @@ describe("agent webhook verification", () => {
   })
 
   it("verifies GitHub delivery signatures", async () => {
-    const { github } = await import("./support/forge-channels.ts")
     const invoked = vi.fn(() => "ok")
     const agent = defineAgent({
       channels: {
@@ -321,7 +324,6 @@ describe("agent webhook verification", () => {
   })
 
   it("rejects invalid GitHub delivery signatures", async () => {
-    const { github } = await import("./support/forge-channels.ts")
     const invoked = vi.fn(() => "ok")
     const agent = defineAgent({
       channels: {
@@ -423,7 +425,6 @@ describe("agent webhook verification", () => {
   })
 
   it.each(["soon", "-1s", "300"])("rejects the signature tolerance %j when the Channel is defined and when it verifies", async (tolerance) => {
-    const { channelAdapter } = await import("../src/channels.ts")
     const signature = { type: "stripe", tolerance } as never
     expect(() => channelAdapter("payments", { messages: false, webhooks: { path: "/hooks", secret: "STRIPE_WEBHOOK_SECRET", signature } }))
       .toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID" }))
@@ -465,18 +466,16 @@ describe("bearer webhook signature", () => {
 
   it("reads a string secret from the server variable that it names", async () => {
     vi.stubEnv("PREFECT_WEBHOOK_SECRET", "secret-token")
-    try {
-      const registration = [{ channelId: "prefect", id: "prefect", provider: "prefect", signature: "bearer" as const, secret: "PREFECT_WEBHOOK_SECRET" }]
-      await expect(verifyAgentWebhookRequest(registration, bearerRequest({ authorization: "Bearer secret-token" }))).resolves.toMatchObject({ verified: true })
-      await expect(verifyAgentWebhookRequest(registration, bearerRequest({ authorization: "Bearer PREFECT_WEBHOOK_SECRET" })))
-        .rejects.toMatchObject({ statusCode: 401 })
-      vi.stubEnv("PREFECT_WEBHOOK_SECRET", "")
-      await expect(verifyAgentWebhookRequest(registration, bearerRequest({ authorization: "Bearer secret-token" })))
-        .rejects.toMatchObject({ message: expect.stringContaining("Channel \"prefect\" uses signature \"bearer\""), statusCode: 500 })
-    }
-    finally {
+    onTestFinished(() => {
       vi.unstubAllEnvs()
-    }
+    })
+    const registration = [{ channelId: "prefect", id: "prefect", provider: "prefect", signature: "bearer" as const, secret: "PREFECT_WEBHOOK_SECRET" }]
+    await expect(verifyAgentWebhookRequest(registration, bearerRequest({ authorization: "Bearer secret-token" }))).resolves.toMatchObject({ verified: true })
+    await expect(verifyAgentWebhookRequest(registration, bearerRequest({ authorization: "Bearer PREFECT_WEBHOOK_SECRET" })))
+      .rejects.toMatchObject({ statusCode: 401 })
+    vi.stubEnv("PREFECT_WEBHOOK_SECRET", "")
+    await expect(verifyAgentWebhookRequest(registration, bearerRequest({ authorization: "Bearer secret-token" })))
+      .rejects.toMatchObject({ message: expect.stringContaining("Channel \"prefect\" uses signature \"bearer\""), statusCode: 500 })
   })
 
   it("accepts Authorization: Bearer <secret> and compares the scheme case-insensitively", async () => {
@@ -549,8 +548,6 @@ describe("bearer webhook signature", () => {
   })
 
   it("verifies a Channel webhook route", async () => {
-    const { channelAdapter, defineChannelTrigger } = await import("../src/channels.ts")
-    const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const route = (secretToken: unknown) => {
       const run = vi.fn(() => "ok")
       const agent = defineAgent({
@@ -601,8 +598,6 @@ describe("bearer webhook signature", () => {
   })
 
   it("rejects an unsigned request on a Channel route whose secret resolves to no secret", async () => {
-    const { channelAdapter, defineChannelTrigger } = await import("../src/channels.ts")
-    const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const run = vi.fn(() => "ok")
     const agent = defineAgent({
       channels: {
@@ -626,14 +621,12 @@ describe("bearer webhook signature", () => {
 })
 
 describe("channelAdapter() webhook registrations without verification", () => {
-  async function intake() {
-    const { channelAdapter, defineChannelTrigger } = await import("../src/channels.ts")
+  function intake() {
     const invoke = vi.fn(() => Response.json({ ran: true }))
-    return { channelAdapter, invoke, triggers: { hook: defineChannelTrigger({ invoke }) } }
+    return { invoke, triggers: { hook: defineChannelTrigger({ invoke }) } }
   }
 
   async function post(channel: unknown) {
-    const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const agent = defineAgent({ channels: { intake: channel as never }, driver: { run: () => "ok" } })
     const handler = createChannelWebhookRouteHandler(agent as never)
     return await handler(new Request("https://example.com/_vitehub/channels/intake", {
@@ -644,7 +637,7 @@ describe("channelAdapter() webhook registrations without verification", () => {
   }
 
   it("throws at define time when a registration declares no verification and no opt-out", async () => {
-    const { channelAdapter, triggers } = await intake()
+    const { triggers } = intake()
     expect(() => channelAdapter("intake", { messages: false, triggers, webhooks: {} })).toThrow(expect.objectContaining({ code: "AGENT_R1044" }))
     expect(() => channelAdapter("intake", { messages: false, triggers, webhooks: true })).toThrow(expect.objectContaining({ code: "AGENT_R1044" }))
     expect(() => channelAdapter("intake", { messages: false, triggers, webhooks: [{ secret: false }, { id: "second" }] })).toThrow(/"second"/)
@@ -656,7 +649,7 @@ describe("channelAdapter() webhook registrations without verification", () => {
   })
 
   it("answers 401 to an unsigned POST when a registration declares no verification", async () => {
-    const { channelAdapter, invoke, triggers } = await intake()
+    const { invoke, triggers } = intake()
     const response = await post({ ...channelAdapter("intake", { messages: false, triggers, webhooks: false }), webhooks: {} })
     expect(response.status).toBe(401)
     expect(await response.text()).toContain("declares no verification")
@@ -664,7 +657,7 @@ describe("channelAdapter() webhook registrations without verification", () => {
   })
 
   it("answers 401 to an unsigned POST when a trigger's own registration declares no verification", async () => {
-    const { channelAdapter, invoke, triggers } = await intake()
+    const { invoke, triggers } = intake()
     const channel = channelAdapter("intake", { messages: false, triggers, webhooks: false })
     const response = await post({ ...channel, triggers: { hook: { ...triggers.hook, webhooks: [{ provider: "intake" }] } } })
     expect(response.status).toBe(401)
@@ -672,7 +665,7 @@ describe("channelAdapter() webhook registrations without verification", () => {
   })
 
   it("accepts an unsigned POST when the registration opts out with secret: false", async () => {
-    const { channelAdapter, invoke, triggers } = await intake()
+    const { invoke, triggers } = intake()
     const response = await post(channelAdapter("intake", { messages: false, triggers, webhooks: { secret: false } }))
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toEqual({ ran: true })
@@ -681,8 +674,6 @@ describe("channelAdapter() webhook registrations without verification", () => {
 })
 
 it.each(["gitlab", "forgejo"] as const)("verifies the %s Channel through the client", async kind => {
-  const { gitlab, forgejo } = await import("./support/forge-channels.ts")
-  const { signDelivery } = await import("forges/testing")
   const channel = kind === "gitlab" ? gitlab({ webhookSecret: "secret", pullRequest: true }) : forgejo({ webhookSecret: "secret", pullRequest: true })
   const factory = (options: ForgejoChannelOptions) => kind === "gitlab" ? gitlab(options) : forgejo(options)
   expect(factory({ webhooks: false }).webhooks).toBe(false)
@@ -692,7 +683,6 @@ it.each(["gitlab", "forgejo"] as const)("verifies the %s Channel through the cli
     expect.objectContaining({ id: "second", secret: expect.any(Function), signature: { verify: expect.any(Function) } }),
   ])
   const agent = defineAgent({ channels: { host: channel }, driver: { run: () => "ok" } })
-  const { resolveAgentTriggers } = await import("../src/trigger-runtime.ts")
   const triggers = await resolveAgentTriggers(agent, { ...runtime(), runtimeConfig: {} })
   const registrations = triggers["host.webhook"]!.webhooks!
   const body = JSON.stringify(kind === "gitlab" ? { object_kind: "note" } : { action: "created" })
@@ -705,7 +695,6 @@ it.each(["gitlab", "forgejo"] as const)("verifies the %s Channel through the cli
 
 describe("webhook registration names", () => {
   it("rejects a secret string that is not a server variable name, without printing it", async () => {
-    const { channelAdapter } = await import("../src/channels.ts")
     const create = () => channelAdapter("portal", { messages: false, webhooks: { path: "/hooks", secret: "whsec-abc123", signature: "bearer" } })
     expect(create).toThrow(expect.objectContaining({ code: "AGENT_WEBHOOK_SECRET_NAME_INVALID" }))
     expect(create).toThrow(expect.not.objectContaining({ message: expect.stringContaining("whsec-abc123") }))

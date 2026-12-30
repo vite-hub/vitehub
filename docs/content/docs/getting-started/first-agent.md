@@ -162,10 +162,5 @@ Replace `driver.run` with `driver.model` and `driver.instructions` to call a mod
 
 - [Build a chat app](/docs/agents/build-a-chat-app) adds a streaming chat UI with an offline Driver and an optional model Driver.
 - [Capabilities](/docs/agents/capabilities) grants an Agent specific tools or stored data, such as the [KV capability](/docs/kv/agent-capability).
-- [How ViteHub works](/docs/getting-started/how-vitehub-works) explains how KV, Definitions, and Agents connect.
-
-## Related guides
-
 - [Deploy an Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-cloudflare-vercel) checks this same inline Agent on two hosts.
-- [Choose a TypeScript Agent framework](/docs/guides/typescript-agent-frameworks) compares execution and state models.
-- [Server Primitives](/docs/getting-started/server-primitives) maps every server feature by intent.
+- [How ViteHub works](/docs/getting-started/how-vitehub-works), [Server Primitives](/docs/getting-started/server-primitives), and [Choose a TypeScript Agent framework](/docs/guides/typescript-agent-frameworks) cover concepts, features, and framework trade-offs.

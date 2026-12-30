@@ -100,6 +100,82 @@ describe("translation records", () => {
     expect(await readRecords(root, "de")).toEqual({ records: {}, problems: [] })
   })
 
+  it("reads records and reports problems in deterministic sorted shard and file order", async () => {
+    const root = await folder()
+    const expectedValid: Array<{ key: string, id: string, text: string }> = []
+    const expectedProblems: Array<{ key: string, file: string, snippet: string }> = []
+
+    for (let index = 0; index < 80; index++) {
+      const message = `Deterministic order message ${index}`
+      const context = index % 3 === 0 ? `ctx-${index % 5}` : undefined
+      const segment = messageSegment(message, context)
+      const text = `Mensaje determinista ${index}`
+      await writeRecord(root, "es", createRecord({
+        segment,
+        text,
+        origin: "human",
+        by: "ana",
+        updatedAt: "2026-12-27T00:00:00.000Z",
+      }))
+      const shard = segment.hash.slice(0, 2)
+      expectedValid.push({ key: `${shard}/${segment.hash}.json`, id: messageId(message, context), text })
+    }
+
+    const invalidJsonSeg = messageSegment("Problem invalid json")
+    const invalidJsonFile = join(root, recordPath("es", invalidJsonSeg.hash))
+    await mkdir(dirname(invalidJsonFile), { recursive: true })
+    await writeFile(invalidJsonFile, "{broken json")
+    expectedProblems.push({ key: `${invalidJsonSeg.hash.slice(0, 2)}/${invalidJsonSeg.hash}.json`, file: invalidJsonFile, snippet: "It is not valid JSON:" })
+
+    const notRecordSeg = messageSegment("Problem not diglot record")
+    const notRecordFile = join(root, recordPath("es", notRecordSeg.hash))
+    await mkdir(dirname(notRecordFile), { recursive: true })
+    await writeFile(notRecordFile, JSON.stringify({ source: "Problem not diglot record", text: "bad" }))
+    expectedProblems.push({ key: `${notRecordSeg.hash.slice(0, 2)}/${notRecordSeg.hash}.json`, file: notRecordFile, snippet: "It is not a Diglot record:" })
+
+    const hashMismatchSeg = messageSegment("Problem hash mismatch")
+    const hashMismatchTarget = messageSegment("Different record for hash mismatch")
+    const hashMismatchFile = join(root, recordPath("es", hashMismatchSeg.hash))
+    await mkdir(dirname(hashMismatchFile), { recursive: true })
+    await writeFile(hashMismatchFile, JSON.stringify(createRecord({ segment: hashMismatchTarget, text: "Otro", origin: "human" })))
+    expectedProblems.push({ key: `${hashMismatchSeg.hash.slice(0, 2)}/${hashMismatchSeg.hash}.json`, file: hashMismatchFile, snippet: "Its `hash` does not match its path." })
+
+    const wrongShardSeg = messageSegment("Problem wrong shard folder")
+    const wrongShard = wrongShardSeg.hash.startsWith("00") ? "ff" : "00"
+    const wrongShardFile = join(root, "es", "segments", wrongShard, `${wrongShardSeg.hash}.json`)
+    await mkdir(dirname(wrongShardFile), { recursive: true })
+    await writeFile(wrongShardFile, JSON.stringify(createRecord({ segment: wrongShardSeg, text: "Mala carpeta", origin: "human" })))
+    expectedProblems.push({ key: `${wrongShard}/${wrongShardSeg.hash}.json`, file: wrongShardFile, snippet: "Its `hash` does not match its path." })
+
+    const sourceMismatchSeg = messageSegment("Problem source mismatch")
+    await writeRecord(root, "es", createRecord({ segment: sourceMismatchSeg, text: "Cambiado", origin: "human" }))
+    const sourceMismatchFile = join(root, recordPath("es", sourceMismatchSeg.hash))
+    await writeFile(sourceMismatchFile, (await readFile(sourceMismatchFile, "utf8")).replace(`"source": "Problem source mismatch"`, `"source": "Tampered source"`))
+    expectedProblems.push({ key: `${sourceMismatchSeg.hash.slice(0, 2)}/${sourceMismatchSeg.hash}.json`, file: sourceMismatchFile, snippet: "Its `source` and `salt` do not match its `hash`." })
+
+    await mkdir(join(root, "es", "segments", "zz"), { recursive: true })
+    await writeFile(join(root, "es", "segments", "zz", "0000000000000000.json"), "{invalid")
+    await mkdir(join(root, "es", "segments", "00"), { recursive: true })
+    await writeFile(join(root, "es", "segments", "00", "notes.txt"), "ignored")
+    await writeFile(join(root, "es", "segments", "00", "extra.json"), "{invalid")
+
+    expectedValid.sort((left, right) => left.key < right.key ? -1 : left.key > right.key ? 1 : 0)
+    expectedProblems.sort((left, right) => left.key < right.key ? -1 : left.key > right.key ? 1 : 0)
+
+    const first = await readRecords(root, "es")
+    const second = await readRecords(root, "es")
+
+    expect(Object.keys(first.records)).toEqual(expectedValid.map(entry => entry.id))
+    expect(Object.keys(second.records)).toEqual(Object.keys(first.records))
+    for (const entry of expectedValid) expect(first.records[entry.id]?.text).toBe(entry.text)
+
+    expect(first.problems.map(problem => problem.file)).toEqual(expectedProblems.map(entry => entry.file))
+    expect(second.problems).toEqual(first.problems)
+    for (const [index, entry] of expectedProblems.entries()) {
+      expect(first.problems[index]?.problem).toContain(entry.snippet)
+    }
+  })
+
   it("refuses to save or verify a text that changed since the person read it", async () => {
     const root = await folder()
     const save = { message: "Save", context: "button" }

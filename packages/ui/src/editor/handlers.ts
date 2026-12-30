@@ -29,24 +29,105 @@ export type EditorHandlers = Record<string, EditorHandler>;
  */
 export const editorHandlersKey = "editorHandlers";
 
+interface EditorStateFlags {
+  hasImageSelected?: boolean;
+  inCode?: boolean;
+  active?: Map<string, boolean>;
+  can?: Map<string, boolean>;
+}
+
+const stateFlags = new WeakMap<Editor["state"], EditorStateFlags>();
+const extensionNamesCache = new WeakMap<Editor, { extensions: unknown, names: Set<string> }>();
+
+function flagsOf(state: Editor["state"]): EditorStateFlags {
+  let flags = stateFlags.get(state);
+  if (!flags) {
+    flags = {};
+    stateFlags.set(state, flags);
+  }
+  return flags;
+}
+
+function cachedActive(editor: Editor, key: string, compute: () => boolean): boolean {
+  const flags = flagsOf(editor.state);
+  let active = flags.active;
+  if (!active) {
+    active = new Map();
+    flags.active = active;
+  }
+  const cached = active.get(key);
+  if (cached !== undefined) return cached;
+  const result = compute();
+  active.set(key, result);
+  return result;
+}
+
+function cachedCan(editor: Editor, key: string, compute: () => boolean): boolean {
+  const flags = flagsOf(editor.state);
+  let can = flags.can;
+  if (!can) {
+    can = new Map();
+    flags.can = can;
+  }
+  const cached = can.get(key);
+  if (cached !== undefined) return cached;
+  const result = compute();
+  can.set(key, result);
+  return result;
+}
+
 function isNodeTypeSelected(editor: Editor, types: string[]): boolean {
-  const { $from, to } = editor.state.selection;
+  const { selection, doc } = editor.state;
+  const { $from, to } = selection;
+  if ($from.pos === to) {
+    for (let depth = $from.depth; depth >= 1; depth--) {
+      if (types.includes($from.node(depth).type.name)) return true;
+    }
+    return false;
+  }
+  if (selection instanceof NodeSelection && types.includes(selection.node.type.name)) return true;
   let found = false;
-  editor.state.doc.nodesBetween($from.pos, to, (node) => {
-    if (types.includes(node.type.name)) found = true;
+  doc.nodesBetween($from.pos, to, (node) => {
+    if (found) return false;
+    if (types.includes(node.type.name)) {
+      found = true;
+      return false;
+    }
   });
   return found;
 }
 
-const hasExtension = (editor: Editor, name: string): boolean => editor.extensionManager.extensions.some(extension => extension.name === name);
+function hasExtension(editor: Editor, name: string): boolean {
+  const extensions = editor.extensionManager.extensions;
+  let cached = extensionNamesCache.get(editor);
+  if (!cached || cached.extensions !== extensions) {
+    cached = { extensions, names: new Set(extensions.map(extension => extension.name)) };
+    extensionNamesCache.set(editor, cached);
+  }
+  return cached.names.has(name);
+}
 
-const blocked = (editor: Editor): boolean => isNodeTypeSelected(editor, ["image"]) || editor.isActive("code");
+function hasImageSelected(editor: Editor): boolean {
+  const flags = flagsOf(editor.state);
+  if (flags.hasImageSelected === undefined) {
+    flags.hasImageSelected = Boolean(editor.state.schema.nodes.image) && isNodeTypeSelected(editor, ["image"]);
+  }
+  return flags.hasImageSelected;
+}
+
+function isInCode(editor: Editor): boolean {
+  const flags = flagsOf(editor.state);
+  if (flags.inCode === undefined) flags.inCode = cachedActive(editor, "mark:code", () => editor.isActive("code"));
+  return flags.inCode;
+}
+
+const blocked = (editor: Editor): boolean => hasImageSelected(editor) || isInCode(editor);
 
 function blockHandler(name: string, toggle: (chain: ChainedCommands) => ChainedCommands, can: (editor: Editor) => boolean): EditorHandler {
   return {
-    canExecute: can,
+    canExecute: editor => cachedCan(editor, name, () => can(editor)),
     execute: editor => toggle(editor.chain().focus()),
-    isActive: editor => editor.isActive(name),
+    isActive: editor => cachedActive(editor, name, () => editor.isActive(name)),
     isDisabled: blocked,
   };
 }
@@ -91,11 +172,11 @@ function convertTasks(type: (typeof listItemTypes)[number]): Command {
 
 function listHandler(type: (typeof listItemTypes)[number]): EditorHandler {
   const toggle = (chain: ChainedCommands) => (type === "bulletList" ? chain.toggleBulletList() : chain.toggleOrderedList());
-  const inAnyList = (editor: Editor) => listItemTypes.some(name => hasExtension(editor, name) && editor.isActive(name));
+  const inAnyList = (editor: Editor) => listItemTypes.some(name => hasExtension(editor, name) && cachedActive(editor, name, () => editor.isActive(name)));
   return {
-    canExecute: editor => selectedTaskList(editor.state.selection)
+    canExecute: editor => cachedCan(editor, type, () => selectedTaskList(editor.state.selection)
       ? editor.can().command(convertTasks(type))
-      : (type === "bulletList" ? editor.can().toggleBulletList() : editor.can().toggleOrderedList()) || editor.isActive("listItem") || inAnyList(editor),
+      : (type === "bulletList" ? editor.can().toggleBulletList() : editor.can().toggleOrderedList()) || cachedActive(editor, "listItem", () => editor.isActive("listItem")) || inAnyList(editor)),
     execute: (editor) => {
       const { selection } = editor.state;
       let chain = editor.chain().focus();
@@ -116,7 +197,7 @@ function listHandler(type: (typeof listItemTypes)[number]): EditorHandler {
       if (inAnyList(editor)) return toggle(lift(chain)).selectTextblockEnd();
       return toggle(chain).selectTextblockEnd();
     },
-    isActive: editor => editor.isActive(type),
+    isActive: editor => cachedActive(editor, type, () => editor.isActive(type)),
     isDisabled: editor => !hasExtension(editor, type) || blocked(editor),
   };
 }
@@ -156,18 +237,18 @@ function moveHandler(direction: "up" | "down"): EditorHandler {
 export function createEditorHandlers(): EditorHandlers {
   return {
     mark: {
-      canExecute: (editor, { mark = "" }) => editor.can().toggleMark(mark),
+      canExecute: (editor, { mark = "" }) => cachedCan(editor, `mark:${mark}`, () => editor.can().toggleMark(mark)),
       execute: (editor, { mark = "" }) => editor.chain().focus().toggleMark(mark),
-      isActive: (editor, { mark = "" }) => editor.isActive(mark),
-      isDisabled: (editor, { mark = "" }) => !editor.schema.marks[mark] || isNodeTypeSelected(editor, ["image"]),
+      isActive: (editor, { mark = "" }) => cachedActive(editor, `mark:${mark}`, () => editor.isActive(mark)),
+      isDisabled: (editor, { mark = "" }) => !editor.schema.marks[mark] || hasImageSelected(editor),
     },
     heading: {
-      canExecute: (editor, { level = 1 }) => editor.can().toggleHeading({ level }),
+      canExecute: (editor, { level = 1 }) => cachedCan(editor, `heading:${level}`, () => editor.can().toggleHeading({ level })),
       execute: (editor, { level = 1 }) => editor.chain().focus().toggleHeading({ level }),
-      isActive: (editor, item) => editor.isActive("heading", { level: item.level }),
+      isActive: (editor, item) => cachedActive(editor, `heading:${item.level ?? ""}`, () => editor.isActive("heading", { level: item.level })),
       isDisabled: (editor) => {
         const { selection } = editor.state;
-        return (selection instanceof NodeSelection && selection.node.type.name === "image") || editor.isActive("code");
+        return (selection instanceof NodeSelection && selection.node.type.name === "image") || isInCode(editor);
       },
     },
     paragraph: blockHandler("paragraph", chain => chain.setParagraph(), editor => editor.can().setParagraph()),
@@ -214,6 +295,8 @@ export type EditorMenuEntry = EditorItem & { type?: "label" | "separator" | "lin
 /** An entry after `mapEditorItems()`: what the editor item says it is, as a dropdown menu entry. */
 export type MappedEditorMenuEntry = EditorMenuEntry & { active?: boolean, disabled?: boolean, onSelect?: () => void };
 
+const defaultHandlers = createEditorHandlers();
+
 /**
  * Turns editor items into dropdown menu entries: each item with a known `kind` gets `active`, `disabled`, and an
  * `onSelect` that runs its handler, as Nuxt UI's `mapEditorItems()` does. Groups and `children` keep their shape.
@@ -221,7 +304,7 @@ export type MappedEditorMenuEntry = EditorMenuEntry & { active?: boolean, disabl
 export function mapEditorItems(editor: Editor, items: EditorMenuEntry[], handlers?: EditorHandlers): MappedEditorMenuEntry[];
 export function mapEditorItems(editor: Editor, items: EditorMenuEntry[][], handlers?: EditorHandlers): MappedEditorMenuEntry[][];
 export function mapEditorItems(editor: Editor, items: EditorMenuEntry[] | EditorMenuEntry[][], handlers?: EditorHandlers): MappedEditorMenuEntry[] | MappedEditorMenuEntry[][] {
-  const all = { ...createEditorHandlers(), ...handlers };
+  const all = handlers ? { ...defaultHandlers, ...handlers } : defaultHandlers;
   const map = (group: EditorMenuEntry[]): MappedEditorMenuEntry[] => group.filter(Boolean).map((entry) => {
     if (entry.type) return entry;
     const { children, ...rest } = entry;

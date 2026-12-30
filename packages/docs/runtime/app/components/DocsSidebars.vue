@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { docsHasRail } from "#docs/navigation"
+import { embed } from "#docs/shell"
 
 defineProps<{
   panel: boolean
@@ -9,7 +10,7 @@ defineProps<{
 }>()
 
 const config = useDocsConfig()
-const rail = docsHasRail(useDocsManifest(), config.icons, config.groups, config)
+const rail = embed.rail && docsHasRail(useDocsManifest(), config.icons, config.groups, config)
 </script>
 
 <template>

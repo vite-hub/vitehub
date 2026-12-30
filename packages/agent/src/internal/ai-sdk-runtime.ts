@@ -1,3 +1,3 @@
-export async function loadAiSdk(): Promise<typeof import("ai")> {
-  return await import("ai")
+export async function loadAiSdk() {
+  return await import("./ai-sdk-bindings.ts")
 }

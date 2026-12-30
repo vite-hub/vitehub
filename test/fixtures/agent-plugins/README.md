@@ -1,6 +1,6 @@
 # Agent Plugins schemas and conformance fixtures
 
-Test-only copies of the official Agent Plugins schemas, the fixture plugins of the official conformance suite, and the official example plugin. ViteHub tests use them as oracles. No ViteHub package ships them.
+Test-only copies of the official Agent Plugins schemas, the text of specification 1.1.0, the fixture plugins of the official conformance suite, and the official example plugin. ViteHub tests use them as oracles. No ViteHub package ships them.
 
 Copy date: 2026-12-18. No modifications: each file is a byte-for-byte copy, with its upstream file mode. Do not edit, format, or lint a file in this directory. `README.md` and `.gitattributes` are the only files that ViteHub wrote.
 
@@ -11,6 +11,7 @@ Copy date: 2026-12-18. No modifications: each file is a byte-for-byte copy, with
 | `schemas/1.1.0/` | <https://github.com/agentplugins/agent-plugins-spec/tree/main/schemas/1.1.0>, published at <https://agent-plugins.org/schemas/1.1.0/> | `c30d3f9bc4ca41cc28165d30ca089174ca601880` | Apache-2.0, text in `schemas/1.0.0/LICENSE.txt` |
 | `schemas/1.0.0/` | <https://github.com/agentplugins/agent-plugins-conformance/tree/main/test/schemas>, which pins <https://agent-plugins.org/schemas/1.0.0/> | `6bfce5436435ffed10ab0020ee0f331ddeb640d6` | Apache-2.0, `schemas/1.0.0/LICENSE.txt` |
 | `conformance/plugins/` | <https://github.com/agentplugins/agent-plugins-conformance/tree/main/plugins> | `6bfce5436435ffed10ab0020ee0f331ddeb640d6` | Apache-2.0 for code, CC-BY-4.0 for each `README.md`; see `LICENSE.md`, `LICENSES/` and `THIRD_PARTY_NOTICES.md` in each plugin |
+| `spec/1.1.0.md` | <https://github.com/agentplugins/agent-plugins-spec/blob/main/spec/1.1.0.md> | `cd2f970ce3e529198d3685dde57194168837bbde` | CC-BY-4.0, text in `LICENSES/CC-BY-4.0.txt` of each conformance plugin |
 | `example/` | <https://github.com/agentplugins/agent-plugins-example> | `7c4f388b7fb931e8c035b64be6869bc57faaaa47` | MIT, `example/LICENSE` |
 
 The conformance suite has no release tag. Its fixtures target specification 1.0.0 and contain no `hooks.json`.
@@ -105,4 +106,5 @@ cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  100644  schema
 604acda43b2d4e5c8e0ee66842b8413649bc69711741516599bc1a70e7a13371  100644  schemas/1.1.0/hooks.schema.json
 e6df2f35a1869744fd86d48ade283d876071350ea9db940ea2c62433b7581784  100644  schemas/1.1.0/mcp.schema.json
 58edf739f599ba05c7faa4d62eca1895131d12bbf95b22ada92d76a0d70968e3  100644  schemas/1.1.0/plugin.schema.json
+eac5c60de5c75de660bdd7820d3d8771be9ef27fb6bc26d6ef7487ac1cb4ecd0  100644  spec/1.1.0.md
 ```

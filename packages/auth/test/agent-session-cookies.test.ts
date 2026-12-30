@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import definition from "#vitehub/auth/definition"
 import { authenticated } from "../src/agent.ts"
 import { handleAuthRequest, resetAuth } from "../src/internal/server.ts"
+import { cookieHeader, memoryTables, sessionDeletions as deletions, signUpRequest } from "./support/http.ts"
 
 const stored = vi.hoisted(() => ({ db: {} as Record<string, Record<string, unknown>[]> }))
 
@@ -32,19 +33,11 @@ afterEach(() => {
 })
 
 async function signUpAndEndSession(): Promise<string> {
-  Object.assign(stored.db, { account: [], session: [], user: [], verification: [] })
-  const response = await handleAuthRequest(definition!, new Request(`${origin}/api/auth/sign-up/email`, {
-    body: JSON.stringify({ email: "ada@example.com", name: "Ada", password: "passwordpassword" }),
-    headers: { "content-type": "application/json", origin },
-    method: "POST",
-  }))
+  Object.assign(stored.db, memoryTables())
+  const response = await handleAuthRequest(definition!, signUpRequest(origin))
   expect(response.status).toBe(200)
   stored.db.session![0]!.expiresAt = new Date(Date.now() - 1000)
-  return response.headers.getSetCookie().map(cookie => cookie.split(";")[0]).filter(pair => !pair?.endsWith("=")).join("; ")
-}
-
-function deletions(headers: Headers): string[] {
-  return headers.getSetCookie().filter(cookie => cookie.startsWith("better-auth.session_token=;") && /Max-Age=0/i.test(cookie))
+  return cookieHeader(response)
 }
 
 function chatRoute() {

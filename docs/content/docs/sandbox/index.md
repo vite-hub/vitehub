@@ -14,6 +14,44 @@ icon: i-lucide-terminal-square
 
 For `useSandbox()`, follow [session setup](/docs/sandbox/get-started#install-and-choose-a-driver) to choose a driver.
 
+## How it works
+
+::how-it-works
+### [Write a normal function](/docs/sandbox/tasks#define-a-task)
+
+The Task is a package with its own npm dependencies and no special imports.
+
+```ts [server/sandbox-tasks/pixels/index.ts] {4} fragment
+export default async function count(
+  { width, height }: ImageSize,
+) {
+  return { pixels: width * height }
+}
+```
+
+| Input | Result |
+| --- | --- |
+| `{ "width": 1920, "height": 1080 }` | `{ "pixels": 2073600 }` |
+
+### [Run it from a route](/docs/sandbox/tasks#run-a-sandbox-task)
+
+The function runs in a Sandbox, not in your server. A failure is a value.
+
+```ts [server/api/pixels.post.ts] {1} fragment
+const [error, pixels] = await useSandboxTask('pixels').run(input)
+
+// A failed or timed-out run answers with an error status
+if (error)
+  return toResponse(error)
+return pixels
+```
+
+| Run | Answer |
+| --- | --- |
+| Finishes in time | `200` `{ "pixels": 2073600 }` |
+| Passes the `30s` timeout | `504` `SANDBOX_TASK_TIMEOUT` |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -28,14 +66,6 @@ For `useSandbox()`, follow [session setup](/docs/sandbox/get-started#install-and
 ::
 
 [Compare Sandbox hosts](/docs/sandbox/hosts).
-
-## What you get
-
-- [Commands and streams](/docs/sandbox/commands): `exec()` returns `[error, result]`; `spawn()` streams a process with stdin and kill.
-- [Typed Sandbox Tasks](/docs/sandbox/tasks): place packages in `server/sandbox-tasks/` and run them with `useSandboxTask(name).run()`.
-- [Files and snapshots](/docs/sandbox/files): read, write, stream, list, and copy files; save snapshots to start warm.
-- [Ports and HTTP](/docs/sandbox/ports): call `fetch(port, request)` or `expose()` to reach a server inside the Sandbox.
-- [Agent Capability](/docs/sandbox/agent-capability): let an Agent run allowlisted commands in an isolated Sandbox.
 
 ## Limits
 

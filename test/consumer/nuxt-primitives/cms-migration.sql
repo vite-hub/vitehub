@@ -28,6 +28,13 @@ CREATE TABLE `workspace_history_objects` (
 	CONSTRAINT `workspace_history_objects_pk` PRIMARY KEY(`workspace`, `digest`)
 );
 --> statement-breakpoint
+CREATE TABLE `workspace_history_partitions` (
+	`parent` text NOT NULL,
+	`partition` text NOT NULL,
+	`workspace` text NOT NULL UNIQUE,
+	CONSTRAINT `workspace_history_partitions_pk` PRIMARY KEY(`parent`, `partition`)
+);
+--> statement-breakpoint
 CREATE TABLE `workspace_history_refs` (
 	`workspace` text NOT NULL,
 	`ref` text NOT NULL,

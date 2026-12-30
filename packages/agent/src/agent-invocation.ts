@@ -1,6 +1,7 @@
 import type { AgentRunInput } from "./types.ts"
 
-export type AgentInvocationStatus = "pending" | "running" | "completed" | "failed" | "cancelled"
+export const agentInvocationStatuses = ["pending", "running", "completed", "failed", "cancelled"] as const
+export type AgentInvocationStatus = typeof agentInvocationStatuses[number]
 
 export interface AgentInvocationSnapshot<TOutput = unknown> {
   error?: unknown

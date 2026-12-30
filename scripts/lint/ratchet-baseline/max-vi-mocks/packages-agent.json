@@ -1,5 +1,6 @@
 {
   "packages/agent/test/agent-emulator-cli.test.ts": 1,
+  "packages/agent/test/agent-plugins-provider.test.ts": 1,
   "packages/agent/test/ask-driver-optional-peer.test.ts": 1,
   "packages/agent/test/ask-driver.test.ts": 1,
   "packages/agent/test/ask-invocation-observations.test.ts": 1,

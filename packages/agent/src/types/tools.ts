@@ -24,6 +24,24 @@ export interface AgentToolExecutionContext {
   toolCallId?: string
 }
 
+/** A tool profile of the Agent Plugins specification that a non-MCP tool can declare. MCP tools get `mcp` from their provenance. */
+export type AgentToolPluginProfileName = "file.modify" | "file.read" | "shell" | "web.fetch" | "web.search"
+
+/**
+ * The portable view of a tool for the `tool_profile` of plugin `PreToolUse` and `PostToolUse` hooks. The tool owner
+ * declares it in `pluginProfile`; ViteHub never infers a profile from a tool name.
+ */
+export interface AgentToolPluginProfile {
+  /** The profile `input` of one call, or `undefined` when this call does not match the profile. */
+  input: (input: unknown) => MaybePromise<Record<string, unknown> | undefined>
+  name: AgentToolPluginProfileName
+  /**
+   * The profile `result` of one completed call, or `undefined` when it cannot be stated, such as a missing exit code.
+   * `context` is the object that `execute` received. Without `result`, `PostToolUse` omits the profile.
+   */
+  result?: (output: unknown, call: { context?: AgentToolExecutionContext, input: unknown }) => MaybePromise<Record<string, unknown> | undefined>
+}
+
 export interface AgentToolDefinition<TInput = unknown, TOutput = unknown> {
   activity?: AgentActivity
   description?: string
@@ -34,6 +52,8 @@ export interface AgentToolDefinition<TInput = unknown, TOutput = unknown> {
   metadata?: Record<string, unknown>
   name: string
   outputSchema?: AgentToolSchema<TOutput>
+  /** The Agent Plugins tool profile of this tool. MCP tools get `mcp` from their provenance and need none. */
+  pluginProfile?: AgentToolPluginProfile
   policy?: AgentToolPolicyDecision | ((context: AgentToolPolicyContext) => MaybePromise<AgentToolPolicyDecision>)
   /**
    * What a retry does with a call that an interrupted attempt started and did not finish. The retry is a

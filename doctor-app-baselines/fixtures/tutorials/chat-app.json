@@ -1,34 +1,257 @@
 {
-  "version": 2,
-  "fingerprintScheme": 5,
-  "doctorVersion": "0.3.3",
+  "version": 3,
+  "fingerprintScheme": 6,
+  "doctorVersion": "0.9.3",
+  "projectRoot": "../../../fixtures/tutorials/chat-app",
   "diagnostics": [
     {
+      "code": "DS0007",
+      "ruleId": "design-system/prefer-project-component",
+      "file": "app/app.vue",
+      "fingerprint": "863a4aa8b3048e30c7024c55e585144a229404ea30b5742312b1cee735a9cb72"
+    },
+    {
+      "code": "NITRO0027",
+      "ruleId": "nitro/h3/prefer-nitro-h3",
+      "file": "server/api/chat.post.ts",
+      "fingerprint": "ff69b7e3640901e7aae69ac30554b46c93afdea01a5348701f992098063ee97c"
+    },
+    {
+      "code": "NITRO0027",
+      "ruleId": "nitro/h3/prefer-nitro-h3",
+      "file": "server/api/chats/[id].ts",
+      "fingerprint": "b3d52c0c06f81264b410e0a9efda35dabae61eb26f5db5bdbd412f6237e61767"
+    },
+    {
+      "code": "NITRO0027",
+      "ruleId": "nitro/h3/prefer-nitro-h3",
+      "file": "server/api/chats/index.ts",
+      "fingerprint": "6616e109a6536a7baa90d2fbf949bfcbdad193ecc16c5e5ffbd151c3a961072e"
+    },
+    {
+      "code": "NITRO0027",
+      "ruleId": "nitro/h3/prefer-nitro-h3",
+      "file": "server/api/session.ts",
+      "fingerprint": "80316c14e369cd47097f4f4dbf379d8560e5cb4330b1622b49ab814a52fe31a5"
+    },
+    {
+      "code": "NITRO0027",
+      "ruleId": "nitro/h3/prefer-nitro-h3",
+      "file": "server/middleware/access.ts",
+      "fingerprint": "636bb37bd633dfae600af3a75f6103af3d82568219ec65f4673202ce5f12baa4"
+    },
+    {
+      "code": "NITRO0027",
+      "ruleId": "nitro/h3/prefer-nitro-h3",
+      "file": "server/utils/session.ts",
+      "fingerprint": "36311cca0f3b808baeb8dd2a44504f670c10fa4ac54c819f72da191c7a3b5ed1"
+    },
+    {
+      "code": "NITRO0012",
+      "ruleId": "nitro/request/prefer-route-method-suffix",
+      "file": "server/api/chats/[id].ts",
+      "fingerprint": "08a6a51eb77816ae3d4b45c63c95681540de1bd9684a539893989d1d7840ccd3"
+    },
+    {
+      "code": "NITRO0012",
+      "ruleId": "nitro/request/prefer-route-method-suffix",
+      "file": "server/api/chats/[id].ts",
+      "fingerprint": "2ec86a079c0fdaeeb2f08f6f520b6645b61760ddebbb11814b01a3bf3639db80"
+    },
+    {
+      "code": "NITRO0012",
+      "ruleId": "nitro/request/prefer-route-method-suffix",
+      "file": "server/api/chats/index.ts",
+      "fingerprint": "a04a08807032da8bbb67eb72760412752f7c1ef99a712cca43b836768fe811a1"
+    },
+    {
+      "code": "NITRO0012",
+      "ruleId": "nitro/request/prefer-route-method-suffix",
+      "file": "server/api/chats/index.ts",
+      "fingerprint": "e6790d08e61def095908efc644195cab86cf09eb0b65109a34110f2c49c9887b"
+    },
+    {
+      "code": "NITRO0012",
+      "ruleId": "nitro/request/prefer-route-method-suffix",
+      "file": "server/api/session.ts",
+      "fingerprint": "bd7b6e58d9f9bf9fbb9c14c0e7281c672ce84c510e1d90408025215fc5d424bd"
+    },
+    {
+      "code": "NITRO0026",
+      "ruleId": "nitro/runtime/no-process-env-in-server",
+      "file": "server/agents/assistant.ts",
+      "fingerprint": "5017c30df30948fe481b08b019ede0c5e1c8d588d30810e4681f14ee5aa6c9f3"
+    },
+    {
+      "code": "NITRO0026",
+      "ruleId": "nitro/runtime/no-process-env-in-server",
+      "file": "server/api/chat.post.ts",
+      "fingerprint": "103dd0d974212a5c94a28f76e7799bbbf969010677324a385ceccb32fa7b1f0a"
+    },
+    {
+      "code": "NITRO0026",
+      "ruleId": "nitro/runtime/no-process-env-in-server",
+      "file": "server/api/chat.post.ts",
+      "fingerprint": "65fc88c446dd32e9955e19f97625a1030f4de4a8b55646688e67663c491363d9"
+    },
+    {
+      "code": "NITRO0026",
+      "ruleId": "nitro/runtime/no-process-env-in-server",
+      "file": "server/api/chat.post.ts",
+      "fingerprint": "c05e910b944b4499f9d322d67f6f20f33bb1a2f46d7958325c6ab4d1a3c508dd"
+    },
+    {
+      "code": "NITRO0026",
+      "ruleId": "nitro/runtime/no-process-env-in-server",
+      "file": "server/api/session.ts",
+      "fingerprint": "430e458c99f289d620d5684b22759d48998f90d578eedc51cd854dfa36fd6b8d"
+    },
+    {
+      "code": "NITRO0026",
+      "ruleId": "nitro/runtime/no-process-env-in-server",
+      "file": "server/utils/session.ts",
+      "fingerprint": "2621bf971892a748513ff856946439c52f614f7b098f80c9bda37c5a8636b4cb"
+    },
+    {
+      "code": "NITRO0026",
+      "ruleId": "nitro/runtime/no-process-env-in-server",
+      "file": "server/utils/session.ts",
+      "fingerprint": "3c9961c5d11e6585974d39bd28b4c16ec80aa33809fbffc4bdd38b14527549d8"
+    },
+    {
+      "code": "NITRO0026",
+      "ruleId": "nitro/runtime/no-process-env-in-server",
+      "file": "server/utils/session.ts",
+      "fingerprint": "cd06025189afaaca0eebc00b946f45c9aa432d10fca149be1e9bfe9fd03dff66"
+    },
+    {
+      "code": "NITRO0026",
+      "ruleId": "nitro/runtime/no-process-env-in-server",
+      "file": "server/utils/store.ts",
+      "fingerprint": "a7e91a25e031713c0ca968e8e96a7834ebf7df81c03488e9576c63f9194d0d7a"
+    },
+    {
+      "code": "NUXT0036",
+      "ruleId": "nuxt/imports/no-explicit-auto-import",
+      "file": "server/api/chat.post.ts",
+      "fingerprint": "80a514714afb4d9335c5510c747232ddb67559a0c36e4fcd6f5cd45b833c102c"
+    },
+    {
+      "code": "NUXT0036",
+      "ruleId": "nuxt/imports/no-explicit-auto-import",
+      "file": "server/api/chat.post.ts",
+      "fingerprint": "e16fc252baab18083ad75894388e4ae48807b97465a2ee18b57338d12ed52ba9"
+    },
+    {
+      "code": "NUXT0036",
+      "ruleId": "nuxt/imports/no-explicit-auto-import",
+      "file": "server/api/chats/[id].ts",
+      "fingerprint": "858e9b35a8553eb0883755ad36af637c073f81ad2ddd14b9f726c1656858f633"
+    },
+    {
+      "code": "NUXT0036",
+      "ruleId": "nuxt/imports/no-explicit-auto-import",
+      "file": "server/api/chats/[id].ts",
+      "fingerprint": "be1e88d2794d3380ad1c6af6ddc22173feb837a2d6f6e862515897caf1694838"
+    },
+    {
+      "code": "NUXT0036",
+      "ruleId": "nuxt/imports/no-explicit-auto-import",
+      "file": "server/api/chats/index.ts",
+      "fingerprint": "458bfe9d26fa60177492127dc5b4eef12009496fd2935580eb9a2c852fd6e620"
+    },
+    {
+      "code": "NUXT0036",
+      "ruleId": "nuxt/imports/no-explicit-auto-import",
+      "file": "server/api/chats/index.ts",
+      "fingerprint": "efa8eb0cbf694dcce78072fb72ce053578ced6fbad1be0b17e71ce1d9fd3cae1"
+    },
+    {
+      "code": "NUXT0036",
+      "ruleId": "nuxt/imports/no-explicit-auto-import",
+      "file": "server/api/session.ts",
+      "fingerprint": "3446079984d8c57d1caa79eea3136d852f6496ea2813b7ba5e29956d2e44575a"
+    },
+    {
+      "code": "NUXT0036",
+      "ruleId": "nuxt/imports/no-explicit-auto-import",
+      "file": "server/middleware/access.ts",
+      "fingerprint": "f41ff3d14c3467fc2d08b9ad323fb2f7670cb11d306edc717488f153ace2903e"
+    },
+    {
+      "code": "NUXT0096",
+      "ruleId": "nuxt/imports/prefer-alias-over-relative-parent",
+      "file": "app/components/ChatPane.vue",
+      "fingerprint": "cd9c7c45f13f92829b927d9d6a36799451ca585ebaee2635f38abf8cb33b01ad"
+    },
+    {
+      "code": "NUXT0096",
+      "ruleId": "nuxt/imports/prefer-alias-over-relative-parent",
+      "file": "server/api/chat.post.ts",
+      "fingerprint": "e8c2c82664f8342ec7784c777004e3006843622ec0fbe70c529f05bca1858688"
+    },
+    {
+      "code": "NUXT0096",
+      "ruleId": "nuxt/imports/prefer-alias-over-relative-parent",
+      "file": "server/api/chats/[id].ts",
+      "fingerprint": "aaefc78b4b0fc86568cac3a9d70bf22539dfc5e8397f1c073f0efef1298bdd09"
+    },
+    {
+      "code": "NUXT0096",
+      "ruleId": "nuxt/imports/prefer-alias-over-relative-parent",
+      "file": "server/api/chats/[id].ts",
+      "fingerprint": "bce618ad63e0fa0adcd69657de04866f86b96c9bbcbd5f669022db25682aca2a"
+    },
+    {
+      "code": "NUXT0096",
+      "ruleId": "nuxt/imports/prefer-alias-over-relative-parent",
+      "file": "server/api/chats/index.ts",
+      "fingerprint": "76f3bbd0d08b4465ba8164c82b2f5844487b635412ebe9f281ab9f9c5f6e29b4"
+    },
+    {
+      "code": "NUXT0096",
+      "ruleId": "nuxt/imports/prefer-alias-over-relative-parent",
+      "file": "server/api/chats/index.ts",
+      "fingerprint": "89628aedf624c0de8ef7899be63aa983b2f8fc945c14712fa9fd423684054057"
+    },
+    {
+      "code": "NUXT0096",
+      "ruleId": "nuxt/imports/prefer-alias-over-relative-parent",
+      "file": "server/utils/store.ts",
+      "fingerprint": "79b4413399d10e9f047b20a456e148b685775e5cfdd193a32405faaf6159424e"
+    },
+    {
+      "code": "VHUB0036",
       "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "server/api/chat.post.ts",
       "fingerprint": "9ecfc7bc78a875d6de17f918e36867accd47fa3c812f428ee3593a5b499cafa9"
     },
     {
+      "code": "VHUB0036",
       "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "server/api/chats/[id].ts",
       "fingerprint": "f006c41630a1c5b95122ca4093ee9497bc6f03578965dce745cdf86ee278661a"
     },
     {
+      "code": "VHUB0036",
       "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "server/api/chats/index.ts",
       "fingerprint": "96ec5a8196716c1c4ade5c538d6b58cdbbd56d48b69c035546923abcc3e51d36"
     },
     {
+      "code": "VHUB0036",
       "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "server/api/session.ts",
       "fingerprint": "8fa311b012fb3627fe011b3a7ed0ad99bb9008316d4f515ed1bf82d127c88e2a"
     },
     {
+      "code": "VHUB0036",
       "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "server/middleware/access.ts",
       "fingerprint": "29801dfd300e1de71d620a4bec6543e87771b431e6fcb486001f23843485b526"
     },
     {
+      "code": "VHUB0036",
       "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "server/utils/session.ts",
       "fingerprint": "53a7847f374946d07f45d4e0d170d07f5bfb9d403e3f80ee705a3ebf07ea6227"

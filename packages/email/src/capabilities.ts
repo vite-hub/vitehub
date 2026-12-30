@@ -8,7 +8,8 @@ import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
  * - `idempotencyKey`: `send({ idempotencyKey })` sends one message for each key. Resend keeps a key for 24 hours. Other drivers
  *   have it when the app has a Database, which keeps the key for one day.
  * - `metadata`: `send({ metadata })` keeps key and value pairs with the message.
- * - `multipleRecipients`: one message can have more than one recipient in `to`, `cc`, and `bcc` together.
+ * - `multipleRecipients`: one message can have more than one recipient in `to`, `cc`, and `bcc` together. PostHog has
+ *   no flag, but takes `cc` and `bcc` with one `to` recipient.
  * - `delay`: `send({ delay })` sends the message after a duration, such as `"1h"`.
  * - `tags`: `send({ tags })` labels the message in the dashboard of the provider.
  */
@@ -37,7 +38,7 @@ export const posthogCapabilities: EmailCapabilities = defineDriverCapabilities("
   delay: true,
   tags: true,
 }, {
-  multipleRecipients: "The PostHog driver sends a message to one `to` recipient, without `cc` or `bcc`. Send one message for each recipient.",
+  multipleRecipients: "The PostHog driver sends a message to one `to` recipient. Put the other recipients in `cc` or `bcc`, or send one message for each recipient.",
   metadata: "PostHog has no field for metadata. Use tags, which PostHog adds to the events of the email as `$email_tags`.",
 })
 

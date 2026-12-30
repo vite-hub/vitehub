@@ -1,13 +1,12 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterAll, expect, it } from "vitest"
+import { expect, it } from "vitest"
 
 import { finalizeDeploymentPlanOutput } from "../src/build/deployment-plan-output.ts"
 import { createSuffixDefinitionSource, discoverDefinitions, normalizeSuffixDefinitionName } from "../src/definition-catalog.ts"
 import { assertDeploymentService, resolveDeploymentPlan } from "../src/deployment.ts"
-import { internalErrorDiagnostics } from "../src/error-diagnostics.ts"
+import { buildDiagnostics } from "../src/build-diagnostics.ts"
+import { tempDir, writeText } from "./support/temp.ts"
 
 const fixedCodes = [
   "INTERNAL_B0015",
@@ -22,21 +21,10 @@ const fixedCodes = [
   "INTERNAL_R0002",
 ] as const
 
-const tempDirs: string[] = []
-
-afterAll(async () => {
-  await Promise.all(tempDirs.map(dir => rm(dir, { force: true, recursive: true })))
-})
-
-async function createTempDir() {
-  const dir = await mkdtemp(join(tmpdir(), "vitehub-internal-error-fixes-"))
-  tempDirs.push(dir)
-  return dir
-}
+const createTempDir = () => tempDir("vitehub-internal-error-fixes-")
 
 async function writeJob(root: string, name: string) {
-  await mkdir(root, { recursive: true })
-  await writeFile(join(root, `${name}.job.ts`), "export default {}\n", "utf8")
+  await writeText(join(root, `${name}.job.ts`), "export default {}\n")
 }
 
 function jobSource(source: string, roots: string[]) {
@@ -45,7 +33,7 @@ function jobSource(source: string, roots: string[]) {
 
 it("gives each developer-facing Internal code a fix and its own docs page", () => {
   for (const code of fixedCodes) {
-    const error = internalErrorDiagnostics[code]({ message: "m" })
+    const error = buildDiagnostics[code]({ message: "m" })
     expect(error.fix, code).toMatch(/\S/)
     expect(error.docs, code).toBe(`https://vitehub.dev/docs/development/diagnostics/${code.toLowerCase()}`)
   }

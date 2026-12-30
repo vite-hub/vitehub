@@ -5,7 +5,7 @@ import { Tabs, TabsList, TabsTab } from "@ui-sdk/vue/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/vue/tooltip";
 import { cloneVNode, computed, defineComponent, h, isVNode, nextTick, onMounted, ref, type PropType, type VNode, watch } from "vue";
 
-import { useViteHubUIIcons } from "../config.ts";
+import { useViteHubUIIcons } from "../internal/config-base.ts";
 import { text, ViteHubButton, ViteHubIcon } from "./stand-ins.ts";
 
 export { ViteHubButton, ViteHubIcon };

@@ -4,10 +4,11 @@ import { isPlainObject } from "@vite-hub/internal/object"
 import { readVercelOidcTokenFile } from "@vite-hub/internal/runtime/vercel-oidc"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
-import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverPutCondition, BlobDriverSignOptions, BlobObject, BlobPutBody, BlobPutOptions, BlobSignedRequest, ResolvedVercelBlobStoreConfig } from "../types.ts"
+import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverPutCondition, BlobDriverSignOptions, BlobDriverStreamOptions, BlobObject, BlobPutBody, BlobPutOptions, BlobSignedRequest, ResolvedVercelBlobStoreConfig } from "../types.ts"
 import { vercelCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
 import { checkBlobReadSize, readBlobBytes } from "../internal/bounded-read.ts"
+import { byteRangeBounds } from "../internal/byte-range.ts"
 import { readBlobDownloadTimeout } from "../internal/download-timeout.ts"
 import isBlob from "../internal/is-blob.ts"
 import { orderedMultipartParts } from "../internal/multipart-parts.ts"
@@ -22,13 +23,17 @@ interface VercelMultipartState {
 
 const multipartStateEncoding = "v1."
 
-function encodeMultipartState(state: VercelMultipartState): string {
-  const bytes = new TextEncoder().encode(JSON.stringify(state))
+function base64(bytes: Uint8Array): string {
   let binary = ""
   for (let offset = 0; offset < bytes.length; offset += 0x8000) {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
   }
-  return multipartStateEncoding + btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
+  return btoa(binary)
+}
+
+function encodeMultipartState(state: VercelMultipartState): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(state))
+  return multipartStateEncoding + base64(bytes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
 }
 
 function decodeMultipartState(uploadId: string): VercelMultipartState {
@@ -55,29 +60,40 @@ function decodeMultipartState(uploadId: string): VercelMultipartState {
 }
 
 function toBlobObject(blob: {
-  contentType?: string
+  contentType?: string | null
   etag?: string
-  pathname: string
-  size: number
-  uploadedAt: Date
+  pathname?: string
+  size?: number | null
+  uploadedAt?: Date
   url?: string
-}): BlobObject {
+}, fallbackPathname?: string): BlobObject & { size: number } {
   return {
-    contentType: blob.contentType,
-    etag: blob.etag,
+    contentType: blob.contentType ?? undefined,
+    etag: blob.etag || undefined,
     metadata: {},
-    pathname: blob.pathname,
-    size: blob.size,
-    uploadedAt: blob.uploadedAt,
+    pathname: blob.pathname ?? fallbackPathname ?? "",
+    size: blob.size ?? 0,
+    uploadedAt: blob.uploadedAt ?? new Date(0),
     url: blob.url,
   }
 }
 
-function isMissingBlobError(error: unknown) {
-  return error instanceof BlobNotFoundError
+async function ignoreNotFound<T, TFallback>(run: () => Promise<T>, fallback: TFallback): Promise<T | TFallback> {
+  try {
+    return await run()
+  }
+  catch (error) {
+    if (error instanceof BlobNotFoundError) return fallback
+    throw error
+  }
+}
+
+function isHttpUrl(value: string): boolean {
+  return value.startsWith("http://") || value.startsWith("https://")
 }
 
 function resolveBlobAccess(url: string, fallback: "private" | "public") {
+  if (!isHttpUrl(url)) return fallback
   try {
     const hostname = new URL(url).hostname
     if (hostname.endsWith(".private.blob.vercel-storage.com")) return "private"
@@ -89,12 +105,87 @@ function resolveBlobAccess(url: string, fallback: "private" | "public") {
   return fallback
 }
 
-const vercelBlobApiVersion = "12"
+function sliceByteStream(stream: ReadableStream<Uint8Array>, start: number, end: number): ReadableStream<Uint8Array> {
+  const reader = stream.getReader()
+  let offset = 0
+  let finished = false
+  const finish = async (cancelReason?: unknown) => {
+    if (finished) return
+    finished = true
+    try {
+      await reader.cancel(cancelReason)
+    }
+    finally {
+      reader.releaseLock()
+    }
+  }
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        while (offset <= end) {
+          const { done, value } = await reader.read()
+          if (done) {
+            finished = true
+            reader.releaseLock()
+            controller.close()
+            return
+          }
+          if (value.byteLength === 0) continue
+          const chunkStart = offset
+          const chunkEnd = offset + value.byteLength
+          offset = chunkEnd
+          if (chunkEnd <= start) continue
+          const sliceStart = Math.max(0, start - chunkStart)
+          const sliceEnd = Math.min(value.byteLength, end - chunkStart + 1)
+          controller.enqueue(sliceStart === 0 && sliceEnd === value.byteLength ? value : value.subarray(sliceStart, sliceEnd))
+          if (offset > end) {
+            await finish()
+            controller.close()
+          }
+          return
+        }
+        await finish()
+        controller.close()
+      }
+      catch (error) {
+        if (!finished) {
+          finished = true
+          reader.releaseLock()
+        }
+        throw error
+      }
+    },
+    cancel(reason) {
+      return finish(reason)
+    },
+  }, { highWaterMark: 0 })
+}
 
-function base64(bytes: Uint8Array): string {
-  let binary = ""
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary)
+type HmacKey = Awaited<ReturnType<typeof globalThis.crypto.subtle.importKey>>
+
+const vercelBlobApiVersion = "12"
+const maxCachedHmacKeys = 64
+const vercelTextEncoder = new TextEncoder()
+const vercelHmacKeys = new Map<string, Promise<HmacKey>>()
+
+function getVercelHmacKey(readWriteToken: string): Promise<HmacKey> {
+  const existing = vercelHmacKeys.get(readWriteToken)
+  if (existing) {
+    vercelHmacKeys.delete(readWriteToken)
+    vercelHmacKeys.set(readWriteToken, existing)
+    return existing
+  }
+  const keyPromise = globalThis.crypto.subtle.importKey("raw", vercelTextEncoder.encode(readWriteToken), { hash: "SHA-256", name: "HMAC" }, false, ["sign"])
+    .catch((error: unknown) => {
+      if (vercelHmacKeys.get(readWriteToken) === keyPromise) vercelHmacKeys.delete(readWriteToken)
+      throw error
+    })
+  if (vercelHmacKeys.size >= maxCachedHmacKeys) {
+    const oldest = vercelHmacKeys.keys().next().value
+    if (oldest !== undefined) vercelHmacKeys.delete(oldest)
+  }
+  vercelHmacKeys.set(readWriteToken, keyPromise)
+  return keyPromise
 }
 
 async function vercelClientToken(readWriteToken: string, payload: Record<string, unknown>): Promise<string> {
@@ -102,11 +193,10 @@ async function vercelClientToken(readWriteToken: string, payload: Record<string,
   if (!storeId) {
     throw unsupportedOperation("BLOB", vercelCapabilities, "signPut", "The read-write token has no store ID. Use the BLOB_READ_WRITE_TOKEN of the store.")
   }
-  const encoder = new TextEncoder()
-  const body = base64(encoder.encode(JSON.stringify(payload)))
-  const key = await globalThis.crypto.subtle.importKey("raw", encoder.encode(readWriteToken), { hash: "SHA-256", name: "HMAC" }, false, ["sign"])
-  const signature = Array.from(new Uint8Array(await globalThis.crypto.subtle.sign("HMAC", key, encoder.encode(body))), byte => byte.toString(16).padStart(2, "0")).join("")
-  return `vercel_blob_client_${storeId}_${base64(encoder.encode(`${signature}.${body}`))}`
+  const body = base64(vercelTextEncoder.encode(JSON.stringify(payload)))
+  const key = await getVercelHmacKey(readWriteToken)
+  const signature = Array.from(new Uint8Array(await globalThis.crypto.subtle.sign("HMAC", key, vercelTextEncoder.encode(body))), byte => byte.toString(16).padStart(2, "0")).join("")
+  return `vercel_blob_client_${storeId}_${base64(vercelTextEncoder.encode(`${signature}.${body}`))}`
 }
 
 async function signVercelUpload(options: ResolvedVercelBlobStoreConfig, pathname: string, signOptions: BlobDriverSignOptions): Promise<BlobSignedRequest> {
@@ -149,31 +239,43 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     return oidcToken ? { oidcToken } : {}
   }
 
-  async function openRead(pathname: string, maxBytes?: number, fresh?: boolean) {
+  function canDirectGetPathname(pathname: string, fresh: boolean): boolean {
+    if (fresh && options.access === "public") return false
+    if (/[?#]/.test(pathname)) return false
+    if (globalThis.process?.env?.VERCEL_BLOB_API_URL || globalThis.process?.env?.NEXT_PUBLIC_VERCEL_BLOB_API_URL) return false
+    return true
+  }
+
+  function download(source: string, credentials: Awaited<ReturnType<typeof auth>>, abortSignal: AbortSignal | undefined, fresh: boolean) {
+    const access = resolveBlobAccess(source, options.access)
+    let url = source
+    if (fresh && access === "public") {
+      const uncached = new URL(url)
+      uncached.searchParams.set("vitehubCacheBust", crypto.randomUUID())
+      url = uncached.href
+    }
+    return get(url, {
+      ...credentials,
+      abortSignal,
+      access,
+      ...(fresh ? { useCache: false, headers: { "cache-control": "no-cache, no-store" } } : {}),
+    })
+  }
+
+  function openRead(pathname: string, maxBytes?: number, fresh = false) {
     const abortSignal = downloadTimeoutMs > 0 ? AbortSignal.timeout(downloadTimeoutMs) : undefined
-    try {
+    return ignoreNotFound(async () => {
       const credentials = await auth()
+      if (canDirectGetPathname(pathname, fresh)) {
+        const result = await download(pathname, credentials, abortSignal, fresh)
+        if (!result) return null
+        if (maxBytes !== undefined) checkBlobReadSize(pathname, maxBytes, result.blob.size ?? undefined, result.stream ?? undefined)
+        return result
+      }
       const metadata = await head(pathname, { ...credentials, abortSignal })
       if (maxBytes !== undefined) checkBlobReadSize(pathname, maxBytes, metadata.size)
-      const access = resolveBlobAccess(metadata.url, options.access)
-      let url = metadata.url
-      if (fresh && access === "public") {
-        const uncached = new URL(url)
-        uncached.searchParams.set("vitehubCacheBust", crypto.randomUUID())
-        url = uncached.href
-      }
-      const result = await get(url, {
-        ...credentials,
-        abortSignal,
-        access,
-        ...(fresh ? { useCache: false, headers: { "cache-control": "no-cache, no-store" } } : {}),
-      })
-      return result
-    }
-    catch (error) {
-      if (isMissingBlobError(error)) return null
-      throw error
-    }
+      return await download(metadata.url, credentials, abortSignal, fresh)
+    }, null)
   }
 
   async function read(pathname: string, fresh?: boolean) {
@@ -261,22 +363,19 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     async resumeMultipartUpload(pathname, uploadId) {
       return multipartUpload(pathname, decodeMultipartState(uploadId))
     },
-    async copy(from, to) {
-      try {
-        const source = await head(from, await auth())
+    copy(from, to) {
+      return ignoreNotFound(async () => {
+        const credentials = await auth()
+        const source = await head(from, credentials)
         const result = await copy(source.url, to, {
-          ...await auth(),
+          ...credentials,
           access: options.access,
           addRandomSuffix: false,
           allowOverwrite: options.allowOverwrite ?? true,
           contentType: source.contentType,
         })
-        return toBlobObject(await head(result.url, await auth()))
-      }
-      catch (error) {
-        if (isMissingBlobError(error)) return null
-        throw error
-      }
+        return toBlobObject(await head(result.url, credentials))
+      }, null)
     },
     async delete(pathnames) {
       await del(pathnames, await auth())
@@ -291,27 +390,57 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
       const result = await openRead(pathname, maxBytes)
       if (!result) return null
       if (!result.stream) return new Blob([])
-      const bytes = await readBlobBytes(pathname, maxBytes, result.stream, result.blob.size)
+      const bytes = await readBlobBytes(pathname, maxBytes, result.stream, result.blob.size ?? undefined)
       return new Blob([bytes], { type: result.blob.contentType ?? "" })
     },
-    async head(pathname) {
-      try {
-        return toBlobObject(await head(pathname, await auth()))
-      }
-      catch (error) {
-        if (isMissingBlobError(error)) return null
-        throw error
-      }
+    async getStream(pathname, { etag, range }: BlobDriverStreamOptions = {}) {
+      const abortSignal = downloadTimeoutMs > 0 ? AbortSignal.timeout(downloadTimeoutMs) : undefined
+      return ignoreNotFound(async () => {
+        const credentials = await auth()
+        if (canDirectGetPathname(pathname, true)) {
+          const result = await download(pathname, credentials, abortSignal, true)
+          if (!result) return null
+          const object = toBlobObject(result.blob, pathname)
+          if (etag && object.etag !== etag) {
+            await result.stream?.cancel()
+            return false
+          }
+          if (object.size > 0 || result.headers?.has("content-length")) {
+            const bounds = range ? byteRangeBounds(range, object.size) : object.size > 0 ? { start: 0, end: object.size - 1 } : undefined
+            if (!bounds) {
+              await result.stream?.cancel()
+              return { body: new Blob([]).stream(), object }
+            }
+            if (!result.stream) return { body: new Blob([]).stream(), object }
+            const body = range ? sliceByteStream(result.stream, bounds.start, bounds.end) : result.stream
+            return { body, object }
+          }
+          await result.stream?.cancel()
+        }
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const metadata = await head(pathname, { ...credentials, abortSignal })
+          const object = toBlobObject(metadata, pathname)
+          if (etag && object.etag !== etag) return false
+          const bounds = range ? byteRangeBounds(range, object.size) : object.size > 0 ? { start: 0, end: object.size - 1 } : undefined
+          if (!bounds) return { body: new Blob([]).stream(), object }
+          const result = await download(metadata.url, credentials, abortSignal, true)
+          if (!result) return null
+          if (!result.stream) return { body: new Blob([]).stream(), object }
+          if (result.blob.etag && metadata.etag && result.blob.etag !== metadata.etag) {
+            await result.stream.cancel()
+            if (etag && attempt === 2) return false
+            continue
+          }
+          const body = range ? sliceByteStream(result.stream, bounds.start, bounds.end) : result.stream
+          return { body, object }
+        }
+        throw blobErrorDiagnostics.BLOB_OBJECT_CHANGED_DURING_READ({ step: "contents" })
+      }, null)
     },
+    head: pathname => ignoreNotFound(async () => toBlobObject(await head(pathname, await auth())), null),
     async url(pathname) {
       if (options.access !== "public") return undefined
-      try {
-        return (await head(pathname, await auth())).url
-      }
-      catch (error) {
-        if (isMissingBlobError(error)) return undefined
-        throw error
-      }
+      return ignoreNotFound(async () => (await head(pathname, await auth())).url, undefined)
     },
     async list(listOptions = {}) {
       const { folded, cursor, limit } = listOptions
@@ -327,7 +456,7 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
       return {
         cursor: heldBlob ? unconsumedListCursor(cursor) : result.hasMore ? fromProviderListCursor(result.cursor) : null,
         folders: folded && "folders" in result ? result.folders : [],
-        items: empty ? [] : result.blobs.map(toBlobObject),
+        items: empty ? [] : result.blobs.map(blob => toBlobObject(blob)),
       }
     },
     put: (pathname, body, putOptions = {}) => write(pathname, body, putOptions),

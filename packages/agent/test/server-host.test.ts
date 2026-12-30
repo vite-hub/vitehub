@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
 
@@ -13,9 +13,16 @@ import {
 
 import type { RunFailedEvent } from "@vite-hub/runtime/internal/run-failed"
 
+const createdAt = "2026-08-30T10:00:00.000Z"
+
+function createRunning(store: ReturnType<typeof createMemoryAgentInvocationStore>, id: string, traceId = "trace") {
+  return store.create({ createdAt, id, observations: [], status: "running", traceId, updatedAt: createdAt })
+}
+
 const temporaryDirectories = new Set<string>()
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   vi.useRealTimers()
   vi.unstubAllGlobals()
   await Promise.all([...temporaryDirectories].map(path => rm(path, { force: true, recursive: true })))
@@ -60,7 +67,6 @@ describe("Agent Invocation host recovery", () => {
 
   it("scopes shared-store recovery to the owning process host", async () => {
     const store = createMemoryAgentInvocationStore()
-    const createdAt = "2026-08-30T10:00:00.000Z"
     store.create({ agentName: "babysitter-worker", createdAt, id: "worker", observations: [], status: "running", traceId: "worker", updatedAt: createdAt })
     store.create({ agentName: "console-worker", createdAt, id: "other", observations: [], status: "running", traceId: "other", updatedAt: createdAt })
 
@@ -75,7 +81,6 @@ describe("Agent Invocation host recovery", () => {
 
   it("fails the Invocation when its interrupted steps cannot be saved", async () => {
     const backing = createMemoryAgentInvocationStore()
-    const createdAt = "2026-08-30T10:00:00.000Z"
     backing.create({ createdAt, id: "interrupted", observations: [], status: "running", traceId: "trace", updatedAt: createdAt })
     const store = { ...backing, getSteps: () => [{ key: "begin", value: "1" }] }
     const error = vi.spyOn(console, "error").mockImplementation(() => {})
@@ -87,41 +92,33 @@ describe("Agent Invocation host recovery", () => {
     })).resolves.toBe(1)
     await expect(Promise.resolve(store.get("interrupted"))).resolves.toMatchObject({ status: "failed" })
     expect(error).toHaveBeenCalledWith(expect.stringContaining("steps could not be saved"), expect.objectContaining({ message: "index conflict" }))
-    error.mockRestore()
   })
 
   it("does not fail or emit again from a stale recovery scan", async () => {
     const store = createMemoryAgentInvocationStore()
-    const createdAt = "2026-08-30T10:00:00.000Z"
-    store.create({ createdAt, id: "interrupted", observations: [], status: "running", traceId: "trace", updatedAt: createdAt })
+    createRunning(store, "interrupted")
     let reportScanned!: () => void
     const scanned = new Promise<void>((resolve) => { reportScanned = resolve })
     let resume!: (recover: boolean) => void
     const recoveryDecision = new Promise<boolean>((resolve) => { resume = resolve })
     const listener = vi.fn()
-    const stop = onRunFailed(listener)
+    onTestFinished(onRunFailed(listener))
+    onTestFinished(() => resume(false))
     const stale = failInterruptedAgentInvocations(store, {
       recover: () => {
         reportScanned()
         return recoveryDecision
       },
     })
-    try {
-      await scanned
-      await expect(failInterruptedAgentInvocations(store, { recover: () => true })).resolves.toBe(1)
-      resume(true)
-      await expect(stale).resolves.toBe(0)
-      expect(listener).toHaveBeenCalledOnce()
-    }
-    finally {
-      resume(false)
-      stop()
-    }
+    await scanned
+    await expect(failInterruptedAgentInvocations(store, { recover: () => true })).resolves.toBe(1)
+    resume(true)
+    await expect(stale).resolves.toBe(0)
+    expect(listener).toHaveBeenCalledOnce()
   })
 
   it("recovers every page without taking work claimed by another host", async () => {
     const store = createMemoryAgentInvocationStore()
-    const createdAt = "2026-08-30T10:00:00.000Z"
     for (let index = 0; index < 101; index += 1) {
       store.create({
         createdAt,
@@ -147,8 +144,7 @@ describe("Agent Invocation host recovery", () => {
   it("takes over a stopped host claim after the recovery timeout", async () => {
     vi.useFakeTimers()
     const store = createMemoryAgentInvocationStore()
-    const createdAt = "2026-08-30T10:00:00.000Z"
-    store.create({ createdAt, id: "interrupted", observations: [], status: "running", traceId: "trace", updatedAt: createdAt })
+    createRunning(store, "interrupted")
     await store.claim("interrupted", "stopped-host", 100)
 
     const recovery = failInterruptedAgentInvocations(store, {
@@ -166,8 +162,7 @@ describe("Agent Invocation host recovery", () => {
   it("preserves work reclaimed by a live host during the recovery timeout", async () => {
     vi.useFakeTimers()
     const store = createMemoryAgentInvocationStore()
-    const createdAt = "2026-08-30T10:00:00.000Z"
-    store.create({ createdAt, id: "reclaimed", observations: [], status: "running", traceId: "trace", updatedAt: createdAt })
+    createRunning(store, "reclaimed")
     await store.claim("reclaimed", "live-host", 100)
     let stopped = true
     const recover = vi.fn(() => stopped)
@@ -190,32 +185,7 @@ describe("Agent Invocation host recovery", () => {
   it("preserves a claim renewed between the final recovery check and takeover", async () => {
     vi.useFakeTimers()
     const store = createMemoryAgentInvocationStore()
-    const createdAt = "2026-08-30T10:00:00.000Z"
-    store.create({ createdAt, id: "renewed", observations: [], status: "running", traceId: "trace", updatedAt: createdAt })
-    await store.claim("renewed", "stopped-host", 100)
-    let recoveries = 0
-
-    const recovery = failInterruptedAgentInvocations(store, {
-      before: Date.parse("2026-08-30T11:00:00.000Z"),
-      claimLeaseMs: 20,
-      recoveryTimeoutMs: 20,
-      recover: async () => {
-        recoveries += 1
-        if (recoveries === 2) await store.claim("renewed", "live-host", 100, { replaceExisting: true })
-        return true
-      },
-    })
-    await vi.advanceTimersByTimeAsync(20)
-
-    await expect(recovery).resolves.toBe(0)
-    await expect(Promise.resolve(store.get("renewed"))).resolves.toMatchObject({ status: "running" })
-  })
-
-  it("preserves a claim replaced without advancing the clock", async () => {
-    vi.useFakeTimers()
-    const store = createMemoryAgentInvocationStore()
-    const createdAt = "2026-08-30T10:00:00.000Z"
-    store.create({ createdAt, id: "renewed", observations: [], status: "running", traceId: "trace", updatedAt: createdAt })
+    createRunning(store, "renewed")
     await store.claim("renewed", "stopped-host", 100)
     let recoveries = 0
 
@@ -237,9 +207,8 @@ describe("Agent Invocation host recovery", () => {
 
   it("excludes provider-owned durable work from process recovery", async () => {
     const store = createMemoryAgentInvocationStore()
-    const createdAt = "2026-08-30T10:00:00.000Z"
-    store.create({ createdAt, id: "host-owned", observations: [], status: "running", traceId: "host", updatedAt: createdAt })
-    store.create({ createdAt, id: "provider-owned", observations: [], status: "running", traceId: "provider", updatedAt: createdAt })
+    createRunning(store, "host-owned", "host")
+    createRunning(store, "provider-owned", "provider")
 
     await expect(failInterruptedAgentInvocations(store, {
       before: Date.parse("2026-08-30T11:00:00.000Z"),
@@ -250,7 +219,6 @@ describe("Agent Invocation host recovery", () => {
 
   it("preserves Workflow work when the recovery scan does not see its ownership", async () => {
     const store = createMemoryAgentInvocationStore()
-    const createdAt = "2026-08-30T10:00:00.000Z"
     await store.create({ createdAt, executionMode: "workflow", id: "provider-owned", observations: [], status: "running", traceId: "trace", updatedAt: createdAt })
     const page = await store.list({ status: ["running"] })
     vi.spyOn(store, "list").mockResolvedValue({
@@ -268,8 +236,7 @@ describe("Agent Invocation host recovery", () => {
 
   it("rejects repeated recovery cursors before processing the repeated page", async () => {
     const store = createMemoryAgentInvocationStore()
-    const createdAt = "2026-08-30T10:00:00.000Z"
-    store.create({ createdAt, id: "interrupted", observations: [], status: "running", traceId: "trace", updatedAt: createdAt })
+    createRunning(store, "interrupted")
     const invocation = {
       cursor: "interrupted",
       createdAt,
@@ -293,8 +260,7 @@ describe("Agent Invocation host recovery", () => {
   it("retries blocked claims before rejecting a repeated recovery cursor", async () => {
     vi.useFakeTimers()
     const store = createMemoryAgentInvocationStore()
-    const createdAt = "2026-08-30T10:00:00.000Z"
-    store.create({ createdAt, id: "interrupted", observations: [], status: "running", traceId: "trace", updatedAt: createdAt })
+    createRunning(store, "interrupted")
     await store.claim("interrupted", "stopped-host", 100)
     const page = await store.list({ status: ["running"] })
     const list = vi.spyOn(store, "list").mockResolvedValue({ ...page, cursor: "same" })
@@ -413,6 +379,46 @@ describe("Agent Invocation host recovery", () => {
     })).rejects.toThrow("repeated pagination cursor")
     expect(list).toHaveBeenCalledTimes(2)
     expect(recover).toHaveBeenCalledOnce()
+  })
+
+  it("skips getClaimToken for unclaimed recoveries, uses getSummary on blocked retries, and keeps actively claimed runs", async () => {
+    vi.useFakeTimers()
+    const store = createMemoryAgentInvocationStore()
+    for (let i = 0; i < 10; i++) {
+      await store.create({
+        createdAt,
+        id: `stale-${i}`,
+        observations: [{ attributes: { data: "x".repeat(1024) }, name: "agent.message.delta", sequence: 1, timestamp: createdAt, type: "run" }],
+        status: "running",
+        traceId: `trace-${i}`,
+        updatedAt: createdAt,
+      })
+    }
+    await store.claim("stale-0", "stopped-host", 100)
+    await store.claim("stale-1", "live-host", 100)
+
+    const getSpy = vi.spyOn(store, "get")
+    const getSummarySpy = vi.spyOn(store, "getSummary")
+    const getClaimTokenSpy = vi.spyOn(store, "getClaimToken")
+
+    const recovery = failInterruptedAgentInvocations(store, {
+      before: Date.parse("2026-08-30T11:00:00.000Z"),
+      claimLeaseMs: 20,
+      recoveryTimeoutMs: 20,
+      recover: async (invocation) => {
+        if (invocation.id === "stale-1" && getSummarySpy.mock.calls.some(([id]) => id === "stale-1")) {
+          await store.claim("stale-1", "live-host", 100, { replaceExisting: true })
+        }
+        return true
+      },
+    })
+    await vi.advanceTimersByTimeAsync(20)
+
+    await expect(recovery).resolves.toBe(9)
+    expect(getSpy).not.toHaveBeenCalled()
+    expect(getClaimTokenSpy).toHaveBeenCalledTimes(2)
+    expect(await store.getSummary("stale-0")).toMatchObject({ status: "failed" })
+    expect(await store.getSummary("stale-1")).toMatchObject({ status: "running" })
   })
 })
 
