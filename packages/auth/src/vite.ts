@@ -1,6 +1,6 @@
 import { dirname, relative, resolve } from "node:path"
 
-import { createNoExternalAddition, generatedViteHubWatchIgnoredAddition, isServerEnvironment, resolveViteHubProjectRoot, viteHubGeneratedOwner, VITEHUB_APP_BASE_URL, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, type resolveNuxtAuthDiscovery } from "@vite-hub/internal/build/vite"
+import { createNoExternalAddition, generatedViteHubWatchIgnoredAddition, isServerEnvironment, resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner, VITEHUB_APP_BASE_URL, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, type resolveNuxtAuthDiscovery } from "@vite-hub/internal/build/vite"
 import { createImportPath, ownModule } from "@vite-hub/internal/build/paths"
 import { viteHubNitroBase } from "@vite-hub/internal/build/page-tools"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
@@ -49,8 +49,8 @@ const RESOLVED_AUTH_SERVER_ID = `\0${AUTH_SERVER_ID}`
 const authPackageName = "@vite-hub/auth"
 const envServerModuleId = "#vitehub/env/server"
 const envVitePluginName = "@vite-hub/env/vite"
-const generatedAuthAccessMiddlewareHandler = ".vitehub/auth/access-middleware.ts"
-const generatedAuthRouteHandler = ".vitehub/auth/route.ts"
+const generatedAuthAccessMiddlewareHandler = "auth/access-middleware.ts"
+const generatedAuthRouteHandler = "auth/route.ts"
 const generatedAuthSchema = ".vitehub/auth/schema.ts"
 const cachedAccessRouteGuardName = "vite-hub/auth-cached-access-route-guard"
 const memoryDatabaseGuardName = "vite-hub/auth-memory-database-guard"
@@ -368,11 +368,12 @@ function renderAuthServerTypes(importBase: string = authPackageName): string {
   ].join("\n")
 }
 
-async function refreshAuthGeneratedFiles(root: string, writeTypes: boolean, config?: ResolvedAuthViteConfig, options: { client?: string, clientExtensions?: readonly AuthSourceSummary[], importBase?: string, serverEnv?: boolean } = {}): Promise<void> {
+async function refreshAuthGeneratedFiles(root: string, vitest: boolean, config: ResolvedAuthViteConfig | undefined, options: { client?: string, clientExtensions?: readonly AuthSourceSummary[], importBase?: string, serverEnv?: boolean }): Promise<void> {
+  const codeRoot = viteHubGeneratedCodeRoot(root, vitest ? "vitest" : "app")
   const typeImport = (file: string) => typeImportSpecifier(dirname(authAmbientTypesPath(root)), file)
   await Promise.all([
-    writeFileIfChanged(resolve(root, generatedAuthAccessMiddlewareHandler), renderAuthAccessMiddlewareHandler(config, options.importBase)),
-    writeTypes && writeFileIfChanged(authAmbientTypesPath(root), renderAuthAmbientTypes({
+    writeFileIfChanged(resolve(codeRoot, generatedAuthAccessMiddlewareHandler), renderAuthAccessMiddlewareHandler(config, options.importBase)),
+    !vitest && writeFileIfChanged(authAmbientTypesPath(root), renderAuthAmbientTypes({
       abilities: config?.abilities && typeImport(config.abilities),
       client: options.client && typeImport(options.client),
       clientExtensions: options.clientExtensions?.map(extension => typeImport(extension.file)),
@@ -382,8 +383,8 @@ async function refreshAuthGeneratedFiles(root: string, writeTypes: boolean, conf
       schema: config?.tables ? typeImportSpecifier(dirname(authAmbientTypesPath(root)), authSchemaModule(config)) : undefined,
       serverEnv: Boolean(options.serverEnv),
     })),
-    writeTypes && writeFileIfChanged(authServerTypesPath(root), renderAuthServerTypes(options.importBase)),
-    writeFileIfChanged(resolve(root, generatedAuthRouteHandler), renderAuthRouteHandler()),
+    !vitest && writeFileIfChanged(authServerTypesPath(root), renderAuthServerTypes(options.importBase)),
+    writeFileIfChanged(resolve(codeRoot, generatedAuthRouteHandler), renderAuthRouteHandler()),
   ])
 }
 
@@ -415,7 +416,7 @@ const memoryDatabaseGuard = {
   },
 }
 
-function mergeNitroAuthHandler(value: unknown, config: ResolvedAuthViteConfig | undefined, dev: boolean, applicationBaseURL?: string): NitroConfig {
+function mergeNitroAuthHandler(value: unknown, config: ResolvedAuthViteConfig | undefined, dev: boolean, vitest: boolean, applicationBaseURL?: string): NitroConfig {
   const nitro = cloneNitroConfig(value)
   if (!config) return nitro
   nitro.replace = { ...cloneNitroConfig(nitro.replace), ...authMountDefines(config), [authDevName]: JSON.stringify(dev) }
@@ -425,17 +426,18 @@ function mergeNitroAuthHandler(value: unknown, config: ResolvedAuthViteConfig | 
   }
 
   const kit = createNitroServerKit(nitro)
+  const codeRoot = viteHubGeneratedCodeRoot(resolveViteHubProjectRoot(config.rootDir), vitest ? "vitest" : "app")
   const authHandlers: NitroHandler[] = [
     ...(config.route === false
       ? []
       : [{
-          handler: resolve(resolveViteHubProjectRoot(config.rootDir), generatedAuthRouteHandler),
+          handler: resolve(codeRoot, generatedAuthRouteHandler),
           lazy: true,
           route: authRoutePattern(config.route),
         }]),
     ...(config.access.routes.length > 0
       ? [{
-          handler: resolve(resolveViteHubProjectRoot(config.rootDir), generatedAuthAccessMiddlewareHandler),
+          handler: resolve(codeRoot, generatedAuthAccessMiddlewareHandler),
           middleware: true,
           route: "/**",
         }]
@@ -494,7 +496,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
     }
   }
   const refreshGenerated = (projectRoot: string, config: ResolvedAuthViteConfig | undefined) =>
-    refreshAuthGeneratedFiles(projectRoot, !resolved || viteHubGeneratedOwner(resolved) !== "vitest", config, { client: clientFile, clientExtensions: clientExtensions(), importBase, serverEnv })
+    refreshAuthGeneratedFiles(projectRoot, resolved !== undefined && viteHubGeneratedOwner(resolved) === "vitest", config, { client: clientFile, clientExtensions: clientExtensions(), importBase, serverEnv })
 
   function refreshRuntimeConfig(): ResolvedAuthViteConfig | undefined {
     if (!resolved) return
@@ -591,7 +593,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       const fallback = typeof appBase === "string" ? viteHubNitroBase({ base: appBase }, {}) : viteHubNitroBase(config)
       const input = "nitro" in config ? config.nitro : undefined
       const applicationBaseURL = authConfig ? nitroApplicationBaseURL(input, fallback) : undefined
-      const nitro = mergeNitroAuthHandler(input, authConfig, dev, applicationBaseURL)
+      const nitro = mergeNitroAuthHandler(input, authConfig, dev, viteHubGeneratedOwner(config) === "vitest", applicationBaseURL)
       const hasNitroHandlers = Boolean(authConfig && (authConfig.route !== false || authConfig.access.routes.length > 0))
       const hasMemoryDatabaseGuard = Boolean(authConfig?.implicitMemory && !dev)
       if (hasNitroHandlers || applicationBaseURL || hasMemoryDatabaseGuard) {

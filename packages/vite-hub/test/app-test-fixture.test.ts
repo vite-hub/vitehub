@@ -25,6 +25,11 @@ it("runs the app against the test backends without replacing the dev server's fi
   const root = await copyAppFixture()
   const development = 'export const store = "private"\n'
   const files = [
+    "auth/access-middleware.ts",
+    "auth/route.ts",
+    "email/definition.mjs",
+    "email/definition.entry.mjs",
+    "email/preview.mjs",
     "env/public.d.ts",
     "env/server.d.ts",
     "i18n/messages.mjs",

@@ -15,7 +15,7 @@ import { bundleEsmEntry } from "@vite-hub/internal/build/rolldown"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { mergeNitroExternal } from "@vite-hub/internal/nitro-kit"
 import { assertNoBindingsInCode, inferMarkdownTemplateDataType } from "@vite-hub/markdown-template/internal/vite"
-import { contributeServerEnv, createNoExternalAddition, hasNitroConfigContext, isServerEnvironment, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, viteHubGeneratedOwner, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { contributeServerEnv, createNoExternalAddition, hasNitroConfigContext, isServerEnvironment, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { resolveHost } from "@vite-hub/internal/hosting"
 import { isRecord } from "@vite-hub/internal/object"
 import { isPathInside } from "@vite-hub/internal/paths"
@@ -575,14 +575,15 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
   let providerImportAliases: Promise<Record<string, string>> | undefined
   let watchFiles = new Set<string>()
   let stopWatching: (() => Promise<void>) | undefined
-  const previewRegistryPath = () => resolve(projectRoot, ".vitehub", "email", "preview.mjs")
+  const templateRoot = () => viteHubGeneratedCodeRoot(projectRoot, vitest ? "vitest" : "app")
+  const previewRegistryPath = () => resolve(templateRoot(), "email", "preview.mjs")
 
   const updateTemplateRoots = (nextProjectRoot: string, nextServerDirs = serverDirs) => {
     const nextTemplatesRoots = (nextServerDirs ?? [resolve(nextProjectRoot, "server")]).map(directory => resolve(directory, "emails"))
     if (nextProjectRoot !== projectRoot || nextTemplatesRoots.join("\0") !== templatesRoots.join("\0")) materialized = false
     projectRoot = nextProjectRoot
     templatesRoots = nextTemplatesRoots
-    materializedRoot = resolve(projectRoot, ".vitehub", "email", "templates")
+    materializedRoot = resolve(templateRoot(), "email", "templates")
   }
 
   const vueBuildOptions = (template?: EmailTemplate): EmailVueBuildOptions => {
@@ -721,7 +722,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
       return {
         ...(aliasGeneratedFiles
           ? { resolve: { alias: [
-              { find: EMAIL_DEFINITION_ID, replacement: resolve(resolveViteHubGeneratedRoot(config), "email/definition.mjs") },
+              { find: EMAIL_DEFINITION_ID, replacement: resolve(vitest ? templateRoot() : resolveViteHubGeneratedRoot(config), "email/definition.mjs") },
               ...Object.entries(emailTemplatePaths).map(([name, replacement]) => ({
                 find: exactIdPattern(`${emailTemplatePrefix}${name}`),
                 replacement,
@@ -732,8 +733,8 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
       }
     },
     async configResolved(config) {
-      updateTemplateRoots(resolveEmailProjectRoot(config))
       vitest = viteHubGeneratedOwner(config) === "vitest"
+      updateTemplateRoots(resolveEmailProjectRoot(config))
       nuxtReplay = Reflect.get(config, VITEHUB_NITRO_CONFIG_CONTEXT) === true
       if (!nuxtReplay) viteVue = { alias: config.resolve?.alias, pluginOptions: hostVuePluginOptions(config.plugins ?? []) }
       const discovery = Reflect.get(config, "vitehubCliDiscovery") === true && Reflect.get(config, "vitehubNodeTest") !== true
@@ -741,7 +742,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
       const smtp = configured.driver === "smtp"
       const generated = {
         ...configured,
-        handler: resolve(resolveViteHubGeneratedRoot(config), "email/definition.mjs"),
+        handler: resolve(vitest ? templateRoot() : resolveViteHubGeneratedRoot(config), "email/definition.mjs"),
       }
       definition = generated
       if (command === "serve" && !outbox && !remote && configured.driver !== "log") throw emailErrorDiagnostics.EMAIL_REMOTE_REQUIRED()

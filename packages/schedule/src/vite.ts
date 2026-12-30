@@ -1078,11 +1078,11 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
         const database = config.plugins?.find(isScheduleDatabaseOwner)
         await database?.api.whenConfigResolved()
         const name = database?.api.getDefaultDatabaseName()
-        const nitro = await createScheduleNitroConfig({
+        const nitroOptions: InternalScheduleNitroConfigOptions = {
           ...options,
           command: resolvedCommand,
           contributions,
-          nitro: (config as ResolvedConfig & { nitro?: unknown }).nitro,
+          nitro: "nitro" in config ? config.nitro : undefined,
           generatedOwner,
           nitroOwnsPaths: hasNitroConfigContext(config),
           ...storage,
@@ -1091,7 +1091,8 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
           resolvedNitroPreset: nitroPreset,
           root: config.root,
           serverDirs,
-        } as InternalScheduleNitroConfigOptions)
+        }
+        const nitro = await createScheduleNitroConfig(nitroOptions)
         if (nitro) {
           // SAFETY: Nitro integrations attach their generated config to the resolved Vite config at runtime.
           const configWithNitro = config as Omit<ResolvedConfig, "nitro"> & { nitro?: NitroConfig }
