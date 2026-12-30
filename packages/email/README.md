@@ -96,6 +96,7 @@ if (error) throw error
 ## Contributor contracts
 
 - **Error contract**: `error.retryable` is set with `withRetryable()` from `@vite-hub/runtime`: an own property shown in `error.toJSON()` and in a copy of the error. `send(message, { signal, timeout })` stops the wait when the signal aborts, or returns `EMAIL_TIMEOUT` when `timeout` (such as `"10s"`) passes; the provider can have accepted the message in both cases.
+- **Plain text**: `renderEmailMarkdown()` returns the composed Markdown as `text`. Supply your own `text` when you need a version without Markdown markers.
 - **CLI operations**: Outbox and preview commands run `email.outbox-list`, `email.outbox-show`, `email.outbox-clear`, and `email.preview`. `email outbox clear` asks for confirmation on a terminal and refuses elsewhere; scripts pass `--yes` (or `-y`).
 - **Console outbox runtime**: Application code can select its generated outbox identity through `@vite-hub/email/runtime/console`:
 
@@ -107,6 +108,6 @@ const message = getEmailOutboxMessage("outbox-1", emailOutboxRuntimeId)
 clearEmailOutbox(emailOutboxRuntimeId)
 ```
 
-Pass `emailOutboxRuntimeId` to each reader to inspect this application's configured Email client. Calls without an identity use the standalone default store. Build output never contains the outbox; production and disabled outboxes expose `"disabled"` and contain no captured messages. `emailConsoleSection` adds an **Email** section to the ViteHub Console, passes the generated definition's `outboxRuntimeId` to `readEmailOutboxConsoleRecords(runtimeId)` on each request, and shows HTML as escaped source text without rendering captured HTML.
+Pass `emailOutboxRuntimeId` to each reader to inspect this application's configured Email client. Calls without an identity use the standalone default store. Each development runtime has separate messages, limits, and outbox IDs. Build output never contains the outbox; production and disabled outboxes expose `"disabled"` and contain no captured messages. `emailConsoleSection` adds an **Email** section to the ViteHub Console, passes the generated definition's `outboxRuntimeId` to `readEmailOutboxConsoleRecords(runtimeId)` on each request, and shows HTML as escaped source text without rendering captured HTML.
 
 Read the complete [Email guide and API reference](https://vitehub.dev/docs/email).

@@ -78,7 +78,8 @@ Run `pnpm vite build` to emit `.vitehub/queue/registry.mjs` and the host output 
 
 - **Postgres locking and env**: The first Postgres server creates `vitehub_queue_jobs` and its indexes under `pg_advisory_xact_lock`, and workers claim jobs with `UPDATE ... WHERE id IN (SELECT ... FOR UPDATE SKIP LOCKED)`. A `QUEUE_WORKERS` value other than `true` or `false` stops the server with `QUEUE_WORKERS_INVALID`.
 - **Engine job inspection**: The `jobs()` call of the local and postgres engines accepts `cursor` and `limit`, and `jobsPage()` returns `{ jobs, cursor? }`. CLI and Console commands run `queue.jobs-list`, `queue.jobs-show`, `queue.jobs-retry`, and `queue.jobs-clear`.
-- **Capabilities and error overrides**: `@vite-hub/queue/capabilities` exports driver capabilities for `vitehub inspect capabilities queue`; `@vite-hub/queue/cloudflare` and `@vite-hub/queue/vercel` export host client types. In a handler, an error with `isRetryable: false` fails the job at once.
+- **Capabilities and error overrides**: `@vite-hub/queue/capabilities` exports driver capabilities for `vitehub inspect capabilities queue`; `@vite-hub/queue/cloudflare` and `@vite-hub/queue/vercel` export host client types. In a handler, an error with `isRetryable: false` fails the job at once. `JSON.stringify(error)` and Queue delivery reports omit `cause`, so keep credentials and provider responses there.
+- **Dispatch and delivery**: `defer()` does not wait for provider acceptance; it enqueues through the current request's `waitUntil` and logs dispatch failures. Vercel sends the generated message ID as the idempotency key by default, so pass a stable key when repeated sends should share one. On Vercel, ViteHub acknowledges deliveries beyond the attempt limit without calling the handler. When a production server reopens a dev store, it redacts stored errors without a code.
 
 ## Public imports
 
