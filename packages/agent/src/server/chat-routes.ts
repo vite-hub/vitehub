@@ -166,8 +166,8 @@ export async function saveInterruptedChatSteps(
         const existing = Object.hasOwn(current, record.runId) ? current[record.runId] : undefined
         if (!existing || existing.recoveryToken || existing.startedAt !== record.startedAt) return
         mutations.push({ type: "set", key: interruptedChatStepsKey(titleKeyPrefix, record.runId), value: steps })
-        existing.hasSteps = true
-        delete existing.steps
+        const { steps: _steps, ...saved } = existing
+        current[record.runId] = { ...saved, hasSteps: true }
       })
       return
     }
@@ -230,6 +230,9 @@ export async function resumeInterruptedChatInvocations(
         record.hasSteps = existing.hasSteps
         current[record.runId] = { ...existing, recoveryToken, startedAt: new Date().toISOString() }
         claimed = true
+      }).catch((error) => {
+        claimed = false
+        reportAgentRecoveryFailure("[vitehub] Interrupted chat invocation could not be claimed.", error)
       })
       if (!claimed) return
       const accepted = await resumeInterruptedChatInvocation({

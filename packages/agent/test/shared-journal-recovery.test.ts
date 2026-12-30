@@ -703,6 +703,23 @@ describe("step log of an inline Chat turn", () => {
     }
   })
 
+  it("reports an interrupted chat that lost its saved steps and resumes the others", async () => {
+    const reported = vi.spyOn(console, "error").mockImplementation(() => {})
+    const files = await sharedFiles()
+    const prompts: string[] = []
+    const process = await startProcess(files, prompts)
+    await writeInterruptedTurn(files, "lost-steps", 3001, 456, { status: "failed" })
+    await writeInterruptedTurn(files, "healthy", 3002, 457, { status: "failed" })
+    const records = (await process.state.get<Record<string, object>>(indexKey))!
+    await process.state.set(indexKey, { ...records, "lost-steps": { ...records["lost-steps"], hasSteps: true } })
+
+    process.boot()
+    await vi.waitFor(async () => expect(Object.keys((await process.state.get<Record<string, unknown>>(indexKey)) ?? {})).toEqual(["lost-steps"]), { timeout: 5_000 })
+
+    expect(prompts).toHaveLength(1)
+    expect(reported).toHaveBeenCalledWith("[vitehub] Interrupted chat invocation could not be claimed.", expect.objectContaining({ message: expect.stringContaining("requires its step log") }))
+  })
+
   it("fails before calling the model again when a non-replayable result exceeded the step limit", async () => {
     const { id, order, restarted, turns } = await interruptOrderTurn(true, { oversized: true })
     await expect(drainInlineChatInvocations({ timeoutMs: 0 })).resolves.toMatchObject({ interrupted: 1, unsettled: 0 })
