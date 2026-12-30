@@ -74,4 +74,12 @@ describe("docs design", () => {
     expect(token(":root", "--vh-grain")).toContain("opacity='0.035'")
     expect(design).toMatch(/body,\s*\.vh-grain-surface\s*\{[^}]*background-image:\s*var\(--vh-grain\)/)
   })
+
+  it("wraps long code in a table cell and keeps a short identifier on one line", () => {
+    const cell = ".docs-content td > code:only-child"
+    expect(token(cell, "white-space")).toBe("")
+    expect(token(cell, "display")).toBe("inline-block")
+    expect(token(cell, "width")).toBe("max-content")
+    expect(token(cell, "max-width")).toBe("24rem")
+  })
 })

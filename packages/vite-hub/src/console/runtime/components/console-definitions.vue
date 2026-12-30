@@ -19,6 +19,7 @@ import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsolePropertyList from "./console-property-list.vue";
 import ConsoleRateLimit from "./console-rate-limit.vue";
+import ConsoleRateLimitRefusals from "./console-rate-limit-refusals.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleSetupHint from "./console-setup-hint.vue";
@@ -322,6 +323,7 @@ onBeforeUnmount(() => request?.abort());
               variant="naked"
               size="xs"
               icon="i-lucide-search"
+              data-export-omit
               :title="`No match for “${search.trim()}”`"
               :actions="[{ label: 'Clear filter', variant: 'ghost', onClick: clearSearch }]"
              />
@@ -541,10 +543,11 @@ onBeforeUnmount(() => request?.abort());
             </dl>
             <div v-if="selectedRun" class="grid gap-1" role="status">
               <Status :label="runStatus(selectedRun).label" :tone="runStatus(selectedRun).tone" :pulse="runStatus(selectedRun).pending" />
-              <p v-if="consoleScheduleRunDescription(selectedRun)" class="ps-3.5 text-xs text-muted tabular-nums">{{ consoleScheduleRunDescription(selectedRun) }}</p>
+              <p v-if="consoleScheduleRunDescription(selectedRun)" class="ps-[calc(0.375rem+0.5rem)] text-xs text-muted tabular-nums">{{ consoleScheduleRunDescription(selectedRun) }}</p>
             </div>
           </header>
           <ConsolePropertyList v-if="selectedDefinition.fields.length" title="Configuration" :items="selectedDefinition.fields" />
+          <ConsoleRateLimitRefusals v-if="rateLimitBase && registeredOperations.includes('analytics.query')" :name="selectedDefinition.name" />
           <ConsoleRateLimit v-if="rateLimitBase" :base="rateLimitBase" :name="selectedDefinition.name" :read-only="sectionReadOnly" />
           <ConsoleWorkflowActions v-if="workflowBase && selectedDefinition" :base="workflowBase" :operations="registeredOperations" :workflow="selectedDefinition.name" />
           <p class="flex gap-2 text-xs leading-relaxed text-pretty text-muted">
@@ -567,7 +570,7 @@ onBeforeUnmount(() => request?.abort());
           <div v-if="canRunSelected || selectedRun" class="flex flex-wrap items-start justify-between gap-3">
             <div v-if="selectedRun" class="grid gap-1" role="status">
               <Status :label="runStatus(selectedRun).label" :tone="runStatus(selectedRun).tone" :pulse="runStatus(selectedRun).pending" />
-              <p v-if="consoleScheduleRunDescription(selectedRun)" class="ps-3.5 text-xs text-muted tabular-nums">{{ consoleScheduleRunDescription(selectedRun) }}</p>
+              <p v-if="consoleScheduleRunDescription(selectedRun)" class="ps-[calc(0.375rem+0.5rem)] text-xs text-muted tabular-nums">{{ consoleScheduleRunDescription(selectedRun) }}</p>
             </div>
             <Button
               v-if="canRunSelected"

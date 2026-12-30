@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process"
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { cp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
-import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { promisify } from "node:util"
@@ -10,9 +9,10 @@ import { resolveConfig } from "vite"
 import { expect, it, vi } from "vitest"
 import { createNetlifyScheduleFunctionOutputs } from "../../schedule/src/internal/provider-output.ts"
 import { hubAgent } from "../src/vite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 it("polls from an isolated generated Netlify Schedule without loading a server plugin or webhook first", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-gmail-poll-schedule-"))
+  const root = await tempDir("vitehub-gmail-poll-schedule-")
   const packageRoot = resolve(import.meta.dirname, "..")
   const output = join(packageRoot, "dist", `gmail-poll-schedule-${Date.now()}.mjs`)
   try {
@@ -71,12 +71,11 @@ it("polls from an isolated generated Netlify Schedule without loading a server p
   }
   finally {
     await rm(output, { force: true })
-    await rm(root, { recursive: true, force: true })
   }
 }, 30_000)
 
 it("installs the Deno polling host before importing cron registrations", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-gmail-poll-deno-"))
+  const root = await tempDir("vitehub-gmail-poll-deno-")
   const packageRoot = resolve(import.meta.dirname, "..")
   const output = join(packageRoot, "dist", `gmail-poll-deno-${Date.now()}.mjs`)
   try {
@@ -121,12 +120,11 @@ it("installs the Deno polling host before importing cron registrations", async (
   }
   finally {
     await rm(output, { force: true })
-    await rm(root, { recursive: true, force: true })
   }
 }, 30_000)
 
 it("registers a named Channel from retained Netlify Agent sources", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-gmail-poll-netlify-output-"))
+  const root = await tempDir("vitehub-gmail-poll-netlify-output-")
   try {
     vi.stubEnv("VITEHUB_HOST", "netlify")
     await cp(resolve(import.meta.dirname, "../node_modules"), join(root, "node_modules"), { recursive: true })
@@ -171,12 +169,11 @@ it("registers a named Channel from retained Netlify Agent sources", async () => 
   }
   finally {
     vi.unstubAllEnvs()
-    await rm(root, { recursive: true, force: true })
   }
 }, 30_000)
 
 it("installs configured workspace dependency loaders in the retained polling host", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-gmail-poll-loaders-"))
+  const root = await tempDir("vitehub-gmail-poll-loaders-")
   try {
     vi.stubEnv("VITEHUB_HOST", "netlify")
     await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
@@ -211,6 +208,5 @@ it("installs configured workspace dependency loaders in the retained polling hos
   }
   finally {
     vi.unstubAllEnvs()
-    await rm(root, { recursive: true, force: true })
   }
 }, 30_000)

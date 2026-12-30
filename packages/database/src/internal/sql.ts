@@ -4,6 +4,7 @@ import { createRequire } from "node:module"
 import { isRuntimeArrayBuffer } from "@vite-hub/runtime/internal/runtime-type"
 import { join } from "pathe"
 
+import { sqliteIdentifier } from "./contributed-migration-history.ts"
 import { createD1Query } from "./d1-migrations.ts"
 import { cloudflareApi, describeExportTarget, missingD1Credentials, resolveD1DatabaseId, resolveExportTarget } from "./export.ts"
 import { connectPostgres } from "./migration-plan.ts"
@@ -81,7 +82,31 @@ export async function openSqlConnection(database: ResolvedDrizzleDatabaseConfig,
 }
 
 function toObjectRows(columns: readonly string[], rows: ArrayLike<unknown>[]): Array<Record<string, unknown>> {
-  return rows.map(row => Object.fromEntries(columns.map((column, index) => [column, row[index]])))
+  const colCount = columns.length
+  let hasProto = false
+  for (let i = 0; i < colCount; i++) {
+    if (columns[i] === "__proto__") {
+      hasProto = true
+      break
+    }
+  }
+  const result: Array<Record<string, unknown>> = []
+  for (let r = 0; r < rows.length; r++) {
+    const values = rows[r]!
+    const row: Record<string, unknown> = {}
+    if (hasProto) {
+      for (let i = 0; i < colCount; i++) {
+        const name = columns[i]!
+        if (name === "__proto__") Object.defineProperty(row, "__proto__", { configurable: true, enumerable: true, value: values[i], writable: true })
+        else row[name] = values[i]
+      }
+    }
+    else {
+      for (let i = 0; i < colCount; i++) row[columns[i]!] = values[i]
+    }
+    result.push(row)
+  }
+  return result
 }
 
 async function openLibsql(config: { authToken?: string, url: string }, target: string): Promise<SqlConnection> {
@@ -205,19 +230,24 @@ async function planSqliteDrop(connection: SqlConnection) {
   const drop = objects!.rows
     .map(row => ({ name: String(row.name), type: String(row.type) }))
     .filter(object => !/^(?:sqlite_|_cf_)/i.test(object.name) && !shadow.has(object.name))
-  const tables = drop.filter(object => object.type === "table")
-  const references = await Promise.all(tables.map(async table => {
+  const tables = drop.filter(object => object.type === "table").map(table => ({ ...table, children: 0 }))
+  const byName = new Map(tables.map(table => [sqliteIdentifier(table.name), table]))
+  const remaining = await Promise.all(tables.map(async table => {
     const [result] = await connection.run(`PRAGMA foreign_key_list(${quoteIdentifier(table.name)})`)
-    return { table, parents: new Set(result!.rows.map(row => String(row.table))) }
+    const parents = new Set<typeof table>()
+    for (const row of result!.rows) {
+      const parent = byName.get(sqliteIdentifier(String(row.table)))
+      if (parent && parent !== table) parents.add(parent)
+    }
+    for (const parent of parents) parent.children++
+    return { table, parents }
   }))
   const ordered = drop.filter(object => object.type === "view")
-  const remaining = new Set(tables.map(table => table.name))
-  while (remaining.size) {
-    const next = references.find(entry => remaining.has(entry.table.name)
-      && !references.some(child => remaining.has(child.table.name) && child.table.name !== entry.table.name && child.parents.has(entry.table.name)))
-      ?? references.find(entry => remaining.has(entry.table.name))!
+  while (remaining.length) {
+    const index = remaining.findIndex(entry => entry.table.children === 0)
+    const next = remaining.splice(index < 0 ? 0 : index, 1)[0]!
     ordered.push(next.table)
-    remaining.delete(next.table.name)
+    for (const parent of next.parents) parent.children--
   }
   return {
     objects: ordered.map(object => `${object.type} ${object.name}`),

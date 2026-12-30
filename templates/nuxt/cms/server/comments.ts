@@ -16,12 +16,12 @@ export const comments = defineComments({
     if (subject.kind !== "page" || anchor.kind !== "element" || !anchor.field) return
     const title = /^title:\s*(.+)$/i.exec(message.body.trim())?.[1]?.trim()
     if (!title) return
-    const post = await publication.resolve(subject.id)
-    if (post?.collection !== "posts" || anchor.field !== formatContentField({ collection: "posts", id: post.id, field: "title" })) return
+    const page = await publication.resolve(subject.id)
+    if (page?.collection !== "pages" || anchor.field !== formatContentField({ collection: "pages", id: page.id, field: "title" })) return
 
     let body = "Draft saved. Review it in Console before publishing."
     try {
-      await draftHeadline(post.id, title)
+      await draftHeadline(page.id, title)
     }
     catch {
       body = "I could not save the draft. Check the latest title in Console and try again."

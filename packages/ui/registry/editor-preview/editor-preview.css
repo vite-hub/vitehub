@@ -42,9 +42,12 @@
   }
 
   [data-slot="editor-preview-editor"] [data-source-hovered] {
-    background: var(--vh-bg-elevated);
+    --vh-source-hover-bg: color-mix(in oklab, var(--vh-border) 40%, var(--vh-bg));
+    background: var(--vh-source-hover-bg);
     border-radius: calc(var(--vh-radius) * 0.5);
-    box-shadow: 0 0 0 0.25rem var(--vh-bg-elevated);
+    box-shadow: 0 0 0 0.25rem var(--vh-source-hover-bg);
+    outline: 1px solid var(--vh-border);
+    outline-offset: 0.25rem;
   }
   [data-slot="editor-preview-preview"] [data-source-hovered] { outline: 1px dashed var(--vh-source-link); outline-offset: 3px; }
   [data-slot="editor-preview-preview"] :is([data-source-active], [data-source-revealed]) { outline: 2px solid var(--vh-source-link); outline-offset: 3px; }

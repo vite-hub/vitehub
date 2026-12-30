@@ -2,7 +2,7 @@ import { copyFile, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 
 import { createDeployRun, hostCli } from "../src/setup/deploy/host.ts"
 import { createProject } from "./setup-helpers.ts"
@@ -136,18 +136,16 @@ it.skipIf(process.platform === "win32")("aborts an execution tree even when a de
     require("node:child_process").spawn(process.execPath, ["-e", 'process.on("SIGTERM", () => {}); console.log(process.pid); setInterval(() => {}, 1000);'], { stdio: ["ignore", "inherit", "inherit"] });
     setInterval(() => {}, 1000);
   `], { cwd: root, env: {}, show: true, signal: controller.signal })
-  try {
-    await expect(result).rejects.toMatchObject({ name: "AbortError" })
-    expect(pid).toBeGreaterThan(0)
-    if (process.platform === "linux") {
-      const stat = await readFile(`/proc/${pid}/stat`, "utf8").catch(() => "")
-      expect(stat === "" || stat.includes(") Z ")).toBe(true)
-    }
-    else {
-      expect(() => process.kill(pid, 0)).toThrow()
-    }
-  }
-  finally {
+  onTestFinished(() => {
     if (pid) { try { process.kill(pid, "SIGKILL") } catch {} }
+  })
+  await expect(result).rejects.toMatchObject({ name: "AbortError" })
+  expect(pid).toBeGreaterThan(0)
+  if (process.platform === "linux") {
+    const stat = await readFile(`/proc/${pid}/stat`, "utf8").catch(() => "")
+    expect(stat === "" || stat.includes(") Z ")).toBe(true)
+  }
+  else {
+    expect(() => process.kill(pid, 0)).toThrow()
   }
 }, 5000)

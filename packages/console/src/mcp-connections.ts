@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm"
+import { and, eq, inArray, max } from "drizzle-orm"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
 import type { ConsoleDatabase } from "./projects.ts"
@@ -15,7 +15,13 @@ export interface ConsoleMcpConnection {
   lastUsedAt: number | null
 }
 
-const time = (value: Date | null) => value ? value.getTime() : null
+function time(value: Date | number | string | null): number | null {
+  if (value === null) return null
+  if (value instanceof Date) return value.getTime()
+  const numeric = typeof value === "number" ? value : Number(value)
+  return Number.isFinite(numeric) ? numeric : null
+}
+
 const latest = (current: number | null, next: number | null) => next !== null && (current === null || next > current) ? next : current
 
 /**
@@ -23,11 +29,11 @@ const latest = (current: number | null, next: number | null) => next !== null &&
  * first. The OAuth provider of the Console serves only `/mcp/account`, so every client here uses the account MCP.
  */
 export async function listConsoleMcpConnections(db: ConsoleDatabase, userId: string): Promise<ConsoleMcpConnection[]> {
-  const consents = await db.select({ at: oauthConsent.createdAt, clientId: oauthConsent.clientId }).from(oauthConsent).where(eq(oauthConsent.userId, userId))
-  const tokens = [
-    ...await db.select({ at: oauthAccessToken.createdAt, clientId: oauthAccessToken.clientId }).from(oauthAccessToken).where(eq(oauthAccessToken.userId, userId)),
-    ...await db.select({ at: oauthRefreshToken.createdAt, clientId: oauthRefreshToken.clientId }).from(oauthRefreshToken).where(eq(oauthRefreshToken.userId, userId)),
-  ]
+  const [consents, accessTokens, refreshTokens] = await Promise.all([
+    db.select({ at: max(oauthConsent.createdAt), clientId: oauthConsent.clientId }).from(oauthConsent).where(eq(oauthConsent.userId, userId)).groupBy(oauthConsent.clientId),
+    db.select({ at: max(oauthAccessToken.createdAt), clientId: oauthAccessToken.clientId }).from(oauthAccessToken).where(eq(oauthAccessToken.userId, userId)).groupBy(oauthAccessToken.clientId),
+    db.select({ at: max(oauthRefreshToken.createdAt), clientId: oauthRefreshToken.clientId }).from(oauthRefreshToken).where(eq(oauthRefreshToken.userId, userId)).groupBy(oauthRefreshToken.clientId),
+  ])
   const found = new Map<string, ConsoleMcpConnection>()
   const entry = (clientId: string) => {
     const known = found.get(clientId)
@@ -40,7 +46,7 @@ export async function listConsoleMcpConnections(db: ConsoleDatabase, userId: str
     const connection = entry(consent.clientId)
     connection.connectedAt = latest(connection.connectedAt, time(consent.at))
   }
-  for (const token of tokens) {
+  for (const token of [...accessTokens, ...refreshTokens]) {
     const connection = entry(token.clientId)
     connection.lastUsedAt = latest(connection.lastUsedAt, time(token.at))
   }
@@ -53,6 +59,13 @@ export async function listConsoleMcpConnections(db: ConsoleDatabase, userId: str
     .sort((a, b) => (b.lastUsedAt ?? b.connectedAt ?? 0) - (a.lastUsedAt ?? a.connectedAt ?? 0))
 }
 
+async function batchRows(db: ConsoleDatabase, queries: readonly unknown[]): Promise<unknown[][] | undefined> {
+  const batch: unknown = Reflect.get(db, "batch")
+  if (typeof batch !== "function") return undefined
+  const raw: unknown = await Reflect.apply(batch, db, [queries])
+  return Array.isArray(raw) ? raw.map(item => Array.isArray(item) ? item : []) : undefined
+}
+
 /**
  * Disconnect an MCP client from a person: delete their consent and tokens for it. The Auth refuses the access tokens
  * that the person already holds, because the consent is gone, and a later reconnect does not bring them back. When no
@@ -60,13 +73,15 @@ export async function listConsoleMcpConnections(db: ConsoleDatabase, userId: str
  * person had no such connection.
  */
 export async function revokeConsoleMcpConnection(db: ConsoleDatabase, userId: string, clientId: string): Promise<boolean> {
-  const removed = [
-    ...await db.delete(oauthAccessToken).where(and(eq(oauthAccessToken.clientId, clientId), eq(oauthAccessToken.userId, userId))).returning({ id: oauthAccessToken.id }),
-    ...await db.delete(oauthRefreshToken).where(and(eq(oauthRefreshToken.clientId, clientId), eq(oauthRefreshToken.userId, userId))).returning({ id: oauthRefreshToken.id }),
-    ...await db.delete(oauthConsent).where(and(eq(oauthConsent.clientId, clientId), eq(oauthConsent.userId, userId))).returning({ id: oauthConsent.id }),
-  ]
-  if (!removed.length) return false
-  const inUse = (await Promise.all([oauthAccessToken, oauthRefreshToken, oauthConsent].map(table => db.select({ id: table.id }).from(table).where(eq(table.clientId, clientId)).limit(1)))).flat()
-  if (!inUse.length) await db.delete(oauthClient).where(eq(oauthClient.clientId, clientId))
+  const deleteQueries = [
+    db.delete(oauthAccessToken).where(and(eq(oauthAccessToken.clientId, clientId), eq(oauthAccessToken.userId, userId))).returning({ id: oauthAccessToken.id }),
+    db.delete(oauthRefreshToken).where(and(eq(oauthRefreshToken.clientId, clientId), eq(oauthRefreshToken.userId, userId))).returning({ id: oauthRefreshToken.id }),
+    db.delete(oauthConsent).where(and(eq(oauthConsent.clientId, clientId), eq(oauthConsent.userId, userId))).returning({ id: oauthConsent.id }),
+  ] as const
+  const deleted = await batchRows(db, deleteQueries) ?? await Promise.all(deleteQueries)
+  if (!deleted.some(rows => rows.length > 0)) return false
+  const checkQueries = [oauthAccessToken, oauthRefreshToken, oauthConsent].map(table => db.select({ id: table.id }).from(table).where(eq(table.clientId, clientId)).limit(1))
+  const inUse = await batchRows(db, checkQueries) ?? await Promise.all(checkQueries)
+  if (!inUse.some(rows => rows.length > 0)) await db.delete(oauthClient).where(eq(oauthClient.clientId, clientId))
   return true
 }

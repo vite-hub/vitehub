@@ -1,15 +1,15 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, resolve } from "node:path"
+import { symlink, writeFile } from "node:fs/promises"
+import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 
 import { docsPageOf } from "../src/page.ts"
 import { checkWorkspacePage, checkWorkspacePageIds, learnLessonSource, pageExamples, renderExamples, webContainerRoutes, workspacePageModule, workspacePages, workspacePageSlug, workspaceTabComponent } from "../src/runnable/workspaces.ts"
 import { docsPageSchema } from "../src/schema.ts"
 import { docsLearnGuideNodes, docsLearnStepNodes } from "../runtime/app/utils/docs-learn.ts"
 import { docsPlaygroundExampleQuery } from "../runtime/app/utils/docs-playground.ts"
+import { tempDir, writeFileAt } from "./support/temp.ts"
 
 import type { Node as ComarkNode } from "comark"
 import type { DocsPageFrontmatter } from "../src/schema.ts"
@@ -148,12 +148,8 @@ describe("playground example query", () => {
 
 describe("checkWorkspacePage", () => {
   let dir: string
-  beforeEach(async () => { dir = await mkdtemp(resolve(tmpdir(), "workspace-pages-")) })
-  afterEach(async () => { await rm(dir, { recursive: true, force: true }) })
-  const write = async (path: string, contents: string | Uint8Array = "") => {
-    await mkdir(dirname(resolve(dir, path)), { recursive: true })
-    await writeFile(resolve(dir, path), contents)
-  }
+  beforeEach(async () => { dir = await tempDir("workspace-pages-") })
+  const write = (path: string, contents: string | Uint8Array = "") => writeFileAt(dir, path, contents)
   const check = (page: WorkspacePage) => checkWorkspacePage(page, { rootDir: dir, srcDir: resolve(dir, "app"), fixturesDir: resolve(dir, "fixtures") })
   const code = (run: () => void) => {
     try {
@@ -213,17 +209,14 @@ describe("checkWorkspacePage", () => {
 })
 
 describe("render examples with binary files", () => {
-  let dir: string
-  beforeEach(async () => { dir = await mkdtemp(resolve(tmpdir(), "workspace-assets-")) })
-  afterEach(async () => { await rm(dir, { recursive: true, force: true }) })
-
   it("splits binary files into assets, and the page module gives back the same bytes", async () => {
     const pixel = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0xFF, 0x00, 0x80, 0xFE])
-    await mkdir(resolve(dir, "examples/hello/data"), { recursive: true })
-    await writeFile(resolve(dir, "examples/hello/index.html"), "<h1>Hi</h1>\n")
-    await writeFile(resolve(dir, "examples/hello/data/pixel.bin"), pixel)
-    await writeFile(resolve(dir, "examples/hello/data/module.wasm"), wasm)
-    await writeFile(resolve(dir, "examples/hello/data/weights.safetensors"), new Uint8Array(16))
+    const dir = await tempDir("workspace-assets-", {
+      "examples/hello/index.html": "<h1>Hi</h1>\n",
+      "examples/hello/data/pixel.bin": pixel,
+      "examples/hello/data/module.wasm": wasm,
+      "examples/hello/data/weights.safetensors": new Uint8Array(16),
+    })
     const page: WorkspacePage = { path: "/docs/try", layout: "playground", workspace: { examples: [{ ...hello, readonly: ["index.html"] }], render: "app/render.ts" } }
     const examples = await renderExamples(page, dir)
     expect(examples[0]).toMatchObject({ id: "hello", readonly: ["index.html"], files: { "index.html": "<h1>Hi</h1>\n" } })

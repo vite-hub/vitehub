@@ -24,11 +24,17 @@ export function vitestInlinePlugin(): Plugin {
       const testConfig: VitestConfig = { test: { server: { deps: { inline: [viteHubPackagePath] } } } }
       return testConfig
     },
-    resolveId(id) {
-      if (process.env.VITEST && id === "cloudflare:workers") return cloudflareWorkersTestId
+    resolveId: {
+      filter: { id: /^cloudflare:workers$/ },
+      handler(id) {
+        if (process.env.VITEST && id === "cloudflare:workers") return cloudflareWorkersTestId
+      },
     },
-    load(id) {
-      if (id === cloudflareWorkersTestId) return cloudflareWorkersDevShimSource
+    load: {
+      filter: { id: /^\0vitehub-test:cloudflare-workers$/ },
+      handler(id) {
+        if (id === cloudflareWorkersTestId) return cloudflareWorkersDevShimSource
+      },
     },
   }
 }

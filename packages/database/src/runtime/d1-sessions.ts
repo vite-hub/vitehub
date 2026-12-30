@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
-import { splitSqlStatements } from "../internal/migration-sql.ts"
+import { splitSqlStatements } from "../internal/sql-split.ts"
 
 import type { ViteHubContext, ViteHubStandardProps } from "@vite-hub/runtime"
 
@@ -48,8 +48,19 @@ function readCookie(headers: Headers, name: string) {
 const writes = (standard: ViteHubStandardProps) => !SAFE_METHODS.has(standard.req.method.toUpperCase())
 const isSelect = (query: string) => /^\s*select\b/i.test(query)
 
-function mayWrite(query: string) {
-  return query.includes(";") ? splitSqlStatements(query).some(statement => !isSelect(statement)) : !isSelect(query)
+function hasOnlyTrailingWhitespace(text: string, from: number): boolean {
+  for (let index = from; index < text.length; index++) {
+    const code = text.charCodeAt(index)
+    if (code !== 32 && code !== 9 && code !== 10 && code !== 13) return false
+  }
+  return true
+}
+
+export function mayWrite(query: string): boolean {
+  const semicolon = query.indexOf(";")
+  if (semicolon === -1) return !isSelect(query)
+  if (isSelect(query) && hasOnlyTrailingWhitespace(query, semicolon + 1)) return false
+  return splitSqlStatements(query).some(statement => !isSelect(statement))
 }
 
 /**
@@ -60,7 +71,7 @@ function mayWrite(query: string) {
 export async function runWithDatabaseRequest<T>(event: ViteHubContext, next: () => T): Promise<Awaited<T>> {
   const standard = getStandardContext(event)
   const request: DatabaseRequest = { standard, sessions: new Map(), bindingsThatMayHaveWritten: new Set() }
-  const result = await requestStorage.run(request, next)
+  const result = await requestStorage.run(request, async () => await next())
   if (request.sessions.size) {
     const secure = standard.req.url.startsWith("https:")
     for (const [binding, session] of request.sessions) {
@@ -93,26 +104,28 @@ function trackStatement<TStatement extends object>(statement: TStatement, markWr
 }
 
 function trackSessionWrites<TSession extends D1SessionLike>(session: TSession, markWrite: () => void): TSession {
-  return new Proxy(session, {
-    get(target, property) {
-      const value: unknown = Reflect.get(target, property, target)
-      if (typeof value !== "function") return value
-      if (property === "batch") {
-        return async (...args: unknown[]) => {
-          const results: D1BatchResult[] = await Reflect.apply(value, target, args)
-          if (results.some(({ meta }) => meta?.changed_db || (meta?.rows_written ?? 0) > 0)) markWrite()
-          return results
-        }
-      }
-      if (property === "prepare") {
-        return (query: string) => {
-          const statement: object = Reflect.apply(value, target, [query])
-          return mayWrite(query) ? trackStatement(statement, markWrite) : statement
-        }
-      }
-      return value.bind(target)
-    },
-  })
+  const wrapper: object = Object.create(session)
+  const rawBatch: unknown = Reflect.get(session, "batch", session)
+  if (typeof rawBatch === "function") {
+    Reflect.set(wrapper, "batch", async (...args: unknown[]) => {
+      const results: D1BatchResult[] = await Reflect.apply(rawBatch, session, args)
+      if (results.some(({ meta }) => meta?.changed_db || (meta?.rows_written ?? 0) > 0)) markWrite()
+      return results
+    })
+  }
+  const rawPrepare: unknown = Reflect.get(session, "prepare", session)
+  if (typeof rawPrepare === "function") {
+    Reflect.set(wrapper, "prepare", (query: string) => {
+      const statement: object = Reflect.apply(rawPrepare, session, [query])
+      return mayWrite(query) ? trackStatement(statement, markWrite) : statement
+    })
+  }
+  const rawGetBookmark: unknown = Reflect.get(session, "getBookmark", session)
+  if (typeof rawGetBookmark === "function") {
+    Reflect.set(wrapper, "getBookmark", () => Reflect.apply(rawGetBookmark, session, []))
+  }
+  // SAFETY: `wrapper` inherits from `session` and overrides only `batch`, `prepare`, and `getBookmark`.
+  return wrapper as TSession
 }
 
 /**

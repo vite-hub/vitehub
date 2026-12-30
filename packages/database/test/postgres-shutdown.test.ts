@@ -1,6 +1,5 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { fileURLToPath } from "node:url"
 
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { integer, pgTable } from "drizzle-orm/pg-core"
@@ -9,21 +8,20 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createRuntimeEnvConfigValue } from "../src/config-value.ts"
 import { defineDatabase } from "../src/definition.ts"
-import { hubDatabase } from "../src/nuxt.ts"
 import { closePostgresClients, createDriverPostgresDatabase } from "../src/runtime/postgres-database.ts"
 import { hubDatabase as hubDatabaseVite } from "../src/vite.ts"
+import { setupNuxtDatabase } from "./support/nuxt.ts"
+import { packageRoot, tempDir, writeProjectFile } from "./support/temp.ts"
+import { stubWorkerRuntime } from "./support/worker.ts"
 
 import type { AnyRelations } from "drizzle-orm"
 import type { PostgresDriverConnect, PostgresDrizzle } from "../src/runtime/postgres-database.ts"
 
-const packageRoot = fileURLToPath(new URL("..", import.meta.url))
 const notes = pgTable("notes", { id: integer("id").primaryKey() })
-const cleanups: Array<() => Promise<unknown>> = []
 
 afterEach(async () => {
   await closePostgresClients()
   vi.unstubAllEnvs()
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
 function fakeDriver() {
@@ -60,7 +58,29 @@ describe("closePostgresClients", () => {
     expect(driver.ended.sort()).toEqual(["postgres://analytics/app", "postgres://primary/app", "postgres://replica-1/app", "postgres://replica-2/app"])
   })
 
+  it("shares the Node pool across development requests with Cloudflare bindings (#8464)", async () => {
+    const driver = fakeDriver()
+    const db = createDriverPostgresDatabase(driver.connect, defineDatabase({
+      connection: { url: "postgres://primary/app" },
+      dialect: "postgresql",
+      schema: { notes },
+    }), { binding: "HYPERDRIVE" })
+    const request = () => runWithActiveCloudflareEnv({}, () => Reflect.get(db, "$client"))
+
+    const bound = () => runWithActiveCloudflareEnv({ HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }, () => Reflect.get(db, "$client"))
+    const primary = request()
+    const override = bound()
+    expect(override).not.toBe(primary)
+    expect(request()).toBe(primary)
+    expect(bound()).toBe(override)
+    expect(driver.opened).toEqual(["postgres://primary/app", "postgres://hyperdrive/app"])
+    expect(driver.ended).toEqual([])
+    await closePostgresClients()
+    expect(driver.ended).toEqual(driver.opened)
+  })
+
   it("opens no client for a Database that was never used, nor for a Cloudflare request", async () => {
+    stubWorkerRuntime()
     const driver = fakeDriver()
     const db = createDriverPostgresDatabase(driver.connect, defineDatabase({
       connection: { url: "postgres://primary/app" },
@@ -106,11 +126,9 @@ describe("closePostgresClients", () => {
 })
 
 async function createPostgresProject() {
-  const root = await mkdtemp(join(packageRoot, ".vitest-postgres-shutdown-"))
-  cleanups.push(() => rm(root, { force: true, recursive: true }))
+  const root = await tempDir(".vitest-postgres-shutdown-", packageRoot)
   await writeFile(join(root, "package.json"), '{"private":true,"type":"module"}')
-  await mkdir(join(root, "server/databases"), { recursive: true })
-  await writeFile(join(root, "server/databases/default.ts"), [
+  await writeProjectFile(join(root, "server/databases/default.ts"), [
     'import { defineDatabase } from "@vite-hub/database"',
     'import { integer, pgTable } from "drizzle-orm/pg-core"',
     "export default defineDatabase({",
@@ -118,7 +136,7 @@ async function createPostgresProject() {
     '  dialect: "postgresql",',
     '  schema: { notes: pgTable("notes", { id: integer("id").primaryKey() }) },',
     "})",
-  ].join("\n"))
+  ])
   return root
 }
 
@@ -144,15 +162,8 @@ describe("the Postgres shutdown plugin", () => {
   it("is in Nuxt builds on the Node host, not in Nuxt builds for serverless hosts", async () => {
     const root = await createPostgresProject()
     const build = async (preset: string) => {
-      const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
-      await hubDatabase({ migrateOnStart: false })(undefined, {
-        hook: (event: string, callback: (config: Record<string, unknown>) => Promise<void> | void) => {
-          if (event === "nitro:config") hooks.push(callback)
-        },
-        options: { buildDir: join(root, ".nuxt"), dev: false, nitro: {}, rootDir: root },
-      })
-      const config: Record<string, unknown> & { alias: Record<string, string>, plugins?: string[] } = { alias: {} }
-      for (const hook of hooks) await hook(config)
+      const nuxt = await setupNuxtDatabase({ buildDir: join(root, ".nuxt"), dev: false, nitro: {}, rootDir: root }, { migrateOnStart: false })
+      const config = await nuxt.runNitroConfig<Record<string, unknown> & { alias: Record<string, string>, plugins?: string[] }>({ alias: {} })
       const nitroOptions = await loadOptions({ compatibilityDate: "2026-10-01", plugins: config.plugins, preset, rootDir: root })
       for (const module of Array.isArray(config.modules) ? config.modules : []) {
         if (typeof module === "function") await module({ hooks: { hook: () => {} }, options: nitroOptions })

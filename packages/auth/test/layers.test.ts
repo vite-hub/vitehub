@@ -1,8 +1,7 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 import { resolveConfig } from "vite"
 
 import { applyAuthClientExtensions, extendAuthClient } from "../src/client-extension.ts"
@@ -12,12 +11,10 @@ import { applyAuthExtensions, extendAuth } from "../src/extension.ts"
 import hubAuthNuxt from "../src/nuxt.ts"
 import { resolveAuthTableSpecs } from "../src/table-specs.ts"
 import { AUTH_VITE_PLUGIN_NAME, type AuthVitePlugin } from "../src/vite.ts"
-
-const tempDirs: string[] = []
+import { tempDirSync } from "./support/temp-dir.ts"
 
 function createLayeredProject(layerNames: string[]) {
-  const rootDir = mkdtempSync(join(tmpdir(), "vitehub-auth-layers-"))
-  tempDirs.push(rootDir)
+  const rootDir = tempDirSync("vitehub-auth-layers-")
   const write = (path: string, source: string[]) => {
     const file = join(rootDir, path)
     mkdirSync(dirname(file), { recursive: true })
@@ -38,10 +35,6 @@ const definition = (options: string[], imports: string[] = []) => [
   ...options,
   "})",
 ]
-
-afterEach(() => {
-  for (const directory of tempDirs.splice(0)) rmSync(directory, { force: true, recursive: true })
-})
 
 describe("Auth Definitions of Nuxt layers", () => {
   it("fails when the app Definition drops the columns of a layer Definition", () => {
@@ -443,6 +436,8 @@ describe("parts of the Auth Definition", () => {
     expect(applyAuthExtensions({ options }, "server/auth.ts", parts).options).toEqual(expected)
     const resolved = applyAuthExtensions({ options: () => options }, "server/auth.ts", parts).options
     expect(typeof resolved === "function" && resolved({ env: {} } as never)).toEqual(expected)
+    expect(applyAuthExtensions({ cacheByInput: true, options: () => options }, "server/auth.ts", parts).cacheByInput).toBe(true)
+    expect(applyAuthExtensions({ options: () => options }, "server/auth.ts", parts).cacheByInput).toBeUndefined()
   })
 
   it("fails at runtime for a plugin id or a field that the build could not compare", () => {
@@ -551,7 +546,7 @@ describe("Auth client options of Nuxt layers", () => {
     write("server/auth.ts", withAdmin)
     const resolved = await resolveConfig({ ...nuxt.options.vite, configFile: false, root: rootDir }, "build")
     const schemaModule = join(rootDir, ".vitehub/auth/schema.ts")
-    expect(resolved.resolve.alias).toContainEqual({ find: "vite-hub/auth/schema", replacement: schemaModule })
+    expect(resolved.resolve.alias).toContainEqual({ find: "vite-hub/auth/schema", replacement: join(rootDir, ".vitehub/auth/public-schema.ts") })
     await expect(plugin.vitehub.databases({ root: rootDir, rootDir, projectRoot: rootDir, serverDirs: [serverDir, layerServerDir] })).resolves.toMatchObject([
       { definition: { module: schemaModule, export: "authSqliteSchema" } },
     ])
@@ -562,7 +557,7 @@ describe("Auth client options of Nuxt layers", () => {
     })
     const types = readFileSync(join(rootDir, ".vitehub/types/auth.d.ts"), "utf8")
     expect(types).toContain("ExtendedAuthDefinition<")
-    expect(types).toContain('schema: typeof import("../auth/schema.js")')
+    expect(types).toContain('schema: typeof import("../auth/public-schema.js")')
     expect(types).toContain("frontend/auth.client.extend.js")
     expect(types).toContain("layers/accounts/ui/auth.client.extend.js")
     const appClient = write("frontend/auth.client.ts", ["export default {}"])

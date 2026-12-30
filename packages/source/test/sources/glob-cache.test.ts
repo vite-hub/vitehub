@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import { glob as tinyglobby } from "tinyglobby"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -14,10 +14,32 @@ vi.mock("tinyglobby", () => ({
 
 const tempDirs: string[] = []
 
-async function createRoot() {
+async function createFixture(
+  files: Record<string, string> = {},
+  options: { include?: string, keyCache?: boolean } = {},
+) {
   const root = await mkdtemp(join(tmpdir(), "vitehub-source-glob-cache-"))
   tempDirs.push(root)
-  return root
+  for (const [path, content] of Object.entries(files)) {
+    const target = join(root, path)
+    await mkdir(dirname(target), { recursive: true })
+    await writeFile(target, content)
+  }
+  const docs = glob({
+    include: options.include ?? "**/*.md",
+    ...(options.keyCache === undefined ? {} : { keyCache: options.keyCache }),
+  })
+  return { ctx: { rootDir: root }, docs, root }
+}
+
+function mockGlobResults(...results: string[][]) {
+  const mocked = vi.mocked(tinyglobby)
+  for (const keys of results) mocked.mockResolvedValueOnce(keys)
+}
+
+async function expectReadableItem(docs: ReturnType<typeof glob>, ctx: { rootDir: string }, key: string) {
+  await expect(docs.getItem(key, ctx)).resolves.toMatchObject({ key })
+  await expect(docs.getMeta?.(key, ctx)).resolves.toMatchObject({ digest: expect.any(String) })
 }
 
 afterEach(async () => {
@@ -27,17 +49,12 @@ afterEach(async () => {
 
 describe("@vite-hub/source glob source cache", () => {
   it("keeps public key mutations separate from cached membership", async () => {
-    const root = await createRoot()
-    await mkdir(join(root, "docs"), { recursive: true })
-    await writeFile(join(root, "docs", "README.md"), "# Docs\n")
-    const docs = glob({ include: "**/*.md" })
-    const ctx = { rootDir: root }
+    const { ctx, docs } = await createFixture({ "docs/README.md": "# Docs\n" })
 
     const keys = await docs.getKeys(ctx)
     keys.splice(0, 1, "missing.md")
     await expect(docs.getKeys(ctx)).resolves.toEqual(["docs/README.md"])
-    await expect(docs.getItem("docs/README.md", ctx)).resolves.toMatchObject({ key: "docs/README.md" })
-    await expect(docs.getMeta?.("docs/README.md", ctx)).resolves.toMatchObject({ digest: expect.any(String) })
+    await expectReadableItem(docs, ctx, "docs/README.md")
     await expect(docs.getItem("missing.md", ctx)).rejects.toThrow('glob could not find "missing.md"')
 
     const reader = useSource(docs, ctx)
@@ -52,31 +69,18 @@ describe("@vite-hub/source glob source cache", () => {
   })
 
   it("reuses a prepared glob listing for item reads and metadata", async () => {
-    const root = await createRoot()
-    await mkdir(join(root, "docs"), { recursive: true })
-    await writeFile(join(root, "docs", "README.md"), "# Docs\n")
-
-    const docs = glob({ include: "**/*.md" })
-    const ctx = { rootDir: root }
+    const { ctx, docs } = await createFixture({ "docs/README.md": "# Docs\n" })
 
     await docs.prepare?.(ctx)
     await expect(docs.getKeys(ctx)).resolves.toEqual(["docs/README.md"])
-    await expect(docs.getItem("docs/README.md", ctx)).resolves.toMatchObject({ key: "docs/README.md" })
-    await expect(docs.getMeta?.("docs/README.md", ctx)).resolves.toMatchObject({ digest: expect.any(String) })
+    await expectReadableItem(docs, ctx, "docs/README.md")
 
     expect(tinyglobby).toHaveBeenCalledTimes(1)
   })
 
   it("can refresh glob keys on each read", async () => {
-    const root = await createRoot()
-    await mkdir(join(root, "docs"), { recursive: true })
-    await writeFile(join(root, "docs", "README.md"), "# Docs\n")
-    vi.mocked(tinyglobby)
-      .mockResolvedValueOnce(["docs/README.md"])
-      .mockResolvedValueOnce(["docs/README.md", "docs/guide.md"])
-
-    const docs = glob({ include: "**/*.md", keyCache: false })
-    const ctx = { rootDir: root }
+    const { ctx, docs } = await createFixture({ "docs/README.md": "# Docs\n" }, { keyCache: false })
+    mockGlobResults(["docs/README.md"], ["docs/README.md", "docs/guide.md"])
 
     await expect(docs.getKeys(ctx)).resolves.toEqual(["docs/README.md"])
     await expect(docs.getKeys(ctx)).resolves.toEqual(["docs/guide.md", "docs/README.md"])
@@ -84,14 +88,11 @@ describe("@vite-hub/source glob source cache", () => {
   })
 
   it("evicts rejected glob listings from the key cache", async () => {
-    const root = await createRoot()
+    const { ctx, docs, root } = await createFixture()
     await mkdir(join(root, "docs"), { recursive: true })
     vi.mocked(tinyglobby)
       .mockRejectedValueOnce(new Error("transient failure"))
       .mockResolvedValueOnce(["docs/README.md"])
-
-    const docs = glob({ include: "**/*.md" })
-    const ctx = { rootDir: root }
 
     await expect(docs.getKeys(ctx)).rejects.toThrow("transient failure")
     await expect(docs.getKeys(ctx)).resolves.toEqual(["docs/README.md"])
@@ -99,12 +100,9 @@ describe("@vite-hub/source glob source cache", () => {
   })
 
   it("shares one in-flight glob listing across concurrent key reads", async () => {
-    const root = await createRoot()
+    const { ctx, docs, root } = await createFixture()
     await mkdir(join(root, "docs"), { recursive: true })
-    vi.mocked(tinyglobby).mockResolvedValueOnce(["docs/README.md"])
-
-    const docs = glob({ include: "**/*.md" })
-    const ctx = { rootDir: root }
+    mockGlobResults(["docs/README.md"])
 
     await expect(Promise.all([docs.getKeys(ctx), docs.getKeys(ctx)])).resolves.toEqual([
       ["docs/README.md"],
@@ -114,7 +112,7 @@ describe("@vite-hub/source glob source cache", () => {
   })
 
   it("keeps concurrent listings separate for different contexts at the same root", async () => {
-    const root = await createRoot()
+    const { docs, root } = await createFixture()
     function pendingListing() {
       let resolve!: (keys: string[]) => void
       const promise = new Promise<string[]>((done) => { resolve = done })
@@ -124,7 +122,6 @@ describe("@vite-hub/source glob source cache", () => {
     vi.mocked(tinyglobby)
       .mockImplementationOnce(() => listings[0]!.promise)
       .mockImplementationOnce(() => listings[1]!.promise)
-    const docs = glob({ include: "**/*.md" })
     const contexts = [{ rootDir: root }, { rootDir: root }]
     const pending = contexts.map(ctx => docs.getKeys(ctx))
 
@@ -138,12 +135,8 @@ describe("@vite-hub/source glob source cache", () => {
   })
 
   it("reprepares only the selected context", async () => {
-    const root = await createRoot()
-    vi.mocked(tinyglobby)
-      .mockResolvedValueOnce(["first.md"])
-      .mockResolvedValueOnce(["second.md"])
-      .mockResolvedValueOnce(["refreshed.md"])
-    const docs = glob({ include: "**/*.md" })
+    const { docs, root } = await createFixture()
+    mockGlobResults(["first.md"], ["second.md"], ["refreshed.md"])
     const first = { rootDir: root }
     const second = { rootDir: root }
 
@@ -157,46 +150,25 @@ describe("@vite-hub/source glob source cache", () => {
   })
 
   it.each([true, false])("drops removed keys after refreshing with keyCache=%s", async (keyCache) => {
-    const root = await createRoot()
-    await writeFile(join(root, "old.md"), "# Old\n")
-    await writeFile(join(root, "new.md"), "# New\n")
-    vi.mocked(tinyglobby)
-      .mockResolvedValueOnce(["old.md"])
-      .mockResolvedValueOnce(["new.md"])
-    if (!keyCache) {
-      vi.mocked(tinyglobby)
-        .mockResolvedValueOnce(["new.md"])
-        .mockResolvedValueOnce(["new.md"])
-    }
-    const docs = glob({ include: "*.md", keyCache })
-    const ctx = { rootDir: root }
+    const { ctx, docs } = await createFixture({ "old.md": "# Old\n", "new.md": "# New\n" }, { include: "*.md", keyCache })
+    mockGlobResults(["old.md"], ["new.md"], ...(keyCache ? [] : [["new.md"], ["new.md"]]))
 
     await docs.prepare?.(ctx)
     await expect(docs.getItem("old.md", ctx)).resolves.toMatchObject({ key: "old.md" })
     if (keyCache) await docs.prepare?.(ctx)
     else await docs.getKeys(ctx)
 
-    await expect(docs.getItem("new.md", ctx)).resolves.toMatchObject({ key: "new.md" })
-    await expect(docs.getMeta?.("new.md", ctx)).resolves.toMatchObject({ digest: expect.any(String) })
+    await expectReadableItem(docs, ctx, "new.md")
     await expect(docs.getItem("old.md", ctx)).rejects.toThrow('glob could not find "old.md"')
     await expect(docs.getMeta?.("old.md", ctx)).rejects.toThrow('glob could not find "old.md"')
   })
 
   it("reuses live glob listings for item reads and refreshes missing keys", async () => {
-    const root = await createRoot()
-    await mkdir(join(root, "docs"), { recursive: true })
-    await writeFile(join(root, "docs", "README.md"), "# Docs\n")
-    await writeFile(join(root, "docs", "guide.md"), "# Guide\n")
-    vi.mocked(tinyglobby)
-      .mockResolvedValueOnce(["docs/README.md"])
-      .mockResolvedValueOnce(["docs/README.md", "docs/guide.md"])
-
-    const docs = glob({ include: "**/*.md", keyCache: false })
-    const ctx = { rootDir: root }
+    const { ctx, docs } = await createFixture({ "docs/README.md": "# Docs\n", "docs/guide.md": "# Guide\n" }, { keyCache: false })
+    mockGlobResults(["docs/README.md"], ["docs/README.md", "docs/guide.md"])
 
     await expect(docs.getKeys(ctx)).resolves.toEqual(["docs/README.md"])
-    await expect(docs.getItem("docs/README.md", ctx)).resolves.toMatchObject({ key: "docs/README.md" })
-    await expect(docs.getMeta?.("docs/README.md", ctx)).resolves.toMatchObject({ digest: expect.any(String) })
+    await expectReadableItem(docs, ctx, "docs/README.md")
     expect(tinyglobby).toHaveBeenCalledTimes(1)
 
     await expect(docs.getItem("docs/guide.md", ctx)).resolves.toMatchObject({ key: "docs/guide.md" })

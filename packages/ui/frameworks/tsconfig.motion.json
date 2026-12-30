@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "noEmit": false,
+    "outDir": "./.generated/motion-types",
+    "rootDir": ".."
+  },
+  "files": ["../src/comments-core.ts", "../src/diffs-core.ts", "../src/editor-core.ts", "../src/file-tree-core.ts", "../src/highlight-core.ts", "../src/markdown-core.ts", "../src/markdown-string-core.ts", "../src/message-parts.ts", "../src/motion.ts", "../src/motion-core.ts", "shims.d.ts"],
+  "include": []
+}

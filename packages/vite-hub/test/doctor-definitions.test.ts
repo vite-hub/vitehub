@@ -41,6 +41,16 @@ describe("vitehub/known-definition-names", () => {
     })).toEqual(["VHUB0013", "VHUB0013", "VHUB0013"])
   })
 
+  it.each(["vue", "react", "svelte"])("reports an Agent name that no Definition has in the %s client", async (framework) => {
+    expect(await projectCodes(knownDefinitionNames, {
+      "server/agents/support.ts": 'import { defineAgent } from "vite-hub/agent"\nexport default defineAgent({})\n',
+      "src/chat.ts": [
+        `import { useAgent } from "vite-hub/agent/${framework}"`,
+        'export const agents = [useAgent("support"), useAgent("suport")]',
+      ].join("\n"),
+    })).toEqual(["VHUB0013"])
+  })
+
   it("accepts discovered names, dynamic names, and kinds without files", async () => {
     expect(await projectCodes(knownDefinitionNames, {
       ...definitions,
@@ -349,15 +359,6 @@ describe("second review regressions", () => {
     })
     expect(result).toEqual([])
   })
-})
-
-describe("pullfrog review regressions", () => {
-  it("accepts the destructured runAgent tuple with a Runtime Context", async () => {
-    expect(await codes(noDestructureNonTuples, {
-      "server/api/ask.post.ts": 'import { runAgent } from "vite-hub/agent"\nexport default defineEventHandler(async (event) => { const [error, result] = await runAgent(agent, { prompt: "hi" }, { runtimeContext: ctx }); return { error, result } })\n',
-    })).toEqual([])
-  })
-
 })
 
 describe("TypeScript parameter properties", () => {

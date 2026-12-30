@@ -3,7 +3,6 @@ import type { PinsSpec } from "../types";
 const spec: PinsSpec = {
   "key": "sync",
   "type": "pins",
-  "label": "Node · SQLite",
   "summary": "The phone is offline. It adds Buy milk and checks Book flights. Both changes wait on the phone, and the page says 2 changes wait for the network. The laptop does not have them yet.",
   "files": [
     {
@@ -109,23 +108,6 @@ const spec: PinsSpec = {
       ]
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker"
-    ],
-    [
-      "Cloudflare"
-    ],
-    [
-      "Vercel"
-    ],
-    [
-      "Netlify"
-    ]
-  ],
-  "off": [
-    "Deno"
-  ]
 };
 
 export default spec;

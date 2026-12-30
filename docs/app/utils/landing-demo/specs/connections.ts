@@ -3,7 +3,6 @@ import type { RuleSpec } from "../types";
 const spec: RuleSpec = {
   "key": "connections",
   "type": "rule",
-  "label": "Node · Database",
   "summary": "The google account connects once from the CLI. A label list read is allowed and returns the labels. A write as server is denied by the access rules.",
   "files": [
     {
@@ -95,29 +94,6 @@ const spec: RuleSpec = {
       "hot": "write"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker",
-      "Database"
-    ],
-    [
-      "Cloudflare",
-      "Database"
-    ],
-    [
-      "Vercel",
-      "Database + libSQL, D1, or Postgres"
-    ],
-    [
-      "Netlify",
-      "Database + libSQL, D1, or Postgres"
-    ],
-    [
-      "Deno",
-      "Database + libSQL, D1, or Postgres"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

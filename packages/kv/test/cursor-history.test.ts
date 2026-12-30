@@ -1,5 +1,10 @@
-import { expect, it, vi } from "vitest"
+import { expect, it, onTestFinished, vi } from "vitest"
 import { createCursorHistory, recordCursor } from "../src/runtime/cursor-history.ts"
+
+async function reloadModule() {
+  vi.resetModules()
+  return import("../src/runtime/cursor-history.ts")
+}
 
 it.each(["vhc:provider-cursor", "vhc:1:not-json", "vhc:1:%7B%7D", "vhc:1:%"])("preserves opaque provider cursor %s", (cursor) => {
   expect(createCursorHistory().take(cursor)).toMatchObject({ providerCursor: cursor, history: new Set([cursor]) })
@@ -18,22 +23,20 @@ it("rejects a continuation owned by another storage namespace", () => {
 it.each([[0, 0], [1, 0], [0, 1]])("transfers retry ownership across history instances with epochs %i and %i", (ownerEpoch, consumerEpoch) => {
   const owner = createCursorHistory()
   const consumer = createCursorHistory()
+  onTestFinished(() => {
+    owner.clear()
+    consumer.clear()
+  })
   for (let index = 0; index < ownerEpoch; index++) owner.clear()
   for (let index = 0; index < consumerEpoch; index++) consumer.clear()
   const cursor = owner.store("provider", new Set(["first", "provider"]))
 
-  try {
-    const continuation = consumer.take(cursor)
-    consumer.restore(cursor, continuation)
-    owner.clear()
+  const continuation = consumer.take(cursor)
+  consumer.restore(cursor, continuation)
+  owner.clear()
 
-    expect(consumer.take(cursor)).toMatchObject({ providerCursor: "provider", history: new Set(["first", "provider"]) })
-    consumer.complete(cursor)
-  }
-  finally {
-    owner.clear()
-    consumer.clear()
-  }
+  expect(consumer.take(cursor)).toMatchObject({ providerCursor: "provider", history: new Set(["first", "provider"]) })
+  consumer.complete(cursor)
 })
 
 it("rejects duplicate consumers while a continuation is in flight", () => {
@@ -117,23 +120,20 @@ it("keeps continuation size bounded for long cursor histories", () => {
 
 it("resumes a continuation in a fresh module instance", async () => {
   const cursor = createCursorHistory("cloudflare-kv").store("provider", new Set(["first", "provider"]))
-  vi.resetModules()
-  const fresh = await import("../src/runtime/cursor-history.ts")
+  const fresh = await reloadModule()
   expect(fresh.createCursorHistory("cloudflare-kv").take(cursor)).toMatchObject({ providerCursor: "provider", history: new Set(["provider"]) })
 })
 
 it("keeps a token with a wrong tag as an opaque provider cursor", async () => {
   const cursor = createCursorHistory().store("provider", new Set(["provider"]))
   const tampered = cursor.replace("provider", "other")
-  vi.resetModules()
-  const fresh = await import("../src/runtime/cursor-history.ts")
+  const fresh = await reloadModule()
   expect(fresh.createCursorHistory().take(tampered)).toMatchObject({ providerCursor: tampered })
 })
 
 it("rejects concurrent consumers of a decoded continuation", async () => {
   const cursor = createCursorHistory().store("provider", new Set(["provider"]))
-  vi.resetModules()
-  const fresh = await import("../src/runtime/cursor-history.ts")
+  const fresh = await reloadModule()
   const consumer = fresh.createCursorHistory()
   consumer.take(cursor)
   expect(() => consumer.take(cursor)).toThrow("already in use")
@@ -143,8 +143,7 @@ it("rejects concurrent consumers of a decoded continuation", async () => {
 
 it("restores the retry history of a decoded continuation", async () => {
   const cursor = createCursorHistory().store("provider", new Set(["provider"]))
-  vi.resetModules()
-  const fresh = await import("../src/runtime/cursor-history.ts")
+  const fresh = await reloadModule()
   const consumer = fresh.createCursorHistory()
   const continuation = consumer.take(cursor)
   continuation.history.add("next")
@@ -156,8 +155,7 @@ it("restores the retry history of a decoded continuation", async () => {
 
 it.each([false, true])("invalidates a decoded continuation on disposal after restore=%s", async (restore) => {
   const cursor = createCursorHistory().store("provider", new Set(["provider"]))
-  vi.resetModules()
-  const fresh = await import("../src/runtime/cursor-history.ts")
+  const fresh = await reloadModule()
   const consumer = fresh.createCursorHistory()
   const continuation = consumer.take(cursor)
   if (restore) consumer.restore(cursor, continuation)

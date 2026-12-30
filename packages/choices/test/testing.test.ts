@@ -116,6 +116,24 @@ describe("wordGateway()", () => {
     expect(selection?.supplier).toEqual({ exclude: ["S1"], include: ["S2"] })
   })
 
+  it("matches lowercase literals before applying exclusions to aliases", async () => {
+    const options = [
+      { aliases: ["[C++]"], label: "Compiler", value: "cpp" },
+      { label: "İzmir", value: "city" },
+      { label: "A.B", value: "dot" },
+    ]
+    const choices = defineChoices({ gateway: wordGateway(), groups: { topic: { label: "Topic", options } } })
+    const [, selection] = await choices.resolve("Compiler, i\u0307zmir and axb, without any [c++]")
+    expect(selection?.topic).toEqual({ exclude: ["cpp"], include: ["city"] })
+  })
+
+  it("keeps the gateway error for a name too large for a regular expression", async () => {
+    const options = [{ label: "x".repeat(100_000), value: "large" }]
+    const choices = defineChoices({ gateway: wordGateway(), groups: { topic: { label: "Topic", options } } })
+    const [error] = await choices.resolve("unrelated")
+    expect(error?.code).toBe("DECISIONS_R0005")
+  })
+
   it("matches names as whole words", async () => {
     const [, selection] = await forecast.resolve("vakuum co, barcode scan by deadline")
     expect(selection?.supplier).toEqual({ exclude: [], include: ["S3"] })

@@ -21,12 +21,10 @@ export const overlayStyles = `
 ${themeTokens}
 .root { position: fixed; inset: 0; pointer-events: none; z-index: 2147482999; font-family: "Geist Variable", "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
 .root > * { pointer-events: auto; }
-/* The comment layer covers the page. Only its parts and the comment mode overlay take the pointer, as @vite-hub/ui styles them. */
 .root > .cursors, .root > .outlines, .root > .areas, .root > [data-slot="comment-layer"] { pointer-events: none; }
 .avatar { width: 24px; height: 24px; flex: none; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 600; color: #18181b; overflow: hidden; }
 .avatar img { width: 100%; height: 100%; object-fit: cover; }
 
-/* Each cursor moves to its next place with the list mover of the motion layer. */
 .cursor { position: fixed; transform: translate(-2px, -2px); }
 .cursor svg { display: block; filter: drop-shadow(0 1px 1px rgb(0 0 0 / .25)); }
 .cursor span { display: inline-block; margin: 2px 0 0 12px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; color: #18181b; white-space: nowrap; box-shadow: 0 1px 3px rgb(0 0 0 / .2); }
@@ -43,24 +41,16 @@ ${themeTokens}
 @media (pointer: coarse) { .card input { font-size: 16px; } }
 .card .row { display: flex; justify-content: flex-end; gap: 6px; }
 
-/* The toast is the item of a notifications region, so the toast effect of the motion layer brings it in from the bottom edge. */
 .toasts { position: fixed; left: 50%; bottom: 68px; translate: -50% 0; z-index: 2147483001; display: grid; justify-items: center; margin: 0; padding: 0; list-style: none; }
 .toast { max-width: min(520px, calc(100vw - 32px)); padding: 8px 8px 8px 14px; background: var(--vh-bg); color: var(--vh-text); border: 1px solid var(--vh-border); border-radius: 12px; box-shadow: 0 8px 24px -6px rgb(0 0 0 / .16); display: flex; gap: 12px; align-items: center; font-size: 13px; text-wrap: pretty; }
 .toast[data-kind="error"] { border-color: color-mix(in oklab, var(--vh-error) 45%, transparent); }
 .toast a { color: var(--vh-primary); font-weight: 500; white-space: nowrap; text-underline-offset: 3px; }
 .toast > span { padding: 4px 0; }
 
-/*
- * Where the pins go. Their look is Drop's, in @vite-hub/ui/comment-marks.css. A pin sits in the gutter right of a
- * quote's block, level with its last line; at the corner of an area; at the point of a click. --pin-x and --pin-y place
- * the pin's corner from the spot, and the card opens beside the pin, level with it, or under it near the right edge of
- * the screen.
- */
 :host(.dark) [data-slot="comment-layer-item"] { --vh-ui-bg: oklch(0.145 0 0); }
 [data-slot="comment-layer-item"] { --pin-x: 0px; --pin-y: calc(var(--vh-comment-pin-size) * -1); }
 [data-slot="comment-layer-item"][data-kind="text"] { --pin-x: 0px; --pin-y: calc(var(--vh-comment-pin-size) / -2); }
 [data-slot="comment-layer-item"]:is([data-kind="area"], [data-kind="image"]) { --pin-x: calc(var(--vh-comment-pin-size) / -2); --pin-y: calc(var(--vh-comment-pin-size) / -2); }
-/* The pin's own transform is its zoom and its active size, from comment-marks.css. */
 [data-slot="comment-pin"] { touch-action: manipulation; translate: var(--pin-x) var(--pin-y); }
 [data-kind="text"] > [data-slot="comment-pin"] { transform-origin: 0 50%; }
 [data-slot="comment-pin"] [data-slot="avatar-stack"] { --vh-avatar-size: var(--vh-comment-pin-size); display: block; }
@@ -72,10 +62,6 @@ ${themeTokens}
 
 [data-slot="comment-page-island-card"] { --vh-shadow-floating: 0 0 0 1px var(--vh-border), 0 8px 24px rgb(0 0 0 / .16), 0 1px 3px rgb(0 0 0 / .08); }
 
-/*
- * On a touch screen the small buttons of a card, such as Resolve and Close, take a 44px hit area. The box's own toolbar
- * already has one, and an attachment's trigger covers its attachment.
- */
 [data-slot="comment-card"] button { touch-action: manipulation; }
 @media (pointer: coarse) {
   [data-slot="comment-card"] button:not([data-slot="attachment-trigger"], [data-slot="prompt-input-toolbar"] button) { position: relative; }
@@ -84,12 +70,8 @@ ${themeTokens}
   }
 }
 
-/* The area that a drag in comment mode draws, as comment-marks.css draws it. The overlay is fixed to the screen. The
-   areas of threads are in their own root, under the page's floating controls (see areaStyles). */
 [data-slot="comment-layer-area"] { position: fixed; }
 
-/* The bar over selected text is CommentSelectionBar of @vite-hub/ui. The overlay places it over the text, or under it
-   near the top of the screen. The page's theme does not reach the shadow root, so the overlay draws the focus ring. */
 .selection { position: fixed; z-index: 2147483001; translate: -50% -100%; }
 .selection[data-below="true"] { translate: -50% 0; }
 [data-slot="comment-selection-bar-action"]:focus-visible { outline: 2px solid var(--vh-inverted); outline-offset: 1px; }
@@ -105,9 +87,7 @@ ${themeTokens}
 :host { display: block; height: 100%; }
 .panel-root { height: 100%; }
 [data-slot="comment-panel"] { height: 100%; background: none; border: 0; container-type: inline-size; }
-/* One row under the window's title: the filters on the left, the page's actions on the right. It never wraps. */
 [data-slot="comment-panel-header"] { flex-wrap: nowrap; gap: 8px; padding: 6px 8px; }
-/* In a window too narrow for the row, the filters scroll sideways and the actions keep their size. */
 [data-slot="comment-panel-filters"] { flex: 1 1 auto; flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; margin: -2px; }
 [data-slot="comment-panel-filters"] > * { flex: none; }
 [data-slot="comment-panel-actions"] { flex: none; flex-wrap: nowrap; }
@@ -121,18 +101,14 @@ ${deliveryStyles}
 /** The toolbar in the pill, after the pill's button styles. It takes the pill's font and colors. */
 export const pillBarStyles = `
 :host { font: inherit; color: inherit; color-scheme: inherit; }
-/* The overlay's mount point sits between the segment and the toolbar. It passes the pill's alignment on, so items such as the avatars center like the buttons. */
 :host > div { align-items: inherit; }
 .toolbar { display: flex; flex-direction: var(--vitehub-pill-flow, row); align-items: inherit; gap: 2px; font-variant-numeric: tabular-nums; }
 .toolbar svg { flex: none; }
 .sep { width: 4px; height: 4px; flex: none; }
 .count { min-width: 16px; padding: 0 4px; border-radius: 4px; background: var(--vitehub-pill-hover); font-size: 10px; line-height: 17px; text-align: center; }
-/* The tips and the colors stay rows of square buttons, also when the pill docks to a side and stacks the other controls. */
 .swatches { display: flex; gap: 2px; }
 .swatch, .icon, .eye { width: 28px; padding: 0; justify-content: center; }
-/* The eye shows only while comments are hidden, so it has the pressed look. */
 .eye { background: var(--vitehub-pill-on); color: var(--vitehub-pill-on-text); }
-/* Both labels share one cell, so the button and the pill keep their width when Copy prompt turns to Copied. */
 .swap { display: inline-grid; justify-items: start; }
 .swap > span { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 4px; }
 .swap > [data-shown="false"] { visibility: hidden; }

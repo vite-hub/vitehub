@@ -3,7 +3,7 @@ import type { ConnectionInspection } from "../types.ts"
 import type { ConnectionsRuntime } from "../runtime.ts"
 import { chatgptRegistration } from "./chatgpt-flow.ts"
 import { connectionsErrorDiagnostics } from "../error-diagnostics.ts"
-import { chatgptIssuer } from "./chatgpt-identity.ts"
+import { chatgptIssuer } from "./chatgpt-constants.ts"
 
 const credential = v.pipe(v.string(), v.minLength(1), v.maxLength(65_536))
 export const chatgptTransferSchema = v.object({

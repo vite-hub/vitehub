@@ -1,50 +1,40 @@
 import { execFile } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdtemp, readdir, rm } from "node:fs/promises"
+import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
 import { createClient } from "@libsql/client"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 
 import { resolveLocalSqliteUrl } from "../src/runtime/local-url.ts"
 import { resolveLocalSqlitePath } from "../src/runtime/local-path.ts"
+import { tempDir, testDir } from "./support/temp.ts"
 
-const tempDirs: string[] = []
 const execFileAsync = promisify(execFile)
 
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
-
 it.each(["libsql://test.invalid/db", "https://test.invalid/db", "ws://test.invalid/db", "wss://test.invalid/db", ":memory:", "file::memory:", "file::memory:?cache=shared"])("does not create local directories for %s", async (url) => {
-  const tempDir = await mkdtemp(join(import.meta.dirname, ".local-url-"))
-  tempDirs.push(tempDir)
+  const dir = await tempDir(".local-url-", testDir)
   const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "--eval", [
     `import { resolveLocalSqliteUrl } from ${JSON.stringify(new URL("../src/runtime/local-url.ts", import.meta.url).href)}`,
     `console.log(resolveLocalSqliteUrl(${JSON.stringify(url)}))`,
-  ].join("\n")], { cwd: tempDir })
+  ].join("\n")], { cwd: dir })
   expect(stdout.trim()).toBe(url)
-  expect(await readdir(tempDir)).toEqual([])
+  expect(await readdir(dir)).toEqual([])
 })
 
 it.each(["file", "FILE", "localhost"])("prepares the decoded path of a %s URL for libSQL", async (scheme) => {
-  const tempDir = await mkdtemp(join(import.meta.dirname, ".local-url-"))
-  tempDirs.push(tempDir)
-  const databaseFile = join(tempDir, "space in directory", "sqlite.db")
+  const dir = await tempDir(".local-url-", testDir)
+  const databaseFile = join(dir, "space in directory", "sqlite.db")
   const fileUrl = pathToFileURL(databaseFile)
   const url = scheme === "localhost" ? `file://localhost${fileUrl.pathname}` : fileUrl.href.replace(/^file:/, `${scheme}:`)
   resolveLocalSqliteUrl(url)
   const client = createClient({ url })
-  try {
-    expect((await client.execute("SELECT 1 AS value")).rows[0]).toMatchObject({ value: 1 })
-    expect(existsSync(databaseFile)).toBe(true)
-  }
-  finally {
-    client.close()
-  }
+  onTestFinished(() => client.close())
+  expect((await client.execute("SELECT 1 AS value")).rows[0]).toMatchObject({ value: 1 })
+  expect(existsSync(databaseFile)).toBe(true)
 })
 
 describe("resolveLocalSqlitePath", () => {

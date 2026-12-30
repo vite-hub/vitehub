@@ -1,27 +1,25 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="T extends string">
 /*
- * The big numbers at the top of Usage. Each number is a pressed toggle that picks the metric of the chart and the
+ * The big numbers at the top of Usage and Analytics. Each number is a pressed toggle that picks the metric of the chart and the
  * rankings. Without `items`, it shows a skeleton with the same geometry, so the numbers do not move the page when they
  * arrive. A long value widens its item, and the next item wraps, so a value never overflows. In a narrow `usage-main`
  * container, each number is one row: label and note at the start, value at the end.
  */
 import { RollNumber } from "@vite-hub/ui";
 
-import type { ConsoleUsageMetric } from "./console-usage-model";
-
-defineProps<{ items?: Array<{ count: number; label: string; note: string; text: string; value: ConsoleUsageMetric }> }>();
-const metric = defineModel<ConsoleUsageMetric>();
+withDefaults(defineProps<{ items?: Array<{ count: number; label: string; note: string; text: string; value: T }>; label?: string }>(), { items: undefined, label: "Usage" });
+const metric = defineModel<T>();
 </script>
 
 <template>
-  <div v-if="!items" class="usage-headline" role="status" aria-label="Loading usage">
+  <div v-if="!items" class="usage-headline" role="status" :aria-label="`Loading ${label.toLowerCase()}`">
     <div v-for="index in 3" :key="index" class="usage-headline__item">
       <div data-slot="skeleton" aria-hidden="true" class="usage-headline__label h-4 w-16" />
       <div data-slot="skeleton" aria-hidden="true" class="usage-headline__value-skeleton" />
       <div data-slot="skeleton" aria-hidden="true" class="usage-headline__note h-4 w-14" />
     </div>
   </div>
-  <div v-else class="usage-headline" role="group" aria-label="Usage metric">
+  <div v-else class="usage-headline" role="group" :aria-label="`${label} metric`">
     <button
       v-for="item in items"
       :key="item.value"

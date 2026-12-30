@@ -29,9 +29,4 @@ The table gives common pairings for the Blob store. Where you configure a remote
 - On Cloudflare Workers, Vercel, Netlify, and Deno, never rely on local filesystem storage for editable Content because serverless filesystems are read-only or ephemeral.
 - When serving a [Content MCP server](/docs/content/seo#page-mcp-server) (`seo: { mcp: true }`), ensure its route does not collide with an app MCP server (`SOURCE_B0010`).
 
-## Related pages
-
-- [Content configuration](/docs/content/configure)
-- [Content limits and errors](/docs/content/limits-and-errors)
-- [Database hosts](/docs/database/hosts)
-- [Blob hosts](/docs/blob/hosts)
+See also [Content configuration](/docs/content/configure), [Content limits and errors](/docs/content/limits-and-errors), [Database hosts](/docs/database/hosts), and [Blob hosts](/docs/blob/hosts).

@@ -4,18 +4,16 @@ import { admin } from "better-auth/plugins"
 import { createDatabaseAuthEventStore, defineAuth } from "../src/index.ts"
 import { createBetterAuthOptions, getAuthForDefinition, handleAuthRequest } from "../src/internal/server.ts"
 import { openSignUps } from "./open-sign-ups.ts"
-import { eventDatabase } from "./event-helpers.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
 import { requestEvent } from "./request-event.ts"
+import { authRequest, cookieHeader, managedEventDatabase } from "./support/http.ts"
 import type { AuthEvent, AuthEventsConfiguration } from "../src/events.ts"
 
 const origin = "http://localhost:3000"
-const databases: ReturnType<typeof eventDatabase>[] = []
-afterEach(() => { databases.splice(0).forEach(db => db.sqlite.close()); vi.restoreAllMocks() })
-function cookies(response: Response) { return response.headers.getSetCookie().map(value => value.split(";")[0]).filter(value => !value?.endsWith("=")).join("; ") }
+afterEach(() => { vi.restoreAllMocks() })
 
 async function setup(onEvent: NonNullable<AuthEventsConfiguration["onEvent"]>) {
-  const database = eventDatabase(); databases.push(database)
+  const database = managedEventDatabase()
   const store = createDatabaseAuthEventStore({ db: database.db })
   const definition = defineFixedAuth({
     emailAndPassword: { enabled: true },
@@ -27,16 +25,16 @@ async function setup(onEvent: NonNullable<AuthEventsConfiguration["onEvent"]>) {
   })
   await (await getMigrations(createBetterAuthOptions(definition))).runMigrations()
   await openSignUps(getAuthForDefinition(definition))
-  const request = (path: string, body?: object, cookie?: string) => new Request(`${origin}/api/auth/${path}`, {
-    method: body ? "POST" : "GET", body: body ? JSON.stringify(body) : undefined,
-    headers: { "content-type": "application/json", origin, "user-agent": "Mozilla/5.0 (Macintosh)", ...(cookie ? { cookie } : {}) },
+  const request = (path: string, body?: object, cookie?: string) => authRequest(origin, path, body, {
+    "user-agent": "Mozilla/5.0 (Macintosh)",
+    ...(cookie ? { cookie } : {}),
   })
   const send = (path: string, body?: object, cookie?: string) => handleAuthRequest(definition, request(path, body, cookie))
   const signUp = async (name: string) => {
     const response = await send("sign-up/email", { name, email: `${name}@example.com`, password: "passwordpassword" })
     expect(response.status).toBe(200)
     const { user } = await response.json() as { user: { id: string } }
-    return { id: user.id, cookie: cookies(response) }
+    return { id: user.id, cookie: cookieHeader(response) }
   }
   return { definition, store, request, send, signUp, sqlite: database.sqlite }
 }
@@ -50,7 +48,7 @@ it("gives onEvent each stored event for sign-up, sign-in, sign-out, and a role c
   const signIn = await app.send("sign-in/email", { email: "member@example.com", password: "passwordpassword" })
   expect(signIn.status).toBe(200)
   expect((await app.send("admin/set-role", { userId: member.id, role: "admin" }, owner.cookie)).status).toBe(200)
-  expect((await app.send("sign-out", {}, cookies(signIn))).status).toBe(200)
+  expect((await app.send("sign-out", {}, cookieHeader(signIn))).status).toBe(200)
 
   const ofMember = seen.filter(event => event.userId === member.id)
   expect(ofMember.map(event => event.type)).toEqual(["user.signed_up", "user.signed_in", "user.signed_in", "user.role_changed", "user.signed_out"])
@@ -89,6 +87,6 @@ it("hands onEvent to the host waitUntil, so it does not delay the response", asy
 })
 
 it("rejects an onEvent that is not a function", () => {
-  const store = createDatabaseAuthEventStore({ db: eventDatabase().db })
+  const store = createDatabaseAuthEventStore({ db: managedEventDatabase().db })
   expect(() => defineAuth({ events: { store, onEvent: "https://example.com" } as unknown as AuthEventsConfiguration })).toThrow("events.onEvent must be")
 })

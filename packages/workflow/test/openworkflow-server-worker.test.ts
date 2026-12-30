@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
 import { installOpenWorkflow } from "../src/runtime/openworkflow-worker.ts"
@@ -102,16 +102,12 @@ describe("installOpenWorkflow", () => {
     setWorkflowRuntimeConfig(config)
     setWorkflowRuntimeRegistry({ welcome: loader as unknown as WorkflowDefinitionRegistry[string] })
     const app = createApp()
-    try {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        await expect(installOpenWorkflow(app)).resolves.toBe(true)
-        await expect(unwrap(useWorkflow("welcome").start())).resolves.toMatchObject({ driver: "openworkflow", status: "queued" })
-      }
-      expect(loader).toHaveBeenCalledOnce()
+    onTestFinished(() => app.close())
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(installOpenWorkflow(app)).resolves.toBe(true)
+      await expect(unwrap(useWorkflow("welcome").start())).resolves.toMatchObject({ driver: "openworkflow", status: "queued" })
     }
-    finally {
-      await app.close()
-    }
+    expect(loader).toHaveBeenCalledOnce()
   })
 
   it("shares a pending request definition load with worker startup", async () => {
@@ -128,14 +124,10 @@ describe("installOpenWorkflow", () => {
     const started = installOpenWorkflow(app)
     await flush()
     complete()
-    try {
-      await expect(started).resolves.toBe(true)
-      expect(await loadWorkflowDefinition("welcome")).toBe(await definition)
-      expect(loader).toHaveBeenCalledOnce()
-    }
-    finally {
-      await app.close()
-    }
+    onTestFinished(() => app.close())
+    await expect(started).resolves.toBe(true)
+    expect(await loadWorkflowDefinition("welcome")).toBe(await definition)
+    expect(loader).toHaveBeenCalledOnce()
   })
 
   it("closes the predecessor backend after a full runtime module reload drains its worker", async () => {
@@ -154,21 +146,19 @@ describe("installOpenWorkflow", () => {
     state.setWorkflowRuntimeConfig(config)
     state.setWorkflowRuntimeRegistry({ welcome: async () => ({ default: defineWorkflow({ run: async () => "new" }) }) })
     const app = createApp()
-    try {
-      await expect(installer.installOpenWorkflow(app)).resolves.toBe(true)
-      expect(oldWorker!.stop).toHaveBeenCalledOnce()
-      expect(fake.state.backendStops).toBe(0)
-      finish()
-      await flush()
-      expect(fake.state.backendStops).toBe(1)
-    }
-    finally {
+    onTestFinished(async () => {
       finish()
       await app.close()
       await oldApp.close()
       await runtime.resetOpenWorkflowRuntime()
       state.resetWorkflowRuntime()
-    }
+    })
+    await expect(installer.installOpenWorkflow(app)).resolves.toBe(true)
+    expect(oldWorker!.stop).toHaveBeenCalledOnce()
+    expect(fake.state.backendStops).toBe(0)
+    finish()
+    await flush()
+    expect(fake.state.backendStops).toBe(1)
   })
 
   it.each([undefined, "@vite-hub/database"])("leaves storage untouched when the generated startup plugin has no discovered Workflows: %s", async (databaseImport) => {

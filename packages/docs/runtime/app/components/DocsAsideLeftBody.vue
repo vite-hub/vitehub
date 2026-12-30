@@ -3,6 +3,7 @@ import { Icon } from "@vite-hub/ui"
 import type { DocsAppPage, DocsSidebarGroup } from "@vite-hub/docs"
 
 import { docsCatalog, docsHasRail, docsPanelGroupWindow, docsPanelWindow, docsPanelOf, docsPanelSidebarGroups, docsRelatedSections, docsSectionHome, docsSectionPanels, docsSidebarGroup, docsSidebarGroups, docsSidebarSections, normalizeDocsPath } from "#docs/navigation"
+import { embed } from "#docs/shell"
 
 const route = useRoute()
 const manifest = useDocsManifest()
@@ -14,7 +15,7 @@ const startLinks = computed(() => section.value && section.value.id === start?.s
 const pageGroups = computed(() => section.value ? docsSidebarGroups(section.value) : [])
 const related = computed(() => section.value ? docsRelatedSections(manifest, section.value) : [])
 const catalog = docsCatalog(manifest, categories)
-const rail = docsHasRail(manifest, iconOptions, groups, { categories, railExclude })
+const rail = embed.rail && docsHasRail(manifest, iconOptions, groups, { categories, railExclude })
 const group = computed(() => section.value ? docsSidebarGroup(manifest, section.value, groups) : null)
 const sectionBlocks = computed(() => {
   const sections = rail ? group.value?.sections : manifest.sections
@@ -32,10 +33,6 @@ const panelGroups = computed(() => panel.value && section.value ? docsPanelSideb
 
 function isActive(path: string) {
   return currentPath.value === normalizeDocsPath(path)
-}
-
-function isCode(title: string) {
-  return /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(title)
 }
 
 function holdsCurrent(pageGroup: DocsSidebarGroup<DocsAppPage>) {
@@ -90,16 +87,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
           {{ pageGroup.label }}
           <span class="vh-docs-sidebar-count">{{ pageGroup.pages.length }}</span>
         </summary>
-        <NuxtLink
-          v-for="page in panelLinks(pageGroup)"
-          :key="page.path"
-          :to="page.path"
-          data-focus-inset
-          :class="['vh-docs-sidebar-link is-grouped', { 'is-active': isActive(page.path) }]"
-          :aria-current="isActive(page.path) ? 'page' : undefined"
-        >
-          <span :class="['min-w-0', { 'vh-docs-sidebar-code': isCode(page.title) }]" :title="isCode(page.title) ? page.title : undefined">{{ page.title }}</span>
-        </NuxtLink>
+        <DocsSidebarPageLinks :is-active="isActive" :pages="panelLinks(pageGroup)" panel indent="is-grouped" />
         <button
           v-if="panelLinks(pageGroup).length < pageGroup.pages.length && holdsCurrent(pageGroup)"
           type="button"
@@ -112,16 +100,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
       </details>
       <section v-else class="vh-docs-sidebar-page-group">
         <h2 v-if="pageGroup.label" class="vh-docs-sidebar-page-group-heading">{{ pageGroup.label }}</h2>
-        <NuxtLink
-          v-for="page in panelLinks(pageGroup)"
-          :key="page.path"
-          :to="page.path"
-          data-focus-inset
-          :class="['vh-docs-sidebar-link', { 'is-grouped': pageGroup.label, 'is-active': isActive(page.path) }]"
-          :aria-current="isActive(page.path) ? 'page' : undefined"
-        >
-          <span :class="['min-w-0', { 'vh-docs-sidebar-code': isCode(page.title) }]" :title="isCode(page.title) ? page.title : undefined">{{ page.title }}</span>
-        </NuxtLink>
+        <DocsSidebarPageLinks :is-active="isActive" :pages="panelLinks(pageGroup)" panel :indent="pageGroup.label ? 'is-grouped' : undefined" />
         <button
           v-if="panelLinks(pageGroup).length < pageGroup.pages.length"
           type="button"
@@ -183,31 +162,11 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
               <Icon name="i-lucide-chevron-down" class="vh-docs-sidebar-fold-icon size-3 shrink-0" />
               {{ pageGroup.label }}
             </summary>
-            <NuxtLink
-              v-for="page in pageGroup.pages"
-              :key="page.path"
-              :to="page.path"
-              data-focus-inset
-              :class="['vh-docs-sidebar-link is-nested', { 'is-active': isActive(page.path) }]"
-              :aria-current="isActive(page.path) ? 'page' : undefined"
-            >
-              <Icon :name="icons.page(page)" class="size-4 shrink-0" />
-              <span class="min-w-0">{{ page.title }}</span>
-            </NuxtLink>
+            <DocsSidebarPageLinks :is-active="isActive" :pages="pageGroup.pages" indent="is-nested" />
           </details>
           <template v-else>
             <h4 v-if="pageGroup.label" class="vh-docs-sidebar-page-group-heading is-nested">{{ pageGroup.label }}</h4>
-            <NuxtLink
-              v-for="page in pageGroup.pages"
-              :key="page.path"
-              :to="page.path"
-              data-focus-inset
-              :class="['vh-docs-sidebar-link is-nested', { 'is-active': isActive(page.path) }]"
-              :aria-current="isActive(page.path) ? 'page' : undefined"
-            >
-              <Icon :name="icons.page(page)" class="size-4 shrink-0" />
-              <span class="min-w-0">{{ page.title }}</span>
-            </NuxtLink>
+            <DocsSidebarPageLinks :is-active="isActive" :pages="pageGroup.pages" indent="is-nested" />
           </template>
         </template>
         <NuxtLink
@@ -265,47 +224,15 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
           <Icon name="i-lucide-chevron-down" class="vh-docs-sidebar-fold-icon size-3 shrink-0" />
           {{ pageGroup.label }}
         </summary>
-        <NuxtLink
-          v-for="page in pageGroup.pages"
-          :key="page.path"
-          :to="page.path"
-          data-focus-inset
-          :class="['vh-docs-sidebar-link is-grouped', { 'is-active': isActive(page.path) }]"
-          :aria-current="isActive(page.path) ? 'page' : undefined"
-        >
-          <Icon :name="icons.page(page)" class="size-4 shrink-0" />
-          <span class="min-w-0">{{ page.title }}</span>
-        </NuxtLink>
+        <DocsSidebarPageLinks :is-active="isActive" :pages="pageGroup.pages" indent="is-grouped" />
       </details>
 
       <section v-else-if="pageGroup.label" class="vh-docs-sidebar-page-group">
         <h2 class="vh-docs-sidebar-page-group-heading">{{ pageGroup.label }}</h2>
-        <NuxtLink
-          v-for="page in pageGroup.pages"
-          :key="page.path"
-          :to="page.path"
-          data-focus-inset
-          :class="['vh-docs-sidebar-link is-grouped', { 'is-active': isActive(page.path) }]"
-          :aria-current="isActive(page.path) ? 'page' : undefined"
-        >
-          <Icon :name="icons.page(page)" class="size-4 shrink-0" />
-          <span class="min-w-0">{{ page.title }}</span>
-        </NuxtLink>
+        <DocsSidebarPageLinks :is-active="isActive" :pages="pageGroup.pages" indent="is-grouped" />
       </section>
 
-      <template v-else>
-        <NuxtLink
-          v-for="page in pageGroup.pages"
-          :key="page.path"
-          :to="page.path"
-          data-focus-inset
-          :class="['vh-docs-sidebar-link', { 'is-active': isActive(page.path) }]"
-          :aria-current="isActive(page.path) ? 'page' : undefined"
-        >
-          <Icon :name="icons.page(page)" class="size-4 shrink-0" />
-          <span class="min-w-0">{{ page.title }}</span>
-        </NuxtLink>
-      </template>
+      <DocsSidebarPageLinks v-else :is-active="isActive" :pages="pageGroup.pages" />
     </template>
 
     <!-- A panel is one more row of the page list, with its page count and a chevron for the sidebar it opens. -->
@@ -396,13 +323,13 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
 }
 
 /* A long title wraps instead of being cut off. The icon stays on its first line. */
-.vh-docs-sidebar-link {
+:deep(.vh-docs-sidebar-link) {
   display: flex;
   align-items: flex-start;
   gap: 0.5rem;
   margin: 0 -0.5rem;
   border-radius: calc(var(--ui-radius) * 1.5);
-  padding: 0.3rem 0.5rem;
+  padding: 0.25rem 0.5rem;
   color: var(--ui-text-muted);
   line-height: 1.25rem;
   transition:
@@ -412,38 +339,38 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
 }
 
 /* Icons stay small and quiet, so the text leads, and take the row's color when it is hovered or current. */
-.vh-docs-sidebar-link > .iconify,
+:deep(.vh-docs-sidebar-link > .iconify),
 .vh-docs-sidebar-section-title > .iconify {
   width: 0.875rem;
   height: 0.875rem;
-  margin-top: 0.1875rem;
+  margin-top: calc((1.25rem - 0.875rem) / 2);
   color: var(--ui-text-dimmed);
   transition: color 150ms ease;
 }
 
-.vh-docs-sidebar-link:is(:hover, .is-active) > .iconify {
+:deep(.vh-docs-sidebar-link:is(:hover, .is-active) > .iconify) {
   color: currentcolor;
 }
 
 /* Touch devices keep 44px tap targets at every viewport width. */
 @media (pointer: coarse) {
-  .vh-docs-sidebar-link,
+  :deep(.vh-docs-sidebar-link),
   .vh-docs-sidebar-fold > summary {
     min-height: 2.75rem;
     align-items: center;
   }
 
-  .vh-docs-sidebar-link > .iconify {
+  :deep(.vh-docs-sidebar-link > .iconify) {
     margin-top: 0;
   }
 }
 
 /* A section's other pages hang from a hairline under its title. The current page darkens its piece of the line. */
-.vh-docs-sidebar-link.is-nested,
-.vh-docs-sidebar-link.is-grouped {
+:deep(.vh-docs-sidebar-link.is-nested),
+:deep(.vh-docs-sidebar-link.is-grouped) {
   margin-left: 0.25rem;
   border-radius: 0 calc(var(--ui-radius) * 1.5) calc(var(--ui-radius) * 1.5) 0;
-  padding-left: 0.875rem;
+  padding-left: 0.75rem;
   box-shadow: inset 1px 0 0 var(--ui-border);
 }
 
@@ -496,7 +423,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
   align-items: flex-start;
   gap: 0.5rem;
   margin: 0;
-  padding: 0.3rem 0;
+  padding: 0.25rem 0;
   color: var(--ui-text-highlighted);
   font-size: 0.8125rem;
   font-weight: 500;
@@ -505,18 +432,18 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
 
 /* Hover tints the row and keeps the body text. The current page takes the highlighted text, so a hovered row never looks current. */
 @media (hover: hover) {
-  .vh-docs-sidebar-link:hover {
+  :deep(.vh-docs-sidebar-link:hover) {
     background: var(--ui-bg-elevated);
     color: var(--ui-text);
   }
 }
 
-.vh-docs-sidebar-link.is-active {
+:deep(.vh-docs-sidebar-link.is-active) {
   background: var(--ui-bg-elevated);
   color: var(--ui-text-highlighted);
 }
 
-.vh-docs-sidebar-link.is-active:is(.is-nested, .is-grouped) {
+:deep(.vh-docs-sidebar-link.is-active:is(.is-nested, .is-grouped)) {
   box-shadow: inset 1px 0 0 var(--ui-text-highlighted);
 }
 
@@ -548,14 +475,5 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
 
 .vh-docs-sidebar-back {
   color: var(--ui-text-dimmed);
-}
-
-.vh-docs-sidebar-code {
-  overflow: hidden;
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  letter-spacing: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 </style>

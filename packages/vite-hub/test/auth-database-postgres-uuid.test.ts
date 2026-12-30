@@ -2,7 +2,7 @@ import { PGlite } from "@electric-sql/pglite"
 import { admin, twoFactor } from "better-auth/plugins"
 import { generateDrizzleJson, generateMigration } from "drizzle-kit/payload/postgres"
 import { sql } from "drizzle-orm"
-import { boolean, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core"
+import { boolean, index, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core"
 import { drizzle } from "drizzle-orm/pglite"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
@@ -121,7 +121,7 @@ describe("authDatabase() with `generateId: \"uuid\"` on Postgres", () => {
       image: text("image"),
       createdAt: timestamp("created_at").notNull().defaultNow(),
       updatedAt: timestamp("updated_at").notNull().defaultNow(),
-    })
+    }, table => [index("user_createdAt_idx").on(table.createdAt)])
     const session = pgTable("session", {
       id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
       userId: uuid("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),

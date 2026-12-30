@@ -1,4 +1,4 @@
-import type { RelativeTimeProps } from "../relative-time/index.ts";
+import type { RelativeTimeProps } from "../relative-time/types.ts";
 
 export interface PullRequestViewPerson {
   login: string;

@@ -1,7 +1,7 @@
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { createRuntimeContext as createHostRuntimeContext } from "@vite-hub/runtime"
 
-import { resolveAgentTriggers } from "../trigger-runtime.ts"
+import { resolveAgentTriggers, resolveAgentWebhookRegistrations } from "../trigger-runtime.ts"
 
 import type {
   AgentChatStateResolver,
@@ -147,7 +147,7 @@ export function createDeclaredWebhookPathMatcher(
       handlerOptions.capabilities,
       routeAgentIdentity(handlerOptions),
     )
-    const registrations = await runWithRuntimeCloudflareEnv(context, () => agentWebhookRegistrations(agent, context))
+    const registrations = await runWithRuntimeCloudflareEnv(context, async () => resolveAgentWebhookRegistrations(agent))
     return new Set(registrations.flatMap(({ registration }) => webhookRegistrationPaths(registration)))
   }
   return async (request, handlerOptions = {}) => {

@@ -141,7 +141,7 @@ const consoleRoutes: Record<string, ConsoleRoute> = {
   "channels/export": { booleans: { media: "true" }, operation: "conversations.export", strings: ["agent", "channel", "format", "thread"] },
   "channels/threads": { numbers: ["limit"], operation: "channels.threads", strings: ["agent", "channel", "cursor"] },
   "database": { numbers: ["limit", "offset"], operation: "databases.browse", strings: ["database", "direction", "search", "sort", "table"] },
-  "definitions": { operation: "definitions.list", strings: ["section"] },
+  "definitions": { operation: "definitions.list", strings: ["section", "tenant"] },
   "env": { operation: "env.get" },
   "invocation-capabilities": { operation: "invocations.capabilities", strings: ["agent"] },
   "invocations-usage": { operation: "invocations.usage", strings: ["agent", "cursor", "search", "status", "window"] },
@@ -211,7 +211,8 @@ export function consoleOperationCall(path: string, call: { body?: unknown, metho
     return { input, operation: "invocations.get" }
   }
   if (route === "documents" || route === "media") {
-    return { input: { action: first(call.query.action), ...(call.body === undefined ? {} : { body: call.body }), section: first(call.query.section) }, operation: `${route}.action` }
+    const tenant = route === "documents" ? first(call.query.tenant) : undefined
+    return { input: { action: first(call.query.action), ...(call.body === undefined ? {} : { body: call.body }), section: first(call.query.section), ...(tenant ? { tenant } : {}) }, operation: `${route}.action` }
   }
   if (route === "kv") {
     if (call.method === "POST") {
@@ -261,6 +262,7 @@ const readOnlyOperationSuffixes = [
   ".get",
   ".browse",
   ".query",
+  ".funnel",
   ".inspect",
   ".peek",
   ".usage",
@@ -337,6 +339,19 @@ function rpcCacheKey(targetUrl: string, operation: string, input: Record<string,
   }
 }
 
+function cloneCachedOutput(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value
+  if (Array.isArray(value)) return value.map(cloneCachedOutput)
+  if (Object.hasOwn(value, "__proto__")) return structuredClone(value)
+  const prototype: unknown = Object.getPrototypeOf(value)
+  if (prototype !== null && Object.getPrototypeOf(prototype) !== null) return structuredClone(value)
+  const copy: Record<string, unknown> = {}
+  for (const key in value) {
+    if (Object.hasOwn(value, key)) copy[key] = cloneCachedOutput(Reflect.get(value, key))
+  }
+  return copy
+}
+
 function readRpcCache(key: string): ConsoleRpcCacheEntry | undefined {
   const entry = rpcEtagCache.get(key)
   if (!entry) return undefined
@@ -395,6 +410,9 @@ export async function requestConsoleOperation(
   if (options.force && cacheKey) rpcEtagCache.delete(cacheKey)
   const cached = cacheKey && !options.force ? readRpcCache(cacheKey) : undefined
   let answer: Response | undefined
+  let responseStatus: number | undefined
+  let responseEtag: string | null = null
+  let cacheHit: { value: unknown } | undefined
   const client = createClient<OperationRegistry>({
     baseUrl: rpcPath,
     fetch: async (url, init) => {
@@ -410,17 +428,25 @@ export async function requestConsoleOperation(
         throw consoleNetworkError(error)
       }
       if (consoleProject() !== project) throw new DOMException("The selected project changed.", "AbortError")
-      answer = response.clone()
-      if (response.status !== 304 || !cached || !cacheKey) return response
-      writeRpcCache(cacheKey, { etag: response.headers.get("etag") ?? cached.etag, value: cached.value })
-      return Response.json({ changed: "no", durationMs: 0, ok: true, operation, output: structuredClone(cached.value) })
+      responseStatus = response.status
+      responseEtag = response.headers.get("etag")
+      if (response.status === 304 && cached && cacheKey) {
+        writeRpcCache(cacheKey, { etag: responseEtag ?? cached.etag, value: cached.value })
+        cacheHit = { value: cached.value }
+        return new Response(`{"changed":"no","durationMs":0,"ok":true,"operation":${JSON.stringify(operation)},"output":null}`, {
+          headers: { "content-type": "application/json" },
+          status: 200,
+        })
+      }
+      if (!response.ok) answer = response.clone()
+      return response
     },
   })
   const result = await client.call(operation, input, options.signal ? { signal: options.signal } : {})
+  if (cacheHit) return cloneCachedOutput(cacheHit.value)
   if (result.ok) {
-    if (readOnly && cacheKey && answer?.status !== 304) {
-      const etag = answer?.headers.get("etag")
-      if (etag) writeRpcCache(cacheKey, { etag, value: structuredClone(result.output) })
+    if (readOnly && cacheKey && responseStatus !== 304) {
+      if (responseEtag) writeRpcCache(cacheKey, { etag: responseEtag, value: cloneCachedOutput(result.output) })
       else rpcEtagCache.delete(cacheKey)
     }
     return result.output
@@ -467,22 +493,38 @@ export async function loadConsoleKVPages(
   store: string,
   signal: AbortSignal,
   initial?: Record<string, unknown>,
-  options: { limit?: number; maxPages?: number; prefix?: string } = {},
+  options: { limit?: number; maxKeys?: number; maxPages?: number; prefix?: string } = {},
 ): Promise<{ pages: Record<string, unknown>[]; truncated: boolean }> {
   const pages: Record<string, unknown>[] = []
   const cursors = new Set<string>()
+  const maxPages = options.maxPages ?? Number.POSITIVE_INFINITY
+  const maxKeys = options.maxKeys ?? Number.POSITIVE_INFINITY
+  let totalKeys = 0
   let page = initial
   let hasMore = true
-  while (hasMore && pages.length < (options.maxPages ?? Number.POSITIVE_INFINITY)) {
+  const pageLimit = () => {
+    const remaining = Number.isFinite(maxKeys) ? maxKeys - totalKeys : undefined
+    if (options.limit !== undefined && remaining !== undefined) return Math.min(options.limit, remaining)
+    return options.limit ?? remaining
+  }
+  while (hasMore && pages.length < maxPages && totalKeys < maxKeys) {
     page ??= record(
       await requestConsole(base, {
-        query: { limit: options.limit, prefix: options.prefix, store },
+        query: { limit: pageLimit(), prefix: options.prefix, store },
         signal,
       }),
     )
     if (!page) break
     assertConsolePage(page)
+    const keys = Array.isArray(page.keys) ? page.keys : undefined
+    if (keys && Number.isFinite(maxKeys) && totalKeys + keys.length > maxKeys) {
+      pages.push({ ...page, keys: keys.slice(0, Math.max(0, maxKeys - totalKeys)) })
+      totalKeys = maxKeys
+      hasMore = true
+      break
+    }
     pages.push(page)
+    if (keys) totalKeys += keys.length
     const cursor = typeof page.cursor === "string" ? page.cursor : undefined
     if (cursor === undefined) {
       hasMore = false
@@ -490,10 +532,10 @@ export async function loadConsoleKVPages(
     }
     if (cursors.has(cursor)) break
     cursors.add(cursor)
-    if (pages.length >= (options.maxPages ?? Number.POSITIVE_INFINITY)) break
+    if (pages.length >= maxPages || totalKeys >= maxKeys) break
     page = record(
       await requestConsole(base, {
-        query: { cursor, limit: options.limit, prefix: options.prefix, store },
+        query: { cursor, limit: pageLimit(), prefix: options.prefix, store },
         signal,
       }),
     )

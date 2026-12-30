@@ -38,16 +38,18 @@ export function getCloudflareWorkflowBindingName(name: string): string {
   return `WORKFLOW_${encodeNameHex(name).toUpperCase()}`
 }
 
-export function getCloudflareWorkflowName(name: string): string {
-  const encoded = encodeNameHex(name)
-  const fullName = `workflow--${encoded}`
+/**
+ * The Cloudflare Workflow name of a Definition. Cloudflare keeps one Workflow per name in an account, so `namePrefix`
+ * keeps the Workflows of two apps apart. Without it, the name is the one that deployed apps already use.
+ */
+export function getCloudflareWorkflowName(name: string, namePrefix = ""): string {
+  const fullName = `${namePrefix}workflow--${encodeNameHex(name)}`
   if (fullName.length <= cloudflareWorkflowNameMaxLength) {
     return fullName
   }
 
-  const hash = shortHash(name)
-  const prefixLength = cloudflareWorkflowNameMaxLength - "workflow--".length - "-".length - hash.length
-  return `workflow--${encoded.slice(0, prefixLength)}-${hash}`
+  const hash = shortHash(namePrefix ? JSON.stringify([namePrefix, name]) : name)
+  return `${fullName.slice(0, cloudflareWorkflowNameMaxLength - "-".length - hash.length)}-${hash}`
 }
 
 export function getCloudflareWorkflowClassName(name: string): string {
@@ -62,7 +64,7 @@ interface CloudflareWorkflowBindingDescriptor {
 
 export function createCloudflareWorkflowBindings(
   definitions: DiscoveredWorkflowDefinition[],
-  options: { binding?: string, name?: string } | false | undefined,
+  options: { binding?: string, name?: string, namePrefix?: string } | false | undefined,
 ): CloudflareWorkflowBindingDescriptor[] | undefined {
   if (!definitions.length) {
     return undefined
@@ -71,9 +73,10 @@ export function createCloudflareWorkflowBindings(
   if (configurable.length > 1 && options && (options.binding || options.name)) {
     throw workflowErrorDiagnostics.WORKFLOW_R0001({ message: "Cloudflare workflow binding and name overrides are only supported when one workflow is discovered." })
   }
+  const namePrefix = options ? options.namePrefix : undefined
   return definitions.map(definition => ({
     binding: configurable.length === 1 && configurable[0] === definition && options ? options.binding || getCloudflareWorkflowBindingName(definition.name) : getCloudflareWorkflowBindingName(definition.name),
     class_name: getCloudflareWorkflowClassName(definition.name),
-    name: configurable.length === 1 && configurable[0] === definition && options ? options.name || getCloudflareWorkflowName(definition.name) : getCloudflareWorkflowName(definition.name),
+    name: configurable.length === 1 && configurable[0] === definition && options ? options.name || getCloudflareWorkflowName(definition.name, namePrefix) : getCloudflareWorkflowName(definition.name, namePrefix),
   }))
 }

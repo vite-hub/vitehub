@@ -22,7 +22,7 @@
     padding: 0.5rem 0.75rem;
   }
   [data-slot="browser-frame-dots"] { display: flex; flex: none; gap: 0.375rem; margin-inline-end: 0.375rem; }
-  [data-slot="browser-frame-dots"] > span { background: var(--vh-bg-accented); border-radius: 999px; height: 0.625rem; width: 0.625rem; }
+  [data-slot="browser-frame-dots"] > span { background: var(--vh-bg-accented); border-radius: 9999px; height: 0.625rem; width: 0.625rem; }
   [data-slot="browser-frame-button"] {
     align-items: center;
     background: transparent;

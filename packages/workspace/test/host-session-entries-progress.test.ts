@@ -154,9 +154,8 @@ describe("workspace.prepare.entries progress", () => {
     vi.spyOn(Date, "now").mockImplementation(() => now)
 
     const docs = workspace()
-    for (let index = 0; index < 8; index++) {
-      await docs.writeFile(`dir-${index}/file.md`, `content ${index}`)
-    }
+    const nested = Array.from({ length: 8 }, (_, index) => `dir-${index}`).join("/")
+    await docs.writeFile(`${nested}/file.md`, "content")
 
     const originalList = docs.list.bind(docs)
     vi.spyOn(docs, "list").mockImplementation(async (path, options) => {
@@ -180,13 +179,13 @@ describe("workspace.prepare.entries progress", () => {
     await session.close()
 
     expect(updates).toEqual([
-      { directories: 3, entries: 10, listingMs: 6_000, paths: null },
-      { directories: 6, entries: 13, listingMs: 12_000, paths: null },
+      { directories: 3, entries: 3, listingMs: 6_000, paths: null },
+      { directories: 6, entries: 6, listingMs: 12_000, paths: null },
     ])
     expect(completed).toMatchObject({
       data: {
         directories: 9,
-        entries: 16,
+        entries: 9,
         listingMs: 18_000,
         paths: null,
       },

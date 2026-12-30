@@ -1,7 +1,7 @@
 import * as v from "valibot"
 
 import { defineCapability } from "../capability-runtime.ts"
-import { bytesToBase64 } from "../internal/base64.ts"
+import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { connectionNameSchema, useAgentConnectionClient } from "./connection.ts"
 import { defineInternalTool } from "./internal.ts"
 import { decodeText } from "@vite-hub/internal/windows-1252"

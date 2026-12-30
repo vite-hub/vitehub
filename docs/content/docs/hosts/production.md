@@ -40,7 +40,7 @@ List the data that must survive a process restart, a new container, and a deploy
 
 For Agents, [Chat History and sessions](/docs/agents/chat-history-sessions#partition-transcripts) covers Agent State and [Invocation storage](/docs/agents/invocation-storage#store-invocation-history) covers journals. You need both. A saved transcript does not let a model call resume after a crash.
 
-[Schedule stores](/docs/schedule/configure#storage) keep records and run history. A KV store alone does not deduplicate runs across replicas. In the Process Runtime, servers use a Postgres or remote libSQL Default Database to claim occurrences in `vitehub_leases`. Without a shared lease store, run one scheduler. Share the KV store so all servers see the same run history. Make target side effects safe to repeat: another server can run the same occurrence if the lease expires. See [Run on more than one server](/docs/schedule/configure#run-on-more-than-one-server).
+[Schedule stores](/docs/schedule/configure#storage) keep records and run history, but a KV store alone does not deduplicate runs across replicas. Without a shared Postgres or remote libSQL `vitehub_leases` store, run one scheduler, share KV for run history, and keep target side effects safe to repeat. See [Run on more than one server](/docs/schedule/configure#run-on-more-than-one-server).
 
 Before rollout, write realistic data, replace the process or container, and read the data again. Test backup restore separately. Set retention and deletion rules for customer data, traces, uploads, and provider session files.
 
@@ -56,7 +56,7 @@ The [Console](/docs/console) can show stored KV values, prompts, model output, a
 
 The Console endpoint takes only [signed requests](/docs/console/signed-requests) from the ViteHub Console and the CLI. `console: { auth: false }` is for development; a production build fails with `VITE_HUB_B0022`, even with `authorize` set. You can also set `authorize`, a server file that default-exports `defineConsoleAuthorize()`. Every Console call runs it after the signature check and before it reads data.
 
-Set `vitehub({ sameOriginWrites: true })` when browsers call your API with cookies. It refuses writes with cookies from other origins, sibling subdomains included, before any route runs. Behind a proxy that ends TLS, also set `trustProxy: true`, or `VITEHUB_TRUST_PROXY=1` on the server. See [Run behind a reverse proxy](/docs/hosts/node-self-hosted#run-behind-a-reverse-proxy).
+Set `vitehub({ sameOriginWrites: true })` when browsers call your API with cookies, and set `trustProxy: true` or `VITEHUB_TRUST_PROXY=1` behind a TLS-terminating proxy. See [Run behind a reverse proxy](/docs/hosts/node-self-hosted#run-behind-a-reverse-proxy).
 
 ### Choose whether to name ViteHub
 
@@ -156,15 +156,11 @@ In Nuxt, ViteHub does nothing when `experimental.emitRouteChunkError` is `'autom
 
 ## Exercise the deployed application
 
-Run your tests and production build, then deploy to a separate environment with the real provider configuration. The [verification guide](/docs/development/verification) checks generated output and provider execution.
+Run your tests and production build, deploy to a staging environment with real providers (see [Verification](/docs/development/verification)), and confirm before rollout that:
 
-Before rollout, check that:
+- Unauthenticated and cross-tenant callers cannot read or change protected resources.
+- Persistent data survives restarts and instance replacement, and rollback or recovery handles schema changes.
+- Duplicate jobs and retried steps do not repeat business effects.
+- Provider outages, quota limits, cancellation, and bad input fail safely without leaking credentials, and operators can inspect and recover failed work.
 
-- An unauthenticated caller and a caller from another tenant cannot read or change protected resources.
-- Persistent data survives a restart or instance replacement.
-- Duplicate jobs and retried steps do not repeat the business effect.
-- Provider outages, quota limits, cancellation, and bad input give useful errors without leaking credentials.
-- Operators can find failed work, inspect it, and retry or recover it safely.
-- The previous version can run on the changed storage for rollback, or a tested recovery restores compatible state.
-
-Keep the deployment version, provider configuration, and check results together. Check again after a provider, ViteHub version, or schema change.
+Record the deployment version, provider configuration, and check results, and re-check after any provider, ViteHub, or schema change.

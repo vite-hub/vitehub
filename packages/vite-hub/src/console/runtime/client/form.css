@@ -400,7 +400,7 @@
   }
 
   [data-console="radio-group"][data-variant="card"] [data-console="radio-item"] {
-    @apply rounded-lg border border-default p-3.5 transition-colors has-focus-visible:z-[1] has-data-checked:border-primary/50 has-data-checked:bg-primary/10 not-has-disabled:has-focus-visible:border-primary hover:not-has-disabled:not-has-aria-disabled:not-has-focus-visible:not-has-data-checked:z-[1] hover:not-has-disabled:not-has-aria-disabled:not-has-focus-visible:not-has-data-checked:border-accented hover:not-has-disabled:not-has-aria-disabled:not-has-focus-visible:not-has-data-checked:bg-elevated/50;
+    @apply rounded-lg border border-default p-3 transition-colors has-focus-visible:z-[1] has-data-checked:border-primary/50 has-data-checked:bg-primary/10 not-has-disabled:has-focus-visible:border-primary hover:not-has-disabled:not-has-aria-disabled:not-has-focus-visible:not-has-data-checked:z-[1] hover:not-has-disabled:not-has-aria-disabled:not-has-focus-visible:not-has-data-checked:border-accented hover:not-has-disabled:not-has-aria-disabled:not-has-focus-visible:not-has-data-checked:bg-elevated/50;
   }
 
   [data-console="radio-base"] {

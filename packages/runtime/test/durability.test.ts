@@ -1,3 +1,4 @@
+import { localSqliteFilePath } from "@vite-hub/internal/runtime/sqlite-wasm"
 import { describe, expect, it, vi } from "vitest"
 
 import { checkDurability, classifySqliteUrl, collectDurability, formatDurabilityTable, getDurabilityReport, readInstanceCount, resolveDurabilityValue, sqliteUrlInput } from "../src/durability.ts"
@@ -110,11 +111,30 @@ describe("classifySqliteUrl", () => {
     ["file:.vitehub/data/database/sqlite.db", "sqlite", "host"],
     ["file:///var/lib/app/state.db", "sqlite", "host"],
     [":memory:", "sqlite", "process"],
+    ["file::memory:?cache=shared", "sqlite", "process"],
+    ["FiLe::memory:?cache=private", "sqlite", "process"],
+    ["file:%3Amemory%3A?cache=private", "sqlite", "process"],
+    ["file:journal&mode=memory", "sqlite", "host"],
+    ["file::memory:.db", "sqlite", "host"],
+    ["file::MEMORY:", "sqlite", "host"],
+    ["file:data%.db", "sqlite", "host"],
     ["libsql://app.turso.io", "libsql", "shared"],
     ["https://app.turso.io", "libsql", "shared"],
     ["remote", "libsql", "shared"],
   ])("classifies %s", (url, store, scope) => {
     expect(classifySqliteUrl(url)).toMatchObject({ store, scope })
+  })
+
+  it.each([
+    "file:journal.sqlite?mode=memory&cache=shared",
+    "file:journal.sqlite?cache=shared&mode=memory",
+    "file:journal.sqlite?mode=rwc#mode=memory",
+    "file:journal.sqlite?mode=memory#foo",
+    "file:journal.sqlite?mo%64e=memory",
+    "file:journal.sqlite?mode=mem%6fry",
+    "file:journal.sqlite?mode=rwc&mode=memory",
+  ])("reports the backing store SQLite WASM uses for %s", (url) => {
+    expect(classifySqliteUrl(url).scope).toBe(localSqliteFilePath(url) ? "host" : "process")
   })
 
   it("keeps file URLs and hides remote ones", () => {

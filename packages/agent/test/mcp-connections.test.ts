@@ -132,16 +132,20 @@ it.each(["run", "stream"] as const)("registers the child Agent identity before %
   expect(server.urls).toContain("https://mcp.example.com/mcp")
 })
 
-it("connects to the provider mcp endpoint and exposes only allowed tools", async () => {
+it.each([
+  { tools: ["search"], expected: ["mcp_mail_search"] },
+  { tools: ["send", "search", "send", "missing"], expected: ["mcp_mail_search", "mcp_mail_send"] },
+  { tools: [], expected: [] },
+])("exposes allowed tools in provider order for $tools", async ({ tools, expected }) => {
   const definition = mcpEndpointConnection()
   const test = createTestRuntime(definition)
   const server = fakeMcpServer(test)
   const connections = createConnectionsRuntime({ definitions: { mail: definition }, fetch: server.fetch, store: test.store })
   await connect({ ...test, runtime: connections })
 
-  const resolved = await resolveWith(connections, { mail: { connection: "mail", tools: ["search"] } })
+  const resolved = await resolveWith(connections, { mail: { connection: "mail", tools } })
   try {
-    expect(Object.keys(resolved.tools ?? {})).toEqual(["mcp_mail_search"])
+    expect(Object.keys(resolved.tools ?? {})).toEqual(expected)
     expect(new Set(server.urls)).toEqual(new Set(["https://mcp.example.com/mcp"]))
   }
   finally { await resolved.close() }

@@ -8,6 +8,7 @@ import type { LocationQueryValue } from "vue-router";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
+import { saveConsoleFile } from "../client/download";
 import { requestConsole } from "../client/request";
 import { queryText, useConsoleQuery } from "../client/route-query";
 import { consoleMountBase, consoleMountPath, encodeAgentRouteParam } from "../console-route";
@@ -353,15 +354,6 @@ function invocationRoute(message: MessageRow): string | undefined {
     : undefined;
 }
 
-function save(name: string, type: string, parts: BlobPart[]): void {
-  const url = URL.createObjectURL(new Blob(parts, { type }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 async function download(format: "json" | "markdown"): Promise<void> {
   const entry = selected.value;
   const thread = selectedThread.value;
@@ -374,8 +366,8 @@ async function download(format: "json" | "markdown"): Promise<void> {
     const name = text(value.filename) ?? (format === "json" ? "history.json" : "conversation.md");
     if (format === "json") {
       const archive = inlineChannelArchiveMedia(record(JSON.parse(text(value.text) ?? "{}")) as { messages: Record<string, unknown>[] }, list(value.media).map(file => ({ base64: text(file.base64) ?? "", path: text(file.path) ?? "" })));
-      save(name, "application/json", [`${JSON.stringify(archive, null, 2)}\n`]);
-    } else save(name, "text/markdown", [text(value.text) ?? ""]);
+      saveConsoleFile(name, "application/json", [`${JSON.stringify(archive, null, 2)}\n`]);
+    } else saveConsoleFile(name, "text/markdown", [text(value.text) ?? ""]);
   } catch (failure) {
     error.value = failure;
   } finally {
@@ -440,11 +432,10 @@ onBeforeUnmount(() => {
 
       <ConsoleState v-if="error" :error="error" title="Could not load Channels" :retry="loadChannels" />
       <div v-else class="flex min-h-0 flex-1 flex-col md:flex-row">
-        <nav class="flex max-h-[40vh] min-h-0 shrink-0 flex-col gap-1 overflow-y-auto border-b border-default p-2 md:max-h-none md:w-80 md:border-r md:border-b-0" aria-label="Channels and threads">
+        <nav v-if="channelsLoading || channels.length" class="flex max-h-[40vh] min-h-0 shrink-0 flex-col gap-1 overflow-y-auto border-b border-default p-2 md:max-h-none md:w-80 md:border-r md:border-b-0" aria-label="Channels and threads">
           <template v-if="channelsLoading && !channels.length">
             <div v-for="index in 4" :key="index" data-slot="skeleton" aria-hidden="true" class="my-0.5 h-10 rounded-md" />
           </template>
-          <ConsoleEmpty v-else-if="!channels.length" variant="naked" size="xs" icon="i-lucide-message-square" title="No Channels yet" />
           <template v-else>
             <div
               v-for="entry in channels"
@@ -487,6 +478,7 @@ onBeforeUnmount(() => {
                 variant="naked"
                 size="xs"
                 icon="i-lucide-search"
+                data-export-omit
                 :title="`No loaded thread matches “${threadSearch.trim()}”`"
                 description="The search checks only the threads that loaded."
                 :actions="[{ label: 'Clear search', variant: 'ghost', onClick: clearThreadSearch }]"

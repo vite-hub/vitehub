@@ -1,28 +1,16 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { readFile, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { contributeProviderDeploymentOutput, createProviderDeploymentOutputGenerationState, finalizeProviderDeploymentOutputs, getProviderRuntimeModule, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 
 import { resolveRuntimeCloudflareConfig } from "../src/internal/cloudflare-config.ts"
 import { renderDatabaseConfigExpression } from "../src/internal/runtime-config-expression.ts"
 import { supportsHostedDatabaseRuntime, writeHostedDatabaseRuntimeModules } from "../src/internal/vite-build.ts"
 import { hubDatabase } from "../src/vite.ts"
+import { tempDir, writeProjectFile } from "./support/temp.ts"
 
 import type { ResolvedDBViteConfig, RuntimeDrizzleDatabaseConfig } from "../src/types.ts"
-
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(path => rm(path, { force: true, recursive: true })))
-})
-
-async function createTempDir(prefix: string) {
-  const rootDir = await mkdtemp(join(tmpdir(), prefix))
-  tempDirs.push(rootDir)
-  return rootDir
-}
 
 function createRuntimeConfig(rootDir: string, database: Pick<RuntimeDrizzleDatabaseConfig, "cloudflare" | "connection">): ResolvedDBViteConfig {
   const migrationsDir = "server/databases/primary/migrations"
@@ -72,11 +60,9 @@ describe("hosted Database runtime", () => {
   })
 
   it("does not support a local-only database on a host", async () => {
-    const rootDir = await createTempDir("vitehub-db-local-")
+    const rootDir = await tempDir("vitehub-db-local-")
     const runtimeConfig = createRuntimeConfig(rootDir, {})
-    const handler = runtimeConfig.definitions[0]!.handler
-    await mkdir(dirname(handler), { recursive: true })
-    await writeFile(handler, "export default defineDatabase({ schema: {} })\n")
+    await writeProjectFile(runtimeConfig.definitions[0]!.handler, "export default defineDatabase({ schema: {} })\n")
 
     expect(supportsHostedDatabaseRuntime("cloudflare", runtimeConfig, {})).toBe(false)
     expect(supportsHostedDatabaseRuntime("vercel", runtimeConfig, {})).toBe(false)
@@ -91,7 +77,7 @@ describe("hosted Database runtime", () => {
   })
 
   it("uses the Definition name when hosted defaults have an empty binding", async () => {
-    const rootDir = await createTempDir("vitehub-db-definition-defaults-")
+    const rootDir = await tempDir("vitehub-db-definition-defaults-")
     const runtimeConfig = createRuntimeConfig(rootDir, {})
     runtimeConfig.databaseNames = ["analytics"]
     runtimeConfig.databases.analytics = runtimeConfig.databases.primary!
@@ -150,12 +136,10 @@ describe("hosted Database runtime", () => {
       ],
     },
   ])("gives sibling Vercel host functions the hosted Database runtime module for $name", async ({ source }) => {
-    const rootDir = await createTempDir("vitehub-db-sibling-runtime-")
-    const definition = join(rootDir, "server", "databases", "default.ts")
-    await mkdir(dirname(definition), { recursive: true })
+    const rootDir = await tempDir("vitehub-db-sibling-runtime-")
     await Promise.all([
       writeFile(join(rootDir, "package.json"), "{}\n"),
-      writeFile(definition, ["import { defineDatabase } from '@vite-hub/database'", ...source, ""].join("\n")),
+      writeProjectFile(join(rootDir, "server", "databases", "default.ts"), ["import { defineDatabase } from '@vite-hub/database'", ...source]),
     ])
     const plugin = hubDatabase()
     const config = { build: { outDir: "dist" }, command: "build", nitro: { preset: "vercel" }, plugins: [{ name: "nitro:main" }], root: rootDir }
@@ -174,16 +158,13 @@ describe("hosted Database runtime", () => {
   })
 
   it("keeps sibling Provider Output on a host without a hosted Database runtime", async () => {
-    const rootDir = await createTempDir("vitehub-db-sibling-output-")
-    const definition = join(rootDir, "server", "databases", "default.ts")
-    await mkdir(dirname(definition), { recursive: true })
+    const rootDir = await tempDir("vitehub-db-sibling-output-")
     await Promise.all([
       writeFile(join(rootDir, "package.json"), "{}\n"),
-      writeFile(definition, [
+      writeProjectFile(join(rootDir, "server", "databases", "default.ts"), [
         "import { defineDatabase } from '@vite-hub/database'",
         "export default defineDatabase({ connection: { url: 'libsql://primary.example.turso.io' }, name: 'default', schema: {} })",
-        "",
-      ].join("\n")),
+      ]),
     ])
     const plugin = hubDatabase()
     const config = { build: { outDir: "dist" }, command: "build", nitro: { preset: "netlify" }, plugins: [{ name: "nitro:main" }], root: rootDir }

@@ -3,7 +3,7 @@ import { table } from "../envelope.ts"
 import type { ConsoleFormatters, ConsoleNamespaceDescriptions } from "./formatter.ts"
 
 export const descriptions: ConsoleNamespaceDescriptions = {
-  "app-env": "List, set, reveal, and delete the env values that the ViteHub Console keeps for an app. `vitehub app-env reveal` prints secret values, so only the CLI and the Console have it, not the MCP. `vitehub env` diffs, pushes, and pulls the env of a project. Needs `vitehub login`.",
+  "app-env": "Manage the env values that the ViteHub Console keeps for an app. You can list, set, reveal, and delete them. `vitehub app-env reveal` prints secret values, so only the CLI and the Console have it, not the MCP. `vitehub env` diffs, pushes, and pulls the env of a project. Needs `vitehub login`.",
 }
 
 export const formatters: ConsoleFormatters = {

@@ -1,13 +1,15 @@
+import { existsSync } from "node:fs"
 import { relative, resolve } from "node:path"
 
 import { hasObjectOption } from "@vite-hub/internal/build/scan-module"
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { findDefinitionActivations, hasDefinitionFiles } from "@vite-hub/internal/definition-catalog"
+import { findDefinitionActivations } from "@vite-hub/internal/build/suffix-definitions"
+import { hasDefinitionFiles } from "@vite-hub/internal/definition-catalog"
 import { type FeatureConfigKey, featureConfigKeys, featureDiscovery, features } from "@vite-hub/internal/features"
 
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 import { forgetPackageChecks, installCommandArguments, isPackageInstalled, optionalFeaturePackages } from "./optional-owners.ts"
-import { ownerModules } from "./owner-modules.ts"
+import { hasOwnerModule, ownerModules } from "./owner-modules.ts"
 
 import type { Plugin } from "vite"
 
@@ -27,8 +29,39 @@ interface DefinitionProject {
   serverDirs?: readonly string[]
 }
 
+const authDefinitionExtensions = [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"]
+
+function hasAnyAuthDefinitionCandidate(project: DefinitionProject): boolean {
+  const roots = project.viteRoot && project.viteRoot !== project.projectRoot
+    ? [project.viteRoot, project.projectRoot]
+    : [project.projectRoot]
+  for (const root of roots) {
+    const serverDirs = project.serverDirs ?? [resolve(root, "server")]
+    for (const directory of serverDirs) {
+      for (const extension of authDefinitionExtensions) {
+        if (existsSync(resolve(directory, `auth${extension}`))) return true
+      }
+    }
+    for (const extension of authDefinitionExtensions) {
+      if (existsSync(resolve(root, `server.auth${extension}`))) return true
+    }
+  }
+  return false
+}
+
+function hasAnyAuthExtensionCandidate(project: DefinitionProject): boolean {
+  const serverDirs = project.serverDirs ?? [resolve(project.projectRoot, "server")]
+  for (const directory of serverDirs) {
+    for (const extension of authDefinitionExtensions) {
+      if (existsSync(resolve(directory, `auth.extend${extension}`))) return true
+    }
+  }
+  return false
+}
+
 export function findAuthDefinitionFile(project: DefinitionProject): string | undefined {
-  if (ownerModules.authVite) return ownerModules.authVite.discoverProjectAuthDefinition(project)?.definition.handler
+  if (!hasAnyAuthDefinitionCandidate(project)) return undefined
+  if (hasOwnerModule("authVite") && ownerModules.authVite) return ownerModules.authVite.discoverProjectAuthDefinition(project)?.definition.handler
   const names = features.auth.enabledByDiscovery ?? []
   return [project.viteRoot ?? project.projectRoot, project.projectRoot].flatMap(root => [
     ...(project.serverDirs ?? [resolve(root, "server")]).flatMap(directory => names.map(name => resolve(directory, name))),
@@ -37,7 +70,8 @@ export function findAuthDefinitionFile(project: DefinitionProject): string | und
 }
 
 export function findAuthActivationFile(project: DefinitionProject): string | undefined {
-  return findAuthDefinitionFile(project) ?? ownerModules.authVite?.discoverAuthExtensions(project.projectRoot, project)[0]
+  return findAuthDefinitionFile(project)
+    ?? (hasAnyAuthExtensionCandidate(project) && hasOwnerModule("authVite") ? ownerModules.authVite?.discoverAuthExtensions(project.projectRoot, project)[0] : undefined)
 }
 
 function discoverDefinitionFeatures(options: DefinitionFeatureOptions, project: DefinitionProject): Map<DefinitionFeature, string> {
@@ -48,9 +82,12 @@ function discoverDefinitionFeatures(options: DefinitionFeatureOptions, project: 
     const file = id === "auth" ? findAuthActivationFile(project) : findDefinitionActivations(featureDiscovery(id), project.projectRoot, serverDirs)[0]
     if (file) found.set(id, relative(project.projectRoot, file))
   }
-  if (options.workspace === undefined && !found.has("workspace") && options.realtime !== false) {
-    const inline = ownerModules.realtimeVite?.findInlineWorkspaceDefinition(hasObjectOption, project.projectRoot, project.serverDirs?.map(directory => resolve(project.projectRoot, directory)))
-    if (inline) found.set("workspace", relative(project.projectRoot, inline.handler))
+  if (options.workspace === undefined && !found.has("workspace") && options.realtime !== false && hasOwnerModule("realtimeVite")) {
+    const hasRealtime = found.has("realtime") || findDefinitionActivations(featureDiscovery("realtime"), project.projectRoot, serverDirs).length > 0
+    if (hasRealtime) {
+      const inline = ownerModules.realtimeVite?.findInlineWorkspaceDefinition(hasObjectOption, project.projectRoot, project.serverDirs?.map(directory => resolve(project.projectRoot, directory)))
+      if (inline) found.set("workspace", relative(project.projectRoot, inline.handler))
+    }
   }
   const channels = found.has("channels") || (options.channels !== undefined && options.channels !== false)
   if (!channels) return found
@@ -60,12 +97,12 @@ function discoverDefinitionFeatures(options: DefinitionFeatureOptions, project: 
     serverDirs: channelRoot ? undefined : project.serverDirs?.map(directory => resolve(project.projectRoot, directory)),
   }
   if (options.agent === undefined && !found.has("agent")) {
-    if (ownerModules.agentVite) {
+    if (hasOwnerModule("agentVite") && hasOwnerModule("channelsVite") && ownerModules.agentVite) {
       const channel = ownerModules.channelsVite?.discoverChannelDefinitions?.({ rootDir: discovery.projectRoot, serverDirs: discovery.serverDirs })[0]
       if (channel) found.set("agent", relative(project.projectRoot, channel.handler))
     }
   }
-  if (options.daemon === undefined && !found.has("daemon")) {
+  if (options.daemon === undefined && !found.has("daemon") && hasOwnerModule("agentVite")) {
     const gateway = ownerModules.agentVite?.findDiscordGatewayChannel(discovery)
     if (gateway) found.set("daemon", relative(project.projectRoot, gateway.handler))
   }

@@ -1,22 +1,17 @@
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { join, posix } from "node:path"
 import { promisify } from "node:util"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { unknownExecutionAuthority } from "@vite-hub/runtime"
 
 import { defineWorkspace } from "../src/core/define.ts"
 import { createWorkspace } from "../src/core/workspace.ts"
 
 import type { WorkspaceSessionHost, WorkspaceSessionHostFileEntry } from "../src/core/types.ts"
+import { tempDir } from "./support/temp.ts"
 
 const execFileAsync = promisify(execFile)
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
 
 function localHost(): WorkspaceSessionHost {
   return {
@@ -81,8 +76,7 @@ async function docsWorkspace() {
 }
 
 async function target() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-disposable-target-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-disposable-target-")
   return join(root, "workspace")
 }
 

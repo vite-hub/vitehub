@@ -1,65 +1,25 @@
 import { openSignUps } from "./open-sign-ups.ts"
 import { getMigrations } from "better-auth/db/migration";
 import { admin, bearer } from "better-auth/plugins";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { AuthDefinitionOptions } from "../src/types.ts";
 import { createBetterAuthOptions, getAuthForDefinition } from "../src/internal/server.ts";
-import { eventDatabase } from "./event-helpers.ts";
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { authRequest, cookieHeader, managedEventDatabase, memoryStorage, signUpRequest } from "./support/http.ts";
 
 const origin = "http://localhost:5173";
-const closers: Array<() => void> = [];
-afterEach(() => {
-  for (const close of closers.splice(0)) close();
-});
-
-function jar(cookie: string, response: Response): string {
-  const values = new Map(
-    cookie
-      .split("; ")
-      .filter(Boolean)
-      .map((pair) => [pair.slice(0, pair.indexOf("=")), pair] as const),
-  );
-  for (const header of response.headers.getSetCookie()) {
-    const pair = header.split(";")[0]!;
-    const name = pair.slice(0, pair.indexOf("="));
-    if (/max-age=0/i.test(header) || pair.endsWith("=")) values.delete(name);
-    else values.set(name, pair);
-  }
-  return [...values.values()].join("; ");
-}
-
-function memoryStorage() {
-  const values = new Map<string, string>();
-  return {
-    get: (key: string) => values.get(key) ?? null,
-    getAndDelete: (key: string) => {
-      const value = values.get(key) ?? null;
-      values.delete(key);
-      return value;
-    },
-    increment: (key: string) => {
-      const value = Number(values.get(key) ?? 0) + 1;
-      values.set(key, String(value));
-      return value;
-    },
-    set: (key: string, value: string) => void values.set(key, value),
-    delete: (key: string) => void values.delete(key),
-  };
-}
 
 type Setup = Pick<AuthDefinitionOptions, "session" | "databaseHooks"> & { secondaryStorage?: boolean };
 
 async function impersonating(setup: Setup = {}) {
-  const database = eventDatabase();
-  closers.push(() => database.sqlite.close());
+  const database = managedEventDatabase();
   const definition = defineFixedAuth({
     emailAndPassword: { enabled: true },
     plugins: [admin(), bearer()],
     session: setup.session,
     databaseHooks: setup.databaseHooks,
     database: database.sqlite,
-    secondaryStorage: setup.secondaryStorage ? memoryStorage() : undefined,
+    secondaryStorage: setup.secondaryStorage ? memoryStorage().storage : undefined,
     secret: "impersonation-refresh-paths-secret-abcdefghijklmnopqrstuvwxyz",
     baseURL: origin,
   });
@@ -67,36 +27,24 @@ async function impersonating(setup: Setup = {}) {
   const auth = getAuthForDefinition(definition);
   await openSignUps(auth);
   const request = (path: string, init: { method?: string; cookie?: string; authorization?: string; body?: object } = {}) =>
-    auth.handler(
-      new Request(`${origin}/api/auth/${path}`, {
-        method: init.method ?? "GET",
-        headers: {
-          origin,
-          cookie: init.cookie ?? "",
-          ...(init.authorization ? { authorization: init.authorization } : {}),
-          ...(init.body ? { "content-type": "application/json" } : {}),
-        },
-        ...(init.body ? { body: JSON.stringify(init.body) } : {}),
-      }),
-    );
+    auth.handler(authRequest(origin, path, init.body, {
+      cookie: init.cookie ?? "",
+      ...(init.authorization ? { authorization: init.authorization } : {}),
+    }));
   const signUp = async (name: string) => {
-    const response = await request("sign-up/email", {
-      method: "POST",
-      body: { name, email: `${name.toLowerCase()}@example.com`, password: "passwordpassword" },
-    });
+    const response = await auth.handler(signUpRequest(origin, { name, email: `${name.toLowerCase()}@example.com` }));
     const { user } = (await response.json()) as { user: { id: string } };
     return user.id;
   };
   const operatorId = await signUp("Operator");
   database.sqlite.prepare("UPDATE user SET role = 'admin' WHERE id = ?").run(operatorId);
-  const operator = jar(
-    "",
+  const operator = cookieHeader(
     await request("sign-in/email", { method: "POST", body: { email: "operator@example.com", password: "passwordpassword" } }),
   );
   const memberId = await signUp("Member");
   const started = await request("admin/impersonate-user", { method: "POST", cookie: operator, body: { userId: memberId } });
   expect(started.status).toBe(200);
-  const browser = jar(operator, started);
+  const browser = cookieHeader(operator, started);
   const tokenOnly = browser
     .split("; ")
     .filter((pair) => pair.startsWith("better-auth.session_token="))

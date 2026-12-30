@@ -1,5 +1,4 @@
-import { createRenderer, nextTick, ssrContextKey } from "vue"
-import { createMemoryHistory, createRouter } from "vue-router"
+import { nextTick } from "vue"
 import { describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
@@ -10,12 +9,7 @@ vi.mock("../src/console/runtime/components/console-search.vue", () => ({ default
 
 import Definitions from "../src/console/runtime/components/console-definitions.vue"
 import type { ConsoleScheduleRunView } from "../src/console/runtime/client/schedule-run"
-
-const renderer = createRenderer({
-  createComment: () => ({}), createElement: () => ({}), createText: () => ({}),
-  insert() {}, nextSibling: () => null, parentNode: () => null,
-  patchProp() {}, remove() {}, setElementText() {}, setText() {},
-})
+import { memoryRouter, mountHeadless } from "./support/console-harness.ts"
 
 interface ScheduleState {
   canRunSelected: boolean
@@ -38,37 +32,28 @@ describe("Console Schedule result selection", () => {
         definitions: [name, "other"].map(name => ({ name, file: `${name}.ts`, source: "static", fields: [], runnable: true })),
       }
     })
-    const router = createRouter({ history: createMemoryHistory(), routes: [
-      { name: "vitehub-console-schedules", path: "/schedules", component: {} },
-    ] })
-    await router.push({ path: "/schedules", query: { definition: name } })
-    const app = renderer.createApp({ ...Definitions, render: () => null }, {
+    const router = await memoryRouter(
+      [{ name: "vitehub-console-schedules", path: "/schedules", component: {} }],
+      { path: "/schedules", query: { definition: name } },
+    )
+    const { state } = mountHeadless<ScheduleState>(Definitions, {
       agentsBase: "/agents", definitionsBase: "/definitions", kvBase: "/kv",
       scheduleRunBase: "/_vitehub/api/schedule-run", searchBase: "/search", sectionsBase,
       details: { id: "schedules", label: "Schedules", icon: "i-lucide-calendar", description: "Schedules", view: { kind: "definition-catalog", notice: "Schedule metadata" } },
-    })
-    app.use(router)
-    app.provide(ssrContextKey, {})
-    try {
-      const instance = app.mount({})
-      const state = (instance.$ as unknown as { setupState: ScheduleState }).setupState
-      await nextTick()
-      await vi.waitFor(() => expect(state.canRunSelected).toBe(true))
-      expect(state.selectedName).toBe(name)
-      expect(state.selectedRun).toBeUndefined()
-      await state.runSelectedSchedule()
-      expect(mocks.request).toHaveBeenCalledWith("/_vitehub/api/schedule-run", { body: { name }, method: "POST" })
-      expect(state.selectedRun).toEqual({ id: "run-1", status: "completed" })
-      state.selectDefinition("other")
-      await vi.waitFor(() => expect(state.selectedName).toBe("other"))
-      expect(state.selectedRun).toBeUndefined()
-      state.selectDefinition(name)
-      await vi.waitFor(() => expect(state.selectedName).toBe(name))
-      expect(state.selectedRun).toEqual({ id: "run-1", status: "completed" })
-    }
-    finally {
-      app.unmount()
-    }
+    }, { plugins: [router] })
+    await nextTick()
+    await vi.waitFor(() => expect(state.canRunSelected).toBe(true))
+    expect(state.selectedName).toBe(name)
+    expect(state.selectedRun).toBeUndefined()
+    await state.runSelectedSchedule()
+    expect(mocks.request).toHaveBeenCalledWith("/_vitehub/api/schedule-run", { body: { name }, method: "POST" })
+    expect(state.selectedRun).toEqual({ id: "run-1", status: "completed" })
+    state.selectDefinition("other")
+    await vi.waitFor(() => expect(state.selectedName).toBe("other"))
+    expect(state.selectedRun).toBeUndefined()
+    state.selectDefinition(name)
+    await vi.waitFor(() => expect(state.selectedName).toBe(name))
+    expect(state.selectedRun).toEqual({ id: "run-1", status: "completed" })
   })
 })
 
@@ -79,46 +64,37 @@ describe("Console record selection URL", () => {
     mocks.request.mockReset().mockResolvedValue({ sections: ["email"], operations: [] })
     if (scenario === "initial retry") mocks.request.mockRejectedValueOnce(new Error("Request failed"))
     else mocks.request.mockResolvedValueOnce(response(scenario !== "missing"))
-    const router = createRouter({ history: createMemoryHistory(), routes: [
-      { path: "/email", component: {} },
-    ] })
-    await router.push({ path: "/email", query: { record: record.id, search: "hello" } })
-    const app = renderer.createApp({ ...Definitions, render: () => null }, {
+    const router = await memoryRouter(
+      [{ path: "/email", component: {} }],
+      { path: "/email", query: { record: record.id, search: "hello" } },
+    )
+    const { state } = mountHeadless<ScheduleState>(Definitions, {
       agentsBase: "/agents", definitionsBase: "/definitions", kvBase: "/kv",
       searchBase: "/search", sectionsBase: "/sections",
       details: { id: "email", label: "Email", icon: "i-lucide-mail", description: "Email", view: { kind: "record-table", notice: "Outbox", columns: [{ key: "subject", label: "Subject" }] } },
-    })
-    app.use(router)
-    app.provide(ssrContextKey, {})
-    try {
-      const instance = app.mount({})
-      const state = (instance.$ as unknown as { setupState: ScheduleState }).setupState
-      await nextTick()
-      if (scenario === "refresh retry") {
-        expect(state.recordOpen).toBe(true)
-        mocks.request.mockRejectedValueOnce(new Error("Request failed"))
-        await state.loadDefinitions()
-      }
-      if (scenario === "initial retry" || scenario === "refresh retry") {
-        expect(state.recordOpen).toBe(false)
-        expect(router.currentRoute.value.query).toEqual({ record: record.id, search: "hello" })
-        mocks.request.mockResolvedValueOnce(response(true))
-        await state.loadDefinitions()
-      }
-      else if (scenario !== "missing") {
-        expect(state.recordOpen).toBe(true)
-        mocks.request.mockResolvedValueOnce(response(scenario === "retained"))
-        await state.loadDefinitions()
-      }
-      const retained = scenario === "retained" || scenario === "initial retry" || scenario === "refresh retry"
-      expect(state.recordOpen).toBe(retained)
-      expect(state.selectedName).toBe(retained ? record.id : undefined)
-      await vi.waitFor(() => expect(router.currentRoute.value.query).toEqual({
-        ...(retained ? { record: record.id } : {}), search: "hello",
-      }))
+    }, { plugins: [router] })
+    await nextTick()
+    if (scenario === "refresh retry") {
+      expect(state.recordOpen).toBe(true)
+      mocks.request.mockRejectedValueOnce(new Error("Request failed"))
+      await state.loadDefinitions()
     }
-    finally {
-      app.unmount()
+    if (scenario === "initial retry" || scenario === "refresh retry") {
+      expect(state.recordOpen).toBe(false)
+      expect(router.currentRoute.value.query).toEqual({ record: record.id, search: "hello" })
+      mocks.request.mockResolvedValueOnce(response(true))
+      await state.loadDefinitions()
     }
+    else if (scenario !== "missing") {
+      expect(state.recordOpen).toBe(true)
+      mocks.request.mockResolvedValueOnce(response(scenario === "retained"))
+      await state.loadDefinitions()
+    }
+    const retained = scenario === "retained" || scenario === "initial retry" || scenario === "refresh retry"
+    expect(state.recordOpen).toBe(retained)
+    expect(state.selectedName).toBe(retained ? record.id : undefined)
+    await vi.waitFor(() => expect(router.currentRoute.value.query).toEqual({
+      ...(retained ? { record: record.id } : {}), search: "hello",
+    }))
   })
 })

@@ -6,6 +6,7 @@ import { Diagnostic } from "nostics"
 import { ViteHubError } from "../src/errors.ts"
 import { deserializeResponse, isSerializedResponse, serializeResponse, toResponse } from "../src/response.ts"
 import { defineErrors, toResultError } from "../src/result.ts"
+import { serializedResponseRecord } from "./support/runtime.ts"
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -167,15 +168,17 @@ describe("durable Response representation", () => {
   })
 
   it("rejects sparse header arrays", () => {
-    const serialized = {
-      body: { data: "", encoding: "base64" as const, mediaType: "text/plain" },
-      headers: new Array(1),
-      status: 200,
-      statusText: "",
-    }
+    const serialized = serializedResponseRecord("", { headers: new Array(1) })
 
     expect(isSerializedResponse(serialized)).toBe(false)
     expect(() => deserializeResponse(serialized as never)).toThrowError(expect.objectContaining({ code: "RUNTIME_SERIALIZED_RESPONSE_INVALID" }))
+  })
+
+  it("validates the headers while constructing the restored response", async () => {
+    const record = await serializeResponse(new Response("saved"))
+    using response = vi.spyOn(globalThis, "Response")
+    expect(await deserializeResponse(record).text()).toBe("saved")
+    expect(response).toHaveBeenCalledOnce()
   })
 
   it("rejects response fields that the native Response constructor cannot read", async () => {
@@ -188,40 +191,27 @@ describe("durable Response representation", () => {
       expect(isSerializedResponse({ ...serialized, body: { ...serialized.body, data } })).toBe(false)
     }
     expect(isSerializedResponse({ ...serialized, statusText: "\u0000" })).toBe(false)
-    expect(isSerializedResponse({ ...serialized, headers: [["invalid name", "value"]] })).toBe(false)
+    const invalid = { ...serialized, headers: [["invalid name", "value"]] } as const
+    expect(isSerializedResponse(invalid)).toBe(false)
+    expect(() => deserializeResponse(invalid)).toThrowError(expect.objectContaining({ code: "RUNTIME_SERIALIZED_RESPONSE_INVALID" }))
     expect(isSerializedResponse({ ...serialized, headers: [["x-test", "\u0000"]] })).toBe(false)
   })
 
   it.each([204, 205, 304])("rejects a non-empty body for status %s", (status) => {
-    const serialized = {
-      body: { data: "YQ==", encoding: "base64" as const, mediaType: "text/plain" },
-      headers: [],
-      status,
-      statusText: "",
-    }
+    const serialized = serializedResponseRecord("YQ==", { status })
     expect(isSerializedResponse(serialized)).toBe(false)
     expect(() => deserializeResponse(serialized)).toThrowError(expect.objectContaining({ code: "RUNTIME_SERIALIZED_RESPONSE_INVALID" }))
   })
 
   it.each([204, 205, 304])("rejects an explicitly present empty body for status %s", (status) => {
-    const serialized = {
-      body: { data: "", encoding: "base64" as const, mediaType: "text/plain", isNull: false },
-      headers: [],
-      status,
-      statusText: "",
-    }
+    const serialized = serializedResponseRecord("", { isNull: false, status })
     expect(isSerializedResponse(serialized)).toBe(false)
     expect(() => deserializeResponse(serialized)).toThrowError(expect.objectContaining({ code: "RUNTIME_SERIALIZED_RESPONSE_INVALID" }))
   })
 
   it.each([204, 205, 304])("preserves zero-byte legacy Base64 representations for status %s", (status) => {
     for (const data of ["", " ", "\n", "\t\n\f\r "]) {
-      const serialized = {
-        body: { data, encoding: "base64" as const, mediaType: "text/plain" },
-        headers: [],
-        status,
-        statusText: "",
-      }
+      const serialized = serializedResponseRecord(data, { status })
       expect(isSerializedResponse(serialized)).toBe(true)
       expect(deserializeResponse(serialized).body).toBeNull()
       expect(isSerializedResponse({ ...serialized, body: { ...serialized.body, isNull: false } })).toBe(false)
@@ -285,6 +275,17 @@ describe("toResponse with a ResultError", () => {
   it("answers the status of a plain Nostics diagnostic", () => {
     const diagnostic = Object.assign(new Diagnostic({ code: "EXAMPLE_DIAGNOSTIC", why: "Not found." }), { status: 404 })
     expect(toResponse(diagnostic).status).toBe(404)
+  })
+
+  it("sends the headers of a coded error, such as Retry-After", () => {
+    const diagnostic = Object.assign(new Diagnostic({ code: "EXAMPLE_LIMITED", why: "Too many runs." }), { status: 429, headers: { "Retry-After": "60", "content-type": "text/plain" } })
+    const response = toResponse(diagnostic)
+
+    expect(response.headers.get("retry-after")).toBe("60")
+    const foreignHeaders = runInNewContext('new Map([["Retry-After", "30"]])')
+    expect(toResponse(Object.assign(diagnostic, { headers: foreignHeaders })).headers.get("retry-after")).toBe("30")
+    expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8")
+    expect(toResponse(Object.assign(new Error("secret"), { headers: { "x-secret": "1" } })).headers.get("x-secret")).toBeNull()
   })
 
   it("hides the message of an Error that is not a diagnostic", async () => {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 
 import postgres from "postgres"
-import { afterEach, beforeEach, expect, it } from "vitest"
+import { afterEach, beforeEach, expect, it, onTestFinished } from "vitest"
 
 import { createOperationRegistry } from "@vite-hub/internal/operations"
 
@@ -106,16 +106,7 @@ it.skipIf(!postgresUrl)("resolves PostgreSQL runs by provider ID and idempotency
   const schema = `vitehub_runs_${randomUUID().replaceAll("-", "")}`
   const sql = postgres(postgresUrl!, { max: 1 })
   setWorkflowRuntimeConfig({ driver: "openworkflow", postgres: { schema, url: postgresUrl! } })
-  try {
-    const started = await unwrap(useWorkflow("checkout").start({ order: 7 }))
-    await unwrap(useWorkflow("refund").start(undefined, { id: "refund-7" }))
-    setWorkflowRuntimeRegistry({})
-
-    expect(await call("workflow.get", { runId: started.id })).toMatchObject({ ok: true, output: { run: { id: started.id, workflow: "checkout" } } })
-    expect(await call("workflow.get", { runId: "refund-7" })).toMatchObject({ ok: true, output: { run: { id: "refund-7", workflow: "refund" } } })
-    expect(await call("workflow.cancel", { runId: "refund-7" })).toMatchObject({ ok: true, output: { run: { status: "cancelled", workflow: "refund" } } })
-  }
-  finally {
+  onTestFinished(async () => {
     await resetOpenWorkflowRuntime()
     try {
       await sql`DROP SCHEMA IF EXISTS ${sql(schema)} CASCADE`
@@ -123,5 +114,12 @@ it.skipIf(!postgresUrl)("resolves PostgreSQL runs by provider ID and idempotency
     finally {
       await sql.end()
     }
-  }
+  })
+  const started = await unwrap(useWorkflow("checkout").start({ order: 7 }))
+  await unwrap(useWorkflow("refund").start(undefined, { id: "refund-7" }))
+  setWorkflowRuntimeRegistry({})
+
+  expect(await call("workflow.get", { runId: started.id })).toMatchObject({ ok: true, output: { run: { id: started.id, workflow: "checkout" } } })
+  expect(await call("workflow.get", { runId: "refund-7" })).toMatchObject({ ok: true, output: { run: { id: "refund-7", workflow: "refund" } } })
+  expect(await call("workflow.cancel", { runId: "refund-7" })).toMatchObject({ ok: true, output: { run: { status: "cancelled", workflow: "refund" } } })
 })

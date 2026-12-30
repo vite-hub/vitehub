@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from "@vue/test-utils"
+import { Schema } from "@tiptap/pm/model"
 import { describe, expect, it, vi } from "vitest"
 
 import ConsoleComarkComponent from "../src/console/runtime/components/console-comark-component.vue"
@@ -25,10 +26,10 @@ const fieldNote: ConsoleDocumentComponent = {
   props: { icon: { store: "media", type: "image" }, title: { type: "string" } },
 }
 
-function mountNote(attrs: Record<string, unknown>, definition = fieldNote) {
+function mountNote(attrs: Record<string, unknown>, definition = fieldNote, extra: Record<string, unknown> = {}) {
   const updateAttributes = vi.fn()
   const wrapper = mount<typeof ConsoleComarkComponent, DefineComponent<{ editable: boolean }>>(ConsoleComarkComponent, {
-    props: { actions: () => [], definition, editable: true, editor: { isEditable: true }, node: { attrs: { name: "field-note", props: attrs } }, updateAttributes } as never,
+    props: { actions: () => [], definition, editable: true, editor: { isEditable: true }, node: { attrs: { name: "field-note", props: attrs } }, updateAttributes, ...extra } as never,
     global: {
       stubs: {
         UButton: { inheritAttrs: false, props: ["icon"], template: "<button type=\"button\" :aria-label=\"$attrs['aria-label']\" @click=\"$attrs.onClick\"><slot /></button>" },
@@ -105,5 +106,18 @@ describe("Comark component image props", () => {
     const { wrapper } = mountNote({ icon: "/media/icons/train.webp" })
     expect(wrapper.find("[aria-label='Choose an image for Icon']").exists()).toBe(false)
     expect(wrapper.findAll("input").map(input => input.element.value)).toContain("/media/icons/train.webp")
+  })
+})
+
+describe("Comark component in the page preview", () => {
+  it("shows its block by source path, with its text for pages that do not mark blocks", async () => {
+    const schema = new Schema({ nodes: { doc: { content: "block+" }, paragraph: { group: "block", content: "text*" }, text: {} } })
+    const doc = schema.node("doc", null, ["Intro", "Body", "Note"].map(text => schema.node("paragraph", null, schema.text(text))))
+    const position = doc.child(0).nodeSize + doc.child(1).nodeSize
+    const reveal = vi.fn()
+    const note = { attrs: { name: "field-note", props: {} }, descendants: (visit: (node: unknown) => boolean) => visit({ isTextblock: true, textContent: " Book early " }) }
+    const { wrapper } = mountNote({}, fieldNote, { reveal, node: note, editor: { isEditable: true, state: { doc } }, getPos: () => position })
+    await wrapper.get("[aria-label='Show Field note in Live']").trigger("click")
+    expect(reveal).toHaveBeenCalledWith({ path: "2", text: ["Book early"] })
   })
 })

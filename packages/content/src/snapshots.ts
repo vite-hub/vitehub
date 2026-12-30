@@ -1,6 +1,9 @@
 import { jsonRecord, openJsonObject } from "@vite-hub/internal/valibot"
 import * as v from "valibot"
 
+import { contentRequestRuntime } from "./tenant-request.ts"
+import type { ContentReadAccess } from "./read-gate.ts"
+import type { ContentHost } from "./tenant-request.ts"
 import type { ComarkContent, ContentFile, Manifest, ParsedSource, Source as ComarkContentSource } from "comark-content"
 
 import type { StoredCommit } from "./commit-cache.ts"
@@ -183,22 +186,30 @@ function sameKeys(left: string[], right: string[]): boolean {
  * other keys, every loader returns null and Comark parses the origin, as it would without a snapshot.
  */
 export function withContentSnapshot(origin: ComarkContentSource, load: ContentSnapshotLoader, keys: () => Promise<string[]>): ParsedSource {
-  let opened: Promise<{ index: ContentSnapshotIndex, shard: (index: number) => Promise<ContentFile[]> } | null> | undefined
+  let opened: Promise<{ index: ContentSnapshotIndex, shard: (index: number) => Promise<{ byKey: Map<string, ContentFile>, items: ContentFile[] }> } | null> | undefined
   const open = () => opened ??= (async () => {
     const snapshot = await load()
     const [index, sourceKeys] = await Promise.all([readSnapshotJson(snapshot.index, contentSnapshotIndexSchema), keys()])
     if (!sameKeys(index.keys, sourceKeys)) return null
-    const shards = new Map<number, Promise<ContentFile[]>>()
+    const shards = new Map<number, Promise<{ byKey: Map<string, ContentFile>, items: ContentFile[] }>>()
     const shard = (number: number) => {
-      let items = shards.get(number)
-      if (!items) {
-        items = snapshot.shards[number]!().then(text => readSnapshotJson(text, contentFileArraySchema)).catch((error: unknown) => {
+      let entry = shards.get(number)
+      if (!entry) {
+        entry = snapshot.shards[number]!().then(async (text) => {
+          const items = await readSnapshotJson(text, contentFileArraySchema)
+          const byKey = new Map<string, ContentFile>()
+          for (const item of items) {
+            const itemKey = item.meta.key.slice(item.meta.key.indexOf("/") + 1)
+            if (!byKey.has(itemKey)) byKey.set(itemKey, item)
+          }
+          return { byKey, items }
+        }).catch((error: unknown) => {
           shards.delete(number)
           throw error
         })
-        shards.set(number, items)
+        shards.set(number, entry)
       }
-      return items
+      return entry
     }
     return { index, shard }
   })().catch((error: unknown) => {
@@ -216,13 +227,13 @@ export function withContentSnapshot(origin: ComarkContentSource, load: ContentSn
       const snapshot = await open()
       const number = snapshot?.index.shards[key]
       if (!snapshot || number === undefined) return
-      return (await snapshot.shard(number)).find(item => item.meta.key.slice(item.meta.key.indexOf("/") + 1) === key)
+      return (await snapshot.shard(number)).byKey.get(key)
     },
     async snapshot() {
       const snapshot = await open()
       if (!snapshot) return
       const shards = await Promise.all([...new Set(Object.values(snapshot.index.shards))].map(snapshot.shard))
-      return { items: shards.flat(), time: snapshot.index.manifest.time }
+      return { items: shards.flatMap(entry => entry.items), time: snapshot.index.manifest.time }
     },
   }
 }
@@ -253,10 +264,10 @@ export interface BuiltContentSnapshot {
  * each `github()` Source when the build has a GitHub token. Returns each snapshot by instance name, and why an instance
  * has none. A `github()` Source without a token has no snapshot and no warning: the server loads it as it would anyway.
  */
-export async function buildContentSnapshots(runtime: object): Promise<{ snapshots: Record<string, BuiltContentSnapshot>, skipped: Record<string, string> }> {
+export async function buildContentSnapshots(runtime: ContentHost<ContentReadAccess>): Promise<{ snapshots: Record<string, BuiltContentSnapshot>, skipped: Record<string, string> }> {
   const snapshots: Record<string, BuiltContentSnapshot> = {}
   const skipped: Record<string, string> = {}
-  for (const { name, instance, keys: sourceKeys, commit } of targets.get(runtime) ?? []) {
+  for (const { name, instance, keys: sourceKeys, commit } of targets.get(contentRequestRuntime<ContentReadAccess>(runtime)) ?? []) {
     if (commit) {
       try {
         const built = await commit()

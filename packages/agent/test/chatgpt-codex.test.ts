@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { afterEach, expect, it } from "vitest"
 import * as v from "valibot"
@@ -11,6 +11,7 @@ import { createChatGPTFake } from "../../connections/test/chatgpt-fake.ts"
 import { createStore } from "../../connections/test/helpers.ts"
 import { codexDriver, defineAgent, defineCapability } from "../src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
+import { tempDir } from "./support/temp.ts"
 import type { AgentRunInput } from "../src/types.ts"
 
 const cleanup: Array<() => Promise<void>> = []
@@ -22,8 +23,7 @@ async function fixture(options: { expiresIn?: number } = {}) {
   cleanup.push(fake.close)
   if (options.expiresIn) fake.state.expiresIn = options.expiresIn
   await mkdir(".vitest-tmp", { recursive: true })
-  const root = await mkdtemp(resolve(".vitest-tmp", "siwc-codex-"))
-  cleanup.push(() => rm(root, { force: true, recursive: true }))
+  const root = await tempDir("siwc-codex-", resolve(".vitest-tmp"))
   const home = join(root, "codex-home")
   await mkdir(home, { mode: 0o700 })
   const probe = join(root, "untrusted-probe.cjs")

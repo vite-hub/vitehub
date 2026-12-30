@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest"
+import vm from "node:vm"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { hasRuntimeType, isRuntimeArrayBuffer, isRuntimeBlob, isRuntimeResponse, isRuntimeUint8Array } from "../src/internal/runtime-type.ts"
 
@@ -23,6 +24,36 @@ describe("Runtime representation guards", () => {
     expect(isRuntimeResponse(null)).toBe(false)
     expect(isRuntimeResponse(Object.create(null))).toBe(false)
     expect(isRuntimeResponse([])).toBe(false)
+  })
+
+  it("fast-rejects plain objects and arrays without invoking the status brand getter when node:util is unavailable", async () => {
+    const originalGetBuiltinModule = process.getBuiltinModule
+    const statusDescriptor = Object.getOwnPropertyDescriptor(Response.prototype, "status")!
+    const statusSpy = vi.fn(function (this: unknown) {
+      return Reflect.apply(statusDescriptor.get!, this, [])
+    })
+    Object.defineProperty(process, "getBuiltinModule", { configurable: true, value: undefined, writable: true })
+    Object.defineProperty(Response.prototype, "status", { ...statusDescriptor, get: statusSpy })
+    try {
+      vi.resetModules()
+      const workersRuntimeType = await import("../src/internal/runtime-type.ts")
+      const check = workersRuntimeType.isRuntimeResponse
+
+      expect(check({ status: 200 })).toBe(false)
+      expect(check(Object.create(null))).toBe(false)
+      expect(check([1, 2, 3])).toBe(false)
+      expect(statusSpy).not.toHaveBeenCalled()
+
+      expect(check(new Response(null, { status: 201 }))).toBe(true)
+      expect(check(Object.create(Response.prototype))).toBe(false)
+      expect(check(new Proxy(new Response(null, { status: 201 }), {}))).toBe(false)
+      expect(check(vm.runInNewContext("class Response { get status() { return 200 } }; new Response()"))).toBe(false)
+    }
+    finally {
+      Object.defineProperty(Response.prototype, "status", statusDescriptor)
+      Object.defineProperty(process, "getBuiltinModule", { configurable: true, value: originalGetBuiltinModule, writable: true })
+      vi.resetModules()
+    }
   })
 
   describe("with a server Response class", () => {

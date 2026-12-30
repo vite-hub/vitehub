@@ -1,5 +1,6 @@
-import { and, eq, isNotNull, isNull, sql } from "drizzle-orm"
+import { and, eq, gt, isNotNull, isNull, sql } from "drizzle-orm"
 
+import { encodeConsoleBase64url } from "@vite-hub/internal/console-signature"
 import { readBoundedHttpBody } from "@vite-hub/internal/http-request"
 import { failureStatus, operationErrorOf, operationInputJsonSchema } from "@vite-hub/internal/operations"
 import { getCloudflareEnv, runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
@@ -11,6 +12,7 @@ import { commentActions, commentsOperations, hostedCommentNoticeRoom, hostedComm
 import { isRealtimeAvailable, useRealtime } from "vite-hub/realtime/server"
 import { createRegistry } from "whocalls"
 
+import { isPasskeyEmail } from "./accounts.ts"
 import { consoleErrorDiagnostics } from "./error-diagnostics.ts"
 import { renderHostedCommentsSignIn } from "./hosted-comments-page.ts"
 import { consoleHostedCommentTables } from "./hosted-comments-schema.ts"
@@ -18,7 +20,6 @@ import {
   consoleCommentSessions,
   endHostedCommentsSession,
   endHostedCommentsSessions,
-  hostedCommentsSession,
   hostedCommentsTokenSession,
   isHostedCommentsSecret,
   isHostedCommentsVerifier,
@@ -287,14 +288,71 @@ export async function redeemHostedComments(request: Request, options: { db: Cons
   return Response.json({ token: redeemed.token }, { headers: noStore })
 }
 
-async function liveSession(db: ConsoleDatabase, project: HostedProject, request: Request, now: number): Promise<{ session: HostedCommentsSessionRow, person: HostedCommentsPerson } | Response> {
+async function sha256Base64url(value: string): Promise<string> {
+  return encodeConsoleBase64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))))
+}
+
+async function resolveHostedCommentsApiContext(db: ConsoleDatabase, projectId: string, request: Request, now: number): Promise<{ person: HostedCommentsPerson, project: HostedProject } | Response> {
   const token = /^Bearer ([\w-]+)$/.exec(request.headers.get("authorization") ?? "")?.[1]
-  if (!isHostedCommentsSecret(token)) return problem(401, consoleErrorDiagnostics.CONSOLE_HOSTED_COMMENTS_TOKEN_INVALID())
-  const session = await hostedCommentsSession(db, { projectId: project.id, token, now })
-  if (!session) return problem(401, consoleErrorDiagnostics.CONSOLE_HOSTED_COMMENTS_TOKEN_INVALID())
-  const person = await holderPerson(db, project, session, now)
-  if (person) return { session, person }
-  await endHostedCommentsSession(db, session.id)
+  const tokenHash = isHostedCommentsSecret(token) ? await sha256Base64url(token) : undefined
+  const { member, user } = authSqliteSchema
+  const session = consoleCommentSessions
+  const grant = consoleSiteGrants
+  const accessUser = sql`case when ${session.grantId} is null then ${session.userId} else ${grant.createdBy} end`
+  const sessionJoin = tokenHash
+    ? and(eq(session.projectId, consoleProjects.id), eq(session.tokenHash, tokenHash), gt(session.expiresAt, now))
+    : sql`0`
+  const [row] = await db.select({
+    projectId: consoleProjects.id,
+    projectUrl: consoleProjects.url,
+    projectTeamId: consoleProjects.teamId,
+    sessionId: session.id,
+    sessionUserId: session.userId,
+    sessionGrantId: session.grantId,
+    grantId: grant.id,
+    grantProjectId: grant.projectId,
+    grantKind: grant.kind,
+    grantName: grant.name,
+    grantRoles: grant.roles,
+    grantExpiresAt: grant.expiresAt,
+    grantRevokedAt: grant.revokedAt,
+    memberRole: member.role,
+    userId: user.id,
+    userEmail: user.email,
+    userImage: user.image,
+    userName: user.name,
+    ...memberAppColumns,
+  }).from(consoleProjects)
+    .leftJoin(session, sessionJoin)
+    .leftJoin(grant, eq(grant.id, session.grantId))
+    .leftJoin(member, and(eq(member.organizationId, consoleProjects.teamId), eq(member.userId, accessUser), memberReaches(consoleProjects.id)))
+    .leftJoin(user, eq(user.id, member.userId))
+    .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id))
+    .where(and(eq(consoleProjects.id, projectId), projectNotInTrash))
+    .limit(1)
+  if (!row) return notFound()
+  if (!tokenHash || !row.sessionId) return problem(401, consoleErrorDiagnostics.CONSOLE_HOSTED_COMMENTS_TOKEN_INVALID())
+  const project: HostedProject = { id: row.projectId, teamId: row.projectTeamId, url: row.projectUrl }
+  const mode = row.userId ? hostedMode({ projectIds: row.projectIds, projectSections: row.projectSections, role: row.memberRole, writeEveryApp: row.writeEveryApp }, project.id) : undefined
+  let person: HostedCommentsPerson | undefined
+  if (row.sessionGrantId) {
+    if (row.grantId && row.grantKind === "comments" && row.grantProjectId === project.id && row.grantRevokedAt === null && row.grantExpiresAt !== null && row.grantExpiresAt > now && mode === "write") {
+      const roles = hostedRolesOfGrant(row.grantRoles ?? [])
+      if (roles.length) person = { guest: true, id: `guest:${row.grantId}`, name: row.grantName ?? "", roles }
+    }
+  }
+  else if (row.sessionUserId && mode) {
+    const email = row.userEmail && !isPasskeyEmail(row.userEmail) ? row.userEmail : undefined
+    person = {
+      id: row.sessionUserId,
+      name: row.userName || email || "Member",
+      ...(email ? { email } : {}),
+      ...(row.userImage ? { image: row.userImage } : {}),
+      roles: mode === "read" ? ["comments-read"] : hostedCommentsRoles,
+    }
+  }
+  if (person) return { person, project }
+  await endHostedCommentsSession(db, row.sessionId)
   return problem(403, consoleErrorDiagnostics.CONSOLE_HOSTED_COMMENTS_ACCESS_ENDED())
 }
 
@@ -316,11 +374,10 @@ export async function handleHostedCommentsApi(request: Request, options: { db: C
   }
   const blocked = refusedCall(request, url.origin)
   if (blocked) return blocked
-  const project = await projectOf(db, route.id)
-  if (!project) return notFound()
-  const live = await liveSession(db, project, request, now)
-  if (live instanceof Response) return live
-  const user = userOf(live.person)
+  const resolved = await resolveHostedCommentsApiContext(db, route.id, request, now)
+  if (resolved instanceof Response) return resolved
+  const { person, project } = resolved
+  const user = userOf(person)
   const body = await readBoundedHttpBody(request, maximumRequestBytes)
   if (!body) return problem(413, refused("its body exceeds 1 MiB."))
   const site = new URL(project.url)

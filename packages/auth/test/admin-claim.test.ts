@@ -1,4 +1,3 @@
-import { DatabaseSync } from "node:sqlite"
 import { getMigrations } from "better-auth/db/migration"
 import { admin } from "better-auth/plugins"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -11,6 +10,7 @@ import { hubAuth } from "../src/vite.ts"
 import { openSignUps } from "./open-sign-ups.ts"
 import { runViteHubCli } from "../../cli/src/index.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { authRequest, cookieHeader, managedSqlite, memoryStorage, roleOf, signUpRequest } from "./support/http.ts"
 
 const origin = "https://app.example.com"
 
@@ -23,32 +23,19 @@ type Auth = ReturnType<typeof createAuthForRequest>
 
 async function signUp(auth: Auth, email: string): Promise<string> {
   await openSignUps(auth)
-  const response = await auth.handler(new Request(`${origin}/api/auth/sign-up/email`, {
-    body: JSON.stringify({ email, name: email, password: "correct-horse-battery" }),
-    headers: { "content-type": "application/json", origin },
-    method: "POST",
-  }))
+  const response = await auth.handler(signUpRequest(origin, { email, name: email, password: "correct-horse-battery" }))
   expect(response.status).toBe(200)
-  return response.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+  return cookieHeader(response)
 }
 
 async function claim(auth: Auth, cookie: string, code: string): Promise<Response> {
-  return await auth.handler(new Request(`${origin}/api/auth/vitehub/admin-claim`, {
-    body: JSON.stringify({ code }),
-    headers: { "content-type": "application/json", cookie, origin },
-    method: "POST",
-  }))
+  return await auth.handler(authRequest(origin, "vitehub/admin-claim", { code }, { cookie }))
 }
 
 async function available(auth: Auth, cookie: string): Promise<unknown> {
-  const response = await auth.handler(new Request(`${origin}/api/auth/vitehub/admin-claim/status`, { headers: { cookie } }))
+  const response = await auth.handler(authRequest(origin, "vitehub/admin-claim/status", undefined, { cookie }))
   expect(response.status).toBe(200)
   return (await response.json() as { available: unknown }).available
-}
-
-async function roleOf(auth: Auth, email: string): Promise<unknown> {
-  const found = await (await auth.$context).internalAdapter.findUserByEmail(email)
-  return found ? Reflect.get(found.user, "role") : undefined
 }
 
 async function authWithCode() {
@@ -56,6 +43,19 @@ async function authWithCode() {
   vi.stubEnv("VITEHUB_ADMIN_CLAIM", await adminClaimHash(code))
   const auth = createAuthForRequest(defineAuth({ emailAndPassword: { enabled: true }, plugins: [admin()] }), new Request(origin))
   return { auth, code }
+}
+
+async function sqlitePair() {
+  const code = createAdminClaimCode()
+  vi.stubEnv("VITEHUB_ADMIN_CLAIM", await adminClaimHash(code))
+  const sqlite = managedSqlite()
+  const instance = () => defineFixedAuth({ emailAndPassword: { enabled: true }, plugins: [admin()], database: sqlite, secret: "admin-claim-test-secret-1234567890abcdef", baseURL: origin })
+  const [one, two] = [instance(), instance()]
+  await (await getMigrations(createBetterAuthOptions(one))).runMigrations()
+  const [authOne, authTwo] = [createAuthForRequest(one, new Request(origin)), createAuthForRequest(two, new Request(origin))]
+  const first = await signUp(authOne, "first@example.com")
+  const second = await signUp(authTwo, "second@example.com")
+  return { authOne, authTwo, code, first, second }
 }
 
 describe("VITEHUB_ADMIN_CLAIM", () => {
@@ -99,14 +99,7 @@ describe("VITEHUB_ADMIN_CLAIM", () => {
     expect(cookie).toContain("better-auth.session_data=")
     const response = await claim(auth, cookie, code)
     expect(response.status).toBe(200)
-    const cookies = new Map(cookie.split("; ").map(pair => [pair.slice(0, pair.indexOf("=")), pair]))
-    for (const header of response.headers.getSetCookie()) {
-      const pair = header.split(";")[0]!
-      const name = pair.slice(0, pair.indexOf("="))
-      if (/;\s*max-age=0(?:;|$)/i.test(header)) cookies.delete(name)
-      else cookies.set(name, pair)
-    }
-    const session = await auth.handler(new Request(`${origin}/api/auth/get-session`, { headers: { cookie: [...cookies.values()].join("; ") } }))
+    const session = await auth.handler(authRequest(origin, "get-session", undefined, { cookie: cookieHeader(cookie, response) }))
     expect(await session.json()).toMatchObject({ user: { role: "admin" } })
   })
 
@@ -139,26 +132,11 @@ describe("VITEHUB_ADMIN_CLAIM", () => {
   it.each([undefined, false, true])("supports secondary storage with storeInDatabase set to %s", async (storeInDatabase) => {
     const code = createAdminClaimCode()
     vi.stubEnv("VITEHUB_ADMIN_CLAIM", await adminClaimHash(code))
-    const cache = new Map<string, string>()
     const definition = defineFixedAuth({
       emailAndPassword: { enabled: true },
       plugins: [admin()],
       verification: { storeInDatabase, storeIdentifier: "hashed" },
-      secondaryStorage: {
-        get: async key => cache.get(key) ?? null,
-        set: async (key, value) => { cache.set(key, value) },
-        delete: async (key) => { cache.delete(key) },
-        getAndDelete: async (key) => {
-          const value = cache.get(key) ?? null
-          cache.delete(key)
-          return value
-        },
-        increment: async (key) => {
-          const value = Number(cache.get(key) ?? 0) + 1
-          cache.set(key, String(value))
-          return value
-        },
-      },
+      secondaryStorage: memoryStorage().storage,
     })
     const auth = createAuthForRequest(definition, new Request(origin))
     const cookie = await signUp(auth, "owner@example.com")
@@ -188,34 +166,15 @@ describe("VITEHUB_ADMIN_CLAIM", () => {
   it.each([false, true])("keeps claims independent of secondary-storage outages (failed grant: %s)", async (failGrant) => {
     const code = createAdminClaimCode()
     vi.stubEnv("VITEHUB_ADMIN_CLAIM", await adminClaimHash(code))
-    const cache = new Map<string, string>()
     let unavailable = false
-    const checkStorage = () => { if (unavailable) throw new Error("secondary storage unavailable") }
     const definition = defineFixedAuth({
       emailAndPassword: { enabled: true },
       plugins: [admin()],
       verification: { storeIdentifier: "hashed" },
-      secondaryStorage: {
-        get: async (key) => { checkStorage(); return cache.get(key) ?? null },
-        set: async (key, value) => {
-          if (key.startsWith("verification:")) unavailable = true
-          checkStorage()
-          cache.set(key, value)
-        },
-        delete: async (key) => { checkStorage(); cache.delete(key) },
-        getAndDelete: async (key) => {
-          checkStorage()
-          const value = cache.get(key) ?? null
-          cache.delete(key)
-          return value
-        },
-        increment: async (key) => {
-          checkStorage()
-          const value = Number(cache.get(key) ?? 0) + 1
-          cache.set(key, String(value))
-          return value
-        },
-      },
+      secondaryStorage: memoryStorage({
+        before: () => { if (unavailable) throw new Error("secondary storage unavailable") },
+        beforeSet: (key) => { if (key.startsWith("verification:")) unavailable = true },
+      }).storage,
     })
     const auth = createAuthForRequest(definition, new Request(origin))
     const owner = await signUp(auth, "owner@example.com")
@@ -253,42 +212,20 @@ describe("VITEHUB_ADMIN_CLAIM", () => {
   })
 
   it("lets only one of two Auth instances on one SQLite database use the code", async () => {
-    const code = createAdminClaimCode()
-    vi.stubEnv("VITEHUB_ADMIN_CLAIM", await adminClaimHash(code))
-    const sqlite = new DatabaseSync(":memory:")
-    const instance = () => defineFixedAuth({ emailAndPassword: { enabled: true }, plugins: [admin()], database: sqlite, secret: "admin-claim-test-secret-1234567890abcdef", baseURL: origin })
-    const [one, two] = [instance(), instance()]
-    await (await getMigrations(createBetterAuthOptions(one))).runMigrations()
-    const [authOne, authTwo] = [createAuthForRequest(one, new Request(origin)), createAuthForRequest(two, new Request(origin))]
-    const first = await signUp(authOne, "first@example.com")
-    const second = await signUp(authTwo, "second@example.com")
+    const { authOne, authTwo, code, first, second } = await sqlitePair()
     const statuses = (await Promise.all([claim(authOne, first, code), claim(authTwo, second, code)])).map(response => response.status).sort()
     expect(statuses).toEqual([200, 409])
-    sqlite.close()
   })
 
   it("allows another SQLite Auth instance to retry after a failed role grant", async () => {
-    const code = createAdminClaimCode()
-    vi.stubEnv("VITEHUB_ADMIN_CLAIM", await adminClaimHash(code))
-    const sqlite = new DatabaseSync(":memory:")
-    try {
-      const instance = () => defineFixedAuth({ emailAndPassword: { enabled: true }, plugins: [admin()], database: sqlite, secret: "admin-claim-test-secret-1234567890abcdef", baseURL: origin })
-      const [one, two] = [instance(), instance()]
-      await (await getMigrations(createBetterAuthOptions(one))).runMigrations()
-      const [authOne, authTwo] = [createAuthForRequest(one, new Request(origin)), createAuthForRequest(two, new Request(origin))]
-      const first = await signUp(authOne, "first@example.com")
-      const second = await signUp(authTwo, "second@example.com")
-      vi.spyOn((await authOne.$context).internalAdapter, "updateUser").mockRejectedValueOnce(new Error("database unavailable"))
-      expect((await claim(authOne, first, code)).status).toBe(500)
-      expect(await available(authTwo, second)).toBe(true)
-      expect((await claim(authTwo, second, code)).status).toBe(200)
-      expect((await claim(authOne, first, code)).status).toBe(409)
-      expect(await roleOf(authOne, "first@example.com")).toBe("user")
-      expect(await roleOf(authTwo, "second@example.com")).toBe("admin")
-    }
-    finally {
-      sqlite.close()
-    }
+    const { authOne, authTwo, code, first, second } = await sqlitePair()
+    vi.spyOn((await authOne.$context).internalAdapter, "updateUser").mockRejectedValueOnce(new Error("database unavailable"))
+    expect((await claim(authOne, first, code)).status).toBe(500)
+    expect(await available(authTwo, second)).toBe(true)
+    expect((await claim(authTwo, second, code)).status).toBe(200)
+    expect((await claim(authOne, first, code)).status).toBe(409)
+    expect(await roleOf(authOne, "first@example.com")).toBe("user")
+    expect(await roleOf(authTwo, "second@example.com")).toBe("admin")
   })
 
   it("shows the rule in the Auth Console", async () => {

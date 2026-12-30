@@ -202,6 +202,7 @@ describe("hubDaemon", () => {
     }))
     await file("server/daemons/reader.ts", "export default { async run({ signal, state }) { await state.set({ cursor: 1 }); await new Promise(resolve => signal.addEventListener(\"abort\", resolve)) } }\n")
     await file("route.mjs", `import { getDaemon } from ${JSON.stringify(resolve(import.meta.dirname, "../src/runtime.ts"))}\nexport default async () => Response.json(await getDaemon("reader"))`)
+    await file("inner.mjs", "import { serverFetch } from \"nitro\"\nexport default async () => { const nitro = { errors: [] }; const response = await serverFetch(\"/daemon\", undefined, { nitro }); return Response.json({ daemon: await response.json(), errors: nitro.errors.map(item => String(item.error)) }) }")
     const config: UserConfig & { nitro?: NitroConfig } = { root, nitro: { preset: "cloudflare-module" } }
     await configure(config, "build", { imports: { cloudflare: resolve(import.meta.dirname, "../src/cloudflare.ts") } })
     const nitro = await createNitro({
@@ -209,7 +210,7 @@ describe("hubDaemon", () => {
       rootDir: root,
       logLevel: 0,
       compatibilityDate: "2026-07-30",
-      handlers: [{ route: "/daemon", handler: join(root, "route.mjs") }],
+      handlers: [{ route: "/daemon", handler: join(root, "route.mjs") }, { route: "/inner", handler: join(root, "inner.mjs") }],
     })
     try {
       await prepare(nitro)
@@ -248,6 +249,8 @@ describe("hubDaemon", () => {
         await new Promise(resolve => setTimeout(resolve, 100))
       }
       expect(daemon).toMatchObject({ name: "reader", status: "running", state: { cursor: 1 }, gracefulStop: false, server: { role: "holder" } })
+      const inner = await worker.dispatchFetch("http://app/inner")
+      expect(await inner.json()).toMatchObject({ daemon: { name: "reader", status: "running" }, errors: [] })
     }
     finally {
       await worker.dispose()

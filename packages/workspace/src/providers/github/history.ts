@@ -4,6 +4,7 @@ import type { Commit, Page, TreeEntry } from "@vite-hub/forge"
 import { lookup } from "mrmime"
 import * as v from "valibot"
 
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { ViteHubError } from "@vite-hub/runtime"
 
 import { isWorkspaceConflict, workspaceConflict, workspaceError } from "../../core/errors.ts"
@@ -17,7 +18,7 @@ import {
 import {
   contentToBytes,
   decodeFile,
-  isExcludedWorkspacePath,
+  createWorkspaceExclusionMatcher,
   normalizeSafeWorkspacePath,
 } from "../../core/path.ts"
 import { workspaceErrorDiagnostics } from "../../error-diagnostics.ts"
@@ -90,6 +91,7 @@ type GitHubCommit = Commit
 
 const lastChangedBatch = 100
 const lastChangedHistoryLimit = 100
+const githubHistoryReadConcurrency = 16
 
 const pathHistory = v.object({ nodes: v.array(v.object({ oid: v.string(), authoredDate: v.string() })) })
 
@@ -630,6 +632,7 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
     const view = Object.freeze({
       revision: revisionValue,
       list: async (path = "", listOptions?: ListOptions): Promise<WorkspaceEntry[]> => {
+        const isExcluded = createWorkspaceExclusionMatcher(listOptions?.exclude)
         const prefix = viewPath(path)
         return [...directories.values(), ...entries.map(entry => ({
           path: entry.path,
@@ -641,7 +644,7 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
         }))]
           .filter(entry => entry.path && entry.path !== prefix
             && (!prefix || entry.path.startsWith(`${prefix}/`))
-            && !isExcludedWorkspacePath(entry.path, listOptions?.exclude)
+            && !isExcluded(entry.path)
             && (listOptions?.recursive || !entry.path.slice(prefix ? prefix.length + 1 : 0).includes("/")))
           .sort((left, right) => left.path.localeCompare(right.path))
       },
@@ -1048,9 +1051,12 @@ export function createGitHubWorkspaceHistory(input: GitHubHistoryOptions | (() =
       }
       const view = await open(prepared.id)
       const entries = (await view.list("", { recursive: true })).filter(entry => entry.type === "file")
+      if (entries.length) await view.preload?.(entries.map(entry => entry.path))
+      const contents = await mapWithLimit(entries, githubHistoryReadConcurrency, async entry => await view.readFile(entry.path, { encoding: "binary" }))
       const files: Record<string, WorkspaceFile> = Object.create(null)
-      for (const entry of entries) {
-        files[entry.path] = { path: entry.path, content: await view.readFile(entry.path, { encoding: "binary" }), mediaType: entry.mediaType, metadata: entry.metadata }
+      for (let index = 0; index < entries.length; index++) {
+        const entry = entries[index]!
+        files[entry.path] = { path: entry.path, content: contents[index]!, mediaType: entry.mediaType, metadata: entry.metadata }
       }
       return await check({ ref: into.ref, ifHead: expected, files, message: prepared.message, metadata: prepared.metadata }, async checked => {
         const changed = checked.changes !== undefined || !checked.files || Object.keys(checked.files).length !== entries.length

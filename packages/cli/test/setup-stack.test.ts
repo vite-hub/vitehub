@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { readFile, writeFile } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { locateViteHubConfig } from "@vite-hub/internal/config-edit"
 import { describe, expect, it } from "vitest"
 
 import { createProject, runSetup, viteConfig } from "./setup-helpers.ts"
+import { readText } from "./support/temp.ts"
 
 import type { SetupError, SetupInitPlan, SetupStatus } from "../src/setup/index.ts"
 
@@ -108,7 +109,7 @@ describe("setup stack replay", () => {
     const printed = await runSetup(["status", "--offline"], join(root, "app"))
     expect(printed.stdout).toContain(`(set ${path})`)
     const copied = join(destination, "app")
-    expect(locateViteHubConfig("vite.config.ts", await readFile(join(copied, "vite.config.ts"), "utf8"))).toMatchObject({
+    expect(locateViteHubConfig("vite.config.ts", await readText(copied, "vite.config.ts"))).toMatchObject({
       ok: true,
       site: { keys: { kv: { value } } },
     })
@@ -126,7 +127,7 @@ describe("setup stack replay", () => {
     expect(first.json.rerun).toContain("--option kv.stores.default.driver=upstash")
     const result = await replay(first.json.rerun ?? null, destination)
     expect(result.exitCode, result.stdout).toBe(0)
-    const config = locateViteHubConfig("vite.config.ts", await readFile(join(destination, "app/vite.config.ts"), "utf8"))
+    const config = locateViteHubConfig("vite.config.ts", await readText(destination, "app/vite.config.ts"))
     const kv = config.ok && config.site.keys.kv
     expect(kv && kv.kind === "literal" && kv.value).toEqual({ stores: { sessions: { driver: "upstash" }, default: { driver: "upstash" } } })
   })
@@ -161,7 +162,7 @@ describe("setup stack replay", () => {
     expect(copied.host).toEqual(source.host)
     expect(copied.packageManager).toBe("pnpm")
     expect(copied.stack).toEqual(source.stack)
-    expect(locateViteHubConfig("vite.config.ts", await readFile(join(copy, "vite.config.ts"), "utf8"))).toMatchObject({
+    expect(locateViteHubConfig("vite.config.ts", await readText(copy, "vite.config.ts"))).toMatchObject({
       ok: true,
       site: { keys: { blob: { value: { store: { bucketName: "uploads-east" } } }, queue: { value: true } } },
     })
@@ -196,7 +197,7 @@ describe("setup stack replay", () => {
     expect(recreated.exitCode, recreated.stdout).toBe(0)
     const copy = join(destination, "app")
     expect(featureStates((await status(copy)).json)).toMatchObject({ blob: "on", email: "off", env: "on", kv: "off", queue: "on" })
-    expect(locateViteHubConfig("vite.config.ts", await readFile(join(copy, "vite.config.ts"), "utf8"))).toMatchObject({
+    expect(locateViteHubConfig("vite.config.ts", await readText(copy, "vite.config.ts"))).toMatchObject({
       site: { keys: { blob: { value: { store: { binding: "TEAM_BLOB" } } } } },
     })
   })
