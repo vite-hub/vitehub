@@ -709,15 +709,16 @@ exit $status`,
     const lock = join(stateRoot, `${createHash("sha256").update(key).digest("hex")}.lock`);
     const deadPid = (await execFileAsync("sh", ["-c", "true & echo $!; wait"])).stdout.trim();
     await writeFile(lock, `${deadPid}\ntoken-dead\n`);
+    const holder = join(root, "state-holder.pid");
     const realLn = (await execFileAsync("sh", ["-c", "command -v ln"])).stdout.trim();
     await executable(
       bin,
       "ln",
       `"${realLn}" "$@" || exit 1
-if [ "$3" = "${lock}.stale-token-dead" ]; then kill -TERM "$PPID"; fi`,
+if [ "$3" = "${lock}.stale-token-dead" ]; then kill -TERM "$(cat "${holder}")" "$$"; fi`,
     );
 
-    await withEnvironment({ PATH: `${bin}:${process.env.PATH || ""}` }, async () => {
+    await withEnvironment({ CRABBOX_TEST_STATE_HOLDER: holder, PATH: `${bin}:${process.env.PATH || ""}` }, async () => {
       const sandbox = await resolveSandbox(
         {
           cwd: workspace,
