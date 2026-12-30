@@ -10,7 +10,7 @@ export const fieldAttribute = "data-content-field"
 
 export { createCommentInk, markerColors, markerTips } from "./ink.ts"
 export { decodeInk, encodeInk, InkSchema } from "./ink-codec.ts"
-export type { Ink } from "./ink.ts"
+export type { Ink, MarkerBox, MarkerColor, MarkerStroke, MarkerTip } from "./ink.ts"
 export { createCommentText } from "./text.ts"
 export { createBoxAnchor, createCommentTargets } from "./targets.ts"
 
