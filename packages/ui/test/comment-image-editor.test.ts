@@ -180,6 +180,36 @@ describe("CommentImageEditor", () => {
 });
 
 describe("CommentImageEditor while drawing and saving", () => {
+  it("undoes label changes in order and restores a deleted last label", async () => {
+    context = { measureText: () => ({ width: 60 }) };
+    const wrapper = editor();
+    const undo = wrapper.get('[aria-label="Undo"]');
+    const label = async (value: string) => {
+      await wrapper.get("[data-tip=text]").trigger("click");
+      await draw(wrapper.element);
+      const input = wrapper.get("input");
+      await input.setValue(value);
+      await input.trigger("keydown", { key: "Enter" });
+    };
+    await label("First");
+    await wrapper.get("[data-tip=arrow]").trigger("click");
+    await draw(wrapper.element);
+    await label("Second");
+    expect(wrapper.get("svg text").text()).toBe("Second");
+    await undo.trigger("click");
+    expect(wrapper.get("svg text").text()).toBe("First");
+    expect(wrapper.find("path.arrow").exists()).toBe(true);
+    await undo.trigger("click");
+    expect(wrapper.find("path.arrow").exists()).toBe(false);
+    await label("");
+    expect(wrapper.find("svg text").exists()).toBe(false);
+    expect(undo.attributes("disabled")).toBeUndefined();
+    await undo.trigger("click");
+    expect(wrapper.get("svg text").text()).toBe("First");
+    await undo.trigger("click");
+    expect(undo.attributes("disabled")).toBeDefined();
+  });
+
   it("ignores a second finger during a stroke", async () => {
     const wrapper = editor();
     const layer = wrapper.get("[data-slot=comment-image-editor-ink]").element;

@@ -34,7 +34,7 @@ const unit = (value: number) => `${((value / space) * 100).toFixed(3)}cqw`;
 
 /**
  * A picture with a layer of ink over it. `tip`, `color` and `size` say what the next stroke is. `change` gives the
- * number of strokes after each stroke and each undo.
+ * number of changes that can be undone.
  */
 export const CommentImageInk = defineComponent({
   name: "CommentImageInk",
@@ -46,7 +46,7 @@ export const CommentImageInk = defineComponent({
     size: { required: true, type: Number },
     disabled: { default: false, type: Boolean },
   },
-  emits: { change: (_strokes: number) => true },
+  emits: { change: (_changes: number) => true },
   setup(props, { emit, expose }) {
     const frame = ref<HTMLElement>();
     const picture = ref<HTMLImageElement>();
@@ -58,7 +58,14 @@ export const CommentImageInk = defineComponent({
     let press: { at: Point; label?: Inked } | undefined;
     let editor: { input: HTMLInputElement; stroke: MarkerStroke; label?: Inked } | undefined;
     const inkColor = () => markerColors[props.color];
-    const changed = () => emit("change", strokes.length);
+    const history: Array<() => void> = [];
+    const changed = () => emit("change", history.length);
+
+    function addStroke(stroke: Inked) {
+      strokes.push(stroke);
+      history.push(() => strokes.pop()?.element.remove());
+      changed();
+    }
 
     function point(event: PointerEvent): Point {
       const rect = layer.value!.getBoundingClientRect();
@@ -92,15 +99,28 @@ export const CommentImageInk = defineComponent({
       if (!label) {
         if (!text) return;
         const put = { ...stroke, text };
-        strokes.push({ ...put, element: ink.drawStroke(put, layer.value!) });
-      } else if (!text) strokes.splice(strokes.indexOf(label), 1)[0]?.element.remove();
-      else {
-        label.text = text;
-        label.color = stroke.color;
-        label.width = stroke.width;
+        return addStroke({ ...put, element: ink.drawStroke(put, layer.value!) });
+      }
+      label.element.removeAttribute("visibility");
+      if (text === label.text) return;
+      const index = strokes.indexOf(label);
+      if (!text) {
+        strokes.splice(index, 1);
+        label.element.remove();
+        history.push(() => {
+          layer.value!.insertBefore(label.element, strokes[index]?.element ?? null);
+          strokes.splice(index, 0, label);
+        });
+      } else {
+        const previous = label.text;
         // SAFETY: drawStroke draws a text stroke as an SVG group, and only text strokes reach this line.
-        ink.paintLabel(label.element as SVGGElement, label);
-        label.element.removeAttribute("visibility");
+        const group = label.element as SVGGElement;
+        history.push(() => {
+          label.text = previous;
+          ink.paintLabel(group, label);
+        });
+        label.text = text;
+        ink.paintLabel(group, label);
       }
       changed();
     }
@@ -176,8 +196,7 @@ export const CommentImageInk = defineComponent({
       current = undefined;
       if (!stroke) return;
       if (cancelled || ink.shortArrow(stroke)) return stroke.element.remove();
-      strokes.push(stroke);
-      changed();
+      addStroke(stroke);
     }
 
     onBeforeUnmount(() => editor?.input.removeEventListener("blur", commitLabel));
@@ -208,7 +227,7 @@ export const CommentImageInk = defineComponent({
       bake,
       undo() {
         commitLabel();
-        strokes.pop()?.element.remove();
+        history.pop()?.();
         changed();
       },
     } satisfies CommentImageInkHandle);
