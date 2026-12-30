@@ -42,6 +42,7 @@ import {
   providerMessage,
   readResponse,
   rejectsCredential,
+  requireRefreshGrant,
   releaseOwnedLease,
   resolveValue,
   sealedValueSchema,
@@ -451,9 +452,9 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     })
   }
 
-  async function quarantineOnFailure(connections: ConnectionStore, name: string): Promise<boolean> {
+  async function quarantineOnFailure(connections: ConnectionStore, name: string, repeatable?: { revision: string, owner: string }): Promise<boolean> {
     return await connections.secrets.read(tokenKey(name))
-      .then(current => isForgotten(current) || setStatus(name, { status: "reauth_required" }, current?.revision ?? null))
+      .then(current => isForgotten(current) || (repeatable !== undefined && current?.revision === repeatable.revision) || setStatus(name, { status: "reauth_required" }, current?.revision ?? null, undefined, repeatable?.owner))
       .catch(() => false)
   }
 
@@ -491,9 +492,9 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   async function refreshToken(
     name: string,
     definition: ConnectionDefinition,
-    stale: string,
+    stale: StoredToken,
     force: boolean,
-    initial?: { revision: string, token: StoredToken },
+    initial?: string,
   ): Promise<StoredToken> {
     const connections = await getStore()
     const key = tokenKey(name)
@@ -505,8 +506,8 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       let latest: StoredToken
       let revision: string
       if (seeded) {
-        latest = seeded.token
-        revision = seeded.revision
+        latest = stale
+        revision = seeded
         seeded = undefined
       }
       else {
@@ -517,8 +518,9 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         latest = parseToken(stored.value, name)
         revision = stored.revision
       }
+      requireRefreshGrant(name, definition, stale, latest)
       await requireAddress(name, definition, latest)
-      if (latest.accessToken !== stale && !expiresSoon(latest)) return latest
+      if (latest.accessToken !== stale.accessToken && !expiresSoon(latest)) return latest
       if (!force && !expiresSoon(latest)) return latest
       if (!latest.refreshToken) {
         if (!await setStatus(name, { status: "reauth_required" }, revision)) return await readCurrentToken(name)
@@ -546,7 +548,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         return await refreshLeasedToken(name, definition, latest, revision, currentState, () => { dispatched = true }, () => { rejected = true })
       }
       catch (error) {
-        if (dispatched && !rejected && !keepsRefreshToken(definition.provider)) releaseLease = await quarantineOnFailure(connections, name)
+        if (dispatched && !rejected) releaseLease = await quarantineOnFailure(connections, name, keepsRefreshToken(definition.provider) ? { revision, owner } : undefined)
         throw error
       }
       finally {
@@ -612,26 +614,23 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const current = await connections.secrets.read(tokenKey(name))
       if (!current) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONNECTED({ connection: name })
       const token = parseToken(current.value, name)
+      requireRefreshGrant(name, definition, latest, token)
       return token.accessToken === latest.accessToken ? next : token
     }
     if (!await setStatus(name, { ...(next.chatgpt ? { chatgpt: { clientId: next.chatgpt.clientId, expiresAt: next.expiresAt } } : {}), refreshedAt: isoNow(), scopes: next.scopes, status: "connected" }, revision, currentState)) return await readCurrentToken(name)
     return next
   }
 
-  function refresh(
-    name: string,
-    definition: ConnectionDefinition,
-    stale: string,
-    force: boolean,
-    initial?: { revision: string, token: StoredToken },
-  ): Promise<StoredToken> {
-    const key = `${name}\0${stale}`
+  async function refresh(name: string, definition: ConnectionDefinition, stale: StoredToken, force: boolean, initial?: string): Promise<StoredToken> {
+    const key = `${name}\0${stale.grantId ?? ""}\0${stale.accessToken}`
     let pending = refreshing.get(key)
     if (!pending) {
       pending = refreshToken(name, definition, stale, force, initial).finally(() => refreshing.delete(key))
       refreshing.set(key, pending)
     }
-    return pending
+    const token = await pending
+    requireRefreshGrant(name, definition, stale, token)
+    return token
   }
 
   async function requireConnected(name: string, apiKey?: boolean): Promise<ConnectionState> {
@@ -772,7 +771,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         assertApprovedGrant(token)
         if (expiresSoon(token)) {
           await requireAddress(context.name, context.definition, token, providerRequest.url)
-          token = await refresh(context.name, context.definition, token.accessToken, false, revision ? { revision, token } : undefined)
+          token = await refresh(context.name, context.definition, token, false, revision)
         }
         const call = async (current: StoredToken) => {
           await requireAddress(context.name, context.definition, current, providerRequest.url)
@@ -783,7 +782,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         if (!providerRequest.redirected && await credentialExpired(context.definition, response)) {
           if (providerRequest.write) {
             try {
-              await refresh(context.name, context.definition, token.accessToken, true)
+              await refresh(context.name, context.definition, token, true)
             }
             catch (error) {
               if (context.approvedTool?.tool) return await checkResponse(context, providerRequest, response)
@@ -794,7 +793,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           }
           void response.body?.cancel().catch(() => undefined)
           const rejected = token.accessToken
-          token = await refresh(context.name, context.definition, rejected, true)
+          token = await refresh(context.name, context.definition, token, true)
           response = await call(token)
           if (token.accessToken !== rejected && !providerRequest.redirected && !scheduler.wasRedirected(response) && rejectsCredential(context.definition, providerRequest.url, response)) {
             const message = await providerMessage(response)
@@ -1638,7 +1637,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       let token = parseToken(secretValue, input.name)
       await requireAddress(input.name, loaded, token)
       if (expiresSoon(token)) {
-        token = await refresh(input.name, loaded, token.accessToken, false, revision ? { revision, token } : undefined)
+        token = await refresh(input.name, loaded, token, false, revision)
         await requireAddress(input.name, loaded, token)
       }
       if (!chatgptScopes.every(scope => token.scopes.includes(scope))) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_PERMISSION()
@@ -1662,7 +1661,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     return await useConnectedToken(connections, { actor, name, operation: "inference", options: input }, async (secretValue, revision) => {
       let token = parseToken(secretValue, name)
       if (!token.chatgpt) throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name })
-      if (expiresSoon(token)) token = await refresh(name, loaded, token.accessToken, false, revision ? { revision, token } : undefined)
+      if (expiresSoon(token)) token = await refresh(name, loaded, token, false, revision)
       if (!chatgptScopes.every(scope => token.scopes.includes(scope))) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_PERMISSION()
       if (!token.expiresAt || token.expiresAt <= now()) throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name })
       input.signal?.throwIfAborted()

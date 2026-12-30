@@ -91,6 +91,25 @@ it("repeats a Google refresh when its token could not be stored", async () => {
   await expect(list(google.runtime)).resolves.toEqual(labels)
 })
 
+it("refuses a late call after a new Google sign-in", async () => {
+  const google = await stalledRefresh()
+  google.answers.exchange = granted("new-access")
+  await signIn(google.worker())
+  await expect(google.answerLate()).resolves.toMatchObject({ error: { code: "CONNECTIONS_UNAVAILABLE" } })
+  await expect(list(google.worker())).resolves.toEqual(labels)
+})
+
+it("quarantines a Google token when the audit fails after replacement", async () => {
+  const google = await connectGoogle()
+  const replace = google.store.bridge.replace
+  google.store.bridge.replace = async (...args) => {
+    await replace(...args)
+    throw new Error("Audit unavailable")
+  }
+  await expect(list(google.runtime)).rejects.toBeDefined()
+  expect(await google.runtime.inspect("mail")).toMatchObject({ status: "reauth_required" })
+})
+
 it("asks to reconnect when Google rejects the refresh token", async () => {
   const google = await connectGoogle()
   google.answers.refresh = () => Response.json({ error: "invalid_grant" }, { status: 400 })

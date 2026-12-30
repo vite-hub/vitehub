@@ -175,6 +175,10 @@ export function keepsRefreshToken(provider: ConnectionDefinition["provider"]): b
   return "tokenEndpoint" in provider && provider.tokenEndpoint === "https://oauth2.googleapis.com/token"
 }
 
+export function requireRefreshGrant(name: string, definition: ConnectionDefinition, stale: StoredToken, current: StoredToken): void {
+  if (keepsRefreshToken(definition.provider) && stale.grantId !== current.grantId) throw connectionsErrorDiagnostics.CONNECTIONS_UNAVAILABLE({ connection: name })
+}
+
 export function usesKey(definition: ConnectionDefinition): boolean {
   return isApiKeyProvider(definition.provider) || isBlueskyProvider(definition.provider)
 }
