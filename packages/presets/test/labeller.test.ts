@@ -121,6 +121,32 @@ describe("labeller preset", () => {
     expect(calls).toEqual([["modify", { addLabels: ["Receipts"], removeLabels: [] }]])
   })
 
+  it("repeats the first choice when Gmail did not confirm the label", async () => {
+    const calls: unknown[] = []
+    let lost = true
+    const agent = configured()
+    const { intercept, hooks } = agent as unknown as { hooks: Record<"agent:finish", (event: { message: unknown, result: unknown }) => Promise<void>>, intercept: (context: { context: { get: (key: string) => unknown } }) => unknown }
+    const retried = { ...message, id: "m1" }
+    const sent = {
+      channel: "gmail",
+      data: retried,
+      modify: async (input: unknown) => {
+        calls.push(input)
+        if (lost) throw new Error("Gmail response lost")
+      },
+    }
+    const choice = { label: { choice: "Receipts", confidence: 0.9 } }
+    const ask = () => intercept({ context: { get: () => retried } })
+
+    expect(await ask()).toBeUndefined()
+    await expect(hooks["agent:finish"]({ message: sent, result: choice })).rejects.toThrow("Gmail response lost")
+    expect(await ask()).toEqual(choice)
+    lost = false
+    await hooks["agent:finish"]({ message: sent, result: choice })
+    expect(calls).toMatchObject([{ addLabels: ["Receipts"] }, { addLabels: ["Receipts"] }])
+    expect(await ask()).toBeUndefined()
+  })
+
   it("still labels when an extension adds its own finish hook", async () => {
     const calls: unknown[] = []
     const message = { channel: "gmail", modify: async (input: unknown) => { calls.push(["modify", input]) } }

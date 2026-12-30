@@ -346,14 +346,14 @@ export const labeller: LabellerAgent = defineAgent({
     const channelOptions: GmailChannelOptions = { labels, bodyLimit, client, hideUnmanagedLabels, ...(maxAttempts === undefined ? {} : { maxAttempts }), ...(connection === undefined ? {} : { connection }) }
     if (options.dryRun) channelOptions.dryRun = true
     const channel = gmail(channelOptions)
+    const unconfirmed = new Map<string, LabellerResult>()
     return defineAgent({
       description: "Label Gmail messages with ordered rules, then a constrained Jev choice.",
       channels: { gmail: channel },
       intercept: ({ context }) => {
         // SAFETY: The Gmail Channel places its validated GmailMessage at this owned context key.
         const message = context.get(channelMessageContextKey) as GmailMessage | undefined
-        const selected = message ? decision(message, compiledRules) : undefined
-        return selected ? selected : undefined
+        return message ? unconfirmed.get(message.id) ?? decision(message, compiledRules) : undefined
       },
       driver: {
         ask: {
@@ -376,13 +376,18 @@ export const labeller: LabellerAgent = defineAgent({
           const currentLabels = Array.isArray(currentLabelIds) ? new Set(currentLabelIds) : undefined
           const addLabels: string[] = []
           const removeLabels: string[] = []
+          const write = async (send: () => Promise<void>) => {
+            unconfirmed.set(message.data?.id, output)
+            await send()
+            unconfirmed.delete(message.data?.id)
+          }
           if (relabel) {
             for (const name of Object.keys(labels)) {
               if (name !== label) removeLabels.push(name)
             }
           }
           if (!label) {
-            if (removeLabels.length) await message.modify({ addLabels, currentLabelIds, removeLabels })
+            if (removeLabels.length) await write(async () => await message.modify({ addLabels, currentLabelIds, removeLabels }))
             return
           }
           addLabels.push(label)
@@ -398,10 +403,10 @@ export const labeller: LabellerAgent = defineAgent({
             if ((!currentLabels || currentLabels.has("INBOX")) && !removeLabels.includes("INBOX")) removeLabels.push("INBOX")
           }
           if (addLabels.length || removeLabels.length) {
-            await message.modify({ addLabels, currentLabelIds, removeLabels })
+            await write(async () => await message.modify({ addLabels, currentLabelIds, removeLabels }))
           }
           else if (shouldTrash) {
-            await message.trash()
+            await write(async () => await message.trash())
           }
         },
       },
