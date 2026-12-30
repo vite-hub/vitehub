@@ -95,7 +95,6 @@
       "chat-session-states",
       "code-block",
       "comments",
-      "comments-layer",
       "comments-panel",
       "copy-button",
       "drop-field",
@@ -127,7 +126,6 @@
       "chat-session-states",
       "code-block",
       "comments",
-      "comments-layer",
       "comments-panel",
       "copy-button",
       "drop-field",
@@ -159,7 +157,6 @@
       "chat-session-states",
       "code-block",
       "comments",
-      "comments-layer",
       "copy-button",
       "drop-field",
       "editor-preview-states",
@@ -250,20 +247,6 @@
   {
     "framework": "svelte",
     "field": "resources",
-    "match": "media query listeners: 2",
-    "example": "comments-layer",
-    "reason": "When the page thread loads before Escape, comark-motion and ViteHub each keep one reduced-motion listener for the life of the page."
-  },
-  {
-    "framework": "svelte",
-    "field": "unmount",
-    "match": "media query listeners: 2",
-    "example": "comments-layer",
-    "reason": "When the page thread loads before Escape, comark-motion and ViteHub each keep one reduced-motion listener for the life of the page."
-  },
-  {
-    "framework": "svelte",
-    "field": "resources",
     "match": "resize observers: 1",
     "example": "comments",
     "reason": "The Svelte MotionList observes the comment list until it unmounts."
@@ -296,11 +279,12 @@
     "example": [
       "markdown-states",
       "markdown-editor-states",
+      "comments-layer",
       "comments-thread",
       "comments-list",
       "comments-panel"
     ],
-    "reason": "markdown-states, markdown-editor-states, comments-thread, comments-list and comments-panel can hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "reason": "ViteHub and comark-motion each keep one reduced-motion listener for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "react",
@@ -309,11 +293,12 @@
     "example": [
       "markdown-states",
       "markdown-editor-states",
+      "comments-layer",
       "comments-thread",
       "comments-list",
       "comments-panel"
     ],
-    "reason": "markdown-states, markdown-editor-states, comments-thread, comments-list and comments-panel can hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "reason": "ViteHub and comark-motion each keep one reduced-motion listener for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "svelte",
@@ -322,11 +307,12 @@
     "example": [
       "markdown-states",
       "markdown-editor-states",
+      "comments-layer",
       "comments-thread",
       "comments-list",
       "comments-panel"
     ],
-    "reason": "markdown-states, markdown-editor-states, comments-thread, comments-list and comments-panel can hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "reason": "ViteHub and comark-motion each keep one reduced-motion listener for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "react",

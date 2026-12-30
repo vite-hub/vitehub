@@ -17,6 +17,7 @@ const send = async (field, body) => {
   await field.fill(body)
   await field.press("Enter")
 }
+const motionReady = page => page.waitForFunction(() => Boolean(window.__comarkMotion))
 const closed = async (page, selector) => page.locator(selector).waitFor({ state: "detached" })
 const locationOf = (page, selector) => page.locator(selector).evaluate(node => [parseFloat(node.style.left), parseFloat(node.style.top)])
 
@@ -84,6 +85,7 @@ export default quiet([
       await page.locator(`${saved} [data-slot="comment-pin"]`).click()
       const thread = '[data-slot="comment-thread"]:not([data-preview])'
       await page.locator(thread).getByText("Pin this.", { exact: true }).first().waitFor()
+      await motionReady(page)
       await page.mouse.click(15, 15)
       await closed(page, thread)
     },
@@ -111,6 +113,7 @@ export default quiet([
       await page.mouse.move(15, 15)
       const thread = `${island} [data-slot="comment-thread"]`
       await page.locator(`${thread} [data-slot="markdown"] p:text-is("Whole page.")`).first().waitFor()
+      await motionReady(page)
       await page.keyboard.press("Escape")
       await closed(page, thread)
     },
