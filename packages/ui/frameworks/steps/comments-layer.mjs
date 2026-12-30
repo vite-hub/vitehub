@@ -109,9 +109,10 @@ export default quiet([
       await page.locator('[data-slot="comment-page-island-trigger"]').click()
       await page.locator('[data-slot="comment-page-island-item"]').getByText("Whole page.").click()
       await page.mouse.move(15, 15)
-      await page.locator(`${island} [data-slot="comment-thread"]`).getByText("Whole page.", { exact: true }).first().waitFor()
+      const thread = `${island} [data-slot="comment-thread"]`
+      await page.locator(`${thread} [data-slot="markdown"] p:text-is("Whole page.")`).first().waitFor()
       await page.keyboard.press("Escape")
-      await closed(page, `${island} [data-slot="comment-thread"]`)
+      await closed(page, thread)
     },
   },
 ])
