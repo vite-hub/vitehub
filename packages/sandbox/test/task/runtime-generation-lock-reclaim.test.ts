@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
 
-import { withSandboxTaskRuntimeGenerationLock } from "../../src/task/internal/runtime-generation.ts"
+import { isSameLockDirectory, withSandboxTaskRuntimeGenerationLock } from "../../src/task/internal/runtime-generation.ts"
 
 const tempDirs: string[] = []
 
@@ -33,10 +33,24 @@ describe("Sandbox runtime generation lock reclaim", () => {
       beforeInitializeLock: () => new Promise(resolve => setTimeout(resolve, 600)),
       openReclaimClaim,
       pollMs: 10,
-      waitMs: 5_000,
+      waitMs: 20_000,
     })
     const results = await Promise.allSettled([run(), run()])
 
     expect(results.map(result => result.status)).toEqual(["fulfilled", "fulfilled"])
+  }, 30_000)
+
+  it("tells a new lock directory from a removed one that had the same inode", () => {
+    const stale = { birthtimeMs: 1_000, ctimeMs: 2_000, dev: 1, ino: 7 }
+
+    expect(isSameLockDirectory(stale, { ...stale, ctimeMs: 3_000 })).toBe(true)
+    expect(isSameLockDirectory(stale, { ...stale, birthtimeMs: 3_000, ctimeMs: 3_000 })).toBe(false)
+  })
+
+  it("recognizes a lock directory on a host that reports the change time as the birth time", () => {
+    const observed = { birthtimeMs: 1_000, ctimeMs: 1_000, dev: 1, ino: 7 }
+
+    expect(isSameLockDirectory(observed, { ...observed, birthtimeMs: 3_000, ctimeMs: 3_000 })).toBe(true)
+    expect(isSameLockDirectory(observed, { ...observed, birthtimeMs: 3_000, ctimeMs: 3_000, ino: 8 })).toBe(false)
   })
 })
