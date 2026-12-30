@@ -92,8 +92,6 @@ export function availablePort() {
   return withReservedPort(async port => port)
 }
 
-const gracefulShutdownEnv = { CI: "", TEST: "" }
-
 async function stopNodeServer(child: ReturnType<typeof spawn>) {
   if (child.exitCode !== null || child.signalCode !== null) return
   const timeout = setTimeout(() => child.kill("SIGKILL"), 10_000)
@@ -136,6 +134,8 @@ export async function startNodeServer(entry: string, cwd: string, env: NodeJS.Pr
     await stopNodeServer(child)
   }
 }
+
+const gracefulShutdownEnv = { CI: "", TEST: "" }
 
 export async function withNodeServer<T>(entry: string, cwd: string, callback: (origin: string) => Promise<T>) {
   const port = await availablePort()

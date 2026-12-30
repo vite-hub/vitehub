@@ -66,7 +66,7 @@ export default defineConfig({
       },
       "doctor:strict": {
         cache: false,
-        command: "node scripts/doctor-strict.mjs",
+        command: "vp run --cache -t vite-hub#build && node scripts/doctor-strict.mjs",
       },
       formal: {
         cache: false,
