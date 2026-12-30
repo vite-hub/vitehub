@@ -14,7 +14,7 @@ icon: i-lucide-search
 
 ## Configure web search
 
-Use `webSearch({ mode: 'model' })` when the provider supports native web search.
+Use `webSearch({ mode: 'model' })` with a model-backed Driver whose provider supports the `openai.web_search` tool.
 
 Use tool mode to choose the search provider. For a new install with AI SDK 7, install `@agntn/web@^0.9.1` on Node.js 26 or newer (`pnpm add @agntn/web@^0.9.1`). Existing Node.js 24 apps can keep `@agntn/web@0.5.x` and their pnpm allowance for its AI SDK 6 peer when upgrading ViteHub. For a new app on Node.js 24, use model mode with a provider that supports native web search.
 

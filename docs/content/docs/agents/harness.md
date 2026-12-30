@@ -82,7 +82,7 @@ driver: codexDriver({
 }),
 ```
 
-Now Codex runs the loop, its own file and shell tools, and the session, so `workspaceShell()` adds no second set of file tools. See [Use a provider-backed Driver](/docs/agents/agent-drivers#use-a-provider-backed-driver) for package, credential, and host setup.
+Now Codex runs the loop, its own file and shell tools, and the session, so `workspaceShell()` adds no second set of file tools. It works in a temporary directory with the Workspace files. Provider actions ask for approval by default (`permissions: 'ask'`). See [Use a provider-backed Driver](/docs/agents/agent-drivers#use-a-provider-backed-driver) for package, credential, and host setup.
 
 ## How ViteHub works as an agent harness
 
