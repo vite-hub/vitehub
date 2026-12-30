@@ -319,9 +319,17 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
 
   const persist = (job: StoredJob, payload: JobPayload) => writeJsonAtomic(file(job), { ...job, ...payload })
 
-  async function persistClaims(now: number) {
+  async function persistClaims(now: number, additions: [string, { id: string, until: number }][] = []) {
     for (const [key, claim] of claims) if (claim.until <= now) claims.delete(key)
-    await writeJsonAtomic(claimsFile, Object.fromEntries(claims))
+    const next = Object.fromEntries([...claims, ...additions])
+    try {
+      await writeJsonAtomic(claimsFile, next)
+    }
+    catch (error) {
+      const stored = await readFile(claimsFile, "utf8").catch(() => undefined)
+      if (stored !== JSON.stringify(next)) throw error
+    }
+    for (const [key, claim] of additions) claims.set(key, claim)
   }
 
   async function loadClaims() {
@@ -672,13 +680,18 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
           await Promise.allSettled(created.map(unlink))
           throw failed.reason
         }
+        if (claimed.length > 0) {
+          try {
+            await persistClaims(now, claimed)
+          }
+          catch (error) {
+            await Promise.allSettled([...created.map(unlink), rm(`${claimsFile}.tmp`, { force: true })])
+            throw error
+          }
+        }
         for (const job of created) {
           delete job.payload
           jobs.set(job.key, job)
-        }
-        if (claimed.length > 0) {
-          for (const [key, claim] of claimed) claims.set(key, claim)
-          await persistClaims(now).catch((error: unknown) => console.error(`[vitehub:queue] The local provider cannot write ${claimsFile}. A restart forgets the keys that dedupeFor holds.`, error))
         }
         scheduleNew(created)
         return ids
