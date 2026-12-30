@@ -3,6 +3,7 @@ import { useShortcut } from "@ui-sdk/vue/shortcuts";
 import { usePrimitiveRailExpansion, usePrimitiveRailLayout } from "@vite-hub/ui/primitive-rail";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 
+import { consoleHomeLink } from "../client/home-link";
 import { closeConsoleSidebarDrawer, consoleSidebarDrawer, consoleSidebarLabels, consoleSidebarOpen, consoleSidebarPeek, setConsoleSidebarBeside, toggleConsoleSidebar } from "../client/sidebar";
 import ConsoleMark from "./console-mark.vue";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
@@ -17,6 +18,7 @@ withDefaults(defineProps<{
 
 const emit = defineEmits<{ home: [event: MouseEvent], search: [] }>();
 
+const homeLink = consoleHomeLink();
 const ready = ref(false);
 
 const root = useTemplateRef<HTMLElement>("root");
@@ -113,6 +115,7 @@ onBeforeUnmount(() => {
         <slot />
       </div>
       <div class="vitehub-sidebar__rule" />
+      <ConsoleSidebarItem v-if="homeLink" :label="homeLink.label" icon="i-lucide-arrow-up-right" :href="homeLink.href" />
       <slot name="footer" />
     </nav>
   </div>

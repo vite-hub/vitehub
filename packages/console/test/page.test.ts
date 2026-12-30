@@ -53,6 +53,20 @@ describe("renderConsolePage", () => {
   })
 })
 
+describe("home link", () => {
+  const html = '<html><head></head><body></body></html>'
+
+  it("writes the link into the page, with its text and URL escaped", () => {
+    const page = renderConsolePage(html, visit("/"), { href: "https://example.com/?a=1&b=2", label: `"><script>$&</script>` })
+    expect(page).toContain('<meta name="vitehub-console-home-link" content="&quot;&gt;&lt;script&gt;$&amp;&lt;/script&gt;" data-href="https://example.com/?a=1&amp;b=2">')
+    expect(page).not.toContain("<script>")
+  })
+
+  it("leaves the page as it is without a link", () => {
+    expect(renderConsolePage(html, visit("/"))).toBe(html)
+  })
+})
+
 describe("consolePageServes", () => {
   it("serves the page on the Skills screen, and leaves routes to their own 404", () => {
     for (const path of ["/", "/skills", "/skills/", "/team", "/skillset", "/pages"]) expect(consolePageServes(path), path).toBe(true)

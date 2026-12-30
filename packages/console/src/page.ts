@@ -1,3 +1,5 @@
+import type { ConsoleHomeLink } from "./home-link.ts"
+
 /** The first paint of the Console page. The page draws the frame of this view until its app mounts. */
 export type ConsolePageBoot = "app" | "invite" | "shell" | "sign-in"
 
@@ -40,14 +42,23 @@ export function consolePageServes(pathname: string): boolean {
 
 /**
  * The page with the first paint of the request's view. A page of the sidebar also marks its row. With a session cookie,
- * the HTML starts the boot read, so the account loads while the page code downloads.
+ * the HTML starts the boot read, so the account loads while the page code downloads. A home link goes into a `meta`
+ * element that the app reads.
  */
-export function renderConsolePage(html: string, request: Request): string {
+export function renderConsolePage(html: string, request: Request, homeLink?: ConsoleHomeLink): string {
   const boot = consolePageBoot(request)
   const page = boot === "shell" ? /^\/(home|team|team-settings|env-values|mcp-client|trash|settings)\/?$/.exec(new URL(request.url).pathname)?.[1] ?? "" : ""
-  const marked = html.replace('data-vitehub-boot="app" data-vitehub-page=""', `data-vitehub-boot="${boot}" data-vitehub-page="${page}"`)
+  let marked = html.replace('data-vitehub-boot="app" data-vitehub-page=""', `data-vitehub-boot="${boot}" data-vitehub-page="${page}"`)
+  if (homeLink) {
+    const meta = `<meta name="vitehub-console-home-link" content="${attribute(homeLink.label)}" data-href="${attribute(homeLink.href)}">`
+    marked = marked.replace("<head>", () => `<head>\n    ${meta}`)
+  }
   if (boot !== "app" && boot !== "shell") return marked
   return marked.replace("<head>", `<head>\n    <link rel="preload" href="${consoleAccountPath}" as="fetch" crossorigin>`)
+}
+
+function attribute(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 }
 
 /**
