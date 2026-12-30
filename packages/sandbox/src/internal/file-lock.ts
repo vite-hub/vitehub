@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rmdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 
@@ -19,46 +19,46 @@ export async function acquireFileLock(
   const removeLock = options.rmdir ?? rmdir;
   const writeOwner = options.writeFile ?? writeFile;
   const token = randomUUID();
-  while (true) {
-    abortSignal?.throwIfAborted();
-    const acquired = await mkdir(path, { mode: 0o700 }).then(
-      () => true,
-      async (error: NodeJS.ErrnoException) => {
-        if (error.code !== "EEXIST") throw error;
-        const staleToken = await staleLock(path);
-        if (staleToken) {
-          const stillStale = async () => (await staleLock(path)) === staleToken;
-          if (await stillStale())
-            await removeLock(path).catch(async () => {
-              if (await stillStale()) await moveLock(path, `${path}.stale-${staleToken}`);
-            }).catch(() => undefined);
-          return false;
-        }
-        return false;
-      },
+  const pending = `${path}.pending-${token}`;
+  abortSignal?.throwIfAborted();
+  await mkdir(pending, { mode: 0o700 });
+  try {
+    await writeOwner(
+      join(pending, "owner.json"),
+      JSON.stringify({ host: hostname(), pid: process.pid, token }),
+      { flag: "wx", mode: 0o600 },
     );
-    if (acquired) {
+    while (true) {
+      abortSignal?.throwIfAborted();
       try {
-        await writeOwner(
-          join(path, "owner.json"),
-          JSON.stringify({ host: hostname(), pid: process.pid, token }),
-          { flag: "wx", mode: 0o600 },
-        );
+        await rename(pending, path);
+        break;
       } catch (error) {
-        const lostToAnotherWaiter = error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "EEXIST");
-        if (lostToAnotherWaiter) continue;
-        await rm(path, { force: true, recursive: true }).catch(() => undefined);
-        throw error;
+        if (!(error instanceof Error && "code" in error)) throw error;
+        if (error.code !== "EEXIST" && error.code !== "ENOTEMPTY") {
+          if (error.code !== "EPERM" || !(await stat(path).catch(() => undefined))?.isDirectory())
+            throw error;
+        }
       }
-      let released = false;
-      return async () => {
-        if (released) return;
-        await rm(path, { force: true, recursive: true });
-        released = true;
-      };
+      const staleToken = await staleLock(path);
+      if (staleToken && (await staleLock(path)) === staleToken) {
+        await removeLock(path).catch(async () => {
+          if ((await staleLock(path)) === staleToken)
+            await moveLock(path, `${path}.stale-${staleToken}`);
+        }).catch(() => undefined);
+      }
+      await abortable(new Promise((resolvePromise) => setTimeout(resolvePromise, 25)), abortSignal);
     }
-    await abortable(new Promise((resolvePromise) => setTimeout(resolvePromise, 25)), abortSignal);
+  } catch (error) {
+    await rm(pending, { force: true, recursive: true }).catch(() => undefined);
+    throw error;
   }
+  let released = false;
+  return async () => {
+    if (released) return;
+    await rm(path, { force: true, recursive: true });
+    released = true;
+  };
 }
 
 async function staleLock(path: string) {

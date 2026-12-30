@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, readdir, rename, rm, rmdir, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readdir, rename, rm, rmdir, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -29,6 +29,7 @@ describe("acquireFileLock", () => {
     roots.push(root);
     const path = join(root, "lock");
     await mkdir(path);
+    await writeFile(join(path, "owner.json"), "");
     const old = new Date(Date.now() - 60_000);
     await utimes(path, old, old);
 
@@ -49,51 +50,47 @@ describe("acquireFileLock", () => {
 
     expect(maxHolders).toBe(1);
     expect(ownerLostWhileHeld).toBe(false);
-    expect(await readdir(root)).toEqual([]);
+    expect(await readdir(root)).toEqual([expect.stringMatching(/^lock\.stale-/)]);
   });
 
-  it("takes the lock again when a late waiter removes it before the owner is written", async () => {
+  it("replaces an empty stale directory with a complete lock", async () => {
     const root = await mkdtemp(join(tmpdir(), "file-lock-"));
     roots.push(root);
     const path = join(root, "lock");
-    let removed = false;
-    const release = await acquireFileLock(path, undefined, {
-      writeFile: async (...args) => {
-        if (!removed) {
-          removed = true;
-          await rmdir(path);
-        }
-        return writeFile(...args);
-      },
-    });
-
+    await mkdir(path);
+    await utimes(path, 1, 1);
+    const release = await acquireFileLock(path);
     expect(await readdir(path)).toEqual(["owner.json"]);
     await release();
     expect(await readdir(root)).toEqual([]);
   });
 
-  it("waits when another waiter writes the owner first", async () => {
+  it("waits if another holder acquires while the owner file is open", async () => {
     const root = await mkdtemp(join(tmpdir(), "file-lock-"));
     roots.push(root);
     const path = join(root, "lock");
     const events: string[] = [];
     const release = await acquireFileLock(path, undefined, {
-      writeFile: async (...args) => {
-        if (!events.length) {
-          events.push("removed");
-          await rmdir(path);
+      writeFile: async (file, data) => {
+        if (typeof file !== "string" || typeof data !== "string") throw new Error("Expected text");
+        const handle = await open(file, "wx");
+        try {
+          await utimes(dirname(file), 1, 1);
           const other = await acquireFileLock(path);
+          await handle.writeFile(data);
           setTimeout(() => {
             events.push("other released");
             void other();
           }, 100);
+        } finally {
+          await handle.close();
         }
-        return writeFile(...args);
       },
     });
 
     events.push("acquired");
-    expect(events).toEqual(["removed", "other released", "acquired"]);
+    expect(events).toEqual(["other released", "acquired"]);
     await release();
+    expect(await readdir(root)).toEqual([]);
   });
 });
