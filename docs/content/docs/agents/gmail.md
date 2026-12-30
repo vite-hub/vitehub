@@ -294,7 +294,9 @@ The Channel verifies Google OIDC and the Pub/Sub envelope before it reads or wri
 
 The first push or poll only stores the cursor; [replay](#replay-past-mail) reads earlier mail. When the credentials change to another mailbox, its first push or poll stores a new cursor, because history IDs of two mailboxes cannot be compared. Gmail keeps history for about a week. When the stored history is gone, the Channel reads the last two days of Inbox mail and continues from the current history.
 
-One process at a time reads the mailbox. A sync stops after 4 minutes. It saves its checkpoint and frees the mailbox, and the next push or poll continues. A sync that hangs, for example on a request without a timeout, stops renewing its mailbox lock at 4 minutes and loses it within a minute. A process that stops in the middle of a sync also frees the mailbox within a minute. Then the next sync reads the mailbox, and the late writes of the hung sync fail.
+One process at a time reads the mailbox. A push during a sync makes the running sync read once more.
+
+A sync stops after 4 minutes. It saves its checkpoint and frees the mailbox, and the next push or poll continues. A sync that hangs, for example on a request without a timeout, stops renewing its mailbox lock at 4 minutes and loses it within a minute. A process that stops in the middle of a sync also frees the mailbox within a minute. Then the next sync reads the mailbox, and the late writes of the hung sync fail.
 
 A push or poll that finds no new mail sends 3 State requests, which are Durable Object requests on Cloudflare: one takes the mailbox lock and reads the cursor, one marks the sync as started, and one writes the result and releases the lock. A push that the stored cursor already covers sends none, or one in a new process. A sync with new mail adds one request for each page and one for each message. Repeated pushes skip completed messages, which needs an Invocation journal: configure `invocations` or enable the [Console](/docs/console). An inline run stays retryable until its terminal status is stored; if the process is lost, the retry starts when the claim expires.
 
