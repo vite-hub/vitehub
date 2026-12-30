@@ -17,6 +17,7 @@ import * as v from "valibot"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { resolveActivityRetention, type ResolvedActivityRetention } from "./internal/activity-retention.ts"
 import { ownerRemoval } from "./internal/owner-removal.ts"
+import { refuseClaim } from "./internal/refresh-takeover.ts"
 import { registerConnectedUse, type ConnectedUseInput, type ConnectedUseResult } from "./internal/store-fast-path.ts"
 
 import type { EnvAccessStore, EnvActivity, EnvBridge, EnvSecretStore } from "@vite-hub/env/bridge"
@@ -78,7 +79,7 @@ export interface ConnectionStore {
     /** Read and delete one pending authorization. */
     take: (state: string) => Promise<ConnectionAuthorization | undefined>
   }
-  /** Serialize callback exchange, refresh, and revoke across runtimes. Never replace an unresolved expired lease. */
+  /** Serialize callback exchange, refresh, and revoke across runtimes. Never replace an unresolved expired lease. When its owner starts with `repeatable:`, a store may give the token a new revision, release the lease, and answer `busy`. */
   refreshLeases: {
     claim: (input: { expiresAt: number, name: string, now: number, owner: string, revision: string }) => Promise<"acquired" | "busy" | "expired">
     release: (name: string, owner: string) => Promise<void>
@@ -795,19 +796,17 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       async claim(input) {
         await initialize()
         if (db.postgres) {
-          const rows = await db.all(sql`WITH inserted AS (INSERT INTO ${leaseTable} (${ownerColumn}name, owner, revision, expires_at) VALUES (${ownerValue}${input.name}, ${input.owner}, ${input.revision}, ${input.expiresAt}) ON CONFLICT (${ownerColumn}name) DO NOTHING RETURNING name) SELECT 1 AS acquired, NULL::TEXT AS revision, NULL::BIGINT AS expires_at FROM inserted UNION ALL SELECT 0 AS acquired, revision, expires_at FROM ${leaseTable} WHERE ${scope}name = ${input.name} AND NOT EXISTS (SELECT 1 FROM inserted)`)
+          const rows = await db.all(sql`WITH inserted AS (INSERT INTO ${leaseTable} (${ownerColumn}name, owner, revision, expires_at) VALUES (${ownerValue}${input.name}, ${input.owner}, ${input.revision}, ${input.expiresAt}) ON CONFLICT (${ownerColumn}name) DO NOTHING RETURNING name) SELECT 1 AS acquired, NULL::TEXT AS owner, NULL::BIGINT AS expires_at FROM inserted UNION ALL SELECT 0 AS acquired, owner, expires_at FROM ${leaseTable} WHERE ${scope}name = ${input.name} AND NOT EXISTS (SELECT 1 FROM inserted)`)
           const row = rows[0]
           if (isRecord(row) && Number(row.acquired) === 1) return "acquired"
-          const lease = v.safeParse(v.object({ expires_at: databaseInteger, revision: v.string() }), row)
-          return lease.success && lease.output.expires_at <= input.now ? "expired" : "busy"
+          return await refuseClaim({ db, leaseTable, scope, secrets }, input, row)
         }
         const [inserted, existing] = await db.batch([
           { kind: "all", query: sql`INSERT INTO ${leaseTable} (${ownerColumn}name, owner, revision, expires_at) VALUES (${ownerValue}${input.name}, ${input.owner}, ${input.revision}, ${input.expiresAt}) ON CONFLICT (${ownerColumn}name) DO NOTHING RETURNING name` },
-          { kind: "all", query: sql`SELECT revision, expires_at FROM ${leaseTable} WHERE ${scope}name = ${input.name}` },
+          { kind: "all", query: sql`SELECT owner, expires_at FROM ${leaseTable} WHERE ${scope}name = ${input.name}` },
         ])
         if (inserted!.length === 1) return "acquired"
-        const lease = v.safeParse(v.object({ expires_at: databaseInteger, revision: v.string() }), existing![0])
-        return lease.success && lease.output.expires_at <= input.now ? "expired" : "busy"
+        return await refuseClaim({ db, leaseTable, scope, secrets }, input, existing![0])
       },
       async release(name, owner) {
         await initialize()

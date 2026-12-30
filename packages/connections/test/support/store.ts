@@ -1,6 +1,9 @@
+import { createRequire } from "node:module"
+
 import { createClient } from "@libsql/client"
 import { drizzle as drizzleD1 } from "drizzle-orm/d1"
 import { drizzle } from "drizzle-orm/libsql"
+import { PgDialect } from "drizzle-orm/pg-core"
 import { SQLiteDialect } from "drizzle-orm/sqlite-core"
 import { Miniflare } from "miniflare"
 import { onTestFinished } from "vitest"
@@ -30,6 +33,27 @@ export function openSqliteStore(options: {
     encryptionKeys: options.encryptionKeys ?? [TEST_KEY],
   })
   return { client, db, store }
+}
+
+interface Database {
+  close(): Promise<void>
+  query(sql: string, params: unknown[]): Promise<unknown>
+}
+
+const requireFromDatabase = createRequire(new URL("../../../database/package.json", import.meta.url))
+const { PGlite } = requireFromDatabase("@electric-sql/pglite") as { PGlite: new () => Database }
+
+export function openPostgresStore() {
+  const pg = new PGlite()
+  onTestFinished(() => pg.close())
+  const dialect = new PgDialect()
+  return createDatabaseConnectionStore({
+    db: { execute(query) {
+      const built = dialect.sqlToQuery(query)
+      return pg.query(built.sql, built.params)
+    } },
+    encryptionKeys: [TEST_KEY],
+  })
 }
 
 export function createD1Worker(): Miniflare {
