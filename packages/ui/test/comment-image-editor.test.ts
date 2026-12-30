@@ -2,7 +2,7 @@
 
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h, Teleport } from "vue";
+import { defineComponent, h } from "vue";
 
 import { CommentComposer } from "../src/index.ts";
 import { CommentImageEditor } from "../src/internal/comment-image-editor.ts";
@@ -20,14 +20,12 @@ const ButtonStub = defineComponent({
     };
   },
 });
-const modal = (teleport: boolean) => defineComponent({
+const ModalStub = defineComponent({
   inheritAttrs: false,
   props: { open: Boolean },
-  setup: (props, { slots }) => () => (props.open ? (teleport ? h(Teleport, { to: "body" }, slots.content?.() ?? []) : slots.content?.()) : null),
+  setup: (props, { slots }) => () => (props.open ? slots.content?.() : null),
 });
-const stubs = { ViteHubButton: ButtonStub, ViteHubIcon: defineComponent({ setup: () => () => h("span") }) };
-const global = { stubs: { ...stubs, ViteHubModal: modal(false) } };
-const teleported = { stubs: { ...stubs, ViteHubModal: modal(true) } };
+const global = { stubs: { ViteHubButton: ButtonStub, ViteHubIcon: defineComponent({ setup: () => () => h("span") }), ViteHubModal: ModalStub } };
 const shot = new File(["png"], "shot.png", { type: "image/png" });
 const mounted: VueWrapper[] = [];
 
@@ -67,7 +65,7 @@ async function draw(root: ParentNode) {
 }
 
 function composer(props: Record<string, unknown> = {}) {
-  const wrapper = mount(CommentComposer, { attachTo: document.body, global: teleported, props: { autofocus: false, editImages: true, files: [shot], modelValue: "Looks off", ...props } });
+  const wrapper = mount(CommentComposer, { attachTo: document.body, global, props: { autofocus: false, editImages: true, files: [shot], modelValue: "Looks off", ...props } });
   mounted.push(wrapper);
   return wrapper;
 }
@@ -169,6 +167,65 @@ describe("CommentImageEditor", () => {
   });
 });
 
+describe("CommentImageEditor while drawing and saving", () => {
+  it("ignores a second finger during a stroke", async () => {
+    const wrapper = editor();
+    const layer = wrapper.get("[data-slot=comment-image-editor-ink]").element;
+    const at = (type: string, pointerId: number, x: number) => layer.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX: x, clientY: 100, pointerId }));
+    at("pointerdown", 1, 100);
+    at("pointerdown", 2, 600);
+    at("pointermove", 1, 300);
+    at("pointerup", 2, 600);
+    at("pointerup", 1, 300);
+    await flushPromises();
+    expect(wrapper.findAll("[data-slot=comment-image-editor-ink] path")).toHaveLength(1);
+    await wrapper.get("[aria-label=Undo]").trigger("click");
+    expect(wrapper.find("[data-slot=comment-image-editor-ink] path").exists()).toBe(false);
+  });
+
+  it("blocks Cancel, Remove and Undo until the drawing is saved", async () => {
+    let save: (() => void) | undefined;
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) => (save = () => done(new Blob(["inked"], { type: "image/png" }))));
+    const wrapper = editor({ modelValue: "Hi" });
+    await draw(wrapper.element);
+    await wrapper.get("[data-part=comment-image-editor-send]").trigger("click");
+    const buttons = ["[data-slot=comment-image-editor-cancel]", "[data-part=comment-image-editor-remove]", "[aria-label=Undo]"];
+    for (const button of buttons) expect(wrapper.get(button).attributes("disabled")).toBeDefined();
+    save!();
+    await vi.waitFor(() => expect(wrapper.emitted("send")).toHaveLength(1));
+    for (const button of buttons) expect(wrapper.get(button).attributes("disabled")).toBeUndefined();
+  });
+
+  it("leaves Escape to the input method and keeps the stroke on a redo shortcut", async () => {
+    const wrapper = editor();
+    await draw(wrapper.element);
+    const root = wrapper.get("[data-slot=comment-image-editor]");
+    await root.trigger("keydown", { isComposing: true, key: "Escape" });
+    await root.trigger("keydown", { ctrlKey: true, key: "Z", shiftKey: true });
+    await flushPromises();
+    expect(wrapper.emitted("close")).toBeUndefined();
+    expect(wrapper.findAll("[data-slot=comment-image-editor-ink] path")).toHaveLength(1);
+    await root.trigger("keydown", { ctrlKey: true, key: "z" });
+    expect(wrapper.find("[data-slot=comment-image-editor-ink] path").exists()).toBe(false);
+  });
+
+  it("saves a large photo within the canvas limit of iOS", async () => {
+    Object.defineProperty(HTMLImageElement.prototype, "naturalWidth", { configurable: true, get: () => 8000 });
+    Object.defineProperty(HTMLImageElement.prototype, "naturalHeight", { configurable: true, get: () => 6000 });
+    let pixels = 0;
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (this: HTMLCanvasElement, done) {
+      pixels = this.width * this.height;
+      done(new Blob(["inked"], { type: "image/png" }));
+    });
+    const wrapper = editor();
+    await draw(wrapper.element);
+    await wrapper.get("[data-slot=comment-image-editor-done]").trigger("click");
+    await vi.waitFor(() => expect(wrapper.emitted("close")).toHaveLength(1));
+    expect(pixels).toBeGreaterThan(16_000_000);
+    expect(pixels).toBeLessThanOrEqual(4096 * 4096);
+  });
+});
+
 describe("composer with the picture editor", () => {
   const thumbnail = (wrapper: VueWrapper) => wrapper.get("[aria-label='Edit shot.png']");
 
@@ -209,6 +266,33 @@ describe("composer with the picture editor", () => {
     await thumbnail(wrapper).trigger("click");
     document.querySelector<HTMLElement>("[data-part=comment-image-editor-remove]")!.click();
     await vi.waitFor(() => expect(wrapper.emitted("update:files")?.at(-1)).toEqual([[]]));
+  });
+
+  it("keeps the composer's own Escape and mention menu out of the overlay", async () => {
+    const wrapper = composer({ people: [{ id: "ada", name: "Ada" }] });
+    await flushPromises();
+    await thumbnail(wrapper).trigger("click");
+    await draw(document.body);
+    await wrapper.get("[data-slot=comment-image-editor-field] textarea").setValue("@A");
+    await flushPromises();
+    expect(wrapper.find("[data-slot=comment-composer-mentions]").exists()).toBe(false);
+    await wrapper.get("[data-tip=pen]").trigger("keydown", { key: "Escape" });
+    await vi.waitFor(() => expect(document.querySelector("[data-slot=comment-image-editor]")).toBeNull());
+    expect(wrapper.get("[data-slot=comment-composer-status]").text()).toBe("");
+    expect(wrapper.emitted("cancel")).toBeUndefined();
+    expect(wrapper.emitted("update:files")).toHaveLength(1);
+  });
+
+  it("puts the drawing on the clicked copy of a picture that is attached twice", async () => {
+    const wrapper = composer({ files: [shot, shot] });
+    await flushPromises();
+    await wrapper.findAll("[aria-label='Edit shot.png']").at(-1)!.trigger("click");
+    await draw(document.body);
+    document.querySelector<HTMLElement>("[data-slot=comment-image-editor-done]")!.click();
+    await vi.waitFor(() => expect(wrapper.emitted("update:files")).toHaveLength(1));
+    const [files] = wrapper.emitted<[File[]]>("update:files")![0]!;
+    expect(files).toHaveLength(2);
+    expect(files.filter((file) => file === shot)).toHaveLength(1);
   });
 
   it("sends the comment with the composer's own send", async () => {

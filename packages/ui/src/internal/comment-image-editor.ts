@@ -8,7 +8,7 @@
  */
 import { markerColors, markerTips, type MarkerColor, type MarkerTip } from "@vite-hub/comments/anchor";
 import { defineComponent, h, inject, nextTick, onBeforeUnmount, type PropType, reactive, ref, type VNode } from "vue";
-import { useViteHubUIIcons } from "../config.ts";
+import { useViteHubUIIcons } from "./config-base.ts";
 import { ViteHubButton, ViteHubIcon, ViteHubModal } from "../ui-sdk/components.ts";
 import { type CommentImageInkHandle, CommentImageInk, inkDots, inkSizes, inkTips } from "./comment-image-ink.ts";
 import { commentThreadPortals } from "./comment-outside.ts";
@@ -70,11 +70,11 @@ export const CommentImageEditor = defineComponent({
     const portals = inject(commentThreadPortals, undefined);
     portals?.add(body);
     onBeforeUnmount(() => portals?.delete(body));
-    let finishing = false;
+    const saving = ref(false);
 
     async function finish(kind: "close" | "send") {
-      if (finishing || !props.image) return;
-      finishing = true;
+      if (saving.value || !props.image) return;
+      saving.value = true;
       note.value = undefined;
       try {
         const original = props.image.file;
@@ -86,21 +86,22 @@ export const CommentImageEditor = defineComponent({
         console.warn("[vitehub] The drawing could not be put on the picture:", error);
         note.value = "Couldn't save the drawing. Try again, or Cancel to drop it.";
       } finally {
-        finishing = false;
+        saving.value = false;
       }
     }
 
     function keydown(event: KeyboardEvent) {
+      if (event.isComposing) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
         void finish("close");
         return;
       }
-      if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement || event.isComposing) return;
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+      if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return;
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "z") {
         event.preventDefault();
-        stage.value?.undo();
+        if (!saving.value) stage.value?.undo();
         return;
       }
       if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -144,8 +145,8 @@ export const CommentImageEditor = defineComponent({
           h("span", { "data-slot": "comment-image-editor-swatch", style: { background: markerColors[name] } }),
         )),
         separator(),
-        h("button", { "aria-keyshortcuts": "Control+Z Meta+Z", "aria-label": "Undo", disabled: strokes.value === 0, onClick: () => stage.value?.undo(), title: "Undo", type: "button" }, pillIcon("undo")),
-        h("button", { "data-slot": "comment-image-editor-cancel", onClick: () => emit("cancel"), type: "button" }, "Cancel"),
+        h("button", { "aria-keyshortcuts": "Control+Z Meta+Z", "aria-label": "Undo", disabled: strokes.value === 0 || saving.value, onClick: () => stage.value?.undo(), title: "Undo", type: "button" }, pillIcon("undo")),
+        h("button", { "data-slot": "comment-image-editor-cancel", disabled: saving.value, onClick: () => emit("cancel"), type: "button" }, "Cancel"),
         h("button", { "data-slot": "comment-image-editor-done", onClick: () => void finish("close"), type: "button" }, "Done"),
       ]);
     }
@@ -162,7 +163,7 @@ export const CommentImageEditor = defineComponent({
     function content(image: CommentEditedImage) {
       return h("div", { "data-slot": "comment-image-editor", onKeydown: keydown, ref: opened }, [
         h("div", { "data-slot": "comment-image-editor-stage" }, [
-          h(CommentImageInk, { color: tool.color, name: image.file.name, onChange: (count: number) => (strokes.value = count), ref: stage, size: width(), src: image.url, tip: tool.tip }),
+          h(CommentImageInk, { color: tool.color, disabled: saving.value, name: image.file.name, onChange: (count: number) => (strokes.value = count), ref: stage, size: width(), src: image.url, tip: tool.tip }),
           h(ViteHubButton, { "aria-label": "Close", color: "neutral", "data-slot": "comment-image-editor-close", icon: icons.value.close, onClick: () => void finish("close"), square: true, title: "Close (Esc)", variant: "ghost" }),
           pill(),
         ]),
@@ -183,7 +184,7 @@ export const CommentImageEditor = defineComponent({
           ]),
           note.value ? h("p", { "data-slot": "comment-image-editor-note", role: "alert" }, note.value) : null,
           h("div", { "data-slot": "comment-image-editor-actions" }, [
-            h(ViteHubButton, { color: "neutral", "data-slot": "comment-image-editor-remove", disabled: props.busy, onClick: () => emit("remove"), variant: "ghost" }, () => [h(ViteHubIcon, { name: icons.value.delete }), "Remove picture"]),
+            h(ViteHubButton, { color: "neutral", "data-slot": "comment-image-editor-remove", disabled: props.busy || saving.value, onClick: () => emit("remove"), variant: "ghost" }, () => [h(ViteHubIcon, { name: icons.value.delete }), "Remove picture"]),
             h(ViteHubButton, { color: "primary", "data-slot": "comment-image-editor-send", disabled: !props.canSend || props.busy, onClick: () => void finish("send") }, () => "Send"),
           ]),
         ]),

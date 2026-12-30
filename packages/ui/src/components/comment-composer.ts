@@ -225,6 +225,9 @@ export const CommentComposer = defineComponent({
       ];
     };
 
+    const ownEvent = <E extends Event>(handler: (event: E) => void) => (event: E) => {
+      if (!edited.value) handler(event);
+    };
     function openEditor(index: number | undefined) {
       const file = index === undefined ? undefined : composer.files()[index];
       if (index !== undefined && file && !props.busy) editing.value = { file, index };
@@ -276,13 +279,13 @@ export const CommentComposer = defineComponent({
           "data-size": props.size,
           "data-slot": "comment-composer",
           "data-variant": props.variant,
-          onKeydownCapture: composer.on.keydownCapture,
-          onKeyupCapture: composer.on.select,
-          onClickCapture: composer.on.select,
-          onSelectCapture: composer.on.select,
-          onInputCapture: composer.on.inputCapture,
-          onPasteCapture: composer.on.pasteCapture,
-          onPaste: composer.on.paste,
+          onKeydownCapture: ownEvent(composer.on.keydownCapture),
+          onKeyupCapture: ownEvent(composer.on.select),
+          onClickCapture: ownEvent(composer.on.select),
+          onSelectCapture: ownEvent(composer.on.select),
+          onInputCapture: ownEvent(composer.on.inputCapture),
+          onPasteCapture: ownEvent(composer.on.pasteCapture),
+          onPaste: ownEvent(composer.on.paste),
           onDragover: composer.on.dragover,
           onDragleave: composer.on.dragleave,
           onDrop: composer.on.drop,

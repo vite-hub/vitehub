@@ -235,6 +235,12 @@
     cursor: pointer;
   }
 
+  @media (any-pointer: coarse) {
+    [data-slot="comment-image-editor-field"] textarea {
+      font-size: max(1rem, 16px);
+    }
+  }
+
   @media (pointer: coarse) {
     [data-slot="comment-image-editor-pill"] button {
       height: 2.75rem;
@@ -261,14 +267,18 @@
     }
 
     [data-slot="comment-image-editor-stage"] {
-      padding: 0.75rem 0.75rem 5.5rem;
+      padding: 0.75rem 0.75rem 10.25rem;
     }
 
     [data-slot="comment-image-editor-pill"] {
       bottom: 0.5rem;
       flex-wrap: wrap;
+      inset-inline: 0.5rem;
       justify-content: center;
-      max-width: calc(100% - 1rem);
+      margin-inline: auto;
+      max-width: none;
+      translate: none;
+      width: fit-content;
     }
 
     [data-slot="comment-image-editor-separator"] {

@@ -2,14 +2,16 @@
  * Drawing on a picture of a comment box. The ink is the renderer of `@vite-hub/comments/anchor`, the one that Drop's
  * page tools use, so a marker, a pen, an arrow and a label look the same here. The drawing space is 1280 units wide at
  * any size, as a screenshot of a browser window is, so a stroke has the same weight on the screen and in the saved
- * picture. This module draws and saves a picture as a Blob. It stores and sends nothing.
+ * picture. iOS cannot save a canvas of more than 16 megapixels, so a larger picture is saved at that size. One pointer
+ * draws at a time. This module draws and saves a picture as a Blob. It stores and sends nothing.
  */
 import { createCommentInk, markerColors, markerTips, type MarkerColor, type MarkerStroke, type MarkerTip } from "@vite-hub/comments/anchor";
-import { computed, defineComponent, h, onBeforeUnmount, type PropType, ref, watch } from "vue";
+import { computed, defineComponent, h, onBeforeUnmount, type PropType, ref } from "vue";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 
 const ink = createCommentInk();
 const space = 1280;
+const maxPixels = 4096 * 4096;
 type Point = [number, number];
 type Inked = MarkerStroke & { element: SVGElement };
 
@@ -25,8 +27,6 @@ export const inkDots = [5, 8, 11, 15] as const;
 export interface CommentImageInkHandle {
   /** The picture with the ink on it, or `undefined` without ink. It rejects when the browser cannot draw it. */
   bake: (type: string) => Promise<Blob | undefined>;
-  /** Puts down the label being typed. */
-  commit: () => void;
   undo: () => void;
 }
 
@@ -44,6 +44,7 @@ export const CommentImageInk = defineComponent({
     tip: { required: true, type: String as PropType<MarkerTip> },
     color: { required: true, type: String as PropType<MarkerColor> },
     size: { required: true, type: Number },
+    disabled: { default: false, type: Boolean },
   },
   emits: { change: (_strokes: number) => true },
   setup(props, { emit, expose }) {
@@ -52,6 +53,7 @@ export const CommentImageInk = defineComponent({
     const layer = ref<SVGSVGElement>();
     const natural = ref({ width: 16, height: 10 });
     const strokes: Inked[] = [];
+    let pointer: number | undefined;
     let current: Inked | undefined;
     let press: { at: Point; label?: Inked } | undefined;
     let editor: { input: HTMLInputElement; stroke: MarkerStroke; label?: Inked } | undefined;
@@ -135,9 +137,10 @@ export const CommentImageInk = defineComponent({
     });
 
     function down(event: PointerEvent) {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || pointer !== undefined || props.disabled) return;
       event.preventDefault();
       if (editor) return commitLabel();
+      pointer = event.pointerId;
       const at = point(event);
       layer.value!.setPointerCapture(event.pointerId);
       if (props.tip === "text") {
@@ -149,12 +152,14 @@ export const CommentImageInk = defineComponent({
     }
 
     function move(event: PointerEvent) {
-      if (!current) return;
+      if (!current || event.pointerId !== pointer) return;
       ink.extendStroke(current, point(event), event.shiftKey);
       current.element.setAttribute("d", ink.strokePath(current));
     }
 
     function up(event: PointerEvent) {
+      if (event.pointerId !== pointer) return;
+      pointer = undefined;
       if (press) {
         const { at, label } = press;
         press = undefined;
@@ -171,12 +176,6 @@ export const CommentImageInk = defineComponent({
       changed();
     }
 
-    watch([() => props.color, () => props.size], () => {
-      if (!editor) return;
-      editor.stroke.color = inkColor();
-      editor.stroke.width = props.size;
-      fitLabel();
-    });
     onBeforeUnmount(() => editor?.input.removeEventListener("blur", commitLabel));
 
     async function bake(type: string): Promise<Blob | undefined> {
@@ -184,11 +183,12 @@ export const CommentImageInk = defineComponent({
       const image = picture.value;
       if (!image || strokes.length === 0) return undefined;
       const canvas = document.createElement("canvas");
-      canvas.width = image.naturalWidth;
-      canvas.height = image.naturalHeight;
+      const fit = Math.min(1, Math.sqrt(maxPixels / (image.naturalWidth * image.naturalHeight)));
+      canvas.width = Math.floor(image.naturalWidth * fit);
+      canvas.height = Math.floor(image.naturalHeight * fit);
       const context = canvas.getContext("2d");
       if (!context) throw uiErrorDiagnostics.UI_IMAGE_DRAWING_UNAVAILABLE();
-      context.drawImage(image, 0, 0);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
       const scale = canvas.width / space;
       context.setTransform(scale, 0, 0, scale, 0, 0);
       ink.drawInk(context, strokes);
@@ -199,7 +199,6 @@ export const CommentImageInk = defineComponent({
 
     expose({
       bake,
-      commit: commitLabel,
       undo() {
         commitLabel();
         strokes.pop()?.element.remove();

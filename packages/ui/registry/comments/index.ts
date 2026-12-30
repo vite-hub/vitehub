@@ -11,6 +11,7 @@ export { default as CommentTrigger } from "./CommentTrigger.vue";
 export { default as CommentToolbar } from "./CommentToolbar.vue";
 export type * from "./props.ts";
 export type * from "./types.ts";
+export type CommentComposerProps = Contract.CommentComposerProps & { editImages?: boolean };
 export type CommentComposerSlots = Contract.CommentComposerSlots<VNode[]>;
 export type CommentListSlots = Contract.CommentListSlots<VNode[]>;
 export type CommentPanelProps = Contract.CommentPanelProps<Component> & {
