@@ -170,7 +170,10 @@ export const CommentComposer = defineComponent({
       view,
     });
     const editorOn = computed(() => props.editImages && !props.previewImage && composer.attachmentsOn());
-    const edited = computed(() => (editing.value && composer.files()[editing.value.index] === editing.value.file ? editing.value : undefined));
+    const edited = computed(() => (editorOn.value && editing.value && composer.files()[editing.value.index] === editing.value.file ? editing.value : undefined));
+    watch(edited, (current) => {
+      if (!current) editing.value = undefined;
+    });
     const fileParts = computed(() => composer.files().map(composer.partOf));
     watch([() => props.modelValue, composer.files], composer.sync.content);
     watch(() => [...composer.files()], composer.sync.files);
@@ -248,7 +251,7 @@ export const CommentComposer = defineComponent({
       (card && !card.closest("[inert]") ? card : stack)?.focus({ preventScroll: true });
     }
     async function sendFromEditor(next?: File) {
-      closeEditor(next);
+      if (!closeEditor(next)) return;
       await nextTick();
       composer.focus({ preventScroll: true });
       root.value?.querySelector<HTMLFormElement>("form[data-slot=prompt-input]")?.requestSubmit();

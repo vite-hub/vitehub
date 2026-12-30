@@ -307,6 +307,34 @@ describe("composer with the picture editor", () => {
     expect(files.filter((file) => file === shot)).toHaveLength(1);
   });
 
+  it("ignores a pending send after switching drafts", async () => {
+    let save: (() => void) | undefined;
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) => (save = () => done(new Blob(["inked"], { type: "image/png" }))));
+    const wrapper = composer();
+    await flushPromises();
+    await thumbnail(wrapper).trigger("click");
+    await draw(document.body);
+    await wrapper.get("[data-part=comment-image-editor-send]").trigger("click");
+    await wrapper.setProps({ files: [], modelValue: "New draft" });
+    await wrapper.setProps({ files: [shot] });
+    expect(wrapper.find("[data-slot=comment-image-editor]").exists()).toBe(false);
+    await thumbnail(wrapper).trigger("click");
+    save!();
+    await flushPromises();
+    expect(wrapper.emitted("submit")).toBeUndefined();
+    expect(wrapper.emitted("update:files")).toBeUndefined();
+    expect(wrapper.find("[data-slot=comment-image-editor]").exists()).toBe(true);
+  });
+
+  it("ends the editing session when editing is disabled", async () => {
+    const wrapper = composer();
+    await flushPromises();
+    await thumbnail(wrapper).trigger("click");
+    await wrapper.setProps({ editImages: false });
+    await wrapper.setProps({ editImages: true });
+    expect(wrapper.find("[data-slot=comment-image-editor]").exists()).toBe(false);
+  });
+
   it("sends the comment with the composer's own send", async () => {
     const wrapper = composer();
     await flushPromises();

@@ -42,13 +42,21 @@
 
   [data-slot="comment-image-editor-stage"] {
     background: var(--vh-bg-elevated);
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 1rem;
+    min-height: 0;
+    min-width: 0;
+    padding: 1rem;
+    position: relative;
+  }
+
+  [data-slot="comment-image-editor-viewport"] {
     container-type: size;
     display: grid;
     flex: 1;
-    min-width: 0;
-    padding: 1.25rem 1.25rem 5rem;
     place-items: center;
-    position: relative;
   }
 
   [data-slot="comment-image-editor-frame"] {
@@ -104,18 +112,18 @@
     background: rgb(17 17 17 / 92%);
     border: 1px solid rgb(255 255 255 / 12%);
     border-radius: 12px;
-    bottom: 1rem;
+    align-self: center;
     box-sizing: border-box;
     color: #d4d4d4;
     display: flex;
     filter: drop-shadow(0 8px 24px rgb(0 0 0 / 25%));
     font: 500 12px/1 ui-sans-serif, system-ui, sans-serif;
     gap: 2px;
-    left: 50%;
-    max-width: calc(100% - 2rem);
+    flex: none;
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 100%;
     padding: 4px;
-    position: absolute;
-    translate: -50% 0;
     z-index: 2;
 
     & button {
@@ -267,18 +275,8 @@
     }
 
     [data-slot="comment-image-editor-stage"] {
-      padding: 0.75rem 0.75rem 10.25rem;
-    }
-
-    [data-slot="comment-image-editor-pill"] {
-      bottom: 0.5rem;
-      flex-wrap: wrap;
-      inset-inline: 0.5rem;
-      justify-content: center;
-      margin-inline: auto;
-      max-width: none;
-      translate: none;
-      width: fit-content;
+      gap: 0.5rem;
+      padding: 0.5rem;
     }
 
     [data-slot="comment-image-editor-separator"] {

@@ -117,5 +117,6 @@ it("styles the picture overlay as 90% of the screen, a sheet on a phone, with th
   expect(stylesheet).toMatch(/@media \(max-width: 640px\) \{\s*\.vh-comment-image-editor \{[^}]*width: 100vw;/);
   expect(stylesheet).toMatch(/@media \(pointer: coarse\) \{\s*\[data-slot="comment-image-editor-pill"\] button \{[^}]*height: 2\.75rem;/);
   expect(stylesheet).toMatch(/@media \(prefers-reduced-motion: no-preference\) \{\s*\.vh-comment-image-editor \{\s*animation:/);
+  expect(stylesheet).toMatch(/\[data-slot="comment-image-editor-pill"\] \{[^}]*flex-wrap: wrap;[^}]*max-width: 100%;/);
   expect(stylesheet).not.toMatch(/comment-image-editor[^{]*:focus/);
 });

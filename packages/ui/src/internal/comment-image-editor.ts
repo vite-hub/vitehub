@@ -7,7 +7,7 @@
  * parent, which runs its own submit.
  */
 import { markerColors, markerTips, type MarkerColor, type MarkerTip } from "@vite-hub/comments/anchor";
-import { defineComponent, h, inject, nextTick, onBeforeUnmount, type PropType, reactive, ref, type VNode } from "vue";
+import { defineComponent, h, inject, nextTick, onBeforeUnmount, type PropType, reactive, ref, type VNode, watch } from "vue";
 import { useViteHubUIIcons } from "./config-base.ts";
 import { ViteHubButton, ViteHubIcon, ViteHubModal } from "../ui-sdk/components.ts";
 import { type CommentImageInkHandle, CommentImageInk, inkDots, inkSizes, inkTips } from "./comment-image-ink.ts";
@@ -74,14 +74,21 @@ export const CommentImageEditor = defineComponent({
     portals?.add(body);
     onBeforeUnmount(() => portals?.delete(body));
     const saving = ref(false);
+    let session = 0;
+    watch(() => props.open, () => {
+      session++;
+      saving.value = false;
+    });
 
     async function finish(kind: "close" | "send") {
       if (saving.value || !props.image) return;
+      const started = session;
       saving.value = true;
       note.value = undefined;
       try {
         const original = props.image.file;
         const blob = await stage.value?.bake(savedTypes.includes(original.type) ? original.type : "image/png");
+        if (started !== session) return;
         const file = blob ? savedFile(blob, original) : undefined;
         if (file && !matchesAccept(file, props.accept)) {
           note.value = "This comment box doesn't take the picture with a drawing on it. Cancel to keep the original.";
@@ -90,10 +97,11 @@ export const CommentImageEditor = defineComponent({
         if (kind === "close") emit("close", file);
         else emit("send", file);
       } catch (error) {
+        if (started !== session) return;
         console.warn("[vitehub] The drawing could not be put on the picture:", error);
         note.value = "Couldn't save the drawing. Try again, or Cancel to drop it.";
       } finally {
-        saving.value = false;
+        if (started === session) saving.value = false;
       }
     }
 
@@ -170,7 +178,9 @@ export const CommentImageEditor = defineComponent({
     function content(image: CommentEditedImage) {
       return h("div", { "data-slot": "comment-image-editor", onKeydown: keydown, ref: opened }, [
         h("div", { "data-slot": "comment-image-editor-stage" }, [
-          h(CommentImageInk, { color: tool.color, disabled: saving.value, name: image.file.name, onChange: (count: number) => (strokes.value = count), ref: stage, size: width(), src: image.url, tip: tool.tip }),
+          h("div", { "data-slot": "comment-image-editor-viewport" }, [
+            h(CommentImageInk, { color: tool.color, disabled: saving.value, name: image.file.name, onChange: (count: number) => (strokes.value = count), ref: stage, size: width(), src: image.url, tip: tool.tip }),
+          ]),
           h(ViteHubButton, { "aria-label": "Close", color: "neutral", "data-slot": "comment-image-editor-close", icon: icons.value.close, onClick: () => void finish("close"), square: true, title: "Close (Esc)", variant: "ghost" }),
           pill(),
         ]),
