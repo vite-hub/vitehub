@@ -8,55 +8,7 @@ icon: i-lucide-sliders-horizontal
 
 ## Configure the Vite Integration
 
-A file in `server/queues/` turns on Queue, so you do not add a `queue` option. Set `queue` to an object only to change the options below, or `queue: false` to keep Queue off. The `host` picks the Queue Provider (the service that stores and delivers jobs).
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { host: 'cloudflare' },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ host: 'cloudflare' })],
-})
-```
-:::
-::
-
-With `vitehub()`, the host sets `driver`, and on Cloudflare the app name sets `namePrefix`. On a Node server, ViteHub picks `postgres` when the app has a Postgres Default Database, else `local`. To pick it yourself, set `queue: { driver: 'postgres' }` or `queue: { driver: 'local' }`:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { queue: { driver: 'postgres' } },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ queue: { driver: 'postgres' } })],
-})
-```
-:::
-::
-
-Set other Queue options directly in `vitehub({ queue: { ... } })` or the Nuxt `vitehub.queue` object. An option that you set wins over the host:
+A file in `server/queues/` turns on Queue, so you do not add a `queue` option. Set `queue` to an object only to change the options below, or `queue: false` to keep Queue off. With `vitehub()`, `host` sets `driver` (and on Cloudflare the app name sets `namePrefix`). On a Node server, ViteHub picks `postgres` when the app has a Postgres Default Database, else `local`; pass `queue: { driver: 'postgres' }` or `queue: { driver: 'local' }` to pick it yourself. Any option set under `vitehub.queue` wins over the host:
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -120,19 +72,7 @@ Vercel topic names are `topic--<hex-name>`. Do not depend on them. Call `useQueu
 Add a Queue Definition to this app in `server/queues/`, and turn on Queue if it is off. Follow https://vitehub.dev/docs/queue/configure#define-a-queue
 ::
 
-Create a Queue Definition (the file that handles one queue's jobs) in `server/queues/<name>.ts` or `src/<name>.queue.ts`.
-
-```ts [server/queues/welcome-email.ts] fragment
-import { defineQueue } from 'vite-hub/queue'
-
-export default defineQueue<{ email: string }>({
-  run: async ({ payload }) => {
-    await sendWelcomeEmail(payload.email)
-  },
-})
-```
-
-The file path gives the queue name. Runtime helpers call this file `welcome-email`.
+Create a Queue Definition (the file that handles one queue's jobs) in `server/queues/<name>.ts` or `src/<name>.queue.ts`, as in [Define the job](/docs/queue/get-started#define-the-job). The file path gives the queue name (for example, `server/queues/welcome-email.ts` becomes `welcome-email`).
 
 ## Queue Definition options
 

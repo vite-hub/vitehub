@@ -118,12 +118,12 @@ function mergeBody(base: string, ours: string, theirs: string): string | undefin
   return merged + baseTokens.slice(at).join("")
 }
 
-function mergeFields(base: Record<string, unknown>, ours: Record<string, unknown>, theirs: Record<string, unknown>): { fields: Record<string, unknown>, conflicts: string[] } {
+function mergeFields(base: Record<string, unknown> | undefined, ours: Record<string, unknown>, theirs: Record<string, unknown>): { fields: Record<string, unknown>, conflicts: string[] } {
   const fields: Record<string, unknown> = Object.create(null)
   const conflicts: string[] = []
-  for (const key of new Set([...Object.keys(ours), ...Object.keys(theirs), ...Object.keys(base)])) {
-    const [b, o, t] = [base, ours, theirs].map(fields => Object.hasOwn(fields, key) ? fields[key] : undefined)
-    if (!sameValue(o, t) && !sameValue(t, b) && !sameValue(o, b)) {
+  for (const key of new Set([...Object.keys(ours), ...Object.keys(theirs), ...Object.keys(base ?? {})])) {
+    const [b, o, t] = [base ?? {}, ours, theirs].map(fields => Object.hasOwn(fields, key) ? fields[key] : undefined)
+    if (!sameValue(o, t) && (!base || !sameValue(t, b) && !sameValue(o, b))) {
       conflicts.push(key)
       continue
     }
@@ -141,17 +141,18 @@ function frontmatterBlock(text: string, body: string): string | undefined {
 /**
  * Merge three versions of one stored document: `ours` (the draft), `theirs` (published), and their common `base`.
  * Fields merge one by one and a Markdown body merges word by word. The result keeps the bytes of a side wherever that
- * side's version is taken, so a file that a person wrote by hand keeps its formatting. Unparseable input conflicts.
+ * side's version is taken, so a file that a person wrote by hand keeps its formatting. Unparseable input conflicts,
+ * and so does every difference when the base is unknown.
  */
-export function mergeContentDocument(base: string, ours: string, theirs: string, format: ContentFormat): ContentMergeResult {
+export function mergeContentDocument(base: string | undefined, ours: string, theirs: string, format: ContentFormat): ContentMergeResult {
   if (ours === theirs || theirs === base) return { text: ours }
   if (ours === base) return { text: theirs }
-  const b = parseDocumentFile(base, format)
+  const b = base === undefined ? undefined : parseDocumentFile(base, format)
   const o = parseDocumentFile(ours, format)
   const t = parseDocumentFile(theirs, format)
-  if (!("frontmatter" in b) || !("frontmatter" in o) || !("frontmatter" in t)) return { conflicts: [{ body: true }] }
-  const fields = mergeFields(b.frontmatter, o.frontmatter, t.frontmatter)
-  const body = format === "markdown" ? mergeBody(b.body, o.body, t.body) : ""
+  if ((b && !("frontmatter" in b)) || !("frontmatter" in o) || !("frontmatter" in t)) return { conflicts: [{ body: true }] }
+  const fields = mergeFields(b?.frontmatter, o.frontmatter, t.frontmatter)
+  const body = format === "markdown" ? b ? mergeBody(b.body, o.body, t.body) : o.body === t.body ? o.body : undefined : ""
   const conflicts: ContentMergeConflict[] = fields.conflicts.map(field => ({ field }))
   if (body === undefined) conflicts.push({ body: true })
   if (conflicts.length) return { conflicts }

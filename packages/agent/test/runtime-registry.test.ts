@@ -1,19 +1,18 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { H3 } from 'h3'
 import { createServer, mergeConfig, normalizePath } from 'vite'
-import { afterEach, expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { VITEHUB_NITRO_CONFIG_CONTEXT } from '@vite-hub/internal/build/vite'
+import { decodeColocatedAgentSkills } from '../src/internal/colocated-agent-skills.ts'
 import { hubAgent } from '../src/vite.ts'
 import { createViteWorkspaceAgentLoader } from '../src/vite/runtime-adapter.ts'
+import { tempDir } from "./support/temp-dir-g.ts"
 
-const roots: string[] = []
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
 
 async function declaredWebhookServer(names = ['support'], aliases = {}) {
   const { root } = await fixture(false)
@@ -146,8 +145,7 @@ it('lets an explicit webhook alias select the owner of a shared declared path', 
 }, 30_000)
 
 async function fixture(withAgent = true, withWorkspace = false, name = 'review') {
-  const root = await mkdtemp(join(tmpdir(), 'vitehub-agent-registry-'))
-  roots.push(root)
+  const root = await tempDir('vitehub-agent-registry-')
   if (withAgent) {
     const folder = join(root, 'server/agents', name)
     await mkdir(folder, { recursive: true })
@@ -345,7 +343,7 @@ it('updates the generated helper local Skills without wrapping its inherited get
   const start = catalog.indexOf('function withWorkspaceSourceRoot(')
   const end = catalog.indexOf('\n}', start) + 2
   expect(start).toBeGreaterThan(-1)
-  const decorate = new Function(`${catalog.slice(start, end)}; return withWorkspaceSourceRoot`)() as (agent: object, root: string, instructions: undefined, skills: Record<string, { content: string, workspacePath: string }> | undefined) => object
+  const decorate = new Function('decodeColocatedAgentSkills', `${catalog.slice(start, end)}; return withWorkspaceSourceRoot`)(decodeColocatedAgentSkills) as (agent: object, root: string, instructions: undefined, skills: Record<string, { content: string, workspacePath: string }> | undefined) => object
   const symbol = Symbol.for('vitehub.agent.colocatedSkills')
   const inherited = { base: { content: 'Base', workspacePath: '.agents/skills/base/SKILL.md' } }
   const agent = Object.defineProperty({}, symbol, { configurable: true, get: () => inherited })

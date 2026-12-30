@@ -1,6 +1,13 @@
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { nodeRuntimeResources } from "../src/internal/node.ts"
+
+const errno = (code: string, message = "unavailable") => Object.assign(new Error(message), { code })
+
+const readFromFiles = (files: Record<string, string>) => async (path: string) => {
+  if (path in files) return files[path]!
+  throw errno("ENOENT", "missing")
+}
 
 describe("Node Runtime diagnostics", () => {
   it("reports process, host, and cgroup observations with honest scopes", async () => {
@@ -19,7 +26,7 @@ describe("Node Runtime diagnostics", () => {
     }
     const inspector = nodeRuntimeResources({
       now: () => new Date("2026-08-22T10:00:00.000Z"),
-      readText: async path => files[path] ?? Promise.reject(Object.assign(new Error("missing"), { code: "ENOENT" })),
+      readText: readFromFiles(files),
     })
 
     const snapshot = await inspector.inspect()
@@ -44,9 +51,7 @@ describe("Node Runtime diagnostics", () => {
       "/run/cgroup view/memory.events": "oom 0\n",
       "/run/cgroup view/cpu.stat": "usage_usec 7\n",
     }
-    const inspector = nodeRuntimeResources({
-      readText: async path => files[path] ?? Promise.reject(Object.assign(new Error("missing"), { code: "ENOENT" })),
-    })
+    const inspector = nodeRuntimeResources({ readText: readFromFiles(files) })
 
     const snapshot = await inspector.inspect()
 
@@ -63,7 +68,7 @@ describe("Node Runtime diagnostics", () => {
         if (path === "/proc/self/cgroup") return "0::/service\n"
         if (path === "/proc/self/mountinfo") return "29 23 0:26 / /sys/fs/cgroup rw - cgroup2 cgroup rw\n"
         if (path === "/proc/meminfo") return ""
-        throw Object.assign(new Error("unavailable"), { code })
+        throw errno(code)
       },
     })
 
@@ -80,8 +85,8 @@ describe("Node Runtime diagnostics", () => {
   ])("reports %s /proc/meminfo reads honestly", async (code, reason) => {
     const inspector = nodeRuntimeResources({
       readText: async (path) => {
-        if (path === "/proc/meminfo") throw Object.assign(new Error("unavailable"), { code })
-        throw Object.assign(new Error("missing"), { code: "ENOENT" })
+        if (path === "/proc/meminfo") throw errno(code)
+        throw errno("ENOENT", "missing")
       },
     })
 
@@ -97,6 +102,7 @@ describe("Node Runtime diagnostics", () => {
 
   it("reports Linux-only sources as unsupported on other platforms", async () => {
     const platform = vi.spyOn(process, "platform", "get").mockReturnValue("darwin")
+    onTestFinished(() => { platform.mockRestore() })
     const inspector = nodeRuntimeResources()
 
     const snapshot = await inspector.inspect()
@@ -105,7 +111,6 @@ describe("Node Runtime diagnostics", () => {
       { reason: "unsupported-runtime", scope: "host", source: "linux-proc", supported: false },
       { reason: "unsupported-runtime", scope: "service", source: "linux-cgroup-v2", supported: false },
     ]))
-    platform.mockRestore()
   })
 
   it("passes inspection cancellation to every Linux resource read", async () => {

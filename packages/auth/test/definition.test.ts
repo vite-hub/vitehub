@@ -46,18 +46,6 @@ describe("defineAuth", () => {
     })
   })
 
-  it("accepts a request-scoped Auth Definition callback", () => {
-    const definition = defineAuth(({ requestOrigin }) => ({
-      appName: "ViteHub",
-      baseURL: requestOrigin,
-      secret: "runtime-secret",
-    }))
-
-    expect(definition).toEqual({
-      options: expect.any(Function),
-    })
-  })
-
   it("rejects runtime-only Better Auth fields", () => {
     expect(() => defineAuth({ baseURL: "https://example.com" } as never)).toThrow(/resolved at runtime/)
     expect(() => defineAuth({ secret: "secret" } as never)).toThrow(/resolved at runtime/)

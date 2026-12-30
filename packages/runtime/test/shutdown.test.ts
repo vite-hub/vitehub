@@ -1,59 +1,14 @@
-import { EventEmitter } from "node:events"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { onShutdown, onShutdownRelease, runShutdownDrains, shutdownState } from "../src/internal/shutdown.ts"
-import type { ShutdownApp, ShutdownRuntime, ShutdownSignal } from "../src/internal/shutdown.ts"
-
-afterEach(() => {
-  vi.restoreAllMocks()
-  vi.useRealTimers()
-})
-
-function fakeRuntime(env: Record<string, string | undefined> = {}) {
-  const emitter = new EventEmitter()
-  const exit = vi.fn<(code: number) => void>()
-  const runtime: ShutdownRuntime = {
-    env,
-    exit,
-    listeners: signal => emitter.listeners(signal),
-    off: (signal, listener) => emitter.off(signal, listener),
-    on: (signal, listener) => emitter.on(signal, listener),
-    release: { name: "node" },
-  }
-  return { emitter, exit, runtime }
-}
-
-function fakeApp() {
-  const closeHooks: (() => unknown)[] = []
-  const app: ShutdownApp = { hooks: { hook: (_name, callback) => closeHooks.push(callback) } }
-  const close = async () => {
-    for (const hook of closeHooks) await hook()
-  }
-  return { app, close, closeHooks }
-}
-
-const nextTimer = () => new Promise(resolve => setTimeout(resolve, 0))
-
-function addServerShutdown(emitter: EventEmitter, close: (signal: ShutdownSignal) => unknown) {
-  async function gracefulClose(signal: ShutdownSignal) {
-    console.info("Stopping server gracefully (test)")
-    try {
-      await close(signal)
-    } catch (error) {
-      console.info("Graceful shutdown timed out.")
-      throw error
-    }
-  }
-  emitter.on("SIGINT", gracefulClose)
-  emitter.on("SIGTERM", gracefulClose)
-  return gracefulClose
-}
+import type { ShutdownSignal } from "../src/internal/shutdown.ts"
+import { deferred, silenceConsole, useFakeTimers } from "./support/lifecycle.ts"
+import { createShutdownHarness, nextTimer } from "./support/shutdown.ts"
 
 describe("onShutdown", () => {
   it("runs every drain with one budget before the server closes HTTP, then exits once", async () => {
-    vi.spyOn(console, "info").mockImplementation(() => {})
-    const { emitter, exit, runtime } = fakeRuntime({ VITEHUB_SHUTDOWN_DRAIN_MS: "45000" })
-    const { app, close } = fakeApp()
+    silenceConsole("info")
+    const { addServerShutdown, app, close, emitter, exit, runtime } = createShutdownHarness({ VITEHUB_SHUTDOWN_DRAIN_MS: "45000" })
     const order: string[] = []
     const releases: (() => void)[] = []
     const budgets: number[] = []
@@ -78,7 +33,7 @@ describe("onShutdown", () => {
       await close()
     })
     const applicationSignal = vi.fn()
-    const host = addServerShutdown(emitter, closeServer)
+    const host = addServerShutdown(closeServer)
     emitter.on("SIGTERM", applicationSignal)
     await nextTimer()
 
@@ -110,9 +65,8 @@ describe("onShutdown", () => {
   })
 
   it("runs releases after the drains and every Nitro close hook, then exits", async () => {
-    vi.spyOn(console, "info").mockImplementation(() => {})
-    const { emitter, exit, runtime } = fakeRuntime()
-    const { app, close, closeHooks } = fakeApp()
+    silenceConsole("info")
+    const { addServerShutdown, app, close, closeHooks, emitter, exit, runtime } = createShutdownHarness()
     const order: string[] = []
     onShutdownRelease("database.postgres", async () => {
       await nextTimer()
@@ -123,7 +77,7 @@ describe("onShutdown", () => {
       await nextTimer()
       order.push("close hook")
     })
-    addServerShutdown(emitter, async () => {
+    addServerShutdown(async () => {
       order.push("server")
       await close()
     })
@@ -136,14 +90,14 @@ describe("onShutdown", () => {
   })
 
   it("handles stop signals for a release without any drain, and exits after a failed release", async () => {
-    vi.spyOn(console, "info").mockImplementation(() => {})
-    const failed = vi.spyOn(console, "error").mockImplementation(() => {})
-    const { emitter, exit, runtime } = fakeRuntime()
+    silenceConsole("info")
+    const failed = silenceConsole("error")
+    const { addServerShutdown, emitter, exit, runtime } = createShutdownHarness()
     const healthy = vi.fn()
     onShutdownRelease("broken", () => { throw new Error("end failed") }, runtime)
     onShutdownRelease("healthy", healthy, runtime)
     const closeServer = vi.fn(async (_signal: ShutdownSignal) => {})
-    const host = addServerShutdown(emitter, closeServer)
+    const host = addServerShutdown(closeServer)
     await nextTimer()
 
     expect(shutdownState(runtime)).toMatchObject({ entries: new Set(), signals: true, trap: "installed" })
@@ -156,15 +110,14 @@ describe("onShutdown", () => {
   })
 
   it("waits for a slow server close, then releases resources and exits", async () => {
-    vi.useFakeTimers()
-    vi.spyOn(console, "info").mockImplementation(() => {})
-    const error = vi.spyOn(console, "error").mockImplementation(() => {})
-    const { emitter, exit, runtime } = fakeRuntime()
+    useFakeTimers()
+    silenceConsole("info")
+    const error = silenceConsole("error")
+    const { addServerShutdown, emitter, exit, runtime } = createShutdownHarness()
     const release = vi.fn()
-    let finishClose!: () => void
-    const pendingClose = new Promise<void>(resolve => { finishClose = resolve })
+    const pendingClose = deferred()
     onShutdownRelease("database.postgres", release, runtime)
-    addServerShutdown(emitter, () => pendingClose)
+    addServerShutdown(() => pendingClose.promise)
     await vi.advanceTimersByTimeAsync(0)
 
     emitter.emit("SIGTERM", "SIGTERM")
@@ -172,7 +125,7 @@ describe("onShutdown", () => {
     expect(release).not.toHaveBeenCalled()
     expect(exit).not.toHaveBeenCalled()
 
-    finishClose()
+    pendingClose.resolve()
     await vi.advanceTimersByTimeAsync(0)
     await vi.waitFor(() => expect(exit).toHaveBeenCalledExactlyOnceWith(0))
     expect(release).toHaveBeenCalledOnce()
@@ -180,11 +133,11 @@ describe("onShutdown", () => {
   })
 
   it("does not wait more than 5 seconds for a release", async () => {
-    vi.useFakeTimers()
-    vi.spyOn(console, "info").mockImplementation(() => {})
-    const { emitter, exit, runtime } = fakeRuntime()
+    useFakeTimers()
+    silenceConsole("info")
+    const { addServerShutdown, emitter, exit, runtime } = createShutdownHarness()
     onShutdownRelease("stuck", () => new Promise(() => {}), runtime)
-    addServerShutdown(emitter, async () => {})
+    addServerShutdown(async () => {})
     await vi.advanceTimersByTimeAsync(0)
 
     emitter.emit("SIGTERM", "SIGTERM")
@@ -195,7 +148,7 @@ describe("onShutdown", () => {
   })
 
   it("does not run releases where it does not handle signals", async () => {
-    const { emitter, runtime } = fakeRuntime()
+    const { emitter, runtime } = createShutdownHarness()
     const workerd = { ...runtime, release: { name: "workerd" } }
     const release = vi.fn()
     onShutdownRelease("database.postgres", release, workerd)
@@ -205,8 +158,7 @@ describe("onShutdown", () => {
   })
 
   it("keeps the default signal behavior when no server owns stop signals", async () => {
-    const { emitter, exit, runtime } = fakeRuntime()
-    const { app, close } = fakeApp()
+    const { app, close, emitter, exit, runtime } = createShutdownHarness()
     const drain = vi.fn()
     const cleanup = vi.fn()
     function shutdown() { cleanup() }
@@ -230,15 +182,14 @@ describe("onShutdown", () => {
   })
 
   it("preserves application handlers that resemble server callbacks", async () => {
-    vi.spyOn(console, "info").mockImplementation(() => {})
-    const { emitter, exit, runtime } = fakeRuntime()
-    const { app, close } = fakeApp()
+    silenceConsole("info")
+    const { addServerShutdown, app, close, emitter, exit, runtime } = createShutdownHarness()
     onShutdown(app, "queue", async () => {}, runtime)
     const application = vi.fn()
     Object.defineProperty(application, "name", { value: "stopMetrics" })
     emitter.on("SIGTERM", application)
     const httpServer = { close: vi.fn() }
-    const host = addServerShutdown(emitter, async () => { httpServer.close(); await close() })
+    const host = addServerShutdown(async () => { httpServer.close(); await close() })
     await nextTimer()
 
     expect(emitter.listeners("SIGTERM")).toContain(application)
@@ -250,15 +201,14 @@ describe("onShutdown", () => {
   })
 
   it("drains and exits when the first drain registers after the server added its stop listener", async () => {
-    vi.spyOn(console, "info").mockImplementation(() => {})
-    const { emitter, exit, runtime } = fakeRuntime()
-    const { app, close } = fakeApp()
+    silenceConsole("info")
+    const { addServerShutdown, app, close, emitter, exit, runtime } = createShutdownHarness()
     const closeServer = vi.fn(async (_signal: ShutdownSignal) => { await close() })
     const cleanup = vi.fn()
     function stop() { cleanup() }
     emitter.on("SIGTERM", stop)
     emitter.on("SIGINT", stop)
-    const host = addServerShutdown(emitter, closeServer)
+    const host = addServerShutdown(closeServer)
     const drain = vi.fn()
     onShutdown(app, "agent.process-hosts", drain, runtime)
     await nextTimer()
@@ -276,16 +226,14 @@ describe("onShutdown", () => {
   })
 
   it("does not handle signals outside a Node-compatible process", async () => {
-    const { emitter, runtime } = fakeRuntime()
-    const { app } = fakeApp()
+    const { app, emitter, runtime } = createShutdownHarness()
     onShutdown(app, "queue", vi.fn(), { ...runtime, release: { name: "workerd" } })
     expect(emitter.listenerCount("SIGTERM")).toBe(0)
   })
 
   it("aborts drains when the budget ends and reports a drain that does not settle", async () => {
-    vi.useFakeTimers()
-    const { runtime } = fakeRuntime({ VITEHUB_SHUTDOWN_DRAIN_MS: "1000" })
-    const { app } = fakeApp()
+    useFakeTimers()
+    const { app, runtime } = createShutdownHarness({ VITEHUB_SHUTDOWN_DRAIN_MS: "1000" })
     let aborted = false
     onShutdown(app, "stuck", ({ signal }) => {
       signal.addEventListener("abort", () => { aborted = true })
@@ -304,9 +252,8 @@ describe("onShutdown", () => {
   })
 
   it("gives a drain its own time when it is longer than the shared budget", async () => {
-    vi.useFakeTimers()
-    const { runtime } = fakeRuntime()
-    const { app } = fakeApp()
+    useFakeTimers()
+    const { app, runtime } = createShutdownHarness()
     let budget: number | undefined
     onShutdown(app, "daemon", ({ timeoutMs }) => {
       budget = timeoutMs
@@ -324,9 +271,8 @@ describe("onShutdown", () => {
     { name: "throwing conversion", create: () => ({ toString() { throw new Error("conversion failed") } }) },
     { name: "throwing message", create: () => Object.defineProperty(new Error(), "message", { get() { throw new Error("message failed") } }) },
   ])("records a failed drain with an unprintable $name value and cleans up", async ({ create }) => {
-    vi.useFakeTimers()
-    const { runtime } = fakeRuntime({ VITEHUB_SHUTDOWN_DRAIN_MS: "1000" })
-    const { app } = fakeApp()
+    useFakeTimers()
+    const { app, runtime } = createShutdownHarness({ VITEHUB_SHUTDOWN_DRAIN_MS: "1000" })
     let drainSignal: AbortSignal | undefined
     onShutdown(app, "broken", ({ signal }) => {
       drainSignal = signal
@@ -345,13 +291,12 @@ describe("onShutdown", () => {
   })
 
   it("still closes the server after a drain throws an unprintable value", async () => {
-    vi.spyOn(console, "info").mockImplementation(() => {})
-    vi.spyOn(console, "error").mockImplementation(() => {})
-    const { emitter, exit, runtime } = fakeRuntime()
-    const { app, close } = fakeApp()
+    silenceConsole("info")
+    silenceConsole("error")
+    const { addServerShutdown, app, close, emitter, exit, runtime } = createShutdownHarness()
     onShutdown(app, "broken", () => { throw Object.create(null) }, runtime)
     const closeServer = vi.fn(async () => { await close() })
-    addServerShutdown(emitter, closeServer)
+    addServerShutdown(closeServer)
     await nextTimer()
 
     emitter.emit("SIGTERM", "SIGTERM")
@@ -366,14 +311,13 @@ describe("onShutdown", () => {
   })
 
   it("reports a server close error and exits without releasing resources", async () => {
-    vi.spyOn(console, "info").mockImplementation(() => {})
-    const error = vi.spyOn(console, "error").mockImplementation(() => {})
-    const { emitter, exit, runtime } = fakeRuntime()
-    const { app } = fakeApp()
+    silenceConsole("info")
+    const error = silenceConsole("error")
+    const { addServerShutdown, app, emitter, exit, runtime } = createShutdownHarness()
     const release = vi.fn()
     onShutdown(app, "host", async () => {}, runtime)
     onShutdownRelease("database.postgres", release, runtime)
-    addServerShutdown(emitter, () => { throw new Error("server close failed") })
+    addServerShutdown(() => { throw new Error("server close failed") })
     await nextTimer()
 
     emitter.emit("SIGINT", "SIGINT")

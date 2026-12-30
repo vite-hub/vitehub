@@ -237,7 +237,8 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
     return await file<string | Uint8Array | ReadableStream<Uint8Array>>("readFile", path, async (open) => {
       if (options.encoding === "stream") {
         if (!(await open.fs.exists(at(open, path)))) return [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
-        return [undefined, readFileStream(open, at(open, path))]
+        const streamSession = !capabilities.spawn || name === "cloudflare" || name === "vercel" ? { exec: open.exec } : open
+        return [undefined, readFileStream(streamSession, at(open, path))]
       }
       const [error, bytes] = await readBytes(open, path)
       if (error) return [error, undefined]

@@ -5,8 +5,9 @@ import { azureCapabilities, cloudflareCapabilities, fsCapabilities, gcsCapabilit
 import { cloudflareHttpCapabilities } from "../src/internal/capability-variants.ts"
 import { blobDriverCapabilities } from "../src/internal/driver-capabilities.ts"
 import { blobStoreCapabilities } from "../src/internal/store-capabilities.ts"
+import { stubDriver } from "./support/storage.ts"
 
-import type { BlobDriverAdapter, ResolvedBlobStoreConfig } from "../src/types.ts"
+import type { ResolvedBlobStoreConfig } from "../src/types.ts"
 
 const fsStore = { base: "/tmp/blob", driver: "fs" } as ResolvedBlobStoreConfig
 
@@ -63,16 +64,10 @@ describe("blobStoreCapabilities", () => {
   })
 
   it("requires custom drivers to declare nativeRange even if they implement getStream()", () => {
-    const baseDriver: BlobDriverAdapter<unknown> = {
-      delete: async () => {},
-      get: async () => null,
-      getArrayBuffer: async () => null,
-      head: async () => null,
-      list: async () => ({ cursor: null, folders: [], items: [] }),
+    const baseDriver = stubDriver({
       name: "memory",
-      options: {},
       put: async pathname => ({ contentType: "application/octet-stream", etag: "", metadata: {}, pathname, size: 0, uploadedAt: new Date() }),
-    }
+    })
 
     const buffered = blobDriverCapabilities(baseDriver)
     expect(buffered.nativeRange).toBe(false)

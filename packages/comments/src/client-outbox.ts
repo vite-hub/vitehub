@@ -1,6 +1,6 @@
 import { backoffDelay, createBrowserEnvironment, randomUUID } from "@vite-hub/internal/browser-environment"
 
-import { commentDelivery, deliveryError, outcomeOf } from "./client-delivery.ts"
+import { commentDelivery, deliveryError, indexCommentsOutbox, outcomeOf } from "./client-delivery.ts"
 import { failedCommentPreparation } from "./client-files.ts"
 import { replyKey, replyMessageId } from "./reply-id.ts"
 
@@ -25,7 +25,7 @@ export type CommentsOutboxMessage =
 /** What the outbox needs from the browser: online and visible events, Web Locks, and a BroadcastChannel. Tests pass a fake one. */
 export type CommentsOutboxEnvironment = BrowserEnvironment<CommentsOutboxMessage>
 
-interface CommentsOutboxEntryBase {
+export interface CommentsOutboxEntryBase {
   id: string
   requestId: string
   account: string
@@ -61,33 +61,6 @@ export type CommentsOutboxEntry = CommentsOutboxEntryBase & (
   | { kind: "create", input: Omit<CommentCreateInput, "requestId"> }
   | { kind: "reply", input: Omit<CommentReplyInput, "requestId">, subject?: CommentSubject }
 )
-
-/** Index one account's pending threads and replies, including replies to a draft the server already knows. */
-export function indexCommentsOutbox(entries: readonly CommentsOutboxEntry[], options: {
-  accepted: (entry: CommentsOutboxEntry) => string | undefined
-  resolve?: (threadId: string) => string
-  replyIds?: ReadonlyMap<string, string>
-}) {
-  const creates: Array<CommentsOutboxEntry & { kind: "create" }> = []
-  const parents = new Map<string, string>()
-  const replies = new Map<string, Array<{ entry: CommentsOutboxEntry & { kind: "reply" }, messageId?: string }>>()
-  for (const entry of entries) {
-    if (entry.kind !== "create") continue
-    const thread = options.accepted(entry)
-    if (thread) parents.set(entry.id, thread)
-    else creates.push(entry)
-  }
-  for (const entry of entries) {
-    if (entry.kind !== "reply" || options.accepted(entry)) continue
-    const id = options.resolve?.(entry.input.threadId) ?? entry.input.threadId
-    const thread = parents.get(id) ?? id
-    const messageId = options.replyIds?.get(replyKey(thread, entry.requestId))
-    const waiting = replies.get(thread) ?? []
-    waiting.push({ entry, messageId })
-    replies.set(thread, waiting)
-  }
-  return { creates, replies }
-}
 
 /** Where the outbox keeps its entries. The default is IndexedDB, else memory. */
 export interface CommentsOutboxStore {
@@ -212,6 +185,7 @@ export function createMemoryOutboxStore(): CommentsOutboxStore {
 
 const databaseName = "vitehub-comments"
 const format = 2
+const claimReaders = new WeakMap<CommentsOutboxStore, (account: string, id: string) => Promise<string | undefined>>()
 
 function done(transaction: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -279,7 +253,7 @@ function indexedDBOutboxStore(name: string): CommentsOutboxStore {
     const opened = await open()
     return "database" in opened ? database(opened.database) : memory(opened.memory)
   }
-  return {
+  const store: CommentsOutboxStore = {
     get persisted() {
       return persisted
     },
@@ -314,6 +288,15 @@ function indexedDBOutboxStore(name: string): CommentsOutboxStore {
       return (await Promise.all([result, complete]))[0]
     }),
   }
+  claimReaders.set(store, (account, id) => run(
+    memory => memory.update(account, drafts => drafts.get(id)?.claim),
+    async (database) => {
+      const drafts = database.transaction("drafts").objectStore("drafts")
+      const entry = await requested<CommentsOutboxEntry | undefined>(drafts.get([account, id]))
+      return entry?.claim
+    },
+  ))
+  return store
 }
 
 /** The outbox of one client. */
@@ -360,9 +343,9 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
   const quotaEntry = (entry: CommentsOutboxEntry): CommentsOutboxEntry =>
     options.quotaScope === "entry" && entry.held && entry.error?.status === 402 ? { ...entry, status: "failed", held: false } : entry
   const post = (message: CommentsOutboxMessage): void => environment.post(message)
-  const reload = (): Promise<void> => loading = loading.catch(() => undefined).then(async () => {
+  const reload = (snapshot?: { previous: CommentsOutboxEntry[], entries: CommentsOutboxEntry[] }): Promise<void> => loading = loading.catch(() => undefined).then(async () => {
     const landed = [...unsaved].flatMap(([id, local]) => local.saved ? [id] : [])
-    const pending = await store.list(storeKey)
+    const pending = snapshot?.previous === stored && !unsaved.size ? snapshot.entries : await store.list(storeKey)
     const ids = new Map<string, string>()
     if (globalThis.crypto?.subtle) {
       await Promise.all(pending.map(async (entry) => {
@@ -488,11 +471,27 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
     }
     return change(drafts)
   })
+  const readClaim = claimReaders.get(store)
+  const updateView = async <T>(change: (drafts: Map<string, CommentsOutboxEntry>) => T) => {
+    if (!readClaim) return { result: await update(change), refresh: reload }
+    const previous = stored
+    const { result, entries } = await update((drafts) => {
+      const result = change(drafts)
+      return { result, entries: [...drafts.values()] }
+    })
+    return { result, refresh: () => reload({ previous, entries }) }
+  }
   const send = async (entry: CommentsOutboxEntry): Promise<void> => {
     const withClaim = <T>(change: (current: CommentsOutboxEntry, drafts: Map<string, CommentsOutboxEntry>) => T) => update((drafts) => {
       const current = drafts.get(entry.id)
       if (current && current.claim === entry.claim) return change(current, drafts)
     })
+    const ownsClaim = async () => {
+      if (!readClaim) return withClaim(() => true)
+      if (await readClaim(storeKey, entry.id) === entry.claim) return true
+      await reload()
+      return false
+    }
     let thread: CommentThread
     let writing = false
     const outbox: NonNullable<CommentFiles["outbox"]> = {
@@ -510,7 +509,7 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
       const attachments = [...(entry.input.attachments ?? []), ...(entry.uploaded ?? [])]
       const extra = { ...files, requestId: entry.requestId, ...(attachments.length ? { attachments } : {}) }
       if (entry.kind === "create") {
-        if (!await withClaim(() => true)) return
+        if (!await ownsClaim()) return
         writing = true
         thread = await host.transport.create({ ...entry.input, ...extra })
       }
@@ -518,7 +517,7 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
         const threadId = realId(entry.input.threadId)
         const subject = entry.subject ?? serverThread(threadId)?.subject ?? (files.files?.length ? (await host.transport.get({ threadId }))?.subject : undefined)
         if (files.files?.length && !subject) throw Object.assign(new Error("The thread for this reply does not exist."), { status: 404 })
-        if (!await withClaim(() => true)) return
+        if (!await ownsClaim()) return
         writing = true
         thread = await host.transport.reply({ ...entry.input, ...extra, threadId, ...(subject ? { subject } : {}) })
       }
@@ -542,7 +541,9 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
       if (saved) await changed()
       return
     }
-    const removed = await withClaim((current, drafts) => {
+    const { result: removed, refresh } = await updateView((drafts) => {
+      const current = drafts.get(entry.id)
+      if (!current || current.claim !== entry.claim) return false
       if (current.kind === "create") {
         for (const reply of drafts.values()) {
           if (reply.kind === "reply" && reply.input.threadId === entry.id) {
@@ -557,7 +558,7 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
     if (entry.kind === "create") sent.set(entry.id, thread)
     receipts.set(key, thread)
     host.upsert(thread)
-    await reload()
+    await refresh()
     post({ type: "sent", account: queue, id: entry.id, kind: entry.kind, key, thread })
   }
 
@@ -566,7 +567,7 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
     cancelWait = undefined
     while (!signal.aborted && environment.isOnline()) {
       const claim = randomUUID()
-      const selected = await update((drafts): { delay: number } | { files: string } | { claimed: CommentsOutboxEntry } | undefined => {
+      const { result: selected, refresh } = await updateView((drafts): { delay: number } | { files: string } | { claimed: CommentsOutboxEntry } | undefined => {
         if (signal.aborted) return
         const entry = next(sortEntries([...drafts.values()]))
         if (!entry || entry.held || saving(entry.order)) return
@@ -575,7 +576,7 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
         if (delay > 0) return { delay }
         const claimed = { ...entry, claim, sendingSince: Date.now(), status: "sending" as const, uncertain: entry.uncertain || entry.status === "sending" }
         drafts.set(entry.id, claimed)
-        return { claimed }
+        return { claimed: readClaim ? copyEntry(claimed) : claimed }
       })
       if (!selected) return
       if ("delay" in selected) {
@@ -593,7 +594,7 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
         await changed()
         continue
       }
-      await reload()
+      await refresh()
       await send(selected.claimed)
     }
   }
@@ -862,14 +863,15 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
         await queueSave(local)
         return
       }
-      await update((drafts) => {
+      const { refresh } = await updateView((drafts) => {
         for (const entry of drafts.values()) {
           if (entry.status === "sending" || (id !== undefined && entry.id !== id)) continue
           if (entry.status === "failed" && id === undefined) continue
           drafts.set(entry.id, { ...entry, status: "pending", held: false, attempts: 0, retryAt: undefined, error: undefined })
         }
       })
-      await changed()
+      await refresh()
+      post({ type: "change", account: queue })
       kick()
     },
     async dismiss(id) {

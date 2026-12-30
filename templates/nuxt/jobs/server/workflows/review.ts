@@ -2,7 +2,7 @@ import { defineWorkflow } from "vite-hub/workflow"
 
 import type { StepName } from "#shared/jobs"
 
-export default defineWorkflow({
+export default defineWorkflow<{ runId: string }>({
   async run(event, step) {
     const { payload } = event
     let stage: StepName = "checkout"

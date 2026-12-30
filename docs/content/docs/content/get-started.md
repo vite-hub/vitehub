@@ -126,22 +126,4 @@ In production, editors write and publish in the [Console editor](/docs/content/c
 
 ::
 
-## Next steps
-
-::card-group
-:::card{title="Collections and Sources" icon="i-lucide-layers" to="/docs/content/collections-and-sources"}
-Compare editable collections with read-only Sources, and use both in one app.
-:::
-
-:::card{title="Hosts" icon="i-lucide-cloud-cog" to="/docs/cms/hosts"}
-Deploy the app and create its Database and Blob resources.
-:::
-
-:::card{title="Console editor" icon="i-lucide-file-pen-line" to="/docs/content/console"}
-Let editors write, review, and publish in the browser.
-:::
-
-:::card{title="Access" icon="i-lucide-shield" to="/docs/content/configure#access"}
-Choose who can read, edit, and publish in production.
-:::
-::
+Next, compare [Collections and Sources](/docs/content/collections-and-sources) or deploy with [CMS hosts](/docs/cms/hosts).

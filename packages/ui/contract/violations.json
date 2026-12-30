@@ -168,10 +168,6 @@
   },
   {
     "component": "CommentComposer",
-    "rule": "emits-type"
-  },
-  {
-    "component": "CommentComposer",
     "rule": "model-without-default",
     "prop": "files"
   },
@@ -184,10 +180,6 @@
     "component": "CommentComposer",
     "rule": "model-without-default",
     "prop": "modelValue"
-  },
-  {
-    "component": "CommentComposer",
-    "rule": "props-type"
   },
   {
     "component": "CommentComposer",
@@ -223,10 +215,6 @@
   },
   {
     "component": "CommentPanel",
-    "rule": "emits-type"
-  },
-  {
-    "component": "CommentPanel",
     "rule": "model-without-default",
     "prop": "status"
   },
@@ -237,16 +225,8 @@
   },
   {
     "component": "CommentPanel",
-    "rule": "props-type"
-  },
-  {
-    "component": "CommentPanel",
     "rule": "variant-values",
     "prop": "variant"
-  },
-  {
-    "component": "CommentReply",
-    "rule": "props-type"
   },
   {
     "component": "CommentThread",
@@ -257,14 +237,6 @@
     "component": "CommentThread",
     "rule": "boolean-default-true",
     "prop": "dismissible"
-  },
-  {
-    "component": "CommentThread",
-    "rule": "emits-type"
-  },
-  {
-    "component": "CommentThread",
-    "rule": "props-type"
   },
   {
     "component": "ConnectPanel",

@@ -1,40 +1,26 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
-const tempDirs: string[] = []
-
-async function createTempProject() {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-netlify-output-"))
-  tempDirs.push(rootDir)
-  return rootDir
-}
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
+import { tempDir, writePackage, writeText } from "./support/temp.ts"
 
 describe("Netlify provider deployment output", () => {
   it.each([
     { conditions: undefined, expected: "netlify" },
     { conditions: ["node"], expected: "node" },
   ])("resolves provider exports and preserves explicit conditions: $expected", async ({ conditions, expected }) => {
-    const rootDir = await createTempProject()
-    const dependencyDir = join(rootDir, "node_modules", "provider-client")
-    await mkdir(dependencyDir, { recursive: true })
-    await writeFile(join(dependencyDir, "package.json"), JSON.stringify({
+    const rootDir = await tempDir("vitehub-netlify-output-")
+    await writePackage(join(rootDir, "node_modules", "provider-client"), {
       name: "provider-client",
       type: "module",
       exports: { netlify: "./netlify.mjs", node: "./node.mjs" },
-    }))
-    for (const provider of ["netlify", "node"]) {
-      await writeFile(join(dependencyDir, `${provider}.mjs`), `export default ${JSON.stringify(provider)}`)
-    }
-    const entry = join(rootDir, "entry.mjs")
-    await writeFile(entry, 'export { default } from "provider-client"')
+    }, {
+      "netlify.mjs": 'export default "netlify"',
+      "node.mjs": 'export default "node"',
+    })
+    const entry = await writeText(join(rootDir, "entry.mjs"), 'export { default } from "provider-client"')
     const { writeProviderDeploymentOutputs } = await import("../src/build/deployment-output.ts")
     await writeProviderDeploymentOutputs({
       clientOutDir: "dist/client",
@@ -51,9 +37,8 @@ describe("Netlify provider deployment output", () => {
   })
 
   it("preserves literal static config when bundled code declares config", async () => {
-    const rootDir = await createTempProject()
-    const entry = join(rootDir, "entry.mjs")
-    await writeFile(entry, [
+    const rootDir = await tempDir("vitehub-netlify-output-")
+    const entry = await writeText(join(rootDir, "entry.mjs"), [
       "function config(newConfig) {",
       "  return newConfig",
       "}",
@@ -64,7 +49,7 @@ describe("Netlify provider deployment output", () => {
       "  return new Response(config(vitehubNetlifyFunctionConfig()))",
       "}",
       "",
-    ].join("\n"), "utf8")
+    ].join("\n"))
 
     const { writeProviderDeploymentOutputs } = await import("../src/build/deployment-output.ts")
     await writeProviderDeploymentOutputs({

@@ -16,21 +16,7 @@ Use these resources when a coding agent writes or changes your app. You do not n
 | Ask a chat tool about one page | Page actions and raw Markdown | [Copy a page for an LLM](/docs/getting-started/markdown-pages) |
 | Give a tool without MCP a documentation map | `llms.txt` indexes | [Load a documentation index](#load-a-documentation-index) |
 
-## Start in Claude Code
-
-Run the command from the project root:
-
-```bash [Terminal]
-claude mcp add --transport http vitehub https://vitehub.dev/mcp
-```
-
-Then ask for the result you want, not a package recipe:
-
-```txt [Prompt]
-Add durable rate limiting to this server route with ViteHub and prove it locally.
-```
-
-The [MCP page](/docs/console/mcp) has a snippet for Cursor, VS Code, Windsurf, and Codex.
+The [MCP page](/docs/console/mcp) has setup commands for Claude Code, Cursor, VS Code, Windsurf, and Codex. Once connected, ask for the outcome you want rather than a package recipe.
 
 ## Load a documentation index
 
@@ -41,14 +27,7 @@ Each index links every docs page to its raw Markdown version. Raw pages, `llms-f
 | `https://vitehub.dev/llms.txt` | Every docs page, plus trust and developer resources. Start here. |
 | `https://vitehub.dev/llms-full.txt` | The complete documentation in one file. |
 
-Give the agent `llms.txt` and let it load only the pages the task needs. An app using KV and Queue without Agents only needs those two pages:
-
-```txt [Agent flow]
-1. Read https://vitehub.dev/llms.txt.
-2. Choose the smallest raw Markdown page for the task.
-3. Inspect the application's installed ViteHub exports and types.
-4. Keep the source URL with any copied context.
-```
+Give the agent `llms.txt` so it selects only the smallest raw Markdown pages the task needs (for example, only KV and Queue when the app uses no Agents), inspects the app's installed ViteHub exports and types, and keeps the source URL with any copied context.
 
 ::tip
 Use `llms-full.txt` for a broad audit, not routine work. One raw page usually gives a better signal.

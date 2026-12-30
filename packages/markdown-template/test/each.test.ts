@@ -12,6 +12,13 @@ describe("::each", () => {
       .resolves.toBe("Files:\n\n- a.ts (added)\n- b|c.ts (removed)\n\nEnd.")
   })
 
+  it("keeps list continuations tight across empty items and resets after a paragraph", async () => {
+    const template = '::each{:items="data.items"}\n:insert{:markdown="item"}\n::'
+    const items = ["- first\n\n  continued", "", "1. second\n\nNote", "- third"]
+    await expect(renderMarkdownTemplate(template, { data: { items } }))
+      .resolves.toBe("- first\n\n  continued\n- second\n\nNote\n\n- third")
+  })
+
   it("keeps a table header once and repeats its rows", async () => {
     const template = "::each{:items=\"data.files\" as=\"file\"}\n| File | Status |\n| --- | --- |\n| {{ file.name }} | {{ file.status }} |\n::\n\nEnd."
     const rendered = await renderMarkdownTemplate(template, { data: { files } })

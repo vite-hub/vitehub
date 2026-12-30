@@ -41,6 +41,7 @@ export default defineAgent({
 ```
 
 - Each repository and pull request gets `pullRequest.reconcile.concurrencyLimit` slots. The default is `1`. A value such as `4` runs up to four deliveries for one pull request. Keep `1` for tasks that write the same branch.
+- The slots need Agent State with a webhook queue: SQLite, libSQL, or Postgres. With the default State on Cloudflare, these webhooks answer `503`. Set the State `url` to a remote libSQL database there.
 - ViteHub ignores bot `synchronize` events, so a bot push never restarts the bot.
 - Reconciliation only starts work. Merge rules and human consent stay in your instructions or Capabilities.
 - Queued reconciliation reloads the pull request head, comments, and files before the Driver starts.

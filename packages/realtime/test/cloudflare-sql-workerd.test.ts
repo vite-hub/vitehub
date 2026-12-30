@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { Miniflare } from "miniflare"
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
-import { expect, it } from "vitest"
+import { expect, it, onTestFinished } from "vitest"
 
 it("accepts native workerd SQLite while rejecting copied and polluted SQL carriers", async () => {
   const helper = transpileModule(readFileSync(new URL("../src/cloudflare-sql.ts", import.meta.url), "utf8"), {
@@ -48,20 +48,18 @@ it("accepts native workerd SQLite while rejecting copied and polluted SQL carrie
       }
     `,
   })
-  try {
-    const response = await runtime.dispatchFetch("https://example.com/")
-    expect(response.status).toBe(200)
-    await expect(response.json()).resolves.toEqual({
-      genuine: true,
-      counterfeit: false,
-      constructorFailure: [true, true],
-      constructorCalls: 2,
-      polluted: false,
-      getterCalls: 0,
-      rows: [{ id: 1 }],
-    })
-  }
-  finally {
+  onTestFinished(async () => {
     await runtime.dispose()
-  }
+  })
+  const response = await runtime.dispatchFetch("https://example.com/")
+  expect(response.status).toBe(200)
+  await expect(response.json()).resolves.toEqual({
+    genuine: true,
+    counterfeit: false,
+    constructorFailure: [true, true],
+    constructorCalls: 2,
+    polluted: false,
+    getterCalls: 0,
+    rows: [{ id: 1 }],
+  })
 }, 30_000)

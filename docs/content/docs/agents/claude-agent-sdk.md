@@ -23,10 +23,10 @@ Start from the app of [Installation](/docs/getting-started/installation). You ne
 ### Install the packages
 
 ```bash [Terminal]
-pnpm add @vite-hub/agent @anthropic-ai/claude-agent-sdk@0.3.321
+pnpm add @vite-hub/agent @anthropic-ai/claude-agent-sdk@0.3.326
 ```
 
-The SDK installs one native Claude Code package for your OS and CPU. ViteHub uses that package and downloads nothing during the build or at startup.
+The SDK installs one native Claude Code package for your OS and CPU. ViteHub uses that package and downloads nothing during the build or at startup. Use 0.3.326 or newer: older Claude Code builds ignore the tool server that ViteHub passes, so the Agent runs without its tools.
 
 ### Enable Agents on the Node host
 
@@ -85,6 +85,7 @@ The Agent name `coder` comes from the file path. `runtime: false` runs the Agent
 | `permissions` | `'ask'` (default), `'allow-edits'`, `'allow-edits-unattended'`, or `'allow-all'`. `'allow-edits-unattended'` allows file edits and denies other requests without a prompt. |
 | `requirements` | Commands Claude Code needs. `agent.status()` reports the ones missing on the host. |
 | `model` | Optional. A model ID that Claude Code and the gateway accept. |
+| `reasoningEffort` | Optional. `'low'`, `'medium'`, `'high'`, `'xhigh'`, or `'max'`, the same as `effort` in the Agent SDK. |
 
 [Agent Drivers](/docs/agents/agent-drivers#use-a-provider-backed-driver) lists all options, such as `env`, `launch`, `cwd`, `toolchain`, `sessionStorePath`, `output`, and `capacity`.
 
@@ -189,4 +190,4 @@ To run Claude Code on another machine or with a private Home, set `sandbox` on t
 
 On Cloudflare Workers, use a model-backed Driver with an Anthropic model instead. It runs the ViteHub tool loop, not Claude Code.
 
-See also [Run the Codex SDK with ViteHub](/docs/agents/codex-sdk), [Compare AI sandbox providers](/docs/sandbox/providers), [Deploy an Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-cloudflare-vercel), and [Choose a TypeScript Agent framework](/docs/guides/typescript-agent-frameworks).
+See also [Run the Codex SDK with ViteHub](/docs/agents/codex-sdk), [Compare AI sandbox providers](/docs/sandbox/providers), [Deploy an Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-cloudflare-vercel), and [Choose a TypeScript Agent framework](/docs/guides/typescript-agent-frameworks). Set `claudeCodeDriver({ plugins })` to run [Agent Plugins](/docs/agents/capabilities/plugins#run-plugins-natively-in-codex-or-claude-code) with native Skills, MCP servers, and hooks.

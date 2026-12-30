@@ -13,6 +13,12 @@ const entry = (id: string) => ({
 });
 
 describe("Logs source", () => {
+  it("drops invalid drain timestamps before reading the page", async () => {
+    const buffer = createLogBuffer();
+    buffer.append(entry("a"));
+    buffer.drain({ event: { ...entry("b"), environment: "test", timestamp: "2026-13-31T12:00:00Z" } });
+    expect(await buffer.source.query({})).toEqual({ entries: [entry("a")], dropped: 1 });
+  });
   it.each([["trace", "debug"], ["fatal", "error"]] as const)("maps Evlog %s to the Console %s level without losing the event", async (level, expected) => {
     const buffer = createLogBuffer();
     const event = { timestamp: entry("a").timestamp, service: "app", environment: "test", level, message: "Event" };

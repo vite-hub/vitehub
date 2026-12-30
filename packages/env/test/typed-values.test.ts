@@ -6,6 +6,7 @@ import { defineEnvProvider } from "../src/provider.ts"
 import { SecretEnv } from "../src/secret.ts"
 import { describeServerEnv, inspectServerEnv, loadServerEnv, resolveServerEnv } from "../src/server.ts"
 import { cloudflareRequest } from "./cloudflare-request.ts"
+import { captureError as capture } from "./support/env.ts"
 
 function labellerRegistry() {
   return createRuntimeRegistry({
@@ -17,16 +18,6 @@ function labellerRegistry() {
       pin: env.number({ secret: true, source: env.source("LABELLER_PIN") }),
     },
   })
-}
-
-function capture(operation: () => unknown): unknown {
-  try {
-    operation()
-  }
-  catch (error) {
-    return error
-  }
-  throw new Error("Expected operation to throw")
 }
 
 describe("typed Server Env values", () => {

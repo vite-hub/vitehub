@@ -14,6 +14,13 @@ icon: i-lucide-message-circle-more
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="chat"}
+::
+
+### Vue package
+
 Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the component. In Vue with Vite, import it from `vite-hub/ui`:
 
 ```ts
@@ -21,10 +28,6 @@ import { Chat } from "vite-hub/ui";
 ```
 
 ## Usage
-
-```ts
-import { Chat } from "vite-hub/ui";
-```
 
 ```vue
 <Chat :messages :status class="h-dvh" />
@@ -47,12 +50,6 @@ Chat (MessageScroller)
 ├── composer slot
 └── default slot
 ```
-
-## Features
-
-- Renders AI SDK `UIMessage[]` and reads the AI SDK `ChatStatus`.
-- A scroll button returns to the live edge.
-- Does not send, stop, or regenerate messages. Your app handles the transport.
 
 ## AI SDK
 
@@ -147,8 +144,4 @@ Other attributes go to the root element.
 
 ## Related
 
-- [Chat message](/docs/ui/chat-message) renders one message.
-- [Prompt input](/docs/ui/prompt-input) collects text and files.
-- [Chat session](/docs/ui/chat-session) adds a title and session layout around the chat.
-- [Message scroller](/docs/ui/message-scroller) has the same scroll behavior without styles.
-- [Chat app block](/docs/ui/blocks/chat-app) combines sessions, chat, and attachments.
+See [Chat message](/docs/ui/chat-message), [Prompt input](/docs/ui/prompt-input), [Chat session](/docs/ui/chat-session), [Message scroller](/docs/ui/message-scroller), and [Chat app block](/docs/ui/blocks/chat-app).

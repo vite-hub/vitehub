@@ -1,4 +1,5 @@
-import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/internal/response"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
+import { tryDeserializeResponse } from "@vite-hub/runtime/internal/response"
 import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { isRecord } from "@vite-hub/internal/object"
 
@@ -9,7 +10,7 @@ import { getCloudflareWorkflowBindingName, isCloudflareInstanceNotFound } from "
 
 import { toCloudflareStartParams, vercelNativeRegistryKey } from "./delay.ts"
 import { getWorkflowDevRecorder } from "./dev-recorder.ts"
-import { resolveDispatchObserver, startEachWorkflowRun, unsupportedDriverOperation } from "./driver.ts"
+import { resolveDispatchObserver, unsupportedDriverOperation } from "./driver.ts"
 import { runWorkflowProviderOperation } from "./provider-operation.ts"
 import { toWorkflowRunError } from "./run-error.ts"
 import { getWorkflowRuntimeRegistry } from "./state.ts"
@@ -117,7 +118,7 @@ function normalizeCloudflareStatus(status: unknown): WorkflowRunStatus {
 function cloudflareRunResult(metadata: unknown): unknown {
   if (typeof metadata !== "object" || metadata === null || !Object.hasOwn(metadata, "output")) return undefined
   const output: unknown = Reflect.get(metadata, "output")
-  return isSerializedResponse(output) ? deserializeResponse(output) : output
+  return tryDeserializeResponse(output) ?? output
 }
 
 function ownStatusError(metadata: unknown): unknown {
@@ -140,17 +141,7 @@ function hasUnknownWorkflowAcknowledgement(error: unknown): boolean {
   return Boolean(details && typeof details === "object" && Reflect.get(details, "acknowledgement") === "unknown")
 }
 
-async function readCloudflareRun(binding: CloudflareWorkflowBinding, name: string, id: string): Promise<{ instance?: CloudflareWorkflowInstance, run: WorkflowRun }> {
-  const instance = await runWorkflowProviderOperation("cloudflare", "get", async () => {
-    try {
-      return await binding.get(id)
-    }
-    catch (error) {
-      if (isCloudflareInstanceNotFound(error)) return undefined
-      throw error
-    }
-  })
-  if (!instance) return { run: { driver: "cloudflare", id, name, status: "unknown" } }
+async function describeCloudflareInstance(instance: CloudflareWorkflowInstance, name: string, id: string): Promise<{ instance: CloudflareWorkflowInstance, run: WorkflowRun }> {
   const metadata = await runWorkflowProviderOperation("cloudflare", "status", () => instance.status())
   const status = normalizeCloudflareStatus(metadata)
   return {
@@ -165,6 +156,20 @@ async function readCloudflareRun(binding: CloudflareWorkflowBinding, name: strin
       status,
     },
   }
+}
+
+async function readCloudflareRun(binding: CloudflareWorkflowBinding, name: string, id: string): Promise<{ instance?: CloudflareWorkflowInstance, run: WorkflowRun }> {
+  const instance = await runWorkflowProviderOperation("cloudflare", "get", async () => {
+    try {
+      return await binding.get(id)
+    }
+    catch (error) {
+      if (isCloudflareInstanceNotFound(error)) return undefined
+      throw error
+    }
+  })
+  if (!instance) return { run: { driver: "cloudflare", id, name, status: "unknown" } }
+  return await describeCloudflareInstance(instance, name, id)
 }
 
 const finishedRunStatuses: ReadonlySet<WorkflowRunStatus> = new Set(["cancelled", "completed", "failed"])
@@ -207,20 +212,28 @@ async function sendCloudflareEvent(binding: CloudflareWorkflowBinding, name: str
   await runWorkflowProviderOperation("cloudflare", "send-event", () => instance.sendEvent({ payload: event.payload, type: event.type }))
 }
 
+const cloudflareBatchLookupConcurrency = 10
+
 async function createCloudflareRuns<TPayload>(binding: CloudflareWorkflowBinding, requests: Array<WorkflowDriverStartRequest<TPayload>>): Promise<Array<WorkflowRun<TPayload>>> {
   for (const { runtimeEvent } of requests) resolveDispatchObserver(runtimeEvent)?.()
   const created = new Set<string>()
+  const existingInstances = new Map<string, CloudflareWorkflowInstance>()
   const create = () => runWorkflowProviderOperation(
     "cloudflare",
     "create",
     async () => {
       const instances = await binding.createBatch(requests.map(({ id, payload, startAt }) => ({ id, params: toCloudflareStartParams(payload, startAt) })))
       for (const instance of instances) if (instance && typeof instance.id === "string") created.add(instance.id)
+      const missingIds = new Set<string>()
       for (const { id } of requests) {
-        if (created.has(id)) continue
+        if (!created.has(id) && !existingInstances.has(id)) missingIds.add(id)
+      }
+      await mapWithLimit([...missingIds], cloudflareBatchLookupConcurrency, async (id) => {
         const instance: unknown = await binding.get(id)
         if (typeof instance !== "object" || instance === null || Reflect.get(instance, "id") !== id) throw invalidCloudflareWorkflowStart()
-      }
+        // SAFETY: `binding.get()` returned an instance object whose `id` matches the requested Cloudflare Workflow instance.
+        existingInstances.set(id, instance as CloudflareWorkflowInstance)
+      })
     },
     {
       acknowledgement: (error, status) => status === undefined
@@ -237,10 +250,22 @@ async function createCloudflareRuns<TPayload>(binding: CloudflareWorkflowBinding
       throw retryError
     }
   })
-  return await Promise.all(requests.map(async ({ id, name, payload }) => created.has(id)
+  const existingRuns = new Map<string, Promise<WorkflowRun>>()
+  const readExisting = (name: string, id: string): Promise<WorkflowRun> => {
+    let pending = existingRuns.get(id)
+    if (!pending) {
+      const instance = existingInstances.get(id)
+      pending = instance
+        ? describeCloudflareInstance(instance, name, id).then(result => result.run)
+        : readCloudflareRun(binding, name, id).then(result => result.run)
+      existingRuns.set(id, pending)
+    }
+    return pending
+  }
+  return await mapWithLimit(requests, cloudflareBatchLookupConcurrency, async ({ id, name, payload }) => created.has(id)
     ? { driver: "cloudflare", id, name, payload, status: "queued" } satisfies WorkflowRun<TPayload>
     // SAFETY: The existing instance belongs to this Workflow, so it has its payload type.
-    : (await readCloudflareRun(binding, name, id)).run as WorkflowRun<TPayload>))
+    : await readExisting(name, id) as WorkflowRun<TPayload>)
 }
 
 function createCloudflareDriver(binding: CloudflareWorkflowBinding): WorkflowRuntimeDriver {
@@ -271,7 +296,7 @@ function createOpenWorkflowDriver(config: ResolvedWorkflowOptions): WorkflowRunt
     resume: async () => unsupportedDriverOperation(openWorkflowCapabilities, "resume"),
     sendEvent: async ({ id, name }, event) => await (await loadOpenWorkflowRuntime()).sendOpenWorkflowEvent(config, name, id, event),
     start: async ({ customId, definition, id, name, rawPayload, runtimeEvent, startAt }) => await (await loadOpenWorkflowRuntime()).runOpenWorkflow(config, name, rawPayload, definition, customId ? { id } : {}, resolveDispatchObserver(runtimeEvent), startAt),
-    startBatch: async requests => await startEachWorkflowRun(driver, requests),
+    startBatch: async requests => await (await loadOpenWorkflowRuntime()).runOpenWorkflowBatch(config, requests, event => resolveDispatchObserver(event)?.()),
   }
   return driver
 }

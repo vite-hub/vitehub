@@ -1,23 +1,25 @@
-import { lstat, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { lstat, readFile, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createWasmSqliteClient, localSqliteFilePath, wasmSqliteStatus } from "../src/runtime/sqlite-wasm.ts"
+import { autoClose, tempDir } from "./support/temp.ts"
 
 let dir: string
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "vitehub-sqlite-wasm-"))
+  dir = await tempDir("vitehub-sqlite-wasm-")
   vi.spyOn(console, "warn").mockImplementation(() => {})
 })
 
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks()
-  await rm(dir, { force: true, recursive: true })
 })
+
+const openClient = (url: string) => autoClose(createWasmSqliteClient({ url }))
+const openNative = (path: string) => autoClose(new DatabaseSync(path))
 
 async function settle() {
   await new Promise(resolve => setTimeout(resolve, 10))
@@ -67,70 +69,49 @@ describe("createWasmSqliteClient", () => {
       INSERT INTO parents VALUES (1);
       INSERT INTO children VALUES (1, 1);
     `
-    const client = createWasmSqliteClient({ url: `file:${path}` })
-    try {
-      if (state === "new") {
-        await client.executeMultiple(schema)
-      }
-      else {
-        if (state === "reloaded") await client.execute("SELECT 1")
-        const native = new DatabaseSync(path)
-        try {
-          native.exec(schema)
-        }
-        finally {
-          native.close()
-        }
-      }
+    const client = openClient(`file:${path}`)
+    if (state === "new") {
+      await client.executeMultiple(schema)
+    }
+    else {
+      if (state === "reloaded") await client.execute("SELECT 1")
+      const native = openNative(path)
+      native.exec(schema)
+      native.close()
+    }
 
-      await expect(client.execute("INSERT INTO children VALUES (2, 999)")).rejects.toMatchObject({ code: "SQLITE_CONSTRAINT_FOREIGNKEY" })
-      await client.execute("DELETE FROM parents WHERE id = 1")
-      expect((await client.execute("SELECT id FROM children")).rows).toEqual([])
-    }
-    finally {
-      client.close()
-    }
+    await expect(client.execute("INSERT INTO children VALUES (2, 999)")).rejects.toMatchObject({ code: "SQLITE_CONSTRAINT_FOREIGNKEY" })
+    await client.execute("DELETE FROM parents WHERE id = 1")
+    expect((await client.execute("SELECT id FROM children")).rows).toEqual([])
   })
 
   it("preserves a database symlink and shares its target between clients", async () => {
     const path = join(dir, "target.sqlite")
     const link = join(dir, "linked.sqlite")
-    const native = new DatabaseSync(path)
+    const native = openNative(path)
     native.exec("CREATE TABLE t (n INTEGER)")
     native.close()
     await symlink("target.sqlite", link)
 
-    const linked = createWasmSqliteClient({ url: `file:${link}` })
-    const direct = createWasmSqliteClient({ url: `file:${path}` })
-    let transaction
-    try {
-      await linked.execute("INSERT INTO t VALUES (1)")
-      expect((await lstat(link)).isSymbolicLink()).toBe(true)
-      const reader = new DatabaseSync(path)
-      try {
-        expect(reader.prepare("SELECT n FROM t").all()).toEqual([{ n: 1 }])
-      }
-      finally {
-        reader.close()
-      }
+    const linked = openClient(`file:${link}`)
+    const direct = openClient(`file:${path}`)
+    await linked.execute("INSERT INTO t VALUES (1)")
+    expect((await lstat(link)).isSymbolicLink()).toBe(true)
+    const reader = openNative(path)
+    expect(reader.prepare("SELECT n FROM t").all()).toEqual([{ n: 1 }])
+    reader.close()
 
-      transaction = await linked.transaction("write")
-      await transaction.execute("INSERT INTO t VALUES (2)")
-      const inserted = direct.execute("INSERT INTO t VALUES (3)")
-      try {
-        await transaction.commit()
-      }
-      finally {
-        await inserted
-      }
-      expect((await direct.execute("SELECT n FROM t ORDER BY n")).rows.map(row => row.n)).toEqual([1, 2, 3])
-      expect(wasmSqliteStatus().files).toEqual([path])
+    const transaction = autoClose(await linked.transaction("write"))
+    await transaction.execute("INSERT INTO t VALUES (2)")
+    const inserted = direct.execute("INSERT INTO t VALUES (3)")
+    try {
+      await transaction.commit()
     }
     finally {
-      transaction?.close()
-      linked.close()
-      direct.close()
+      await inserted
     }
+    expect((await direct.execute("SELECT n FROM t ORDER BY n")).rows.map(row => row.n)).toEqual([1, 2, 3])
+    expect(wasmSqliteStatus().files).toEqual([path])
   })
 
   it("keeps one database when the last client closes during a transaction and another opens", async () => {
@@ -138,29 +119,18 @@ describe("createWasmSqliteClient", () => {
     const url = `file:${path}`
     const client = createWasmSqliteClient({ url })
     await client.execute("CREATE TABLE t (n INTEGER)")
-    const transaction = await client.transaction("write")
+    const transaction = autoClose(await client.transaction("write"))
     await transaction.execute("INSERT INTO t VALUES (1)")
     client.close()
 
-    const reopened = createWasmSqliteClient({ url })
+    const reopened = openClient(url)
     const inserted = reopened.execute("INSERT INTO t VALUES (2)")
     await new Promise<void>(resolve => setImmediate(resolve))
-    try {
-      await transaction.commit()
-      await inserted
-      expect((await reopened.execute("SELECT n FROM t ORDER BY n")).rows.map(row => row.n)).toEqual([1, 2])
-      const native = new DatabaseSync(path)
-      try {
-        expect(native.prepare("SELECT n FROM t ORDER BY n").all()).toEqual([{ n: 1 }, { n: 2 }])
-      }
-      finally {
-        native.close()
-      }
-    }
-    finally {
-      transaction.close()
-      reopened.close()
-    }
+    await transaction.commit()
+    await inserted
+    expect((await reopened.execute("SELECT n FROM t ORDER BY n")).rows.map(row => row.n)).toEqual([1, 2])
+    const native = openNative(path)
+    expect(native.prepare("SELECT n FROM t ORDER BY n").all()).toEqual([{ n: 1 }, { n: 2 }])
   })
 
   it("finishes queued work when a client closes before initialization", async () => {
@@ -168,15 +138,10 @@ describe("createWasmSqliteClient", () => {
     const client = createWasmSqliteClient({ url })
     const created = client.execute("CREATE TABLE t (n INTEGER)")
     client.close()
-    const reopened = createWasmSqliteClient({ url })
-    try {
-      await created
-      await reopened.execute("INSERT INTO t VALUES (1)")
-      expect((await reopened.execute("SELECT n FROM t")).rows.map(row => row.n)).toEqual([1])
-    }
-    finally {
-      reopened.close()
-    }
+    const reopened = openClient(url)
+    await created
+    await reopened.execute("INSERT INTO t VALUES (1)")
+    expect((await reopened.execute("SELECT n FROM t")).rows.map(row => row.n)).toEqual([1])
   })
 
   it("commits and rolls back transactions and batches", async () => {
@@ -231,82 +196,58 @@ describe("createWasmSqliteClient", () => {
 
   it("rejects a file with uncheckpointed WAL commits without replacing it", async () => {
     const path = join(dir, "wal.sqlite")
-    const native = new DatabaseSync(path)
+    const native = openNative(path)
     native.exec("CREATE TABLE t (n INTEGER); PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; INSERT INTO t VALUES (7)")
     const original = await readFile(path)
     const wal = await readFile(`${path}-wal`)
-    const client = createWasmSqliteClient({ url: `file:${path}` })
-    try {
-      await expect(client.execute("SELECT n FROM t")).rejects.toMatchObject({ code: "SQLITE_BUSY" })
-      await expect(client.execute("INSERT INTO t VALUES (8)")).rejects.toMatchObject({ code: "SQLITE_BUSY" })
-      expect(await readFile(path)).toEqual(original)
-      expect(await readFile(`${path}-wal`)).toEqual(wal)
-      expect(native.prepare("SELECT n FROM t").all()).toEqual([{ n: 7 }])
-    }
-    finally {
-      client.close()
-      native.close()
-    }
+    const client = openClient(`file:${path}`)
+    await expect(client.execute("SELECT n FROM t")).rejects.toMatchObject({ code: "SQLITE_BUSY" })
+    await expect(client.execute("INSERT INTO t VALUES (8)")).rejects.toMatchObject({ code: "SQLITE_BUSY" })
+    expect(await readFile(path)).toEqual(original)
+    expect(await readFile(`${path}-wal`)).toEqual(wal)
+    expect(native.prepare("SELECT n FROM t").all()).toEqual([{ n: 7 }])
+    client.close()
+    native.close()
 
-    const reopened = createWasmSqliteClient({ url: `file:${path}` })
-    try {
-      expect((await reopened.execute("SELECT n FROM t")).rows.map(row => row.n)).toEqual([7])
-    }
-    finally {
-      reopened.close()
-    }
+    const reopened = openClient(`file:${path}`)
+    expect((await reopened.execute("SELECT n FROM t")).rows.map(row => row.n)).toEqual([7])
   })
 
   it("rejects WAL commits made after a client opened, even if the main file did not change", async () => {
     const path = join(dir, "external-wal.sqlite")
-    const client = createWasmSqliteClient({ url: `file:${path}` })
+    const client = openClient(`file:${path}`)
     await client.execute("CREATE TABLE t (n INTEGER)")
-    const native = new DatabaseSync(path)
-    try {
-      native.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0")
-      await client.execute("SELECT n FROM t")
-      const original = await readFile(path)
-      native.exec("INSERT INTO t VALUES (7)")
-      expect(await readFile(path)).toEqual(original)
-      await expect(client.execute("SELECT n FROM t")).rejects.toMatchObject({ code: "SQLITE_BUSY" })
-      await expect(client.execute("INSERT INTO t VALUES (8)")).rejects.toMatchObject({ code: "SQLITE_BUSY" })
-      expect(await readFile(path)).toEqual(original)
-    }
-    finally {
-      native.close()
-    }
-    try {
-      expect((await client.execute("SELECT n FROM t")).rows.map(row => row.n)).toEqual([7])
-    }
-    finally {
-      client.close()
-    }
+    const native = openNative(path)
+    native.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0")
+    await client.execute("SELECT n FROM t")
+    const original = await readFile(path)
+    native.exec("INSERT INTO t VALUES (7)")
+    expect(await readFile(path)).toEqual(original)
+    await expect(client.execute("SELECT n FROM t")).rejects.toMatchObject({ code: "SQLITE_BUSY" })
+    await expect(client.execute("INSERT INTO t VALUES (8)")).rejects.toMatchObject({ code: "SQLITE_BUSY" })
+    expect(await readFile(path)).toEqual(original)
+    native.close()
+    expect((await client.execute("SELECT n FROM t")).rows.map(row => row.n)).toEqual([7])
   })
 
   it("rejects a file that is not SQLite", async () => {
     const path = join(dir, "broken.sqlite")
     await writeFile(path, "not a database, but long enough to have a header field")
-    const client = createWasmSqliteClient({ url: `file:${path}` })
+    const client = openClient(`file:${path}`)
     await expect(client.execute("SELECT 1")).rejects.toMatchObject({ name: "LibsqlError" })
-    client.close()
     expect(await readFile(path, "utf8")).toContain("not a database")
   })
 
   it("rejects a truncated SQLite file without replacing the malformed input", async () => {
     const path = join(dir, "truncated.sqlite")
-    const native = new DatabaseSync(path)
+    const native = openNative(path)
     native.exec("CREATE TABLE t (n INTEGER); INSERT INTO t VALUES (1)")
     native.close()
     const truncated = (await readFile(path)).subarray(0, 100)
     await writeFile(path, truncated)
-    const client = createWasmSqliteClient({ url: `file:${path}` })
-    try {
-      await expect(client.execute("SELECT n FROM t")).rejects.toMatchObject({ name: "LibsqlError" })
-      expect(await readFile(path)).toEqual(truncated)
-    }
-    finally {
-      client.close()
-    }
+    const client = openClient(`file:${path}`)
+    await expect(client.execute("SELECT n FROM t")).rejects.toMatchObject({ name: "LibsqlError" })
+    expect(await readFile(path)).toEqual(truncated)
   })
 })
 
@@ -314,6 +255,11 @@ describe("localSqliteFilePath", () => {
   it("returns a path only for local files", () => {
     expect(localSqliteFilePath("file:.vitehub/data/app.sqlite")).toBe(join(process.cwd(), ".vitehub/data/app.sqlite"))
     expect(localSqliteFilePath("file:///tmp/a.sqlite")).toBe("/tmp/a.sqlite")
+    expect(localSqliteFilePath("file:journal&mode=memory")).toBe(join(process.cwd(), "journal&mode=memory"))
+    expect(localSqliteFilePath("file:journal?name=?mode=memory")).toBe(join(process.cwd(), "journal"))
+    expect(localSqliteFilePath("file:journal?cache=shared&mode=memory")).toBeUndefined()
+    expect(localSqliteFilePath("file:journal?cache=shared#note&mode=memory")).toBe(join(process.cwd(), "journal"))
+    expect(localSqliteFilePath("file:journal?mode=memory#note")).toBeUndefined()
     expect(localSqliteFilePath(":memory:")).toBeUndefined()
     expect(localSqliteFilePath("file::memory:?cache=shared")).toBeUndefined()
     expect(localSqliteFilePath("libsql://db.turso.io")).toBeUndefined()

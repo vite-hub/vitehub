@@ -1,8 +1,7 @@
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { defineErrors, type ErrorCatalog } from "@vite-hub/runtime"
 
-const arg = (connection: string): string => /^[\w.:@/-]+$/.test(connection) ? connection : `'${connection.replaceAll("'", "'\\''")}'`
-
-const connect = (connection: string): string => `Run \`vitehub connections connect ${arg(connection)}\`.`
+const connect = (connection: string): string => `Run \`vitehub connections connect ${shellArgument(connection)}\`.`
 
 const definitionOf = (connection: string): string => {
   const separator = connection.lastIndexOf(":")
@@ -38,15 +37,18 @@ const codes = {
   },
   // Runtime errors.
   CONNECTIONS_APPROVAL_REQUIRED: {
+    data: ({ approval }: { approval: string }): { approval: string } => ({ approval }),
     why: ({ action, approval, connection }: { action: string, approval: string, connection: string }): string => `Approval is required for ${action} on Connection "${connection}". Request: ${approval}.`,
     fix: ({ approval, connection }: { approval: string, connection: string }): string => `Ask a manager of Connection "${connection}" to run \`vitehub connections approvals approve ${approval}\`. ViteHub then runs the call.`,
   },
   CONNECTIONS_DENIED: {
-    why: ({ action, actor, connection, immediate }: { action: string, actor: string, connection: string, immediate?: boolean }): string => immediate
-      ? `Connection "${connection}" requires immediate access for ${action}. Set approve: false on the actor's access rule.`
+    why: ({ action, actor, connection, immediate, waiting }: { action: string, actor: string, connection: string, immediate?: boolean, waiting?: number }): string => waiting
+      ? `Actor "${actor}" already has ${waiting} requests that wait for approval on Connection "${connection}". ViteHub did not store the request for ${action}.`
+      : immediate ? `Connection "${connection}" requires immediate access for ${action}. Set approve: false on the actor's access rule.`
       : `Actor "${actor}" may not call ${action} on Connection "${connection}".`,
-    fix: ({ actor, connection, immediate }: { actor: string, connection: string, immediate?: boolean }): string => immediate
-      ? `In the \`access\` rule of "${actor}" in the Connection Definition "${definitionOf(connection)}", set \`approve: false\`. If the rule has \`write: "approve"\`, also change it to \`write: true\` or a list of allowed actions.`
+    fix: ({ actor, connection, immediate, waiting }: { actor: string, connection: string, immediate?: boolean, waiting?: number }): string => waiting
+      ? "Run `vitehub connections approvals` to list the requests. Approve or deny some of them, then try the call again."
+      : immediate ? `In the \`access\` rule of "${actor}" in the Connection Definition "${definitionOf(connection)}", set \`approve: false\`. If the rule has \`write: "approve"\`, also change it to \`write: true\` or a list of allowed actions.`
       : `Allow this action for "${actor}" in the \`access\` rules of the Connection Definition "${definitionOf(connection)}".`,
   },
   CONNECTIONS_INVALID_INPUT: {
@@ -55,47 +57,61 @@ const codes = {
       : "Connection fetch accepts only a string body.",
     fix: "Pass the required parameters, and send a `fetch()` body as a string, for example `JSON.stringify(body)`.",
   },
+  CONNECTIONS_INVALID_URL_CREDENTIALS: {
+    why: "Connection URLs cannot contain credentials.",
+    fix: "Remove the username and password from the URL. Configure authentication on the Connection provider.",
+  },
   CONNECTIONS_NEEDS_RECONNECT: {
-    why: ({ apiKey, connection, message, problem }: { apiKey?: boolean, connection: string, message?: string, problem?: "approval" | "mutation" | "refresh-token" | "rejected" | "unauthorized" }): string => {
+    why: ({ apiKey, connection, message, problem }: { apiKey?: boolean, connection: string, message?: string, problem?: "address" | "approval" | "mutation" | "refresh-token" | "rejected" | "unauthorized" }): string => {
       if (apiKey) return `The key of Connection "${connection}" must be set again.`
       if (problem === "unauthorized") return `The provider rejected a new access token of Connection "${connection}" with 401${message ? `: ${message}` : ""}. The grant behind the token is no longer valid. ${connect(connection)}`
       if (problem === "approval") return `Connection "${connection}" must be connected again before requesting approval.`
       if (problem === "mutation") return `Connection "${connection}" has an unconfirmed token mutation. Confirm the provider outcome and repair its mutation lease before connecting again.`
+      if (problem === "address") return `The address of Connection "${connection}" changed after it was connected. ${connect(connection)}`
       if (problem === "refresh-token") return `Connection "${connection}" has no refresh token. Connect it again.`
       return `Connection "${connection}" must be connected again. ${connect(connection)}`
     },
-    fix: ({ apiKey, connection, problem }: { apiKey?: boolean, connection: string, message?: string, problem?: "approval" | "mutation" | "refresh-token" | "rejected" | "unauthorized" }): string => {
-      if (problem === "mutation") return `Check at the provider if the last token change of Connection "${connection}" completed. Then remove the mutation lease of "${connection}" from the Connections store, for example its row in \`vitehub_connection_refresh_leases\`. Then run \`vitehub connections connect ${arg(connection)}\`.`
-      if (apiKey) return `Run \`vitehub connections set-key ${arg(connection)}\` to replace the key.`
-      return `Run \`vitehub connections connect ${arg(connection)}\`, and follow the setup notes of the Connection, if it has them.`
+    fix: ({ apiKey, connection, problem }: { apiKey?: boolean, connection: string, message?: string, problem?: "address" | "approval" | "mutation" | "refresh-token" | "rejected" | "unauthorized" }): string => {
+      if (problem === "mutation") return `Check at the provider if the last token change of Connection "${connection}" completed. Then remove the mutation lease of "${connection}" from the Connections store, for example its row in \`vitehub_connection_refresh_leases\`. Then run \`vitehub connections connect ${shellArgument(connection)}\`.`
+      if (apiKey) return `Run \`vitehub connections set-key ${shellArgument(connection)}\` to replace the key.`
+      return `Run \`vitehub connections connect ${shellArgument(connection)}\`, and follow the setup notes of the Connection, if it has them.`
     },
   },
   CONNECTIONS_NOT_CONNECTED: {
     why: ({ apiKey, connection }: { apiKey?: boolean, connection: string }): string => {
-      if (apiKey) return `Connection "${connection}" has no key, such as an API key or an app password. Set it with \`vitehub connections set-key ${arg(connection)}\`.`
+      if (apiKey) return `Connection "${connection}" has no key, such as an API key or an app password. Set it with \`vitehub connections set-key ${shellArgument(connection)}\`.`
       return `Connection "${connection}" is not connected. ${connect(connection)}`
     },
     fix: ({ apiKey, connection }: { apiKey?: boolean, connection: string }): string => {
-      if (apiKey) return `Run \`vitehub connections set-key ${arg(connection)}\`.`
-      return `Run \`vitehub connections connect ${arg(connection)}\`, and follow the setup notes of the Connection, if it has them.`
+      if (apiKey) return `Run \`vitehub connections set-key ${shellArgument(connection)}\`.`
+      return `Run \`vitehub connections connect ${shellArgument(connection)}\`, and follow the setup notes of the Connection, if it has them.`
     },
+  },
+  CONNECTIONS_OIDC_EXCHANGE_FAILED: {
+    why: ({ message }: { message: string }): string => message,
+    fix: "Check that the AWS role, the Google Workload Identity provider, or the Microsoft Entra app registration trusts the OIDC issuer of the host, and that it allows this project and environment. The message names the host and the HTTP status.",
   },
   CONNECTIONS_ORIGIN_NOT_ALLOWED: {
     why: ({ connection, origin }: { connection: string, origin: string }): string => `Connection "${connection}" does not send its token to ${origin}.`,
     fix: "Add the origin to the provider `origins`, or call a URL of a configured API catalog. ViteHub did not send the credential.",
   },
   CONNECTIONS_PROVIDER_FAILED: {
-    why: ({ action, message, problem, provider, status }: { action?: string, message?: string, problem?: "discovery" | "invalid-json" | "no-token" | "redirect" | "registration" | "token-request" | "verify", provider?: string, status?: number }): string => {
+    why: ({ action, message, problem, provider, status }: { action?: string, message?: string, problem?: "discovery" | "invalid-json" | "no-token" | "redirect" | "registration" | "revocation-address" | "size" | "token-request" | "tool" | "verify", provider?: string, status?: number }): string => {
       if (problem === "discovery") return `ViteHub found no ${message} for Connection "${provider}". Check its \`mcp\` URL, or set \`authorizationEndpoint\`, \`tokenEndpoint\`, and \`clientId\`.`
       if (problem === "registration") return `The authorization server of Connection "${provider}" did not register a client${status === undefined ? "" : ` (${status})`}.`
+      if (problem === "revocation-address") return "The Connection address changed. ViteHub deleted the local credential but did not revoke the grant at the original provider."
+      if (problem === "size") return "The MCP response exceeded 8 MiB."
       if (problem === "invalid-json") return "Provider returned invalid JSON."
       if (problem === "redirect") return `The provider answered with a redirect${status ? ` (${status})` : ""}. ViteHub does not follow redirects of token, revocation, and model requests.`
       if (problem === "no-token") return `Provider "${provider}" returned no access token.`
       if (problem === "token-request") return `Provider "${provider}" rejected the token request${status === undefined ? "" : ` with ${status}`}${message ? ` (${message})` : ""}.`
       if (problem === "verify") return `Provider "${provider}" could not verify the key.`
+      if (problem === "tool") return `MCP tool ${action} reported an error.`
       return `Provider rejected ${action} with ${status}${message ? `: ${message}` : "."}`
     },
-    fix: "Check the provider status and the account permissions, and use provider endpoint URLs that do not redirect. Then try again.",
+    fix: ({ problem }: { problem?: string }): string => problem === "revocation-address"
+      ? "Revoke the grant at the original provider."
+      : "Check the provider status and the account permissions, and use provider endpoint URLs that do not redirect. Then try again.",
   },
   CONNECTIONS_UNAVAILABLE: {
     why: ({ connection }: { connection: string }): string => `Connection "${connection}" has a token mutation in progress. Try again.`,
@@ -104,13 +120,15 @@ const codes = {
 
   // Approval errors.
   CONNECTIONS_EXECUTION_UNKNOWN: {
-    why: ({ approval }: { approval: string }): string => `The provider may have completed this write. Check the provider before requesting another approval. Approval: ${approval}.`,
+    why: ({ approval }: { approval?: string }): string => !approval ? "The provider may have completed this write." : `The provider may have completed this write. Check the provider before requesting another approval. Approval: ${approval}.`,
     fix: "Check the provider for the result before you send the call again.",
   },
   CONNECTIONS_INVALID_APPROVAL: {
-    why: ({ problem }: { problem: "lease-lost" | "previous-grant" }): string => problem === "lease-lost"
-      ? "Approval execution lease was lost."
-      : "Approval belongs to a previous Connection grant.",
+    why: ({ problem }: { problem: "lease-lost" | "previous-grant" | "tool" }): string => {
+      if (problem === "tool") return "The tool approval expired or its definition changed."
+      if (problem === "lease-lost") return "Approval execution lease was lost."
+      return "Approval belongs to a previous Connection grant."
+    },
     fix: "Request the action again, so that ViteHub creates a new approval for the current grant.",
   },
   CONNECTIONS_KEY_REJECTED: {
@@ -123,6 +141,10 @@ const codes = {
   },
 
   // Config errors.
+  CONNECTIONS_FEDERATED_BINDING_MISSING: {
+    why: ({ binding }: { binding: string }): string => `The Worker env has no \`${binding}\` binding.`,
+    fix: "Add a `federated_credentials` binding, or an `oidc_tokens` binding for `azure()`, with the name that the provider's `binding` option gives to the Wrangler config, then deploy. A Preview needs its own entry under `previews`. The binding has no local signer: test the Connection in a Preview or a deployed Worker.",
+  },
   CONNECTIONS_INVALID_ACTOR: {
     why: ({ problem }: { problem: "access" | "agent" | "id" | "missing" }): string => {
       if (problem === "missing") return "This Connections runtime method records who made the decision, so it requires `actor`. It has no default."
@@ -133,7 +155,8 @@ const codes = {
     fix: "Pass `actor` as `user:<id>` or `service:<id>` from server code. Agents get their actor from the Agent runtime.",
   },
   CONNECTIONS_INVALID_CONFIG: {
-    why: ({ name, problem }: { name?: string, problem: "activity-retention" | "database" | "legacy-activity-retention" | "path" | "segment" | "slash" | "type" }): string => {
+    why: ({ name, problem }: { name?: string, problem: "activity-retention" | "database" | "legacy-activity-retention" | "owner" | "path" | "segment" | "slash" | "type" }): string => {
+      if (problem === "owner") return "The Connection store owner must be a nonblank string of up to 512 characters with no control characters."
       if (problem === "database") return `connections.database must be a Database name, such as "users". Got ${JSON.stringify(name)}.`
       if (problem === "activity-retention") return `Connections activityRetention.${name} must be positive, or set activityRetention to false to keep all activity.`
       if (problem === "legacy-activity-retention") return "Connections activityRetention.maxAgeMs has been renamed to activityRetention.maxAge."
@@ -142,7 +165,8 @@ const codes = {
       if (problem === "path") return "Connections basePath must be a pathname without a query or fragment."
       return "Connections basePath must include a route segment."
     },
-    fix: ({ maxAgeMs, problem }: { maxAgeMs?: unknown, problem: "activity-retention" | "database" | "legacy-activity-retention" | "path" | "segment" | "slash" | "type" }): string => {
+    fix: ({ maxAgeMs, problem }: { maxAgeMs?: unknown, problem: "activity-retention" | "database" | "legacy-activity-retention" | "owner" | "path" | "segment" | "slash" | "type" }): string => {
+      if (problem === "owner") return "Pass a stable owner ID from the authenticated session. Omit `owner` for a single-owner app."
       if (problem === "database") return "Set `connections.database` to the name of a Database that the app defines, such as `\"default\"`."
       if (problem === "activity-retention") return "Set `maxAge` of `activityRetention` to a Duration and `maxRecords` to a positive integer, such as `activityRetention: { maxAge: \"14d\", maxRecords: 10_000 }`, or set `activityRetention: false` to keep all activity."
       if (problem === "legacy-activity-retention") {
@@ -180,7 +204,10 @@ const codes = {
       : "Use the file name of the Connection Definition, for example `useConnection('github')`.",
   },
   CONNECTIONS_INVALID_PROVIDER: {
-    why: ({ connection, origin, problem }: { connection?: string, origin?: string, problem?: "bluesky" | "chatgpt" | "fallback-key" }): string => {
+    why: ({ connection, origin, problem }: { connection?: string, origin?: string, problem?: "aws" | "azure" | "bluesky" | "chatgpt" | "fallback-key" | "google-cloud" }): string => {
+      if (problem === "aws") return "aws() requires exact HTTPS or loopback `origins` without a path, and either `binding` for Cloudflare, or `region` and `roleArn` for Vercel."
+      if (problem === "azure") return "azure() requires exact HTTPS or loopback `origins` without a path, and `tenantId`, `clientId`, and `scope`."
+      if (problem === "google-cloud") return "googleCloud() requires exact HTTPS or loopback `origins` without a path, and either `binding` for Cloudflare, or `workloadIdentityProvider` for Vercel. `serviceAccount` and `scopes` do not apply to a binding."
       if (problem === "bluesky") return "bluesky() requires a `handle` and a `service` origin that uses HTTPS, or HTTP for a loopback host, without a path."
       if (problem === "chatgpt") return "chatgpt() requires a non-empty appName and appVersion without control characters."
       if (problem === "fallback-key") return `The fallback key of Connection "${connection}" must contain 1 to 8192 visible ASCII characters.`
@@ -200,12 +227,14 @@ const codes = {
     fix: "Reconnect the Connection. If the error stays, check that one app version writes the Connections tables.",
   },
   CONNECTIONS_NOT_CONFIGURED: {
-    why: ({ missing }: { missing: "bridge-revision" | "chatgpt-runtime" | "database" | "invalid-key" | "key" | "leases" | "revisions" | "rotation" }): string => {
+    why: ({ missing }: { missing: "atomic-batch" | "bridge-revision" | "chatgpt-runtime" | "database" | "invalid-key" | "key" | "leases" | "removal" | "revisions" | "rotation" }): string => {
+      if (missing === "atomic-batch") return "The Connection store must remove saved data in one atomic batch."
       if (missing === "chatgpt-runtime") return "This Connections runtime does not support ChatGPT plan usage or credential transfer."
       if (missing === "bridge-revision") return "Connection revocation requires the Env Bridge to provide the leased token revision."
       if (missing === "key") return "Connections have no encryption key in `VITEHUB_CONNECTIONS_KEY` or `VITEHUB_CONNECTIONS_KEYS`."
       if (missing === "invalid-key") return "An entry in `VITEHUB_CONNECTIONS_KEY` or `VITEHUB_CONNECTIONS_KEYS` does not decode to 32 bytes."
       if (missing === "database") return "Connections have no Database."
+      if (missing === "removal") return "The Connection store cannot remove saved connections."
       if (missing === "rotation") return "The Connection store cannot re-encrypt stored tokens."
       if (missing === "leases") return "The Connection store must provide atomic token mutation leases."
       return "The Connection secret store must return token revisions."
@@ -220,6 +249,10 @@ const codes = {
   CONNECTIONS_NOT_FOUND: {
     why: ({ connection }: { connection: string }): string => `No Connection Definition was discovered for "${connection}".`,
     fix: "Add `server/connections/<name>.ts` with a default `defineConnection()` export, or use the name of a discovered Connection.",
+  },
+  CONNECTIONS_OIDC_TOKEN_MISSING: {
+    why: "The Connection exchanges the Vercel OIDC token, and this request has none.",
+    fix: "Run the app on Vercel with OIDC Federation, which gives each Function an OIDC token. A local process has no token: run `vercel env pull` to get `VERCEL_OIDC_TOKEN`, or use another provider in development.",
   },
   CONNECTIONS_UNKNOWN_ACTION: {
     why: ({ action, connection }: { action: string, connection?: string }): string => connection
@@ -256,11 +289,12 @@ const codes = {
     fix: "Sign in again. A custom actor function must return user:<id> for an allowed manager.",
   },
   CONNECTIONS_INVALID_REQUEST: {
-    why: ({ approval, connection, instances, problem }: { approval?: string, connection?: string, instances?: readonly string[], problem: "api-key-format" | "body" | "instances" | "name" | "not-pending" | "oauth-key" | "redirect-uri" | "start" }): string => {
+    why: ({ approval, connection, identity, instances, problem, revokeAt }: { approval?: string, connection?: string, identity?: string, instances?: readonly string[], problem: "api-key-format" | "body" | "federated" | "instances" | "name" | "not-pending" | "oauth-key" | "redirect-uri" | "start", revokeAt?: string }): string => {
       if (problem === "api-key-format") return "An API key must contain 1 to 8192 visible ASCII characters."
+      if (problem === "federated") return `The host signs the requests of Connection "${connection}" as ${identity}. ViteHub stores no credential for it, so there is nothing to connect, set, or revoke here. To stop the access: ${revokeAt}`
       if (problem === "instances") return `Connection "${connection}" has instances. Use ${(instances ?? []).map(instance => `"${connection}:${instance}"`).join(", ")}.`
       if (problem === "not-pending") return `Approval "${approval}" is not pending.`
-      if (problem === "oauth-key") return `Connection "${connection}" uses OAuth. Connect it with \`vitehub connections connect ${arg(connection ?? "")}\`.`
+      if (problem === "oauth-key") return `Connection "${connection}" uses OAuth. Connect it with \`vitehub connections connect ${shellArgument(connection ?? "")}\`.`
       if (problem === "redirect-uri") return "The redirect URI must use HTTPS or a loopback address."
       if (problem === "name") return "The Connection name is invalid."
       if (problem === "start") return "Start the connection from this application."

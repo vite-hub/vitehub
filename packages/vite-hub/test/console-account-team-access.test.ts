@@ -7,6 +7,7 @@ import { useConsoleToast } from "../src/console/runtime/client/toast"
 import ConsoleSelect from "../src/console/runtime/components/console-select.vue"
 import ConsoleRadioGroup from "../src/console/runtime/components/console-radio-group.vue"
 import Team from "../src/console/runtime/components/console-account-team.vue"
+import { stubOperationFetch } from "./support/operation-rpc.ts"
 
 const sent: { name: string, input: unknown }[] = []
 const account = useConsoleProjects().account
@@ -32,7 +33,7 @@ function inputs(operation: string) {
 enableAutoUnmount(afterEach)
 
 beforeEach(() => {
-  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+  stubOperationFetch(async (url: string, init?: RequestInit) => {
     const path = new URL(url, "https://console.example.com").pathname
     if (path === "/api/sign-in-methods") return Response.json({ github: true })
     const name = decodeURIComponent(path.slice("/api/operations/".length))

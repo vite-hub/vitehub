@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process"
-import { copyFile, cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { copyFile, cp, mkdir, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 
 import { it } from "vitest"
+import { tempDir } from "./support/env.ts"
 
 const execFileAsync = promisify(execFile)
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
@@ -15,29 +15,23 @@ const fixtureRoot = join(packageRoot, "fixtures", "published-types")
 const tsc = resolve(workspaceRoot, "node_modules/typescript/bin/tsc")
 
 it("publishes Env error codes for the shared ViteHubError contract", { timeout: 45_000 }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-env-types-"))
-
-  try {
-    await cp(fixtureRoot, root, { recursive: true })
-    for (const [name, sourceRoot] of [["env", packageRoot], ["runtime", runtimeRoot]] as const) {
-      const installedPackageRoot = join(root, "node_modules", "@vite-hub", name)
-      await mkdir(installedPackageRoot, { recursive: true })
-      await copyFile(join(sourceRoot, "package.json"), join(installedPackageRoot, "package.json"))
-      await cp(join(sourceRoot, "dist"), join(installedPackageRoot, "dist"), { recursive: true })
-    }
-
-    for (const dependency of ["nostics", "standard-context"]) {
-      await cp(join(runtimeRoot, "node_modules", dependency), join(root, "node_modules", dependency), { dereference: true, recursive: true })
-    }
-
-    await writeFile(join(root, "tsconfig.cli.json"), JSON.stringify({
-      compilerOptions: { types: ["node"], typeRoots: [join(workspaceRoot, "node_modules/@types")] },
-      extends: "./tsconfig.json",
-      files: ["cli-consumer.ts"],
-    }))
-    await execFileAsync(process.execPath, [tsc, "--build", root, join(root, "tsconfig.cli.json")], { timeout: 30_000, killSignal: "SIGKILL" })
+  const root = await tempDir("vitehub-env-types-")
+  await cp(fixtureRoot, root, { recursive: true })
+  for (const [name, sourceRoot] of [["env", packageRoot], ["runtime", runtimeRoot]] as const) {
+    const installedPackageRoot = join(root, "node_modules", "@vite-hub", name)
+    await mkdir(installedPackageRoot, { recursive: true })
+    await copyFile(join(sourceRoot, "package.json"), join(installedPackageRoot, "package.json"))
+    await cp(join(sourceRoot, "dist"), join(installedPackageRoot, "dist"), { recursive: true })
   }
-  finally {
-    await rm(root, { force: true, recursive: true })
+
+  for (const dependency of ["nostics", "standard-context"]) {
+    await cp(join(runtimeRoot, "node_modules", dependency), join(root, "node_modules", dependency), { dereference: true, recursive: true })
   }
+
+  await writeFile(join(root, "tsconfig.cli.json"), JSON.stringify({
+    compilerOptions: { types: ["node"], typeRoots: [join(workspaceRoot, "node_modules/@types")] },
+    extends: "./tsconfig.json",
+    files: ["cli-consumer.ts"],
+  }))
+  await execFileAsync(process.execPath, [tsc, "--build", root, join(root, "tsconfig.cli.json")], { timeout: 30_000, killSignal: "SIGKILL" })
 })

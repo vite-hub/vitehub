@@ -8,6 +8,7 @@ import { createAuthConsole } from "../src/console-runtime.ts"
 import { createAuthForRequest, resetAuth } from "../src/internal/server.ts"
 import { openSignUps } from "./open-sign-ups.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { authRequest, cookieHeader, memoryStorage, memoryTables, roleOf, signUpRequest, socialOAuth, stubGitHub } from "./support/http.ts"
 
 const origin = "https://app.example.com"
 const github = { clientId: "client", clientSecret: "secret" }
@@ -18,95 +19,37 @@ afterEach(() => {
   resetAuth()
 })
 
-function stubGitHub(account: { id: number, email: string }) {
-  const realFetch = globalThis.fetch
-  vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
-    const [input] = args
-    const url = new URL(input instanceof Request ? input.url : String(input))
-    if (url.href.startsWith("https://github.com/login/oauth/access_token")) return Response.json({ access_token: "token", token_type: "bearer", scope: "read:user,user:email" })
-    if (url.href === "https://api.github.com/user") return Response.json({ id: account.id, login: "owner", name: "Owner", email: account.email, avatar_url: "" })
-    if (url.href === "https://api.github.com/user/emails") return Response.json([{ email: account.email, primary: true, verified: true, visibility: "public" }])
-    return await realFetch(...args)
-  })
-}
-
 async function signUp(auth: ReturnType<typeof createAuthForRequest>, email: string) {
   await openSignUps(auth)
-  const response = await authPost(auth, "sign-up/email", { email, name: email, password: "correct-horse-battery" })
+  const response = await auth.handler(signUpRequest(origin, { email, name: email, password: "correct-horse-battery" }))
   expect(response.status).toBe(200)
   const body: unknown = await response.json()
   return (body as { user: { id: string, role?: string } }).user
 }
 
 function authPost(auth: ReturnType<typeof createAuthForRequest>, path: string, body: object, ...cookies: Response[]) {
-  return auth.handler(new Request(`${origin}/api/auth/${path}`, {
-    body: JSON.stringify(body),
-    headers: { "content-type": "application/json", origin, cookie: cookieHeader(...cookies) },
-    method: "POST",
-  }))
+  return auth.handler(authRequest(origin, path, body, { cookie: cookieHeader(...cookies) }))
 }
 
 function signIn(auth: ReturnType<typeof createAuthForRequest>, email: string) {
   return authPost(auth, "sign-in/email", { email, password: "correct-horse-battery" })
 }
 
-function memoryStorage() {
-  const values = new Map<string, string>()
-  return {
-    get: (key: string) => values.get(key) ?? null,
-    set: (key: string, value: string) => void values.set(key, value),
-    delete: (key: string) => void values.delete(key),
-    getAndDelete: (key: string) => {
-      const value = values.get(key) ?? null
-      values.delete(key)
-      return value
-    },
-    increment: (key: string) => {
-      const value = Number(values.get(key) ?? 0) + 1
-      values.set(key, String(value))
-      return value
-    },
-  }
-}
-
 async function githubOAuth(auth: ReturnType<typeof createAuthForRequest>, signedIn?: Response) {
-  const previous = signedIn ? [signedIn] : []
-  const start = await auth.handler(new Request(`${origin}/api/auth/${signedIn ? "link-social" : "sign-in/social"}`, {
-    body: JSON.stringify({ provider: "github", callbackURL: "/" }),
-    headers: { "content-type": "application/json", origin, cookie: cookieHeader(...previous) },
-    method: "POST",
-  }))
+  const { start, callback } = await socialOAuth(request => auth.handler(request), origin, {
+    cookie: signedIn ? cookieHeader(signedIn) : undefined,
+    path: signedIn ? "link-social" : "sign-in/social",
+  })
   expect(start.status).toBe(200)
-  const { url } = await start.json() as { url: string }
-  const state = new URL(url).searchParams.get("state")
-  const cookie = cookieHeader(...previous, start)
-  const callback = await auth.handler(new Request(`${origin}/api/auth/callback/github?code=code&state=${state}`, { headers: { cookie } }))
   expect(callback.status).toBe(302)
   expect(callback.headers.get("location")).not.toContain("error")
   return callback
 }
 
-function cookieHeader(...responses: Response[]) {
-  const cookies = new Map<string, string>()
-  for (const value of responses.flatMap(response => response.headers.getSetCookie())) {
-    const pair = value.split(";")[0]!
-    const name = pair.slice(0, pair.indexOf("="))
-    if (/;\s*max-age=0(?:;|$)/i.test(value)) cookies.delete(name)
-    else cookies.set(name, pair)
-  }
-  return [...cookies.values()].join("; ")
-}
-
 async function sessionOf(auth: ReturnType<typeof createAuthForRequest>, ...responses: Response[]) {
-  const session = await auth.handler(new Request(`${origin}/api/auth/get-session`, { headers: { cookie: cookieHeader(...responses) } }))
+  const session = await auth.handler(authRequest(origin, "get-session", undefined, { cookie: cookieHeader(...responses) }))
   expect(session.status).toBe(200)
   return await session.json() as { user: { role?: string } }
-}
-
-async function roleOf(auth: ReturnType<typeof createAuthForRequest>, email: string) {
-  const context = await auth.$context
-  const found = await context.internalAdapter.findUserByEmail(email)
-  return found ? Reflect.get(found.user, "role") : undefined
 }
 
 describe("VITEHUB_ADMINS", () => {
@@ -115,7 +58,7 @@ describe("VITEHUB_ADMINS", () => {
     stubGitHub({ id: 22072217, email: "owner@example.com" })
     const auth = createAuthForRequest(defineFixedAuth({
       emailAndPassword: { enabled: true },
-      database: memoryAdapter({ account: [], session: [], user: [], verification: [] }),
+      database: memoryAdapter(memoryTables()),
       session: { cookieCache: { enabled: strategy !== undefined, strategy } },
       socialProviders: { github },
       plugins: [admin()],
@@ -143,7 +86,7 @@ describe("VITEHUB_ADMINS", () => {
   it.each([undefined, "compact", "jwt", "jwe"] as const)("gives the role on the next sign-in when the entry is added later (cache: %s)", async (strategy) => {
     stubGitHub({ id: 22072217, email: "owner@example.com" })
     const definition = defineFixedAuth({
-      database: memoryAdapter({ account: [], session: [], user: [], verification: [] }),
+      database: memoryAdapter(memoryTables()),
       session: { cookieCache: { enabled: strategy !== undefined, strategy } },
       socialProviders: { github },
       plugins: [admin()],
@@ -165,18 +108,14 @@ describe("VITEHUB_ADMINS", () => {
     stubGitHub({ id: 22072217, email: "owner@example.com" })
     const auth = createAuthForRequest(defineFixedAuth({
       emailAndPassword: { enabled: true },
-      database: memoryAdapter({ account: [], session: [], user: [], verification: [] }),
+      database: memoryAdapter(memoryTables()),
       session: { cookieCache: { enabled: true, strategy } },
       socialProviders: { github },
       plugins: [admin()],
     }), new Request(origin))
     const user = await signUp(auth, "owner@example.com")
     if (chunked) await (await auth.$context).internalAdapter.updateUser(user.id, { name: "Owner".repeat(2000) })
-    const signedIn = await auth.handler(new Request(`${origin}/api/auth/sign-in/email`, {
-      body: JSON.stringify({ email: "owner@example.com", password: "correct-horse-battery" }),
-      headers: { "content-type": "application/json", origin },
-      method: "POST",
-    }))
+    const signedIn = await signIn(auth, "owner@example.com")
     expect(signedIn.status).toBe(200)
     if (chunked) expect(signedIn.headers.getSetCookie().some(cookie => cookie.includes("better-auth.session_data.0="))).toBe(true)
     expect((await sessionOf(auth, signedIn)).user.role).toBe("user")
@@ -208,8 +147,8 @@ describe("VITEHUB_ADMINS", () => {
   describe("email entries", () => {
     function emailDefinition(sent: string[], options: { requireEmailVerification?: boolean, secondaryStorage?: boolean, cookieCache?: boolean, autoSignIn?: boolean } = {}) {
       return defineFixedAuth({
-        database: memoryAdapter({ account: [], session: [], user: [], verification: [] }),
-        ...(options.secondaryStorage ? { secondaryStorage: memoryStorage() } : {}),
+        database: memoryAdapter(memoryTables()),
+        ...(options.secondaryStorage ? { secondaryStorage: memoryStorage().storage } : {}),
         emailAndPassword: { enabled: true, requireEmailVerification: options.requireEmailVerification ?? false },
         emailVerification: { autoSignInAfterVerification: options.autoSignIn ?? true, sendOnSignUp: true, sendVerificationEmail: async ({ url }) => void sent.push(url) },
         session: { cookieCache: { enabled: options.cookieCache ?? true } },

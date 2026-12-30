@@ -10,25 +10,17 @@ Import the server API from `vite-hub/choices`. It runs wherever your server code
 
 ## Define choices
 
-`defineChoices()` takes a gateway or a model, and your groups. A wrong definition throws when you call it.
+`defineChoices()` takes a gateway or a model, and your groups. A wrong definition throws when you call it. See [Declare your options](/docs/choices/get-started#declare-your-options) for a full example.
 
 ```ts [server/utils/forecast-choices.ts] fragment
-import { defineChoices, toOptions } from "vite-hub/choices"
-import { typesafe } from "vite-hub/gateways"
-
 export const forecast = defineChoices({
-  name: "forecast", // a label for logs. It connects nothing.
+  name: "forecast",
   gateway: typesafe(), // reads TYPESAFE_API_KEY on the server
-  hints: "mtop means Make to order", // added to every question
+  hints: "mtop means Make to order",
   groups: {
     supplier: {
       label: "Supplier",
       options: toOptions(suppliers, { value: s => s.id, label: s => s.name, aliases: s => [s.code] }),
-    },
-    chart: {
-      label: "Chart",
-      multiple: false, // choose at most one
-      options: [{ value: "line", label: "Line" }, { value: "bar", label: "Bar" }],
     },
   },
 })
@@ -60,26 +52,7 @@ Each group takes these settings:
 
 ## Resolve text
 
-Call `resolve()` in a route, queue worker, or test. It returns `[error, selection]` and never throws.
-
-```ts [server/api/forecast/choices.post.ts] fragment
-import { defineEventHandler, HTTPError, readBody } from "vite-hub/server"
-import { forecast } from "../../utils/forecast-choices"
-
-export default defineEventHandler(async (event) => {
-  await requireUserSession(event) // your auth
-  const body = await readBody<{ text?: string }>(event)
-  if (typeof body?.text !== 'string' || !body.text) throw new HTTPError({ status: 400, message: 'Text is required.' })
-  const [error, selection] = await forecast.resolve(body.text)
-  if (error) throw new HTTPError({ status: 422, message: error.message })
-  return selection
-})
-```
-
-```ts fragment
-selection.supplier // { include: ["nord"], exclude: ["vak"] }
-selection.chart // { value: "bar", confidence: 0.8, ranked: [{ value: "bar", probability: 0.8 }, ...] }
-```
+Call `resolve()` in a route, queue worker, or test. It returns `[error, selection]` and never throws. See [Write the route](/docs/choices/get-started#write-the-route) for a complete handler and [Selection](/docs/choices/concepts#selection) for the return shape.
 
 The route is yours, so put auth, rate limits, and context there. Use [Rate Limit](/docs/rate-limit) to cap requests. Each call sends one question per multi-select option and one per non-empty single-select group, except that an `infer` group with one option sends none. The `supported` check adds one question if at least one non-empty group does not infer.
 
@@ -126,8 +99,6 @@ await forecast.resolve(text, {
 
 Jev sends at most 60 KB of questions per request, so it can report usage for multiple batches in one `resolve()`. With `model`, `onUsage` runs at most once. It runs only when the gateway reports usage. If no question is sent, a TypeSafe response has no token counts, or a `model` response fails validation, the callback does not run. No callback does not mean that no request was sent or no tokens were used.
 
-With one group and 100 options, multi-select sends 101 questions: one per option plus `supported`. Single-select without inference sends 2: one for the group plus `supported`. With `infer: true` it sends 1, since there is no `supported` check.
-
 ## Inspect
 
 `forecast.inspect(text)` returns `[error, plan]`, with the state and questions that `resolve()` would send. Nothing leaves your server. Use it in tests or when an answer looks wrong.
@@ -149,14 +120,7 @@ pnpm vitehub choices run server/utils/forecast-choices.ts "nord parts" --inspect
 
 ## Run with no API key
 
-In dev and in tests, a gateway preset with `ask()`, such as `typesafe()`, `vercel()`, or `cloudflare()`, can run without its API key. When the key is not set, `resolve()` answers by word match and prints the warning [`DECISIONS_KEYLESS_WORD_MATCH`](/docs/choices/diagnostics/decisions_keyless_word_match) one time for each `defineChoices()`. Your code does not change:
-
-```ts [server/utils/forecast-choices.ts] fragment
-export const forecast = defineChoices({
-  gateway: typesafe(), // no TYPESAFE_API_KEY in dev: word match, with a warning
-  groups,
-})
-```
+In dev and in tests, a gateway preset with `ask()`, such as `typesafe()`, `vercel()`, or `cloudflare()`, can run without its API key. When the key is not set, `resolve()` answers by word match and prints the warning [`DECISIONS_KEYLESS_WORD_MATCH`](/docs/choices/diagnostics/decisions_keyless_word_match) one time for each `defineChoices()`. Your code does not change.
 
 - Word match is not a model. It finds only option labels and aliases that the text names as whole words. See `wordGateway()` below.
 - In production, a missing key is an error. `resolve()` returns [`DECISIONS_R0005`](/docs/choices/limits-and-errors#decisions_r0005) with the name of the key to set. A Nitro production build counts as production, and so does `NODE_ENV=production`.
@@ -190,7 +154,7 @@ selection?.supplier.include // ['S2']
 await defineChoices({ gateway: selectionGateway(unsupported), groups }).resolve('price above 100')
 ```
 
-A group that you leave out selects nothing. Pass a function, `(text, context) => selection`, to answer from the text and the request `context`. Return `unsupported` for [`DECISIONS_R0004`](/docs/choices/limits-and-errors#decisions_r0004), and throw for [`DECISIONS_R0005`](/docs/choices/limits-and-errors#decisions_r0005). A group key or option value that the groups do not have, or a value in both `include` and `exclude`, also returns `DECISIONS_R0005`, with `DECISIONS_TESTING_SELECTION_INVALID` as its `cause`.
+Pass a function, `(text, context) => selection`, to answer from the text and the request `context`. Return `unsupported` for [`DECISIONS_R0004`](/docs/choices/limits-and-errors#decisions_r0004), and throw for [`DECISIONS_R0005`](/docs/choices/limits-and-errors#decisions_r0005). A group key or option value that the groups do not have, or a value in both `include` and `exclude`, also returns `DECISIONS_R0005`, with `DECISIONS_TESTING_SELECTION_INVALID` as its `cause`.
 
 `wordGateway()` answers by word match: it includes an option when the text names its label or an alias as whole words, and excludes one after "except", "not", or "without". A single-select group without `infer` skips excluded options. [Get started](/docs/choices/get-started) uses it, and a gateway preset without its key uses it in dev. It is not a model, so use it to try the flow, not to ship.
 

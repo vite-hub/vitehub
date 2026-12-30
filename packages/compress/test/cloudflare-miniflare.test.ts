@@ -18,18 +18,29 @@ interface RawHttpResponse {
   status: number
   headers: Record<string, string | string[] | undefined>
   body: Buffer
+  chunks: Array<{ bytes: Buffer, at: number }>
+}
+
+const workerdBuildOptions = {
+  bundle: true,
+  write: false as const,
+  format: "esm" as const,
+  platform: "neutral" as const,
+  conditions: ["workerd", "worker", "browser"],
+  external: ["node:*", ...builtinModules],
 }
 
 function rawHttpGet(url: URL, headers: Record<string, string>): Promise<RawHttpResponse> {
   return new Promise((resolve, reject) => {
     const req = httpRequest(url, { method: "GET", headers }, (res) => {
-      const chunks: Buffer[] = []
-      res.on("data", (chunk: Buffer) => chunks.push(chunk))
+      const chunks: Array<{ bytes: Buffer, at: number }> = []
+      res.on("data", (bytes: Buffer) => chunks.push({ bytes, at: performance.now() }))
       res.on("end", () => {
         resolve({
           status: res.statusCode ?? 0,
           headers: res.headers,
-          body: Buffer.concat(chunks),
+          body: Buffer.concat(chunks.map(chunk => chunk.bytes)),
+          chunks,
         })
       })
       res.on("error", reject)
@@ -37,6 +48,27 @@ function rawHttpGet(url: URL, headers: Record<string, string>): Promise<RawHttpR
     req.on("error", reject)
     req.end()
   })
+}
+
+function decodeWireBody(encoding: string | string[] | undefined, body: Buffer): string {
+  if (encoding === "br") return zlib.brotliDecompressSync(body).toString("utf8")
+  if (encoding === "gzip") return zlib.gunzipSync(body).toString("utf8")
+  return body.toString("utf8")
+}
+
+async function expectNoNodeBuiltins(entryPoint: string, pattern: RegExp) {
+  const result = await build({
+    ...workerdBuildOptions,
+    entryPoints: [entryPoint],
+    metafile: true,
+  })
+  const code = result.outputFiles[0]!.text
+  const builtinSet = new Set(builtinModules)
+  const externalImports = Object.values(result.metafile.outputs).flatMap(output =>
+    output.imports.filter(imp => imp.external).map(imp => imp.path),
+  )
+  expect(externalImports.filter(spec => spec.startsWith("node:") || builtinSet.has(spec))).toEqual([])
+  expect(code).not.toMatch(pattern)
 }
 
 async function bundleWorkerScript(): Promise<string> {
@@ -144,65 +176,22 @@ export default {
 }
 `
   const result = await build({
+    ...workerdBuildOptions,
     stdin: {
       contents: source,
       resolveDir: fileURLToPath(new URL(".", import.meta.url)),
       loader: "ts",
     },
-    bundle: true,
-    write: false,
-    format: "esm",
-    platform: "neutral",
-    conditions: ["workerd", "worker", "browser"],
-    external: ["node:*", ...builtinModules],
   })
   return result.outputFiles[0]!.text
 }
 
 describe("cloudflare workerd / Miniflare", () => {
-  it("bundles runtime/install.ts with zero Node.js builtin imports", async () => {
-    const result = await build({
-      entryPoints: [installEntry],
-      bundle: true,
-      write: false,
-      metafile: true,
-      format: "esm",
-      platform: "neutral",
-      conditions: ["workerd", "worker", "browser"],
-      external: ["node:*", ...builtinModules],
-    })
+  it("bundles runtime/install.ts with zero Node.js builtin imports", () =>
+    expectNoNodeBuiltins(installEntry, /["']node:/))
 
-    const code = result.outputFiles[0]!.text
-    const builtinSet = new Set(builtinModules)
-    const externalImports = Object.values(result.metafile.outputs).flatMap(output =>
-      output.imports.filter(imp => imp.external).map(imp => imp.path),
-    )
-
-    expect(externalImports.filter(spec => spec.startsWith("node:") || builtinSet.has(spec))).toEqual([])
-    expect(code).not.toMatch(/["']node:/)
-  })
-
-  it("bundles url.ts with zero Node.js builtin imports", async () => {
-    const result = await build({
-      entryPoints: [urlEntry],
-      bundle: true,
-      write: false,
-      metafile: true,
-      format: "esm",
-      platform: "neutral",
-      conditions: ["workerd", "worker", "browser"],
-      external: ["node:*", ...builtinModules],
-    })
-
-    const code = result.outputFiles[0]!.text
-    const builtinSet = new Set(builtinModules)
-    const externalImports = Object.values(result.metafile.outputs).flatMap(output =>
-      output.imports.filter(imp => imp.external).map(imp => imp.path),
-    )
-
-    expect(externalImports.filter(spec => spec.startsWith("node:") || builtinSet.has(spec))).toEqual([])
-    expect(code).not.toMatch(/(?:from|import|require)\s*\(?["']node:/)
-  })
+  it("bundles url.ts with zero Node.js builtin imports", () =>
+    expectNoNodeBuiltins(urlEntry, /(?:from|import|require)\s*\(?["']node:/))
 
   it("preserves encodeBody: manual across in-place security headers, probes brotli, and streams live bodies as identity", { timeout: 30_000 }, async () => {
     const script = await bundleWorkerScript()
@@ -250,12 +239,7 @@ describe("cloudflare workerd / Miniflare", () => {
       expect(brGzipWire.status).toBe(200)
       expect(brGzipWire.headers["x-content-type-options"]).toBe("nosniff")
       expect(brGzipWire.headers["x-worker-encoding"]).toBe("gzip")
-      const brGzipDecoded = brGzipWire.headers["content-encoding"] === "br"
-        ? zlib.brotliDecompressSync(brGzipWire.body).toString("utf8")
-        : brGzipWire.headers["content-encoding"] === "gzip"
-          ? zlib.gunzipSync(brGzipWire.body).toString("utf8")
-          : brGzipWire.body.toString("utf8")
-      expect(brGzipDecoded).toBe(payloadJson)
+      expect(decodeWireBody(brGzipWire.headers["content-encoding"], brGzipWire.body)).toBe(payloadJson)
 
       const cfClientRejectWire = await rawHttpGet(new URL("/json", baseUrl), {
         "accept-encoding": "br, gzip",
@@ -272,12 +256,7 @@ describe("cloudflare workerd / Miniflare", () => {
       expect(cfClientIdentityWire.status).toBe(200)
       expect(cfClientIdentityWire.headers["x-worker-encoding"]).toBe("identity")
       expect(cfClientIdentityWire.headers["x-content-type-options"]).toBe("nosniff")
-      const cfClientIdentityDecoded = cfClientIdentityWire.headers["content-encoding"] === "br"
-        ? zlib.brotliDecompressSync(cfClientIdentityWire.body).toString("utf8")
-        : cfClientIdentityWire.headers["content-encoding"] === "gzip"
-          ? zlib.gunzipSync(cfClientIdentityWire.body).toString("utf8")
-          : cfClientIdentityWire.body.toString("utf8")
-      expect(cfClientIdentityDecoded).toBe(payloadJson)
+      expect(decodeWireBody(cfClientIdentityWire.headers["content-encoding"], cfClientIdentityWire.body)).toBe(payloadJson)
 
       const refusedStream = await rawHttpGet(new URL("/stream", baseUrl), {
         "x-test-client-accept-encoding": "gzip, identity;q=0",
@@ -286,38 +265,10 @@ describe("cloudflare workerd / Miniflare", () => {
       expect(refusedStream.headers.vary).toBe("Accept-Encoding")
       expect(refusedStream.body).toHaveLength(0)
 
-      const streamResult = await new Promise<{
-        workerEncoding: string | string[] | undefined
-        contentEncoding: string | string[] | undefined
-        securityHeader: string | string[] | undefined
-        chunks: Array<{ bytes: Buffer, at: number }>
-      }>((resolve, reject) => {
-        const req = httpRequest(new URL("/stream", baseUrl), { headers: { "accept-encoding": "gzip" } }, (res) => {
-          const chunks: Array<{ bytes: Buffer, at: number }> = []
-          res.on("data", (chunk: Buffer) => {
-            chunks.push({ bytes: chunk, at: performance.now() })
-          })
-          res.on("end", () => {
-            resolve({
-              workerEncoding: res.headers["x-worker-encoding"],
-              contentEncoding: res.headers["content-encoding"],
-              securityHeader: res.headers["x-content-type-options"],
-              chunks,
-            })
-          })
-          res.on("error", reject)
-        })
-        req.on("error", reject)
-        req.end()
-      })
-
-      expect(streamResult.workerEncoding).toBe("identity")
-      expect(streamResult.securityHeader).toBe("nosniff")
-      const fullStream = Buffer.concat(streamResult.chunks.map(chunk => chunk.bytes))
-      const decodedStream = streamResult.contentEncoding === "gzip"
-        ? zlib.gunzipSync(fullStream).toString("utf8")
-        : fullStream.toString("utf8")
-      expect(decodedStream).toBe("chunk-1\nchunk-2\n")
+      const streamResult = await rawHttpGet(new URL("/stream", baseUrl), { "accept-encoding": "gzip" })
+      expect(streamResult.headers["x-worker-encoding"]).toBe("identity")
+      expect(streamResult.headers["x-content-type-options"]).toBe("nosniff")
+      expect(decodeWireBody(streamResult.headers["content-encoding"], streamResult.body)).toBe("chunk-1\nchunk-2\n")
       expect(streamResult.chunks.length).toBeGreaterThanOrEqual(2)
       expect(streamResult.chunks[streamResult.chunks.length - 1]!.at - streamResult.chunks[0]!.at).toBeGreaterThanOrEqual(60)
     }

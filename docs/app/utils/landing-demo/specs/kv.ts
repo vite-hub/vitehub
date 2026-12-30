@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "kv",
   "type": "code-result",
-  "label": "Node · fs-lite",
   "summary": "A GET before any save returns null. A PUT saves { theme: 'dark' } under settings. After a restart, a GET reads it back.",
   "files": [
     {
@@ -93,29 +92,6 @@ const spec: CodeResultSpec = {
       "hot": "get2"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker",
-      "fs-lite, Redis, or Postgres"
-    ],
-    [
-      "Cloudflare",
-      "Workers KV"
-    ],
-    [
-      "Vercel",
-      "Upstash"
-    ],
-    [
-      "Netlify",
-      "Upstash or Redis"
-    ],
-    [
-      "Deno",
-      "Deno KV"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

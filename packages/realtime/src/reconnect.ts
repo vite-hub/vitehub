@@ -1,10 +1,27 @@
+import * as encoding from "lib0/encoding"
+import * as awarenessProtocol from "y-protocols/awareness"
+
 import type { WebsocketProvider } from "y-websocket"
 import type { RealtimeRoomStatus } from "./client.ts"
+import { messageAwareness } from "./protocol.ts"
 
 export function onRoomStatus(provider: WebsocketProvider, listener: (status: RealtimeRoomStatus) => void): void {
   provider.on("status", ({ status }) => listener(status))
   provider.on("connection-close", () => {
     if (provider.wsconnecting) queueMicrotask(() => listener("disconnected"))
+  })
+}
+
+export function sendOwnAwarenessUpdates(provider: WebsocketProvider): void {
+  provider.awareness.off("update", provider._awarenessUpdateHandler)
+  provider.awareness.on("update", ({ added, removed, updated }: { added: number[], removed: number[], updated: number[] }) => {
+    const own = [...added, ...updated, ...removed].filter(client => client === provider.doc.clientID)
+    const socket = provider.ws
+    if (!own.length || !provider.wsconnected || !socket || socket.readyState !== socket.OPEN) return
+    const encoder = encoding.createEncoder()
+    encoding.writeVarUint(encoder, messageAwareness)
+    encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(provider.awareness, own))
+    socket.send(encoding.toUint8Array(encoder))
   })
 }
 

@@ -93,18 +93,8 @@ export interface ManualScheduleRunSummary {
 }
 
 function summarizeManualScheduleRun(run: ScheduleRunRecord): ManualScheduleRunSummary {
-  const error = summarizeError(run.error)
-  const completedAt = isoDate(run.completedAt)
-  const startedAt = isoDate(run.startedAt)
-  return {
-    ...(completedAt ? { completedAt } : {}),
-    ...(error ? { error } : {}),
-    id: run.id,
-    scheduleId: run.scheduleId,
-    scheduledAt: isoDate(run.scheduledAt) ?? "",
-    ...(startedAt ? { startedAt } : {}),
-    status: run.status,
-  }
+  const { attemptCount: _, response: __, target: ___, ...summary } = summarizeScheduleRun(run)
+  return summary
 }
 
 export function summarizeScheduleRunAttempt(attempt: ScheduleRunAttemptRecord): ScheduleRunAttemptSummary {

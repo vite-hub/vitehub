@@ -96,10 +96,13 @@ export interface ContentPublishDueOptions {
 }
 
 export interface ContentPublishDueResult {
-  /** Schedules that ran and are removed, with the publish revision, or null when the drafts were already published. */
-  published: Array<{ schedule: string, revision: string | null, documents: ContentPublishedDocument[] }>
+  /**
+   * Schedules that ran and are removed, with the publish revision, or null when the drafts were already published.
+   * `content.publishDue()` of an app with `tenants` also sets the `tenant` of the schedules of a tenant.
+   */
+  published: Array<{ schedule: string, revision: string | null, documents: ContentPublishedDocument[], tenant?: string }>
   /** Schedules that published nothing because a draft changed or no longer validates. They stay until `unschedule()`. */
-  failed: ContentSchedule[]
+  failed: Array<ContentSchedule & { tenant?: string }>
 }
 
 /** The error that ends the publish of a schedule that `unschedule()` cancelled in flight. The runner skips it. */

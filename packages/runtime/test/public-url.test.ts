@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { configuredPublicOrigins, consoleInvocationUrl, registerPublicUrlAgentName, resetPublicUrlAgentNames, resolvePublicUrl } from "../src/public-url.ts"
+import { configuredAppOrigin, configuredPublicOrigins, consoleInvocationUrl, registerPublicUrlAgentName, resetPublicUrlAgentNames, resolvePublicUrl } from "../src/public-url.ts"
 
 describe("public URL", () => {
   beforeEach(() => {
@@ -12,6 +12,24 @@ describe("public URL", () => {
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
     resetPublicUrlAgentNames()
+  })
+
+  it("reads each request binding unless a development global is installed", async () => {
+    const first = { url: "http://localhost/", runtime: { cloudflare: { env: { VITEHUB_PUBLIC_URL: "https://first.example.com" } } } }
+    const second = { url: "http://localhost/", runtime: { cloudflare: { env: { VITEHUB_PUBLIC_URL: "https://second.example.com" } } } }
+    expect(configuredAppOrigin(first)).toBe("https://first.example.com")
+    expect(configuredAppOrigin(second)).toBe("https://second.example.com")
+    vi.stubGlobal("__VITEHUB_PUBLIC_URL__", {})
+    expect(configuredAppOrigin(first)).toBeUndefined()
+    vi.resetModules()
+    const runtime = await import("../src/public-url.ts")
+    expect(runtime.configuredAppOrigin(first)).toBeUndefined()
+    vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { one: "https://a.example.com", two: "https://a.example.com" } })
+    expect(runtime.configuredAppOrigin(first)).toBe("https://a.example.com")
+    vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { one: "https://a.example.com", two: "https://b.example.com" } })
+    expect(runtime.configuredAppOrigin(first)).toBeUndefined()
+    vi.unstubAllGlobals()
+    expect(runtime.configuredAppOrigin(second)).toBe("https://second.example.com")
   })
 
   it("lists the configured origins", () => {

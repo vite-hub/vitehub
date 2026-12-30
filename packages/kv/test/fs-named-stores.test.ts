@@ -1,12 +1,10 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { expect, it } from "vitest"
 
 import { normalizeKVOptions } from "../src/store-options.ts"
-import { createHostedKVStorage } from "../src/runtime/hosted-storage.ts"
 import type { ResolvedFsLiteKVStoreConfig } from "../src/types.ts"
+import { openFsLite, tempDir } from "./fixtures/setup.ts"
 
 it("gives each named fs-lite store without a base its own folder", async () => {
   const config = normalizeKVOptions({
@@ -17,26 +15,21 @@ it("gives each named fs-lite store without a base its own folder", async () => {
     },
   }, { env: {}, hosting: "" })
 
-  const root = await mkdtemp(join(tmpdir(), "vitehub-kv-named-"))
+  const root = await tempDir("vitehub-kv-named-")
   const stores = config!.stores as Record<string, ResolvedFsLiteKVStoreConfig>
-  const open = (name: string) => createHostedKVStorage({ store: { ...stores[name]!, base: join(root, stores[name]!.base) } })
+  const open = (name: string) => openFsLite(join(root, stores[name]!.base))
   const cache = open("cache")
   const sessions = open("sessions")
   const defaultStore = open("default")
-  try {
-    await cache.setItem("user", "from-cache")
-    await defaultStore.setItem("user", "from-default")
-    await expect(sessions.getItem("user")).resolves.toBeNull()
-    await expect(sessions.getKeys()).resolves.toEqual([])
-    await sessions.clear()
-    await expect(cache.getItem("user")).resolves.toBe("from-cache")
-    await expect(defaultStore.getItem("user")).resolves.toBe("from-default")
-    await expect(defaultStore.getKeys()).resolves.toEqual(["user"])
-  }
-  finally {
-    await Promise.all([cache.dispose(), sessions.dispose(), defaultStore.dispose()])
-    await rm(root, { force: true, recursive: true })
-  }
+
+  await cache.setItem("user", "from-cache")
+  await defaultStore.setItem("user", "from-default")
+  await expect(sessions.getItem("user")).resolves.toBeNull()
+  await expect(sessions.getKeys()).resolves.toEqual([])
+  await sessions.clear()
+  await expect(cache.getItem("user")).resolves.toBe("from-cache")
+  await expect(defaultStore.getItem("user")).resolves.toBe("from-default")
+  await expect(defaultStore.getKeys()).resolves.toEqual(["user"])
   expect(config?.stores).toEqual({
     cache: { base: ".vitehub/data/kv-stores/cache", driver: "fs-lite" },
     default: { base: ".vitehub/data/kv", driver: "fs-lite" },

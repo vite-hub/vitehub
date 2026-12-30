@@ -1,4 +1,3 @@
-import * as v from "valibot"
 import type { RuleContext, ScriptVisitor } from "vite-doctor/extension"
 
 import { viteHubInventory } from "./inventory.ts"
@@ -7,38 +6,40 @@ import { viteHubInventory } from "./inventory.ts"
 export type AstNode = { type: string, [key: string]: unknown }
 type Identifier = { type: "Identifier", name: string }
 
-const astNodeSchema = v.looseObject({ type: v.string() })
-const identifierSchema = v.object({ type: v.literal("Identifier"), name: v.string() })
-const stringLiteralSchema = v.object({ type: v.literal("Literal"), value: v.string() })
-const templateValueSchema = v.object({ cooked: v.string() })
-const wrapperSchema = v.object({
-  type: v.picklist(["ParenthesizedExpression", "TSAsExpression", "TSNonNullExpression", "TSSatisfiesExpression", "TSTypeAssertion", "ChainExpression"]),
-  expression: v.unknown(),
-})
-const moduleSourceSchema = v.object({
-  type: v.picklist(["ImportDeclaration", "ExportNamedDeclaration", "ExportAllDeclaration", "ImportExpression"]),
-  source: v.object({ value: v.string() }),
-  importKind: v.optional(v.string()),
-  exportKind: v.optional(v.string()),
-  specifiers: v.optional(v.array(v.object({
-    importKind: v.optional(v.string()),
-    exportKind: v.optional(v.string()),
-  }))),
-})
-const importDeclarationSchema = v.object({
-  type: v.literal("ImportDeclaration"),
-  importKind: v.optional(v.string()),
-  source: v.object({ value: v.string() }),
-  specifiers: v.array(v.object({
-    type: v.string(),
-    importKind: v.optional(v.string()),
-    imported: v.optional(v.object({ type: v.string(), name: v.optional(v.string()), value: v.optional(v.string()) })),
-    local: identifierSchema,
-  })),
-})
+const wrapperTypes = new Set([
+  "ParenthesizedExpression",
+  "TSAsExpression",
+  "TSNonNullExpression",
+  "TSSatisfiesExpression",
+  "TSTypeAssertion",
+  "ChainExpression",
+])
+const moduleSourceTypes = new Set([
+  "ImportDeclaration",
+  "ExportNamedDeclaration",
+  "ExportAllDeclaration",
+  "ImportExpression",
+])
+const functionNodeTypes = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+])
+
+function isOptionalString(value: unknown): value is string | undefined {
+  return value === undefined || typeof value === "string"
+}
+
+function hasStringValueProperty(value: unknown): value is { value: string } {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && "value" in value && typeof value.value === "string"
+}
+
+function isWrapperNode(node: unknown): node is AstNode {
+  return isNode(node) && wrapperTypes.has(node.type)
+}
 
 export function isNode(value: unknown): value is AstNode {
-  return v.is(astNodeSchema, value)
+  return typeof value === "object" && value !== null && !Array.isArray(value) && "type" in value && typeof value.type === "string"
 }
 
 export function isNodeType<T extends string>(value: unknown, type: T): value is AstNode & { type: T } {
@@ -46,12 +47,14 @@ export function isNodeType<T extends string>(value: unknown, type: T): value is 
 }
 
 export function isIdentifier(value: unknown, name?: string): value is Identifier {
-  return v.is(identifierSchema, value) && (name === undefined || value.name === name)
+  return isNode(value) && value.type === "Identifier" && typeof value.name === "string" && (name === undefined || value.name === name)
 }
 
 /** Removes parentheses, type assertions, `!`, and optional chains around an expression. */
 export function unwrap(node: unknown): unknown {
-  return v.is(wrapperSchema, node) ? unwrap(node.expression) : node
+  let current = node
+  while (isWrapperNode(current)) current = current.expression
+  return current
 }
 
 const parents = new WeakMap<object, AstNode>()
@@ -67,7 +70,7 @@ export function parentOf(node: unknown): AstNode | undefined {
 export function semanticParent(node: unknown): { parent: AstNode | undefined, child: unknown } {
   let child = node
   let parent = parentOf(node)
-  while (parent && v.is(wrapperSchema, parent)) {
+  while (parent && wrapperTypes.has(parent.type)) {
     child = parent
     parent = parentOf(parent)
   }
@@ -76,11 +79,15 @@ export function semanticParent(node: unknown): { parent: AstNode | undefined, ch
 
 export function stringValue(node: unknown): string | undefined {
   const target = unwrap(node)
-  if (v.is(stringLiteralSchema, target)) return target.value
-  if (isNodeType(target, "TemplateLiteral") && Array.isArray(target.expressions) && target.expressions.length === 0
+  if (!isNode(target)) return
+  if (target.type === "Literal" && typeof target.value === "string") return target.value
+  if (target.type === "TemplateLiteral" && Array.isArray(target.expressions) && target.expressions.length === 0
     && Array.isArray(target.quasis) && target.quasis.length === 1) {
     const quasi = target.quasis[0]
-    if (isNode(quasi) && v.is(templateValueSchema, quasi.value)) return quasi.value.cooked
+    if (isNode(quasi) && typeof quasi.value === "object" && quasi.value !== null && !Array.isArray(quasi.value)
+      && "cooked" in quasi.value && typeof quasi.value.cooked === "string") {
+      return quasi.value.cooked
+    }
   }
 }
 
@@ -151,12 +158,24 @@ export function chainRoot(node: unknown): Identifier | undefined {
 }
 
 function moduleSpecifier(node: unknown): { specifier: string, typeOnly: boolean } | undefined {
-  if (!v.is(moduleSourceSchema, node)) return
-  const specifiers = node.specifiers ?? []
+  if (!isNode(node) || !moduleSourceTypes.has(node.type)) return
+  if (!hasStringValueProperty(node.source)) return
+  if (!isOptionalString(node.importKind) || !isOptionalString(node.exportKind)) return
+  const rawSpecifiers = node.specifiers
+  if (rawSpecifiers !== undefined && !Array.isArray(rawSpecifiers)) return
+  let allTypeOnly = rawSpecifiers !== undefined && rawSpecifiers.length > 0
+  if (rawSpecifiers) {
+    for (const specifier of rawSpecifiers) {
+      if (typeof specifier !== "object" || specifier === null || Array.isArray(specifier)) return
+      const importKind: unknown = "importKind" in specifier ? specifier.importKind : undefined
+      const exportKind: unknown = "exportKind" in specifier ? specifier.exportKind : undefined
+      if (!isOptionalString(importKind) || !isOptionalString(exportKind)) return
+      if (importKind !== "type" && exportKind !== "type") allTypeOnly = false
+    }
+  }
   return {
     specifier: node.source.value,
-    typeOnly: node.importKind === "type" || node.exportKind === "type"
-      || (specifiers.length > 0 && specifiers.every(specifier => specifier.importKind === "type" || specifier.exportKind === "type")),
+    typeOnly: node.importKind === "type" || node.exportKind === "type" || allTypeOnly,
   }
 }
 
@@ -179,7 +198,7 @@ export function vitehubModule(specifier: string): string | undefined {
 }
 
 export function isFunctionNode(node: unknown): boolean {
-  return isNode(node) && ["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"].includes(node.type)
+  return isNode(node) && functionNodeTypes.has(node.type)
 }
 
 /** The nearest enclosing function, or `undefined` when the node runs at module scope. */
@@ -270,12 +289,33 @@ function buildScopes(root: unknown): WeakMap<object, Scope> {
     }
     if (node.type === "ClassExpression" || node.type === "ClassDeclaration") bind(node.id, scope)
     if (node.type === "CatchClause") bind(node.param, scope)
-    if (v.is(importDeclarationSchema, node)) {
+    if (node.type === "ImportDeclaration" && hasStringValueProperty(node.source) && isOptionalString(node.importKind) && Array.isArray(node.specifiers)) {
+      const source = node.source.value
+      let valid = true
+      const entries: Array<{ local: Identifier, name: string }> = []
       for (const specifier of node.specifiers) {
+        if (!isNode(specifier) || !isOptionalString(specifier.importKind) || !isIdentifier(specifier.local)) {
+          valid = false
+          break
+        }
+        const imported = specifier.imported
+        let importedName: string | undefined
+        if (imported !== undefined) {
+          if (!isNode(imported) || !isOptionalString(imported.name) || !isOptionalString(imported.value)) {
+            valid = false
+            break
+          }
+          importedName = imported.name ?? imported.value
+        }
         const name = specifier.type === "ImportDefaultSpecifier" ? "default"
           : specifier.type === "ImportNamespaceSpecifier" ? "*"
-            : specifier.imported?.name ?? specifier.imported?.value ?? specifier.local.name
-        bind(specifier.local, scope, { origin: { source: node.source.value, name }, declaration: node })
+            : importedName ?? specifier.local.name
+        entries.push({ local: specifier.local, name })
+      }
+      if (valid) {
+        for (const { local, name } of entries) {
+          bind(local, scope, { origin: { source, name }, declaration: node })
+        }
       }
     }
     if (node.type === "VariableDeclarator") {
@@ -283,10 +323,19 @@ function buildScopes(root: unknown): WeakMap<object, Scope> {
       if (parent?.kind === "var") while (!target.functionScope && target.parent) target = target.parent
       bind(node.id, target, { init: node.init, declaration: node })
     }
-    for (const [key, value] of Object.entries(node)) {
-      if (key === "parent") continue
-      if (Array.isArray(value)) for (const child of value) walk(child, scope, node, ambient)
-      else walk(value, scope, node, ambient)
+    for (const key in node) {
+      if (key === "parent" || key === "loc" || key === "range" || key === "start" || key === "end") continue
+      const value = node[key]
+      if (typeof value !== "object" || value === null) continue
+      if (Array.isArray(value)) {
+        for (let index = 0; index < value.length; index++) {
+          const child = value[index]
+          if (typeof child === "object" && child !== null) walk(child, scope, node, ambient)
+        }
+      }
+      else {
+        walk(value, scope, node, ambient)
+      }
     }
   }
   walk(root, rootScope)
@@ -418,10 +467,19 @@ export function isExport(reference: ViteHubReference | undefined, modules: reado
 export function walkScript(root: unknown, visit: (node: AstNode) => void): void {
   if (!isNode(root)) return
   visit(root)
-  for (const [key, value] of Object.entries(root)) {
-    if (key === "parent") continue
-    if (Array.isArray(value)) for (const child of value) walkScript(child, visit)
-    else walkScript(value, visit)
+  for (const key in root) {
+    if (key === "parent" || key === "loc" || key === "range" || key === "start" || key === "end") continue
+    const value = root[key]
+    if (typeof value !== "object" || value === null) continue
+    if (Array.isArray(value)) {
+      for (let index = 0; index < value.length; index++) {
+        const child = value[index]
+        if (typeof child === "object" && child !== null) walkScript(child, visit)
+      }
+    }
+    else {
+      walkScript(value, visit)
+    }
   }
 }
 

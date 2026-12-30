@@ -61,6 +61,18 @@ describe("prepareVivariAssets", () => {
       await server.close()
     }
   })
+
+  it("skips asset preparation for unrelated dev server requests", async () => {
+    const plugin = vivariVitePlugin({ base: "/custom-vivari/" })
+    let middleware: ((req: { url: string }, res: object, next: (error?: unknown) => void) => void) | undefined
+    const configure = plugin.configureServer
+    if (typeof configure === "function") {
+      configure.call({} as never, { middlewares: { use(fn: typeof middleware) { middleware = fn } } } as never)
+    }
+    let calledSync = false
+    middleware!({ url: "/src/main.ts" }, {}, () => { calledSync = true })
+    expect(calledSync).toBe(true)
+  })
 })
 
 describe("vivari", () => {

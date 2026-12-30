@@ -7,12 +7,13 @@
  * of throwing, except where an option is invalid, which fails with an Agent diagnostic.
  * Does not: call a forge, read Server Env, or start runs.
  */
-import { agentDiagnostics } from "../agent-diagnostics.ts"
 import type { ForgeTarget } from "../internal/forge-channel.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import type { AgentChannelDeliveryEffectContext, AgentChannelTriggerContext, AgentRuntimeConfig } from "../types.ts"
 import {
   githubPullRequestRunContextFromUnknown,
+  githubPullRequestWorkspacePolicy,
+  type ForgeChannelServices,
   type GitHubIssueCommentPayload,
   type GitHubPullRequestCommand,
   type GitHubPullRequestCommentEventOptions,
@@ -22,34 +23,12 @@ import {
   type GitHubPullRequestRefMetadata,
   type GitHubPullRequestRunContext,
   type GitHubPullRequestTrigger,
+  type GitHubPullRequestWorkspacePolicy,
 } from "./github-options.ts"
 import { maybeNumber, maybeString } from "@vite-hub/channels/server/internal"
 
-export interface GitHubPullRequestWorkspacePolicy {
-  enabled: boolean
-  /** Explicit checkout mount. When unset, the run context sets the default. */
-  mount?: string
-}
-
-function normalizeGitHubPullRequestWorkspaceMount(mount: string): string {
-  const normalized = mount.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
-  const parts = normalized.split("/").filter(Boolean)
-  if (mount.startsWith("/") || /^[A-Za-z]:[\\/]/.test(mount) || parts.some(part => part === "." || part === "..") || parts[0] === ".git" || parts[0] === ".vitehub") {
-    throw agentDiagnostics.AGENT_R0344({ message: "[vitehub] GitHub pull request workspace mount must stay inside the Workspace." })
-  }
-  return parts.join("/")
-}
-
-export function githubPullRequestWorkspacePolicy(
-  options: GitHubPullRequestCommentEventOptions,
-): GitHubPullRequestWorkspacePolicy {
-  if (options.workspace === false) return { enabled: false }
-  const mount = options.workspace === true ? "" : options.workspace?.mount
-  return {
-    enabled: true,
-    ...(mount !== undefined ? { mount: normalizeGitHubPullRequestWorkspaceMount(mount) } : {}),
-  }
-}
+export { githubPullRequestWorkspacePolicy, type GitHubPullRequestWorkspacePolicy }
+export type { ForgeChannelServices }
 
 function githubUserMetadata(value: unknown): GitHubPullRequestCommentMetadata["user"] | undefined {
   if (!isRuntimeRecord(value)) return

@@ -15,6 +15,7 @@ import {
   blobDevMaximumUploadBytes,
 } from "./results.ts"
 import { blobErrorDiagnostics } from "./error-diagnostics.ts"
+import { base64ToBytes } from "./internal/base64.ts"
 import { sanitizeMediaRecord } from "./media/records.ts"
 
 import type { ViteHubCliContext, ViteHubCliContributor, ViteHubCliFailure, ViteHubCliSeed, ViteHubCliSeedOptions, ViteHubCliStreams } from "@vite-hub/internal/cli"
@@ -202,8 +203,12 @@ function formatMetadata(value: Record<string, unknown>): string | undefined {
   return entries.length ? entries.map(([name, entry]) => `${name}=${String(entry)}`).join(", ") : undefined
 }
 
+function formatRows(rows: [string, string | undefined][]): string {
+  return `${formatTable(rows.filter((row): row is [string, string] => row[1] !== undefined))}\n`
+}
+
 function formatObject(object: BlobDevObject, store: string): string {
-  const rows: [string, string | undefined][] = [
+  return formatRows([
     ["Pathname", object.pathname],
     ["Store", store],
     ["Size", formatSize(object.size)],
@@ -212,9 +217,7 @@ function formatObject(object: BlobDevObject, store: string): string {
     ["Cache control", object.cacheControl],
     ["Uploaded", object.uploadedAt],
     ["Metadata", formatMetadata(object.metadata)],
-  ]
-  const present = rows.filter((row): row is [string, string] => row[1] !== undefined)
-  return `${formatTable(present)}\n`
+  ])
 }
 
 function formatMediaRecord({ record, store }: BlobDevMediaResult): string {
@@ -223,7 +226,7 @@ function formatMediaRecord({ record, store }: BlobDevMediaResult): string {
     crop.focal ? `focal ${crop.focal.x},${crop.focal.y}` : undefined,
     crop.replacement ? `replacement ${crop.replacement.pathname}${crop.replacement.width ? ` (${crop.replacement.width}x${crop.replacement.height})` : ""}` : undefined,
   ].filter(Boolean).join(", "))
-  const rows: [string, string | undefined][] = [
+  return formatRows([
     ["Pathname", record.pathname],
     ["Store", store],
     ["Size", formatSize(record.size)],
@@ -238,8 +241,7 @@ function formatMediaRecord({ record, store }: BlobDevMediaResult): string {
     ["URL", record.url],
     ["Updated", record.updatedAt],
     ...crops.map((crop, index): [string, string] => [index ? "" : "Crops", crop]),
-  ]
-  return `${formatTable(rows.filter((row): row is [string, string] => row[1] !== undefined))}\n`
+  ])
 }
 
 type BlobCliResult =
@@ -335,7 +337,7 @@ function writeResult(result: BlobCliResult, context: BlobCliContext): void {
 }
 
 async function writeDownload(file: BlobDevGetResult, parsed: ParsedBlobArgs, context: BlobCliContext): Promise<number> {
-  const bytes = Uint8Array.from(atob(file.data), character => character.charCodeAt(0))
+  const bytes = base64ToBytes(file.data)
   if (!parsed.output) {
     context.stdout.write(bytes)
     return 0

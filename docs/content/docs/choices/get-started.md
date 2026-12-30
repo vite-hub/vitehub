@@ -276,13 +276,7 @@ export TYPESAFE_API_KEY=your-key
 pnpm dev
 ```
 
-The route and the page do not change, because they use only `resolve()` and the selection.
-
 ::
-
-## What you built
-
-You wrote two bridges and one route. Your data became options. The selection became your state. ViteHub did the part in the middle: it asked the model and checked the answer.
 
 ## Next steps
 

@@ -15,7 +15,7 @@ import {
 } from "../app/data/support-matrix";
 
 const catalogGroups = ["server-primitives", "application-features"] as const;
-const rowFeatures: Record<string, FeatureId> = { "rate-limit": "rateLimit", sandbox: "sandbox" };
+const rowFeatures: Record<string, FeatureId> = { "rate-limit": "rateLimit", sandbox: "sandbox", "web-push": "webPush" };
 const supportPage = resolve(import.meta.dirname, "../content/docs/hosts/support-matrix.md");
 
 function catalogRows() {
@@ -162,7 +162,7 @@ describe("support matrix and feature catalog", () => {
     const row = catalogRows().find((entry) => entry.id === id)!;
     expect("values" in row).toBe(true);
     if (!("values" in row)) return;
-    for (const host of ["vercel", "netlify", "deno"] as const) {
+    for (const host of ["vercel", "netlify", "deno", "aws-lambda"] as const) {
       const cell = row.values[host];
       expect(cell.status, `${id}:${host}`).toBe("package");
       expect(cell.display, `${id}:${host}`).toContain("libSQL");
@@ -177,7 +177,7 @@ describe("support matrix and feature catalog", () => {
     const row = catalogRows().find((entry) => entry.id === "console")!;
     expect("values" in row).toBe(true);
     if (!("values" in row)) return;
-    for (const host of ["local", "cloudflare", "vercel", "netlify", "deno", "node"] as const) {
+    for (const host of ["local", "cloudflare", "vercel", "netlify", "deno", "aws-lambda", "node"] as const) {
       const cell = row.values[host];
       expect(cell.status, host).toBe("available");
       expect(cell.display, host).toBe("Nitro");

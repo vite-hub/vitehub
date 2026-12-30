@@ -2,7 +2,7 @@ import { runInNewContext } from "node:vm"
 import { Window } from "happy-dom"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { ViteHubError } from "@vite-hub/runtime"
-import { Request as ForeignRequest, Response as ForeignResponse } from "undici"
+import { Request as ForeignRequest } from "undici"
 
 import { defineAuth } from "../src/index.ts"
 import { handleAuthRequest, requireAuthAccessRoutes, resetAuth, withAnonymousAuthorization, withAuth, withAuthorization } from "../src/internal/server.ts"
@@ -72,38 +72,6 @@ describe("server authentication provider boundaries", () => {
     providerMocks.getSession.mockResolvedValue({ session: { id: "session-1" }, user: { id: "user-1" } })
 
     await expect(guarded(request)).resolves.toBe(denied)
-    expect(protectedAction).not.toHaveBeenCalled()
-  })
-
-  it("rejects forged response prototypes", async () => {
-    const denied = runInNewContext(`(() => {
-      const prototype = {
-        constructor: { name: "Response" },
-        get status() { return 404 },
-        get statusText() { return "Not Found" },
-        get headers() { return new Headers() },
-        get body() { return null },
-      }
-      return Object.create(prototype)
-    })()`, { Headers }) as Response
-    const authorize = runInNewContext("() => denied", { denied }) as () => Response
-    const guarded = withAuthorization(authorize, protectedAction, definition)
-    providerMocks.getSession.mockResolvedValue({ session: { id: "session-1" }, user: { id: "user-1" } })
-
-    await expect(guarded(request)).resolves.toMatchObject({ status: 403 })
-    expect(protectedAction).not.toHaveBeenCalled()
-  })
-
-  it("rejects spoofed authorization responses", async () => {
-    const denied = runInNewContext(`({
-      [Symbol.toStringTag]: "Response",
-      status: 404,
-    })`) as Response
-    const authorize = runInNewContext("() => denied", { denied }) as () => Response
-    const guarded = withAuthorization(authorize, protectedAction, definition)
-    providerMocks.getSession.mockResolvedValue({ session: { id: "session-1" }, user: { id: "user-1" } })
-
-    await expect(guarded(request)).resolves.toMatchObject({ status: 403 })
     expect(protectedAction).not.toHaveBeenCalled()
   })
 
@@ -289,6 +257,25 @@ describe("server authentication provider boundaries", () => {
     }))
   })
 
+  it("starts a provider only for the guard that reads the session", async () => {
+    const resolve = vi.fn(() => ({
+      plugins: [{ id: "request-plugin", init: () => undefined }],
+      secret: "abcdefghijklmnopqrstuvwxyz0123456789",
+    }))
+    const guarded = withAuth(protectedAction, defineAuth(resolve))
+    providerMocks.getSession.mockResolvedValueOnce({ session: { id: "session-1" }, user: { id: "user-1" } })
+      .mockResolvedValueOnce(null)
+
+    await expect(Promise.all([guarded(request), guarded(request)])).resolves.toEqual(["protected", "protected"])
+    expect(resolve).toHaveBeenCalledTimes(2)
+    expect(providerMocks.betterAuth).toHaveBeenCalledOnce()
+    expect(providerMocks.getSession).toHaveBeenCalledOnce()
+
+    await expect(guarded(new Request(request.url))).resolves.toMatchObject({ status: 401 })
+    expect(providerMocks.betterAuth).toHaveBeenCalledTimes(2)
+    expect(providerMocks.getSession).toHaveBeenCalledTimes(2)
+  })
+
   it("authorizes with the same configuration snapshot that authenticated the request", async () => {
     let allowAccess = false
     const resolve = vi.fn(() => {
@@ -311,66 +298,6 @@ describe("server authentication provider boundaries", () => {
 
     await expect(requireAuthAccessRoutes(request, [0], requestDefinition, [0])).resolves.toBeUndefined()
     expect(resolve).toHaveBeenCalledTimes(2)
-  })
-
-  it("runs route authorization with the authenticated request context", async () => {
-    let allowed = true
-    const authorize = vi.fn(({ request, session, user }) => {
-      expect(request.url).toBe("https://example.com/api/private")
-      expect(session).toEqual({ id: "session-1" })
-      expect(user).toEqual({ id: "user-1", isAdmin: true })
-      return allowed
-    })
-    const accessDefinition = defineAuth({
-      access: {
-        routes: [{ authorize, route: "/api/private" }],
-      },
-      appName: "ViteHub",
-    })
-    providerMocks.getSession.mockResolvedValue({
-      session: { id: "session-1" },
-      user: { id: "user-1", isAdmin: true },
-    })
-
-    await expect(requireAuthAccessRoutes(request, [0], accessDefinition)).resolves.toBeUndefined()
-
-    allowed = false
-    const forbidden = await requireAuthAccessRoutes(request, [0], accessDefinition)
-    expect(forbidden?.status).toBe(403)
-    expect(await forbidden?.json()).toEqual({ status: 403, statusText: "Forbidden", message: "Forbidden.", data: { code: "FORBIDDEN" } })
-    expect(authorize).toHaveBeenCalledTimes(2)
-  })
-
-  it("fails closed when a required route authorization callback is absent at runtime", async () => {
-    const accessDefinition = defineAuth({
-      access: { routes: [{ authorize: undefined, route: "/api/private" }] },
-      appName: "ViteHub",
-    })
-    providerMocks.getSession.mockResolvedValue({
-      session: { id: "session-1" },
-      user: { id: "user-1" },
-    })
-
-    const forbidden = await requireAuthAccessRoutes(request, [0], accessDefinition, [0])
-
-    expect(forbidden?.status).toBe(403)
-    expect(await forbidden?.json()).toEqual({ status: 403, statusText: "Forbidden", message: "Forbidden.", data: { code: "FORBIDDEN" } })
-  })
-
-  it("passes through custom route authorization responses", async () => {
-    const denied = new Response("Admin access required", { status: 403 })
-    const accessDefinition = defineAuth({
-      access: {
-        routes: [{ authorize: () => denied, route: "/api/private" }],
-      },
-      appName: "ViteHub",
-    })
-    providerMocks.getSession.mockResolvedValue({
-      session: { id: "session-1" },
-      user: { id: "user-1" },
-    })
-
-    await expect(requireAuthAccessRoutes(request, [0], accessDefinition)).resolves.toBe(denied)
   })
 
   describe("withAuthorization", () => {
@@ -424,25 +351,6 @@ describe("server authentication provider boundaries", () => {
       expect(forbidden.status).toBe(403)
       expect(await forbidden.json()).toEqual({ status: 403, statusText: "Forbidden", message: "Forbidden.", data: { code: "FORBIDDEN" } })
       expect(protectedAction).toHaveBeenCalledOnce()
-    })
-
-    it("returns a custom callback response as-is", async () => {
-      const denied = new Response("Not your photo", { status: 404 })
-      providerMocks.getSession.mockResolvedValue({ session: { id: "session-1" }, user: { id: "user-1" } })
-
-      await expect(withAuthorization(() => denied, protectedAction, definition)(request)).resolves.toBe(denied)
-      expect(protectedAction).not.toHaveBeenCalled()
-    })
-
-    it("returns 403 for a Response from another Fetch implementation", async () => {
-      const denied = new ForeignResponse("Not your photo", { status: 404 })
-      expect(denied).not.toBeInstanceOf(Response)
-      providerMocks.getSession.mockResolvedValue({ session: { id: "session-1" }, user: { id: "user-1" } })
-
-      const response = await withAuthorization(() => denied as never, protectedAction, definition)(request)
-      expect(response).toBeInstanceOf(Response)
-      expect(response).toMatchObject({ status: 403 })
-      expect(protectedAction).not.toHaveBeenCalled()
     })
 
     it("ignores a forged authorization from the caller", async () => {

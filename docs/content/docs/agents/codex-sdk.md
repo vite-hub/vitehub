@@ -198,4 +198,4 @@ To run Codex on another machine or with a private Home, set `sandbox` on the Age
 
 On Cloudflare Workers, use a model-backed Driver instead, also with the ChatGPT plan: `driver: { model: 'gpt-5.5', gateway: chatgpt() }`. It runs the ViteHub tool loop, not Codex.
 
-See also [Run the Claude Agent SDK with ViteHub](/docs/agents/claude-agent-sdk), [Compare AI sandbox providers](/docs/sandbox/providers), [Deploy an Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-cloudflare-vercel), and [Choose a TypeScript Agent framework](/docs/guides/typescript-agent-frameworks).
+See also [Run the Claude Agent SDK with ViteHub](/docs/agents/claude-agent-sdk), [Compare AI sandbox providers](/docs/sandbox/providers), [Deploy an Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-cloudflare-vercel), and [Choose a TypeScript Agent framework](/docs/guides/typescript-agent-frameworks). Set `codexDriver({ isolated: true, plugins })` to run [Agent Plugins](/docs/agents/capabilities/plugins#run-plugins-natively-in-codex-or-claude-code) with native plugin hooks.

@@ -1,12 +1,12 @@
 import { Buffer } from 'node:buffer'
 import { execFile } from 'node:child_process'
-import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import * as fs from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createGitHubHost, prepareGitHubPullRequestWorkspace } from '../src/github/index.ts'
+import { git, pullRequestGitFixture as fixture } from './support/git.ts'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:fs/promises')>()
@@ -20,25 +20,6 @@ afterEach(async () => {
   vi.restoreAllMocks()
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
-const git = async (cwd: string, ...args: string[]) => (await exec('git', args, { cwd })).stdout.trim()
-async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), 'vitehub-pr-git-'))
-  roots.push(root)
-  const source = join(root, 'source')
-  const target = join(root, 'provider')
-  await mkdir(source)
-  await mkdir(target)
-  await git(source, 'init', '-b', 'feature')
-  await git(source, 'config', 'user.name', 'Test')
-  await git(source, 'config', 'user.email', 'test@example.com')
-  await git(source, 'remote', 'add', 'origin', 'https://github.com/acme/base.git')
-  await git(source, 'remote', 'set-url', '--push', 'origin', 'https://github.com/contributor/fork.git')
-  await writeFile(join(source, 'file.txt'), 'before\n')
-  await git(source, 'add', '.')
-  await git(source, 'commit', '-m', 'base')
-  await cp(join(source, 'file.txt'), join(target, 'file.txt'))
-  return { root, source, target, head: await git(source, 'rev-parse', 'HEAD') }
-}
 
 it('preserves independent ancestry and source push destination, replacing stale metadata without credentials', async () => {
   const { source, target, head } = await fixture()
@@ -271,6 +252,18 @@ it('tells beforePush whether every commit a push adds came from commitRepair', a
     ])
   })
   expect(await git(fork, 'rev-parse', 'feature')).toBe(lineages[1]!.head)
+}, 30_000)
+
+it('clones the default and base branches, without other branches or tags', async () => {
+  const { source, headSha } = await forkFixture()
+  for (const name of ['parent', 'unrelated']) await git(source, 'branch', name)
+  await git(source, 'tag', 'v1.0.0')
+  const host = createGitHubHost({ credentials: () => ({ token: 'test-token' }) })
+  const pr = { repository: 'acme/base', headRepository: 'contributor/fork', headRef: 'feature', baseRef: 'parent', headSha, number: 123 }
+  await host.withPullRequestCheckout(pr, async checkout => {
+    expect(await git(checkout.path, 'for-each-ref', '--format=%(refname)', 'refs/remotes', 'refs/tags'))
+      .toBe('refs/remotes/origin/HEAD\nrefs/remotes/origin/feature\nrefs/remotes/origin/parent')
+  })
 }, 30_000)
 
 it('reaches a fork without the App through the base installation', async () => {

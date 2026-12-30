@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -8,17 +7,12 @@ import { resolveDBViteConfig } from "@vite-hub/database/config"
 import { VITEHUB_PROJECT_ROOT } from "@vite-hub/internal/build/vite"
 
 import { hubKV } from "../src/vite.ts"
+import { pluginHook, tempDir } from "./fixtures/setup.ts"
 
 import type { Plugin, ResolvedConfig } from "vite"
 
-const roots: string[] = []
-afterEach(async () => {
-  for (const root of roots.splice(0)) await rm(root, { force: true, recursive: true })
-})
-
 async function createApp(dialect: "postgresql" | "sqlite", serverDir = "server", driver?: string): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-kv-inference-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-kv-inference-")
   await writeFile(join(root, "package.json"), "{\"type\":\"module\"}\n")
   await mkdir(join(root, serverDir, "databases"), { recursive: true })
   await writeFile(join(root, serverDir, "databases", "default.ts"), [
@@ -29,8 +23,6 @@ async function createApp(dialect: "postgresql" | "sqlite", serverDir = "server",
   return root
 }
 
-type Hook<T extends unknown[], R> = { handler: (...args: T) => R }
-
 function databasePlugin(root: string, serverDirs?: string[]): Plugin {
   return { name: "@vite-hub/database/vite", api: { getConfig: () => resolveDBViteConfig(undefined, root, { implicitDefault: true, serverDirs }) } } as Plugin
 }
@@ -38,11 +30,11 @@ function databasePlugin(root: string, serverDirs?: string[]): Plugin {
 async function generatedConfig(root: string, plugins: Plugin[], options?: Parameters<typeof hubKV>[1], kv?: Parameters<typeof hubKV>[0]): Promise<string> {
   const plugin = hubKV(kv, options)
   const config = { command: "build", envDir: false, mode: "production", plugins, root } as unknown as ResolvedConfig
-  await (plugin.configResolved as Hook<[ResolvedConfig], Promise<void>>).handler(config)
-  ;(plugin.buildStart as Hook<[], void>).handler.call({} as never)
-  const resolveId = (plugin.resolveId as Hook<[string, string | undefined, { ssr: boolean }], { id: string } | string | undefined>).handler
+  await pluginHook<(config: ResolvedConfig) => Promise<void>>(plugin.configResolved)(config)
+  pluginHook<() => void>(plugin.buildStart).call({} as never)
+  const resolveId = pluginHook<(id: string, importer: string | undefined, options: { ssr: boolean }) => { id: string } | string | undefined>(plugin.resolveId)
   const id = resolveId("#vitehub/kv/config", undefined, { ssr: true })
-  return String((plugin.load as Hook<[string, { ssr: boolean }], string | undefined>).handler(typeof id === "string" ? id : id!.id, { ssr: true }))
+  return String(pluginHook<(id: string, options: { ssr: boolean }) => string | undefined>(plugin.load)(typeof id === "string" ? id : id!.id, { ssr: true }))
 }
 
 describe("KV driver inference in a build", () => {
@@ -105,9 +97,10 @@ describe("KV Redis env warning in a build", () => {
     await mkdir(frontend)
     await writeFile(join(frontend, "package.json"), "{}")
     const plugin = hubKV(undefined, { hosting: "node-server" })
-    await (plugin.configResolved as Hook<[ResolvedConfig], Promise<void>>).handler({ command: "build", envDir: false, logger: { warn }, mode: "production", plugins: [databasePlugin(root)], root: frontend, [VITEHUB_PROJECT_ROOT]: root } as unknown as ResolvedConfig)
-    ;(plugin.buildStart as Hook<[], void>).handler.call({} as never)
-    ;(plugin.buildStart as Hook<[], void>).handler.call({} as never)
+    await pluginHook<(config: ResolvedConfig) => Promise<void>>(plugin.configResolved)({ command: "build", envDir: false, logger: { warn }, mode: "production", plugins: [databasePlugin(root)], root: frontend, [VITEHUB_PROJECT_ROOT]: root } as unknown as ResolvedConfig)
+    const buildStart = pluginHook<() => void>(plugin.buildStart)
+    buildStart.call({} as never)
+    buildStart.call({} as never)
 
     expect(warn).toHaveBeenCalledOnce()
     expect(warn.mock.calls[0]?.[0]).toContain("The build has `REDIS_URL`, but KV does not select Redis on its own. The KV store \"default\" uses the table vitehub_kv of the Database \"default\".")
@@ -128,7 +121,7 @@ describe("KV Nitro plugin", () => {
     const plugin = hubKV(options, { hosting })
     const nitro = { options: {} as { plugins?: string[] } }
     plugin.nitro.setup(nitro)
-    await (plugin.configResolved as Hook<[ResolvedConfig], Promise<void>>).handler({ command: "build", envDir: false, mode: "production", plugins: [], root } as unknown as ResolvedConfig)
+    await pluginHook<(config: ResolvedConfig) => Promise<void>>(plugin.configResolved)({ command: "build", envDir: false, mode: "production", plugins: [], root } as unknown as ResolvedConfig)
     return nitro.options.plugins
   }
 

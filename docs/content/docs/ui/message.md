@@ -13,6 +13,13 @@ icon: i-lucide-message-square-text
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="message"}
+::
+
+### Vue package
+
 Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the parts. In Vue with Vite, import them from `vite-hub/ui`:
 
 ```ts
@@ -20,10 +27,6 @@ import { Message, MessageAvatar, MessageContent, MessageFooter, MessageGroup, Me
 ```
 
 ## Usage
-
-```ts
-import { Bubble, BubbleContent, Message, MessageAvatar, MessageContent } from "vite-hub/ui";
-```
 
 ```vue
 <template>
@@ -40,46 +43,26 @@ import { Bubble, BubbleContent, Message, MessageAvatar, MessageContent } from "v
 </template>
 ```
 
-`Message` handles the row layout. Put the visible surface in it with [Bubble](/docs/ui/bubble). To scroll a conversation, use [Message Scroller](/docs/ui/message-scroller).
+`Message` handles the row layout, with default styles in the `components` layer of `vite-hub/ui/styles.css` so utility classes such as `class="max-w-lg"` override them. Put the visible surface in it with [Bubble](/docs/ui/bubble). To scroll a conversation, use [Message Scroller](/docs/ui/message-scroller).
 
 ## Composition
 
 ```text
-Message
-├── MessageAvatar
-└── MessageContent
-    ├── MessageHeader
-    ├── Bubble, Trace, or other content
-    └── MessageFooter
-```
-
-`MessageGroup` stacks consecutive messages from one sender:
-
-```text
 MessageGroup
-├── Message
 └── Message
+    ├── MessageAvatar
+    └── MessageContent
+        ├── MessageHeader
+        ├── Bubble, Trace, or other content
+        └── MessageFooter
 ```
-
-## Features
-
-- Start and end alignment with `align`.
-- An avatar at the bottom of the message. With a footer, the avatar moves up to stay next to the content.
-- Header and footer for sender names, status, and actions.
-- The footer follows the message side, so actions stay aligned on `align="end"` rows.
-- Default styles sit in the `components` layer of `vite-hub/ui/styles.css`, so a utility class such as `class="max-w-lg"` overrides them.
 
 ## Avatar
 
-`MessageAvatar` shows an avatar next to the message. Set `align="end"` on the message to put it at the end.
+`MessageAvatar` shows an avatar next to the message. Set `align="end"` on the message to align it to the end of the conversation.
 
 ::example{name="MessageAvatarExample" height=20}
 ::
-
-| Align   | Description                                          |
-| ------- | ---------------------------------------------------- |
-| `start` | The start of the conversation. |
-| `end`   | The end of the conversation. |
 
 ## Group
 
@@ -125,14 +108,7 @@ Footer action buttons often show only an icon. Give each one an `aria-label`.
 
 ### Status updates
 
-The parts do not announce new messages. When new turns arrive while the reader waits, put the conversation in an element with `role="log"`, as [Chat](/docs/ui/chat) does. For a message in progress, use a [Marker](/docs/ui/marker) with `role="status"`.
-
-```vue
-<Marker role="status">
-  <MarkerIcon><UIcon name="i-lucide-circle-dashed" /></MarkerIcon>
-  <MarkerContent>Checking the logs</MarkerContent>
-</Marker>
-```
+The parts do not announce new messages. When new turns arrive while the reader waits, put the conversation in an element with `role="log"`, as [Chat](/docs/ui/chat) does. For a message in progress, use a [Marker](/docs/ui/marker#status) with `role="status"`.
 
 ## API Reference
 
@@ -170,5 +146,4 @@ Each part passes `class` and other attributes to its element.
 
 ## Related
 
-- [Bubble](/docs/ui/bubble) frames the text of a turn.
-- [Chat message](/docs/ui/chat-message) renders an AI SDK `UIMessage`.
+See [Bubble](/docs/ui/bubble) and [Chat message](/docs/ui/chat-message).

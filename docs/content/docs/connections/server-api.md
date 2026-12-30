@@ -21,7 +21,7 @@ Existing imports of `useConnection` from `vite-hub/connections/server` still wor
 
 `inspect()` returns `connectedAt`, `refreshedAt` and `expiresAt` as `Date` values. An approval has `createdAt` and `decidedAt` as `Date` values. Over JSON they are ISO strings.
 
-The runtime methods that make a decision are `approve`, `deny`, `authorize`, `complete`, `revoke`, and `setKey`. Each one requires `actor`, such as `user:<id>`, and records it as the manager. There is no default actor. Pass the signed-in user of your app:
+The runtime methods that make a decision are `approve`, `deny`, `authorize`, `complete`, `forget`, `forgetAll`, `revoke`, and `setKey`. Each one requires `actor`, such as `user:<id>`, and records it as the manager. `forgetAll` checks the actor too, but it also deletes the activity that names them. There is no default actor. Pass the signed-in user of your app:
 
 ```ts fragment
 const runtime = getConnectionsRuntime()
@@ -91,7 +91,7 @@ Behind a proxy that ends TLS, the server can see `http://` while the browser sen
 | `status()` | `[error, status]`, such as `[undefined, 'connected']`. An unknown name, or a store without `VITEHUB_CONNECTIONS_KEY` or the ViteHub Database, returns `'disconnected'`. Other failures, such as a database that cannot open, reject. |
 | `name` | The Connection name. |
 
-Methods and `fetch()` return errors in the first item of the tuple only for these codes: `CONNECTIONS_APPROVAL_REQUIRED`, `CONNECTIONS_DENIED`, `CONNECTIONS_INVALID_INPUT`, `CONNECTIONS_NEEDS_RECONNECT`, `CONNECTIONS_NOT_CONNECTED`, `CONNECTIONS_ORIGIN_NOT_ALLOWED`, `CONNECTIONS_PROVIDER_FAILED`, or `CONNECTIONS_UNAVAILABLE`. Other failures can reject the call, such as cancellation, network errors, or configuration errors like a missing `VITEHUB_CONNECTIONS_KEY`. `isConnectionError(error, codes)` from `vite-hub/connections/server` checks the code.
+Methods and `fetch()` return errors in the first item of the tuple only for these codes: `CONNECTIONS_APPROVAL_REQUIRED`, `CONNECTIONS_DENIED`, `CONNECTIONS_INVALID_INPUT`, `CONNECTIONS_NEEDS_RECONNECT`, `CONNECTIONS_NOT_CONNECTED`, `CONNECTIONS_OIDC_EXCHANGE_FAILED`, `CONNECTIONS_ORIGIN_NOT_ALLOWED`, `CONNECTIONS_PROVIDER_FAILED`, or `CONNECTIONS_UNAVAILABLE`. Other failures can reject the call, such as cancellation, network errors, or configuration errors like a missing `VITEHUB_CONNECTIONS_KEY`. `isConnectionError(error, codes)` from `vite-hub/connections/server` checks the code.
 
 This server-only helper uses the `server` actor. If you call it from an HTTP route, first check that the caller is allowed to read the connected mailbox.
 

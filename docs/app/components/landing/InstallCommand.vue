@@ -16,7 +16,7 @@ const copyValue = computed(() => activePackage.value?.command ?? prompt.text);
       <TabList v-model="active" :items="tabItems" aria-label="Install" />
     </div>
 
-    <div class="flex items-start gap-2 bg-muted py-2.5 pr-1.5 pl-3.5 text-[0.8125rem]/5">
+    <div class="flex items-start gap-2 bg-muted py-2.5 pr-1.5 pl-4 text-[0.8125rem]/5">
       <div class="grid min-w-0 flex-1 pt-0.5">
         <p class="col-start-1 row-start-1 text-highlighted text-pretty [overflow-wrap:anywhere]" :class="{ invisible: activePackage }" :aria-hidden="!!activePackage">
           {{ prompt.text }}

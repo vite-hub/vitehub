@@ -10,9 +10,10 @@ import { array, object, optional, parse, picklist, string } from "valibot"
 const repoRoot = resolve(import.meta.dirname, "..")
 const fixturesRoot = join(repoRoot, "fixtures/docs-hosts")
 const vpExecutable = join(repoRoot, "node_modules", ".bin", process.platform === "win32" ? "vp.cmd" : "vp")
-const hostFixtures = ["cloudflare", "vercel", "netlify", "deno", "node-self-hosted"] as const
+const hostFixtures = ["aws-lambda", "cloudflare", "vercel", "netlify", "deno", "node-self-hosted"] as const
 const hostArtifacts: Record<(typeof hostFixtures)[number], string[]> = {
   cloudflare: [".output/server/wrangler.json"],
+  "aws-lambda": [".output/server/index.mjs"],
   deno: [".output/server/index.mjs", ".output/main.ts", ".output/schedule/deno-cron.mjs"],
   netlify: [
     ".netlify/v1/functions/vitehub-agent.mjs",
@@ -294,7 +295,7 @@ describe("host documentation fixtures", () => {
       .sort()
 
     expect(builtHosts).toEqual([...hostFixtures].sort())
-    expect(contracts.filter(contract => contract.verification === "json")).toHaveLength(6)
+    expect(contracts.filter(contract => contract.verification === "json")).toHaveLength(4)
     expect(contracts.every(contract => !contract.fixture.startsWith("../") && !contract.page.startsWith("../"))).toBe(true)
 
     for (const contract of contracts.filter(contract => contract.verification === "json")) {

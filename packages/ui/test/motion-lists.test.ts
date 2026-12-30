@@ -424,6 +424,43 @@ describe("createMotionList", () => {
     framesUntilIdle();
     expect(added.style.opacity).toBe("");
   });
+
+  it("handles simultaneous additions, removals, and moves in one play() with batched ghosts", async () => {
+    const { container, items } = list(4);
+    const trash = document.createElement("button");
+    place(trash, { x: 400, y: 0, width: 32, height: 32 });
+    document.body.append(trash);
+    const motion = createMotionList(container);
+    motion.measure();
+
+    const appendSpy = vi.spyOn(container, "append");
+    items[0]!.remove();
+    items[1]!.remove();
+    place(items[2]!, { x: 0, y: 0 });
+    place(items[3]!, { x: 0, y: 40 });
+    const addedA = document.createElement("li");
+    const addedB = document.createElement("li");
+    place(addedA, { x: 0, y: 80 });
+    place(addedB, { x: 0, y: 120 });
+    container.append(addedA, addedB);
+    appendSpy.mockClear();
+
+    motion.play({ origin: items[2], target: trash });
+    expect(appendSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelectorAll("[data-motion-ghost]")).toHaveLength(2);
+    expect(translateOf(items[2]!)).toEqual([0, 80]);
+    expect(translateOf(items[3]!)).toEqual([0, 80]);
+    expect(addedA.style.opacity).toBe("0.000");
+    expect(addedB.style.opacity).toBe("0.000");
+
+    framesUntilIdle();
+    await Promise.resolve();
+    expect(container.querySelectorAll("[data-motion-ghost]")).toHaveLength(0);
+    expect(items[2]!.style.translate).toBe("");
+    expect(addedA.style.opacity).toBe("");
+    expect(addedB.style.opacity).toBe("");
+    motion.destroy();
+  });
 });
 
 describe("createHoldToDelete", () => {
@@ -463,6 +500,30 @@ describe("createHoldToDelete", () => {
     hold.destroy();
   });
 
+  it("keeps the original commit through confirmation and Undo", async () => {
+    const button = document.createElement("button");
+    document.body.append(button);
+    const first = vi.fn();
+    const second = vi.fn();
+    const confirmation = Promise.withResolvers<boolean>();
+    const options = { commit: first, confirm: () => confirmation.promise, undoFor: 100 };
+    const hold = createHoldToDelete(button, options);
+    button.click();
+    options.commit = second;
+    confirmation.resolve(true);
+    await confirmation.promise;
+    expect(hold.state).toBe("undo");
+    options.commit = vi.fn();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).not.toHaveBeenCalled();
+    expect(options.commit).not.toHaveBeenCalled();
+    button.click();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(options.commit).toHaveBeenCalledOnce();
+    hold.destroy();
+  });
+
   it("ignores confirmation that resolves after destroy", async () => {
     const confirmation = Promise.withResolvers<boolean>();
     const { button, events, hold } = setup({ confirm: () => confirmation.promise });
@@ -496,6 +557,25 @@ describe("createHoldToDelete", () => {
     hold.destroy();
   });
 
+  it("lets a delete that began after an Undo finish its own exit", async () => {
+    forceReducedMotion(false);
+    const { button, commit, hold } = setup({ confirm: () => true });
+    button.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hold.state).toBe("leaving");
+    tick(120);
+    await vi.advanceTimersByTimeAsync(100);
+    button.click();
+    expect(hold.state).toBe("idle");
+    button.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hold.state).toBe("leaving");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(hold.state).toBe("leaving");
+    expect(commit).not.toHaveBeenCalled();
+    hold.destroy();
+  });
+
   it("commits once, after the Undo window", async () => {
     const { button, commit, events, hold, press } = setup();
     press();
@@ -510,6 +590,63 @@ describe("createHoldToDelete", () => {
     expect(hold.state).toBe("idle");
     await vi.advanceTimersByTimeAsync(10_000);
     expect(commit).toHaveBeenCalledTimes(1);
+  });
+
+  it("commits the record a hold started with when the callbacks change during Undo", async () => {
+    const button = document.createElement("button");
+    document.body.append(button);
+    const deleted: string[] = [];
+    let record = "first";
+    const hold = createHoldToDelete(button, {
+      get commit() {
+        const name = record;
+        return () => void deleted.push(name);
+      },
+    });
+    button.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+    tick(Math.ceil(1.1 * 60) + 2);
+    expect(hold.state).toBe("undo");
+    record = "second";
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(deleted).toEqual(["first"]);
+    button.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+    tick(Math.ceil(1.1 * 60) + 2);
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(deleted).toEqual(["first", "second"]);
+    hold.destroy();
+  });
+
+  it("commits the record a confirmation was asked for", async () => {
+    const button = document.createElement("button");
+    document.body.append(button);
+    const asked: string[] = [];
+    const deleted: string[] = [];
+    const answer = Promise.withResolvers<boolean>();
+    let record = "first";
+    const hold = createHoldToDelete(button, {
+      get commit() {
+        const name = record;
+        return () => void deleted.push(name);
+      },
+      get confirm() {
+        const name = record;
+        return () => {
+          asked.push(name);
+          return name === "first" ? answer.promise : true;
+        };
+      },
+    });
+    button.click();
+    record = "second";
+    answer.resolve(true);
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(asked).toEqual(["first"]);
+    expect(deleted).toEqual(["first"]);
+    button.click();
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(asked).toEqual(["first", "second"]);
+    expect(deleted).toEqual(["first", "second"]);
+    hold.destroy();
   });
 
   it("cancels a hold that is let go early", async () => {

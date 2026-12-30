@@ -1,5 +1,4 @@
 import { invariantError } from "@vite-hub/internal/invariant"
-import { isPlainRecord } from "@vite-hub/internal/object"
 import { runtimeErrorDiagnostics } from "../error-diagnostics.ts"
 
 export { runtimeErrorDiagnostics }
@@ -68,8 +67,18 @@ const arrayBufferByteLengthGetter = /* @__PURE__ */ brandGetter(Object.getOwnPro
 const typedArrayPrototype: object | undefined = /* @__PURE__ */ Object.getPrototypeOf(Uint8Array.prototype)
 const typedArrayTagGetter = /* @__PURE__ */ brandGetter(typedArrayPrototype && Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag))
 
+function hasCommonNonNativePrototype(value: object): boolean {
+  try {
+    const prototype = Object.getPrototypeOf(value)
+    return prototype === Object.prototype || prototype === null || prototype === Array.prototype
+  }
+  catch {
+    return true
+  }
+}
+
 function hasBrand(getter: ((this: unknown) => unknown) | undefined, value: unknown): boolean {
-  if (!getter) return false
+  if (!getter || value === null || typeof value !== "object" || hasCommonNonNativePrototype(value)) return false
   try {
     Reflect.apply(getter, value, [])
     return true
@@ -91,7 +100,7 @@ export function isRuntimeArrayBuffer(value: unknown): value is ArrayBuffer {
 
 /** Recognizes a `Uint8Array` from any realm. A `Buffer` counts, because it is a `Uint8Array`. */
 export function isRuntimeUint8Array(value: unknown): value is Uint8Array {
-  if (!typedArrayTagGetter) return false
+  if (!typedArrayTagGetter || value === null || typeof value !== "object" || hasCommonNonNativePrototype(value)) return false
   try {
     return Reflect.apply(typedArrayTagGetter, value, []) === "Uint8Array"
   }
@@ -126,15 +135,25 @@ function replacedResponseStatus(): ((this: unknown) => unknown) | undefined {
  */
 export function isRuntimeResponse(value: unknown): value is Response {
   if (value === null || typeof value !== "object" || nativeResponseChecks.isProxy?.(value)) return false
-  if (nativeResponseChecks.isProxy !== undefined && (Array.isArray(value) || isPlainRecord(value))) return false
-  for (const status of [nativeResponseChecks.status, replacedResponseStatus()]) {
-    if (!status) continue
+  if (hasCommonNonNativePrototype(value)) return false
+  const nativeStatus = nativeResponseChecks.status
+  if (nativeStatus) {
     try {
-      Reflect.apply(status, value, [])
+      Reflect.apply(nativeStatus, value, [])
       return true
     }
     catch {
       // Non-Response objects throw when invoking the native Response status getter.
+    }
+  }
+  const replacedStatus = replacedResponseStatus()
+  if (replacedStatus) {
+    try {
+      Reflect.apply(replacedStatus, value, [])
+      return true
+    }
+    catch {
+      // Objects without the replaced Response brand throw when invoking its status getter.
     }
   }
   return false

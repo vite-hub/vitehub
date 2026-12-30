@@ -33,4 +33,5 @@ export * from "./headless/comment-visibility.ts";
 export * from "./headless/choices-input.ts";
 export * from "./headless/relative-time.ts";
 export { useInlineEdit } from "../registry/inline-edit/use-inline-edit.ts";
-export type { InlineEditStatus, UseInlineEditOptions, UseInlineEditReturn } from "../registry/inline-edit/types.ts";
+export type { InlineEditStatus } from "../registry/inline-edit/types.ts";
+export type { UseInlineEditOptions, UseInlineEditReturn } from "../registry/inline-edit/use-inline-edit.ts";

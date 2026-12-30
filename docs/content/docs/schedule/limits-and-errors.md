@@ -22,8 +22,8 @@ Check Schedule timing limits, host constraints, and `SCHEDULE_*` error codes bef
 
 ## Run history
 
-- The Node Process Runtime stores runs in KV when configured, in the Default Database otherwise, or in memory if neither is configured.
-- Nitro-owned Cloudflare and Vercel cron wakes record runs in `vitehub_schedule_kv` when a Default Database is configured. Standalone cron output and Nitro cron wakes without that Database do not record static cron runs.
+- The Node Process Runtime stores runs in KV when configured, in the Default Database (`vitehub_schedule_kv`) otherwise, or in memory if neither is configured.
+- Nitro-owned Cloudflare and Vercel cron wakes record runs in `vitehub_schedule_kv` when a Default Database is configured. Standalone cron output, Netlify, Deno, and Nitro cron wakes without that Database do not record static cron runs.
 - On Cloudflare, standalone output or the absence of a Default Database leaves manual and started Schedule run records in the isolate that wrote them, even with KV. See [Schedule hosts](/docs/schedule/hosts) for CLI and Console access.
 
 ## Handle errors

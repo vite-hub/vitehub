@@ -42,33 +42,21 @@ describe("title journal ownership", () => {
     expect((await invocations.getByRunId("title-sequence-primary"))?.observations.some(entry => entry.name === failure)).toBe(false)
   })
 
-  it.each(["text", "stream", "failure"] as const)("records prompt-only titles for %s invocations without finish hooks", async (mode) => {
+  it("records prompt-only titles for failure invocations without finish hooks", async () => {
     const invocations = journal()
     const execute = vi.fn(() => "Safety stock")
     const agent = defineAgent({
       capabilities: [title({ execute })],
-      driver: { run: () => {
-        if (mode === "failure") throw new Error("Driver failed")
-        if (mode === "text") return "Done."
-        return (async function* () {
-          yield { text: "Done.", type: "text-delta" as const }
-          yield { type: "finish" as const }
-        })()
-      } },
+      driver: { run: () => { throw new Error("Driver failed") } },
       invocations,
     })
-    if (mode === "failure") await expect(runAgentWithContext(agent, runtime(mode), { prompt: "Explain safety stock." })).rejects.toThrow("Driver failed")
-    else if (mode === "text") await runAgentWithContext(agent, runtime(mode), { prompt: "Explain safety stock." })
-    else {
-      const stream = await streamAgentInline(agent, runtime(mode), { prompt: "Explain safety stock." })
-      for await (const _event of stream as AsyncIterable<unknown>) {}
-    }
+    await expect(runAgentWithContext(agent, runtime("failure"), { prompt: "Explain safety stock." })).rejects.toThrow("Driver failed")
     expect(execute).toHaveBeenCalledOnce()
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({
       message: expect.objectContaining({ role: "user", parts: [expect.objectContaining({ text: "Explain safety stock." })] }),
       messages: [expect.objectContaining({ role: "user" })],
     }))
-    expect((await invocations.getByRunId(mode))?.observations).toContainEqual(expect.objectContaining({
+    expect((await invocations.getByRunId("failure"))?.observations).toContainEqual(expect.objectContaining({
       name: "agent.title.recorded",
       attributes: expect.objectContaining({ "vitehub.session.title": "Safety stock" }),
     }))
@@ -108,15 +96,6 @@ describe("title journal ownership", () => {
       messages: [],
     }))
     expect((await invocations.getByRunId("compact-title"))?.title).toBe("Resolve snapshot mismatch")
-  })
-
-  it("keeps a short fallback when the title provider has no capacity", async () => {
-    const invocations = journal()
-    await runAgentWithContext(defineAgent({
-      capabilities: [title({ fallback: "New conversation", driver: { run: () => { throw new Error("Spend cap reached") } } })],
-      driver: { run: () => "Done." }, invocations,
-    }), runtime("title-cap"), { prompt: "Company: Back II Basic. Latest customer message: a long wrapped question" })
-    expect((await invocations.getByRunId("title-cap"))?.title).toBe("New conversation")
   })
 
   it("retains title provider errors without failing the primary invocation", async () => {

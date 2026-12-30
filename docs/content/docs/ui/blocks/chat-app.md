@@ -13,6 +13,13 @@ This block combines a session list, [`ChatSession`](/docs/ui/chat-session), and 
 
 Below 42rem wide, the session list moves above the chat. Sending, stopping, and switching sessions all work in the preview.
 
+## Installation
+
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="chat-app"}
+::
+
 ## Connect a real transport
 
 Move the chat pane into a child component keyed by the session ID, so each session gets its own `useChat()` state. Replace the fake `submit()` and `stop()` with the chat helpers.
@@ -47,11 +54,7 @@ function submit({ text, files: attached }: PromptInputSubmitEvent) {
 </template>
 ```
 
-```vue
-<SessionPane :key="selected.id" :session="selected" />
-```
-
-Load and save sessions in your own storage. The components store nothing.
+Render `<SessionPane :key="selected.id" :session="selected" />`, and load and save sessions in your own storage (the components store nothing).
 
 ## What to keep
 
@@ -61,7 +64,4 @@ Load and save sessions in your own storage. The components store nothing.
 
 ## Components used
 
-- [Chat session](/docs/ui/chat-session)
-- [Chat](/docs/ui/chat)
-- [Prompt input](/docs/ui/prompt-input)
-- [Message parts](/docs/ui/message-parts)
+Uses [Chat session](/docs/ui/chat-session), [Chat](/docs/ui/chat), [Prompt input](/docs/ui/prompt-input), and [Message parts](/docs/ui/message-parts).

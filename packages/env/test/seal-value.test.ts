@@ -4,18 +4,13 @@ import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "v
 import { seal, SecretEnv, unseal } from "../src/index.ts"
 import { runWithCloudflareEnv } from "../src/server.ts"
 import { cloudflareRequest } from "./cloudflare-request.ts"
+import { flipBase64UrlByte as flip } from "./support/env.ts"
 
 import type { Duration, Result } from "@vite-hub/runtime"
 import type { UnsealErrorCode } from "../src/index.ts"
 
 const root = "seal-test-root-secret-at-least-32-characters"
 const otherRoot = "another-root-secret-at-least-32-characters"
-
-function flip(sealed: string, index: number): string {
-  const bytes = Uint8Array.from(atob(sealed.replace(/-/g, "+").replace(/_/g, "/")), char => char.charCodeAt(0))
-  bytes[index]! ^= 1
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
-}
 
 beforeEach(() => {
   vi.stubEnv("VITEHUB_SECRET", root)
@@ -276,5 +271,38 @@ describe("seal and unseal", () => {
       code: "ENV_SEAL_ARGUMENT_INVALID",
       docs: "https://vitehub.dev/docs/env/diagnostics/env_seal_argument_invalid",
     })
+  })
+
+  it("caches derived AES-GCM keys across repeated seal and unseal calls", async () => {
+    const deriveBits = vi.spyOn(crypto.subtle, "deriveBits")
+    const importKey = vi.spyOn(crypto.subtle, "importKey")
+    const purpose = `app:cache:${crypto.randomUUID()}`
+    const first = await seal(purpose, { ok: true })
+    expect(await unseal(purpose, first)).toEqual([undefined, { ok: true }])
+    const second = await seal(purpose, { ok: false })
+    expect(await unseal(purpose, second)).toEqual([undefined, { ok: false }])
+    expect(deriveBits).toHaveBeenCalledTimes(1)
+    expect(importKey).toHaveBeenCalledTimes(2)
+
+    vi.stubEnv("VITEHUB_SECRET", otherRoot)
+    const third = await seal(purpose, { rotated: true })
+    expect(await unseal(purpose, third)).toEqual([undefined, { rotated: true }])
+    expect(deriveBits).toHaveBeenCalledTimes(2)
+    expect(importKey).toHaveBeenCalledTimes(4)
+    deriveBits.mockRestore()
+    importKey.mockRestore()
+  })
+
+  it("does not mix custom createSealing() tenant keys when VITEHUB_SECRET is shared", async () => {
+    const { createSealing } = await import("../src/seal-value.ts")
+    const custom = createSealing(async (_purpose, event) => {
+      const tenant = event?.["~standard"].runtime?.cloudflare?.env?.TENANT
+      return tenant === "b" ? "b".repeat(64) : "a".repeat(64)
+    })
+    const tenantA = cloudflareRequest({ TENANT: "a", VITEHUB_SECRET: root })
+    const tenantB = cloudflareRequest({ TENANT: "b", VITEHUB_SECRET: root })
+    const sealedA = await custom.seal("app:tenant", { secret: "only-a" }, { event: tenantA })
+    expect(await custom.unseal("app:tenant", sealedA, { event: tenantA })).toEqual([undefined, { secret: "only-a" }])
+    expect((await custom.unseal("app:tenant", sealedA, { event: tenantB }))[0]?.code).toBe("ENV_SEAL_INVALID")
   })
 })

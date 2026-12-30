@@ -60,8 +60,15 @@ type FeedbackNode = {
 };
 
 const rollupFields = "commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}";
-const pullRequestFields = `baseRefOid baseRefName body headRefName headRefOid headRepository{nameWithOwner} isDraft labels(first:100){nodes{name}} mergeStateStatus number reviewDecision state title updatedAt url ${rollupFields}`;
-const feedbackFields = "comments(first:100,after:$comments){nodes{id body updatedAt author{login}} pageInfo{hasNextPage endCursor}} reviews(first:100,after:$reviews){nodes{id body updatedAt state commit{oid}} pageInfo{hasNextPage endCursor}} reviewThreads(first:100,after:$threads){nodes{id isResolved comments(first:20){nodes{id body updatedAt} pageInfo{hasNextPage endCursor}}} pageInfo{hasNextPage endCursor}}";
+const requiredRollupFields = (numberVar: string) => `commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion isRequired(pullRequestNumber:${numberVar})} ... on StatusContext{context state isRequired(pullRequestNumber:${numberVar})}}}}}}}`;
+const basePullRequestFields = "baseRefOid baseRefName body headRefName headRefOid headRepository{nameWithOwner} isDraft labels(first:100){nodes{name}} mergeStateStatus number reviewDecision state title updatedAt url";
+const pullRequestFields = `${basePullRequestFields} ${rollupFields}`;
+const singlePullRequestFields = `${basePullRequestFields} ${requiredRollupFields("$number")}`;
+const commentsField = "comments(first:100,after:$comments){nodes{id body updatedAt author{login}} pageInfo{hasNextPage endCursor}}";
+const reviewsField = "reviews(first:100,after:$reviews){nodes{id body updatedAt state commit{oid}} pageInfo{hasNextPage endCursor}}";
+const threadsField = "reviewThreads(first:100,after:$threads){nodes{id isResolved comments(first:20){nodes{id body updatedAt} pageInfo{hasNextPage endCursor}}} pageInfo{hasNextPage endCursor}}";
+const feedbackFields = `${commentsField} ${reviewsField} ${threadsField}`;
+const requiredCheckBatchSize = 25;
 
 const rollupSchema = v.object({
   nodes: v.array(v.object({ commit: v.object({ statusCheckRollup: v.nullable(v.object({ contexts: v.object({ nodes: v.array(v.unknown()) }) })) }) })),
@@ -155,26 +162,41 @@ export function createGitHubPullRequests(
     return isRuntimeRecord(response) && "data" in response ? response.data : response
   }
 
+  function hasMoreFeedback(node: FeedbackNode): boolean {
+    return Object.values(feedbackConnections(node)).some(connection => connection.pageInfo.hasNextPage)
+      || node.reviewThreads.nodes.some(thread => thread.comments.pageInfo.hasNextPage);
+  }
+
+  function extractRequiredChecks(contexts: readonly unknown[]): unknown[] {
+    return contexts.filter(context => isRuntimeRecord(context) && context.isRequired === true);
+  }
+
   async function listPullRequests(repository: string) {
     const data = await graphql(repository, `query PullRequestList($owner:String!,$name:String!,$comments:String,$reviews:String,$threads:String){repository(owner:$owner,name:$name){pullRequests(first:100,states:OPEN){nodes{${pullRequestFields} ${feedbackFields}}}}}`, { ...repositoryParts(repository), comments: null, reviews: null, threads: null });
     const nodes = field(data, "repository", "pullRequests", "nodes");
     if (!Array.isArray(nodes)) throw presetsErrorDiagnostics.PRESETS_GITHUB_RESPONSE_INVALID({ part: "pull request list" });
-    return await Promise.all(nodes.map(async (value) => {
+    const pullRequests = await Promise.all(nodes.map(async (value) => {
       const pullRequest = v.parse(pullRequestSchema, value);
       const node = parseFeedback(value);
-      const more = Object.values(feedbackConnections(node)).some(connection => connection.pageInfo.hasNextPage)
-        || node.reviewThreads.nodes.some(thread => thread.comments.pageInfo.hasNextPage);
-      const feedback = more ? await readPullRequestFeedback(repository, pullRequest.number) : digestFeedback(node);
-      return await readRequiredCheckState(repository, { ...pullRequest, feedback });
+      const feedback = hasMoreFeedback(node) ? await readPullRequestFeedback(repository, pullRequest.number, node) : digestFeedback(node);
+      return { ...pullRequest, feedback };
     }));
+    const pending = pullRequests.filter(pullRequest => pullRequestCheckState(pullRequest.statusCheckRollup) !== "passed");
+    if (!pending.length) return pullRequests;
+    const requiredByNumber = await readRequiredChecksBatch(repository, pending.map(pullRequest => pullRequest.number));
+    return pullRequests.map(pullRequest => requiredByNumber.has(pullRequest.number)
+      ? { ...pullRequest, requiredStatusCheckRollup: requiredByNumber.get(pullRequest.number) }
+      : pullRequest);
   }
 
   async function readPullRequest(repository: string, number: number) {
-    const [data, feedback] = await Promise.all([
-      graphql(repository, `query PullRequestSnapshot($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){${pullRequestFields}}}}`, { ...repositoryParts(repository), number }),
-      readPullRequestFeedback(repository, number),
-    ]);
-    return await readRequiredCheckState(repository, { ...v.parse(pullRequestSchema, field(data, "repository", "pullRequest")), feedback });
+    const data = await graphql(repository, `query PullRequestSnapshot($owner:String!,$name:String!,$number:Int!,$comments:String,$reviews:String,$threads:String){repository(owner:$owner,name:$name){pullRequest(number:$number){${singlePullRequestFields} ${feedbackFields}}}}`, { ...repositoryParts(repository), number, comments: null, reviews: null, threads: null });
+    const raw = field(data, "repository", "pullRequest");
+    const pullRequest = v.parse(pullRequestSchema, raw);
+    const node = parseFeedback(raw);
+    const feedback = hasMoreFeedback(node) ? await readPullRequestFeedback(repository, number, node) : digestFeedback(node);
+    if (pullRequestCheckState(pullRequest.statusCheckRollup) === "passed") return { ...pullRequest, feedback };
+    return { ...pullRequest, feedback, requiredStatusCheckRollup: extractRequiredChecks(pullRequest.statusCheckRollup) };
   }
 
   function feedbackConnections(
@@ -209,36 +231,64 @@ export function createGitHubPullRequests(
   async function readPullRequestFeedback(
     repository: string,
     number: number,
+    initial?: FeedbackNode,
   ): Promise<PullRequestFeedback> {
-    const query = `query PullRequestFeedback($owner:String!,$name:String!,$number:Int!,$comments:String,$reviews:String,$threads:String){repository(owner:$owner,name:$name){pullRequest(number:$number){${feedbackFields}}}}`;
     const cursors = new Map<string, string>();
     const collected = {
       comments: new Map<string, GitHubPullRequestComment>(),
       reviews: new Map<string, FeedbackReview>(),
       threads: new Map<string, FeedbackThread>(),
     };
-    let more = true;
-    do {
-      const node = parseFeedback(field(await graphql(repository, query, {
+    const need = { comments: true, reviews: true, threads: true };
+    function collect<T extends { id: string }>(key: "comments" | "reviews" | "threads", items: Map<string, T>, connection: Connection<T>) {
+      for (const item of connection.nodes) items.set(item.id, item)
+      if (connection.pageInfo.hasNextPage) {
+        if (cursors.get(key) === connection.pageInfo.endCursor) throw presetsErrorDiagnostics.PRESETS_GITHUB_PAGINATION_INVALID({ detail: "pagination did not advance" })
+        cursors.set(key, connection.pageInfo.endCursor)
+        need[key] = true
+      } else {
+        need[key] = false
+      }
+    }
+    if (initial) {
+      collect("comments", collected.comments, initial.comments)
+      collect("reviews", collected.reviews, initial.reviews)
+      collect("threads", collected.threads, initial.reviewThreads)
+    }
+    while (need.comments || need.reviews || need.threads) {
+      const selectedFields = [
+        ...(need.comments ? [commentsField] : []),
+        ...(need.reviews ? [reviewsField] : []),
+        ...(need.threads ? [threadsField] : []),
+      ].join(" ");
+      const varDecls = [
+        "$owner:String!", "$name:String!", "$number:Int!",
+        ...(need.comments ? ["$comments:String"] : []),
+        ...(need.reviews ? ["$reviews:String"] : []),
+        ...(need.threads ? ["$threads:String"] : []),
+      ].join(",");
+      const variables = {
         ...repositoryParts(repository),
         number,
-        comments: cursors.get("comments") ?? null,
-        reviews: cursors.get("reviews") ?? null,
-        threads: cursors.get("threads") ?? null,
-      }), "repository", "pullRequest"));
-      more = false;
-      function collect<T extends { id: string }>(key: string, items: Map<string, T>, connection: Connection<T>) {
-        for (const item of connection.nodes) items.set(item.id, item)
-        if (connection.pageInfo.hasNextPage) {
-          if (cursors.get(key) === connection.pageInfo.endCursor) throw presetsErrorDiagnostics.PRESETS_GITHUB_PAGINATION_INVALID({ detail: "pagination did not advance" })
-          cursors.set(key, connection.pageInfo.endCursor)
-          more = true
-        }
+        ...(need.comments ? { comments: cursors.get("comments") ?? null } : {}),
+        ...(need.reviews ? { reviews: cursors.get("reviews") ?? null } : {}),
+        ...(need.threads ? { threads: cursors.get("threads") ?? null } : {}),
+      } satisfies Record<string, string | number | null>;
+      const rawNode = record(field(await graphql(repository, `query PullRequestFeedback(${varDecls}){repository(owner:$owner,name:$name){pullRequest(number:$number){${selectedFields}}}}`, variables), "repository", "pullRequest"));
+      if (need.comments) collect("comments", collected.comments, parseConnection(rawNode.comments, parseComment));
+      if (need.reviews) {
+        collect("reviews", collected.reviews, parseConnection(rawNode.reviews, value => {
+          const item = record(value);
+          return { id: text(item.id), body: text(item.body), updatedAt: text(item.updatedAt), state: text(item.state), commit: item.commit === null ? null : { oid: text(record(item.commit).oid) } };
+        }));
       }
-      collect("comments", collected.comments, node.comments)
-      collect("reviews", collected.reviews, node.reviews)
-      collect("threads", collected.threads, node.reviewThreads)
-    } while (more);
+      if (need.threads) {
+        collect("threads", collected.threads, parseConnection(rawNode.reviewThreads, value => {
+          const item = record(value);
+          return { id: text(item.id), isResolved: boolean(item.isResolved), comments: parseConnection(item.comments, parseComment) };
+        }));
+      }
+    }
     for (const thread of collected.threads.values()) {
       while (thread.comments.pageInfo.hasNextPage) {
         const query =
@@ -256,13 +306,26 @@ export function createGitHubPullRequests(
     });
   }
 
-  async function readRequiredCheckState(repository: string, pullRequest: PullRequest): Promise<PullRequest> {
-    if (pullRequestCheckState(pullRequest.statusCheckRollup) === "passed") return pullRequest;
-    const query = "query PullRequestRequiredChecks($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$number)} ... on StatusContext{context state isRequired(pullRequestNumber:$number)}}}}}}}}}}";
-    const data = await graphql(repository, query, { ...repositoryParts(repository), number: pullRequest.number });
-    const commits = v.parse(rollupSchema, field(data, "repository", "pullRequest", "commits"));
-    const contexts = commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? [];
-    return { ...pullRequest, requiredStatusCheckRollup: contexts.filter(context => isRuntimeRecord(context) && context.isRequired === true) };
+  async function readRequiredChecksBatch(repository: string, numbers: readonly number[]): Promise<Map<number, unknown[]>> {
+    const requiredByNumber = new Map<number, unknown[]>();
+    const repo = repositoryParts(repository);
+    for (let offset = 0; offset < numbers.length; offset += requiredCheckBatchSize) {
+      const chunk = numbers.slice(offset, offset + requiredCheckBatchSize);
+      const varDecls = ["$owner:String!", "$name:String!", ...chunk.map((_, index) => `$n${index}:Int!`)].join(",");
+      const aliases = chunk.map((_, index) => `p${index}:pullRequest(number:$n${index}){${requiredRollupFields(`$n${index}`)}}`).join(" ");
+      const variables: Record<string, string | number | null> = { ...repo };
+      chunk.forEach((number, index) => { variables[`n${index}`] = number; });
+      const data = await graphql(repository, `query PullRequestRequiredChecksBatch(${varDecls}){repository(owner:$owner,name:$name){${aliases}}}`, variables);
+      const repositoryNode = record(field(data, "repository"));
+      chunk.forEach((number, index) => {
+        const key = `p${index}`;
+        const pullRequestNode = Object.hasOwn(repositoryNode, key) ? repositoryNode[key] : undefined;
+        const commits = v.parse(rollupSchema, field(pullRequestNode, "commits"));
+        const contexts = commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? [];
+        requiredByNumber.set(number, extractRequiredChecks(contexts));
+      });
+    }
+    return requiredByNumber;
   }
 
   return { list: listPullRequests, read: readPullRequest };

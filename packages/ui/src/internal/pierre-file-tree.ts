@@ -1,8 +1,4 @@
-import {
-  FILE_TREE_TAG_NAME,
-  FileTree as PierreTreeModel,
-  type FileTreeOptions as PierreFileTreeOptions,
-} from "@pierre/trees";
+import { FILE_TREE_TAG_NAME, type FileTree as PierreTreeModel, type FileTreeOptions as PierreFileTreeOptions } from "@pierre/trees";
 import {
   defineComponent,
   type ExtractPublicPropTypes,
@@ -18,50 +14,30 @@ import {
   type VNodeRef,
   watch,
 } from "vue";
+import {
+  createFileTree,
+  createPierreFileTree,
+  type FileTreeOptions,
+  type PierreFileTreeInput,
+  watchFileTreeSelection,
+} from "./pierre-file-tree-core.ts";
 
+export type { FileTreeOptions };
 export type FileTreeModel = PierreTreeModel;
 
-export interface FileTreeOptions extends Omit<PierreFileTreeOptions, "paths"> {
-  paths: readonly string[];
-}
-
 export function useFileTree(options: FileTreeOptions): FileTreeModel {
-  const model = markRaw(new PierreTreeModel(options));
+  const model = markRaw(createFileTree(options));
   if (getCurrentScope()) onScopeDispose(() => model.cleanUp());
   return model;
 }
 
 export function useFileTreeSelection(model: FileTreeModel) {
   const selectedPaths = shallowRef<readonly string[]>(model.getSelectedPaths());
-  const unsubscribe = model.subscribe(() => {
-    const next = model.getSelectedPaths();
-    if (
-      next.length !== selectedPaths.value.length ||
-      next.some((path, index) => path !== selectedPaths.value[index])
-    ) {
-      selectedPaths.value = next;
-    }
+  const unsubscribe = watchFileTreeSelection(model, (paths) => {
+    selectedPaths.value = paths;
   });
   if (getCurrentScope()) onScopeDispose(unsubscribe);
   return selectedPaths;
-}
-
-function selectedFile(model: FileTreeModel) {
-  return model.getSelectedPaths().findLast((path) => model.getItem(path)?.isDirectory() === false);
-}
-
-function selectFile(model: FileTreeModel, path: string) {
-  const file = model.getItem(path);
-  for (const other of model.getSelectedPaths())
-    if (other !== path) model.getItem(other)?.deselect();
-  if (!file || file.isDirectory()) return;
-  const folders = path.split("/").slice(0, -1);
-  for (let depth = 1; depth <= folders.length; depth++) {
-    const folder = model.getItem(folders.slice(0, depth).join("/"));
-    if (folder && "expand" in folder && !folder.isExpanded()) folder.expand();
-  }
-  file.select();
-  model.scrollToPath(path);
 }
 
 const pierreFileTreeProps = {
@@ -82,95 +58,30 @@ export const PierreFileTree = defineComponent({
   emits: { "update:selectedPath": (..._args: PierreFileTreeEmits["update:selectedPath"]) => true },
   setup(props, { attrs, emit, expose }) {
     let host: HTMLElement | null = null;
-    let ownedModel: FileTreeModel | undefined;
-    let mountedModel: FileTreeModel | undefined;
-    let synced: { model: FileTreeModel; path: string | undefined } | undefined;
-    let stopSelection: (() => void) | undefined;
-    const syncSelection = (model: FileTreeModel) => {
-      if (synced?.model !== model) {
-        stopSelection?.();
-        stopSelection = model.subscribe(() => {
-          const path = selectedFile(model);
-          if (path === undefined || path === synced?.path) return;
-          synced = { model, path };
-          emit("update:selectedPath", path);
-        });
-        synced = {
-          model,
-          path: props.selectedPath === undefined ? selectedFile(model) : undefined,
-        };
-      }
-      if (props.selectedPath === undefined || props.selectedPath === synced.path) return;
-      synced.path = props.selectedPath;
-      selectFile(model, props.selectedPath);
-    };
-    let previousPaths = props.paths;
-    let previousOptions = props.options;
-    const createOwnedModel = () => {
-      const model = markRaw(new PierreTreeModel({ ...toRaw(props.options), paths: props.paths }));
-      if (props.selectedPath === undefined && props.defaultSelectedPath !== undefined)
-        selectFile(model, props.defaultSelectedPath);
-      return model;
-    };
-    const current = () => (props.model ? toRaw(props.model) : (ownedModel ??= createOwnedModel()));
-    const releaseMountedModel = () => {
-      if (!mountedModel) return;
-      if (mountedModel === ownedModel) {
-        mountedModel.cleanUp();
-        ownedModel = undefined;
-      } else mountedModel.unmount();
-      mountedModel = undefined;
-    };
-    const renderModel = (model: FileTreeModel) => {
-      if (!host) return;
-      if (mountedModel !== model) releaseMountedModel();
-      model.render({ fileTreeContainer: host });
-      mountedModel = model;
-      syncSelection(model);
-      host.shadowRoot
-        ?.querySelector<HTMLElement>("[role='tree']")
-        ?.setAttribute(
-          "aria-label",
-          attrs["aria-label"] == null ? "Files" : String(attrs["aria-label"]),
-        );
-      host.shadowRoot
-        ?.querySelector<HTMLElement>("[data-file-tree-search-input]")
-        ?.setAttribute("aria-label", props.searchLabel);
-    };
+    const view = createPierreFileTree((path) => emit("update:selectedPath", path), markRaw);
+    const input = (): PierreFileTreeInput => ({
+      defaultSelectedPath: props.defaultSelectedPath,
+      label: attrs["aria-label"] == null ? "Files" : String(attrs["aria-label"]),
+      model: props.model && toRaw(props.model),
+      options: toRaw(props.options),
+      paths: props.paths,
+      searchLabel: props.searchLabel,
+      selectedPath: props.selectedPath,
+    });
     const setHost = (node: Element | null) => {
       host = node instanceof HTMLElement ? node : null;
-      if (host) renderModel(current());
+      if (host) view.render(host, input());
     };
-    onUpdated(() => {
-      if (!props.model && previousOptions !== props.options) {
-        if (mountedModel === ownedModel) releaseMountedModel();
-        else ownedModel?.cleanUp();
-        ownedModel = createOwnedModel();
-        previousOptions = props.options;
-        previousPaths = props.paths;
-      }
-      const model = current();
-      if (previousPaths !== props.paths) {
-        model.resetPaths(props.paths);
-        previousPaths = props.paths;
-        if (synced?.model === model && props.selectedPath !== undefined) synced.path = undefined;
-      }
-      if (host) renderModel(model);
-    });
+    onUpdated(() => view.render(host, input()));
     watch(
       () => props.selectedPath,
-      () => {
-        if (mountedModel) syncSelection(mountedModel);
-      },
+      () => view.select(input()),
       { flush: "post" },
     );
-    onBeforeUnmount(() => {
-      stopSelection?.();
-      releaseMountedModel();
-      ownedModel?.cleanUp();
-      ownedModel = undefined;
-    });
+    onBeforeUnmount(view.destroy);
+    const current = () => view.model(input());
     expose({ getModel: current });
+    // SAFETY: The host tag is a custom element, so Vue calls this ref with an element or null, never a component.
     return () =>
       h(FILE_TREE_TAG_NAME, {
         "data-slot": "pierre-file-tree",

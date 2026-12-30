@@ -1,3 +1,5 @@
+import { isPlainArray, isPlainRecord } from "@vite-hub/internal/object"
+
 const valueIds = new WeakMap<object, number>()
 let nextValueId = 0
 
@@ -7,9 +9,8 @@ function identityKey(value: object): string {
   return `#${id}`
 }
 
-function isPlainData(value: object): boolean {
-  const prototype: unknown = Object.getPrototypeOf(value)
-  return Array.isArray(value) ? prototype === Array.prototype : prototype === Object.prototype || prototype === null
+export function isPlainData(value: unknown): boolean {
+  return isPlainArray(value) || isPlainRecord(value)
 }
 
 function writeKey(value: unknown, parts: string[], parents: Set<object>): boolean {
@@ -22,16 +23,28 @@ function writeKey(value: unknown, parts: string[], parents: Set<object>): boolea
     parts.push(`${typeof value}:${String(value)}`)
     return true
   }
-  const descriptors = isPlainData(value) && !parents.has(value) ? Object.getOwnPropertyDescriptors(value) : undefined
-  if (!descriptors || Object.getOwnPropertySymbols(descriptors).length > 0 || Object.values(descriptors).some(descriptor => !("value" in descriptor))) {
+  if (!isPlainData(value) || parents.has(value) || Object.getOwnPropertySymbols(value).length > 0) {
     parts.push(identityKey(value))
     return true
   }
+  const names = Object.getOwnPropertyNames(value)
+  const values: unknown[] = []
+  for (let index = 0; index < names.length; index++) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, names[index]!)
+    if (!descriptor || !("value" in descriptor)) {
+      parts.push(identityKey(value))
+      return true
+    }
+    values.push(descriptor.value)
+  }
   parents.add(value)
   parts.push(Array.isArray(value) ? "[" : "{")
-  for (const [name, descriptor] of Object.entries(descriptors)) {
-    parts.push(JSON.stringify(name), ":")
-    if (!writeKey(descriptor.value, parts, parents)) return false
+  for (let index = 0; index < names.length; index++) {
+    parts.push(JSON.stringify(names[index]!), ":")
+    if (!writeKey(values[index], parts, parents)) {
+      parents.delete(value)
+      return false
+    }
     parts.push(",")
   }
   parts.push(Array.isArray(value) ? "]" : "}")
@@ -45,6 +58,55 @@ function writeKey(value: unknown, parts: string[], parents: Set<object>): boolea
  * adapter for its Cloudflare bindings, never gives its instance to another request. A symbol gives no key.
  */
 export function optionsKey(value: unknown): string | undefined {
+  if (typeof value === "symbol") return undefined
+  if (typeof value === "string") return JSON.stringify(value)
+  if (value === null || (typeof value !== "object" && typeof value !== "function")) {
+    return `${typeof value}:${String(value)}`
+  }
   const parts: string[] = []
   return writeKey(value, parts, new Set()) ? parts.join("") : undefined
+}
+
+/**
+ * Canonical key for an environment/bindings record (plain object, Cloudflare Worker env wrapper, Proxy, or getter
+ * object). Compares enumerable string properties in sorted key order so fresh per-request wrapper objects with
+ * identical values and binding references share one key, while differing secrets, URLs, or per-request binding
+ * instances stay strictly isolated.
+ */
+export function envRecordKey(record: Record<string, unknown> | undefined): string | undefined {
+  if (record === undefined || record === null) return "null"
+  if (Object.getOwnPropertySymbols(record).length > 0) return undefined
+  const keys = Object.keys(record)
+  if (Object.getOwnPropertyNames(record).length !== keys.length) return undefined
+  if (!isPlainData(record)) {
+    for (let proto = Reflect.getPrototypeOf(record); proto && proto !== Object.prototype; proto = Reflect.getPrototypeOf(proto)) {
+      if (Reflect.ownKeys(proto).some(key => key !== "constructor")) return undefined
+    }
+    if (keys.length === 0) return identityKey(record)
+  }
+  if (keys.length > 1) keys.sort()
+  let result = "{"
+  let parents: Set<object> | undefined
+  for (let index = 0; index < keys.length; index++) {
+    const key = keys[index]!
+    const value: unknown = Reflect.get(record, key)
+    if (typeof value === "symbol") return undefined
+    if (typeof value === "string") {
+      result += `${key.length}:${key}=s:${value.length}:${value},`
+    }
+    else if (value === null || (typeof value !== "object" && typeof value !== "function")) {
+      result += `${key.length}:${key}=${typeof value}:${String(value)},`
+    }
+    else if (!isPlainData(value)) {
+      result += `${key.length}:${key}=i:${identityKey(value)},`
+    }
+    else {
+      parents ??= new Set<object>([record])
+      const parts: string[] = []
+      if (!writeKey(value, parts, parents)) return undefined
+      const serialized = parts.join("")
+      result += `${key.length}:${key}=o:${serialized.length}:${serialized},`
+    }
+  }
+  return `${result}}`
 }

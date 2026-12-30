@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { createRenderer, nextTick, ssrContextKey } from "vue"
-import { createMemoryHistory, createRouter } from "vue-router"
+import { nextTick } from "vue"
 import { afterEach, expect, it, vi } from "vitest"
+
+import { memoryRouter, mountHeadless } from "./support/console-harness.ts"
 
 const mocks = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock("../src/console/runtime/client/request", async importOriginal => ({
@@ -14,13 +15,13 @@ vi.mock("../src/console/runtime/components/console-usage.vue", () => ({ default:
 
 import ConsoleApp from "../src/console/runtime/components/console-app.vue"
 
-const renderer = createRenderer({
-  createComment: () => ({}), createElement: () => ({}), createText: () => ({}),
-  insert() {}, nextSibling: () => null, parentNode: () => null,
-  patchProp() {}, remove() {}, setElementText() {}, setText() {},
-})
-
 interface AgentsState {
+  agentNames: string[]
+  agentInvocationOptions: Record<string, { profiles: never[] }>
+  selectedAgentName: string | undefined
+  selectedInvocationId: string | undefined
+  newChatAgentName: string | undefined
+  startNewChat: () => Promise<void>
   detailsMaximized: boolean
   detailsOpen: boolean
   inspectorActiveSurface: string
@@ -28,43 +29,56 @@ interface AgentsState {
   inspectorOpenPaths: string[]
   inspectorSelectedPath: string | undefined
   inspectorTab: string
-  selectCapability: (id?: string) => void
+  triggeredByValues: string[]
+  updateSessionFilters: (ids: string[]) => void
   selectedCapabilityId: string | undefined
   selectedTriggeredBy: string | undefined
   selectInvocation: (invocation: { agent: string, id: string }) => Promise<void>
   sessionsOpen: boolean
 }
 
-let unmount: (() => void) | undefined
 afterEach(() => {
-  unmount?.()
   mocks.request.mockReset()
 })
 
 async function mountAgents(path: string) {
   mocks.request.mockImplementation(() => new Promise(() => {}))
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routes: [
-      { component: {}, name: "vitehub-console-agents", path: "/agents" },
-      { component: {}, name: "vitehub-console-agent", path: "/agents/:agent" },
-      { component: {}, name: "vitehub-console-invocation", path: "/agents/:agent/invocations/:invocation" },
-      { component: {}, name: "vitehub-console-usage", path: "/usage" },
-    ],
-  })
-  await router.push(path)
+  const router = await memoryRouter([
+    { component: {}, name: "vitehub-console-agents", path: "/agents" },
+    { component: {}, name: "vitehub-console-agent", path: "/agents/:agent" },
+    { component: {}, name: "vitehub-console-invocation", path: "/agents/:agent/invocations/:invocation" },
+    { component: {}, name: "vitehub-console-usage", path: "/usage" },
+  ], path)
   const push = vi.spyOn(router, "push")
-  const app = renderer.createApp({ ...ConsoleApp, render: () => null }, {
+  const { state } = mountHeadless<AgentsState>(ConsoleApp, {
     agentsBase: "/agents-api", apiBase: "/invocations", capabilitiesBase: "/capabilities", definitionsBase: "/definitions",
     kvBase: "/kv", searchBase: "/search", sectionsBase: "/sections", usageBase: "/usage-api",
-  })
-  app.use(router)
-  app.provide(ssrContextKey, {})
-  const instance = app.mount({})
-  unmount = () => app.unmount()
+  }, { plugins: [router] })
   await nextTick()
-  return { push, router, state: (instance.$ as unknown as { setupState: AgentsState }).setupState }
+  return { push, router, state }
 }
+
+it.each(["unnamed", "all"])("clears the previous invocation when the %s scope is empty", async (scope) => {
+  const { router, state } = await mountAgents("/agents/support/invocations/existing")
+  expect(state.selectedInvocationId).toBe("existing")
+  await router.push({ path: "/agents", query: { scope } })
+  await nextTick()
+  expect(state.selectedInvocationId).toBeUndefined()
+})
+
+it("starts a new chat without restoring the unnamed invocation during navigation", async () => {
+  const { router, state } = await mountAgents("/agents?invocation=otlp_old&scope=unnamed")
+  state.agentNames = ["support"]
+  state.agentInvocationOptions = { support: { profiles: [] } }
+  await nextTick()
+  expect(state.selectedInvocationId).toBe("otlp_old")
+  await state.startNewChat()
+  await nextTick()
+  expect(router.currentRoute.value.fullPath).toBe("/agents/support")
+  expect(state.selectedAgentName).toBe("support")
+  expect(state.newChatAgentName).toBe("support")
+  expect(state.selectedInvocationId).toBeUndefined()
+})
 
 it("restores the session filters, the details panel, and its tab from the URL", async () => {
   const { state } = await mountAgents("/agents/support/invocations/i1?capability=web&triggeredBy=Maxi&tab=trace&details=max&sessions=open")
@@ -97,7 +111,8 @@ it("keeps the filters and the details panel when another session opens, and Back
 
 it("writes a changed filter and closes the details panel", async () => {
   const { router, state } = await mountAgents("/agents/support/invocations/i1?capability=web&triggeredBy=Maxi&details=open")
-  state.selectCapability(undefined)
+  state.triggeredByValues = ["Maxi"]
+  state.updateSessionFilters(["triggeredBy:Maxi"])
   await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe("/agents/support?triggeredBy=Maxi"))
   expect(state.detailsOpen).toBe(false)
 })

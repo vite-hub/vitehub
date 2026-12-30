@@ -1,24 +1,18 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { blob } from "../src/runtime/storage.ts"
 import { setBlobRuntimeConfig } from "../src/runtime/state.ts"
+import { tempRoot } from "./support/temp-root.ts"
 import type { BlobStoreOptions, BlobSignOptions } from "../src/types.ts"
 
-let base: string
-
 beforeEach(async () => {
-  base = await mkdtemp(join(tmpdir(), "vitehub-blob-read-mode-"))
+  const base = await tempRoot("vitehub-blob-read-mode-")
   const store = { base, driver: "fs" as const }
   setBlobRuntimeConfig({ store, stores: { default: store, reports: store } })
 })
 
-afterEach(async () => {
+afterEach(() => {
   setBlobRuntimeConfig(undefined)
-  await rm(base, { force: true, recursive: true })
 })
 
 describe("blob.store(name, { mode: \"read\" })", () => {

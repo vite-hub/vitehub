@@ -1,7 +1,7 @@
 import * as v from "valibot"
 import { describe, expect, it, vi } from "vitest"
 
-import { createMemoryFormsStore, defineForm, handleFormRequest } from "../src/index.ts"
+import { checkForm, createMemoryFormsStore, defineForm, handleFormRequest } from "../src/index.ts"
 
 import type { FormServices } from "../src/index.ts"
 
@@ -336,6 +336,19 @@ describe("handleFormRequest", () => {
     expect(await response.json()).toEqual({ id: expect.any(String), status: "queued" })
   })
 
+  it("accepts shallow null-prototype-chain objects in onSubmit answers while checkForm keeps stricter plain-record validation", async () => {
+    const shallow = (): { ok: boolean } => Object.assign(Object.create(Object.create(null)), { ok: true })
+    for (const answer of [shallow(), { nested: shallow() }]) {
+      const form = defineForm({ schema: v.object({ url: v.string() }), store: false, onSubmit: () => answer })
+      const response = await handleFormRequest("scan", form, post({ url: "https://example.com" }), {})
+      expect(response.status).toBe(201)
+      expect(await response.json()).toEqual({ id: expect.any(String), ...answer })
+    }
+    const schema = v.pipe(v.object({ url: v.string() }), v.transform(() => ({ nested: shallow() })))
+    const [invalid] = await checkForm(schema, { url: "https://example.com" })
+    expect(invalid?.status).toBe(400)
+  })
+
   it.each([false, true])("does not store or notify if the hook answer is not JSON (key: %s)", async (withKey) => {
     const onSubmit = vi.fn(() => ({ jobId: 42n }))
     // @ts-expect-error BigInt is not a JSON value. The handler also rejects it at runtime.
@@ -470,6 +483,32 @@ describe("handleFormRequest", () => {
     const request = new Request(`${origin}/x`, { method: "POST", headers: { origin }, body })
     expect((await handleFormRequest("contact", contact, request, all)).status).toBe(201)
     expect((await store.list())[0]?.data).toEqual({ email: "ada@example.com", message: "Hi" })
+  })
+
+  it("omits guard check cloning when neither identify nor authorize is configured", async () => {
+    const { all } = services()
+    const plainRequest = post({ email: "ada@example.com", message: "Hi" })
+    const identifiedRequest = post({ email: "ada@example.com", message: "Hi" })
+    const authorizedRequest = post({ email: "ada@example.com", message: "Hi" })
+    const authForm = defineForm({ ...contact.options, authorize: () => true })
+    const OriginalRequest = globalThis.Request
+    const requestSpy = vi.fn(function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+      return new OriginalRequest(input, init)
+    }) as unknown as typeof Request
+    vi.stubGlobal("Request", requestSpy)
+    try {
+      expect((await handleFormRequest("contact", contact, plainRequest, all)).status).toBe(201)
+      expect(requestSpy).not.toHaveBeenCalled()
+
+      expect((await handleFormRequest("contact", contact, identifiedRequest, { ...all, identify: () => null })).status).toBe(201)
+      expect(requestSpy).toHaveBeenCalledTimes(1)
+
+      expect((await handleFormRequest("contact", authForm, authorizedRequest, all)).status).toBe(201)
+      expect(requestSpy).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 

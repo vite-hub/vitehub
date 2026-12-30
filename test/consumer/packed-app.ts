@@ -7,12 +7,13 @@ import { join, posix, resolve } from "node:path"
 import { promisify } from "node:util"
 
 import { expect } from "vitest"
-import { parse as parseYaml } from "yaml"
+import { parseAllDocuments } from "yaml"
 
 import { featureIds } from "../../packages/internal/src/features.ts"
 import { packedWorkspacePackages } from "../../packages/internal/test-utils/published-types.ts"
 import { listWorkspacePackageInfos } from "../../packages/internal/src/workspace-inventory.ts"
 import { readReleaseArtifactTarballs, resolveReleaseArtifactTarball } from "../utils/release-artifacts"
+import { skipVersionsYoungerThanADay } from "./release-age"
 
 export const execFileAsync = promisify(execFile)
 export const repoRoot = resolve(import.meta.dirname, "../..")
@@ -30,7 +31,7 @@ export const consumerNuxt = process.env.VITEHUB_CONSUMER_NUXT === "4.7"
       overrides: { nitro: "3.0.261102-rc", rolldown: "1.2.4", vite: "npm:@voidzero-dev/vite-plus-core@0.1.24" },
     }
 
-const featurePackages: Record<string, string> = { rateLimit: "rate-limit" }
+const featurePackages: Record<string, string> = { rateLimit: "rate-limit", webPush: "web-push" }
 
 export async function viteHubPrimitiveIds() {
   const manifest = JSON.parse(await readFile(join(repoRoot, "packages/vite-hub/package.json"), "utf8")) as PackageManifest
@@ -91,11 +92,23 @@ export function availablePort() {
   return withReservedPort(async port => port)
 }
 
+async function stopNodeServer(child: ReturnType<typeof spawn>) {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  const timeout = setTimeout(() => child.kill("SIGKILL"), 10_000)
+  try {
+    child.kill("SIGTERM")
+    await once(child, "exit")
+  }
+  finally {
+    clearTimeout(timeout)
+  }
+}
+
 export async function startNodeServer(entry: string, cwd: string, env: NodeJS.ProcessEnv): Promise<{ code?: number | null, output: string, status?: number }> {
   const port = await availablePort()
   const child = spawn(process.execPath, [entry], {
     cwd,
-    env: { ...process.env, ...env, HOST: "127.0.0.1", PORT: String(port) },
+    env: { ...process.env, ...env, ...gracefulShutdownEnv, HOST: "127.0.0.1", PORT: String(port) },
     stdio: ["ignore", "pipe", "pipe"],
   })
   let output = ""
@@ -118,15 +131,17 @@ export async function startNodeServer(entry: string, cwd: string, env: NodeJS.Pr
     throw new Error(`The server neither served nor exited:\n${output}`)
   }
   finally {
-    child.kill("SIGKILL")
+    await stopNodeServer(child)
   }
 }
+
+const gracefulShutdownEnv = { CI: "", TEST: "" }
 
 export async function withNodeServer<T>(entry: string, cwd: string, callback: (origin: string) => Promise<T>) {
   const port = await availablePort()
   const child = spawn(process.execPath, [entry], {
     cwd,
-    env: { ...process.env, HOST: "127.0.0.1", PORT: String(port) },
+    env: { ...process.env, ...gracefulShutdownEnv, HOST: "127.0.0.1", PORT: String(port) },
     stdio: ["ignore", "pipe", "pipe"],
   })
   let stdout = ""
@@ -151,10 +166,7 @@ export async function withNodeServer<T>(entry: string, cwd: string, callback: (o
     throw new Error(`Consumer server did not start.\n${stdout}${stderr}`)
   }
   finally {
-    if (child.exitCode === null) {
-      child.kill("SIGTERM")
-      await once(child, "exit")
-    }
+    await stopNodeServer(child)
   }
 }
 
@@ -383,6 +395,8 @@ export function workspaceConfig(specs: Record<string, string>, additionalOverrid
     "  \"vue-demi\": false",
     "  \"workerd\": false",
     "blockExoticSubdeps: false",
+    ...skipVersionsYoungerThanADay(repoRoot),
+    ...Object.keys(specs).map(name => `  - ${JSON.stringify(name)}`),
     "overrides:",
     "  \"@napi-rs/wasm-runtime\": \"1.2.4\"",
     "  \"@emnapi/core\": \"1.9.2\"",
@@ -394,7 +408,11 @@ export function workspaceConfig(specs: Record<string, string>, additionalOverrid
 
 export async function installApp(appDir: string, peers: "--strict-peer-dependencies" | "--no-strict-peer-dependencies") {
   await run("pnpm", ["install", "--no-hoist", peers], appDir)
-  const lockfile = parseYaml(await readFile(join(appDir, "pnpm-lock.yaml"), "utf8")) as { snapshots?: Record<string, { optional?: boolean }> }
+  await assertPackedLockfile(appDir)
+}
+
+export async function assertPackedLockfile(dir: string) {
+  const lockfile = parseAllDocuments(await readFile(join(dir, "pnpm-lock.yaml"), "utf8")).at(-1)!.toJS() as { snapshots?: Record<string, { optional?: boolean }> }
   const fromRegistry = Object.entries(lockfile.snapshots ?? {})
     .filter(([id, snapshot]) => /^(?:vite-hub|@vite-hub\/[^@]+)@\d/.test(id) && !snapshot.optional)
     .map(([id]) => id)

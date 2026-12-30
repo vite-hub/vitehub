@@ -1,6 +1,10 @@
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
+import { snapImageSize } from "../media/variant.ts"
 import { matchesETag, selectByteRange } from "./serve-request.ts"
+
+import type { ResolvedBlobImages } from "../media/transformers.ts"
+import type { BlobImageVariant } from "../media/types.ts"
 
 const maxBytes = 25 * 1024 * 1024
 
@@ -18,9 +22,30 @@ function edgeCache(): Promise<EdgeCache> | undefined {
   return isCloudflareCaches(storage) ? storage.open("vitehub-blob") : undefined
 }
 
-/** The cache key of one object: an address on the app's own origin that no route serves. */
-export function edgeCacheKey(request: Request, store: string, pathname: string): string {
-  return `${new URL(request.url).origin}/_vitehub/blob-edge-cache/${encodeURIComponent(store)}/${encodeURIComponent(pathname)}`
+/**
+ * Canonical query string for a variant so equivalent requests (different parameter order, snapped sizes, or explicit
+ * default fit/quality) share one edge cache entry without colliding with the unvaried object.
+ */
+export function canonicalVariantKey(variant: BlobImageVariant, images?: Pick<ResolvedBlobImages, "quality" | "sizes">): string {
+  const params = new URLSearchParams()
+  params.set("v", "1")
+  const width = variant.width === undefined ? undefined : images ? snapImageSize(variant.width, images.sizes) : variant.width
+  const height = variant.height === undefined ? undefined : images ? snapImageSize(variant.height, images.sizes) : variant.height
+  const fit = variant.fit ?? (width && height ? "cover" : "inside")
+  if (width !== undefined) params.set("w", String(width))
+  if (height !== undefined) params.set("h", String(height))
+  params.set("fit", fit)
+  if (variant.format) params.set("fmt", variant.format)
+  const quality = variant.format === "png" ? undefined : variant.quality ?? images?.quality
+  if (quality !== undefined) params.set("q", String(quality))
+  if (variant.crop) params.set("crop", variant.crop)
+  return params.toString()
+}
+
+/** The cache key of one object or image variant: an address on the app's own origin that no route serves. */
+export function edgeCacheKey(request: Request, store: string, pathname: string, variantKey?: string): string {
+  const base = `${new URL(request.url).origin}/_vitehub/blob-edge-cache/${encodeURIComponent(store)}/${encodeURIComponent(pathname)}`
+  return variantKey ? `${base}?${variantKey}` : base
 }
 
 /**
@@ -28,7 +53,7 @@ export function edgeCacheKey(request: Request, store: string, pathname: string):
  * checking If-None-Match, so cache hits follow the same rules as storage reads.
  * Cloudflare does not evaluate If-Range, so such a request reads storage.
  */
-export async function matchEdgeCache(request: Request, key: string): Promise<Response | undefined> {
+export async function matchEdgeCache(request: Request, key: string, defaultAcceptRanges = true): Promise<Response | undefined> {
   if (request.method !== "GET" || request.headers.has("if-range")) return undefined
   const cache = edgeCache()
   if (!cache) return undefined
@@ -41,6 +66,8 @@ export async function matchEdgeCache(request: Request, key: string): Promise<Res
       await whole.body?.cancel()
       return new Response(null, { headers: whole.headers, status: 304 })
     }
+    const acceptRanges = defaultAcceptRanges || whole.headers.get("accept-ranges") === "bytes"
+    if (!acceptRanges) return whole
     const range = selectByteRange(request, etag, Number(whole.headers.get("content-length")))
     if (!range) return whole
     await whole.body?.cancel()
@@ -68,7 +95,7 @@ export function keepInEdgeCache(request: Request, key: string, response: Respons
   if (!cache) return response
   const [sent, copy] = response.body.tee()
   const headers = new Headers({ "Cache-Control": `public, max-age=${maxAge}` })
-  for (const name of ["content-length", "content-type", "etag"]) {
+  for (const name of ["accept-ranges", "content-length", "content-type", "etag"]) {
     const value = response.headers.get(name)
     if (value) headers.set(name, value)
   }

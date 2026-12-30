@@ -76,9 +76,9 @@ export default defineConfig({
 State on Vercel needs hosted stores. For Blob, use `driver: 'vercel'` with a connected store (`BLOB_STORE_ID`). For KV, use Upstash with `KV_REST_API_URL` and `KV_REST_API_TOKEN`, or set `kv: { driver: 'redis' }` for a Redis at `REDIS_URL`. `rateLimit: true` turns KV on and counts in that store, see [Rate Limit hosts](/docs/rate-limit/hosts#deploy-to-vercel). Local filesystem stores work only in development.
 ::
 
-Database Definitions own tables and identity. The Database integration selects the hosted connection for Vercel output. Declare Marketplace credentials as Runtime Env so the output reads them at runtime.
+Database Definitions own tables and identity. The Database integration selects the hosted connection for Vercel output, and Marketplace credentials stay in Runtime Env.
 
-A Definition uses Cloudflare D1 from Vercel only when it declares `cloudflare.http`. Set it to `true` for Cloudflare's D1 raw API, and set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` as Vercel Server Env. Cloudflare deployments still prefer the D1 binding.
+A Definition uses Cloudflare D1 from Vercel only when it declares `cloudflare.http`: `true` calls Cloudflare's D1 raw API with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` from Server Env, and `{ url, authToken }` calls an authenticated proxy Worker, which Cloudflare recommends for steady traffic because the D1 REST API shares the global Cloudflare API rate limit:
 
 ```ts [server/databases/default/index.ts] fragment
 import { defineDatabase } from 'vite-hub/database'
@@ -95,68 +95,19 @@ export default defineDatabase({
 })
 ```
 
-For steady app traffic, Cloudflare recommends a proxy Worker, because the D1 REST API is for admin use and shares the global Cloudflare API rate limit. Set `cloudflare.http` to `{ url, authToken }` for an authenticated, raw-compatible HTTP(S) proxy. Without `cloudflare.http`, the Definition keeps hosted libSQL, even with a D1 database id.
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-import { env } from 'vite-hub/env'
-
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    host: 'vercel',
-    database: {
-      connection: {
-        url: env({ source: env.source('TURSO_DATABASE_URL') }),
-        authToken: env({ secret: true, source: env.source('TURSO_AUTH_TOKEN') }),
-      },
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'vercel',
-      database: {
-        connection: {
-          url: env({ source: env.source('TURSO_DATABASE_URL') }),
-          authToken: env({ secret: true, source: env.source('TURSO_AUTH_TOKEN') }),
-        },
-      },
-    }),
-  ],
-})
-```
-:::
-::
+Cloudflare deployments still prefer the D1 binding. Without `cloudflare.http`, the Definition uses hosted libSQL, even with a D1 database id. See [Use Cloudflare D1 over HTTP](/docs/database/hosts#use-cloudflare-d1-over-http) and [Select a hosted database for Vercel](/docs/database/hosts#select-a-hosted-database-for-vercel).
 
 ## Provision boundary
 
-Provision shows a dry-run plan before it applies actions. `VERCEL_TEAM_ID` or `VERCEL_ORG_ID` gives the team scope when the token needs it.
+Pass `VERCEL_TOKEN` and `VERCEL_PROJECT_ID`, plus `VERCEL_TEAM_ID` or `VERCEL_ORG_ID` when the token needs team scope. Add `--dry-run` to preview the plan first. See [Provisioning](/docs/development/provisioning#preview-the-plan).
 
 ```bash [Terminal]
-VERCEL_TOKEN=... VERCEL_PROJECT_ID=... pnpm vitehub provision run --host vercel --dry-run
-VERCEL_TOKEN=... VERCEL_PROJECT_ID=... VERCEL_TEAM_ID=... pnpm vitehub provision run --host vercel
+VERCEL_TOKEN=... VERCEL_PROJECT_ID=... VERCEL_TEAM_ID=... pnpm vitehub provision run --host vercel --dry-run
 ```
 
 ## Generated output
 
-Output goes to `.vercel/output`. Each server function has its own `.vc-config.json`. The root config describes routing and build metadata.
-
-```bash [Terminal]
-pnpm build
-find .vercel/output -maxdepth 4 -type f | sort
-```
+`pnpm build` writes Vercel Build Output to `.vercel/output`, with a `.vc-config.json` per server function and routing metadata in the root config. Inspect it with `pnpm vitehub inspect output`; see [Provider output](/docs/reference/provider-output).
 
 ## Production notes
 
@@ -164,15 +115,4 @@ The output bundles a provider's runtime package only when you select it. If it b
 
 Agent Definitions run through generated output when the Agent integration owns the route. Keep model keys, state credentials, and other Runtime Env in Vercel environment variables.
 
-## Next steps
-
-- Use [Runtime and host support](/docs/hosts/support-matrix) for exact package and proof coverage.
-- Use [Provisioning](/docs/development/provisioning) for provider resource ids.
-- Use [Config options](/docs/reference/config-options) for Provider Selection placement.
-- Use [Provider output](/docs/reference/provider-output) for generated Vercel output.
-
-## Related guides
-
-For provider setup and checks, see [Deploy an Agent](/docs/guides/deploy-agent-cloudflare-vercel),
-[private Blob storage](/docs/blob/vercel-blob),
-[Upstash KV](/docs/kv/upstash-redis), or [Turso](/docs/database/turso).
+See [Runtime and host support](/docs/hosts/support-matrix), [Provisioning](/docs/development/provisioning), [Config options](/docs/reference/config-options), and [Provider output](/docs/reference/provider-output) for reference, or follow [Deploy an Agent](/docs/guides/deploy-agent-cloudflare-vercel), [private Blob storage](/docs/blob/vercel-blob), [Upstash KV](/docs/kv/upstash-redis), or [Turso](/docs/database/turso).

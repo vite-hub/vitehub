@@ -38,41 +38,7 @@ With a Default Database of any driver, the servers of a deployment share the Dae
 - When the holder stops, or loses its Lease, another server takes over in about 30 seconds and reads the saved state.
 - `vitehub daemon restart` on a server that does not hold the Daemon asks the holder. The holder restarts it at its next heartbeat, within 10 seconds.
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    host: 'node',
-    database: true,
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'node',
-      database: true,
-    }),
-  ],
-})
-```
-:::
-::
-
-See [Database configuration](/docs/database/configure) for the Default Database. If the Database fails when the server starts, ViteHub logs a warning and uses memory and files. Then run one server.
-
-::warning
-A new holder can start before an old holder that lost its Lease finishes `onStop()`. Make the work safe to run twice. Read the cursor from `state` at the start of `run()`.
-::
+Enable a Default Database (`database: true` in `vitehub()` or `nuxt.config.ts`; see [Database configuration](/docs/database/configure)). If the Database fails when the server starts, ViteHub logs a warning, falls back to memory and files, and requires running one server. Make `run()` safe to run twice and read the cursor from `state`, because a new holder can start before an old holder finishes `onStop()` (see [Stop a Daemon](/docs/daemon/server-api#stop-a-daemon)).
 
 ### Turn Daemons off on one server
 
@@ -89,13 +55,7 @@ services:
     stop_grace_period: 30s
 ```
 
-With `docker run` or `docker stop`, use `-t 30`:
-
-```bash [Terminal]
-docker stop -t 30 my-app
-```
-
-If you set a longer `shutdownTimeout`, add about 5 seconds for the drain and set the Docker time above it.
+With `docker run` or `docker stop`, pass `-t 30` (`docker stop -t 30 my-app`). If you set a longer `shutdownTimeout`, add about 5 seconds for the drain and set the Docker time above it.
 
 ## Cloudflare
 
@@ -171,24 +131,9 @@ Vercel runs Daemons only on production deployments. A preview build does not che
 
 ### Quota and cost
 
-On the Hobby plan, the Daemons of a team get 5 Active CPU hours and 420 GB-hours of memory each month. A Daemon of 1 GiB that runs all the time uses the 420 GB-hours in about 17 days. To stop a Daemon and keep its entry, set `instances: 0` in `defineDaemon()` and run `vitehub prepare`:
+On the Hobby plan, the Daemons of a team get 5 Active CPU hours and 420 GB-hours of memory each month. A Daemon of 1 GiB that runs all the time uses the 420 GB-hours in about 17 days. To stop a Daemon and keep its entry, set `instances: 0` in `defineDaemon()` and run `vitehub prepare`, which writes `"instances": { "iad1": 0 }` to `vercel.json`.
 
-```ts [server/daemons/feeds/poller.ts] fragment
-export default defineDaemon({
-  instances: 0,
-  async run({ signal }) {
-    // ...
-  },
-})
-```
-
-The entry in `vercel.json` then has `"instances": { "iad1": 0 }`. Scaling from the Vercel CLI or dashboard does not change this file. It sets an override that takes precedence in the regions it changes and stays in effect across deployments. An override of `1` can keep a container allocated even after you deploy `instances: 0`, but ViteHub does not call `run()` in that container.
-
-To make the deployed count take effect again, clear the scaling overrides for the Daemon:
-
-```bash [Terminal]
-vercel daemons scale feeds-poller --reset
-```
+Scaling from the Vercel CLI or dashboard does not change `vercel.json`. It sets an override that takes precedence in the regions it changes and stays in effect across deployments. An override of `1` can keep a container allocated even after you deploy `instances: 0`, though ViteHub does not call `run()` in that container. Run `vercel daemons scale feeds-poller --reset` to clear overrides and restore the deployed count.
 
 ### Queue, Blob, and the token file
 
@@ -198,21 +143,6 @@ A Daemon has no request, so it has no OIDC token header. Vercel writes the token
 
 Vercel builds the image with `Dockerfile.vitehub`. The build stage runs the install and the `build` script of your package manager with `VITEHUB_HOST=vercel`. If the build of a Nitro app fails in the image because `rolldown` is missing, add `rolldown` to `devDependencies`.
 
-## Development
-
-`vite dev` runs Daemons on every host, also on hosts that fail the build. In `vite dev`, a change in a Daemon file stops the old Daemon, runs its `onStop()` callbacks, and starts the new one.
-
-Run `vitehub daemon list` in a second terminal to see them. The commands call the dev server. See [Server API](/docs/daemon/server-api#inspect-from-the-cli).
-
 ## Check a deployment
 
-```bash [Terminal]
-pnpm vitehub daemon list --url https://my-app.example.com
-pnpm vitehub daemon get stream-reader --url https://my-app.example.com --json
-```
-
-With `--url`, the app needs the Console on. See [Run any operation](/docs/cli/inspect#run-any-operation). Look for `status` `running`, a recent `heartbeatAt`, and `restarts` that does not grow. A `status` of `stopped` with an old heartbeat means no server holds the Daemon. A `restarting` status with a `lastError` means `run()` fails and ViteHub waits before it tries again.
-
-## Example
-
-[vitehub.fyi](https://github.com/vite-hub/vitehub-fyi) runs one firehose Daemon on Cloudflare, Vercel, and Docker from the same code.
+In `vite dev`, Daemons run on every host and restart (calling `onStop()`) on file edits. Inspect local or deployed apps with `vitehub daemon list` and `vitehub daemon get <name>` (pass `--url <app-url>` when the Console is on; see [Inspect from the CLI](/docs/daemon/server-api#inspect-from-the-cli)). Look for `status` `running`, a recent `heartbeatAt`, and stable `restarts`: `stopped` with an old heartbeat means no server holds the Daemon, and `restarting` with `lastError` means `run()` is failing with backoff.

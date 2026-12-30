@@ -1,42 +1,25 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { createConsoleKeyPair } from "@vite-hub/internal/console-signature"
 import { withViteStageServer } from "@vite-hub/internal/vite-stage"
 import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 import { createEnvCliContributor } from "../src/cli.ts"
 import { isBlockingServerEnvEntry } from "../src/server.ts"
 import { hubEnv } from "../src/vite.ts"
+import { tempDir, writeFiles } from "./support/env.ts"
+import { createCliContext as captureContext, writeFakeNuxtKit } from "./support/vite.ts"
 
-import type { ViteHubCliContext, ViteHubCliFeature } from "@vite-hub/internal/cli"
+import type { ViteHubCliFeature } from "@vite-hub/internal/cli"
 import type { EnvCliInspectInput } from "../src/cli.ts"
 import type { ServerEnvInspection } from "../src/types.ts"
 
 const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..")
 const secretValue = "stage-secret-value-7f3a"
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
-
-function captureContext(rootDir: string, env: NodeJS.ProcessEnv = {}) {
-  const output = { stderr: "", stdout: "" }
-  const context: ViteHubCliContext = {
-    cwd: rootDir,
-    env,
-    rootDir,
-    spawn: async () => ({ exitCode: 0 }),
-    stderr: { write: (chunk) => { output.stderr += String(chunk) } },
-    stdout: { write: (chunk) => { output.stdout += String(chunk) } },
-  }
-  return { context, output }
-}
 
 function feature(name: "check" | "example" | "list", inspect?: (input: EnvCliInspectInput) => Promise<ServerEnvInspection>): ViteHubCliFeature {
   const contributor = createEnvCliContributor({ describe: inspect, inspect, resolveProjectRoot: root => root })
@@ -119,8 +102,7 @@ describe("env CLI", () => {
   })
 
   it("writes .env.example from the declarations without values", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-env-example-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-env-example-")
     const inspection: ServerEnvInspection = {
       entries: [
         { description: "Guards the management API.", hasDefault: false, names: ["ACCESS_TOKEN"], path: "env.server.accessToken", required: true, secret: true, source: "env", status: "available" },
@@ -192,36 +174,36 @@ describe("env CLI", () => {
 })
 
 async function createStageFixture(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-env-cli-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-env-cli-")
   await mkdir(join(root, "node_modules", "@vite-hub"), { recursive: true })
   await symlink(packageRoot, join(root, "node_modules", "@vite-hub", "env"), "dir")
-  await writeFile(join(root, "package.json"), JSON.stringify({ name: "env-cli-fixture", private: true, type: "module" }), "utf8")
-  await mkdir(join(root, "server"), { recursive: true })
-  await writeFile(join(root, "server", "region-provider.mjs"), [
-    "import { defineEnvProvider } from \"@vite-hub/env\"",
-    "export default defineEnvProvider({",
-    "  read: ({ env }) => ({ regionToken: env.region === \"process-region\" ? \"process-won\" : undefined }),",
-    "})",
-    "",
-  ].join("\n"), "utf8")
-  await writeFile(join(root, "vite.config.mjs"), [
-    "import { env, hubEnv } from \"@vite-hub/env/vite\"",
-    "export default {",
-    "  plugins: [hubEnv({",
-    "    diagnostics: \"off\",",
-    "    providers: { region: \"./server/region-provider.mjs\" },",
-    "    server: {",
-    "      apiToken: env({ secret: true, source: env.source(\"ENV_CLI_API_TOKEN\") }),",
-    "      label: env({ optional: true, source: env.source(\"ENV_CLI_LABEL\") }),",
-    "      region: env({ source: env.source(\"ENV_CLI_REGION\") }),",
-    "      regionToken: env({ secret: true, source: env.provider(\"region\", \"regionToken\") }),",
-    "    },",
-    "  })],",
-    "}",
-    "",
-  ].join("\n"), "utf8")
-  await writeFile(join(root, ".env.staging"), `ENV_CLI_API_TOKEN=${secretValue}\nENV_CLI_REGION=stage-region\n`, "utf8")
+  await writeFiles(root, {
+    ".env.staging": `ENV_CLI_API_TOKEN=${secretValue}\nENV_CLI_REGION=stage-region\n`,
+    "package.json": JSON.stringify({ name: "env-cli-fixture", private: true, type: "module" }),
+    "server/region-provider.mjs": [
+      "import { defineEnvProvider } from \"@vite-hub/env\"",
+      "export default defineEnvProvider({",
+      "  read: ({ env }) => ({ regionToken: env.region === \"process-region\" ? \"process-won\" : undefined }),",
+      "})",
+      "",
+    ].join("\n"),
+    "vite.config.mjs": [
+      "import { env, hubEnv } from \"@vite-hub/env/vite\"",
+      "export default {",
+      "  plugins: [hubEnv({",
+      "    diagnostics: \"off\",",
+      "    providers: { region: \"./server/region-provider.mjs\" },",
+      "    server: {",
+      "      apiToken: env({ secret: true, source: env.source(\"ENV_CLI_API_TOKEN\") }),",
+      "      label: env({ optional: true, source: env.source(\"ENV_CLI_LABEL\") }),",
+      "      region: env({ source: env.source(\"ENV_CLI_REGION\") }),",
+      "      regionToken: env({ secret: true, source: env.provider(\"region\", \"regionToken\") }),",
+      "    },",
+      "  })],",
+      "}",
+      "",
+    ].join("\n"),
+  })
   return root
 }
 
@@ -314,11 +296,7 @@ it("uses the resolved deployment host and merges shared ViteHub variables", asyn
 describe("Env CLI stage regeneration for Nuxt", () => {
   it("loads Nuxt from the application root with custom Vite and Env output roots", async () => {
     const root = await createStageFixture()
-    await writeFile(join(root, "nuxt.config.mjs"), "export default {}\n")
-    const kitRoot = join(root, "node_modules", "nuxt")
-    await mkdir(kitRoot, { recursive: true })
-    await writeFile(join(kitRoot, "package.json"), JSON.stringify({ type: "module", exports: { "./kit": "./kit.mjs" } }))
-    await writeFile(join(kitRoot, "kit.mjs"), [
+    await writeFakeNuxtKit(root, [
       'import { hubEnv, env } from "@vite-hub/env/vite"',
       'export async function loadNuxt(options) {',
       `  if (options.cwd !== ${JSON.stringify(root)}) throw new Error("Incorrect application root")`,
@@ -336,37 +314,27 @@ describe("Env CLI stage regeneration for Nuxt", () => {
 
   it("keeps process precedence when the input environment is process.env itself", async () => {
     const root = await createStageFixture()
-    await writeFile(join(root, "nuxt.config.mjs"), "export default {}\n")
-    const kitRoot = join(root, "node_modules", "nuxt")
-    await mkdir(kitRoot, { recursive: true })
-    await writeFile(join(kitRoot, "package.json"), JSON.stringify({ type: "module", exports: { "./kit": "./kit.mjs" } }))
-    await writeFile(join(kitRoot, "kit.mjs"), [
+    await writeFakeNuxtKit(root, [
       'import { hubEnv, env } from "@vite-hub/env/vite"',
       'export async function loadNuxt() {',
       '  return { close: async () => {}, options: { vite: { plugins: [hubEnv({ diagnostics: "off", server: { [process.env.ENV_CLI_REGION]: env({ source: env.source("ENV_CLI_API_TOKEN") }) } })] } } }',
       '}',
     ].join("\n"))
     const previous = process.env.ENV_CLI_REGION
-    process.env.ENV_CLI_REGION = "process-region"
-    try {
-      const { context, output } = captureContext(root, process.env)
-      expect(await realFeature("list").run(["--stage", "staging", "--json"], context)).toBe(0)
-      expect(JSON.parse(output.stdout)).toMatchObject({ entries: [{ path: "env.server.process-region" }] })
-      expect(process.env.ENV_CLI_REGION).toBe("process-region")
-    }
-    finally {
+    onTestFinished(() => {
       if (previous === undefined) delete process.env.ENV_CLI_REGION
       else process.env.ENV_CLI_REGION = previous
-    }
+    })
+    process.env.ENV_CLI_REGION = "process-region"
+    const { context, output } = captureContext(root, process.env)
+    expect(await realFeature("list").run(["--stage", "staging", "--json"], context)).toBe(0)
+    expect(JSON.parse(output.stdout)).toMatchObject({ entries: [{ path: "env.server.process-region" }] })
+    expect(process.env.ENV_CLI_REGION).toBe("process-region")
   }, 60_000)
 
   it("reloads Nuxt stage declarations instead of retaining discovery output", async () => {
     const root = await createStageFixture()
-    await writeFile(join(root, "nuxt.config.mjs"), "export default {}\n")
-    const kitRoot = join(root, "node_modules", "nuxt")
-    await mkdir(kitRoot, { recursive: true })
-    await writeFile(join(kitRoot, "package.json"), JSON.stringify({ type: "module", exports: { "./kit": "./kit.mjs" } }))
-    await writeFile(join(kitRoot, "kit.mjs"), [
+    await writeFakeNuxtKit(root, [
       'import { hubEnv, env } from "@vite-hub/env/vite"',
       'export async function loadNuxt(options) {',
       '  if (!options.overrides.vitehubCliDiscovery || options.overrides.vite.mode !== options.envName) throw new Error("Incorrect Nuxt stage")',
@@ -384,19 +352,16 @@ describe("Env CLI stage regeneration for Nuxt", () => {
     const root = await createStageFixture()
     const events = join(root, "runtime.log")
     await symlink(join(packageRoot, "node_modules", "vite"), join(root, "node_modules", "vite"), "dir")
-    await mkdir(join(root, "server", "utils"), { recursive: true })
-    await writeFile(join(root, "server", "utils", "token.mjs"), 'export const token = "untransformed"\n')
-    await writeFile(join(root, "server", "token-provider.mjs"), [
-      'import { defineEnvProvider } from "@vite-hub/env"',
-      'import { token } from "#server/utils/token.mjs"',
-      'import { stage } from "virtual:env-stage"',
-      `export default defineEnvProvider({ read: () => ({ token: stage === "production" && token === ${JSON.stringify(secretValue)} ? token : undefined }) })`,
-    ].join("\n"))
-    await writeFile(join(root, "nuxt.config.mjs"), "export default {}\n")
-    const kitRoot = join(root, "node_modules", "nuxt")
-    await mkdir(kitRoot, { recursive: true })
-    await writeFile(join(kitRoot, "package.json"), JSON.stringify({ type: "module", exports: { "./kit": "./kit.mjs" } }))
-    await writeFile(join(kitRoot, "kit.mjs"), [
+    await writeFiles(root, {
+      "server/token-provider.mjs": [
+        'import { defineEnvProvider } from "@vite-hub/env"',
+        'import { token } from "#server/utils/token.mjs"',
+        'import { stage } from "virtual:env-stage"',
+        `export default defineEnvProvider({ read: () => ({ token: stage === "production" && token === ${JSON.stringify(secretValue)} ? token : undefined }) })`,
+      ].join("\n"),
+      "server/utils/token.mjs": 'export const token = "untransformed"\n',
+    })
+    await writeFakeNuxtKit(root, [
       'import { appendFileSync } from "node:fs"',
       'import { DevEnvironment } from "vite"',
       'import { hubEnv, env } from "@vite-hub/env/vite"',
@@ -530,11 +495,7 @@ describe("env CLI with Vite stage files", () => {
       ].join("\n"))
       await writeFile(join(root, "vite.config.mjs"), 'export { default } from "./stage.config.mjs"\n')
       if (host === "nuxt") {
-        await writeFile(join(root, "nuxt.config.mjs"), "export default {}\n")
-        const kitRoot = join(root, "node_modules", "nuxt")
-        await mkdir(kitRoot, { recursive: true })
-        await writeFile(join(kitRoot, "package.json"), JSON.stringify({ type: "module", exports: { "./kit": "./kit.mjs" } }))
-        await writeFile(join(kitRoot, "kit.mjs"), [
+        await writeFakeNuxtKit(root, [
           'import config from "../../stage.config.mjs"',
           'export async function loadNuxt() { return { close: async () => {}, options: { vite: config } } }',
         ].join("\n"))
@@ -622,8 +583,7 @@ describe("env CLI with Vite stage files", () => {
 
 describe("vitehub env list --url", () => {
   it("asks the app through env.inspect and prints its report without values", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-env-list-url-"))
-    roots.push(rootDir)
+    const rootDir = await tempDir("vitehub-env-list-url-")
     const calls: string[] = []
     const { context, output } = captureContext(rootDir)
     context.fetch = async (url, init) => {
@@ -638,8 +598,7 @@ describe("vitehub env list --url", () => {
   })
 
   it("asks the app through the Console after vitehub login", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-env-list-url-"))
-    roots.push(rootDir)
+    const rootDir = await tempDir("vitehub-env-list-url-")
     const calls: string[] = []
     const { context } = captureContext(rootDir)
     context.consoleRoute = async () => ({ authorization: "Bearer vhk_secret", target: "https://console.example.com/p/a1" })

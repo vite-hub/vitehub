@@ -1,20 +1,26 @@
-import { isRecord } from "@vite-hub/internal/object";
-import { checkWebContainerSupport, type WebContainerStage } from "@vite-hub/web-container";
+import { checkWebContainerSupport } from "@vite-hub/web-container";
 import type { Connect, ConnectProviderName } from "@vite-hub/web-container/connect";
 import { type UseWebContainerReturn, useWebContainer } from "@vite-hub/web-container/vue";
 import { type Component, computed, getCurrentInstance, h, onMounted, onScopeDispose, ref, shallowRef, type ShallowRef, watch } from "vue";
 import { useCopy } from "../../components/copy-button.ts";
+import {
+  connectedProviders,
+  createBootQueue,
+  keepsExample,
+  snapshotMatch,
+  webContainerRunState,
+  webContainerTabs,
+  type WorkspaceSnapshot,
+} from "../../internal/workspace-web-container-core.ts";
 import { ConnectPanel, type ConnectProviderState } from "../connect-panel.ts";
 import { useConnectStore } from "../connect-store.ts";
 import { WorkspaceBootStatus } from "../workspace-boot-status.ts";
 import { changedFiles, type WorkspaceExample } from "../workspace-examples.ts";
 import { previewScript, WorkspacePreview } from "../workspace-preview.ts";
-import type { WorkspaceTabItem } from "../workspace-shell.ts";
 import { WorkspaceTerminal } from "../workspace-terminal.ts";
-import type { WorkspaceMenuItem, WorkspaceRun, WorkspaceRunner, WorkspaceRunState } from "../workspace.ts";
+import type { WorkspaceMenuItem, WorkspaceRun, WorkspaceRunner } from "../workspace.ts";
 
-/** Loads a `node_modules` snapshot, such as `() => fetchSnapshot(parts)`. */
-export type WorkspaceSnapshot = () => Promise<Uint8Array | ArrayBuffer>;
+export type { WorkspaceSnapshot };
 
 export interface WebContainerRunnerOptions {
   /** The port of the dev server, such as `3000` for `vite --port 3000`. Other servers do not become the preview. */
@@ -40,52 +46,16 @@ export interface WebContainerRunner extends WorkspaceRunner {
   readonly workspace: Readonly<ShallowRef<UseWebContainerReturn | undefined>>;
 }
 
-const stageLabels: Partial<Record<WebContainerStage, string>> = {
-  checking: "Checking the browser",
-  booting: "Starting WebContainer",
-  mounting: "Loading files",
-  installing: "Installing dependencies",
-  starting: "Starting the dev server",
-};
-
-function runState(workspace: UseWebContainerReturn): WorkspaceRunState {
-  const failure = workspace.failure.value;
-  if (failure) return { tone: "error", label: failure.kind === "install" ? "Install failed" : failure.kind === "server" ? "The dev server stopped" : "Did not start" };
-  if (workspace.status.value === "ready" && workspace.previewUrl.value) return { tone: "ready", label: "Running" };
-  return { tone: "busy", label: stageLabels[workspace.status.value as WebContainerStage] ?? "Starting" };
-}
-
-const npmFiles = ["package-lock.json", "npm-shrinkwrap.json", ".npmrc"];
-
-function installInputs(text: string | undefined) {
-  if (!text) return;
-  try {
-    const manifest: unknown = JSON.parse(text);
-    if (!isRecord(manifest)) return;
-    delete manifest.name;
-    delete manifest.description;
-    delete manifest.version;
-    if (isRecord(manifest.scripts)) delete manifest.scripts.dev;
-    return manifest;
-  } catch {
-    return;
-  }
-}
-
 /**
  * Runs the files of a `Workspace` as an app in a WebContainer, with a dev server, a Preview tab, a Terminal tab, and a
  * Connect tab for `connect`. Only desktops start it on their own.
  */
 export function webContainer(options: WebContainerRunnerOptions = {}): WebContainerRunner {
   const current = shallowRef<UseWebContainerReturn>();
-  let queue: Promise<void> = Promise.resolve();
+  const queue = createBootQueue();
 
   function start({ example: booted, files, showTab }: Parameters<WorkspaceRunner["start"]>[0]): WorkspaceRun {
-    const bootManifest = booted.files?.["package.json"];
-    const sameConfig = npmFiles.every(path => files[path] === booted.files?.[path]);
-    const sameManifest = sameConfig && files["package.json"] === bootManifest;
-    const manifest = sameManifest ? undefined : installInputs(files["package.json"]);
-    const matches = sameManifest || (sameConfig && manifest && JSON.stringify(manifest) === JSON.stringify(installInputs(bootManifest)));
+    const { matches, sameManifest } = snapshotMatch(files, booted);
     const snapshot = matches ? options.snapshot?.(booted) : undefined;
     const preview = options.initialPreview?.(booted);
     const local = ref(!!preview && changedFiles(booted.files ?? {}, files).length === 0);
@@ -106,22 +76,7 @@ export function webContainer(options: WebContainerRunnerOptions = {}): WebContai
     });
     current.value = workspace;
 
-    let disposed = false;
-    let release!: () => void;
-    const turn = queue;
-    queue = new Promise<void>((resolve) => { release = resolve; });
-    const boots = new Set<Promise<void>>();
-    function inTurn(action: () => Promise<void>): Promise<void> {
-      return turn.then(() => {
-        if (disposed) return;
-        if (workspace.container.value) return action();
-        const boot = workspace.boot();
-        boots.add(boot);
-        const done = () => { boots.delete(boot); };
-        boot.then(done, done);
-        return boot;
-      });
-    }
+    const { inTurn, leave } = queue.take({ boot: () => workspace.boot(), booted: () => !!workspace.container.value });
     let booting: Promise<void> | undefined;
     const ownTurn = () => {
       booting ??= inTurn(() => workspace.boot());
@@ -134,10 +89,9 @@ export function webContainer(options: WebContainerRunnerOptions = {}): WebContai
     if (getCurrentInstance()) onMounted(ownTurn);
     else void ownTurn();
     onScopeDispose(() => {
-      disposed = true;
       workspace.teardown();
       if (current.value === workspace) current.value = undefined;
-      void Promise.allSettled([turn, ...boots]).then(release);
+      leave();
     });
 
     watch(() => store.credentials.value, () => {
@@ -145,9 +99,7 @@ export function webContainer(options: WebContainerRunnerOptions = {}): WebContai
     });
     const states = computed(() => {
       const result: Partial<Record<ConnectProviderName, ConnectProviderState>> = {};
-      for (const provider of options.connect?.providers ?? []) {
-        if (store.credentials.value[provider.name]) result[provider.name] = { status: "connected" };
-      }
+      for (const name of connectedProviders(options.connect?.providers ?? [], store.credentials.value)) result[name] = { status: "connected" };
       return result;
     });
 
@@ -159,14 +111,7 @@ export function webContainer(options: WebContainerRunnerOptions = {}): WebContai
       if (changed) local.value = false;
     }, { once: true });
 
-    const tabs = computed<WorkspaceTabItem[]>(() => {
-      const connected = Object.keys(states.value).length;
-      return [
-        { label: "Preview", value: "preview" },
-        { label: "Terminal", value: "terminal" },
-        ...options.connect?.providers.length ? [{ badge: connected || undefined, label: "Connect", value: "connect" }] : [],
-      ];
-    });
+    const tabs = computed(() => webContainerTabs(options.connect?.providers.length ?? 0, Object.keys(states.value).length));
     const actions = computed<WorkspaceMenuItem[]>(() => [
       { disabled: !workspace.container.value, icon: "i-lucide-refresh-cw", label: "Restart dev server", onSelect: () => void restart() },
     ]);
@@ -174,11 +119,15 @@ export function webContainer(options: WebContainerRunnerOptions = {}): WebContai
     return {
       files: workspace.files,
       setFiles: (next, setOptions) => workspace.setFiles(next, setOptions),
-      keeps: next => !preview && !options.initialPreview?.(next) && sameManifest
-        && next.assets === booted.assets
-        && options.snapshot?.(next) === snapshot
-        && workspace.files.value["package.json"] === opened.files?.["package.json"]
-        && (snapshot !== undefined || next.files?.["package.json"] === bootManifest),
+      keeps: next => !preview && !options.initialPreview?.(next) && keepsExample({
+        booted,
+        manifest: workspace.files.value["package.json"],
+        next,
+        nextSnapshot: () => options.snapshot?.(next),
+        opened,
+        sameManifest,
+        snapshot,
+      }),
       async open(next, nextFiles) {
         opened = next;
         previewPath.value = next.preview ?? "/";
@@ -224,7 +173,7 @@ export function webContainer(options: WebContainerRunnerOptions = {}): WebContai
         }
         return undefined;
       },
-      state: computed(() => runState(workspace)),
+      state: computed(() => webContainerRunState({ failure: workspace.failure.value, previewUrl: workspace.previewUrl.value, status: workspace.status.value })),
       actions,
     };
   }

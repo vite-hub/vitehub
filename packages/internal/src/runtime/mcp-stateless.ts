@@ -3,6 +3,7 @@ import { internalErrorDiagnostics } from "../error-diagnostics.ts"
 import { isRecord } from "../object.ts"
 import { deriveViteHubSecret, readViteHubSecret } from "../secret.ts"
 import { getCloudflareEnv } from "./cloudflare-env-lookup.ts"
+import type { MCPInputRequest, MCPElicitation } from "h3-mcp-tools"
 import type { McpFormElicitation, McpServerInfo } from "./mcp-server.ts"
 
 /**
@@ -18,7 +19,7 @@ const metaKeys = {
   version: "io.modelcontextprotocol/protocolVersion",
 } as const
 
-const cacheableMethods = new Set(["server/discover", "tools/list", "prompts/list", "resources/list", "resources/templates/list", "resources/read"])
+const cacheableMethods = new Set(["server/discover", "tools/list", "prompts/list", "resources/list", "resources/templates/list", "resources/read", "skills/list", "skills/get", "resources/directory/read"])
 const nameParams = new Map([["prompts/get", "name"], ["resources/read", "uri"], ["tools/call", "name"]])
 const errorStatuses: Readonly<Record<number, number>> = { [-32601]: 404, [-32020]: 400, [-32021]: 400, [-32022]: 400 }
 const answerTimeMs = 10 * 60_000
@@ -71,9 +72,17 @@ export function statelessCapabilities(params: Record<string, unknown>): unknown 
   return isRecord(params._meta) ? params._meta[metaKeys.capabilities] : undefined
 }
 
-/** The `resultType` and the cache hints that a result of the stateless protocol needs. Clients do not cache it. */
-export function statelessResultFields(method: string): Record<string, unknown> {
-  return { resultType: "complete", ...(cacheableMethods.has(method) ? { ttlMs: 0, cacheScope: "private" } : {}) }
+/** How long and for whom a client may keep the list results of the stateless protocol. */
+export interface McpCacheHint {
+  ttlMs: number
+  cacheScope: "public" | "private"
+}
+
+const noCache: McpCacheHint = { cacheScope: "private", ttlMs: 0 }
+
+/** The `resultType` and the cache hints that a result of the stateless protocol needs. Without `cache`, clients do not cache it. */
+export function statelessResultFields(method: string, cache: McpCacheHint = noCache): Record<string, unknown> {
+  return { resultType: "complete", ...(cacheableMethods.has(method) ? { ttlMs: cache.ttlMs, cacheScope: cache.cacheScope } : {}) }
 }
 
 /** The JSON-RPC code and the HTTP status of an error on the stateless protocol. An unknown resource is `-32602`. */
@@ -81,7 +90,7 @@ export function statelessError(code: number, status: number): { code: number, st
   return { code: code === -32002 ? -32602 : code, status: errorStatuses[code] ?? status }
 }
 
-/** The `_meta` of `server/discover`, which names the server. */
+/** The `_meta` of every result on `2026-07-28`, which names the server. */
 export function statelessServerMeta(serverInfo: McpServerInfo): Record<string, unknown> {
   return { [metaKeys.serverInfo]: serverInfo }
 }
@@ -136,7 +145,7 @@ export interface McpQuestionRun {
   /** The run asked a question that has no answer yet. */
   pending(): boolean
   /** The `input_required` result with the questions that have no answer. */
-  result(): Promise<object>
+  result(): Promise<MCPInputRequest>
 }
 
 const questionKey = (index: number) => `question-${index + 1}`
@@ -158,7 +167,7 @@ export async function startQuestionRun(request: Request, binding: string, params
       return entry.response || !isRecord(response) || !answerActions.has(response.action) ? entry : { ...entry, response }
     })
   }
-  const requests: Record<string, object> = {}
+  const requests: Record<string, MCPElicitation> = {}
   let asked = 0
   return {
     anyInstance: root !== undefined,
@@ -168,10 +177,11 @@ export async function startQuestionRun(request: Request, binding: string, params
       const known = questions[index]
       if (known?.question === question && known.response) return known.response
       questions[index] = { question }
-      requests[questionKey(index)] = { method: "elicitation/create", params: form }
+      // SAFETY: The catalog validates the form schema before sending the question.
+      requests[questionKey(index)] = { method: "elicitation/create", params: form as MCPElicitation["params"] }
       throw internalErrorDiagnostics.INTERNAL_MCP_INPUT_REQUIRED()
     },
     pending: () => Object.keys(requests).length > 0,
-    result: async () => ({ resultType: "input_required", inputRequests: requests, requestState: await sealQuestions(root, binding, questions.slice(0, asked)) }),
+    result: async () => ({ inputRequests: requests, requestState: await sealQuestions(root, binding, questions.slice(0, asked)) }),
   }
 }

@@ -46,26 +46,7 @@ Clients share one definition load per runtime registry. A failed load retries on
 
 `useChannel(name)` first looks for `server/channels/<name>.ts`. When no file has the name, it uses the Channel that an Agent defines inline under that name, such as `defineAgent({ channels: { slack: slack() } })`. Two Agents cannot define the same inline name. If neither exists, `send()` returns `CHANNEL_DEFINITION_FAILED`. The Agent plugin writes the inline names to `.vitehub/types/agents.d.ts`, so `useChannel('slack')` type checks with the Chat SDK send options.
 
-```ts [server/api/build-finished.post.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { useChannel } from 'vite-hub/channels/server'
-
-export default defineEventHandler(async () => {
-  const [error, receipt] = await useChannel('alerts').send('Build finished.', { chatId: '@build_room' })
-  if (error) throw error
-  return receipt
-})
-```
-
-The handler returns a result like this:
-
-```json
-{
-  "channel": "alerts",
-  "deliveryId": "e4875238-2922-4787-9f7f-b13e2e7839be",
-  "id": "1730000000000"
-}
-```
+See [Send one message](/docs/channels/get-started#send-one-message) for an example route and receipt response.
 
 When Channels calls the adapter, it tries to write `outbound.started` and either `outbound.completed` or `outbound.failed` JSON events under the `vitehub.channel.send` scope. Input checks and definition loading return before logging starts. Logging is best effort, and a logging failure does not change the result. In development (`NODE_ENV=development`, as in `vite dev` and `nuxt dev`), Channels prints one readable line for each finished attempt instead, such as `[channels] release: sent with slack, message 123 (delivery …)`.
 
@@ -367,7 +348,7 @@ export default defineDaemon({
 Each event is a Jetstream commit: `{ did, time_us, kind: 'commit', commit: { operation, collection, rkey, cid, record } }`. Pass one to `receive()` to run the `mention` handler for posts that mention the account.
 
 - A batch has at most `batchSize` events (default `100`) and waits at most `batchWait` (default `"1s"`) for more.
-- The Channel keeps the cursor of a batch only after `onEvents` resolves, in the same store as the `pull()` cursor. With the built-in Database integration, a restart or a deploy continues at that cursor.
+- The Channel advances its in-memory cursor after `onEvents` resolves. It saves progress in the same store as `pull()` every 30 seconds and on abort, disconnect, or handler failure. With the built-in Database integration, a restart resumes from the last saved cursor. Make handlers safe to replay because a crash can repeat completed batches since that checkpoint.
 - When the connection drops, `firehose()` reconnects from the kept cursor, with a backoff from 1 second up to 30 seconds. Events that a batch took do not come again. The cursor names the events of its Jetstream time that a batch took, so a commit that two batches split is not lost.
 - When `onEvents` throws, `firehose()` returns `CHANNEL_FIREHOSE_HANDLER_FAILED` and keeps the cursor of the last batch that passed. Throw the error, and the Daemon restarts with backoff and reads the batch again.
 - The first run keeps its start time as the cursor before it reads, so a first batch that fails comes again. After a long stop, it reads at most `maxReplay` back.
@@ -633,17 +614,7 @@ The adapter's `update()`, `delete()`, or `react()` threw. `error.cause` keeps th
 
 ### CHANNEL_OPERATION_UNSUPPORTED
 
-The adapter cannot do the operation, such as `send()` through `stripe()` or `pull()` through `slack()`. `error.data` has `driver`, `operation`, and `reason`. Use `loadCapabilities()` to read the flags without performing an operation:
-
-```ts fragment
-const channel = useChannel('teams')
-const [error, flags] = await channel.loadCapabilities()
-if (error) throw error
-if (flags.send) {
-  const [sendError] = await channel.send('Ready', { recipient: teamsChannelThreadId })
-  if (sendError) throw sendError
-}
-```
+The adapter cannot do the operation, such as `send()` through `stripe()` or `pull()` through `slack()`. `error.data` has `driver`, `operation`, and `reason`. Use `loadCapabilities()` to read the flags without performing an operation; see [Check a flag before you call](/docs/channels/hosts#check-a-flag-before-you-call).
 
 `channel.capabilities` reports flags on the first read if the default export is an object literal or a direct `defineChannel()` call with an object literal, and its adapter is a direct call to `webhook()`, `stripe()`, or `bluesky()`. If the build cannot tell which adapter the Channel uses, each flag is `false` with a reason until the Channel loads. `channel.capabilitiesLoaded` is `false` while the flags are that placeholder. `loadCapabilities()` loads the Channel and returns the adapter's flags.
 

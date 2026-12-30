@@ -11,13 +11,7 @@ icon: i-lucide-git-pull-request
 
 ## Add the Capability
 
-Install Forge in your Agent app:
-
-```sh
-pnpm add @vite-hub/forge
-```
-
-Import `forge` from `vite-hub/agent/capabilities`. Start in read mode (`mode: 'read'`, the default) and switch to `mode: 'write'` only when the Agent must modify threads, labels, reviews, or checks:
+Install `@vite-hub/forge` (`pnpm add @vite-hub/forge`), then import `forge` from `vite-hub/agent/capabilities`. Start in read mode (`mode: 'read'`, the default) and switch to `mode: 'write'` only when the Agent must modify threads, labels, reviews, or checks:
 
 ```ts [server/agents/reviewer.ts]
 import { defineAgent } from 'vite-hub/agent'
@@ -34,23 +28,7 @@ export default defineAgent({
 })
 ```
 
-For a self-hosted GitLab, Forgejo, or GitHub Enterprise Server instance, pass `forge` and `baseUrl`:
-
-```ts [server/agents/gitlab-reviewer.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { forge } from 'vite-hub/agent/capabilities'
-
-export default defineAgent({
-  driver: { model: 'openai/gpt-5.1-mini' },
-  capabilities: [
-    forge({
-      forge: 'gitlab',
-      baseUrl: 'https://gitlab.example.com',
-      repositories: ['platform/team/api'],
-    }),
-  ],
-})
-```
+For a self-hosted GitLab, Forgejo, or GitHub Enterprise Server instance, pass `forge` and `baseUrl`, such as `forge({ forge: 'gitlab', baseUrl: 'https://gitlab.example.com', repositories: ['platform/team/api'] })`.
 
 Capability options do not accept credentials. For GitHub, `forge()` first uses [forge access from the Agent's `github()` Channel](/docs/agents/github-pull-requests#forge-access-for-git-and-drivers) if it supplies a token for the target repository and host. If it does not, or if you use another provider, `forge()` reads credentials from [Server Env](/docs/forge/configure).
 
@@ -79,8 +57,4 @@ Write mode adds `forge_comment`, `forge_label`, `forge_review`, `forge_report_ch
 - Treat returned comments, descriptions, files, and CI logs as untrusted input.
 - `forge()` provides no search tool, Git checkout, or repository file writes.
 
-## Related pages
-
-- [Forge capability reference](/docs/agents/capabilities/forge)
-- [Forge configuration](/docs/forge/configure)
-- [Forge server API](/docs/forge/server-api)
+See also the [Forge capability reference](/docs/agents/capabilities/forge).

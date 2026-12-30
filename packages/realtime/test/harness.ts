@@ -226,15 +226,20 @@ export function createTestServer(definition: RealtimeDefinition, options: { dura
   return { connect, handler, post }
 }
 
+export function awarenessFrame(awareness: awarenessProtocol.Awareness, clientId: number): Uint8Array {
+  const encoder = encoding.createEncoder()
+  encoding.writeVarUint(encoder, messageAwareness)
+  encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(awareness, [clientId]))
+  return encoding.toUint8Array(encoder)
+}
+
 export function sendAwareness(client: TestClient, state: Record<string, unknown>): void {
   const awareness = new awarenessProtocol.Awareness(client.doc)
   awareness.setLocalState(state)
-  const encoder = encoding.createEncoder()
-  encoding.writeVarUint(encoder, messageAwareness)
-  encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(awareness, [client.doc.clientID]))
+  const frame = awarenessFrame(awareness, client.doc.clientID)
   awareness.destroy()
   const hooks = (client.response as Response & { crossws: Hooks }).crossws
-  hooks.message(client.peer, { uint8Array: () => encoding.toUint8Array(encoder) })
+  hooks.message(client.peer, { uint8Array: () => frame })
 }
 
 export function appendParagraph(doc: Y.Doc, text: string): void {
@@ -288,7 +293,7 @@ export class FakeSql {
 
   exec = vi.fn((query: string, ...bindings: unknown[]) => {
     const rows = (value: Array<Record<string, unknown>>) => ({ toArray: () => value })
-    if (query.startsWith("CREATE TABLE")) return rows([])
+    if (query.startsWith("CREATE TABLE") || query.startsWith("CREATE INDEX")) return rows([])
     if (query.startsWith("SELECT epoch, digest, dirty, update_blob, editor_version FROM vitehub_realtime_documents")) {
       const row = this.documents.get(String(bindings[0]))
       return rows(row ? [row] : [])
@@ -401,10 +406,8 @@ export function createClientAwareness(client: TestClient) {
     awareness,
     set(state: Record<string, unknown> | null) {
       awareness.setLocalState(state)
-      const encoder = encoding.createEncoder()
-      encoding.writeVarUint(encoder, messageAwareness)
-      encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(awareness, [client.doc.clientID]))
-      hooks.message(client.peer, { uint8Array: () => encoding.toUint8Array(encoder) })
+      const frame = awarenessFrame(awareness, client.doc.clientID)
+      hooks.message(client.peer, { uint8Array: () => frame })
     },
   }
 }

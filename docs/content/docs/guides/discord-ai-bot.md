@@ -37,35 +37,7 @@ Use the version that matches ViteHub's `chat` package. `pnpm why chat` shows it.
 
 ### Enable Agents on the Node host
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    agent: true,
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      agent: true,
-    }),
-  ],
-})
-```
-:::
-::
-
-The `node` host starts the Gateway listener in the server process. The Agent runs each reply inline in that process.
+Set `agent: true` in your ViteHub config. The `node` host starts the Gateway listener in the server process, and the Agent runs each reply inline in that process.
 
 ### Define the Agent
 
@@ -157,37 +129,7 @@ Run one server process for the bot, because each process opens its own Gateway c
 
 ## Serverless hosts
 
-A serverless function cannot keep the Gateway open, so the listener starts only on the `node` host. You can generate a wake route instead:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    host: 'vercel',
-    agent: { routes: { discordGateway: true } },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'vercel',
-      agent: { routes: { discordGateway: true } },
-    }),
-  ],
-})
-```
-:::
-::
+A serverless function cannot keep the Gateway open, so the listener starts only on the `node` host. To generate a wake route instead, set `host: 'vercel'` and `agent: { routes: { discordGateway: true } }` in your ViteHub config.
 
 This adds `GET /_vitehub/agents/<agent>/discord/gateway`. In production it needs `VITEHUB_DISCORD_GATEWAY_SECRET` and an `Authorization: Bearer <secret>` header. Each call opens the Gateway for 9 minutes (or `VITEHUB_DISCORD_GATEWAY_DURATION_MS`) and forwards each event to the webhook route `/_vitehub/agents/<agent>/webhooks/discord`.
 
@@ -202,9 +144,4 @@ ViteHub does not call this route. Call it on a timer that overlaps the listener 
 - **Host.** The always-online path needs a long-running Node.js process. Check the [support matrix](/docs/hosts/support-matrix) before you choose another host.
 - **Proof.** ViteHub has contract tests for the Discord Channel, the Gateway route, and the Node listener plugin. It does not run a deployed Discord bot in CI.
 
-## Next steps
-
-- [Agent Channels](/docs/channels/agent-channels): admission, delivery, attachments, and Channel instructions.
-- [Trusted Invokers](/docs/agents/trusted-invokers): pass a trusted identity to the Agent.
-- [Learn to build with Agents](/docs/agents/get-started): add tools and Workspaces to the same Agent.
-- [Build an AI Slack bot](/docs/guides/slack-ai-bot) and [Build an AI Telegram bot](/docs/guides/telegram-ai-bot) with the same Agent file.
+Next, read [Learn to build with Agents](/docs/agents/get-started) to add tools and Workspaces, or reuse the same Agent file with [Slack](/docs/guides/slack-ai-bot) and [Telegram](/docs/guides/telegram-ai-bot).

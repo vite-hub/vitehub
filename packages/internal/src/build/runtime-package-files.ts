@@ -139,26 +139,101 @@ export function isPublishedPackagePath(packageDir: string, publishedPaths: Publi
 }
 
 /** Copies a filtered source tree, preserving symlinks, while tolerating disappearance entry by entry. */
-export async function copyRetainedSourceTree(source: string, target: string, filter: (path: string) => boolean): Promise<void> {
-  async function copyEntry(source: string, target: string, freshParent: boolean): Promise<void> {
-    if (!filter(source)) return
-    const info = await unlessGone(() => lstat(source))
-    if (!info) return
-    if (info.isFile() && freshParent) {
-      await unlessGone(() => copyFile(source, target))
-      return
-    }
-    if (!info.isDirectory()) {
-      await unlessGone(() => cp(source, target))
-      return
-    }
-    const entries = await unlessGone(() => readdir(source))
-    if (!entries) return
-    const created = await mkdir(target, { recursive: true })
-    for (const entry of entries) await copyEntry(join(source, entry), join(target, entry), created !== undefined)
-    if (created) await chmod(target, info.mode)
+export async function copyRetainedSourceTree(
+  source: string,
+  target: string,
+  filter: (path: string, isDirectory?: boolean) => boolean,
+): Promise<void> {
+  const rootInfo = await unlessGone(() => lstat(source))
+  if (!rootInfo || !filter(source, rootInfo.isDirectory())) return
+  if (!rootInfo.isDirectory()) {
+    await unlessGone(() => cp(source, target))
+    return
   }
-  await copyEntry(source, target, false)
+  const ensureDir = createDirEnsurer()
+  const copies: Array<{ freshParent: boolean, kind: "file" | "other", source: string, target: string }> = []
+  const dirChmods: Array<{ mode: number, target: string }> = []
+  async function walkDir(srcDir: string, dstDir: string, knownInfo?: Stats): Promise<void> {
+    const entries = await unlessGone(() => readdir(srcDir, { withFileTypes: true }))
+    if (!entries) return
+    const created = await mkdir(dstDir, { recursive: true })
+    const freshParent = created !== undefined
+    if (freshParent) {
+      const info = knownInfo ?? await unlessGone(() => lstat(srcDir))
+      if (info) dirChmods.push({ mode: info.mode, target: dstDir })
+    }
+    const subdirs: Array<{ info?: Stats, source: string, target: string }> = []
+    for (const entry of entries) {
+      const srcPath = join(srcDir, entry.name)
+      const dstPath = join(dstDir, entry.name)
+      if (entry.isDirectory()) {
+        if (!filter(srcPath, true)) continue
+        subdirs.push({ source: srcPath, target: dstPath })
+      }
+      else if (entry.isFile()) {
+        if (!filter(srcPath, false)) continue
+        copies.push({ freshParent, kind: "file", source: srcPath, target: dstPath })
+      }
+      else if (entry.isSymbolicLink()) {
+        if (!filter(srcPath, false)) continue
+        copies.push({ freshParent, kind: "other", source: srcPath, target: dstPath })
+      }
+      else {
+        const info = await unlessGone(() => lstat(srcPath))
+        if (!info || !filter(srcPath, info.isDirectory())) continue
+        if (info.isDirectory()) subdirs.push({ info, source: srcPath, target: dstPath })
+        else copies.push({ freshParent, kind: info.isFile() ? "file" : "other", source: srcPath, target: dstPath })
+      }
+    }
+    for (const subdir of subdirs) await walkDir(subdir.source, subdir.target, subdir.info)
+  }
+  await walkDir(source, target, rootInfo)
+  await runBounded(copies, copyConcurrency, async (task) => {
+    await ensureDir(dirname(task.target))
+    if (task.kind === "file" && task.freshParent) {
+      await unlessGone(() => copyFile(task.source, task.target))
+    }
+    else {
+      await unlessGone(() => cp(task.source, task.target))
+    }
+  })
+  dirChmods.sort((left, right) => right.target.length - left.target.length)
+  for (const { mode, target: dirTarget } of dirChmods) await chmod(dirTarget, mode)
+}
+
+const copyConcurrency = 16
+
+/** Deduplicates `mkdir(..., { recursive: true })` calls per parent directory path. */
+export function createDirEnsurer(): (directory: string) => Promise<void> {
+  const pending = new Map<string, Promise<void>>()
+  return (directory: string) => {
+    let task = pending.get(directory)
+    if (!task) {
+      task = mkdir(directory, { recursive: true }).then(() => undefined)
+      pending.set(directory, task)
+    }
+    return task
+  }
+}
+
+/** Runs async work over `items` with at most `limit` in-flight tasks. */
+export async function runBounded<T>(items: Iterable<T>, limit: number, work: (item: T) => Promise<void>): Promise<void> {
+  const iterator = items[Symbol.iterator]()
+  let failure: { error: unknown } | undefined
+  const workers = Array.from({ length: limit }, async () => {
+    while (!failure) {
+      const next = iterator.next()
+      if (next.done) return
+      try {
+        await work(next.value)
+      }
+      catch (error) {
+        failure ??= { error }
+      }
+    }
+  })
+  await Promise.all(workers)
+  if (failure) throw failure.error
 }
 
 async function copyTree(source: string, target: string): Promise<void> {
@@ -168,12 +243,32 @@ async function copyTree(source: string, target: string): Promise<void> {
     await unlessGone(() => copyFile(source, target))
     return
   }
-  const entries = await unlessGone(() => readdir(source))
-  if (!entries) return
-  await mkdir(target, { recursive: true })
-  for (const entry of entries) {
-    if (entry !== "node_modules") await copyTree(join(source, entry), join(target, entry))
+  const ensureDir = createDirEnsurer()
+  const filesToCopy: Array<{ source: string, target: string }> = []
+  async function walk(srcDir: string, dstDir: string): Promise<void> {
+    const entries = await unlessGone(() => readdir(srcDir, { withFileTypes: true }))
+    if (!entries) return
+    await ensureDir(dstDir)
+    for (const entry of entries) {
+      if (entry.name === "node_modules") continue
+      const srcPath = join(srcDir, entry.name)
+      const dstPath = join(dstDir, entry.name)
+      if (entry.isDirectory()) {
+        await walk(srcPath, dstPath)
+      }
+      else if (entry.isFile()) {
+        filesToCopy.push({ source: srcPath, target: dstPath })
+      }
+      else if (entry.isSymbolicLink()) {
+        const linked = await unlessGone(() => stat(srcPath))
+        if (!linked) continue
+        if (linked.isDirectory()) await walk(srcPath, dstPath)
+        else filesToCopy.push({ source: srcPath, target: dstPath })
+      }
+    }
   }
+  await walk(source, target)
+  await runBounded(filesToCopy, copyConcurrency, ({ source: src, target: dst }) => unlessGone(() => copyFile(src, dst)).then(() => undefined))
 }
 
 /**
@@ -190,10 +285,11 @@ export async function copyRuntimePackageFiles(packageDir: string, targetDir: str
     await copyTree(packageDir, targetDir)
     return
   }
-  await mkdir(targetDir, { recursive: true })
-  for (const path of paths.files) {
+  const ensureDir = createDirEnsurer()
+  await ensureDir(targetDir)
+  await runBounded(paths.files, copyConcurrency, async (path) => {
     const target = join(targetDir, path)
-    await mkdir(dirname(target), { recursive: true })
+    await ensureDir(dirname(target))
     await unlessGone(() => copyFile(join(packageDir, path), target))
-  }
+  })
 }

@@ -1,14 +1,12 @@
-import type { VNode } from "vue";
-
 export type MarkerVariant = "ghost" | "outline";
 
 export interface MarkerProps {
   variant?: MarkerVariant;
 }
 
-export interface MarkerSlots {
+export interface MarkerSlots<Children = unknown> {
   default?: () => unknown;
-  render?: (props: { props: Record<string, unknown>; children: VNode }) => unknown;
+  render?: (props: { props: Record<string, unknown>; children: Children }) => unknown;
 }
 
 export type MarkerSeparatorProps = Record<never, never>;

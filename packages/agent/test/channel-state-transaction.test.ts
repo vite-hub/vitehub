@@ -1,7 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
 import { ignored } from "@vite-hub/channels"
@@ -10,6 +8,8 @@ import { defineAgent } from "../src/index.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/invocations.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
+import { tempDir } from "./support/temp.ts"
+import { tempState } from "./support/temp-state.ts"
 import type { ViteHubSqliteAgentStateAdapter } from "../src/state/sqlite.ts"
 
 interface Change {
@@ -34,12 +34,6 @@ interface Hooks {
   page?: (cursor: number) => AgentChannelPullPage<number>
   signal?: AbortSignal
 }
-
-const cleanups: Array<() => Promise<void> | void> = []
-
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
-})
 
 const changes = (count: number): Change[] => Array.from({ length: count }, (_, index) => ({ id: `r${(index % 3) + 1}`, seq: index + 1, text: `e${index + 1}` }))
 
@@ -139,7 +133,7 @@ function createAgent(hooks: Hooks, prefix: { channelState?: string }, run: (cont
 }
 
 async function setup(options: { failed?: (event: AgentTriggerFailedEvent) => void, run?: (context: { run?: { runId?: string } }) => string } = {}) {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-channel-state-"))
+  const directory = await tempDir("vitehub-channel-state-")
   const url = `file:${join(directory, "state.sqlite")}`
   const hooks: Hooks = { fetches: [], log: changes(7) }
   const prefix: { channelState?: string } = {}
@@ -162,10 +156,9 @@ async function setup(options: { failed?: (event: AgentTriggerFailedEvent) => voi
     }), "t", { agentName: "agent", webhookState: state })
     return { post, state }
   }
-  cleanups.push(async () => {
+  onTestFinished(async () => {
     for (const stop of stops) await stop()
     for (const state of states) await state.disconnect()
-    await rm(directory, { force: true, recursive: true })
   })
   const queuedIds = async (state: ViteHubSqliteAgentStateAdapter) => (await Promise.all((await state.webhookDeliveryScopes()).map(scope => state.webhookDeliveries(scope))))
     .flat()
@@ -408,8 +401,7 @@ describe("context.pull()", () => {
 
 describe("inline webhook delivery claims", () => {
   async function inline(run: () => string) {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-inline-claim-"))
-    const state = createLibsqlAgentState({ url: `file:${join(directory, "state.sqlite")}` })
+    const state = await tempState("vitehub-inline-claim-")
     const invocations = defineAgentInvocations({ content: "content", store: createMemoryAgentInvocationStore() })
     const driver = vi.fn(run)
     const channel = channelAdapter("t", {
@@ -433,10 +425,8 @@ describe("inline webhook delivery claims", () => {
       method: "POST",
     }), "t", { agentName: "agent", waitUntil: task => tasks.push(task), webhookState: state }))
     const settle = async () => await Promise.allSettled(tasks.splice(0))
-    cleanups.push(async () => {
+    onTestFinished(async () => {
       await settle()
-      await state.disconnect()
-      await rm(directory, { force: true, recursive: true })
     })
     return { driver, invocations, post, settle, state }
   }

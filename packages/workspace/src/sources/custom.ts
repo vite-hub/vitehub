@@ -25,8 +25,13 @@ export function custom(source: WorkspaceSource | CustomWorkspaceSourceFiles): Wo
     path: normalizeSafeWorkspacePath(file.path),
   }))
 
+  const filesByPath = new Map<string, CustomWorkspaceSourceFile>()
+  for (const file of files) {
+    if (!filesByPath.has(file.path)) filesByPath.set(file.path, file)
+  }
+
   async function getItem(key: string, context: SourceContext): Promise<WorkspaceSourceItem> {
-    const file = files.find(file => file.path === key)
+    const file = filesByPath.get(key)
     if (!file) throw workspaceError(`[vitehub] Custom Workspace Source file does not exist: ${key}.`)
     const { content, ...item } = file
     return {

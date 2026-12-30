@@ -1,5 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { createClient } from "@libsql/client"
@@ -12,13 +11,14 @@ import { createOperationRegistry, operationCliPath } from "@vite-hub/internal/op
 import { createBlobStorage } from "../../blob/src/storage.ts"
 import { createDriver } from "../../blob/src/drivers/fs.ts"
 
-import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "../src/blob-database.ts"
+import { createBlobDatabaseWorkspaceStore } from "../src/blob-database.ts"
 import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
 import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { workspaceOperations } from "../src/operations.ts"
 
 import type { OperationApp } from "@vite-hub/internal/operations"
 import type { WorkspaceDefinition } from "../src/core/types.ts"
+import { tempDir } from "./support/temp.ts"
 
 const cleanup: Array<() => Promise<void> | void> = []
 const migration = await readFile(new URL("fixtures/history.sql", import.meta.url), "utf8")
@@ -39,8 +39,7 @@ async function call(name: string, input: unknown, access?: OperationApp["access"
 }
 
 async function tempRoot() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-operations-"))
-  cleanup.push(() => rm(root, { force: true, recursive: true }))
+  const root = await tempDir("vitehub-workspace-operations-")
   return root
 }
 
@@ -183,6 +182,22 @@ describe("workspace operations", { timeout: 30_000 }, () => {
       "Files: 2 (11 bytes)",
     ].join("\n"))
     expect(text).toMatch(/PATH\s+SIZE\s+MEDIA TYPE\s+DIGEST\nmedia\/logo\.bin\s+3\s+application\/octet-stream\s+[0-9a-f]{64}\nposts\/hello\.md\s+8\s+text\/markdown\s+[0-9a-f]{64}\n$/)
+  })
+
+  it("rejects malformed base64 before committing and round-trips binary edits", async () => {
+    const { ids } = await retainedDefinition(await tempRoot())
+    const commit = (content: string) => call("commit", {
+      workspace: "content",
+      ifHead: ids.main,
+      put: { "logo.bin": { content, encoding: "base64" } },
+    })
+    await expect(commit("AP8!")).resolves.toMatchObject({ ok: false })
+    const content = Buffer.alloc(65537, 255).toString("base64")
+    const result = await commit(content.slice(0, 80) + "\n" + content.slice(80))
+    expect(result).toMatchObject({ ok: true })
+    await expect(call("show", { path: "logo.bin", target: "main", workspace: "content" })).resolves.toMatchObject({
+      output: { file: { content, encoding: "base64", size: 65537 } },
+    })
   })
 
   it("returns one file as it was in a revision, as text or base64", async () => {
