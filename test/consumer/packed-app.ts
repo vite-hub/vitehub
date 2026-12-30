@@ -396,6 +396,7 @@ export function workspaceConfig(specs: Record<string, string>, additionalOverrid
     "  \"workerd\": false",
     "blockExoticSubdeps: false",
     ...skipVersionsYoungerThanADay(repoRoot),
+    ...Object.keys(specs).map(name => `  - ${JSON.stringify(name)}`),
     "overrides:",
     "  \"@napi-rs/wasm-runtime\": \"1.2.4\"",
     "  \"@emnapi/core\": \"1.9.2\"",
