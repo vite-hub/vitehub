@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rename, rm, rmdir, stat, utimes } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rename, rm, rmdir, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -50,5 +50,50 @@ describe("acquireFileLock", () => {
     expect(maxHolders).toBe(1);
     expect(ownerLostWhileHeld).toBe(false);
     expect(await readdir(root)).toEqual([]);
+  });
+
+  it("takes the lock again when a late waiter removes it before the owner is written", async () => {
+    const root = await mkdtemp(join(tmpdir(), "file-lock-"));
+    roots.push(root);
+    const path = join(root, "lock");
+    let removed = false;
+    const release = await acquireFileLock(path, undefined, {
+      writeFile: async (...args) => {
+        if (!removed) {
+          removed = true;
+          await rmdir(path);
+        }
+        return writeFile(...args);
+      },
+    });
+
+    expect(await readdir(path)).toEqual(["owner.json"]);
+    await release();
+    expect(await readdir(root)).toEqual([]);
+  });
+
+  it("waits when another waiter writes the owner first", async () => {
+    const root = await mkdtemp(join(tmpdir(), "file-lock-"));
+    roots.push(root);
+    const path = join(root, "lock");
+    const events: string[] = [];
+    const release = await acquireFileLock(path, undefined, {
+      writeFile: async (...args) => {
+        if (!events.length) {
+          events.push("removed");
+          await rmdir(path);
+          const other = await acquireFileLock(path);
+          setTimeout(() => {
+            events.push("other released");
+            void other();
+          }, 100);
+        }
+        return writeFile(...args);
+      },
+    });
+
+    events.push("acquired");
+    expect(events).toEqual(["removed", "other released", "acquired"]);
+    await release();
   });
 });

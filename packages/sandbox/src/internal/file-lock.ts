@@ -13,10 +13,11 @@ import { runtimeRecord } from "./runtime-type.ts";
 export async function acquireFileLock(
   path: string,
   abortSignal?: AbortSignal,
-  options: { rename?: typeof rename; rmdir?: typeof rmdir } = {},
+  options: { rename?: typeof rename; rmdir?: typeof rmdir; writeFile?: typeof writeFile } = {},
 ): Promise<() => Promise<void>> {
   const moveLock = options.rename ?? rename;
   const removeLock = options.rmdir ?? rmdir;
+  const writeOwner = options.writeFile ?? writeFile;
   const token = randomUUID();
   while (true) {
     abortSignal?.throwIfAborted();
@@ -38,12 +39,14 @@ export async function acquireFileLock(
     );
     if (acquired) {
       try {
-        await writeFile(
+        await writeOwner(
           join(path, "owner.json"),
           JSON.stringify({ host: hostname(), pid: process.pid, token }),
-          { mode: 0o600 },
+          { flag: "wx", mode: 0o600 },
         );
       } catch (error) {
+        const lostToAnotherWaiter = error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "EEXIST");
+        if (lostToAnotherWaiter) continue;
         await rm(path, { force: true, recursive: true }).catch(() => undefined);
         throw error;
       }
