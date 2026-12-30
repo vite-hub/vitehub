@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { existsSync } from "node:fs"
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, readFile, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -8,18 +8,39 @@ import { promisify } from "node:util"
 
 import { expect, it, vi } from "vitest"
 
+import { tempDir } from "./support/slice-b/temp-dir.ts"
+
 const fixture = fileURLToPath(new URL("../fixtures/app-test", import.meta.url))
 const postgresFixture = fileURLToPath(new URL("../fixtures/app-test-postgres", import.meta.url))
 const vitest = join(dirname(createRequire(import.meta.url).resolve("vitest/package.json")), "vitest.mjs")
 const runNode = promisify(execFile)
 
-it("runs an app's route test against the vite-hub/test backends", async () => {
+async function copyAppFixture() {
+  const root = await tempDir("app-test-", dirname(fixture))
+  await Promise.all(["server", "test", "vite.config.ts"].map(name => cp(join(fixture, name), join(root, name), { recursive: true })))
+  return root
+}
+
+it("runs the app against the test backends without replacing the dev server's files", async () => {
+  const root = await copyAppFixture()
+  const development = 'export const store = "private"\n'
+  const files = ["nitro/blob/runtime.mjs", "types/blob.d.ts", "nitro/console/app-dev.mjs", "nitro/result-error-handler.mjs", "nitro/queue/plugin.ts"]
+  for (const file of files) {
+    const path = join(root, ".vitehub", file)
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, development)
+  }
+
   const { stdout } = await runNode(process.execPath, [vitest, "run", "--reporter=verbose"], {
-    cwd: fixture,
+    cwd: root,
     env: { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST"))), CI: "1", NO_COLOR: "1" },
   })
   expect(stdout).toContain("signup saves the user, counts it, sends the welcome email, queues the follow-up, and starts the onboarding")
   expect(stdout).toContain("Tests  8 passed (8)")
+  for (const file of files) {
+    expect(await readFile(join(root, ".vitehub", file), "utf8"), file).toBe(development)
+  }
+  expect(await readFile(join(root, ".vitehub/vitest/nitro/blob/runtime.mjs"), "utf8")).not.toContain('"private"')
 }, 120_000)
 
 it("runs a Postgres app's test on an in-memory PGlite, also when the Definition has a server URL", async () => {
@@ -33,10 +54,9 @@ it("runs a Postgres app's test on an in-memory PGlite, also when the Definition 
 }, 120_000)
 
 it("runs an app's route test with node --test and leaves the dev server's Workflow registry alone", async () => {
-  const root = await mkdtemp(join(dirname(fixture), "app-test-node-"))
+  const root = await copyAppFixture()
   let runner: number | undefined
   try {
-    await Promise.all(["server", "test", "vite.config.ts"].map(name => cp(join(fixture, name), join(root, name), { recursive: true })))
     const devRegistry = join(root, ".vitehub/nitro/workflow/dev-registry.mjs")
     const staleRegistry = "export default {}\n"
     await mkdir(dirname(devRegistry), { recursive: true })
@@ -60,6 +80,5 @@ it("runs an app's route test with node --test and leaves the dev server's Workfl
       await vi.waitFor(() => expect(existsSync(serverAddress)).toBe(false), { timeout: 10_000 })
       await vi.waitFor(() => expect(existsSync(`${serverAddress}.lock`)).toBe(false), { timeout: 10_000 })
     }
-    await rm(root, { force: true, recursive: true })
   }
 }, 120_000)

@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 
 import { addViteHubDevPeerDevHandler, addViteHubDevPeerUpgradeSigner } from "@vite-hub/internal/dev-peer"
 import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
-import { getResolvedFeatureOptions, isProductionBuild, publishViteHubDevServer, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_NITRO_SCAN_DIRS, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { getResolvedFeatureOptions, isProductionBuild, publishViteHubDevServer, resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner, type ViteHubGeneratedOwner, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_NITRO_SCAN_DIRS, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { parseConsoleOrigin } from "@vite-hub/runtime/internal/console"
 
@@ -26,9 +26,6 @@ import { consoleDocumentEditorSectionIds } from "./contributions.ts"
 import { consoleDevAccessNotice, consoleDevLink } from "./dev-access-notice.ts"
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 
-const generatedConsoleApp = ".vitehub/nitro/console/app.mjs"
-const generatedDevelopmentConsoleApp = ".vitehub/nitro/console/app-dev.mjs"
-
 /** The import that the Console routes and the Agent `console` capability use to load the generated Console app module. */
 export const consoleAppModuleId = "#vitehub/console/app"
 
@@ -38,8 +35,8 @@ export const consoleAppModuleId = "#vitehub/console/app"
  * development routes, and it rewrites the file when the project changes. A build that runs while the dev server is up
  * would otherwise bundle that file and ship development access to production.
  */
-export function resolveGeneratedConsoleApp(root: string, development = false): string {
-  return resolve(root, development ? generatedDevelopmentConsoleApp : generatedConsoleApp)
+export function resolveGeneratedConsoleApp(root: string, development = false, owner?: ViteHubGeneratedOwner): string {
+  return resolve(viteHubGeneratedCodeRoot(root, owner), "nitro/console", development ? "app-dev.mjs" : "app.mjs")
 }
 
 type ConsoleNitroConfig = {
@@ -405,7 +402,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       projectRoot = resolveViteHubProjectRoot(root)
       const build = environment.command === "build"
       invoke = configured.invoke ?? !build
-      generatedApp = resolveGeneratedConsoleApp(projectRoot, development)
+      generatedApp = resolveGeneratedConsoleApp(projectRoot, development, viteHubGeneratedOwner(config))
       if (!cliDiscovery) {
         const resolvedOnlySections = new Set<ConsoleSectionId>(["databases", "sandbox-tasks", "workflows", "workspaces"])
         const initialSections = sections.filter(section => !resolvedOnlySections.has(section))
@@ -436,7 +433,6 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       baseURL = viteHubPageToolsBase(config).base || "/"
       applicationBase = baseURL
       projectRoot ||= resolveViteHubProjectRoot(config.root)
-      generatedApp ||= resolveGeneratedConsoleApp(projectRoot, development)
       // SAFETY: Nitro extends the resolved Vite config with this documented key.
       const viteConfig = config as typeof config & { nitro?: ConsoleNitroConfig }
       const database = getResolvedFeatureOptions<unknown>(config, "database")
@@ -465,7 +461,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
         sections = sections.filter(section => section !== "sandbox-tasks")
         if (sandboxTask) sections = [...sections, "sandbox-tasks"]
       }
-      generatedApp = resolveGeneratedConsoleApp(projectRoot, development)
+      generatedApp = resolveGeneratedConsoleApp(projectRoot, development, viteHubGeneratedOwner(config))
       // SAFETY: VITEHUB_SERVER_DIRS is ViteHub-owned config state populated with string paths.
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
       viteConfig.nitro = { ...configureConsoleNitroRoutes(viteConfig.nitro ??= {}, config, pill(), generatedApp).config }

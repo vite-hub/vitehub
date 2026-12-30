@@ -444,17 +444,17 @@ export function findDatabasePlugin(plugins: readonly unknown[] | undefined): Dat
   return undefined
 }
 
-function includesNitroVitePlugin(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(includesNitroVitePlugin)
+function includesVitePlugin(value: unknown, name: string): boolean {
+  if (Array.isArray(value)) return value.some(plugin => includesVitePlugin(plugin, name))
   if (!value || typeof value !== "object") return false
-  return "name" in value && value.name === "nitro:main"
+  return "name" in value && value.name === name
 }
 
 export function hasNitroConfigContext(config: {
   [VITEHUB_NITRO_CONFIG_CONTEXT]?: boolean
   plugins?: unknown
 }): boolean {
-  return config[VITEHUB_NITRO_CONFIG_CONTEXT] === true || includesNitroVitePlugin(config.plugins)
+  return config[VITEHUB_NITRO_CONFIG_CONTEXT] === true || includesVitePlugin(config.plugins, "nitro:main")
 }
 
 export function resolveNitroVercelFunctionName(
@@ -568,23 +568,24 @@ export function installsPackage(root: string, name: string): boolean {
 
 /**
  * The process that owns a generated-code directory: the dev server or build of the app, a CLI command that loads the
- * project, or the Node test runner of `vite-hub/test/register`. Each one writes only its own directory, so a CLI
+ * project, Vitest, or the Node test runner of `vite-hub/test/register`. Each one writes only its own directory, so a CLI
  * command or a test run never rewrites the files that a running dev server reads.
  */
 export type ViteHubGeneratedOwner = "app" | (typeof viteHubNestedGeneratedOwners)[number]
 
 /** The owners whose generated code sits in a folder of the same name inside `.vitehub`. */
-export const viteHubNestedGeneratedOwners = ["cli", "node-test"] as const
+export const viteHubNestedGeneratedOwners = ["cli", "node-test", "vitest"] as const
 
-/** The owner of the generated code that a Vite or Nuxt config writes, from the CLI discovery and Node test markers. */
+/** The owner of the generated code that a Vite or Nuxt config writes, from its markers and active plugins. */
 export function viteHubGeneratedOwner(config: object): ViteHubGeneratedOwner {
   if (Reflect.get(config, "vitehubNodeTest") === true) return "node-test"
-  return Reflect.get(config, "vitehubCliDiscovery") === true ? "cli" : "app"
+  if (Reflect.get(config, "vitehubCliDiscovery") === true) return "cli"
+  return includesVitePlugin(Reflect.get(config, "plugins"), "vitest:config") ? "vitest" : "app"
 }
 
 /**
- * The generated-code folder of an owner, relative to the project root: `.vitehub` for the app, `.vitehub/cli` and
- * `.vitehub/node-test` for the others. State that the processes share, such as the Email outbox or the Env secret,
+ * The generated-code folder of an owner, relative to the project root: `.vitehub` for the app and
+ * a subfolder for each other owner. State that the processes share, such as the Email outbox or the Env secret,
  * stays in `.vitehub`, and so do the declaration files that TypeScript reads, because their contents follow only the
  * Definitions.
  */
