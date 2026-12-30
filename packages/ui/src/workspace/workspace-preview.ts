@@ -158,7 +158,7 @@ export const WorkspacePreview = defineComponent({
         }, [
           button("arrow-left", "Go back", "Back", !connected || !live.value?.back, () => step("back")),
           button("arrow-right", "Go forward", "Forward", !connected || !live.value?.forward, () => step("forward")),
-          button("rotate-cw", "Reload preview", "Reload", !src.value, reload),
+          button("refresh-cw", "Reload preview", "Reload", !src.value, reload),
           h("label", { class: "vh-ws-sr-only", for: inputId }, "Preview path"),
           h(ViteHubInput, {
             autocapitalize: "off",

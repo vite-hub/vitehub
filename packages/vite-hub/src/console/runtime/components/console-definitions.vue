@@ -482,7 +482,7 @@ onBeforeUnmount(() => request?.abort());
                           target="_blank"
                           rel="noopener"
                         >
-                          <Icon name="i-lucide-arrow-up-right" data-slot="leadingIcon" />
+                          <Icon name="i-lucide-external-link" data-slot="leadingIcon" />
                         </a>
                       </ConsoleTooltip>
                     </td>
@@ -597,7 +597,7 @@ onBeforeUnmount(() => request?.abort());
             rel="noopener"
           >
             <span data-slot="label">{{ selectedRecord.link.label }}</span>
-            <Icon name="i-lucide-arrow-up-right" data-slot="trailingIcon" />
+            <Icon name="i-lucide-external-link" data-slot="trailingIcon" />
           </a>
           <ConsoleSection v-if="selectedRecord.activity?.length" :level="3" title="Activity" :count="selectedRecord.activity.length">
             <ol class="grid gap-4">

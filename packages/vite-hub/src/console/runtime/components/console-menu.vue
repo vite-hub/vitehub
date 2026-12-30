@@ -79,7 +79,7 @@ function itemBody(item: ConsoleMenuItem, index: number, sub: boolean) {
       ? h("span", { class: "console-menu__wrapper" }, [
           h("span", { class: ["console-menu__item-label", props.ui.itemLabel] }, [
             item.label,
-            item.target === "_blank" ? h(Icon, { name: "i-lucide-arrow-up-right", class: "console-menu__external" }) : null,
+            item.target === "_blank" ? h(Icon, { name: "i-lucide-external-link", class: "console-menu__external" }) : null,
           ]),
           item.description ? h("span", { class: ["console-menu__description", props.ui.itemDescription] }, item.description) : null,
         ])

@@ -89,7 +89,7 @@ const upcoming = computed(() => items.value.filter(example => example.status ===
               :aria-label="`Open app for ${example.name}`"
               variant="ghost"
             >
-              <template #trailing><Icon name="i-lucide-arrow-up-right" /></template>
+              <template #trailing><Icon name="i-lucide-external-link" /></template>
             </Button>
           </div>
           <dl class="mt-4 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs leading-5 text-muted">
