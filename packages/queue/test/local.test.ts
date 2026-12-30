@@ -455,6 +455,25 @@ describe("local queue durability", () => {
 
 describe("local queue client", () => {
   describe("dedupeFor", () => {
+    it("rejects a send when its window cannot be saved and lets the caller retry", async () => {
+      const first = engineFor({})
+      const client = createLocalQueueClient(first, "welcome")
+      const key = { dedupeFor: "1h", delay: "1m", idempotencyKey: "once" } as const
+      const { writeFile: write } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
+      vi.mocked(writeFile).mockImplementationOnce(write).mockRejectedValueOnce(Object.assign(new Error("Disk full"), { code: "ENOSPC" }))
+
+      expect((await client.send({}, key))[0]).toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
+      expect(await first.jobs()).toEqual([])
+      expect(await storedJobs()).toEqual([])
+      const [, retry] = await client.send({}, key)
+      expect(retry?.status).toBe("queued")
+      first.close()
+
+      const second = engineFor({})
+      expect(await second.jobs()).toHaveLength(1)
+      expect((await createLocalQueueClient(second, "welcome").send({}, key))[1]).toEqual({ ...retry, status: "duplicate" })
+    })
+
     it("holds the accepted ID when a live job gains a dedupe window", async () => {
       const engine = engineFor({ welcome: { run: () => {} } })
       const client = createLocalQueueClient(engine, "welcome")
