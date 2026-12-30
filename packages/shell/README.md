@@ -41,6 +41,7 @@ Analysis reports command names, pipelines, redirects, heredocs, and command subs
 
 - **Driver boundary and allowlist immutability**: `runtime.boundary.execution` and `runtime.boundary.resources` expose the driver's execution model and resource controls. Later changes to the supplied command list do not change permissions or the network boundary.
 - **Virtual `/dev/null` and trailing slashes**: `/dev/null` is the only path outside `/workspace` that commands can use: reads return nothing, writes are discarded on read-only and writable filesystems, and directory operations on it are rejected. Directory paths may end in `/`: listing or copying `models/` preserves each child's full name, just as `models` does.
+- **Source response limits**: Source responses are buffered before output checks and truncation, so enforce byte or memory limits in the Source executor while it reads the response.
 - **Agents**: `workspaceShell()` in [`@vite-hub/agent`](../agent/README.md) exposes scoped shell work through an Agent Capability; do not expose an unrestricted raw runtime to a model.
 
 Built on [just-bash](https://www.npmjs.com/package/just-bash) for the built-in Shell driver and [sh-syntax](https://www.npmjs.com/package/sh-syntax) for command analysis. Read the complete [Shell guide](https://vitehub.dev/docs/shell).
