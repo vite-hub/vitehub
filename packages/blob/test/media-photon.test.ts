@@ -1,6 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { readFile } from "node:fs/promises"
 
 import * as photon from "@cf-wasm/photon"
 import sharp from "sharp"
@@ -13,18 +11,13 @@ import { jpegOrientation, probeImage } from "../src/media/probe.ts"
 import { resolveBlobImages, selectImageTransformer } from "../src/media/transformers.ts"
 import { setBlobPhotonLoader } from "../src/runtime/state.ts"
 import { createBlobStorage } from "../src/storage.ts"
+import { ok } from "./support/storage.ts"
+import { tempRoot } from "./support/temp-root.ts"
 import type { BlobImageOperation } from "../src/media/types.ts"
-import type { Result } from "@vite-hub/runtime"
-
-import type { BlobErrorCode } from "../src/types.ts"
+import type { BlobImageVariant } from "../src/media/variant.ts"
 
 const fixture = (name: string) => readFile(new URL(`./fixtures/photon/${name}`, import.meta.url))
 const transformer = createPhotonImageTransformer()
-
-function ok<TResult>(result: Result<TResult, BlobErrorCode>): TResult {
-  expect(result[0]).toBeUndefined()
-  return result[1] as TResult
-}
 
 async function transform(bytes: Uint8Array, operation: BlobImageOperation) {
   const output = await transformer.transform(new Blob([new Uint8Array(bytes)]), operation)
@@ -170,15 +163,15 @@ describe("photon transformer in Blob storage", () => {
   let directory: string
 
   beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "vitehub-blob-photon-"))
+    directory = await tempRoot("vitehub-blob-photon-")
   })
 
-  afterEach(async () => {
-    await rm(directory, { force: true, recursive: true })
-  })
+  function photonStorage(options?: Parameters<typeof createBlobStorage>[2]) {
+    return createBlobStorage(createDriver({ base: directory, driver: "fs" }), "default", options)
+  }
 
   it("serves upright variants and records their engine when blob.images.transformer is photon", async () => {
-    const storage = createBlobStorage(createDriver({ base: directory, driver: "fs" }), "default", { images: { transformer: "photon" } })
+    const storage = photonStorage({ images: { transformer: "photon" } })
     const record = ok(await storage.media.put("meals/lunch.jpg", await fixture("orientation-6.jpg")))
     expect(record).toMatchObject({ color: expect.stringMatching(/^#[0-9a-f]{6}$/), height: 48, width: 32 })
 
@@ -189,16 +182,40 @@ describe("photon transformer in Blob storage", () => {
     expect(ok(await storage.media.variants("meals/lunch.jpg"))[0]!.key).toContain("engine=photon")
   })
 
+  it("keeps a JPEG source as JPEG and a transparent PNG as WebP when the request names no format", async () => {
+    const storage = photonStorage({ images: { transformer: "photon" } })
+    const noise = { create: { background: "#4a7", channels: 3 as const, height: 600, noise: { mean: 128, sigma: 40, type: "gaussian" as const }, width: 960 } }
+    const jpeg = await sharp(noise).jpeg().toBuffer()
+    await storage.put("photo.jpg", jpeg, { contentType: "image/jpeg" })
+    await storage.put("parameter.jpg", jpeg, { contentType: "image/jpeg; charset=binary" })
+    await storage.put("logo.png", await sharp({ create: { background: { alpha: 0.5, b: 0, g: 0, r: 255 }, channels: 4, height: 64, width: 64 } }).png().toBuffer(), { contentType: "image/png" })
+    const variant = async (pathname: string, options: BlobImageVariant) => {
+      const response = await storage.serve(new Request(`https://example.test/${pathname}`), pathname, { variant: options })
+      return { bytes: new Uint8Array(await response.arrayBuffer()), type: response.headers.get("content-type") }
+    }
+
+    const photo = await variant("photo.jpg", { width: 384 })
+    const lossless = await variant("photo.jpg", { format: "webp", width: 384 })
+    expect([photo.type, lossless.type]).toEqual(["image/jpeg", "image/webp"])
+    expect((await variant("parameter.jpg", { width: 384 })).type).toBe("image/jpeg")
+    expect(photo.bytes.byteLength * 2).toBeLessThan(lossless.bytes.byteLength)
+    expect((await variant("photo.jpg", { quality: 20, width: 384 })).bytes.byteLength).toBeLessThan(photo.bytes.byteLength)
+
+    const logo = await variant("logo.png", { width: 32 })
+    expect(logo.type).toBe("image/webp")
+    expect((await colors(logo.bytes))[0]![3]).toBe(128)
+  })
+
   it("decodes sources up to blob.images.maxPixels", async () => {
     const photo = await sharp({ create: { background: "#4a7", channels: 3, height: 2000, width: 3000 } }).jpeg().toBuffer()
     const variant = { format: "jpeg", width: 384 } as const
     const request = () => new Request("https://example.test/meals/dinner.jpg")
 
-    const capped = createBlobStorage(createDriver({ base: directory, driver: "fs" }), "default", { images: { transformer: "photon" } })
+    const capped = photonStorage({ images: { transformer: "photon" } })
     await capped.put("meals/dinner.jpg", photo, { contentType: "image/jpeg" })
     await expect(capped.serve(request(), "meals/dinner.jpg", { variant })).rejects.toMatchObject({ code: "BLOB_OPERATION_FAILED" })
 
-    const raised = createBlobStorage(createDriver({ base: directory, driver: "fs" }), "default", { images: { maxPixels: 6_000_000, transformer: "photon" } })
+    const raised = photonStorage({ images: { maxPixels: 6_000_000, transformer: "photon" } })
     const response = await raised.serve(request(), "meals/dinner.jpg", { variant })
     expect(response.status).toBe(200)
     expect(await sharp(new Uint8Array(await response.arrayBuffer())).metadata()).toMatchObject({ format: "jpeg", height: 256, width: 384 })
@@ -217,26 +234,22 @@ describe("photon transformer in Blob storage", () => {
       Reflect.deleteProperty(globalThis, Symbol.for("vitehub.blob.photon"))
     })
 
-    it.each(["photon", "auto"] as const)("prepares lossless WebP screens without accepting quality edits with %s", async (transformer) => {
+    it.each(["photon", "auto"] as const)("prepares JPEG screens at the configured quality without accepting quality edits with %s", async (transformer) => {
       setBlobPhotonLoader(async () => photon)
-      const storage = createBlobStorage(createDriver({ base: directory, driver: "fs" }), "default", {
-        images: { onUpload: true, transformer, screens: { mobile: 16, desktop: 32 } },
-      })
+      const storage = photonStorage({ images: { onUpload: true, transformer, screens: { mobile: 16, desktop: 32 } } })
       const record = ok(await storage.media.put("cover.jpg", await fixture("orientation-6.jpg")))
       expect(record.quality).toBeUndefined()
       expect(mediaPicture(record, "/cover.jpg").img.src).toBe("/cover.jpg?w=32")
       const variants = ok(await storage.media.variants(record.pathname))
       expect(variants).toHaveLength(2)
-      expect(variants.every(entry => !entry.key?.includes("q="))).toBe(true)
+      expect(variants.every(entry => entry.contentType === "image/jpeg" && entry.key?.includes("fmt=jpeg;q=75;"))).toBe(true)
       await expect(storage.media.update(record.pathname, { quality: 40 })).rejects.toThrow("quality")
       expect(ok(await storage.media.variants(record.pathname))).toEqual(variants)
     })
 
     it.each(["photon", "auto"] as const)("uses the selected AVIF original or replacement without transforming it with %s", async (transformer) => {
       setBlobPhotonLoader(async () => photon)
-      const storage = createBlobStorage(createDriver({ base: directory, driver: "fs" }), "default", {
-        images: { onUpload: true, transformer, screens: { mobile: 16, desktop: 32 } },
-      })
+      const storage = photonStorage({ images: { onUpload: true, transformer, screens: { mobile: 16, desktop: 32 } } })
       const jpeg = await fixture("orientation-6.jpg")
       const avif = await sharp(jpeg).avif().toBuffer()
       const original = ok(await storage.media.put("cover.avif", avif))
@@ -247,7 +260,7 @@ describe("photon transformer in Blob storage", () => {
       ok(await storage.media.put("cover.jpg", jpeg))
       const replacement = ok(await storage.media.replaceCrop("cover.jpg", "mobile", avif))
       expect(mediaPicture(replacement, "/cover.jpg").sources[0]?.srcset).toBe("/cover.jpg?crop=mobile")
-      const manual = createBlobStorage(createDriver({ base: directory, driver: "fs" }), "default", { images: { transformer } })
+      const manual = photonStorage({ images: { transformer } })
       for (const store of [storage, manual]) {
         const response = await store.serve(new Request("https://example.test/cover.jpg?crop=mobile"), "cover.jpg", { variant: { crop: "mobile" } })
         expect(response.headers.get("content-type")).toBe("image/avif")
@@ -258,7 +271,7 @@ describe("photon transformer in Blob storage", () => {
     it("only loads Photon for variants, not for upload color analysis", async () => {
       const load = vi.fn(async () => photon)
       setBlobPhotonLoader(load)
-      const storage = createBlobStorage(createDriver({ base: directory, driver: "fs" }), "default")
+      const storage = photonStorage()
       const pathname = "cover.jpg"
       const bytes = await fixture("orientation-6.jpg")
       const record = ok(await storage.media.put(pathname, bytes))
@@ -280,7 +293,7 @@ describe("photon transformer in Blob storage", () => {
 
     it.each(["AVIF input", "AVIF output", "large JPEG"] as const)("serves the original without caching a variant for %s", async (kind) => {
       setBlobPhotonLoader(async () => photon)
-      const storage = createBlobStorage(createDriver({ base: directory, driver: "fs" }), "default")
+      const storage = photonStorage()
       const jpeg = await fixture("orientation-6.jpg")
       const bytes = kind === "AVIF input" ? await sharp(jpeg).avif().toBuffer() : kind === "large JPEG"
         ? await sharp({ create: { background: "#4a7", channels: 3, height: 3000, width: 4000 } }).jpeg().toBuffer()

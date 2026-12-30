@@ -1,9 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { inspectCapabilities } from "@vite-hub/runtime/capabilities"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import {
   cloudflareQueueCapabilities,
@@ -16,12 +12,8 @@ import { createLocalQueueEngine } from "../src/drivers/local.ts"
 import { createPostgresQueueEngine } from "../src/drivers/postgres.ts"
 import { queueCapabilities } from "../src/internal/capabilities.ts"
 import { missingQueueDefinitionError } from "../src/internal/runtime/state.ts"
-
-function gate() {
-  let release!: () => void
-  const promise = new Promise<void>((resolve) => { release = resolve })
-  return { promise, release }
-}
+import { deferred } from "./support/deferred.ts"
+import { tempDir } from "./support/temp.ts"
 
 describe("queue capabilities.jobClaims", () => {
   it("is true on local and postgres drivers and false on hosted drivers without claim inspection", () => {
@@ -43,26 +35,17 @@ describe("queue capabilities.jobClaims", () => {
 })
 
 describe("local driver running job claim metadata", () => {
-  let base: string
-
-  beforeEach(async () => {
-    base = await mkdtemp(join(tmpdir(), "vitehub-queue-claims-"))
-  })
-
-  afterEach(async () => {
-    await rm(base, { force: true, recursive: true })
-  })
-
   it("reports claimedAt and holder on running jobs and omits claim on pending and dead jobs", async () => {
-    const started = gate()
-    const finish = gate()
+    const base = await tempDir("vitehub-queue-claims-")
+    const started = deferred()
+    const finish = deferred()
     const engine = createLocalQueueEngine({
       base,
       load: async (name) => {
         if (name === "active") {
           return {
             async run() {
-              started.release()
+              started.resolve()
               await finish.promise
             },
           }
@@ -119,11 +102,11 @@ describe("local driver running job claim metadata", () => {
       expect(deadJob?.state).toBe("dead")
       expect(deadJob?.claim).toBeUndefined()
 
-      finish.release()
+      finish.resolve()
       await vi.waitFor(async () => expect(await engine.job(runningId!)).toBeUndefined())
     }
     finally {
-      finish.release()
+      finish.resolve()
       errorSpy.mockRestore()
       engine.close()
     }

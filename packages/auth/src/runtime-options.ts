@@ -6,7 +6,7 @@ import { clientRequest } from "@vite-hub/internal/runtime/client-request"
 import { forwardedRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { isRecord as isPlainObject } from "@vite-hub/internal/object"
 import { resolvePublicUrl } from "@vite-hub/runtime"
-import { configuredAppOrigin } from "@vite-hub/runtime/internal/public-url"
+import { configuredAppOrigin, configuredPublicOrigins } from "@vite-hub/runtime/internal/public-url"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { resolveAuthMountPath } from "./application-path.ts"
 import { createAdminClaimPlugin, readAdminClaim } from "./admin-claim.ts"
@@ -31,10 +31,10 @@ import { endpointRateLimitRules } from "./rate-limit-endpoints.ts"
 import { createSessionRefreshPlugin } from "./session-refresh.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { normalizeAuthBasePath } from "./shared.ts"
-import { optionsKey } from "./options-key.ts"
+import { envRecordKey, isPlainData, optionsKey } from "./options-key.ts"
 import { authCloudflareEnv } from "./request.ts"
 import { validateAuthAccessPolicy, validateAuthAccessRouteRoles, validateAuthComponents } from "./definition.ts"
-import { createAccessPolicyPlugin } from "./access-policy.ts"
+import { createAccessPolicyPlugin, guardApiKeySessions } from "./access-policy.ts"
 import { createDeleteAccount, validateDeleteAccount } from "./delete-account.ts"
 import { assertMembersSessionStore, createMembersGate, readMembers, withMemberScopes } from "./members.ts"
 
@@ -131,6 +131,7 @@ function stripViteHubOptions(
     deleteAccount,
     events,
     firstUserAdmin,
+    signUpMode,
     route: _route,
     secondaryStorage,
     ...rest
@@ -173,9 +174,10 @@ function stripViteHubOptions(
   const adminClaimPlugin = adminClaim ? createAdminClaimPlugin(adminClaim, declaredPlugins) : undefined
   const firstAdminPlugin = firstUserAdmin && !admins.length && !adminClaim && !hasAdminUserIds(declaredPlugins) ? createFirstAdminPlugin(declaredPlugins) : undefined
   const lastAdminPlugin = createLastAdminPlugin(declaredPlugins)
-  const signUpModePlugin = storage.database && impersonation ? createSignUpModePlugin(admins, declaredPlugins) : undefined
+  const signUpModePlugin = storage.database && impersonation && signUpMode !== "open" ? createSignUpModePlugin(admins, declaredPlugins) : undefined
   const accountDeletion = deleteAccount ? createDeleteAccount(deleteAccount, definition === definitionForApp ? getAuthApp() : undefined) : undefined
-  const plugins = [
+  const accessPolicyPlugin = policy || membersGate ? createAccessPolicyPlugin({ policy, members: membersGate }) : undefined
+  const plugins = guardApiKeySessions([
     ...declaredPlugins,
     ...(accountDeletion ? [accountDeletion.plugin] : []),
     ...(impersonation ? [createImpersonationPlugin()] : []),
@@ -184,8 +186,8 @@ function stripViteHubOptions(
     ...(firstAdminPlugin ? [firstAdminPlugin] : []),
     ...(lastAdminPlugin ? [lastAdminPlugin] : []),
     ...(signUpModePlugin ? [signUpModePlugin] : []),
-    ...(policy || membersGate ? [createAccessPolicyPlugin({ policy, members: membersGate })] : []),
-  ]
+    ...(accessPolicyPlugin ? [accessPolicyPlugin] : []),
+  ], accessPolicyPlugin)
   const databaseHooks = impersonation ? withImpersonationExpiry(rest.databaseHooks) : rest.databaseHooks
   const eventPlugin = events ? createAuthEventsPlugin(events) : undefined
   const rateLimit = withRateLimitDefaults({ rateLimit: rest.rateLimit, secondaryStorage: storage.secondaryStorage }, authDatabaseName(database) !== undefined)
@@ -239,6 +241,169 @@ export function trustsProxyHeaders(options: unknown): boolean {
   return isPlainObject(options) && isPlainObject(options.advanced) && options.advanced.trustedProxyHeaders === true
 }
 
+function encodeOptionalString(value: string | undefined): string {
+  return value === undefined ? "u" : `s:${value.length}:${value}`
+}
+
+function hasForwardedHeaders(request: Pick<Request, "headers">): boolean {
+  return Boolean(request.headers.get("x-forwarded-host") || request.headers.get("x-forwarded-proto"))
+}
+
+function readRawEnvString(
+  name: string,
+  bindings: Record<string, unknown> | undefined,
+  processEnv: Record<string, unknown> | undefined,
+): string | undefined {
+  const value = bindings && Object.prototype.propertyIsEnumerable.call(bindings, name)
+    ? Reflect.get(bindings, name)
+    : (processEnv && Object.prototype.propertyIsEnumerable.call(processEnv, name) ? Reflect.get(processEnv, name) : undefined)
+  return typeof value === "string" ? value.trim() || undefined : undefined
+}
+
+function readRawEnvSecret(
+  name: "BETTER_AUTH_SECRET" | "BETTER_AUTH_SECRETS" | "AUTH_SECRET",
+  bindings: Record<string, unknown> | undefined,
+  processEnv: Record<string, unknown> | undefined,
+): string | undefined {
+  const binding = bindings?.[name]
+  if (typeof binding === "string" && binding) return binding
+  const value = processEnv?.[name]
+  return typeof value === "string" && value ? value : undefined
+}
+
+function readRawViteHubSecret(
+  bindings: Record<string, unknown> | undefined,
+  processEnv: Record<string, unknown> | undefined,
+): string | undefined {
+  const value = bindings && Object.prototype.propertyIsEnumerable.call(bindings, "VITEHUB_SECRET")
+    ? bindings.VITEHUB_SECRET
+    : (processEnv && Object.prototype.propertyIsEnumerable.call(processEnv, "VITEHUB_SECRET") ? processEnv.VITEHUB_SECRET : undefined)
+  return typeof value === "string" && value ? value : undefined
+}
+
+interface StaticDeclaredKeyInfo {
+  readonly cacheable: boolean
+  readonly baseKeyId: number | undefined
+  readonly hasExplicitSecret: boolean
+  readonly hasExplicitSecrets: boolean
+  readonly hasOwnSecretOrSecrets: boolean
+  readonly adminClaimDisabled: boolean
+}
+
+const staticDeclaredKeyCache = new WeakMap<object, StaticDeclaredKeyInfo>()
+let nextStaticBaseKeyId = 0
+
+function getStaticDeclaredKeyInfo(declared: AuthRuntimeOptions & Record<string, unknown>): StaticDeclaredKeyInfo {
+  let info = staticDeclaredKeyCache.get(declared)
+  if (info) return info
+
+  let cacheable = isPlainData(declared) && Object.getOwnPropertySymbols(declared).length === 0
+  if (cacheable) {
+    const names = Object.getOwnPropertyNames(declared)
+    for (let index = 0; index < names.length; index++) {
+      const descriptor = Object.getOwnPropertyDescriptor(declared, names[index]!)
+      if (!descriptor || !("value" in descriptor)) {
+        cacheable = false
+        break
+      }
+    }
+  }
+
+  if (!cacheable) {
+    info = {
+      cacheable: false,
+      baseKeyId: undefined,
+      hasExplicitSecret: false,
+      hasExplicitSecrets: false,
+      hasOwnSecretOrSecrets: false,
+      adminClaimDisabled: false,
+    }
+  }
+  else {
+    const database = authDatabaseName(declared.database)
+    const keyed = database === undefined ? declared : { ...declared, database: undefined }
+    info = {
+      cacheable: true,
+      baseKeyId: optionsKey([keyed, database ?? null]) === undefined ? undefined : nextStaticBaseKeyId++,
+      hasExplicitSecret: Boolean(declared.secret),
+      hasExplicitSecrets: Boolean(declared.secrets),
+      hasOwnSecretOrSecrets: Object.hasOwn(declared, "secret") || Object.hasOwn(declared, "secrets"),
+      adminClaimDisabled: declared.adminClaim === false,
+    }
+  }
+
+  staticDeclaredKeyCache.set(declared, info)
+  return info
+}
+
+function staticProviderKey(
+  info: StaticDeclaredKeyInfo,
+  requestRuntimeOptions: AuthRuntimeOptions & Record<string, unknown>,
+  event: ViteHubContext | undefined,
+): string | undefined {
+  if (info.baseKeyId === undefined) return undefined
+  const bindings = authCloudflareEnv(event)
+  const processEnv = globalThis.process?.env
+  const dev = isDevelopmentServer()
+  const admins = readRawEnvString("VITEHUB_ADMINS", bindings, processEnv)
+  const members = readRawEnvString("VITEHUB_MEMBERS", bindings, processEnv)
+  const adminClaim = info.adminClaimDisabled ? undefined : readRawEnvString("VITEHUB_ADMIN_CLAIM", bindings, processEnv)
+  const envSecrets = info.hasExplicitSecrets ? undefined : readRawEnvSecret("BETTER_AUTH_SECRETS", bindings, processEnv)
+  const envLegacySecret = info.hasExplicitSecret
+    ? undefined
+    : (readRawEnvSecret("BETTER_AUTH_SECRET", bindings, processEnv) || readRawEnvSecret("AUTH_SECRET", bindings, processEnv))
+  const rootSecret = (!info.hasExplicitSecret && !info.hasExplicitSecrets && !envSecrets && !envLegacySecret && !(dev && info.hasOwnSecretOrSecrets))
+    ? readRawViteHubSecret(bindings, processEnv)
+    : undefined
+  const trustedOriginsRaw = bindings?.BETTER_AUTH_TRUSTED_ORIGINS ?? processEnv?.BETTER_AUTH_TRUSTED_ORIGINS
+  let trustedOriginsKey: string
+  if (trustedOriginsRaw === undefined) trustedOriginsKey = "u"
+  else if (typeof trustedOriginsRaw === "string") trustedOriginsKey = `s:${trustedOriginsRaw.length}:${trustedOriginsRaw}`
+  else {
+    const keyed = optionsKey(trustedOriginsRaw)
+    if (keyed === undefined) return undefined
+    trustedOriginsKey = `o:${keyed}`
+  }
+
+  const baseURL = typeof requestRuntimeOptions.baseURL === "string" ? requestRuntimeOptions.baseURL : undefined
+  const hasRuntimeTrustedOrigins = requestRuntimeOptions.trustedOrigins ? "1" : "0"
+  return `static:${info.baseKeyId}|${encodeOptionalString(baseURL)}|${hasRuntimeTrustedOrigins}|${dev ? "1" : "0"}|${encodeOptionalString(admins)}|${encodeOptionalString(members)}|${encodeOptionalString(adminClaim)}|${encodeOptionalString(envSecrets)}|${encodeOptionalString(envLegacySecret)}|${encodeOptionalString(rootSecret)}|${trustedOriginsKey}`
+}
+
+/**
+ * Canonical key for all request inputs passed to a `defineAuth(fn)` callback that opts into input caching.
+ * Compares primitive/plain values by value and bindings/class instances by identity, while normalizing
+ * per-request env wrapper objects (such as Cloudflare Worker env wrappers) by their enumerable entries.
+ */
+export function authRequestInputKey(input: {
+  env: Record<string, unknown>
+  event?: ViteHubContext
+  request: Pick<Request, "headers" | "url">
+  trusted?: boolean
+}): string | undefined {
+  const client = clientRequest(input.request)
+  const publicOrigins = configuredPublicOrigins()
+  const publicOrigin = configuredAppOrigin(client)
+  const clientUrlOrigin = publicOrigin ?? new URL(client.url).origin
+  const proxiedOrigin = publicOrigin ?? (hasForwardedHeaders(client) ? forwardedRequestOrigin(client) : clientUrlOrigin)
+  if (input.trusted === undefined && proxiedOrigin !== clientUrlOrigin) return undefined
+
+  const envKey = envRecordKey(input.env)
+  if (envKey === undefined) return undefined
+  const cfEnv = authCloudflareEnv(input.event)
+  const cfEnvKey = cfEnv === input.env ? "=" : envRecordKey(cfEnv)
+  if (cfEnvKey === undefined) return undefined
+
+  const effectiveOrigin = input.trusted ? proxiedOrigin : clientUrlOrigin
+  const processEnv = globalThis.process?.env
+  let publicOriginsKey = `${publicOrigins.length}`
+  for (let index = 0; index < publicOrigins.length; index++) {
+    const origin = publicOrigins[index]!
+    publicOriginsKey += `|${origin.length}:${origin}`
+  }
+  return `input:${envKey.length}:${envKey}|${cfEnvKey.length}:${cfEnvKey}|${clientUrlOrigin.length}:${clientUrlOrigin}|${effectiveOrigin.length}:${effectiveOrigin}|${encodeOptionalString(publicOrigin)}|${publicOriginsKey}|${isDevelopmentServer() ? "1" : "0"}|${encodeOptionalString(processEnv?.VITEHUB_ADMINS)}|${encodeOptionalString(processEnv?.VITEHUB_MEMBERS)}|${encodeOptionalString(processEnv?.VITEHUB_ADMIN_CLAIM)}|${encodeOptionalString(processEnv?.VITEHUB_SECRET)}|${encodeOptionalString(processEnv?.BETTER_AUTH_SECRET)}|${encodeOptionalString(processEnv?.BETTER_AUTH_SECRETS)}|${encodeOptionalString(processEnv?.AUTH_SECRET)}|${encodeOptionalString(processEnv?.BETTER_AUTH_TRUSTED_ORIGINS)}`
+}
+
 /**
  * Resolves one coherent option snapshot before projecting it for Better Auth or host callers. The options come from one
  * place: the static Definition object, or the object that the Definition callback returns.
@@ -256,31 +421,50 @@ export function resolveAuthOptions(
   const usesContext = !request || callback
   const env = usesContext ? input.env?.(input.event) ?? {} : {}
   const client = request && clientRequest(request)
-  const publicOrigin = client ? configuredAppOrigin(client) : undefined
-  const clientUrlOrigin = client ? publicOrigin ?? new URL(client.url).origin : undefined
-  const proxiedOrigin = client ? publicOrigin ?? forwardedRequestOrigin(client) : undefined
-  const resolveAt = (origin: string | undefined) => {
-    const context: AuthRuntimeContext = {
-      env,
-      ...(request ? { request } : {}),
-      requestOrigin: usesContext && origin ? origin : "http://localhost",
-    }
-    // SAFETY: The callback returns AuthRuntimeOptions and the static branch is typed as AuthRuntimeOptions by AuthDefinition.
-    const declared = (callback
+  const publicOrigin = configuredAppOrigin(client)
+
+  let declared: AuthRuntimeOptions & Record<string, unknown>
+  let trusted: boolean
+  let directTrusted = false
+  let proxiedOrigin: string | undefined
+
+  if (callback) {
+    const clientUrlOrigin = client ? publicOrigin ?? new URL(client.url).origin : undefined
+    proxiedOrigin = client
+      ? publicOrigin ?? (hasForwardedHeaders(client) ? forwardedRequestOrigin(client) : clientUrlOrigin)
+      : undefined
+    const resolveAt = (origin: string | undefined) => {
+      const context: AuthRuntimeContext = {
+        env,
+        ...(request && !definition.cacheByInput ? { request } : {}),
+        requestOrigin: usesContext && origin ? origin : "http://localhost",
+      }
       // SAFETY: `callback` is true only when definition.options is the AuthDefinitionResolver branch.
-      ? (definition.options as AuthDefinitionResolver)(context)
-      : definition.options) as AuthRuntimeOptions & Record<string, unknown>
-    return { declared, trusted: trustsProxyHeaders(declared) }
+      const value = (definition.options as AuthDefinitionResolver)(context) as AuthRuntimeOptions & Record<string, unknown>
+      return { declared: value, trusted: trustsProxyHeaders(value) }
+    }
+    const direct = resolveAt(clientUrlOrigin ?? publicOrigin)
+    directTrusted = direct.trusted
+    let resolved = direct
+    if (request && resolved.trusted && proxiedOrigin !== clientUrlOrigin) {
+      const forwarded = resolveAt(proxiedOrigin)
+      resolved = forwarded.trusted ? forwarded : {
+        trusted: false,
+        declared: { ...resolved.declared, advanced: { ...resolved.declared.advanced, trustedProxyHeaders: false } },
+      }
+    }
+    declared = resolved.declared
+    trusted = resolved.trusted
   }
-  let resolved = resolveAt(clientUrlOrigin)
-  if (request && callback && resolved.trusted && proxiedOrigin !== clientUrlOrigin) {
-    const forwarded = resolveAt(proxiedOrigin)
-    resolved = forwarded.trusted ? forwarded : {
-      trusted: false,
-      declared: { ...resolved.declared, advanced: { ...resolved.declared.advanced, trustedProxyHeaders: false } },
+  else {
+    // SAFETY: The static branch is typed as AuthRuntimeOptions by AuthDefinition.
+    declared = definition.options as AuthRuntimeOptions & Record<string, unknown>
+    trusted = trustsProxyHeaders(declared)
+    if (client && trusted) {
+      proxiedOrigin = publicOrigin ?? (hasForwardedHeaders(client) ? forwardedRequestOrigin(client) : undefined)
     }
   }
-  const { declared, trusted } = resolved
+
   let requestRuntimeOptions = (callback ? declared : {}) as AuthRuntimeOptions & Record<string, unknown>
   if (client) {
     const requestOrigin = trusted && proxiedOrigin ? proxiedOrigin : client.url
@@ -288,13 +472,22 @@ export function resolveAuthOptions(
     if (!baseURL) {
       throw authErrorDiagnostics.AUTH_R0022({ message: `[vitehub] The request host ${new URL(requestOrigin).host} is not an origin of vitehub({ publicUrl }), so Auth has no base URL.` })
     }
-    // SAFETY: Origin defaults preserve the runtime options shape and add only supported Better Auth fields.
-    requestRuntimeOptions = {
-      ...(!Object.hasOwn(declared, "trustedOrigins") ? { trustedOrigins: [baseURL] } : {}),
-      ...requestRuntimeOptions,
-      baseURL,
-    } as AuthRuntimeOptions & Record<string, unknown>
+    if (callback) {
+      // SAFETY: Origin defaults preserve the runtime options shape and add only supported Better Auth fields.
+      requestRuntimeOptions = {
+        ...(!Object.hasOwn(declared, "trustedOrigins") ? { trustedOrigins: [baseURL] } : {}),
+        ...requestRuntimeOptions,
+        baseURL,
+      } as AuthRuntimeOptions & Record<string, unknown>
+    }
+    else {
+      // SAFETY: Static request runtime options add only supported Better Auth origin fields.
+      requestRuntimeOptions = (Object.hasOwn(declared, "trustedOrigins")
+        ? { baseURL }
+        : { trustedOrigins: [baseURL], baseURL }) as AuthRuntimeOptions & Record<string, unknown>
+    }
   }
+  else if (publicOrigin && !declared.baseURL) requestRuntimeOptions = { ...requestRuntimeOptions, baseURL: publicOrigin }
   let snapshot: AuthRuntimeOptions & Record<string, unknown> | undefined
   const resolveSnapshot = () => snapshot ??= callback ? requestRuntimeOptions : { ...declared, ...requestRuntimeOptions }
   let environment: ProviderEnvironment | undefined
@@ -302,12 +495,17 @@ export function resolveAuthOptions(
   return {
     get options() { return resolveSnapshot() },
     get providerOptions() {
-      const options = resolveSnapshot()
-      const environment = resolveEnvironment()
-      ensureWebContainerRequestState()
-      return withResolvedSecrets(withWebContainerCookies(withPasswordHasher(stripViteHubOptions(definition, options, environment))), environment)
+      return providerOptionsFromSnapshot(definition, resolveSnapshot(), input.event, resolveEnvironment())
     },
     get providerKey() {
+      if (callback && definition.cacheByInput && request) {
+        if (directTrusted && !trusted) return undefined
+        return authRequestInputKey({ env, event: input.event, request, trusted })
+      }
+      if (!callback) {
+        const info = getStaticDeclaredKeyInfo(declared)
+        if (info.cacheable) return staticProviderKey(info, requestRuntimeOptions, input.event)
+      }
       const snapshot = resolveSnapshot()
       const database = authDatabaseName(snapshot.database)
       const keyed = database === undefined ? snapshot : { ...snapshot, database: undefined }
@@ -315,4 +513,14 @@ export function resolveAuthOptions(
     },
     requestRuntimeOptions,
   }
+}
+
+export function providerOptionsFromSnapshot(
+  definition: AuthDefinition,
+  options: AuthRuntimeOptions & Record<string, unknown>,
+  event?: ViteHubContext,
+  environment = readProviderEnvironment(options, event),
+) {
+  ensureWebContainerRequestState()
+  return withResolvedSecrets(withWebContainerCookies(withPasswordHasher(stripViteHubOptions(definition, options, environment))), environment)
 }

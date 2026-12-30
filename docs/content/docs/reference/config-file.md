@@ -6,9 +6,7 @@ navigation.group: Build
 icon: i-lucide-file-cog
 ---
 
-Pass ViteHub options to `vitehub()` in `vite.config.ts`, or set `vitehub:` in `nuxt.config.ts`. That is the main path, and the other docs pages use it.
-
-You can also put the options in a `vitehub.config.ts` file. The file is optional. Use it when you want the ViteHub options in one file that does not depend on the framework, or when one team owns the ViteHub options and another team owns the Vite or Nuxt config.
+Pass ViteHub options to `vitehub()` in `vite.config.ts` or `vitehub:` in `nuxt.config.ts`, or put them in an optional `vitehub.config.ts` when you want framework-independent or separately owned ViteHub options.
 
 ## The file
 
@@ -32,9 +30,7 @@ ViteHub looks for these names, in this order, and uses the first one that exists
 3. `vitehub.config.js`
 4. `vitehub.config.mjs`
 
-ViteHub looks only in the project root. It does not look in parent folders. When there is no file, ViteHub reads nothing and the build costs the same as before.
-
-You still register ViteHub in the framework. The file adds options, but it does not add the plugin or the module.
+ViteHub checks only the project root (not parent folders), adds no overhead when the file is absent, and still requires registering the plugin or Nuxt module in the framework config:
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -99,10 +95,7 @@ ViteHub checks the options of the file with the same rules as inline options. An
 
 ## Development
 
-ViteHub loads the file each time the config loads. When you change the file during development, the server restarts:
-
-- In Vite, the ViteHub plugin watches the file and restarts the Vite server.
-- In Nuxt, the module adds the file to `watch`, so Nuxt restarts.
+ViteHub reloads the file on every config load; changing it in development restarts the Vite or Nuxt dev server.
 
 ## Inspect the final options
 
@@ -148,5 +141,3 @@ The build loads the file with jiti and runs it. `vitehub status`, `vitehub add`,
 | The usual setup for one app | `vitehub()` or `vitehub:` in `nuxt.config.ts` |
 | One place for the ViteHub options, whatever the framework | `vitehub.config.ts` |
 | A shared default that one app changes | `vitehub.config.ts`, and the change inline |
-
-Keep each option in one place when you can. `vitehub inspect config` shows which layer won when an option is in more than one place.

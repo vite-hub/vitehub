@@ -204,8 +204,6 @@ A surface is the place where a spec renders. Pass the same surface to `catalogPr
 | `chatCard` | A card in Slack, Teams, Discord, or Telegram | All but Badge, Tabs, and Form |
 | `chatModal` | A chat modal, such as a Slack modal | Stack, Text, Heading, KeyValue, and Form |
 
-- A chat card has no inputs. To ask for values in a chat, send a Form in a chat modal.
-- A chat modal holds a form, not buttons or tables.
 - Stack, Text, Heading, and KeyValue render on every surface. `portableEntries(catalog)` returns them.
 - A Form also needs a form that the surface can draw. An MCP elicitation takes only choices of text, so `validateSpec()` refuses a form with a choice of numbers on `mcp`, and `catalogPrompt()` leaves that form out.
 
@@ -264,6 +262,4 @@ defineProps<{ value: number }>()
 
 ## Next
 
-- [Forms](/docs/forms/mcp-and-chat): draw one schema as a web form, an MCP elicitation, and a chat modal.
-- [Page](/docs/agents/capabilities/page): let the Agent work the page that the person has open, instead of sending new UI.
-- [ViteHub UI](/docs/ui): build the rest of the page with ui-sdk parts.
+See [Forms in MCP and chat](/docs/forms/mcp-and-chat), [Page](/docs/agents/capabilities/page), and [ViteHub UI](/docs/ui).

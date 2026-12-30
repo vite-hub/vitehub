@@ -1,29 +1,71 @@
 {
-  "version": 2,
-  "fingerprintScheme": 5,
-  "doctorVersion": "0.3.3",
+  "version": 3,
+  "fingerprintScheme": 6,
+  "doctorVersion": "0.9.3",
+  "projectRoot": "../../playground/content",
   "diagnostics": [
     {
+      "code": "NITRO0027",
+      "ruleId": "nitro/h3/prefer-nitro-h3",
+      "file": "server/routes/[...path].get.ts",
+      "fingerprint": "306e8d0c6549ee2c273b61e7453b7b36fc903a9fd7291f802dfd795897b14ee5"
+    },
+    {
+      "code": "NITRO0027",
+      "ruleId": "nitro/h3/prefer-nitro-h3",
+      "file": "server/routes/api/users.get.ts",
+      "fingerprint": "3372724debf96c00001582e84ade977bab3d6a4d4771626185c465da99f80079"
+    },
+    {
+      "code": "NITRO0027",
+      "ruleId": "nitro/h3/prefer-nitro-h3",
+      "file": "server/routes/blog/[...id].get.ts",
+      "fingerprint": "48a1743a092da1ef0ab28cdfe89ae07ada3dd947246da3eb4e0ca95caeefa9cb"
+    },
+    {
+      "code": "NITRO0027",
+      "ruleId": "nitro/h3/prefer-nitro-h3",
+      "file": "server/routes/index.get.ts",
+      "fingerprint": "49f31885f9c900b82e5a7bc54d99ee99958509d8f8c1c107a00b65ba9f98560b"
+    },
+    {
+      "code": "NITRO0027",
+      "ruleId": "nitro/h3/prefer-nitro-h3",
+      "file": "server/routes/login.get.ts",
+      "fingerprint": "652be7faa78e5d3ed835de9f56e762047ea8c124b2d09e028e47eb62e554ee70"
+    },
+    {
+      "code": "TS0015",
+      "ruleId": "typescript/boundaries/no-inherited-key-lookup",
+      "file": "server/routes/[...path].get.ts",
+      "fingerprint": "7a0ed636ef2e85c49cf755540b0fbc954e3fbb50e1155a49e97c1aa4e95063e6"
+    },
+    {
+      "code": "VHUB0036",
       "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "server/routes/[...path].get.ts",
       "fingerprint": "34c53be831fb7cb8327ad5aaa7065ded2ef48182a0d5c46ff13bbe502b40e62f"
     },
     {
+      "code": "VHUB0036",
       "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "server/routes/api/users.get.ts",
       "fingerprint": "3fe2d9cf3488a467e40bfea162fc92c38faf6273faf48f48760eae23ebc41485"
     },
     {
+      "code": "VHUB0036",
       "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "server/routes/blog/[...id].get.ts",
       "fingerprint": "2e0e90f2399171ecf98e5c3cf4834cd1b4b8cc6099a7a38a82e7b59968821839"
     },
     {
+      "code": "VHUB0036",
       "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "server/routes/index.get.ts",
       "fingerprint": "c502497bd19973cb8c223e5eebaca7c219533bab8efbb0237c48c03ade4961b8"
     },
     {
+      "code": "VHUB0036",
       "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "server/routes/login.get.ts",
       "fingerprint": "c81c546714df15307b9e889f649e08641d9187e0197117392b68c54bfad4d23d"

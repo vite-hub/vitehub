@@ -1,23 +1,12 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
-import { runViteHubCli } from "../src/index.ts"
+import { runCli } from "./support/cli.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { ViteHubCliSeed, ViteHubCliSeedOptions } from "@vite-hub/internal/cli"
-
-const directories: string[] = []
-
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
-
-function stream() {
-  let value = ""
-  return { output: () => value, write: (chunk: string | Uint8Array) => (value += String(chunk), true) }
-}
 
 function seed(name: string, code: number | undefined, calls: Array<[string, ViteHubCliSeedOptions]>): ViteHubCliSeed {
   return { files: `server/seed/${name}/`, name, run: vi.fn(async (options) => {
@@ -26,19 +15,14 @@ function seed(name: string, code: number | undefined, calls: Array<[string, Vite
   }) }
 }
 
-async function run(args: string[], seeds: ViteHubCliSeed[], options: { cwd?: string, env?: NodeJS.ProcessEnv } = {}) {
-  const stdout = stream()
-  const stderr = stream()
+function run(args: string[], seeds: ViteHubCliSeed[], options: { cwd?: string, env?: NodeJS.ProcessEnv } = {}) {
   const cwd = options.cwd ?? "/repo"
-  const exitCode = await runViteHubCli({
+  return runCli({
     args,
     cwd,
     env: options.env ?? {},
     loadConfig: async () => ({ plugins: [{ vitehub: { cli: { namespaces: [], publicUrl: "https://app.example", seeds } } }], root: cwd }),
-    stderr,
-    stdout,
   })
-  return { exitCode, stderr: stderr.output(), stdout: stdout.output() }
 }
 
 describe("vitehub seed", () => {
@@ -101,8 +85,7 @@ describe("vitehub seed", () => {
   })
 
   it("loads the env files of --stage for every seed and restores the environment", async () => {
-    const cwd = await mkdtemp(join(tmpdir(), "vitehub-cli-seed-"))
-    directories.push(cwd)
+    const cwd = await tempDir("vitehub-cli-seed-")
     await writeFile(join(cwd, ".env.staging"), "SEED_STAGE_VALUE=staging\nSEED_SHELL_VALUE=file\n")
     const seen: Array<string | undefined> = []
     const stageSeed: ViteHubCliSeed = { files: "server/seed/kv/", name: "kv", run: async (options) => {
@@ -118,7 +101,7 @@ describe("vitehub seed", () => {
     const calls: Array<[string, ViteHubCliSeedOptions]> = []
     const kv = seed("kv", 0, calls)
     const modes: Array<string | undefined> = []
-    const exitCode = await runViteHubCli({
+    const { exitCode } = await runCli({
       args: ["seed", "kv", "--remote", ...stageArgs],
       cwd: "/repo",
       env: {},
@@ -127,8 +110,6 @@ describe("vitehub seed", () => {
         const publicUrl = mode === "staging" ? "https://staging.example" : "https://production.example"
         return { plugins: [{ vitehub: { cli: { namespaces: [], publicUrl, seeds: [kv] } } }], root: "/repo" }
       },
-      stderr: stream(),
-      stdout: stream(),
     })
     expect(exitCode).toBe(0)
     expect(modes).toEqual(["staging"])

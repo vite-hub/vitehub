@@ -1,4 +1,5 @@
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { testPrivateKey } from "./support/git.ts";
 
 vi.mock("node:child_process", async () => {
   const { promisify } = await import("node:util");
@@ -16,6 +17,12 @@ vi.mock("#vitehub/agent/registry", () => ({ default: {}, loadAgentHost: async ()
 
 import { publishAgentActivity } from "@vite-hub/agent";
 import { createGitHubAppCredentials, createGitHubHost } from "../src/github/host.ts";
+
+function forgeAccess(channel: object) {
+  const access: unknown = Reflect.get(channel, Symbol.for("vitehub.agent.forgeAccess"))
+  if (typeof access !== "function") throw new Error("The host channel has no forge access.")
+  return access as (input: Record<string, unknown>, scope: Record<string, unknown>) => Promise<{ token: string, identity?: unknown }>
+}
 
 it("isolates provider credentials and git directories across concurrent checkouts", async () => {
   let token = 0
@@ -52,14 +59,11 @@ it("isolates provider credentials and git directories across concurrent checkout
 it("gives the channel forge access the host commit identity", async () => {
   const identity = { login: "quiver-bot[bot]", email: "294442778+quiver-bot[bot]@users.noreply.github.com" }
   const host = createGitHubHost({ credentials: () => ({ token: "installation-token" }), identity })
-  const access: unknown = Reflect.get(host.channel(), Symbol.for("vitehub.agent.forgeAccess"))
-  if (typeof access !== "function") throw new Error("The host channel has no forge access.")
-  await expect(access({}, { repository: "acme/app" })).resolves.toEqual({ token: "installation-token", identity });
+  await expect(forgeAccess(host.channel())({}, { repository: "acme/app" })).resolves.toEqual({ token: "installation-token", identity });
 })
 
 it("mints a new App token when the cached one expires within the requested lifetime", async () => {
-  const { generateKeyPairSync } = await import("node:crypto")
-  const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "pem", type: "pkcs8" }).toString()
+  const privateKey = testPrivateKey()
   const now = Date.now()
   const clock = vi.spyOn(Date, "now").mockReturnValue(now)
   let minted = 0
@@ -69,24 +73,20 @@ it("mints a new App token when the cached one expires within the requested lifet
     if (path.startsWith("/users/")) return Response.json({ id: 70 })
     return Response.json({ token: `app-token-${++minted}`, expires_at: new Date(Date.now() + 3_600_000).toISOString() })
   })
-  try {
-    const host = createGitHubHost({ credentials: () => ({ appId: 7, installationId: 9, owner: "acme", privateKey }) })
-    const access: unknown = Reflect.get(host.channel(), Symbol.for("vitehub.agent.forgeAccess"))
-    if (typeof access !== "function") throw new Error("The host channel has no forge access.")
-    expect((await access({}, { repository: "acme/app" })).token).toBe("app-token-1")
-    clock.mockReturnValue(now + 50 * 60_000)
-    expect((await access({}, { repository: "acme/app" })).token).toBe("app-token-1")
-    expect((await access({}, { repository: "acme/app", minLifetime: 55 * 60_000 })).token).toBe("app-token-2")
-  }
-  finally {
+  onTestFinished(() => {
     clock.mockRestore()
     vi.unstubAllGlobals()
-  }
+  })
+  const host = createGitHubHost({ credentials: () => ({ appId: 7, installationId: 9, owner: "acme", privateKey }) })
+  const access = forgeAccess(host.channel())
+  expect((await access({}, { repository: "acme/app" })).token).toBe("app-token-1")
+  clock.mockReturnValue(now + 50 * 60_000)
+  expect((await access({}, { repository: "acme/app" })).token).toBe("app-token-1")
+  expect((await access({}, { repository: "acme/app", minLifetime: 55 * 60_000 })).token).toBe("app-token-2")
 });
 
 it("commits and comments as the bot of its GitHub App without a configured identity", async () => {
-  const { generateKeyPairSync } = await import("node:crypto")
-  const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "pem", type: "pkcs8" }).toString()
+  const privateKey = testPrivateKey()
   const requests: string[] = []
   const fetcher = vi.fn<typeof fetch>(async (input, init) => {
     const path = new URL(input instanceof Request ? input.url : input).pathname
@@ -116,37 +116,31 @@ it("commits and comments as the bot of its GitHub App without a configured ident
     throw new Error(`Unexpected GitHub API call: ${init?.method} ${path}`)
   })
   vi.stubGlobal("fetch", fetcher)
-  try {
-    const { credentials } = createGitHubAppCredentials({ appId: 294442778, installationId: 9, owner: "quiverdk", privateKey })
-    const host = createGitHubHost({ credentials })
-    const bot = { login: "quiver-bot[bot]", email: "294442779+quiver-bot[bot]@users.noreply.github.com" }
-    const channel = host.channel({ activity: true })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const { credentials } = createGitHubAppCredentials({ appId: 294442778, installationId: 9, owner: "quiverdk", privateKey })
+  const host = createGitHubHost({ credentials })
+  const bot = { login: "quiver-bot[bot]", email: "294442779+quiver-bot[bot]@users.noreply.github.com" }
+  const channel = host.channel({ activity: true })
 
-    const { env } = await host.access({ repository: "quiverdk/portal" })
-    expect(env).toMatchObject({ GIT_AUTHOR_NAME: bot.login, GIT_AUTHOR_EMAIL: bot.email, GIT_COMMITTER_NAME: bot.login, GIT_COMMITTER_EMAIL: bot.email })
-    expect(host.identity()).toBe(bot.login)
-    expect(host.appId?.()).toBe(294442778)
+  const { env } = await host.access({ repository: "quiverdk/portal" })
+  expect(env).toMatchObject({ GIT_AUTHOR_NAME: bot.login, GIT_AUTHOR_EMAIL: bot.email, GIT_COMMITTER_NAME: bot.login, GIT_COMMITTER_EMAIL: bot.email })
+  expect(host.identity()).toBe(bot.login)
+  expect(host.appId?.()).toBe(294442778)
 
-    await publishAgentActivity({ name: "worker", channels: { github: channel } }, {
-      channelId: "github", target: { repository: "quiverdk/portal", issue: 42 },
-      activity: { runId: "app-run", status: "completed", links: [], tasks: [] },
-    })
-    expect(fetcher).toHaveBeenCalledWith("https://api.github.com/repos/quiverdk/portal/issues/comments/7", expect.objectContaining({ method: "PATCH" }))
-    const access: unknown = Reflect.get(channel, Symbol.for("vitehub.agent.forgeAccess"))
-    if (typeof access !== "function") throw new Error("The host channel has no forge access.")
-    await expect(access({}, { repository: "quiverdk/portal" })).resolves.toEqual({ token: "app-token", identity: bot })
-    expect(requests.filter(path => path === "/app")).toHaveLength(1)
+  await publishAgentActivity({ name: "worker", channels: { github: channel } }, {
+    channelId: "github", target: { repository: "quiverdk/portal", issue: 42 },
+    activity: { runId: "app-run", status: "completed", links: [], tasks: [] },
+  })
+  expect(fetcher).toHaveBeenCalledWith("https://api.github.com/repos/quiverdk/portal/issues/comments/7", expect.objectContaining({ method: "PATCH" }))
+  await expect(forgeAccess(channel)({}, { repository: "quiverdk/portal" })).resolves.toEqual({ token: "app-token", identity: bot })
+  expect(requests.filter(path => path === "/app")).toHaveLength(1)
 
-    const fallbackChannel = createGitHubHost({
-      credentials: ({ repository }) => repository ? { token: "fallback-token" } : { appId: 294442778, installationId: 9, owner: "quiverdk", privateKey },
-    }).channel({ activity: true })
-    await publishAgentActivity({ name: "worker", channels: { github: fallbackChannel } }, {
-      channelId: "github", target: { repository: "quiverdk/portal", issue: 43 },
-      activity: { runId: "fallback-run", status: "completed", links: [], tasks: [] },
-    })
-    expect(fetcher).toHaveBeenCalledWith("https://api.github.com/repos/quiverdk/portal/issues/comments/8", expect.objectContaining({ method: "PATCH" }))
-  }
-  finally {
-    vi.unstubAllGlobals()
-  }
+  const fallbackChannel = createGitHubHost({
+    credentials: ({ repository }) => repository ? { token: "fallback-token" } : { appId: 294442778, installationId: 9, owner: "quiverdk", privateKey },
+  }).channel({ activity: true })
+  await publishAgentActivity({ name: "worker", channels: { github: fallbackChannel } }, {
+    channelId: "github", target: { repository: "quiverdk/portal", issue: 43 },
+    activity: { runId: "fallback-run", status: "completed", links: [], tasks: [] },
+  })
+  expect(fetcher).toHaveBeenCalledWith("https://api.github.com/repos/quiverdk/portal/issues/comments/8", expect.objectContaining({ method: "PATCH" }))
 })

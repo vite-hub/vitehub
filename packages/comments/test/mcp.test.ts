@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { installStandardContext } from "@vite-hub/runtime/internal/h3"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { commentsMcpTools } from "../src/runtime/mcp.ts"
 import { mcpToolResult } from "../src/runtime/index.ts"
@@ -48,22 +48,21 @@ describe("Comments MCP tools", () => {
     })
     const answered = vi.fn()
     const result = call.then(answered)
-    try {
-      await vi.waitFor(() => expect(answered).toHaveBeenCalledWith({
-        text: isReply ? `Replied to thread ${thread!.id}.` : `Thread ${thread!.id} is resolved.`,
-        structured: expect.any(Object),
-      }))
-      expect(waitUntil).toHaveBeenCalledTimes(1)
-      const drained = vi.fn()
-      const flush = comments.flush().then(drained)
-      await Promise.resolve()
-      expect(drained).not.toHaveBeenCalled()
-      finish()
-      await Promise.all([flush, waitUntil.mock.calls[0]![0]])
-    } finally {
+    onTestFinished(async () => {
       finish()
       await result
-    }
+    })
+    await vi.waitFor(() => expect(answered).toHaveBeenCalledWith({
+      text: isReply ? `Replied to thread ${thread!.id}.` : `Thread ${thread!.id} is resolved.`,
+      structured: expect.any(Object),
+    }))
+    expect(waitUntil).toHaveBeenCalledTimes(1)
+    const drained = vi.fn()
+    const flush = comments.flush().then(drained)
+    await Promise.resolve()
+    expect(drained).not.toHaveBeenCalled()
+    finish()
+    await Promise.all([flush, waitUntil.mock.calls[0]![0]])
   })
 
   it.each([undefined, "matching"])("fills readable pages after denied and nonmatching threads (search: %s)", async (search) => {

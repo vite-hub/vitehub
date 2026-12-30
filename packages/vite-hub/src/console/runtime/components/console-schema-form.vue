@@ -54,7 +54,7 @@ function update(name: string, value: unknown): void {
 </script>
 
 <template>
-  <div class="@container grid grid-cols-1 gap-px" role="group" aria-label="Properties">
+  <div data-export-omit class="@container grid grid-cols-1 gap-px" role="group" aria-label="Properties">
     <slot />
     <template v-for="({ fields: group, paired }, index) in groups" :key="index">
       <div v-if="index" class="flex items-center gap-2">

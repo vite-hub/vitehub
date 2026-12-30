@@ -48,20 +48,6 @@ The command finds every module in the app that a codemod supports and runs those
  })
 ```
 
-It adds the options to a `vitehub()` call that is already in `plugins`, and adds `vite-hub` to `package.json`. The report lists each plugin that it cannot move, such as a plugin with a second argument, a plugin inside another call, or a key that `vitehub()` already sets. It reports owner plugins in `vite.plugins` of `nuxt.config.ts`, and you move them into the `vitehub` key.
+Run `npx @vite-hub/codemods owner-plugins --dry-run` to preview it. It adds the options to an existing `vitehub()` call in `plugins`, adds `vite-hub` to `package.json`, and reports any plugin it cannot move (such as a second argument, a nested call, a duplicate key, or owner plugins in `vite.plugins` of `nuxt.config.ts`).
 
-```bash [Terminal]
-npx @vite-hub/codemods owner-plugins --dry-run
-```
-
-ViteHub needs Nitro 3: Nuxt 4.7 with the `nitro` package, or Nuxt 5. A codemod that adds `vite-hub/nuxt` adds `nitro` to `package.json` on Nuxt 4.7. On a Nuxt version before 4.7, it stops and writes nothing. Upgrade with `pnpm add nuxt@^4.7.0 nitro`, or add `--nuxt-nightly` to move the app to `npm:nuxt-nightly@5x` in the same run. The codemods do not install packages.
-
-::card-group
-  :::card{title="Get started" icon="i-lucide-rocket" to="/docs/codemods/get-started"}
-  Preview a migration, run it, and work through the report.
-  :::
-
-  :::card{title="Reference" icon="i-lucide-book-open" to="/docs/codemods/reference"}
-  CLI options, exit codes, the Node API, and how to add a codemod.
-  :::
-::
+Codemods that add `vite-hub/nuxt` require Nitro 3 (Nuxt 4.7 with `nitro`, or Nuxt 5) and never install packages; see [How a migration runs](/docs/codemods/reference#how-a-migration-runs). Continue with [Get started](/docs/codemods/get-started) or the [Reference](/docs/codemods/reference).

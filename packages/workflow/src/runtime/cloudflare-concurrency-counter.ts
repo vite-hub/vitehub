@@ -12,6 +12,8 @@ export const cloudflareConcurrencyMigrationTag = "vitehub-workflow-concurrency-v
 const endedStatuses = new Set(["complete", "errored", "terminated"])
 const holdersKey = "holders"
 const releasedKey = "released"
+const endedCacheTtlMs = 5_000
+const maxEndedCacheEntries = 256
 
 interface CounterStorage {
   get: (key: string) => Promise<unknown>
@@ -62,11 +64,12 @@ async function hasEnded(binding: WorkflowInstanceBinding, run: string): Promise<
 }
 
 /**
- * The count of one Workflow, kept by one Durable Object. `blockConcurrencyWhile` keeps a second request out while a
- * request reads the instance status of the runs that hold a place, so two runs cannot take the last place. A holder whose
- * instance ended, or that Cloudflare no longer knows (it throws after retention), loses its place. `release()` moves a
+ * The count of one Workflow, kept by one Durable Object. Status probes run outside the mutation lock.
+ * Each probe belongs to one generation of a run. The counter checks that generation before it removes a run.
+ * A holder loses its place when its instance ends or Cloudflare forgets it. `release()` moves a
  * run to the released runs, which the count skips, so an instance that replays after its release step still finds its
- * place. A released run goes at the next count after its instance ended.
+ * place. A replay reads the saved acquisition step and calls holds(). A fresh acquisition
+ * for the same ID starts a new execution and must compete for a place again.
  */
 export function createCloudflareConcurrencyCounter(state: CounterState, env: Record<string, unknown>) {
   const instancesOf = (binding: string) => {
@@ -74,34 +77,179 @@ export function createCloudflareConcurrencyCounter(state: CounterState, env: Rec
     if (!isWorkflowInstanceBinding(instances)) throw invariantError(`The Workflow binding ${binding} is missing in the Durable Object that counts its runs.`)
     return instances
   }
-  const live = async (runs: string[], binding: string) => {
-    const instances = instancesOf(binding)
-    const ended = await Promise.all(runs.map(async run => await hasEnded(instances, run)))
-    return runs.filter((_run, index) => !ended[index])
+  let hydrated: Promise<void> | undefined
+  let holders = new Set<string>()
+  let released = new Set<string>()
+  let version = 0
+  const acquiredVersion = new Map<string, number>()
+  const releasedVersion = new Map<string, number>()
+  const inFlightChecks = new Map<string, Promise<boolean>>()
+  const endedCache = new Map<string, number>()
+  let lockChain: Promise<unknown> = Promise.resolve()
+
+  const ensureHydrated = (): Promise<void> => {
+    if (!hydrated) {
+      hydrated = state.blockConcurrencyWhile(async () => {
+        const [storedHolders, storedReleased] = await Promise.all([
+          readRuns(state.storage, holdersKey),
+          readRuns(state.storage, releasedKey),
+        ])
+        holders = new Set(storedHolders)
+        released = new Set(storedReleased)
+      }).catch((error: unknown) => {
+        hydrated = undefined
+        throw error
+      })
+    }
+    return hydrated
   }
-  return {
-    acquire: async (run: string, limit: number, binding: string): Promise<boolean> => await state.blockConcurrencyWhile(async () => {
-      let holders = await readRuns(state.storage, holdersKey)
-      const released = await readRuns(state.storage, releasedKey)
-      if (holders.includes(run) || released.includes(run)) return true
-      if (released.length > 0) await state.storage.put(releasedKey, await live(released, binding))
-      if (holders.length >= limit) {
-        holders = await live(holders, binding)
-        if (holders.length >= limit) {
-          await state.storage.put(holdersKey, holders)
-          return false
-        }
+
+  const withMutationLock = async <T>(callback: () => Promise<T>): Promise<T> => {
+    const next = lockChain.then(callback)
+    lockChain = next.catch(() => undefined)
+    return await next
+  }
+
+  const probeEnded = (instances: WorkflowInstanceBinding, binding: string, id: string): Promise<boolean> => {
+    const generation = acquiredVersion.get(id) ?? releasedVersion.get(id) ?? 0
+    const cacheKey = `${binding}\0${id}\0${generation}`
+    const cachedUntil = endedCache.get(cacheKey)
+    if (cachedUntil !== undefined) {
+      if (cachedUntil > Date.now()) return Promise.resolve(true)
+      endedCache.delete(cacheKey)
+    }
+    const existing = inFlightChecks.get(cacheKey)
+    if (existing) return existing
+    const check = hasEnded(instances, id).then((ended) => {
+      if (ended) {
+        if (endedCache.size >= maxEndedCacheEntries) endedCache.delete(endedCache.keys().next().value!)
+        endedCache.set(cacheKey, Date.now() + endedCacheTtlMs)
       }
-      await state.storage.put(holdersKey, [...holders, run])
-      return true
-    }),
-    holds: async (run: string): Promise<boolean> => [...await readRuns(state.storage, holdersKey), ...await readRuns(state.storage, releasedKey)].includes(run),
-    release: async (run: string): Promise<void> => await state.blockConcurrencyWhile(async () => {
-      const holders = await readRuns(state.storage, holdersKey)
-      if (!holders.includes(run)) return
-      await state.storage.put(holdersKey, holders.filter(holder => holder !== run))
-      await state.storage.put(releasedKey, [...await readRuns(state.storage, releasedKey), run])
-    }),
+      return ended
+    }).finally(() => {
+      inFlightChecks.delete(cacheKey)
+    })
+    inFlightChecks.set(cacheKey, check)
+    return check
+  }
+
+  const probeRuns = async (ids: readonly string[], binding: string): Promise<Set<string>> => {
+    if (!ids.length) return new Set()
+    const instances = instancesOf(binding)
+    const results = await Promise.all(ids.map(async id => [id, await probeEnded(instances, binding, id)] as const))
+    const ended = new Set<string>()
+    for (const [id, isEnded] of results) if (isEnded) ended.add(id)
+    return ended
+  }
+
+  return {
+    acquire: async (run: string, limit: number, binding: string): Promise<boolean> => {
+      await ensureHydrated()
+      const probedHolders = new Set<string>()
+      let probeVersion = 0
+      let holdersToProbe: string[] = []
+      let releasedToProbe: string[] = []
+
+      const initial = await withMutationLock(async () => {
+        if (holders.has(run)) return true
+        if (released.has(run)) {
+          released.delete(run)
+          releasedVersion.delete(run)
+          version++
+          await state.storage.put(releasedKey, [...released])
+        }
+        const atLimit = holders.size >= limit
+        const pruneReleased = released.size > 0 && (atLimit || released.size >= Math.max(limit, 16))
+        if (!atLimit && !pruneReleased) {
+          holders.add(run)
+          acquiredVersion.set(run, ++version)
+          await state.storage.put(holdersKey, [...holders])
+          return true
+        }
+        probeVersion = version
+        holdersToProbe = atLimit ? [...holders] : []
+        releasedToProbe = pruneReleased ? [...released] : []
+        return undefined
+      })
+      if (initial !== undefined) return initial
+
+      for (;;) {
+        const probeIds = [...new Set([...holdersToProbe, ...releasedToProbe])]
+        const ended = await probeRuns(probeIds, binding)
+        for (const id of holdersToProbe) probedHolders.add(id)
+        const probedAt = probeVersion
+
+        const outcome = await withMutationLock(async () => {
+          let holdersChanged = false
+          let releasedChanged = false
+          for (const id of ended) {
+            if (holders.has(id) && (acquiredVersion.get(id) ?? 0) <= probedAt) {
+              holders.delete(id)
+              acquiredVersion.delete(id)
+              holdersChanged = true
+            }
+            if (released.has(id) && (releasedVersion.get(id) ?? 0) <= probedAt) {
+              released.delete(id)
+              releasedVersion.delete(id)
+              releasedChanged = true
+            }
+          }
+          if (holders.has(run)) {
+            if (holdersChanged || releasedChanged) {
+              version++
+              await Promise.all([
+                ...(holdersChanged ? [state.storage.put(holdersKey, [...holders])] : []),
+                ...(releasedChanged ? [state.storage.put(releasedKey, [...released])] : []),
+              ])
+            }
+            return true
+          }
+          if (holders.size < limit) {
+            holders.add(run)
+            acquiredVersion.set(run, ++version)
+            await Promise.all([
+              state.storage.put(holdersKey, [...holders]),
+              ...(releasedChanged ? [state.storage.put(releasedKey, [...released])] : []),
+            ])
+            return true
+          }
+          const unprobed = [...holders].filter(id => !probedHolders.has(id))
+          if (unprobed.length) {
+            probeVersion = version
+            holdersToProbe = unprobed
+            releasedToProbe = []
+            return undefined
+          }
+          if (holdersChanged || releasedChanged) {
+            version++
+            await Promise.all([
+              ...(holdersChanged ? [state.storage.put(holdersKey, [...holders])] : []),
+              ...(releasedChanged ? [state.storage.put(releasedKey, [...released])] : []),
+            ])
+          }
+          return false
+        })
+        if (outcome !== undefined) return outcome
+      }
+    },
+    holds: async (run: string): Promise<boolean> => {
+      await ensureHydrated()
+      return holders.has(run) || released.has(run)
+    },
+    release: async (run: string): Promise<void> => {
+      await ensureHydrated()
+      await withMutationLock(async () => {
+        if (!holders.has(run)) return
+        holders.delete(run)
+        acquiredVersion.delete(run)
+        released.add(run)
+        releasedVersion.set(run, ++version)
+        await Promise.all([
+          state.storage.put(holdersKey, [...holders]),
+          state.storage.put(releasedKey, [...released]),
+        ])
+      })
+    },
   }
 }
 

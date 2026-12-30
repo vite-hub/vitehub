@@ -1,8 +1,6 @@
 // @vitest-environment happy-dom
-import { renderToString } from "@vue/server-renderer";
-import { mount } from "@vue/test-utils";
-import { afterEach, expect, it, vi } from "vitest";
-import { createSSRApp, defineComponent, h, nextTick, ref } from "vue";
+import { expect, it, vi } from "vitest";
+import { defineComponent, h, nextTick, ref } from "vue";
 import {
   PrimitiveRailLayout,
   PrimitiveRailSidebar,
@@ -10,12 +8,7 @@ import {
   usePrimitiveRailLayout,
   type PrimitiveRailLayoutContext,
 } from "../src/primitive-rail.ts";
-
-afterEach(() => {
-  document.body.replaceChildren();
-  vi.unstubAllGlobals();
-  vi.useRealTimers();
-});
+import { fakeTimers, mountTest, renderSSR, stubMatchMedia, useBodyCleanup } from "./support/dom.ts";
 
 it("shows the sidebar of a page in the layout and tells the rail about it", async () => {
   const page = ref(true);
@@ -24,7 +17,8 @@ it("shows the sidebar of a page in the layout and tells the rail about it", asyn
     layout = usePrimitiveRailLayout();
     return () => h("nav", "Rail");
   });
-  const wrapper = mount(() => h(PrimitiveRailLayout, null, {
+  useBodyCleanup();
+  const wrapper = mountTest(() => h(PrimitiveRailLayout, null, {
     rail: () => h(Rail),
     default: () => page.value ? [h(PrimitiveRailSidebar, null, () => h("ul", "Tables")), h("main", "Rows")] : h("main", "Overview"),
   }), { attachTo: document.body });
@@ -48,7 +42,8 @@ it("follows a sidebar slot that comes and goes", async () => {
     layout = usePrimitiveRailLayout();
     return () => h("nav", "Rail");
   });
-  const wrapper = mount(() => h(PrimitiveRailLayout, null, {
+  useBodyCleanup();
+  const wrapper = mountTest(() => h(PrimitiveRailLayout, null, {
     rail: () => h(Rail),
     ...(section.value ? { sidebar: () => h("ul", "Tables") } : {}),
     default: () => h("main", "Rows"),
@@ -67,19 +62,19 @@ it("follows a sidebar slot that comes and goes", async () => {
 });
 
 it("keeps the sidebar of a page in place outside a layout and in the server render", async () => {
-  const wrapper = mount(() => h("section", [h(PrimitiveRailSidebar, null, () => h("ul", "Tables"))]), { attachTo: document.body });
+  useBodyCleanup();
+  const wrapper = mountTest(() => h("section", [h(PrimitiveRailSidebar, null, () => h("ul", "Tables"))]), { attachTo: document.body });
   expect(wrapper.get("section [data-slot='primitive-rail-sidebar']").text()).toBe("Tables");
 
-  const html = await renderToString(createSSRApp({
-    render: () => h(PrimitiveRailLayout, null, { default: () => [h(PrimitiveRailSidebar, null, () => h("ul", "Tables")), h("main", "Rows")] }),
-  }));
+  const html = await renderSSR(() => h(PrimitiveRailLayout, null, { default: () => [h(PrimitiveRailSidebar, null, () => h("ul", "Tables")), h("main", "Rows")] }));
   expect(html).toContain("<ul>Tables</ul>");
   expect(html).toContain("<main>Rows</main>");
 });
 
 it("opens the sidebar of a drawer layout beside the rail and gives the page back on Escape", async () => {
+  useBodyCleanup();
   const open = ref(false);
-  const wrapper = mount(() => h(PrimitiveRailLayout, { drawer: true, open: open.value, "onUpdate:open": (value: boolean) => { open.value = value; } }, {
+  const wrapper = mountTest(() => h(PrimitiveRailLayout, { drawer: true, open: open.value, "onUpdate:open": (value: boolean) => { open.value = value; } }, {
     sidebar: () => [h("a", { href: "/user" }, "user"), h("a", { href: "/session", "aria-current": "page" }, "session")],
     default: () => h("button", { type: "button", id: "opener" }, "Tables"),
   }), { attachTo: document.body });
@@ -115,14 +110,15 @@ it("opens the sidebar of a drawer layout beside the rail and gives the page back
 });
 
 it("expands a rail after the pointer rests on it and closes it when a page is chosen", async () => {
-  vi.useFakeTimers();
-  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  useBodyCleanup();
+  fakeTimers();
+  stubMatchMedia(() => true);
   const disabled = ref(false);
   const Rail = defineComponent(() => {
     const rail = usePrimitiveRailExpansion({ item: ".item", disabled: () => disabled.value });
     return () => h("nav", { ...rail.events, "data-open": rail.expanded.value ? "" : undefined }, h("a", { class: "item", href: "#files" }, "Files"));
   });
-  const wrapper = mount(Rail, { attachTo: document.body });
+  const wrapper = mountTest(Rail, { attachTo: document.body });
   const nav = wrapper.get("nav");
   const enter = async () => {
     await nav.trigger("pointerenter", { pointerType: "mouse" });

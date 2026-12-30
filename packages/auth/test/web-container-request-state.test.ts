@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { defineAuth } from "../src/index.ts"
 import { createAuthForRequest, resetAuth } from "../src/internal/server.ts"
 import { ensureWebContainerRequestState } from "../src/web-container-request-state.ts"
+import { authRequest, cookieHeader, signUpRequest } from "./support/http.ts"
 
 type RequestState = WeakMap<object, unknown>
 interface RequestStateStorage {
@@ -41,14 +42,9 @@ function installedStorage(): RequestStateStorage {
 async function sessionStatus(): Promise<number> {
   vi.spyOn(console, "error").mockImplementation(() => {})
   const auth = createAuthForRequest(defineAuth({ emailAndPassword: { enabled: true } }), new Request(origin))
-  const signUp = await auth.handler(new Request(`${origin}/api/auth/sign-up/email`, {
-    body: JSON.stringify({ email: "ada@example.com", name: "Ada", password: "correct-horse-battery" }),
-    headers: { "content-type": "application/json", origin },
-    method: "POST",
-  }))
+  const signUp = await auth.handler(signUpRequest(origin, { password: "correct-horse-battery" }))
   expect(signUp.status).toBe(200)
-  const cookie = signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
-  return (await auth.handler(new Request(`${origin}/api/auth/get-session`, { headers: { cookie } }))).status
+  return (await auth.handler(authRequest(origin, "get-session", undefined, { cookie: cookieHeader(signUp) }))).status
 }
 
 beforeEach(() => {

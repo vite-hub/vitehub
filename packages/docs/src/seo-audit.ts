@@ -3,6 +3,7 @@ import { ELEMENT_NODE, parse, walkSync } from "ultrahtml"
 
 import { docsErrorDiagnostics } from "./error-diagnostics.ts"
 import type { Diagnostic } from "nostics"
+import type { DocsLinkDocument } from "./check-links.ts"
 
 /**
  * The search checks that every prerendered page must pass. The limits are those of common site audits, such as OpenSEO
@@ -49,13 +50,13 @@ export interface DocsSeoPage {
 }
 
 const hiddenElements = /<(script|style|noscript|svg|template)\b[^>]*>[\s\S]*?<\/\1>/gi
+const hiddenTagNames = /^(?:script|style|noscript|svg|template|head)$/i
+const linkSrcTags = /^(?:audio|embed|iframe|img|input|script|source|track|video)$/
 const blockTags = /<\/?(?:address|article|aside|blockquote|br|caption|dd|details|dialog|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hgroup|hr|li|main|nav|ol|p|pre|section|summary|table|td|th|tr|ul)\b[^>]*>/gi
 
-/**
- * Reads one prerendered HTML page at an app path. `origin` is the site URL with the app base, such as
- * `https://acme.dev/help`, so links and the canonical link turn into app paths too.
- */
-export function readDocsSeoPage(path: string, html: string, origin: string): DocsSeoPage {
+function buildSeoPage(path: string, html: string, origin: string, levels: number[]): DocsSeoPage {
+  const site = parseSiteOrigin(origin)
+  const pageBase = new URL(`${site.origin}${site.base}${path}`)
   const head = html.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i)?.[1] ?? ""
   const body = (html.match(/<body\b[^>]*>([\s\S]*)<\/body>/i)?.[1] ?? html).replace(hiddenElements, " ")
   const meta = (name: string) => attribute(head.match(new RegExp(`<meta\\b[^>]*\\b(?:name|http-equiv)=["']${name}["'][^>]*>`, "i"))?.[0], "content")
@@ -65,22 +66,14 @@ export function readDocsSeoPage(path: string, html: string, origin: string): Doc
     const property = attribute(tag, "property")
     if (property && attribute(tag, "content")?.trim()) openGraph.add(property.toLowerCase())
   }
-  const levels: number[] = []
-  walkSync(parse(body), (node, parent) => {
-    if (node.type !== ELEMENT_NODE || !/^h[1-6]$/i.test(node.name)) return
-    for (let ancestor = parent; ancestor; ancestor = ancestor.parent) {
-      if (ancestor.type === ELEMENT_NODE && ancestor.attributes.class?.split(/\s+/).includes("docs-example-preview")) return
-    }
-    levels.push(Number(node.name[1]))
-  })
   const skip = levels.findIndex((level, index) => index > 0 && level > levels[index - 1]! + 1)
   const text = decode(body.replace(blockTags, " ").replace(/<[^>]+>/g, ""))
   const links = new Set<string>()
   for (const match of body.matchAll(/<a\b[^>]*>/gi)) {
-    const link = appPath(attribute(match[0], "href"), path, origin)
+    const link = appPath(attribute(match[0], "href"), pageBase, site)
     if (link) links.add(detachString(link))
   }
-  const canonicalPath = canonical === undefined ? null : appPath(canonical, path, origin) ?? canonical
+  const canonicalPath = canonical === undefined ? null : appPath(canonical, pageBase, site) ?? canonical
   const twitterCard = meta("twitter:card")?.trim() || null
   return {
     path,
@@ -99,9 +92,57 @@ export function readDocsSeoPage(path: string, html: string, origin: string): Doc
   }
 }
 
+/**
+ * Reads one prerendered HTML page at an app path. `origin` is the site URL with the app base, such as
+ * `https://acme.dev/help`, so links and the canonical link turn into app paths too.
+ */
+export function readDocsSeoPage(path: string, html: string, origin: string): DocsSeoPage {
+  const body = (html.match(/<body\b[^>]*>([\s\S]*)<\/body>/i)?.[1] ?? html).replace(hiddenElements, " ")
+  const levels: number[] = []
+  walkSync(parse(body), (node, parent) => {
+    if (node.type !== ELEMENT_NODE || !/^h[1-6]$/i.test(node.name)) return
+    for (let ancestor = parent; ancestor; ancestor = ancestor.parent) {
+      if (ancestor.type === ELEMENT_NODE && ancestor.attributes.class?.split(/\s+/).includes("docs-example-preview")) return
+    }
+    levels.push(Number(node.name[1]))
+  })
+  return buildSeoPage(path, html, origin, levels)
+}
+
+/**
+ * Parses one prerendered HTML page once to produce both its SEO audit record and its link-check document.
+ */
+export function readDocsSeoAndLinks(path: string, html: string, origin: string): { seo: DocsSeoPage, links: DocsLinkDocument } {
+  const hasBody = /<body\b/i.test(html)
+  const levels: number[] = []
+  const ids = new Set<string>()
+  const links: string[] = []
+  let base: string | undefined
+  walkSync(parse(html), (node, parent) => {
+    if (node.type !== ELEMENT_NODE) return
+    if (node.attributes.id) ids.add(detachString(decodeLink(node.attributes.id)))
+    if (node.attributes.name) ids.add(detachString(decodeLink(node.attributes.name)))
+    if (node.name === "base" && node.attributes.href && !base) base = decodeLink(node.attributes.href)
+    if (node.name !== "base" && node.attributes.href) links.push(decodeLink(node.attributes.href))
+    if (linkSrcTags.test(node.name) && node.attributes.src) links.push(decodeLink(node.attributes.src))
+    if (!/^h[1-6]$/i.test(node.name)) return
+    let inBody = !hasBody
+    for (let ancestor = parent; ancestor; ancestor = ancestor.parent) {
+      if (ancestor.type !== ELEMENT_NODE) continue
+      if (hiddenTagNames.test(ancestor.name)) return
+      if (ancestor.attributes.class?.split(/\s+/).includes("docs-example-preview")) return
+      if (/^body$/i.test(ancestor.name)) inBody = true
+    }
+    if (inBody) levels.push(Number(node.name[1]))
+  })
+  return { seo: buildSeoPage(path, html, origin, levels), links: { ids, links, base } }
+}
+
 /** The app paths of a sitemap. `origin` is the site URL with the app base, as for {@link readDocsSeoPage}. */
 export function docsSitemapPaths(xml: string, origin: string): string[] {
-  return [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].map(match => appPath(decode(match[1]!), "/", origin) ?? match[1]!)
+  const site = parseSiteOrigin(origin)
+  const rootBase = new URL(`${site.origin}${site.base}/`)
+  return [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].map(match => appPath(decode(match[1]!), rootBase, site) ?? match[1]!)
 }
 
 /** What else {@link docsSeoProblems} must know about the site. */
@@ -223,28 +264,45 @@ function attribute(tag: string | undefined, name: string): string | undefined {
   return value ? decode(value[1] ?? value[2] ?? value[3] ?? "") : undefined
 }
 
-function appPath(href: string | undefined, from: string, origin: string): string | null {
-  if (!href || /^(?:[a-z][a-z\d+.-]*:(?!\/\/)|#)/i.test(href)) return null
+interface SiteOrigin {
+  origin: string
+  base: string
+}
+
+function parseSiteOrigin(origin: string): SiteOrigin {
   const site = new URL(origin || "http://docs.invalid")
-  const base = site.pathname.replace(/\/+$/, "")
+  return { origin: site.origin, base: site.pathname.replace(/\/+$/, "") }
+}
+
+function appPath(href: string | undefined, pageBase: URL, site: SiteOrigin): string | null {
+  if (!href || /^(?:[a-z][a-z\d+.-]*:(?!\/\/)|#)/i.test(href)) return null
   let url: URL
   try {
-    url = new URL(href, `${site.origin}${base}${from}`)
+    url = new URL(href, pageBase)
   }
   catch {
     return null
   }
-  if (url.origin !== site.origin || (base && url.pathname !== base && !url.pathname.startsWith(`${base}/`))) return null
-  const path = url.pathname.slice(base.length) || "/"
+  if (url.origin !== site.origin || (site.base && url.pathname !== site.base && !url.pathname.startsWith(`${site.base}/`))) return null
+  const path = url.pathname.slice(site.base.length) || "/"
   return path.length > 1 ? path.replace(/\/+$/, "") : path
 }
 
 const entities: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " }
+const linkEntities = new Map<string, string>([["amp", "&"], ["lt", "<"], ["gt", ">"], ["quot", "\""], ["apos", "'"], ["nbsp", "\u00a0"]])
 
 function decode(value: string): string {
   return value.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (match, entity: string) => {
     if (entity[0] !== "#") return entities[entity.toLowerCase()] ?? match
     const code = entity[1] === "x" || entity[1] === "X" ? Number.parseInt(entity.slice(2), 16) : Number(entity.slice(1))
     return Number.isNaN(code) ? match : String.fromCodePoint(code)
+  })
+}
+
+function decodeLink(value: string): string {
+  return value.replace(/&(#x[\da-f]+|#\d+|amp|quot|apos|lt|gt|nbsp);/gi, (entity, code: string) => {
+    if (!code.startsWith("#")) return linkEntities.get(code.toLowerCase()) ?? entity
+    const valueCode = code[1]?.toLowerCase() === "x" ? Number.parseInt(code.slice(2), 16) : Number(code.slice(1))
+    return valueCode > 0 && valueCode <= 0x10ffff ? String.fromCodePoint(valueCode) : "\ufffd"
   })
 }

@@ -1,20 +1,33 @@
 import { MarkdownDocument as ComarkDocument, type MarkdownProps, type MarkdownDocumentProps } from "@comark/vue";
 import { criticCss, typesetCss } from "comark-ui";
+import { shareTypeset } from "comark-ui/framework";
 import { components as lazyComarkComponents } from "comark-ui/vue/lazy";
-import { pascalCase } from "comark/utils";
-import { defineAsyncComponent, defineComponent, h, type PropType } from "vue";
-import { uiErrorDiagnostics } from "../error-diagnostics.ts";
-import { useViteHubUIMotionEnabled } from "../config.ts";
+import { computed, defineAsyncComponent, defineComponent, h, onMounted, onUnmounted, shallowRef, type PropType } from "vue";
+import { useViteHubUIMotionEnabled } from "./config-base.ts";
+import { rejectHtmlPlugin, resolveMarkdownComponents } from "./markdown-core.ts";
 
 export type MarkdownValue = string | NonNullable<MarkdownDocumentProps["value"]>;
 export type MarkdownComponents = NonNullable<MarkdownProps["components"]>;
 export type MarkdownPlugins = NonNullable<MarkdownProps["plugins"]>;
 export type MarkdownOptions = NonNullable<MarkdownProps["options"]>;
 
+const css = typesetCss + criticCss;
+
 const DocumentStyles = defineComponent({
-  setup: () => () => h("style", { "data-comark-typeset": "", innerHTML: typesetCss + criticCss }),
+  setup() {
+    const style = shallowRef<HTMLStyleElement>();
+    let release = () => {};
+    onMounted(() => {
+      if (!style.value!.firstChild) style.value!.textContent = css;
+      release = shareTypeset(style.value!);
+    });
+    onUnmounted(() => release());
+    return () => h("style", typeof document === "undefined" ? { "data-comark-typeset": "", "innerHTML": css } : { "data-comark-typeset": "", "ref": style });
+  },
 });
 
+const baseComponents = { ...lazyComarkComponents, "typeset-styles": DocumentStyles };
+const noopMotionRuntime = () => null;
 const MarkdownStringRenderer = defineAsyncComponent(() => import("./markdown-string-renderer.ts").then(module => module.MarkdownStringRenderer));
 
 /**
@@ -33,26 +46,14 @@ export const MarkdownRenderer = defineComponent({
   },
   setup(props, { attrs }) {
     const motionEnabled = useViteHubUIMotionEnabled();
+    const resolvedComponents = computed<NonNullable<MarkdownProps["components"]>>(() => {
+      const resolved = resolveMarkdownComponents(baseComponents, props.components);
+      if (!motionEnabled) resolved.ProseMotionRuntime = noopMotionRuntime;
+      return resolved;
+    });
     return () => {
-      if (typeof props.value === "string") {
-        for (const plugin of props.plugins ?? []) {
-          if (plugin.name === "html") {
-            throw uiErrorDiagnostics.UI_R0002({ message: "Markdown does not render raw HTML, so it does not take a plugin named `html`. Remove it from `plugins`." });
-          }
-        }
-      }
-      const resolvedComponents: NonNullable<MarkdownProps["components"]> = {
-        ...lazyComarkComponents,
-        "typeset-styles": DocumentStyles,
-        ...props.components,
-      };
-      for (const [name, component] of Object.entries(props.components ?? {})) {
-        const tag = pascalCase(name);
-        delete resolvedComponents[`Prose${tag}`];
-        resolvedComponents[tag] = component;
-      }
-      if (!motionEnabled) resolvedComponents.ProseMotionRuntime = () => null;
-      const shared = { ...attrs, components: resolvedComponents, streaming: props.streaming };
+      if (typeof props.value === "string") rejectHtmlPlugin(props.plugins);
+      const shared = { ...attrs, components: resolvedComponents.value, streaming: props.streaming };
       return typeof props.value === "string"
         ? h(MarkdownStringRenderer, { ...shared, options: props.options, plugins: props.plugins, value: props.value })
         : h(ComarkDocument, { ...shared, value: props.value });

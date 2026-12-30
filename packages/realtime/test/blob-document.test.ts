@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import * as Y from "yjs"
 
 import { blobDocument } from "../src/server.ts"
 import { appendParagraph, createStubEditor, createTestServer, settle } from "./harness.ts"
 
 import type { RealtimeBlobStore } from "../src/server.ts"
+import { useFakeTimers } from "./support/browser.ts"
 
 function memoryBlob() {
   const files = new Map<string, { body: string, contentType: string, etag: string }>()
@@ -137,7 +138,7 @@ describe("blobDocument", () => {
   })
 
   it("re-seeds a room whose Blob file another writer changed, and keeps that file", async () => {
-    vi.useFakeTimers()
+    useFakeTimers()
     const { files, store, write } = memoryBlob()
     write("page", "Start", "text/markdown")
     const server = createTestServer({ access: "public", document: blobDocument(store), editor: createStubEditor().editor })
@@ -154,8 +155,4 @@ describe("blobDocument", () => {
     expect(files.get("page")?.body).toBe("Someone else")
     client.close()
   })
-})
-
-afterEach(() => {
-  vi.useRealTimers()
 })

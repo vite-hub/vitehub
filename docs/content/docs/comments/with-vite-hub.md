@@ -98,15 +98,7 @@ pnpm vitehub database migrate
 pnpm vite dev
 ```
 
-Open `http://localhost:5173/?vitehub`. `?vitehub` turns on comment mode, and a toolbar shows at the bottom. The `vitehub-tools` cookie keeps comment mode on other pages until you close the toolbar.
-
-1. Press <kbd>C</kbd>, or select **Comments** in the toolbar. The button stays pressed while comment mode is on. As a guest, type your name first. The browser keeps it for the next pages.
-2. Click a heading on the page. A comment box opens at that point.
-3. Type a comment, and press <kbd>Enter</kbd>. A numbered pin shows where you clicked.
-4. Select the pin, type `@` in a reply, and pick a person. With [Auth](/docs/auth), the list shows the users of Auth that may read the thread. Send the reply. The server checks the mention, and `onMention` gets the person. See [Notify mentioned people](/docs/comments/configure#notify-mentioned-people).
-5. Select **Resolve**, the check mark on the thread. The pin goes away. To see it again, open the menu at the end of the toolbar, select **All comments**, and then **Resolved**.
-
-Resize the window. The pin stays on the heading, because it is stored relative to the element, not the window.
+Open `http://localhost:5173/?vitehub` and pin, reply to, and resolve a comment as in [Pin a comment](/docs/comments/get-started#pin-a-comment). In a ViteHub app with [Auth](/docs/auth), typing `@` in a reply suggests Auth users who may read the thread, and `onMention` gets each mentioned person (see [Notify mentioned people](/docs/comments/configure#notify-mentioned-people)).
 
 Open `http://localhost:5173/` in a private window, without the query. That browser has no cookie, so the page comes without the overlay script.
 
@@ -180,12 +172,7 @@ fetch('/api/about')
 </template>
 ```
 
-Restart the dev server, then run the migrations again for the Content tables:
-
-```bash [commands/migrate-content]
-pnpm vitehub database generate
-pnpm vitehub database migrate
-```
+Restart the dev server, then run `pnpm vitehub database generate` and `pnpm vitehub database migrate` again for the Content tables.
 
 The singleton has no document yet. In a second terminal, save a title as its draft and publish it:
 

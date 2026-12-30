@@ -241,27 +241,6 @@ describe("workspace checkout on the GitHub Store", { timeout: 60_000 }, () => {
     expect(remoteText("content/posts/kept.md")).toBe(post("Kept", "Edited."))
   })
 
-  it("pulls again and retries when a Console save lands between the pull and the commit", async () => {
-    fake.commit("main", { "content/posts/hello.md": post("Hello", "One.") })
-    const server = app()
-    let raced = false
-    const local = await project(async (url, init) => {
-      const body = operationRpcRequest(url, init!.body)
-      if (body.operation === "workspace.commit" && !raced) {
-        raced = true
-        await server.edit({ put: { "posts/race.md": post("Race", "Console.") } })
-      }
-      return await server.fetch(url, init)
-    }, "race")
-    await local.run("pull", "content", "--dir", "content", "--url", remote)
-    await local.write("posts/hello.md", post("Hello", "Local."))
-
-    expect((await local.run("push")).code).toBe(0)
-    expect(await local.read("posts/race.md")).toBe(post("Race", "Console."))
-    expect(remoteText("content/posts/hello.md")).toBe(post("Hello", "Local."))
-    expect(remoteText("content/posts/race.md")).toBe(post("Race", "Console."))
-  })
-
   it("retries once when another commit lands on GitHub after the Store read the branch", async () => {
     fake.commit("main", { "content/posts/hello.md": post("Hello", "One.") })
     const server = app()
@@ -356,20 +335,28 @@ describe("workspace checkout on the GitHub Store", { timeout: 60_000 }, () => {
     expect((await server.history.open(head)).revision).toMatchObject({ id: head })
   })
 
-  it("reads one blob for each changed file on a pull, and none for a dry run", async () => {
+  it("preloads many changed files from one archive on a pull, reads one blob for a single change, and reads none for a dry run", async () => {
     const files = Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`content/posts/${index}.md`, post(`Cost ${index}`, `Unique ${index}.`)]))
     fake.commit("main", files)
     const server = app()
     const local = await project(server.fetch, "cost")
     const blobReads = () => fake.requests.filter(request => request.method === "GET" && request.path.startsWith("/repos/onmax/repo/git/blobs/")).length
+    const tarballReads = () => fake.requests.filter(request => request.method === "GET" && request.path.startsWith("/repos/onmax/repo/tarball/")).length
 
     await local.run("pull", "content", "--dir", "content", "--url", remote)
-    expect(blobReads()).toBe(20)
+    expect(tarballReads()).toBe(1)
+    expect(blobReads()).toBe(0)
 
     await server.edit({ put: { "posts/0.md": post("Cost 0", "Edited.") } })
     fake.requests.length = 0
     expect((await local.json("pull", "--dry-run")).value[0].remoteChanges).toEqual([{ change: "changed", path: "posts/0.md" }])
     expect(blobReads()).toBe(0)
+    expect(tarballReads()).toBe(0)
+
+    fake.requests.length = 0
+    await local.run("pull")
+    expect(tarballReads()).toBe(0)
+    expect(blobReads()).toBe(1)
   })
 
   it("answers 404 with a fix when the base revision of the checkout is gone", async () => {

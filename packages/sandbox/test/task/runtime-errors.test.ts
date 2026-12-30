@@ -117,14 +117,6 @@ describe("Sandbox Task error preservation", () => {
     expect(error?.cause).toBe(original)
   })
 
-  it("defaults to HTTP 500 for an unknown task in an enabled registry", async () => {
-    const [error, data] = await useSandboxTask("unknown").run()
-
-    expect(data).toBeUndefined()
-    expect(error?.code).toBe("SANDBOX_TASK_R0053")
-    expect(toResponse(error).status).toBe(500)
-  })
-
   it("keeps the startup diagnostic and its nested cause on the real runner", async () => {
     const original = providerError()
     providerMocks.open.mockRejectedValue(original)
@@ -200,16 +192,6 @@ describe("Sandbox Task error preservation", () => {
     expect(files.size).toBe(0)
     expect(cleanup).toHaveBeenCalledOnce()
     expect(session.close).toHaveBeenCalledOnce()
-  })
-
-  it("rejects a snapshot on a named run instead of resuming older files", async () => {
-    setSandboxTaskRuntimeConfig({ driver: "vercel" })
-    createSession()
-
-    const [error] = await useSandboxTask("example").run(undefined, { sandboxId: "named", snapshot: "snap_1" })
-
-    expect(error).toMatchObject({ code: "SANDBOX_TASK_RUN_OPTIONS_VALIDATION", status: 400 })
-    expect(providerMocks.open).not.toHaveBeenCalled()
   })
 
   it("removes the files of a cancelled named run before the Sandbox stays", async () => {

@@ -8,7 +8,7 @@ icon: i-lucide-code-2
 
 ## Public imports
 
-Import framework APIs from `vite-hub` paths. Pick `resend`, `posthog`, `smtp`, `cloudflare`, or `log` in the Vite config. `email.canSend` is `false` with `log` or without Email. With a provider it checks the runtime options unless the message is only captured in the development outbox or test mailbox. See [Run without a provider](/docs/email/configure#run-without-a-provider).
+Import framework APIs from `vite-hub` paths. See [Run without a provider](/docs/email/configure#run-without-a-provider) for driver selection and `email.canSend`.
 
 | Import | Runtime values | Public types |
 | --- | --- | --- |
@@ -277,12 +277,7 @@ ViteHub writes the template types to `.vitehub/types/email-templates.d.ts` and
 
 ## Test without delivery
 
-The framework distribution does not re-export test utilities. Keep the Email
-owner package as a runtime dependency when tests use its in-memory client.
-
-```bash [Terminal]
-pnpm add @vite-hub/email
-```
+The framework distribution does not re-export test utilities. Keep `@vite-hub/email` as a runtime dependency when tests use its in-memory client.
 
 ```ts [welcome.test.ts]
 import { expect, it } from 'vitest'

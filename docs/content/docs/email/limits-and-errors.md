@@ -54,6 +54,8 @@ Email does not retry automatically. A timeout or dropped response can happen aft
 
 ViteHub or the driver rejected the message, for example for an empty address, a missing `from`, a non-HTTPS unsubscribe URL, or a message without `text` and `html`. `cause` names the field.
 
+Resend and PostHog also report this code when the provider answers HTTP 400 or 422, for example for a sender on a domain that is not verified. `cause.message` holds the reason that the provider gave.
+
 ViteHub also rejects fields no driver sends (`react`, `mjml`, `preheader`, `personalizations`); render the body first and pass `html` or `text`. `createEmail()` clients reject `template` because only `email.send()` renders templates.
 
 A template send can also return [`EMAIL_TEMPLATE_RENDER_FAILED`](/docs/email/diagnostics/email_template_render_failed), and an unknown template name throws [`EMAIL_TEMPLATE_NOT_FOUND`](/docs/email/diagnostics/email_template_not_found).

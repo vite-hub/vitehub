@@ -220,31 +220,7 @@ On the site, [Site access](#roles-from-site-access) signs the member in. For pag
 
 If the Comments button is missing, open **More** in the toolbar. Check the member’s access or the app policy shown there. After a role change, reopen the site from the Console. Existing site cookies keep their roles for up to 12 hours.
 
-For additional restrictions in the app, set `console.authorize`.
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { auth: true, console: { authorize: './server/console-authorize.ts' } },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ auth: true, console: { authorize: './server/console-authorize.ts' } })],
-})
-```
-:::
-::
-
-See [Limit a user to some sections](/docs/console/access#what-authorize-returns) for `console-authorize.ts`. If you return a section list, include `site` for site sign-in and `comments` or `comments:read` for Comments.
+For additional restrictions in the app, set `console.authorize` as in [Limit a user to some sections](/docs/console/access#what-authorize-returns). If you return a section list, include `site` for site sign-in and `comments` or `comments:read` for Comments.
 
 A `comments:read` grant allows reading threads and joining page presence. Creating, replying, resolving, reopening, deleting, and Content field edits need the full `comments` grant and the Comments policy.
 
@@ -280,16 +256,11 @@ For signed operations from the Console or its MCP server, `identify({ event, con
 
 The user needs a string `id`. Comments shows `name`, else `email`, else "Someone", and a string `image`. `identify` also sets the person in the presence room, so nobody can pose as someone else.
 
-A call from the Console, the CLI, or the ViteHub MCP passed the Console's check of the Comments section, and `authorize` gets `console: true`. Such a call usually has no app user, so allow it in the policy, or the Console and Agents see no threads:
-
-```ts [server/comments.ts] fragment
-// Console callers, and the app's editors on the page.
-authorize: ({ console, user }) => console === true || user?.role === 'editor',
-```
+A call from the Console, the CLI, or the ViteHub MCP passed the Console's check of the Comments section, and `authorize` gets `console: true`. Such a call usually has no app user, so allow `console === true` in your policy (as in the example at the top of this page), or the Console and Agents see no threads.
 
 ### Let guests comment
 
-Return `true` for `user: null` to let people without an account comment. The overlay asks for a display name once, keeps it in `localStorage`, and shows it with "(guest)".
+Return `true` for `user: null` to let people without an account comment. The overlay asks for a display name once, keeps it in `localStorage`, and shows it with "(guest)". Set `rateLimit` to stop one guest from flooding a page: each new thread, reply, and upload of a guest counts against the address of the request, while signed-in people and Agents are not limited.
 
 ```ts [server/comments.ts]
 import { defineComments } from 'vite-hub/comments'
@@ -297,6 +268,8 @@ import { defineComments } from 'vite-hub/comments'
 export const comments = defineComments({
   // Guests may read and comment. Only editors resolve.
   authorize: ({ user, action }) => action !== 'resolve' || user?.role === 'editor',
+  // Each guest address may write 5 times a minute.
+  rateLimit: { limit: 5, window: '1m' },
 })
 ```
 
@@ -306,19 +279,7 @@ The server does not verify a guest name or ID. They are display data, never proo
 
 A guest id starts with `guest:`, so it never matches a signed-in person's id. Guests cannot delete messages or threads, even when the policy allows `delete`, and nobody can mention a guest. To delete your messages, sign in, or ask a signed-in moderator with `delete`.
 
-Set `rateLimit` to stop one guest from flooding a page. Each new thread, reply, and upload of a guest counts against the address of the request. Signed-in people and Agents are not limited.
-
-```ts [server/comments.ts]
-import { defineComments } from 'vite-hub/comments'
-
-export const comments = defineComments({
-  authorize: ({ user, action }) => action !== 'resolve' || user?.role === 'editor',
-  // Each guest address may write 5 times a minute.
-  rateLimit: { limit: 5, window: '1m' },
-})
-```
-
-A write over the limit fails with [`COMMENTS_GUEST_RATE_LIMITED`](/docs/comments/diagnostics/comments_guest_rate_limited), HTTP status 429, and a `retry-after` header. Each server process counts in its own memory. When Rate Limit counts in a shared KV store (`vitehub({ rateLimit: true, kv })` on Node), Comments counts there too, under the Rate Limit name `comments`, so all your Node instances share one budget. Behind a reverse proxy, the address is the proxy's, so all guests share one budget.
+A write over `rateLimit` fails with [`COMMENTS_GUEST_RATE_LIMITED`](/docs/comments/diagnostics/comments_guest_rate_limited), HTTP status 429, and a `retry-after` header. Each server process counts in its own memory. When Rate Limit counts in a shared KV store (`vitehub({ rateLimit: true, kv })` on Node), Comments counts there too, under the Rate Limit name `comments`, so all your Node instances share one budget. Behind a reverse proxy, the address is the proxy's, so all guests share one budget.
 
 ### Roles from Site access
 
@@ -398,12 +359,10 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-- `metadata` keeps what your UI needs, such as where the comment sits: at most 50 keys with string, number, boolean, or `null` values.
+- `metadata` keeps what your UI needs, such as where the comment sits (see [Limits](/docs/comments/limits-and-errors#limits)).
 - `revision` is the subject version the thread starts on. `comments.list({ subject, revision: { lte: 3 } })` lists threads of version 3 and earlier, so a comment stays until someone resolves it.
-- A message with attachments may have no text. On other subjects, `emptyBody` decides.
 - Threads are numbered 1, 2, 3, … in their subject's scope. Numbers are never reused, even after deletes. `getByNumber('doc:42', 3)` finds "#3".
 - `removeScope('doc:42')` deletes every thread of the document, for example when the document is deleted.
-- The runtime methods are trusted server API, so check access in your route. `comments.can()` passes the `thread` or `subject` to `authorize`.
 
 ## Choose the Database
 
@@ -465,16 +424,7 @@ Add the [Sign in with GitHub](#sign-in-with-github) variables as Worker secrets,
 
 ### A SQLite file
 
-```ts [vite.config.ts]
-import { comments } from '@vite-hub/comments/vite'
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  plugins: [comments({ database: 'file:./data/comments.sqlite' })],
-})
-```
-
-Comments opens the file with Node's built-in `node:sqlite`, so you need no driver. Keep it on a disk that survives deploys and restarts, such as a Docker volume, and run one server process.
+Pass `comments({ database: 'file:./data/comments.sqlite' })` as in [Deploy on Node](/docs/comments/get-started#deploy-on-node). Comments opens the file with Node's built-in `node:sqlite`, so you need no driver. Keep it on a disk that survives deploys and restarts, such as a Docker volume, and run one server process.
 
 ### A ViteHub Database
 
@@ -570,6 +520,29 @@ export const comments = defineComments({
 
 The server has checked each person in `users`. `link` is the app path that opens the thread, such as `/pricing?comment=3` for a page, or what the [subject's `link`](#comments-in-your-own-ui) returns.
 
+To send a push notification instead, call `webPush.send()` from [Web Push](/docs/web-push):
+
+```ts [server/comments.ts]
+import { defineComments } from 'vite-hub/comments'
+import { webPush } from 'vite-hub/web-push'
+
+export const comments = defineComments({
+  onMention: async ({ users, message, link }) => {
+    for (const user of users) {
+      const [error] = await webPush.send({
+        to: { user: user.id },
+        title: `${message.author.name ?? 'Someone'} mentioned you`,
+        body: message.body.slice(0, 200),
+        url: link,
+      })
+      if (error) console.error(error.why)
+    }
+  },
+})
+```
+
+A push message holds about 4 KB, so send only the start of the comment. `user.id` matches the user ids stored by Web Push only when Comments uses the app's Auth users (without a custom `people` directory, or with a `people` directory that returns the same Auth user ids).
+
 `onComment({ thread, message, mentions, waitUntil })` runs after each new thread or reply saves, before the response. Give slow work to `waitUntil`, so the writer does not wait for it:
 
 ```ts [server/comments.ts] fragment
@@ -641,19 +614,19 @@ Comments is a ViteHub page tool, a tool that runs on your app's pages. The page 
 
 The cookie is only a hint. Every API request checks access again.
 
-The Comments toolbar is one segment of the ViteHub tools pill at the bottom of the page. The pill's **×** button, **Turn off ViteHub tools**, turns all page tools off: it sets `vitehub-tools=0` and removes the query and the pill.
+The Comments toolbar is one segment of the ViteHub tools pill at the bottom of the page. Choose **More** → **Turn off ViteHub tools** to turn all page tools off. This sets `vitehub-tools=0` and removes the query and the pill.
 
-**Comments** shows the number of open threads. For people who may comment, it turns comment mode on, and the button stays pressed while the mode is on. The cursor shows that a click starts a thread. A second click turns comment mode off. For people who may only read, **Comments** opens the list.
+Press **Comments** to start commenting. The eye beside the label hides or shows pins while you stay in comment mode. The cursor shows that a click starts a thread. A second click turns comment mode off. For people who may only read, **Comments** opens the list.
 
 The bar starts with **Comments**. Open **More** (⋯) at the end of the bar to find these actions:
 
-- **Copy prompt** copies a prompt for all open threads on this page. It appears when a thread is open. To keep it on the bar, choose **Customize pill…** and check **Copy prompt**.
+- **Copy prompt** copies a link to the open threads on this page. It appears when a thread is open. To keep it on the bar, choose **Customize pill…** and check **Copy prompt**.
 - **Highlight** draws on the page.
 - **Edit text** changes text when the app has Content.
 - **Hide comments** hides the pins, as <kbd>Shift</kbd> <kbd>C</kbd> does.
 - **All comments** opens the list of the page's threads.
 
-**Hide comments** and **All comments** show only when the page has a comment. An action that is on, such as **Edit text** or **Hide comments**, shows pressed in the bar until you turn it off. The same menu shows who is signed in, and it has **Open in the Console** and the sign-out.
+**Hide comments** and **All comments** show only when the page has a comment. An action that is on, such as **Edit text**, shows pressed in the bar until you turn it off. The same menu shows who is signed in, and it has **Open in the Console** and the sign-out.
 
 **Customize pill…** at the end of the menu lists every action of the pill in one list. A checked action shows in the bar, and an action that is not checked goes in the menu. Drag a row, or press <kbd>↑</kbd> or <kbd>↓</kbd> on its handle, to change the order. **Aa** shows the name of the action next to its icon. **Comments** and **Copy prompt** are one group: they move together, and each has its own checkbox. **Reset** goes back to the defaults. The browser keeps your choices in `localStorage`, under `vitehub-pill-layout`.
 
@@ -755,12 +728,7 @@ defineProps<{
 </template>
 ```
 
-| Collection | Call | Attribute value |
-| --- | --- | --- |
-| `singleton()` | `contentField('about', 'hero.title')` | `about#hero.title` |
-| `documents()` | `contentField('customers', 'acme', 'name')` | `customers:acme#name` |
-
-The field is a dot path into the document, such as `hero.title` or `cards.0.title`. Without Vue, write the attribute yourself, or build it with `formatContentField({ collection, id, field })`.
+The field is a dot path into the document, such as `hero.title` or `cards.0.title`. Without Vue, write the attribute yourself, or build it with `formatContentField({ collection, id, field })` (see [Content field addresses](/docs/comments/server-api#content-field-addresses)).
 
 - Put the attribute on an element that holds only the field text. An edit replaces its text, so child elements disappear until the page renders again.
 - Only fields with a string draft value are editable on the page. For others and the Markdown body, use the Content section of the Console.
@@ -833,23 +801,13 @@ App mentions and thread numbers stay plain text on GitHub: `@ada` does not notif
 
 ## Triage in the Console
 
-The Comments section of the [Console](/docs/console) lists the 500 threads with the newest activity, open first: first comment, page, author, replies, status, and last activity. Select a thread to read its comments, with the page context below. **Open on page** opens its `?comment=<n>` link in a new tab. Reply and resolve on the page, where the context is.
-
-`vitehub inspect` lists the Comments route, the `comments` Realtime Definition when presence runs, and the tables in the Database.
+The Comments section of the [Console](/docs/console) lists the 500 threads with the newest activity, open first: first comment, page, author, replies, status, and last activity. Select a thread to read its comments, with the page context below. **Open on page** opens its `?comment=<n>` link in a new tab. Reply and resolve on the page, where the context is. See [Inspect the build](/docs/comments/hosts#inspect-the-build) for `vitehub inspect`.
 
 ## Fix comments with an Agent
 
-Open a thread, choose **Copy prompt**, and paste the text into your coding agent. To copy all open threads on the page, choose **More** (⋯) → **Copy prompt** or use **Copy prompt** in **All comments**. For guests and apps with a custom `authorize` policy, the prompt includes the page URL, comments, replies, locations, versions and file links.
+**Copy prompt** copies only a URL. Choose it on a thread for a link such as `https://app.example.com/pricing?comment=4`. Choose it in **More** or **All comments** to include all open thread numbers on the page. The link leaves out messages, attachments and account details. Your agent needs access to read the comments.
 
-```txt [Prompt]
-Fix this comment on https://app.example.com/portal/pricing and summarize the changes.
-"The title wraps on a phone. Keep it on one line." — Max, on main > h1 (version 4)
-Files: https://app.example.com/_vitehub/comments/files/f_8k2
-```
-
-With the default Comments access policy, if your Console account can read threads through the [ViteHub MCP](/docs/console/mcp), the prompt gives the Console host, team, app and thread IDs. The Agent can check the app and team and call `comments.get` for current feedback. The prompt still includes available file links because `comments.get` returns attachment keys, not files. It asks the Agent to resolve each thread with a reply only if you have `comments.resolve` access.
-
-To build the same text, use `commentsAgentPrompt({ url, threads, agent })` from `@vite-hub/comments/client`. Pass the open threads you want to include. The optional `agent` comes from `/session` and contains `{ mcp, project, resolve }`. The client also exports this function as `commentsPagePrompt`.
+Use `commentsAgentPrompt({ url, threads })` from `@vite-hub/comments/client` to build the same link. Pass each thread’s number as `n`. The client also exports this function as `commentsPagePrompt`.
 
 To list threads through the MCP, call `comments.threads`. Its `page` filter takes a path such as `/pricing` or the full URL. When `authorize` hides threads, `hidden` gives the count.
 

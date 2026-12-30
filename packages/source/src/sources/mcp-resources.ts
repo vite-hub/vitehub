@@ -1,8 +1,11 @@
+import { mcpDiscoveryFetch } from "@vite-hub/internal/mcp-discovery"
 import { abortable } from "@vite-hub/internal/abort"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 
 import { mcpResourcesSourceCapabilities } from "../capabilities.ts"
 import { sourceError } from "../core/errors.ts"
 import { normalizeSafeSourcePath } from "../core/path.ts"
+import { createMcpResourceClient } from "./mcp-resource-client.ts"
 import { createPathMatcher, matchesAny } from "./path.ts"
 
 import type { FileSource, SourceCacheOptions, SourceContent, SourceContext } from "../core/types.ts"
@@ -11,7 +14,7 @@ import type { AnnotationsSchema, BlobResourceContentsSchema, ResourceContentsSch
 import type { StreamableHTTPClientTransportOptions } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js"
 import { sourceErrorDiagnostics } from "../error-diagnostics.ts"
-import { isRecord } from "@vite-hub/internal/object"
+import { isObject, isRecord } from "@vite-hub/internal/object"
 
 export interface McpResourcesRequestOptions {
   maxTotalTimeout?: number
@@ -132,36 +135,30 @@ interface ResourceEntry<TKey extends string = string> {
 const mcpInterruptedMessage = "[vitehub] MCP Resource Source operation was interrupted."
 
 function isMcpResourcesClient(value: unknown): value is McpResourcesClient {
-  return typeof value === "object"
-    && value !== null
-    && hasDeclaredFunction(value, "listResources")
-    && hasDeclaredFunction(value, "readResource")
+  return isObject(value) && hasDeclaredFunction(value, "listResources") && hasDeclaredFunction(value, "readResource")
 }
 
 function isMcpResourcesClientConfig(value: unknown): value is McpResourcesClientConfig {
-  return typeof value === "object"
-    && value !== null
+  return isObject(value)
     && hasDeclaredProperty(value, "transport")
     && (isMcpTransport(Reflect.get(value, "transport")) || isMcpTransportConfig(Reflect.get(value, "transport")))
 }
 
 function isMcpTransport(value: unknown): value is McpResourcesTransport {
-  return typeof value === "object"
-    && value !== null
+  return isObject(value)
     && hasDeclaredFunction(value, "close")
     && hasDeclaredFunction(value, "send")
     && hasDeclaredFunction(value, "start")
 }
 
 function isMcpTransportConfig(value: unknown): value is Exclude<McpResourcesTransportConfig, McpResourcesTransport> {
-  return typeof value === "object"
-    && value !== null
+  return isObject(value)
     && Object.hasOwn(value, "url")
     && (!Reflect.has(value, "type") || (Object.hasOwn(value, "type") && (Reflect.get(value, "type") === "http" || Reflect.get(value, "type") === "sse")))
 }
 
 function hasDeclaredProperty(value: unknown, key: PropertyKey): value is object {
-  if (typeof value !== "object" || value === null) return false
+  if (!isObject(value)) return false
   if (Object.hasOwn(value, key)) return true
   let prototype = Object.getPrototypeOf(value)
   while (prototype && prototype !== Object.prototype) {
@@ -189,18 +186,16 @@ async function createMcpTransport(config: McpResourcesTransportConfig): Promise<
     return new SSEClientTransport(new URL(url), options as SSEClientTransportOptions)
   }
   const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js")
+  if (!("sessionId" in options) || options.sessionId === undefined) options.fetch = mcpDiscoveryFetch(options.fetch).fetch
   return new StreamableHTTPClientTransport(new URL(url), options as StreamableHTTPClientTransportOptions)
 }
 
 async function createMcpClient(config: McpResourcesClientConfig) {
-  const [{ Client }, transport] = await Promise.all([
-    import("@modelcontextprotocol/sdk/client/index.js"),
+  const [client, transport] = await Promise.all([
+    createMcpResourceClient(),
     createMcpTransport(config.transport),
   ])
-  return {
-    client: new Client({ name: "vitehub-source", version: "0.0.1" }),
-    transport,
-  }
+  return { client, transport }
 }
 
 async function resolveMcpServer(server: McpResourcesServer, ctx: SourceContext) {
@@ -218,15 +213,42 @@ function withRequestSignal(request: McpResourcesRequestOptions | undefined, sign
   }
 }
 
+function combinedMcpSignal(ctx: SourceContext | undefined, request: McpResourcesRequestOptions | undefined) {
+  return ctx?.signal && request?.signal
+    ? AbortSignal.any([ctx.signal, request.signal])
+    : ctx?.signal ?? request?.signal
+}
+
+function stripResumptionOptions(request: McpResourcesRequestOptions): McpResourcesRequestOptions {
+  const next = { ...request }
+  delete next.resumptionToken
+  delete next.onresumptiontoken
+  return next
+}
+
+function createDeferred<T>() {
+  let resolve: (value: T) => void = () => {}
+  let reject: (reason?: unknown) => void = () => {}
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, reject, resolve }
+}
+
+function toEntryMap<TKey extends string>(entries: ResourceEntry<TKey>[]): Map<TKey, ResourceEntry<TKey>> {
+  const map = new Map<TKey, ResourceEntry<TKey>>()
+  for (const entry of entries) map.set(entry.key, entry)
+  return map
+}
+
 async function withMcpClient<T>(
   server: McpResourcesServer,
   ctx: SourceContext,
   request: McpResourcesRequestOptions | undefined,
   callback: (client: McpResourcesClient, request: McpResourcesRequestOptions) => Promise<T>,
 ) {
-  const signal = ctx.signal && request?.signal
-    ? AbortSignal.any([ctx.signal, request.signal])
-    : ctx.signal ?? request?.signal
+  const signal = combinedMcpSignal(ctx, request)
   const requestSignal = signal ?? new AbortController().signal
   const resolved = await abortable(signal, mcpInterruptedMessage, () => resolveMcpServer(server, { ...ctx, signal }))
   if (isMcpResourcesClient(resolved)) {
@@ -251,14 +273,18 @@ async function withMcpClient<T>(
   return result
 }
 
+const mimeTypeExtensions = new Map<string, string>([
+  ["application/json", "json"],
+  ["text/markdown", "md"],
+  ["text/plain", "txt"],
+  ["text/html", "html"],
+  ["application/xml", "xml"],
+  ["text/xml", "xml"],
+  ["application/octet-stream", "bin"],
+])
+
 function extensionForMimeType(mimeType: string | undefined) {
-  if (!mimeType) return
-  if (mimeType === "application/json") return "json"
-  if (mimeType === "text/markdown") return "md"
-  if (mimeType === "text/plain") return "txt"
-  if (mimeType === "text/html") return "html"
-  if (mimeType === "application/xml" || mimeType === "text/xml") return "xml"
-  if (mimeType === "application/octet-stream") return "bin"
+  return mimeType ? mimeTypeExtensions.get(mimeType) : undefined
 }
 
 function normalizePathSegment(input: string) {
@@ -421,38 +447,36 @@ function isResourceContent(value: unknown, schemas: McpSchemas): value is McpRes
   return hasText !== hasBlob && (!hasTextKey || hasText) && (!hasBlobKey || hasBlob)
 }
 
+function invalidMcpResponse(method: "listResources" | "readResource"): Error {
+  return sourceError(`[vitehub] mcpResources server returned an invalid ${method} response.`)
+}
+
 function parseResourceListPage(value: unknown, schemas: McpSchemas): { nextCursor?: string, resources: McpResourceDescriptor[] } {
-  if (!isRecord(value)) {
-    throw sourceError("[vitehub] mcpResources server returned an invalid listResources response.")
-  }
-  if (!Object.hasOwn(value, "resources") || (Reflect.has(value, "nextCursor") && !Object.hasOwn(value, "nextCursor"))) {
-    throw sourceError("[vitehub] mcpResources server returned an invalid listResources response.")
+  if (!isRecord(value) || !Object.hasOwn(value, "resources") || (Reflect.has(value, "nextCursor") && !Object.hasOwn(value, "nextCursor"))) {
+    throw invalidMcpResponse("listResources")
   }
   const resources = Reflect.get(value, "resources")
   const nextCursor = Object.hasOwn(value, "nextCursor") ? Reflect.get(value, "nextCursor") : undefined
   if (!isDenseArray(resources) || resources.some(resource => !isResourceDescriptor(resource, schemas)) || (nextCursor !== undefined && !isMcpString(nextCursor))) {
-    throw sourceError("[vitehub] mcpResources server returned an invalid listResources response.")
+    throw invalidMcpResponse("listResources")
   }
   // SAFETY: Every resource field declared by McpResourceDescriptor has passed validation.
   return { nextCursor, resources: resources as McpResourceDescriptor[] }
 }
 
 function parseResourceContents(value: unknown, schemas: McpSchemas): McpResourceContent[] {
-  if (!isRecord(value)) {
-    throw sourceError("[vitehub] mcpResources server returned an invalid readResource response.")
-  }
-  if (!Object.hasOwn(value, "contents")) {
-    throw sourceError("[vitehub] mcpResources server returned an invalid readResource response.")
+  if (!isRecord(value) || !Object.hasOwn(value, "contents")) {
+    throw invalidMcpResponse("readResource")
   }
   const contents = Reflect.get(value, "contents")
   if (!isDenseArray(contents) || contents.some(content => !isResourceContent(content, schemas))) {
-    throw sourceError("[vitehub] mcpResources server returned an invalid readResource response.")
+    throw invalidMcpResponse("readResource")
   }
   // SAFETY: Every content entry is an object with the string URI required by the MCP response contract.
   return contents as McpResourceContent[]
 }
 
-async function listAllResources(client: McpResourcesClient, request: McpResourcesRequestOptions | undefined) {
+async function listAllResources(client: McpResourcesClient, firstRequest: McpResourcesRequestOptions, request: McpResourcesRequestOptions) {
   const resources: McpResourceDescriptor[] = []
   const seenCursors = new Set<string>()
   let cursor: string | undefined
@@ -463,7 +487,8 @@ async function listAllResources(client: McpResourcesClient, request: McpResource
       }
       seenCursors.add(cursor)
     }
-    const response = await client.listResources(cursor === undefined ? undefined : { cursor }, request)
+    const pageRequest = cursor === undefined ? firstRequest : request
+    const response = await client.listResources(cursor === undefined ? undefined : { cursor }, pageRequest)
     const page = parseResourceListPage(response, await loadMcpSchemas())
     for (const resource of page.resources) resources.push(resource)
     cursor = page.nextCursor
@@ -480,6 +505,8 @@ async function readResourceContents(
   return parseResourceContents(response, await loadMcpSchemas())
 }
 
+const mcpResourceReadConcurrency = 8
+
 async function createEntries<TKey extends string>(
   resources: McpResourceDescriptor[],
   options: McpResourcesSourceOptions<TKey>,
@@ -489,23 +516,44 @@ async function createEntries<TKey extends string>(
   const seen = new Map<string, string>()
   const matchesInclude = createPathMatcher(options.include)
   const matchesIgnore = options.ignore ? createPathMatcher(options.ignore) : () => false
+  const candidates: Array<{
+    candidate: TKey
+    contents?: McpResourceContent[]
+    needsContent: boolean
+    resource: McpResourceDescriptor
+  }> = []
+  const toRead: Array<(typeof candidates)[number]> = []
   for (const resource of resources) {
     const candidate = resourceKey(resource, options)
     if (isIgnoredBeforeContentRead(resource, candidate, options, matchesIgnore)) continue
-    let contents: McpResourceContent[] | undefined
-    let resolvedResource = resource
-    if (client && resourcePathNeedsContentMimeType(resource, options)) {
-      contents = await readResourceContents(client, resource, options.request)
-      resolvedResource = resourceWithContentMimeType(resource, contents)
+    const item = {
+      candidate,
+      needsContent: Boolean(client && resourcePathNeedsContentMimeType(resource, options)),
+      resource,
     }
-    const key = resourceKey(resolvedResource, options, options.path ? candidate : undefined)
+    candidates.push(item)
+    if (item.needsContent) toRead.push(item)
+  }
+  if (client && toRead.length) {
+    await mapWithLimit(toRead, mcpResourceReadConcurrency, async (item) => {
+      options.request?.signal?.throwIfAborted()
+      const contents = await readResourceContents(client, item.resource, options.request)
+      if (!contents.length) {
+        throw sourceError(`[vitehub] mcpResources could not read resource ${JSON.stringify(item.resource.uri)}.`)
+      }
+      item.contents = contents
+      item.resource = resourceWithContentMimeType(item.resource, contents)
+    })
+  }
+  for (const item of candidates) {
+    const key = resourceKey(item.resource, options, options.path ? item.candidate : undefined)
     if (!matchesInclude(key) || matchesIgnore(key)) continue
     const existingUri = seen.get(key)
     if (seen.has(key)) {
-      throw sourceError(`[vitehub] mcpResources produced duplicate path ${JSON.stringify(key)} for ${JSON.stringify(existingUri)} and ${JSON.stringify(resource.uri)}.`)
+      throw sourceError(`[vitehub] mcpResources produced duplicate path ${JSON.stringify(key)} for ${JSON.stringify(existingUri)} and ${JSON.stringify(item.resource.uri)}.`)
     }
-    seen.set(key, resource.uri)
-    entries.push({ contents, key, resource: resolvedResource })
+    seen.set(key, item.resource.uri)
+    entries.push({ contents: item.contents, key, resource: item.resource })
   }
   return entries
 }
@@ -562,21 +610,58 @@ export function mcpResources<const TKey extends string = string>(options: McpRes
     throw sourceErrorDiagnostics.SOURCE_R0022({ message: "[vitehub] mcpResources({ server }) requires an MCP server." })
   }
 
-  async function getEntries(ctx: SourceContext) {
-    return await withMcpClient(options.server, ctx, options.request, async (client, request) => {
-      return await createEntries(await listAllResources(client, request), { ...options, request }, client)
+  const entryMaps = new WeakMap<SourceContext, Promise<Map<TKey, ResourceEntry<TKey>>>>()
+
+  function cacheEntryMap(ctx: SourceContext, promise: Promise<Map<TKey, ResourceEntry<TKey>>>) {
+    entryMaps.set(ctx, promise)
+    promise.catch(() => {
+      if (entryMaps.get(ctx) === promise) entryMaps.delete(ctx)
     })
   }
 
-  async function getItems(ctx: SourceContext) {
-    return await withMcpClient(options.server, ctx, options.request, async (client, request) => {
-      const scopedOptions = { ...options, request }
-      const entries = await createEntries(await listAllResources(client, request), scopedOptions, client)
-      return await Promise.all(entries.map(async ({ contents, key, resource }) => {
-        const result = contents ?? await readResourceContents(client, resource, request)
-        return createResourceItem(key, resource, result)
-      }))
-    })
+  async function awaitCachedEntryMap(ctx: SourceContext, cached: Promise<Map<TKey, ResourceEntry<TKey>>>) {
+    const signal = combinedMcpSignal(ctx, options.request)
+    signal?.throwIfAborted()
+    return signal ? await abortable(signal, mcpInterruptedMessage, () => cached) : await cached
+  }
+
+  async function withFreshEntries<T>(
+    ctx: SourceContext,
+    run: (entries: Map<TKey, ResourceEntry<TKey>>, client: McpResourcesClient, request: McpResourcesRequestOptions) => Promise<T> | T,
+  ): Promise<T> {
+    const cacheable = isObject(ctx)
+    const deferred = cacheable ? createDeferred<Map<TKey, ResourceEntry<TKey>>>() : undefined
+    let settled = false
+    if (cacheable && deferred) cacheEntryMap(ctx, deferred.promise)
+    try {
+      return await withMcpClient(options.server, ctx ?? { rootDir: "" }, options.request, async (client, firstRequest) => {
+        const request = stripResumptionOptions(firstRequest)
+        const entries = toEntryMap(await createEntries(await listAllResources(client, firstRequest, request), { ...options, request }, client))
+        if (deferred) {
+          settled = true
+          deferred.resolve(entries)
+        }
+        return await run(entries, client, request)
+      })
+    }
+    catch (error) {
+      if (deferred && !settled) {
+        settled = true
+        deferred.reject(error)
+      }
+      throw error
+    }
+  }
+
+  async function getEntryMap(ctx: SourceContext): Promise<Map<TKey, ResourceEntry<TKey>>> {
+    const cached = isObject(ctx) ? entryMaps.get(ctx) : undefined
+    if (cached) return await awaitCachedEntryMap(ctx, cached)
+    return await withFreshEntries(ctx, entries => entries)
+  }
+
+  async function readEntryItem(client: McpResourcesClient, request: McpResourcesRequestOptions, entry: ResourceEntry<TKey>) {
+    const contents = entry.contents ?? await readResourceContents(client, entry.resource, request)
+    return createResourceItem(entry.key, entry.resource, contents)
   }
 
   return {
@@ -592,14 +677,25 @@ export function mcpResources<const TKey extends string = string>(options: McpRes
     },
     name: "mcpResources",
     capabilities: mcpResourcesSourceCapabilities,
-    async getKeys(ctx) {
-      return (await getEntries(ctx)).map(entry => entry.key)
+    getKeys: async ctx => [...(await getEntryMap(ctx)).keys()],
+    getItems: async (ctx) => {
+      const cached = isObject(ctx) ? entryMaps.get(ctx) : undefined
+      if (!cached) {
+        return await withFreshEntries(ctx, (entries, client, request) =>
+          mapWithLimit([...entries.values()], mcpResourceReadConcurrency, entry => readEntryItem(client, request, entry)),
+        )
+      }
+      const entries = [...(await awaitCachedEntryMap(ctx, cached)).values()]
+      if (entries.every((entry): entry is ResourceEntry<TKey> & { contents: McpResourceContent[] } => Boolean(entry.contents))) {
+        return entries.map(entry => createResourceItem(entry.key, entry.resource, entry.contents))
+      }
+      return await withMcpClient(options.server, ctx, options.request, (client, firstRequest) => {
+        const request = stripResumptionOptions(firstRequest)
+        return mapWithLimit(entries, mcpResourceReadConcurrency, entry => readEntryItem(client, request, entry))
+      })
     },
-    async getItems(ctx) {
-      return await getItems(ctx)
-    },
-    async getMeta(key, ctx) {
-      const entry = (await getEntries(ctx)).find(entry => entry.key === key)
+    getMeta: async (key, ctx) => {
+      const entry = (await getEntryMap(ctx)).get(key)
       if (!entry) return
       return {
         description: entry.resource.description,
@@ -610,15 +706,27 @@ export function mcpResources<const TKey extends string = string>(options: McpRes
         uri: entry.resource.uri,
       }
     },
-    async getItem(key, ctx) {
-      return await withMcpClient(options.server, ctx, options.request, async (client, request) => {
-        const entry = (await createEntries(await listAllResources(client, request), { ...options, request }, client)).find(entry => entry.key === key)
-        if (!entry) {
-          throw sourceError(`[vitehub] mcpResources could not find ${JSON.stringify(key)}.`)
-        }
-        const result = entry.contents ?? await readResourceContents(client, entry.resource, request)
-        return createResourceItem(key, entry.resource, result)
-      })
+    getItem: async (key, ctx) => {
+      const cached = isObject(ctx) ? entryMaps.get(ctx) : undefined
+      if (!cached) {
+        return await withFreshEntries(ctx, async (entries, client, request) => {
+          const entry = entries.get(key)
+          if (!entry) {
+            throw sourceError(`[vitehub] mcpResources could not find ${JSON.stringify(key)}.`)
+          }
+          return await readEntryItem(client, request, entry)
+        })
+      }
+      const entry = (await awaitCachedEntryMap(ctx, cached)).get(key)
+      if (!entry) {
+        throw sourceError(`[vitehub] mcpResources could not find ${JSON.stringify(key)}.`)
+      }
+      if (entry.contents) {
+        return createResourceItem(entry.key, entry.resource, entry.contents)
+      }
+      return await withMcpClient(options.server, ctx, options.request, (client, firstRequest) =>
+        readEntryItem(client, stripResumptionOptions(firstRequest), entry),
+      )
     },
   }
 }

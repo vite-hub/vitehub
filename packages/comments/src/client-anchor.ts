@@ -213,11 +213,13 @@ function blockOf(element: Element): Element {
   return element
 }
 
+type Locate = ReturnType<typeof commentText.locator>
+
 const PIN_GUTTER = 8
 const PIN_ROOM = 28 + 2
 
-function resolveText(anchor: TextAnchor, element: Element): TextResolution | undefined {
-  const match = commentText.locate(element, anchor)
+function resolveText(anchor: TextAnchor, element: Element, locate: Locate): TextResolution | undefined {
+  const match = locate(element, anchor)
   if (!match) return undefined
   const { range } = match
   const own = boxOf(element)
@@ -265,9 +267,19 @@ function isClipped(element: Element, x: number, y: number): boolean {
  * and returns `undefined` when that would detach the anchor.
  */
 export function anchorRange(anchor: TextAnchor, root: ParentNode = document): Range | undefined {
+  return rangeWith(anchor, root, commentText.locate)
+}
+
+/** Share the text of each element for one highlight update. Start a new pass after a DOM change. */
+export function createRangeResolver(root: ParentNode = document) {
+  const locate = commentText.locator()
+  return (anchor: TextAnchor) => rangeWith(anchor, root, locate)
+}
+
+function rangeWith(anchor: TextAnchor, root: ParentNode, locate: Locate) {
   let best: { range: Range, score: number, ambiguous: boolean } | undefined
   for (const element of lookup(root, anchor.selector)) {
-    const match = commentText.locate(element, anchor)
+    const match = locate(element, anchor)
     if (!match) continue
     if (!best || match.score > best.score) best = match
     else if (match.score === best.score) best.ambiguous = true
@@ -282,12 +294,27 @@ export function anchorRange(anchor: TextAnchor, root: ParentNode = document): Ra
  * that holds the quote best.
  */
 export function resolveAnchor(anchor: CommentAnchor, root: ParentNode = document): AnchorPosition {
+  return resolveWith(anchor, root, commentText.locate)
+}
+
+/**
+ * Finds many anchors in one pass, as `resolveAnchor()` does for each one. It reads the text of the page once, so a
+ * long page with many text comments costs one scan, not one per comment. Call it again after the page changes.
+ */
+export function resolveAnchors<Key>(anchors: Iterable<readonly [Key, CommentAnchor]>, root: ParentNode = document): Map<Key, AnchorPosition> {
+  const locate = commentText.locator()
+  const positions = new Map<Key, AnchorPosition>()
+  for (const [key, anchor] of anchors) positions.set(key, resolveWith(anchor, root, locate))
+  return positions
+}
+
+function resolveWith(anchor: CommentAnchor, root: ParentNode, locate: Locate): AnchorPosition {
   if (anchor.kind === "page") return { clipped: false, detached: false, kind: "page", x: 0, y: 0, width: 0, height: 0 }
   const found = lookup(root, anchor.selector)
   if (anchor.kind === "text") {
     let best: TextResolution | undefined
     for (const element of found) {
-      const resolution = resolveText(anchor, element)
+      const resolution = resolveText(anchor, element, locate)
       if (resolution && (!best || resolution.score > best.score)) best = resolution
       else if (resolution && best && resolution.score === best.score) best.ambiguous = true
     }

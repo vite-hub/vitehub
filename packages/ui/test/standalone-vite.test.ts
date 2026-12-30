@@ -8,7 +8,10 @@ import { useViteHubUIIcons } from "../src/config.ts";
 import { standaloneUI } from "../src/standalone/vite.ts";
 
 const stylesheet = resolve(import.meta.dirname, "../styles.css");
+const relativeTimeEntry = resolve(import.meta.dirname, "../registry/relative-time/index.ts");
+const standaloneRelativeTime = resolve(import.meta.dirname, "../src/standalone/relative-time.ts").replaceAll("\\", "/");
 
+type ResolveId = { handler(id: string, importer?: string): unknown };
 type Transform = { handler(code: string, id: string): unknown };
 
 function transform(id: string): string {
@@ -41,5 +44,10 @@ describe("standaloneUI()", () => {
     expect(css).not.toContain("comark-ui/chat/style.css");
     expect(css).not.toContain("@xterm/xterm/css/xterm.css");
     expect(css).toContain("@import \"./registry/comments/comments.css\";");
+  });
+
+  it("replaces RelativeTime.vue with the standalone stand-in so standalone builds stay free of lazy tooltip chunks", () => {
+    const resolveId = standaloneUI().resolveId as ResolveId;
+    expect(resolveId.handler("./RelativeTime.vue", relativeTimeEntry)).toBe(standaloneRelativeTime);
   });
 });

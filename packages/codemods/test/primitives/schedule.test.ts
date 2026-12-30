@@ -1,24 +1,20 @@
 import { describe, expect, it } from "vitest"
 
-import { runCodemod } from "../../src/index.ts"
 import { planRenames } from "../../src/primitives/index.ts"
 
 import { renames } from "@vite-hub/internal/renames"
 
-import { scratchApps } from "./helpers.ts"
-
-const createApp = scratchApps("schedule")
+import { runPrimitives } from "./helpers.ts"
 
 describe("primitives: schedule", () => {
   it("applies the Schedule table", async () => {
-    const cwd = await createApp({
+    const run = await runPrimitives({
       "server/api/report.ts": [
         "import { runSchedule } from \"vite-hub/schedule\"",
         "export const run = () => runSchedule(\"report\")",
         "",
       ].join("\n"),
     })
-    const run = await runCodemod("primitives", { cwd, dryRun: true })
     expect(run.result.followUps.map(followUp => followUp.message).join("\n")).toContain("`runSchedule` no longer exists in `vite-hub/schedule`")
   })
 

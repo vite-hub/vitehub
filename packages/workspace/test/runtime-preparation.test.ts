@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { custom } from "../src/index.ts"
 import { createWorkspacePreparation, registerWorkspace } from "../src/runtime.ts"
@@ -7,6 +7,12 @@ import { resetWorkspaceRegistry, resolveRegisteredWorkspaceDefinition, setWorksp
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 
 import type { SourceContext, WorkspaceSourceItem, WorkspaceStore, WorkspaceStreamFile } from "../src/index.ts"
+
+function prepare(options: Parameters<typeof createWorkspacePreparation>[0]) {
+  const preparation = createWorkspacePreparation(options)
+  onTestFinished(() => preparation.stop())
+  return preparation
+}
 
 function registerPreparationWorkspace(getItems: (ctx: SourceContext) => Promise<WorkspaceSourceItem[]>, store?: WorkspaceStore) {
   const name = `workspace-preparation-${crypto.randomUUID()}`
@@ -98,28 +104,22 @@ describe("Workspace runtime preparation", () => {
       },
       store,
     })
-    const preparation = createWorkspacePreparation({ workspace: name })
-    try {
-      await expect(preparation.start()).resolves.toMatchObject({
-        status: "error",
-        error: expect.stringContaining("has no startup sources to prepare"),
-      })
-      await expect(store.readFile("docs/ready.md")).resolves.toBeUndefined()
-      expect(getItems).not.toHaveBeenCalled()
-    }
-    finally { await preparation.stop() }
+    const preparation = prepare({ workspace: name })
+    await expect(preparation.start()).resolves.toMatchObject({
+      status: "error",
+      error: expect.stringContaining("has no startup sources to prepare"),
+    })
+    await expect(store.readFile("docs/ready.md")).resolves.toBeUndefined()
+    expect(getItems).not.toHaveBeenCalled()
   })
 
   it.each([false, true])("allows empty sources unless requireNonEmpty is %s", async (requireNonEmpty) => {
-    const preparation = createWorkspacePreparation({
+    const preparation = prepare({
       workspace: registerPreparationWorkspace(async () => []),
       requireNonEmpty,
     })
-    try {
-      await expect(preparation.start()).resolves.toMatchObject({ status: requireNonEmpty ? "error" : "ready" })
-      expect(preparation.response().status).toBe(requireNonEmpty ? 503 : 200)
-    }
-    finally { await preparation.stop() }
+    await expect(preparation.start()).resolves.toMatchObject({ status: requireNonEmpty ? "error" : "ready" })
+    expect(preparation.response().status).toBe(requireNonEmpty ? 503 : 200)
   })
 
   it("synchronizes distinct definitions that share a Store", async () => {
@@ -224,22 +224,20 @@ describe("Workspace runtime preparation", () => {
     })
     const getItems = vi.fn(async () => [{ content: "# Ready", key: "ready.md" }])
     const name = registerPreparationWorkspace(getItems, store)
-    const preparation = createWorkspacePreparation({ workspace: name })
+    const preparation = prepare({ workspace: name })
 
     await expect(preparation.start()).resolves.toMatchObject({ status: "ready" })
     await expect(useWorkspaceFacade(name).fs.readFile("docs/ready.md", { encoding: "utf8" })).resolves.toBe("# Ready")
     expect(getItems).toHaveBeenCalledOnce()
-    await preparation.stop()
   })
 
   it("prepares with a non-extensible custom Store", async () => {
     const store = Object.preventExtensions(createMemoryWorkspaceStore())
-    const preparation = createWorkspacePreparation({
+    const preparation = prepare({
       workspace: registerPreparationWorkspace(async () => [{ content: "# Ready", key: "ready.md" }], store),
     })
 
     await expect(preparation.start()).resolves.toMatchObject({ status: "ready" })
-    await preparation.stop()
   })
 
   it("does not let an abandoned registry load replace a restarted definition", async () => {
@@ -487,14 +485,13 @@ describe("Workspace runtime preparation", () => {
       },
       store,
     })
-    const preparation = createWorkspacePreparation({ workspace: name })
+    const preparation = prepare({ workspace: name })
 
     await expect(preparation.start()).resolves.toMatchObject({ status: "ready" })
     await expect(store.readFile("docs/generated/report.md")).resolves.toMatchObject({
       content: "# Generated",
       metadata: { source: "generated" },
     })
-    await preparation.stop()
   })
 
   it("deduplicates concurrent starts and publishes non-cacheable readiness", async () => {
@@ -524,7 +521,7 @@ describe("Workspace runtime preparation", () => {
 
   it("retries validation failures while keeping public errors minimal", async () => {
     let validationAttempts = 0
-    const preparation = createWorkspacePreparation({
+    const preparation = prepare({
       retryDelay: "1ms",
       validate() {
         validationAttempts++
@@ -542,7 +539,6 @@ describe("Workspace runtime preparation", () => {
     await expect(response.json()).resolves.toEqual({ ready: false, status: "error" })
     await vi.waitFor(() => expect(preparation.getState().status).toBe("ready"))
     expect(validationAttempts).toBe(2)
-    await preparation.stop()
   })
 
   it("reports Source failures internally and stops scheduled retries", async () => {
@@ -867,7 +863,7 @@ describe("Workspace runtime preparation", () => {
       return [{ content: "# Ready", key: "ready.md" }]
     })
     const name = registerPreparationWorkspace(getItems)
-    const preparation = createWorkspacePreparation({ workspace: name })
+    const preparation = prepare({ workspace: name })
 
     const preparing = preparation.start()
     await materializing
@@ -877,20 +873,18 @@ describe("Workspace runtime preparation", () => {
     await expect(preparing).resolves.toMatchObject({ status: "ready" })
     await expect(reading).resolves.toBe("# Ready")
     expect(getItems).toHaveBeenCalledOnce()
-    await preparation.stop()
   })
 
   it("shares completed startup materialization with later Workspace views", async () => {
     const getItems = vi.fn(async () => [{ content: "# Ready", key: "ready.md" }])
     const name = registerPreparationWorkspace(getItems)
-    const preparation = createWorkspacePreparation({ workspace: name })
+    const preparation = prepare({ workspace: name })
 
     await expect(preparation.start()).resolves.toMatchObject({ status: "ready" })
     await expect(useWorkspaceFacade(name).fs.glob("docs/**/*.md")).resolves.toEqual([
       expect.objectContaining({ path: "docs/ready.md", type: "file" }),
     ])
     expect(getItems).toHaveBeenCalledOnce()
-    await preparation.stop()
   })
 
   it("validates preparation options at creation", () => {

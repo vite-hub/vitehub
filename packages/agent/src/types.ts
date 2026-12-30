@@ -246,6 +246,7 @@ export type {
   BuiltInAgentDriverName,
   ClaudeCodeDriver,
   ClaudeCodeDriverOptions,
+  ClaudeCodeReasoningEffort,
   CodexDriver,
   CodexDriverOptions,
   CodexReasoningEffort,
@@ -368,6 +369,8 @@ export type {
 export type {
   AgentToolDefinition,
   AgentToolExecutionContext,
+  AgentToolPluginProfile,
+  AgentToolPluginProfileName,
   AgentToolPolicyContext,
   AgentToolPolicyDecision,
   AgentToolSchema,

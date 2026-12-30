@@ -31,15 +31,10 @@ Without `mode`, `workspaceShell()` uses read mode and needs only read access.
 
 In write mode, Provider Drivers can also run the executables you list:
 
-```ts [server/agents/coder.ts]
-import { codexDriver, defineAgent } from 'vite-hub/agent'
-import { workspaceShell } from 'vite-hub/agent/capabilities'
-
-export default defineAgent({
-  driver: codexDriver(),
-  workspace: { mode: 'write' },
-  capabilities: [workspaceShell({ commands: ['git'], mode: 'write', timeout: 30_000 })],
-})
+```ts [server/agents/coder.ts] fragment
+driver: codexDriver(),
+workspace: { mode: 'write' },
+capabilities: [workspaceShell({ commands: ['git'], mode: 'write', timeout: 30_000 })],
 ```
 
 ## Agent-visible tool contract
@@ -51,11 +46,9 @@ export default defineAgent({
 | `writeFile`, `appendFile`, `makeDir`, `copyFile`, `rename`, `deletePath` | write | Change files in the writable Workspace. |
 | `workspace_exec` | write with `commands` | Runs one allowed executable. Takes `command`, optional `args`, `cwd`, `env`, and `timeout`. |
 
-Model-backed and custom-run-backed Agents get `shell`, `materialize_sources`, and the write tools. Provider-backed Agents get only `workspace_exec`, and only when `commands` is set. They already work in the copied Workspace with their own tools.
-
 ## How the Workspace shell works
 
-ViteHub checks Workspace access before it resolves tools. Read mode needs read access. Write mode, or any `commands` value, needs write access.
+ViteHub checks Workspace access before it resolves tools (see [Requirements](#requirements) and [Driver support](#driver-support)).
 
 `workspace_exec` accepts only commands from the list. With `commands: 'all'`, it accepts any executable name or absolute path. It resolves `cwd` from `/workspace` and rejects paths outside it. Without a `timeout` in the call, it uses the configured `timeout`, then 60,000 ms.
 
@@ -72,8 +65,6 @@ During a Provider Driver run, `workspace_exec` runs in the active Workspace Sess
 
 `workspaceShell()` has no `policy` option. The Agent calls every tool that the mode and `commands` expose, without approval.
 
-- Read mode cannot change files. The `shell` tool accepts only the listed inspection commands.
-- Write mode lets the Agent create, change, copy, move, and delete files that Workspace rules allow.
 - `commands` entries are executable names or absolute paths, never shell strings. Names with whitespace, control characters, or relative path segments fail at definition time.
 - `commands: 'all'` allows any executable the Workspace Session can reach. Use it only on a trusted host.
 - `workspace_exec` rejects `env` keys `PATH`, `NODE_OPTIONS`, `NODE_PATH`, and any key that starts with `LD_` or `DYLD_`.
@@ -106,11 +97,4 @@ Sources, rules, and Actor Scope limit which paths the Agent sees and commits. Th
 | `commands` | `string[] \| "all"` | none | Executables that `workspace_exec` may run. Provider Drivers only. |
 | `timeout` | `number` | `60000` | Default `workspace_exec` timeout in milliseconds. A positive number up to 2,147,483,647. |
 
-## Related pages
-
-- [Workspace primitive](/docs/workspace)
-- [Shell primitive](/docs/shell)
-- [Workspace context](/docs/agents/workspace-context)
-- [sandbox()](/docs/sandbox/agent-capability)
-- [git()](/docs/agents/capabilities/git)
-- [Official Capabilities](/docs/agents/capabilities/official)
+See also [Shell](/docs/shell), [Workspace context](/docs/agents/workspace-context), [git()](/docs/agents/capabilities/git), and [Official Capabilities](/docs/agents/capabilities/official).

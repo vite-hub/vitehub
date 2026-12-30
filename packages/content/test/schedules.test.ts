@@ -1,30 +1,19 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { createClient } from "@libsql/client"
 import { readViteHubConsoleActionFailure } from "@vite-hub/internal/console"
-import { sql } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { registerWorkspacePlugin } from "@vite-hub/workspace"
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
-import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
-import { registerWorkspace } from "@vite-hub/workspace/test"
+import type { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
 
-import { createBlobStorage } from "../../blob/src/storage.ts"
-import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { defineSchedule } from "../../schedule/src/definition.ts"
 import { runScheduleFrom } from "../../schedule/src/runtime/execute.ts"
 import { executeCloudflareStaticSchedules, executeStaticSchedule } from "../../schedule/src/runtime/static.ts"
 import { documents, singleton } from "../src/collections.ts"
 import { contentScheduleOverdueMs, contentSchedulesRef, defineContent } from "../src/index.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
+import { historyWorkspace as createHistoryWorkspace } from "./history-workspace.ts"
 
-const migration = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
 const cleanup: Array<() => Promise<void> | void> = []
-let workspaces = 0
 
 afterEach(async () => {
   vi.useRealTimers()
@@ -33,18 +22,8 @@ afterEach(async () => {
 
 let lastStore: ReturnType<typeof createBlobDatabaseWorkspaceStore> | undefined
 
-async function historyWorkspace(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-schedules-"))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
-  const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
-  cleanup.push(() => client.close())
-  const database = drizzle({ client: client })
-  for (const statement of migration.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
-  const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
-  const name = `schedules-${++workspaces}`
-  lastStore = createBlobDatabaseWorkspaceStore({ blob, database, workspace: name })
-  registerWorkspace(name, { store: lastStore })
-  return name
+function historyWorkspace(): Promise<string> {
+  return createHistoryWorkspace(cleanup, { wrap: (store) => { lastStore = store } })
 }
 
 async function setup() {
@@ -441,5 +420,60 @@ describe("scheduled publishing in the Console", { timeout: 30_000 }, () => {
     const overview = await actions.overview({ activity: 0 }, reader)
     expect(overview.collections[0]!.scheduled).toEqual([{ id: "hello", title: "Hello", schedule: expect.objectContaining(failed) }])
     expect(JSON.stringify([page, document, overview])).not.toMatch(/secret/i)
+  })
+})
+
+describe("scheduled publishing with tenants", { timeout: 30_000 }, () => {
+  async function tenantSetup() {
+    const workspace = await historyWorkspace()
+    const content = defineContent({
+      workspace,
+      tenants: { resolve: ({ request }) => request.headers.get("x-site") },
+      collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    return content
+  }
+
+  it("publishes the due documents of the base and of every tenant in one call, outside a request", async () => {
+    const content = await tenantSetup()
+    const at = later()
+    const runtimes = { a: content.tenant("a"), b: content.tenant("b"), base: content.base }
+    for (const [name, runtime] of Object.entries(runtimes)) {
+      const saved = await runtime.collection("posts").save("hello", { data: { title: name } })
+      await runtime.schedule({ at, expect: [{ collection: "posts", id: "hello", digest: saved.digest }] })
+    }
+    const result = await content.publishDue({ now: at })
+    expect(result.published.map(entry => entry.tenant).sort()).toEqual(["a", "b", undefined])
+    expect(result.failed).toEqual([])
+    for (const [name, runtime] of Object.entries(runtimes)) await expect(runtime.collection("posts").get("hello")).resolves.toMatchObject({ data: { title: name } })
+    await expect(content.publishDue({ now: at })).resolves.toEqual({ published: [], failed: [] })
+  })
+
+  it("runs only its own schedules through content.tenant(id) and content.base", async () => {
+    const content = await tenantSetup()
+    const at = later()
+    for (const runtime of [content.tenant("a"), content.base]) {
+      const saved = await runtime.collection("posts").save("hello", { data: { title: "Hi" } })
+      await runtime.schedule({ at, expect: [{ collection: "posts", id: "hello", digest: saved.digest }] })
+    }
+    expect((await content.tenant("a").publishDue({ now: at })).published).toHaveLength(1)
+    await expect(content.base.collection("posts").get("hello")).resolves.toBeNull()
+    expect((await content.base.publishDue({ now: at })).published).toHaveLength(1)
+  })
+
+  it("keeps sweeping the other tenants when one tenant fails", async () => {
+    const content = await tenantSetup()
+    const at = later()
+    for (const name of ["a", "b"]) {
+      const runtime = content.tenant(name)
+      const saved = await runtime.collection("posts").save("hello", { data: { title: name } })
+      await runtime.schedule({ at, expect: [{ collection: "posts", id: "hello", digest: saved.digest }] })
+    }
+    const broken = vi.spyOn(content.tenant("a"), "publishDue").mockRejectedValue(new Error("a is down"))
+    await expect(content.publishDue({ now: at })).rejects.toThrow("a is down")
+    await expect(content.tenant("b").collection("posts").get("hello")).resolves.toMatchObject({ data: { title: "b" } })
+    broken.mockRestore()
   })
 })

@@ -73,6 +73,7 @@ describe("hubConnections", () => {
     await mkdir(join(root, "server/connections"), { recursive: true });
     await writeFile(join(root, "server/connections/gmail.ts"), "import { google } from \"@vite-hub/connections/google\"\nexport default { provider: google({ clientId: () => process.env.MY_ID, clientSecret: () => process.env.MY_SECRET }), access: {} }\n");
     await writeFile(join(root, "server/connections/github.ts"), "export default {}\n");
+    await writeFile(join(root, "server/connections/analytics.ts"), "import { googleCloud as google } from \"@vite-hub/connections/google-cloud\"\nexport default { provider: google({ binding: \"ANALYTICS_GCP\", origins: [\"https://bigquery.googleapis.com\"] }), access: {} }\n");
     const config: Record<PropertyKey, unknown> = { nitro: {}, root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true };
     await (hubConnections().config as unknown as ConfigHook)(config, { command: "build", mode: "production" });
     expect(config[VITEHUB_ENV_SERVER]).toBeUndefined();
@@ -342,13 +343,14 @@ export default { provider: google({ clientSecret: "own-secret", ...credentials, 
       command: "build",
       mode: "production",
     });
-    const callbackOnly = (build.nitro as { handlers: Array<{ handler: string, method: string, route: string }> }).handlers;
-    expect(callbackOnly.map(({ method, route }) => ({ method, route }))).toEqual([{ method: "get", route: "/_vitehub/connections/callback" }]);
+    const callbackOnly = (build.nitro as { handlers: Array<{ handler: string, lazy?: boolean, method: string, route: string }> }).handlers;
+    expect(callbackOnly.map(({ lazy, method, route }) => ({ lazy, method, route }))).toEqual([{ lazy: true, method: "get", route: "/_vitehub/connections/callback" }]);
     expect(await readFile(callbackOnly[0]!.handler, "utf8")).toContain('export default createConnectionsHandler({ actor: () => undefined, basePath: "/_vitehub/connections" })');
     const keyed = { nitro: {}, root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true };
     await (hubConnections({ management: true }).config as unknown as ConfigHook)(keyed, { command: "build", mode: "production" });
-    const keyedHandlers = (keyed.nitro as { handlers: Array<{ handler: string }> }).handlers;
+    const keyedHandlers = (keyed.nitro as { handlers: Array<{ handler: string, lazy?: boolean }> }).handlers;
     expect(keyedHandlers).toHaveLength(3);
+    expect(keyedHandlers.every(handler => handler.lazy === true)).toBe(true);
     expect(await readFile(keyedHandlers[0]!.handler, "utf8")).toContain('export default createConnectionsHandler({ actor: "console-key", basePath: "/_vitehub/connections" })');
     const managed = { nitro: {}, root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true };
     await (

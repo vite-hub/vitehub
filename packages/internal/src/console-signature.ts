@@ -134,21 +134,54 @@ export interface ConsoleSignatureMatch {
   bodySha256: string
 }
 
-function base64url(bytes: Uint8Array): string {
+const base64urlPattern = /^[\w-]*$/
+const base64urlRem2Last = "AQgw"
+const base64urlRem3Last = "AEIMQUYcgkosw048"
+
+type Base64Uint8Array = Uint8Array & {
+  toBase64?(options?: { alphabet?: "base64" | "base64url", omitPadding?: boolean }): string
+}
+
+type Base64Uint8ArrayConstructor = typeof Uint8Array & {
+  fromBase64?(value: string, options?: { alphabet?: "base64" | "base64url", lastChunkHandling?: "loose" | "strict" | "stop-before-partial" }): Uint8Array<ArrayBuffer>
+}
+
+const uint8ArrayWithBase64: Base64Uint8ArrayConstructor = Uint8Array
+
+function base64url(bytes: Base64Uint8Array): string {
+  if (bytes.toBase64) return bytes.toBase64({ alphabet: "base64url", omitPadding: true })
+  if (typeof Buffer !== "undefined") return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64url")
   let binary = ""
-  for (const byte of bytes) binary += String.fromCharCode(byte)
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
+  }
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
 }
 
 function fromBase64url(value: string): Uint8Array<ArrayBuffer> | undefined {
-  if (!/^[\w-]*$/.test(value) || value.length % 4 === 1) return undefined
-  const bytes = Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), character => character.charCodeAt(0))
-  return base64url(bytes) === value ? bytes : undefined
+  if (!base64urlPattern.test(value)) return undefined
+  const remainder = value.length & 3
+  if (remainder === 1) return undefined
+  if (remainder === 2 && !base64urlRem2Last.includes(value[value.length - 1]!)) return undefined
+  if (remainder === 3 && !base64urlRem3Last.includes(value[value.length - 1]!)) return undefined
+  if (uint8ArrayWithBase64.fromBase64) {
+    const padded = remainder === 2 ? `${value}==` : remainder === 3 ? `${value}=` : value
+    return uint8ArrayWithBase64.fromBase64(padded, { alphabet: "base64url", lastChunkHandling: "strict" })
+  }
+  if (typeof Buffer !== "undefined") {
+    const buffer = Buffer.from(value, "base64url")
+    return buffer.buffer instanceof ArrayBuffer ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength) : new Uint8Array(buffer)
+  }
+  const binary = atob(value.replace(/-/g, "+").replace(/_/g, "/"))
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+  return bytes
 }
 
 function bytesOf(body: string | ArrayBuffer | Uint8Array): Uint8Array<ArrayBuffer> {
   if (typeof body === "string") return encoder.encode(body)
-  return body instanceof Uint8Array ? Uint8Array.from(body) : new Uint8Array(body)
+  if (!(body instanceof Uint8Array)) return new Uint8Array(body)
+  return body.buffer instanceof ArrayBuffer ? new Uint8Array(body.buffer, body.byteOffset, body.byteLength) : new Uint8Array(body)
 }
 
 /** The SHA-256 of the exact body bytes, base64url. A request without a body hashes zero bytes. */
@@ -170,19 +203,91 @@ export function isConsoleKeyName(name: string): boolean {
   return keyNamePattern.test(name)
 }
 
-/** The 32 bytes of a public key, or `undefined` when the value is not a base64url raw Ed25519 public key. */
-export function readConsolePublicKey(value: string): Uint8Array<ArrayBuffer> | undefined {
-  const bytes = fromBase64url(value.trim())
-  return bytes?.length === 32 ? bytes : undefined
+type ConsoleSubtleCrypto = typeof crypto.subtle
+type ConsoleVerifyKey = Awaited<ReturnType<ConsoleSubtleCrypto["importKey"]>>
+
+interface CachedPublicKey {
+  raw: Uint8Array<ArrayBuffer>
+  cryptoKey?: Promise<ConsoleVerifyKey>
+  subtle?: ConsoleSubtleCrypto
 }
 
-async function importPrivateKey(seed: string) {
-  const bytes = fromBase64url(seed.trim())
+const maxCachedPublicKeys = 64
+const publicKeyByEncoded = new Map<string, CachedPublicKey>()
+
+function cachePublicKey(encoded: string, raw: Uint8Array<ArrayBuffer>): CachedPublicKey {
+  const entry: CachedPublicKey = { raw }
+  if (publicKeyByEncoded.size >= maxCachedPublicKeys) {
+    const oldest = publicKeyByEncoded.keys().next().value
+    if (oldest !== undefined) publicKeyByEncoded.delete(oldest)
+  }
+  publicKeyByEncoded.set(encoded, entry)
+  return entry
+}
+
+function importVerifyKey(publicKey: Uint8Array<ArrayBuffer>): Promise<ConsoleVerifyKey> {
+  const subtle = crypto.subtle
+  if (publicKey.byteLength !== 32) return subtle.importKey("raw", publicKey, ed25519, false, ["verify"])
+  const encoded = base64url(publicKey)
+  const entry = publicKeyByEncoded.get(encoded) ?? cachePublicKey(encoded, new Uint8Array(publicKey))
+  if (entry.cryptoKey && entry.subtle === subtle) return entry.cryptoKey
+  const pending = subtle.importKey("raw", entry.raw, ed25519, false, ["verify"]).catch((error) => {
+    if (entry.cryptoKey === pending) entry.cryptoKey = undefined
+    throw error
+  })
+  entry.cryptoKey = pending
+  entry.subtle = subtle
+  return pending
+}
+
+/** The 32 bytes of a public key, or `undefined` when the value is not a base64url raw Ed25519 public key. */
+export function readConsolePublicKey(value: string): Uint8Array<ArrayBuffer> | undefined {
+  const trimmed = value.trim()
+  const cached = publicKeyByEncoded.get(trimmed)
+  if (cached) return cached.raw.slice()
+  const bytes = fromBase64url(trimmed)
+  if (bytes?.length !== 32) return undefined
+  return cachePublicKey(trimmed, bytes).raw.slice()
+}
+
+type ConsoleSignKey = Awaited<ReturnType<ConsoleSubtleCrypto["importKey"]>>
+
+interface CachedPrivateKey {
+  cryptoKey: Promise<ConsoleSignKey>
+  subtle: ConsoleSubtleCrypto
+}
+
+const maxCachedPrivateKeys = 64
+const privateKeyBySeed = new Map<string, CachedPrivateKey>()
+
+async function importPrivateKey(seed: string): Promise<ConsoleSignKey> {
+  const trimmed = seed.trim()
+  const subtle = crypto.subtle
+  const cached = privateKeyBySeed.get(trimmed)
+  if (cached && cached.subtle === subtle) {
+    privateKeyBySeed.delete(trimmed)
+    privateKeyBySeed.set(trimmed, cached)
+    return await cached.cryptoKey
+  }
+  const bytes = fromBase64url(trimmed)
   if (bytes?.length !== 32) throw internalErrorDiagnostics.INTERNAL_CONSOLE_PRIVATE_KEY_INVALID()
   const der = new Uint8Array(pkcs8Prefix.length + 32)
   der.set(pkcs8Prefix)
   der.set(bytes, pkcs8Prefix.length)
-  return await crypto.subtle.importKey("pkcs8", der, ed25519, false, ["sign"])
+  const entry: CachedPrivateKey = {
+    cryptoKey: subtle.importKey("pkcs8", der, ed25519, false, ["sign"]).catch((error) => {
+      if (privateKeyBySeed.get(trimmed) === entry) privateKeyBySeed.delete(trimmed)
+      throw error
+    }),
+    subtle,
+  }
+  privateKeyBySeed.delete(trimmed)
+  if (privateKeyBySeed.size >= maxCachedPrivateKeys) {
+    const oldest = privateKeyBySeed.keys().next().value
+    if (oldest !== undefined) privateKeyBySeed.delete(oldest)
+  }
+  privateKeyBySeed.set(trimmed, entry)
+  return await entry.cryptoKey
 }
 
 /** A new key pair: the public key for the app, the private key (the seed) for the caller. Both are base64url. */
@@ -215,7 +320,7 @@ export async function verifyConsoleBytes(publicKey: Uint8Array<ArrayBuffer>, sig
   const decoded = fromBase64url(signature)
   if (decoded?.length !== 64) return false
   try {
-    return await crypto.subtle.verify(ed25519, await crypto.subtle.importKey("raw", publicKey, ed25519, false, ["verify"]), decoded, bytes)
+    return await crypto.subtle.verify(ed25519, await importVerifyKey(publicKey), decoded, bytes)
   }
   catch {
     return false
@@ -310,9 +415,13 @@ function failure(code: ConsoleSignatureCode, message: string, status: 401 | 500 
 
 /** The public keys of an env, by name, or the failure for an env without any, or with one that is not a key. */
 export function readConsolePublicKeys(env: Readonly<Record<string, unknown>>): Map<string, Uint8Array<ArrayBuffer>> | ConsoleSignatureFailure {
+  const matching: string[] = []
+  for (const variable in env) {
+    if (variable.startsWith(consolePublicKeyPrefix) && Object.hasOwn(env, variable)) matching.push(variable)
+  }
+  if (matching.length > 1) matching.sort()
   const keys = new Map<string, Uint8Array<ArrayBuffer>>()
-  for (const variable of Object.keys(env).sort()) {
-    if (!variable.startsWith(consolePublicKeyPrefix)) continue
+  for (const variable of matching) {
     const name = variable.slice(consolePublicKeyPrefix.length)
     const value = env[variable]
     if (String(value) !== value || !value.trim()) continue
@@ -375,7 +484,7 @@ export async function verifyConsoleSignature(options: { headers: Headers, keys: 
   const text = consoleSignedText({ bodySha256: fields.body, caller: callerValue, key: fields.key, method: options.method, origin, target: requestTarget(new URL(options.url)), timestamp: fields.t, version: fields.version === "v2" ? consoleSectionsSignatureVersion : consoleSignatureVersion })
   let matched = false
   try {
-    const key = await crypto.subtle.importKey("raw", publicKey, ed25519, false, ["verify"])
+    const key = await importVerifyKey(publicKey)
     matched = await crypto.subtle.verify(ed25519, key, signature, encoder.encode(text))
   }
   catch {

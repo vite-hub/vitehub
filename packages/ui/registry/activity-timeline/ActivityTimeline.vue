@@ -6,7 +6,7 @@ import { computed, onMounted, ref } from "vue";
 import { Empty } from "../empty/index.ts";
 import { RelativeTime } from "../relative-time/index.ts";
 import { Skeleton } from "../skeleton/index.ts";
-import { groupActivityByDay, mergeActivity } from "./merge.ts";
+import { activityDayFormatter, groupActivityByDay, mergeActivity } from "./merge.ts";
 import type { ActivityTimelineEmits, ActivityTimelineEvent, ActivityTimelineProps, ActivityTimelineSlots } from "./types.ts";
 
 defineOptions({ name: "ActivityTimeline" });
@@ -22,6 +22,7 @@ defineSlots<ActivityTimelineSlots>();
 
 const icons: Record<string, typeof Activity> = { pull_request: GitPullRequest, ticket: Ticket, comment: MessageSquare, check: CircleCheck };
 
+const markOf = (source: string) => (Object.hasOwn(icons, source) ? icons[source]! : Activity);
 const tag = (event: ActivityTimelineEvent) => event.url ? "a" : event.selectable ? "button" : "span";
 
 const mounted = ref(false);
@@ -30,7 +31,7 @@ onMounted(() => {
 });
 const zone = computed(() => props.timeZone ?? (mounted.value ? undefined : "UTC"));
 const days = computed(() => groupActivityByDay(mergeActivity([props.events], props.order), zone.value));
-const dayLabel = computed(() => new Intl.DateTimeFormat(props.locale, { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }));
+const dayLabel = computed(() => activityDayFormatter(props.locale));
 </script>
 
 <template>
@@ -47,7 +48,7 @@ const dayLabel = computed(() => new Intl.DateTimeFormat(props.locale, { timeZone
         <ol>
           <li v-for="event in group.events" :key="event.id" data-slot="activity-timeline-event" :data-source="event.source" :data-kind="event.kind">
             <span data-slot="activity-timeline-icon" aria-hidden="true">
-              <slot name="icon" :event="event"><component :is="icons[event.source] ?? Activity" /></slot>
+              <slot name="icon" :event="event"><component :is="markOf(event.source)" /></slot>
             </span>
             <component
               :is="tag(event)"

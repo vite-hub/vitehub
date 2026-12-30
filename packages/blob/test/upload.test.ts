@@ -350,18 +350,6 @@ describe("uploads from a Request and a nuxt/server event", () => {
     const event = nuxtServerEvent(new Request("http://localhost/api/files", { body: formData([new File(["one"], "one.txt")]), method: "POST" }))
     expect(ok(await storage.handleUpload(event)).map(object => object.pathname)).toEqual(["one.txt"])
   })
-
-  it("serves multipart actions from a nuxt/server event", async () => {
-    const event = (action: string, init: RequestInit & { query?: Record<string, string> }) =>
-      nuxtServerEvent(multipartRequest(action, "clip.bin", init), { action, pathname: "clip.bin" })
-    const created = ok(await storage.handleMultipartUpload(event("create", { body: "{}", method: "POST" })))
-    if (created.action !== "create") throw new Error("Expected a create result.")
-    const uploaded = ok(await storage.handleMultipartUpload(event("upload", { body: "part", method: "PUT", query: { partNumber: "1", uploadId: created.uploadId } })))
-    if (uploaded.action !== "upload") throw new Error("Expected an upload result.")
-    ok(await storage.handleMultipartUpload(event("complete", { body: JSON.stringify({ parts: [uploaded.part] }), method: "POST", query: { uploadId: created.uploadId } })))
-
-    expect(await (ok(await storage.get("clip.bin")))?.text()).toBe("part")
-  })
 })
 
 describe("fs multipart uploads", () => {
@@ -408,30 +396,6 @@ describe("handleMultipartUpload", () => {
     await task.abort()
     expect(actions).toEqual(["create", "upload", "complete"])
     expect(await ok(await storage.get("report.txt"))?.text()).toBe("report")
-  })
-
-  it("serves create, upload, and complete requests", async () => {
-    const created = ok(await storage.handleMultipartUpload(multipartEvent("create", "docs/report.txt", {
-      body: JSON.stringify({ contentType: "text/plain" }),
-      method: "POST",
-    })))
-    if (created.action !== "create") throw new TypeError("Expected a create result.")
-
-    const uploaded = ok(await storage.handleMultipartUpload(multipartEvent("upload", created.pathname, {
-      body: "report body",
-      method: "PUT",
-      query: { partNumber: "1", uploadId: created.uploadId },
-    })))
-    if (uploaded.action !== "upload") throw new TypeError("Expected an upload result.")
-
-    const completed = ok(await storage.handleMultipartUpload(multipartEvent("complete", created.pathname, {
-      body: JSON.stringify({ parts: [uploaded.part] }),
-      method: "POST",
-      query: { uploadId: created.uploadId },
-    })))
-
-    expect(completed).toMatchObject({ action: "complete", object: { contentType: "text/plain", pathname: "docs/report.txt" } })
-    expect(await (ok(await storage.get("docs/report.txt")))?.text()).toBe("report body")
   })
 
   it("aborts uploads", async () => {

@@ -62,17 +62,9 @@ A newer request cancels the older one through `signal`, so the older result neve
 
 ## Choose when to resolve
 
-Each resolve sends the model one question per multi-select option, one per non-empty single-select group, and one `supported` check. That costs time and money. Pick one pattern:
+Each resolve sends model questions that cost time and money (see [Limits](/docs/choices/limits-and-errors#limits)). Pick one pattern:
 
 - **On Enter.** Leave out `debounce` and call `ai.submit()` on Enter or a button. Best for short input such as filters.
 - **While typing.** Set `debounce` to 600 or more, and rate-limit the route.
 
-## The selection in your template
-
-`ai.selection.value` is the object that `resolve()` returns. Use it to show what the model understood, such as the ranked options of a group:
-
-```ts fragment
-ai.selection.value?.chart.ranked // [{ value: "bar", probability: 0.8 }, { value: "line", probability: 0.1 }]
-```
-
-When `value` is `null`, the model was not sure enough. Show the ranked list and let the person choose.
+See [Selection](/docs/choices/concepts#selection) for `ai.selection.value` shapes and handling `value: null`.

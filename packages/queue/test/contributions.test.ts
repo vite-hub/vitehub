@@ -1,5 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -13,25 +12,24 @@ import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/
 import { namedQueueHandle } from "../src/runtime/client.ts"
 import { collectQueueContributions, hubQueue } from "../src/vite.ts"
 
+import { tempDir } from "./support/temp.ts"
+
 import type { QueueContributingPlugin, QueueContributionContext } from "../src/vite.ts"
 import type { QueueDefinitionRegistry } from "../src/types.ts"
 
-const roots: string[] = []
 const definitionModule = pathToFileURL(resolve(import.meta.dirname, "../src/definition.ts")).href
 const queueName = "acme-webhooks"
 
-afterEach(async () => {
+afterEach(() => {
   closeLocalQueues()
   setQueueRuntimeConfig(undefined)
   setQueueRuntimeRegistry(undefined)
   vi.unstubAllGlobals()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 async function createProject() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-queue-contributed-"))
-  const packageDir = await mkdtemp(join(tmpdir(), "vitehub-queue-contributor-"))
-  roots.push(root, packageDir)
+  const root = await tempDir("vitehub-queue-contributed-")
+  const packageDir = await tempDir("vitehub-queue-contributor-")
   const module = join(packageDir, "deliver.mjs")
   await writeFile(module, [
     `import { defineQueue } from ${JSON.stringify(definitionModule)}`,

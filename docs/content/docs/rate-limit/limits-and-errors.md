@@ -13,13 +13,11 @@ icon: i-lucide-circle-alert
 - The request identity defaults to the client address in the event's Standard Context, and explicit user or tenant identities remain application policy.
 - Managed policies must be static, so ViteHub can create the driver resources.
 - The package has only atomic consume. Providers cannot all check without consuming.
-- `decision.refund()` gives back the request to the counter that allowed it. When that window ended or a reset ran before the refund, the request no longer counts, so the refund does nothing.
+- For `decision.refund()` window and reset rules, see [Give back a request](/docs/rate-limit/server-api#give-back-a-request).
 
 ## Cloudflare limits
 
-On Cloudflare, the default `durable-object` driver counts every window in one exact, global counter, so it accepts every valid policy. Each check is one Durable Object request. See [Deploy to Cloudflare](/docs/rate-limit/hosts#deploy-to-cloudflare).
-
-With `rateLimit: { driver: 'cloudflare-binding' }`, `10s` and `1m` windows use the best-effort [Cloudflare Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/), which checks a local cached count and syncs asynchronously per location so bursts can exceed the limit. Other windows count in the Durable Object. Pairing `enforcement: 'strict'` with `10s` or `1m` fails the build with `RATE_LIMIT_R0015`. `vite dev` counts in memory but checks policies for the production binding: it fails to start with the same code and logs the error if you save an unsupported policy.
+On Cloudflare, the default `durable-object` driver accepts every valid policy (one Durable Object request per check; see [Deploy to Cloudflare](/docs/rate-limit/hosts#deploy-to-cloudflare)). With `rateLimit: { driver: 'cloudflare-binding' }`, `10s` and `1m` windows use the best-effort [Cloudflare Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) and other windows use the Durable Object. Pairing `enforcement: 'strict'` with `10s` or `1m` fails the build with `RATE_LIMIT_R0015`. `vite dev` counts in memory but checks policies for the production binding: it fails to start with the same code and logs the error if you save an unsupported policy.
 
 ## Memory limits
 

@@ -1,50 +1,43 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { writeFile } from "node:fs/promises"
+import { join } from "node:path"
 
 import { build } from "esbuild"
 import { describe, expect, it, vi } from "vitest"
 
 import { localLibsql } from "../src/runtime/local-client.ts"
-
-const packageRoot = resolve(import.meta.dirname, "..")
+import { packageRoot, tempDir } from "./support/temp.ts"
 
 vi.mock("@libsql/client", { spy: true })
 
 async function staticInputs(entry: string) {
-  const dir = await mkdtemp(join(tmpdir(), "vitehub-libsql-startup-"))
-  try {
-    const stub = join(dir, "stub.mjs")
-    await writeFile(stub, "export default {}\n", "utf8")
-    const { metafile } = await build({
-      alias: {
-        "#vitehub/database/databases": stub,
-        "#vitehub/database/definition-defaults": stub,
-        "#vitehub/database/libsql": join(packageRoot, "src/runtime/libsql.ts"),
-      },
-      bundle: true,
-      conditions: ["workerd", "worker", "browser"],
-      entryPoints: [join(packageRoot, entry)],
-      external: ["cloudflare:workers", "node:*"],
-      format: "esm",
-      metafile: true,
-      outdir: join(dir, "out"),
-      platform: "neutral",
-      splitting: true,
-      write: false,
-    })
-    const root = Object.keys(metafile.inputs).find(input => input.endsWith(entry))!
-    const reached = new Set([root])
-    for (const input of reached) {
-      for (const edge of metafile.inputs[input]!.imports) {
-        if (edge.kind === "import-statement" && !edge.external) reached.add(edge.path)
-      }
+  const dir = await tempDir("vitehub-libsql-startup-")
+  const stub = join(dir, "stub.mjs")
+  await writeFile(stub, "export default {}\n", "utf8")
+  const { metafile } = await build({
+    alias: {
+      "#vitehub/database/databases": stub,
+      "#vitehub/database/definition-defaults": stub,
+      "#vitehub/database/libsql": join(packageRoot, "src/runtime/libsql.ts"),
+    },
+    bundle: true,
+    conditions: ["workerd", "worker", "browser"],
+    entryPoints: [join(packageRoot, entry)],
+    external: ["cloudflare:workers", "node:*"],
+    format: "esm",
+    metafile: true,
+    outdir: join(dir, "out"),
+    platform: "neutral",
+    splitting: true,
+    write: false,
+  })
+  const root = Object.keys(metafile.inputs).find(input => input.endsWith(entry))!
+  const reached = new Set([root])
+  for (const input of reached) {
+    for (const edge of metafile.inputs[input]!.imports) {
+      if (edge.kind === "import-statement" && !edge.external) reached.add(edge.path)
     }
-    return [...reached]
   }
-  finally {
-    await rm(dir, { force: true, recursive: true })
-  }
+  return [...reached]
 }
 
 describe("libSQL at startup", () => {

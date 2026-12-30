@@ -46,9 +46,7 @@ Use the tagged `payload` field for structured detail. The code that emits the ev
 | `redacted` | Records that the payload was hidden on purpose. |
 | `private` | Records only the private marker. Malformed payloads fall back to this. |
 
-`payload` does not change `attributes`, which stay metadata-only by default. A trusted sink still needs the content policy to get inputs or outputs.
-
-ViteHub reads only own data properties of attributes and never calls getters. In metadata mode, this applies to nested objects and arrays too: content keys are recorded as omitted, and other accessors are skipped. Content mode keeps nested values as they are.
+`payload` does not change `attributes`, which stay metadata-only by default (reading own data properties only, never getters; see [Traces](/docs/reference/runtime-server-api#traces)). A trusted sink still needs the content policy to get inputs or outputs.
 
 ## Runtime lifecycle hooks
 
@@ -92,10 +90,4 @@ A Policy Decision is one of four outcomes, not a boolean. ViteHub creates an App
 
 An Agent Usage Record gives usage in one shape for every Agent Driver (the backend that runs the Agent), when the Driver reports usage. Token fields appear only when the provider reports them or ViteHub can derive them safely. Model, execution provider, and transport are separate fields. Cost is the provider's cost, or a best-effort estimate when the Usage Capability matches catalog pricing.
 
-Streams send it as `{ type: "usage", usageRecord }`. At the end, read it from `event.invocation.usage` in an Agent Finish Hook, or `context.invocation.usage` in a Channel Delivery finish effect. Your app formats it for text, UI, notes, billing, or comments.
-
-## Related
-
-- [Agent Evals](/docs/agents/evals)
-- [CLI inspection](/docs/cli)
-- [Errors and diagnostics](/docs/reference/errors-diagnostics)
+Streams send it as `{ type: "usage", usageRecord }`. At the end, read it from `event.invocation.usage` in an Agent Finish Hook, or `context.invocation.usage` in a Channel Delivery finish effect. See [Agent Evals](/docs/agents/evals), [CLI inspection](/docs/cli), and [Errors and diagnostics](/docs/reference/errors-diagnostics).

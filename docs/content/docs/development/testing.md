@@ -135,23 +135,15 @@ Database applies the Drizzle Kit migrations in the Definition's migrations folde
 
 ## Test a Postgres Database
 
-A Postgres Definition gets an in-memory [PGlite](https://pglite.dev), a Postgres in the test process, with its migrations applied. Postgres SQL, such as `jsonb` operators and `tx.$query()`, runs as on a Postgres server. An `int8` value, such as `bigint` or `count(*)`, has the type that the Definition's driver returns: a string, or a `bigint` with `driver: 'drizzle-postgres'`. A test never connects to `connection.url`, a Hyperdrive binding, or the PG* variables, whatever the `driver` is. Install PGlite in the app:
-
-```bash
-pnpm add -D @electric-sql/pglite
-```
+A Postgres Definition gets an in-memory [PGlite](https://pglite.dev), a Postgres in the test process, with its migrations applied. Postgres SQL, such as `jsonb` operators and `tx.$query()`, runs as on a Postgres server. An `int8` value, such as `bigint` or `count(*)`, has the type that the Definition's driver returns: a string, or a `bigint` with `driver: 'drizzle-postgres'`. A test never connects to `connection.url`, a Hyperdrive binding, or the PG* variables, whatever the `driver` is. Install PGlite in the app with `pnpm add -D @electric-sql/pglite`:
 
 ```ts [test/events.test.ts] fragment
 import { sql } from 'drizzle-orm'
-import { beforeEach, expect, test } from 'vitest'
+import { expect, test } from 'vitest'
 import { useDatabase } from 'vite-hub/database'
 import { setupViteHubTest } from 'vite-hub/test'
 
-const hub = setupViteHubTest()
-
-beforeEach(async () => {
-  await hub.reset()
-})
+setupViteHubTest()
 
 test('finds the signup events', async () => {
   const { db, schema } = useDatabase('default')
@@ -243,7 +235,7 @@ test('a Telegram message starts a run', async () => {
 })
 ```
 
-The Channel adapter still calls the provider API for replies and files, so stub `fetch` for those calls, or give the Agent a test model. Only a test that calls `deliverChannel()` loads `@vite-hub/agent`, and only a test that calls `hub.runSchedule()` loads `@vite-hub/schedule`.
+The Channel adapter still calls the provider API for replies and files, so stub `fetch` for those calls, or give the Agent a test model.
 
 ## API
 
@@ -266,6 +258,6 @@ The Channel adapter still calls the provider API for replies and files, so stub 
 | `browserRuns` | Browser runs as `{ browser, input }`, in call order. |
 | `deliverChannel(agent, channel, body, options?)` | Sends one webhook delivery and waits for its work. `options.headers` and `options.agentName` (default `agent`) shape the request. A string or bytes body goes as is; any other body goes as JSON. |
 
-`vite-hub/test` loads no Primitive. Each Primitive switches to its test backend only when your code calls it, so a test pays only for the features that the app uses. Only a test that calls `signIn()` loads `@vite-hub/auth`.
+`vite-hub/test` loads no Primitive. Each Primitive switches to its test backend only when your code calls it, so a test pays only for the features that the app uses. Only a test that calls `signIn()`, `deliverChannel()`, or `runSchedule()` loads `@vite-hub/auth`, `@vite-hub/agent`, or `@vite-hub/schedule`.
 
 Queue and Workflow still check enabled configuration, discovered Definitions, and provider operation support before recording work. Deferred Queue dispatch and Workflow starts keep the host's `waitUntil()` behavior; wait for that work before reading `jobs` or `workflows`. The test backend runs no steps, so `sendEvent()` only checks that the run exists, and `pause()`, `resume()`, and `restart()` return the recorded run unchanged. `cancel()` marks the recorded run `cancelled`. Test `run(event, step)` itself in a Workflow test with a stub `step`.

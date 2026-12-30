@@ -160,4 +160,15 @@ describe("@vite-hub/runtime request context", () => {
     expect(response.headers.getSetCookie()).toEqual(["first=1; Path=/"])
     expect(returned?.headers.getSetCookie()).toEqual([])
   })
+
+  it("allows overriding runtime.clientAddress without reading the peer address", () => {
+    const ipReads = vi.fn(() => "203.0.113.44")
+    const request = new Request("https://example.test/")
+    Object.defineProperty(request, "ip", { configurable: true, get: ipReads })
+    const standard = getStandardContext(request)
+    standard.runtime!.clientAddress = "198.51.100.77"
+
+    expect(standard.runtime?.clientAddress).toBe("198.51.100.77")
+    expect(ipReads).not.toHaveBeenCalled()
+  })
 })

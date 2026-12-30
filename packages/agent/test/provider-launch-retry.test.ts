@@ -31,6 +31,19 @@ describe("Provider launch retry", () => {
     vi.restoreAllMocks()
   })
 
+  it.each(["initialize", "thread/start"])("retries a Codex %s timeout only once before the turn", async method => {
+    const timeout = new Error(`Codex ${method} timed out`)
+    const failure = new AggregateError([timeout, new Error("close failed")])
+    const launch = vi.fn(() => emits([], failure))
+    const result = expect(collect(retryProviderLaunch(launch, undefined, [10, 20]))).rejects.toBe(failure)
+    await vi.advanceTimersByTimeAsync(30)
+    await result
+    expect(launch).toHaveBeenCalledTimes(2)
+    const started = vi.fn(() => emits(["started"], timeout))
+    await expect(collect(retryProviderLaunch(started, undefined, [10]))).rejects.toBe(timeout)
+    expect(started).toHaveBeenCalledOnce()
+  })
+
   it("launches again after 2 s and 8 s when the provider exits before its first event", async () => {
     expect(providerLaunchRetryDelaysMs).toEqual([2_000, 8_000])
     const launch = vi.fn<() => AsyncIterable<string>>()

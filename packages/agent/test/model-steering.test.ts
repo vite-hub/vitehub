@@ -93,6 +93,25 @@ describe("model Driver steering", () => {
     steering.close()
   })
 
+  it("matches repeated steering once each after the original history and restores missing messages", async () => {
+    const steering = openModelSteering(undefined)
+    const prepare = steering.prepareStep(undefined)
+    const user = (content: string) => ({ role: "user" as const, content })
+    const step = (...texts: string[]) => prepare({
+      messages: texts.map(user), initialMessages: [], responseMessages: [],
+      steps: [], stepNumber: 0, instructions: undefined, initialInstructions: undefined,
+      model: "openai/gpt-5.1", toolsContext: {}, runtimeContext: {},
+    })
+    steering.inject(["a", "a", "b"])
+    const first = await step("a", "b")
+    expect(first?.messages).toEqual(["a", "b", "a", "a", "b"].map(user))
+    expect(await step("a", "b", "later", "a", "a", "b")).toBeUndefined()
+    expect((await step("a", "b", "a", "b"))?.messages).toEqual(first?.messages)
+    expect((await step("a"))?.messages).toEqual(["a", "a", "a", "b"].map(user))
+    expect((await step("a", "b", "b", "a", "a"))?.messages).toEqual(["a", "b", "b", "a", "b", "a"].map(user))
+    steering.close()
+  })
+
   it.each([false, true])("keeps copied steering once across steps (SDK 6-style messages: %s)", async (resetMessages) => {
     const steering = openModelSteering("copied-steering")
     let submitted: Promise<unknown> | undefined

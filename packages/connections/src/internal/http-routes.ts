@@ -5,10 +5,10 @@ import * as v from "valibot";
 import { chatgptTransfers } from "./chatgpt-transfer.ts";
 
 import { getViteHubErrorShape, resolvePublicUrl } from "@vite-hub/runtime";
+import { isLoopbackHostname } from "@vite-hub/internal/loopback";
 import { isViteHubSecretEqual } from "@vite-hub/internal/secret";
 
 import { isConnectionError, type ConnectionsCatalogCode } from "../errors.ts";
-import { connectionsErrorDiagnostics } from "../error-diagnostics.ts";
 import { connectionNameSchema } from "../types.ts";
 import { connectionsRuntimeFor } from "./http-access.ts";
 import { readBodyBytes } from "./http-body.ts";
@@ -20,10 +20,14 @@ import type { ConnectionsRuntime } from "../runtime.ts";
 import type { ConnectionsAccess } from "./http-access.ts";
 
 const STATE_COOKIE = "vitehub_connection_state";
-const MAX_APPROVAL_COUNT_PAGES = 10_000;
 
 const name = connectionNameSchema;
 const id = v.pipe(v.string(), v.minLength(1), v.maxLength(256));
+const approvalFilterFields = {
+  before: v.optional(id),
+  name: v.optional(name),
+  status: v.optional(v.picklist(["approved", "denied", "executed", "failed", "pending"])),
+};
 const actionSchema = v.variant("action", [
   v.object({ action: v.literal("list") }),
   v.object({ action: v.literal("inspect"), name }),
@@ -46,18 +50,8 @@ const actionSchema = v.variant("action", [
     name,
   }),
   v.object({ action: v.literal("activity"), before: v.optional(id), name }),
-  v.object({
-    action: v.literal("approvals"),
-    before: v.optional(id),
-    name: v.optional(name),
-    status: v.optional(v.picklist(["approved", "denied", "executed", "failed", "pending"])),
-  }),
-  v.object({
-    action: v.literal("approval-summaries"),
-    before: v.optional(id),
-    name: v.optional(name),
-    status: v.optional(v.picklist(["approved", "denied", "executed", "failed", "pending"])),
-  }),
+  v.object({ action: v.literal("approvals"), ...approvalFilterFields }),
+  v.object({ action: v.literal("approval-summaries"), ...approvalFilterFields }),
   v.object({ action: v.literal("approval-counts") }),
   v.object({ action: v.literal("approve"), id }),
   v.object({ action: v.literal("deny"), id }),
@@ -77,6 +71,7 @@ const errorStatuses: Partial<Record<ConnectionsCatalogCode, number>> = {
   CONNECTIONS_FORBIDDEN: 403,
   CONNECTIONS_NEEDS_RECONNECT: 409,
   CONNECTIONS_NOT_CONNECTED: 409,
+  CONNECTIONS_OIDC_EXCHANGE_FAILED: 502,
   CONNECTIONS_PROVIDER_FAILED: 502,
   CONNECTIONS_UNAVAILABLE: 502,
 };
@@ -138,6 +133,39 @@ export interface ConnectionsRoute {
   readonly handle: (access: ConnectionsAccess, base: string, onAction: (action: v.InferOutput<typeof actionSchema>["action"]) => void) => Promise<Response>;
 }
 
+function cookieHeader(name: string, value: string, base: string, maxAge: number, secure = ""): string {
+  return `${name}=${value}; Path=${base}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
+}
+
+async function completeCallbackPage(
+  runtime: () => ConnectionsRuntime,
+  input: Parameters<ConnectionsRuntime["complete"]>[0],
+  options: { includeFix?: boolean; returnTo?: string },
+): Promise<Response> {
+  let result: Awaited<ReturnType<ConnectionsRuntime["complete"]>>;
+  try {
+    result = await runtime().complete(input);
+  } catch (error) {
+    if (!isConnectionError(error)) throw error;
+    return page({
+      code: error.code,
+      ...(options.includeFix ? { fix: error.fix } : {}),
+      message: error.message,
+      outcome: "error",
+      returnTo: options.returnTo,
+      status: errorStatus(error),
+      title: error.code === "CONNECTIONS_AUTHORIZATION_CANCELLED" ? "Connection cancelled" : "Connection failed",
+    });
+  }
+  return page({
+    message: `${result.name} is connected${result.account?.email ? ` as ${result.account.email}` : ""}.`,
+    outcome: "success",
+    returnTo: options.returnTo,
+    status: 200,
+    title: "Connected",
+  });
+}
+
 const connect: ConnectionsRoute = {
   id: "connect",
   method: "GET",
@@ -168,13 +196,8 @@ const connect: ConnectionsRoute = {
     });
     const secure = publicOrigin.startsWith("https:") ? "; Secure" : "";
     const headers = new Headers({ "cache-control": "no-store", location: authorization.url });
-    headers.append("set-cookie", `${STATE_COOKIE}=${authorization.state}; Path=${base}; HttpOnly; SameSite=Lax; Max-Age=600${secure}`);
-    headers.append(
-      "set-cookie",
-      returnTo
-        ? `${RETURN_COOKIE}=${encodeURIComponent(returnTo)}; Path=${base}; HttpOnly; SameSite=Lax; Max-Age=600${secure}`
-        : `${RETURN_COOKIE}=; Path=${base}; HttpOnly; SameSite=Lax; Max-Age=0`,
-    );
+    headers.append("set-cookie", cookieHeader(STATE_COOKIE, authorization.state, base, 600, secure));
+    headers.append("set-cookie", returnTo ? cookieHeader(RETURN_COOKIE, encodeURIComponent(returnTo), base, 600, secure) : cookieHeader(RETURN_COOKIE, "", base, 0));
     return new Response(null, { headers, status: 302 });
   },
 };
@@ -187,34 +210,23 @@ const callback: ConnectionsRoute = {
     const runtime = connectionsRuntimeFor(access);
     const url = new URL(access.request.url);
     const returnTo = requestReturnPath(access.request);
-    const failure = (title: string, message: string, status: number, code: string) =>
-      page({ code, message, outcome: "error", returnTo, status, title });
     const state = url.searchParams.get("state");
     const code = url.searchParams.get("code");
     const providerError = url.searchParams.get("error");
     if (!state || (!code && !providerError) || !isViteHubSecretEqual(state, readCookie(access.request, STATE_COOKIE)))
-      return failure(
-        "Connection failed",
-        "The authorization response does not match this browser.",
-        400,
-        "CONNECTIONS_STATE_MISMATCH",
-      );
-    let result: Awaited<ReturnType<ConnectionsRuntime["complete"]>>;
-    try {
-      result = await runtime().complete({ actor: access.actor, code: code ?? undefined, error: providerError ?? undefined, clientId: url.searchParams.get("client_id") ?? undefined, state });
-    } catch (error) {
-      if (!isConnectionError(error)) throw error;
-      return failure(error.code === "CONNECTIONS_AUTHORIZATION_CANCELLED" ? "Connection cancelled" : "Connection failed", error.message, errorStatus(error), error.code);
+      return page({
+        code: "CONNECTIONS_STATE_MISMATCH",
+        message: "The authorization response does not match this browser.",
+        outcome: "error",
+        returnTo,
+        status: 400,
+        title: "Connection failed",
+      });
+    const response = await completeCallbackPage(runtime, { actor: access.actor, code: code ?? undefined, error: providerError ?? undefined, clientId: url.searchParams.get("client_id") ?? undefined, state }, { returnTo });
+    if (response.status === 200) {
+      response.headers.append("set-cookie", cookieHeader(STATE_COOKIE, "", base, 0));
+      response.headers.append("set-cookie", cookieHeader(RETURN_COOKIE, "", base, 0));
     }
-    const response = page({
-      message: `${result.name} is connected${result.account?.email ? ` as ${result.account.email}` : ""}.`,
-      outcome: "success",
-      returnTo,
-      status: 200,
-      title: "Connected",
-    });
-    response.headers.append("set-cookie", `${STATE_COOKIE}=; Path=${base}; HttpOnly; SameSite=Lax; Max-Age=0`);
-    response.headers.append("set-cookie", `${RETURN_COOKIE}=; Path=${base}; HttpOnly; SameSite=Lax; Max-Age=0`);
     return response;
   },
 };
@@ -233,19 +245,7 @@ export async function completeConsoleCallback(request: Request, runtime: () => C
   const providerError = url.searchParams.get("error");
   if (!code && !providerError)
     return page({ code: "CONNECTIONS_STATE_MISMATCH", message: "The authorization response has no code.", outcome: "error", status: 400, title: "Connection failed" });
-  let result: Awaited<ReturnType<ConnectionsRuntime["complete"]>>;
-  try {
-    result = await runtime().complete({ code: code ?? undefined, error: providerError ?? undefined, state });
-  } catch (error) {
-    if (!isConnectionError(error)) throw error;
-    return page({ code: error.code, fix: error.fix, message: error.message, outcome: "error", status: errorStatus(error), title: error.code === "CONNECTIONS_AUTHORIZATION_CANCELLED" ? "Connection cancelled" : "Connection failed" });
-  }
-  return page({
-    message: `${result.name} is connected${result.account?.email ? ` as ${result.account.email}` : ""}.`,
-    outcome: "success",
-    status: 200,
-    title: "Connected",
-  });
+  return await completeCallbackPage(runtime, { code: code ?? undefined, error: providerError ?? undefined, state }, { includeFix: true });
 }
 
 type ApprovalPage = Awaited<ReturnType<ConnectionsRuntime["approvals"]>>;
@@ -297,7 +297,7 @@ const action: ConnectionsRoute = {
         const publicOrigin = resolvePublicUrl({ agentName: access.agentName, request });
         if (!publicOrigin) return json({ error: managementErrorBody("CONNECTIONS_ORIGIN_REJECTED", unknownHostMessage) }, 403);
         const url = new URL(publicOrigin);
-        const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+        const loopback = isLoopbackHostname(url.hostname);
         if (url.protocol !== "https:" && !loopback) {
           return json({ error: managementErrorBody("CONNECTIONS_FORBIDDEN", "Credential transfer requires HTTPS or a loopback host.") }, 403);
         }
@@ -324,38 +324,8 @@ const action: ConnectionsRoute = {
         const result = await connections.approvals(input);
         return json({ ...result, approvals: result.approvals.map(approvalSummary) });
       }
-      case "approval-counts": {
-        const counts: Record<string, number> = Object.create(null);
-        for (const connection of await connections.list()) {
-          let before: string | undefined;
-          const seenCursors = new Set<string>();
-          const seenApprovalIds = new Set<string>();
-          let count = 0;
-          let pageCount = 0;
-          do {
-            const result = await connections.approvals({ name: connection.name, status: "pending", before });
-            pageCount++;
-            count += result.approvals.length;
-            if (result.nextCursor && seenCursors.has(result.nextCursor)) {
-              throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_STORED_DATA({ problem: "pagination" });
-            }
-            if (result.nextCursor && pageCount >= MAX_APPROVAL_COUNT_PAGES) {
-              throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_STORED_DATA({ problem: "pagination-end" });
-            }
-            if (
-              result.nextCursor &&
-              (result.approvals.length === 0 || result.approvals.every((approval) => seenApprovalIds.has(approval.id)))
-            ) {
-              throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_STORED_DATA({ problem: "pagination" });
-            }
-            for (const approval of result.approvals) seenApprovalIds.add(approval.id);
-            before = result.nextCursor;
-            if (before) seenCursors.add(before);
-          } while (before);
-          counts[connection.name] = count;
-        }
-        return json({ counts });
-      }
+      case "approval-counts":
+        return json({ counts: await connections.pendingCounts() });
       case "approve":
         return json(await connections.approve({ actor, id: input.id }));
       case "deny":

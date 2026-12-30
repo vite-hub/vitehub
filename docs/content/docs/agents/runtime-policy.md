@@ -39,7 +39,10 @@ its Chat state, rebuilds the tool call on the server, and uses each response
 once under a session lock. Client chat history and Invocation context cannot
 grant approval. When the person sends a new message instead of answering, the
 route denies every approval that is still pending in the history, and the model
-reads that the tool did not run. A later answer to that approval is refused. Read [Chat capability](/docs/agents/capabilities/chat) before
+reads that the tool did not run. A later answer to that approval is refused.
+When an approved call has no result in the history, for example after a lost
+connection, the model reads that the tool may have run. The route does not run
+it again. Read [Chat capability](/docs/agents/capabilities/chat) before
 you show approval controls in your app.
 
 ## Inspect what happened

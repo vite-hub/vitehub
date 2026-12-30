@@ -1,10 +1,12 @@
 import * as v from "valibot"
+import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { isVitehubOwnedPath } from "@vite-hub/internal/owned-paths"
 import { redactInspectionText, redactInspectionValue } from "@vite-hub/internal/inspect"
 import { blob } from "@vite-hub/blob"
 import { getBlobRuntimeConfig } from "@vite-hub/blob/runtime/state"
 
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
+import { base64ToBytes } from "../internal/base64.ts"
 import { blobError } from "../errors.ts"
 
 import {
@@ -110,6 +112,7 @@ export interface BlobOperationInput {
   /** `put`: `false` refuses to replace a blob that exists. Default: replace. */
   overwrite?: boolean
   pathname?: string
+  pathnames?: string[]
   prefix?: string
   /** `list`: also show the objects that ViteHub keeps for itself. */
   showVitehub?: boolean
@@ -117,21 +120,21 @@ export interface BlobOperationInput {
   store?: string
 }
 
-const blobOperationStatus: Readonly<Record<string, number>> = {
-  BLOB_CONFLICT: 409,
-  BLOB_DISABLED: 409,
-  BLOB_DOWNLOAD_TOO_LARGE: 413,
-  BLOB_EXISTS: 409,
-  BLOB_INVALID_CURSOR: 400,
-  BLOB_INVALID_INPUT: 400,
-  BLOB_NOT_FOUND: 404,
-  BLOB_OPERATION_FAILED: 502,
-  BLOB_PATHNAME_TOO_LONG: 400,
-  BLOB_RESERVED_PATH: 403,
-  BLOB_STORE_ACCESS_MISMATCH: 502,
-  BLOB_STORE_NOT_FOUND: 404,
-  BLOB_UPLOAD_TOO_LARGE: 413,
-}
+const blobOperationStatus = new Map<string, number>([
+  ["BLOB_CONFLICT", 409],
+  ["BLOB_DISABLED", 409],
+  ["BLOB_DOWNLOAD_TOO_LARGE", 413],
+  ["BLOB_EXISTS", 409],
+  ["BLOB_INVALID_CURSOR", 400],
+  ["BLOB_INVALID_INPUT", 400],
+  ["BLOB_NOT_FOUND", 404],
+  ["BLOB_OPERATION_FAILED", 502],
+  ["BLOB_PATHNAME_TOO_LONG", 400],
+  ["BLOB_RESERVED_PATH", 403],
+  ["BLOB_STORE_ACCESS_MISMATCH", 502],
+  ["BLOB_STORE_NOT_FOUND", 404],
+  ["BLOB_UPLOAD_TOO_LARGE", 413],
+])
 
 const maximumPathnameLength = 1_024
 const base64Pattern = /^[A-Za-z0-9+/]*={0,2}$/
@@ -159,17 +162,16 @@ function redactedMetadata(value: Record<string, string>): Record<string, unknown
 
 /** Converts one Blob object to the metadata that the CLI and the Console show. */
 export function serializeBlobDevObject(object: BlobObject): BlobDevObject {
-  const serialized: BlobDevObject = {
+  return {
     metadata: redactedMetadata(object.metadata),
     pathname: object.pathname,
     uploadedAt: object.uploadedAt.toISOString(),
+    ...(object.cacheControl ? { cacheControl: object.cacheControl } : {}),
+    ...(object.contentType ? { contentType: object.contentType } : {}),
+    ...(object.etag ? { etag: object.etag } : {}),
+    ...(object.size !== undefined ? { size: object.size } : {}),
+    ...(object.url ? { urlAvailable: true as const } : {}),
   }
-  if (object.cacheControl) serialized.cacheControl = object.cacheControl
-  if (object.contentType) serialized.contentType = object.contentType
-  if (object.etag) serialized.etag = object.etag
-  if (object.size !== undefined) serialized.size = object.size
-  if (object.url) serialized.urlAvailable = true
-  return serialized
 }
 
 function notFound(pathname: string, store: string) {
@@ -216,13 +218,7 @@ function decodeUpload(data: string | undefined): Uint8Array {
   if (size > blobDevMaximumUploadBytes) {
     throw blobErrorDiagnostics.BLOB_UPLOAD_TOO_LARGE({ limit: blobDevMaximumUploadBytes, size })
   }
-  return Uint8Array.from(atob(data), character => character.charCodeAt(0))
-}
-
-function encodeBase64(bytes: Uint8Array): string {
-  let binary = ""
-  for (let index = 0; index < bytes.byteLength; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
-  return btoa(binary)
+  return base64ToBytes(data)
 }
 
 /**
@@ -235,7 +231,7 @@ export async function runBlobOperation(operation: BlobDevOperation, input: BlobO
   }
   catch (error) {
     const code: unknown = Reflect.get(Object(error), "code")
-    const status = typeof code === "string" ? blobOperationStatus[code] : undefined
+    const status = typeof code === "string" ? blobOperationStatus.get(code) : undefined
     if (!status || !(error instanceof Error)) throw error
     const cause = error.cause instanceof Error ? ` ${error.cause.message}` : ""
     Object.defineProperty(error, "status", { configurable: true, enumerable: true, value: status, writable: true })
@@ -300,7 +296,7 @@ async function runOperation(operation: BlobDevOperation, input: BlobOperationInp
       if (bytes.byteLength > blobDevMaximumUploadBytes) {
         throw blobErrorDiagnostics.BLOB_DOWNLOAD_TOO_LARGE({ limit: blobDevMaximumUploadBytes, pathname, size: bytes.byteLength })
       }
-      const result: BlobDevGetResult = { data: encodeBase64(bytes), pathname, size: bytes.byteLength, store: selected.name }
+      const result: BlobDevGetResult = { data: bytesToBase64(bytes), pathname, size: bytes.byteLength, store: selected.name }
       if (file.type) result.contentType = file.type
       return result
     }
@@ -331,6 +327,12 @@ async function runOperation(operation: BlobDevOperation, input: BlobOperationInp
       return result
     }
     case "delete": {
+      if (input.pathnames) {
+        const pathnames = input.pathnames.map(pathname => requirePathname(operation, { pathname }))
+        for (const pathname of pathnames) requireWritablePath(operation, pathname)
+        unwrap(await selected.storage.delete(pathnames))
+        return { processed: pathnames.length, pathnames, store: selected.name }
+      }
       const pathname = requirePathname(operation, input)
       requireWritablePath(operation, pathname)
       const existed = await headOrUndefined(selected.storage, pathname)

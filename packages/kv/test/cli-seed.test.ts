@@ -1,22 +1,18 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createKVCliContributor } from "../src/cli.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { tempDir } from "./fixtures/setup.ts"
 
 import type { ViteHubCliContext, ViteHubCliSeedOptions } from "@vite-hub/internal/cli"
 
 let rootDir: string
 
 beforeEach(async () => {
-  rootDir = await mkdtemp(join(tmpdir(), "vitehub-kv-seed-"))
-})
-
-afterEach(async () => {
-  await rm(rootDir, { force: true, recursive: true })
+  rootDir = await tempDir("vitehub-kv-seed-")
 })
 
 function stream() {

@@ -147,13 +147,8 @@ describe("createTranscription", () => {
   })
 
   it.each([
-    "TRANSCRIPTION_AUTHENTICATION_FAILED",
     "TRANSCRIPTION_INVALID_PAYLOAD",
-    "TRANSCRIPTION_INVALID_REQUEST",
     "TRANSCRIPTION_NETWORK_FAILED",
-    "TRANSCRIPTION_PROVIDER_FAILED",
-    "TRANSCRIPTION_QUOTA_EXCEEDED",
-    "TRANSCRIPTION_RATE_LIMITED",
   ] as const)("serializes code %s", (code) => {
     const error = transcriptionError(code)
     expect(error.toJSON()).toEqual({

@@ -1,4 +1,5 @@
-import { isWorkspaceBytes, matchesAny, normalizeWorkspacePath } from "../core/path.ts"
+import { matchesAny } from "../core/glob.ts"
+import { isWorkspaceBytes, normalizeWorkspacePath } from "../core/path.ts"
 import { createSourceContext } from "../sources/config.ts"
 import { prepareWorkspaceSource } from "../sources/preparation.ts"
 

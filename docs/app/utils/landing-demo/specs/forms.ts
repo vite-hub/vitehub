@@ -3,7 +3,6 @@ import type { RuleSpec } from "../types";
 const spec: RuleSpec = {
   "key": "forms",
   "type": "rule",
-  "label": "Node · Database",
   "summary": "Ada's message gets 201. A wrong email gets 400 with the field error. A bot that fills the honeypot gets 202 and nothing is stored. vitehub forms list shows Ada's message.",
   "files": [
     {
@@ -93,25 +92,6 @@ const spec: RuleSpec = {
       "hot": "list"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker",
-      "Database"
-    ],
-    [
-      "Cloudflare",
-      "Database"
-    ],
-    [
-      "Vercel",
-      "Database"
-    ],
-    [
-      "Netlify",
-      "Database"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

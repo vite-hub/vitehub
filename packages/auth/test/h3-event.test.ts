@@ -1,15 +1,10 @@
-import { defineHandler } from "h3"
 import { memoryAdapter } from "better-auth/adapters/memory"
-import { installStandardContext } from "@vite-hub/runtime/internal/h3"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { createAuthAccessHandler, handleAuthRequest, resetAuth, toAuthRequest, withAuth } from "../src/internal/server.ts"
 
-import type { H3Event } from "h3"
-import type { ViteHubContext } from "@vite-hub/runtime"
 import { defineFixedAuth } from "./fixed-auth.ts"
-
-type EventHandler = (event: H3Event & ViteHubContext) => Promise<Response | unknown>
+import { cookieHeader, memoryTables, serveH3 } from "./support/http.ts"
 
 const origin = "https://example.com"
 
@@ -17,21 +12,12 @@ afterEach(() => {
   resetAuth()
 })
 
-function serve(handler: EventHandler) {
-  const app = defineHandler(async (event) => {
-    installStandardContext(event)
-    return handler(event)
-  })
-  return (path: string, init?: RequestInit) => app.fetch(new Request(new URL(path, origin), init))
-}
-
 function createDefinition() {
-  const db: Record<string, unknown[]> = { account: [], session: [], user: [], verification: [] }
   return defineFixedAuth({
     access: { routes: ["/private/**"] },
     appName: "ViteHub",
     emailAndPassword: { enabled: true },
-    database: memoryAdapter(db), secret: "abcdefghijklmnopqrstuvwxyz0123456789",
+    database: memoryAdapter(memoryTables()), secret: "abcdefghijklmnopqrstuvwxyz0123456789",
   })
 }
 
@@ -40,12 +26,12 @@ describe("H3 2 server events", () => {
     const definition = createDefinition()
     const access = createAuthAccessHandler([{ route: "/private/**" }], definition)
     const guarded = withAuth((_event, authorization) => ({ email: authorization.user.email }), definition)
-    const fetchEvent = serve(async (event) => {
+    const fetchEvent = serveH3(async (event) => {
       const pathname = new URL(event.req.url).pathname
       if (pathname.startsWith("/api/auth/")) return handleAuthRequest(definition, event)
       if (pathname.startsWith("/private/")) return await access(event) ?? Response.json({ private: true })
       return guarded(event)
-    })
+    }, origin)
     const headers = { "content-type": "application/json", origin }
     const credentials = { email: "h3@example.com", password: "passwordpassword" }
 
@@ -53,7 +39,7 @@ describe("H3 2 server events", () => {
     expect(signUp.status).toBe(200)
     const signIn = await fetchEvent("/api/auth/sign-in/email", { body: JSON.stringify(credentials), headers, method: "POST" })
     expect(signIn.status).toBe(200)
-    const cookie = signIn.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    const cookie = cookieHeader(signIn)
 
     expect(await (await fetchEvent("/api/auth/get-session", { headers: { cookie } })).json()).toMatchObject({ user: { email: credentials.email } })
     expect(await (await fetchEvent("/api/data", { headers: { cookie } })).json()).toEqual({ email: credentials.email })
@@ -64,10 +50,10 @@ describe("H3 2 server events", () => {
 
   it("keeps the app base path in the Standard Context request", async () => {
     let url: string | undefined
-    const fetchEvent = serve(async (event) => {
+    const fetchEvent = serveH3(async (event) => {
       url = toAuthRequest(event).url
       return Response.json({ path: new URL(event.req.url).pathname })
-    })
+    }, origin)
 
     expect(await (await fetchEvent("/app/api/auth/get-session?x=1")).json()).toEqual({ path: "/app/api/auth/get-session" })
     expect(url).toBe(`${origin}/app/api/auth/get-session?x=1`)

@@ -2,3 +2,5 @@ export { contentKeyVariable, contentPreviewCookieName, contentPreviewFrameParame
 export type { ContentPreview, ContentPreviewCookie, ContentPreviewDocument, ContentPreviewEvent, ContentPreviewFrame, ContentPreviewFrameOptions, ContentPreviewHost, ContentPreviewHostLoader, ContentPreviewOptions, ContentPreviewPluginOptions, ContentPreviewToken } from "./preview.ts"
 export { defineContentPreviewRoutesPlugin, parseContentPreviewPath } from "./ref-routes.ts"
 export type { ContentPreviewAppConfig, ContentPreviewPath, ContentPreviewRouteKind, ContentPreviewRoutesHost, ContentPreviewRoutesHostLoader, ContentPreviewRoutesPluginOptions, ContentSourcePreview, ContentSourcePreviewRoutes } from "./ref-routes.ts"
+export { defineContentTenantsPlugin } from "./tenant-plugin.ts"
+export type { ContentTenantsHostLoader } from "./tenant-plugin.ts"

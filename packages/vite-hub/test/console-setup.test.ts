@@ -2,7 +2,7 @@
 import { flushPromises, shallowMount } from "@vue/test-utils"
 import type { Window } from "happy-dom"
 import type { DefineComponent } from "vue"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import type { SetupClient, SetupFeatureState } from "../src/console/runtime/client/setup"
 import type { ConsoleNavigation } from "../src/console/runtime/client/sections"
@@ -19,10 +19,11 @@ vi.mock("../src/console/runtime/components/console-search.vue", () => ({ default
 
 import Setup from "../src/console/runtime/components/console-setup.vue"
 import { ButtonStub } from "./console-button"
+import { autoUnmount } from "./support/console-harness.ts"
 
 function mountSetup() {
   type SetupComponent = DefineComponent<{ agentsBase: string, definitionsBase: string, kvBase: string, searchBase: string, sectionsBase: string }>
-  return shallowMount<typeof Setup, SetupComponent>(Setup, {
+  return autoUnmount(shallowMount<typeof Setup, SetupComponent>(Setup, {
     props: { agentsBase: "/agents", definitionsBase: "/definitions", kvBase: "/kv", searchBase: "/search", sectionsBase: "/sections" },
     global: { stubs: {
       ConsoleDashboardPanel: { template: "<div><slot /></div>" },
@@ -31,7 +32,7 @@ function mountSetup() {
       ConsoleInput: { props: ["modelValue"], template: "<input :value='modelValue' @input='$emit(\"update:modelValue\", $event.target.value)' />" },
       ConsoleAlert: { props: ["title", "description"], template: "<div>{{ title }} {{ description }}<slot name='description' /></div>" },
     } },
-  })
+  }))
 }
 
 describe("Console Setup actions", () => {
@@ -50,26 +51,23 @@ describe("Console Setup actions", () => {
     mocks.restart.mockResolvedValue(restarted ? "new-server" : undefined)
     const { window } = globalThis as unknown as Pick<Window, "window">
     const reload = vi.spyOn(window.location, "reload").mockImplementation(() => {})
-    const wrapper = mountSetup()
-    try {
-      await flushPromises()
-      await wrapper.get("form").trigger("submit")
-      await flushPromises()
-      await wrapper.findAll("button").find(button => button.text() === "Apply")!.trigger("click")
-      await flushPromises()
-      expect(mocks.restart).toHaveBeenCalledWith("/setup", "test-server")
-      if (restarted) expect(reload).toHaveBeenCalledOnce()
-      else {
-        expect(reload).not.toHaveBeenCalled()
-        expect(wrapper.text()).toContain("Apply request failed")
-        expect(wrapper.text()).toContain("Plan again")
-        expect(wrapper.text()).not.toContain("The change is written")
-      }
-    }
-    finally {
-      wrapper.unmount()
+    onTestFinished(() => {
       sessionStorage.clear()
       reload.mockRestore()
+    })
+    const wrapper = mountSetup()
+    await flushPromises()
+    await wrapper.get("form").trigger("submit")
+    await flushPromises()
+    await wrapper.findAll("button").find(button => button.text() === "Apply")!.trigger("click")
+    await flushPromises()
+    expect(mocks.restart).toHaveBeenCalledWith("/setup", "test-server")
+    if (restarted) expect(reload).toHaveBeenCalledOnce()
+    else {
+      expect(reload).not.toHaveBeenCalled()
+      expect(wrapper.text()).toContain("Apply request failed")
+      expect(wrapper.text()).toContain("Plan again")
+      expect(wrapper.text()).not.toContain("The change is written")
     }
   })
 
@@ -91,14 +89,11 @@ describe("Console Setup actions", () => {
     mocks.connect.mockResolvedValue(client)
     mocks.navigation.mockResolvedValue({ setup: "/setup", readOnly: [] })
     const wrapper = mountSetup()
-    try {
-      await flushPromises()
-      await wrapper.get('nav[aria-label="Features"] button').trigger("click")
-      if (level === "explicit") await wrapper.get("#setup-option-database\\.connection").setValue("file:app.db")
-      await wrapper.get("form").trigger("submit")
-      expect(plan).toHaveBeenCalledWith({ action, features: ["database"], ...(level === "explicit" ? { options: ["database.connection=file:app.db"] } : {}) })
-    }
-    finally { wrapper.unmount() }
+    await flushPromises()
+    await wrapper.get('nav[aria-label="Features"] button').trigger("click")
+    if (level === "explicit") await wrapper.get("#setup-option-database\\.connection").setValue("file:app.db")
+    await wrapper.get("form").trigger("submit")
+    expect(plan).toHaveBeenCalledWith({ action, features: ["database"], ...(level === "explicit" ? { options: ["database.connection=file:app.db"] } : {}) })
   })
 
   it.each([
@@ -123,15 +118,12 @@ describe("Console Setup actions", () => {
     mocks.connect.mockResolvedValue(client)
     mocks.navigation.mockResolvedValue({ setup: "/setup", readOnly: [] })
     const wrapper = mountSetup()
-    try {
-      await flushPromises()
-      await wrapper.get("form").trigger("submit")
-      await flushPromises()
-      const copy = wrapper.find("console-copy-prompt-stub")
-      expect(copy.exists() ? copy.attributes("prompt") : undefined).toBe(prompt)
-      expect(wrapper.text().includes(fix)).toBe(!prompt)
-    }
-    finally { wrapper.unmount() }
+    await flushPromises()
+    await wrapper.get("form").trigger("submit")
+    await flushPromises()
+    const copy = wrapper.find("console-copy-prompt-stub")
+    expect(copy.exists() ? copy.attributes("prompt") : undefined).toBe(prompt)
+    expect(wrapper.text().includes(fix)).toBe(!prompt)
   })
 
   it.each<{ name: string, readOnly: ConsoleNavigation["readOnly"], writable: boolean }>([
@@ -151,24 +143,21 @@ describe("Console Setup actions", () => {
     mocks.connect.mockResolvedValue(client)
     mocks.navigation.mockResolvedValue({ setup: "/setup", readOnly })
     const wrapper = mountSetup()
-    try {
+    await flushPromises()
+    await wrapper.get("form").trigger("submit")
+    await flushPromises()
+    expect(client.plan).toHaveBeenCalledWith({ action: "add", features: ["database"] })
+    const apply = wrapper.findAll("button").find(button => button.text() === "Apply")
+    expect(Boolean(apply)).toBe(writable)
+    if (apply) {
+      await apply.trigger("click")
       await flushPromises()
-      await wrapper.get("form").trigger("submit")
-      await flushPromises()
-      expect(client.plan).toHaveBeenCalledWith({ action: "add", features: ["database"] })
-      const apply = wrapper.findAll("button").find(button => button.text() === "Apply")
-      expect(Boolean(apply)).toBe(writable)
-      if (apply) {
-        await apply.trigger("click")
-        await flushPromises()
-        expect(client.apply).toHaveBeenCalledWith("test-plan")
-      }
-      else {
-        expect(wrapper.text()).toContain("This access can only read Setup")
-        expect(client.apply).not.toHaveBeenCalled()
-        expect(client.events).not.toHaveBeenCalled()
-      }
+      expect(client.apply).toHaveBeenCalledWith("test-plan")
     }
-    finally { wrapper.unmount() }
+    else {
+      expect(wrapper.text()).toContain("This access can only read Setup")
+      expect(client.apply).not.toHaveBeenCalled()
+      expect(client.events).not.toHaveBeenCalled()
+    }
   })
 })

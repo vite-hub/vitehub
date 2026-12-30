@@ -94,8 +94,10 @@ export function createPortableRedisKeyLister(provider: string, scan: (cursor: st
     const batch = [...seen]
     if (!state || (batch.length < limit && next !== "0")) {
       const added = new Set<string>()
+      let scanCount = Math.min(Math.max(limit, prefix ? 1000 : 100), maximumScanCount)
       do {
-        const [position, keys] = await scan(next, `${escapeRedisGlob(prefix)}*`, Math.min(limit, maximumScanCount))
+        const before = seen.size
+        const [position, keys] = await scan(next, `${escapeRedisGlob(prefix)}*`, scanCount)
         if (position === next && position !== "0") {
           throw kvErrorDiagnostics.KV_PROVIDER_INVALID_RESPONSE({ problem: `${provider} scan returned a repeated pagination cursor.` })
         }
@@ -105,6 +107,9 @@ export function createPortableRedisKeyLister(provider: string, scan: (cursor: st
             seen.add(key)
             added.add(key)
           }
+        }
+        if (seen.size < limit && next !== "0" && seen.size - before < limit) {
+          scanCount = Math.min(scanCount * 2, maximumScanCount)
         }
       } while (seen.size < limit && next !== "0")
       for (const key of [...added].sort()) {

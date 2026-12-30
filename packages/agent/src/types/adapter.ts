@@ -151,6 +151,7 @@ export interface AgentAdapterRunContext<
   hasCapabilityCleanup?: boolean
   input: AgentRunInput<TOptions>
   instructions?: string
+  instructionParts?: { template: string, literal: string }
   invoker: AgentInvoker
   messages: Message[]
   modelExecutionInstrumentation?: AgentModelExecutionInstrumentation[]

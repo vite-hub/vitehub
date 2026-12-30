@@ -10,21 +10,7 @@ In each recipe, the server defines the choices and a route calls `resolve()`. Th
 
 ## Filters
 
-A demand forecast has filter chips for suppliers and materials. Typing "nord parts except vak supply" fills the chips.
-
-**Bridge in.** Your lists become options:
-
-```ts [server/utils/forecast-choices.ts] fragment
-export const forecast = defineChoices({
-  gateway: typesafe(),
-  groups: {
-    supplier: { label: "Supplier", options: toOptions(suppliers, { value: s => s.id, label: s => s.name, aliases: s => [s.code] }) },
-    material: { label: "Material", options: toOptions(materials, { value: m => m.id, label: m => m.name }) },
-  },
-})
-```
-
-**Bridge out.** The selection becomes your store filters:
+A demand forecast has filter chips for suppliers and materials. Typing "nord parts except vak supply" fills the chips. Define `forecast` with a `supplier` and `material` group as in [Declare your options](/docs/choices/get-started#declare-your-options), then apply the selection to your store filters:
 
 ```ts fragment
 useChoices<typeof forecast>({
@@ -35,11 +21,6 @@ useChoices<typeof forecast>({
     filters.materials = selection.material.include
   },
 })
-```
-
-```ts fragment
-selection.supplier // { include: ["nord"], exclude: ["vak"] }
-selection.material // { include: [], exclude: [] }
 ```
 
 A group the text does not mention has empty lists. Decide in `onSelect` if empty means "keep the chips" or "clear them".
@@ -71,11 +52,6 @@ useChoices<typeof search>({
 })
 ```
 
-```ts fragment
-selection.section // { include: ["queue"], exclude: [] }
-selection.kind // { value: "guide", confidence: 0.85, ranked: [...] }
-```
-
 Choices picks facets but does not search. Your search code reads the query as before.
 
 ## Command palette
@@ -103,10 +79,6 @@ useChoices<typeof palette>({
     else showSuggestions(command.ranked.slice(0, 3))
   },
 })
-```
-
-```ts fragment
-selection.command // { value: "open-settings", confidence: 0.82, ranked: [{ value: "open-settings", probability: 0.82 }, ...] }
 ```
 
 When `value` is `null`, use the ranked list as suggestions.
@@ -148,14 +120,4 @@ useChoices<typeof dashboard>({
 })
 ```
 
-```ts fragment
-selection.metric // { value: "revenue", confidence: 0.8, ranked: [...] }
-selection.period // { value: "quarter", confidence: 0.8, ranked: [...] }
-selection.chart // { value: "bar", confidence: 0.8, ranked: [...] }
-```
-
-A knob the text does not mention has `value: null` and keeps its setting.
-
-## What these recipes do not do
-
-Choices only picks among options. It does not compare numbers, so "orders over 500" needs a normal input. Your code, not Choices, searches and runs commands. Read [Limits and errors](/docs/choices/limits-and-errors).
+A knob the text does not mention has `value: null` and keeps its setting. See [Limits and errors](/docs/choices/limits-and-errors) for what Choices does not do.
