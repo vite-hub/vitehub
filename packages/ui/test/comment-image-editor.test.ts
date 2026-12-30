@@ -390,13 +390,18 @@ describe("composer with the picture editor", () => {
     expect(wrapper.find("[data-slot=comment-image-editor]").exists()).toBe(false);
   });
 
-  it("sends the comment with the composer's own send", async () => {
+  it("sends the drawing before the parent updates the files prop", async () => {
     const wrapper = composer();
     await flushPromises();
     await thumbnail(wrapper).trigger("click");
+    await draw(document.body);
     document.querySelector<HTMLElement>("[data-part=comment-image-editor-send]")!.click();
     await vi.waitFor(() => expect(wrapper.emitted("submit")).toHaveLength(1));
-    expect(wrapper.emitted<[{ body: string; files: File[] }]>("submit")![0]![0]).toMatchObject({ body: "Looks off", files: [shot] });
+    const sent = wrapper.emitted<[{ body: string; files: File[] }]>("submit")![0]![0];
+    expect(sent.body).toBe("Looks off");
+    expect(sent.files).toHaveLength(1);
+    expect(sent.files[0]).not.toBe(shot);
+    expect(sent.files[0]).toBe(wrapper.emitted<[File[]]>("update:files")![0]![0][0]);
   });
 
   it("keeps the old behaviour with edit-images off or a preview-image viewer", async () => {

@@ -238,8 +238,13 @@ export const CommentComposer = defineComponent({
     function closeEditor(next?: File) {
       const current = edited.value;
       editing.value = undefined;
-      if (current && next) composer.setFiles(composer.files().map((file, index) => (index === current.index ? next : file)));
-      return current;
+      if (!current) return;
+      const files = [...composer.files()];
+      if (next) {
+        files[current.index] = next;
+        composer.setFiles(files);
+      }
+      return { index: current.index, files };
     }
     async function leaveEditor(next?: File) {
       const current = closeEditor(next);
@@ -251,10 +256,11 @@ export const CommentComposer = defineComponent({
       (card && !card.closest("[inert]") ? card : stack)?.focus({ preventScroll: true });
     }
     async function sendFromEditor(next?: File) {
-      if (!closeEditor(next)) return;
+      const current = closeEditor(next);
+      if (!current) return;
+      composer.submit({ text: props.modelValue.trim() }, current.files);
       await nextTick();
       composer.focus({ preventScroll: true });
-      root.value?.querySelector<HTMLFormElement>("form[data-slot=prompt-input]")?.requestSubmit();
     }
     async function removeFromEditor() {
       const current = closeEditor();
