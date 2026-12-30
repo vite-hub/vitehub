@@ -16,7 +16,7 @@ import { checksStillRunning } from '../wait.ts'
 import type { ProgressGrant } from './budgets.ts'
 import { readSnapshotRows, snapshotBatchSize, type PullRequestInboxExecutor, type PullRequestInboxRow } from './storage.ts'
 import type { GitHubInboxDeliveryResult, Snapshot } from './store.ts'
-import type { GitHubDelivery, GitHubEvidence, GitHubPullRequestRecord } from './types.ts'
+import type { GitHubDelivery, GitHubEvidence, GitHubPullRequestRecord, SnapshotPatch } from './types.ts'
 
 export const maxIngestBatchSize = 64
 
@@ -72,6 +72,52 @@ const pendingCheckStates = new Set(['queued', 'in_progress', 'pending', 'waiting
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const stamp = (value: GitHubEvidence) => Date.parse(value.updated_at ?? value.updatedAt ?? value.submitted_at ?? value.completed_at ?? value.started_at ?? value.created_at ?? '') || 0
 const stringValue = (value: unknown): string => isRuntimeString(value) ? value : String(value)
+
+/** Whether two copies of a comment, review or commit status on one commit say the same. Webhooks write a review state in lower case and REST in upper case. */
+export function saysTheSame(left: GitHubEvidence, right: GitHubEvidence): boolean {
+  return left.id === right.id && left.sha === right.sha && (left.body ?? '') === (right.body ?? '') && String(left.state).toLowerCase() === String(right.state).toLowerCase()
+}
+const standing = ['author_association', 'user', 'performed_via_github_app', 'submitted_at', 'updated_at'] as const
+function withStanding(old: GitHubEvidence, item: GitHubEvidence): GitHubEvidence {
+  const fields = item.path === undefined ? [...standing, 'commit_id'] : standing
+  const reported = fields.filter(field => item[field] !== undefined && (item[field] ?? null) !== (old[field] ?? null))
+  return { ...old, ...Object.fromEntries(reported.map(field => [field, item[field]])) }
+}
+export function isPerson(actor: GitHubEvidence['user'], activityAuthors: ReadonlySet<string>): boolean {
+  return String(actor?.type ?? '').toLowerCase() === 'user' && !activityAuthors.has(String(actor?.login ?? '').toLowerCase())
+}
+
+/**
+ * Applies a read of GitHub to a snapshot. An item that says the same as its stored copy keeps that wording, because
+ * saved assessments hash it and REST words some fields unlike webhooks. Who it counts for always comes from the read,
+ * and so does a review's commit; GitHub moves the commit of a comment on a line, so that one stays. After a new head
+ * only the review state keeps its wording. A person's item that a complete snapshot lacks counts as if its webhook had
+ * arrived. `clean` drops the Babysitter's own comments; threads that differ only by those keep their stored copy too.
+ * Only webhooks report check suites and workflow runs, so a partial read keeps those of this head and a full read drops them.
+ */
+export function applyRead(stored: Snapshot, patch: SnapshotPatch, activityAuthors: ReadonlySet<string>, clean: (snapshot: Snapshot) => Snapshot): Snapshot {
+  const next: Snapshot = { ...stored, ...patch }
+  const head = next.pr?.head?.sha
+  const sameHead = stored.pr?.head?.sha === head
+  for (const kind of ['comments', 'reviews', 'reviewComments', 'statuses'] as const) {
+    const read = patch[kind]
+    if (!read) continue
+    next[kind] = Object.fromEntries(Object.entries(read).map(([key, item]) => {
+      const old = Object.hasOwn(stored[kind], key) ? stored[kind][key] : undefined
+      if (old && saysTheSame(old, item)) return [key, sameHead ? withStanding(old, item) : { ...item, ...old.state === undefined ? {} : { state: old.state } }]
+      if (stored.hydrated && kind !== 'statuses' && isPerson(item.user ?? item.author, activityAuthors)) next.humanFeedbackGeneration = stored.generation
+      return [key, item]
+    }))
+  }
+  if (patch.checks && !patch.hydrated) {
+    const suites = Object.entries(stored.checks).filter(([key, check]) => !key.startsWith('check_run:') && check.head_sha === head)
+    next.checks = { ...Object.fromEntries(suites), ...patch.checks }
+  }
+  clean(next)
+  const known = clean({ ...stored, ownedReviewCommentIds: next.ownedReviewCommentIds })
+  if (JSON.stringify(known.threads) === JSON.stringify(next.threads)) next.threads = stored.threads
+  return next
+}
 
 export function abortReason(signal: AbortSignal): unknown {
   return signal.reason ?? new DOMException('The operation was aborted.', 'AbortError')
@@ -256,7 +302,8 @@ export async function executeIngestBatch(batch: IngestDelivery[], context: Inges
         const old = Object.hasOwn(map, entryKey) ? map[entryKey] : undefined
         if (old && stamp(value) < stamp(old)) return
         const semantic = (v: GitHubEvidence) => Object.fromEntries(Object.entries(v).filter(([k]) => !['updated_at', 'url', 'html_url'].includes(k)))
-        const next = payload.action === 'deleted' ? { id: value.id, deleted: true, updated_at: value.updated_at } : value
+        const next = payload.action === 'deleted' ? { id: value.id, deleted: true, updated_at: value.updated_at }
+          : old && !check && saysTheSame(old, value) ? withStanding(old, value) : value
         if (old && digest(semantic(old)) === digest(semantic(next))) {
           if (digest(old) !== digest(next)) s.revision = (s.revision ?? 0) + 1
           map[entryKey] = next
@@ -339,7 +386,7 @@ export async function executeIngestBatch(batch: IngestDelivery[], context: Inges
       const actor = event === 'issue_comment' || event === 'pull_request_review' || event === 'pull_request_review_comment'
         ? (payload.comment?.user ?? payload.comment?.author ?? payload.review?.user ?? payload.review?.author ?? payload.sender)
         : payload.sender
-      const human = String(actor?.type ?? '').toLowerCase() === 'user' && !context.activityAuthors.has(String(actor?.login ?? '').toLowerCase())
+      const human = isPerson(actor, context.activityAuthors)
       const feedbackEvent = event === 'issue_comment' || event === 'pull_request_review' || event === 'pull_request_review_comment'
       if (changed && human && feedbackEvent && s.progressBudget?.exhausted) {
         s.progressBudget = { ...s.progressBudget, count: 0, exhausted: false, resetReason: `${event}:${payload.sender?.login ?? 'unknown'}` }

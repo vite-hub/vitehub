@@ -49,7 +49,7 @@ import { createGitHubRequiredCheckPolicyReader, evaluateGitHubRequiredChecks, ty
 import { approvalReviewers } from "./approval.ts";
 import { babysitterActivity, statusProjectionText } from "./inbox/status-delivery.ts";
 import { applyCounterpartOutcome, createCounterparts } from "./counterpart.ts";
-import { directMergeReadiness, feedbackFingerprints, foldCheckPolicy, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey, mergeResultStatus, pendingMergeRetryAt, mergeRefusal, reviewRefusal } from "./merge.ts";
+import { directMergeReadiness, feedbackFingerprints, foldCheckPolicy, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey, type MergeDecision, mergeResultStatus, pendingMergeRetryAt, mergeRefusal, reviewRefusal } from "./merge.ts";
 import { checksDependencyEvidence, checksStillRunning, conflictOnlyBlockers, createCheckWait, dailyPassExemption, failedConclusions, failureKeys, hasNewFailure, hasPendingChecks, humanFeedbackExemption, latestCheckSignals, missingRequiredChecks, pushCause, severeReviewSettled, reviewCheckRunning, reviewPushBudgetSpent, reviewPushBudgetWork, wakeReasons, type BabysitterWaitPolicy } from "./wait.ts";
 import { dailyPassResumeAt, nextReviewPushBudget, repairPushAllowance, type ProgressOutcome } from "./inbox/budgets.ts";
 import { createForgeQuota, createProviderQuota, isProviderFailure, isProviderInfrastructureError, isProviderRateLimit } from "./provider-quota.ts";
@@ -1030,15 +1030,15 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       return "blocked";
     }
     const initial = readiness(snapshot, evaluation.state, evaluation.inheritedCheckIds);
-    let decision = initial;
-    if (decision.ready && merge.ready) {
+    const gated = async (checked: Snapshot, state: typeof evaluation.state, decided: MergeDecision): Promise<MergeDecision> => {
+      if (!decided.ready || !merge.ready) return decided;
       const callback = merge.ready;
-      const head = decision.head;
-      const writers = await verifiedWriters(snapshot, signal);
-      const ready = await boundedMergeReady(() => callback({ repository, number, head, snapshot: structuredClone(snapshot), requiredChecks: evaluation.state, writers }), signal);
-      if (signal.aborted) return "blocked";
-      if (ready !== true) decision = { ready: false, reason: ready || "merge readiness declined" };
-    }
+      const writers = await verifiedWriters(checked, signal);
+      const ready = await boundedMergeReady(() => callback({ repository, number, head: decided.head, snapshot: structuredClone(checked), requiredChecks: state, writers }), signal);
+      return ready === true ? decided : { ready: false, reason: ready || "merge readiness declined" };
+    };
+    let decision = await gated(snapshot, evaluation.state, initial);
+    if (signal.aborted) return "blocked";
     if (!pending && decision.ready && await needsCodeReview(snapshot, signal)) decision = { ready: false, reason: codeReviewMissingReason };
     if (!decision.ready) {
       mergeSkipped(decision.reason, initial.ready && decision.reason !== codeReviewMissingReason);
@@ -1167,11 +1167,13 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       }
       const read = (path: string, projection?: string) => readRest(path, projection, signal);
       const reported = { ...await readFeedback(read, repository, number, readThreads, activityAuthors, signal), ...everyCheckGates ? await readHeadChecks(read, repository, decision.head, signal) : {} };
-      const fresh: Snapshot = { ...snapshot, ...reported };
+      const fresh = pullRequestInbox.applyRead(snapshot, reported);
       const freshEvaluation = everyCheckGates ? await checkEvaluation(fresh, policy, signal) : evaluation;
-      const freshDecision = readiness(fresh, freshEvaluation.state, freshEvaluation.inheritedCheckIds);
+      const judged = readiness(fresh, freshEvaluation.state, freshEvaluation.inheritedCheckIds);
+      const freshDecision = await gated(fresh, freshEvaluation.state, judged);
+      signal.throwIfAborted();
       if (!freshDecision.ready) {
-        mergeSkipped(`GitHub reports checks or feedback the inbox lacks: ${freshDecision.reason}`);
+        mergeSkipped(judged.ready ? freshDecision.reason : `GitHub reports checks or feedback the inbox lacks: ${freshDecision.reason}`, judged.ready);
         if (await pullRequestInbox.hydrate(claim, reported)) {
           return pending ? await parkMerge(`Unconfirmed merge is waiting for ${freshDecision.reason}.`) : "not-ready";
         }
@@ -1266,18 +1268,12 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     if (!isRuntimeRecord(data) || isRuntimeRecord(review) && Array.isArray(review.errors) && review.errors.length || data.headRefOid !== head || data.baseRefOid !== prBase.sha) {
       return { refused: "Inherited-check bypass head or base changed during verification." };
     }
-    const freshChecks = async () => {
-      const [runs, statuses] = await Promise.all([readRest(`repos/${repository}/commits/${head}/check-runs?per_page=100`, ".check_runs[]", signal), readRest(`repos/${repository}/commits/${head}/statuses?per_page=100`, ".[]", signal)]);
-      return {
-        checks: Object.fromEntries(runs.map(parseEvidence).map(check => [`check_run:${String(check.id)}`, check])),
-        statuses: Object.fromEntries(statuses.map(parseEvidence).map((status, index) => [`status:${String(status.id ?? index)}`, { ...status, sha: head }])),
-      };
-    };
-    let fresh: Snapshot = { ...snapshot, ...await freshChecks(), threads, threadsHydrated: true };
+    const freshChecks = () => readHeadChecks((path, projection) => readRest(path, projection, signal), repository, head, signal);
+    let fresh = pullRequestInbox.applyRead(snapshot, { ...await freshChecks(), threads, threadsHydrated: true });
     const ids = new Set(await readInheritedBaseFailures(fresh, signal, baseSha));
     requiredChecks.invalidate(repository, base);
     const policy = await requiredChecks.read(repository, base);
-    fresh = { ...fresh, ...await freshChecks() };
+    fresh = pullRequestInbox.applyRead(fresh, await freshChecks());
     const evaluation = inheritedCheckEvaluation(fresh, policy, ids, waitPolicy.pendingReviewChecks, bypassChecksFor(repository));
     if (evaluation.state !== "passed" || !evaluation.bypassedRequiredChecks.length) return { refused: "Fresh checks do not justify an inherited-check bypass." };
     const ancestry = await readOnePage(`repos/${repository}/compare/${baseSha}...${head}?per_page=1`, signal);

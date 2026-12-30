@@ -1468,6 +1468,203 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
+  const maintainer = { login: "maintainer", type: "User" };
+  const reviewHead = "a".repeat(40);
+  const checkRun = (id: number, name: string, conclusion: string) => ({ id, name, head_sha: reviewHead, status: "completed", conclusion });
+  async function heldPullRequest(options: Record<string, unknown> = {}, preset: Parameters<typeof fixture>[2] = {}) {
+    let approved = false;
+    const f = await fixture(false, false, { verifyHostIdentity: true, merge: { strategy: "direct", ready: () => approved || "approval pending" },
+      result: { disposition: "park", text: "Reviewed", reviewedHead: reviewHead }, options, ...preset });
+    const lists: Record<string, unknown[]> = { "/check-runs?": [checkRun(1, "test", "success")] };
+    const threads: { id: string; isResolved: boolean; comments: { id: string; databaseId: number; author: { login: string; __typename: string } }[] }[] = [];
+    const page = { hasNextPage: false, endCursor: null };
+    const command = f.command.getMockImplementation()!;
+    f.command.mockImplementation(async (args, request) => {
+      if (args.some(arg => arg.includes("reviewThreads"))) return { stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: page,
+        nodes: threads.map(thread => ({ isOutdated: false, path: "a.ts", line: 1, ...thread, comments: { pageInfo: page, nodes: thread.comments } })) } } } } }), stderr: "" };
+      const path = args.find(arg => arg.startsWith("repos/")) ?? "";
+      const listed = Object.keys(lists).find(part => path.includes(part));
+      return listed ? { stdout: lists[listed]!.map(value => JSON.stringify(value)).join("\n"), stderr: "" } : command(args, request);
+    });
+    const send = (id: string, event: string, payload: Record<string, unknown>) => f.runtime.inbox.ingest(id, event, { repository: { full_name: "acme/app" }, ...payload });
+    const settle = async (rounds = 3) => {
+      for (let round = 0; round < rounds && !merged(f); round++) {
+        const retryAt = (await f.runtime.inbox.get("acme/app", 12))?.wait?.retryAt;
+        const now = vi.spyOn(Date, "now").mockReturnValue((retryAt ?? Date.now()) + 1);
+        try { await f.reconcile(); } finally { now.mockRestore(); }
+      }
+    };
+    return { f, lists, threads, send, settle, approve: () => { approved = true; } };
+  }
+  const renameThread = { id: "PRRT_1", isResolved: true, comments: [{ id: "PRRC_800", databaseId: 800, author: { login: "maintainer", __typename: "User" } }] };
+  const renameComment = { id: 800, node_id: "PRRC_800", body: "Rename this.", user: maintainer, path: "a.ts", line: 1, commit_id: reviewHead };
+  const ownReply = { ...renameComment, id: 900, node_id: "PRRC_900", body: "<!-- vitehub-babysitter-outcome:fixed -->\nRenamed.", user: { login: "repair-bot", type: "Bot" }, in_reply_to_id: 800 };
+  const repliedThread = { ...renameThread, comments: [...renameThread.comments, { id: "PRRC_900", databaseId: 900, author: { login: "repair-bot", __typename: "Bot" } }] };
+
+  it.each([
+    ["without a reply", [renameComment], renameThread],
+    ["with the Babysitter's reply", [renameComment, ownReply], repliedThread],
+  ])("merges past an assessed optional failure when a resolved thread is %s", async (_name, comments, thread) => {
+    const { f, lists, threads, send, settle, approve } = await heldPullRequest();
+    lists["/check-runs?"]!.push(checkRun(2, "coverage", "failure"));
+    lists["/pulls/12/comments?"] = comments;
+    threads.push(thread);
+    try {
+      await f.reconcile();
+      await send("late-thread", "pull_request_review_thread", { action: "resolved", pull_request: f.pr(), thread: { node_id: "PRRT_1", comments } });
+      approve();
+      await settle();
+      expect(merged(f)).toBe(true);
+      expect(f.passes).toHaveLength(1);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("merges past an assessed optional failure when the webhook of the Babysitter's reply never arrived", async () => {
+    const { f, lists, threads, send, settle, approve } = await heldPullRequest();
+    lists["/check-runs?"]!.push(checkRun(2, "coverage", "failure"));
+    try {
+      await f.reconcile();
+      lists["/pulls/12/comments?"] = [renameComment, ownReply];
+      threads.push(repliedThread);
+      await send("comment", "pull_request_review_comment", { action: "created", pull_request: f.pr(), comment: renameComment });
+      await f.reconcile();
+      const passes = f.passes.length;
+      approve();
+      await settle();
+      expect(merged(f)).toBe(true);
+      expect(f.passes).toHaveLength(passes);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it.each([["commented", undefined], ["COMMENTED", undefined], ["commented", 2]])("merges after an assessed review whose webhook state is %s with a daily pass budget of %s", async (state, dailyPassBudget) => {
+    const { f, lists, send, settle, approve } = await heldPullRequest(dailyPassBudget ? { dailyPassBudget } : {});
+    const review = { id: 72, body: "Please rename the helper.", user: maintainer, commit_id: reviewHead };
+    try {
+      await f.reconcile();
+      lists["/pulls/12/reviews?"] = [{ ...review, state: "COMMENTED" }];
+      await send("review", "pull_request_review", { action: "submitted", pull_request: f.pr(), review: { ...review, state } });
+      await f.reconcile();
+      approve();
+      await settle();
+      expect(merged(f)).toBe(true);
+      expect(f.passes).toHaveLength(2);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("merges past assessed optional failures that webhooks described with other fields", async () => {
+    const { f, lists, send, settle, approve } = await heldPullRequest();
+    const status = { id: 5, context: "preview", state: "failure", description: "No preview" };
+    lists["/rules/branches/"] = [];
+    try {
+      await f.reconcile();
+      lists["/check-runs?"]!.push(checkRun(2, "coverage", "failure"));
+      lists["/statuses?"] = [status];
+      await send("status", "status", { ...status, sha: reviewHead, name: "acme/app" });
+      await send("run", "check_run", { action: "completed", check_run: { ...checkRun(2, "coverage", "failure"), check_suite: { id: 7 } } });
+      await send("suite", "check_suite", { action: "completed", check_suite: { id: 7, head_sha: reviewHead, status: "completed", conclusion: "failure" } });
+      await f.reconcile();
+      const passes = f.passes.length;
+      approve();
+      await settle();
+      expect(merged(f)).toBe(true);
+      expect(f.passes).toHaveLength(passes);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  const gateReview = (id: number, login: string, state: string, author_association: string) =>
+    ({ id, body: "", user: { login, type: "User" }, state, author_association, commit_id: reviewHead, submitted_at: `2026-11-19T00:00:0${id}Z` });
+
+  it("merges without another pass once an approver becomes a collaborator", async () => {
+    const { f, lists, send, settle } = await heldPullRequest({ filter: { author: { allow: ["developer"] } } }, { merge: "direct", authorAssociation: "NONE" });
+    lists["/collaborators/"] = [{ permission: "write" }];
+    lists["/pulls/12/reviews?"] = [gateReview(5, "maintainer", "APPROVED", "NONE")];
+    try {
+      await f.reconcile();
+      await settle(1);
+      expect(merged(f)).toBe(false);
+      const passes = f.passes.length;
+      lists["/pulls/12/reviews?"] = [gateReview(5, "maintainer", "APPROVED", "COLLABORATOR")];
+      await send("association", "pull_request_review", { action: "edited", pull_request: f.pr(), review: gateReview(5, "maintainer", "approved", "COLLABORATOR") });
+      await settle();
+      expect(merged(f)).toBe(true);
+      expect(f.passes).toHaveLength(passes);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it.each(["webhook", "read right before the merge"])("does not merge an approved PR when a %s shows that its change request is a collaborator's", async (source) => {
+    const { f, lists, send, settle } = await heldPullRequest({ filter: { author: { allow: ["developer"] } } }, { merge: "direct", authorAssociation: "NONE" });
+    const approval = gateReview(5, "maintainer", "APPROVED", "MEMBER");
+    const request = gateReview(6, "newcomer", "CHANGES_REQUESTED", "NONE");
+    const counted = { ...request, author_association: "COLLABORATOR" };
+    lists["/collaborators/"] = [{ permission: "write" }];
+    lists["/pulls/12/reviews?"] = [request];
+    try {
+      await f.reconcile();
+      await settle(1);
+      const passes = f.passes.length;
+      lists["/pulls/12/reviews?"] = [approval, source === "webhook" ? counted : request];
+      const command = f.command.getMockImplementation()!;
+      f.command.mockImplementation(async (args, request) => {
+        if (args.includes("repos/acme/app/pulls?state=open&base=fix&per_page=100&page=1")) lists["/pulls/12/reviews?"] = [approval, counted];
+        return command(args, request);
+      });
+      if (source === "webhook") await send("association", "pull_request_review", { action: "edited", pull_request: f.pr(), review: { ...counted, state: "changes_requested" } });
+      await send("approval", "pull_request_review", { action: "submitted", pull_request: f.pr(), review: { ...approval, state: "approved" } });
+      await settle();
+      expect(merged(f)).toBe(false);
+      expect(f.passes).toHaveLength(passes);
+      const after = await f.runtime.inbox.get("acme/app", 12);
+      expect(after?.reviews[6]?.author_association).toBe("COLLABORATOR");
+      expect(after?.wait?.reason).toContain("newcomer requested changes");
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("reads a new review thread before it merges when its webhook has not arrived", async () => {
+    const { f, lists, threads, settle, approve } = await heldPullRequest();
+    try {
+      await f.reconcile();
+      approve();
+      const command = f.command.getMockImplementation()!;
+      f.command.mockImplementation(async (args, request) => {
+        if (args.includes("repos/acme/app/pulls?state=open&base=fix&per_page=100&page=1") && !threads.length) {
+          lists["/pulls/12/comments?"] = [renameComment];
+          threads.push({ ...renameThread, isResolved: false });
+        }
+        return command(args, request);
+      });
+      await settle();
+      expect(threads).toHaveLength(1);
+      expect(merged(f)).toBe(false);
+      expect((await f.runtime.inbox.get("acme/app", 12))?.threads).toMatchObject([{ id: "PRRT_1", isResolved: false }]);
+      expect(f.passes.length).toBeGreaterThan(1);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("gives feedback found right before a merge one pass past the daily budget, also when its webhook arrives later", async () => {
+    const { f, lists, send, settle, approve } = await heldPullRequest({ dailyPassBudget: 1 });
+    const review = { id: 72, body: "Please rename the helper.", user: maintainer, commit_id: reviewHead };
+    try {
+      await f.reconcile();
+      await send("bot-review", "pull_request_review", { action: "submitted", pull_request: f.pr(),
+        review: { id: 71, body: "One finding.", state: "commented", user: { login: "review-bot[bot]", type: "Bot" }, commit_id: reviewHead } });
+      await f.reconcile();
+      expect(f.passes).toHaveLength(2);
+      approve();
+      const command = f.command.getMockImplementation()!;
+      f.command.mockImplementation(async (args, request) => {
+        if (args.includes("repos/acme/app/pulls?state=open&base=fix&per_page=100&page=1")) lists["/pulls/12/reviews?"] = [{ ...review, state: "COMMENTED" }];
+        return command(args, request);
+      });
+      await settle(1);
+      expect(merged(f)).toBe(false);
+      expect(f.passes).toHaveLength(3);
+      await send("late-review", "pull_request_review", { action: "submitted", pull_request: f.pr(), review: { ...review, state: "commented" } });
+      await settle();
+      expect(merged(f)).toBe(true);
+      expect(f.passes).toHaveLength(3);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
   it("rechecks GitHub before resubmitting an unconfirmed merge without required checks", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const f = await fixture(false, false, { merge: "direct" });
