@@ -106,6 +106,7 @@ it("shows no session counts until a session request succeeds", async () => {
     pending.value = true
     error.value = await new Promise<Error | undefined>((done) => { finish = done })
     pending.value = false
+    return error.value ? undefined : { items: [] }
   } }
   mocks.requestConsole.mockResolvedValue({ sections: ["agents"] })
   const { app, root } = mount(ConsoleHome, {
