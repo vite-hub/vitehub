@@ -897,7 +897,14 @@ export async function restartOpenWorkflowRun(config: ResolvedWorkflowOptions, na
   if (!definition) throw createWorkflowError({ code: "WORKFLOW_DEFINITION_NOT_FOUND", details: { name } })
   const oldRunId = stored.id
   const input = await runWorkflowProviderOperation("openworkflow", "restart", async () => {
-    await runtime.retireRunKey(name, oldRunId, `${current.id}~restarted:${oldRunId}`)
+    const retiredKey = `${current.id}~restarted:${oldRunId}`
+    try {
+      await runtime.retireRunKey(name, oldRunId, retiredKey)
+    }
+    catch (error) {
+      const latest = await runtime.backend.getWorkflowRun({ workflowRunId: oldRunId })
+      if (latest?.idempotencyKey !== retiredKey) throw error
+    }
     return stored.input
   })
   return await runOpenWorkflow(config, name, input, definition, { id: current.id }, undefined, undefined, true)
