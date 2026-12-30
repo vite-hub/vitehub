@@ -350,7 +350,7 @@ async function developmentConsoleApp(application: ReturnType<typeof createNuxt>)
   return await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")
 }
 
-const agentJournalPlugin = `${tmp}/vitehub-nuxt/.vitehub/nitro/agent/invocations.mjs`
+const agentJournalPlugin = `${tmp}/vitehub-nuxt/.vitehub/nuxt-build/nitro/agent/invocations.mjs`
 
 async function writeSource(file: string, source: string) {
   await mkdir(dirname(file), { recursive: true })
@@ -2593,7 +2593,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       console: productionConsole,
       database: databaseProjectRoot ? { projectRoot: databaseProjectRoot } : true,
     }, application.nuxt)
-    const generated = await readFile(resolve(directory, ".vitehub/nitro/agent/invocations.mjs"), "utf8")
+    const generated = await readFile(resolve(directory, ".vitehub/nuxt-build/nitro/agent/invocations.mjs"), "utf8")
     expect(generated).toContain('d1: { binding: "PROJECT_DB",')
     await application.runCloseHook()
   })
@@ -3105,8 +3105,8 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     expect(mocks.vitehub.mock.calls.at(-1)?.[0]).toMatchObject({ database: true })
     const config = nitroOptions(nuxt)
     await runNitroConfigHook(config)
-    expect(nitroPlugins(nuxt)).toContain(`${tmp}/vitehub-nuxt/.vitehub/nitro/comments/plugin.mjs`)
-    await expect(readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/comments/plugin.mjs`, "utf8")).resolves.toContain("defineCommentsPlugin({")
+    expect(nitroPlugins(nuxt)).toContain(`${tmp}/vitehub-nuxt/.vitehub/nuxt-build/nitro/comments/plugin.mjs`)
+    await expect(readFile(`${tmp}/vitehub-nuxt/.vitehub/nuxt-build/nitro/comments/plugin.mjs`, "utf8")).resolves.toContain("defineCommentsPlugin({")
 
     await viteHubNuxtModule({ database: false, host: "node" }, createNuxt().nuxt)
     expect(mocks.vitehub.mock.calls.at(-1)?.[0]).toMatchObject({ database: false })

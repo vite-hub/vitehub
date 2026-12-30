@@ -16,7 +16,7 @@ import { findNearestFile } from "pkg-types"
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isFlatDefinitionSourceFile, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { addViteHubDevPeerDevHandler, addViteHubDevPeerUpgradeSigner, type ViteHubDevPeerUpgradeServer } from "@vite-hub/internal/dev-peer"
-import { addNuxtVueImports, getResolvedFeatureOptions, resolveNuxtAuthDiscovery, resolveNuxtNitroScanDirs, resolveNuxtServerDirs, resolveViteHubProjectRoot, VITEHUB_APP_BASE_URL, VITEHUB_GENERATED_ROOT, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_NITRO_SCAN_DIRS, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_PREPARE, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, viteHubGeneratedOwner, type NuxtServerDirOptions, type NuxtVueImportContext, type ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
+import { addNuxtVueImports, getResolvedFeatureOptions, resolveNuxtAuthDiscovery, resolveNuxtNitroScanDirs, resolveNuxtServerDirs, resolveViteHubProjectRoot, VITEHUB_APP_BASE_URL, VITEHUB_GENERATED_ROOT, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_NITRO_SCAN_DIRS, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_PREPARE, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, viteHubGeneratedOwner, viteHubNitroCodeDir, type NuxtServerDirOptions, type NuxtVueImportContext, type ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 import { reportViteHubHint, startViteHubHints, VITEHUB_NUXT_HINTS, type ViteHubHintsConfig } from "@vite-hub/internal/hints"
 import { removeViteHubDevServerFile, writeViteHubDevServerFile } from "@vite-hub/internal/cli"
 import { describeDeploymentPlanOutput } from "@vite-hub/internal/build/deployment-plan-output"
@@ -901,7 +901,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     const libsql = defaultJournalNeedsLibsql({ build: true, databaseUrl: agentJournal?.databaseUrl, host: plan.host })
     const journalOptions = { build: !nuxt.options.dev, database: Boolean(options.database), d1Binding, default: agentJournal, libsql, projectRoot, stateUrl: agentJournalStateUrl(options) }
     const key = serializeComparableValue(journalOptions)
-    if (key === undefined || key !== startupJournalKey) await writeAgentInvocationsNitroPlugin(journalOptions)
+    if (key === undefined || key !== startupJournalKey) await writeAgentInvocationsNitroPlugin(journalOptions, viteHubNitroCodeDir(viteConfig))
     startupJournalKey = key
     return hasAgentDefinitions(projectRoot, definitions.serverDirs) ? cloudflareAgentJournalHint(plan.host, d1Binding, agentJournal?.databaseUrl) : undefined
   }
@@ -1094,6 +1094,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     [VITEHUB_SERVER_DIRS]?: string[]
     [VITEHUB_APP_BASE_URL]?: string
   }
+  viteConfig.vitehubNuxtBuild = !nuxt.options.dev
   const secondaryProjectRoots = [...new Set([
     ...configuredProjectRoots(options, rootDir, viteRoot),
     ...(options.connections ? [viteRoot] : []),
@@ -1351,7 +1352,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const generatedRoot = join(nuxt.options.buildDir, "vitehub")
   viteConfig[VITEHUB_GENERATED_ROOT] = generatedRoot
   viteConfig[VITEHUB_NITRO_CONFIG_CONTEXT] = true
-  viteConfig.vitehubNuxtBuild = !nuxt.options.dev
   viteConfig[VITEHUB_NUXT_HINTS] = true
   const hints: ViteHubHintsConfig = { root: projectRoot, [VITEHUB_PROJECT_ROOT]: projectRoot, command: nuxt.options.dev ? "serve" : "build" }
   let replayHints: Parameters<typeof reportViteHubHint>[1][] = []
