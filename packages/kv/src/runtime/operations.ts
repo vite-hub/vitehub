@@ -1,5 +1,6 @@
 import "../virtual-module.d.ts"
 
+import { destr } from "destr"
 import { normalizeKey } from "unstorage"
 import { redactInspectionText } from "@vite-hub/internal/inspect"
 import { kv } from "@vite-hub/kv"
@@ -230,8 +231,9 @@ async function runOperation(operation: KVDevOperation, input: KVOperationInput, 
     }
     case "get": {
       const key = requireKey(operation, input)
-      const value = unwrap(await selected.storage.get(key))
-      const found = value !== null || unwrap(await selected.storage.has(key))
+      const raw: unknown = unwrap(await selected.storage.get(key, { type: "text" }))
+      const found = raw !== null
+      const value = typeof raw === "string" ? destr(raw) : raw
       const result: KVDevGetResult = { found, key, store: selected.name }
       if (found && selected.storage.capabilities.readExpiry) {
         const [expiryError, expiry] = await selected.storage.ttl(key)

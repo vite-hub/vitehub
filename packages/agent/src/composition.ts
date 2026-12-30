@@ -1,5 +1,5 @@
 import { asMetadataTarget, copyDefinitionDecorations, getAgentLayerOptions } from "./agent-layers.ts"
-import { forgeAccessKey } from "./internal/forge-access.ts"
+import { forgeAccessKey } from "./internal/forge-access-key.ts"
 import type { AgentDefinition, AgentInterceptOutputCarrier, AgentSettings } from "./types.ts"
 
 export { activeProviderSandbox } from "./internal/active-provider-sandbox.ts"

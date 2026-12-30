@@ -12,6 +12,44 @@ icon: i-lucide-file-text
   :landing-demo{name="content"}
 ::
 
+## How it works
+
+::how-it-works
+### [Define the fields](/docs/content/configure#drafts-in-progress)
+
+A draft can be incomplete. Publish checks every field.
+
+```ts [server/content.ts] {4-7} fragment
+collections: {
+  posts: documents({
+    path: 'posts/**/*.md',
+    fields: {
+      title: z.string(),
+      date: z.coerce.date(),
+    },
+  }),
+},
+```
+
+| Post without a `date` | Result |
+| --- | --- |
+| Save | Draft stored, 1 field issue |
+| Publish | `CONTENT_INVALID`, nothing is published |
+
+### [Publish without a build](/docs/content/get-started#publish-without-a-build)
+
+Visitors read only published posts. The server does not restart.
+
+```sh [Terminal] {1} fragment
+pnpm vitehub content publish --collection posts --id hello-world
+```
+
+| `GET /api/content/get/posts/hello-world` | Body |
+| --- | --- |
+| Before publish | `null` |
+| After publish | The post as JSON, title `Hello world` |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,14 +64,6 @@ icon: i-lucide-file-text
 ::
 
 The default store uses Database and Blob. The [GitHub store](/docs/cms/configure#github-store) replaces Blob but keeps editor sessions and leases in Database.
-
-## What you get
-
-- [Draft and publish](/docs/content/configure#document-collections): save drafts and validate fields at publish time.
-- [Read and list](/docs/content/server-api#runtime-api): query from server code or Nitro 3 routes. Full-text `content.search()` requires the [`sqlite-full-text-search` plugin](/docs/content/configure#providers).
-- [Preview and edit leases](/docs/content/editing-together): preview drafts and prevent conflicting edits.
-- [Scheduling](/docs/content/scheduling): queue publishes with Database and Blob. [SEO](/docs/content/seo): generate sitemaps and head tags.
-- [CLI](/docs/content/cli) and [Agent Capability](/docs/content/agent-capability): script edits and publishes, or grant Agents scoped tools.
 
 ## Limits
 

@@ -14,6 +14,44 @@ icon: i-lucide-hard-drive
 
 Nuxt with ViteHub Auth names the account automatically. Otherwise, [name the signed-in account](/docs/device/get-started#name-the-account) before expecting Device to save the list.
 
+## How it works
+
+::how-it-works
+### [Show the stored list](/docs/device/browser-api#usestoredfetch)
+
+The stored copy shows first. The request runs on each visit.
+
+```ts [components/ProjectList.vue] {2} fragment
+const { data: projects, status, storedAt } = useStoredFetch<Project[]>(
+  '/api/projects',
+  { default: () => [] },
+)
+```
+
+| Request | List on the page | Stored copy |
+| --- | --- | --- |
+| Pending | 3 projects | 3 projects |
+| `200` | 4 projects | 4 projects |
+| `500`, next visit | 4 projects | 4 projects |
+
+### [Name the account](/docs/device/browser-api#setdeviceaccount)
+
+The device stores nothing before the page names an account.
+
+```ts [src/session.ts] {2} fragment
+export async function onSession(user: { id: string } | null) {
+  const [error] = await setDeviceAccount(user?.id ?? null)
+  if (error) console.warn(error.why, error.fix)
+}
+```
+
+| Account | Stored copies |
+| --- | --- |
+| Same account | Stay |
+| Another account | Deleted in all tabs |
+| `null` | Deleted in all tabs, and storage stops |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -31,13 +69,6 @@ Nuxt with ViteHub Auth names the account automatically. Otherwise, [name the sig
 | Device | IndexedDB | Memory only | Any host |
 
 ::
-
-## What you get
-
-- [Stored Vue reads](/docs/device/browser-api#usestoredfetch): `useStoredFetch()` caches JSON GETs without storing errors; `useStoredData()` wraps custom loaders.
-- [Account isolation](/docs/device/browser-api#setdeviceaccount): stores nothing before an account is named, and clears every tab on sign-out.
-- [Build versions](/docs/device/browser-api#opendevice): bump `version` to wipe stale shapes on deploy.
-- [Runtime inspection](/docs/device/browser-api#inspectdevice): call `inspectDevice()` for the account, storage mode, keys, and sizes.
 
 ## Limits
 

@@ -1,9 +1,8 @@
-import { generateKeyPairSync } from "node:crypto"
-
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { readSnapshot } from "../src/babysitter/inbox/snapshot-sync.ts"
 import { createGitHubHost } from "../src/github/host.ts"
+import { testPrivateKey } from "./support/git.ts"
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -46,7 +45,7 @@ describe("GitHub host conditional requests", () => {
   it("replays a Babysitter snapshot pass after token rotation for 304s only", async () => {
     const github = fakeGitHub()
     vi.stubGlobal("fetch", github.fetch)
-    const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "pem", type: "pkcs8" }).toString()
+    const privateKey = testPrivateKey()
     const host = createGitHubHost({ credentials: () => ({ appId: 7, installationId: 42, owner: "acme", privateKey }) })
     const read = async (path: string, projection = ".[]") => {
       const response = await (await host.forge({ repository: "acme/web" })).request<unknown>("GET", `/${path}`)

@@ -233,3 +233,104 @@ it("tracks telemetry configuration availability and skips unused tool inspection
     },
   ])
 })
+
+it("computes the telemetry configuration fingerprint once on a happy-path run and still captures it on setup failure", async () => {
+  const digestSpy = vi.spyOn(crypto.subtle, "digest")
+  try {
+    const happyAgent = defineAgent({
+      capabilities: [
+        defineCapability({
+          id: "observe-once",
+          telemetry: { exporter: () => undefined },
+        }),
+      ],
+      driver: { run: async () => "ok" },
+      name: "happy-telemetry-agent",
+    })
+    digestSpy.mockClear()
+    await runAgent(happyAgent, { prompt: "hello" })
+    expect(digestSpy).toHaveBeenCalledTimes(1)
+
+    let failedConfigFingerprint: unknown
+    const failingAgent = defineAgent({
+      capabilities: [
+        defineCapability({
+          id: "failing-cap",
+          prepare() {
+            throw new Error("prepare boom")
+          },
+        }),
+        defineCapability({
+          id: "observe-failure",
+          telemetry: {
+            exporter: (payload) => {
+              if (payload.signal !== "traces") return
+              const configured = payload.spans[0]?.events?.find(event => event.name === "vitehub.agent.configured")
+              failedConfigFingerprint = configured?.attributes?.["vitehub.agent.configuration.fingerprint"]
+            },
+          },
+        }),
+      ],
+      driver: { run: async () => "never" },
+      name: "failing-telemetry-agent",
+    })
+    const [error] = await runAgent(failingAgent, { prompt: "hello" })
+    expect(error).toBeDefined()
+    expect(failedConfigFingerprint).toMatch(/^sha256_[a-f0-9]{64}$/)
+  }
+  finally {
+    digestSpy.mockRestore()
+  }
+})
+
+it("updates capability inspections without rehashing or re-redacting unchanged configuration fields", async () => {
+  const context = createAgentInvocationContextStore()
+  const configuration = {
+    capabilities: [{ id: "custom" }, { id: "other" }],
+    driver: { kind: "provider" as const, model: { id: "model-1", provider: "Bearer provider-secret" } },
+    instructions: ["Authorization: Bearer instruction-secret"],
+    runtime: { name: "node" },
+    tools: [{ capabilityId: "custom", name: "lookup" }],
+  }
+  await setAgentTelemetryConfiguration(context, configuration)
+  const initial = getAgentTelemetryConfiguration(context)!
+
+  const digestSpy = vi.spyOn(crypto.subtle, "digest")
+  const signSpy = vi.spyOn(crypto.subtle, "sign")
+  try {
+    await setAgentCapabilityInspection(context, "custom", {
+      label: "Custom",
+      state: { apiKey: "top-secret", note: "Authorization: Bearer inline-secret", step: 1 },
+    })
+    await setAgentCapabilityInspection(context, "custom", {
+      label: "Custom",
+      state: { step: 2 },
+    })
+    expect(digestSpy).not.toHaveBeenCalled()
+    expect(signSpy).not.toHaveBeenCalled()
+
+    const afterInspection = getAgentTelemetryConfiguration(context)!
+    expect(afterInspection.value.fingerprint).toBe(initial.value.fingerprint)
+    expect(afterInspection.value.instructions).toBe(initial.value.instructions)
+    expect(afterInspection.value.tools).toBe(initial.value.tools)
+    expect(afterInspection.value.capabilities?.[0]?.inspection).toEqual({ label: "Custom", state: { step: 2 } })
+    expect(afterInspection.source.capabilities?.[0]?.inspection).toEqual({ label: "Custom", state: { step: 2 } })
+
+    await updateAgentTelemetryConfiguration(context, {
+      driver: { model: { id: "model-2" } },
+    })
+    const afterDriverPatch = getAgentTelemetryConfiguration(context)!
+    expect(afterDriverPatch.value.instructions).toBe(initial.value.instructions)
+    expect(afterDriverPatch.value.tools).toBe(initial.value.tools)
+    expect(afterDriverPatch.value.driver.model).toEqual({ id: "model-2", provider: "Bearer [REDACTED]" })
+    expect(afterDriverPatch.value.fingerprint).not.toBe(initial.value.fingerprint)
+    expect(afterDriverPatch.value.fingerprint).toBe(await agentTelemetryConfigurationFingerprint({
+      ...configuration,
+      driver: { ...configuration.driver, model: { ...configuration.driver.model, id: "model-2" } },
+    }))
+  }
+  finally {
+    digestSpy.mockRestore()
+    signSpy.mockRestore()
+  }
+})

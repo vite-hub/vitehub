@@ -41,7 +41,11 @@ Connection names may include punctuation, spaces, Unicode, and nested paths. The
 
 A provider can also be an object with `id`, `authorizationEndpoint`, `tokenEndpoint`, `clientId`, and optional `clientSecret`, `revocationEndpoint`, `identityScopes`, `authorizationParams`, `apis`, and `account`. `apis` defaults to no catalogs, so the token goes nowhere. Without `account`, a provider whose `identityScopes` include `openid` reads the account from the ID token of the token response: `sub` is the id and a string `email` labels it. The signature is not checked because the token comes directly from the token endpoint over TLS, as OpenID Connect allows for the authorization code flow. `google()` uses this default.
 
+Automatic discovery requires a public HTTPS MCP endpoint. The resource must cover the MCP path on the same origin. Discovery defaults to that origin. To keep automatic client registration with a separate sign-in server, set the exact provider `issuer`, for example `issuer: "https://login.example.org/api/auth"`. Discovered endpoints must share the issuer’s origin. Connections keeps those endpoints in the encrypted store across restarts. For a local development server, configure `authorizationEndpoint`, `tokenEndpoint` and `clientId` explicitly. MCP calls have a 30 second deadline and an 8 MiB response limit. The default transport checks resolved addresses on Node.js. On edge hosts and with a custom `fetch`, enforce public address resolution at the network boundary.
+
 A provider with an `mcp` endpoint can leave out the endpoints and `clientId`. ViteHub finds the authorization server as MCP clients do: the protected resource metadata of `mcp` (RFC 9728), then the server metadata (RFC 8414 or OpenID Connect discovery). On the first Connect it registers a public client (RFC 7591) for the callback URL, seals it in the Connections store, and reuses it for every grant at that server. It registers again when the server rejects the client with `invalid_client`. `clientName` sets the name that the provider shows on its consent page; the default is the app host.
+
+A sign-in or key belongs to the address that the Definition had when you connected. If its `mcp`, `tokenEndpoint` or API origin changes, or the `issuer` of a provider with automatic discovery, or if ChatGPT is replaced by another provider, calls to the new address return `CONNECTIONS_NEEDS_RECONNECT` and send nothing until you connect again. A new API origin also needs a new connection. Another path on the same API origin, or the same URL written another way, does not. A credential stored by an earlier release has no address: a sign-in takes the current one when its token is refreshed, and an API key follows the Definition until you set it again. Update every worker, because an older one drops the address when it refreshes a token.
 
 ## Call the API
 
@@ -59,6 +63,12 @@ Server code cannot pass an `agent:` actor. That call fails with `CONNECTIONS_INV
 The client exposes only the methods selected in `api`. GET, HEAD, and OPTIONS methods are reads and other methods are writes. Calls return `[error, data]`; `error.code` is a `ConnectionsErrorCode`. Dry-run clients keep read responses non-optional; only skipped writes add `undefined` to the result. Custom typed catalogs can include a `method` field in each method signature to preserve this distinction. Writes that need approval return `CONNECTIONS_APPROVAL_REQUIRED` and create an approval.
 
 Typed catalog methods and `useConnection().fetch()` can send the Connection token only to provider catalog origins, declared API key origins, or the origin of the provider's `mcp` endpoint. `mcp` is an HTTPS or loopback URL without credentials, query, or fragment, and `inspect()` reports it. A catalog path or reserved path parameter that resolves to another origin fails with `CONNECTIONS_ORIGIN_NOT_ALLOWED` before a provider call or approval is created. `ConnectionFetchInit` accepts `method`, `headers`, `redirect`, `signal`, and a string `body` for approval replay. `useConnection(name, { rejectApprovals: true })` rejects approval-gated calls with `CONNECTIONS_DENIED` without storing a replay request. Use it for protocols that need the response in the active session, such as MCP. It does not bypass access policy. Encode form parameters with `URLSearchParams.toString()` and set the form content type.
+
+For a server client that can replay a call later, use `access: { server: { mcpTools: { list: "allow", save: { approve: saveFingerprint } } } }`. Supply the current schema fingerprint from the host's tool catalog each time the runtime loads the definition. A pending call keeps its original arguments and expires after 15 minutes. A different fingerprint requires a new approval. The Agent MCP capability requires a live session. It can use `"allow"` for selected tools and denies tools that require approval. Generic fetch approvals without a catalog bind only the exact request and cannot detect changes on the remote server.
+
+For approved MCP tool calls, `approve()` returns the tool response in `result` once. For a tool error or JSON-RPC error, it rejects with `CONNECTIONS_PROVIDER_FAILED`. Read the tool response from the exception’s `result` or the JSON-RPC error from `result.error`. If the reply cannot be verified, check the outcome before retrying. The store saves the decision without the response. Other approved fetches still return the HTTP status.
+
+The tool list takes precedence over general fetch permissions at the MCP endpoint. It also permits initialization, ping and listing tools. Other messages are denied.
 
 An actor that only uses the provider's MCP endpoint can have the `"mcp"` preset instead of a rule object: `access: { "agent:support": "mcp" }`. It allows every method on the provider's `mcp` endpoint without approval, because MCP sends every protocol message as a POST and cannot wait for an approval. It denies every other request, including typed API methods. A Definition with the preset and no provider `mcp` is invalid.
 
@@ -138,7 +148,7 @@ apiKey({
 });
 ```
 
-`retry.attempts` defaults to `3`. Network errors and `5xx` responses are retried with exponential backoff from `delay` (default `"250ms"`), only for `methods` (default `GET`, `HEAD`, `OPTIONS`). A `429` is retried for every method after `Retry-After`, at least `on429.minDelay`, and pauses the whole bucket. The last attempt returns its response as is. A caller abort stops at once and is not retried. The schedule is in memory, per server process or isolate. Each time is a Duration string. A number fails with `RUNTIME_DURATION_INVALID`.
+`retry.attempts` defaults to `3`. Network errors and `5xx` responses are retried with exponential backoff from `delay` (default `"250ms"`), only for `methods` (default `GET`, `HEAD`, `OPTIONS`). Approved writes do not retry network errors or `5xx` responses. A `429` is retried for every method after `Retry-After`, at least `on429.minDelay`, and pauses the whole bucket. The last attempt returns its response as is. A caller abort stops at once and is not retried. The schedule is in memory, per server process or isolate. Each time is a Duration string. A number fails with `RUNTIME_DURATION_INVALID`.
 The `fallback` key applies only when no key was ever set for the Connection, or when the store cannot open, for example without `VITEHUB_CONNECTIONS_KEY`. A key set in the Console or with `set-key` always wins, and so does a revoke: a revoked Connection does not fall back. The fallback key must pass the stored key format check. Requests with it use the same access rules and approvals and are recorded as activity while the store is open. An approval requested with the fallback key does not run after an admin sets a key. `inspect()` reports `keySource: "fallback"` or `"stored"` for a connected API key Connection. When the fallback throws, `inspect()` reports `keySource: "fallback"`, the error code in `keyError`, and `"disconnected"`.
 
 ## Use a custom store
@@ -154,7 +164,29 @@ setConnectionsRuntimeConfig({
 });
 ```
 
-`encryptionKeys` is a keyring: the first key seals new tokens, and the other keys only decrypt older tokens.
+`encryptionKeys` is a keyring: the first key seals new tokens, approval inputs and sign-in verifiers. Older keys remain available for reads. Existing plaintext inputs and verifiers can still be read. Rotate the key to seal those rows too.
+
+### Share a database between owners
+
+Create a runtime for the signed-in user and pass their stable ID to the store. Read the ID from the authenticated session on the server, including when you complete an OAuth callback. Keep this runtime local to that owner. The actor records who made a call and can differ from the owner.
+
+```ts fragment
+import { createConnectionsRuntime, createDatabaseConnectionStore } from "@vite-hub/connections/server";
+
+const store = createDatabaseConnectionStore({ db, encryptionKeys: [currentKey], owner: session.user.id });
+const connections = createConnectionsRuntime({ definitions, store });
+const accounts = await connections.list();
+```
+
+Each owner has separate credentials, sign-ins, approvals and activity. Run `connections.rotateKey()` for each owner when you change keys. Omitting `owner` keeps the original single-owner data separate. Passing a blank or undefined ID throws.
+
+Call `const { confirmed } = await connections.forget({ actor, name })` to remove one owner's saved Connection. The database store clears the credential, sign-ins, approvals and OAuth records that no other Connection uses. Activity stays. A Connection with a fallback API key keeps its revoked status so that the fallback stays off.
+
+Only a provider confirmation during this call sets `confirmed` to `true`. After an unconfirmed revoke, `forget()` removes the local record and releases that revocation's lease without sending another request. The earlier request may still affect a new grant. Check with the provider before connecting again. An unresolved refresh or code exchange still blocks a new connection.
+
+When a person deletes their account, first stop new requests for that owner. Wait for in-flight requests, imports and activity writes to finish. Otherwise a request can still save a pending sign-in, OAuth discovery or registration data, or activity after cleanup. Then call `await connections.forgetAll({ actor })`. It forgets every Connection that the store holds for that owner, also one that your app no longer defines. Then it deletes the rest: activity, grants, discovery records and the ChatGPT host identity. It returns `{ name, confirmed }` for each Connection. When `confirmed` is `false`, the person can still remove the access at the provider.
+
+The call rejects when something of the owner is left. If one Connection cannot be removed, it removes the others and keeps the activity; call it again later. The call accepts one thing that stays: while an earlier request can still answer, the store keeps its lease and an empty record with the name of that Connection, so that a late answer cannot store a credential. They hold no account data and no credential. A Connection with a fallback API key loses its revoked status here, so a new request for that owner uses the fallback key.
 
 ## Rotate the encryption key
 
@@ -162,7 +194,7 @@ Each stored token records the id of the key that sealed it. `VITEHUB_CONNECTIONS
 
 1. Create a new key with `openssl rand -base64 32`.
 2. Set `VITEHUB_CONNECTIONS_KEYS=<new key>,<old key>` and deploy. New tokens use the new key. Old tokens still read with the old key.
-3. Run `vitehub connections rotate-key --url <app>`. It re-encrypts every stored token with the new key and prints how many it changed. The token revisions stay the same. A token that a refresh replaces during the rotation keeps the refresh. In code, call `getConnectionsRuntime().rotateKey()`.
+3. Run `vitehub connections rotate-key --url <app>`. It re-encrypts stored tokens, approval inputs and sign-in verifiers with the new key and prints how many it changed. The token revisions stay the same. A token that a refresh replaces during the rotation keeps the refresh. In code, call `getConnectionsRuntime().rotateKey()`.
 4. Set `VITEHUB_CONNECTIONS_KEYS=<new key>`, remove `VITEHUB_CONNECTIONS_KEY`, and deploy.
 
 If you remove the old key before step 3 is done, the tokens that it sealed fail with `SEAL_INVALID`. Add the key back to the list to read them again.
@@ -173,11 +205,17 @@ The default store serializes authorization-code exchange and persistence, token 
 
 An expired unresolved lease blocks every token revision. A replacement token cannot prove that an earlier provider request has stopped. Confirm the provider outcome before repairing the lease in the application's store, then connect again. The default store exposes lease metadata in `vitehub_connection_refresh_leases`, with `name`, `owner`, `revision`, and `expires_at` columns. Inspect those columns without reading secrets. After confirming that the former operation can no longer affect the provider grant, remove only the matching `name` and `owner` row. Do not delete a lease solely because it expired. A request that settles normally releases its own lease.
 
-Custom stores must implement atomic `refreshLeases.claim()` and owner-fenced `refreshLeases.release()`. The lease covers all token mutations. `claim()` returns `acquired`, `busy`, or `expired`; it must never replace an expired unresolved lease, even when the token revision changed. A lost refresh response or failed token write requires reconnecting rather than reusing the old grant. An unconfirmed callback exchange or revoke keeps its lease until the provider outcome is confirmed and the store is repaired. A successful callback exchange stays fenced through account extraction and token/state persistence. Failures during those steps quarantine the current token revision as `reauth_required`.
+`forget()` still works while such a lease exists. It removes the credential, state, started sign-ins and approvals, and returns `{ confirmed: false }` because the provider can hold a grant from the earlier request. Two things stay: the lease, and an empty record with the name of the Connection in place of its credential. A late answer finds that record changed and cannot store a credential. If the earlier request is still running, its lease goes when it ends, and then you can connect again under the same name. If it had already ended without a clear answer, or its worker stopped, connecting again needs the repair above. An import that ViteHub is still checking when `forget()` runs has no lease yet, so it can still be stored afterwards. Update every worker before you rely on this, because a worker on an earlier version does not know the empty record. A custom store needs `removal.forgetUnresolved()`; without it `forget()` refuses while the lease is unresolved. For sign-ins, the store must also check the second argument to `authorizations.put()` in the same transaction as the write. A string requires that credential revision, `null` requires no credential, and `undefined` skips the check.
 
-The default store prunes activity in the `connections` namespace of `vitehub_env_activity` after each event. One `DELETE` drops events older than `maxAge` and events past the newest `maxRecords`. A failed prune logs a warning and does not fail the request. Pass `activityRetention` to `createDatabaseConnectionStore()` to change the limits, or `false` to keep all activity.
+Custom stores must implement atomic `refreshLeases.claim()` and owner-fenced `refreshLeases.release()`. The lease covers all token mutations. `claim()` returns `acquired`, `busy`, or `expired`; it must never replace an expired unresolved lease, even when the token revision changed. A lost refresh response or failed token write requires reconnecting rather than reusing the old grant. Google is the exception, because its refresh tokens stay valid after use: the call that lost the response or failed to store the token still fails, and the next call refreshes again. The owner of that lease starts with `repeatable:`. Once it expires, `claim()` in the default store gives the token a new revision, so a late answer cannot store a token, then releases the lease and returns `busy`. A custom store can do the same, or return `expired`. An unconfirmed callback exchange or revoke keeps its lease until the provider outcome is confirmed and the store is repaired. A successful callback exchange stays fenced through account extraction and token/state persistence. Failures during those steps quarantine the current token revision as `reauth_required`.
 
-A custom Connections store must supply the token revision as the second `bridge.use()` callback argument. Revocation requires a provider `revocationEndpoint` and uses that revision to replace the token with a revoked marker. A provider without that endpoint rejects revocation and keeps the stored grant. The default Env Bridge supplies it. Connections has no standing administrator access to its bridge. For each call, Env gives it a context for one Connection token and one permission.
+The default store prunes the `connections` namespace of `vitehub_env_activity` only after completed events. It skips `started` events. Each prune deletes at most 500 events. Each store checks `maxAge` on the first completion and then at most once per minute (or once per `maxAge` when shorter).
+
+About 1 in `min(ceil(maxRecords / 100), 125)` completions checks the count independently of the age check. The count can exceed `maxRecords` between checks or while a backlog clears. A `maxRecords` of 100 or fewer applies on every completion. A failed prune logs a warning and does not fail the request. Pass `activityRetention` to `createDatabaseConnectionStore()` to change the limits, or `false` to keep all activity.
+
+The same limits apply separately to finished approvals per owner, measured from creation. Creating a request, listing approvals or counting pending requests clears old decisions and expired MCP tool requests. With `activityRetention: false` the store keeps finished decisions but still clears expired tool requests. Pending decisions without a deadline and active executions stay in the store.
+
+A custom Connections store must supply the token revision as the second `bridge.use()` callback argument. Revocation uses that revision to replace the token with a revoked marker even when the provider cannot confirm revocation. A missing provider endpoint still reports an error after local disconnection. The default Env Bridge supplies it. Connections has no standing administrator access to its bridge. For each call, Env gives it a context for one Connection token and one permission.
 
 ## Vite integration
 
@@ -240,11 +278,31 @@ See the [Connections documentation](https://vitehub.dev/docs/connections).
 
 Connection stores must implement `state.putForToken(state, revision)` as an atomic write that succeeds only while the encrypted token has that revision. A `null` revision requires the token to be absent. OAuth, refresh, and revocation use this check so older work cannot replace newer Connection metadata.
 
+After a 401, Connections refreshes for the next call. Only reads repeat automatically with the new token, including known MCP reads and setup messages. Raw `fetch` returns the provider’s response even on a server error. A redirect that would repeat a write returns to the caller. If a write has an unknown outcome, check the provider before trying again.
+
 An approved write that was sent to the provider can have an uncertain outcome after a lost response, a provider server error, or a local persistence failure. The runtime reports `CONNECTIONS_EXECUTION_UNKNOWN` and never replays that approval. Check the provider before requesting another approval. The management HTTP handler returns status 409 for this error.
 
-A `400 invalid_token` from Google's revocation endpoint counts as confirmed revocation. Any other `4xx` except `408` throws `CONNECTIONS_PROVIDER_FAILED`, keeps the stored credential and Connection state unchanged, and releases the mutation lease so you can revoke or connect again. A `408`, a `5xx`, or a timeout leaves the outcome uncertain, so the lease stays.
+A `400 invalid_token` from Google's revocation endpoint counts as confirmed revocation. Any other `4xx` except `408` throws `CONNECTIONS_PROVIDER_FAILED`, removes the local credential and marks the Connection revoked, and releases the mutation lease so you can revoke or connect again. A `408`, a `5xx`, or a timeout leaves the outcome uncertain, so the lease stays.
 
 After confirmed provider revocation, local recovery reads the current token revision. A persisted revoked marker restores `revoked` state. If the original token remains, recovery marks it `reauth_required` and retains its mutation fence. A newer replacement token is not changed.
+
+## AWS, Azure, and Google Cloud without a stored key
+
+`aws()` from `@vite-hub/connections/aws` and `googleCloud()` from `@vite-hub/connections/google-cloud` call provider APIs as an identity of the host. ViteHub stores no credential for them.
+
+```ts
+import { defineConnection } from "@vite-hub/connections"
+import { aws } from "@vite-hub/connections/aws"
+
+export default defineConnection({
+  provider: aws({ binding: "ORDERS_AWS", origins: ["https://dynamodb.eu-west-1.amazonaws.com"] }),
+  access: { server: { read: true, write: ["fetch"] } },
+})
+```
+
+On Cloudflare, `binding` names a `federated_credentials` binding that you add to the Wrangler config. On Vercel, pass `region` and `roleArn` to `aws()`, or `workloadIdentityProvider` and an optional `serviceAccount` to `googleCloud()`, and ViteHub exchanges the OIDC token of the Function. Inspection shows the Connection as connected. `connect`, `set-key`, and `revoke` fail with `CONNECTIONS_INVALID_REQUEST`, and the message names where to remove the access. Read [AWS and Google Cloud](https://vitehub.dev/docs/connections/aws-google-cloud).
+
+`azure({ origins, tenantId, clientId, scope })` from `@vite-hub/connections/azure` calls an Azure API as a Microsoft Entra app registration in the same way. On Cloudflare, add `binding`, the name of an `oidc_tokens` binding. Read [Azure](https://vitehub.dev/docs/connections/azure).
 
 ## Bluesky app passwords
 

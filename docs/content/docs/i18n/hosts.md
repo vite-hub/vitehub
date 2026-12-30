@@ -24,8 +24,4 @@ Unsupported hosts without Nitro 3 fail the build with [`I18N_UNSUPPORTED_HOST`](
 - **Live translations (`i18n.workspace`):** Requires a Workspace store with retained history (Blob + Database or GitHub store, not the local store) so `draft` and `published` refs exist across server instances. Each server instance polls `published` at most once every 5 seconds.
 - **Browser catalog route:** Browsers always fetch `/_vitehub/i18n/<locale>.json` from the origin root, ignoring any app base URL.
 
-## Related pages
-
-- [i18n configuration](/docs/i18n/configure)
-- [i18n limits and errors](/docs/i18n/limits-and-errors)
-- [Workspace hosts](/docs/workspace/hosts)
+See [i18n configuration](/docs/i18n/configure), [i18n limits and errors](/docs/i18n/limits-and-errors), and [Workspace hosts](/docs/workspace/hosts).

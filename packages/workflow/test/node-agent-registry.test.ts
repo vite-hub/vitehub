@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -13,22 +13,19 @@ import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegis
 import { hubWorkflow } from "../src/vite.ts"
 
 import type { WorkflowDefinitionRegistry } from "../src/types.ts"
+import { tempRoot } from "./support/temp-root.ts"
 import { unwrap } from "./unwrap.ts"
-
-let root: string | undefined
 
 afterEach(async () => {
   Reflect.deleteProperty(globalThis, "__vitehubAgentTurns")
   await resetOpenWorkflowRuntime()
   resetWorkflowRuntime()
-  if (root) await rm(root, { force: true, recursive: true })
-  root = undefined
 })
 
 type ConfigHook = (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
 
 async function createAgentApp() {
-  root = await mkdtemp(join(tmpdir(), "vitehub-workflow-node-agent-"))
+  const root = await tempRoot("vitehub-workflow-node-agent-", tmpdir())
   await writeFile(join(root, "package.json"), "{\"type\":\"module\"}\n")
   await mkdir(join(root, "server/agents"), { recursive: true })
   await mkdir(join(root, "server/utils"), { recursive: true })

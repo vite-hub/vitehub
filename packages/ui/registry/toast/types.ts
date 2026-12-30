@@ -1,4 +1,4 @@
-import type { Toaster } from "@ui-sdk/vue/toast";
+import type { Toaster } from "@ui-sdk/core/toast";
 
 export interface ToasterProps {
   toaster?: Toaster<unknown>;

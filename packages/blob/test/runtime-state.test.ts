@@ -1,9 +1,10 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { createDriver as createFsDriver } from "../src/drivers/fs.ts"
 import { blob } from "../src/runtime/storage.ts"
 import { getNamedBlobRuntimeStorage, resolveNamedBlobRuntimeStorage, setBlobRuntimeConfig, setNamedBlobRuntimeStorage } from "../src/runtime/state.ts"
@@ -35,26 +36,21 @@ describe("served Blob URLs", () => {
 
 describe("blob.url() of a served store", () => {
   it("returns the served URL for a store without a public URL, and null when the store is not served", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-blob-url-"))
-    try {
-      const store = { driver: "fs" as const, base: root }
-      setBlobRuntimeConfig({ serve: { access: "public", route: "/assets", store: "default" }, store })
-      expect(await blob.url("covers/a b.png")).toEqual([undefined, "/assets/covers/a%20b.png"])
+    const root = await tempRoot("vitehub-blob-url-", tmpdir())
+    const store = { driver: "fs" as const, base: root }
+    setBlobRuntimeConfig({ serve: { access: "public", route: "/assets", store: "default" }, store })
+    expect(await blob.url("covers/a b.png")).toEqual([undefined, "/assets/covers/a%20b.png"])
 
-      const media = { driver: "fs" as const, base: join(root, "media") }
-      setBlobRuntimeConfig({ serve: { access: "public", route: "/assets", store: "media" }, store, stores: { default: store, media } })
-      expect(await blob.url("a.png")).toEqual([undefined, null])
-      expect(await blob.store("media").url("a.png")).toEqual([undefined, "/assets/a.png"])
+    const media = { driver: "fs" as const, base: join(root, "media") }
+    setBlobRuntimeConfig({ serve: { access: "public", route: "/assets", store: "media" }, store, stores: { default: store, media } })
+    expect(await blob.url("a.png")).toEqual([undefined, null])
+    expect(await blob.store("media").url("a.png")).toEqual([undefined, "/assets/a.png"])
 
-      setBlobRuntimeConfig({ serve: { access: "public", publicBaseUrl: "https://app.example.com", route: "/assets", store: "default" }, store })
-      expect(await blob.url("a.png")).toEqual([undefined, "https://app.example.com/assets/a.png"])
+    setBlobRuntimeConfig({ serve: { access: "public", publicBaseUrl: "https://app.example.com", route: "/assets", store: "default" }, store })
+    expect(await blob.url("a.png")).toEqual([undefined, "https://app.example.com/assets/a.png"])
 
-      setBlobRuntimeConfig({ store })
-      expect(await blob.url("a.png")).toEqual([undefined, null])
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    setBlobRuntimeConfig({ store })
+    expect(await blob.url("a.png")).toEqual([undefined, null])
   })
 })
 
@@ -68,26 +64,21 @@ describe("Blob runtime config", () => {
   })
 
   it("writes to the replacement store from the same Node-loaded copy after a config reload", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-blob-reload-"))
+    const root = await tempRoot("vitehub-blob-reload-", tmpdir())
     const before = join(root, "before")
     const after = join(root, "after")
     const config = { store: { driver: "fs" as const, base: before } }
-    try {
-      setBlobRuntimeConfig(config)
-      vi.resetModules()
-      const { blob: nodeBlob } = await import("../src/runtime/storage.ts")
-      expect((await nodeBlob.put("first.txt", "before"))[0]).toBeUndefined()
-      await expect(readFile(join(before, "first.txt"), "utf8")).resolves.toBe("before")
+    setBlobRuntimeConfig(config)
+    vi.resetModules()
+    const { blob: nodeBlob } = await import("../src/runtime/storage.ts")
+    expect((await nodeBlob.put("first.txt", "before"))[0]).toBeUndefined()
+    await expect(readFile(join(before, "first.txt"), "utf8")).resolves.toBe("before")
 
-      config.store.base = after
-      setBlobRuntimeConfig(config)
-      expect((await nodeBlob.put("second.txt", "after"))[0]).toBeUndefined()
-      await expect(readFile(join(after, "second.txt"), "utf8")).resolves.toBe("after")
-      await expect(readFile(join(before, "second.txt"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    config.store.base = after
+    setBlobRuntimeConfig(config)
+    expect((await nodeBlob.put("second.txt", "after"))[0]).toBeUndefined()
+    await expect(readFile(join(after, "second.txt"), "utf8")).resolves.toBe("after")
+    await expect(readFile(join(before, "second.txt"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
   })
 })
 

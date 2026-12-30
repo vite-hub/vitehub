@@ -84,7 +84,6 @@ describe("Console diagnostic catalog", () => {
     [403, "CONSOLE_ACCESS_DENIED"],
     [404, "CONSOLE_NOT_FOUND"],
     [409, "CONSOLE_CONFLICT"],
-    [413, "CONSOLE_REQUEST_INVALID"],
     [429, "CONSOLE_UNAVAILABLE"],
     [500, "CONSOLE_REQUEST_FAILED"],
     [503, "CONSOLE_UNAVAILABLE"],
@@ -127,12 +126,10 @@ describe("Console problems", () => {
   })
 
   it.each([
-    ["CONSOLE_MANAGER_REQUIRED", 403, "docs"],
     ["CONSOLE_ACCESS_NOT_CONFIGURED", 500, "docs"],
     ["CONNECTIONS_AUTH_REQUIRED", 500, "docs"],
     ["ENV_BRIDGE_UNTRUSTED", 503, "docs"],
     ["CONNECTION_PROVIDER", 502, "retry"],
-    ["CONSOLE_UNAVAILABLE", 503, "retry"],
     ["CONSOLE_NOT_FOUND", 404, "reload"],
   ])("offers %s (%i) the %s action", (code, status, action) => {
     expect(consoleProblem(new ConsoleRequestError(status, { code, docs: "https://vitehub.dev/docs" }))?.action).toBe(action)

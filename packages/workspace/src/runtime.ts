@@ -32,6 +32,7 @@ export { registerWorkspacePlugin } from "./core/plugins.ts"
 export {
   getWorkspaceSourceRequestDescriptor,
   isWorkspaceSourceRequestOnly,
+  listWorkspaceSourceKeys,
   normalizeWorkspaceSourceMetadata,
   normalizeWorkspaceSourcesMetadata,
   workspaceSourceGrantPaths,

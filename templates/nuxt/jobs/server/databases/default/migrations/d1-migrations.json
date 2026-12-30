@@ -1,3 +1,4 @@
 {
-  "20261129032921_init": "0000_init.sql"
+  "20261129032921_init": "0000_init.sql",
+  "20261228213000_oauth_columns": "0001_oauth_columns.sql"
 }

@@ -16,14 +16,14 @@ it("opens the CMS archive with init --from and keeps the seed and covers byte fo
     await writeFile(resolve(rootDir, "cms.zip"), await templateArchive(docsRoot, "cms"));
     const project = await readFromProject("cms.zip", { rootDir });
     expect(project.installSkippedReason).toContain("Local zip archives");
-    const app = resolve(rootDir, "journal");
-    await writeFromProject(project, app, "journal");
+    const app = resolve(rootDir, "site");
+    await writeFromProject(project, app, "site");
     for (const path of ["server/seed.json", "public/images/cms/sail.webp", "public/images/cms/terns.webp", "public/images/cms/coast.webp"]) {
       expect(await readFile(resolve(app, path))).toEqual(await readFile(resolve(source, path)));
     }
     const manifest = JSON.parse(await readFile(resolve(app, "package.json"), "utf8"));
-    expect(cmsCli).toBe(`npx create-vitehub@${templateVersion()} journal`);
-    expect(manifest).toMatchObject({ name: "journal", dependencies: { "vite-hub": templateVersion(), "@vite-hub/cms": templateVersion() } });
+    expect(cmsCli).toBe(`npx create-vitehub@${templateVersion()} site`);
+    expect(manifest).toMatchObject({ name: "site", dependencies: { "vite-hub": templateVersion(), "@vite-hub/cms": templateVersion() } });
     expect(await readFile(resolve(app, "pnpm-workspace.yaml"), "utf8")).toContain("esbuild: false");
   } finally {
     await rm(rootDir, { recursive: true, force: true });

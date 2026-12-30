@@ -10,6 +10,7 @@ import {
   normalizeHttpRequest,
   readBoundedHttpBody,
 } from "../src/http-request.ts"
+import { readRequestBody, startHttpServer, stubFetch, textStream } from "./support/http.ts"
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -62,12 +63,8 @@ describe("HTTP request", () => {
   })
 
   it("sends through a custom fetch and never calls the global fetch", async () => {
-    const global = vi.fn(async () => new Response("unexpected"))
-    vi.stubGlobal("fetch", global)
-    const send = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ ok: true }), {
-      headers: { "content-type": "application/json" },
-      status: 200,
-    }))
+    const global = stubFetch(async () => new Response("unexpected"))
+    const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ ok: true }))
 
     const result = await executeHttpRequest({ query: { page: "2" }, url: "https://api.example.com/items" }, { fetch: send })
 
@@ -87,11 +84,7 @@ describe("HTTP request", () => {
   })
 
   it("applies cookies to fetch while redacting them from summaries", async () => {
-    const fetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify({ ok: true }), {
-      headers: { "content-type": "application/json" },
-      status: 200,
-    }))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch(async (_url: string | URL | Request, _init?: RequestInit) => Response.json({ ok: true }))
 
     const result = await executeHttpRequest({
       cookies: {
@@ -109,7 +102,7 @@ describe("HTTP request", () => {
     expect(fetch).toHaveBeenCalledOnce()
     const [url, init] = fetch.mock.calls[0]!
     expect(url).toBe("https://portal.example.com/inventory?cached=1&region=eu")
-    expect(new Headers(init.headers).get("cookie")).toBe("locale=en; sid=secret; workspace=portal")
+    expect(new Headers(init?.headers).get("cookie")).toBe("locale=en; sid=secret; workspace=portal")
     expect(result.summary).toMatchObject({
       cookies: "redacted",
       hasQuery: true,
@@ -120,10 +113,9 @@ describe("HTTP request", () => {
 
   it("retries safe requests without retrying writes", async () => {
     const unavailable = new Error("unavailable")
-    const fetch = vi.fn()
+    const fetch = stubFetch()
       .mockRejectedValueOnce(unavailable)
       .mockResolvedValueOnce(new Response("ok"))
-    vi.stubGlobal("fetch", fetch)
 
     await expect(executeHttpRequest({ url: "https://example.com" }, { responseType: "text" }))
       .resolves.toMatchObject({ data: "ok", status: 200 })
@@ -137,11 +129,10 @@ describe("HTTP request", () => {
   })
 
   it("retries only transient response statuses", async () => {
-    const fetch = vi.fn()
+    const fetch = stubFetch()
       .mockResolvedValueOnce(new Response("missing", { status: 404 }))
       .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
       .mockResolvedValueOnce(new Response("ok"))
-    vi.stubGlobal("fetch", fetch)
 
     await expect(executeHttpRequest({ url: "https://example.com/missing" }, { responseType: "text" }))
       .rejects.toMatchObject({ message: "[vitehub] HTTP request failed with status 404." })
@@ -154,8 +145,7 @@ describe("HTTP request", () => {
 
   it("reports response status without waiting for body cancellation", async () => {
     const cancel = vi.fn(() => new Promise<void>(() => {}))
-    const fetch = vi.fn(async () => new Response(new ReadableStream({ cancel }), { status: 404 }))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch(async () => new Response(new ReadableStream({ cancel }), { status: 404 }))
 
     await expect(executeHttpRequest({ timeout: 10, url: "https://example.com/missing" }, { responseType: "text" }))
       .rejects.toMatchObject({ message: "[vitehub] HTTP request failed with status 404." })
@@ -165,13 +155,7 @@ describe("HTTP request", () => {
 
   it("rejects a streamed response above the configured byte limit without retrying", async () => {
     const cancel = vi.fn()
-    const fetch = vi.fn(async () => new Response(new ReadableStream({
-      cancel,
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode("1234"))
-      },
-    })))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch(async () => new Response(textStream(["1234"], { cancel, close: false })))
 
     await expect(executeHttpRequest({ maxResponseBytes: 3, url: "https://example.com/large" }, { responseType: "text" }))
       .rejects.toThrow("response exceeds")
@@ -181,10 +165,9 @@ describe("HTTP request", () => {
 
   it("rejects an oversized Content-Length before reading and cancels the body", async () => {
     const cancel = vi.fn()
-    const fetch = vi.fn(async () => new Response(new ReadableStream({ cancel }), {
+    const fetch = stubFetch(async () => new Response(new ReadableStream({ cancel }), {
       headers: { "content-length": "4" },
     }))
-    vi.stubGlobal("fetch", fetch)
 
     await expect(executeHttpRequest({ maxResponseBytes: 3, url: "https://example.com/declared-large" }))
       .rejects.toThrow("configured 3-byte limit")
@@ -197,13 +180,7 @@ describe("HTTP request", () => {
     ["streamed", undefined],
   ])("reports a %s size failure without waiting for stream cancellation", async (_, headers) => {
     const cancel = vi.fn(() => new Promise<void>(() => {}))
-    const fetch = vi.fn(async () => new Response(new ReadableStream({
-      cancel,
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode("1234"))
-      },
-    }), { headers }))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch(async () => new Response(textStream(["1234"], { cancel, close: false }), { headers }))
 
     await expect(executeHttpRequest({ maxResponseBytes: 3, timeout: 10, url: "https://example.com/large" }))
       .rejects.toThrow("configured 3-byte limit")
@@ -212,10 +189,7 @@ describe("HTTP request", () => {
   })
 
   it("allows an oversized Content-Length on an empty HEAD response", async () => {
-    const fetch = vi.fn(async () => new Response(null, {
-      headers: { "content-length": "4" },
-    }))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch(async () => new Response(null, { headers: { "content-length": "4" } }))
 
     await expect(executeHttpRequest({ maxResponseBytes: 3, method: "HEAD", url: "https://example.com/head" }))
       .resolves.toMatchObject({ data: undefined })
@@ -223,13 +197,12 @@ describe("HTTP request", () => {
   })
 
   it("counts decoded bytes instead of rejecting an encoded Content-Length", async () => {
-    const fetch = vi.fn(async () => new Response("123", {
+    const fetch = stubFetch(async () => new Response("123", {
       headers: {
         "content-encoding": "gzip",
         "content-length": "4",
       },
     }))
-    vi.stubGlobal("fetch", fetch)
 
     await expect(executeHttpRequest({ maxResponseBytes: 3, url: "https://example.com/compressed" }, { responseType: "text" }))
       .resolves.toMatchObject({ data: "123" })
@@ -240,13 +213,7 @@ describe("HTTP request", () => {
     for (const contentLength of [undefined, "2"]) {
       const cancel = vi.fn()
       const headers = contentLength ? { "content-length": contentLength } : undefined
-      const fetch = vi.fn(async () => new Response(new ReadableStream({
-        cancel,
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode("1234"))
-        },
-      }), { headers }))
-      vi.stubGlobal("fetch", fetch)
+      stubFetch(async () => new Response(textStream(["1234"], { cancel, close: false }), { headers }))
 
       await expect(executeHttpRequest({ maxResponseBytes: 3, url: "https://example.com/stream" }, { responseType: "text" }))
         .rejects.toThrow("configured 3-byte limit")
@@ -255,10 +222,9 @@ describe("HTTP request", () => {
   })
 
   it("decodes bounded text and JSON through the Node WHATWG Response path", async () => {
-    const fetch = vi.fn()
+    stubFetch()
       .mockResolvedValueOnce(new Response("hello"))
       .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true })))
-    vi.stubGlobal("fetch", fetch)
 
     await expect(executeHttpRequest({ maxResponseBytes: 5, url: "https://example.com/text" }, { responseType: "text" }))
       .resolves.toMatchObject({ data: "hello" })
@@ -267,10 +233,9 @@ describe("HTTP request", () => {
   })
 
   it("decodes bounded arrayBuffer and blob responses without bypassing the reader", async () => {
-    const fetch = vi.fn()
+    stubFetch()
       .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3])))
       .mockResolvedValueOnce(new Response("blob", { headers: { "content-type": "text/custom" } }))
-    vi.stubGlobal("fetch", fetch)
 
     const arrayBuffer = await executeHttpRequest({ maxResponseBytes: 3, url: "https://example.com/buffer" }, { responseType: "arrayBuffer" })
     expect(arrayBuffer.data).toBeInstanceOf(ArrayBuffer)
@@ -284,8 +249,7 @@ describe("HTTP request", () => {
   })
 
   it("does not retry deterministic response schema failures", async () => {
-    const fetch = vi.fn(async () => new Response(JSON.stringify({ ok: false })))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch(async () => new Response(JSON.stringify({ ok: false })))
 
     await expect(executeHttpRequest({ url: "https://example.com/schema" }, {
       schema: {
@@ -298,8 +262,7 @@ describe("HTTP request", () => {
   })
 
   it("stops the request timeout before asynchronous response schema validation", async () => {
-    const fetch = vi.fn(async () => new Response(JSON.stringify({ ok: true })))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch(async () => new Response(JSON.stringify({ ok: true })))
 
     await expect(executeHttpRequest({ timeout: 1, url: "https://example.com/schema" }, {
       schema: {
@@ -333,10 +296,9 @@ describe("HTTP request", () => {
   it("interrupts an active request with the caller's exact abort reason", async () => {
     const reason = new Error("caller stopped")
     const controller = new AbortController()
-    const fetch = vi.fn((_url: string | URL | Request, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    const fetch = stubFetch((_url: string | URL | Request, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
       init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
     }))
-    vi.stubGlobal("fetch", fetch)
 
     const request = executeHttpRequest(
       { url: "https://example.com" },
@@ -354,7 +316,7 @@ describe("HTTP request", () => {
     let bodyStarted!: () => void
     const started = new Promise<void>(resolve => bodyStarted = resolve)
     let fetchSignal: AbortSignal | undefined
-    const fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    stubFetch(async (_url: string | URL | Request, init?: RequestInit) => {
       fetchSignal = init?.signal ?? undefined
       return new Response(new ReadableStream({
         start(stream) {
@@ -363,7 +325,6 @@ describe("HTTP request", () => {
         },
       }))
     })
-    vi.stubGlobal("fetch", fetch)
 
     const request = executeHttpRequest(
       { url: "https://example.com/stream" },
@@ -377,10 +338,9 @@ describe("HTTP request", () => {
   })
 
   it("interrupts timed out fetches without retaining a timer", async () => {
-    const fetch = vi.fn((_url: string | URL | Request, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    const fetch = stubFetch((_url: string | URL | Request, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
       init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
     }))
-    vi.stubGlobal("fetch", fetch)
 
     const error = await executeHttpRequest({ timeout: 1, url: "https://example.com" }).catch(error => error)
 
@@ -391,8 +351,7 @@ describe("HTTP request", () => {
 
   it("cancels response readers when response-body decoding times out", async () => {
     const cancel = vi.fn()
-    const fetch = vi.fn(async () => new Response(new ReadableStream({ cancel })))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch(async () => new Response(new ReadableStream({ cancel })))
 
     const error = await executeHttpRequest({ timeout: 1, url: "https://example.com/slow-body" }, { responseType: "text" })
       .catch(error => error)
@@ -409,8 +368,7 @@ describe("HTTP request", () => {
     Number.POSITIVE_INFINITY,
     2_147_483_648,
   ])("rejects invalid timeout %s before dispatch", async (timeout) => {
-    const fetch = vi.fn()
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch()
 
     await expect(executeHttpRequest({ timeout, url: "https://example.com" })).rejects.toThrow("positive finite number")
     expect(fetch).not.toHaveBeenCalled()
@@ -424,68 +382,38 @@ describe("HTTP request", () => {
     Number.POSITIVE_INFINITY,
     maximumHttpMaxResponseBytes + 1,
   ])("rejects invalid maxResponseBytes %s before dispatch", async (maxResponseBytes) => {
-    const fetch = vi.fn()
-    vi.stubGlobal("fetch", fetch)
+    const fetch = stubFetch()
 
     await expect(executeHttpRequest({ maxResponseBytes, url: "https://example.com" })).rejects.toThrow("positive safe integer")
     expect(fetch).not.toHaveBeenCalled()
   })
 })
 
-
 it.each([
   ["source", executeHttpRequest],
   ["packaged", executePackagedHttpRequest],
 ] as const)("sends foreign ArrayBuffer bytes through native fetch from %s", async (_entry, execute) => {
-  const { createServer } = await import("node:http")
-  const server = createServer(async (request, response) => {
-    const chunks: Buffer[] = []
-    for await (const chunk of request) chunks.push(Buffer.from(chunk))
+  const { url } = await startHttpServer(async (request, response) => {
+    const body = await readRequestBody(request)
     response.setHeader("content-type", "application/json")
-    response.end(JSON.stringify({ bytes: Array.from(Buffer.concat(chunks)), contentType: request.headers["content-type"] ?? null }))
+    response.end(JSON.stringify({ bytes: Array.from(body), contentType: request.headers["content-type"] ?? null }))
   })
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
-  try {
-    const address = server.address()
-    if (!address || typeof address === "string") throw new Error("Missing server address")
-    const body: unknown = runInNewContext("new Uint8Array([0, 128, 255, 42]).buffer")
-    expect(body).not.toBeInstanceOf(ArrayBuffer)
-    const result = await execute({ body, method: "POST", url: `http://127.0.0.1:${address.port}/upload` })
-    expect(result.data).toEqual({ bytes: [0, 128, 255, 42], contentType: null })
-  }
-  finally {
-    server.closeAllConnections()
-    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
-  }
+  const body: unknown = runInNewContext("new Uint8Array([0, 128, 255, 42]).buffer")
+  expect(body).not.toBeInstanceOf(ArrayBuffer)
+  const result = await execute({ body, method: "POST", url: `${url}/upload` })
+  expect(result.data).toEqual({ bytes: [0, 128, 255, 42], contentType: null })
 })
 
 it("sends a streamed POST body through native Node fetch", async () => {
-  const { createServer } = await import("node:http")
-  const server = createServer(async (request, response) => {
-    const chunks: Buffer[] = []
-    for await (const chunk of request) chunks.push(Buffer.from(chunk))
-    response.end(Buffer.concat(chunks))
+  const { url } = await startHttpServer(async (request, response) => {
+    response.end(await readRequestBody(request))
   })
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
-  try {
-    const address = server.address()
-    if (!address || typeof address === "string") throw new Error("Missing server address")
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode("streamed upload"))
-        controller.close()
-      },
-    })
-    const result = await executeHttpRequest({
-      body,
-      method: "POST",
-      url: `http://127.0.0.1:${address.port}/upload`,
-    }, { responseType: "text" })
-    expect(result.data).toBe("streamed upload")
-  } finally {
-    server.closeAllConnections()
-    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
-  }
+  const result = await executeHttpRequest({
+    body: textStream(["streamed upload"]),
+    method: "POST",
+    url: `${url}/upload`,
+  }, { responseType: "text" })
+  expect(result.data).toBe("streamed upload")
 })
 
 it("rejects an oversized clone before its original stream is read", async () => {

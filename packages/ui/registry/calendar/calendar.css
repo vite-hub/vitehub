@@ -2,7 +2,7 @@
   [data-slot="calendar"] {
     background: var(--vh-bg);
     border-color: var(--vh-border);
-    border-radius: calc(var(--vh-radius) * 1.125);
+    border-radius: calc(var(--vh-radius) * 1.5);
     color: var(--vh-text);
     font-size: 0.8125rem;
     padding: 0.5rem;
@@ -12,7 +12,7 @@
     align-items: center;
     background: transparent;
     border: 0;
-    border-radius: var(--vh-radius);
+    border-radius: calc(var(--vh-radius) * 0.75);
     color: var(--vh-muted);
     display: inline-flex;
     height: 1.75rem;

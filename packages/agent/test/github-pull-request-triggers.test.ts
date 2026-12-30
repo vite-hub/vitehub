@@ -1,8 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { sendChannelTrigger } from "@vite-hub/channels"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { githubPullRequestTrigger } from "../src/channels.ts"
 import { github } from "@vite-hub/channels/adapters"
@@ -11,9 +8,7 @@ import type { GitHubAppOptions, GitHubPullRequestTriggerEvent } from "../src/cha
 import { defineAgent } from "../src/index.ts"
 import { readAgentChannelDeliveries } from "../src/internal/channel-delivery.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
-import { createLibsqlAgentState } from "../src/state/sqlite.ts"
-
-const cleanups: Array<() => Promise<void>> = []
+import { tempLibsqlState } from "./support/libsql-state-g.ts"
 
 async function journal(state: Awaited<ReturnType<typeof stateFile>>, deliveryId: string) {
   const deliveries = await readAgentChannelDeliveries(state)
@@ -21,20 +16,10 @@ async function journal(state: Awaited<ReturnType<typeof stateFile>>, deliveryId:
   return delivery?.events.map(({ at: _at, deliveryId: _deliveryId, id: _id, ...event }) => event) ?? []
 }
 
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
-})
-
 type Invoke = (event: GitHubPullRequestTriggerEvent) => Response | { input: { prompt?: string } }
 
 async function stateFile() {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-github-pr-triggers-"))
-  const state = createLibsqlAgentState({ url: `file:${join(directory, "state.sqlite")}` })
-  cleanups.push(async () => {
-    await state.disconnect()
-    await rm(directory, { force: true, recursive: true })
-  })
-  return state
+  return await tempLibsqlState("vitehub-github-pr-triggers-")
 }
 
 function reviewerAgent(invoke: Invoke, options: { app?: Pick<GitHubAppOptions, "identity" | "token">, debounceMs?: number, state?: "open" | "closed" } = {}) {
@@ -76,7 +61,7 @@ function serve(agent: unknown, state: Awaited<ReturnType<typeof stateFile>>) {
   const handler = createChannelWebhookRouteHandler(agent as never)
   const routeOptions = { agentName: "reviewer", webhookState: state }
   const stop = handler.resume(routeOptions)
-  cleanups.push(stop)
+  onTestFinished(() => stop())
   const send = (deliveryId: string, event: string, body: unknown) => handler(new Request("https://example.com/api/github/webhook", {
     body: JSON.stringify(body),
     headers: { "content-type": "application/json", "x-github-delivery": deliveryId, "x-github-event": event },
@@ -267,7 +252,7 @@ describe("GitHub pull request triggers", { timeout: 30_000 }, () => {
     const { completed, send } = serve(agent, state)
     let release!: () => void
     const blocked = new Promise<void>((resolve) => { release = resolve })
-    cleanups.push(async () => release())
+    onTestFinished(() => release())
     run.mockImplementationOnce(async () => {
       await blocked
       return "ok"

@@ -11,6 +11,7 @@ function providerOutputTask(provider: "cloudflare" | "vercel") {
 
 export default defineConfig({
   lint: {
+    ignorePatterns: ["test/fixtures/agent-plugins/**"],
     jsPlugins: ["./scripts/lint/comments.mjs", "./scripts/lint/ratchets.mjs"],
     rules: {
       "vitehub/catch-reason": "error",
@@ -34,7 +35,7 @@ export default defineConfig({
       },
       "console:dev": {
         cache: false,
-        command: "vp dev --config playground/console/vite.config.ts",
+        command: "vp run --cache -t vite-hub#build && vp dev --config playground/console/vite.config.ts",
       },
       "console:weight": {
         cache: false,
@@ -61,11 +62,11 @@ export default defineConfig({
       "doctor:typescript": {
         cache: false,
         command:
-          'node node_modules/vite-doctor/dist/cli.mjs . --since "${VITE_DOCTOR_SINCE:-origin/main}" --no-cache --max-warnings 0',
+          'vp run --cache -t vite-hub#build && node node_modules/vite-doctor/dist/cli.mjs . --config doctor.strict.config.mjs --strict --since "${VITE_DOCTOR_SINCE:-origin/main}" --no-cache --max-warnings 0',
       },
       "doctor:strict": {
         cache: false,
-        command: "node scripts/doctor-strict.mjs",
+        command: "vp run --cache -t vite-hub#build && node scripts/doctor-strict.mjs",
       },
       formal: {
         cache: false,
@@ -166,6 +167,10 @@ export default defineConfig({
         command: "vp test --config vitest.config.ts",
         dependsOn: ["build"],
       },
+      "test:formal": {
+        cache: false,
+        command: "node scripts/formal/models.mjs",
+      },
       "test:consumer": {
         cache: false,
         command: "vp test --config test/consumer/vitest.config.ts",
@@ -184,7 +189,7 @@ export default defineConfig({
       verify: {
         cache: false,
         command:
-          "vp run verify:source && vp run test:contracts && vp run test:consumer",
+          "vp run verify:source && vp run test:contracts && vp run test:formal && vp run test:consumer",
       },
       "verify:source": {
         cache: false,

@@ -27,25 +27,13 @@ A **group** is one decision, such as "which supplier". It has a label and option
 
 An **option** is one thing the person can pick. It has a `value` (your id), a `label` (what people call it), optional `aliases` (codes, short names, other languages), and an optional `description` (what the option is about).
 
-```ts fragment
-{ value: "nord", label: "Nord Parts", aliases: ["nord"] }
-```
-
 ## Selection
 
 The **selection** is the answer, with one entry per group. Its shape depends on `multiple`.
 
-With `multiple: true` (the default), a group can have many options. The text can include some and exclude others:
+With `multiple: true` (the default), a group can have many options (`{ include: ["nord"], exclude: ["vak"] }`).
 
-```ts fragment
-selection.supplier // { include: ["nord"], exclude: ["vak"] }
-```
-
-With `multiple: false`, a group has at most one option. You get the best value, its probability as `confidence`, and every option ranked:
-
-```ts fragment
-selection.chart // { value: "bar", confidence: 0.8, ranked: [{ value: "bar", probability: 0.8 }, { value: "line", probability: 0.1 }] }
-```
+With `multiple: false`, a group has at most one option: the best `value`, its probability as `confidence`, and every option in `ranked` (see [Write the route](/docs/choices/get-started#write-the-route) for the JSON shape).
 
 When `value` is `null`, `confidence` is `0`. That happens when no option passes the `option` threshold, or, in a group without `infer: true`, when the text names no option. Show the ranked list, or ask.
 
@@ -93,12 +81,7 @@ Raise `option` when a wrong chip costs more than a missing one. Set both with `t
 
 ## The model never invents a value
 
-The model does not write the answer. It answers fixed questions about your options. For a multi-select group, each option gets an "include, exclude, or none?" question. For a non-empty single-select group, one question asks which option to choose, or none. An `infer` group has no "none". ViteHub builds those questions from your groups. It maps the answers back to your option values.
-
-- Multi-select group: each option gets "include, exclude, or none?"
-- Non-empty single-select group: one question asks which option, or none.
-
-ViteHub maps the answers back to your option values.
+The model does not write the answer. It answers fixed questions about your options. For a multi-select group, each option gets an "include, exclude, or none?" question. For a non-empty single-select group, one question asks which option to choose, or none. An `infer` group has no "none". ViteHub builds those questions from your groups and maps the answers back to your option values.
 
 So the model cannot return a supplier you did not list. Unknown names add nothing. Text the options cannot express, such as "orders over 500", returns `DECISIONS_R0004` instead of a guess.
 
@@ -124,9 +107,3 @@ browser: useChoices()  →  your route  →  resolve()  →  gateway  →  model
 The browser sends a sentence to your route and gets a selection back. It imports only the choices type, with `import type`, so no server code reaches the bundle.
 
 `resolve()` also works in a queue worker, a test, a script, or other server code.
-
-## Next
-
-- [Get started](/docs/choices/get-started) builds a working filter box.
-- [Server API](/docs/choices/server-api) lists every option of `defineChoices()`.
-- [Recipes](/docs/choices/recipes) shows four common uses.

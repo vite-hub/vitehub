@@ -1,11 +1,11 @@
-import { createPublicKey, diffieHellman, generateKeyPairSync } from "node:crypto"
+import { createPublicKey, diffieHellman, generateKeyPairSync, type KeyObject } from "node:crypto"
 
 import { hsalsa, xsalsa20poly1305 } from "@noble/ciphers/salsa.js"
 import { blake2b } from "@noble/hashes/blake2.js"
 
 import { cliErrorDiagnostics } from "../../error-diagnostics.ts"
 import { setupFailure, setupExitCodes } from "../envelope.ts"
-import { redact } from "./host.ts"
+import { redact, runBoundedHostWork } from "./host.ts"
 
 import type { DeployRun, HostEnv } from "./host.ts"
 
@@ -109,11 +109,11 @@ function x25519PublicKey(raw: Uint8Array) {
  * libsodium `crypto_box_seal`, the encryption that GitHub wants for secrets: an ephemeral X25519 key pair,
  * nonce = BLAKE2b-192(ephemeral public key || recipient public key), XSalsa20-Poly1305. Output: ephemeral public key, tag, ciphertext.
  */
-export function sealSecret(value: string, recipientPublicKey: Uint8Array): Uint8Array {
+export function sealSecret(value: string, recipientPublicKey: Uint8Array, recipientKeyObject?: KeyObject): Uint8Array {
   const ephemeral = generateKeyPairSync("x25519")
   const ephemeralPublicKey = Buffer.from(ephemeral.publicKey.export({ format: "jwk" }).x ?? "", "base64url")
   const nonce = blake2b(concat(ephemeralPublicKey, recipientPublicKey), { dkLen: 24 })
-  const shared = diffieHellman({ privateKey: ephemeral.privateKey, publicKey: x25519PublicKey(recipientPublicKey) })
+  const shared = diffieHellman({ privateKey: ephemeral.privateKey, publicKey: recipientKeyObject ?? x25519PublicKey(recipientPublicKey) })
   return concat(ephemeralPublicKey, xsalsa20poly1305(boxKey(shared), nonce).encrypt(new TextEncoder().encode(value)))
 }
 
@@ -150,7 +150,20 @@ export function githubEnv(context: GitHubEnvContext): HostEnv {
     throw setupFailure(cliErrorDiagnostics.SETUP_GITHUB_REQUEST_FAILED({ operation, reason: `${response.status} ${redact(message, [...context.secrets, context.token])}.${hint}` }), setupExitCodes.error)
   }
 
-  let publicKey: Promise<{ key_id: string, key: Uint8Array }> | undefined
+  let publicKey: Promise<{ key_id: string, key: Uint8Array, keyObject: KeyObject }> | undefined
+  function getPublicKey() {
+    publicKey ??= request("GET", "/public-key").then((response) => {
+      // SAFETY: GitHub's GET /secrets/public-key 200 response returns `{ key_id, key }` JSON.
+      const body = response as { key_id: string, key: string }
+      const key = Buffer.from(body.key, "base64")
+      return { key, key_id: body.key_id, keyObject: x25519PublicKey(key) }
+    })
+    return publicKey
+  }
+  async function writeWithKey(secretName: string, value: string, { key, key_id, keyObject }: { key_id: string, key: Uint8Array, keyObject: KeyObject }) {
+    const encrypted = Buffer.from(sealSecret(value, key, keyObject)).toString("base64")
+    await request("PUT", `/${encodeURIComponent(secretName)}`, { encrypted_value: encrypted, key_id })
+  }
   return {
     async listSecretNames() {
       const names: string[] = []
@@ -162,10 +175,12 @@ export function githubEnv(context: GitHubEnvContext): HostEnv {
       }
     },
     async setSecret(secretName, value) {
-      publicKey ??= (request("GET", "/public-key") as Promise<{ key_id: string, key: string }>).then(body => ({ key: Buffer.from(body.key, "base64"), key_id: body.key_id }))
-      const { key, key_id } = await publicKey
-      const encrypted = Buffer.from(sealSecret(value, key)).toString("base64")
-      await request("PUT", `/${encodeURIComponent(secretName)}`, { encrypted_value: encrypted, key_id })
+      await writeWithKey(secretName, value, await getPublicKey())
+    },
+    async setSecrets(items) {
+      if (!items.length) return
+      const resolvedKey = await getPublicKey()
+      await runBoundedHostWork(items, 6, item => writeWithKey(item.name, item.value, resolvedKey))
     },
   }
 }

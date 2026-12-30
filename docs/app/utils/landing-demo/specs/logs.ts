@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "logs",
   "type": "code-result",
-  "label": "vite dev · local capture",
   "summary": "GET /api/status adds a message and an environment to its request event. The event shows in the Console Explorer and in vitehub logs list. Local events are kept for a short time only.",
   "files": [
     {
@@ -63,17 +62,6 @@ const spec: CodeResultSpec = {
       "hot": "cli"
     }
   ],
-  "hosts": [
-    [
-      "vite dev",
-      "local capture"
-    ],
-    [
-      "Existing backend",
-      "read in place"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

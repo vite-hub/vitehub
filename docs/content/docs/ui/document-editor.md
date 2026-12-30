@@ -13,6 +13,13 @@ icon: i-lucide-file-pen-line
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="document-editor"}
+::
+
+### Vue package
+
 Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the component. In Vue with Vite, import it from `vite-hub/ui`:
 
 ```ts
@@ -131,5 +138,4 @@ The root. Renders a `div` with `data-slot="document-editor"` and `data-mode`.
 
 ## Related
 
-- [Document Header](/docs/ui/document-header) and [Markdown Editor](/docs/ui/markdown-editor) are the two parts, for a page with another layout.
-- [Workbench](/docs/ui/workbench) puts a preview or a review beside the document.
+See [Document Header](/docs/ui/document-header), [Markdown Editor](/docs/ui/markdown-editor), and [Workbench](/docs/ui/workbench).

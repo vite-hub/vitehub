@@ -214,13 +214,14 @@ describe("channelDelivery()", () => {
         turns.push({ messages, prompt: input.prompt ?? prompt })
         if (turns.length === 1) return { text: "Morning brief", usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } }
         await tools?.send_message?.execute?.({ message: "Morning brief" })
-        return "sent"
+        return { text: "sent", usage: { inputTokens: 2, outputTokens: 1, totalTokens: 3 } }
       } },
       capabilities: [channelDelivery({ channel, options: { recipient: "user:1" }, required: true, reminder: { instruction: "Send the brief now." } })],
       invocations,
     })
 
-    await expect(runAgent(agent, { prompt: "Write the brief" })).resolves.toEqual([undefined, expect.objectContaining({ text: "sent" })])
+    const usage = { inputTokens: 12, outputTokens: 6, totalTokens: 18 }
+    await expect(runAgent(agent, { prompt: "Write the brief" })).resolves.toMatchObject([undefined, { text: "sent", usage, usageRecord: { usage } }])
     expect(turns).toHaveLength(2)
     expect(turns[1]!.messages.map(message => [message.role, getMessageText(message)])).toEqual([
       ["user", "Write the brief"],

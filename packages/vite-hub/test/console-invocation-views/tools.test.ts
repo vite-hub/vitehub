@@ -308,5 +308,33 @@ describe("Agent Invocation tool steps", () => {
       const toolInput = { toJSON() { throw new Error("serialization failed"); } };
       expect(show(invocation([tool("start", "inspect", "inspect", { "tool.input": toolInput })], { status: "running" })).text()).toContain("Unable to display payload: serialization failed");
     });
+
+    it("defers heavy command output and full payload serialization until details open", async () => {
+      let deepVisited = false;
+      const hugeInput: Record<string, unknown> = { first: "x".repeat(200) };
+      Object.defineProperty(hugeInput, "deep", {
+        enumerable: true,
+        get() {
+          deepVisited = true;
+          return "secret-deep-value";
+        },
+      });
+      const wrapper = show(invocation([
+        tool("finish", "cmd", "shell", {
+          "tool.input": { command: "echo hi" },
+          "tool.output": { aggregatedOutput: "\x1b[32mhello\x1b[0m", exitCode: 0 },
+        }),
+        tool("finish", "big", "inspect", { "tool.input": hugeInput }),
+      ]));
+      expect(deepVisited).toBe(false);
+      expect(wrapper.find('[data-activity-id="cmd"] .vh-invocation-command pre').exists()).toBe(false);
+
+      await openDetails(wrapper.get('[data-activity-id="cmd"] details.vh-invocation-event'));
+      expect(wrapper.get('[data-activity-id="cmd"] .vh-invocation-command pre').text()).toBe("hello");
+
+      await openDetails(wrapper.get('[data-activity-id="big"] details.vh-invocation-event__payload'));
+      expect(deepVisited).toBe(true);
+      expect(wrapper.get('[data-activity-id="big"] .vh-invocation-payload__content').text()).toContain("secret-deep-value");
+    });
   });
 });

@@ -168,6 +168,24 @@ describe("githubTickets()", () => {
     expect(issue.state).toBe("open")
   })
 
+  it("reads and ticks a task after inline code delimited by three backticks", async () => {
+    const { issue, tickets } = tracker()
+    const original = [
+      "~~~example `md`",
+      "- [ ] Example",
+      "~~~",
+      "",
+      "```npm run build```",
+      "",
+      "- [ ] Ship",
+    ].join("\r\n")
+    issue.body = original
+
+    expect((await tickets.get(ref))!.checklist).toEqual([{ id: "0", text: "Ship", done: false }])
+    await tickets.setChecklistItem(ref, "0", true)
+    expect(issue.body).toBe(original.replace("[ ] Ship", "[x] Ship"))
+  })
+
   it("skips task lines in code fences and HTML comments, as GitHub does", async () => {
     const { issue, tickets } = tracker()
     issue.body = [

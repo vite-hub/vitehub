@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { morphText } from "@vite-hub/ui/motion";
-import { type ComponentPublicInstance, createTextVNode, watch } from "vue";
+import { type ComponentPublicInstance, createTextVNode, type VNode, watch } from "vue";
 import { elementOf } from "./element.ts";
 import type { MorphTextProps, MorphTextSlots } from "./types.ts";
 
 defineOptions({ inheritAttrs: false });
 const { text } = defineProps<MorphTextProps>();
-defineSlots<MorphTextSlots>();
+defineSlots<MorphTextSlots<VNode>>();
 
 const seed = text;
 let element: HTMLElement | undefined;

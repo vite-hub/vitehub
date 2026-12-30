@@ -76,6 +76,7 @@ const knownRelativeStarExports: Record<string, readonly string[]> = {
     "./components/pull-request-view.ts",
     "./components/ticket-view.ts",
     "./components/activity-timeline.ts",
+    "./components/line-chart.ts",
     "./components/chat-session.ts",
     "./components/tool-list.ts",
     "./components/trace-run.ts",

@@ -177,6 +177,8 @@ export interface AgentProviderUsageLimits {
     kind: "session" | "weekly" | "monthly" | "other"
     label: string
     usedPercent: number
+    /** Set when the window counts only one model, as a lowercase name such as `sonnet`. Account-wide windows have none. */
+    model?: string
     resetsAt?: string
     windowDurationMins?: number
   }[]

@@ -12,6 +12,7 @@ export type ConnectionsErrorCode =
   | "CONNECTIONS_INVALID_INPUT"
   | "CONNECTIONS_NEEDS_RECONNECT"
   | "CONNECTIONS_NOT_CONNECTED"
+  | "CONNECTIONS_OIDC_EXCHANGE_FAILED"
   | "CONNECTIONS_ORIGIN_NOT_ALLOWED"
   | "CONNECTIONS_PROVIDER_FAILED"
   | "CONNECTIONS_UNAVAILABLE"
@@ -25,6 +26,7 @@ const returnedCodes = [
   "CONNECTIONS_INVALID_INPUT",
   "CONNECTIONS_NEEDS_RECONNECT",
   "CONNECTIONS_NOT_CONNECTED",
+  "CONNECTIONS_OIDC_EXCHANGE_FAILED",
   "CONNECTIONS_ORIGIN_NOT_ALLOWED",
   "CONNECTIONS_PROVIDER_FAILED",
   "CONNECTIONS_UNAVAILABLE",
@@ -32,9 +34,10 @@ const returnedCodes = [
 
 /**
  * Returns `true` for an error from the Connections catalog. Pass `codes` to accept only some codes.
+ * A `CONNECTIONS_APPROVAL_REQUIRED` error has the id of the waiting request in `data.approval`. An error from an earlier release has no `data`.
  * It reads `code`, so it also accepts an error from another copy of the package.
  */
-export function isConnectionError<TCode extends ConnectionsCatalogCode = ConnectionsCatalogCode>(error: unknown, codes?: readonly TCode[]): error is ResultError<TCode> {
+export function isConnectionError<TCode extends ConnectionsCatalogCode = ConnectionsCatalogCode>(error: unknown, codes?: readonly TCode[]): error is ResultError<TCode> & (TCode extends "CONNECTIONS_APPROVAL_REQUIRED" ? { data?: { approval: string } } : unknown) {
   return connectionsErrorDiagnostics.is(error) && (!codes || codes.some(code => code === error.code))
 }
 

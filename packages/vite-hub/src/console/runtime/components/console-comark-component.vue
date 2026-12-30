@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { NodeViewContent, NodeViewWrapper, nodeViewProps } from "@tiptap/vue-3";
+import { sourcePathAt } from "@vite-hub/ui/editor-preview";
 import { Button } from "@ui-sdk/vue/button";
 import { computed, shallowRef } from "vue";
 import { componentPropName, readComponentProp, writeComponentProp } from "../client/editor";
 import { useConsoleMediaPicker } from "../client/media";
+import type { ConsoleBlockTarget } from "../client/preview";
 import { consoleFieldLabel } from "../client/schema-form";
 
 import type { PropType } from "vue";
@@ -17,7 +19,7 @@ import ConsolePopover from "./console-popover.vue";
 const props = defineProps({
   ...nodeViewProps,
   actions: { type: Function as PropType<(getPos: () => number | undefined) => ConsoleMenuItem[][]>, required: true },
-  reveal: Function as PropType<(text: string[]) => void>,
+  reveal: Function as PropType<(target: ConsoleBlockTarget) => void>,
   editable: { type: Boolean, required: true },
   definition: { type: Object as PropType<ConsoleDocumentComponent>, required: true },
 });
@@ -47,7 +49,8 @@ function showInPreview(): void {
     if (node.isTextblock && node.textContent.trim()) lines.push(node.textContent.trim());
     return !node.isTextblock;
   });
-  props.reveal?.(lines);
+  const position = props.getPos();
+  props.reveal?.({ path: position === undefined ? undefined : sourcePathAt(props.editor.state.doc, position), text: lines });
 }
 
 async function choose(name: string): Promise<void> {

@@ -26,7 +26,7 @@ import {
 } from "./requirements.ts"
 import { markBuiltInSandboxRuntime } from "./runtime.ts"
 import { createSandboxSession, type RuntimeSession } from "./session.ts"
-import { shellQuote } from "./shell-quote.ts"
+import { shellQuote } from "@vite-hub/internal/shell-quote"
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts"
 
 export interface CrabboxOptions {
@@ -646,8 +646,9 @@ async function acquireRemoteState(
   for (const lock of locks) {
     script.push(
       `while ! ln -- ${shellQuote(owner)} ${shellQuote(lock)} 2>/dev/null; do`,
-      `  lock_pid=$(sed -n '1p' ${shellQuote(lock)} 2>/dev/null || true)`,
-      `  lock_token=$(sed -n '2p' ${shellQuote(lock)} 2>/dev/null || true)`,
+      `  lock_owner=$(sed -n '1,2p' ${shellQuote(lock)} 2>/dev/null || true)`,
+      `  lock_pid=$(printf '%s\\n' "$lock_owner" | sed -n '1p')`,
+      `  lock_token=$(printf '%s\\n' "$lock_owner" | sed -n '2p')`,
       `  stale_lock=${shellQuote(`${lock}.stale-`)}"$lock_token"`,
       '  case "$lock_pid" in',
       "    ''|*[!0-9]*)",
@@ -827,11 +828,16 @@ function createCrabboxSession(state: CrabboxSessionState, sessionId: string | un
       })
       return result.exitCode === 0
     },
-    async listFiles({ abortSignal, path, recursive = false }: { abortSignal?: AbortSignal, path: string, recursive?: boolean }) {
+    supportsListExclude: true,
+    async listFiles({ abortSignal, exclude, path, recursive = false }: { abortSignal?: AbortSignal, exclude?: readonly string[], path: string, recursive?: boolean }) {
       const target = resolveSessionPath(state.root, path)
+      const resolvedExclude = exclude?.flatMap((item) => {
+        const candidate = resolveOptionalSessionPath(state.root, item)
+        return candidate === undefined ? [] : [candidate]
+      })
       return await listCommandFiles(
         options => this.run(options),
-        { abortSignal: stateAbortSignal(state, abortSignal), path: target, recursive },
+        { abortSignal: stateAbortSignal(state, abortSignal), exclude: resolvedExclude, path: target, recursive },
         result => crabboxError(`list ${path}`, result),
       )
     },
@@ -1209,14 +1215,21 @@ function shellCommand(command: string, workingDirectory: string | undefined, env
   return environmentFile ? `${shellQuote(environmentFile)} sh -c ${shellQuote(script)}` : script;
 }
 
-function resolveSessionPath(root: string, path = "") {
+function resolveOptionalSessionPath(root: string, path = "") {
   const normalizedRoot = posix.normalize(root)
   const candidate = posix.isAbsolute(path)
     ? path === normalizedRoot || path.startsWith(`${normalizedRoot}/`)
       ? posix.normalize(path)
       : posix.join(normalizedRoot, path.replace(/^\/+/, ""))
     : posix.join(normalizedRoot, path)
-  if (candidate !== normalizedRoot && !candidate.startsWith(`${normalizedRoot}/`)) {
+  return candidate === normalizedRoot || candidate.startsWith(`${normalizedRoot}/`)
+    ? candidate
+    : undefined
+}
+
+function resolveSessionPath(root: string, path = "") {
+  const candidate = resolveOptionalSessionPath(root, path)
+  if (candidate === undefined) {
     throw sandboxErrorDiagnostics.SANDBOX_R0114({ message: `[vitehub] Crabbox path escapes the session root: ${path}` })
   }
   return candidate

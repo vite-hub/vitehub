@@ -50,22 +50,16 @@ Libraries and custom Vite setups import the same APIs from `@vite-hub/browser` a
 
 ## Browser actions
 
-Call a Browser action directly when you do not need a page session:
-
-```ts [server/render-og.ts]
-import { useBrowser } from 'vite-hub/browser'
-
-const [error, html] = await useBrowser().content('https://example.com')
-if (error) throw error
-```
-
-On Cloudflare Browser Run, read a page as Markdown to give it to a model or a search index:
+Call a Browser action directly when you do not need a page session (`content()` returns HTML; `markdown()` returns Markdown for models or search indexes):
 
 ```ts [server/read-page.ts]
 import { useBrowser } from 'vite-hub/browser'
 
-const [error, markdown] = await useBrowser().markdown('https://example.com')
-if (error) throw error
+const [htmlError, html] = await useBrowser().content('https://example.com')
+if (htmlError) throw htmlError
+
+const [mdError, markdown] = await useBrowser().markdown('https://example.com')
+if (mdError) throw mdError
 ```
 
 Take a screenshot or a PDF as bytes:
@@ -147,7 +141,7 @@ export default defineBrowser({
 - `evaluate()` and `addInitScript()` send the function source to the page. The function cannot use server variables: pass a JSON value as the second argument, as in `page.evaluate(selector => document.querySelectorAll(selector).length, 'img')`.
 - `setCookies()` takes `url`, or `domain` and an optional `path`. `expires` is Unix time in seconds. The page sends the cookies from the next request.
 
-A Browser Run session without `require` uses Kitesurf. Kitesurf takes unscaled screenshots and accepts quality from 1 to 100. For `scale` other than `1`, open the session with `require: ['scale']`. For quality `0`, use `require: ['fullChromium']`. A viewport larger than 2560 × 1440 pixels opens a Chromium session without `require`.
+See [Ask for what a session needs](/docs/browser/configure#ask-for-what-a-session-needs) for when Browser Run picks Kitesurf versus Chromium (unscaled screenshots and quality 1 to 100 on Kitesurf; `require: ['scale']`, `require: ['fullChromium']`, or a viewport above 2560 × 1440 pixels for Chromium).
 
 On Kitesurf, the requested viewport takes effect on the first navigation. Wait for `page.goto()` before you measure the viewport. Before navigation, `innerWidth` and `innerHeight` can still give the default size.
 
@@ -235,28 +229,15 @@ Make these changes by hand. Doctor and the codemod do not apply them.
 
 ## Run a Definition outside the app
 
-`createBrowser({ driver }).run(definition, input)` runs a Browser Definition on the driver that you choose, without the built app. Use it in a test or a script, for example with `node --test`. `browser.open()` and `browser.content()` in the Definition use this driver. The call returns `[error, result]`. When `run` throws, the error is `BROWSER_RUN_FAILED` and its `cause` is the thrown value. Only CDP drivers, `localBrowser()` and `cdpBrowser({ url })`, can run a Definition.
+`createBrowser({ driver }).run(definition, input)` runs a Browser Definition (such as `page-title.ts` above) on the driver that you choose, without the built app. Use it in a test or a script, for example with `node --test`. `browser.open()` and `browser.content()` in the Definition use this driver. The call returns `[error, result]`. When `run` throws, the error is `BROWSER_RUN_FAILED` and its `cause` is the thrown value. Only CDP drivers, `localBrowser()` and `cdpBrowser({ url })`, can run a Definition.
 
-```ts [server/browser/capture.ts]
-import { defineBrowser } from 'vite-hub/browser'
-
-export default defineBrowser({
-  run: async (input: { url: string }, { browser }) => {
-    const [error, session] = await browser.open()
-    if (error) throw error
-    await session.page.goto(input.url)
-    return { title: await session.page.title() }
-  },
-})
-```
-
-```ts [test/capture.test.ts]
+```ts [test/page-title.test.ts]
 import { createBrowser } from 'vite-hub/browser'
 import { localBrowser } from 'vite-hub/browser/drivers/local'
-import capture from '../server/browser/capture'
+import pageTitle from '../server/browsers/page-title'
 
 const browser = createBrowser({ driver: localBrowser() })
-const [error, result] = await browser.run(capture, { url: 'https://example.com' })
+const [error, result] = await browser.run(pageTitle, { url: 'https://example.com' })
 if (error) throw error
 console.log(result)
 ```

@@ -87,6 +87,16 @@ describe("appMcp()", () => {
     }])
   })
 
+  it("connects with discovery and sends no initialize request", async () => {
+    const methods: string[] = []
+    app.handler = createMcpHandler({ hooks: { onRequest: ({ method }) => { methods.push(method) } }, name: "fixture", route: "/mcp", tools: { whoami } })
+    const [error, result] = await runAgent(agentWith({ id: "guest", kind: "anonymous" }, callingModel("mcp_app_whoami").model), { prompt: "Who am I?" })
+
+    expect(error).toBeUndefined()
+    expect(result?.text).toBe("done")
+    expect(methods).toEqual(["server/discover", "tools/list", "tools/call"])
+  })
+
   it.each([
     ["a banned user", authWith({ u1: { banned: true, banExpires: null, id: "u1", name: "Ada" } })],
     ["a deleted user", authWith({})],

@@ -55,8 +55,8 @@ const title = computed(() => {
           </template>
         </div>
         <Progress v-if="entry.state !== 'failed'" :value="barValue(entry)" :done="entry.state === 'done'" :label="`Upload ${entry.file.name}`" />
-        <p v-if="entry.state === 'failed'" class="ps-5.5 text-xs text-error">{{ entry.error }}</p>
-        <p v-else-if="entry.result?.duplicate" class="ps-5.5 text-xs text-muted">Already in the library as <span class="font-mono">{{ entry.result.file.pathname }}</span></p>
+        <p v-if="entry.state === 'failed'" class="ps-[calc(1rem+0.375rem)] text-xs text-error">{{ entry.error }}</p>
+        <p v-else-if="entry.result?.duplicate" class="ps-[calc(1rem+0.375rem)] text-xs text-muted">Already in the library as <span class="font-mono">{{ entry.result.file.pathname }}</span></p>
       </li>
     </MotionList>
   </section>

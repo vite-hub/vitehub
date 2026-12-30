@@ -9,19 +9,17 @@ import { useChatGPTCredential } from "../src/internal/agent-credential.ts"
 import { chatgptHostId } from "../src/internal/chatgpt-host.ts"
 import { createConnectionsRuntime } from "../src/runtime.ts"
 import { createConnectionsHandler } from "../src/http.ts"
-import { createChatGPTFake } from "./chatgpt-fake.ts"
-import { createStore } from "./helpers.ts"
+import { createStore, mailConnection, testProvider } from "./helpers.ts"
+import { postAction } from "./support/http.ts"
+import { MAIL_LABELS_URL, openChatGPTFake } from "./support/runtime.ts"
 
-const cleanup: Array<() => Promise<void>> = []
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllGlobals()
-  await Promise.all(cleanup.splice(0).map(close => close()))
 })
 
 async function setup() {
   const clock = { now: Date.now() }
-  const fake = await createChatGPTFake(() => clock.now)
-  cleanup.push(() => fake.close())
+  const fake = await openChatGPTFake(() => clock.now)
   const store = createStore()
   const hostId = `urn:uuid:${crypto.randomUUID()}`
   const options = {
@@ -30,13 +28,14 @@ async function setup() {
   }
   const runtime = createConnectionsRuntime(options)
   const authorize = () => runtime.authorize({ actor: "user:owner", name: "chatgpt", redirectUri: "http://127.0.0.1:1455/callback" })
-  const connect = async () => {
-    const attempt = await authorize()
+  const connect = async (target = runtime) => {
+    const attempt = await target.authorize({ actor: "user:owner", name: "chatgpt", redirectUri: "http://127.0.0.1:1455/callback" })
     const callback = await fake.callback(attempt.url)
-    return await runtime.complete({ actor: "user:owner", state: callback.searchParams.get("state")!, code: callback.searchParams.get("code")!, clientId: callback.searchParams.get("client_id") ?? undefined })
+    return await target.complete({ actor: "user:owner", state: callback.searchParams.get("state")!, code: callback.searchParams.get("code")!, clientId: callback.searchParams.get("client_id") ?? undefined })
   }
   const use = (target = runtime) => useChatGPTCredential(target)("chatgpt", { access: agentEnvAccess({ name: "assistant" }) }, async credential => ({ expiresAt: credential.expiresAt, clientInfo: credential.clientInfo }))
-  return { authorize, clock, connect, fake, hostId, options, runtime, store, use }
+  const destinationRuntime = () => createConnectionsRuntime({ ...options, store: createStore(), chatgptHostId: async () => "urn:uuid:destination" })
+  return { authorize, clock, connect, destinationRuntime, fake, hostId, options, runtime, store, use }
 }
 
 describe("ChatGPT plan Connections", () => {
@@ -58,6 +57,38 @@ describe("ChatGPT plan Connections", () => {
     expect(test.fake.state.registrations).toBe(1)
   })
 
+  it("connects to ChatGPT after another provider used the same name", async () => {
+    const test = await setup()
+    const previous = createConnectionsRuntime({
+      ...test.options,
+      definitions: { chatgpt: mailConnection() },
+      fetch: async () => Response.json({ access_token: "previous", expires_in: 3600, id_token: "other-account", token_type: "Bearer" }),
+    })
+    const actor = "user:owner"
+    const { state } = await previous.authorize({ actor, name: "chatgpt", redirectUri: "https://app.example.com/callback" })
+    await expect(previous.complete({ actor, code: "code", state })).resolves.toMatchObject({ account: { id: "other-account" } })
+    await expect(chatgptTransfers(test.runtime).models({ actor, name: "chatgpt" })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+    await expect(test.connect()).resolves.toMatchObject({ account: { id: "test-account" } })
+  })
+
+  it.each(["read", "refresh", "revoke"])("does not use the sign-in after the Connection gets another provider (%s)", async (use) => {
+    const test = await setup()
+    await test.connect()
+    const calls: string[] = []
+    const next = createConnectionsRuntime({
+      ...test.options,
+      definitions: { chatgpt: { ...mailConnection(), provider: { ...testProvider(), revocationEndpoint: "https://auth.example.com/revoke" } } },
+      fetch: async (input) => {
+        calls.push(String(input))
+        return Response.json({ access_token: "next-access", expires_in: 3600, token_type: "Bearer" })
+      },
+    })
+    if (use === "refresh") test.clock.now += 30 * 86_400_000
+    if (use === "revoke") await expect(next.revoke({ actor: "user:owner", name: "chatgpt" })).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED" })
+    else await expect(next.client("chatgpt", {}).fetch(MAIL_LABELS_URL)).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+    expect(calls).toEqual([])
+  })
+
   it("signs in and lists models with a fetch that rejects redirect: error, like Cloudflare Workers", async () => {
     const test = await setup()
     const workerFetch: typeof fetch = async (input, init) => {
@@ -65,10 +96,7 @@ describe("ChatGPT plan Connections", () => {
       return await test.fake.fetch(input, init)
     }
     const runtime = createConnectionsRuntime({ ...test.options, fetch: workerFetch })
-    const attempt = await runtime.authorize({ actor: "user:owner", name: "chatgpt", redirectUri: "http://127.0.0.1:1455/callback" })
-    const callback = await test.fake.callback(attempt.url)
-    await expect(runtime.complete({ actor: "user:owner", state: callback.searchParams.get("state")!, code: callback.searchParams.get("code")!, clientId: callback.searchParams.get("client_id") ?? undefined }))
-      .resolves.toMatchObject({ chatgpt: { plan: "enabled" } })
+    await expect(test.connect(runtime)).resolves.toMatchObject({ chatgpt: { plan: "enabled" } })
     await expect(chatgptTransfers(runtime).models({ actor: "user:host-managed", name: "chatgpt" })).resolves.toEqual([{ id: "gpt-6.1-sol", name: "GPT-6.1" }])
     await expect(runtime.revoke({ actor: "user:owner", name: "chatgpt" })).resolves.toMatchObject({ status: "revoked" })
     expect(test.fake.state.revoked).toBe(1)
@@ -201,7 +229,7 @@ describe("ChatGPT plan Connections", () => {
     const test = await setup()
     await test.connect()
     const credential = await chatgptTransfers(test.runtime).export({ name: "chatgpt", actor: "user:local" })
-    const destination = createConnectionsRuntime({ ...test.options, store: createStore(), chatgptHostId: async () => "urn:uuid:destination" })
+    const destination = test.destinationRuntime()
     test.fake.state.tokenError = "test-secret-do-not-echo"
     test.fake.state.tokenStatus = 503
     const input = { name: "chatgpt", actor: "user:local", credential }
@@ -246,12 +274,48 @@ describe("ChatGPT plan Connections", () => {
     expect(JSON.parse((await test.store.secrets.read("connection/chatgpt"))!.value)).toEqual({ transferred: true })
     await test.runtime.revoke({ actor: "user:owner", name: "chatgpt" })
     expect(test.fake.state.revoked).toBe(0)
-    const destination = createConnectionsRuntime({ ...test.options, store: createStore(), chatgptHostId: async () => "urn:uuid:destination" })
+    const destination = test.destinationRuntime()
     const result = await chatgptTransfers(destination).import({ name: "chatgpt", actor: "user:local", credential })
     expect(result).toMatchObject({ status: "connected", account: { email: "test@example.com" }, chatgpt: { hostId: "urn:uuid:destination", clientId: "oaiapp_test_1" } })
     expect(test.fake.state.refreshes).toBe(1)
     await expect(test.use(destination)).resolves.toBeDefined()
     await expect(chatgptTransfers(destination).import({ name: "chatgpt", actor: "user:local", credential })).rejects.toMatchObject({ code: "CONNECTIONS_CHATGPT_TRANSFER" })
+  })
+
+  it.each(["reserves the connection", "stores the credential"])("does not restore a connection that was forgotten as an import %s", async (moment) => {
+    const test = await setup()
+    await test.connect()
+    const credential = await chatgptTransfers(test.runtime).export({ name: "chatgpt", actor: "user:local" })
+    const store = createStore()
+    const { claim } = store.refreshLeases
+    const { replace } = store.bridge
+    const results: unknown[] = []
+    const forget = async () => {
+      if (results.length) return
+      test.clock.now += 61_000
+      results.push(undefined)
+      results[0] = await createConnectionsRuntime({ ...test.options, store }).forget({ name: "chatgpt", actor: "user:local" })
+    }
+    store.bridge.replace = async (context, value) => {
+      if (moment === "stores the credential") await forget()
+      return await replace(context, value)
+    }
+    const late = createConnectionsRuntime({ ...test.options, store: {
+      ...store,
+      refreshLeases: { ...store.refreshLeases, claim: async (lease) => {
+        const result = await claim(lease)
+        if (moment === "reserves the connection") await forget()
+        return result
+      } },
+    } })
+    await expect(chatgptTransfers(late).import({ name: "chatgpt", actor: "user:local", credential })).rejects.toBeDefined()
+    expect(results).toEqual([{ confirmed: false }])
+    const empty = JSON.stringify({ forgotten: true })
+    expect((await store.secrets.read("connection/chatgpt"))?.value ?? empty).toBe(empty)
+    expect(await store.state.get("chatgpt")).toBeUndefined()
+    const next = createConnectionsRuntime({ ...test.options, store })
+    expect((await next.status("chatgpt")).status).toBe("disconnected")
+    expect(await test.connect(next)).toMatchObject({ status: "connected" })
   })
 
   it.each([
@@ -266,14 +330,10 @@ describe("ChatGPT plan Connections", () => {
     vi.stubGlobal("__VITEHUB_PUBLIC_URL__", publicUrl)
     const test = await setup()
     await test.connect()
-    const destination = createConnectionsRuntime({ ...test.options, store: createStore(), chatgptHostId: async () => "urn:uuid:destination" })
+    const destination = test.destinationRuntime()
     const sourceHandler = createConnectionsHandler({ agentName: "assistant", actor: () => "user:local", runtime: () => test.runtime })
     const destinationHandler = createConnectionsHandler({ agentName: "assistant", actor: () => "user:local", runtime: () => destination })
-    const post = (body: unknown) => new Request(`${origin}/_vitehub/connections`, {
-      method: "POST",
-      headers: { "content-type": "application/json", origin: publicUrl ? "https://agent.example.com" : origin },
-      body: JSON.stringify(body),
-    })
+    const post = (body: unknown) => postAction(body, { origin: publicUrl ? "https://agent.example.com" : origin, requestOrigin: origin })
     const exported = await sourceHandler.fetch(post({ action: "chatgpt-export", name: "chatgpt" }))
     expect(exported.status).toBe(200)
     const { credential } = v.parse(v.object({ credential: chatgptTransferSchema }), await exported.json())
@@ -302,11 +362,7 @@ describe("ChatGPT plan Connections", () => {
     const test = await setup()
     await test.connect()
     const handler = createConnectionsHandler({ actor: () => "user:local", runtime: () => test.runtime })
-    const response = await handler.fetch(new Request("http://127.0.0.1:5173/_vitehub/connections", {
-      method: "POST",
-      headers: { "content-type": "application/json", origin: "http://agent.example.com" },
-      body: JSON.stringify({ action, name: "chatgpt", credential: {} }),
-    }))
+    const response = await handler.fetch(postAction({ action, name: "chatgpt", credential: {} }, { origin: "http://agent.example.com", requestOrigin: "http://127.0.0.1:5173" }))
     expect(response.status).toBe(403)
     expect(await response.json()).toMatchObject({ error: { code: "CONNECTIONS_FORBIDDEN" } })
     await expect(test.use()).resolves.toBeDefined()

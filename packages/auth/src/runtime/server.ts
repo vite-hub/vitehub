@@ -1,4 +1,4 @@
-import { canonicalAccessPath, resolveAccessRoutePath } from "../application-path.ts"
+import { authMountRoute, canonicalAccessPath, resolveAccessRoutePath } from "../application-path.ts"
 import { authErrorDiagnostics } from "../error-diagnostics.ts"
 import { routedToAccessHandler } from "../own-access.ts"
 import { unwrapAuthRequest } from "../request.ts"
@@ -74,7 +74,7 @@ export function createAuthAccessRouteMatcher(
     method: route.method?.toUpperCase(),
     ...resolveAccessRoutePath(route.route),
   }))
-  const exceptions = publicRoutes.map(route => resolveAccessRoutePath(route))
+  const exceptions = publicRoutes.map((route, index) => resolveAccessRoutePath(route, undefined, index === 0 && authMountRoute() !== false))
 
   return (input) => {
     if (routedToAccessHandler(input)) return []
@@ -88,7 +88,10 @@ export function createAuthAccessRouteMatcher(
   }
 }
 
+export const runMatchedAccessHandler: symbol = Symbol.for("vitehub.auth.run-matched-access-handler")
+
 type AuthAccessHandler = (input: AuthRequestInput) => Promise<Response | undefined>
+type MatchedAccessRunner = (input: AuthRequestInput, matched: readonly AuthAccessRouteMatch[]) => Promise<Response | undefined>
 
 /**
  * The access middleware of generated hosts. A request that no access route matches returns without loading `load()`,
@@ -103,8 +106,13 @@ export function createLazyAuthAccessHandler(
   const match = createAuthAccessRouteMatcher(routes, publicRoutes)
   let handler: AuthAccessHandler | undefined
   return async (input) => {
-    if (match(input).length === 0) return
+    const matched = match(input)
+    if (matched.length === 0) return
     handler ??= (await load()).createAuthAccessHandler(routes, undefined, publicRoutes)
-    return await handler(input)
+    const runMatched: unknown = Reflect.get(handler, runMatchedAccessHandler)
+    return typeof runMatched === "function"
+      // SAFETY: `createAuthAccessHandler` attaches `runMatched` with this exact signature under `runMatchedAccessHandler`.
+      ? await (runMatched as MatchedAccessRunner)(input, matched)
+      : await handler(input)
   }
 }

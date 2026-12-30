@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 
-import { awsWebIdentityCredentials, googleWorkloadIdentityToken } from "../src/runtime/oidc-exchange.ts"
+import { awsWebIdentityCredentials, entraClientAssertionToken, googleWorkloadIdentityToken } from "../src/runtime/oidc-exchange.ts"
 
 const fail = (message: string) => new Error(message)
 
@@ -26,7 +26,7 @@ describe("awsWebIdentityCredentials", () => {
     await expect(credentials()).resolves.toEqual({ accessKeyId: "AKIA1", expiresAt: Date.parse("2026-01-01T01:00:00Z"), secretAccessKey: "secret-AKIA1", sessionToken: "session-AKIA1" })
     const [url, init] = fetch.mock.calls[0]!
     expect(url).toBe("https://sts.eu-west-1.amazonaws.com/")
-    expect(init?.redirect).toBe("error")
+    expect(init?.redirect).toBe("manual")
     const body = new URLSearchParams(String(init?.body))
     expect(Object.fromEntries(body)).toMatchObject({ Action: "AssumeRoleWithWebIdentity", DurationSeconds: "3600", RoleArn: "arn:aws:iam::1:role/app", WebIdentityToken: "oidc-1" })
   })
@@ -138,5 +138,44 @@ describe("googleWorkloadIdentityToken", () => {
     const error = await token().catch((error: unknown) => error)
     expect(error).toMatchObject({ message: "Google IAM refused to impersonate the service account (iamcredentials.googleapis.com, HTTP 403)." })
     expect(fetch).toHaveBeenCalledTimes(4)
+  })
+})
+
+describe("entraClientAssertionToken", () => {
+  const options = { clientId: "client", fail, scope: "https://storage.azure.com/.default", tenantId: "tenant/../other", token: async () => "oidc-secret" }
+
+  it("sends the identity token as the client assertion of the app registration", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ access_token: "entra", expires_in: 3599, token_type: "Bearer" }))
+    await expect(entraClientAssertionToken({ ...options, fetch, now: () => 0 })()).resolves.toEqual({ accessToken: "entra", expiresAt: 3599_000 })
+    const [url, init] = fetch.mock.calls[0]!
+    expect(url).toBe("https://login.microsoftonline.com/tenant%2F..%2Fother/oauth2/v2.0/token")
+    expect(Object.fromEntries(new URLSearchParams(String(init?.body)))).toEqual({
+      client_assertion: "oidc-secret",
+      client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+      client_id: "client",
+      grant_type: "client_credentials",
+      scope: "https://storage.azure.com/.default",
+    })
+  })
+
+  it("runs one exchange per caller without sharing, and still keeps the credential", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ access_token: "entra", expires_in: 3599 }))
+    const source = entraClientAssertionToken({ ...options, fetch, shareExchange: false })
+    await Promise.all([source(), source()])
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await source()
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it("does not follow a redirect with the identity token", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.redirect("https://other.example.com/", 307))
+    await expect(entraClientAssertionToken({ ...options, fetch })()).rejects.toThrow("HTTP 307")
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it("names the host and status of a refused exchange, never the token or the response body", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ error_description: "oidc-secret is bad" }, { status: 401 }))
+    const error = await entraClientAssertionToken({ ...options, fetch })().catch((error: unknown) => error)
+    expect(error).toMatchObject({ message: "Microsoft Entra refused the OIDC token (login.microsoftonline.com, HTTP 401)." })
   })
 })

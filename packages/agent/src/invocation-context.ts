@@ -1,5 +1,5 @@
 import type { AgentInvocationContextStore } from "./types.ts"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 
 export const agentInvocationWorkflowBinding = Symbol.for("vitehub.agent.invocationWorkflowBinding")
 export const agentInvocationRunId = Symbol.for("vitehub.agent.invocationRunId")

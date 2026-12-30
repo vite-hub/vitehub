@@ -130,19 +130,13 @@ curl -X POST http://localhost:3000/api/notes \
   -d '{"title":"My first note"}'
 ```
 
-On a new database, the response is:
-
-```json [output/insert.json]
-[{ "id": 1, "title": "My first note" }]
-```
-
 Read the notes back:
 
 ```bash [commands/read]
 curl http://localhost:3000/api/notes
 ```
 
-The response has your note:
+On a new database, both requests return:
 
 ```json [output/response.json]
 [{ "id": 1, "title": "My first note" }]

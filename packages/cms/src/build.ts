@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { join, relative, resolve } from "node:path"
 
-import { ambiguousContentStorage, isNode, isUndefinedExpression, propertyName, selectContentStorage, stringValue, unwrap, type ContentDefinitionParser } from "@vite-hub/internal/build/content-storage"
+import { ambiguousContentStorage, isNode, isUndefinedExpression, propertyName, selectContentStorage, stringValue, unwrap, type ContentDefinitionParser, type ContentTenantsUsage } from "@vite-hub/internal/build/content-storage"
 
 import { renderDatabaseLookup } from "./database-lookup.injected.ts"
 import { cmsErrorDiagnostics } from "./error-diagnostics.ts"
@@ -18,6 +18,8 @@ export interface CmsStoreUsage {
   options: ContentStoreOptions
   /** Whether `defineContent()` passes its own `authorize`, or a spread makes its presence unknown. */
   authorize?: true | "unknown"
+  /** Whether `defineContent({ tenants })` opens tenants only by id, also from each request, or a spread hides it. */
+  tenants?: ContentTenantsUsage
 }
 
 /** The GitHub store, with defaults filled in. */
@@ -71,8 +73,8 @@ export function readCmsStoreUsage(source: string, file: string, projectRoot: str
   if (selection.kind === "ambiguous") throw storeError(file, projectRoot, ambiguousContentStorage)
   if (selection.kind === "conflict") throw storeError(file, projectRoot, "Set either store or workspace, not both.")
   if (selection.kind !== "default") return
-  const { store: storeNode, authorize } = selection
-  const access = authorize ? { authorize } : {}
+  const { store: storeNode, authorize, tenants } = selection
+  const access = { ...authorize ? { authorize } : {}, ...tenants ? { tenants } : {} }
   if (storeNode === undefined) return { file, options: {}, ...access }
 
   const usage = `Pass it as defineContent({ store: { ${contentStoreOptionKeys.join(", ")} } }) with literal values.`

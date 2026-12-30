@@ -132,15 +132,7 @@ export async function savePost(session: string, ifDigest: string | null) {
 
 The error is `CONTENT_LEASE_HELD` with `details: { collection, id, holder: { user, since, expiresAt } }`, a `409` over the Console endpoint. Agents, the CLI, and API routes write freely to documents nobody has open, and honor leases unless you pass `lease: 'override'`. [`vitehub content edit`](/docs/content/cli#edit-leases) passes it only with `--override-lease`.
 
-Other Workspace writers to the draft check leases too, such as [`vitehub push`](/docs/workspace/server-api#work-on-a-ref-in-a-local-folder), a raw `history.commit()`, or an Agent's `workspace.commit`. The `vitehub.content` Workspace plugin refuses a commit that writes or deletes a document that another session holds, with `CONTENT_LEASE_HELD` and status 409. Nothing is saved. One error names every held document of the commit: `details` has the first one as `collection`, `id`, and `holder`, and all of them in `documents`. To write anyway, put `lease: 'override'` in the revision metadata:
-
-```bash [Terminal]
-pnpm vitehub push --override-lease
-```
-
-```ts fragment
-const [error] = await workspace.history.commit({ ref: 'draft', ifHead, changes, metadata: { lease: 'override' } })
-```
+Other Workspace writers to the draft check leases too, such as [`vitehub push`](/docs/workspace/server-api#work-on-a-ref-in-a-local-folder), a raw `history.commit()`, or an Agent's `workspace.commit`. The `vitehub.content` Workspace plugin refuses a commit that writes or deletes a document that another session holds, with `CONTENT_LEASE_HELD` and status 409. Nothing is saved. One error names every held document of the commit: `details` has the first one as `collection`, `id`, and `holder`, and all of them in `documents`. To write anyway, pass `--override-lease` to `pnpm vitehub push` or set `metadata: { lease: 'override' }` in `workspace.history.commit()`.
 
 An Agent or an MCP client may override only when you allow it with `operations({ overrideLeases: true })`. Content's own writes, such as saves, seeding the draft, publishing, live rooms, and schedules, checked the lease of their caller already and skip this check. The `published` ref and the working tree have no lease check.
 
@@ -148,48 +140,13 @@ An Agent or an MCP client may override only when you allow it with `operations({
 
 ## Opt out per collection
 
-Turn the lease off for collections that many people edit at once, such as shared notes, or that only code edits:
-
-```ts [server/content.ts] fragment
-notes: documents({ path: 'notes/*.md', fields, editing: { lease: false } }),
-settings: singleton({ path: 'settings.json', fields, editing: { lease: false } }),
-```
+Set `editing: { lease: false }` on `documents()` or `singleton()` to turn the lease off for collections that many people edit at once, such as shared notes, or that only code edits.
 
 Sessions still report presence, and `kind: 'edit'` shows who edits. `acquire()` always succeeds, `holder` is always `null`, and writes never fail with `CONTENT_LEASE_HELD`. `collection.editing.lease` shows the setting.
 
 ## Live editing
 
-With Realtime, several people edit one Markdown document at the same time. The CMS starter uses one editor at a time until you add Realtime. Install the packages below and turn on Realtime next to Content:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    realtime: { driver: 'memory' },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      realtime: { driver: 'memory' },
-    }),
-  ],
-})
-```
-:::
-::
-
-Live editing and `vite-hub/content/editor` use Tiptap. The Tiptap packages are optional peers of Content, so install them in the app:
+With Realtime, several people edit one Markdown document at the same time. The CMS starter uses one editor at a time until you add Realtime. Enable Realtime in your ViteHub config (for example, `realtime: { driver: 'memory' }`) and install the Realtime and Tiptap packages below (Tiptap packages are optional peers of Content, used by live editing and `vite-hub/content/editor`):
 
 ```bash [Terminal]
 pnpm add @vite-hub/realtime @tiptap/core @tiptap/pm @tiptap/starter-kit @tiptap/extension-image @tiptap/extension-list @tiptap/extension-table

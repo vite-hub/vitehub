@@ -2,8 +2,8 @@ import { defineComponent, h, onBeforeUnmount, onMounted, type PropType, ref, wat
 
 type Terminal = import("@xterm/xterm").Terminal;
 
-/** Output chunks, optionally carrying the number of characters evicted from the start of a stream. */
-export type WorkspaceTerminalOutput = readonly string[] & { readonly offset?: number };
+/** Output chunks, optionally carrying the number of characters evicted from the start of a stream. The optional end counts all characters including evictions. */
+export type WorkspaceTerminalOutput = readonly string[] & { readonly offset?: number, readonly end?: number };
 
 let colorProbe: CanvasRenderingContext2D | null | undefined;
 
@@ -70,37 +70,55 @@ export const WorkspaceTerminal = defineComponent({
   setup(props, { emit, expose }) {
     const host = ref<HTMLElement | null>(null);
     let terminal: Terminal | undefined;
-    let written: WorkspaceTerminalOutput = [];
+    const written: string[] = [];
+    let writtenOffset = 0;
     let cursor: number | undefined;
     let observer: ResizeObserver | undefined;
     let themeObserver: MutationObserver | undefined;
     let disposed = false;
 
+    function resetState() {
+      written.length = 0;
+      writtenOffset = 0;
+      cursor = undefined;
+    }
+
     function write(output: WorkspaceTerminalOutput) {
       if (!terminal) return;
-      if (output.offset !== undefined) {
-        const end = output.offset + output.reduce((length, chunk) => length + chunk.length, 0);
-        if ((cursor !== undefined && (cursor > end || output.offset < (written.offset ?? 0))) || (cursor === undefined && written.length > 0)) {
-          terminal.reset();
-          cursor = undefined;
-        }
-        let skip = Math.max(0, (cursor ?? output.offset) - output.offset);
-        for (const chunk of output) {
-          if (skip < chunk.length) terminal.write(chunk.slice(skip));
-          skip = Math.max(0, skip - chunk.length);
-        }
-        cursor = end;
-      }
-      else {
-        const continues = cursor === undefined && output.length >= written.length && written.every((chunk, index) => output[index] === chunk);
+      const offset = output.offset;
+      if (offset === undefined) {
+        let continues = cursor === undefined && output.length >= written.length;
+        for (let i = 0; continues && i < written.length; i++) continues = written[i] === output[i];
         if (!continues) {
           terminal.reset();
-          written = [];
+          resetState();
         }
-        for (const chunk of output.slice(written.length)) terminal.write(chunk);
-        cursor = undefined;
+        for (let i = written.length; i < output.length; i++) {
+          const chunk = output[i]!;
+          terminal.write(chunk);
+          written.push(chunk);
+        }
+        return;
       }
-      written = output;
+
+      let end = output.end;
+      if (end === undefined) {
+        end = offset;
+        for (let i = 0; i < output.length; i++) end += output[i]!.length;
+      }
+      if (written.length || (cursor !== undefined && (cursor > end || offset < writtenOffset))) {
+        terminal.reset();
+        resetState();
+      }
+      let remaining = end - Math.max(offset, cursor ?? offset);
+      let start = output.length;
+      while (remaining > 0 && start > 0) remaining -= output[--start]!.length;
+      for (let i = start; i < output.length; i++) {
+        const chunk = output[i]!;
+        if (chunk.length) terminal.write(i === start && remaining < 0 ? chunk.slice(-remaining) : chunk);
+      }
+      cursor = end;
+      writtenOffset = offset;
     }
 
     onMounted(async () => {
@@ -140,7 +158,7 @@ export const WorkspaceTerminal = defineComponent({
       themeObserver?.disconnect();
       terminal?.dispose();
     });
-    expose({ clear: () => { terminal?.reset(); written = []; cursor = undefined; } });
+    expose({ clear: () => { terminal?.reset(); resetState(); } });
 
     return () => h("div", { class: "vh-ws-terminal", ref: host });
   },

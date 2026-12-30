@@ -5,53 +5,25 @@ import {
   createMemoryOutboxStore,
   type CommentCreateInput,
   type CommentFiles,
-  type CommentsOutboxEnvironment,
   type CommentsOutboxStore,
   type CommentThread as CommentThreadModel,
-  type CommentUser,
 } from "@vite-hub/comments/client";
 import { createMemoryTransport } from "@vite-hub/comments/testing";
-import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h, nextTick } from "vue";
+import { h, nextTick } from "vue";
 import { CommentLayer } from "../src/components/comment-layer.ts";
-import { provideComments, useComments, type CommentStatusSlotScope, type CommentsState } from "../src/index.ts";
+import type { CommentStatusSlotScope } from "../src/index.ts";
+import { commentAuthor as ana, createOfflineOutboxEnvironment, mountCommentsState } from "./support/comments.ts";
 
-const ana: CommentUser = { id: "ana", name: "Ana Ruiz" };
-const pricing = { id: "/pricing", kind: "page" };
-
-const ButtonStub = defineComponent({
-  setup(_props, { attrs, slots }) {
-    return () => h("button", { ...attrs, type: "button" }, slots.default?.() ?? (typeof attrs.label === "string" ? attrs.label : undefined));
-  },
-});
-const global = { stubs: { ViteHubButton: ButtonStub, ViteHubIcon: defineComponent({ setup: () => () => h("span") }) } };
-
-const mounted: VueWrapper[] = [];
 beforeEach(() => {
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 10, 200, 40));
 });
 afterEach(() => {
-  for (const wrapper of mounted.splice(0)) wrapper.unmount();
   vi.restoreAllMocks();
-  document.body.innerHTML = "";
 });
 
-const offline: CommentsOutboxEnvironment = {
-  listen: () => () => undefined,
-  isVisible: () => true,
-  isOnline: () => false,
-  lock: (_name, task) => task(),
-  lead(_name, task) {
-    const controller = new AbortController();
-    void task(controller.signal);
-    return () => controller.abort();
-  },
-  post: () => undefined,
-  receive: () => () => undefined,
-  schedule: () => () => undefined,
-  random: () => 0,
-};
+const { environment: offline } = createOfflineOutboxEnvironment();
 
 function heldStore() {
   const memory = createMemoryOutboxStore();
@@ -71,20 +43,12 @@ function setup() {
   const memory = createMemoryTransport({ user: ana, users: [ana] });
   const create = vi.fn((_input: CommentCreateInput & CommentFiles) => new Promise<CommentThreadModel>(() => undefined));
   const client = createCommentsClient({ transport: { ...memory, create }, user: ana, outbox: { account: ana.id, store, environment: offline } });
-  let state!: CommentsState;
-  const wrapper = mount(defineComponent({
-    setup() {
-      state = useComments({ client, subject: pricing });
-      provideComments(state);
-      return () => h(CommentLayer, { comments: state }, {
-        status: (scope: CommentStatusSlotScope) => scope.delivery.status === "failed"
-          ? [h("span", { class: "not-sent" }, "Not sent"), h("button", { class: "retry", onClick: () => scope.retry?.() }, "Retry")]
-          : [h("span", "Waiting")],
-      });
-    },
-  }), { attachTo: document.body, global });
-  mounted.push(wrapper);
-  return { client, create, puts, wrapper, state: () => state };
+  const { wrapper, state } = mountCommentsState(client, current => h(CommentLayer, { comments: current }, {
+    status: (scope: CommentStatusSlotScope) => scope.delivery.status === "failed"
+      ? [h("span", { class: "not-sent" }, "Not sent"), h("button", { class: "retry", onClick: () => scope.retry?.() }, "Retry")]
+      : [h("span", "Waiting")],
+  }));
+  return { client, create, puts, wrapper, state };
 }
 
 function target(name: string) {

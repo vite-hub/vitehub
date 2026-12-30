@@ -168,5 +168,4 @@ The start screen is a section named by its heading. Each card is a button. Under
 
 ## Related
 
-- [Workspace](/docs/ui/workspace)
-- [File tree](/docs/ui/file-tree)
+See [Workspace](/docs/ui/workspace) and [File tree](/docs/ui/file-tree).

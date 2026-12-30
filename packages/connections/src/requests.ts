@@ -176,7 +176,7 @@ export function createRequestScheduler() {
     }
   }
 
-  async function send(policy: ResolvedRequestPolicy, init: RequestInit, dispatch: (init: RequestInit) => Promise<Response>): Promise<Response> {
+  async function send(policy: ResolvedRequestPolicy, init: RequestInit, dispatch: (init: RequestInit) => Promise<Response>, write?: { redirected: boolean }): Promise<Response> {
     const signal = init.signal ?? undefined
     const retryable = policy.methods.includes((init.method ?? "GET").toUpperCase())
     for (let count = 1; ; count += 1) {
@@ -189,7 +189,7 @@ export function createRequestScheduler() {
       }
       catch (error) {
         signal?.throwIfAborted()
-        if (last || !retryable) throw error
+        if (last || !retryable || write?.redirected) throw error
         await sleep(backoff, signal)
         continue
       }
@@ -197,9 +197,9 @@ export function createRequestScheduler() {
       if (response.status === 429) {
         const pause = Math.max(policy.minPauseMs, retryAfterMs(response) || (policy.retry ? backoff : 0))
         policy.bucket.pausedUntil = Math.max(policy.bucket.pausedUntil, Date.now() + pause)
-        if (last) return response
+        if (last || write?.redirected) return response
       }
-      else if (last || !retryable || response.status < 500) {
+      else if (last || !retryable || write?.redirected || response.status < 500) {
         return response
       }
       stop()

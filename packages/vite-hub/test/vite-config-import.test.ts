@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process"
-import { access, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { access, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
 import { describe, expect, it } from "vitest"
+import { tempDir } from "./support/slice-b/temp-dir.ts"
 
 const packageRoot = fileURLToPath(new URL("..", import.meta.url))
 const execFileAsync = promisify(execFile)
@@ -67,32 +67,27 @@ function loadedUrls(value: unknown): string[] {
 
 describe("vite-hub config import", () => {
   it("keeps request-time dependencies unloaded through config resolution with Console enabled", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-config-import-"))
-    try {
-      const probeFile = join(root, "probe.mjs")
-      await writeFile(probeFile, probe)
-      await writeFile(join(root, "package.json"), '{"type":"module"}\n')
-      const entry = pathToFileURL(join(packageRoot, "dist/index.js")).href
-      const viteEntry = import.meta.resolve("vite")
-      const { stdout } = await execFileAsync(process.execPath, [probeFile, entry, viteEntry], {
-        cwd: root,
-        timeout: 60_000,
-      })
-      const loaded: unknown = JSON.parse(stdout)
-      if (!loaded || typeof loaded !== "object" || !("imported" in loaded) || !("resolved" in loaded)) {
-        throw new TypeError("Expected module-load snapshots for import and config resolution.")
-      }
-      const imported = loadedUrls(loaded.imported)
-      const resolved = loadedUrls(loaded.resolved)
-      expect(imported).toContain(entry)
-      const importedPackages = new Set(imported.map(packageName))
-      expect(deferredPackages.filter(name => importedPackages.has(name))).toEqual([])
-      const packages = new Set(resolved.map(packageName))
-      expect(requestTimePackages.filter(name => packages.has(name))).toEqual([])
-      await access(join(root, ".vitehub/nitro/console/app-dev.mjs"))
+    const root = await tempDir("vitehub-config-import-")
+    const probeFile = join(root, "probe.mjs")
+    await writeFile(probeFile, probe)
+    await writeFile(join(root, "package.json"), '{"type":"module"}\n')
+    const entry = pathToFileURL(join(packageRoot, "dist/index.js")).href
+    const viteEntry = import.meta.resolve("vite")
+    const { stdout } = await execFileAsync(process.execPath, [probeFile, entry, viteEntry], {
+      cwd: root,
+      timeout: 60_000,
+    })
+    const loaded: unknown = JSON.parse(stdout)
+    if (!loaded || typeof loaded !== "object" || !("imported" in loaded) || !("resolved" in loaded)) {
+      throw new TypeError("Expected module-load snapshots for import and config resolution.")
     }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const imported = loadedUrls(loaded.imported)
+    const resolved = loadedUrls(loaded.resolved)
+    expect(imported).toContain(entry)
+    const importedPackages = new Set(imported.map(packageName))
+    expect(deferredPackages.filter(name => importedPackages.has(name))).toEqual([])
+    const packages = new Set(resolved.map(packageName))
+    expect(requestTimePackages.filter(name => packages.has(name))).toEqual([])
+    await access(join(root, ".vitehub/nitro/console/app-dev.mjs"))
   }, 90_000)
 })

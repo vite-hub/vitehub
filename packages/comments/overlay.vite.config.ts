@@ -41,7 +41,7 @@ export default defineConfig({
     outDir: resolve(root, "dist/overlay"),
     rolldownOptions: {
       input: { overlay: resolve(root, "src/overlay/index.ts") },
-      preserveEntrySignatures: "exports-only",
+      preserveEntrySignatures: "allow-extension",
       output: { chunkFileNames: "[name]-[hash].js", entryFileNames: "[name].js" },
     },
     target: browserTarget,

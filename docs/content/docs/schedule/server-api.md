@@ -126,8 +126,6 @@ export default defineEventHandler(async () => {
 })
 ```
 
-ViteHub writes the discovered names to `.vitehub/schedule.d.ts`. `useSchedule()` takes a `ScheduleName`, so a typo such as `useSchedule('daily-reprot')` fails typecheck. A name that your code reads at runtime as a `string` still type-checks.
-
 Pass `scheduledAt` to run the Definition as if its cron fired at that time: `useSchedule('daily-report').run({ scheduledAt: '2026-01-31T23:59:00Z' })`. It takes a `Date` or an ISO 8601 date-time with `Z` or an offset. `run` gets it as `scheduledAt`, and the run records it. It defaults to now.
 
 `run()` returns `[error, run]` and does not throw. When `run` fails, `run` has `status: 'failed'`, and `error` is `undefined`. `error` is:

@@ -58,6 +58,7 @@ function deploymentRuntimeModules(): Map<string, string> {
       `export { createAgentWebhookWarmup } from ${JSON.stringify(join(import.meta.dirname, "../src/server/webhook-warmup.ts"))}`,
       `export { installChannelsConsoleHost } from ${JSON.stringify(join(import.meta.dirname, "../src/channels-console-host.ts"))}`,
       `export { markDiscoveredAgentName, resetPublicUrlAgentNames, withDiscoveredAgentName } from ${JSON.stringify(join(import.meta.dirname, "../src/internal/discovered-agent-name.ts"))}`,
+      `export { clearAgentWorkspaceDefinitions } from ${JSON.stringify(join(import.meta.dirname, "../src/server/workspace-reset.ts"))}`,
       `export { namedChannelHosts } from ${JSON.stringify(join(import.meta.dirname, "../src/internal/named-channels.ts"))}`,
       `export { withDeclaredAgentWorkspace } from ${JSON.stringify(join(import.meta.dirname, "../src/workspace-agent.ts"))}`,
       `export { getStandardContext } from ${JSON.stringify(join(import.meta.dirname, "../../runtime/src/internal/h3.ts"))}`,

@@ -1,12 +1,11 @@
 // @vitest-environment happy-dom
 import type { TraceRunView, TraceStepView } from "@vite-hub/runtime";
-import { mount } from "@vue/test-utils";
 import vm from "node:vm";
 import { defineComponent, h } from "vue";
 import { describe, expect, it } from "vitest";
 import { TraceRun } from "../src/components/trace-run.ts";
-
-const IconStub = defineComponent({ props: { name: String }, setup: (props) => () => h("span", { "data-icon": props.name }) });
+import { mountTest } from "./support/dom.ts";
+import { IconStub } from "./support/stubs.ts";
 
 function traceRun(attributes: Record<string, unknown>): TraceRunView {
   const step = { attributes, events: [], id: "step", name: "Step", startTime: "2026-10-11T00:00:00Z", status: "completed", type: "run" } as TraceStepView;
@@ -15,11 +14,9 @@ function traceRun(attributes: Record<string, unknown>): TraceRunView {
 
 async function attributesText(attributes: Record<string, unknown>): Promise<string> {
   const run = traceRun(attributes);
-  const wrapper = mount(defineComponent({ setup: () => () => h(TraceRun, { defaultOpen: true, run }) }), { attachTo: document.body, global: { stubs: { ViteHubIcon: IconStub } } });
+  const wrapper = mountTest(defineComponent({ setup: () => () => h(TraceRun, { defaultOpen: true, run }) }), { attachTo: document.body, global: { stubs: { ViteHubIcon: IconStub } } });
   await wrapper.get("[data-trace-step] [data-slot=trace-collapsible-trigger]").trigger("click");
-  const text = wrapper.get("[data-slot=code-block-content]").text();
-  wrapper.unmount();
-  return text;
+  return wrapper.get("[data-slot=code-block-content]").text();
 }
 
 describe("ui trace attributes repro", () => {

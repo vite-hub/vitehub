@@ -66,7 +66,7 @@ describe("types", () => {
   })
 
   it("exposes the intended kv runtime surface", () => {
-    expectTypeOf(kv.clear).returns.toEqualTypeOf<Promise<Result<void, "KV_INVALID_CLEAR_OPTIONS" | "KV_OPERATION_FAILED">>>()
+    expectTypeOf(kv.clear).returns.toEqualTypeOf<Promise<Result<void, "KV_INVALID_CLEAR_OPTIONS" | "KV_INVALID_KEY" | "KV_OPERATION_FAILED">>>()
     expectTypeOf(kv.delete).returns.toEqualTypeOf<Promise<Result<void, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED">>>()
     expectTypeOf(kv.get("a")).toEqualTypeOf<Promise<Result<unknown, KVGetErrorCode>>>()
     expectTypeOf(kv.getAndDelete("a")).toEqualTypeOf<Promise<Result<unknown, KVGetAndDeleteErrorCode>>>()
@@ -76,7 +76,7 @@ describe("types", () => {
     void kv.keys
     expectTypeOf(kv.list).parameter(0).toEqualTypeOf<KVListOptions | undefined>()
     expectTypeOf(kv.clear).parameter(0).toEqualTypeOf<KVClearOptions | undefined>()
-    expectTypeOf(kv.list).returns.toEqualTypeOf<Promise<Result<KVListPage, "KV_INVALID_CURSOR" | "KV_INVALID_LIMIT" | "KV_OPERATION_FAILED">>>()
+    expectTypeOf(kv.list).returns.toEqualTypeOf<Promise<Result<KVListPage, "KV_INVALID_CURSOR" | "KV_INVALID_KEY" | "KV_INVALID_LIMIT" | "KV_OPERATION_FAILED">>>()
     expectTypeOf(kv.setIfAbsent<string>).returns.toEqualTypeOf<Promise<Result<boolean, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_INVALID_VALUE" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>>()
     expectTypeOf(kv.setIfAbsent<string>).parameter(2).toEqualTypeOf<KVSetOptions | undefined>()
     expectTypeOf(kv.set<string>).parameter(2).toEqualTypeOf<KVWriteOptions | undefined>()
@@ -102,7 +102,7 @@ describe("types", () => {
 
   it("types the codes of each method", async () => {
     const [listError] = await kv.list({ limit: 10 })
-    if (listError) expectTypeOf(listError.code).toEqualTypeOf<"KV_INVALID_CURSOR" | "KV_INVALID_LIMIT" | "KV_OPERATION_FAILED">()
+    if (listError) expectTypeOf(listError.code).toEqualTypeOf<"KV_INVALID_CURSOR" | "KV_INVALID_KEY" | "KV_INVALID_LIMIT" | "KV_OPERATION_FAILED">()
 
     const [incrementError] = await kv.increment("attempts", { ttl: "1m" })
     if (incrementError) {

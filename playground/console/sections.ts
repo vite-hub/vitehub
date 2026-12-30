@@ -133,3 +133,14 @@ export const playgroundWebhooksSection = {
     notice: "Application lists the destinations defined in code, their triggers and deliveries. The Console shows the host and variable names and hides URL paths and secrets. Admins can disable member endpoints. Only the owner can redeliver to one. When the app enables personal subscriptions, users can manage their own from Personal or the Console MCP.",
   },
 } as const
+
+export const playgroundAnalyticsSection = {
+  description: "See visitors, page views, and events.",
+  icon: "i-vitehub-analytics",
+  id: "analytics",
+  label: "Analytics",
+  view: {
+    kind: "analytics",
+    notice: "Visitors are counted for each day in UTC, without cookies. A person who returns on another day counts again.",
+  },
+} as const

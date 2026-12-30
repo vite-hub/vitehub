@@ -22,7 +22,4 @@ Start with the [Markdown Template tutorial](/docs/markdown-template/get-started)
 - [Migrate](/docs/markdown-template/migrate): move existing templates from the old syntax to Comark syntax.
 - [Diagnostics](/docs/markdown-template/diagnostics): error codes for invalid bindings, loops, and template syntax.
 
-## Related pages
-
-- [Agent Instructions](/docs/agents/instructions)
-- [Import paths](/docs/reference/import-paths)
+See also [Agent Instructions](/docs/agents/instructions) and [Import paths](/docs/reference/import-paths).

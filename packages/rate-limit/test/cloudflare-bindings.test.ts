@@ -1,25 +1,18 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { discoverRateLimitDeclarations } from "../src/discovery.ts"
 import { getCloudflareRateLimitBindingName } from "../src/drivers/cloudflare.ts"
 import { assertCloudflareRateLimitPolicies, createCloudflareRateLimitBindings } from "../src/internal/cloudflare-bindings.ts"
 import { writeRateLimitManifest } from "../src/internal/manifest.ts"
+import { tempRoot } from "./support/temp.ts"
 
 import type { RateLimitPolicy } from "../src/index.ts"
 
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
-
 async function projectWithDeclaration(policy: RateLimitPolicy = { limit: 10, window: "1m" }) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-bindings-"))
-  roots.push(root)
+  const root = await tempRoot("vitehub-rate-limit-bindings-")
   return {
     declarations: [{ guard: "requireRateLimit" as const, name: "upload", policy, source: { column: 1, file: join(root, "src", "upload.ts"), line: 1 } }],
     root,
@@ -37,8 +30,7 @@ describe("Cloudflare Rate Limit bindings", () => {
   })
 
   it("emits bindings only for discovered ViteHub guards", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-discovered-bindings-"))
-    roots.push(root)
+    const root = await tempRoot("vitehub-rate-limit-discovered-bindings-")
     const routes = join(root, "server", "api")
     await mkdir(routes, { recursive: true })
     await writeFile(join(routes, "code.post.ts"), 'requireRateLimit(event, "code-image", { limit: 5, window: "1m" })\n')
@@ -73,8 +65,7 @@ describe("Cloudflare Rate Limit bindings", () => {
   })
 
   it("writes durable-object as the driver of a Rate Limit that the binding cannot count", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-do-window-"))
-    roots.push(root)
+    const root = await tempRoot("vitehub-rate-limit-do-window-")
     const source = { column: 1, file: join(root, "tutor.ts"), line: 1 }
     await writeRateLimitManifest(root, [
       { guard: "requireRateLimit", name: "tutor", policy: { limit: 5, window: "1d" }, source },

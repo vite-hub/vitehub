@@ -477,6 +477,7 @@ onBeforeUnmount(() => {
       v-if="!loading && !error && !items.length"
       class="m-4 flex-1 py-12"
       icon="i-lucide-file-text"
+      :data-export-omit="search.trim() ? true : undefined"
       :title="emptyState?.title ?? `No ${collection.label.toLowerCase()} yet`"
       :description="emptyState?.description ?? (collection.access.write ? 'Create the first document.' : 'Documents appear here when someone saves one.')"
       :actions="emptyState ? (emptyState.action ? [{ label: 'Clear filters', color: 'neutral', variant: 'outline', onClick: () => { search = ''; state = 'all'; filters = {} } }] : []) : collection.access.write ? [{ label: 'New document', icon: 'i-lucide-plus', onClick: create }] : []"

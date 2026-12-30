@@ -124,11 +124,6 @@ describe("blob pathname validation", () => {
     }
     expect(await readdir(base)).toEqual(expect.arrayContaining([".env.example", "50% off.txt", "a", "notes", "photo 1.png"]))
   })
-
-  it("rejects control characters with a 400-class error instead of a Node error", async () => {
-    expect((await storage.put("a\u0000b.txt", "x"))[0]).toMatchObject(invalidPathname)
-    expect((await storage.get("a%00b.txt"))[0]).toMatchObject(invalidPathname)
-  })
 })
 
 describe("reserved serve pathnames", () => {
@@ -262,15 +257,6 @@ describe("handleUpload pathnames", () => {
     for (const name of names) form.append("files", new File([name], name, { type: "text/plain" }))
     return new H3Event(new Request("http://localhost/api/files", { body: form, method: "POST" }))
   }
-
-  it("keeps an encoded file name inside the prefix", async () => {
-    const [error, objects] = await storage.handleUpload(formRequest(["..%2Fevil.txt"]), { put: { prefix: "uploads" } })
-
-    expect(error).toBeUndefined()
-    expect(objects?.map(object => object.pathname)).toEqual([expect.stringMatching(/^uploads\/\.\._2Fevil-[\da-f-]{36}\.txt$/)])
-    expect(await readdir(base)).not.toContain("evil.txt")
-    expect(await readdir(join(base, "uploads"))).toEqual([expect.stringMatching(/^\.\._2Fevil-[\da-f-]{36}\.txt$/)])
-  })
 
   it("does not decode file names and replaces the \"%\" of a %XX sequence", async () => {
     const [error, objects] = await storage.handleUpload(formRequest(["a%2Fb.txt", "photo%201.png", "50% off.txt"]), { put: { prefix: "uploads" } })

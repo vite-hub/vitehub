@@ -1,16 +1,14 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
 import { resolveConfig } from "vite"
 import { hubDatabase } from "@vite-hub/database/vite"
+import { tempRoot } from "./support/temp-root.ts"
 import { hubComments, readCommentsDatabase } from "../src/vite.ts"
 import { defineComments } from "../src/index.ts"
 import { isCommentsDefinition } from "../src/operations-core/define.ts"
-
-const projects: string[] = []
-afterEach(async () => { await Promise.all(projects.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
 
 it.each([
   "export default defineComments()",
@@ -18,8 +16,7 @@ it.each([
   "export const comments = defineComments(); export type { Options as default }",
   "export const comments = defineComments(); export default interface Options {}",
 ])("runs every surface from one definition, whatever its export: %s", async (source) => {
-  const root = await mkdtemp(join(tmpdir(), "comments-entry-"))
-  projects.push(root)
+  const root = await tempRoot("comments-entry-", tmpdir())
   await mkdir(join(root, "server"))
   await writeFile(join(root, "server/comments.ts"), source)
   const plugin = hubComments({ database: "main" })
@@ -38,8 +35,7 @@ it.each([
 })
 
 it("reads the Database name of either export form", async () => {
-  const root = await mkdtemp(join(tmpdir(), "comments-entry-"))
-  projects.push(root)
+  const root = await tempRoot("comments-entry-", tmpdir())
   const entry = join(root, "comments.ts")
   await writeFile(entry, "export default defineComments({ database: 'comments' })")
   expect(await readCommentsDatabase(entry)).toBe("comments")
@@ -61,8 +57,7 @@ it("lets in vetted people by default, and nobody anonymous outside development",
 })
 
 it("generates the live handler after Realtime contributes its presence room", async () => {
-  const root = await mkdtemp(join(tmpdir(), "comments-entry-"))
-  projects.push(root)
+  const root = await tempRoot("comments-entry-", tmpdir())
   await mkdir(join(root, "server"))
   await writeFile(join(root, "server/comments.ts"), `import { defineComments } from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, "../src/index.ts")).href)}\nexport const comments = defineComments()`)
   const comments = hubComments()
@@ -82,8 +77,7 @@ it("generates the live handler after Realtime contributes its presence room", as
 })
 
 it("discovers the operations schema through the real Database plugin", async () => {
-  const root = await mkdtemp(join(process.cwd(), ".comments-entry-"))
-  projects.push(root)
+  const root = await tempRoot(".comments-entry-", process.cwd())
   await mkdir(join(root, "server"))
   await writeFile(join(root, "package.json"), '{ "type": "module" }')
   await mkdir(join(root, "node_modules/@vite-hub"), { recursive: true })

@@ -15,17 +15,11 @@ its schema and notes routes.
 
 ## Create the D1 database
 
-A Cloudflare production build needs the database name. Without the ID, the
-build writes the D1 binding without `database_id`, and `vitehub deploy`
-creates the database before it builds. Without a name, the build stops with
-[`DATABASE_MISSING_D1_RESOURCE`](/docs/database/limits-and-errors#database_missing_d1_resource).
-Development does not need the database.
-
-A CI build that never deploys needs no ID. Do not upload such a build with
-`wrangler deploy`. Without the ID, Wrangler can bind an existing database with
-the same name in your Cloudflare account or create one. `vitehub deploy`
-stops with `SETUP_DEPLOY_D1_DATABASE_ID_MISSING` when a D1 binding that
-ViteHub manages has no ID.
+A Cloudflare production build needs the database name (see
+[Host output](/docs/database/hosts#host-output) and
+[`DATABASE_MISSING_D1_RESOURCE`](/docs/database/limits-and-errors#database_missing_d1_resource)).
+Development does not need the database. A CI build that never deploys needs no
+ID, but do not upload it with `wrangler deploy`.
 
 Create a new database with Wrangler, and note the name and the `database_id`
 in the output. With pnpm 11 or later, first [set the Wrangler builds in `allowBuilds`](/docs/hosts/cloudflare#install-wrangler).
@@ -96,11 +90,9 @@ routes on the Worker URL, and check that the row is in D1.
 ## Separate local and remote development
 
 Without `cloudflare.http`, local dev uses SQLite. A local row does not prove
-that remote D1 has the same schema or data.
-
-Use [D1 over HTTP](/docs/database/hosts) only on purpose. It shares
-Cloudflare's admin API limits. For steady traffic from outside Workers, use an
-authenticated proxy or a hosted database such as [Turso](/docs/database/turso).
+that remote D1 has the same schema or data. For remote access outside Workers,
+see [Use Cloudflare D1 over HTTP](/docs/database/hosts#use-cloudflare-d1-over-http)
+or [Turso](/docs/database/turso).
 
 See [Database configuration](/docs/database/configure) for resource inheritance
 and the [Cloudflare D1 docs](https://developers.cloudflare.com/d1/) for quotas

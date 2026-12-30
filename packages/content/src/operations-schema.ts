@@ -1,8 +1,7 @@
 import { isPlainRecord } from "@vite-hub/internal/object"
-import { defineOperation } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
-import { attempt, contentRuntime, guard, text } from "./operation-helpers.ts"
+import { attempt, contentRuntime, defineContentOperation, guard, text } from "./operation-helpers.ts"
 import { contentReferenceFields } from "./reference.ts"
 
 import type { ContentDevSchemaField, ContentDevSchemaResult } from "./results.ts"
@@ -39,7 +38,7 @@ function fieldsOf(schema: Record<string, unknown>): ContentDevSchemaField[] {
   })
 }
 
-export const schemaOperation = defineOperation({
+export const schemaOperation = defineContentOperation({
   cli: { positional: ["collection"] },
   description: "Show a collection's fields, paths, format, frontmatter JSON Schema, and available Comark components with their props.",
   input: v.strictObject({ collection: text }),
