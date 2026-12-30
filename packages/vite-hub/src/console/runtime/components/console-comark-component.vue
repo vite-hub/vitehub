@@ -94,7 +94,7 @@ function update(name: string, raw: unknown): void {
         :disabled="!editable"
         :aria-label="`Edit ${definition.label} props`"
       >
-        <Icon name="i-lucide-settings-2" class="size-3" aria-hidden="true" />
+        <Icon name="i-lucide-settings" class="size-3" aria-hidden="true" />
       </button>
       <template #content>
         <ConsoleComarkProps :entries="entries" :label="definition.label" :picker="Boolean(picker)" @choose="choose" @update="update" />
@@ -124,7 +124,7 @@ function update(name: string, raw: unknown): void {
           data-size="xs"
           :disabled="!editable"
         >
-          <Icon name="i-lucide-settings-2" data-slot="leadingIcon" />
+          <Icon name="i-lucide-settings" data-slot="leadingIcon" />
         </Button>
         <template #content>
           <ConsoleComarkProps :entries="entries" :label="definition.label" :picker="Boolean(picker)" @choose="choose" @update="update" />

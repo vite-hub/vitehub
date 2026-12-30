@@ -794,7 +794,7 @@ function message(error: unknown) {
               data-square
               @click="loadWorkspace"
             >
-              <Icon name="i-lucide-rotate-cw" data-slot="leadingIcon" />
+              <Icon name="i-lucide-refresh-cw" data-slot="leadingIcon" />
             </Button></ConsoleTooltip>
           <ConsoleTooltip
             v-if="workspace"

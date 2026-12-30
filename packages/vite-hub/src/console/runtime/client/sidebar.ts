@@ -100,7 +100,7 @@ export const consoleDocsItem: ConsoleMenuItem = {
   label: "Docs",
   to: "https://vitehub.dev/docs/console/get-started#link-a-deployed-app",
   target: "_blank",
-  trailingIcon: "i-lucide-arrow-up-right",
+  trailingIcon: "i-lucide-external-link",
 }
 
 /** Each request to open the search palette, from the Search row of the sidebar. The palette of the page watches it. */

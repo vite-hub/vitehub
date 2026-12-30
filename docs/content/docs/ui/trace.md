@@ -152,7 +152,7 @@ Wrap the `TraceLine` in a link. For a new tab, use an arrow icon and add "(opens
         Nuxt docs
         <span class="sr-only"> (opens in a new tab)</span>
       </TraceTitle>
-      <TraceIcon><UIcon name="i-lucide-arrow-up-right" /></TraceIcon>
+      <TraceIcon><UIcon name="i-lucide-external-link" /></TraceIcon>
     </TraceLine>
   </a>
 </template>

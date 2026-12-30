@@ -399,7 +399,7 @@ function documentSectionItems(section: ConsoleSectionId): ConsoleCommand[] {
         : { name: resolveConsoleRouteName(route.name, consoleSectionPageRouteName(section, page.id)), query: {} }, event),
     })),
     ...(entry?.collections ?? []).map(collection => ({
-      icon: collection.kind === "singleton" ? "i-lucide-settings-2" : "i-lucide-files",
+      icon: collection.kind === "singleton" ? "i-lucide-settings" : "i-lucide-files",
       keywords: collection.kind === "singleton" ? ["settings", "edit", collection.name, collection.path] : ["collection", "documents", collection.name],
       label: collection.label,
       suffix: collection.kind === "singleton" ? `${details.label} settings` : `${details.label} collection`,
