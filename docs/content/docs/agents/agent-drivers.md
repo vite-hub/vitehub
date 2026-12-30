@@ -58,7 +58,7 @@ Model strings call AI Gateway with `AI_GATEWAY_API_KEY` from the host process or
 
 ### Run on the AI emulator
 
-Model-backed Agents can run with no AI key in development and tests. ViteHub routes each model request to the [AI emulator](/docs/gateways/configure#ai-emulator), which replies from rules that you define, without changing Agent files. See [Turn it on in dev](/docs/agents/no-ai-key#turn-it-on-in-dev) to install `@emulators/core` and `@emulators/ai` and configure `agent.models.emulate`.
+Model-backed Agents can run with no AI key in development and tests. ViteHub routes each model request to the [AI emulator](/docs/gateways/configure#ai-emulator), which replies from rules that you define, without changing Agent files. See [Turn it on in dev](/docs/agents/no-ai-key#turn-it-on-in-dev) to install `@emulators/core` and `@emulators/ai` and configure `agent.models.emulate`. `vite dev` then starts the emulator and prints its URL once. Open the URL to see the calls.
 
 To run the emulator manually instead, start it and set `VITEHUB_MODELS=emulate`:
 
@@ -676,7 +676,7 @@ export default defineAgent({
 })
 ```
 
-`cliproxy()` and other presets with an `openai-compatible` route and bearer auth work the same way (see [Route model requests through a gateway](#route-model-requests-through-a-gateway)). Without a gateway, run `kimi login` on the host and ViteHub forwards `KIMI_CODE_HOME`.
+`cliproxy()` and other presets with an `openai-compatible` route and bearer auth work the same way (see [Route model requests through a gateway](#route-model-requests-through-a-gateway)). The private `KIMI_CODE_HOME` lists only the gateway provider and model, so a gateway run never uses host sign-ins. Without a gateway, run `kimi login` on the host and ViteHub forwards `KIMI_CODE_HOME`.
 
 ### Kiro
 

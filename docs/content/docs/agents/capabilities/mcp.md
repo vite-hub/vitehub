@@ -247,7 +247,11 @@ If Skills fail, the server keeps its tools. Servers without the resources capabi
 
 ## Executor through `mcp()`
 
-[Executor](https://executor.sh/) keeps the credentials and policies of many services behind one MCP endpoint (copy the URL from its **Connect** card, such as `https://executor.sh/acme/mcp`). Connect it through an OAuth 2 or [API key Connection](/docs/connections/configure#api-key-connections) named `executor` (using the same `connection` + `transport` form as [Authenticate through a Connection](#authenticate-through-a-connection), with `access: { 'agent:support': { read: true, write: ['fetch'], approve: false } }`), or without Connections via a `remoteMcpServer()` resolver reading a personal Executor API key from Server Env (same pattern as [Configure MCP servers](#configure-mcp-servers); Executor rejects organization keys for MCP sessions).
+[Executor](https://executor.sh/) keeps the credentials and policies of many services behind one MCP endpoint. Copy the endpoint, such as `https://executor.sh/acme/mcp`, from its **Connect** card.
+
+With Connections, define one named `executor` and use the form in [Authenticate through a Connection](#authenticate-through-a-connection). Allow the transport with `access: { 'agent:support': { read: true, write: ['fetch'], approve: false } }`. The Connection can use your app's OAuth client or an [API key Connection](/docs/connections/configure#api-key-connections) with a personal Executor API key.
+
+Without Connections, send a personal Executor API key from Server Env. Use a `remoteMcpServer()` resolver as in [Configure MCP servers](#configure-mcp-servers). Executor rejects organization keys for MCP sessions.
 
 The resolver runs per run, so a new key applies next run. Tools get names such as `mcp_executor_execute`. Lock them with `integrity: { executor: approvedExecutorTools }`.
 
