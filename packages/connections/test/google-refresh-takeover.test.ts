@@ -91,6 +91,17 @@ it("repeats a Google refresh when its token could not be stored", async () => {
   await expect(list(google.runtime)).resolves.toEqual(labels)
 })
 
+it("retries a stalled Google refresh in the same runtime after lease expiry", async () => {
+  const google = await stalledRefresh()
+  try {
+    await expect(list(google.runtime)).resolves.toEqual(labels)
+    expect(google.refreshes).toHaveLength(2)
+  }
+  finally {
+    await google.answerLate()
+  }
+})
+
 it("refuses a late call after a new Google sign-in", async () => {
   const google = await stalledRefresh()
   google.answers.exchange = granted("new-access")

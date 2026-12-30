@@ -195,7 +195,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   const now = options.now ?? Date.now
   const isoNow = (offsetMs = 0) => new Date(now() + offsetMs).toISOString()
   const blueskyContext = { now, request }
-  const refreshing = new Map<string, Promise<StoredToken>>()
+  const refreshing = new Map<string, { expiresAt: number, promise: Promise<StoredToken> }>()
   const tokenMutations = new Map<string, Promise<void>>()
   async function withTokenMutation<T>(name: string, run: () => Promise<T>): Promise<T> {
     const previous = tokenMutations.get(name)
@@ -490,11 +490,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   }
 
   async function refreshToken(
-    name: string,
-    definition: ConnectionDefinition,
-    stale: StoredToken,
-    force: boolean,
-    initial?: string,
+    name: string, definition: ConnectionDefinition, stale: StoredToken, force: boolean, initial?: string,
   ): Promise<StoredToken> {
     const connections = await getStore()
     const key = tokenKey(name)
@@ -624,11 +620,14 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   async function refresh(name: string, definition: ConnectionDefinition, stale: StoredToken, force: boolean, initial?: string): Promise<StoredToken> {
     const key = `${name}\0${stale.grantId ?? ""}\0${stale.accessToken}`
     let pending = refreshing.get(key)
-    if (!pending) {
-      pending = refreshToken(name, definition, stale, force, initial).finally(() => refreshing.delete(key))
+    if (!pending || pending.expiresAt <= now()) {
+      const promise = refreshToken(name, definition, stale, force, initial).finally(() => {
+        if (refreshing.get(key)?.promise === promise) refreshing.delete(key)
+      })
+      pending = { expiresAt: keepsRefreshToken(definition.provider) ? now() + REFRESH_LEASE_MS : Infinity, promise }
       refreshing.set(key, pending)
     }
-    const token = await pending
+    const token = await pending.promise
     requireRefreshGrant(name, definition, stale, token)
     return token
   }
