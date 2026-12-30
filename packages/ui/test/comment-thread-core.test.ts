@@ -217,7 +217,7 @@ describe("watchThreadOutsidePress", () => {
   };
 
   beforeEach(() => {
-    document.body.innerHTML = `<section id="thread"><button id="in"></button></section><div id="portal"></div><button id="out"></button><span data-slot="comment-pin" id="pin"></span><div class="vh-comment-menu" id="menu"></div>`;
+    document.body.innerHTML = `<section id="thread"><button id="in"></button></section><div id="portal"></div><button id="out"></button><span data-slot="comment-pin" id="pin"></span><div class="vh-comment-menu" id="menu"></div><div class="vh-comment-image-editor-overlay" id="backdrop"></div>`;
     inside = document.getElementById("in")!;
     portal = document.getElementById("portal")!;
     outside = document.getElementById("out")!;
@@ -236,8 +236,8 @@ describe("watchThreadOutsidePress", () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it("ignores a press inside the thread, inside a portal, on a pin, or on a menu", () => {
-    for (const target of [inside, portal, document.getElementById("pin")!, document.getElementById("menu")!]) press(target);
+  it("ignores a press inside the thread, inside a portal, on a pin, on a menu, or on the backdrop of the image overlay", () => {
+    for (const target of [inside, portal, document.getElementById("pin")!, document.getElementById("menu")!, document.getElementById("backdrop")!]) press(target);
     expect(close).not.toHaveBeenCalled();
   });
 
