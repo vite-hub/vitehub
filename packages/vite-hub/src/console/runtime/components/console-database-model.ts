@@ -204,6 +204,7 @@ export function consoleSchemaLines(
   tables: readonly ConsoleDatabaseTable[],
   relationships: readonly ConsoleDatabaseRelationship[],
 ): ConsoleSchemaLine[] {
+  if (!relationships.length) return [];
   const { cardWidth, columnStep, header, origin, row } = consoleSchemaLayout;
   const lanes = new Map<number | "top", number>();
   const reserveLane = (key: number | "top", start: number, end: number) => {
@@ -220,9 +221,13 @@ export function consoleSchemaLines(
     const width = gap ? columnStep - cardWidth : origin;
     return reserveLane(gap, edge - width + 8, edge - 8);
   };
+  const tablesByName = new Map<string, ConsoleDatabaseTable>();
+  for (const table of tables) {
+    if (!tablesByName.has(table.name)) tablesByName.set(table.name, table);
+  }
   const routes = relationships.flatMap((relationship) => {
-    const from = tables.find((table) => table.name === relationship.from.table);
-    const to = tables.find((table) => table.name === relationship.to.table);
+    const from = tablesByName.get(relationship.from.table);
+    const to = tablesByName.get(relationship.to.table);
     const fromRow = from?.columns.findIndex((column) => column.name === relationship.from.column) ?? -1;
     const toRow = to?.columns.findIndex((column) => column.name === relationship.to.column) ?? -1;
     if (!from || !to || fromRow < 0 || toRow < 0) return [];

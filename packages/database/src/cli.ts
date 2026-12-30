@@ -15,6 +15,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "pathe"
 import { formatInstallArgument, installSpecifier } from "@vite-hub/internal/features"
 import { formatRuntimeDiagnosticError, isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { defineGrant } from "@vite-hub/runtime/internal/grant"
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
 import { isRecord } from "@vite-hub/internal/object"
 
@@ -1495,8 +1496,7 @@ function generateRetry(args: string[]): { command: string, hints: unknown[], hin
   for (let index = 0; index < args.length; index++) {
     const [, option, inline] = /^(--hints(?:-file)?)(?:=(.*))?$/s.exec(args[index]!) ?? []
     if (!option) {
-      const arg = args[index]!
-      command.push(/^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`)
+      command.push(shellArgument(args[index]!))
       continue
     }
     const value = inline ?? args[++index] ?? ""

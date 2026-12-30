@@ -130,19 +130,19 @@ function newModel(): Model {
   return { leased: new Set(), released: new Set(), pc: new Map(runs.map(id => [id, "idle"])), row: new Map(runs.map(id => [id, "none"])), slots: new Set() }
 }
 
-function expectedAcquire(model: Model, id: string, limit: number, lazy: boolean): { admitted: boolean, slots: Set<string> } {
-  const live = (set: Set<string>) => new Set([...set].filter(holder => model.row.get(holder) === "live"))
+function expectedAcquire(model: Model, id: string, limit: number, lazy: boolean, cancelDuringBody: boolean): { admitted: boolean, slots: Set<string> } {
+  const keptOf = (set: Set<string>) => new Set([...set].filter(holder => model.row.get(holder) === "live" || (cancelDuringBody && model.row.get(holder) === "canceled" && model.leased.has(holder))))
   if (lazy) {
     if (model.slots.has(id)) return { admitted: true, slots: model.slots }
-    const kept = model.slots.size < limit ? model.slots : live(model.slots)
+    const kept = model.slots.size < limit ? model.slots : keptOf(model.slots)
     return kept.size < limit ? { admitted: true, slots: new Set([...kept, id]) } : { admitted: false, slots: kept }
   }
-  const after = new Set([...model.slots].filter(holder => model.row.get(holder) === "live" || (model.row.get(holder) === "canceled" && model.leased.has(holder))))
+  const after = keptOf(model.slots)
   if (after.has(id)) return { admitted: true, slots: after }
   return after.size < limit ? { admitted: true, slots: new Set([...after, id]) } : { admitted: false, slots: after }
 }
 
-async function play(store: Store, lazy: boolean, limit: number, commands: Command[]): Promise<void> {
+async function play(store: Store, lazy: boolean, cancelDuringBody: boolean, limit: number, commands: Command[]): Promise<void> {
   const model = newModel()
   for (const step of commands) {
     const id = runs[step.run]!
@@ -164,7 +164,7 @@ async function play(store: Store, lazy: boolean, limit: number, commands: Comman
           model.pc.set(id, "failed")
           break
         }
-        const expected = expectedAcquire(model, id, limit, lazy)
+        const expected = expectedAcquire(model, id, limit, lazy, cancelDuringBody)
         expect(await store.acquire(id, limit)).toBe(expected.admitted)
         model.slots = expected.slots
         model.leased = new Set([...model.leased].filter(holder => expected.slots.has(holder)))
@@ -181,7 +181,7 @@ async function play(store: Store, lazy: boolean, limit: number, commands: Comman
         const held = model.slots.has(id)
         expect(await store.enter(id)).toBe(held)
         model.pc.set(id, held ? "body" : "ask")
-        if (held && !lazy) model.leased.add(id)
+        if (held && cancelDuringBody) model.leased.add(id)
         break
       }
       case "release":
@@ -214,10 +214,10 @@ async function play(store: Store, lazy: boolean, limit: number, commands: Comman
         break
       case "cancel": {
         if (row !== "live") break
-        const next = lazy ? "ended" : "canceled"
+        const next = cancelDuringBody ? "canceled" : "ended"
         model.row.set(id, next)
         await store.setRow(id, next)
-        if (["idle", "ask", "parked"].includes(pc) || (["enter", "body"].includes(pc) && lazy)) model.pc.set(id, "failed")
+        if (["idle", "ask", "parked"].includes(pc) || (["enter", "body"].includes(pc) && !cancelDuringBody)) model.pc.set(id, "failed")
         break
       }
       case "expire":
@@ -235,16 +235,16 @@ async function play(store: Store, lazy: boolean, limit: number, commands: Comman
 }
 
 const stores = [
-  { name: "SQLite store", lazy: false, create: createSqliteStore },
-  { name: "Cloudflare counter", lazy: true, create: createCloudflareStore },
+  { name: "SQLite store", lazy: true, cancelDuringBody: true, create: createSqliteStore },
+  { name: "Cloudflare counter", lazy: true, cancelDuringBody: false, create: createCloudflareStore },
 ]
 
 describe("workflow concurrency slots against WorkflowSlots.tla", () => {
-  for (const { name, lazy, create } of stores) {
+  for (const { name, lazy, cancelDuringBody, create } of stores) {
     it(`${name} keeps holders at or under the limit, frees ended runs, and keeps live runs`, async () => {
       await fc.assert(
         fc.asyncProperty(fc.integer({ min: 1, max: 2 }), fc.array(command, { maxLength: 40 }), async (limit, commands) => {
-          await play(create(), lazy, limit, commands)
+          await play(create(), lazy, cancelDuringBody, limit, commands)
         }),
         {
           ...propertyRuns(),
@@ -275,7 +275,7 @@ describe("workflow concurrency slots against WorkflowSlots.tla", () => {
     })
 
     it(`${name} keeps holders at or under the limit when a cancel lands during a body`, async () => {
-      await play(create(), lazy, 1, [
+      await play(create(), lazy, cancelDuringBody, 1, [
         { kind: "createRow", run: 0 },
         { kind: "begin", run: 0 },
         { kind: "acquire", run: 0 },
@@ -302,7 +302,7 @@ describe("workflow concurrency slots against WorkflowSlots.tla", () => {
     })
 
     it(`${name} stops a run that a cancel took the slot from before its body`, async () => {
-      await play(create(), lazy, 1, [
+      await play(create(), lazy, cancelDuringBody, 1, [
         { kind: "createRow", run: 0 },
         { kind: "begin", run: 0 },
         { kind: "acquire", run: 0 },

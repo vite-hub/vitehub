@@ -2,11 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createDriver as createCloudflareDriver } from "../src/drivers/cloudflare-native.ts"
 import { createBlobStorage } from "../src/storage.ts"
-import { fsStorage as createFsStorage, sha256 } from "./support/storage.ts"
+import { createGate, fsStorage as createFsStorage, sha256 } from "./support/storage.ts"
 
 import type { BlobStorage } from "../src/types.ts"
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -56,6 +57,30 @@ describe("blob.delete({ prefix }) on fs", () => {
     expect(after!.items).toEqual([])
   })
 
+  it.each(["array", "prefix"])("clears variants when the cache check fails during %s deletion", async (kind) => {
+    const { driver, storage } = await fsStorage()
+    const paths = ["photos/a.png", "photos/b.png"]
+    const variant = (path: string) => `_vitehub/derived/${sha256(JSON.stringify(path))}/small`
+    for (const path of paths) {
+      await driver.put(path, "original")
+      await driver.put(variant(path), "cached")
+    }
+    await driver.put(variant("other.png"), "keep")
+    const list = driver.list.bind(driver)
+    const failure = new Error("Cache check failed")
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    vi.spyOn(driver, "list").mockImplementation(async (options) => {
+      if (options?.prefix === "_vitehub/derived/") throw failure
+      return list(options)
+    })
+
+    const [error] = kind === "array" ? await storage.delete(paths) : await storage.delete({ prefix: "photos/" })
+
+    expect(error).toBeUndefined()
+    expect(log).toHaveBeenCalledWith("[vitehub/blob] Derived cache cleanup failed", failure)
+    expect(await pathnames(storage)).toEqual([variant("other.png")])
+  })
+
   it("keeps reserved ViteHub objects unless the prefix names them", async () => {
     const { driver, storage } = await fsStorage()
     await storage.put("_vitehub-notes.txt", "x")
@@ -82,16 +107,18 @@ describe("blob.delete({ prefix }) on fs", () => {
   })
 })
 
-describe("blob.delete({ prefix }) on Cloudflare R2", () => {
+describe("blob.delete on Cloudflare R2", () => {
   it("reads every list page before it deletes, in batches of at most 100 keys", async () => {
     const keys = new Set(Array.from({ length: 250 }, (_, index) => `logs/${String(index).padStart(3, "0")}.txt`))
     keys.add("other.txt")
     const deletedWhileListing: string[] = []
     let listing = false
     const bucket = {
-      delete: vi.fn(async (key: string) => {
-        if (listing) deletedWhileListing.push(key)
-        keys.delete(key)
+      delete: vi.fn(async (keyOrKeys: string | string[]) => {
+        for (const key of Array.isArray(keyOrKeys) ? keyOrKeys : [keyOrKeys]) {
+          if (listing) deletedWhileListing.push(key)
+          keys.delete(key)
+        }
       }),
       list: vi.fn(async ({ cursor, limit = 1000, prefix = "" }: { cursor?: string, limit?: number, prefix?: string }) => {
         listing = true
@@ -119,6 +146,78 @@ describe("blob.delete({ prefix }) on Cloudflare R2", () => {
     expect(deletedWhileListing).toEqual([])
     const userBatches = deleteBatch.mock.calls.map(([batch]) => batch).filter(batch => Array.isArray(batch) && batch[0]?.startsWith("logs/"))
     expect(userBatches.map(batch => batch.length)).toEqual([100, 100, 50])
+    expect(bucket.delete).toHaveBeenCalledTimes(3)
+    expect(bucket.list.mock.calls.filter(([options]) => options?.prefix?.startsWith("_vitehub/derived/"))).toEqual([[expect.objectContaining({ limit: 1, prefix: "_vitehub/derived/" })]])
+  })
+
+  it.each([1000, 1001])("dispatches all batches of %i keys before the first response", async (count) => {
+    const paths = Array.from({ length: count }, (_, index) => `bulk/${index}.txt`)
+    const keys = new Set(paths)
+    const gate = createGate()
+    const bucket = {
+      delete: vi.fn(async (batch: string[]) => {
+        for (const key of batch) keys.delete(key)
+        if (batch[0] === paths[0]) await gate.paused
+      }),
+    }
+    vi.stubGlobal("BUCKET", bucket)
+    const driver = createCloudflareDriver({ binding: "BUCKET", driver: "cloudflare" })
+
+    const pending = driver.delete(paths)
+    const last = paths[count - 1]!
+    expect(keys.size).toBe(0)
+    keys.add(last)
+    gate.release()
+    await pending
+
+    expect(bucket.delete.mock.calls.map(([batch]) => batch.length)).toEqual(count === 1000 ? [1000] : [1000, 1])
+    expect([...keys]).toEqual([last])
+  })
+
+  it.each(["rejected", "response lost"])("reports a failed R2 batch without retrying when the first request is %s", async (failure) => {
+    const paths = Array.from({ length: 1001 }, (_, index) => `bulk/${index}.txt`)
+    const keys = new Set(paths)
+    const bucket = {
+      delete: vi.fn(async (batch: string[]) => {
+        const first = batch[0] === paths[0]
+        if (first && failure === "rejected") throw new Error(failure)
+        for (const key of batch) keys.delete(key)
+        if (first) throw new Error(failure)
+      }),
+    }
+    vi.stubGlobal("BUCKET", bucket)
+    const storage = createBlobStorage(createCloudflareDriver({ binding: "BUCKET", driver: "cloudflare" }))
+
+    const [error] = await storage.delete(paths)
+
+    expect(error?.code).toBe("BLOB_OPERATION_FAILED")
+    expect(bucket.delete).toHaveBeenCalledTimes(2)
+    expect(keys.size).toBe(failure === "rejected" ? 1000 : 0)
+  })
+
+  it("clears derived entries when present", async () => {
+    const keys = new Set(["item/a.txt", "item/b.txt"])
+    const bucket = {
+      delete: vi.fn(async (keyOrKeys: string | string[]) => {
+        for (const key of Array.isArray(keyOrKeys) ? keyOrKeys : [keyOrKeys]) keys.delete(key)
+      }),
+      list: vi.fn(async ({ limit = 1000, prefix = "" }: { limit?: number, prefix?: string }) => {
+        const page = [...keys].filter(key => key.startsWith(prefix)).sort().slice(0, limit)
+        return {
+          objects: page.map(key => ({ metadata: {}, key, size: 1, uploaded: new Date(0) })),
+          truncated: false,
+        }
+      }),
+    }
+    vi.stubGlobal("BUCKET", bucket)
+    const driver = createCloudflareDriver({ binding: "BUCKET", driver: "cloudflare" })
+    const derivedA = `_vitehub/derived/${sha256(JSON.stringify("item/a.txt"))}/v1`
+    const unrelated = `_vitehub/derived/${sha256(JSON.stringify("other.txt"))}/v1`
+    keys.add(unrelated)
+    keys.add(derivedA)
+    const storage = createBlobStorage(driver, "default", { images: false })
+    expect(await storage.delete(["item/a.txt", "item/b.txt"])).toEqual([undefined, undefined])
+    expect([...keys]).toEqual([unrelated])
   })
 
   it("returns BLOB_OPERATION_FAILED when the provider fails", async () => {

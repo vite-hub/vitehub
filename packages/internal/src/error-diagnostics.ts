@@ -38,7 +38,7 @@ export const internalErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     INTERNAL_B0049: {
-      fix: "Set `cli: { namespace, command }` on one of the two operations.",
+      fix: "Set `cli: { command: [\"group\", \"verb\"] }` on one of the two operations, so each runs as a different `vitehub group verb` command.",
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     INTERNAL_B0050: {

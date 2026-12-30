@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createSiteState, siteStateHash, verifySiteToken } from "@vite-hub/internal/site-token"
 
-import { createConsoleSiteStore, readSiteIntent, siteIntentCookie, siteIntentLifetime, siteIntentSetCookie, siteMember } from "../src/site-access.ts"
+import { createConsoleSiteStore, readSiteIntent, siteIntentCookie, siteIntentLifetime, siteIntentSetCookie, siteMember, sitePassCookie } from "../src/site-access.ts"
 
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 import { decodeCallerHeader, firstCookie, jsonPost, publicKeysFor } from "./support/auth.ts"
@@ -753,5 +753,94 @@ describe("Impersonation and Content preview in the Console", () => {
     const site = siteIntentSetCookie("i".repeat(43), { ...intent, kind: "site" as never }, false).split(";")[0]!.split("=")[1]!
     expect(readSiteIntent(site, 1_000)).toBeUndefined()
     expect(siteIntentSetCookie("i".repeat(43), undefined, true)).toBe(`__Host-vitehub-site-intent-${"i".repeat(43)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure`)
+  })
+})
+
+describe("Shared-URL visit and preview lookup efficiency", () => {
+  async function setupSharedUrl() {
+    const teams: [string, string, string][] = []
+    const members: [string, string, string, string][] = []
+    for (let i = 1; i <= 6; i++) {
+      teams.push([`t-${i}`, `Team ${i}`, `t-${i}`])
+      members.push([`m-owner-${i}`, `t-${i}`, "u-other", "owner"])
+    }
+    members.push(
+      ["m-ada-trashed", "t-4", "u-ada", "owner"],
+      ["m-ada-limited", "t-5", "u-ada", "member"],
+      ["m-ada-target", "t-6", "u-ada", "owner"],
+    )
+    const { client, db } = await openConsoleDatabase({
+      seed: {
+        users: [["u-other", "Other"], ["u-ada", "Ada"]],
+        teams,
+        members,
+      },
+    })
+    state.db = db
+    const projects: LinkedConsoleProject[] = []
+    for (let i = 1; i <= 6; i++) {
+      const created = (await createConsoleProjectStore(db, consoleTestSecret, `t-${i}`).create({ url: appUrl, createdBy: "u-other" }))!
+      await client.execute({ sql: "update console_projects set created_at = ? where id = ?", args: [i * 1000, created.id] })
+      projects.push(created)
+    }
+    await client.execute({ sql: "insert into console_archived_teams (team_id, archived_at, archived_by) values ('t-4', 1, 'u-other')", args: [] })
+    await client.execute({ sql: "insert into console_member_apps (member_id, project_ids) values ('m-ada-limited', '[]')", args: [] })
+    const statementSql = (stmt: string | { sql: string } | [string, ...unknown[]]) => typeof stmt === "string" ? stmt : Array.isArray(stmt) ? stmt[0] : stmt.sql
+    const queries: string[] = []
+    const origExecute = client.execute.bind(client)
+    vi.spyOn(client, "execute").mockImplementation((stmt) => {
+      queries.push(statementSql(stmt))
+      return origExecute(stmt)
+    })
+    return { db, projects, queries, target: projects[5]! }
+  }
+
+  it("resolves previewVisit across many teams in one joined query, skipping archived teams and unreachable projects", async () => {
+    const { queries, target } = await setupSharedUrl()
+    app.answer = { ok: true, output: { path: "/blog/hello" } }
+    state.user = { id: "u-ada" }
+    const appState = createSiteState()
+    const intent = "P".repeat(43)
+    const query = new URLSearchParams({ app: appUrl, state: await siteStateHash(appState), return: "/", intent, kind: "preview", section: "content", collection: "posts", id: "blog/hello" })
+    const response = await visit.fetch(new Request(`${consoleOrigin}/visit?${query}`))
+    expect(response.status).toBe(303)
+    expect(await verifyAt(target, response.headers.get("location")!, appState, "preview")).toMatchObject({ ok: true, claims: { sub: "u-ada" } })
+    expect(queries.filter(sql => sql.includes('"member"'))).toHaveLength(1)
+  })
+
+  it("resolves siteVisitRoute without a pass cookie in one joined member query and filters pass cookies before querying", async () => {
+    const { projects, queries, target } = await setupSharedUrl()
+    state.user = { id: "u-ada" }
+
+    const first = await visitApp(undefined)
+    expect(first.response.status).toBe(303)
+    expect(await verifyAt(target, first.location, first.appState)).toMatchObject({ ok: true, claims: { sub: "u-ada" } })
+    expect(queries.filter(sql => sql.includes('"member"'))).toHaveLength(1)
+    expect(queries.filter(sql => sql.includes('"console_site_grants"') && sql.includes("update"))).toHaveLength(0)
+
+    const validPass = firstCookie(first.response)
+    const emptyDuplicatePass = `${sitePassCookie(target.id, true)}=; ${validPass}`
+    const unrelatedPass = `${sitePassCookie("not-linked-project", true)}=unrelated-secret`
+
+    queries.length = 0
+    const dup = await visitApp(emptyDuplicatePass)
+    expect(dup.response.status).toBe(303)
+    expect(queries.filter(sql => sql.includes('"console_site_grants"') && sql.includes("update"))).toHaveLength(0)
+    expect(queries.filter(sql => sql.includes('"member"'))).toHaveLength(1)
+
+    state.user = null
+    queries.length = 0
+    const withPass = await visitApp(`${unrelatedPass}; ${validPass}`)
+    expect(withPass.response.status).toBe(303)
+    expect(await verifyAt(target, withPass.location, withPass.appState)).toMatchObject({ ok: true, claims: { sub: "u-ada" } })
+    expect(queries.filter(sql => sql.includes('"console_site_grants"') && sql.includes("update"))).toHaveLength(2)
+
+    state.user = { id: "u-ada" }
+    queries.length = 0
+    const pinned = await visitApp(`${sitePassCookie(projects[0]!.id, true)}=other-secret`, target.id)
+    expect(pinned.response.status).toBe(303)
+    expect(await verifyAt(target, pinned.location, pinned.appState)).toMatchObject({ ok: true, claims: { sub: "u-ada" } })
+    expect(queries.filter(sql => sql.includes('"console_site_grants"') && sql.includes("update"))).toHaveLength(0)
+    expect(queries.filter(sql => sql.includes('"member"'))).toHaveLength(1)
   })
 })

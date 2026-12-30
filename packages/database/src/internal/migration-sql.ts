@@ -1,5 +1,10 @@
 import type { DatabaseDialect } from "../types.ts"
 
+import { scanSqlStatements, splitSqlStatements, statementBreakpoint } from "./sql-split.ts"
+
+export { quoteIdentifier } from "./sql-identifier.ts"
+export { splitSqlStatements } from "./sql-split.ts"
+
 /** A statement in a pending migration that removes data. */
 export interface DataLossStatement {
   reason: string
@@ -25,13 +30,10 @@ export type TableReferences = ReadonlyMap<string, readonly ReferencingKey[]>
 const identifier = String.raw`(?:"(?:[^"]|"")+"|'(?:[^']|'')+'|\x60(?:[^\x60]|\x60\x60)+\x60|\[[^\]]+\]|[\w$]+)`
 const qualifiedName = String.raw`(?:${identifier}\s*\.\s*)?${identifier}`
 const schemaQualifiedTable = new RegExp(String.raw`^${identifier}\.(${identifier})$`)
-
-/** Splits SQL into statements at semicolons outside of quotes, Postgres dollar quotes, and comments. Comments are removed. */
-export function splitSqlStatements(sql: string, dialect: DatabaseDialect = "sqlite"): string[] {
-  return scanSqlStatements(sql, dialect).statements
-}
-
-const statementBreakpoint = "--> statement-breakpoint"
+const identifierGlobal = new RegExp(identifier, "g")
+const trailingIdentifier = new RegExp(`${identifier}$`)
+const qualifiedNameGlobal = new RegExp(qualifiedName, "g")
+const leadingSchema = new RegExp(String.raw`^(${identifier})\.`)
 
 /**
  * Adds Drizzle's `--> statement-breakpoint` between the statements of each part of a migration, such as a hand-written
@@ -93,160 +95,28 @@ function addPartBreakpoints(sql: string, dialect: DatabaseDialect): string {
   return result + sql.slice(start)
 }
 
-function scanSqlStatements(sql: string, dialect: DatabaseDialect): { ends: (number | undefined)[], statements: string[], breakpoints: number[] } {
-  const ends: (number | undefined)[] = []
-  const statements: string[] = []
-  const breakpoints: number[] = []
-  const postgres = dialect === "postgresql"
-  const word = /[A-Z_a-z\u0080-\uFFFF][\w$\u0080-\uFFFF]*/y
-  const tag = /\$(?:[A-Z_a-z\u0080-\uFFFF][\w\u0080-\uFFFF]*)?\$/y
-  const lineEnd = /[\r\n]/g
-  let current = ""
-  let quote: "'" | '"' | "`" | "]" | undefined
-  let escapeString = false
-  let standardStrings = true
-  let parens = 0
-  let atomicDepth = 0
-  let pendingBegin = false
-  const finish = (end?: number) => {
-    const statement = current.trim()
-    if (!statement) return
-    if (postgres) {
-      const setting = /^SET\s+(?:(?:LOCAL|SESSION)\s+)?standard_conforming_strings\s*(?:=|\bTO\b)\s*'?([\w]+)'?$/i.exec(statement)?.[1]
-      if (setting) standardStrings = !/^(?:off|false|no|0)$/i.test(setting)
-      else if (/^RESET\s+(?:standard_conforming_strings|ALL)$/i.test(statement)) standardStrings = true
-    }
-    statements.push(end === undefined ? statement : `${statement};`)
-    ends.push(end)
-  }
-  for (let index = 0; index < sql.length; index++) {
-    const char = sql[index]!
-    const next = sql[index + 1]
-    if (quote) {
-      current += char
-      if (escapeString && char === "\\" && next !== undefined) {
-        current += next
-        index++
-      }
-      else if (char === quote) {
-        if (next === quote) {
-          current += next
-          index++
-        }
-        else {
-          quote = undefined
-          escapeString = false
-        }
-      }
-      continue
-    }
-    if (char === "-" && next === "-") {
-      lineEnd.lastIndex = index
-      const end = postgres ? (lineEnd.exec(sql)?.index ?? -1) : sql.indexOf("\n", index)
-      if (postgres && !atomicDepth && !parens && sql.slice(index, end === -1 ? sql.length : end).trimEnd() === statementBreakpoint) {
-        breakpoints.push(index)
-        finish()
-        if (ends.length) ends[ends.length - 1] = undefined
-        current = ""
-      }
-      index = end === -1 ? sql.length : end - 1
-      continue
-    }
-    if (char === "/" && next === "*") {
-      if (postgres) {
-        index = postgresBlockCommentEnd(sql, index)
-      }
-      else {
-        const end = sql.indexOf("*/", index + 2)
-        index = end === -1 ? sql.length : end + 1
-      }
-      current += " "
-      continue
-    }
-    word.lastIndex = index
-    const token = postgres ? word.exec(sql)?.[0] : undefined
-    if (token) {
-      const keyword = token.toUpperCase()
-      if (keyword === "ATOMIC" && pendingBegin) atomicDepth++
-      if (atomicDepth && keyword === "CASE") atomicDepth++
-      if (atomicDepth && keyword === "END") atomicDepth--
-      pendingBegin = keyword === "BEGIN" && /^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|PROCEDURE)\b/i.test(current)
-      current += token
-      index += token.length - 1
-      if (keyword === "E" && sql[index + 1] === "'") {
-        quote = "'"
-        escapeString = true
-        current += "'"
-        index++
-      }
-      continue
-    }
-    if (!/\s/.test(char)) pendingBegin = false
-    tag.lastIndex = index
-    const dollarQuote = postgres && char === "$" && !/[\w$\u0080-\uFFFF]/.test(sql[index - 1] ?? "") ? tag.exec(sql)?.[0] : undefined
-    if (dollarQuote) {
-      const end = sql.indexOf(dollarQuote, index + dollarQuote.length)
-      const stop = end === -1 ? sql.length : end + dollarQuote.length
-      current += sql.slice(index, stop)
-      index = stop - 1
-      continue
-    }
-    if (char === "'" || char === "\"" || (!postgres && char === "`")) {
-      quote = char
-      escapeString = postgres && char === "'" && !standardStrings
-      current += char
-      continue
-    }
-    if (!postgres && char === "[") {
-      quote = "]"
-      current += char
-      continue
-    }
-    if (postgres && char === "(") parens++
-    if (postgres && char === ")") parens--
-    if (char === ";" && !parens && !atomicDepth) {
-      finish(index + 1)
-      current = ""
-      continue
-    }
-    current += char
-  }
-  finish()
-  return { breakpoints, ends, statements }
-}
-
-function postgresBlockCommentEnd(sql: string, start: number): number {
-  const delimiters = /\/\*|\*\//g
-  delimiters.lastIndex = start + 2
-  let depth = 1
-  for (let match = delimiters.exec(sql); match; match = delimiters.exec(sql)) {
-    depth += match[0] === "/*" ? 1 : -1
-    if (!depth) return match.index + 1
-  }
-  return sql.length - 1
-}
-
 function tableKey(name: string): string {
-  return [...name.matchAll(new RegExp(identifier, "g"))].map(([part]) => {
+  return [...name.matchAll(identifierGlobal)].map(([part]) => {
     const value = /^["'`[]/.test(part) ? unquote(part) : part.toLowerCase()
     return /^[\w$]+$/.test(value) ? value : `"${value.replaceAll('"', '""')}"`
   }).join(".")
 }
 
 function unquote(name: string): string {
-  const last = name.match(new RegExp(`${identifier}$`))?.[0] ?? name
+  const last = name.match(trailingIdentifier)?.[0] ?? name
   if (/^["'`]/.test(last)) return last.slice(1, -1).replaceAll(last[0]! + last[0]!, last[0]!)
   if (last.startsWith("[")) return last.slice(1, -1)
   return last
 }
 
 function listNames(list: string): string[] {
-  return [...list.matchAll(new RegExp(identifier, "g"))].map(match => unquote(match[0]))
+  return [...list.matchAll(identifierGlobal)].map(match => unquote(match[0]))
 }
 
 const dropTable = new RegExp(String.raw`^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(${qualifiedName}(?:\s*,\s*${qualifiedName})*)`, "i")
 const alterDrop = new RegExp(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(${qualifiedName})\s+DROP\s+(?!CONSTRAINT\b|DEFAULT\b|NOT\s+NULL\b|EXPRESSION\b|IDENTITY\b)(?:COLUMN\s+)?(?:IF\s+EXISTS\s+)?(${identifier})`, "i")
 const truncateTarget = String.raw`(?:ONLY\s+)?(${qualifiedName})(?:\s*\*)?`
+const truncateTargetGlobal = new RegExp(truncateTarget, "gi")
 const truncate = new RegExp(String.raw`^TRUNCATE\s+(?:TABLE\s+)?(${truncateTarget}(?:\s*,\s*${truncateTarget})*)`, "i")
 const deleteFrom = new RegExp(String.raw`^DELETE\s+FROM\s+(${qualifiedName})`, "i")
 const dropSchema = new RegExp(String.raw`^DROP\s+SCHEMA\s+(?:IF\s+EXISTS\s+)?(${identifier})`, "i")
@@ -309,7 +179,11 @@ function describeReferencingRows(table: string, references: TableReferences | un
  * `before` holds the columns of each table before the migration, so a SQLite table rebuild that keeps every column is safe.
  */
 export function findDataLoss(statements: readonly string[], before?: TableColumns, references?: TableReferences, dialect: DatabaseDialect = "sqlite"): DataLossStatement[] {
-  const split = statements.flatMap(statement => splitSqlStatements(statement, dialect))
+  return findDataLossFromSplit(statements.flatMap(statement => splitSqlStatements(statement, dialect)), before, references)
+}
+
+/** Same as `findDataLoss()`, for statements that have already been split with `splitSqlStatements()`. */
+export function findDataLossFromSplit(split: readonly string[], before?: TableColumns, references?: TableReferences): DataLossStatement[] {
   const rebuilds = findRebuilds(split)
   const found: DataLossStatement[] = []
   for (const statement of split) {
@@ -322,7 +196,7 @@ export function findDataLoss(statements: readonly string[], before?: TableColumn
 function classifyStatement(statement: string, rebuilds: ReadonlyMap<string, Rebuild>, before: TableColumns | undefined, references: TableReferences | undefined): Omit<DataLossStatement, "statement"> | undefined {
   let match = statement.match(dropTable)
   if (match) {
-    const losses = [...match[1]!.matchAll(new RegExp(qualifiedName, "g"))].flatMap(([name]) => {
+    const losses = [...match[1]!.matchAll(qualifiedNameGlobal)].flatMap(([name]) => {
       const table = unquote(name)
       const rebuild = rebuilds.get(table.toLowerCase())
       if (!rebuild) {
@@ -340,7 +214,7 @@ function classifyStatement(statement: string, rebuilds: ReadonlyMap<string, Rebu
   }
   if ((match = statement.match(alterDrop))) return { reason: `drops column "${unquote(match[2]!)}" from "${unquote(match[1]!)}"`, tables: [tableKey(match[1]!)] }
   if ((match = statement.match(truncate))) {
-    const targets = [...match[1]!.matchAll(new RegExp(truncateTarget, "gi"))]
+    const targets = [...match[1]!.matchAll(truncateTargetGlobal)]
     const names = targets.map(target => target[1]!)
     const explicitOnly = targets.every(target => /^ONLY\b/i.test(target[0]))
       && !hasKeywordOutsideQuotes(statement.slice(match[0].length), "CASCADE")
@@ -359,9 +233,32 @@ function hasKeywordOutsideQuotes(sql: string, keyword: string): boolean {
   return keywordIndexes(sql, keyword).length > 0
 }
 
+function isWordCode(code: number): boolean {
+  return (code >= 48 && code <= 57)
+    || (code >= 65 && code <= 90)
+    || (code >= 97 && code <= 122)
+    || code === 95
+    || code === 36
+}
+
+function matchesAsciiKeyword(sql: string, index: number, keyword: string): boolean {
+  const length = keyword.length
+  if (index + length > sql.length) return false
+  if (index > 0 && isWordCode(sql.charCodeAt(index - 1))) return false
+  if (index + length < sql.length && isWordCode(sql.charCodeAt(index + length))) return false
+  for (let offset = 1; offset < length; offset++) {
+    let code = sql.charCodeAt(index + offset)
+    if (code >= 97 && code <= 122) code -= 32
+    if (code !== keyword.charCodeAt(offset)) return false
+  }
+  return true
+}
+
 function keywordIndexes(sql: string, keyword: string, scope: "all" | "top-level" = "all"): number[] {
   let depth = 0
   const found: number[] = []
+  const firstCode = keyword.charCodeAt(0)
+  const topLevel = scope === "top-level"
   let quote: "'" | '"' | "`" | "]" | undefined
   for (let index = 0; index < sql.length; index++) {
     const char = sql[index]!
@@ -381,14 +278,14 @@ function keywordIndexes(sql: string, keyword: string, scope: "all" | "top-level"
       quote = "]"
       continue
     }
-    if (scope === "top-level") {
+    if (topLevel) {
       if (char === "(") depth++
       if (char === ")") depth--
       if (depth) continue
     }
-    if (sql.slice(index, index + keyword.length).toUpperCase() === keyword
-      && (index === 0 || !/[\w$]/.test(sql[index - 1]!))
-      && (index + keyword.length === sql.length || !/[\w$]/.test(sql[index + keyword.length]!))) found.push(index)
+    let code = sql.charCodeAt(index)
+    if (code >= 97 && code <= 122) code -= 32
+    if (code === firstCode && matchesAsciiKeyword(sql, index, keyword)) found.push(index)
   }
   return found
 }
@@ -591,7 +488,7 @@ function trackNewTables(statement: string, tables: NewTables) {
   if ((match = statement.match(renameTo))) {
     const from = tableKey(match[1]!)
     const target = tableKey(match[2]!)
-    const schema = from.match(new RegExp(String.raw`^(${identifier})\.`))?.[1]
+    const schema = from.match(leadingSchema)?.[1]
     const to = schema && !schemaQualifiedTable.test(target) ? `${schema}.${target}` : target
     forgetUnqualifiedAlias(to)
     if (noOlderRows.has(from)) add(to)
@@ -602,7 +499,7 @@ function trackNewTables(statement: string, tables: NewTables) {
     return
   }
   if ((match = statement.match(dropTable))) {
-    for (const [name] of match[1]!.matchAll(new RegExp(qualifiedName, "g"))) releaseDroppedOrRenamedName(tableKey(name))
+    for (const [name] of match[1]!.matchAll(qualifiedNameGlobal)) releaseDroppedOrRenamedName(tableKey(name))
     return
   }
   if ((match = statement.match(writeInto))) {
@@ -612,6 +509,18 @@ function trackNewTables(statement: string, tables: NewTables) {
   if (setSchema.test(statement) || (/^ALTER\s+TABLE\b/i.test(statement)
     && (hasKeywordOutsideQuotes(statement, "ATTACH") || hasKeywordOutsideQuotes(statement, "INHERIT")))) noOlderRows.clear()
   if (!keepsRows.test(statement)) noOlderRows.clear()
+}
+
+function createNewTables(dialect: DatabaseDialect): NewTables {
+  return { deleteOrUpdateTriggers: new Set(), dialect, fedByTrigger: new Set(), inTrigger: false, noOlderRows: new Set(), referencedBy: new Map(), searchPathChanged: false, temporaryTableSeen: false, unknownTriggerSeen: false }
+}
+
+function keepsDataLoss(statement: string, loss: DataLossStatement, tables: NewTables): boolean {
+  const dropping = statement.match(dropTable)?.[1]
+  const dropped = dropping || deleteFrom.test(statement)
+    ? new Set([...dropping?.matchAll(qualifiedNameGlobal) ?? []].map(([name]) => referenceKey(tableKey(name), tables)))
+    : undefined
+  return !loss.tables?.length || !loss.tables.every(table => holdsNoOlderRows(table, tables, dropped))
 }
 
 /**
@@ -625,18 +534,14 @@ function trackNewTables(statement: string, tables: NewTables) {
  * two spellings name the same table.
  */
 export function withoutNewTableDataLoss<T extends DataLossMigration>(migrations: readonly T[], dialect: DatabaseDialect = "sqlite"): T[] {
-  const tables: NewTables = { deleteOrUpdateTriggers: new Set(), dialect, fedByTrigger: new Set(), inTrigger: false, noOlderRows: new Set(), referencedBy: new Map(), searchPathChanged: false, temporaryTableSeen: false, unknownTriggerSeen: false }
+  const tables = createNewTables(dialect)
   return migrations.map((migration) => {
     const losses = [...migration.dataLoss]
     const dataLoss: DataLossStatement[] = []
     for (const statement of migration.statements.flatMap(part => splitSqlStatements(part, dialect))) {
       if (losses[0]?.statement === statement) {
         const loss = losses.shift()!
-        const dropping = statement.match(dropTable)?.[1]
-        const dropped = dropping || deleteFrom.test(statement)
-          ? new Set([...dropping?.matchAll(new RegExp(qualifiedName, "g")) ?? []].map(([name]) => referenceKey(tableKey(name), tables)))
-          : undefined
-        if (!loss.tables?.length || !loss.tables.every(table => holdsNoOlderRows(table, tables, dropped))) dataLoss.push(loss)
+        if (keepsDataLoss(statement, loss, tables)) dataLoss.push(loss)
       }
       trackNewTables(statement, tables)
     }
@@ -644,7 +549,73 @@ export function withoutNewTableDataLoss<T extends DataLossMigration>(migrations:
   })
 }
 
-/** Quotes a SQL identifier for SQLite and Postgres. Double quotes inside the name double. */
-export function quoteIdentifier(name: string): string {
-  return `"${name.replaceAll("\"", "\"\"")}"`
+/**
+ * Counts the remaining data-loss statements of `migrations[end]` when `[start..end]` runs as one slice, using
+ * pre-split statements so callers like D1 batching do not re-split SQL or allocate intermediate migration objects.
+ */
+export function trailingDataLossCount(
+  migrations: ReadonlyArray<{ dataLoss: readonly DataLossStatement[], splitStatements: readonly string[] }>,
+  start: number,
+  end: number,
+  dialect: DatabaseDialect = "sqlite",
+): number {
+  const tables = createNewTables(dialect)
+  for (let index = start; index < end; index++) {
+    const statements = migrations[index]!.splitStatements
+    for (let s = 0; s < statements.length; s++) trackNewTables(statements[s]!, tables)
+  }
+  const target = migrations[end]!
+  const targetLosses = target.dataLoss
+  let lossCursor = 0
+  let kept = 0
+  const statements = target.splitStatements
+  for (let s = 0; s < statements.length; s++) {
+    const statement = statements[s]!
+    if (lossCursor < targetLosses.length && targetLosses[lossCursor]!.statement === statement) {
+      if (keepsDataLoss(statement, targetLosses[lossCursor]!, tables)) kept++
+      lossCursor++
+    }
+    trackNewTables(statement, tables)
+  }
+  return kept + (targetLosses.length - lossCursor)
+}
+
+/** Groups pending SQLite migrations into minimal D1 batches that preserve each migration's data-loss suppression. */
+export function batchD1Files<T extends DataLossMigration>(pending: readonly T[], checked: readonly T[]): T[][] {
+  let prepared: Array<{ dataLoss: readonly DataLossStatement[], splitStatements: readonly string[] }> | undefined
+  const getPrepared = () => prepared ??= pending.map(file => ({
+    dataLoss: file.dataLoss,
+    splitStatements: file.statements.flatMap(part => splitSqlStatements(part, "sqlite")),
+  }))
+  const lossesFrom = (start: number, end: number) => trailingDataLossCount(getPrepared(), start, end, "sqlite")
+  let hasReferences: boolean | undefined
+  const starts = pending.map((file, end) => {
+    if (file.dataLoss.length === 0) return end
+    const losses = checked[end]!.dataLoss.length
+    if (lossesFrom(end, end) === losses) return end
+    hasReferences ??= getPrepared().some(migration => migration.splitStatements.some(statement => /\bREFERENCES\b/i.test(statement)))
+    if (hasReferences) {
+      let start = end - 1
+      while (start > 0 && lossesFrom(start, end) !== losses) start--
+      return start
+    }
+    let low = 0
+    let high = end - 1
+    while (low < high) {
+      const mid = (low + high + 1) >> 1
+      if (lossesFrom(mid, end) === losses) low = mid
+      else high = mid - 1
+    }
+    return low
+  })
+  const batches: T[][] = []
+  let end = pending.length
+  let reach = end
+  for (let index = pending.length - 1; index >= 0; index--) {
+    reach = Math.min(reach, starts[index]!)
+    if (reach < index) continue
+    batches.unshift(pending.slice(index, end))
+    end = index
+  }
+  return batches
 }

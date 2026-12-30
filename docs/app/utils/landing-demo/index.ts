@@ -26,12 +26,15 @@ import i18n from "./specs/i18n";
 import kv from "./specs/kv";
 import logs from "./specs/logs";
 import mcp from "./specs/mcp";
+import payments from "./specs/payments";
 import webPush from "./specs/web-push";
 import queue from "./specs/queue";
+import quotas from "./specs/quotas";
 import rateLimit from "./specs/rate-limit";
 import realtime from "./specs/realtime";
 import sandbox from "./specs/sandbox";
 import schedule from "./specs/schedule";
+import search from "./specs/search";
 import shell from "./specs/shell";
 import source from "./specs/source";
 import sync from "./specs/sync";
@@ -68,12 +71,15 @@ export const landingDemos = {
   kv,
   logs,
   mcp,
+  payments,
   "web-push": webPush,
   queue,
+  quotas,
   "rate-limit": rateLimit,
   realtime,
   sandbox,
   schedule,
+  search,
   shell,
   source,
   sync,

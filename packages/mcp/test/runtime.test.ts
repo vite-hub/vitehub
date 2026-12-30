@@ -1,6 +1,7 @@
 import { runInNewContext } from "node:vm"
 
 import { toStandardJsonSchema } from "@valibot/to-json-schema"
+import { setApplicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { HTTPError } from "h3"
 import * as v from "valibot"
 import { describe, expect, it, vi } from "vitest"
@@ -26,8 +27,8 @@ const whoami = defineMcpTool({
   handler: (_input, { caller }) => caller ? `Hello ${caller.user.name}` : "Hello stranger",
 })
 
-function event(body: unknown, headers: Record<string, string> = {}): H3Event {
-  const req = new Request("https://app.example.com/mcp", { body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers }, method: "POST" })
+function event(body: unknown, headers: Record<string, string> = {}, url = "https://app.example.com/mcp"): H3Event {
+  const req = new Request(url, { body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers }, method: "POST" })
   return { req, url: new URL(req.url) } as unknown as H3Event
 }
 
@@ -128,6 +129,28 @@ describe("app MCP server", () => {
     const invalid = vi.fn(async () => [{ code: "AUTH_MCP_TOKEN_INVALID", message: "The access token is not valid: \"exp\" claim failed" }, undefined] as const)
     const rejected = await rpc({ verify: invalid }, "tools/list", undefined, { authorization: "Bearer old" })
     expect(rejected.response.headers.get("www-authenticate")).toBe("Bearer resource_metadata=\"https://app.example.com/.well-known/oauth-protected-resource/mcp\", error=\"invalid_token\", error_description=\"The access token is not valid: 'exp' claim failed\"")
+  })
+
+  it("sends a browser that opens the route to the website of the server", async () => {
+    const verify = async () => [{ code: "AUTH_MCP_TOKEN_MISSING", message: "The request has no access token." }, undefined] as const
+    const open = (options: Partial<McpHandlerOptions>, accept: string) => {
+      const req = new Request("https://app.example.com/mcp", { headers: { accept } })
+      return createMcpHandler({ name: "fixture", route: "/mcp", tools: { add }, ...options })({ req, url: new URL(req.url) } as unknown as H3Event)
+    }
+    const page = await open({ serverInfo: { websiteUrl: "/about" }, verify }, "text/html,application/xhtml+xml,*/*;q=0.8")
+    expect(page.status).toBe(302)
+    expect(page.headers.get("location")).toBe("https://app.example.com/about")
+    expect(page.headers.get("vary")).toBe("accept")
+    const unicode = await open({ serverInfo: { websiteUrl: "/東京" } }, "text/html")
+    expect(unicode.status).toBe(302)
+    expect(unicode.headers.get("location")).toBe("https://app.example.com/%E6%9D%B1%E4%BA%AC")
+    const options = { serverInfo: { websiteUrl: "/about" } }
+    expect((await open(options, "Text/HTML;q=0.5")).status).toBe(302)
+    for (const accept of ["text/event-stream", "text/event-stream, text/html;q=0", "text/html-extra"]) {
+      expect((await open(options, accept)).status).toBe(405)
+    }
+    expect((await open({ verify }, "text/html")).status).toBe(401)
+    expect((await open({}, "text/html")).status).toBe(405)
   })
 
   it("rejects a tool that sets access when the server has no publicRoute", () => {
@@ -254,7 +277,7 @@ describe("app MCP prompts, resources, and server info", () => {
     list: () => Object.keys(files).map(file => ({ uri: `skill://${file}` })),
     handler: (_uri, { variables }) => files[`${variables.name}/${variables.path}`],
   } satisfies McpResourceDefinition
-  const logo = { uri: "assets://logo", mimeType: "image/png", handler: () => new Uint8Array([137, 80, 78, 71]) } satisfies McpResourceDefinition
+  const logo = { uri: "assets://logo", mimeType: "image/png", handler: () => new Uint8Array([0, 137, 80, 78, 71, 0]).subarray(1, 5) } satisfies McpResourceDefinition
   const options = { prompts: { review }, resources: { changelog, logo, skill_file: skillFile } }
 
   it("advertises prompts and resources only when the app has them", async () => {
@@ -265,6 +288,21 @@ describe("app MCP prompts, resources, and server info", () => {
       tools: { listChanged: false },
     })
     expect((await rpc({}, "prompts/list")).body.error?.code).toBe(-32601)
+  })
+
+  it("rejects foreign origins before consuming the body", async () => {
+    const handler = createMcpHandler({ name: "fixture", route: "/mcp", tools: { add } })
+    const incoming = event({ id: 1, jsonrpc: "2.0", method: "tools/list" }, { origin: "https://other.example.com" })
+    expect((await handler(incoming)).status).toBe(403)
+    expect(incoming.req.bodyUsed).toBe(false)
+  })
+
+  it("preserves the configured browser origin when forwarding a POST behind a proxy", async () => {
+    const handler = createMcpHandler({ name: "fixture", route: "/mcp", tools: { add } })
+    const origin = "https://app.example.com"
+    const incoming = event({ id: 1, jsonrpc: "2.0", method: "tools/list" }, { origin }, "http://upstream/mcp")
+    setApplicationRequestOrigin(incoming.req, origin)
+    expect((await handler(incoming)).status).toBe(200)
   })
 
   it("sends the configured instructions and server info, with icons on the request origin", async () => {
@@ -284,6 +322,31 @@ describe("app MCP prompts, resources, and server info", () => {
       icons: [{ mimeType: "image/svg+xml", sizes: ["any"], src: "https://app.example.com/favicon.svg" }, { src: "https://cdn.example.com/icon.png" }],
     })
     expect((await rpc({}, "initialize")).body.result.serverInfo).toEqual({ name: "fixture", title: "fixture", version: "1" })
+  })
+
+  it("reuses the catalog identity only while relative server details match", async () => {
+    const seen: unknown[] = []
+    const icon = { src: "/icon.svg", mimeType: "image/svg+xml" }
+    const handler = createMcpHandler({
+      name: "fixture",
+      route: "/mcp",
+      tools: { add },
+      serverInfo: { icons: [icon] },
+      hooks: {
+        onRequest({ result }) {
+          seen.push(result?.serverInfo)
+        },
+      },
+    })
+    const initialize = () => handler(event({ id: 1, jsonrpc: "2.0", method: "initialize" }))
+    await initialize()
+    await initialize()
+    expect(seen[0]).toMatchObject({ icons: [{ ...icon, src: "https://app.example.com/icon.svg" }] })
+    expect(seen[1]).toBe(seen[0])
+    icon.mimeType = "image/png"
+    await initialize()
+    expect(seen[2]).toMatchObject({ icons: [{ ...icon, src: "https://app.example.com/icon.svg" }] })
+    expect(seen[2]).not.toBe(seen[1])
   })
 
   it("lists each prompt with the fields of its input as arguments", async () => {
@@ -546,13 +609,26 @@ describe("app MCP hooks", () => {
 
   it("gives onToolCall the thrown error, and logs an error of onToolCall without changing the result", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
-    const thrown = new Error("database password is wrong")
+    const thrown = Object.assign(new TypeError("private message\n    at private details (extra.ts:7:2)", { cause: new Error("private cause") }), { code: "DB_DOWN" })
     const onToolCall = vi.fn(() => { throw new Error("log sink is down") })
     const tools = { broken: defineMcpTool({ description: "Broken.", handler: () => { throw thrown } }) }
     const { body } = await rpc({ hooks: { onToolCall }, tools }, "tools/call", { name: "broken" })
     expect(body.result).toEqual({ content: [{ text: "broken failed on the server.", type: "text" }], isError: true })
     expect(onToolCall).toHaveBeenCalledWith(expect.objectContaining({ caller: undefined, error: thrown, name: "broken", result: body.result }))
-    expect(log).toHaveBeenCalledWith("[vitehub] onToolCall failed for MCP tool broken:", expect.any(Error))
+    expect(log.mock.calls).toEqual([
+      ["[vitehub] MCP tool broken failed.", { code: "DB_DOWN", name: "TypeError", stack: expect.stringMatching(/runtime\.test\.ts:\d+:\d+/) }],
+      ["[vitehub] onToolCall failed for MCP tool broken.", { name: "Error", stack: expect.any(String) }],
+    ])
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/private|extra\.ts|log sink/)
+    log.mockRestore()
+  })
+
+  it("reports only the error class when the stack has no separate frames", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const error = Object.assign(new RangeError("details"), { code: "not an identifier", stack: "unstructured details" })
+    const tools = { broken: defineMcpTool({ description: "Broken.", handler: () => { throw error } }) }
+    await rpc({ tools }, "tools/call", { name: "broken" })
+    expect(log.mock.calls).toEqual([["[vitehub] MCP tool broken failed.", { name: "RangeError" }]])
     log.mockRestore()
   })
 })
@@ -598,7 +674,7 @@ describe("McpToolError", () => {
       const broken = defineMcpTool({ description: "Broken.", input: phase === "input" ? schema : undefined, output: phase === "output" ? schema : undefined, handler })
       const { body } = await rpc({ hooks: { onToolCall }, tools: { broken } }, "tools/call", { arguments: { label: "Report" }, name: "broken" })
       expect(body.result).toEqual({ content: [{ text: "broken failed on the server.", type: "text" }], isError: true })
-      expect(log).toHaveBeenCalledWith(expect.any(String), thrown)
+      expect(log.mock.calls).toEqual([["[vitehub] MCP tool broken failed.", { name: "McpToolError", stack: expect.any(String) }]])
       if (phase === "input") {
         expect(handler).not.toHaveBeenCalled()
         expect(onToolCall).not.toHaveBeenCalled()
@@ -791,7 +867,7 @@ describe("onRequest", () => {
     const onRequest = vi.fn(() => { throw new Error("log sink is down") })
     const { body } = await rpc({ hooks: { onRequest } }, "tools/call", { arguments: { a: 2, b: 3 }, name: "add" })
     expect(body.result).toEqual({ content: [{ text: "{\"sum\":5}", type: "text" }], isError: false, structuredContent: { sum: 5 } })
-    expect(log).toHaveBeenCalledWith("[vitehub] MCP request observer failed for tools/call:", expect.any(Error))
+    expect(log.mock.calls).toEqual([["[vitehub] MCP request observer failed.", { name: "Error", stack: expect.any(String) }]])
     log.mockRestore()
   })
 })
@@ -1159,5 +1235,47 @@ describe("toMcpToolResult", () => {
     const image = { content: [{ data: "AAAA", mimeType: "image/png", type: "image" }], isError: false }
     expect(toMcpToolResult(image)).toEqual(image)
     expect(toMcpToolResult([1, 2])).toEqual({ content: [{ text: "[1,2]", type: "text" }], isError: false })
+  })
+})
+
+describe("lazy resolution for large MCP catalogs", () => {
+  it("resolves only the requested tool, prompt, or resource and preserves unknown-item error codes", async () => {
+    const tools: Record<string, McpToolDefinition> = {}
+    for (let index = 0; index < 100; index += 1) {
+      tools[`tool_${index}`] = defineMcpTool({
+        description: `Tool ${index}.`,
+        input: z.object({ n: z.number() }),
+        handler: ({ n }) => ({ index, n }),
+      })
+    }
+    const prompts: Record<string, McpPromptDefinition> = {
+      greet: { description: "Greet.", handler: () => "Hello" },
+    }
+    const resources: Record<string, McpResourceDefinition> = {
+      doc: { uri: "docs://guide", handler: () => "Guide" },
+      item: {
+        uriTemplate: "items://{id}",
+        list: () => [{ uri: "items://1" }],
+        handler: (_uri, { variables }) => `Item ${variables.id}`,
+      },
+    }
+    const handler = createMcpHandler({ name: "large", route: "/mcp", tools, prompts, resources })
+    const call = async (method: string, params?: unknown) => {
+      const response = await handler(event({ id: 1, jsonrpc: "2.0", method, ...(params ? { params } : {}) }))
+      return await response.json() as Answer
+    }
+
+    expect((await call("tools/call", { arguments: { n: 7 }, name: "tool_99" })).result.content).toEqual([{ text: '{"index":99,"n":7}', type: "text" }])
+    expect((await call("tools/call", { name: "missing_tool" })).error?.code).toBe(-32602)
+    expect((await call("prompts/get", { name: "greet" })).result.messages).toEqual([{ content: { text: "Hello", type: "text" }, role: "user" }])
+    expect((await call("prompts/get", { name: "missing_prompt" })).error?.code).toBe(-32602)
+    expect((await call("prompts/get", { name: "" })).error?.code).toBe(-32602)
+    expect((await call("resources/read", { uri: "docs://guide" })).result.contents).toEqual([{ text: "Guide", uri: "docs://guide" }])
+    expect((await call("resources/read", { uri: "items://42" })).result.contents).toEqual([{ text: "Item 42", uri: "items://42" }])
+    expect((await call("resources/read", { uri: "items://missing/extra" })).error?.code).toBe(-32002)
+    expect((await call("resources/list")).result.resources).toEqual([
+      { name: "doc", uri: "docs://guide" },
+      { name: "items://1", uri: "items://1" },
+    ])
   })
 })

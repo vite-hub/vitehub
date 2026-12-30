@@ -122,7 +122,9 @@ export async function consoleKeyCallerOn(found: ConsoleApiKeyCaller, asked?: str
   }
   const projects = useConsoleProjects(team.id)
   if (projects instanceof Response) return projects
-  const policy = await memberAppPolicy(useDatabase("default").db, team.id, found.user.id)
+  const policy = team.id === found.teamId && found.memberPolicy
+    ? found.memberPolicy
+    : await memberAppPolicy(useDatabase("default").db, team.id, found.user.id)
   if (!policy) return consoleProblem(403, "CONSOLE_TEAM_REQUIRED", "Choose a team that you are a member of.")
   const { projectIds: memberProjectIds, projectSections, readOnly } = policy
   return {
@@ -328,7 +330,9 @@ function failureOf(value: unknown, status: number): ProjectOperationFailure {
   return { ...(code ? { code } : {}), message: field("why") ?? field("message") ?? `The app answered ${status}.`, ...(fix ? { fix } : {}) }
 }
 
-export async function callProjectOperation(caller: ConsoleTeamCaller, id: string, operation: string, input: unknown, options: ConsoleCallOptions = {}): Promise<ProjectOperationResult | undefined> {
+export type ConsoleProjectTarget = NonNullable<Awaited<ReturnType<ConsoleProjectStore["target"]>>>
+
+export async function callProjectOperation(caller: ConsoleTeamCaller, id: string, operation: string, input: unknown, options: ConsoleCallOptions & { target?: ConsoleProjectTarget } = {}): Promise<ProjectOperationResult | undefined> {
   return await signedProjectCall(caller, id, operation, input, options)
 }
 
@@ -347,8 +351,8 @@ async function siteProjectCall(caller: ConsoleTeamCaller, id: string, operation:
   return runHostedCommentsOperation(useDatabase("default").db, project, { userId: caller.user.id, operation, input, readOnly: options.readOnly === true || caller.readOnly === true, reference: options.surface === "mcp", sections: caller.projectSections?.[id] })
 }
 
-async function signedProjectCall(caller: ConsoleTeamCaller, id: string, operation: string, input: unknown, options: ConsoleCallOptions = {}): Promise<ProjectOperationResult | undefined> {
-  const target = await caller.projects.target(id)
+async function signedProjectCall(caller: ConsoleTeamCaller, id: string, operation: string, input: unknown, options: ConsoleCallOptions & { target?: ConsoleProjectTarget }): Promise<ProjectOperationResult | undefined> {
+  const target = options.target ?? await caller.projects.target(id)
   if (!target) return siteProjectCall(caller, id, operation, input, options)
   const spent = await spentBudgetResult(caller, id)
   if (spent) return spent

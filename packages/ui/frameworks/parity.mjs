@@ -3,11 +3,12 @@ import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { isDeepStrictEqual } from "node:util"
+import { isDeepStrictEqual, parseArgs } from "node:util"
 import { svelte } from "@sveltejs/vite-plugin-svelte"
 import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
+import { usedLogEntries } from "./steps/quiet.mjs"
 import { generate } from "./generate.ts"
 
 const reference = "vue"
@@ -16,15 +17,24 @@ const fields = ["tree", "accessibility", "focus", "styles", "forms", "resources"
 const root = fileURLToPath(new URL("./", import.meta.url))
 const desktop = { height: 700, width: 1000 }
 const mobile = { height: 700, width: 390 }
-const engines = { diffs: "diffs", "file-tree": "file-tree", highlight: "highlight", "diffs/core": "diffs-core", "file-tree/core": "file-tree-core", "highlight/core": "highlight-core", "motion": "motion" }
+const engines = { "comments/core": "comments-core", diffs: "diffs", "file-tree": "file-tree", highlight: "highlight", "diffs/core": "diffs-core", editor: "editor", "editor/core": "editor-core", "file-tree/core": "file-tree-core", headless: "headless", "highlight/core": "highlight-core", "markdown": "markdown", "markdown/core": "markdown-core", "markdown/string-core": "markdown-string-core", "message-parts": "message-parts", "motion": "motion", "motion/core": "motion-core" }
 const tabs = [1, 2].map(turn => ({ name: `Tab ${turn}`, run: page => page.keyboard.press("Tab") }))
 
+const serverRendered = {
+  markdown: {
+    html: '<h2 id="deploy-notes"',
+    exceptions: { svelte: "The Svelte string renderer parses in an $effect, which does not run on the server, so it sends the source until it mounts." },
+  },
+}
+
 const ported = generate()
-const named = process.argv.slice(2)
+const { positionals: named, values: { shard } } = parseArgs({ allowPositionals: true, options: { shard: { type: "string", default: "1/1" } } })
+const [shardIndex, shardCount] = shard.split("/").map(Number)
+assert.ok(/^\d+\/\d+$/.test(shard) && shardIndex >= 1 && shardIndex <= shardCount, `--shard must look like 1/6, not ${shard}.`)
 const known = [...new Set(Object.values(ported).flat())].sort()
 const unknown = named.filter(name => !known.includes(name))
 assert.ok(!unknown.length, `No port has the example ${unknown.join(", ")}. The ported examples are: ${known.join(", ")}.`)
-const examples = named.length ? named : known
+const examples = (named.length ? named : known).filter((_, index) => index % shardCount === shardIndex - 1)
 
 const vueCompiler = await import(createRequire(new URL("../package.json", import.meta.url)).resolve("vue/compiler-sfc"))
 const server = await createServer({
@@ -53,7 +63,7 @@ const server = await createServer({
     },
   ],
   cacheDir: `${root}node_modules/.vite`,
-  resolve: { alias: Object.entries(engines).map(([name, file]) => ({ find: new RegExp(`^@vite-hub/ui/${name}$`), replacement: `${root}../src/${file}.ts` })), dedupe: ["@ui-sdk/core"] },
+  resolve: { alias: [{ find: /^@vite-hub\/ui\/comment-marks\.css$/, replacement: `${root}../comment-marks.css` }, ...Object.entries(engines).map(([name, file]) => ({ find: new RegExp(`^@vite-hub/ui/${name}$`), replacement: `${root}../src/${file}.ts` })), { find: "@vite-hub/blob/client", replacement: `${root}blob-client.ts` }], dedupe: ["@ui-sdk/core", "@tiptap/core", "@tiptap/pm", "@tiptap/starter-kit"] },
   root,
   ssr: { noExternal: [/^@ui-sdk\//] },
   server: { fs: { strict: false }, host: "127.0.0.1", port: 0 },
@@ -69,18 +79,21 @@ const base = server.resolvedUrls.local[0]
 async function stepsOf(example) {
   const file = new URL(`./steps/${example}.mjs`, import.meta.url)
   const steps = existsSync(file) ? await import(file) : { default: tabs }
-  return [{ ready: steps.ready, steps: steps.default, viewport: desktop, width: "" }, ...(steps.mobile ? [{ ready: steps.ready, steps: steps.mobile, viewport: mobile, width: ", mobile width" }] : [])]
+  return [{ ready: steps.ready, served: steps.served, steps: steps.default, viewport: desktop, width: "" }, ...(steps.mobile ? [{ ready: steps.ready, served: steps.served, steps: steps.mobile, viewport: mobile, width: ", mobile width" }] : [])]
 }
 
 function trackResources() {
   const queries = new Map()
   const observers = new Set()
+  const pointers = new Set()
   const { addEventListener, removeEventListener } = EventTarget.prototype
   EventTarget.prototype.addEventListener = function (type, listener, options) {
+    if (this === window && type === "pointermove") pointers.add(listener)
     if (this instanceof MediaQueryList) queries.set(this, (queries.get(this) ?? new Set()).add(listener))
     return addEventListener.call(this, type, listener, options)
   }
   EventTarget.prototype.removeEventListener = function (type, listener, options) {
+    if (this === window && type === "pointermove") pointers.delete(listener)
     if (this instanceof MediaQueryList) queries.get(this)?.delete(listener)
     return removeEventListener.call(this, type, listener, options)
   }
@@ -98,6 +111,7 @@ function trackResources() {
   window.frameworkResources = () => [
     `media query listeners: ${[...queries.values()].reduce((sum, listeners) => sum + listeners.size, 0)}`,
     `resize observers: ${observers.size}`,
+    `window pointermove listeners: ${pointers.size}`,
   ]
 }
 
@@ -115,7 +129,7 @@ async function settle(page) {
 }
 
 function readPage() {
-  const references = new Set(["id", "for", "aria-controls", "aria-labelledby", "aria-describedby", "aria-owns", "aria-activedescendant"])
+  const references = new Set(["id", "for", "aria-controls", "aria-labelledby", "aria-describedby", "aria-owns", "aria-activedescendant", "popovertarget"])
   const ids = new Map()
   const token = (id) => {
     if (!ids.has(id)) ids.set(id, `id-${ids.size + 1}`)
@@ -126,7 +140,9 @@ function readPage() {
     animation.pause()
     animation.currentTime = 0
   }
-  const attributes = element => [...element.attributes].filter(({ name }) => name !== "data-v-app" && name !== "value" && name !== "checked").concat("value" in element && typeof element.value === "string" && element.localName !== "button" ? [{ name: "value", value: element.value }] : [], element.checked === true ? [{ name: "checked", value: "" }] : [])
+  const attributes = element => [...element.attributes]
+    .filter(({ name, value }) => !(name === "data-comark-typeset-root" && value === "" && element.dataset.slot === "markdown"))
+    .filter(({ name }) => name !== "data-v-app" && name !== "value" && name !== "checked").concat("value" in element && typeof element.value === "string" && element.localName !== "button" ? [{ name: "value", value: element.value }] : [], element.checked === true ? [{ name: "checked", value: "" }] : [])
     .map(({ name, value }) => {
       if (references.has(name)) return [name, value.split(/\s+/).filter(Boolean).map(token).join(" ")]
       if (name === "style") return [name, [...element.style].map(property => `${property}: ${element.style.getPropertyValue(property)}`).sort().join("; ")]
@@ -167,7 +183,7 @@ function readPage() {
   return { focus, forms, resources: window.frameworkResources(), styles, tree: lines }
 }
 
-async function run(framework, example, mode, { ready, steps: script, viewport } = { steps: [], viewport: desktop }) {
+async function run(framework, example, mode, { ready, served = [], steps: script, viewport } = { steps: [], viewport: desktop }) {
   const context = await browser.newContext({ reducedMotion: "reduce", viewport })
   const page = await context.newPage()
   await page.addInitScript(trackResources)
@@ -175,7 +191,13 @@ async function run(framework, example, mode, { ready, steps: script, viewport } 
   page.on("console", message => ["warning", "error"].includes(message.type()) && logs.push(`${message.type()}: ${message.text()}`))
   page.on("pageerror", error => logs.push(`page error: ${error.message}`))
   const url = `${base}?framework=${framework}&example=${example}&mode=${mode}`
-  if (mode === "ssr") assert.match(await (await context.request.get(url, { timeout: 120_000 })).text(), /<div id="app">[^]*data-slot="example-/, `${framework} sent no server HTML for ${example}`)
+  if (mode === "ssr") {
+    const html = await (await context.request.get(url, { timeout: 120_000 })).text()
+    assert.match(html, /<div id="app">[^]*data-slot="example-/, `${framework} sent no server HTML for ${example}`)
+    const rendered = serverRendered[example]
+    if (rendered && !rendered.exceptions[framework]) assert.ok(html.includes(rendered.html), `${framework} sent the first server HTML of ${example} without ${rendered.html}`)
+    for (const text of served) assert.ok(html.includes(text), `${framework} sent no "${text}" in the server HTML for ${example}`)
+  }
   await page.goto(url)
   await page.waitForFunction(() => window.frameworks?.ready, undefined, { timeout: 120_000 }).catch(() => assert.fail(`${framework} did not mount ${example} (${mode}):\n  ${logs.join("\n  ")}`))
   const read = async () => {
@@ -192,6 +214,7 @@ async function run(framework, example, mode, { ready, steps: script, viewport } 
     return { step, ...reading }
   }
   await ready?.(page).catch(() => assert.fail(`${framework} never finished loading ${example} (${mode}):\n  ${logs.join("\n  ")}`))
+  await page.waitForLoadState("networkidle")
   const steps = [await record("load")]
   const hydration = [...logs]
   for (const { name, run: act } of script) {
@@ -228,7 +251,7 @@ const unexpectedLogs = (framework, example, logs) => logs.filter((log) => {
 })
 const show = list => list.slice(0, 40).map(({ step, field, detail }) => `  [${step}] ${field}: ${detail}`).join("\n") + (list.length > 40 ? `\n  and ${list.length - 40} more` : "")
 
-const idle = ["media query listeners: 0", "resize observers: 0"]
+const idle = ["media query listeners: 0", "resize observers: 0", "window pointermove listeners: 0"]
 
 for (const example of examples) {
   const frameworks = Object.keys(ported).filter(port => ported[port].includes(example))
@@ -307,13 +330,18 @@ for (const example of examples) {
 }
 
 test("the server renders without loading the whole Lucide icon set", () => {
-  const icons = [...server.environments.ssr.moduleGraph.idToModuleMap.keys()].filter(id => id.includes("/@lucide/svelte/dist/icons/"))
-  assert.ok(icons.length < 100, `The server loaded ${icons.length} modules from Lucide's icon folder. Import each icon from "@lucide/svelte/icons/<name>", not from "@lucide/svelte": the root file loads every icon, and on a loaded machine that passes the 120 s page timeout.`)
+  const icons = new Set()
+  for (const id of server.environments.ssr.moduleGraph.idToModuleMap.keys()) {
+    const name = id.match(/\/@lucide\/svelte\/dist\/icons\/([^.?/]+)/)?.[1]
+    if (name) icons.add(name)
+  }
+  assert.ok(icons.size < 100, `The server loaded ${icons.size} distinct Lucide icons. Import each icon from "@lucide/svelte/icons/<name>", not from "@lucide/svelte": the root file loads every icon, and on a loaded machine that passes the 120 s page timeout.`)
 })
 
 if (!named.length) {
   test("each allowed difference still happens", () => {
-    const stale = allowed.filter(entry => !used.has(entry))
+    const ranEvery = entry => shardCount === 1 || (entry.example && [entry.example].flat().every(example => examples.includes(example)))
+    const stale = allowed.filter(entry => ranEvery(entry) && !used.has(entry) && !usedLogEntries.has(JSON.stringify(entry)))
     assert.ok(!stale.length, `These allowed differences no longer happen. Remove them:\n${JSON.stringify(stale, null, 2)}`)
   })
 

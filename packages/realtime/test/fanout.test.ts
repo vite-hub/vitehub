@@ -408,6 +408,36 @@ describe("rooms shared across instances", () => {
     expect(paragraphs(onB.doc)).toEqual(["Start"])
     void a
   })
+
+  it("uses readRoomEpoch and avoids idle awareness broadcast amplification on 10s sync heartbeats", async () => {
+    const { a, b, busA, busB, network } = twoInstances()
+    let epochReads = 0
+    let fullReads = 0
+    for (const bus of [busA, busB]) {
+      const origRead = bus.readRoom.bind(bus)
+      bus.readRoom = async (room) => {
+        fullReads++
+        return await origRead(room)
+      }
+      bus.readRoomEpoch = async (room) => {
+        epochReads++
+        return network.records.get(room)?.epoch
+      }
+    }
+    const [onA, onB] = await connectPair(a, b)
+    await setAdaPresence(onA, { user: { name: "Ada" } })
+    const awarenessBefore = busA.published.filter(m => m.type === "awareness").length + busB.published.filter(m => m.type === "awareness").length
+    fullReads = 0
+    epochReads = 0
+
+    await flush(11_000)
+
+    const awarenessAfter = busA.published.filter(m => m.type === "awareness").length + busB.published.filter(m => m.type === "awareness").length
+    expect(epochReads).toBeGreaterThan(0)
+    expect(fullReads).toBe(0)
+    expect(awarenessAfter).toBe(awarenessBefore)
+    void onB
+  })
 })
 
 function controllable(adapter: RealtimeDocumentAdapter) {

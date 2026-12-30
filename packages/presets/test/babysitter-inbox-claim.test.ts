@@ -541,7 +541,7 @@ test('claim prefilters recoveryOnly, onlyBlocked, and skipCandidate from columns
     assert.equal(await inbox.wake((await inbox.get(repository, 3))!, 'ci-recovery:head-3', { recovery: true }), true)
 
     const pr1 = (await inbox.get(repository, 1))!
-    const snapshotReads = () => statements.filter(([sql]) => sql.startsWith('SELECT value, summary FROM ')).map(([, args]) => Number(args[2]))
+    const snapshotReads = () => statements.filter(([sql]) => sql.startsWith('SELECT value, summary, status, generation FROM ')).map(([, args]) => Number(args[2]))
 
     statements.length = 0
     const recovery = await inbox.claim(5, { recoveryOnly: true, includeBlocked: true })

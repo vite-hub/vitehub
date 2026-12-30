@@ -28,6 +28,52 @@ function fakeKV(): RateLimitKVStorage {
 }
 
 describe("driver edges", () => {
+  it("reclaims only the sliding windows due after a renewal and a refund", async () => {
+    let clock = 1_000
+    const driver = memoryRateLimitDriver({ maxEntries: 3, now: () => clock })
+    const first = input({ algorithm: "sliding-window", key: "first" })
+    const second = { ...first, key: "second" }
+    const third = { ...first, key: "third" }
+    await driver.consume(first)
+    clock = 2_000
+    await driver.consume(second)
+    clock = 3_000
+    await driver.consume(third)
+    clock = 4_000
+    await driver.consume(first)
+    const [, latest] = await driver.consume(second)
+    await driver.refund({ ...second, token: latest!.refundToken! })
+
+    clock = 61_000
+    expect(() => driver.consume({ ...first, key: "new" })).toThrow(/maxEntries/)
+    clock = 62_000
+    expect(await driver.consume({ ...first, key: "new" })).toMatchObject([undefined, { used: 1 }])
+    expect(await driver.peek(second)).toEqual([undefined, { used: 0 }])
+    expect(await driver.peek(first)).toMatchObject([undefined, { resetAt: 64_000, used: 1 }])
+    clock = 63_000
+    await driver.peek(first)
+    expect(driver.size()).toBe(2)
+  })
+
+  it("keeps replacement counters when old deadlines pass after reset and clear", async () => {
+    let clock = 1_000
+    const driver = memoryRateLimitDriver({ now: () => clock })
+    const request = input({ algorithm: "sliding-window" })
+    await driver.consume(request)
+    await driver.consume(input({ key: "fixed" }))
+    await driver.reset(request)
+    clock = 2_000
+    await driver.consume(request)
+    clock = 61_000
+    expect(await driver.peek(request)).toMatchObject([undefined, { used: 1 }])
+    expect(driver.size()).toBe(1)
+    driver.clear()
+    await driver.consume(request)
+    clock = 62_000
+    expect(await driver.peek(request)).toMatchObject([undefined, { used: 1 }])
+    expect(driver.size()).toBe(1)
+  })
+
   it("peeks an empty sliding window after the last refund", async () => {
     const driver = memoryRateLimitDriver({ now: () => 1_000 })
     const request = input({ algorithm: "sliding-window" })

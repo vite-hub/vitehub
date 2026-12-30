@@ -142,22 +142,29 @@ async function readGitArchiveFiles<TKey extends string>(
       return `:(literal)${path}`
     }),
   ], options)
-  return parseGitHubArchive(Buffer.from(archive))
-    .map((entry): GitHubFile<TKey> | undefined => {
-      const key = input.keyForRepoPath(entry.path)
-      if (!key || !input.shouldInclude(key)) return
-      if (isGitLfsPointer(entry.content)) {
-        throw invariantError("github() reads the GitHub archive when git archive has a Git LFS pointer")
-      }
-      return {
-        ...entry,
-        key,
-        path: key,
-        ref: input.ref,
-        sha: input.sha,
-      }
+  const includedKeys = new Map<string, TKey>()
+  const includeArchivePath = (path: string) => {
+    const key = input.keyForRepoPath(path)
+    if (!key || !input.shouldInclude(key)) return false
+    includedKeys.set(path, key)
+    return true
+  }
+  const files: GitHubFile<TKey>[] = []
+  for (const entry of parseGitHubArchive(Buffer.from(archive), includeArchivePath)) {
+    const key = includedKeys.get(entry.path)
+    if (!key) continue
+    if (isGitLfsPointer(entry.content)) {
+      throw invariantError("github() reads the GitHub archive when git archive has a Git LFS pointer")
+    }
+    files.push({
+      ...entry,
+      key,
+      path: key,
+      ref: input.ref,
+      sha: input.sha,
     })
-    .filter((file): file is GitHubFile<TKey> => Boolean(file))
+  }
+  return files
 }
 
 export async function loadGitArchiveFiles<TKey extends string>(

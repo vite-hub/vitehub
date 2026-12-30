@@ -3,6 +3,7 @@ import { resolve } from "pathe"
 import { computePackageDir, createImportPath, resolveRuntimeModule as resolveRuntimeFromPkg } from "@vite-hub/internal/build/paths"
 
 import { filesSdkDriverPeers } from "./files-sdk-peers.ts"
+import { isKeylessStore } from "./keyless-store.ts"
 
 import type { CloudflareR2Jurisdiction, ResolvedBlobModuleOptions, ResolvedCloudflareR2BlobStoreConfig } from "../types.ts"
 import type { VercelFunctionRuntimePackage } from "@vite-hub/internal/build/vercel-runtime-packages"
@@ -273,7 +274,7 @@ export function renderBlobRuntimeModule(file: string, blobConfig: false | Resolv
  * Queue, Database, and Workflow still bundle their own host functions and copy these packages into them.
  */
 export function getBlobVercelRuntimePackages(blobConfig: ResolvedBlobModuleOptions): VercelFunctionRuntimePackage[] {
-  const filesSdkPeers = new Set(Object.values(blobConfig.stores || { default: blobConfig.store }).flatMap(store => filesSdkDriverPeers[store.driver] ?? []))
+  const filesSdkPeers = new Set(Object.values(blobConfig.stores || { default: blobConfig.store }).flatMap(store => isKeylessStore(store) ? [] : filesSdkDriverPeers[store.driver] ?? []))
   return [blobPackageName, ...filesSdkPeers].map(name => ({
     name,
     resolveFrom: resolve(packageDir, filesSdkPeers.has(name) ? "node_modules/files-sdk/package.json" : "package.json"),

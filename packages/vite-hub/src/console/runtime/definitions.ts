@@ -81,6 +81,7 @@ export interface ConsoleOperationAction {
   input: Readonly<Record<string, string>>
   label: string
   operation: string
+  resume?: true
   tab?: true
   when?: Readonly<Record<string, readonly string[]>>
 }
@@ -325,6 +326,7 @@ function parseConsoleOperationView(view: Record<string, unknown>, section: strin
           label: action.label,
           operation: action.operation,
           ...(text(action.confirm) ? { confirm: action.confirm } : {}),
+          ...(action.resume === true ? { resume: true as const } : {}),
           ...(action.tab === true ? { tab: true as const } : {}),
           ...(when.length ? { when: Object.fromEntries(when) } : {}),
         }]

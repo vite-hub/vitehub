@@ -1,4 +1,4 @@
-import { rm, writeFile } from "node:fs/promises"
+import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { createRequire } from "node:module"
 
@@ -158,5 +158,37 @@ describe("help cache", () => {
     await cli.run(["--help"])
 
     expect(cli.loads()).toBe(2)
+  })
+
+  it("invalidates when a new definition file is added in server/ or a custom serverDir, but ignores unrelated src/ files", async () => {
+    const workspace = await createProject({
+      "nuxt.config.ts": "export default defineNuxtConfig({ serverDir: 'custom-server' })\n",
+      "custom-server/api/ping.ts": "export default () => 'ok'\n",
+      "src/components/Button.vue": "<template><button /></template>\n",
+    }, "vitehub-cli-help-cache-custom-")
+    let loads = 0
+    const run = async () => await runCli({
+      args: ["--help"],
+      commands: [],
+      cwd: workspace,
+      env: { VITEHUB_TEST: "one" },
+      helpCache: true,
+      loadConfig: async () => {
+        loads++
+        return { inputs: [join(workspace, "custom-server")], plugins: [], root: workspace, vitehubConfigResolved: true }
+      },
+    })
+
+    await run()
+    expect(loads).toBe(1)
+
+    await writeFile(join(workspace, "src/components/Button.vue"), "<template><button>edited</button></template>\n")
+    await run()
+    expect(loads).toBe(1)
+
+    await mkdir(join(workspace, "custom-server/queues"), { recursive: true })
+    await writeFile(join(workspace, "custom-server/queues/jobs.ts"), "export default {}\n")
+    await run()
+    expect(loads).toBe(2)
   })
 })

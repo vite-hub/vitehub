@@ -4,7 +4,7 @@ import { join } from "pathe"
 
 import { cliErrorDiagnostics } from "../../error-diagnostics.ts"
 import { setupFailure, setupExitCodes } from "../envelope.ts"
-import { commitMessage, hostCli, hostCliFailed, hostListFailed, isoTime, isRecord, lastJsonObject, optionalString, parseCommitMessage } from "./host.ts"
+import { commitMessage, hostCli, hostCliFailed, hostListFailed, isoTime, isRecord, lastJsonObject, optionalString, parseCommitMessage, runBoundedHostWork } from "./host.ts"
 
 import type { DeployAdapter, DeployContext, HostDeployment, HostEnv, HostEnvContext, ListDeployments } from "./host.ts"
 
@@ -94,8 +94,9 @@ export function netlifyEnv(context: HostEnvContext): HostEnv {
   if (!siteId) throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOYMENTS_PROJECT_ID_REQUIRED({ host: "netlify" }), setupExitCodes.inputNeeded, { missing: [{ field: "project.id" }], rerun: "vitehub link --host netlify" })
   const deployContext = netlifyContexts[context.target]
   let accountId = context.link.account?.id
+  let apiPromise: Promise<{ path: string, query: { site_id: string }, request: ReturnType<typeof createNetlifyApiClient> }> | undefined
 
-  async function api() {
+  async function resolveApi() {
     const credentials = await resolveHostCredentials("netlify", { cwd: context.root, env: context.env })
     if (!credentials.ok) throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_CREDENTIALS_MISSING({ fix: credentials.fix, host: "netlify" }), setupExitCodes.inputNeeded, { missing: credentials.missing.map(field => ({ field })) })
     const request = createNetlifyApiClient(credentials.token, context.fetch)
@@ -107,6 +108,29 @@ export function netlifyEnv(context: HostEnvContext): HostEnv {
     return { path: `/accounts/${encodeURIComponent(accountId)}/env`, query: { site_id: siteId }, request }
   }
 
+  function api() {
+    apiPromise ??= resolveApi().catch((error: unknown) => {
+      apiPromise = undefined
+      throw error
+    })
+    return apiPromise
+  }
+
+  async function setOne(name: string, value: string, { secret }: { secret: boolean }) {
+    const { path, query, request } = await api()
+    const existing = await request(`${path}/${encodeURIComponent(name)}`, { query }).catch((error: unknown) => {
+      if (isProvisionRequestError(error) && error.status === 404) return undefined
+      throw error
+    })
+    if (existing === undefined) {
+      await request(path, { body: [{ is_secret: secret, key: name, scopes: ["functions"], values: [{ context: deployContext, value }] }], method: "POST", query })
+      return
+    }
+    const update = netlifyUpdate(existing, name, deployContext, value, secret)
+    if (update) await request(`${path}/${encodeURIComponent(name)}`, { body: update, method: "PUT", query })
+    else await request(`${path}/${encodeURIComponent(name)}`, { body: { context: deployContext, value }, method: "PATCH", query })
+  }
+
   return {
     async listSecretNames() {
       const result = await context.run(netlify[0], [...netlify.slice(1), "env:list", "--context", deployContext, "--scope", "functions", "--json", "--site", siteId], { cwd: context.root, env: context.env })
@@ -115,19 +139,40 @@ export function netlifyEnv(context: HostEnvContext): HostEnv {
       if (!value) throw hostListFailed("netlify env:list printed no JSON", result, context.secrets)
       return Object.keys(value)
     },
-    async setSecret(name, value, { secret }) {
-      const { path, query, request } = await api()
-      const existing = await request(`${path}/${encodeURIComponent(name)}`, { query }).catch((error: unknown) => {
-        if (isProvisionRequestError(error) && error.status === 404) return undefined
-        throw error
-      })
-      if (existing === undefined) {
-        await request(path, { body: [{ is_secret: secret, key: name, scopes: ["functions"], values: [{ context: deployContext, value }] }], method: "POST", query })
+    setSecret: setOne,
+    async setSecrets(items) {
+      if (!items.length) return
+      if (items.length === 1) {
+        const [item] = items
+        await setOne(item!.name, item!.value, { secret: item!.secret })
         return
       }
-      const update = netlifyUpdate(existing, name, deployContext, value, secret)
-      if (update) await request(`${path}/${encodeURIComponent(name)}`, { body: update, method: "PUT", query })
-      else await request(`${path}/${encodeURIComponent(name)}`, { body: { context: deployContext, value }, method: "PATCH", query })
+      const { path, query, request } = await api()
+      const listed = await request(path, { query })
+      const existingByKey = new Map<string, unknown>()
+      if (Array.isArray(listed)) {
+        for (const entry of listed) {
+          if (isRecord(entry) && typeof entry.key === "string") existingByKey.set(entry.key, entry)
+        }
+      }
+      const toCreate: typeof items[number][] = []
+      const plannedUpdates: { name: string, value: string, update: ReturnType<typeof netlifyUpdate> }[] = []
+      for (const item of items) {
+        const existing = existingByKey.get(item.name)
+        if (existing === undefined) toCreate.push(item)
+        else plannedUpdates.push({ name: item.name, update: netlifyUpdate(existing, item.name, deployContext, item.value, item.secret), value: item.value })
+      }
+      if (toCreate.length) {
+        await request(path, {
+          body: toCreate.map(item => ({ is_secret: item.secret, key: item.name, scopes: ["functions"], values: [{ context: deployContext, value: item.value }] })),
+          method: "POST",
+          query,
+        })
+      }
+      await runBoundedHostWork(plannedUpdates, 5, async ({ name, update, value }) => {
+        if (update) await request(`${path}/${encodeURIComponent(name)}`, { body: update, method: "PUT", query })
+        else await request(`${path}/${encodeURIComponent(name)}`, { body: { context: deployContext, value }, method: "PATCH", query })
+      })
     },
   }
 }

@@ -3,6 +3,7 @@ import { createRequire } from "node:module"
 import { basename, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isRuntimeRecord } from "./runtime-type.ts"
 import { askOnTerminal, discoverViteHubDevServer, fetchViteHubDevEndpoint, findViteHubDevServerUrl, isViteHubDevServerUrl, readViteHubDevTargetOption } from "@vite-hub/internal/cli"
 import { isLocalHostname } from "@vite-hub/internal/loopback"
@@ -492,8 +493,11 @@ function parseInvocationDetail(value: unknown, previousInvocation?: AgentInvocat
 
 const consolePageLimit = 100
 const consoleDefaultListLimit = 50
+const invocationDetailBatchSize = 100
+const httpDetailConcurrency = 12
 
 interface ConsoleTarget {
+  legacyList?: boolean
   base: URL
   env: NodeJS.ProcessEnv
   fetch: typeof fetch
@@ -504,7 +508,7 @@ function hasConsoleCredentials(env: NodeJS.ProcessEnv): boolean {
   return Object.keys(env).some(name => name.startsWith("VITEHUB_CONSOLE_PRIVATE_KEY_") && Boolean(env[name]))
 }
 
-async function consoleCall<T>(target: ConsoleTarget, operation: string, input: Record<string, unknown>, parseResponse: ResponseParser<T>): Promise<T> {
+async function consoleCall<T>(target: ConsoleTarget, operation: string, input: Record<string, unknown>, parseResponse: ResponseParser<T>, timeout = target.timeout): Promise<T> {
   const url = new URL(`${operationRpcPath.slice(1)}/${operation}`, target.base)
   const body = JSON.stringify(input)
   let response: Response
@@ -515,7 +519,7 @@ async function consoleCall<T>(target: ConsoleTarget, operation: string, input: R
       headers: await signedOperationHeaders(target.env, url, body),
       method: "POST",
       redirect: "manual",
-      signal: AbortSignal.timeout(target.timeout),
+      signal: AbortSignal.timeout(timeout),
     })
     const text = await response.text()
     try {
@@ -547,6 +551,13 @@ async function consoleCall<T>(target: ConsoleTarget, operation: string, input: R
     throw error
   }
   const code = isRuntimeRecord(failure) && typeof failure.code === "string" ? failure.code : undefined
+  if (operation === invocationOperationNames.list && input.status && input.cursor === undefined
+    && status === 400 && code === "WHOCALLS_INVALID_INPUT" && Array.isArray(result?.issues)
+    && result.issues.length === 1 && result.issues[0]?.path === "status") {
+    target.legacyList = true
+    delete input.status
+    return await consoleCall(target, operation, input, parseResponse, timeout)
+  }
   const fix = isRuntimeRecord(failure) && typeof failure.fix === "string" && failure.fix ? failure.fix : undefined
   const error = agentDiagnostics.AGENT_R0511({ message: `Console request failed with HTTP ${status}${message ? `: ${code ? `${code}: ` : ""}${message}` : ""}.` })
   throw fix ? Object.assign(error, { fix }) : error
@@ -574,6 +585,7 @@ function appInvocationsTarget(consoleTarget: InvocationsTarget, local: () => Inv
   return {
     cancel: async id => await use(target => target.cancel(id)),
     detail: async (id, observations) => await use(target => target.detail(id, observations)),
+    details: async ids => await use(target => readInvocationDetails(target, ids)),
     list: async () => await use(target => target.list()),
     scan: async (statuses, timeout) => await use(target => target.scan(statuses, timeout)),
     usage: async (query, period) => await use(target => readUsage(target, query, period)),
@@ -603,40 +615,72 @@ async function collectPages(
   return invocations.slice(0, wanted)
 }
 
-async function listConsoleInvocations(target: ConsoleTarget, wanted: number, statuses?: ReadonlySet<string>, agent?: string): Promise<InvocationSummary[]> {
+async function listConsoleInvocations(target: ConsoleTarget, wanted: number, statuses?: ReadonlySet<string>, agent?: string, timeout?: number): Promise<InvocationSummary[]> {
   return await collectPages(async (cursor, collected) => {
     const input: Record<string, unknown> = { limit: Math.min(consolePageLimit, statuses ? consolePageLimit : wanted - collected) }
     if (cursor !== undefined) input.cursor = cursor
     if (agent !== undefined) input.agent = agent
-    return await consoleCall(target, invocationOperationNames.list, input, parseInvocationList)
+    if (!target.legacyList && statuses && statuses.size < invocationStatuses.size) input.status = [...statuses]
+    return await consoleCall(target, invocationOperationNames.list, input, parseInvocationList, timeout)
   }, record => !statuses || statuses.has(record.status), wanted)
 }
 
 interface InvocationsTarget {
   cancel: (id: string) => Promise<AgentInvocationCancelResult | undefined>
   detail: (id: string, observations?: { count: number, cursor: string, previousInvocation?: AgentInvocationSummary, summaryCursor?: string }) => Promise<AgentInvocationDetailResult>
+  details?: (ids: readonly string[]) => Promise<AgentInvocationDetailResult[]>
   list: () => Promise<AgentInvocationListResult>
   scan: (statuses: readonly string[], timeout?: number) => Promise<InvocationSummary[]>
   usage?: (query: AgentUsageQuery, period: AgentUsagePeriod) => Promise<AgentUsageSummary>
 }
 
+async function readInvocationDetails(target: InvocationsTarget, ids: readonly string[]): Promise<AgentInvocationDetailResult[]> {
+  if (!ids.length) return []
+  if (target.details) return await target.details(ids)
+  return await mapWithLimit(ids, httpDetailConcurrency, async id => await target.detail(id))
+}
+
+async function readStoreInvocationDetails(
+  store: Pick<AgentInvocationStore, "get" | "getMany">,
+  ids: readonly string[],
+  location: string,
+): Promise<AgentInvocationDetailResult[]> {
+  const results: AgentInvocationDetailResult[] = []
+  for (let offset = 0; offset < ids.length; offset += invocationDetailBatchSize) {
+    const chunk = ids.slice(offset, offset + invocationDetailBatchSize)
+    const records = store.getMany
+      ? await store.getMany(chunk)
+      : (await mapWithLimit(chunk, httpDetailConcurrency, async id => await store.get(id)))
+          .filter((record): record is AgentInvocationRecord => record !== undefined)
+    const byId = new Map(records.map(record => [record.id, record]))
+    for (const id of chunk) {
+      const record = byId.get(id)
+      if (!record) throw agentDiagnostics.AGENT_INVOCATION_NOT_FOUND({ id, location })
+      const { observations, ...invocation } = record
+      results.push(parseInvocationDetail({ invocation, observations }))
+    }
+  }
+  return results
+}
+
 function consoleInvocationsTarget(target: ConsoleTarget, parsed: ParsedArgs): InvocationsTarget {
+  const detail: InvocationsTarget["detail"] = async (id, observations) => await consoleCall(target, invocationOperationNames.get, {
+    id,
+    ...(observations === undefined ? {} : {
+      observationCount: observations.count,
+      observationCursor: observations.cursor,
+      ...(observations.summaryCursor === undefined ? {} : { summaryCursor: observations.summaryCursor }),
+    }),
+  }, value => parseInvocationDetail(value, observations?.previousInvocation))
   return {
     cancel: async id => await consoleCall(target, invocationOperationNames.cancel, { id }, parseCancelResult),
-    detail: async (id, observations) => await consoleCall(target, invocationOperationNames.get, {
-      id,
-      ...(observations === undefined ? {} : {
-        observationCount: observations.count,
-        observationCursor: observations.cursor,
-        ...(observations.summaryCursor === undefined ? {} : { summaryCursor: observations.summaryCursor }),
-      }),
-    }, value => parseInvocationDetail(value, observations?.previousInvocation)),
+    detail,
+    details: async ids => await mapWithLimit(ids, httpDetailConcurrency, async id => await detail(id)),
     list: async () => ({
       invocations: await listConsoleInvocations(target, parsed.limit ?? consoleDefaultListLimit, parsed.status ? new Set([parsed.status]) : undefined, parsed.agent),
     }),
     scan: async (statuses, timeout) => {
-      const requestTarget = timeout === undefined ? target : { ...target, timeout }
-      return await listConsoleInvocations(requestTarget, Number.POSITIVE_INFINITY, new Set(statuses))
+      return await listConsoleInvocations(target, Number.POSITIVE_INFINITY, new Set(statuses), undefined, timeout)
     },
     usage: async query => await consoleCall(target, "invocations.usage", {
       ...(query.agentName === undefined ? {} : { agent: query.agentName }),
@@ -750,6 +794,7 @@ async function journalPostgresTarget(parsed: ParsedArgs, journal: AgentJournalPo
       const { observations, ...invocation } = record
       return parseInvocationDetail({ invocation, observations })
     },
+    details: async ids => await readStoreInvocationDetails(store, ids, location),
     list: async () => parseInvocationList(await store.list({
       limit: Math.min(parsed.limit ?? consoleDefaultListLimit, maxAgentInvocationListLimit),
       ...(parsed.agent === undefined ? {} : { agentName: parsed.agent }),
@@ -763,17 +808,19 @@ async function journalPostgresTarget(parsed: ParsedArgs, journal: AgentJournalPo
 }
 
 function localInvocationsTarget(parsed: ParsedArgs, context: AgentInvocationsCliContext, fetchImpl: typeof fetch, timeout: number): InvocationsTarget {
+  const detail: InvocationsTarget["detail"] = async (id, observations) => {
+    const url = endpoint(parsed, id)
+    if (observations) {
+      url.searchParams.set("observationCount", String(observations.count))
+      url.searchParams.set("observationCursor", observations.cursor)
+      if (observations.summaryCursor !== undefined) url.searchParams.set("summaryCursor", observations.summaryCursor)
+    }
+    return await request(url, fetchImpl, timeout, value => parseInvocationDetail(value, observations?.previousInvocation))
+  }
   return {
     cancel: async id => await requestCancel(parsed, id, context, fetchImpl, timeout),
-    detail: async (id, observations) => {
-      const url = endpoint(parsed, id)
-      if (observations) {
-        url.searchParams.set("observationCount", String(observations.count))
-        url.searchParams.set("observationCursor", observations.cursor)
-        if (observations.summaryCursor !== undefined) url.searchParams.set("summaryCursor", observations.summaryCursor)
-      }
-      return await request(url, fetchImpl, timeout, value => parseInvocationDetail(value, observations?.previousInvocation))
-    },
+    detail,
+    details: async ids => await mapWithLimit(ids, httpDetailConcurrency, async id => await detail(id)),
     list: async () => await request(endpoint(parsed), fetchImpl, timeout, parseInvocationList),
     scan: async (statuses, scanTimeout) => {
       const requestedStatuses = new Set(statuses)
@@ -1167,8 +1214,12 @@ async function exportInvocations(parsed: ParsedArgs, context: AgentInvocationsCl
       && (parsed.agent === undefined || record.agentName === parsed.agent)
       && (parsed.since === undefined || record.createdAt >= parsed.since))
     .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id))
-  for (const summary of records) {
-    context.stdout.write(`${JSON.stringify(exportLine(detailRecord(await target.detail(summary.id)), parsed))}\n`)
+  for (let offset = 0; offset < records.length; offset += invocationDetailBatchSize) {
+    const chunk = records.slice(offset, offset + invocationDetailBatchSize)
+    const details = await readInvocationDetails(target, chunk.map(summary => summary.id))
+    for (const detail of details) {
+      context.stdout.write(`${JSON.stringify(exportLine(detailRecord(detail), parsed))}\n`)
+    }
   }
   return 0
 }
@@ -1179,7 +1230,11 @@ async function readUsage(target: InvocationsTarget, query: AgentUsageQuery, peri
   const summaries = (await target.scan(agentUsageStatuses))
     .filter(summary => matchesAgentUsageQuery(agentUsageRow(summary), query, period))
     .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt) || right.id.localeCompare(left.id))
-  for (const summary of summaries) rows.push(agentUsageRow(detailRecord(await target.detail(summary.id))))
+  for (let offset = 0; offset < summaries.length; offset += invocationDetailBatchSize) {
+    const chunk = summaries.slice(offset, offset + invocationDetailBatchSize)
+    const details = await readInvocationDetails(target, chunk.map(summary => summary.id))
+    for (const detail of details) rows.push(agentUsageRow(detailRecord(detail)))
+  }
   return summarizeAgentUsage(rows, query, period)
 }
 

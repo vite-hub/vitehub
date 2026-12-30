@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, compile, createSSRApp, h, nextTick, ref } from "vue";
 import { RelativeTime } from "../src/components/relative-time.ts";
 import { injectRelativeNow, provideRelativeNow } from "../src/headless/relative-time.ts";
-import { describeTime } from "../src/internal/describe-time.ts";
+import { describeTime, getDescribeTimeCacheSizes, MAX_FORMATTER_CACHE_SIZE } from "../src/internal/describe-time.ts";
 import { startRelativeClock } from "../src/internal/relative-now.ts";
 
 const now = Date.parse("2026-11-04T12:00:00Z");
@@ -66,6 +66,206 @@ describe("describeTime, as comark-time has it", () => {
       expect(describeTime(at, settings)).toMatchObject({ datetime: "2026-11-02T09:30:00.123Z", label: "2 days ago", mode: "relative" });
     },
   );
+
+  it("matches fresh Intl formatters across locales, styles, timezones, years, and wall times", () => {
+    const cases = [
+      { at: "2026-11-02T09:30:00Z", locale: "en-US", style: "long" as const, threshold: "3w", timeZone: "America/New_York" },
+      { at: "2026-10-10T09:30:00Z", locale: "es-ES", style: "short" as const, threshold: "3w", timeZone: "Europe/Madrid" },
+      { at: "2025-03-15T18:45:00Z", locale: "fr-FR", style: "narrow" as const, threshold: "3w", timeZone: "Asia/Tokyo" },
+      { at: "2026-11-02 10:30:00", locale: "en-US", style: "long" as const, threshold: "1d", timeZone: "Europe/Madrid" },
+      { at: "2025-10-13", locale: "ja-JP", style: "long" as const, threshold: "3w", timeZone: "Asia/Tokyo" },
+    ];
+    for (const c of cases) {
+      const first = describeTime(c.at, { locale: c.locale, now, style: c.style, threshold: c.threshold, timeZone: c.timeZone });
+      const second = describeTime(c.at, { locale: c.locale, now, style: c.style, threshold: c.threshold, timeZone: c.timeZone });
+      expect(second).toEqual(first);
+      expect(first).toBeDefined();
+    }
+    const absoluteSameYear = describeTime("2026-10-10T09:30:00Z", { locale: "es-ES", now, style: "short", threshold: "3w", timeZone: "Europe/Madrid" });
+    expect(absoluteSameYear?.mode).toBe("absolute");
+    expect(absoluteSameYear?.label).toBe(
+      new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short", timeZone: "Europe/Madrid" }).format(Date.parse("2026-10-10T09:30:00Z")),
+    );
+    const absolutePrevYear = describeTime("2025-03-15T18:45:00Z", { locale: "fr-FR", now, style: "narrow", threshold: "3w", timeZone: "Asia/Tokyo" });
+    expect(absolutePrevYear?.mode).toBe("absolute");
+    expect(absolutePrevYear?.label).toBe(
+      new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", timeZone: "Asia/Tokyo", year: "numeric" }).format(Date.parse("2025-03-15T18:45:00Z")),
+    );
+  });
+
+  it("picks up process.env.TZ changes when timeZone is omitted", () => {
+    process.env.TZ = "UTC";
+    expect(describeTime("2026-10-13T23:30:00Z", { locale: "en", now })?.label).toBe("Oct 13");
+    process.env.TZ = "Asia/Tokyo";
+    expect(describeTime("2026-10-13T23:30:00Z", { locale: "en", now })?.label).toBe("Oct 14");
+    process.env.TZ = "Europe/Madrid";
+    expect(describeTime("2026-11-02T09:30:00Z", { locale: "en", now })?.tip).toBe("Mon, Nov 2, 2026, 10:30 AM GMT+1");
+  });
+
+  it("throws on invalid locale or timeZone without poisoning the cache", () => {
+    expect(() => describeTime(now, { locale: "not_a_valid_locale!!!", now })).toThrow(RangeError);
+    expect(() => describeTime(now, { now, timeZone: "Mars/Olympus_Mons" })).toThrow(RangeError);
+    expect(describeTime("2026-11-02T09:30:00Z", settings)?.label).toBe("2 days ago");
+  });
+
+  it("keeps Intl formatter caches bounded under 1,000 distinct locale and timezone pairs", () => {
+    const locales = [
+      "en-US", "en-GB", "es-ES", "fr-FR", "de-DE", "ja-JP", "ko-KR", "zh-CN", "pt-BR", "it-IT",
+      "nl-NL", "sv-SE", "pl-PL", "tr-TR", "ar-SA", "hi-IN", "uk-UA", "cs-CZ", "da-DK", "fi-FI",
+    ];
+    const zones = Intl.supportedValuesOf("timeZone").slice(0, 50);
+    for (const locale of locales) {
+      for (const tz of zones) {
+        expect(describeTime("2026-11-02T09:30:00Z", { locale, now, timeZone: tz })).toBeDefined();
+      }
+    }
+    const sizes = getDescribeTimeCacheSizes();
+    expect(sizes.dateTime).toBeLessThanOrEqual(MAX_FORMATTER_CACHE_SIZE);
+    expect(sizes.relativeTime).toBeLessThanOrEqual(MAX_FORMATTER_CACHE_SIZE);
+    expect(sizes.dateTime).toBeGreaterThan(0);
+    expect(sizes.relativeTime).toBeGreaterThan(0);
+  });
+
+  it("matches Intl UTC parts across leap years, year boundaries, DST dates, pre-1970 dates, and threshold edges with zero formatToParts calls", () => {
+    const referenceUtc = (
+      at: Date | string | number,
+      opts: { locale: string; now: number; style: Intl.RelativeTimeFormatStyle; threshold: string; timeZone: string },
+    ) => {
+      const partsFmt = new Intl.DateTimeFormat("en-US", {
+        day: "numeric",
+        hour: "numeric",
+        hourCycle: "h23",
+        minute: "numeric",
+        month: "numeric",
+        second: "numeric",
+        timeZone: opts.timeZone,
+        year: "numeric",
+      });
+      const partsOf = (moment: number) => {
+        const map = Object.fromEntries(partsFmt.formatToParts(moment).map((p) => [p.type, Number(p.value)]));
+        return { day: map.day!, hour: map.hour!, minute: map.minute!, month: map.month!, second: map.second!, year: map.year! };
+      };
+      const nowParts = partsOf(opts.now);
+      const nowOffset = Date.UTC(nowParts.year, nowParts.month - 1, nowParts.day, nowParts.hour, nowParts.minute, nowParts.second) - Math.floor(opts.now / 1e3) * 1e3;
+      const today = Math.floor((opts.now + nowOffset) / day);
+
+      let whenAt: number;
+      let wall = false;
+      if (typeof at === "string") {
+        const trimmed = at.trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+          whenAt = Date.parse(`${trimmed}T00:00:00Z`);
+          wall = true;
+        }
+        else if (/[zZ]|[+-]\d{2}:?\d{2}$/.test(trimmed)) {
+          whenAt = Date.parse(trimmed);
+        }
+        else {
+          whenAt = Date.parse(`${trimmed.replace(" ", "T")}Z`);
+        }
+      }
+      else {
+        whenAt = new Date(at).getTime();
+      }
+      const distance = wall ? (whenAt / day - today) * day : whenAt - opts.now;
+      const limit = opts.threshold === "none" ? Number.POSITIVE_INFINITY : Number(opts.threshold.slice(0, -1)) * (opts.threshold.endsWith("w") ? 7 * day : day);
+      const size = wall ? Math.max(Math.abs(distance), day) : Math.abs(distance);
+      const [unit, per]: [Intl.RelativeTimeFormatUnit, number] =
+        size < 60_000 ? ["second", 1_000]
+          : size < 3_600_000 ? ["minute", 60_000]
+            : size < day ? ["hour", 3_600_000]
+              : size < 7 * day ? ["day", day]
+                : size < 30 * day ? ["week", 7 * day]
+                  : size < 365 * day ? ["month", 30 * day]
+                    : ["year", 365 * day];
+      const words = new Intl.RelativeTimeFormat(opts.locale, { numeric: "auto", style: opts.style }).format(Math.trunc(distance / per) || 0, unit);
+      const formatZone = wall ? "UTC" : opts.timeZone;
+      const fmt = (formatOptions: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(opts.locale, { timeZone: formatZone, ...formatOptions }).format(whenAt);
+      const absolute = Math.abs(distance) >= limit;
+      const whenYear = wall ? new Date(whenAt).getUTCFullYear() : partsOf(whenAt).year;
+      return {
+        datetime: wall ? new Date(whenAt).toISOString().slice(0, 10) : new Date(whenAt).toISOString().replace(/\.000Z$/, "Z"),
+        label: absolute
+          ? fmt(whenYear === nowParts.year ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" })
+          : words,
+        mode: absolute ? "absolute" : "relative",
+        tip: !absolute
+          ? fmt(wall ? { day: "numeric", month: "short", weekday: "short", year: "numeric" } : { day: "numeric", hour: "numeric", minute: "2-digit", month: "short", timeZoneName: "short", weekday: "short", year: "numeric" })
+          : wall
+            ? words
+            : `${words} · ${fmt({ hour: "numeric", minute: "2-digit", timeZoneName: "short" })}`,
+      };
+    };
+
+    const edgeCases: Array<{ at: Date | string | number; now: number; locale: string; style: Intl.RelativeTimeFormatStyle; threshold: string; timeZone: string }> = [
+      { at: "2024-02-29T23:59:59Z", locale: "en-US", now: Date.parse("2024-03-01T00:00:00Z"), style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: "2024-02-29", locale: "en-US", now: Date.parse("2024-03-21T00:00:00Z"), style: "short", threshold: "3w", timeZone: "Etc/UTC" },
+      { at: "2024-02-29T12:00:00Z", locale: "fr-FR", now: Date.parse("2025-02-28T12:00:00Z"), style: "narrow", threshold: "3w", timeZone: "UTC" },
+      { at: "2025-12-31T23:59:59Z", locale: "en-US", now: Date.parse("2026-01-01T00:00:00Z"), style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: "2025-12-31T23:59:59Z", locale: "en-US", now: Date.parse("2026-01-25T00:00:00Z"), style: "long", threshold: "3w", timeZone: "GMT" },
+      { at: "2026-12-31T23:59:59Z", locale: "es-ES", now: Date.parse("2026-01-01T00:00:00Z"), style: "short", threshold: "3w", timeZone: "Etc/GMT" },
+      { at: "2026-03-08T02:30:00", locale: "en-US", now: Date.parse("2026-03-10T12:00:00Z"), style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: "2026-03-29 01:30:00", locale: "en-US", now: Date.parse("2026-05-01T12:00:00Z"), style: "long", threshold: "3w", timeZone: "utc" },
+      { at: "2026-10-25T01:30:00Z", locale: "en-US", now, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: "2026-11-01 01:30:00", locale: "en-US", now, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: "1969-12-31T23:59:59.500Z", locale: "en-US", now: -500, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: "1969-12-31", locale: "en-US", now: -500, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: "1969-12-01T00:00:00Z", locale: "en-US", now: -500, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: "1950-06-15T12:00:00Z", locale: "ja-JP", now, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: "1900-01-01T00:00:00Z", locale: "en-US", now, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: now - 21 * day + 1, locale: "en-US", now, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: now - 21 * day, locale: "en-US", now, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: now - 21 * day - 1, locale: "en-US", now, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: now + 21 * day - 1, locale: "en-US", now, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: now + 21 * day, locale: "en-US", now, style: "long", threshold: "3w", timeZone: "UTC" },
+    ];
+
+    const expected = edgeCases.map((c) => referenceUtc(c.at, c));
+    const formatToPartsSpy = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
+    for (const [index, c] of edgeCases.entries()) {
+      expect(describeTime(c.at, c)).toEqual(expected[index]);
+    }
+    expect(formatToPartsSpy).not.toHaveBeenCalled();
+  });
+
+  it("skips tip formatting when includeTip is false while preserving datetime, mode, and label", () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, "format");
+    if (!descriptor?.get) throw new Error("Expected Intl.DateTimeFormat.prototype.format getter");
+    let formatCalls = 0;
+    const originalGet = descriptor.get;
+    Object.defineProperty(Intl.DateTimeFormat.prototype, "format", {
+      ...descriptor,
+      get() {
+        formatCalls++;
+        return originalGet.call(this);
+      },
+    });
+    try {
+      const relativePlain = describeTime("2026-11-02T09:30:00Z", { ...settings, includeTip: false });
+      expect(relativePlain).toEqual({
+        datetime: "2026-11-02T09:30:00Z",
+        label: "2 days ago",
+        mode: "relative",
+        tip: "",
+      });
+      expect(formatCalls).toBe(0);
+
+      const absolutePlain = describeTime(now - 21 * day, { ...settings, includeTip: false });
+      expect(absolutePlain).toEqual({
+        datetime: "2026-10-14T12:00:00Z",
+        label: "Oct 14",
+        mode: "absolute",
+        tip: "",
+      });
+      expect(formatCalls).toBe(1);
+
+      expect(describeTime("2026-11-02T09:30:00Z", settings)?.tip).toBe("Mon, Nov 2, 2026, 9:30 AM UTC");
+      expect(describeTime(now - 21 * day, settings)?.tip).toBe("3 weeks ago · 12:00 PM UTC");
+    }
+    finally {
+      Object.defineProperty(Intl.DateTimeFormat.prototype, "format", descriptor);
+    }
+  });
 });
 
 const markup = (html: string) => html.replaceAll(/<!--.*?-->/g, "");
@@ -186,6 +386,95 @@ describe("RelativeTime", () => {
     await nextTick();
     expect(time.hasAttribute("aria-describedby")).toBe(false);
     expect(document.querySelector("[role=tooltip]")).toBeNull();
+  });
+
+  it("never loads @ui-sdk/vue/tooltip when plain", async () => {
+    vi.resetModules();
+    const loaded = vi.fn();
+    vi.doMock("@ui-sdk/vue/tooltip", () => {
+      loaded();
+      throw new Error("plain RelativeTime must not load @ui-sdk/vue/tooltip");
+    });
+    try {
+      const { RelativeTime: FreshRelativeTime } = await import("../src/components/relative-time.ts");
+      const { provideRelativeNow: freshProvide } = await import("../src/headless/relative-time.ts");
+      process.env.TZ = "UTC";
+      const app = createSSRApp({ render: () => h(FreshRelativeTime, { at: now - 2 * day, plain: true }) });
+      freshProvide(ref(now), app);
+      const html = await renderToString(app);
+      expect(markup(html)).toBe('<time data-slot="relative-time" data-mode="relative" datetime="2026-11-02T12:00:00Z">2 days ago</time>');
+      const container = document.createElement("div");
+      container.innerHTML = html;
+      document.body.append(container);
+      app.mount(container);
+      mounted.push(app);
+      await nextTick();
+      expect(container.querySelector("time")?.textContent).toBe("2 days ago");
+      expect(loaded).not.toHaveBeenCalled();
+    }
+    finally {
+      vi.doUnmock("@ui-sdk/vue/tooltip");
+      vi.resetModules();
+    }
+  });
+
+  it("hydrates cleanly with a cold lazy tooltip chunk and opens the tooltip on hover and focus", async () => {
+    process.env.TZ = "UTC";
+    const ssrApp = createSSRApp({ render: () => h(RelativeTime, { at: now - 2 * day, tabindex: 0 }) });
+    provideRelativeNow(ref(now), ssrApp);
+    const html = await renderToString(ssrApp);
+    expect(markup(html)).toBe('<time tabindex="0" data-mode="relative" data-slot="relative-time" datetime="2026-11-02T12:00:00Z">2 days ago</time>');
+
+    vi.resetModules();
+    const { RelativeTime: ColdRelativeTime } = await import("../src/components/relative-time.ts");
+    const { provideRelativeNow: coldProvide } = await import("../src/headless/relative-time.ts");
+    process.env.TZ = "Europe/Madrid";
+    const warnings: string[] = [];
+    vi.spyOn(console, "warn").mockImplementation((...args) => void warnings.push(args.map(String).join(" ")));
+    vi.spyOn(console, "error").mockImplementation((...args) => void warnings.push(args.map(String).join(" ")));
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    document.body.append(container);
+    const client = createSSRApp({ render: () => h(ColdRelativeTime, { at: now - 2 * day, tabindex: 0 }) });
+    coldProvide(ref(now), client);
+    client.mount(container);
+    mounted.push(client);
+
+    await vi.waitFor(() => {
+      const id = container.querySelector("time")?.getAttribute("aria-describedby");
+      expect(id && document.getElementById(id)?.textContent).toBe("Mon, Nov 2, 2026, 1:00 PM GMT+1");
+    });
+    expect(warnings.filter((line) => /hydration/i.test(line))).toEqual([]);
+
+    const time = container.querySelector("time");
+    if (!time) throw new Error("RelativeTime rendered no <time>.");
+    const tooltip = () => document.getElementById(time.getAttribute("aria-describedby") ?? "");
+    expect(tooltip()?.hasAttribute("hidden")).toBe(true);
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+    time.focus();
+    time.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await nextTick();
+    expect(tooltip()?.hasAttribute("hidden")).toBe(false);
+    expect(tooltip()?.textContent).toBe("Mon, Nov 2, 2026, 1:00 PM GMT+1");
+
+    time.blur();
+    time.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await nextTick();
+    expect(tooltip()?.hasAttribute("hidden")).toBe(true);
+
+    vi.useFakeTimers({ now, toFake: ["setTimeout", "clearTimeout"] });
+    time.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+    vi.advanceTimersByTime(600);
+    await nextTick();
+    expect(tooltip()?.hasAttribute("hidden")).toBe(false);
+    expect(tooltip()?.textContent).toBe("Mon, Nov 2, 2026, 1:00 PM GMT+1");
+
+    time.dispatchEvent(new PointerEvent("pointerleave", { clientX: 500, clientY: 500, pointerType: "mouse" }));
+    vi.advanceTimersByTime(600);
+    await nextTick();
+    expect(tooltip()?.hasAttribute("hidden")).toBe(true);
   });
 
   it("renders the UTC date without a clock, then counts from the browser clock", async () => {

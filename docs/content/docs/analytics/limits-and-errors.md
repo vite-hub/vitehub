@@ -22,7 +22,7 @@ icon: i-lucide-circle-alert
 | Query time steps (`every`) | 1,000 steps | Longer ranges return `ANALYTICS_QUERY_INVALID`. |
 | `funnel()` steps | 2 to 10 distinct event names | Duplicate or fewer than 2 steps return `ANALYTICS_QUERY_INVALID`. |
 | Session gap | 30 minutes | Two events from the same visitor 30 minutes or more apart start a new session. |
-| `database` retention | `365d` default | Configurable with `analytics.retention`. Cleaned on the first event of each UTC day. |
+| `database` retention | `365d` default | Configurable with `analytics.retention`. Reads exclude expired events from the first event of each UTC day. Writes delete them in batches of up to 1,000. |
 | `kv` retention and read cap | `90d` default, 2,000 keys per read | Configurable with `analytics.retention`. The cap counts all signed-in batches across the range plus anonymous batches until one hour after their UTC day ends. Cloudflare also limits requests to 1,000 KV operations. [KV read and deletion limits](/docs/analytics/configure#kv). |
 | `memory` driver (`vite dev` / tests) | 10,000 events | Keeps only the newest 10,000 events in process memory. |
 | `cloudflare` properties | 12,000 bytes per event | All properties of one event together may have at most 12,000 bytes, else `ANALYTICS_EVENT_INVALID`. |

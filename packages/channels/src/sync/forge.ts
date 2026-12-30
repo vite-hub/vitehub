@@ -7,6 +7,29 @@ import { rejectForgeChannelImport } from "../runtime/forge-module.ts"
 import type { ChannelSyncPlan, ChannelSyncProvider } from "./definition.ts"
 
 const loadForge = () => import("@vite-hub/forge").catch(rejectForgeChannelImport)
+const forgeSyncConcurrency = 8
+
+async function mapConcurrent<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = Array.from<R>({ length: items.length })
+  let failure: { error: unknown } | undefined
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (!failure && next < items.length) {
+      const index = next++
+      try {
+        results[index] = await worker(items[index]!, index)
+      } catch (error) {
+        failure ??= { error }
+      }
+    }
+  }))
+  if (failure) throw failure.error
+  return results
+}
 
 type ForgeSyncEvent = "comment" | "review" | "review_comment"
 
@@ -205,8 +228,7 @@ export function createForgeChannelSyncProvider(options: ForgeChannelSyncOptions)
       if (!desiredUrl) throw channelErrors.CHANNEL_FORGE_SYNC_PLAN_INVALID({ detail: "a desired URL" })
       return await request(async () => {
         const client = await provider(fetch)
-        const changes: RepositoryChange[] = []
-        for (const repository of repositories) {
+        const changes = await mapConcurrent(repositories, forgeSyncConcurrency, async (repository) => {
           const hook = await matchingHook(client, repository, desiredUrl, options)
           if (hook && !hook.active && options.forge === "gitlab") {
             throw (await loadForge()).forgeResponseError("GitLab webhook is auto-disabled. Re-enable it with a successful test request in GitLab, then run sync again.")
@@ -217,8 +239,8 @@ export function createForgeChannelSyncProvider(options: ForgeChannelSyncOptions)
             ...(options.forge === "forgejo" && hook.contentType !== "json" ? ["use JSON content type"] : []),
             ...(force ? ["resend webhookSecret"] : []),
           ]
-          changes.push({ repository, hook, reasons })
-        }
+          return { repository, hook, reasons } satisfies RepositoryChange
+        })
         const modified = changes.filter(change => change.reasons.length)
         const plan: ChannelSyncPlan = {
           action: modified.some(change => change.hook) ? "update" : modified.length ? "create" : "none",
@@ -247,20 +269,34 @@ export function createForgeChannelSyncProvider(options: ForgeChannelSyncOptions)
       return await request(async () => {
         const client = await provider(fetchImpl)
         const input: WebhookInput = { url: operation.url, nativeEvents: subscriptions, active: true, contentType: "json", secret: options.webhookSecret }
-        for (const change of operation.changes) {
-          if (!change.reasons.length) continue
-          const writer = options.forge === "gitlab" ? await provider(gitlabHookFetch(fetchImpl, change.hook?.nativeEvents ?? [])) : client
+        const gitlabWriters = new Map<string, Promise<ForgeProvider>>()
+        const writerFor = async (change: RepositoryChange) => {
+          if (options.forge !== "gitlab") return client
+          const enabled = sorted(change.hook?.nativeEvents ?? [])
+          const key = JSON.stringify(enabled)
+          let writer = gitlabWriters.get(key)
+          if (!writer) {
+            writer = provider(gitlabHookFetch(fetchImpl, enabled))
+            gitlabWriters.set(key, writer)
+          }
+          return await writer
+        }
+        const modified = operation.changes.filter(change => change.reasons.length)
+        await mapConcurrent(modified, forgeSyncConcurrency, async (change) => {
+          const writer = await writerFor(change)
           if (change.hook) await writer.webhooks.update(change.hook.ref, input)
           else await writer.webhooks.create(repoRef(writer, change.repository), input)
-        }
-        const results = []
-        for (const change of operation.changes) {
+        })
+        const results = await mapConcurrent(operation.changes, forgeSyncConcurrency, async (change) => {
+          if (!change.reasons.length && change.hook) {
+            return { repository: redact(change.repository, options), hook: state(change.hook, options) }
+          }
           const hook = await matchingHook(client, change.repository, operation.url, options)
           if (!hook || !hook.active || (options.forge === "forgejo" && hook.contentType !== "json") || !same(hook.nativeEvents, expectedSubscriptions)) {
             throw (await loadForge()).forgeResponseError("Forge did not return the desired webhook events, content type, and active state.")
           }
-          results.push({ repository: redact(change.repository, options), hook: state(hook, options) })
-        }
+          return { repository: redact(change.repository, options), hook: state(hook, options) }
+        })
         return { url: redact(operation.url, options), repositories: results, webhookSecret: "configured" }
       })
     },

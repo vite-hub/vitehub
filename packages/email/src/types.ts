@@ -168,6 +168,7 @@ export interface EmailDriver {
   /** What the driver can do. A driver without it is treated as one that supports every option. */
   readonly capabilities?: EmailCapabilities
   initialize?: () => MaybePromise<void>
+  close?: () => MaybePromise<void>
   send: (message: EmailMessage, context: EmailDriverContext) => MaybePromise<EmailDriverResult>
   /** Maximum number of messages per `sendBatch()` call. Set a positive integer or omit it for one batch. */
   readonly batchSize?: number

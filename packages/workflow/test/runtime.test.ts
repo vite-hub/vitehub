@@ -1131,6 +1131,16 @@ describe("workflow runtime", () => {
     expect(newStop).toHaveBeenCalledOnce()
   })
 
+  it("rejects the SQLite fallback on AWS Lambda and accepts runtime Postgres", async () => {
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "workflow")
+    const config = normalizeWorkflowOptions({ driver: "openworkflow" })!
+    await expect(getOpenWorkflowRuntime(config)).rejects.toMatchObject({ code: "WORKFLOW_LAMBDA_REQUIRES_POSTGRES" })
+    expect(openWorkflowMock.sqliteConnect).not.toHaveBeenCalled()
+    vi.stubEnv("OPENWORKFLOW_POSTGRES_URL", "postgres://localhost/shared-workflows")
+    await getOpenWorkflowRuntime(config)
+    expect(openWorkflowMock.connect).toHaveBeenCalledWith("postgres://localhost/shared-workflows", expect.anything())
+  })
+
   it("reads OpenWorkflow Postgres connection options from runtime environment", async () => {
     process.env.OPENWORKFLOW_NAMESPACE_ID = "staging"
     process.env.OPENWORKFLOW_POSTGRES_URL = "postgres://localhost/env"
@@ -1674,7 +1684,7 @@ describe("workflow runtime", () => {
     expect(openWorkflowMock.definitions.has("welcome")).toBe(true)
     expect(openWorkflowMock.newWorker).toHaveBeenCalledWith({ concurrency: 3 })
     await worker.start()
-    expect(worker.start).toHaveBeenCalled()
+    expect(openWorkflowMock.newWorker.mock.results[0]?.value.start).toHaveBeenCalled()
   })
 
   it("runs 10 runs at once by default", async () => {
@@ -1809,9 +1819,10 @@ describe("workflow runtime", () => {
     const processSignals = interceptProcessSignals()
     const cause = new Error("stop failed")
     const stop = vi.fn(async () => { throw cause })
+    const start = vi.fn(async () => {})
     openWorkflowMock.newWorker.mockReturnValueOnce({
       options: undefined,
-      start: vi.fn(async () => {}),
+      start,
       stop,
     })
 
@@ -1819,7 +1830,7 @@ describe("workflow runtime", () => {
       signal: controller.signal,
     })
 
-    expect(worker.start).toHaveBeenCalledOnce()
+    expect(start).toHaveBeenCalledOnce()
     expect(addEventListener).toHaveBeenCalledWith("abort", expect.any(Function), { once: true })
 
     const firstStop = worker.stop()

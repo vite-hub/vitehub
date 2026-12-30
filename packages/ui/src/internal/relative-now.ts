@@ -4,7 +4,7 @@ import { startClock, watchSharedNow } from "./relative-time-core.ts";
 export { relativeNowInterval } from "./relative-time-core.ts";
 
 /** The clock that `RelativeTime` counts from, given by `provideRelativeNow()`. */
-export const relativeNowKey: InjectionKey<Readonly<Ref<number>>> = Symbol("ViteHubRelativeNow");
+export const relativeNowKey: InjectionKey<Readonly<Ref<number>>> = Symbol.for("ViteHubRelativeNow");
 
 /**
  * Sets `now` to the browser clock, then again every 30 s while the page is visible. A hidden page stops the timer, and

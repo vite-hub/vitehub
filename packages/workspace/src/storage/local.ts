@@ -13,7 +13,7 @@ import { check, fallback, object, optional, pipe, record, safeParse, string, unk
 import { assertWorkspaceDigest, workspaceConflictError, workspaceError } from "../core/errors.ts"
 import { copyJsonFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
-import { compareWorkspacePaths, contentStreamChunks, contentToBytes, isExcludedWorkspacePath, normalizeWorkspacePath, resolveInside, sha256 } from "../core/path.ts"
+import { compareWorkspacePaths, contentStreamChunks, contentToBytes, isExcludedWorkspacePath, normalizeWorkspacePath, pathInWorkspaceRoots, resolveInside, sha256 } from "../core/path.ts"
 import { deepFreeze } from "./freeze.ts"
 import { provideWorkspaceStoreTarget } from "./target.ts"
 import { replaceStorePath, replacementRecoveryError, type WorkspaceReplacement } from "./replacement.ts"
@@ -739,7 +739,7 @@ async function walkPaths(
   root: string,
   current: string,
   privatePaths: readonly string[],
-  excluded: readonly string[] = [],
+  excluded: ReadonlySet<string>,
   recursive = true,
 ): Promise<string[]> {
   const { isAbsolute, relative, sep } = await import("node:path")
@@ -756,7 +756,7 @@ async function walkPaths(
   if (current !== root && dirents.some(dirent => isGitMetadataName(dirent.name))) {
     const nestedExcluded = await gitIgnoredWorkspacePaths(current)
     const prefix = normalizeWorkspacePath(relative(root, current))
-    currentExcluded = [...excluded, ...nestedExcluded.map(path => prefix ? `${prefix}/${path}` : path)]
+    currentExcluded = new Set([...excluded, ...nestedExcluded.map(path => normalizeWorkspacePath(prefix ? `${prefix}/${path}` : path))])
   }
 
   for (const dirent of dirents) {
@@ -766,7 +766,7 @@ async function walkPaths(
     const path = normalizeWorkspacePath(relative(root, absolute))
     if (path.split("/")[0]?.toLowerCase() === ".vitehub") continue
     if (path.split("/").some(component => isGitMetadataName(component))) continue
-    if (isExcludedWorkspacePath(path, currentExcluded)) continue
+    if (currentExcluded.has("") || pathInWorkspaceRoots(path, currentExcluded)) continue
     if (dirent.isFile() || dirent.isDirectory()) paths.push(path)
     if (recursive && dirent.isDirectory()) paths.push(...await walkPaths(root, absolute, privatePaths, currentExcluded, true))
   }
@@ -1230,7 +1230,8 @@ class LocalWorkspaceStore implements WorkspaceStore {
     const privatePaths = [this.#fileMetadataRoot]
     let excluded = this.#ignoreGit ? [...options.exclude ?? [], ...await gitIgnoredWorkspacePaths(this.root)] : options.exclude
     if (this.#ignoreGit) excluded = await gitIgnoredWorkspacePathsForPrefix(this.root, current, excluded ?? [])
-    const all = await walkPaths(this.root, current, privatePaths, excluded, options.recursive === true)
+    const excludedRoots = new Set(excluded?.map(normalizeWorkspacePath))
+    const all = await walkPaths(this.root, current, privatePaths, excludedRoots, options.recursive === true)
     const filtered = all
       .filter((path) => {
         if (!normalizedPrefix) return options.recursive || !path.includes("/")
@@ -1282,9 +1283,28 @@ class LocalWorkspaceStore implements WorkspaceStore {
   }
 
   async glob(pattern: string | string[], options: GlobOptions = {}): Promise<WorkspaceEntry[]> {
-    const { cwd, matches } = createWorkspaceGlobMatcher(pattern, options)
-    const entries = await this.list(cwd, { recursive: true })
+    const { cwd, root, matches } = createWorkspaceGlobMatcher(pattern, options)
+    const prefix = await this.#globListPrefix(cwd, root)
+    if (prefix === undefined) return []
+    const entries = await this.list(prefix, { recursive: true })
     return entries.filter(entry => entry.type === "file" && matches(entry.path))
+  }
+
+  async #globListPrefix(from: string, to: string): Promise<string | undefined> {
+    if (to === from) return from
+    await this.#assertPathComponents(from)
+    if (this.#ignoreGit && isExcludedWorkspacePath(to, await gitIgnoredWorkspacePaths(this.root))) return undefined
+    let current = resolveInside(this.root, from)
+    for (const name of to.slice(from ? from.length + 1 : 0).split("/")) {
+      const dirents = await readdir(current, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") return []
+        throw error
+      })
+      if (!dirents.some(dirent => dirent.name === name && dirent.isDirectory())) return undefined
+      if (current !== this.root && dirents.some(dirent => isGitMetadataName(dirent.name))) return from
+      current = join(current, name)
+    }
+    return to
   }
 
   async stat(path: string): Promise<WorkspaceStat | undefined> {

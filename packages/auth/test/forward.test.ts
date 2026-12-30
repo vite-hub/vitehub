@@ -288,4 +288,80 @@ describe("forwardAuth()", () => {
 
     expect(response.status).toBe(500)
   })
+
+  it("refreshes an externally rotated encrypted token even on a local cache hit", async () => {
+    const { db, definition } = createForwardAuth(({ value }) => ({ ...ada, accessToken: value }), { account: { encryptOAuthTokens: true } })
+    const cookie = cookiePairs(await getSession(definition, { [header]: "first" }))
+    const first = db.account![0]!.accessToken
+    await getSession(definition, { [header]: "second", cookie })
+    expect(db.account![0]!.accessToken).not.toBe(first)
+    db.account![0]!.accessToken = first
+    expect((await getSession(definition, { [header]: "second", cookie })).status).toBe(200)
+    expect(db.account![0]!.accessToken).not.toBe(first)
+    const refreshed = db.account![0]!.accessToken
+    expect(refreshed).not.toBe("second")
+    await getSession(definition, { [header]: "second", cookie })
+    expect(db.account![0]!.accessToken).toBe(refreshed)
+    for (const stale of ["second", "$ba$invalid"]) {
+      db.account![0]!.accessToken = stale
+      expect((await getSession(definition, { [header]: "second", cookie })).status).toBe(200)
+      expect(db.account![0]!.accessToken).not.toBe(stale)
+      expect(db.account![0]!.accessToken).not.toBe("second")
+    }
+  })
+
+  it("skips redundant account DB writes when the forwarded accessToken is unchanged, and writes when it rotates", async () => {
+    const tables = memoryTables({ openSignUps: true })
+    const baseFactory = memoryAdapter(tables)
+    let accountReads = 0
+    let accountWrites = 0
+    const countingDb = (options: Parameters<typeof baseFactory>[0]) => {
+      const adapter = baseFactory(options)
+      const findMany = adapter.findMany.bind(adapter)
+      const update = adapter.update.bind(adapter)
+      adapter.findMany = async (args) => {
+        if (args.model === "account") accountReads++
+        return findMany(args)
+      }
+      adapter.update = async (args) => {
+        if (args.model === "account") accountWrites++
+        return update(args)
+      }
+      return adapter
+    }
+    const definition = defineFixedAuth({
+      database: countingDb,
+      emailAndPassword: { enabled: true },
+      plugins: [forwardAuth({ header, verify: ({ value }) => ({ ...ada, accessToken: value }) })],
+      rateLimit: { enabled: false },
+      secret,
+    })
+
+    const cookie = cookiePairs(await getSession(definition, { [header]: "tok_v1" }))
+    accountReads = 0
+    accountWrites = 0
+    for (let i = 0; i < 10; i++) {
+      expect((await getSession(definition, { [header]: "tok_v1", cookie })).status).toBe(200)
+    }
+    expect(accountReads).toBe(10)
+    expect(accountWrites).toBe(0)
+
+    accountReads = 0
+    accountWrites = 0
+    for (let i = 0; i < 10; i++) {
+      expect((await getSession(definition, { [header]: "tok_v1" })).status).toBe(200)
+    }
+    expect(accountReads).toBe(10)
+    expect(accountWrites).toBe(0)
+
+    expect((await getSession(definition, { [header]: "tok_v2", cookie })).status).toBe(200)
+    expect(accountWrites).toBe(1)
+    expect(tables.account![0]!.accessToken).toBe("tok_v2")
+
+    tables.account![0]!.accessToken = "tok_external"
+    accountWrites = 0
+    expect((await getSession(definition, { [header]: "tok_v2" })).status).toBe(200)
+    expect(accountWrites).toBe(1)
+    expect(tables.account![0]!.accessToken).toBe("tok_v2")
+  })
 })

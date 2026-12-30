@@ -71,6 +71,36 @@ it("renders icons on toolbar actions and menu triggers alongside formatting togg
   expect(link).toHaveBeenCalledOnce();
 });
 
+it("avoids evaluating closed dropdown menu entries on every transaction", async () => {
+  const editor = createTestEditor({ extensions: [StarterKit], content: "<p>Hello</p>" });
+  const firstCan = vi.fn(() => true);
+  const secondCan = vi.fn(() => true);
+  const customHandlers = ref<EditorHandlers>({
+    first: { canExecute: firstCan, execute: instance => instance.chain(), isActive: () => true },
+    second: { canExecute: secondCan, execute: instance => instance.chain(), isActive: () => false },
+  });
+  mountTest(EditorToolbar, {
+    global: { provide: { [editorHandlersKey]: customHandlers } },
+    props: {
+      editor,
+      items: [
+        {
+          "aria-label": "Blocks",
+          icon: "i-lucide-type",
+          tooltip: { text: "Blocks" },
+          items: [
+            { label: "First", kind: "first" },
+            { label: "Second", kind: "second" },
+          ],
+        },
+      ],
+    },
+  });
+  await flushPromises();
+  expect(firstCan).toHaveBeenCalledTimes(1);
+  expect(secondCan).not.toHaveBeenCalled();
+});
+
 it("skips bubble toolbar handler checks while hidden and renders controls when shown", async () => {
   useBodyCleanup();
   const editor = createTestEditor({ extensions: [StarterKit], content: "<p>Hello world</p>" });

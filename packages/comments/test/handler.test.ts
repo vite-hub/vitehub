@@ -113,6 +113,50 @@ describe("Comments API", () => {
     expect(search).toHaveBeenLastCalledWith("gr", expect.any(Number), expect.objectContaining({ subject: { kind: "page", id: "/doc" }, thread: expect.objectContaining({ id: thread!.id }) }))
   })
 
+  it("checks a bounded number of suggestions in search order and stops at the last allowed person", async () => {
+    const candidates = Array.from({ length: 10_000 }, (_, i) => ({ id: String(i), name: `Ada ${i}`, private: true }))
+    const started: string[] = []
+    const finished: string[] = []
+    let peak = 0
+    const { call } = await setup({ options: {
+      people: { search: () => [{ id: "guest:ada" }, { id: "lin" }, ...candidates], byIds: () => [] },
+      async canMention({ person }) {
+        started.push(person.id)
+        peak = Math.max(peak, started.length - finished.length)
+        await Promise.resolve()
+        if (person.id === "0") await Promise.resolve()
+        finished.push(person.id)
+        if (person.id === "1") throw new Error("Permission lookup failed")
+        return person.id !== "3"
+      },
+    } })
+    const { body } = await call("/people?q=ada&limit=6")
+    expect(peak).toBe(5)
+    expect(finished.indexOf("2")).toBeLessThan(finished.indexOf("0"))
+    expect(started).toEqual(["0", "1", "2", "3", "4", "5", "6", "7"])
+    expect(body.data).toEqual(["0", "2", "4", "5", "6", "7"].map(id => ({ id, name: `Ada ${id}` })))
+  })
+
+  it("stops scheduling suggestions when the request aborts and discards earlier matches", async () => {
+    const controller = new AbortController()
+    const search = vi.fn(() => Array.from({ length: 40 }, (_, i) => ({ id: String(i) })))
+    let checks = 0
+    const { call } = await setup({ options: {
+      people: { search, byIds: () => [] },
+      async canMention() {
+        const check = ++checks
+        await Promise.resolve()
+        if (check === 6) controller.abort()
+        return true
+      },
+    } })
+    const { signal } = controller
+    expect((await call("/people", { signal })).body.data).toEqual([])
+    expect(checks).toBe(10)
+    expect((await call("/people", { signal })).body.data).toEqual([])
+    expect(search).toHaveBeenCalledTimes(1)
+  })
+
   it.each([false, true])("uses the compose page or thread for mention suggestions (custom canMention: %s)", async (custom) => {
     const grace = { id: "grace", name: "Grace" }
     const canMention = vi.fn(({ subject }: Parameters<NonNullable<DefineCommentsOptions["canMention"]>>[0]) => subject?.id === "/allowed")

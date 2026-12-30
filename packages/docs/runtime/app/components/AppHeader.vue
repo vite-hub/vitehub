@@ -41,7 +41,8 @@ const touchIconButton = "pointer-coarse:size-11 max-[22.5rem]:pointer-coarse:w-1
 
 <template>
   <div class="vh-docs-header sticky top-0 z-50">
-    <header class="vh-grain-surface flex h-(--ui-header-height) items-center justify-between gap-4 border-b border-default bg-default ps-[1.125rem] pe-4 lg:grid lg:grid-cols-[minmax(max-content,1fr)_minmax(12rem,24rem)_minmax(max-content,1fr)]">
+    <!-- doctor-disable-next-line design-system/no-unknown-classes -- theme/design.css declares vh-grain-surface. -->
+    <header class="vh-grain-surface flex h-(--ui-header-height) items-center justify-between gap-4 border-b border-default bg-default ps-[calc((3.5rem-1px-1.125rem)/2)] pe-4 lg:grid lg:grid-cols-[minmax(max-content,1fr)_minmax(12rem,24rem)_minmax(max-content,1fr)]">
       <div class="flex min-w-0 items-center gap-8">
         <div v-if="site.badge?.to" class="vh-brand-group">
           <NuxtLink v-bind="brandLink" class="vh-brand" :aria-label="site.name">
@@ -261,7 +262,7 @@ const touchIconButton = "pointer-coarse:size-11 max-[22.5rem]:pointer-coarse:w-1
 .vh-brand-name {
   display: inline-flex;
   align-items: baseline;
-  gap: 0.3rem;
+  gap: 0.25rem;
 }
 
 .vh-brand-alpha {

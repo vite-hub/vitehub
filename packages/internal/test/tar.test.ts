@@ -7,7 +7,7 @@ import { readTarGzip, tar, tarEntry, unwrapTarFiles } from "../src/tar.ts"
 it.each(["-1000", "invalid", "7777777"])("rejects a tar entry with size %s", async (size) => {
   const bytes = tar([tarEntry("plugin.json", new Uint8Array())!])
   bytes.set(new TextEncoder().encode(size.padEnd(12, "\0")), 124)
-  await expect(readTarGzip(new Uint8Array(gzipSync(bytes)))).rejects.toThrow("Invalid tar entry size.")
+  await expect(readTarGzip(new Uint8Array(gzipSync(bytes)))).rejects.toMatchObject({ code: "INTERNAL_TAR_INVALID", message: expect.stringContaining("Invalid tar entry size.") })
 })
 
 it.each(["L", "x"])("reads a %s path for only the next file", async (type) => {

@@ -355,11 +355,11 @@ export interface BlobServeResponseOptions {
    */
   download?: boolean | string
   /**
-   * On Cloudflare, keep the object in the cache of the location that runs the Worker for `maxAge` seconds, and answer
-   * the next `GET` requests there from that cache, without reading storage. A later write to the pathname is not seen
-   * until the entry expires, so give a long `maxAge` only to pathnames that are never written again. Call `serve()` after
-   * your own authorization: a cached object is served to whoever reaches the call. Other hosts, `HEAD` requests,
-   * `variant`, and `transform` read storage each time.
+   * On Cloudflare, keep the object or image variant in the cache of the location that runs the Worker for `maxAge`
+   * seconds, and answer the next `GET` requests there from that cache, without reading storage. A later write to the
+   * pathname is not seen until the entry expires, so give a long `maxAge` only to pathnames that are never written
+   * again. Call `serve()` after your own authorization: a cached object is served to whoever reaches the call. Other
+   * hosts, `HEAD` requests, and `transform` read storage each time.
    */
   edgeCache?: { maxAge: number }
   /** More headers for a response that serves the object, including `206`, `304`, and `416`. Error responses do not get them. */
@@ -490,7 +490,10 @@ export interface BlobStorage {
   copy(from: string, to: string, options?: BlobCopyOptions): Promise<Result<BlobObject, BlobErrorCode>>
   /** Start a multipart upload, when `capabilities.multipart` is `true`. */
   createMultipartUpload(pathname: string, options?: BlobMultipartOptions): Promise<Result<BlobMultipartUpload, BlobErrorCode>>
-  /** Delete one or more objects. A missing object is not an error. */
+  /**
+   * Delete one or more objects. A missing object is not an error. Deletes are unconditional and can remove a concurrent
+   * rewrite. A batch is not atomic. If one request fails, other requests can still delete objects after the call returns.
+   */
   delete(pathnames: string | string[]): Promise<Result<void, BlobErrorCode>>
   /**
    * Delete every object under `prefix`, page by page, on every driver. Returns how many objects it deleted. Objects under

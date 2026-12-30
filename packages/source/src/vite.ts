@@ -445,6 +445,8 @@ export interface ContentEntryFeatures {
   robots: boolean
   /** `seo: { markdown }` that is not literally false, or `seo: { llms }` on, whose links need the Markdown copies. */
   markdown: boolean
+  /** Default Markdown negotiation with no Content page URLs or tenant resolver. */
+  markdownRoutesOnly?: true
   /** `seo: { rss }` that is not literally false. */
   rss: boolean
   /** Whether `seo.mcp` is enabled, or unknown when discovery cannot follow its value. */
@@ -513,6 +515,11 @@ function importsContentSqlite(program: unknown, contentImportBase?: string): boo
     .some(statement => statement.type === "ImportDeclaration" && isAstNode(statement.source) && modules.has(String(statement.source.value)))
 }
 
+function plainObject(node: unknown): node is AstNode {
+  return isAstNode(node) && node.type === "ObjectExpression" && astNodes(node.properties).every(property =>
+    property.type === "Property" && property.kind === "init" && !property.computed && astName(property.key) !== "__proto__")
+}
+
 function isFalseLiteral(node: unknown): boolean {
   return isAstNode(node) && node.type === "Literal" && node.value === false
 }
@@ -525,12 +532,19 @@ function inspectContentOptions(program: unknown, contentImportBase?: string): Om
   const maybe: Omit<ContentEntryFeatures, "github" | "sqlite"> = { ...defaultContentOptions, collections: true }
   const body = isAstNode(program) ? astNodes(program.body) : []
   const constants = new Map<string, unknown>()
+  const globNames = new Set<string>()
   const defineContentNames = new Set<string>()
   const defineContentNamespaces = new Set<string>()
   const modules = contentImportBase ? new Set([...contentModules, contentImportBase]) : contentModules
   let contentInit: unknown
   let contentLocal: string | undefined
   for (const statement of body) {
+    if (statement.type === "ImportDeclaration" && isAstNode(statement.source) && sourceModules.has(String(statement.source.value))) {
+      for (const specifier of astNodes(statement.specifiers)) {
+        const name = astName(specifier.local)
+        if (name && specifier.type === "ImportSpecifier" && astName(specifier.imported) === "glob") globNames.add(name)
+      }
+    }
     if (statement.type === "ImportDeclaration" && isAstNode(statement.source) && modules.has(String(statement.source.value))) {
       for (const specifier of astNodes(statement.specifiers)) {
         if (specifier.type === "ImportSpecifier" && astName(specifier.imported) === "defineContent") {
@@ -626,6 +640,14 @@ function inspectContentOptions(program: unknown, contentImportBase?: string): Om
       else features[key] = !isFalseLiteral(value)
     }
     if (features.llms) features.markdown = true
+    const markdown = seo.get("markdown")
+    const sources = options.get("sources")
+    if (isAstNode(markdown) && markdown.type === "Literal" && markdown.value === true
+      && !options.has("tenants") && !options.has("collections") && !options.has("source")
+      && plainObject(argument) && plainObject(options.get("seo")) && plainObject(sources)
+      && astNodes(sources.properties).every(({ value }) => isAstNode(value) && value.type === "CallExpression" && globNames.has(astName(value.callee) ?? ""))) {
+      features.markdownRoutesOnly = true
+    }
   }
   return features
 }
@@ -770,11 +792,12 @@ async function writeContentArtifact(
     ])) continue
     for (const route of routes) handlers.push(conditionalMcp ? { handler: path, middleware: true, route } : route === "/mcp" ? { handler: path, route } : { handler: path, method: "get", route })
   }
+  const routesOnly = features.markdownRoutesOnly ? ", routesOnly: true" : ""
   if (await writeOptionalArtifact(markdown, features.markdown, () => [
     `import { defineContentMarkdownHandler } from ${JSON.stringify(`${contentImport}/markdown`)}`,
     `import { serverFetch } from "nitro"`,
     "",
-    `export default defineContentMarkdownHandler(${lazyContent}, { render: request => serverFetch(request)${lazyUser} })`,
+    `export default defineContentMarkdownHandler(${lazyContent}, { render: request => serverFetch(request)${routesOnly}${lazyUser} })`,
   ])) {
     handlers.push({ handler: markdown, middleware: true, lazy: false, route: "/**" })
   }

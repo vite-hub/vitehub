@@ -39,7 +39,7 @@ function createDriver() {
 
 it("lists keys through the asynchronous unstorage Upstash client", async () => {
   await expect(createDriver().listKeys({ limit: 2, prefix: "users:" })).resolves.toEqual({ keys: ["users:alice"] })
-  expect(redis.scan).toHaveBeenCalledWith("0", { count: 2, match: "app:users:*" })
+  expect(redis.scan).toHaveBeenCalledWith("0", { count: 1000, match: "app:users:*" })
 })
 
 it("gets and deletes through the asynchronous unstorage Upstash client", async () => {

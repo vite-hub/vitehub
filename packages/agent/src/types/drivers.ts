@@ -52,6 +52,12 @@ export interface CodexDriverOptions<TOutput = unknown> extends AgentProviderDriv
    * has its own Home, so there isolation only turns off the features. Defaults to `false`.
    */
   isolated?: boolean
+  /**
+   * Keys of `agentPlugins({ plugins })` that Codex loads as native plugins. ViteHub installs each one in the private
+   * Home of an `isolated` run without a custom `launch` and keeps every other Codex plugin off. Codex runs the hooks of these plugins. Their Skills
+   * and MCP servers stay with `agentPlugins()`.
+   */
+  plugins?: string[]
   /** Advanced Codex runtime settings passed to the provider runtime. */
   providerSettings?: Record<string, unknown>
   reasoningEffort?: CodexReasoningEffort
@@ -62,6 +68,14 @@ export interface CodexDriverOptions<TOutput = unknown> extends AgentProviderDriv
 export interface ClaudeCodeDriverOptions<TOutput = unknown> extends Omit<AgentProviderDriverOptions<AgentRuntimeConfig, TOutput>, "gateway"> {
   /** A gateway with a `claude-code` URL, such as `cliproxy()` or `anthropic()`. */
   gateway?: AiGateway<{ routes: "claude-code" }>
+  /**
+   * Keys of `agentPlugins({ plugins })` that Claude Code loads natively, through `--plugin-dir`. ViteHub then installs
+   * no Skills and connects no MCP server of these plugins itself. Claude Code runs in a private config directory with
+   * its built-in plugins off, so it loads only these plugins and none of the host user's. Sign in with `gateway` or
+   * `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` in `env`, since the host sign-in is not read. Not supported with
+   * a Sandbox, a custom launch, or a plugin that uses an MCP Connection.
+   */
+  plugins?: readonly string[]
   /** How much Claude thinks before it answers. Without it, Claude Code uses its own setting or the default of the model. */
   reasoningEffort?: ClaudeCodeReasoningEffort
 }

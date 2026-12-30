@@ -128,6 +128,11 @@ function createConsoleCli(context: ViteHubCliContext, version: string) {
 
 const served = consoleOperations.filter((operation: AnyOperation) => operation.exclude?.cli === undefined)
 
+/** Runs one Console account operation command namespace by name. */
+export async function runConsoleCommand(name: string, args: string[], context: ViteHubCliContext): Promise<number> {
+  return await createConsoleCli(context, await readPackageVersion()).run([name, ...args])
+}
+
 /**
  * The `vitehub` commands of the Console operations, one for each CLI namespace of `consoleOperations`: `whoami`, `apps`,
  * `teams`, and the namespaces of the groups that add operations. A new namespace needs no edit here.
@@ -136,6 +141,6 @@ export const consoleCommands: readonly ViteHubCliCommand[] = [...new Set(served.
   description: consoleNamespaceDescriptions[name] ?? `Run the ${name} operations of the ViteHub Console. Needs \`vitehub login\`.`,
   group: "console",
   name,
-  run: async (args, context) => await createConsoleCli(context, await readPackageVersion()).run([name, ...args]),
+  run: async (args, context) => await runConsoleCommand(name, args, context),
   usage: `vitehub ${name} <command> [flags]`,
 }))

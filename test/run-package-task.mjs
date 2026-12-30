@@ -49,6 +49,7 @@ function parseArguments(argv) {
     packageNames: undefined,
     parallelSafePackages: DEFAULT_PARALLEL_SAFE_PACKAGES,
     task,
+    testArgs: undefined,
     workspaceRoot: process.cwd(),
   }
 
@@ -74,6 +75,7 @@ function parseArguments(argv) {
       options.excludedNames = parseList(value)
       if (options.excludedNames.length === 0) throw new Error("--exclude must name at least one package")
     }
+    else if (flag === "--test-args") options.testArgs = value
     else if (flag === "--max-parallel") options.maxParallel = Number(value)
     else throw new Error(`Unknown option: ${flag}`)
   }
@@ -231,6 +233,7 @@ function executePackage(pkg, phase, options) {
       testScript = testScript.slice(build[0].length)
     }
     if (!testScript) return Promise.resolve({ code: 0, signal: undefined })
+    if (options.testArgs) testScript = testScript.replace(/\bvp test\b/g, command => `${command} ${options.testArgs}`)
     if (testScript !== packageScript.trim()) {
       return spawnCommand("corepack", ["pnpm", "--dir", pkg.dir, "--shell-mode", "exec", testScript], options.workspaceRoot, options.signal)
     }
@@ -388,6 +391,7 @@ export async function runPackageTask(options) {
     ...executionOptions,
     buildResults,
     cache: options.cache,
+    testArgs: options.testArgs,
     workspaceRoot,
   }))
   let buildResults

@@ -253,4 +253,47 @@ describe("CommentPanel sources", () => {
     expect(wrapper.emitted("update:activeSources")).toEqual([[[]]]);
     expect(pressed()).toEqual(["false", "true"]);
   });
+
+  it("isolates panel composer keystrokes from list row renders and resets draft on subject switch", async () => {
+    useBodyCleanup();
+    const subject = shallowRef(pricing);
+    const other = { kind: "page" as const, id: "/other" };
+    const comments = createCommentsClient({
+      transport: createMemoryTransport({ threads: [thread(1), thread(2), thread(3)], user: ana, users: [ana] }),
+      user: ana,
+    });
+    let rowRenders = 0;
+    const wrapper = mountTest(defineComponent({
+      setup() {
+        const state = useComments({ client: comments, subject: () => subject.value, user: () => ana });
+        return () => h(CommentPanel, { comments: state }, {
+          row: ({ thread: item }: { thread: CommentThreadModel }) => {
+            rowRenders++;
+            return h("span", item.id);
+          },
+        });
+      },
+    }), { attachTo: document.body, global });
+    await vi.waitFor(() => expect(comments.status).toBe("ready"));
+    await flushPromises();
+    rowRenders = 0;
+
+    const field = wrapper.get<HTMLTextAreaElement>("[data-slot=comment-panel-composer] textarea");
+    await field.setValue("H");
+    await field.setValue("Hello");
+    await field.setValue("Hello world");
+    expect(rowRenders).toBe(0);
+    expect(field.element.value).toBe("Hello world");
+
+    await wrapper.get("[data-slot=comment-panel-item]").trigger("click");
+    await flushPromises();
+    expect(wrapper.find("[data-slot=comment-panel-composer]").exists()).toBe(false);
+    await wrapper.get("[aria-label='Back to comments']").trigger("click");
+    await flushPromises();
+    expect(wrapper.get<HTMLTextAreaElement>("[data-slot=comment-panel-composer] textarea").element.value).toBe("Hello world");
+
+    subject.value = other;
+    await flushPromises();
+    expect(wrapper.get<HTMLTextAreaElement>("[data-slot=comment-panel-composer] textarea").element.value).toBe("");
+  });
 });

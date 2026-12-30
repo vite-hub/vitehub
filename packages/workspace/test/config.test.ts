@@ -89,6 +89,24 @@ describe("workspace config", () => {
     expect(createWorkspaceStoreFromProvider({ name: "memory", store })).toBe(store)
   })
 
+  it("can inspect a local Store on AWS Lambda but only opens it in development", () => {
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "docs")
+    vi.stubEnv("VITEHUB_WORKSPACE_DEV", "")
+    vi.stubEnv("BLOB_STORE_ID", "")
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", "")
+    try {
+      expect(resolveWorkspaceDefinitionStore({ name: "docs" })).toEqual({ driver: "local" })
+      expect(() => createWorkspaceStoreFromProvider({ name: "docs" })).toThrow(/AWS Lambda/)
+      expect(() => createWorkspaceStoreFromProvider({ name: "docs", store: { driver: "local" } })).toThrow(/AWS Lambda/)
+      expect(() => createWorkspaceStoreFromProvider({ name: "docs", store: { driver: "memory" } })).not.toThrow()
+      vi.stubEnv("VITEHUB_WORKSPACE_DEV", "true")
+      expect(() => createWorkspaceStoreFromProvider({ name: "docs" })).not.toThrow()
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it("uses the memory Store inside workerd without VITEHUB_HOST", async () => {
     vi.stubEnv("VITEHUB_HOST", "")
     vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" })

@@ -192,6 +192,20 @@ test('a dependency wait identifies the other PR and never reuses a previous head
   assert.equal(activity.summary, reason)
 })
 
+test('a wait for room in the GitHub Actions queue reads like any other automatic wait', async t => {
+  const texts: unknown[] = []
+  for (const reasonCode of ['automatic', 'ci-queue']) {
+    const { inbox, claim } = await fixture(t)
+    const reason = 'main requires up-to-date branches, but GitHub Actions already has at least 20 queued runs; the host updates the branch when the queue is shorter.'
+    await inbox.finish(claim, { text: reason, wait: { kind: 'external', reasonCode, reason, headSha: head, evidenceKey: 'ci', retryAt: Date.now() + 600_000 } })
+    const [pending] = await inbox.pendingStatusDeliveries()
+    const activity = babysitterActivity(pending!, (await inbox.get(repository, 239))!)
+    texts.push({ title: activity.notice.title, updateOnly: activity.notice.updateOnly, details: activity.notice.details, summary: activity.summary })
+  }
+  assert.deepEqual(texts[1], texts[0])
+  assert.equal((texts[0] as { title: string }).title, 'Waiting')
+})
+
 test('finishing an old delivery cannot erase a newer result saved during publication', async t => {
   const { inbox, claim } = await fixture(t)
   const { createBabysitterStatusRecovery } = await loadRecovery()
@@ -1001,6 +1015,27 @@ test('keeps a durable correction after acknowledgement while a replaced writer c
   await inbox.reconcileSettledStatusWriter(old)
   await recovery.flush()
   assert.deepEqual(await restored.metaEntries('status-outbox:v1:'), [])
+})
+
+test('keeps an acknowledged retry scheduled when a retired writer settles late', async t => {
+  const settleLate = async (result: { text: string; retry: true; progress?: { kind: 'no-progress' } }) => {
+    const { inbox, claim, setClock } = await fixture(t)
+    await inbox.finish(claim, result)
+    const [old] = await inbox.claimStatusDeliveries()
+    assert.ok(old?.leaseUntil)
+    setClock(old.leaseUntil + 900_001)
+    const [replacement] = await inbox.claimStatusDeliveries()
+    assert.ok(replacement)
+    assert.equal(await inbox.finishStatusDelivery(replacement, 'delivered'), true)
+    assert.deepEqual(await inbox.metaEntries('status-outbox:v1:'), [])
+    assert.equal(await inbox.reconcileSettledStatusWriter(old), true)
+    const [repair] = await inbox.pendingStatusDeliveries()
+    assert.equal(repair?.text, result.text)
+    return { retryAt: repair.retryAt, nextAt: (await inbox.get(repository, pr.number))!.nextAt }
+  }
+  const retry = await settleLate({ text: 'Network error; retrying the pass.', retry: true })
+  assert.equal(retry.retryAt, retry.nextAt)
+  assert.equal((await settleLate({ text: 'The pass ended without a result.', retry: true, progress: { kind: 'no-progress' } })).retryAt, undefined)
 })
 
 test('retired writer settlement corrects a late status write', async t => {

@@ -1,4 +1,4 @@
-import { isStandardSchema, standardIssuePath, standardJsonSchema, standardJsonSchemaDateOptions } from "@vite-hub/internal/standard-schema"
+import { isStandardSchema, standardIssuePath, standardJsonSchema } from "@vite-hub/internal/standard-schema"
 import { withValibotJsonSchema } from "@vite-hub/internal/valibot"
 import { ViteHubError } from "@vite-hub/runtime"
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml"
@@ -783,22 +783,6 @@ export function orderFrontmatter(values: Record<string, unknown>, fields: Iterab
   return Object.assign(ordered, values)
 }
 
-/**
- * JSON Schema for the frontmatter, for forms and tools. A Zod `Date` field, such as `z.coerce.date()`, becomes a
- * `date-time` string. Fields without a Standard JSON Schema, such as plain Valibot schemas, become `{}`.
- */
-export function fieldsJsonSchema(fields: ContentFields): Record<string, unknown> {
-  const properties: Record<string, unknown> = {}
-  const required: string[] = []
-  for (const [name, field] of Object.entries(fields)) {
-    const schema = standardJsonSchema(field, "input", "draft-2020-12", standardJsonSchemaDateOptions) ?? {}
-    delete schema.$schema
-    properties[name] = schema
-    if (!acceptsUndefined(field)) required.push(name)
-  }
-  return required.length ? { type: "object", properties, required } : { type: "object", properties }
-}
-
 const annotationKeywords: ReadonlySet<string> = new Set(["$schema", "default", "deprecated", "description", "examples", "readOnly", "title", "writeOnly"])
 const warnedUntypedFields = new Set<string>()
 
@@ -824,16 +808,6 @@ export function warnUntypedFields(collection: string, schema: Record<string, unk
       `[vitehub] Content collection ${JSON.stringify(collection)} field ${JSON.stringify(field)} has no JSON Schema, so forms and tools get no hint for it. `
       + "Use a synchronous validator that has a Standard JSON Schema, such as Zod or Valibot. See https://vitehub.dev/docs/content/configure#json-schema",
     )
-  }
-}
-
-function acceptsUndefined(field: ContentField): boolean {
-  try {
-    const result = field["~standard"].validate(undefined)
-    return !(result instanceof Promise) && !result.issues
-  }
-  catch {
-    return false
   }
 }
 

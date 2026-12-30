@@ -366,6 +366,14 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
         ? `[vitehub] Content document ${JSON.stringify(document)} has no page URL, so it has no share link.`
         : `[vitehub] Content document ${JSON.stringify(document)} has the page path ${JSON.stringify(path)}, and there is no site origin to make it a full URL.`,
     },
+    CONTENT_PARSER_CYCLE: {
+      fix: "Remove the circular document read from the Markdown hook.",
+      why: ({ path }: { path: string }) => `[vitehub] A Markdown hook tried to read ${JSON.stringify(path)} while parsing it.`,
+    },
+    CONTENT_PARSER_DISPOSED: {
+      fix: "Finish document reads before calling `content.dispose()`, or create a new runtime with `defineContent()`.",
+      why: () => "[vitehub] The Content Markdown parser has been disposed.",
+    },
     CONTENT_PIN_SHA_INVALID: {
       fix: "Pass a full 40-character commit SHA to `content.sources.pin()`. `content.history()` and GitHub show the SHA of each commit.",
       why: ({ sha }: { sha: unknown }) => `[vitehub] content.sources.pin() needs a full 40-character commit SHA, received ${JSON.stringify(sha)}.`,
@@ -559,8 +567,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ grant, request }: { grant: string | null, request: string | null }) => `[vitehub] A Content preview grant, link, or live room of ${grant === null ? "the base content" : `tenant ${JSON.stringify(grant)}`} was used on ${request === null ? "the base content" : `tenant ${JSON.stringify(request)}`}.`,
     },
     CONTENT_TENANT_REQUIRED: {
-      fix: "Call it inside a request, which `tenants.resolve` gives a tenant, or wrap it in `content.tenants.run(request, callback)`. Outside a request, such as in a Schedule or a Queue job, use `content.tenant(id)` or `content.base`.",
-      why: () => "[vitehub] A top-level Content document call ran outside a request, so Content has no tenant for it. With defineContent({ tenants: { resolve } }), top-level document calls use the tenant of the request.",
+      fix: "Name the tenant of the call: `(await content.forRequest(request)).list()` in a request, or `content.tenant(id).list()` and `content.base.list()` anywhere, such as in a Schedule, a Queue job, or a cached function. `forRequest()` needs `defineContent({ tenants: { resolve } })`.",
+      why: ({ member }: { member?: string }) => member === undefined
+        ? "[vitehub] A Content read ran without a tenant. With defineContent({ tenants }), each read names its tenant, and Content never falls back to the base content."
+        : `[vitehub] content.${member} does not exist with defineContent({ tenants }): each read names its tenant, and Content never falls back to the base content.`,
     },
     CONTENT_TRASH_UNSUPPORTED: {
       fix: "Use the Blob + Database Store for the Workspace that the message names. On the GitHub store, find a removed document in `revisions()` and restore it with `restore(id, revision)`.",

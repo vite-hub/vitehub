@@ -134,7 +134,7 @@ export function applyAuthExtensions(definition: AuthDefinition, file: string, ex
   }
   const { options } = definition
   const merged: AuthDefinitionInput = typeof options === "function" ? context => merge(options(context)) : merge(options)
-  return { options: merged }
+  return { options: merged, ...(definition.cacheByInput ? { cacheByInput: true } : {}) }
 }
 
 type PluginsOf<TOptions> = TOptions extends { plugins: infer TPlugins extends readonly unknown[] } ? TPlugins : []
@@ -161,4 +161,4 @@ export type ExtendedAuthDefinition<TDefinition extends AuthDefinition, TExtensio
   options: TDefinition["options"] extends (context: infer TContext) => infer TResolved
     ? (context: TContext) => ExtendedOptions<TResolved, TExtensions>
     : ExtendedOptions<TDefinition["options"], TExtensions>
-}
+} & (TDefinition extends { cacheByInput: true } ? { cacheByInput: true } : {})

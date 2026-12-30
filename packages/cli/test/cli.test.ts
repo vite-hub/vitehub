@@ -1287,6 +1287,18 @@ export default function (_options, nuxt) {
     expect(apply).not.toHaveBeenCalled()
   })
 
+  it("checks the same recorded key separately in each provision category", async () => {
+    const rootDir = await provisionStateProject({ cloudflare: { d1: { main: "db" }, kv: { main: "ns" } } })
+    const options = stepOptions(rootDir, [{
+      id: "test:cloudflare",
+      provider: "cloudflare",
+      recordedState: () => [{ category: "d1", declared: ["main"], deleteHint: () => "delete database" }],
+    }])
+
+    const { stdout } = await runProvision(["status", "--host", "cloudflare"], options)
+    expect(stdout).toContain("d1\tmain\tdb\nkv\tmain\tns\tnot declared\n")
+  })
+
   it("marks recorded ids that no Definition declares, also without credentials", async () => {
     const rootDir = await provisionStateProject({
       cloudflare: {

@@ -68,8 +68,18 @@ Use an existing library API first. When a bug reproduces outside this app in a l
 
 Read the nearest package README. Trace a contract change from configuration through generated output, runtime behavior, and consumers, on every affected host, provider, and configuration form. Pick focused checks with [CONTRIBUTING.md](CONTRIBUTING.md#verify-the-changed-behavior); run the repository-wide `vp run verify` only when the task needs it. CI must not be the first check of your change.
 
-- Run `corepack pnpm exec vp check --no-fmt <changed files>` on lintable files, and the `typecheck` and `test` scripts of each changed package. They build their workspace dependencies first.
-- Run Doctor on the lines your branch changes: `git fetch origin main && corepack pnpm exec vp run doctor:typescript`. The `doctor` CI job fails on any finding. A finding on a line you changed is yours to fix. Fix it in the code. Suppress one only when the code is correct, with `doctor-disable-next-line <rule-id> -- <reason>` and a reason true for that line only.
+Before every push, run all four and read the results. The first commit of a one-line fix is no exception:
+
+```sh
+corepack pnpm exec vp check --no-fmt <changed files>
+corepack pnpm --filter <each changed package> typecheck
+corepack pnpm --filter <each changed package> test
+git fetch origin main && corepack pnpm exec vp run doctor:typescript
+```
+
+- `typecheck` and `test` build the workspace dependencies first.
+- Run them one after another in a checkout. A package build empties its `dist` first, so a second command that runs at the same time can fail with a missing declaration, such as `Could not load ../kv/dist/config.d.ts`.
+- Doctor checks the lines your branch changes, and its CI job fails on any finding. A finding on a line you changed is yours to fix. Fix it in the code. Suppress one only when the code is correct, with `doctor-disable-next-line <rule-id> -- <reason>` and a reason true for that line only.
 
 ## Pull requests
 

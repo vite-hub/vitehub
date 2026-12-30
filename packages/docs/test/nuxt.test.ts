@@ -496,6 +496,24 @@ describe("docs Nuxt setup", () => {
     expect(excluded("https://docs.example.com/mcp/install")).toBe(false)
   })
 
+  it("checks the written HTML when prerender routes share an output file", async () => {
+    const options = await setupDocs({ seoAudit: "warn" })
+    const publicDir = join(options.buildDir, "public")
+    const contents = '<a href="/missing-output">Missing</a>'
+    writeFilesSync(publicDir, { "index.html": contents })
+    const nitroHooks = new Map<string, Hook[]>()
+    await callHook("nitro:init", {
+      options: { output: { publicDir } },
+      hooks: { hook: (name: string, hook: Hook) => nitroHooks.set(name, [...nitroHooks.get(name) ?? [], hook]) },
+    })
+    for (const route of ["/", "/index"]) {
+      for (const hook of nitroHooks.get("prerender:generate") ?? []) {
+        await hook({ route, contents: route === "/" ? contents : "<p>Skipped</p>", fileName: "/index.html", contentType: "text/html" } as never)
+      }
+    }
+    await expect(nitroHooks.get("compiled")![0]!()).rejects.toThrow("/missing-output")
+  })
+
   it("tells the link checker module that indexed pages exist, but still checks them in the compiled output", async () => {
     const options = await setupDocs({})
     const { excludeLinks } = Reflect.get(options, "linkChecker") as { excludeLinks: Array<string | RegExp> }
@@ -1558,5 +1576,42 @@ describe("docs Comments", () => {
     expect(existsSync(sourceFile)).toBe(true)
     expect(readFileSync(sourceFile, "utf8")).toContain("Hello from source.")
     expect(readFileSync(agentFile, "utf8")).toContain("Rewritten.")
+  })
+
+  it("reuses readDocsContent across moduleDependencies and setup for the same nuxt instance", async () => {
+    const rootDir = tempDirSync("docs-reuse-read-")
+    const baseSource = files({ "docs/guide/index.md": "---\ntitle: Guide\n---\nCached across init.\n" })
+    const getKeys = vi.fn(() => baseSource.getKeys({} as never))
+    const trackedSource = { ...baseSource, getKeys }
+    const docsOptions: DocsModuleOptions = { comments: false, sources: [{ source: trackedSource, mount: "/" }] }
+    const buildDir = tempDirSync("docs-reuse-build-")
+    const nuxt = {
+      options: {
+        rootDir,
+        srcDir: rootDir,
+        serverDir: join(rootDir, "server"),
+        buildDir,
+        appDir: rootDir,
+        dev: false,
+        modules: [],
+        alias: {},
+        css: [],
+        extensions: [".vue", ".ts"],
+        docs: docsOptions,
+        app: { baseURL: "/", head: {} },
+        build: { transpile: [], templates: [] },
+        imports: {},
+        runtimeConfig: { public: {} },
+        experimental: { defaults: { nuxtLink: {} } },
+        _layers: [{ cwd: rootDir, config: { srcDir: rootDir } }],
+      },
+      hook: (name: string, fn: Hook) => { hooks.set(name, [...hooks.get(name) ?? [], fn]) },
+      callHook: nuxtCallHook,
+    }
+    await moduleDependencies(nuxt)
+    const callsAfterDeps = getKeys.mock.calls.length
+    expect(callsAfterDeps).toBeGreaterThan(0)
+    await setup({ ...docsOptions, sources: [{ source: trackedSource, mount: "/" }] }, nuxt as never)
+    expect(getKeys).toHaveBeenCalledTimes(callsAfterDeps)
   })
 })

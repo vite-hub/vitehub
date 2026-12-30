@@ -1,4 +1,5 @@
 import { forgeEnv, readForgeEnv } from "@vite-hub/internal/forge"
+import { markSourceOrigin } from "@vite-hub/internal/object"
 import { github as createGitHubSource, type GitHubSourceOptions as SourcePackageGitHubSourceOptions } from "@vite-hub/source"
 
 import { matchesAny } from "../core/glob.ts"
@@ -31,7 +32,7 @@ export function github(resolve: GitHubSourceResolver): WorkspaceSource
 export function github(input: GitHubSourceInput): WorkspaceSource {
   if (typeof input === "function") return resolvableGitHubSource(input)
 
-  const options = input
+  const options = { ...input }
   const resolvedOptions = {
     ...options,
     ignore: resolveGitHubIgnore(options.ignore),
@@ -55,7 +56,7 @@ export function github(input: GitHubSourceInput): WorkspaceSource {
     return source
   }
 
-  return withWorkspaceRuntimeOptions({
+  const bound = withWorkspaceRuntimeOptions({
     ...baseSource,
     fingerprint: {
       ignore: resolvedOptions.ignore,
@@ -98,15 +99,17 @@ export function github(input: GitHubSourceInput): WorkspaceSource {
       if (!sourceInclude) return subset
       const holds = (key: string) => matchesAny(key, typeof sourceInclude === "string" ? sourceInclude : [...sourceInclude])
       const getKeys = async (ctx: Parameters<WorkspaceSource["getKeys"]>[0]) => (await subset.getKeys(ctx)).filter(holds)
-      return {
+      const filtered: WorkspaceSource = {
         ...subset,
         getKeys,
         async getItems(ctx) {
           return await Promise.all((await getKeys(ctx)).map(key => subset.getItem(key, ctx)))
         },
       }
+      return markSourceOrigin(filtered, "github", ref)
     },
   }, resolvedOptions)
+  return markSourceOrigin(bound, "github", resolvedOptions.ref)
 }
 
 function resolvableGitHubSource(resolve: GitHubSourceResolver): WorkspaceSource {
@@ -200,14 +203,66 @@ async function resolveGitHubEnvFileToken(rootDir: string): Promise<string | unde
   return readForgeEnv(forgeEnv.github.token, env)
 }
 
+const githubCliTokenTtlMs = 60_000
+const githubCliTokenErrorTtlMs = 10_000
+const githubCliTokenCacheLimit = 8
+
+interface CachedGitHubCliToken {
+  expiresAt: number
+  value: string | undefined
+}
+
+const githubCliTokenCache = new Map<string, CachedGitHubCliToken>()
+const githubCliTokenInFlight = new Map<string, Promise<string | undefined>>()
+
+export function resetGitHubCliTokenCache(): void {
+  githubCliTokenCache.clear()
+  githubCliTokenInFlight.clear()
+}
+
+function githubCliTokenCacheKey(): string {
+  return `${process.env.GH_CONFIG_DIR ?? ""}\0${process.env.PATH ?? ""}`
+}
+
 async function resolveGitHubCliToken(): Promise<string | undefined> {
+  const key = githubCliTokenCacheKey()
+  const now = Date.now()
+  const cached = githubCliTokenCache.get(key)
+  if (cached && cached.expiresAt > now) return cached.value
+  const pending = githubCliTokenInFlight.get(key)
+  if (pending) return await pending
+  const read = readGitHubCliToken().then((value) => {
+    if (githubCliTokenCache.size >= githubCliTokenCacheLimit) {
+      const oldest = githubCliTokenCache.keys().next().value
+      if (oldest !== undefined) githubCliTokenCache.delete(oldest)
+    }
+    githubCliTokenCache.set(key, {
+      expiresAt: Date.now() + (value ? githubCliTokenTtlMs : githubCliTokenErrorTtlMs),
+      value,
+    })
+    return value
+  }).finally(() => {
+    if (githubCliTokenInFlight.get(key) === read) githubCliTokenInFlight.delete(key)
+  })
+  githubCliTokenInFlight.set(key, read)
+  return await read
+}
+
+async function readGitHubCliToken(): Promise<string | undefined> {
   try {
-    const { execFileSync } = await import("node:child_process")
-    return execFileSync("gh", ["auth", "token", "--hostname", "github.com"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 2_000,
-    }).trim() || undefined
+    const { execFile } = await import("node:child_process")
+    return await new Promise<string | undefined>((resolve) => {
+      execFile("gh", ["auth", "token", "--hostname", "github.com"], {
+        encoding: "utf8",
+        timeout: 2_000,
+      }, (error, stdout) => {
+        if (error) {
+          resolve(undefined)
+          return
+        }
+        resolve(stdout.trim() || undefined)
+      })
+    })
   }
   catch {
     return

@@ -503,10 +503,10 @@ function toBlobObject(entry: FsBlobEntry): BlobObject {
   }
 }
 
-async function readEntry(root: string, pathname: string): Promise<FsBlobEntry | null> {
+async function readEntry(root: string, pathname: string, resolvedPayload?: { path: string, stats: BigIntStats }): Promise<FsBlobEntry | null> {
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const payload = await resolvePayload(root, pathname)
+      const payload = attempt === 0 && resolvedPayload ? resolvedPayload : await resolvePayload(root, pathname)
       if (!payload) return null
       const { path, stats } = payload
       const version = fileVersion(stats)
@@ -540,10 +540,17 @@ async function readEntry(root: string, pathname: string): Promise<FsBlobEntry | 
   }
 }
 
-async function readDirectory(root: string, dir: string): Promise<Dirent[]> {
+async function readDirectory(root: string, dir: string, folder?: string): Promise<Dirent[]> {
   try {
     await assertNoSymlinkPath(root, dir)
-    return await readdir(dir, { withFileTypes: true })
+    const missing = folder && /^[\w-]+$/.test(folder) && await lstat(resolve(dir, folder)).then(() => false, isNotFound)
+    if (missing) {
+      const parent = await opendir(dir)
+      await parent.close()
+      return []
+    }
+    const entries = await readdir(dir, { withFileTypes: true })
+    return folder === undefined ? entries : entries.filter(entry => entry.name === folder)
   }
   catch (error) {
     if (dir !== root && (isNotFound(error) || isDirectoryError(error))) {
@@ -594,9 +601,10 @@ interface ListItem {
   key: string
 }
 
-// global key order. Only directories on the prefix path, after the cursor,
 async function* walkKeys(root: string, scope: ListScope, dir = root, dirKey = ""): AsyncGenerator<ListItem> {
-  const children = (await readDirectory(root, dir)).flatMap((entry) => {
+  const slash = scope.prefix.indexOf("/", dirKey.length)
+  const folder = slash < 0 ? undefined : scope.prefix.slice(dirKey.length, slash)
+  const children = (await readDirectory(root, dir, folder)).flatMap((entry) => {
     if (dirKey === "" && entry.name === ".vitehub") return []
     if (entry.isDirectory()) {
       return [
@@ -935,7 +943,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       try {
         for (let attempt = 0; attempt < 3; attempt++) {
           const payload = await resolvePayload(root, pathname)
-          const entry = payload && await readEntry(root, pathname)
+          const entry = payload && await readEntry(root, pathname, payload)
           if (!payload || !entry) return null
           const object = toBlobObject(entry)
           if (etag && object.etag !== etag) return false
@@ -977,12 +985,12 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
     }),
     copy: (from, to) => oneWriteAtATime(to, async () => {
       await ready()
-      const source = await readEntry(root, from)
-      const sourcePath = source && (await resolvePayload(root, from))?.path
-      if (!source || !sourcePath) return null
+      const resolved = await resolvePayload(root, from)
+      const source = resolved && await readEntry(root, from, resolved)
+      if (!resolved || !source) return null
       return publish(to, async (temporary) => {
         const payload = await resolvePayload(root, from)
-        await copyFile(payload?.path ?? sourcePath, temporary, constants.COPYFILE_EXCL)
+        await copyFile(payload?.path ?? resolved.path, temporary, constants.COPYFILE_EXCL)
         return sha256File(temporary)
       }, source.meta)
     }),

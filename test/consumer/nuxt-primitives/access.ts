@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net"
 import { commentsTables } from "../../../packages/comments/src/tables.ts"
 import { flagsTables } from "../../../packages/flags/src/database.ts"
 import { formsTables } from "../../../packages/forms/src/database.ts"
+import { quotasTables } from "../../../packages/quotas/src/database.ts"
 import { webPushTables } from "../../../packages/web-push/src/database.ts"
 import { webhooksTables } from "../../../packages/webhooks/src/database.ts"
 import { envDeclaration, expectJson, setServerEnv, withNitroReadiness, type PrimitiveRow } from "./row.ts"
@@ -17,6 +18,8 @@ function migration(statements: readonly string[]) {
 }
 
 const authMigration = await readFile(new URL("../../../templates/nuxt/agent/server/databases/default/migrations/20261129032408_simple_ultragirl/migration.sql", import.meta.url), "utf8")
+const searchMigration = await readFile(new URL("../../../packages/search/examples/nitro/server/databases/default/migrations/20261224124052_search_0001_search/migration.sql", import.meta.url), "utf8")
+const searchIndexMigration = await readFile(new URL("../../../packages/search/examples/nitro/server/databases/default/migrations/20261229084954_search_0002_search_rebuild_index/migration.sql", import.meta.url), "utf8")
 
 async function eventually(check: () => Promise<void>, timeout = 60_000) {
   const deadline = Date.now() + timeout
@@ -382,6 +385,56 @@ export const access: PrimitiveRow[] = [
       const createdBody = await created.text()
       if (!created.ok) throw new Error(`Creating a thread answered ${created.status}: ${createdBody.slice(0, 2000)}`)
       await expectJson(await fetch(`/api/primitives/comments?page=${encodeURIComponent(page)}`), { threads: [{ author: "Ada", body, status: "open" }] })
+    },
+  },
+  {
+    id: "quotas",
+    packages: ["@vite-hub/quotas", "@vite-hub/database"],
+    files: {
+      "server/quotas.ts": `
+        import { defineQuotas } from "vite-hub/quotas"
+
+        export default defineQuotas({ meters: { publishes: { per: "month" } }, plans: { free: { publishes: 10 } }, plan: () => "free" })
+      `,
+      "server/api/primitives/quotas.get.ts": `
+        import { defineEventHandler } from "nitro/h3"
+        import { quotas } from "vite-hub/quotas"
+
+        export default defineEventHandler(async () => {
+          const [error, state] = await quotas.read("reader")
+          if (error) throw error
+          return { remaining: state.meters.publishes.remaining }
+        })
+      `,
+      "server/databases/default/migrations/20261125000600_primitive_quotas/migration.sql": migration(quotasTables),
+    },
+    async probe({ fetch }) {
+      await expectJson(await fetch("/api/primitives/quotas"), { remaining: 10 })
+    },
+  },
+  {
+    id: "search",
+    packages: ["@vite-hub/search", "@vite-hub/database"],
+    files: {
+      "server/search/posts.ts": `
+        import { defineSearch } from "vite-hub/search"
+
+        export default defineSearch({ fields: ["title"], rows: async () => [] })
+      `,
+      "server/api/primitives/search.get.ts": `
+        import { defineEventHandler } from "nitro/h3"
+        import { useSearch } from "vite-hub/search"
+
+        export default defineEventHandler(() => {
+          const index = useSearch("posts")
+          return { name: index.name, fields: index.fields }
+        })
+      `,
+      "server/databases/default/migrations/20261125000700_search_0001_search/migration.sql": searchMigration,
+      "server/databases/default/migrations/20261125000800_search_0002_search_rebuild_index/migration.sql": searchIndexMigration,
+    },
+    async probe({ fetch }) {
+      await expectJson(await fetch("/api/primitives/search"), { name: "posts", fields: ["title"] })
     },
   },
 ]

@@ -4,7 +4,7 @@ import * as v from "valibot"
 import { bindConsoleAccess, consoleOperationAccess } from "./access.ts"
 import { consoleAttachmentRequestBytes, consoleMediaUploadRequestBytes, maximumConsoleDocumentRequestBytes, maximumConsoleMediaRequestBytes, maximumConsoleRpcRequestBytes } from "./limits.ts"
 import { consoleRequestError } from "./request.ts"
-import { loadConsoleRuntime } from "./runtime.ts"
+import { loadConsoleOperation } from "./runtime.ts"
 
 import type { AnyOperation, OperationDefinition, OperationInit, OperationSection } from "@vite-hub/internal/operations"
 import type { ConsoleViewerBundle } from "../definitions.ts"
@@ -85,7 +85,7 @@ export function defineConsoleOperation<const Name extends string, Input, Output,
       if (!operationAccessAllows(access, operationSection(definition, input), operationCall(definition, input))) {
         throw consoleRequestError(403, "This Console access does not include this operation.")
       }
-      await loadConsoleRuntime()
+      await loadConsoleOperation(definition.name)
       return definition.run(input, { ...ctx, app: { ...ctx.app, access } })
     },
   })

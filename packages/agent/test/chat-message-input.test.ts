@@ -19,6 +19,26 @@ describe("chat message trigger input", () => {
     expect(result.input.messages?.map(message => message.id)).toEqual(["retained", "latest"])
   })
 
+  it("carries expired attachments only from messages outside the retained queue", () => {
+    const header = (id: string) => ({
+      data: { omittedAttachments: [{ id, mediaType: "image/png", reason: "max-age" }] },
+      type: "data-chat-message-header" as const,
+    })
+    const result = createChatMessageTriggerInput({
+      concurrency: "queue",
+      triggerHistory: { maxAgeMs: 1000, maxMessages: 3, source: "thread" },
+    }, {
+      messages: [
+        { createdAt: "2026-01-01", id: "same", parts: [header("expired")], role: "user" },
+        { createdAt: "2026-01-01", id: "same", parts: [header("retained")], role: "user" },
+        { createdAt: "2026-02-01", id: "latest", metadata: { chat: { skippedCount: 1 } }, parts: [header("current")], role: "user" },
+      ],
+    })
+    expect(result.input.messages?.at(-1)?.parts[0]).toMatchObject({
+      data: { omittedAttachments: [{ id: "current" }, { id: "expired", messageId: "same" }] },
+    })
+  })
+
   it.each([null, "1", -1, 0, 1.5, Number.MAX_SAFE_INTEGER + 1])("ignores invalid retained queue counts %j", (skippedCount) => {
     const result = createChatMessageTriggerInput({ concurrency: "queue", triggerHistory: "none" }, {
       messages: [

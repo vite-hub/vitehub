@@ -12,6 +12,62 @@ icon: i-vitehub-analytics
   :landing-demo{name="analytics"}
 ::
 
+## How it works
+
+::how-it-works
+### [Turn on page views](/docs/analytics/client#automatic-page-views)
+
+A new path sends a page view. The browser gets no cookie.
+
+```ts [nuxt.config.ts] {3} fragment
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: { analytics: true },
+})
+```
+
+| Visitor opens | Event | Path |
+| --- | --- | --- |
+| `/pricing` | `pageview` | `/pricing` |
+| `/pricing?plan=pro` from there | none | |
+| `/docs` | `pageview` | `/docs` |
+
+### [Record a server event](/docs/analytics/get-started#record-a-server-event)
+
+`{ event }` adds the page, the device, and a daily visitor hash.
+
+```ts [server/api/orders.post.ts] {2} fragment
+export default defineEventHandler(async (event) => {
+  await analytics.track('order_paid', { plan: 'pro' }, { event })
+  return { ok: true }
+})
+```
+
+| Column | Stored value |
+| --- | --- |
+| `name` | `order_paid` |
+| `path` | `/pricing` |
+| `device` | `desktop` |
+| `props` | `{ "plan": "pro" }` |
+
+### [Count who finished](/docs/analytics/server-api#analyticsfunnel)
+
+Each step counts visitors who did the earlier steps in order, on one UTC day.
+
+```ts [server/api/analytics/funnel.get.ts] {2} fragment
+const [error, steps] = await analytics.funnel({
+  steps: ['pageview', 'signup', 'order_paid'],
+  since: '30d',
+})
+```
+
+| Event | Visitors |
+| --- | --- |
+| `pageview` | 400 |
+| `signup` | 38 |
+| `order_paid` | 12 |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,11 +82,11 @@ icon: i-vitehub-analytics
 ::support-matrix{rows="analytics"}
 ::
 
-Events live in your app's [Database](/docs/database) or [KV](/docs/kv), or go to Cloudflare, Plausible, PostHog, or Umami. Read [Analytics hosts](/docs/analytics/hosts) to compare drivers and host headers.
+Events live in your app's [Database](/docs/database) or [KV](/docs/kv), or go to Cloudflare, Plausible, PostHog, or Umami. Compare drivers in [Analytics hosts](/docs/analytics/hosts).
 
 ## Limits
 
-- Event names allow 1 to 100 characters, with up to 30 flat properties of at most 1,000 characters each.
+- Event names allow 1 to 100 characters, with up to 30 flat properties of up to 1,000 characters.
 - The browser route accepts bodies up to 16 KiB and 120 events per minute per address.
 - Queries return up to 1,000 groups or time steps. KV also has [read limits](/docs/analytics/configure#kv).
 

@@ -1,4 +1,5 @@
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { isResponse } from "@vite-hub/runtime/internal/response"
 
 import type { FormAnchor, FormRateLimit, FormRateLimitDecision } from "./types.ts"
 
@@ -6,6 +7,7 @@ const defaultRateLimit = { limit: 5, window: "1m" }
 const defaultMaxBytes = 64 * 1024
 const pageField = "_page"
 const anchorField = "_anchor"
+const textDecoder = new TextDecoder()
 
 export function json(status: number, body: unknown, headers?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } })
@@ -182,20 +184,22 @@ export async function guardRequest(request: Request, options: GuardRequestOption
   const stop = (status: number, message: string, headers?: Record<string, string>): [Response, undefined] => [html ? back(request, appPath(undefined, request), "error", options.name) : fail(status, message, headers), undefined]
   const bytes = await readBytes(request, options.maxBytes ?? defaultMaxBytes)
   if (bytes === undefined) return stop(413, "The message is too large.")
-  const refused = await options.check?.(new Request(request.url, {
-    method: request.method,
-    headers: request.headers,
-    signal: request.signal,
-    body: bytes,
-  }))
-  if (refused instanceof Response) return [refused, undefined]
-  if (refused) return stop(refused.status, refused.message)
+  if (options.check) {
+    const refused = await options.check(new Request(request.url, {
+      method: request.method,
+      headers: request.headers,
+      signal: request.signal,
+      body: bytes,
+    }))
+    if (isResponse(refused)) return [refused, undefined]
+    if (refused) return stop(refused.status, refused.message)
+  }
   const rateLimit = options.rateLimit === false ? undefined : options.rateLimit ?? defaultRateLimit
   if (rateLimit && services.rateLimit) {
     const decision = await services.rateLimit(request, options.key, rateLimit)
     if (!decision.allowed) return stop(429, "Too many messages. Try again later.", decision.retryAfter ? { "retry-after": String(Math.ceil(decision.retryAfter)) } : undefined)
   }
-  const raw = await readBody(request, kind, new TextDecoder().decode(bytes))
+  const raw = await readBody(request, kind, textDecoder.decode(bytes))
   if (!raw) return stop(400, "The body is not a form.")
   const page = appPath(Object.hasOwn(raw, pageField) ? raw[pageField] : undefined, request)
   const honeypot = options.honeypot === false ? undefined : options.honeypot ?? "website"

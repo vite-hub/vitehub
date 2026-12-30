@@ -78,6 +78,33 @@ describe("ExecutionBudget", () => {
     expect(root.snapshot().usage).toEqual({ inputBytes: 0, outputBytes: 0, retries: 0, toolCalls: 0 })
   })
 
+  it("uses one timer per distinct deadline owner", () => {
+    useFakeTimers()
+    const deadlineAt = Date.now() + 1_000
+    const root = createTrackedBudget({ deadlineAt })
+    const sibling = root.child({ deadlineAt })
+    const early = root.child({ deadlineAt: deadlineAt - 500 })
+    const children = Array.from({ length: 16 }, () => early.child())
+
+    expect(vi.getTimerCount()).toBe(2)
+    vi.advanceTimersByTime(500)
+    expect(early.signal.reason).toMatchObject({ name: "TimeoutError" })
+    for (const child of children) expect(child.signal.reason).toBe(early.signal.reason)
+    expect(sibling.signal.aborted).toBe(false)
+    vi.advanceTimersByTime(500)
+    expect(root.signal.reason).toMatchObject({ name: "TimeoutError" })
+    expect(sibling.signal.reason).toBe(root.signal.reason)
+  })
+
+  it("immediately cancels a child created after its inherited deadline before timer delivery", () => {
+    useFakeTimers()
+    const deadlineAt = Date.now() + 1_000
+    const root = createTrackedBudget({ deadlineAt })
+    vi.setSystemTime(deadlineAt)
+    expect(root.child().signal.reason).toMatchObject({ name: "TimeoutError" })
+    expect(root.signal.aborted).toBe(false)
+  })
+
   it("chains long root and child deadlines without timer overflow", () => {
     useFakeTimers()
     const duration = 2_147_483_647 + 100
@@ -227,7 +254,7 @@ describe("ExecutionBudget", () => {
     const budget = createTrackedBudget({ signal: external.signal, deadlineAt: Date.now() + 1_000 })
     const child = budget.child({ signal: external.signal, deadlineAt: Date.now() + 2_000 })
 
-    expect(vi.getTimerCount()).toBe(2)
+    expect(vi.getTimerCount()).toBe(1)
     budget.dispose()
     budget.dispose()
     expect(vi.getTimerCount()).toBe(0)

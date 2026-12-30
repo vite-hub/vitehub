@@ -11,7 +11,7 @@ import { dispatchContentRender } from "./preview.ts"
 import { contentWriteRequestBytes } from "./results.ts"
 import { rebaseOperation, revertOperation } from "./operations-overrides.ts"
 import { renameOperation } from "./operations-rename.ts"
-import { contentMissingReferences, contentReferenceFields, contentUsedIn, documentReferences } from "./reference.ts"
+import { contentMissingReferences, contentReferenceFields, contentUsedIn, documentMissingReferences, documentReferences } from "./reference.ts"
 import { redactRenameRevision } from "./renames.ts"
 import { schemaOperation } from "./operations-schema.ts"
 import { siteOrigin } from "./sitemap.ts"
@@ -363,8 +363,11 @@ const show = defineContentOperation({
 })
 
 async function withReferenceWarnings(content: ContentOperationsRuntime, collections: AnyContentCollection[], documents: ContentDocumentStatus[], canRead: ReferenceReadPolicy, id?: string): Promise<ContentDevStatusResult> {
-  const missing = await contentMissingReferences(content.collections(), "draft", collections, canRead)
-  const warnings = id === undefined ? missing : missing.filter(warning => warning.id === id)
+  const warnings = id === undefined
+    ? await contentMissingReferences(content.collections(), "draft", collections, canRead)
+    : collections.length === 1
+      ? await documentMissingReferences(content.collections(), collections[0]!, id, "draft", canRead)
+      : (await contentMissingReferences(content.collections(), "draft", collections, canRead)).filter(warning => warning.id === id)
   return warnings.length ? { documents, warnings } : { documents }
 }
 

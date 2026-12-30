@@ -81,8 +81,11 @@ export async function listConsoleTraces(input: ConsoleTraceListInput): Promise<{
       limit: limit - traces.length,
       ...(input.status ? { status: input.status } : {}),
     })
-    const selected = result.invocations.filter(summary => matches(summary, input))
-    const records = await Promise.all(selected.map(summary => journal.get(summary.id, { observationNames: agentTraceObservationNames })))
+    const ids = result.invocations.filter(summary => matches(summary, input)).map(summary => summary.id)
+    const options = { observationNames: agentTraceObservationNames }
+    const records = ids.length && typeof journal.getMany === "function"
+      ? await journal.getMany(ids, options)
+      : await Promise.all(ids.map(id => journal.get(id, options)))
     for (const record of records) {
       if (record) traces.push(traceOf(record, agentTraceSpans(record.observations)))
     }

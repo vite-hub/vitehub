@@ -106,6 +106,26 @@ describe("echoed chat message metadata", () => {
     expect(await streamed([...`${header}`])).toBe("")
   })
 
+  it("resumes ordinary streaming after a split header and whitespace", () => {
+    const filter = createChatMetadataEchoFilter()
+    expect(filter("[msg")).toBe("")
+    expect(filter(" 42]\r")).toBe("")
+    expect(filter("\n↪ replying to your")).toBe("")
+    expect(filter(" msg 811\n  ")).toBe("")
+    expect(filter("Answer")).toBe("  Answer")
+    expect(filter(" now")).toBe(" now")
+  })
+
+  it("delivers a long bracketed first line on a newline or the final chunk", () => {
+    for (const final of [false, true]) {
+      const filter = createChatMetadataEchoFilter()
+      expect(filter("[")).toBe("")
+      for (let index = 0; index < 4096; index++) expect(filter("word ")).toBe("")
+      const tail = final ? "]" : "]\nnext"
+      expect(filter(tail, final)).toBe("[" + "word ".repeat(4096) + tail)
+    }
+  })
+
   it("streams a plain answer without holding it back", () => {
     const filter = createChatMetadataEchoFilter()
     expect(filter("Logged")).toBe("Logged")

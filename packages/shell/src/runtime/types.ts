@@ -31,6 +31,8 @@ export interface ShellObservation {
   event: ShellObservationEvent
   exitCode: number | null
   maxOutputLength?: number
+  /** Combined UTF-8 bytes of stdout and stderr before driver truncation, for budget accounting. */
+  untruncatedOutputBytes?: number
   outputTruncated?: boolean
   stderr: string
   stdout: string

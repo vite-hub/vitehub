@@ -56,6 +56,7 @@ function mountColumns(props: Partial<WorkbenchProps> = {}) {
 type Wrapper = ReturnType<typeof mountColumns>;
 
 const settle = async () => {
+  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
   await nextTick();
   await nextTick();
 };
@@ -245,4 +246,75 @@ it("narrow: tabs don't drag while the columns show as one", async () => {
   expect(ghost(wrapper).exists()).toBe(false);
   await release(1000, 400);
   expect(strips(wrapper)).toEqual([["Preview", "Diff", "Comments"]]);
+});
+
+it("cancels a pending rAF drag cleanly on Escape and pointercancel", async () => {
+  const wrapper = await twoColumns();
+  const queue: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => queue.push(cb));
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => { queue[id - 1] = () => {}; });
+  const tab = wrapper.get('[data-tab="diff"]').element;
+  const start = box(tab);
+
+  point(tab, "pointerdown", start.left + 20, start.top + 10);
+  point(window, "pointermove", 1000, 400);
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  for (const cb of queue.splice(0)) cb(0);
+  await nextTick();
+  expect(zone(wrapper).exists()).toBe(false);
+  expect(ghost(wrapper).exists()).toBe(false);
+  expect(strips(wrapper)).toEqual([["Preview"], ["Diff", "Comments"]]);
+
+  point(tab, "pointerdown", start.left + 20, start.top + 10);
+  point(window, "pointermove", 1000, 400);
+  point(window, "pointercancel", 1000, 400);
+  for (const cb of queue.splice(0)) cb(0);
+  await nextTick();
+  expect(zone(wrapper).exists()).toBe(false);
+  expect(strips(wrapper)).toEqual([["Preview"], ["Diff", "Comments"]]);
+});
+
+it.each(["resize", "scroll"])("invalidates the cached drop-zone snapshot on %s mid-drag", async (event) => {
+  let panelLeft = 900;
+  let rootWidth = 1200;
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const root = this.closest('[data-slot="workbench"]');
+    const slot = this.getAttribute("data-slot");
+    if (!root) return rect(0, 0, 0, 0);
+    if (this === root) return rect(0, 0, rootWidth, 800);
+    if (slot === "workbench-panel") return rect(panelLeft, 0, rootWidth - panelLeft, 800);
+    if (slot === "workbench-panel-header") return rect(panelLeft, 0, rootWidth - panelLeft, 44);
+    if (slot === "workbench-columns") return rect(0, 0, panelLeft, 800);
+    if (slot === "workbench-column-header") {
+      const width = panelLeft / root.querySelectorAll('[data-slot="workbench-column-header"]').length;
+      return rect(Number(this.getAttribute("data-column")) * width, 0, width, 44);
+    }
+    if (this.hasAttribute("data-tab")) {
+      const strip = this.closest('[data-slot="workbench-column-header"], [data-slot="workbench-panel-header"]')!;
+      return rect(strip.getBoundingClientRect().left + 8 + [...strip.querySelectorAll("[data-tab]")].indexOf(this) * 80, 8, 80, 28);
+    }
+    return rect(0, 0, 0, 0);
+  });
+  const wrapper = mount(Workbench, {
+    attachTo: document.body,
+    props: { surfaces, home: "preview" },
+    slots: { surface: ({ surface }: { surface: { id: string; label: string } }) => h("div", { "data-body": surface.id }, `${surface.label} body`) },
+  });
+  wrapper.vm.putSurface("diff", { kind: "split" });
+  wrapper.vm.openSurface("doc");
+  await settle();
+
+  await press(wrapper.get('[data-tab="diff"]').element, 750, 400);
+  expect(zone(wrapper).exists()).toBe(false);
+
+  if (event === "resize") rootWidth = 1000;
+  panelLeft = 700;
+  const target = event === "resize" ? window : wrapper.element;
+  target.dispatchEvent(new Event(event));
+  point(window, "pointermove", 750, 400);
+  await settle();
+  expect(zone(wrapper).attributes("data-place")).toBe("panel");
+  await release(750, 400);
+  expect(panelTabs(wrapper)).toEqual(["Doc", "Diff"]);
 });

@@ -165,8 +165,9 @@ describe("tenant cache tags", () => {
   it("gives the tags of the request's tenant, and none outside a request", async () => {
     const content = await tenantSetup(() => {})
     const request = (site?: string) => new Request("https://x.test/", { headers: site ? { "x-site": site } : {} })
-    await expect(content.tenants.run(request("a"), () => content.tags("posts", "x"))).resolves.toEqual(["content@a:posts", "content@a:posts:x"])
-    await expect(content.tenants.run(request(), () => content.tags("posts"))).resolves.toEqual(["content:posts"])
+    expect((await content.forRequest(request("a"))).tags("posts", "x")).toEqual(["content@a:posts", "content@a:posts:x"])
+    expect((await content.forRequest(request())).tags("posts")).toEqual(["content:posts"])
+    // @ts-expect-error A tenant is required for tags.
     expect(() => content.tags("posts")).toThrow(expect.objectContaining({ code: "CONTENT_TENANT_REQUIRED" }))
   })
 

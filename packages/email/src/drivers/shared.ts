@@ -1,3 +1,4 @@
+import { bytesToBase64 as encodeBase64 } from "@vite-hub/internal/base64";
 import { emailProviderError } from "../provider.ts";
 
 import type { EmailAddress, EmailAddressList, EmailMessage } from "../types.ts";
@@ -75,6 +76,7 @@ export function bytesToBase64(value: Uint8Array): string {
       : Buffer.from(value.buffer, value.byteOffset, value.byteLength);
     return bytes.toString("base64");
   }
+  if (Reflect.has(value, "toBase64")) return encodeBase64(value);
   const chunks: string[] = [];
   let chunk: number[] = [];
   for (const byte of value) {
@@ -124,8 +126,10 @@ function hasListUnsubscribeTarget(value: string, target: string): boolean {
   return value.match(/<[^<>]*>/g)?.includes(`<${target}>`) === true;
 }
 
+const unsubscribeApplied = new WeakSet<EmailMessage>();
+
 export function applyUnsubscribe(message: EmailMessage, driver = "email"): EmailMessage {
-  if (!message.unsubscribe) return message;
+  if (!message.unsubscribe || unsubscribeApplied.has(message)) return message;
   const headers = { ...message.headers };
   const { oneClick } = message.unsubscribe;
   const mailto = message.unsubscribe.mailto?.trim();
@@ -206,5 +210,7 @@ export function applyUnsubscribe(message: EmailMessage, driver = "email"): Email
       );
     }
   }
-  return { ...message, ...(Object.keys(headers).length > 0 ? { headers } : {}) };
+  const applied = { ...message, ...(Object.keys(headers).length > 0 ? { headers } : {}) };
+  unsubscribeApplied.add(applied);
+  return applied;
 }

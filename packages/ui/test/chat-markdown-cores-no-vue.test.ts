@@ -5,7 +5,10 @@ import { describe, expect, it } from "vitest";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const cores = [
+  "src/comments-core.ts",
+  "src/internal/comment-thread-core.ts",
   "src/internal/message-scroller-core.ts",
+  "src/internal/markdown-code-core.ts",
   "src/internal/markdown-core.ts",
   "src/internal/markdown-string-core.ts",
   "src/internal/markdown-math.ts",

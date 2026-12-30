@@ -76,6 +76,7 @@ export interface ViteHubPageActionRow {
 export interface ViteHubPageActionsOptions {
   /** The person who is signed in to the app, for the menu. */
   account?: ViteHubPageAccount
+  turnOff?: Parameters<typeof mountViteHubPageMenu>[0]["turnOff"]
   /** The segment of the pill for the actions in the bar, a child of the pill with its own slot. */
   bar: HTMLElement
   /** The segment of the pill for the menu, such as `<vitehub-account slot="vitehub-account">`. */
@@ -163,7 +164,7 @@ const barStyles = `${viteHubPillButtonStyles}
 .units{gap:8px}
 .unit{gap:2px}
 [data-action-slot]{display:contents}
-[data-icon-only] [data-slot=label]{display:none}
+[data-icon-only] :not([data-comment-trigger][data-chosen]) > [data-slot=label]{display:none}
 button.icon,[data-icon-only] button{padding:0 7px}
 button:disabled{opacity:.35;cursor:default}
 .count{min-width:16px;padding:0 4px;border-radius:4px;background:var(--vitehub-pill-hover);font-size:10px;line-height:17px;text-align:center;font-variant-numeric:tabular-nums}`
@@ -320,6 +321,7 @@ export function mountViteHubPageActions(options: ViteHubPageActionsOptions): Vit
   arrange()
   drawBar()
   const menu = mountViteHubPageMenu({
+    ...options.turnOff ? { turnOff: options.turnOff } : {},
     ...options.account ? { account: options.account } : {},
     bar: options.menu,
     pill,

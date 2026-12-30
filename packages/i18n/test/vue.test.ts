@@ -3,16 +3,19 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { setupI18n } from "@lingui/core"
+import { Trans } from "@lingui/vue"
 import { linguiTemplateTransform } from "@lingui/vue/compiler"
 import { compileScript, parse } from "@vue/compiler-sfc"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createSSRApp } from "vue"
+import { createSSRApp, h } from "vue"
+import { renderToString } from "vue/server-renderer"
 
 import { createLinguiConfig } from "../src/lingui.ts"
 import { resolveI18nLocaleConfig } from "../src/locales.ts"
 import { transformMacros } from "../src/macros.ts"
-import { configureI18n, getI18n } from "../src/runtime.ts"
-import { i18nPlugin, useLocale } from "../src/vue.ts"
+import { configureI18n, getI18n, setI18nScope, setLocale } from "../src/runtime.ts"
+import { installI18nServer } from "../src/server.ts"
+import { i18nPlugin, useI18n, useLocale } from "../src/vue.ts"
 
 import type { ComputedRef, VNode } from "vue"
 
@@ -26,6 +29,7 @@ interface ComponentState {
 
 afterEach(async () => {
   vi.unstubAllGlobals()
+  setI18nScope(undefined)
   await Promise.all(temporaryRoots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
@@ -67,6 +71,24 @@ defineExpose({ title, click })
 }
 
 describe("Vue locale state", () => {
+  it.each(["runtime", "vue"])("updates all SSR bindings with the %s locale setter", async (setter) => {
+    const event = { context: {}, req: new Request("https://example.org") }
+    installI18nServer({ hooks: { hook: (_name, callback) => callback(event) } }, {
+      config: { ...resolveI18nLocaleConfig({ locales: ["en", "es"] }), catalogs: {} },
+      messages: { en: { greeting: "Hello" }, es: { greeting: "Hola" } },
+      current: () => event,
+    })
+    const app = createSSRApp({ render: () => h(Trans, { id: "greeting" }) }).use(i18nPlugin())
+    const instance = app.runWithContext(useI18n)
+    const state = app.runWithContext(useLocale)
+    expect(instance._("greeting")).toBe("Hello")
+    expect(await (setter === "vue" ? state.setLocale : setLocale)("es")).toEqual([undefined, "es"])
+    expect(state.locale.value).toBe("es")
+    expect(instance._("greeting")).toBe("Hola")
+    expect(Reflect.apply(app.config.globalProperties.t, null, [{ id: "greeting" }])).toBe("Hola")
+    expect(await renderToString(app)).toContain("Hola")
+  })
+
   it("switches the plugin instance without changing another app or the runtime instance", async () => {
     const { component, messages } = await compileComponent()
     configureI18n({

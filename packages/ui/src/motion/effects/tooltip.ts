@@ -1,8 +1,8 @@
 import { isMotionOff } from "../layer.ts";
 import { onReducedMotionChange, prefersReducedMotion } from "../reduced-motion.ts";
 import type { MotionEffect } from "../registry.ts";
-import { writeMotionStyle } from "../registry.ts";
-import { createSpring } from "../spring.ts";
+import { tooltipWrapper, writeMotionStyle } from "../registry.ts";
+import { cancelFrameFlush, createSpring, flushAfterFrame } from "../spring.ts";
 import type { Spring } from "../spring.ts";
 import { after, createGhost, pinGhost } from "./ghost.ts";
 
@@ -37,6 +37,8 @@ interface Box {
   timers: Set<number>;
   handoff: boolean;
   holding: boolean;
+  labels: HTMLElement[];
+  redraw: () => void;
   done?: () => void;
 }
 
@@ -62,16 +64,23 @@ function visuallyHidden(element: Element): boolean {
   return style.clipPath === "inset(50%)" || style.clip === "rect(0px, 0px, 0px, 0px)";
 }
 
+function directTooltipChild(element: Element): HTMLElement | null {
+  for (let child = element.firstElementChild; child; child = child.nextElementSibling) {
+    if (child instanceof HTMLElement && child.getAttribute("role") === "tooltip") return child;
+  }
+  return null;
+}
+
 function roleElement(box: HTMLElement): HTMLElement | null {
-  return box.matches("[role=tooltip]") ? box : box.querySelector<HTMLElement>(":scope > [role=tooltip]");
+  return box.getAttribute("role") === "tooltip" ? box : directTooltipChild(box);
 }
 
 const appearSelector = "[data-motion-appear]";
 
 function visualBox(element: HTMLElement): HTMLElement | null {
-  if (element.matches(appearSelector)) return element;
-  if (element.matches("[role=tooltip]")) return visuallyHidden(element) ? element.parentElement : element;
-  const inner = element.querySelector<HTMLElement>(":scope > [role=tooltip]");
+  if (element.hasAttribute("data-motion-appear")) return element;
+  if (element.getAttribute("role") === "tooltip") return visuallyHidden(element) ? element.parentElement : element;
+  const inner = directTooltipChild(element);
   return inner && visuallyHidden(inner) ? element : null;
 }
 
@@ -178,7 +187,7 @@ function draw(box: Box): void {
   });
   const inverse = Math.abs(scale - 1) > 0.001 ? `${1 / scale} 1` : null;
   const label = box.label.value;
-  for (const child of labelElements(box)) {
+  for (const child of box.labels) {
     writeMotionStyle(child, {
       scale: inverse,
       opacity: label < 1 ? String(label) : null,
@@ -200,14 +209,20 @@ function settle(box: Box): void {
   box.old?.element.remove();
   box.old = undefined;
   writeMotionStyle(box.element, { "translate": null, "scale": null, "clip-path": null, "opacity": null });
-  for (const child of labelElements(box)) writeMotionStyle(child, { scale: null, opacity: null, filter: null });
+  for (const child of box.labels) writeMotionStyle(child, { scale: null, opacity: null, filter: null });
   box.done?.();
 }
 
 function createBox(element: HTMLElement, rest: DOMRect, trigger: DOMRect | undefined): Box {
   const style = getComputedStyle(element);
   const side = sideOf(element, rest, trigger);
-  const box = {
+  let box!: Box;
+  const redraw = () => {
+    draw(box);
+    settle(box);
+  };
+  const frame = () => flushAfterFrame(redraw);
+  box = {
     element,
     rest,
     origin: Number.parseFloat(style.transformOrigin) || rest.width / 2,
@@ -217,18 +232,17 @@ function createBox(element: HTMLElement, rest: DOMRect, trigger: DOMRect | undef
     mode: hasTextOfItsOwn(element) || element.matches(appearSelector) ? "clip" : "scale",
     handoff: !element.matches(appearSelector),
     radius: style.borderRadius || "0px",
+    x: createSpring(rest.left + rest.width / 2, frame, slide),
+    y: createSpring(rest.top + rest.height / 2, frame, slide),
+    width: createSpring(rest.width, frame, widen),
+    label: createSpring(1, frame),
+    fade: createSpring(1, frame),
     timers: new Set<number>(),
     holding: true,
-  } as Box;
-  const frame = () => {
-    draw(box);
-    settle(box);
+    labels: [],
+    redraw,
   };
-  box.x = createSpring(rest.left + rest.width / 2, frame, slide);
-  box.y = createSpring(rest.top + rest.height / 2, frame, slide);
-  box.width = createSpring(rest.width, frame, widen);
-  box.label = createSpring(1, frame);
-  box.fade = createSpring(1, frame);
+  box.labels = labelElements(box);
   return box;
 }
 
@@ -248,6 +262,7 @@ function later(box: Box, ms: number, step: () => void): void {
 function stopBox(box: Box): void {
   for (const timer of box.timers) clearTimeout(timer);
   box.timers.clear();
+  cancelFrameFlush(box.redraw);
   for (const spring of [box.x, box.y, box.width, box.label, box.fade, box.old?.spring]) spring?.stop();
 }
 
@@ -294,17 +309,14 @@ function blurOutOld(box: Box, nodes: Node[], from: number): void {
   Object.assign(element.style, { position: "absolute", inset: "0", display: "flex", alignItems: "center", justifyContent: "center", gap: "inherit", pointerEvents: "none", whiteSpace: "nowrap" });
   element.append(...nodes);
   box.element.append(element);
-  const spring = createSpring(from, () => {
-    draw(box);
-    settle(box);
-  });
+  const spring = createSpring(from, () => flushAfterFrame(box.redraw));
   box.old = { element, spring };
   spring.to(0, { tween: labelOutOnSlide });
 }
 
 function copyLabel(box: Box): Node[] {
   if (box.mode === "clip") return [...box.element.childNodes].filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.cloneNode());
-  return labelElements(box).map((child) => {
+  return box.labels.map((child) => {
     const copy = child.cloneNode(true) as HTMLElement;
     copy.style.removeProperty("scale");
     copy.style.removeProperty("opacity");
@@ -400,7 +412,7 @@ function leave(element: HTMLElement, tip: Tip): void {
   stopBox(box);
   box.old?.element.remove();
   writeMotionStyle(element, { "translate": null, "scale": null, "clip-path": null, "opacity": null });
-  for (const child of labelElements(box)) writeMotionStyle(child, { scale: null, opacity: null, filter: null });
+  for (const child of box.labels) writeMotionStyle(child, { scale: null, opacity: null, filter: null });
   if (!ghostRoot) return;
   const path = pathTo(tip.root, element);
   const ghostElement = path.reduce<Element | undefined>((node, index) => node?.children[index], ghostRoot);
@@ -415,7 +427,10 @@ function leave(element: HTMLElement, tip: Tip): void {
   const ghost = createBox(ghostElement, box.rest, undefined);
   Object.assign(ghost, { side: box.side, edge: box.edge, trigger: box.trigger, mode: box.mode, origin: box.origin, radius: box.radius, handoff: box.handoff });
   const old = ghostElement.querySelector<HTMLElement>(":scope > [aria-hidden=true][style*=absolute]");
-  if (oldLabel !== undefined && old) ghost.old = { element: old, spring: createSpring(oldLabel, () => draw(ghost)) };
+  if (oldLabel !== undefined && old) {
+    ghost.old = { element: old, spring: createSpring(oldLabel, () => flushAfterFrame(ghost.redraw)) };
+    ghost.labels = ghost.labels.filter(child => child !== old);
+  }
   for (const name of ["x", "y", "width", "label", "fade"] as const) ghost[name].set(values[name][0]);
   draw(ghost);
   for (const name of ["x", "y", "width"] as const) {
@@ -495,6 +510,7 @@ function checkMoves(): void {
     const old = text === tip.text ? [] : tip.label;
     tip.trigger = findTrigger(element) ?? tip.trigger;
     const triggerRect = tip.trigger?.getBoundingClientRect();
+    if (text !== tip.text) box.labels = labelElements(box);
     tip.text = text;
     tip.label = copyLabel(box);
     box.rest = rest;
@@ -540,8 +556,9 @@ function stopWatchingMoves(): void {
 
 const appearHooks: Pick<MotionEffect, "enter" | "state"> = {
   enter(element) {
-    if (visualBox(element) !== element || !isOpen(element)) return;
-    open(element);
+    const box = visualBox(element);
+    if (!box || isMotionOff(box) || !isOpen(box)) return;
+    open(box);
   },
   state(element) {
     if (visualBox(element) !== element) return;
@@ -560,11 +577,11 @@ const appearHooks: Pick<MotionEffect, "enter" | "state"> = {
  * Floating UI or Reka still places the tooltip. The effect only adds `translate`, `scale`, `clip-path`, `opacity`, and
  * `filter` to that.
  */
-export const tooltip: MotionEffect = {
+export const tooltip: MotionEffect = Object.assign({
   name: "tooltip",
-  selector: "[role=tooltip], :has(> [role=tooltip])",
+  selector: "[role=tooltip]",
   ...appearHooks,
-};
+}, { [tooltipWrapper]: true });
 
 /**
  * An element with `data-motion-appear` that is not a tooltip, such as a comment's draft bubble or a tab that comes out

@@ -78,6 +78,8 @@ export default defineConfig({
       "src/nuxt.ts",
       "src/presets.ts",
       "src/schema.ts",
+      "src/schema-postgres.ts",
+      "src/schema-sqlite.ts",
       "src/test.ts",
       "src/vue.ts",
       "src/react.ts",
@@ -87,7 +89,7 @@ export default defineConfig({
     exports: {
       customExports(exports) {
         return normalizePackageExports(Object.fromEntries(
-          Object.entries(exports).map(([key, value]) => [key.replace(/\.svelte$/, ""), value] as const).filter(([key]) => !["./runtime/client-request-plugin", "./runtime/empty-abilities", "./runtime/empty-client", "./runtime/empty-definition", "./runtime/nuxt", "./runtime/vue-nuxt"].includes(key)),
+          Object.entries(exports).map(([key, value]) => [key.replace(/\.svelte$/, ""), value] as const).filter(([key]) => !["./runtime/client-request-plugin", "./runtime/empty-abilities", "./runtime/empty-client", "./runtime/empty-definition", "./runtime/nuxt", "./runtime/vue-nuxt", "./schema-postgres", "./schema-sqlite"].includes(key)),
         ))
       },
       inlinedDependencies: false,

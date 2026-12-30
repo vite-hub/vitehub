@@ -126,6 +126,18 @@ describe("workflow config", () => {
     expect(normalizeWorkflowOptions({ driver: "vercel" }, { hosting: "netlify" })).toEqual({ driver: "vercel" })
   })
 
+  it("directs AWS Lambda builds to Postgres and a separate worker", () => {
+    const hosting = "aws-lambda"
+    for (const options of [{}, { sqlite: { path: ".data/workflow.sqlite" } }]) {
+      expect(() => normalizeWorkflowOptions(options, { hosting })).toThrow(expect.objectContaining({
+        why: expect.stringContaining("AWS Lambda"),
+        fix: expect.stringContaining("workflow.postgres.url"),
+      }))
+    }
+    expect(normalizeWorkflowOptions({ postgres: { url: "postgres://db/workflow" } }, { hosting })).toMatchObject({ driver: "openworkflow" })
+    expect(normalizeWorkflowOptions({}, { hosting, inline: true })).toEqual({ driver: "vercel" })
+  })
+
   it("keeps Deno provider enforcement while allowing inline development", () => {
     expect(() => normalizeWorkflowOptions({}, { hosting: "deno-deploy" })).toThrow(/cannot be inferred/)
     expect(normalizeWorkflowOptions({}, { hosting: "deno-deploy", inline: true })).toEqual({ driver: "vercel" })

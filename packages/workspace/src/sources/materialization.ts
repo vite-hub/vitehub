@@ -7,7 +7,7 @@ import { createSourceContext, normalizeWorkspaceSources, sourceMountContainsPath
 import { prepareWorkspaceSource } from "./preparation.ts"
 import { normalizeMetadataValue, normalizeSourceFileMetadata } from "./file-metadata.ts"
 import { normalizeSourceItemPath, normalizeWorkspaceSourceItemPath, sourceItemContent } from "./source-items.ts"
-import { searchText } from "../core/search.ts"
+import { createSearchRegExp, searchText } from "../core/search.ts"
 import { withWorkspaceStoreMutation } from "../storage/mutation.ts"
 import { workspaceStoreIdentity } from "../storage/identity.ts"
 import { resolveWorkspaceStoreTarget } from "../storage/target.ts"
@@ -135,6 +135,28 @@ export async function invalidateSourceSnapshot(store: WorkspaceStore, workspace:
   if (snapshot) await writeSourceSnapshotMetadata(store, workspace, { ...snapshot, status: "updating" })
 }
 
+const snapshotVerifyConcurrency = 16
+
+async function everyWithLimit<TItem>(items: readonly TItem[], limit: number, check: (item: TItem) => Promise<boolean>): Promise<boolean> {
+  if (!items.length) return true
+  let next = 0
+  let ok = true
+  let firstFailure: { error: unknown } | undefined
+  async function worker(): Promise<void> {
+    try {
+      while (ok && !firstFailure && next < items.length) {
+        if (!await check(items[next++]!)) ok = false
+      }
+    }
+    catch (error) {
+      firstFailure ??= { error }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  if (firstFailure) throw firstFailure.error
+  return ok
+}
+
 export async function hasCurrentSourceSnapshot(store: WorkspaceStore, workspace: string, source: ResolvedWorkspaceSource, verifyOwnership: boolean | "workspace" = false, activeSources: ResolvedWorkspaceSource[] = [], scope?: SourceSnapshotScope) {
   const configHash = await sourceConfigHash(source, store)
   const meta = await readSourceSnapshotMetadata(store, workspace, source.key)
@@ -143,26 +165,25 @@ export async function hasCurrentSourceSnapshot(store: WorkspaceStore, workspace:
   if (Object.keys(meta.items || {}).length === 0 && meta.ownsMount !== false && meta.mountPath && (await store.stat(meta.mountPath))?.type !== "directory") return false
   const scoped = await listSnapshotScope(store, source.mountPath, Object.keys(meta.items || {}), scope)
   if (!scoped) return false
-  for (const path of scoped.files) {
+  return await everyWithLimit(scoped.files, snapshotVerifyConcurrency, async (path) => {
     const entry = await scoped.stat(path)
     if (entry?.type !== "file") return false
     const inlineOwner = (entry.metadata ?? (await store.readFile(path))?.metadata)?.workspaceSourceOwner
     if (inlineOwner !== undefined && inlineOwner !== workspace) return false
     const owner = await readWorkspaceFileOwner(store, path)
-    if (!owner || owner.workspace === workspace || !owner.digest) continue
+    if (!owner || owner.workspace === workspace || !owner.digest) return true
     const file = await store.readFile(path)
-    if (!file || await sha256(file.content) === owner.digest) return false
-  }
-  return true
+    return !!file && await sha256(file.content) !== owner.digest
+  })
 }
 
 async function snapshotHasCurrentOwners(store: WorkspaceStore, workspace: string, source: ResolvedWorkspaceSource, meta: SourceSnapshotMetadata, activeSources: ResolvedWorkspaceSource[] = [], scope?: SourceSnapshotScope) {
   if (Object.keys(meta.items || {}).length === 0 && meta.mountPath && (await store.stat(meta.mountPath))?.type !== "directory") return false
   const scoped = await listSnapshotScope(store, source.mountPath, Object.keys(meta.items || {}), scope)
   if (!scoped) return false
-  for (const path of scoped.files) {
+  return await everyWithLimit(scoped.files, snapshotVerifyConcurrency, async (path) => {
     const stat = await scoped.stat(path)
-    if (await materializedFileHasCurrentOwner(store, workspace, source.key, path, stat)) continue
+    if (await materializedFileHasCurrentOwner(store, workspace, source.key, path, stat)) return true
     const owner = await readWorkspaceFileOwner(store, path)
     const currentSource = activeSources.find(item => item.key === owner?.source && item.materialize === "startup")
     if (source.materialize !== "startup" || owner?.workspace !== workspace || !owner.digest || !currentSource) return false
@@ -170,9 +191,8 @@ async function snapshotHasCurrentOwners(store: WorkspaceStore, workspace: string
     if (currentSnapshot?.status !== "ready" || !Object.hasOwn(currentSnapshot.items || {}, path)) return false
     if (!await materializedFileHasCurrentOwner(store, workspace, currentSource.key, path, stat)) return false
     const file = await store.readFile(path)
-    if (!file || await sha256(file.content) !== owner.digest) return false
-  }
-  return true
+    return !!file && await sha256(file.content) === owner.digest
+  })
 }
 
 async function materializedFileHasCurrentOwner(store: WorkspaceStore, workspace: string, source: string, path: string, stat: WorkspaceStat | undefined) {
@@ -1470,8 +1490,12 @@ export async function statVirtualSourcePath(
   }
 }
 
+const searchReadConcurrency = 16
+const searchUtf8Decoder = new TextDecoder()
+
 export async function searchMaterializedStore(store: WorkspaceStore, query: WorkspaceSearchQuery, seenHits: Set<string>, refreshMatchingFile?: (file: WorkspaceFile) => Promise<boolean>): Promise<WorkspaceSearchHit[] | undefined> {
   const limit = query.limit ?? 100
+  if (limit <= 0) return []
   const result: WorkspaceSearchHit[] = []
   const normalizedPaths = query.paths?.map(path => normalizeWorkspacePath(path))
   const entries = normalizedPaths?.length && !normalizedPaths.includes("")
@@ -1483,16 +1507,26 @@ export async function searchMaterializedStore(store: WorkspaceStore, query: Work
     : await store.glob("**/*")
 
   const seen = new Set<string>()
+  const uniquePaths: string[] = []
   for (const entry of entries) {
     if (entry.type !== "file" || seen.has(entry.path)) continue
     seen.add(entry.path)
-    const file = await store.readFile(entry.path)
-    if (!file) continue
-    const text = isWorkspaceBytes(file.content) ? new TextDecoder().decode(file.content) : file.content
-    const hits = searchText(entry.path, text, { ...query, limit: limit - result.length }, seenHits)
-    if (hits.length && refreshMatchingFile && await refreshMatchingFile(file)) return
-    result.push(...hits)
-    if (result.length >= limit) break
+    uniquePaths.push(entry.path)
+  }
+
+  const expression = createSearchRegExp(query)
+  for (let offset = 0; offset < uniquePaths.length && result.length < limit; offset += searchReadConcurrency) {
+    const batch = uniquePaths.slice(offset, offset + searchReadConcurrency)
+    const files = await Promise.all(batch.map(async path => await store.readFile(path)))
+    for (let index = 0; index < batch.length; index++) {
+      const file = files[index]
+      if (!file) continue
+      const text = isWorkspaceBytes(file.content) ? searchUtf8Decoder.decode(file.content) : file.content
+      const hits = searchText(batch[index]!, text, { ...query, limit: limit - result.length }, seenHits, expression)
+      if (hits.length && refreshMatchingFile && await refreshMatchingFile(file)) return
+      result.push(...hits)
+      if (result.length >= limit) break
+    }
   }
 
   return result.slice(0, limit)

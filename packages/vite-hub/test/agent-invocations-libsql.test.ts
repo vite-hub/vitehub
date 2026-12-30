@@ -69,11 +69,17 @@ async function generatedPlugin(options: { command: "build" | "serve", d1?: strin
 }
 
 describe("default Agent Invocation journal libSQL driver", () => {
+  it("keeps libSQL out of the deferred journal runtime", () => {
+    const { files, packages } = journalGraph('import "@vite-hub/agent/invocations/app"')
+    expect(files).toContain(join(agentRoot, "src/invocations/default-core.ts"))
+    expect(packages).not.toContain("@libsql/client")
+  })
+
   it.each(["DB", undefined])("keeps libSQL out of a Cloudflare production build with D1 binding %s", async (d1) => {
     const generated = await generatedPlugin({ command: "build", d1, host: "cloudflare" })
     if (d1) expect(generated).toContain(`d1: { binding: "DB"`)
     const { files, packages } = journalGraph(generated)
-    expect(files).toContain(join(agentRoot, "src/invocations/default-core.ts"))
+    expect(files).toEqual(new Set([join(agentRoot, "src/invocations/install.ts")]))
     expect(packages).not.toContain("@libsql/client")
   })
 

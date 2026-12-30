@@ -577,3 +577,29 @@ export interface ForgeChannelServices<TRuntimeConfig extends AgentRuntimeConfig>
   kind: "gitlab" | "forgejo"
   provider: (context: AgentCallbackContext<TRuntimeConfig>, fetcher?: typeof fetch) => Promise<ForgeProvider>
 }
+
+export interface GitHubPullRequestWorkspacePolicy {
+  enabled: boolean
+  /** Explicit checkout mount. When unset, the run context sets the default. */
+  mount?: string
+}
+
+function normalizeGitHubPullRequestWorkspaceMount(mount: string): string {
+  const normalized = mount.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "")
+  const parts = normalized.split("/").filter(Boolean)
+  if (mount.startsWith("/") || /^[A-Za-z]:[\\/]/.test(mount) || parts.some(part => part === "." || part === "..") || parts[0] === ".git" || parts[0] === ".vitehub") {
+    throw agentDiagnostics.AGENT_R0344({ message: "[vitehub] GitHub pull request workspace mount must stay inside the Workspace." })
+  }
+  return parts.join("/")
+}
+
+export function githubPullRequestWorkspacePolicy(
+  options: GitHubPullRequestCommentEventOptions,
+): GitHubPullRequestWorkspacePolicy {
+  if (options.workspace === false) return { enabled: false }
+  const mount = options.workspace === true ? "" : options.workspace?.mount
+  return {
+    enabled: true,
+    ...(mount !== undefined ? { mount: normalizeGitHubPullRequestWorkspaceMount(mount) } : {}),
+  }
+}

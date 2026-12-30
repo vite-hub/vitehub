@@ -116,6 +116,10 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "KV is not configured in this runtime.",
       fix: "Set `kv` in `vitehub()` to `true` or to a KV config. With `@vite-hub/kv` alone, add `hubKV()` to the Vite plugins and do not pass `false` to it.",
     },
+    KV_FS_LITE_UNSUPPORTED: {
+      why: "AWS Lambda mounts the function directory as read-only. The `fs-lite` KV driver cannot write there.",
+      fix: "Configure a shared KV store for each local store. Use Redis, Upstash, or a Postgres Default Database.",
+    },
     KV_INVALID_CONFIG: {
       why: ({ path }: { path: "kv" | "kv.stores" }) => path === "kv" ? "KV options must be a plain object or `false`. Only `vitehub()` accepts `kv: true`." : "`kv.stores` must be a plain object.",
       fix: ({ path }: { path: "kv" | "kv.stores" }) => path === "kv"

@@ -10,6 +10,8 @@ import { ViteHubButton, ViteHubDropdownMenu, ViteHubModal } from "../src/standal
 import { type useComments } from "../src/headless/comments.ts";
 import { mentionPlugin, splitMentions } from "../src/internal/comment-mentions.ts";
 import { Markdown } from "../src/standalone/markdown.ts";
+import { RelativeTime } from "../src/standalone/relative-time.ts";
+import { provideRelativeNow } from "../src/headless/relative-time.ts";
 import { commentAuthor as ana, makeCommentThread, mountCommentsState } from "./support/comments.ts";
 import { mountTest } from "./support/dom.ts";
 
@@ -52,6 +54,31 @@ describe("the standalone Markdown", () => {
     expect(wrapper.find("code").text()).toBe("@Sofía Benítez");
     expect(wrapper.find("a").attributes()).toMatchObject({ href: "https://vitehub.dev", rel: "noopener noreferrer" });
     expect(wrapper.findAll("p")).toHaveLength(2);
+  });
+});
+
+describe("the standalone RelativeTime", () => {
+  it("renders a native title once mounted, respects plain, and keeps custom attrs", async () => {
+    const now = Date.parse("2026-11-04T12:00:00Z");
+    const wrapper = mountTest(defineComponent({
+      setup() {
+        provideRelativeNow(shallowRef(now));
+        return () => h("div", [
+          h(RelativeTime, { at: "2026-11-02T09:30:00Z", "data-slot": "comment-reply-time" }),
+          h(RelativeTime, { at: "2026-11-02T09:30:00Z", plain: true }),
+          h(RelativeTime, { at: "unknown" }),
+        ]);
+      },
+    }));
+    await flushPromises();
+    const times = wrapper.findAll("time");
+    expect(times).toHaveLength(3);
+    expect(times[0]!.attributes("data-slot")).toBe("comment-reply-time");
+    expect(times[0]!.attributes("datetime")).toBe("2026-11-02T09:30:00Z");
+    expect(times[0]!.text()).toBe("2 days ago");
+    expect(times[0]!.attributes("title")).toContain("2026");
+    expect(times[1]!.attributes("title")).toBeUndefined();
+    expect(times[2]!.text()).toBe("unknown");
   });
 });
 

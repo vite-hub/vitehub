@@ -13,6 +13,7 @@ import { rateLimitErrorDiagnostics } from "../error-diagnostics.ts"
 export interface RateLimitKVStorage {
   delete?: (key: string) => Promise<Result<void>>
   get: (key: string) => Promise<Result<unknown>>
+  getMany?: (keys: readonly string[]) => Promise<Result<readonly unknown[]>>
   increment: (key: string, options: { by?: number, ttl: Duration }) => Promise<Result<number>>
 }
 
@@ -80,6 +81,30 @@ interface Counter {
   rejected: number
 }
 
+type CounterField = keyof Omit<Counter, "key">
+
+const consumeCounterFields: readonly CounterField[] = ["refunds", "rejected"]
+const allCounterFields: readonly CounterField[] = ["count", "refunds", "rejected"]
+
+function fieldKey(base: string, field: CounterField): string {
+  return field === "count" ? base : `${base}:${field}`
+}
+
+function counterFor(window: CounterWindow, generation: number): Counter {
+  return {
+    count: 0,
+    key: generation === 0 ? window.key : `${window.key}:g:${generation}`,
+    refunds: 0,
+    rejected: 0,
+  }
+}
+
+function applyFields(counter: Counter, fields: readonly CounterField[], values: readonly unknown[], offset: number): void {
+  for (const [index, field] of fields.entries()) {
+    counter[field] = storedCount(values[offset + index])
+  }
+}
+
 /**
  * Counts in a KV store with one atomic `increment` for each request. Every server process that uses the same store
  * shares the counters. The `fixed-window` algorithm counts windows that start at fixed times. The `sliding-window`
@@ -102,24 +127,17 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
   const now = options.now ?? Date.now
   const prefix = options.namespace ? `rate-limit-deployment:${keySegment(options.namespace)}` : "rate-limit"
 
-  async function counterKey(window: CounterWindow): Promise<Result<string>> {
-    const [error, value] = await withKVDeadline(storage.get(`${window.key}:generation`))
-    if (error) return [error, undefined]
-    const generation = storedCount(value)
-    return [undefined, generation === 0 ? window.key : `${window.key}:g:${generation}`]
-  }
-
-  async function readCounter(window: CounterWindow, fields: readonly (keyof Omit<Counter, "key">)[]): Promise<Result<Counter>> {
-    const [error, key] = await counterKey(window)
-    if (error) return [error, undefined]
-    const values = await Promise.all(fields.map(async field => await withKVDeadline(storage.get(field === "count" ? key : `${key}:${field}`))))
-    const counter: Counter = { count: 0, key, refunds: 0, rejected: 0 }
-    for (const [index, field] of fields.entries()) {
-      const [readError, value] = values[index]!
-      if (readError) return [readError, undefined]
-      counter[field] = storedCount(value)
+  async function readMany(keys: readonly string[]): Promise<Result<readonly unknown[]>> {
+    if (typeof storage.getMany === "function") {
+      return await withKVDeadline(storage.getMany(keys))
     }
-    return [undefined, counter]
+    const results = await Promise.all(keys.map(key => withKVDeadline(storage.get(key))))
+    const values: unknown[] = []
+    for (const [error, value] of results) {
+      if (error) return [error, undefined]
+      values.push(value)
+    }
+    return [undefined, values]
   }
 
   function admitted(counter: Counter): number {
@@ -134,15 +152,57 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
   async function readWindowCounters(
     input: RateLimitDriverInput,
     timestamp: number,
-    fields: readonly (keyof Omit<Counter, "key">)[],
+    fields: readonly CounterField[],
   ): Promise<Result<{ counter: Counter, previous: Counter | undefined, window: CounterWindow }>> {
     const window = counterWindow(input, timestamp, prefix)
-    const [[counterError, counter], [previousError, previous]] = await Promise.all([
-      readCounter(window, fields),
-      input.algorithm === "sliding-window" ? readCounter(counterWindow(input, timestamp, prefix, 1), ["count", "refunds", "rejected"]) : [undefined, undefined] as const,
-    ])
-    if (counterError) return [counterError, undefined]
-    if (previousError) return [previousError, undefined]
+    const previousWindow = input.algorithm === "sliding-window" ? counterWindow(input, timestamp, prefix, 1) : undefined
+    const optimisticKeys = [
+      `${window.key}:generation`,
+      ...fields.map(field => fieldKey(window.key, field)),
+      ...(previousWindow
+        ? [`${previousWindow.key}:generation`, ...allCounterFields.map(field => fieldKey(previousWindow.key, field))]
+        : []),
+    ]
+
+    const [firstError, firstValues] = await readMany(optimisticKeys)
+    if (firstError) return [firstError, undefined]
+
+    const generation = storedCount(firstValues[0])
+    const counter = counterFor(window, generation)
+    const retryKeys: string[] = []
+    if (generation === 0) {
+      applyFields(counter, fields, firstValues, 1)
+    }
+    else {
+      for (const field of fields) retryKeys.push(fieldKey(counter.key, field))
+    }
+
+    let previous: Counter | undefined
+    let previousRetryOffset: number | undefined
+    if (previousWindow) {
+      const previousOffset = 1 + fields.length
+      const previousGeneration = storedCount(firstValues[previousOffset])
+      previous = counterFor(previousWindow, previousGeneration)
+      if (previousGeneration === 0) {
+        applyFields(previous, allCounterFields, firstValues, previousOffset + 1)
+      }
+      else {
+        previousRetryOffset = retryKeys.length
+        for (const field of allCounterFields) retryKeys.push(fieldKey(previous.key, field))
+      }
+    }
+
+    if (retryKeys.length > 0) {
+      const [retryError, retryValues] = await readMany(retryKeys)
+      if (retryError) return [retryError, undefined]
+      if (generation > 0) {
+        applyFields(counter, fields, retryValues, 0)
+      }
+      if (previous && previousRetryOffset !== undefined) {
+        applyFields(previous, allCounterFields, retryValues, previousRetryOffset)
+      }
+    }
+
     return [undefined, { counter, previous, window }]
   }
 
@@ -171,7 +231,7 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
     },
     async consume(input) {
       const timestamp = now()
-      const [readError, loaded] = await readWindowCounters(input, timestamp, ["refunds", "rejected"])
+      const [readError, loaded] = await readWindowCounters(input, timestamp, consumeCounterFields)
       if (readError) return [readError, undefined]
       const { counter, previous, window } = loaded
       const [error, count] = await withKVDeadline(storage.increment(counter.key, { by: input.cost, ttl: counterTtl(input) }))
@@ -196,7 +256,7 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
     name: "kv",
     async peek(input) {
       const timestamp = now()
-      const [readError, loaded] = await readWindowCounters(input, timestamp, ["count", "refunds", "rejected"])
+      const [readError, loaded] = await readWindowCounters(input, timestamp, allCounterFields)
       if (readError) return [readError, undefined]
       const { counter, previous, window } = loaded
       const share = previousShare(previous, input, window, timestamp)
@@ -214,8 +274,8 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
     async reset(input) {
       const timestamp = now()
       const windows = input.algorithm === "sliding-window" ? [counterWindow(input, timestamp, prefix), counterWindow(input, timestamp, prefix, 1)] : [counterWindow(input, timestamp, prefix)]
-      for (const window of windows) {
-        const [error] = await withKVDeadline(storage.increment(`${window.key}:generation`, { ttl: counterTtl(input) }))
+      const results = await Promise.all(windows.map(window => withKVDeadline(storage.increment(`${window.key}:generation`, { ttl: counterTtl(input) }))))
+      for (const [error] of results) {
         if (error) return [error, undefined]
       }
       return [undefined, undefined]

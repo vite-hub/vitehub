@@ -2067,6 +2067,29 @@ describe("local workspace store Git ignore", () => {
     return root
   }
 
+  it("keeps Git exceptions and applies normalized exclusions only to the named subtree", async () => {
+    const root = await createCheckout()
+    await writeFile(join(root, ".gitignore"), "*.tmp\n!keep.tmp\n")
+    await writeFile(join(root, "keep.tmp"), "visible")
+    await writeFile(join(root, "drop.tmp"), "ignored")
+    await mkdir(join(root, "src/private"))
+    await writeFile(join(root, "src/private/key"), "excluded")
+    await writeFile(join(root, "src/private.txt"), "visible")
+    const store = createLocalWorkspaceStore(root, { ignore: "git", locks: "process" })
+    const exclude = ["/src\\private/", "src/private"]
+    const paths = (await store.list("", { recursive: true, exclude })).map(entry => entry.path)
+    expect(paths).toContain("keep.tmp")
+    expect(paths).toContain("src/private.txt")
+    expect(paths).not.toContain("drop.tmp")
+    expect(paths).not.toContain("src/private")
+    expect(await store.list("src/private", { recursive: true, exclude: [exclude[0]!] })).toEqual([])
+    expect(await store.list("", { recursive: true, exclude: ["/"] })).toEqual([])
+    await writeFile(join(root, ".gitignore"), "*.tmp\n!drop.tmp\n")
+    const updated = (await store.list("")).map(entry => entry.path)
+    expect(updated).toContain("drop.tmp")
+    expect(updated).not.toContain("keep.tmp")
+  })
+
   it("hides .git and Git-ignored paths from listings, snapshots, and diffs", async () => {
     const root = await createCheckout()
     const store = createLocalWorkspaceStore(root, { ignore: "git", locks: "process" })

@@ -10,8 +10,6 @@ export type PackageManager = typeof managers[number];
 
 export const storageKey = "vitehub:workspace:pm";
 
-export const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-
 /** Whether the example declares a local development command. */
 export function canRunLocally(files: WorkspaceExample["files"]): boolean {
   const text = files?.["package.json"];

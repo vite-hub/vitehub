@@ -62,7 +62,9 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CLI_R0001: { ...dynamicError, fix: "Install `nuxt` in the project, such as with `pnpm add nuxt`, then run the command again." },
     CLI_R0002: { ...dynamicError, fix: "Install `@vite-hub/cli` again, such as with `pnpm add -D @vite-hub/cli`." },
     CLI_R0003: {
-      fix: "Run the command with --help to see its input.",
+      fix: ({ current, newer }: { current?: string, newer?: string }) => newer === undefined
+        ? "Run the command with --help to see its input."
+        : `Run the command with --help to see its input. This is ViteHub v${current}, and v${newer} is on npm. If the docs show this input, run that release by its version, such as \`pnpm create vitehub@${newer}\`: pnpm holds a release back for its first day, so \`@latest\` can run the one before.`,
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     CLI_R0005: {
@@ -236,7 +238,9 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SETUP_DEPLOY_HOST_UNSUPPORTED: {
       fix: ({ host }: { host?: unknown }) => host === "node"
         ? "Run the Node server yourself. A production build writes `.output/Dockerfile` by default. Run `docker build -t <name> .output`, then start the container with `docker run` as shown in the Dockerfile. Or run `node .output/server/index.mjs` directly. Then run `vitehub apps link <url>` with the public URL to link the app in the Console. To use `vitehub deploy` instead, set `host` in vitehub() to cloudflare, vercel, netlify, or deno."
-        : "Run `vitehub deploy --host <host>` with your intended provider: cloudflare, vercel, netlify, or deno.",
+        : host === "aws-lambda"
+          ? "Zip the contents of .output/server and deploy the archive to AWS Lambda with handler index.handler."
+          : "Run `vitehub deploy --host <host>` with your intended provider: cloudflare, vercel, netlify, or deno.",
       why: ({ host }: { host?: unknown }) => host === "unknown"
         ? "`vitehub deploy` could not determine the host from the project config."
         : `\`vitehub deploy\` has no upload for the ${String(host)} host.`,

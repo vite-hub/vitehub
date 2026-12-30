@@ -9,6 +9,7 @@ import vitehubDoctorExtension, { destructureResultTuples, noInternalImports, noS
 import { vitehub } from "../src/index.ts"
 import { codes, doctorTestTimeout, nuxtAutoImportCodes, nuxtServerAutoImportsConfig, projectCodes } from "./doctor-helpers.ts"
 import { resolver, type ViteHubReference } from "../src/doctor/ast.ts"
+import { inventoryName, viteHubInventory } from "../src/doctor/inventory.ts"
 
 vi.setConfig({ testTimeout: doctorTestTimeout })
 
@@ -835,5 +836,31 @@ describe("ViteHub Doctor Extension", () => {
     if (typeof load !== "function") throw new TypeError("Expected a lazy Doctor Extension loader.")
     const loaded = await load()
     expect("default" in loaded ? loaded.default : loaded).toBe(vitehubDoctorExtension)
+  })
+
+  it("caches valid inventories and falls back to an empty inventory on missing or invalid inputs", async () => {
+    const seen: unknown[] = []
+    const valid = { definitions: { queue: [{ name: "emails", file: "server/queues/emails.ts" }] }, serverDirs: ["server"] }
+    const probe = createRule({
+      meta: { id: "test/inventory-cache", title: "Inventory cache probe", category: "correctness", severity: "info", requires: { script: true } },
+      create(ctx) {
+        const makeCtx = (inventory: Record<string, unknown> | undefined) => ({
+          ...ctx,
+          project: { ...ctx.project, inventory },
+        })
+        seen.push(
+          viteHubInventory(makeCtx(undefined)),
+          viteHubInventory(makeCtx({ [inventoryName]: null })),
+          viteHubInventory(makeCtx({ [inventoryName]: "invalid" })),
+          viteHubInventory(makeCtx({ [inventoryName]: { definitions: "not-a-record" } })),
+        )
+        const validCtx = makeCtx({ [inventoryName]: valid })
+        seen.push(viteHubInventory(validCtx), viteHubInventory(validCtx))
+      },
+    })
+    await runRuleFixture({ rule: probe, framework: "vite", files: { "server/api/a.ts": "export default 1\n" } })
+    expect(seen.slice(0, 4)).toEqual([{ definitions: {} }, { definitions: {} }, { definitions: {} }, { definitions: {} }])
+    expect(seen[4]).toBe(valid)
+    expect(seen[5]).toBe(valid)
   })
 })

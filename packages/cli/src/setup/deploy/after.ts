@@ -1,3 +1,4 @@
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import type { DeploymentDeployManifest } from "@vite-hub/internal/build/deployment-plan-output"
 import type { DeployHost, HostDeployment } from "./host.ts"
 
@@ -69,10 +70,6 @@ export function formatFailedChecks(checks: readonly DeployCheckResult[]): string
   return checks.filter(check => !check.ok).map(check => `${check.path}: ${check.status ?? check.error ?? "no answer"}`).join(", ")
 }
 
-function quote(value: string): string {
-  return /^[\w./:@=-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`
-}
-
 /**
  * The rollback of each host, from its CLI help in test/fixtures/host-cli-help/:
  * - Wrangler 4.158 `wrangler rollback <version-id> --name <worker> --yes`.
@@ -87,10 +84,10 @@ export function rollbackFor(host: DeployHost, input: { previous: HostDeployment 
   }
   const described = { deploymentId: previous.id, ...(previous.version ? { version: previous.version } : {}) }
   switch (host) {
-    case "cloudflare": return { command: `npx wrangler rollback ${quote(previous.version ?? previous.id)} --name ${quote(input.projectName)} --yes`, previous: described }
-    case "vercel": return { command: `npx vercel rollback ${quote(previous.id)} --yes`, previous: described }
+    case "cloudflare": return { command: `npx wrangler rollback ${shellArgument(previous.version ?? previous.id)} --name ${shellArgument(input.projectName)} --yes`, previous: described }
+    case "vercel": return { command: `npx vercel rollback ${shellArgument(previous.id)} --yes`, previous: described }
     case "netlify": return input.siteId
-      ? { command: `npx netlify api restoreSiteDeploy --data ${quote(JSON.stringify({ deploy_id: previous.id, site_id: input.siteId }))}`, previous: described }
+      ? { command: `npx netlify api restoreSiteDeploy --data ${shellArgument(JSON.stringify({ deploy_id: previous.id, site_id: input.siteId }))}`, previous: described }
       : { note: `Publish deploy ${previous.id} again in the Netlify dashboard, under Deploys.`, previous: described }
     case "deno": return { note: `The Deno Deploy CLI has no rollback command. Promote revision ${previous.id} to production in the Deno Deploy dashboard.`, previous: described }
   }

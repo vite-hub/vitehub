@@ -1,3 +1,4 @@
+import { contentTenantRequests } from "../src/tenant-request.ts"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -685,7 +686,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     await content.base.publish()
     const fetch = devServer(content)
     const request = new Request("https://a.test/", { headers: { "x-site": "a" } })
-    const { run } = cli(content, { fetch: (url, init) => content.tenants.run(request, () => fetch(url, init)) })
+    const { run } = cli(content, { fetch: (url, init) => contentTenantRequests(content).run(request, () => fetch(url, init)) })
     const a = content.tenant("a").collection("pages")
 
     await a.save("about", { data: { title: "About a" } })
@@ -704,7 +705,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(await run("rebase", "pages", "about")).toEqual({ code: 1, stderr: `The base and this tenant both changed pages/about in: title. Nothing was saved. Settle it with \`vitehub content edit pages about --if-base-digest ${clashing}\`, or revert it to the base document.\n`, stdout: "" })
     const conflicts = await run("rebase", "pages", "about", "--json")
     expect(JSON.parse(conflicts.stdout)).toEqual({ base: clashing, collection: "pages", conflicts: [{ field: "title" }], id: "about" })
-    const editing = cli(content, { editor: async () => {}, fetch: (url, init) => content.tenants.run(request, () => fetch(url, init)) })
+    const editing = cli(content, { editor: async () => {}, fetch: (url, init) => contentTenantRequests(content).run(request, () => fetch(url, init)) })
     expect(await editing.run("edit", "pages", "about", "--if-base-digest", clashing)).toMatchObject({ code: 0 })
     expect((await a.status("about"))?.base).toEqual({ digest: clashing, changed: false })
 
@@ -716,7 +717,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(await run("revert", "pages", "about", "--tenant", "b")).toMatchObject({ code: 0 })
     expect((await b.get("about", { ref: "draft" }))?.data.title).toBe("Base about, new")
 
-    const hidden = await cli(content, { confirm: async () => true, fetch: (url, init) => content.tenants.run(request, () => fetch(url, init)) }).run("delete", "pages", "contact")
+    const hidden = await cli(content, { confirm: async () => true, fetch: (url, init) => contentTenantRequests(content).run(request, () => fetch(url, init)) }).run("delete", "pages", "contact")
     expect(hidden).toEqual({ code: 0, stderr: "Hide pages/contact for this tenant on the draft. The next publish hides it from the site.\n", stdout: "Hid pages/contact for this tenant on the draft. Publish to hide it from the site.\n" })
     expect((await run("status", "pages", "contact")).stdout).toBe("deleted  pages/contact  (base; hidden)\n")
     expect(JSON.parse((await run("rebase", "pages", "contact", "--json")).stdout)).toMatchObject({ error: { code: "CONTENT_OVERRIDE_HIDDEN" } })
@@ -1502,7 +1503,7 @@ describe("vitehub content tenants", { timeout: 30_000 }, () => {
     const { run } = await tenantCli()
     const result = await run("status")
     expect(result.code).toBe(1)
-    expect(result.stderr).toContain("outside a request")
+    expect(result.stderr).toContain("without a tenant")
   })
 
   it("lists the tenants", async () => {

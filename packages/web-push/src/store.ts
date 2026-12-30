@@ -1,4 +1,4 @@
-import { and, eq, isNull, or } from "drizzle-orm"
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm"
 
 import { webPushSchema } from "./database-sqlite.ts"
 
@@ -17,10 +17,7 @@ export type StoredSubscription = WebPushSchema["webPushSubscriptions"]["$inferSe
 export type StoredKeys = Omit<WebPushSchema["webPushKeys"]["$inferSelect"], "id">
 
 const keyId = "vapid"
-
-function isPostgresDatabase(db: WebPushDatabase): boolean {
-  return typeof Reflect.get(db, "execute") === "function"
-}
+const maxInParams = 90
 
 export function isMissingWebPushTable(error: unknown): boolean {
   for (let current = error, depth = 0; current instanceof Error && depth < 5; current = current.cause, depth++) {
@@ -33,8 +30,9 @@ export function isMissingWebPushTable(error: unknown): boolean {
 export function createWebPushStore(connect: () => WebPushDatabase) {
   async function open(): Promise<{ db: WebPushSqliteDatabase, keys: WebPushSchema["webPushKeys"], subscriptions: WebPushSchema["webPushSubscriptions"] }> {
     const connected = connect()
+    const isPostgres = typeof Reflect.get(connected, "execute") === "function"
     // SAFETY: The tables of both dialects have the same columns and query builder methods, so one store serves both.
-    const schema = isPostgresDatabase(connected) ? (await import("./database-postgres.ts")).webPushPostgresSchema as unknown as WebPushSchema : webPushSchema
+    const schema = isPostgres ? (await import("./database-postgres.ts")).webPushPostgresSchema as unknown as WebPushSchema : webPushSchema
     // SAFETY: The Database of a dialect runs the builder calls of the tables of the same dialect.
     return { db: connected as WebPushSqliteDatabase, keys: schema.webPushKeys, subscriptions: schema.webPushSubscriptions }
   }
@@ -42,6 +40,13 @@ export function createWebPushStore(connect: () => WebPushDatabase) {
   const matching = (table: WebPushSchema["webPushSubscriptions"], { device, user }: WebPushTarget) => and(
     eq(table.user, user),
     device === undefined ? undefined : eq(table.device, device),
+  )
+
+  const unchanged = (table: WebPushSchema["webPushSubscriptions"], { createdAt, endpoint, session, user }: StoredSubscription) => and(
+    eq(table.endpoint, endpoint),
+    eq(table.user, user),
+    eq(table.createdAt, createdAt),
+    session === null ? isNull(table.session) : eq(table.session, session),
   )
 
   return {
@@ -52,11 +57,13 @@ export function createWebPushStore(connect: () => WebPushDatabase) {
     async has(endpoint: string, user: string, session: string): Promise<boolean> {
       const { db, subscriptions } = await open()
       const ownSession = or(isNull(subscriptions.session), eq(subscriptions.session, session))
-      return (await db.select({ endpoint: subscriptions.endpoint }).from(subscriptions).where(and(eq(subscriptions.endpoint, endpoint), eq(subscriptions.user, user), ownSession))).length > 0
+      return await db.$count(subscriptions, and(eq(subscriptions.endpoint, endpoint), eq(subscriptions.user, user), ownSession)) > 0
     },
-    async save({ endpoint, ...values }: StoredSubscription): Promise<void> {
+    async save(row: StoredSubscription): Promise<void> {
       const { db, subscriptions } = await open()
-      await db.insert(subscriptions).values({ endpoint, ...values }).onConflictDoUpdate({ target: subscriptions.endpoint, set: values })
+      const previous = subscriptions.createdAt
+      const createdAt = sql`case when ${previous} >= excluded.created_at then ${previous} + 1 else excluded.created_at end`
+      await db.insert(subscriptions).values(row).onConflictDoUpdate({ target: subscriptions.endpoint, set: { ...row, createdAt } })
     },
     async remove(target: WebPushTarget): Promise<void> {
       const { db, subscriptions } = await open()
@@ -65,6 +72,41 @@ export function createWebPushStore(connect: () => WebPushDatabase) {
     async removeEndpoint(endpoint: string, user: string): Promise<void> {
       const { db, subscriptions } = await open()
       await db.delete(subscriptions).where(and(eq(subscriptions.endpoint, endpoint), eq(subscriptions.user, user)))
+    },
+    async unchanged(row: StoredSubscription): Promise<boolean> {
+      const { db, subscriptions } = await open()
+      return await db.$count(subscriptions, unchanged(subscriptions, row)) > 0
+    },
+    async unchangedBatch(rows: readonly StoredSubscription[]): Promise<Set<string>> {
+      const matched = new Set<string>()
+      if (!rows.length) return matched
+      const { db, subscriptions } = await open()
+      if (rows.length === 1) {
+        const row = rows[0]!
+        if (await db.$count(subscriptions, unchanged(subscriptions, row)) > 0) matched.add(row.endpoint)
+        return matched
+      }
+      for (let start = 0; start < rows.length; start += maxInParams) {
+        const chunk = rows.slice(start, start + maxInParams)
+        const expected = new Map(chunk.map(row => [row.endpoint, row]))
+        const found = await db.select({
+          endpoint: subscriptions.endpoint,
+          user: subscriptions.user,
+          session: subscriptions.session,
+          createdAt: subscriptions.createdAt,
+        }).from(subscriptions).where(inArray(subscriptions.endpoint, [...expected.keys()]))
+        for (const current of found) {
+          const row = expected.get(current.endpoint)
+          if (row && current.user === row.user && current.session === row.session && Number(current.createdAt) === Number(row.createdAt)) {
+            matched.add(current.endpoint)
+          }
+        }
+      }
+      return matched
+    },
+    async removeUnchanged(row: StoredSubscription): Promise<void> {
+      const { db, subscriptions } = await open()
+      await db.delete(subscriptions).where(unchanged(subscriptions, row))
     },
     async readKeys(): Promise<StoredKeys | undefined> {
       const { db, keys } = await open()

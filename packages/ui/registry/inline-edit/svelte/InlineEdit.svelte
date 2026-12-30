@@ -3,7 +3,7 @@
   import "../inline-edit.css";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
   import RotateCw from "@lucide/svelte/icons/rotate-cw";
-  import { shake } from "@vite-hub/ui/motion";
+  import { shake } from "@vite-hub/ui/motion/core";
   import { onMount, untrack } from "svelte";
   import type { HTMLAttributes } from "svelte/elements";
   import { announce, prepareAnnouncer } from "../../core/announce.ts";

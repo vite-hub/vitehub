@@ -164,8 +164,8 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
 
 interface SetupDevState {
   events: Set<ServerResponse>
+  getSession: () => Promise<SetupSession>
   serverId: string
-  session: SetupSession
   token: string
 }
 
@@ -229,14 +229,15 @@ function register(server: ViteDevServer, state: SetupDevState): void {
     methods: ["GET"],
     route: `${setupDevRoute}/session`,
   })
-  guarded("catalog", "GET", (_req, res) => respond(res, state.session.catalog()))
-  guarded("status", "GET", async (_req, res) => respond(res, await state.session.status()))
-  guarded("plan", "POST", async (req, res) => respond(res, await state.session.plan(await readJsonBody(req))))
+  guarded("catalog", "GET", async (_req, res) => respond(res, (await state.getSession()).catalog()))
+  guarded("status", "GET", async (_req, res) => respond(res, await (await state.getSession()).status()))
+  guarded("plan", "POST", async (req, res) => respond(res, await (await state.getSession()).plan(await readJsonBody(req))))
   guarded("apply", "POST", async (req, res) => {
     const body = await readJsonBody(req)
     const planId = body && typeof body === "object" ? Reflect.get(body, "planId") : undefined
+    const session = await state.getSession()
     broadcast(state, "apply", { planId })
-    const result = await state.session.apply(planId, (text, stream) => broadcast(state, "log", { stream, text }))
+    const result = await session.apply(planId, (text, stream) => broadcast(state, "log", { stream, text }))
     broadcast(state, "applied", { exitCode: result.exitCode, restart: result.body.restart === true })
     respond(res, result)
   })
@@ -265,11 +266,17 @@ export function setupDevPlugin(options: SetupDevPluginOptions = {}): Plugin {
       const root = projectRoot(server.config.root)
       const serverId = randomUUID()
       const { token } = await createViteHubDevToken(root, setupDevTokenNamespace, serverId)
-      const { createSetupSession } = await import("@vite-hub/cli/setup")
+      let sessionPromise: Promise<SetupSession> | undefined
+      const getSession = () => sessionPromise ??= import("@vite-hub/cli/setup")
+        .then(({ createSetupSession }) => createSetupSession({ env: process.env, root, run: options.run ?? runSetupCommand }))
+        .catch((error) => {
+          sessionPromise = undefined
+          throw error
+        })
       const state: SetupDevState = {
         events: new Set(),
+        getSession,
         serverId,
-        session: createSetupSession({ env: process.env, root, run: options.run ?? runSetupCommand }),
         token,
       }
       register(server, state)

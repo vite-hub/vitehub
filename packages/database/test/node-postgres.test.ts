@@ -14,6 +14,7 @@ import { createNodePostgresDatabase } from "../src/runtime/node-postgres.ts"
 import { closePostgresClients } from "../src/runtime/postgres-database.ts"
 import { runWithDatabaseRequestStats } from "../src/runtime/request-stats.ts"
 import { tempDir, testDir, writeMigrations, writeProjectFile } from "./support/temp.ts"
+import { stubWorkerRuntime } from "./support/worker.ts"
 
 import type { Pool } from "pg"
 import type { ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
@@ -74,6 +75,7 @@ describe("driver: \"node-postgres\"", () => {
   })
 
   it("prefers Hyperdrive with five connections per Cloudflare request, and reads PG* variables without a URL", () => {
+    stubWorkerRuntime()
     const db = createNodePostgresDatabase({ ...definition, connection: { url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
     runWithActiveCloudflareEnv({ HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }, () => Reflect.get(db, "$client"))
     expect(fake.pools.at(-1)!.options).toEqual({ connectionString: "postgres://hyperdrive/app", max: 5 })
@@ -85,6 +87,7 @@ describe("driver: \"node-postgres\"", () => {
   })
 
   it("passes `connection.max` to the pool and to each replica pool, and keeps five per Cloudflare request", () => {
+    stubWorkerRuntime()
     const db = createNodePostgresDatabase({ ...definition, connection: { max: 3, replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
     Reflect.get(db, "$client")
     expect(fake.pools.map(pool => pool.options)).toEqual([

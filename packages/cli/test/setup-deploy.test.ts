@@ -730,6 +730,19 @@ describe("vitehub deploy", () => {
     expect(result.json.error?.code).toBe("SETUP_DEPLOY_HOST_MISMATCH")
   })
 
+  it("explains how to upload a built AWS Lambda function", async () => {
+    const root = await createProject({
+      "package.json": JSON.stringify({ name: "my-app" }),
+      "vite.config.ts": 'import { vitehub } from "vite-hub"\nexport default { plugins: [vitehub({ host: "aws-lambda" })] }\n',
+    })
+    for (const flags of [[], ["--host", "aws-lambda"]]) {
+      const result = await deploy([...flags, "--no-build", "--yes"], root, {})
+      expect(result.exitCode).toBe(3)
+      expect(result.json.error?.code).toBe("SETUP_DEPLOY_HOST_UNSUPPORTED")
+      expect(result.json.error?.fix).toContain("index.handler")
+    }
+  })
+
   it("has no upload for a Node server", async () => {
     const root = await createProject({ "package.json": JSON.stringify({ name: "my-app" }), "vite.config.ts": "import { vitehub } from \"vite-hub\"\nexport default { plugins: [vitehub()] }\n" })
     const result = await deploy(noBuildYes, root, {})

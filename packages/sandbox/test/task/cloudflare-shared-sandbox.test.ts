@@ -23,7 +23,7 @@ function fakeContainer(cancellationGate?: Promise<void>) {
     for (const key of directories) if (key === path || key.startsWith(`${path}/`)) directories.delete(key)
   }
   const exists = (path: string) => files.has(path) || directories.has(path) || [...files.keys()].some(key => key.startsWith(`${path}/`))
-  const words = (command: string) => [...command.matchAll(/'((?:[^']|'"'"')*)'|(\S+)/g)].map(match => match[1]?.replaceAll(`'"'"'`, "'") ?? match[2]!)
+  const words = (command: string) => [...command.matchAll(/'((?:[^']|'\\'')*)'|(\S+)/g)].map(match => match[1]?.replaceAll("'\\''", "'") ?? match[2]!)
   const ok = (stdout = "") => ({ exitCode: 0, stderr: "", stdout, success: true })
 
   const runHandler = async (args: string[], options: { id?: string; timeout?: number }) => {

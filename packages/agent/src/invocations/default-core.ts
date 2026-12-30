@@ -1,6 +1,7 @@
 import { lazyAgentInvocationStore } from "./lazy-store.ts"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { d1ChatStreamSql, libsqlChatStreamSql, registerChatStreamSql } from "../internal/chat-stream-sql.ts"
+import { schemaIdentity } from "../internal/schema-identity.ts"
 import { isWorkersRuntime } from "../internal/workers-runtime.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations, markInstanceLocalAgentInvocationStore } from "../invocations.ts"
 import { d1AgentInvocationRetention } from "./d1-retention.ts"
@@ -190,16 +191,17 @@ function d1Journal(d1: DefaultAgentInvocationsD1, options: DefaultAgentInvocatio
     d1Store = undefined
     throw error
   })
-  const migrated = new WeakSet<DefaultAgentInvocationsD1Database>()
+  const migrated = new WeakSet<object>()
   const open = async () => {
     const binding = (await d1.env())[d1.binding]
     if (!isD1Database(binding)) {
       throw agentDiagnostics.AGENT_R1028({ message: `[vitehub] The Agent Invocation journal requires the D1 binding ${JSON.stringify(d1.binding)} in the Worker env. Configure the Database D1 binding or set agent.invocations.databaseUrl.` })
     }
-    if (!migrated.has(binding)) {
+    const key = schemaIdentity(binding)
+    if (!migrated.has(key)) {
       const { d1AgentInvocationSchema } = await loadD1()
       await binding.batch(d1AgentInvocationSchema().map(statement => binding.prepare(statement)))
-      migrated.add(binding)
+      migrated.add(key)
     }
     return binding
   }

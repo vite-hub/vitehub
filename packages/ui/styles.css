@@ -70,7 +70,7 @@
   /* The selected activity is a filled row, as selected items are everywhere. Blue marks focus only. */
   [data-slot="invocation"] [data-activity-id][data-selected="true"] {
     background: var(--vh-bg-elevated);
-    border-radius: calc(var(--vh-radius) * 0.85);
+    border-radius: calc(var(--vh-radius) * 0.75);
     scroll-margin-block: 5rem;
   }
 }

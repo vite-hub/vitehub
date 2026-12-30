@@ -22,7 +22,7 @@ import type { CacheArtifact, Manifest } from "comark-content"
 const env = useGitHubSourceTest({ prefix: "vitehub-content-head-" })
 const { downloads, fake, warned } = env
 
-function server(options: Parameters<typeof defineContent>[0] = {}) {
+function server(options: Omit<NonNullable<Parameters<typeof defineContent>[0]>, "tenants"> = {}) {
   return createContent({ access: "public", sources: { docs: contentSource(github({ repo: "acme/docs", ref: "main" }), { url: "/:id" }) }, ...options })
 }
 

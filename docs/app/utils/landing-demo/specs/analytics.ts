@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "analytics",
   "type": "code-result",
-  "label": "Node · Database",
   "summary": "A visitor opens the pricing page and pays for an order. Both events are in the app's Database, and the CLI counts them.",
   "files": [
     {
@@ -69,13 +68,6 @@ const spec: CodeResultSpec = {
       "hot": "read"
     }
   ],
-  "hosts": [
-    ["Node", "SQLite or Postgres"],
-    ["Cloudflare", "D1"],
-    ["Vercel, Netlify", "libSQL or Postgres"],
-    ["Deno", "libSQL or Postgres"]
-  ],
-  "off": []
 };
 
 export default spec;

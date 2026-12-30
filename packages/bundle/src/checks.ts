@@ -30,18 +30,24 @@ function uniqueRules(reports: readonly BundleEnvironmentReport[]): BundleStartup
   return [...rules.values()]
 }
 
-function exclusivelyOwned(reports: readonly BundleEnvironmentReport[], rule: BundleStartupRule): boolean {
+function exclusivelyOwned(reports: readonly BundleEnvironmentReport[], rule: BundleStartupRule, groupOf: (id: string) => string): boolean {
+  const rulePackages = new Set(rule.packages)
   let ownedImport = false
   for (const report of reports) {
     if (report.side !== "server") continue
     for (const chunk of report.chunks) {
       for (const module of chunk.modules) {
-        const group = moduleGroup(module.id).name
-        if (module.entry && rule.packages.includes(group)) return false
-        for (const target of [...module.imports, ...module.dynamicImports]) {
-          if (!rule.packages.includes(moduleGroup(target).name)) continue
+        const group = groupOf(module.id)
+        if (module.entry && rulePackages.has(group)) return false
+        for (const target of module.imports) {
+          if (!rulePackages.has(groupOf(target))) continue
           if (group === rule.owner) ownedImport = true
-          else if (!rule.packages.includes(group)) return false
+          else if (!rulePackages.has(group)) return false
+        }
+        for (const target of module.dynamicImports) {
+          if (!rulePackages.has(groupOf(target))) continue
+          if (group === rule.owner) ownedImport = true
+          else if (!rulePackages.has(group)) return false
         }
       }
     }
@@ -51,12 +57,14 @@ function exclusivelyOwned(reports: readonly BundleEnvironmentReport[], rule: Bun
 
 function startupUnused(server: BundleSide, rules: readonly BundleStartupRule[], explain: Explain): BundleFinding[] {
   return rules.flatMap((rule) => {
+    const rulePackages = new Set(rule.packages)
     const packages = server.groups
-      .filter(group => rule.packages.includes(group.name) && group.startupBytes > 0)
+      .filter(group => rulePackages.has(group.name) && group.startupBytes > 0)
       .map(group => ({ name: group.name, bytes: group.startupBytes }))
       .sort((left, right) => right.bytes - left.bytes)
     if (!packages.length) return []
-    const target = rule.packages.find(name => packages.some(item => item.name === name))!
+    const present = new Set(packages.map(item => item.name))
+    const target = rule.packages.find(name => present.has(name))!
     return [finding("BUNDLE_STARTUP_UNUSED", bundleDiagnostics.BUNDLE_STARTUP_UNUSED({ packages, reason: rule.why, fix: rule.fix, target }), {
       severity: "warning",
       side: "server",
@@ -78,10 +86,17 @@ function hostSizeLimit(server: BundleSide, host: string | undefined, explain: Ex
 }
 
 /** The checks that the report of one build proves. Only certain problems, no guesses. */
-export function checkBundle(reports: readonly BundleEnvironmentReport[], server: BundleSide | undefined, host: string | undefined, explain: Explain): BundleFinding[] {
+export function checkBundle(
+  reports: readonly BundleEnvironmentReport[],
+  server: BundleSide | undefined,
+  host: string | undefined,
+  explain: Explain,
+  groupNameOf?: (id: string) => string,
+): BundleFinding[] {
   if (!server) return []
+  const groupOf = groupNameOf ?? (id => moduleGroup(id).name)
   return [
     ...hostSizeLimit(server, host, explain),
-    ...startupUnused(server, uniqueRules(reports).filter(rule => exclusivelyOwned(reports, rule)), explain),
+    ...startupUnused(server, uniqueRules(reports).filter(rule => exclusivelyOwned(reports, rule, groupOf)), explain),
   ]
 }

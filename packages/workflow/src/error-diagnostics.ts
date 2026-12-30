@@ -112,6 +112,10 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Send events only to a run that has not ended. Read the run with `get(id)` first when you do not know its status.",
       data: ({ run }: { run: string }): { run: string } => ({ run }),
     },
+    WORKFLOW_LAMBDA_REQUIRES_POSTGRES: {
+      why: "AWS Lambda cannot persist Workflow runs in a local SQLite file.",
+      fix: "Set `workflow.postgres.url` and call `startOpenWorkflowWorker()` in a long-lived process outside Lambda.",
+    },
     WORKFLOW_NAME_PREFIX_INVALID: {
       why: ({ namePrefix }: { namePrefix: string }) => `[vitehub] \`workflow.namePrefix\` is ${namePrefix}. A Cloudflare Workflow name can contain only letters, numbers, and dashes, and must start with a letter or number.`,
       fix: "Change `workflow.namePrefix` so that it contains only letters, numbers, and dashes, and starts with a letter or number, such as `shop-staging-`.",

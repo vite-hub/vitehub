@@ -33,6 +33,21 @@ it("aborts the job signal with the claim's reason and fails the attempt", async 
   expect(signal?.reason).toBe(lost)
 })
 
+it("still forwards claim abort to job.signal if claim aborts after return", async () => {
+  const claim = new AbortController()
+  const lost = new Error("claim lost late")
+  let signal: AbortSignal | undefined
+  await expect(runQueueJob({
+    run: (job) => {
+      signal = job.signal
+      return "ok"
+    },
+  }, job, "test", claim.signal)).resolves.toBeUndefined()
+  claim.abort(lost)
+  expect(signal?.aborted).toBe(true)
+  expect(signal?.reason).toBe(lost)
+})
+
 it("does not call the handler when the claim is already lost", async () => {
   const reason = new Error("claim lost")
   const handler = vi.fn()

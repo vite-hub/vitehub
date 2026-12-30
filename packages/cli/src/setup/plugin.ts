@@ -5,11 +5,11 @@
  * `@vite-hub/internal/agent-plugins`, and `emitPlugin` writes a valid one to a directory.
  */
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises"
-import { dirname, join, relative, resolve, sep } from "node:path"
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { parseArgs, types } from "node:util"
 
 import { resolvePluginRelativePath } from "@vite-hub/internal/agent-plugins"
-import { optionalSkillFieldProblem, parsePluginHooks, parsePluginJson, parsePluginManifest, parsePluginMcp } from "@vite-hub/internal/agent-plugins/format"
+import { checkSkillFrontmatter, skillFrontmatterBlock, parsePluginHooks, parsePluginJson, parsePluginManifest, parsePluginMcp } from "@vite-hub/internal/agent-plugins/format"
 import { isPlainRecord } from "@vite-hub/internal/object"
 import { isSafeRelativePath, readTarGzip, unwrapTarFiles } from "@vite-hub/internal/tar"
 import { parse as parseYaml } from "yaml"
@@ -50,23 +50,24 @@ export interface PluginValidation {
 
 const decoder = new TextDecoder()
 const pngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
-const skillNamePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
 function skillProblem(folder: string, markdown: string): string | undefined {
-  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown)?.[1]
-  let fields: unknown
+  const block = skillFrontmatterBlock(markdown)
+  if (block === undefined) return "The file does not start with a `---` frontmatter block."
+  let frontmatter: unknown
   try {
-    fields = frontmatter === undefined ? undefined : parseYaml(frontmatter)
+    frontmatter = parseYaml(block)
   }
   catch {
     return "The frontmatter is not YAML."
   }
-  const record: Record<string, unknown> = isPlainRecord(fields) ? fields : {}
-  const { description, name } = record
-  if (typeof name !== "string" || name.length > 64 || !skillNamePattern.test(name)) return "The frontmatter needs a `name` of lowercase letters, digits, and single hyphens, at most 64 characters."
-  if (name !== folder) return `The frontmatter \`name\` is ${JSON.stringify(name)}, but the folder is ${JSON.stringify(folder)}.`
-  if (typeof description !== "string" || !description.trim() || description.length > 1024) return "The frontmatter needs a `description` of 1 to 1024 characters."
-  return optionalSkillFieldProblem(record)
+  const checked = checkSkillFrontmatter(frontmatter, folder)
+  return "problem" in checked ? checked.problem : undefined
+}
+
+function isInside(root: string, path: string): boolean {
+  const rest = relative(root, path)
+  return !isAbsolute(rest) && rest !== ".." && !rest.startsWith(`..${sep}`)
 }
 
 /**
@@ -169,8 +170,12 @@ async function readPluginDirectory(directory: string): Promise<PluginSource> {
   const walk = async (relative: string): Promise<void> => {
     for (const name of (await readdir(join(root, relative))).sort()) {
       const path = relative ? `${relative}/${name}` : name
-      const resolved = await realpath(join(root, path))
-      if (!resolved.startsWith(`${root}${sep}`)) {
+      const resolved = await realpath(join(root, path)).catch(() => undefined)
+      if (resolved === undefined) {
+        reports.push({ code: "package.link-dangling", file: path, message: "The link points to nothing. Clients cannot read it.", path: [] })
+        continue
+      }
+      if (!isInside(root, resolved)) {
         reports.push({ code: "package.path-escapes-root", file: path, message: "The path resolves outside the plugin root. Clients deny access to it.", path: [] })
         continue
       }
@@ -179,11 +184,12 @@ async function readPluginDirectory(directory: string): Promise<PluginSource> {
         files.set(path, await readFile(resolved))
         modes.set(path, stats.mode)
       }
-      else if (stats.isDirectory() && !visited.has(resolved)) {
+      else if (stats.isDirectory()) {
         if (path === "mcp.json" || path === "hooks.json") {
           reports.push(componentDirectory(path))
           continue
         }
+        if (visited.has(resolved)) continue
         visited.add(resolved)
         await walk(path)
         visited.delete(resolved)
@@ -262,7 +268,7 @@ export async function readPluginPackage(source: string, context: Pick<ViteHubCli
  */
 export async function emitPlugin(files: PluginPackageFiles, directory: string, extra: readonly PluginPackageReport[] = [], modes?: ReadonlyMap<string, number>): Promise<PluginValidation> {
   const entries = new Map<string, Uint8Array>(pluginFileMap(files))
-  const validation = validatePluginPackage(entries, extra)
+  const validation = validatePluginPackage(entries, extra, modes)
   if (!validation.valid) return validation
   const existing = await readdir(directory).catch((error: unknown) => {
     if (types.isNativeError(error) && "code" in error && error.code === "ENOENT") return []

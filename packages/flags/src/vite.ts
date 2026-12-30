@@ -2,7 +2,7 @@ import { existsSync } from "node:fs"
 import { rm } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path"
 
-import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, viteHubNitroCodeDir } from "@vite-hub/internal/build/vite"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
@@ -167,7 +167,7 @@ export function hubFlags(options: HubFlagsOptions = {}): Plugin & { vitehub: { d
         projectRoot = typeof configuredRoot === "string" ? resolve(configuredRoot) : resolveViteHubProjectRoot(resolve(config.root ?? process.cwd()))
         const dirs: unknown = Reflect.get(config, VITEHUB_SERVER_DIRS)
         serverDirs = Array.isArray(dirs) ? dirs.filter((dir): dir is string => typeof dir === "string") : undefined
-        const directory = resolve(projectRoot, ".vitehub/nitro/flags")
+        const directory = resolve(projectRoot, viteHubNitroCodeDir(config), "nitro/flags")
         const typesFile = resolve(projectRoot, ".vitehub/flags.d.ts")
         const file = findFlagsFile(projectRoot, serverDirs)
         if (!file) {

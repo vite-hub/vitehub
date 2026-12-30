@@ -1,14 +1,15 @@
 import { readFileSync } from "node:fs"
 
+import { agentTraceObservationNames } from "@vite-hub/agent"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "@vite-hub/agent/server"
 import { operationCliPath } from "@vite-hub/internal/operations"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { agentConsoleOperations } from "../src/agent/console/operations.ts"
 import { consoleState } from "../src/console/internal.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { installConsoleAccess } from "../src/console/runtime/server/access.ts"
-import { installConsoleInvocations } from "../src/console/runtime/server/invocations.ts"
+import { getConsoleInvocations, installConsoleInvocations } from "../src/console/runtime/server/invocations.ts"
 import { installConsoleOperations } from "../src/console/runtime/server/operation-contributions.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 import { installViteHubConsoleOperations } from "./support/console-operations.ts"
@@ -62,6 +63,30 @@ describe("traces operations", () => {
       expect(trace.summary.line).toMatch(/^.+ ran \S+, \d+ model calls?, \d+ tool calls?, \S+ tokens?, \d+ errors?$/)
     }
     expect(listed.value.traces.reduce((total: number, trace: { summary: { modelCalls: number } }) => total + trace.summary.modelCalls, 0)).toBeGreaterThan(0)
+  })
+
+  it("loads matching traces together and fills a gap when a run disappears between reads", async () => {
+    await importCapture()
+    const journal = getConsoleInvocations()
+    const ids = (await journal.list({ limit: 3 })).invocations.map(summary => summary.id)
+    const getMany = journal.getMany.bind(journal)
+    const batch = vi.spyOn(journal, "getMany").mockImplementationOnce((selected, options) => getMany(selected.slice(1), options))
+    await result("traces.list", { origin: "native" })
+    expect(batch).not.toHaveBeenCalled()
+    const page = await result("traces.list", { limit: 2, origin: "otlp" })
+    expect(batch.mock.calls).toEqual([
+      [ids.slice(0, 2), { observationNames: agentTraceObservationNames }],
+      [ids.slice(2), { observationNames: agentTraceObservationNames }],
+    ])
+    expect(page.value.traces.map((trace: { id: string }) => trace.id)).toEqual(ids.slice(1))
+  })
+
+  it("lists traces from a journal without batch reads", async () => {
+    await importCapture()
+    const journal = getConsoleInvocations()
+    const expected = await result("traces.list")
+    Reflect.deleteProperty(journal, "getMany")
+    expect(await result("traces.list")).toEqual(expected)
   })
 
   it("filters by origin, status, agent, and session and bounds the page", async () => {

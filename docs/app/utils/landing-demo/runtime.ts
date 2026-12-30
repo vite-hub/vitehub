@@ -1,5 +1,3 @@
-import { featureIds, featureSupport } from "@vite-hub/internal/features";
-import type { FeatureHost, FeatureId } from "@vite-hub/internal/features";
 import type { DemoConfig, DemoSpec, DemoStep, Surface } from "./types";
 
 export type * from "./types";
@@ -33,12 +31,15 @@ const landingDemoLoaders = {
   kv: () => import("./specs/kv"),
   logs: () => import("./specs/logs"),
   mcp: () => import("./specs/mcp"),
+  payments: () => import("./specs/payments"),
   "web-push": () => import("./specs/web-push"),
   queue: () => import("./specs/queue"),
+  quotas: () => import("./specs/quotas"),
   "rate-limit": () => import("./specs/rate-limit"),
   realtime: () => import("./specs/realtime"),
   sandbox: () => import("./specs/sandbox"),
   schedule: () => import("./specs/schedule"),
+  search: () => import("./specs/search"),
   shell: () => import("./specs/shell"),
   source: () => import("./specs/source"),
   sync: () => import("./specs/sync"),
@@ -75,6 +76,15 @@ export function demoPanes(tabs: DemoTab[]): DemoPane[] {
         path: key === "nuxt" ? "nuxt.config.ts" : "vite.config.ts",
         framework: key,
       })));
+}
+
+export function demoImports(code: string): { count: number; from: number; to: number } {
+  const lines = code.split("\n");
+  const from = lines.findIndex((line) => line.startsWith("import "));
+  if (from < 0) return { count: 0, from: 0, to: 0 };
+  let to = lines.findLastIndex((line) => /^(?:import |\} from )/.test(line)) + 1;
+  while (lines[to]?.trim() === "") to += 1;
+  return { count: lines.filter((line) => line.startsWith("import ")).length, from, to };
 }
 
 export function demoTabs(spec: DemoSpec): { tabs: DemoTab[]; at: [number, number][] } {
@@ -145,32 +155,4 @@ export function demoItems(spec: DemoSpec, at = demoTabs(spec).at) {
 
 export function demoSurfaceLabel({ title, meta }: Pick<Surface, "title" | "meta">): string {
   return meta ? `${title} · ${meta}` : title;
-}
-
-export type HostStatus = "default" | "needs configuration" | "not supported";
-
-const demoFeatures: Partial<Record<LandingDemoName, FeatureId>> = { agents: "agent", "rate-limit": "rateLimit", "web-push": "webPush" };
-const hostStatus = { native: "default", explicit: "needs configuration", unsupported: "not supported" } as const;
-
-function featureOf(name: LandingDemoName): FeatureId | undefined {
-  return demoFeatures[name] ?? featureIds.find((id) => id === name);
-}
-
-const demoHostIds = ["cloudflare", "vercel", "netlify", "deno", "node"] as const satisfies readonly FeatureHost[];
-
-function featureHostOf(host: string) {
-  const first = host.toLowerCase().split(/,\s*/)[0];
-  return demoHostIds.find((id) => id === first);
-}
-
-export function demoHosts(name: LandingDemoName, spec: DemoSpec): { host: string; provider: string; status?: HostStatus }[] {
-  const feature = featureOf(name);
-  const statusOf = (host: string) => {
-    const target = featureHostOf(host);
-    return feature && target ? hostStatus[featureSupport(feature, target).level] : undefined;
-  };
-  return [
-    ...spec.hosts.map(([host, provider, setup]) => ({ host, provider: provider ?? "", status: setup ?? statusOf(host) })),
-    ...spec.off.map((host) => ({ host, provider: "", status: "not supported" as const })),
-  ];
 }

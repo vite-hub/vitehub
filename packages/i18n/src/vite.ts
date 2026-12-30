@@ -193,9 +193,12 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
   const moduleMessages = new Map<string, Map<string, SourceMessages>>()
   const nitroMessages = new Map<string, SourceMessages>()
   const extractedFiles = new Map<string, { source: string, promise: Promise<SourceMessages> }>()
+  const vueSourceReads = new Map<string, Promise<string | undefined>>()
+  const scriptSourceReads = new Map<string, { code: string, promise: Promise<string | undefined> }>()
   let manifestWrite = Promise.resolve()
   let serverWrite = Promise.resolve()
   let buildRecords: Promise<Record<string, TranslationRecords>> | undefined
+  let buildRecordsFromConfig = false
   const browserEnvironments = new Set<string>()
   const builtClientIds = (): string[] => [...new Set([...browserEnvironments].flatMap(name => Object.keys(manifest.environments[name] ?? {})))].sort()
   const buildInventory = (): VueBuildInventory => ({ clientIds: builtClientIds(), sources: allMessages(manifest) })
@@ -230,11 +233,32 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
     return Object.fromEntries(entries)
   }
 
+  const getBuildRecords = (): Promise<Record<string, TranslationRecords>> => buildRecords ??= readAllRecords()
+
+  const readVueSource = (file: string): Promise<string | undefined> => {
+    if (!isBuild) return readFile(file, "utf8").catch(() => undefined)
+    let pending = vueSourceReads.get(file)
+    if (!pending) {
+      pending = readFile(file, "utf8").catch(() => undefined)
+      vueSourceReads.set(file, pending)
+    }
+    return pending
+  }
+
+  const readScriptSource = (file: string, code: string): Promise<string | undefined> => {
+    if (!isBuild) return readFile(file, "utf8").catch(() => undefined)
+    const cached = scriptSourceReads.get(file)
+    if (cached?.code === code) return cached.promise
+    const promise = readFile(file, "utf8").catch(() => undefined)
+    scriptSourceReads.set(file, { code, promise })
+    return promise
+  }
+
   const writeServerFiles = (): Promise<void> => {
     serverWrite = serverWrite.catch(() => {}).then(async () => {
       if (!projectRoot || !locale || !lingui) return
       const messagesFile = resolve(projectRoot, generatedMessages)
-      const records = await readAllRecords()
+      const records = isBuild ? await getBuildRecords() : await readAllRecords()
       const messages = Object.fromEntries(locale.locales.map(entry => [entry, compileMessages(records[entry] ?? {})]))
       await writeFileIfChanged(messagesFile, [
         `export const config = ${JSON.stringify({ ...locale, catalogs: {} })}`,
@@ -323,6 +347,10 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
       async handler(config, env) {
         const viteHubConfig = config as ViteHubConfig
         isBuild = env?.command === "build"
+        buildRecords = undefined
+        buildRecordsFromConfig = isBuild
+        vueSourceReads.clear()
+        scriptSourceReads.clear()
         setup(viteHubConfig)
         await writeServerFiles()
         const kit = createNitroServerKit(viteHubConfig.nitro)
@@ -349,7 +377,10 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
       return { resolve: { noExternal: mergeNoExternal(config.resolve?.noExternal) } }
     },
     buildStart() {
-      buildRecords = undefined
+      vueSourceReads.clear()
+      scriptSourceReads.clear()
+      if (buildRecordsFromConfig) buildRecordsFromConfig = false
+      else buildRecords = undefined
       if (configured.workspace) assertWorkspaceDefined(configured.workspace, plugins)
     },
     resolveId(id) {
@@ -384,7 +415,11 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
           const transformed = await transformMacros(code, id, lingui, importBase, "all", { macroImportsOnly: true })
           if (isBuild && vueInventoryFile && transformed) {
             const file = id.split("?")[0]!
-            const source = await readFile(file, "utf8").catch(() => code)
+            const source = file.endsWith(".vue")
+              ? (await readVueSource(file)) ?? code
+              : /\.[cm]?tsx?$/.test(file)
+                ? (await readScriptSource(file, code)) ?? code
+                : code
             const messages = await extractCachedMessages(file, source, lingui)
             if (messages && Object.keys(messages).length > 0) nitroMessages.set(id, messages)
             else nitroMessages.delete(id)
@@ -394,9 +429,19 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
         const server = this.environment.config.consumer === "server"
         if (isBuild) {
           const file = id.split("?")[0]!
-          const source = await readFile(file, "utf8").catch(() => undefined)
           if (!server) browserEnvironments.add(this.environment.name)
-          const messages = source ? await extractCachedMessages(file, source, lingui) : undefined
+          let messages: SourceMessages | undefined
+          if (file.endsWith(".vue")) {
+            const source = await readVueSource(file)
+            messages = source ? await extractCachedMessages(file, source, lingui) : undefined
+          }
+          else if (mayContainMessages(file, code, lingui)) {
+            const source = /\.[cm]?tsx?$|\.jsx$/.test(file) ? (await readScriptSource(file, code)) ?? code : code
+            messages = await extractCachedMessages(file, source, lingui)
+          }
+          else {
+            extractedFiles.delete(file)
+          }
           let modules = moduleMessages.get(this.environment.name)
           if (messages && Object.keys(messages).length > 0) {
             if (!modules) moduleMessages.set(this.environment.name, modules = new Map())
@@ -435,7 +480,7 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
       }
       if (!this.environment || !code.includes("__VITEHUB_I18N_CATALOG_")) return
       const sources = manifest.environments[this.environment.name] ?? {}
-      const records = await (buildRecords ??= readAllRecords())
+      const records = await getBuildRecords()
       return replaceChunk(code, catalogMarkerRe, match => JSON.stringify(compileMessages(records[match[1]!] ?? {}, sources)))
     },
     async writeBundle() {

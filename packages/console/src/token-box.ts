@@ -10,8 +10,10 @@ export const consoleSecretVariable = "VITEHUB_CONSOLE_SECRET"
 
 const minimumSecretLength = 32
 const sealedPrefix = "v1."
+const maxBoxKeyCacheEntries = 64
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
+const zeroSalt = new Uint8Array(32)
 
 /** Check the secret of a Console server. Returns the message to show when it cannot be used. */
 export function consoleSecretProblem(secret: string | undefined): string | undefined {
@@ -23,15 +25,43 @@ export function consoleSecretProblem(secret: string | undefined): string | undef
 /** What a sealed value holds. Each purpose derives its own key from the secret, so a value of one purpose never opens as another. */
 export type ConsoleSealPurpose = "project key" | "mcp records"
 
-async function boxKey(secret: string, purpose: ConsoleSealPurpose) {
-  const material = await crypto.subtle.importKey("raw", encoder.encode(secret.trim()), "HKDF", false, ["deriveKey"])
+const purposeInfo: Record<ConsoleSealPurpose, Uint8Array<ArrayBuffer>> = {
+  "mcp records": encoder.encode("vitehub-console mcp records v1"),
+  "project key": encoder.encode("vitehub-console project key v1"),
+}
+
+const boxKeyCache = new Map<string, ReturnType<typeof deriveBoxKey>>()
+
+async function deriveBoxKey(trimmedSecret: string, purpose: ConsoleSealPurpose) {
+  const material = await crypto.subtle.importKey("raw", encoder.encode(trimmedSecret), "HKDF", false, ["deriveKey"])
   return crypto.subtle.deriveKey(
-    { name: "HKDF", hash: "SHA-256", info: encoder.encode(`vitehub-console ${purpose} v1`), salt: new Uint8Array(32) },
+    { name: "HKDF", hash: "SHA-256", info: purposeInfo[purpose], salt: zeroSalt },
     material,
     { name: "AES-GCM", length: 256 },
     false,
     ["encrypt", "decrypt"],
   )
+}
+
+function boxKey(secret: string, purpose: ConsoleSealPurpose) {
+  const trimmed = secret.trim()
+  const cacheKey = `${purpose}\0${trimmed}`
+  const cached = boxKeyCache.get(cacheKey)
+  if (cached) {
+    boxKeyCache.delete(cacheKey)
+    boxKeyCache.set(cacheKey, cached)
+    return cached
+  }
+  const derived = deriveBoxKey(trimmed, purpose)
+  if (boxKeyCache.size >= maxBoxKeyCacheEntries) {
+    const oldest = boxKeyCache.keys().next().value
+    if (oldest !== undefined) boxKeyCache.delete(oldest)
+  }
+  boxKeyCache.set(cacheKey, derived)
+  void derived.catch(() => {
+    if (boxKeyCache.get(cacheKey) === derived) boxKeyCache.delete(cacheKey)
+  })
+  return derived
 }
 
 /**

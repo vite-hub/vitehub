@@ -90,6 +90,7 @@ const consoleConfig = (local: boolean, outDir: string) => defineConfig({
       "@vite-hub/kit/styles/tailwind.css": resolve(import.meta.dirname, "../kit/src/styles/tailwind.css"),
       "@vite-hub/ui/editor": resolve(import.meta.dirname, "../ui/src/editor.ts"),
       "@vite-hub/ui/primitive-rail": resolve(import.meta.dirname, "../ui/src/primitive-rail.ts"),
+      "@vite-hub/ui/motion/core": resolve(import.meta.dirname, "../ui/src/motion-core.ts"),
       "@vite-hub/ui/motion": resolve(import.meta.dirname, "../ui/src/motion.ts"),
       "vite-hub/agent/vue": resolve(import.meta.dirname, "../agent/src/vue.ts"),
       "vite-hub/source/client": resolve(import.meta.dirname, "../source/src/client.ts"),

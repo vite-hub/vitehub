@@ -1,4 +1,6 @@
 /** Delivery state shared by the outbox, thread overlays and recovery views. */
+import { replyKey } from "./reply-id.ts"
+
 import type { CommentsOutboxEntry, CommentsOutboxOptions } from "./client-outbox.ts"
 import type { CommentDelivery, CommentDeliveryError } from "./client-types.ts"
 
@@ -67,4 +69,31 @@ export function indexCommentDeliveries(
   }
   const unlisted = entries.filter(entry => !listed.has(entry.requestId) && commentNeedsAttention(entry, clock))
   return { reasonByThread, unlisted, count: listed.size + unlisted.length }
+}
+
+/** Index one account's pending threads and replies, including replies to a draft the server already knows. */
+export function indexCommentsOutbox(entries: readonly CommentsOutboxEntry[], options: {
+  accepted: (entry: CommentsOutboxEntry) => string | undefined
+  resolve?: (threadId: string) => string
+  replyIds?: ReadonlyMap<string, string>
+}) {
+  const creates: Array<CommentsOutboxEntry & { kind: "create" }> = []
+  const parents = new Map<string, string>()
+  const replies = new Map<string, Array<{ entry: CommentsOutboxEntry & { kind: "reply" }, messageId?: string }>>()
+  for (const entry of entries) {
+    if (entry.kind !== "create") continue
+    const thread = options.accepted(entry)
+    if (thread) parents.set(entry.id, thread)
+    else creates.push(entry)
+  }
+  for (const entry of entries) {
+    if (entry.kind !== "reply" || options.accepted(entry)) continue
+    const id = options.resolve?.(entry.input.threadId) ?? entry.input.threadId
+    const thread = parents.get(id) ?? id
+    const messageId = options.replyIds?.get(replyKey(thread, entry.requestId))
+    const waiting = replies.get(thread) ?? []
+    waiting.push({ entry, messageId })
+    replies.set(thread, waiting)
+  }
+  return { creates, replies }
 }

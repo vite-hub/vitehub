@@ -280,7 +280,7 @@ async function publish(): Promise<void> {
  */
 .vitehub-review__added,
 .vitehub-review__removed {
-  border-radius: 0.1875rem;
+  border-radius: 0.25rem;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }

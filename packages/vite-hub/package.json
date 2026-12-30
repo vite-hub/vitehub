@@ -1,6 +1,6 @@
 {
   "name": "vite-hub",
-  "version": "0.17.1",
+  "version": "0.19.0",
   "description": "The cohesive ViteHub framework distribution for Vite applications and agents.",
   "keywords": [
     "agent",
@@ -77,6 +77,11 @@
       "types": "./dist/agent/cloudflare.d.ts",
       "import": "./dist/agent/cloudflare.js",
       "default": "./dist/agent/cloudflare.js"
+    },
+    "./agent/cloudflare/tracing": {
+      "types": "./dist/agent/cloudflare/tracing.d.ts",
+      "import": "./dist/agent/cloudflare/tracing.js",
+      "default": "./dist/agent/cloudflare/tracing.js"
     },
     "./agent/eval": {
       "types": "./dist/agent/eval.d.ts",
@@ -457,6 +462,16 @@
       "import": "./dist/connections.js",
       "default": "./dist/connections.js"
     },
+    "./connections/aws": {
+      "types": "./dist/connections/aws.d.ts",
+      "import": "./dist/connections/aws.js",
+      "default": "./dist/connections/aws.js"
+    },
+    "./connections/azure": {
+      "types": "./dist/connections/azure.d.ts",
+      "import": "./dist/connections/azure.js",
+      "default": "./dist/connections/azure.js"
+    },
     "./connections/bluesky": {
       "types": "./dist/connections/bluesky.d.ts",
       "import": "./dist/connections/bluesky.js",
@@ -471,6 +486,11 @@
       "types": "./dist/connections/google.d.ts",
       "import": "./dist/connections/google.js",
       "default": "./dist/connections/google.js"
+    },
+    "./connections/google-cloud": {
+      "types": "./dist/connections/google-cloud.d.ts",
+      "import": "./dist/connections/google-cloud.js",
+      "default": "./dist/connections/google-cloud.js"
     },
     "./connections/operations": {
       "types": "./dist/connections/operations.d.ts",
@@ -832,6 +852,26 @@
       "import": "./dist/observability.js",
       "default": "./dist/observability.js"
     },
+    "./payments": {
+      "types": "./dist/payments.d.ts",
+      "import": "./dist/payments.js",
+      "default": "./dist/payments.js"
+    },
+    "./payments/database": {
+      "types": "./dist/payments/database.d.ts",
+      "import": "./dist/payments/database.js",
+      "default": "./dist/payments/database.js"
+    },
+    "./payments/operations": {
+      "types": "./dist/payments/operations.d.ts",
+      "import": "./dist/payments/operations.js",
+      "default": "./dist/payments/operations.js"
+    },
+    "./payments/runtime": {
+      "types": "./dist/payments/runtime.d.ts",
+      "import": "./dist/payments/runtime.js",
+      "default": "./dist/payments/runtime.js"
+    },
     "./web-push": {
       "types": "./dist/web-push.d.ts",
       "import": "./dist/web-push.js",
@@ -871,6 +911,26 @@
       "types": "./dist/queue/vercel.d.ts",
       "import": "./dist/queue/vercel.js",
       "default": "./dist/queue/vercel.js"
+    },
+    "./quotas": {
+      "types": "./dist/quotas.d.ts",
+      "import": "./dist/quotas.js",
+      "default": "./dist/quotas.js"
+    },
+    "./quotas/database": {
+      "types": "./dist/quotas/database.d.ts",
+      "import": "./dist/quotas/database.js",
+      "default": "./dist/quotas/database.js"
+    },
+    "./quotas/operations": {
+      "types": "./dist/quotas/operations.d.ts",
+      "import": "./dist/quotas/operations.js",
+      "default": "./dist/quotas/operations.js"
+    },
+    "./quotas/runtime": {
+      "types": "./dist/quotas/runtime.d.ts",
+      "import": "./dist/quotas/runtime.js",
+      "default": "./dist/quotas/runtime.js"
     },
     "./rate-limit": {
       "types": "./dist/rate-limit.d.ts",
@@ -971,6 +1031,21 @@
       "types": "./dist/schedule/os.d.ts",
       "import": "./dist/schedule/os.js",
       "default": "./dist/schedule/os.js"
+    },
+    "./search": {
+      "types": "./dist/search.d.ts",
+      "import": "./dist/search.js",
+      "default": "./dist/search.js"
+    },
+    "./search/operations": {
+      "types": "./dist/search/operations.d.ts",
+      "import": "./dist/search/operations.js",
+      "default": "./dist/search/operations.js"
+    },
+    "./search/runtime": {
+      "types": "./dist/search/runtime.d.ts",
+      "import": "./dist/search/runtime.js",
+      "default": "./dist/search/runtime.js"
     },
     "./shell": {
       "types": "./dist/shell.d.ts",
@@ -1404,13 +1479,16 @@
     "@vite-hub/kv": "workspace:*",
     "@vite-hub/markdown-template": "workspace:*",
     "@vite-hub/mcp": "workspace:*",
+    "@vite-hub/payments": "workspace:*",
     "@vite-hub/presets": "workspace:*",
     "@vite-hub/web-push": "workspace:*",
     "@vite-hub/queue": "workspace:*",
+    "@vite-hub/quotas": "workspace:*",
     "@vite-hub/rate-limit": "workspace:*",
     "@vite-hub/realtime": "workspace:*",
     "@vite-hub/sandbox": "workspace:*",
     "@vite-hub/schedule": "workspace:*",
+    "@vite-hub/search": "workspace:*",
     "@vite-hub/shell": "workspace:*",
     "@vite-hub/sync": "workspace:*",
     "@vite-hub/ui": "workspace:*",
@@ -1497,13 +1575,16 @@
     "@vite-hub/kv": "workspace:*",
     "@vite-hub/markdown-template": "workspace:*",
     "@vite-hub/mcp": "workspace:*",
+    "@vite-hub/payments": "workspace:*",
     "@vite-hub/presets": "workspace:*",
     "@vite-hub/web-push": "workspace:*",
     "@vite-hub/queue": "workspace:*",
+    "@vite-hub/quotas": "workspace:*",
     "@vite-hub/rate-limit": "workspace:*",
     "@vite-hub/realtime": "workspace:*",
     "@vite-hub/sandbox": "workspace:*",
     "@vite-hub/schedule": "workspace:*",
+    "@vite-hub/search": "workspace:*",
     "@vite-hub/shell": "workspace:*",
     "@vite-hub/sync": "workspace:*",
     "@vite-hub/ui": "workspace:*",
@@ -1659,6 +1740,9 @@
     "@vite-hub/mcp": {
       "optional": true
     },
+    "@vite-hub/payments": {
+      "optional": true
+    },
     "@vite-hub/presets": {
       "optional": true
     },
@@ -1666,6 +1750,9 @@
       "optional": true
     },
     "@vite-hub/queue": {
+      "optional": true
+    },
+    "@vite-hub/quotas": {
       "optional": true
     },
     "@vite-hub/rate-limit": {
@@ -1678,6 +1765,9 @@
       "optional": true
     },
     "@vite-hub/schedule": {
+      "optional": true
+    },
+    "@vite-hub/search": {
       "optional": true
     },
     "@vite-hub/shell": {

@@ -21,6 +21,7 @@ export interface PluginDirectories {
 
 /** Replace each `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` once. Other placeholder-like text and the replacements stay literal. */
 export function expandPluginPlaceholders(text: string, directories: PluginDirectories): string {
+  if (!text.includes("${PLUGIN_")) return text
   return text.replace(/\$\{PLUGIN_(ROOT|DATA)\}/g, (_match, name: string) => name === "ROOT" ? directories.root : directories.data)
 }
 
@@ -57,6 +58,7 @@ export type PluginRealpath = (path: string) => string | Promise<string>
  * resolved base directory. `realpath` rejects for a path that does not exist, and so does this function.
  */
 export async function resolveContainedPath(contained: ContainedPath, realpath: PluginRealpath): Promise<string | undefined> {
+  if (contained.base === contained.path) return await realpath(contained.base)
   const [base, path] = await Promise.all([realpath(contained.base), realpath(contained.path)])
   return isPathInside(base, path) ? path : undefined
 }
@@ -72,5 +74,6 @@ export function expandStdioServer(server: { args?: string[], env?: Record<string
 
 /** The `args` of a stdio server or a hook handler with placeholders expanded. */
 export function expandPluginArgs(args: readonly string[] | undefined, directories: PluginDirectories): string[] {
-  return (args ?? []).map(argument => expandPluginPlaceholders(argument, directories))
+  if (!args?.length) return []
+  return args.map(argument => expandPluginPlaceholders(argument, directories))
 }

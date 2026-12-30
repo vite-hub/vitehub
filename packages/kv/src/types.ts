@@ -188,6 +188,8 @@ export interface KVPageOptions {
   cursor?: string
   limit: number
   prefix?: string
+  /** Include the raw serialized value of each listed key when the driver can read it in the same query. */
+  values?: boolean
 }
 
 export interface KVClearOptions {
@@ -325,6 +327,7 @@ export interface KVDriverPage {
   keys: string[]
   cursor?: string
   details?: Map<string, KVItemDetails>
+  values?: Map<string, string>
 }
 
 /** The expiry of one key: `null` when the key does not expire. */

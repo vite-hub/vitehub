@@ -43,6 +43,7 @@ Start with [Installation](/docs/getting-started/installation) and [your first Se
 | Provider accounts the app owns, with OAuth refresh, access rules, and call activity | [Connections](/docs/connections) |
 | GitHub App tokens and GitHub, GitLab, or Forgejo access from one set of env names | [Forge](/docs/forge) |
 | Request budgets spent before expensive server work starts | [Rate Limit](/docs/rate-limit) |
+| Plan limits for each user, such as runs a day or bytes stored, counted in the app database | [Quotas](/docs/quotas) |
 
 ### Send messages and collaborate
 

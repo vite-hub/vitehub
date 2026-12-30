@@ -227,7 +227,7 @@ A Babysitter Sandbox uses the host-prepared pull request checkout as its `cwd`. 
 
 To add capacity beyond one host, set `options.placement`:
 
-- `place({ repository, number })` runs before the host install and returns `{ sandbox?, release }`.
+- `place({ repository, number, warm })` runs before the host install and returns `{ sandbox?, release }`. `warm` is `true` when [`warmWorkspaces`](#warm-workspaces) kept a workspace for the current head, so a pass on this host skips the clone and the cold install.
 - A pass with a `sandbox` runs there and skips the host install, for example on a custom SSH runtime with `network: "direct"`. The Sandbox installs dependencies through its session's `refreshDependencies`. It also skips this host's worker queue, so a host whose memory admits no pass still starts it.
 - A pass without a `sandbox` runs on this host.
 - `release()` runs once when the pass ends.
@@ -341,7 +341,7 @@ SIGTERM, such as `systemctl restart`, does not wait for running passes. It stops
 
 ## How it works
 
-1. Signed webhooks update a durable pull request inbox in Agent State. GitHub does not retry a delivery that failed or took more than 10 seconds, so every 5 minutes the host asks GitHub to send each failed App delivery again, at most 3 times per event. Results (`*.completed` and `status`) go first, then pull request and push events. It skips progress events, such as `check_run.created`, that a later event of the same run replaces. A one-minute GraphQL listing per repository also finds changes without a webhook. The host reads PRs whose checks stopped running or that closed first, up to 10 per pass, then 3 PRs whose checks still run. With more than 40 repositories, the listing runs every 1.5 seconds per repository instead, to stay within the GraphQL rate limit.
+1. Signed webhooks update a durable pull request inbox in Agent State. GitHub does not retry a delivery that failed or took more than 10 seconds, so every 5 minutes the host asks GitHub to send each failed App delivery again, at most 3 times per event. Results (`*.completed` and `status`) go first, then pull request and push events. It skips progress events, such as `check_run.created`, that a later event of the same run replaces. A one-minute GraphQL listing, with up to 10 repositories of one owner in each request, also finds changes without a webhook. The host reads PRs whose checks stopped running or that closed first, up to 10 per pass, then 3 PRs whose checks still run. With more than 40 repositories, the listing runs every 1.5 seconds per repository instead, to stay within the GraphQL rate limit.
 2. When a pull request needs work, the host clones its head and starts one repair pass.
 3. After a repair push, the pass ends within 3 minutes and the pull request waits on the pushed head.
 4. Known check results, pending checks, and its own push events keep it waiting. New feedback, a new failing check, a conflict, or an unresolved review thread wake it.
@@ -465,6 +465,8 @@ Set `codeReview.repositories` to an array of owner/repo names to limit review to
 A native subagent can inherit the worker's write access. For separate permissions, set `codeReview.review` to an async function. The worker calls `reviewCommit` without arguments. The host calls your function with `{ cwd, base, head, instructions, signal }` for the current commit. Run the reviewer with read-only access, stop on abort and return its JSON verdict as a string. The host enforces `maxRounds` for this tool. Each call reviews the full range.
 
 The review never reaches GitHub. The pass reports it in its result as `codeReview: { head, rounds, verdict, findings }`, the host logs `babysitter.code_review.reported`, and a later pass on the same head is told the head already had its review. The reviewer follows `codeReviewInstructions`, exported from `@vite-hub/presets/babysitter` and adapted from Pullfrog's review mode; `instructions` replaces it. A review bot in `reviewChecks` keeps gating merges until you remove it.
+
+With `merge: 'direct'`, a PR in a selected repository merges only after a pass reviewed its current change and left no P0 or P1 finding open. A PR that is ready to merge without such a review gets a pass first. A new head with the same change, such as one that only merged the base branch, keeps the earlier review. A PR that moves to another base branch gets a new one.
 
 ### Limit passes per pull request
 

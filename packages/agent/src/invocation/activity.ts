@@ -4,6 +4,7 @@
  * An Invocation without a Channel Activity gets no Activity.
  * This module does not decide when an Invocation starts or finishes.
  */
+import { createBoundedTextAccumulator } from "../internal/bounded-text.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { agentErrorMessage } from "../agent-error.ts"
 import type { StreamEvent } from "../messages.ts"
@@ -47,27 +48,29 @@ export function createActiveAgentActivity<TRuntimeConfig extends AgentRuntimeCon
     runId: string
     status: AgentActivityStatus
     startedAt?: string
-    summary: string
     tasks: AgentActivityTask[]
   } = {
     agentName: definition?.name || context.agentIdentity?.name,
     links: [...run.activity.links || []],
     runId: run.activity.runId || run.runId,
     status: initialStatus,
-    summary: "",
     tasks: initialTasks,
   }
+  let summaryText = createBoundedTextAccumulator(12_000)
   let delivery = Promise.resolve()
   let lastSnapshot: string | undefined
   const pendingInputRequests = new Set<string>()
   const publish = async (status: AgentActivityStatus, error?: unknown, summary?: string) => {
-    if (summary) state.summary = summary.slice(-12_000)
+    if (summary) {
+      summaryText = createBoundedTextAccumulator(12_000)
+      summaryText.append(summary)
+    }
     if (status === "running" && !state.startedAt) state.startedAt = new Date().toISOString()
     state = { ...state, status }
     const snapshot = {
       ...state,
       ...(error === undefined ? {} : { error: agentErrorMessage(error) }),
-      ...(state.summary ? { summary: state.summary } : {}),
+      summary: summaryText.value(),
       tasks: [...state.tasks],
     }
     const fingerprint = JSON.stringify(snapshot)
@@ -97,7 +100,7 @@ export function createActiveAgentActivity<TRuntimeConfig extends AgentRuntimeCon
   return {
     async event(event) {
       if (event.type === "text-delta" && event.phase !== "commentary" && event.role !== "user") {
-        state.summary = `${state.summary}${event.text}`.slice(-12_000)
+        summaryText.append(event.text)
         return
       }
       if (event.type === "data-agent-plan") {

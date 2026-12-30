@@ -1,4 +1,4 @@
-import { intervalMs, sessionGap, weekOffset } from "../aggregate.ts"
+import { intervalMs, orderGroupedRows, sessionGap, weekOffset } from "../aggregate.ts"
 import { analyticsErrors } from "../errors.ts"
 import { optionalEnv, postJson, requiredEnv, rowsOf } from "./http.ts"
 
@@ -149,7 +149,7 @@ export function createPostHogAnalyticsDriver(options: PostHogAnalyticsOptions): 
       const names = (await read({ ...query, every: undefined })).filter(row => row.value > 0).map(row => row.group ?? null)
       if (!names.length) return []
       const rows = await read(query, names)
-      return names.flatMap(name => rows.filter(row => row.group === name))
+      return orderGroupedRows(names, rows, row => row.group)
     },
     async funnel(query) {
       let from = ""

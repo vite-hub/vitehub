@@ -541,6 +541,105 @@ describe("runMcpEval", () => {
     expect(report.cases[0]?.status).toBe("incomplete")
     expect(report.exitCode).toBe(1)
   })
+
+  it("runs cases concurrently with --concurrency while serializing results.jsonl and resultsHash deterministically", async () => {
+    const manyCases: McpEvalCase[] = Array.from({ length: 6 }, (_, index) => ({
+      id: `case-${index}`,
+      kind: "control",
+      origin: { type: "synthetic" },
+      prompt: `Prompt ${index}`,
+      expect: { maxCalls: 0 },
+    }))
+    let inFlight = 0
+    let maxInFlight = 0
+    const slowModel = () => new MockLanguageModelV4({
+      doGenerate: async ({ prompt }) => {
+        const text = JSON.stringify(prompt)
+        const match = /Prompt (\d+)/.exec(text)
+        const index = Number(match?.[1] ?? 0)
+        inFlight += 1
+        maxInFlight = Math.max(maxInFlight, inFlight)
+        await new Promise(resolve => setTimeout(resolve, (6 - index) * 10))
+        inFlight -= 1
+        return { content: [{ type: "text", text: `Done ${index}` }], finishReason: { unified: "stop", raw: "stop" }, usage, warnings: [] }
+      },
+    })
+
+    const sequentialOut = join(out, "seq")
+    const parallelOut = join(out, "par")
+    const seqReport = await runMcpEval({
+      server: { url: "https://docs.example.com/mcp" },
+      cases: manyCases,
+      models: { mock: slowModel() },
+      argv: ["--out", sequentialOut, "--samples", "1", "--concurrency", "1", "--quiet"],
+    })
+    maxInFlight = 0
+    const parReport = await runMcpEval({
+      server: { url: "https://docs.example.com/mcp" },
+      cases: manyCases,
+      models: { mock: slowModel() },
+      argv: ["--out", parallelOut, "--samples", "1", "--concurrency", "4", "--quiet"],
+    })
+
+    expect(seqReport.exitCode).toBe(0)
+    expect(parReport.exitCode).toBe(0)
+    expect(maxInFlight).toBeGreaterThan(1)
+    expect(maxInFlight).toBeLessThanOrEqual(4)
+    expect(parReport.cases.map(entry => entry.id)).toEqual(manyCases.map(entry => entry.id))
+
+    const parText = await readFile(join(parallelOut, "results.jsonl"), "utf8")
+    const parRows = parText.trim().split("\n").map(line => JSON.parse(line) as { id: string, finalText: string })
+    expect(parRows.map(row => [row.id, row.finalText])).toEqual(manyCases.map((entry, index) => [entry.id, `Done ${index}`]))
+
+    const { createHash } = await import("node:crypto")
+    expect(parReport.run?.resultsHash).toBe(createHash("sha256").update(parText).digest("hex"))
+  })
+
+  it("charges completed steps across active samples before launching follow-ups", async () => {
+    const model = docsModel()
+    const report = await runMcpEval({
+      server: { url: "https://docs.example.com/mcp" },
+      cases: [cases[0]!, { ...cases[0]!, id: "another" }],
+      models: { mock: model },
+      argv: ["--out", out, "--samples", "1", "--concurrency", "2", "--max-tokens", "150", "--quiet"],
+    })
+    expect(model.doGenerateCalls.length).toBeLessThanOrEqual(3)
+    expect(report.exitCode).toBe(1)
+  })
+
+  it("enforces --max-tokens launch gating under --concurrency and rejects invalid --concurrency", async () => {
+    const manyCases: McpEvalCase[] = Array.from({ length: 6 }, (_, index) => ({
+      id: `budget-${index}`,
+      kind: "control",
+      origin: { type: "synthetic" },
+      prompt: `Budget ${index}`,
+      expect: { maxCalls: 0 },
+    }))
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        await new Promise(resolve => setTimeout(resolve, 10))
+        return { content: [{ type: "text", text: "Ok" }], finishReason: { unified: "stop", raw: "stop" }, usage, warnings: [] }
+      },
+    })
+    const capped = await runMcpEval({
+      server: { url: "https://docs.example.com/mcp" },
+      cases: manyCases,
+      models: { mock: model },
+      argv: ["--out", join(out, "capped"), "--samples", "1", "--concurrency", "2", "--max-tokens", "150", "--quiet"],
+    })
+    expect(capped.exitCode).toBe(1)
+    expect(model.doGenerateCalls.length).toBeLessThan(6)
+    expect(capped.cases.length).toBeLessThan(6)
+
+    const badFlag = await runMcpEval({
+      server: { url: "https://docs.example.com/mcp" },
+      cases,
+      models: { mock: model },
+      argv: ["--dry-run", "--concurrency", "0"],
+    })
+    expect(badFlag.exitCode).toBe(1)
+    expect(badFlag.problems).toContain("--concurrency must be a positive integer.")
+  })
 })
 
 function stderr(): string {

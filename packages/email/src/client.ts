@@ -78,6 +78,11 @@ export function sendError(error: unknown, driver: string): EmailError {
 }
 
 const storedTtl = "1d"
+const defaultSingleBatchConcurrency = 8
+const driverSingleBatchConcurrency = new Map<string, number>([
+  ["resend", 5],
+  ["smtp", 5],
+])
 
 /** The template that `email.send({ template })` rendered a message from. The driver gets it as `context.meta.template`. */
 export const messageTemplates: WeakMap<EmailMessage, string> = new WeakMap()
@@ -243,16 +248,42 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
               }
             }
           }
-          for (const index of single) {
-            checkDeadline()
-            delivering = true
-            try {
-              outcomes[index] = toOutcome(driver.name, await deliver(driver, native, messages[index]!, signal))
+          if (single.length > 0) {
+            const limit = driverSingleBatchConcurrency.get(driver.name) ?? defaultSingleBatchConcurrency
+            const groups: number[][] = []
+            const keyed = new Map<string, number[]>()
+            for (const index of single) {
+              const key = messages[index]!.idempotencyKey
+              const group = key === undefined ? undefined : keyed.get(key)
+              if (group) group.push(index)
+              else {
+                const indices = [index]
+                groups.push(indices)
+                if (key !== undefined) keyed.set(key, indices)
+              }
             }
-            catch (error) {
-              if (signal?.aborted) throw error
-              outcomes[index] = [sendError(error, driver.name), undefined]
+            let next = 0
+            let abortedError: unknown
+            const worker = async () => {
+              while (!abortedError && next < groups.length) {
+                for (const index of groups[next++]!) {
+                  try {
+                    checkDeadline()
+                    delivering = true
+                    outcomes[index] = toOutcome(driver.name, await deliver(driver, native, messages[index]!, signal))
+                  }
+                  catch (error) {
+                    if (signal?.aborted) {
+                      abortedError ??= error
+                      return
+                    }
+                    outcomes[index] = [sendError(error, driver.name), undefined]
+                  }
+                }
+              }
             }
+            await Promise.all(Array.from({ length: Math.min(limit, groups.length) }, worker))
+            if (abortedError) throw abortedError
           }
         })
       }

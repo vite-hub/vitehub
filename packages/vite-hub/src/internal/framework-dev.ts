@@ -22,9 +22,9 @@
  *   plugins hide each build input from Nitro's `configEnvironment` hook and put it back after it.
  * - Nitro's dev worker and a plugin of the framework can both define `__VITE_ENVIRONMENT_RUNNER_IMPORT__`. The plugin
  *   makes it an accessor: Nitro's environments import through their runner, the rest through the function set last.
- * - `service: true` is for a framework whose `ssr` environment has a fetch entry that Nitro serves in dev, as Astro's
- *   has. The continuation then answers only GET and HEAD requests that the framework's dev middleware knows, such as
- *   prerendered pages. The service answers the rest, with a request body unread.
+ * - `service: true` is for a framework whose `ssr` environment has a fetch entry that Nitro serves, as Astro's has. The
+ *   continuation then answers only GET and HEAD requests that the framework's dev middleware knows, such as prerendered
+ *   pages, with the URL as it came in, as Astro's middleware takes the base off. The service answers the rest, body unread.
  * The module relies on undocumented behaviour of Nitro, h3 and srvx. `test/framework-dev.test.ts` names each one and
  * fails when an upgrade changes it. The module has no framework name and no build part.
  */
@@ -136,18 +136,19 @@ export function frameworkDevPlugin({ base, service = false }: { base?: Framework
       root = server.config.root
       mine = server.environments.nitro
       nitroOfRoot.set(root, mine)
-      const answer = (request: Request) => {
+      const answer = (request: Request, original: string | undefined) => {
         const { url, method, headers, body, signal } = request
         const ip: unknown = Reflect.get(request, "ip")
         const rest = (req: IncomingMessage, res: ServerResponse) => {
           Reflect.set(req, "_nitroHandled", true)
+          if (service && original) req.url = original
           if (typeof ip === "string") Reflect.set(req.socket, "remoteAddress", ip)
           server.middlewares(req, res)
         }
         return fetchNodeHandler(rest, new Request(url, { method, headers, body, signal, duplex: "half" }))
       }
       server.middlewares.use((req, _res, next) => {
-        Reflect.set(req, Symbol.for(continuationKey), answer)
+        Reflect.set(req, Symbol.for(continuationKey), (request: Request) => answer(request, req.originalUrl))
         next()
       })
       return () => server.middlewares.use((req, res, next) => {

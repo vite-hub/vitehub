@@ -6,6 +6,7 @@
 import { mergeConfig } from "vite"
 
 import { withPrintedDiagnostics } from "./hook-errors.ts"
+import { isolatePluginConfig } from "./internal/cms-store-features.ts"
 import { guardFrameworkPlugins } from "./internal/framework-entry.ts"
 import { hasCliHost, hasNitroConfigFile, nitroConfigRoot, withNitroConfigHost } from "./nitro-config-host.ts"
 import { isNitroOrderPlugin, nitroOrderPlugins } from "./nitro-order.ts"
@@ -132,5 +133,5 @@ export function withNitroHostPlugins(options: ViteHubOptions): PluginOption[] {
     }
     return withPrintedDiagnostics(bridge)
   })
-  return [...bridges, ...guarded(fallback, select)]
+  return [isolatePluginConfig(name, select), ...bridges, ...guarded(fallback, select)]
 }

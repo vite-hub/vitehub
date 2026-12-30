@@ -19,6 +19,7 @@ import { createAgentDatabase } from "../src/runtime/agent.ts"
 import { createPostgresDatabase } from "../src/runtime/postgres.ts"
 import { postgresConnectionUrl, readPostgresConnectionUrl } from "../src/runtime/postgres-connection.ts"
 import { tempDir, vitestTmpDir, writeProjectFile } from "./support/temp.ts"
+import { stubWorkerRuntime } from "./support/worker.ts"
 
 const driver = vi.hoisted(() => ({
   clients: [] as Array<{ args: unknown[], end: ReturnType<typeof vi.fn>, options: Record<string, unknown>, url: string | undefined }>,
@@ -34,12 +35,15 @@ vi.mock("postgres", () => ({
   },
 }))
 
+const drizzleProto = {
+  select(this: { $client: unknown }) {
+    return this.$client
+  },
+}
+
 vi.mock("drizzle-orm/postgres-js", () => ({
-  drizzle: (config: { client: unknown }) => ({
+  drizzle: (config: { client: unknown }) => Object.assign(Object.create(drizzleProto), {
     $client: config.client,
-    select() {
-      return this.$client
-    },
   }),
 }))
 
@@ -92,6 +96,7 @@ beforeEach(() => {
 afterEach(() => {
   clearActiveCloudflareEnv()
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -473,6 +478,7 @@ describe("Postgres runtime", () => {
   })
 
   it("creates one client per Cloudflare request from the Hyperdrive binding", async () => {
+    stubWorkerRuntime()
     const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE", url: "postgres://fallback/app" })
     const env = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }
 
@@ -489,6 +495,31 @@ describe("Postgres runtime", () => {
     expect(driver.clients[0]).toMatchObject({ options: { max: 5 }, url: "postgres://hyperdrive/app" })
     expect(driver.clients[0]!.options).not.toHaveProperty("fetch_types")
     expect(driver.clients[0]!.end).not.toHaveBeenCalled()
+  })
+
+  it("reuses one Cloudflare client across nested runWithActiveCloudflareEnv middlewares with the same env", () => {
+    stubWorkerRuntime()
+    const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
+    const env = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }
+
+    const clients = runWithActiveCloudflareEnv(env, () => {
+      const databaseClient = clientOf(db)
+      return runWithActiveCloudflareEnv(env, () => {
+        const queueClient = clientOf(db)
+        setActiveCloudflareEnv(env)
+        return runWithActiveCloudflareEnv(env, () => {
+          const blobClient = clientOf(db)
+          return runWithActiveCloudflareEnv(env, () => [databaseClient, queueClient, blobClient, clientOf(db)])
+        })
+      })
+    })
+
+    expect(new Set(clients).size).toBe(1)
+    expect(driver.clients).toHaveLength(1)
+
+    const nextRequestClient = runWithActiveCloudflareEnv(env, () => clientOf(db))
+    expect(nextRequestClient).not.toBe(clients[0])
+    expect(driver.clients).toHaveLength(2)
   })
 
   it("drops server notices and keeps warnings, on every client", async () => {
@@ -509,6 +540,7 @@ describe("Postgres runtime", () => {
   })
 
   it("keys requests by the installed env when the host cannot wrap the request", () => {
+    vi.stubGlobal("WebSocketPair", class {})
     const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
     const binding = { connectionString: "postgres://hyperdrive/app" }
 
@@ -584,6 +616,7 @@ describe("Postgres runtime", () => {
     })
 
     it("passes `connection.max` to the primary and to each replica client, and keeps five per Cloudflare request", () => {
+      stubWorkerRuntime()
       const db = createPostgresDatabase({ ...definition, connection: { max: 3, replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
 
       clientOf(db)
@@ -597,6 +630,7 @@ describe("Postgres runtime", () => {
     })
 
     it("opens replica clients per Cloudflare request without Hyperdrive", () => {
+      stubWorkerRuntime()
       const db = createPostgresDatabase({ ...definition, connection: { replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
 
       runWithActiveCloudflareEnv({}, () => {
@@ -606,6 +640,7 @@ describe("Postgres runtime", () => {
     })
 
     it("skips the replicas under Hyperdrive, warns once, and `db.$replica` is the database", () => {
+      stubWorkerRuntime()
       const db = createPostgresDatabase({ ...definition, connection: { replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
       const env = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }
@@ -692,7 +727,17 @@ describe("Postgres runtime", () => {
       expect(driver.clients).toEqual([])
     })
 
-    it("ignores PG* environment variables inside a Cloudflare request", () => {
+    it("shares the PGHOST pool across Node requests with Cloudflare bindings", () => {
+      vi.stubEnv("PGHOST", "db.internal")
+      const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
+      const request = () => runWithActiveCloudflareEnv({}, () => clientOf(db))
+
+      expect(request()).toBe(request())
+      expect(driver.clients.map(client => client.args)).toEqual([[{ onnotice: expect.any(Function) }]])
+    })
+
+    it("ignores PG* environment variables inside a Worker request", () => {
+      stubWorkerRuntime()
       vi.stubEnv("PGHOST", "db.internal")
       const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
 
@@ -716,5 +761,29 @@ describe("Postgres runtime", () => {
 
     expect(execute).toHaveBeenCalledTimes(3)
     expect(JSON.stringify(execute.mock.calls[2])).toContain("information_schema.columns")
+  })
+
+  it("caches bound prototype methods per Postgres instance and rebinds on reconnect", () => {
+    vi.stubEnv("VITEHUB_TEST_CACHE_URL", "postgres://primary-1/app")
+    const db = createPostgresDatabase(
+      defineDatabase({
+        dialect: "postgresql",
+        schema: { notes },
+      }),
+      {
+        binding: "HYPERDRIVE",
+        url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_CACHE_URL" } },
+      },
+    )
+
+    const firstSelect = db.select
+    expect(db.select).toBe(firstSelect)
+    expect(firstSelect()).toBe(driver.clients[0])
+
+    vi.stubEnv("VITEHUB_TEST_CACHE_URL", "postgres://primary-2/app")
+    const secondSelect = db.select
+    expect(secondSelect).not.toBe(firstSelect)
+    expect(db.select).toBe(secondSelect)
+    expect(secondSelect()).toBe(driver.clients[1])
   })
 })

@@ -1,3 +1,4 @@
+import type { InArgs, InStatement } from "@libsql/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { consoleOrigin, consoleTestSecret, openConsoleDatabase } from "./support/database.ts"
@@ -14,7 +15,7 @@ vi.mock("vite-hub/auth/server", () => ({
 
 const { createConsoleApiKey } = await import("../src/api-keys.ts")
 const { createConsoleProjectStore } = await import("../src/projects.ts")
-const { parseEnvKey, readConsoleEnvConfig } = await import("../src/env-values.ts")
+const { consoleEnvValues, parseEnvKey, readConsoleEnvConfig, rotateConsoleEnvValues } = await import("../src/env-values.ts")
 const { default: envIndex } = await import("../server/api/projects/[id]/env/index.get.ts")
 const { default: envRoute } = await import("../server/api/projects/[id]/env/[...path].ts")
 
@@ -252,5 +253,131 @@ describe("Console env values", () => {
     expect((await env(owner, "GET", "/..%2Fsecrets")).status).toBe(400)
     expect((await env(owner, "PUT", "/production/1BAD", { value: "x" })).status).toBe(400)
     expect((await env(owner, "PUT", "/production/OK", { value: 1 })).status).toBe(400)
+  })
+
+  it.each(["audit", "payload"])("preserves reveal audit ordering on %s failure", async (failure) => {
+    const { client, db, rows } = await openConsoleDatabase({
+      seed: {
+        users: [["u-ada", "Ada"]],
+        teams: [["t-ada", "Ada's team", "t-ada"]],
+        members: [["m1", "t-ada", "u-ada", "owner"]],
+      },
+    })
+    state.db = db
+    const projects = createConsoleProjectStore(db, consoleTestSecret, "t-ada")
+    const app = (await projects.create({ url: "https://audit.example.com", createdBy: "u-ada" }))!
+    const owner = (await createConsoleApiKey(db, { name: "CLI", teamId: "t-ada", userId: "u-ada" }))!.key
+    expect((await call(owner, "PUT", `/api/projects/${app.id}/env/production/SECRET_A`, { value: canary })).status).toBe(201)
+
+    let sawSecretPayloadSelect = false
+    const origExecute = client.execute.bind(client)
+    const origBatch = client.batch.bind(client)
+    const sqlOf = (stmt: unknown) => typeof stmt === "string" ? stmt : Array.isArray(stmt) ? String(stmt[0] ?? "") : stmt instanceof Object && "sql" in stmt ? String(Reflect.get(stmt, "sql")) : ""
+    const isActivityInsert = (sql: string) => /INSERT INTO vitehub_env_activity/i.test(sql)
+    const isSecretPayloadSelect = (sql: string) => /SELECT\s+key,\s*payload,\s*revision\s+FROM\s+vitehub_env_secrets/i.test(sql)
+    function inspectStatement(stmt: unknown) {
+      const sqlText = sqlOf(stmt)
+      if (failure === "audit" && isActivityInsert(sqlText)) throw new Error("audit store unavailable")
+      if (isSecretPayloadSelect(sqlText)) {
+        sawSecretPayloadSelect = true
+        throw new Error("payload store unavailable")
+      }
+    }
+    client.execute = async (stmt: InStatement, args?: InArgs) => {
+      inspectStatement(stmt)
+      return typeof stmt === "string" ? origExecute(stmt, args) : origExecute(stmt)
+    }
+    client.batch = async (stmts, mode) => {
+      stmts.forEach(inspectStatement)
+      return origBatch(stmts, mode)
+    }
+
+    await expect(call(owner, "POST", `/api/projects/${app.id}/env/production/reveal`, { names: ["SECRET_A"] })).rejects.toMatchObject({ cause: expect.objectContaining({ message: `${failure} store unavailable` }) })
+    expect(sawSecretPayloadSelect).toBe(failure === "payload")
+    client.execute = origExecute
+    client.batch = origBatch
+    const events = await rows("select json_extract(payload, '$.outcome') as outcome from vitehub_env_activity where key = 'SECRET_A' and json_extract(payload, '$.operation') = 'console.reveal' order by rowid")
+    expect(events.map(event => event.outcome)).toEqual(failure === "payload" ? ["started", "failed"] : [])
+  })
+
+  it("rotates across many namespaces in batched chunks, skips already-rotated rows in 1 batch, and preserves concurrent writes", async () => {
+    const { client, db, rows } = await openConsoleDatabase()
+    const oldKey = new Uint8Array(32).fill(0x11)
+    const newKey = new Uint8Array(32).fill(0x22)
+
+    expect(await rotateConsoleEnvValues(db, [newKey, oldKey])).toEqual({ namespaces: 0, rotated: 0, skipped: 0 })
+
+    for (let project = 0; project < 13; project++) {
+      const store = consoleEnvValues(db, [oldKey], `proj-${project}`).stage("production")
+      for (let item = 0; item < 5; item++) {
+        await store.secrets.replace({ expectedRevision: null, key: `VAR_${item}`, value: `val-${project}-${item}` })
+      }
+    }
+    await consoleEnvValues(db, [newKey], "proj-current").stage("production").secrets.replace({
+      expectedRevision: null,
+      key: "ALREADY_NEW",
+      value: "fresh-val",
+    })
+
+    const batchSizes: number[] = []
+    const origExecute = client.execute.bind(client)
+    const origBatch = client.batch.bind(client)
+    let executeCount = 0
+    let batchCount = 0
+    let injectedConflict = false
+    client.execute = async (stmt: InStatement, args?: InArgs) => {
+      executeCount++
+      return typeof stmt === "string" ? origExecute(stmt, args) : origExecute(stmt)
+    }
+    client.batch = async (stmts, mode) => {
+      batchCount++
+      batchSizes.push(stmts.length)
+      if (!injectedConflict && stmts.some(stmt => typeof stmt === "object" && !Array.isArray(stmt) && /UPDATE vitehub_env_secrets/i.test(stmt.sql))) {
+        injectedConflict = true
+        await origExecute({
+          args: ["concurrent-rev", "v2:0000000000000000:concurrent", "proj-0:production", "VAR_0"],
+          sql: "UPDATE vitehub_env_secrets SET revision = ?, payload = ? WHERE namespace = ? AND key = ?",
+        })
+      }
+      return origBatch(stmts, mode)
+    }
+
+    const rotated = await rotateConsoleEnvValues(db, [newKey, oldKey])
+    expect(rotated).toEqual({ namespaces: 14, rotated: 64, skipped: 2 })
+    expect(injectedConflict).toBe(true)
+    expect(executeCount).toBe(1)
+    expect(batchSizes).toEqual([2, 50, 15])
+
+    const [conflicted] = await rows("select revision, payload from vitehub_env_secrets where namespace = 'proj-0:production' and key = 'VAR_0'")
+    expect(conflicted).toMatchObject({ payload: "v2:0000000000000000:concurrent", revision: "concurrent-rev" })
+    await consoleEnvValues(db, [newKey], "proj-0").stage("production").secrets.replace({
+      expectedRevision: "concurrent-rev",
+      key: "VAR_0",
+      value: "updated-val-0",
+    })
+
+    executeCount = 0
+    batchCount = 0
+    batchSizes.length = 0
+    const steady = await rotateConsoleEnvValues(db, [newKey, oldKey])
+    expect(steady).toEqual({ namespaces: 14, rotated: 0, skipped: 66 })
+    expect(executeCount).toBe(0)
+    expect(batchCount).toBe(1)
+    expect(batchSizes).toEqual([2])
+
+    client.execute = origExecute
+    client.batch = origBatch
+
+    const revealed = await consoleEnvValues(db, [newKey], "proj-12").reveal("production", { actor: { id: "u1", kind: "user" } })
+    expect(revealed).toEqual({
+      ok: true,
+      values: {
+        VAR_0: "val-12-0",
+        VAR_1: "val-12-1",
+        VAR_2: "val-12-2",
+        VAR_3: "val-12-3",
+        VAR_4: "val-12-4",
+      },
+    })
   })
 })

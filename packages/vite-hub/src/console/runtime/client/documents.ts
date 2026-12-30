@@ -499,8 +499,21 @@ export function isConsoleDocumentId(id: string): boolean {
 
 export function stableConsoleJSON(value: unknown): string {
   return JSON.stringify(value, (_key, entry: unknown) => {
-    const object = record(entry)
-    return object && !Array.isArray(entry) ? Object.fromEntries(Object.entries(object).sort(([left], [right]) => left.localeCompare(right))) : entry
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return entry
+    const keys = Object.keys(entry)
+    if (keys.length <= 1) return entry
+    let sorted = true
+    for (let index = 1; index < keys.length; index++) {
+      if (keys[index - 1]!.localeCompare(keys[index]!) > 0) {
+        sorted = false
+        break
+      }
+    }
+    if (sorted) return entry
+    keys.sort((left, right) => left.localeCompare(right))
+    const ordered: Record<string, unknown> = Object.create(null)
+    for (const key of keys) ordered[key] = Reflect.get(entry, key)
+    return ordered
   })
 }
 

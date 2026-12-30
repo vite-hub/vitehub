@@ -79,11 +79,17 @@ export function viteHubDurabilityPlugin(options: DurabilityPluginOptions = {}): 
       configResolved(config) {
         plugins = config.plugins
       },
-      resolveId(id) {
-        if (id === durabilityReportersId) return resolvedDurabilityReportersId
+      resolveId: {
+        filter: { id: /^#vitehub\/durability\/reporters$/ },
+        handler(id) {
+          if (id === durabilityReportersId) return resolvedDurabilityReportersId
+        },
       },
-      load(id) {
-        if (id === resolvedDurabilityReportersId) return renderDurabilityReporters(collectDurabilityContributions(plugins), { dev, instances: options.instances })
+      load: {
+        filter: { id: /^\0#vitehub\/durability\/reporters$/ },
+        handler(id) {
+          if (id === resolvedDurabilityReportersId) return renderDurabilityReporters(collectDurabilityContributions(plugins), { dev, instances: options.instances })
+        },
       },
       vitehub: { operations },
     },

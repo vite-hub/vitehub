@@ -4,7 +4,7 @@ import { toRawMarkdown } from "@vite-hub/docs/server";
 import { H3 } from "h3";
 import { array, parse, record, string } from "valibot";
 import { describe, expect, it } from "vitest";
-import { MAX_DEMO_TABS, demoFinal, demoHosts, demoItemIds, demoItems, demoPanes, demoSurfaceLabel, demoTabs, isLandingDemoName, landingDemos, loadLandingDemo } from "../app/utils/landing-demo";
+import { MAX_DEMO_TABS, demoFinal, demoImports, demoItemIds, demoItems, demoPanes, demoSurfaceLabel, demoTabs, isLandingDemoName, landingDemos, loadLandingDemo } from "../app/utils/landing-demo";
 import { expandLandingDemos } from "../modules/vitehub-docs/landing-demo-markdown";
 import landingDemoHighlightHandler from "../server/api/_docs/landing-demo/[name].get";
 
@@ -36,7 +36,7 @@ describe("landing demos", () => {
       }
     });
     expect(named.sort()).toEqual([...keys].sort());
-    expect(keys).toHaveLength(38);
+    expect(keys).toHaveLength(41);
   });
 
   it.each(keys)("%s: is the demo of its own landing page", (key) => {
@@ -184,6 +184,41 @@ describe("landing demos", () => {
     expect(reminder.lines.length).toBeGreaterThan(0);
   });
 
+  const pathsOutsideDemo: Record<string, string[]> = {
+    analytics: ["server/api/analytics/funnel.get.ts"],
+    channels: ["server/api/build-finished.post.ts"],
+    content: ["server/content.ts"],
+    device: ["src/session.ts"],
+    gateways: ["receipt.ts"],
+    logs: ["app/utils/save-order.ts"],
+    mcp: ["server/mcp/tools/share_drop.ts"],
+    quotas: ["server/api/publish.post.ts"],
+    "rate-limit": ["server/api/og.get.ts", "server/api/tutor.post.ts"],
+    schedule: ["server/api/reminders.post.ts"],
+    search: ["server/api/posts.post.ts"],
+    "web-push": ["src/notifications.ts"],
+  };
+
+  it.each(keys)("%s: the steps show lines of the demo files, in their order", (key) => {
+    const panes = demoPanes(demoTabs(landingDemos[key]).tabs);
+    const steps = pageOf(key).match(/^::how-it-works\n([\s\S]*?)^::$/m)?.[1] ?? "";
+    const outside: string[] = [];
+    for (const [, path, code] of steps.matchAll(/^```(?!(?:ba)?sh\b)\w+ \[([^\]]+)\][^\n]*\n([\s\S]*?)\n```$/gm)) {
+      const file = panes.find((pane) => pane.path === path)?.code.split("\n").map((line) => line.trim());
+      if (!file) {
+        outside.push(path!);
+        continue;
+      }
+      let from = 0;
+      for (const line of code!.split("\n").map((item) => item.trim())) {
+        const at = file.indexOf(line, from);
+        expect(at, `${path} has no line ${line} after line ${from}`).toBeGreaterThanOrEqual(0);
+        from = at + 1;
+      }
+    }
+    expect(outside).toEqual(pathsOutsideDemo[key] ?? []);
+  });
+
   it.each(keys)("%s: lights only lines of the page's code", (key) => {
     const spec = landingDemos[key];
     const tree = treeFiles(pageOf(key));
@@ -219,11 +254,14 @@ describe("landing demos", () => {
     }
   });
 
-  it.each(keys)("%s: lists every host once and marks unsupported hosts", (key) => {
-    const hosts = demoHosts(key, landingDemos[key]);
-    expect(hosts).toHaveLength(landingDemos[key].hosts.length + landingDemos[key].off.length);
-    expect(new Set(hosts.map((host) => host.host)).size).toBe(hosts.length);
-    for (const host of landingDemos[key].off) expect(hosts.find((row) => row.host === host)?.status).toBe("not supported");
+  it.each(keys)("%s: links no result to an import, which the demo folds", (key) => {
+    const spec = landingDemos[key];
+    const { at } = demoTabs(spec);
+    for (const line of demoItems(spec, at).flatMap((item) => item.lines)) {
+      const [tab, index] = at[line]!;
+      const { from, to } = demoImports(spec.files[tab]!.code);
+      expect(index < from || index >= to, spec.files[tab]!.code.split("\n")[index]).toBe(true);
+    }
   });
 
   it.each(keys)("%s: patches only items of its result", (key) => {
@@ -270,32 +308,10 @@ describe("landing demo final state", () => {
     expect(demoSurfaceLabel({ title: "Result" })).toBe("Result");
   });
 
-  it("uses catalog defaults unless the example needs extra setup", () => {
-    expect(demoHosts("kv", landingDemos.kv).map((host) => [host.host, host.status])).toEqual([
-      ["Node, Docker", "default"],
-      ["Cloudflare", "default"],
-      ["Vercel", "default"],
-      ["Netlify", "needs configuration"],
-      ["Deno", "default"],
-    ]);
-    expect(demoHosts("database", landingDemos.database).find((host) => host.host === "Vercel")?.status).toBe("needs configuration");
-    expect(demoHosts("queue", landingDemos.queue)).toContainEqual({ host: "Netlify", provider: "Async Workloads", status: "needs configuration" });
-    expect(demoHosts("queue", landingDemos.queue).filter((host) => host.status === "not supported").map((host) => host.host)).toEqual(["Deno"]);
-    expect(demoHosts("realtime", landingDemos.realtime).map(({ host, status }) => [host, status])).toEqual([
-      ["Cloudflare", "default"],
-      ["Node, Docker", "needs configuration"],
-      ["Vercel", "needs configuration"],
-      ["Netlify", "not supported"],
-      ["Deno", "not supported"],
-    ]);
-    expect(demoHosts("rate-limit", landingDemos["rate-limit"]).find((host) => host.host === "Cloudflare")?.status).toBe("default");
-    expect(demoHosts("schedule", landingDemos.schedule).find((host) => host.host === "Cloudflare")?.status).toBe("default");
-    expect(demoHosts("workflow", landingDemos.workflow).find((host) => host.host === "Node, Docker")?.status).toBe("default");
-    for (const key of ["agents", "channels", "webhooks"] as const) {
-      expect(demoHosts(key, landingDemos[key]).find((host) => host.host === "Node, Docker")?.status).toBe("needs configuration");
-    }
-    expect(demoHosts("shell", landingDemos.shell).every((host) => host.status === "default")).toBe(true);
-    expect(demoHosts("docs-site", landingDemos["docs-site"]).every((host) => host.status === undefined)).toBe(true);
+  it("finds the imports of a file with the blank line after them", () => {
+    expect(demoImports("import a from 'a'\nimport {\n  b,\n} from 'b'\n\nexport default a")).toEqual({ count: 2, from: 0, to: 5 });
+    expect(demoImports("<script setup>\nimport a from 'a'\n\na()\n</script>")).toEqual({ count: 1, from: 1, to: 3 });
+    expect(demoImports("export default 1")).toEqual({ count: 0, from: 0, to: 0 });
   });
 });
 

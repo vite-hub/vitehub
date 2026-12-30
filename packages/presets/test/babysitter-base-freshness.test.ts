@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Snapshot } from "../src/babysitter/inbox/store.ts";
 import { baseFixedSinceFailure, staleBaseOverlap, type BaseFreshnessReader } from "../src/babysitter/base-freshness.ts";
 import { createCiQueueLimit } from "../src/babysitter/ci-queue.ts";
@@ -154,8 +154,82 @@ describe("Babysitter base freshness", () => {
 
   it("reserves the last queue slot only once across concurrent reads", async () => {
     const room = createCiQueueLimit(async () => ({ total_count: 19 }), error => { throw error; });
-    const admitted = await Promise.all([room("acme/app", signal), room("acme/app", signal)]);
+    const admitted = await Promise.all([room("acme/app", 1, signal), room("acme/app", 2, signal)]);
     expect(admitted.filter(Boolean)).toHaveLength(1);
+  });
+
+  it("skips further repository reads after the shared queue deadline", async () => {
+    const deadline = new AbortController();
+    const read = vi.fn(async () => {
+      deadline.abort();
+      throw new Error("timeout");
+    });
+    const room = createCiQueueLimit(read, () => {});
+    expect(await room("acme/app", 1, signal, true, deadline.signal)).toBe(true);
+    expect(await room("acme/library", 2, signal, true, deadline.signal)).toBe(true);
+    expect(await room("acme/library", 2, signal)).toBe(true);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("admits all waits on a failed read but limits an empty queue", async () => {
+    const read = vi.fn(async (path: string) => {
+      if (path.includes("acme/app/")) throw new Error("HTTP 502");
+      return { total_count: 0 };
+    });
+    const room = createCiQueueLimit(read, () => {});
+    for (let number = 1; number <= 21; number++) {
+      expect(await room("acme/app", number, signal, true)).toBe(true);
+      expect(await room("acme/library", number, signal, true)).toBe(number <= 20);
+    }
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  describe("a held place", () => {
+    const setup = (total: () => number = () => 19) => {
+      let time = Date.parse("2026-12-01T00:00:00Z");
+      const spy = vi.spyOn(Date, "now").mockImplementation(() => time);
+      const reads: string[] = [];
+      const room = createCiQueueLimit(async path => {
+        reads.push(path);
+        return { total_count: total() };
+      }, () => {});
+      return { room, reads, advance: (ms: number) => { time += ms; }, restore: () => spy.mockRestore() };
+    };
+
+    it("is used by the pass that follows and then given back", async () => {
+      const t = setup();
+      try {
+        expect(await t.room("acme/app", 1, signal, true)).toBe(true);
+        expect(await t.room("acme/app", 2, signal, true)).toBe(false);
+        expect(await t.room("acme/app", 1, signal)).toBe(true);
+        expect(await t.room("acme/app", 1, signal)).toBe(false);
+        expect(t.reads).toHaveLength(1);
+      } finally { t.restore(); }
+    });
+
+    it("keeps one place for a PR whose owner failed, and asks for no second one", async () => {
+      const t = setup();
+      try {
+        expect(await t.room("acme/app", 1, signal, true)).toBe(true);
+        expect(await t.room("acme/app", 1, signal, true)).toBe(true);
+        expect(await t.room("acme/app", 2, signal, true)).toBe(false);
+      } finally { t.restore(); }
+    });
+
+    it("is dropped when the minute cache is replaced", async () => {
+      let count = 19;
+      const t = setup(() => count);
+      try {
+        expect(await t.room("acme/app", 1, signal, true)).toBe(true);
+        expect(await t.room("acme/app", 2, signal, true)).toBe(false);
+        t.advance(61_000);
+        expect(await t.room("acme/app", 2, signal, true)).toBe(true);
+        count = 20;
+        t.advance(61_000);
+        expect(await t.room("acme/app", 1, signal)).toBe(false);
+        expect(t.reads).toHaveLength(3);
+      } finally { t.restore(); }
+    });
   });
 
   it("needs one recovered check and no check that still fails on the base", async () => {

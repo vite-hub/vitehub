@@ -366,6 +366,78 @@ describe("SQL lease store", () => {
     expect(insert.sql).toContain("values ($1, $2, $3, (extract(epoch from clock_timestamp()) * 1000)::bigint + cast($4 as bigint))")
     expect(insert.sql).not.toContain("?")
     expect(insert.params).toEqual(["job", lease.id, "a", 1500, 1500])
+
+    const sweeps = statements.filter(statement => statement.sql.startsWith("delete"))
+    expect(sweeps).toHaveLength(1)
+    expect(sweeps[0]!.sql).toContain("ctid = any(array(select ctid from vitehub_leases where expires_at <= (select (extract(epoch from clock_timestamp()) * 1000)::bigint) order by expires_at limit 500 for update skip locked))")
+  })
+
+  it("bounds each periodic expiry sweep to 500 rows on SQLite and preserves live leases", async () => {
+    const db = new DatabaseSync(":memory:")
+    const statements: string[] = []
+    const store = createSqlLeaseStore({
+      dialect: "sqlite",
+      async query(sql, params) {
+        statements.push(sql)
+        return db.prepare(sql).all(...params)
+      },
+    })
+
+    ok(await store.acquire("live-init", { ttl: "5m" }))
+    const now = Date.now()
+    db.exec("begin")
+    const insert = db.prepare(`insert into ${leaseTable} ("key", id, owner, expires_at) values (?, ?, ?, ?)`)
+    for (let i = 0; i < 600; i++) insert.run(`expired-${i}`, `eid-${i}`, "old", now - 60_000 - i)
+    for (let i = 0; i < 5; i++) insert.run(`live-${i}`, `lid-${i}`, "active", now + 300_000)
+    db.exec("commit")
+
+    statements.length = 0
+    const sweeper = createSqlLeaseStore({
+      dialect: "sqlite",
+      async query(sql, params) {
+        statements.push(sql)
+        return db.prepare(sql).all(...params)
+      },
+    })
+    ok(await sweeper.acquire("fresh", { ttl: "5m" }))
+
+    const sweepSql = statements.find(sql => sql.startsWith("delete"))
+    expect(sweepSql).toContain("rowid in (select rowid from vitehub_leases where expires_at <=")
+    expect(sweepSql).toContain("order by expires_at limit 500")
+    const remainingExpired = (db.prepare(`select count(*) as count from ${leaseTable} where "key" like 'expired-%'`).get() as { count: number }).count
+    const remainingLive = (db.prepare(`select count(*) as count from ${leaseTable} where "key" like 'live-%'`).get() as { count: number }).count
+    expect(remainingExpired).toBe(100)
+    expect(remainingLive).toBe(6)
+    ok(await sweeper.acquire("next", { ttl: "5m" }))
+    expect(db.prepare(`select count(*) as count from ${leaseTable} where "key" like 'expired-%'`).get()).toMatchObject({ count: 0 })
+    ok(await sweeper.acquire("throttled", { ttl: "5m" }))
+    expect(statements.filter(sql => sql.startsWith("delete"))).toHaveLength(2)
+    expect(ok(await sweeper.get("live-0"))).toMatchObject({ key: "live-0", id: "lid-0", owner: "active" })
+  })
+
+  it("retries a failed expiry sweep on the next acquire", async () => {
+    const db = new DatabaseSync(":memory:")
+    const seed = createSqlLeaseStore({ dialect: "sqlite", query: async (sql, params) => db.prepare(sql).all(...params) })
+    ok(await seed.acquire("init", { ttl: "5m" }))
+    db.prepare(`insert into ${leaseTable} ("key", id, owner, expires_at) values (?, ?, ?, ?)`).run("stale", "sid", "old", Date.now() - 60_000)
+
+    let failDelete = true
+    const store = createSqlLeaseStore({
+      dialect: "sqlite",
+      async query(sql, params) {
+        if (failDelete && sql.startsWith("delete")) {
+          failDelete = false
+          throw new Error("transient sweep failure")
+        }
+        return db.prepare(sql).all(...params)
+      },
+    })
+
+    const [firstError] = await store.acquire("job", { ttl: "30s" })
+    expect(firstError).toMatchObject({ code: "RUNTIME_LEASE_FAILED" })
+    expect(ok(await store.acquire("job", { ttl: "30s" }))).not.toBeNull()
+    const staleCount = (db.prepare(`select count(*) as count from ${leaseTable} where "key" = 'stale'`).get() as { count: number }).count
+    expect(staleCount).toBe(0)
   })
 })
 

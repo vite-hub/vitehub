@@ -938,4 +938,26 @@ describe("@vite-hub/source GitHub source", () => {
       await expect(docs.resolveRevision?.({ rootDir: process.cwd() })).resolves.toEqual({ id: "main", immutable: false, ref: "main" })
     }
   })
+
+  it("indexes cached archive files by key with first-match parity for getItem and rate-limited getMeta", async () => {
+    const first = new TextEncoder().encode("first")
+    const second = new TextEncoder().encode("second")
+    const other = new TextEncoder().encode("other")
+    loadGitArchiveFiles.mockResolvedValue([
+      { content: first, key: "docs/dup.md", path: "docs/dup.md", ref: "main", sha: "sha-1" },
+      { content: second, key: "docs/dup.md", path: "docs/dup.md", ref: "main", sha: "sha-2" },
+      { content: other, key: "docs/other.md", path: "docs/other.md", ref: "main", sha: "sha-3" },
+    ])
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("rate limited", { status: 403 })))
+
+    const docs = github({ cache: { maxAge: 3600 }, include: ["docs/**"], ref: "main", repo: "acme/app" })
+    const ctx = { rootDir: process.cwd() }
+
+    await expect(docs.getItem("docs/dup.md", ctx)).resolves.toMatchObject({ content: first, metadata: { sha: "sha-1" } })
+    await expect(docs.getItem("docs/other.md", ctx)).resolves.toMatchObject({ content: other, metadata: { sha: "sha-3" } })
+    await expect(docs.getItem("docs/missing.md", ctx)).rejects.toThrow("could not find")
+    await expect(docs.getMeta?.("docs/dup.md", ctx)).resolves.toEqual({ ref: "main", sha: "sha-1" })
+    await expect(docs.getMeta?.("docs/other.md", ctx)).resolves.toEqual({ ref: "main", sha: "sha-3" })
+    expect(loadGitArchiveFiles).toHaveBeenCalledTimes(1)
+  })
 })

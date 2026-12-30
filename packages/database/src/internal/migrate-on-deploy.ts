@@ -1,4 +1,5 @@
 import { getHostingProvider } from "@vite-hub/internal/hosting"
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { join, relative, resolve } from "pathe"
 
 import { resolveConfigValue } from "../config-value.ts"
@@ -10,6 +11,7 @@ import type { ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "../typ
 /** The Nitro surface that `migrateOnDeploy` reads and changes. */
 export interface MigrateOnDeployNitro {
   hooks: {
+    afterEach?(callback: (event: { name: string }) => void): void
     hook(name: "build:before", callback: () => void): void
     hook(name: "compiled", callback: () => Promise<void>): void
   }
@@ -71,8 +73,7 @@ function withD1MigrationsBeforeDeploy(deploy: string, bindings: readonly string[
 }
 
 function wranglerConfigArgument(outputDir: string, serverDir: string): string {
-  const path = relative(outputDir, join(serverDir, "wrangler.json"))
-  return /^[\w./-]+$/.test(path) ? `./${path}` : `./'${path.replaceAll("'", `'\\''`)}'`
+  return `./${shellArgument(relative(outputDir, join(serverDir, "wrangler.json")))}`
 }
 
 /**
@@ -111,11 +112,19 @@ export function installMigrateOnDeploy(nitro: MigrateOnDeployNitro, target: () =
     written = withD1MigrationsBeforeDeploy(deploy, [...new Set(bindings)], wranglerConfigArgument(output.dir, output.serverDir))
     commands.deploy = written
   }
-  nitro.hooks.hook("build:before", update)
+  let ready = !nitro.hooks.afterEach
+  if (nitro.hooks.afterEach) {
+    nitro.hooks.afterEach(({ name }) => {
+      if (name !== "build:before") return
+      ready = true
+      update()
+    })
+  }
+  else nitro.hooks.hook("build:before", update)
   nitro.hooks.hook("compiled", async () => {
     if (nitro.options.dev || nitro.options.preset === "nitro-prerender") return
     const resolved = target()
     if (resolved) await migratePostgresOnDeploy(resolved.config)
   })
-  return update
+  return () => { if (ready) update() }
 }

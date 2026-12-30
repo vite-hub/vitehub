@@ -406,13 +406,11 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
     ...(providerWake
       ? [
           `import scheduleRegistry from ${JSON.stringify(moduleImportSpecifier(options.pluginFile, options.providerRegistryFile))}`,
-          `import { executeCloudflareStaticSchedules } from ${JSON.stringify(options.runtimeImport ?? scheduleStaticRuntimeModule)}`,
         ]
       : []),
     ...(runDatabase && !processRuntime
       ? [`import { createKVScheduleRunStore, setScheduleRunStore } from ${JSON.stringify(scheduleRuntimeModule)}`]
       : []),
-    ...(options.recordHostRuns ? [`import { executeStaticSchedule as executeRecordedSchedule } from ${JSON.stringify(scheduleRuntimeModule)}`] : []),
     ...(runDatabase ? [`import { useScheduleStorage } from ${JSON.stringify(runDatabase.from)}`] : []),
     ...(processRuntime
       ? [
@@ -455,6 +453,8 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
     ...(providerWake
       ? [
           "  nitroApp.hooks.hook('cloudflare:scheduled', async (event) => {",
+          `    const { executeCloudflareStaticSchedules } = await import(${JSON.stringify(options.runtimeImport ?? scheduleStaticRuntimeModule)})`,
+          ...(options.recordHostRuns ? [`    const { executeStaticSchedule: executeRecordedSchedule } = await import(${JSON.stringify(scheduleRuntimeModule)})`] : []),
           `    await executeCloudflareStaticSchedules(event, { ${[
             options.recordHostRuns ? "run: executeRecordedSchedule, " : "",
             Object.keys(options.cronOverrides).length ? `cronOverrides: ${JSON.stringify(options.cronOverrides)}, ` : "",
@@ -1272,9 +1272,15 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
   const inspectable = plugin as ScheduleVitePlugin
   inspectable.nitro = {
     name: SCHEDULE_VITE_PLUGIN_NAME,
-    setup(nitro: { options: { preset?: string, static?: boolean } }) {
-      if (nitro.options.preset !== "nitro-prerender") nitroPreset = nitro.options.preset
+    setup(nitro: { options: { preset?: string, static?: boolean, cloudflare?: { wrangler?: { triggers?: { crons?: string[] } } } } }) {
+      const preset = nitro.options.preset
+      if (preset !== "nitro-prerender") nitroPreset = preset
       providerOutputEnvironment.nitro.setup(nitro)
+      const nitroOwnsCrons = options.providerOutput === undefined || options.providerOutput === "auto" || options.providerOutput === "nitro"
+      if (nitroOwnsCrons && preset?.startsWith("cloudflare") && !preset.includes("pages")) {
+        const wrangler = (nitro.options.cloudflare ??= {}).wrangler ??= {}
+        ;(wrangler.triggers ??= {}).crons ??= []
+      }
     },
   }
   inspectable.api = { deploymentEnv: context => scheduleDeploymentEnv(discoverRegistrySchedules().length, context) }

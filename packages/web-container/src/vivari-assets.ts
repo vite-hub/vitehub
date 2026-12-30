@@ -59,9 +59,13 @@ const scriptHeaders = {
 }
 const immutable = "public, max-age=31536000, immutable"
 
+function normalizeVivariBase(base?: string): string {
+  return `/${(base ?? defaultVivariBase).replace(/^\/+|\/+$/g, "")}/`.replace(/^\/\/$/, "/")
+}
+
 /** Reads `@vivari/core`, patches it, and returns the files to serve with their headers. */
 export async function prepareVivariAssets(options: VivariAssetOptions = {}): Promise<VivariAssets> {
-  const base = `/${(options.base ?? defaultVivariBase).replace(/^\/+|\/+$/g, "")}/`.replace(/^\/\/$/, "/")
+  const base = normalizeVivariBase(options.base)
   const networkPaths = options.networkPaths ?? []
   const packageJson = createRequire(import.meta.url).resolve("@vivari/core/package.json")
   const manifest: unknown = JSON.parse(await readFile(packageJson, "utf8"))
@@ -108,10 +112,12 @@ export async function prepareVivariAssets(options: VivariAssetOptions = {}): Pro
 
 /** Serves the files of `prepareVivariAssets()` in Vite dev and preview, and writes them into the client build. */
 export function vivariVitePlugin(options: VivariAssetOptions = {}): Plugin {
+  const base = normalizeVivariBase(options.base)
   let prepared: Promise<Map<string, VivariAsset>> | undefined
   const load = () => prepared ??= prepareVivariAssets(options).then(({ files }) => new Map(files.map(file => [file.path, file])))
   const serve = (req: IncomingMessage, res: ServerResponse, next: (error?: unknown) => void) => {
     const path = new URL(req.url ?? "/", "http://localhost").pathname
+    if (!path.startsWith(base)) return next()
     load().then((files) => {
       const file = files.get(path)
       if (!file) return next()

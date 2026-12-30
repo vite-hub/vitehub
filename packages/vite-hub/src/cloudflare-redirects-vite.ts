@@ -42,18 +42,24 @@ function segments(path: string): Segment[] {
   })
 }
 
+interface ParsedRedirectRoute extends RedirectRoute {
+  hasMethod: boolean
+  pattern: Segment[]
+}
+
 const rank = { static: 0, param: 1, other: 1, catchAll: 2 } as const
 
-function compareRoutes(a: RedirectRoute, b: RedirectRoute): number {
-  const left = segments(a.route.replace(methodKey, "/"))
-  const right = segments(b.route.replace(methodKey, "/"))
-  for (let index = 0; index < Math.max(left.length, right.length); index++) {
+function compareRoutes(a: ParsedRedirectRoute, b: ParsedRedirectRoute): number {
+  const left = a.pattern
+  const right = b.pattern
+  const length = Math.max(left.length, right.length)
+  for (let index = 0; index < length; index++) {
     const l = left[index]
     const r = right[index]
     if (!l || !r) return l ? 1 : -1
     if (rank[l.kind] !== rank[r.kind]) return rank[l.kind] - rank[r.kind]
   }
-  return Number(!methodKey.test(a.route)) - Number(!methodKey.test(b.route))
+  return Number(!a.hasMethod) - Number(!b.hasMethod)
 }
 
 function overlaps(a: Segment[], b: Segment[]): boolean {
@@ -66,10 +72,10 @@ function overlaps(a: Segment[], b: Segment[]): boolean {
   }
 }
 
-function source(route: string, baseURL: string): { exact: string[], splat?: string, names: string[] } | { reason: string } {
-  if (methodKey.test(route)) return { reason: "it matches one HTTP method, and `_redirects` matches every method" }
+function source(pattern: Segment[], hasMethod: boolean, baseURL: string): { exact: string[], splat?: string, names: string[] } | { reason: string } {
+  if (hasMethod) return { reason: "it matches one HTTP method, and `_redirects` matches every method" }
   const names: string[] = []
-  const parts = segments(route).map((segment, index) => {
+  const parts = pattern.map((segment, index) => {
     if (segment.kind === "static") return segment.value
     if (segment.kind === "catchAll") return "*"
     if (segment.kind === "other") return undefined
@@ -92,7 +98,7 @@ function target(to: string, splat: boolean, names: string[]): { exact: string, s
   if (to.includes("**") && !(splat && to.endsWith("/**") && to.indexOf("**") === to.length - 2)) {
     return { reason: "Cloudflare can put the rest of the path only at the end of the target, after a route that ends with `/**`" }
   }
-  if ([...names, "splat"].some(name => new RegExp(`:${name}(?!\\w)`).test(to))) {
+  if (to.includes(":") && [...names, "splat"].some(name => new RegExp(`:${name}(?!\\w)`).test(to))) {
     return { reason: "its target holds a `:name` that Cloudflare would replace and Nitro keeps" }
   }
   if (!to.endsWith("/**")) return { exact: to, splat: to }
@@ -109,21 +115,67 @@ function target(to: string, splat: boolean, names: string[]): { exact: string, s
  * the line of the more specific route stays, as Nitro also prefers it.
  */
 export function routeRuleRedirects(routeRules: Record<string, { redirect?: RedirectRule }>, baseURL: string): { lines: string[], skipped: SkippedRedirect[] } {
-  const routes = Object.entries(routeRules)
-    .filter(([, rules]) => rules.redirect !== undefined)
-    .map(([route, rules]): RedirectRoute => ({ route, redirect: rules.redirect! }))
-    .sort(compareRoutes)
+  const routes: ParsedRedirectRoute[] = []
+  for (const [route, rules] of Object.entries(routeRules)) {
+    if (rules.redirect === undefined) continue
+    const hasMethod = methodKey.test(route)
+    routes.push({
+      hasMethod,
+      pattern: segments(hasMethod ? route.replace(methodKey, "/") : route),
+      redirect: rules.redirect,
+      route,
+    })
+  }
+  routes.sort(compareRoutes)
   const lines: string[] = []
   const sources = new Set<string>()
+  type IndexedSkipped = { entry: SkippedRedirect & { pattern: Segment[] }, index: number }
   const skipped: Array<SkippedRedirect & { pattern: Segment[] }> = []
-  for (const { route, redirect } of routes) {
-    const pattern = segments(route.replace(methodKey, "/"))
-    const skip = (reason: string) => skipped.push({ route, reason, pattern })
+  const skippedByFirstStatic = new Map<string, IndexedSkipped[]>()
+  const skippedWildcardFirst: IndexedSkipped[] = []
+  const findShadowed = (pattern: Segment[]): (SkippedRedirect & { pattern: Segment[] }) | undefined => {
+    const first = pattern[0]
+    if (first?.kind !== "static") return skipped.find(earlier => overlaps(earlier.pattern, pattern))
+    let best: IndexedSkipped | undefined
+    const staticCandidates = skippedByFirstStatic.get(first.value)
+    if (staticCandidates) {
+      for (const candidate of staticCandidates) {
+        if (overlaps(candidate.entry.pattern, pattern)) {
+          best = candidate
+          break
+        }
+      }
+    }
+    for (const candidate of skippedWildcardFirst) {
+      if (best && candidate.index >= best.index) break
+      if (overlaps(candidate.entry.pattern, pattern)) {
+        best = candidate
+        break
+      }
+    }
+    return best?.entry
+  }
+  for (const { hasMethod, pattern, redirect, route } of routes) {
+    const skip = (reason: string) => {
+      const entry = { route, reason, pattern }
+      const indexed: IndexedSkipped = { entry, index: skipped.length }
+      skipped.push(entry)
+      const first = pattern[0]
+      if (first?.kind === "static") {
+        let bucket = skippedByFirstStatic.get(first.value)
+        if (!bucket) {
+          bucket = []
+          skippedByFirstStatic.set(first.value, bucket)
+        }
+        bucket.push(indexed)
+      }
+      else skippedWildcardFirst.push(indexed)
+    }
     if (redirect === false) {
       skip("it turns off a redirect, and `_redirects` cannot")
       continue
     }
-    const shadowed = skipped.find(earlier => overlaps(earlier.pattern, pattern))
+    const shadowed = findShadowed(pattern)
     if (shadowed) {
       skip(`Cloudflare would use it for paths of the skipped rule \`${shadowed.route}\``)
       continue
@@ -132,7 +184,7 @@ export function routeRuleRedirects(routeRules: Record<string, { redirect?: Redir
       skip(`Cloudflare redirects only with 301, 302, 303, 307, or 308, not ${redirect.status}`)
       continue
     }
-    const from = source(route, baseURL)
+    const from = source(pattern, hasMethod, baseURL)
     if ("reason" in from) {
       skip(from.reason)
       continue

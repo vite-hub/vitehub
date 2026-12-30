@@ -173,6 +173,45 @@ describe("plugin Console sections in the build", () => {
     const other = { name: "fixture-other", vitehub: { operations: [{ export: "default", load: async () => [getReport], module: "fixture-other/operations" }] } }
     await expect(catalogOf([reportsPlugin(undefined, [listReports]), other])).rejects.toThrow("the plugin \"fixture-other\" defines")
   })
+
+  it("preserves deterministic section and viewer order when building multiple plugin sections concurrently", async () => {
+    const ids = ["gamma-reports", "alpha-reports", "delta-reports", "beta-reports"] as const
+    const expectedOrder = ["alpha-reports", "beta-reports", "delta-reports", "gamma-reports"]
+    const files: Record<string, string> = {}
+    const sections = ids.map((id, index) => {
+      files[`node_modules/fixture-${id}/package.json`] = JSON.stringify({ exports: { "./console": "./console.js" } })
+      files[`node_modules/fixture-${id}/console.js`] = `import { h } from "vue"; export default { render() { return h("p", "${id}-${index}") } }`
+      return reportsSection({
+        id,
+        label: id,
+        view: {
+          ...reportsSection().view,
+          component: `fixture-${id}/console`,
+          detail: undefined,
+          operation: `${id}.list`,
+        },
+      })
+    })
+    const ops = ids.map(id => defineOperation({
+      description: `List ${id}.`,
+      input: v.strictObject({}),
+      kind: "read",
+      mcp: { catalog: true },
+      name: `${id}.list`,
+      run: () => [],
+    }))
+    const root = await tempDir("vitehub-console-parallel-order-", files)
+    const catalog = await discoverConsoleBuildCatalog({
+      discoveryRoot: root,
+      plugins: [reportsPlugin(sections, ops)],
+      projectRoot: root,
+      sections: ["env"],
+    })
+
+    expect(catalog.entries).toEqual(expectedOrder)
+    expect(catalog.viewers?.map(viewer => viewer.section)).toEqual(expectedOrder)
+    expect(Object.keys(catalog.sectionOverrides ?? {})).toEqual(expectedOrder)
+  })
 })
 
 describe("plugin Console sections on the server", () => {

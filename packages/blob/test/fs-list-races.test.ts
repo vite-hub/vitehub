@@ -67,7 +67,7 @@ it("does not hide permission failures while walking a child directory", async ()
   await expect(driver.list()).rejects.toBe(failure)
 })
 
-it("rejects a listed directory replaced by a symbolic link", async () => {
+it.each(["", "changing/"])("rejects a listed directory replaced by a symbolic link for prefix %j", async (prefix) => {
   const { base, driver } = await fixture()
   hooks.afterRead = async (path) => {
     if (path !== base) return
@@ -76,7 +76,7 @@ it("rejects a listed directory replaced by a symbolic link", async () => {
     await symlink(base, join(base, "changing"), "dir")
   }
 
-  await expect(driver.list()).rejects.toThrow("symbolic link")
+  await expect(driver.list({ prefix })).rejects.toThrow("symbolic link")
 })
 
 it("keeps an absent store empty", async () => {

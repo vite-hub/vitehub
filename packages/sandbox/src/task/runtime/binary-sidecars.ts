@@ -1,9 +1,13 @@
+import { mapWithLimit } from '@vite-hub/internal/concurrency'
+import { isPlainRecord } from '@vite-hub/internal/object'
 import { tryDeserializeResponse } from '@vite-hub/runtime/internal/response'
 import { isSandboxTaskError, sandboxTaskError } from '../sandbox-task/errors'
 import type { TaskSandbox } from './task-sandbox'
-import { isPlainRecord } from "@vite-hub/internal/object"
 
 export const SANDBOX_VALUE_MARKER = 'vitehub:sandbox-task:value'
+
+const SIDECAR_READ_CONCURRENCY = 16
+const emptyBytes = new Uint8Array(0)
 
 type BinaryDescriptor = {
   id: number
@@ -17,8 +21,60 @@ type ObjectDescriptor = {
   tag: 'object'
 }
 
+type PendingSidecar = {
+  id: number
+  kind: 'blob' | 'buffer' | 'uint8array'
+  type?: string
+  assign: (value: Blob | Buffer | Uint8Array) => void
+}
+
+type NodeUtilTypes = {
+  isBoxedPrimitive(value: unknown): boolean
+  isSymbolObject(value: unknown): boolean
+}
+
+const nodeUtilTypes: NodeUtilTypes | undefined = (() => {
+  try {
+    if (typeof process === 'undefined') return undefined
+    const getBuiltinModule: unknown = Reflect.get(process, 'getBuiltinModule')
+    if (typeof getBuiltinModule !== 'function') return undefined
+    const mod: unknown = Reflect.apply(getBuiltinModule, process, ['node:util'])
+    if (!isObjectRecord(mod) || !isObjectRecord(mod.types)) return undefined
+    const { isBoxedPrimitive, isSymbolObject } = mod.types
+    if (typeof isBoxedPrimitive !== 'function' || typeof isSymbolObject !== 'function')
+      return undefined
+    return {
+      isBoxedPrimitive: (value: unknown) => Boolean(isBoxedPrimitive.call(mod.types, value)),
+      isSymbolObject: (value: unknown) => Boolean(isSymbolObject.call(mod.types, value)),
+    }
+  }
+  catch {
+    return undefined
+  }
+})()
+
+const primitiveUnboxers = [
+  Boolean.prototype.valueOf,
+  Number.prototype.valueOf,
+  String.prototype.valueOf,
+  BigInt.prototype.valueOf,
+] as const
+
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object'
+}
+
+function isObjectDescriptorEntry(item: unknown): item is [string, unknown] {
+  return Array.isArray(item) && item.length === 2 && typeof item[0] === 'string'
+}
+
+function setOwnProperty(target: Record<string, unknown>, key: string, value: unknown) {
+  if (key === '__proto__') {
+    Object.defineProperty(target, key, { configurable: true, enumerable: true, value, writable: true })
+  }
+  else {
+    target[key] = value
+  }
 }
 
 const typedArrayTag = Object.getOwnPropertyDescriptor(
@@ -45,11 +101,17 @@ function isUint8Array(value: unknown): value is Uint8Array {
   catch { return false }
 }
 
-function unboxJsonPrimitive(value: unknown): { value: unknown } | undefined {
-  for (const unbox of [Boolean.prototype.valueOf, Number.prototype.valueOf, String.prototype.valueOf, BigInt.prototype.valueOf]) {
+function unboxJsonPrimitive(value: { valueOf(): unknown }): { value: unknown } | undefined {
+  if (nodeUtilTypes) {
+    if (!nodeUtilTypes.isBoxedPrimitive(value) || nodeUtilTypes.isSymbolObject(value))
+      return undefined
+    return { value: value.valueOf() }
+  }
+  if (isPlainRecord(value)) return undefined
+  for (const unbox of primitiveUnboxers) {
     try { Reflect.apply(unbox, value, []) }
     catch { continue }
-    return { value: Reflect.apply((value as { valueOf: unknown }).valueOf as (...args: []) => unknown, value, []) }
+    return { value: value.valueOf() }
   }
   return undefined
 }
@@ -113,7 +175,12 @@ export async function encodeSandboxTaskValueStaged(
   limits: SandboxTaskTransferLimits = DEFAULT_SANDBOX_TASK_TRANSFER_LIMITS,
   rootDepth = 0,
 ) {
-  const state: { nextId: number, sidecarBytes: number, pendingWrites: Array<{ id: number, bytes: Uint8Array }> } = { nextId: 0, sidecarBytes: 0, pendingWrites: [] }
+  const state: {
+    nextId: number
+    sidecarBytes: number
+    pendingWrites: Array<{ id: number, bytes: Uint8Array }>
+    pendingBlobs: Array<{ blob: Blob, expectedBytes: number, writeIndex: number }>
+  } = { nextId: 0, sidecarBytes: 0, pendingWrites: [], pendingBlobs: [] }
   const throwIfAborted = () => signal?.throwIfAborted()
   const abortable = async <T>(operation: Promise<T>) => {
     try {
@@ -125,14 +192,10 @@ export async function encodeSandboxTaskValueStaged(
     }
   }
 
-  async function stage(descriptor: Pick<BinaryDescriptor, 'kind' | 'type'>, byteLength: number, read: () => Uint8Array | Promise<Uint8Array>) {
+  function stageBytes(descriptor: Pick<BinaryDescriptor, 'kind' | 'type'>, bytes: Uint8Array) {
     throwIfAborted()
     if (state.nextId + 1 > limits.maxSidecars)
       throw transferLimitError(label, 'maxSidecars', state.nextId + 1, limits.maxSidecars)
-    if (state.sidecarBytes + byteLength > limits.maxSidecarBytes)
-      throw transferLimitError(label, 'maxSidecarBytes', state.sidecarBytes + byteLength, limits.maxSidecarBytes)
-    const bytes = await read()
-    throwIfAborted()
     const sidecarBytes = state.sidecarBytes + bytes.byteLength
     if (sidecarBytes > limits.maxSidecarBytes)
       throw transferLimitError(label, 'maxSidecarBytes', sidecarBytes, limits.maxSidecarBytes)
@@ -142,26 +205,44 @@ export async function encodeSandboxTaskValueStaged(
     return tagged({ id, ...descriptor, tag: 'binary' })
   }
 
-  async function encode(entry: unknown, ancestors: ReadonlySet<object>, key = '', applyToJSON = true, depth = 0): Promise<unknown> {
+  function stageBlob(blob: Blob) {
+    throwIfAborted()
+    if (state.nextId + 1 > limits.maxSidecars)
+      throw transferLimitError(label, 'maxSidecars', state.nextId + 1, limits.maxSidecars)
+    const expectedBytes = readBlobSize(blob)
+    const sidecarBytes = state.sidecarBytes + expectedBytes
+    if (sidecarBytes > limits.maxSidecarBytes)
+      throw transferLimitError(label, 'maxSidecarBytes', sidecarBytes, limits.maxSidecarBytes)
+    state.sidecarBytes = sidecarBytes
+    const id = state.nextId++
+    const writeIndex = state.pendingWrites.length
+    state.pendingWrites.push({ id, bytes: emptyBytes })
+    state.pendingBlobs.push({ blob, expectedBytes, writeIndex })
+    return tagged({ id, kind: 'blob', ...(blob.type ? { type: blob.type } : {}), tag: 'binary' })
+  }
+
+  function encode(entry: unknown, ancestors: Set<object>, key: string, applyToJSON: boolean, depth: number): unknown {
+    if (!isObjectRecord(entry)) return entry
+
     if (typeof Blob !== 'undefined' && entry instanceof Blob) {
       const prototype = Object.getPrototypeOf(entry)
       if (prototype !== Blob.prototype && (typeof File === 'undefined' || prototype !== File.prototype))
         throw serializationError(`Sandbox ${label} Blob subclasses are not supported.`, { label })
       if (Object.hasOwn(entry, 'arrayBuffer'))
         throw serializationError(`Sandbox ${label} Blob arrayBuffer overrides are not supported.`, { label })
-      return await stage({ kind: 'blob', ...(entry.type ? { type: entry.type } : {}) }, readBlobSize(entry), () => readBlobBytes(entry))
+      return stageBlob(entry)
     }
     if (isUint8Array(entry)) {
       const buffer = typeof Buffer !== 'undefined' && Buffer.isBuffer(entry)
-      return await stage({ kind: buffer ? 'buffer' : 'uint8array' }, entry.byteLength, () => entry)
+      return stageBytes({ kind: buffer ? 'buffer' : 'uint8array' }, entry)
     }
 
-    if (isObjectRecord(entry) && applyToJSON) {
+    if (applyToJSON) {
       try {
         const toJSON = entry.toJSON
         if (typeof toJSON === 'function') {
           const replacement: unknown = Reflect.apply(toJSON, entry, [key])
-          return await encode(replacement, ancestors, key, false, depth)
+          return encode(replacement, ancestors, key, false, depth)
         }
       }
       catch (error) {
@@ -175,14 +256,23 @@ export async function encodeSandboxTaskValueStaged(
         throw transferLimitError(label, 'maxDepth', depth + 1, limits.maxDepth)
       if (ancestors.has(entry))
         throw serializationError(`Sandbox ${label} must be JSON-serializable.`, { label })
-      const nextAncestors = new Set(ancestors).add(entry)
-      const items: unknown[] = []
-      for (const [index, item] of entry.entries())
-        items.push(await encode(item, nextAncestors, String(index), true, depth + 1))
-      return items
+      ancestors.add(entry)
+      try {
+        const length = entry.length
+        const items: unknown[] = Array.from({ length })
+        for (let index = 0; index < length; index++) {
+          const item = entry[index]
+          items[index] = isObjectRecord(item)
+            ? encode(item, ancestors, String(index), true, depth + 1)
+            : item
+        }
+        return items
+      }
+      finally {
+        ancestors.delete(entry)
+      }
     }
 
-    if (!isObjectRecord(entry)) return entry
     let boxed: { value: unknown } | undefined
     try {
       boxed = unboxJsonPrimitive(entry)
@@ -190,32 +280,67 @@ export async function encodeSandboxTaskValueStaged(
     catch (error) {
       throw serializationError(`Sandbox ${label} must be JSON-serializable.`, { label }, error)
     }
-    if (boxed) return await encode(boxed.value, ancestors, key, false, depth)
+    if (boxed) return encode(boxed.value, ancestors, key, false, depth)
     if (depth >= limits.maxDepth)
       throw transferLimitError(label, 'maxDepth', depth + 1, limits.maxDepth)
     if (ancestors.has(entry))
       throw serializationError(`Sandbox ${label} must be JSON-serializable.`, { label })
 
-    const nextAncestors = new Set(ancestors).add(entry)
-    let sourceEntries: Array<[string, unknown]>
+    ancestors.add(entry)
     try {
-      sourceEntries = Object.entries(entry).filter(([entryKey, item]) => applyToJSON || entryKey !== 'toJSON' || typeof item !== 'function')
+      let properties: Array<[string, unknown]>
+      try {
+        properties = Object.entries(entry)
+      }
+      catch (error) {
+        throw serializationError(`Sandbox ${label} must be JSON-serializable.`, { label }, error)
+      }
+      if (hasMarker(entry)) {
+        const entries: Array<[string, unknown]> = []
+        for (const [entryKey, item] of properties) {
+          if (!applyToJSON && entryKey === 'toJSON' && typeof item === 'function') continue
+          entries.push([
+            entryKey,
+            isObjectRecord(item) ? encode(item, ancestors, entryKey, true, depth + 1) : item,
+          ])
+        }
+        return tagged({ entries, tag: 'object' })
+      }
+      const out: Record<string, unknown> = {}
+      for (const [entryKey, item] of properties) {
+        if (!applyToJSON && entryKey === 'toJSON' && typeof item === 'function') continue
+        setOwnProperty(
+          out,
+          entryKey,
+          isObjectRecord(item) ? encode(item, ancestors, entryKey, true, depth + 1) : item,
+        )
+      }
+      return out
     }
-    catch (error) {
-      throw serializationError(`Sandbox ${label} must be JSON-serializable.`, { label }, error)
+    finally {
+      ancestors.delete(entry)
     }
-    const entries: Array<[string, unknown]> = []
-    for (const [entryKey, item] of sourceEntries)
-      entries.push([entryKey, await encode(item, nextAncestors, entryKey, true, depth + 1)])
-    return hasMarker(entry) ? tagged({ entries, tag: 'object' }) : Object.fromEntries(entries)
   }
 
-  const encoded = await encode(value, new Set(), '', true, rootDepth)
+  const encoded = encode(value, new Set(), '', true, rootDepth)
+  for (const pending of state.pendingBlobs) {
+    throwIfAborted()
+    const bytes = await readBlobBytes(pending.blob)
+    throwIfAborted()
+    const sidecarBytes = state.sidecarBytes - pending.expectedBytes + bytes.byteLength
+    if (sidecarBytes > limits.maxSidecarBytes)
+      throw transferLimitError(label, 'maxSidecarBytes', sidecarBytes, limits.maxSidecarBytes)
+    state.sidecarBytes = sidecarBytes
+    state.pendingWrites[pending.writeIndex]!.bytes = bytes
+  }
   return {
     value: encoded,
     async writeSidecars() {
       if (!state.pendingWrites.length) return
       await abortable(sandbox.fs.mkdir(assetsDir, { recursive: true, signal }))
+      const totalBytes = state.pendingWrites.reduce((total, { bytes }) => total + bytes.byteLength, 0)
+      if (totalBytes > limits.maxSidecarBytes)
+        throw transferLimitError(label, 'maxSidecarBytes', totalBytes, limits.maxSidecarBytes)
       await Promise.all(state.pendingWrites.map(({ id, bytes }) => abortable(sandbox.fs.writeFile(`${assetsDir}/${id}`, bytes, { signal }))))
     },
   }
@@ -243,37 +368,44 @@ export async function decodeSandboxTaskValue(
   signal?: AbortSignal,
   limits: SandboxTaskTransferLimits = DEFAULT_SANDBOX_TASK_TRANSFER_LIMITS,
 ): Promise<unknown> {
-  const state = { sidecars: 0, sidecarBytes: 0 }
-  const readSidecar = async (path: string) => {
-    try {
-      return await sandbox.fs.readFile(path, { signal })
-    }
-    catch (error) {
-      signal?.throwIfAborted()
-      throw error
-    }
-  }
+  const pendingSidecars: PendingSidecar[] = []
 
-  async function decode(entry: unknown, depth: number): Promise<unknown> {
+  function walk(entry: unknown, depth: number, assign: (resolved: Blob | Buffer | Uint8Array) => void): unknown {
     const assertContainerDepth = () => {
       if (depth >= limits.maxDepth)
         throw transferLimitError(label, 'maxDepth', depth + 1, limits.maxDepth)
     }
     if (Array.isArray(entry)) {
       assertContainerDepth()
-      const items: unknown[] = []
-      for (const item of entry)
-        items.push(await decode(item, depth + 1))
+      const length = entry.length
+      const items: unknown[] = Array.from({ length })
+      for (let index = 0; index < length; index++) {
+        const item = entry[index]
+        items[index] = isObjectRecord(item)
+          ? walk(item, depth + 1, (resolved) => {
+              items[index] = resolved
+            })
+          : item
+      }
       return items
     }
     if (!isPlainRecord(entry)) return entry
 
     if (!hasMarker(entry)) {
       assertContainerDepth()
-      const entries: Array<[string, unknown]> = []
-      for (const [key, item] of Object.entries(entry))
-        entries.push([key, await decode(item, depth + 1)])
-      return Object.fromEntries(entries)
+      const out: Record<string, unknown> = {}
+      const keys = Object.keys(entry)
+      for (let index = 0; index < keys.length; index++) {
+        const key = keys[index]!
+        const item = entry[key]
+        const decoded = isObjectRecord(item)
+          ? walk(item, depth + 1, (resolved) => {
+              setOwnProperty(out, key, resolved)
+            })
+          : item
+        setOwnProperty(out, key, decoded)
+      }
+      return out
     }
 
     const descriptor = entry[SANDBOX_VALUE_MARKER]
@@ -289,42 +421,103 @@ export async function decodeSandboxTaskValue(
 
     if (descriptor.tag === 'object') {
       assertContainerDepth()
-      if (!Array.isArray(descriptor.entries) || !descriptor.entries.every(item => Array.isArray(item) && item.length === 2 && typeof item[0] === 'string'))
+      if (!Array.isArray(descriptor.entries) || !descriptor.entries.every(isObjectDescriptorEntry))
         throw serializationError(`Sandbox ${label} contains an invalid binary sidecar descriptor.`, { label })
-      const entries: Array<[string, unknown]> = []
-      for (const [key, item] of descriptor.entries)
-        entries.push([key, await decode(item, depth + 1)])
-      return Object.fromEntries(entries)
+      const entries = descriptor.entries
+      const latestSlot = new Map<string, number>()
+      for (let index = 0; index < entries.length; index++)
+        latestSlot.set(entries[index]![0], index)
+      const out: Record<string, unknown> = {}
+      for (let index = 0; index < entries.length; index++) {
+        const [key, item] = entries[index]!
+        const isFinal = latestSlot.get(key) === index
+        const decoded = walk(item, depth + 1, (resolved) => {
+          if (isFinal) setOwnProperty(out, key, resolved)
+        })
+        if (isFinal) setOwnProperty(out, key, decoded)
+      }
+      return out
     }
 
+    const sidecarId = descriptor.id
     if (descriptor.tag !== 'binary'
-      || !Number.isSafeInteger(descriptor.id)
-      || Object.is(descriptor.id, -0)
-      || (descriptor.id as number) < 0
+      || typeof sidecarId !== 'number'
+      || !Number.isSafeInteger(sidecarId)
+      || Object.is(sidecarId, -0)
+      || sidecarId < 0
       || (descriptor.kind !== 'blob' && descriptor.kind !== 'buffer' && descriptor.kind !== 'uint8array')
       || (typeof descriptor.type !== 'undefined' && typeof descriptor.type !== 'string')) {
       throw serializationError(`Sandbox ${label} contains an invalid binary sidecar descriptor.`, { label })
     }
 
-    if (state.sidecars + 1 > limits.maxSidecars)
-      throw transferLimitError(label, 'maxSidecars', state.sidecars + 1, limits.maxSidecars)
-    const bytes = await readSidecar(`${assetsDir}/${descriptor.id}`)
-    if (!bytes) {
-      throw serializationError(`Sandbox ${label} binary sidecar ${descriptor.id} does not exist.`, {
-        id: descriptor.id,
-        label,
-      })
-    }
-    if (state.sidecarBytes + bytes.byteLength > limits.maxSidecarBytes)
-      throw transferLimitError(label, 'maxSidecarBytes', state.sidecarBytes + bytes.byteLength, limits.maxSidecarBytes)
-    state.sidecars++
-    state.sidecarBytes += bytes.byteLength
-    return descriptor.kind === 'blob'
-      ? new Blob([bytes], { type: descriptor.type || '' })
-      : descriptor.kind === 'buffer'
-        ? Buffer.from(bytes)
-        : bytes
+    if (pendingSidecars.length + 1 > limits.maxSidecars)
+      throw transferLimitError(label, 'maxSidecars', pendingSidecars.length + 1, limits.maxSidecars)
+    pendingSidecars.push({
+      id: sidecarId,
+      kind: descriptor.kind,
+      type: descriptor.type,
+      assign,
+    })
+    return undefined
   }
 
-  return await decode(value, 0)
+  let rootValue: unknown
+  rootValue = walk(value, 0, (resolved) => {
+    rootValue = resolved
+  })
+  if (!pendingSidecars.length) return rootValue
+
+  signal?.throwIfAborted()
+  const abortController = new AbortController()
+  const readSignal = signal ? AbortSignal.any([signal, abortController.signal]) : abortController.signal
+  let sidecarBytes = 0
+  let firstError: { error: unknown } | undefined
+
+  const recordFailure = (error: unknown) => {
+    firstError ??= { error }
+    if (!abortController.signal.aborted)
+      abortController.abort(error)
+    return firstError.error
+  }
+
+  try {
+    await mapWithLimit(pendingSidecars, SIDECAR_READ_CONCURRENCY, async (sidecar) => {
+      if (firstError || abortController.signal.aborted) return
+      signal?.throwIfAborted()
+      let bytes: Awaited<ReturnType<TaskSandbox['fs']['readFile']>>
+      try {
+        bytes = await sandbox.fs.readFile(`${assetsDir}/${sidecar.id}`, { signal: readSignal })
+      }
+      catch (error) {
+        signal?.throwIfAborted()
+        if (firstError) return
+        throw recordFailure(error)
+      }
+      signal?.throwIfAborted()
+      if (firstError) return
+      if (!bytes) {
+        throw recordFailure(serializationError(`Sandbox ${label} binary sidecar ${sidecar.id} does not exist.`, {
+          id: sidecar.id,
+          label,
+        }))
+      }
+      const nextSidecarBytes = sidecarBytes + bytes.byteLength
+      if (nextSidecarBytes > limits.maxSidecarBytes)
+        throw recordFailure(transferLimitError(label, 'maxSidecarBytes', nextSidecarBytes, limits.maxSidecarBytes))
+      sidecarBytes = nextSidecarBytes
+      sidecar.assign(
+        sidecar.kind === 'blob'
+          ? new Blob([bytes], { type: sidecar.type || '' })
+          : sidecar.kind === 'buffer'
+            ? Buffer.from(bytes)
+            : bytes,
+      )
+    })
+  }
+  catch (error) {
+    signal?.throwIfAborted()
+    throw firstError ? firstError.error : error
+  }
+
+  return rootValue
 }

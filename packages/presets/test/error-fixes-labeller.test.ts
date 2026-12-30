@@ -1,7 +1,11 @@
+import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { defineAgent } from "@vite-hub/agent"
 import { expect, it } from "vitest"
 
+import { presetsErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { cleanupLabeller, labeller } from "../src/labeller.ts"
+import { labellerErrorDiagnostics } from "../src/labeller-error-diagnostics.ts"
 import { expectDiagnosticFixes } from "./support/diagnostics.ts"
 
 const codes = [
@@ -69,4 +73,28 @@ it("reports cleanupLabeller() on another Agent with a code and a fix", async () 
     code: "PRESETS_LABELLER_CLEANUP_AGENT_INVALID",
     fix: expect.stringContaining("extends: labeller"),
   })
+})
+
+it("keeps labellerErrorDiagnostics in parity with presetsErrorDiagnostics and isolated from other preset diagnostics", () => {
+  for (const code of codes) {
+    const params = { key: "dryRun", label: "Receipts", max: 100, name: "receipts" }
+    const labellerError = (labellerErrorDiagnostics[code] as (input: typeof params) => Error & { code: string, docs?: string, fix?: string })(params)
+    const presetsError = (presetsErrorDiagnostics[code] as (input: typeof params) => Error & { code: string, docs?: string, fix?: string })(params)
+    expect(labellerError.code).toBe(presetsError.code)
+    expect(labellerError.message).toBe(presetsError.message)
+    expect(labellerError.fix).toBe(presetsError.fix)
+    expect(labellerError.docs).toBe(presetsError.docs)
+    expect(labellerErrorDiagnostics.is(labellerError)).toBe(true)
+    expect(presetsErrorDiagnostics.is(labellerError)).toBe(true)
+    expect(presetsErrorDiagnostics[code].is(labellerError)).toBe(true)
+  }
+
+  const builtLabeller = readFileSync(fileURLToPath(new URL("../dist/labeller.js", import.meta.url)), "utf8")
+  expect(builtLabeller).not.toContain("PRESETS_BABYSITTER_")
+  expect(builtLabeller).not.toContain('"./error-diagnostics-')
+  const chunkMatch = /"\.\/(labeller-error-diagnostics-[^"]+\.js)"/.exec(builtLabeller)
+  expect(chunkMatch).not.toBeNull()
+  const builtChunk = readFileSync(fileURLToPath(new URL(`../dist/${chunkMatch![1]}`, import.meta.url)), "utf8")
+  expect(builtChunk).toContain("PRESETS_LABELLER_LABEL_COUNT_INVALID")
+  expect(builtChunk).not.toContain("PRESETS_BABYSITTER_")
 })

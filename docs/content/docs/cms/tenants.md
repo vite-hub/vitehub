@@ -26,7 +26,7 @@ export default defineEventHandler(event =>
 
 - **Blob + Database store only.** The GitHub store has one repository for all content, so `tenants` with `repo` throws `CONTENT_TENANTS_STORE_UNSUPPORTED`.
 - **A tenant starts empty by default.** `seed` fills only the base content. Reading a tenant that has no saves adds no rows.
-- **Top-level calls use the base.** With `tenants: true`, `content.collection()` and the other methods on `content` read and write the base content. `content.base` is the same runtime. Set `resolve` to take the tenant from the request instead.
+- **Bind each read and write.** Use `content.tenant(id)` or `content.base`. Calls such as `content.collection()`, `content.list()` and `content.tags()` are type errors and throw `CONTENT_TENANT_REQUIRED`.
 - **Tenant ids** are 1 to 63 lower-case letters, digits, dots, and dashes, as in `acme.example-1`. They start and end with a letter or digit and have no `..`. Other ids throw `CONTENT_TENANT_ID_INVALID`.
 
 `authorize` and `authorizeDraftRender` get the `tenant` of the call, or `null` for the base. [Tenants](/docs/content/server-api#tenants) lists the runtime API.
@@ -44,9 +44,45 @@ export default defineContent({
 })
 ```
 
-ViteHub runs every request of the app in the tenant that `resolve` returns, once per request. Inside a request, `content.collection()`, `content.get()`, `/api/content/**`, preview, and the other top-level calls use that tenant. Write `tenants` inline in `defineContent()`, so ViteHub sees it when it builds the app.
+ViteHub calls `resolve` once per request and serves `/api/content/**`, preview, the sitemap, and its other routes from that tenant. Write `tenants` inline in `defineContent()`, so ViteHub sees it when it builds the app.
 
-- **Outside a request, top-level calls throw.** A Schedule, a Queue job, or a script has no tenant, so `content.collection()` throws `CONTENT_TENANT_REQUIRED` instead of reading the base. Use `content.tenant(id)` or `content.base` there, or wrap the call in `content.tenants.run(request, callback)`.
+In your own code, `await content.forRequest(request)` returns the runtime of the tenant of a request. It is the same runtime as `content.tenant(id)`, or `content.base` when `resolve` returns `null`:
+
+```ts [server/api/posts.get.ts]
+import { defineEventHandler } from 'vite-hub/server'
+import content from '../content'
+
+export default defineEventHandler(async (event) => {
+  const site = await content.forRequest(event.req)
+  return site.collection('posts').list()
+})
+```
+
+A cached function takes the tenant id as an argument, so the id is part of the cache key:
+
+```ts [server/utils/post.ts]
+import { defineCachedFunction } from 'vite-hub/cache'
+import content from '../content'
+
+export const getPost = defineCachedFunction(
+  (tenant: string, id: string) => content.tenant(tenant).collection('posts').get(id),
+  { maxAge: 3600, getKey: (tenant: string, id: string) => `${tenant}:${id}`, tags: (tenant: string, id: string) => content.tenant(tenant).tags('posts', id) },
+)
+```
+
+A Queue job or a Schedule has no request, so it gets the tenant id in its payload:
+
+```ts [server/queues/welcome-post.ts]
+import { defineQueue } from 'vite-hub/queue'
+import content from '../content'
+
+export default defineQueue<{ tenant: string }>({
+  run: ({ payload }) => content.tenant(payload.tenant).collection('posts').save('welcome', { data: { title: 'Welcome' } }),
+})
+```
+
+- **Inside a request that ViteHub serves, `forRequest()` returns the tenant of that request**, whatever request you pass. Without `resolve`, it throws `CONTENT_TENANT_REQUIRED`.
+- **A read names one tenant.** In a preview of one tenant, a read of another tenant or of the base returns published content, never the drafts of the preview.
 - **Previews stay on their tenant.** A preview frame or a share link signed on one tenant gets 403 with `CONTENT_TENANT_MISMATCH` on another tenant or on the base content, and a base one on a tenant. A preview cookie of another tenant counts as no cookie, so the request reads published content.
 - **SEO files follow the tenant.** `/sitemap.xml`, `/rss.xml`, `/llms.txt`, `/llms-full.txt`, `/sitemap.md`, the `.md` copies, and `/mcp` use the published pages of the request's tenant. A shared `github()` Source appears on every site. The change stream follows the same tenant. Leave `seo.site` unset to use each request's origin. If you set it, all tenants use that origin.
 - **An invalid id** from `resolve` answers 400 with `CONTENT_TENANT_ID_INVALID`.

@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { createViteHubConsoleActionError } from "@vite-hub/internal/console"
 import { siteDraftLink } from "@vite-hub/internal/site-token"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
@@ -37,6 +38,8 @@ import type {
   ViteHubConsoleDocumentSummary,
   ViteHubConsoleMediaAccess,
 } from "@vite-hub/internal/console"
+import { contentRequestRuntime } from "../tenant-request.ts"
+
 import type { ContentAction, ContentDocumentsRuntime } from "../index.ts"
 
 type CollectionAction = Exclude<ContentAction, "read">
@@ -84,8 +87,9 @@ function isContentRuntime(value: unknown): value is ContentRuntime {
 }
 
 function contentRuntime(value: unknown): ContentRuntime {
-  if (!isContentRuntime(value)) throw contentErrorDiagnostics.CONTENT_RUNTIME_EXPORT_INVALID()
-  return value
+  const runtime = isRecord(value) ? contentRequestRuntime(value) : value
+  if (!isContentRuntime(runtime)) throw contentErrorDiagnostics.CONTENT_RUNTIME_EXPORT_INVALID()
+  return runtime
 }
 
 function failure(status: ViteHubConsoleActionFailure["status"], code: string, message: string, details?: Record<string, unknown>): Error {
@@ -439,8 +443,8 @@ export function contentConsoleActions(content: ContentRuntime): ViteHubConsoleDo
       const collections: ViteHubConsoleDocumentCollection[] = []
       for (const collection of content.collections()) {
         const id = collection.kind === "singleton" ? collection.id : undefined
-        const [read, write, publish] = await Promise.all((["read-draft", "write", "publish"] as const).map(action =>
-          content.can({ user: context.user, collection: collection.name, action, ...(id === undefined ? {} : { id }) })))
+        const [read, write, publish] = await mapWithLimit(["read-draft", "write", "publish"] as const, 3, action =>
+          content.can({ user: context.user, collection: collection.name, action, ...(id === undefined ? {} : { id }) }))
         if (!read) continue
         if (collection.kind === "singleton" && !await content.can({ user: context.user, collection: collection.name, action: "read-draft", id: collection.id })) continue
         const schema = json(collection.schema)

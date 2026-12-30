@@ -67,6 +67,7 @@ const viteHubOptionForms: Readonly<Record<keyof ViteHubOptions, ViteHubOptionFor
   seo: "object",
   systemd: "feature",
   trustProxy: "boolean",
+  ui: "boolean",
   webContainer: "object",
   webhooks: "object",
   workflow: "feature",

@@ -1,4 +1,4 @@
-import { rm } from "node:fs/promises"
+import { rm, stat } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
@@ -108,6 +108,55 @@ const workspacePluginName = "@vite-hub/workspace/vite"
 const databasePluginName = "@vite-hub/database/vite"
 const blobPluginName = "@vite-hub/blob/vite"
 
+const objectIds = new WeakMap<object, number>()
+let nextObjectId = 1
+
+function objectId(value: object): number {
+  let id = objectIds.get(value)
+  if (id === undefined) {
+    id = nextObjectId++
+    objectIds.set(value, id)
+  }
+  return id
+}
+
+function valueKey(value: unknown): string {
+  if (value === undefined) return "u"
+  if (value === null || typeof value === "boolean" || typeof value === "number" || typeof value === "string") return JSON.stringify(value)
+  if (typeof value === "function") return `fn:${objectId(value)}`
+  if (typeof value === "symbol") return `sym:${String(value)}`
+  if (Array.isArray(value)) return `[${value.map(valueKey).join(",")}]`
+  if (typeof value === "object") {
+    const prototype = Object.getPrototypeOf(value)
+    if (prototype !== null && Object.getPrototypeOf(prototype) !== null) return `obj:${objectId(value)}`
+    const entries = Object.entries(value).sort(([left], [right]) => left.localeCompare(right))
+    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${valueKey(item)}`).join(",")}}`
+  }
+  return String(value)
+}
+
+async function fileFingerprint(path: string): Promise<string> {
+  try {
+    const info = await stat(path, { bigint: true })
+    return `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`
+  }
+  catch {
+    return "missing"
+  }
+}
+
+interface ResolvedCmsPlan {
+  plan: CmsStorePlan | undefined
+  dialect: string | undefined
+}
+
+interface CachedCmsPlan {
+  handlers?: readonly string[]
+  watchedPaths: readonly string[]
+  stamps: readonly string[]
+  result: ResolvedCmsPlan
+}
+
 function absoluteDirs(root: string, directories: readonly string[] | undefined): string[] | undefined {
   return directories?.map(directory => resolve(root, directory))
 }
@@ -147,19 +196,79 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
   let projectRoot: string | undefined
   let serverDirs: string[] | undefined
   let resolvedPlugins: readonly unknown[] | undefined
+  const planCache = new Map<string, CachedCmsPlan>()
+
+  async function resolvePlanWithDialect(input: CmsPlanInput): Promise<ResolvedCmsPlan> {
+    const root = resolve(input.projectRoot)
+    const contentDirs = absoluteDirs(root, input.serverDirs) ?? [resolve(root, "server")]
+    const databaseRoot = resolve(input.databaseRoot ?? root)
+    const rawDatabaseServerDirs = input.databaseRoot === undefined ? input.databaseServerDirs ?? input.serverDirs : input.databaseServerDirs
+    const databaseServerDirs = absoluteDirs(databaseRoot, rawDatabaseServerDirs)
+    const definitionsKey = (input.contributions?.definitions ?? [])
+      .map(item => `${item.name}\0${item.definition}`)
+      .join("\n")
+    const targets = [...input.contributions?.tables ?? [], ...input.contributions?.uses ?? []]
+      .map(({ database, dialect }) => [database, dialect])
+    const cacheKey = `${root}\0${contentDirs.join("\0")}\0${databaseRoot}\0${(databaseServerDirs ?? []).join("\0")}\0${valueKey(input.database)}\0${definitionsKey}\0${JSON.stringify(targets)}`
+    const cached = planCache.get(cacheKey)
+    if (cached) {
+      const stamps = await Promise.all(cached.watchedPaths.map(fileFingerprint))
+      if (stamps.every((stamp, index) => stamp === cached.stamps[index])) {
+        const handlers = cached.handlers
+        if (!handlers) return cached.result
+        const { discoverDatabaseDefinitions } = await import("@vite-hub/database/config")
+        const definitions = discoverDatabaseDefinitions(databaseRoot, { contributions: input.contributions, options: input.database, serverDirs: databaseServerDirs })
+        if (definitions.length === handlers.length && definitions.every(({ handler }, index) => handler === handlers[index])) return cached.result
+      }
+    }
+    const file = await findContentEntry({ projectRoot: root, serverDirs: input.serverDirs?.slice() })
+    if (!file) {
+      const result: ResolvedCmsPlan = { dialect: undefined, plan: undefined }
+      planCache.set(cacheKey, {
+        result,
+        stamps: await Promise.all(contentDirs.map(fileFingerprint)),
+        watchedPaths: contentDirs,
+      })
+      return result
+    }
+    const usage = await readCmsStoreUsageFile(file, root, parseAst)
+    if (!usage) {
+      const watchedPaths = [...new Set([...contentDirs, file])]
+      const result: ResolvedCmsPlan = { dialect: undefined, plan: undefined }
+      planCache.set(cacheKey, {
+        result,
+        stamps: await Promise.all(watchedPaths.map(fileFingerprint)),
+        watchedPaths,
+      })
+      return result
+    }
+    const { discoverAppDatabases, resolveDefaultDatabase } = await import("@vite-hub/database/config")
+    const databases = discoverAppDatabases(databaseRoot, { contributions: input.contributions, database: input.database, serverDirs: databaseServerDirs })
+    const names = [...databases.keys()]
+    const plan = resolveCmsStorePlan(usage, { names, resolveDefault: resolveDefaultDatabase }, root)
+    const dialect = databases.get(plan.database)?.dialect
+    const handlers = [...databases.values()].map(database => database.handler)
+    const dbDirs = (databaseServerDirs ?? [resolve(databaseRoot, "server")]).map(directory => resolve(directory, "databases"))
+    const watchedPaths = [...new Set([
+      ...contentDirs,
+      file,
+      plan.file,
+      databaseRoot,
+      ...dbDirs,
+      ...handlers,
+    ])]
+    const result: ResolvedCmsPlan = { dialect, plan }
+    planCache.set(cacheKey, {
+      handlers,
+      result,
+      stamps: await Promise.all(watchedPaths.map(fileFingerprint)),
+      watchedPaths,
+    })
+    return result
+  }
 
   async function resolvePlan(input: CmsPlanInput): Promise<CmsStorePlan | undefined> {
-    const root = resolve(input.projectRoot)
-    const file = await findContentEntry({ projectRoot: root, serverDirs: input.serverDirs?.slice() })
-    if (!file) return
-    const usage = await readCmsStoreUsageFile(file, root, parseAst)
-    if (!usage) return
-    const { discoverAppDatabases, resolveDefaultDatabase } = await import("@vite-hub/database/config")
-    const databaseRoot = resolve(input.databaseRoot ?? root)
-    const databaseServerDirs = input.databaseRoot === undefined ? input.databaseServerDirs ?? input.serverDirs : input.databaseServerDirs
-    const databases = discoverAppDatabases(databaseRoot, { contributions: input.contributions, database: input.database, serverDirs: absoluteDirs(databaseRoot, databaseServerDirs) })
-    const names = [...databases.keys()]
-    return resolveCmsStorePlan(usage, { names, resolveDefault: resolveDefaultDatabase }, root)
+    return (await resolvePlanWithDialect(input)).plan
   }
 
   return {
@@ -218,14 +327,9 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
         const databaseServerDirs = absoluteDirs(databaseRoot, context.serverDirs)
         const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
         const contributed = await collectDatabaseContributions(context.plugins ?? resolvedPlugins, { ...context, rootDir: databaseRoot, projectRoot: context.projectRoot ?? root }, { skipTableFactories: true })
-        const plan = await resolvePlan({ contributions: contributed, database: context.database, databaseRoot, databaseServerDirs, projectRoot: root, serverDirs: contentServerDirs })
+        const { plan, dialect } = await resolvePlanWithDialect({ contributions: contributed, database: context.database, databaseRoot, databaseServerDirs, projectRoot: root, serverDirs: contentServerDirs })
         if (!plan) return []
-        const { discoverAppDatabases } = await import("@vite-hub/database/config")
-        const postgres = discoverAppDatabases(databaseRoot, {
-          contributions: contributed,
-          database: context.database,
-          serverDirs: databaseServerDirs,
-        }).get(plan.database)?.dialect === "postgresql"
+        const postgres = dialect === "postgresql"
         const historyModule = postgres ? imports.blobDatabasePostgres ?? defaultImports.blobDatabasePostgres : imports.blobDatabase
         const sessionsModule = imports.contentDatabase && (postgres ? imports.contentDatabasePostgres : imports.contentDatabase)
         return [
@@ -290,6 +394,7 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
       const onChange = (file: string) => {
         const path = resolve(file)
         if (!directories.some(directory => dirname(path) === directory) || !/[\\/]content\.[cm]?[jt]s$/.test(path)) return
+        planCache.clear()
         const previous = current
         current = describePlan()
         void Promise.all([previous, current]).then(async ([before, after]) => {

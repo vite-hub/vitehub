@@ -5,9 +5,9 @@ import * as v from "valibot"
 
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentInputErrorCodes } from "./input-errors.ts"
-import { operationTenant } from "./tenant-request.ts"
-import type { ContentTenantRequests } from "./tenant-request.ts"
+import { contentRequestRuntime, contentTenantRequests, operationTenant } from "./tenant-request.ts"
 
+import type { ContentTenantRequests } from "./tenant-request.ts"
 import type { OperationActor, OperationDefinition, OperationInit, OperationRunContext } from "@vite-hub/internal/operations"
 import type { AnyContentCollection, ContentDocumentStatus, ContentStatusOptions, ContentWriteOptions } from "./collections-types.ts"
 import type { ContentFieldIssue } from "./documents.ts"
@@ -16,7 +16,7 @@ import type { ContentDevSaveResult } from "./results.ts"
 
 type CollectionAction = Exclude<ContentAction, "read">
 
-export type ContentOperationsRuntime = { [operationTenant]?: ContentTenantRequests["runTenant"] } & Pick<ContentDocumentsRuntime, "can" | "checkDocuments" | "collection" | "collections" | "hasPolicy" | "head" | "publish" | "revisions" | "schedule" | "schedules" | "sitemap" | "tenant" | "tenants" | "trash" | "purgeTrash" | "unschedule"> & Partial<Pick<ContentDocumentsRuntime, "canRenderDraft" | "preview" | "seo">>
+export type ContentOperationsRuntime = { [operationTenant]?: ContentTenantRequests["bind"] } & Pick<ContentDocumentsRuntime, "can" | "checkDocuments" | "collection" | "collections" | "hasPolicy" | "head" | "publish" | "revisions" | "schedule" | "schedules" | "sitemap" | "tenant" | "tenants" | "trash" | "purgeTrash" | "unschedule"> & Partial<Pick<ContentDocumentsRuntime, "canRenderDraft" | "preview" | "seo">>
 
 const runtimeMembers = ["can", "collection", "collections", "publish", "revisions", "schedule", "schedules", "sitemap", "unschedule"]
 
@@ -83,7 +83,8 @@ export async function contentRuntime(): Promise<ContentOperationsRuntime> {
   if (!load) {
     throw withStatus(new ViteHubError("CONTENT_UNDEFINED", "This app has no server/content.ts, so there is no Content to work on."), 409, "Create server/content.ts with `export default defineContent({ ... })`.")
   }
-  const content = (await load()).default
+  const exported = (await load()).default
+  const content = isObject(exported) ? contentRequestRuntime(exported) : exported
   if (!isRuntime(content)) {
     throw withStatus(new ViteHubError("CONTENT_UNDEFINED", "server/content.ts does not default-export a defineContent() runtime."), 409, "Write `export default defineContent({ ... })`.")
   }
@@ -92,7 +93,7 @@ export async function contentRuntime(): Promise<ContentOperationsRuntime> {
 
 /** The runtime with the documents of one tenant. Its `can` asks `authorize` with that tenant. */
 export function tenantRuntime(content: ContentOperationsRuntime, tenant: string): ContentOperationsRuntime {
-  return Object.assign(Object.create(content), content.tenant(tenant))
+  return Object.create(content, Object.getOwnPropertyDescriptors(content.tenant(tenant)))
 }
 
 async function inTenant<T>(tenant: string | undefined, ctx: OperationRunContext, work: () => Promise<T>): Promise<T> {
@@ -105,7 +106,7 @@ async function inTenant<T>(tenant: string | undefined, ctx: OperationRunContext,
       return await run(runtime.tenant, work)
     }
     const { request } = ctx.app
-    return request === undefined ? await work() : await (await contentRuntime()).tenants.run(request, work)
+    return request === undefined ? await work() : await contentTenantRequests(await contentRuntime()).run(request, work)
   })
 }
 

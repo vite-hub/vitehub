@@ -53,6 +53,7 @@ import {
 } from "./requirements.ts";
 import { markBuiltInSandboxRuntime } from "./runtime.ts";
 import { acquireFileLock } from "./file-lock.ts";
+import { isExcludedSandboxPath, normalizeExcludedSandboxPaths } from "./file-listing.ts";
 import { collectProcessWithInput, createSandboxSession, failureMessage, type RuntimeSession } from "./session.ts";
 
 type HostChildProcess = ChildProcessByStdio<Writable | null, Readable, Readable>;
@@ -526,14 +527,11 @@ async function createTrustedHostSession(options: {
         },
       );
     },
-    async listFiles({
-      path,
-      recursive = false,
-    }: {
-      path: string;
-      recursive?: boolean;
-    }) {
+    supportsListExclude: true,
+    async listFiles({ exclude, path, recursive = false }: { exclude?: readonly string[]; path: string; recursive?: boolean }) {
       const root = resolveSessionPath(options.root, path);
+      const excluded = normalizeExcludedSandboxPaths(exclude);
+      if (isExcludedSandboxPath(path, excluded)) return [];
       const entries: SandboxFileEntry[] = [];
       await visit(root, path);
       return entries.sort((left, right) => left.path.localeCompare(right.path));
@@ -542,15 +540,12 @@ async function createTrustedHostSession(options: {
         for (const entry of await readdir(directory, { withFileTypes: true })) {
           const physicalPath = join(directory, entry.name);
           const logicalPath = posix.join(logicalDirectory, entry.name);
+          if (isExcludedSandboxPath(logicalPath, excluded)) continue;
           const item = await lstat(physicalPath);
           entries.push({
             path: logicalPath,
             size: entry.isFile() ? item.size : undefined,
-            type: entry.isDirectory()
-              ? "directory" as const
-              : entry.isSymbolicLink()
-                ? "symlink" as const
-                : "file" as const,
+            type: entry.isDirectory() ? "directory" : entry.isSymbolicLink() ? "symlink" : "file",
           });
           if (recursive && entry.isDirectory()) await visit(physicalPath, logicalPath);
         }

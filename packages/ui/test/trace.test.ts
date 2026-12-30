@@ -74,4 +74,30 @@ describe("TraceRun", () => {
     await proxyWrapper.get("[data-trace-step] [data-slot=trace-collapsible-trigger]").trigger("click");
     expect(proxyWrapper.get("[data-slot=code-block-content]").text()).toBe("[Unable to display payload: cannot inspect attributes]");
   });
+
+  it("reads step attributes once per render and defers payload formatting until the step opens", async () => {
+    let reads = 0;
+    const stepWithGetter: TraceStepView = {
+      events: [],
+      id: "lazy",
+      name: "Lazy step",
+      startTime: "2026-08-23T09:04:10.000Z",
+      status: "completed",
+      type: "run",
+      get attributes() {
+        reads++;
+        return { key: "value" };
+      },
+    };
+    const wrapper = mountTest(TraceRun, {
+      attachTo: document.body,
+      global,
+      props: { defaultOpen: true, run: run("completed", [stepWithGetter]) },
+    });
+    expect(reads).toBe(1);
+    expect(wrapper.find("[data-slot=code-block-content]").exists()).toBe(false);
+
+    await wrapper.get("[data-trace-step] [data-slot=trace-collapsible-trigger]").trigger("click");
+    expect(wrapper.get("[data-slot=code-block-content]").text()).toContain('"key": "value"');
+  });
 });

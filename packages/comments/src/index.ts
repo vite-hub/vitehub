@@ -1,11 +1,13 @@
+import * as v from "valibot"
 import { clientRateLimitIssue } from "@vite-hub/internal/runtime/client-rate-limit"
 
 import { reportAction } from "./operations-core/actions.ts"
 import { markCommentsDefinition } from "./operations-core/define.ts"
 import { commentsErrorDiagnostics } from "./operations-core/errors.ts"
-import { can, createThread, earlierReply, earlierThread, editMessage, replyToThread, scopeOf, suggest, threadChanged } from "./operations-core/service.ts"
+import { can, createThread, earlierReply, earlierThread, editMessage, replyToThread, requestIdSchema, scopeOf, suggest, threadChanged } from "./operations-core/service.ts"
 import { commentsErrors } from "./errors.ts"
 import { pendingKey, runtimeOf, runtimes } from "./installed.ts"
+import { replyMessageId } from "./reply-id.ts"
 import { normalizeCommentPage } from "./page.ts"
 
 import type { Result } from "@vite-hub/runtime"
@@ -73,8 +75,8 @@ export interface Comments {
    * server checked before, such as Console section access; a route of your own usually passes nothing.
    */
   can(context: { user: CommentsUser | null, action: CommentAction, thread?: CommentThread, subject?: CommentSubject, console?: boolean }, gate?: CommentsPolicyGate): Promise<boolean>
-  /** People that `@` suggests to `user`, at most 20: `people`, else Auth, else the authors of threads that `user` may read. */
-  people(context: { query: string, user: CommentsUser | null, thread?: CommentThread, subject?: CommentSubject, limit?: number, gate?: CommentsPolicyGate }): Promise<Result<CommentUser[], Codes<"COMMENTS_NOT_INSTALLED">>>
+  /** People that `@` suggests to `user`, at most 20: `people`, else Auth, else the authors of threads that `user` may read. An aborted search returns no suggestions. */
+  people(context: { query: string, user: CommentsUser | null, thread?: CommentThread, subject?: CommentSubject, limit?: number, signal?: AbortSignal, gate?: CommentsPolicyGate }): Promise<Result<CommentUser[], Codes<"COMMENTS_NOT_INSTALLED">>>
   /**
    * With `forge`: brings the thread's pull request comments in line with the thread now, and posts what failed
    * before. Every change starts this on its own; `flush()` waits for it.
@@ -159,6 +161,10 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
       }
     }),
     findReply: (threadId, requestId) => withRuntime(async (current) => {
+      if (current.store.getThreadMessage && v.is(requestIdSchema, requestId)) {
+        const found = await current.store.getThreadMessage(threadId, await replyMessageId(threadId, requestId))
+        return found ? [undefined, found.message] : notFound(threadId)
+      }
       const found = await current.store.getById(threadId)
       if (!found) return notFound(threadId)
       try {
@@ -254,9 +260,9 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
       const current = await runtime()
       return can(current ?? { definition: options }, context, gate)
     },
-    people: ({ query, user, thread, subject, limit = 20, gate }) => withRuntime(async (current) => {
+    people: ({ query, user, thread, subject, limit = 20, gate, signal }) => withRuntime(async (current) => {
       if (subject) scopeOf(current, subject)
-      return [undefined, await suggest(current, { limit: Math.min(Math.max(limit, 1), 20), query, user, ...(gate ? { gate } : {}), ...(thread ? { thread } : {}), ...(subject ? { subject } : {}) })]
+      return [undefined, await suggest(current, { signal, limit: Math.min(Math.max(limit, 1), 20), query, user, ...(gate ? { gate } : {}), ...(thread ? { thread } : {}), ...(subject ? { subject } : {}) })]
     }),
     async sync(threadId) {
       await runtime()
