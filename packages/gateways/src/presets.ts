@@ -348,16 +348,13 @@ export function openrouter(options?: AiGatewayPresetOptions): AiModelGateway<Hos
   }, options))
 }
 
-/**
- * [TrustedRouter](https://trustedrouter.com/docs?utm_source=vitehub). Serves Codex and Claude Code. Reads
- * `TRUSTEDROUTER_API_KEY`. Requests carry `X-Title: ViteHub`; set `X-Title` in `headers` to send your app name.
- */
+/** [TrustedRouter](https://trustedrouter.com/docs). Serves Codex and Claude Code. Reads `TRUSTEDROUTER_API_KEY`. */
 export function trustedrouter(options?: AiGatewayPresetOptions): AiModelGateway<HostedRoutes> {
   return modelGateway<HostedRoutes>(preset({
     name: "trustedrouter",
     baseURL: { "codex": "https://api.trustedrouter.com/v1", "claude-code": "https://api.trustedrouter.com", "openai-compatible": "https://api.trustedrouter.com/v1" },
     apiKey: apiKeyFromEnv("trustedrouter"),
-  }, { ...options, headers: { "X-Title": "ViteHub", ...options?.headers } }))
+  }, options))
 }
 
 /**

@@ -39,7 +39,7 @@ Preset types list what they serve, so TypeScript catches a wrong gateway:
 - CLIProxyAPI, LiteLLM, Ollama, the AI emulator, OpenRouter, TrustedRouter, the [model providers](#model-providers), OpenAI, Anthropic, and the Cloudflare OpenAI-compatible endpoint forward only model APIs, not TypeSafe's `/v1/systemone`.
 - `chatgpt()` has no key and no `ask()`. It uses the plan of a ChatGPT [Connection](/docs/connections/chatgpt). Only the Agent runtime reads it.
 
-[`trustedrouter()`](https://trustedrouter.com/docs?utm_source=vitehub) sends `X-Title: ViteHub` with each request. To send your app name, pass `trustedrouter({ headers: { 'X-Title': 'My app' } })`. The [public model list](https://api.trustedrouter.com/v1/models) has every model ID.
+See the [TrustedRouter model list](https://api.trustedrouter.com/v1/models) for available model IDs.
 
 Behind Cloudflare Access, pass `cloudflareAccess()` as `headers`, such as `cliproxy({ headers: cloudflareAccess() })`. It returns `CF-Access-Client-Id` and `CF-Access-Client-Secret` from `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`.
 

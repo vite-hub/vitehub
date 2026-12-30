@@ -48,10 +48,10 @@ describe("AI gateway presets", () => {
     await expect(resolveAiGatewayRoute(anthropic({ apiKey: undefined }), "claude-code", {})).rejects.toMatchObject({ code: "GATEWAYS_R0002" })
   })
 
-  it("names ViteHub to TrustedRouter unless the caller sets X-Title", async () => {
+  it("sends only caller-supplied headers to TrustedRouter", async () => {
     vi.stubEnv("TRUSTEDROUTER_API_KEY", "tr-key")
-    expect(await resolveAiGatewayRoute(trustedrouter(), "codex", {})).toEqual({ apiKey: "tr-key", auth: "bearer", baseURL: "https://api.trustedrouter.com/v1", headers: [["X-Title", "ViteHub"]] })
-    expect(await resolveAiGatewayRoute(trustedrouter({ headers: { "X-Title": "My app", "X-Extra": "1" } }), "claude-code", {})).toMatchObject({ baseURL: "https://api.trustedrouter.com", headers: [["X-Title", "My app"], ["X-Extra", "1"]] })
+    expect(await resolveAiGatewayRoute(trustedrouter(), "codex", {})).toEqual({ apiKey: "tr-key", auth: "bearer", baseURL: "https://api.trustedrouter.com/v1", headers: [] })
+    expect(await resolveAiGatewayRoute(trustedrouter({ headers: { "x-title": "My app", "X-Extra": "1" } }), "claude-code", {})).toMatchObject({ baseURL: "https://api.trustedrouter.com", headers: [["x-title", "My app"], ["X-Extra", "1"]] })
     await expect(resolveAiGatewayRoute(trustedrouter({ apiKey: undefined }), "codex", {})).rejects.toMatchObject({ code: "GATEWAYS_R0002" })
   })
 

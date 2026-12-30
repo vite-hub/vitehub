@@ -59,7 +59,7 @@ describe("languageModel()", () => {
     expect(request.body).toMatchObject({ model: "google/gemini-3-flash" })
   })
 
-  it("sends each model API of TrustedRouter to its endpoint with the app title", async () => {
+  it("sends each model API of TrustedRouter to its endpoint without adding an app title", async () => {
     const responses = { chat: chatCompletion, messages: anthropicMessage, responses: openaiResponse }
     const urls = { chat: "https://api.trustedrouter.com/v1/chat/completions", messages: "https://api.trustedrouter.com/v1/messages", responses: "https://api.trustedrouter.com/v1/responses" }
     for (const api of ["chat", "messages", "responses"] as const) {
@@ -68,7 +68,7 @@ describe("languageModel()", () => {
       const request = sent(fetch)
       expect(request.url).toBe(urls[api])
       expect(request.headers.get("authorization")).toBe("Bearer tr-key")
-      expect(request.headers.get("x-title")).toBe("ViteHub")
+      expect(request.headers.has("x-title")).toBe(false)
       expect(request.body).toMatchObject({ model: "anthropic/claude-sonnet-5.5" })
     }
   })

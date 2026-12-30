@@ -167,7 +167,7 @@ The `gemini` route serves the Gemini CLI, which reads `GOOGLE_GEMINI_BASE_URL` a
 
 `moonshot()`, `zai()`, and `minimax()` take `region: 'china'` for a key from the China platform. `zai({ codingPlan: true })` uses the GLM Coding Plan endpoint. `alibaba({ region, workspaceId })` selects the Model Studio region and, with `workspaceId`, the workspace domain, which also serves Codex. See [Model providers](https://vitehub.dev/docs/gateways/configure#model-providers).
 
-`trustedrouter()` sends `X-Title: ViteHub` with each request. To send your app name, pass `trustedrouter({ headers: { 'X-Title': 'My app' } })`. The [public model list](https://api.trustedrouter.com/v1/models) has every model ID.
+See the [TrustedRouter model list](https://api.trustedrouter.com/v1/models) for available model IDs.
 
 `cloudflareAccess()` returns the `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers for a gateway behind Cloudflare Access, from `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`. Pass it as `headers`, for example `cliproxy({ headers: cloudflareAccess() })`.
 

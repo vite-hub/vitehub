@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { discoverAgentGatewayEnv } from "../src/channel-env-discovery.ts"
-import { anthropic, cliproxy, cloudflare, cloudflareAccess, defineAiGateway, litellm, ollama, openai, openrouter, typesafe, vercel } from "@vite-hub/gateways"
+import { anthropic, cliproxy, cloudflare, cloudflareAccess, defineAiGateway, litellm, ollama, openai, openrouter, trustedrouter, typesafe, vercel } from "@vite-hub/gateways"
 import { claudeCodeDriver, codexDriver, defineAgent } from "../src/index.ts"
 import { createAgentInspectionMetadata } from "../src/workspace-agent.ts"
 import { languageModel } from "@vite-hub/gateways/ai-sdk"
@@ -77,6 +77,21 @@ describe("gateway resolution", () => {
     const resolved = await resolveAgentDriverGateway(gateway, "codex", context)
     expect(resolved.launchArgs).not.toContain("env_key")
     expect(resolved.launchArgs).toContain('env_http_headers={\\"x-api-key\\"=\\"VITEHUB_GATEWAY_API_KEY\\"}')
+  })
+
+  it("routes Codex and Claude Code through TrustedRouter without adding headers", async () => {
+    vi.stubEnv("TRUSTEDROUTER_API_KEY", "tr-key")
+    const gateway = trustedrouter()
+    const codex = await resolveAgentDriverGateway(gateway, "codex", context)
+    expect(codex.environment.VITEHUB_GATEWAY_API_KEY).toBe("tr-key")
+    expect(codex.launchArgs).toContain("https://api.trustedrouter.com/v1")
+    expect(codex.launchArgs).not.toContain("env_http_headers")
+    const claude = await resolveAgentDriverGateway(gateway, "claude-code", context)
+    expect(claude.environment).toMatchObject({
+      ANTHROPIC_AUTH_TOKEN: "tr-key",
+      ANTHROPIC_BASE_URL: "https://api.trustedrouter.com",
+      ANTHROPIC_CUSTOM_HEADERS: "",
+    })
   })
 
   it("sets the Claude Code gateway environment", async () => {

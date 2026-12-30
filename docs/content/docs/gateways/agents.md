@@ -51,9 +51,9 @@ Each harness Driver uses one route. Codex uses `codex` (OpenAI Responses), Claud
 
 ### Model IDs for each provider
 
-The model ID depends on the preset. A model provider preset takes the provider's own ID, and `openrouter()` and `trustedrouter()` take `<vendor>/<model>`. These IDs were current on 27 November 2026, and each one supports tool calls:
+The model ID depends on the preset. A model provider preset takes the provider's own ID, and `openrouter()` and `trustedrouter()` take `<vendor>/<model>`. These examples use models that support tool calls:
 
-| Models | Model provider preset | `openrouter()` |
+| Models | Model provider preset | `openrouter()` and `trustedrouter()` |
 | --- | --- | --- |
 | Kimi | `moonshot()`: `kimi-k3.1-pro` | `moonshotai/kimi-k3.1-pro` |
 | GLM | `zai()`: `glm-5.3` | `z-ai/glm-5.3` |
