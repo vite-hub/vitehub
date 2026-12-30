@@ -366,10 +366,12 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
         throw error
       })
       await writeFile(temporary, raw ? toWriteData(value) : String(value), { mode, flag: "wx" })
-      const previousExpiry = await readExpiry(key)
+      const [previousExpiry, previousMetadata] = await Promise.all([
+        readExpiry(key),
+        existsSync(metadataFolder) ? readMetadata(key) : undefined,
+      ])
       const extendsLifetime = previousExpiry !== undefined && (expiresAt === undefined || expiresAt > previousExpiry)
       await writeKeyRecord(key, name)
-      const previousMetadata = existsSync(metadataFolder) ? await readMetadata(key) : undefined
       const backup = temporary + ".previous"
       let hasBackup = false
       if (extendsLifetime) {
@@ -382,8 +384,8 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
         }
       }
       try {
-        if (!extendsLifetime) await writeExpiry(key, expiresAt)
         await writeMetadata(key, metadata)
+        if (!extendsLifetime) await writeExpiry(key, expiresAt)
         await rename(temporary, destination)
         renamed = true
         if (extendsLifetime) await writeExpiry(key, expiresAt)
@@ -394,8 +396,12 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
           if (hasBackup) await rename(backup, destination)
           else await rm(destination, { force: true })
         }
-        if (await readExpiry(key) !== previousExpiry) await writeExpiry(key, previousExpiry)
-        await writeMetadata(key, previousMetadata)
+        await Promise.allSettled([
+          readExpiry(key).then(async (current) => {
+            if (current !== previousExpiry) await writeExpiry(key, previousExpiry)
+          }),
+          writeMetadata(key, previousMetadata),
+        ])
         throw error
       }
       finally {

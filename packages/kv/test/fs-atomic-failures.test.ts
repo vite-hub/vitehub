@@ -164,3 +164,24 @@ it.each([undefined, 60])("keeps the previous metadata and TTL when a shorter-liv
   await expect(driver.expiryItem!("ticket")).resolves.toBe(deadline)
   expect((await driver.listKeys!({ limit: 10 })).details?.get("ticket")?.metadata).toEqual({ version: 1 })
 })
+
+it("keeps the original deadline and reports the first write error while the disk stays full", async () => {
+  const driver = await openFsLiteDriver(base)
+  await driver.setItem!("ticket", "old", { ttl: 60, metadata: { version: 1 } })
+  const deadline = await driver.expiryItem!("ticket")
+  const write = promises.writeFile
+  const failure = Object.assign(new Error("Disk full"), { code: "ENOSPC" })
+  let writes = 0
+  vi.spyOn(promises, "writeFile").mockImplementation(async (path, data, options) => {
+    if (dirname(String(path)) !== base && ++writes > 1) {
+      if (writes === 2) throw failure
+      throw Object.assign(new Error("Disk still full"), { code: "ENOSPC" })
+    }
+    await write(path, data, options)
+  })
+
+  await expect(driver.setItem!("ticket", "new", { ttl: 1, metadata: { version: 2 } })).rejects.toBe(failure)
+  vi.setSystemTime(Date.now() + 2000)
+  await expect(driver.getItem("ticket", {})).resolves.toBe("old")
+  await expect(driver.expiryItem!("ticket")).resolves.toBe(deadline)
+})
