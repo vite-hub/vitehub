@@ -92,11 +92,25 @@ export function availablePort() {
   return withReservedPort(async port => port)
 }
 
+const gracefulShutdownEnv = { CI: "", TEST: "" }
+
+async function stopNodeServer(child: ReturnType<typeof spawn>) {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  const timeout = setTimeout(() => child.kill("SIGKILL"), 10_000)
+  try {
+    child.kill("SIGTERM")
+    await once(child, "exit")
+  }
+  finally {
+    clearTimeout(timeout)
+  }
+}
+
 export async function startNodeServer(entry: string, cwd: string, env: NodeJS.ProcessEnv): Promise<{ code?: number | null, output: string, status?: number }> {
   const port = await availablePort()
   const child = spawn(process.execPath, [entry], {
     cwd,
-    env: { ...process.env, ...env, HOST: "127.0.0.1", PORT: String(port) },
+    env: { ...process.env, ...env, ...gracefulShutdownEnv, HOST: "127.0.0.1", PORT: String(port) },
     stdio: ["ignore", "pipe", "pipe"],
   })
   let output = ""
@@ -119,11 +133,9 @@ export async function startNodeServer(entry: string, cwd: string, env: NodeJS.Pr
     throw new Error(`The server neither served nor exited:\n${output}`)
   }
   finally {
-    child.kill("SIGKILL")
+    await stopNodeServer(child)
   }
 }
-
-const gracefulShutdownEnv = { CI: "", TEST: "" }
 
 export async function withNodeServer<T>(entry: string, cwd: string, callback: (origin: string) => Promise<T>) {
   const port = await availablePort()
@@ -154,10 +166,7 @@ export async function withNodeServer<T>(entry: string, cwd: string, callback: (o
     throw new Error(`Consumer server did not start.\n${stdout}${stderr}`)
   }
   finally {
-    if (child.exitCode === null) {
-      child.kill("SIGTERM")
-      await once(child, "exit")
-    }
+    await stopNodeServer(child)
   }
 }
 
