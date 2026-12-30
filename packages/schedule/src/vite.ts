@@ -104,7 +104,7 @@ export interface ScheduleNitroConfigOptions extends ScheduleOptions {
   serverDirs?: string[]
 }
 
-interface InternalScheduleNitroConfigOptions extends ScheduleNitroConfigOptions {
+interface InternalScheduleNitroConfigOptions extends ScheduleNitroConfigOptions, InternalScheduleVitePluginOptions {
   generatedOwner?: ViteHubGeneratedOwner
   contributions?: readonly CollectedScheduleContribution[]
   leaseDatabaseImport?: string
@@ -956,7 +956,7 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
     hostTimings: Object.fromEntries(hostTimings),
     inventoryDefinitions,
     crons,
-    importBase: (options as InternalScheduleVitePluginOptions).importBase,
+    importBase: internal.importBase,
     leaseDatabaseImport: internal.leaseDatabaseImport,
     runDatabase,
     recordHostRuns,
@@ -970,7 +970,7 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
     standaloneScheduleNames: standaloneDefinitions.map(definition => definition.name),
     startableDefinitions,
     staticDefinitions,
-    runtimeImport: (options as InternalScheduleVitePluginOptions).runtimeImport,
+    runtimeImport: internal.runtimeImport,
   })
   return mergeNitroScheduleConfig(nitro, {
     crons,

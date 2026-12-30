@@ -3472,7 +3472,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     const production = createNuxt(false)
     const definition = `${tmp}/vitehub-nuxt/custom-server/connections/mail.ts`
     const actor = `${tmp}/vitehub-nuxt/custom-server/connections-actor.ts`
-    const generatedDir = `${tmp}/vitehub-nuxt/.vitehub/nitro/connections`
+    const generatedDir = `${tmp}/vitehub-nuxt/.vitehub/nuxt-build/nitro/connections`
     await writeSource(actor, "export default () => \"user:owner\"\n")
     await writeSource(definition, `import { apiKey, defineConnection } from "vite-hub/connections"
 export default defineConnection({ provider: apiKey({ origins: ["https://api.example.com"] }) })
