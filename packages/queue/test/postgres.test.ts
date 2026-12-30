@@ -116,7 +116,6 @@ function exitCode(child: ChildProcess): Promise<number | null> {
 
 async function createRuns(queueTable: string) {
   await sql!`create table ${sql!(`${queueTable}_runs`)} (key text not null, worker text not null, attempts int not null, phase text not null)`
-  tables.push(`${queueTable}_runs`)
 }
 
 afterEach(async () => {
@@ -125,9 +124,7 @@ afterEach(async () => {
 })
 
 afterAll(async () => {
-  if (!sql) return
-  for (const name of tables) await sql`drop table if exists ${sql(name)}, ${sql(`${name}_dedupe`)}`
-  await sql.end()
+  await sql?.end()
 })
 
 describe("postgres Queue connection", () => {
@@ -159,6 +156,11 @@ describe("postgres Queue connection", () => {
 })
 
 describe.skipIf(!url)("postgres Queue provider", () => {
+  it("keeps its tables in a schema of this test file", async () => {
+    const [{ schema }] = await sql!<{ schema: string }[]>`select current_schema() as schema`
+    expect(schema).toMatch(/^queue_test_/)
+  })
+
   it("starts with preprovisioned tables and a DML-only role", async () => {
     const admin = sql!
     const name = table()
@@ -215,7 +217,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
 
   it("handles an idle control pool connection being closed by Postgres", async () => {
     const connectionUrl = new URL(url!)
-    connectionUrl.searchParams.set("options", "-c idle_session_timeout=1000")
+    connectionUrl.searchParams.set("options", `${connectionUrl.searchParams.get("options")} -c idle_session_timeout=1000`)
     vi.stubEnv("VITEHUB_TEST_QUEUE_DATABASE_URL", connectionUrl.href)
     const definition = defineDatabase({ connection: { url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_QUEUE_DATABASE_URL" } } }, dialect: "postgresql", driver: "node-postgres", schema: {} })
     const db = createNodePostgresDatabase(definition, { binding: "DB" })
@@ -772,7 +774,6 @@ describe.skipIf(!url)("postgres Queue provider", () => {
 
   it("runs jobs on the connection of a Database whose URL comes from another variable", async () => {
     const saved = { DATABASE_URL: process.env.DATABASE_URL, QUEUE_POSTGRES_URL: process.env.QUEUE_POSTGRES_URL }
-    tables.push("vitehub_queue_jobs")
     process.env.DATABASE_URL = "postgres://nobody:nothing@127.0.0.1:1/unrelated"
     delete process.env.QUEUE_POSTGRES_URL
     process.env.VITEHUB_TEST_QUEUE_DATABASE_URL = url
@@ -804,7 +805,6 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   })
 
   it("runs jobs on the pg Pool of a node-postgres Database when postgres.js is not installed", async () => {
-    tables.push("vitehub_queue_jobs")
     vi.stubEnv("QUEUE_POSTGRES_URL", undefined)
     vi.stubEnv("VITEHUB_TEST_QUEUE_DATABASE_URL", url!)
     vi.doMock("postgres", () => {
@@ -846,7 +846,6 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   })
 
   it.each(["send", "job operation", "worker poll"])("follows Database connection replacement through %s", async (refresh) => {
-    tables.push("vitehub_queue_jobs")
     vi.stubEnv("QUEUE_POSTGRES_URL", undefined)
     vi.stubEnv("VITEHUB_TEST_QUEUE_DATABASE_URL", url!)
     const definition = defineDatabase({ connection: { url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_QUEUE_DATABASE_URL" } } }, dialect: "postgresql", schema: {} })
@@ -889,7 +888,6 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   }, 15_000)
 
   it.each(["standalone", "local app"])("creates a send-only direct Postgres client in a %s", async (mode) => {
-    tables.push("vitehub_queue_jobs")
     vi.stubEnv("QUEUE_POSTGRES_URL", url!)
     const queue = `direct_${randomUUID()}`
     const factory = vi.fn(createLocalQueueRuntimeClient)
@@ -1097,7 +1095,6 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   }, 60_000)
 
   it("sends jobs from a server with QUEUE_WORKERS=false and runs them only on a server with workers", async () => {
-    tables.push("vitehub_queue_jobs")
     const runsTable = table()
     await sql!`create table ${sql!(runsTable)} (key text not null, worker text not null)`
     const queue = `workers_${randomUUID().replaceAll("-", "").slice(0, 12)}`
@@ -1130,6 +1127,7 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
   const otherUrl = () => {
     const other = new URL(url!)
     other.pathname = `/${otherDatabase}`
+    other.searchParams.delete("options")
     return other.href
   }
 
@@ -1143,7 +1141,6 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
   }
 
   async function withRuntime(driver: Parameters<typeof createTestDatabase>[0], run: (db: ReturnType<typeof createTestDatabase>, queue: string, ran: unknown[]) => Promise<void>, workers = true) {
-    tables.push("vitehub_queue_jobs")
     vi.stubEnv("VITEHUB_TEST_QUEUE_DATABASE_URL", url!)
     const db = createTestDatabase(driver)
     const queue = `tx_${randomUUID()}`
@@ -1168,7 +1165,6 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
     vi.stubEnv("QUEUE_POSTGRES_URL", undefined)
     await withRuntime(driver, async (db, queue, ran) => {
       const orders = `orders_${randomUUID().replaceAll("-", "").slice(0, 8)}`
-      tables.push(orders)
       await db.execute(`create table ${orders} (id text primary key)`)
 
       await expect(db.transaction(async (tx) => {
@@ -1289,7 +1285,7 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
         await other.end()
       })
       expect(await other`select payload from vitehub_queue_jobs where queue = ${queue}`).toEqual([{ payload: "outside" }])
-      const mainTable = await sql!`select 1 from pg_tables where tablename = 'vitehub_queue_jobs'`
+      const mainTable = await sql!`select 1 from pg_tables where tablename = 'vitehub_queue_jobs' and schemaname = current_schema()`
       expect(mainTable.length ? [...await jobsOf(queue)] : []).toEqual([])
     })
   }, 20_000)
