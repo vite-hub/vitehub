@@ -401,7 +401,7 @@ function documentSectionItems(section: ConsoleSectionId): ConsoleCommand[] {
     ...(entry?.collections ?? []).map((collection) => {
       const destination = consoleDocumentDestination(collection)
       return {
-        icon: destination === "settings" ? "i-lucide-settings-2" : destination === "page" ? "i-lucide-file-text" : "i-lucide-files",
+        icon: destination === "settings" ? "i-lucide-settings" : destination === "page" ? "i-lucide-file-text" : "i-lucide-files",
         keywords: [destination, destination === "collection" ? "documents" : "edit", collection.name, collection.path],
         label: collection.label,
         suffix: `${details.label} ${destination}`,

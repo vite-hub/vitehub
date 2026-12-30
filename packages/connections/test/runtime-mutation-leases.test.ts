@@ -113,12 +113,13 @@ const revokeAnswers = [
 it.each(revokeAnswers)("after a revoke answered with $answer: $outcome", async (testCase) => {
   const { outcome, respond } = testCase
   const endpoint = "endpoint" in testCase ? testCase.endpoint : AUTH_REVOKE_URL
-  const test = await connectMail()
+  const connection = mailConnection()
+  const definition = { ...connection, provider: { ...connection.provider, revocationEndpoint: endpoint } }
+  const test = await connectMail(definition)
   const credential = await test.store.secrets.read("connection/mail")
   expect(credential).toBeDefined()
-  const definition = mailConnection()
   const runtime = runtimeWith(test, {
-    definition: { ...definition, provider: { ...definition.provider, revocationEndpoint: endpoint } },
+    definition,
     fetch: async (input, init) => String(input) === endpoint ? respond() : await test.provider.fetch(input, init),
   })
   if (outcome === "revoked") {

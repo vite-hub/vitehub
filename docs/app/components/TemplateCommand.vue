@@ -17,7 +17,7 @@ const command = computed(() => templateCommand(template.slug, packageManager.val
       <div class="border-b border-default px-2">
         <TabList v-model="packageManager" :items="items" :aria-label="`Package manager for ${template.name}`" />
       </div>
-      <div class="flex gap-2.5 bg-muted px-3.5 py-2.5 font-mono text-[0.8125rem]/5">
+      <div class="flex gap-2.5 bg-muted px-4 py-2.5 font-mono text-[0.8125rem]/5">
         <span class="text-dimmed select-none" aria-hidden="true">$</span>
         <code class="min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-highlighted">{{ command }}</code>
       </div>

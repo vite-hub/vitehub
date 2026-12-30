@@ -196,6 +196,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      agent-frameworks: ${{ steps.jobs.outputs.agent-frameworks }}
       console-pixels: ${{ steps.jobs.outputs.console-pixels }}
       formal: ${{ steps.jobs.outputs.formal }}
       package-exports: ${{ steps.jobs.outputs.package-exports }}
@@ -549,51 +550,29 @@ jobs:
   # their own lockfile in packages/agent/frameworks, so the job installs them only when the hooks or the list change.
   agent-frameworks:
     name: Agent and Auth hooks for React and Svelte
+    needs: select
+    if: ${{ needs.select.outputs.agent-frameworks == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - name: Select the checks
-        id: changed
-        env:
-          BASE_REF: origin/${{ github.base_ref }}
-        run: |
-          if [ "$FULL_SUITE" = "true" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          files="$(git diff --name-only "$BASE_REF"...HEAD)"
-          if grep -qE '^packages/(agent/(frameworks/|src/(internal/|react\.ts$|svelte\.svelte\.ts$|vue\.ts$|invocations-vue\.ts$|invocation-|messages\.ts$))|auth/(src/(internal/|react\.ts$|svelte\.svelte\.ts$|vue\.ts$|AuthPermission\.svelte|abilit|client-extension\.ts$)|test/fixtures/abilities\.ts$))' <<<"$files"; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "This change does not touch the Agent or Auth hooks or their behavior lists."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        uses: ./.github/actions/setup
+      - uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run --cache -t @vite-hub/internal#build
+      - run: vp run --cache -t @vite-hub/internal#build
       - name: Build the Agent and its workspace dependencies
-        if: ${{ steps.changed.outputs.run != 'false' }}
         run: vp run --cache -t @vite-hub/agent#build
       - name: Build Auth and its workspace dependencies
-        if: ${{ steps.changed.outputs.run != 'false' }}
         run: vp run --cache -t @vite-hub/auth#build
       - name: Install React and Svelte
-        if: ${{ steps.changed.outputs.run == 'true' }}
         working-directory: packages/agent/frameworks
         run: corepack pnpm install --frozen-lockfile
       - name: Typecheck the hooks
-        if: ${{ steps.changed.outputs.run == 'true' }}
         working-directory: packages/agent/frameworks
         run: corepack pnpm run typecheck
       - name: Run the behavior list
-        if: ${{ steps.changed.outputs.run == 'true' }}
         working-directory: packages/agent/frameworks
         run: corepack pnpm test
 

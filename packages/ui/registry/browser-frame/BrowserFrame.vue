@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./browser-frame.css";
-import { ExternalLink, Globe, LoaderCircle, Monitor, RotateCw, Ruler, Smartphone } from "@lucide/vue";
+import { ExternalLink, Globe, LoaderCircle, Monitor, RefreshCw, Ruler, Smartphone } from "@lucide/vue";
 import { computed, ref } from "vue";
 import { DeviceFrame } from "../device-frame/index.ts";
 import BrowserFrameButton from "./BrowserFrameButton.vue";
@@ -55,7 +55,7 @@ const viewports = [
       <slot name="start" />
       <BrowserFrameButton v-if="has('reload')" :label="reloadLabel" :loading="loading" @click="loading || emit('reload')">
         <LoaderCircle v-if="loading" aria-hidden="true" data-slot="browser-frame-spinner" :stroke-width="1.75" />
-        <RotateCw v-else aria-hidden="true" :stroke-width="1.75" />
+        <RefreshCw v-else aria-hidden="true" :stroke-width="1.75" />
       </BrowserFrameButton>
       <div v-if="has('address')" data-slot="browser-frame-address">
         <slot name="address-leading"><Globe aria-hidden="true" data-slot="browser-frame-address-icon" :stroke-width="1.75" /></slot>

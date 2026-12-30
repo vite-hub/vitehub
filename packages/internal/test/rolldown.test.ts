@@ -39,6 +39,30 @@ async function writePackageAliasFixture(
 }
 
 describe("bundleEsmEntry", () => {
+  it.each(["local", "external", "static"])("minifies the final output for a %s import", async (kind) => {
+    const { entry, outfile, rootDir } = await createBundleDir()
+    const specifier = kind === "external" ? "external-child" : "./child.mjs"
+    await writeFiles([
+      [join(rootDir, "child.mjs"), "export const value = 42"],
+      [entry, kind === "static" ? 'export { value } from "./child.mjs"' : `export const run = () => import("${specifier}")`],
+    ])
+    const passes: unknown[] = []
+    await bundleEsmEntry(entry, outfile, {
+      external: ["external-child"],
+      minifyIdentifiers: true,
+      minifyWhitespace: true,
+      plugins: [{
+        name: "record-minification",
+        outputOptions(options) {
+          passes.push(options.minify)
+        },
+      }],
+    })
+    const full = { compress: false, mangle: { toplevel: true }, codegen: { removeWhitespace: true } }
+    expect(passes).toEqual(kind === "static" ? [full] : [false, full])
+    expect(await readFile(outfile, "utf8")).not.toContain(" = ")
+  })
+
   it("preserves a handled missing dynamic import without tolerating required imports", async () => {
     const rootDir = await createTempDir()
     const entry = join(rootDir, "entry.mjs")

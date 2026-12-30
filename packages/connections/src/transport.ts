@@ -74,17 +74,24 @@ export function isMcpEndpoint(endpoint: string | undefined, url: string): boolea
   return endpoint ? matchesParsedMcp(parseMcpEndpoint(endpoint), url) : false
 }
 
+/** The origins that a Connection may send its credential to. */
+export function connectionOrigins(definition: ConnectionDefinition): Set<string> {
+  const { provider } = definition
+  const origins = new Set(Object.values(providerApis(definition)).map(catalog => new URL(catalog.rootUrl).origin))
+  if (isApiKeyProvider(provider) || isFederatedProvider(provider)) {
+    for (const origin of provider.origins) origins.add(origin)
+  }
+  if (provider.mcp) origins.add(new URL(provider.mcp).origin)
+  return origins
+}
+
 /** Own credential destinations and headers for both catalog and raw requests. */
 export function createConnectionTransport(name: string, definition: ConnectionDefinition, request: typeof fetch, scheduler: RequestScheduler) {
   const provider = definition.provider
   const header = isApiKeyProvider(provider) ? provider.header : "authorization"
   const policy = provider.requests ? scheduler.resolve(name, provider.requests) : undefined
   const mcpEndpoint = provider.mcp ? parseMcpEndpoint(provider.mcp) : undefined
-  const allowedOrigins = new Set<string>(Object.values(providerApis(definition)).map(catalog => new URL(catalog.rootUrl).origin))
-  if (isApiKeyProvider(provider) || isFederatedProvider(provider)) {
-    for (const origin of provider.origins) allowedOrigins.add(origin)
-  }
-  if (mcpEndpoint) allowedOrigins.add(mcpEndpoint.origin)
+  const allowedOrigins = connectionOrigins(definition)
 
   function prepare(url: string | URL, input?: RequestInit["headers"]): Record<string, string> {
     const { origin, username, password } = url instanceof URL ? url : new URL(url)
@@ -107,7 +114,7 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
     return Object.fromEntries(headers)
   }
 
-  async function send(url: string, token: { accessToken: string, tokenType: string } | undefined, init: RequestInit & { writeState?: { approved: boolean, redirected: boolean }, json?: boolean, prepared?: boolean }, startAttempt?: StartProviderAttempt): Promise<Response> {
+  async function send(url: string, token: { accessToken: string, address?: { mcp?: string }, tokenType: string } | undefined, init: RequestInit & { writeState?: { approved: boolean, redirected: boolean }, json?: boolean, prepared?: boolean }, startAttempt?: StartProviderAttempt): Promise<Response> {
     const { writeState, json, prepared, ...requestInit } = init
     const headers = new Headers(prepared ? requestInit.headers : prepare(url, requestInit.headers))
     if (!headers.has("accept")) headers.set("accept", "application/json")
@@ -125,7 +132,8 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
         ? await abortable(attempt.signal ?? undefined, "The provider request was aborted.", () => provider.connect(request))
         : undefined
       if (isMcp) return await sendMcp(url, attempt, signed ?? request, state, startAttempt)
-      const start = () => write || signed || isApiKeyProvider(provider) || isBlueskyProvider(provider) ? followRedirects(url, attempt, state, signed) : request(url, attempt)
+      const excludeMcp = mcpEndpoint && token?.address && !token.address.mcp ? mcpEndpoint : undefined
+      const start = () => excludeMcp || write || signed || isApiKeyProvider(provider) || isBlueskyProvider(provider) ? followRedirects(url, attempt, state, signed, excludeMcp) : request(url, attempt)
       return await (startAttempt ? startAttempt(start, attempt.signal) : start())
     }
     return await (policy && !isMcp ? scheduler.send(state?.approved ? { ...policy, methods: [] } : policy, authenticated, dispatch, state) : dispatch(authenticated))
@@ -177,7 +185,7 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
     }
   }
 
-  async function followRedirects(url: string, init: RequestInit, state: { redirected: boolean } | undefined, sendOwn: SendRequest = request): Promise<Response> {
+  async function followRedirects(url: string, init: RequestInit, state: { redirected: boolean } | undefined, sendOwn: SendRequest = request, excludeMcp?: ParsedMcpEndpoint): Promise<Response> {
     if (init.redirect && init.redirect !== "follow") return await sendOwn(url, init)
     const origin = new URL(url).origin
     let target = new URL(url)
@@ -185,6 +193,9 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
     let crossed = false
     for (let hop = 0; ; hop += 1) {
       crossed ||= target.origin !== origin
+      if (!crossed && matchesParsedMcp(excludeMcp, target)) {
+        throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ apiKey: isApiKeyProvider(provider), connection: name, problem: "address" })
+      }
       const headers = new Headers(current.headers)
       if (crossed) {
         headers.delete(header)

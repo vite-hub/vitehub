@@ -9,7 +9,7 @@ import { blueskyGrantSchema } from "./bluesky-session.ts"
 import { chatgptTokenMetadata } from "./chatgpt-flow.ts"
 
 import type { ConnectionStore } from "../store.ts"
-import type { ConnectionDefinition, ConnectionInstancesDefinition, ConnectionProvider, ConnectionValue } from "../types.ts"
+import type { ConnectionDefinition, ConnectionInstancesDefinition, ConnectionProvider, ConnectionTokenResponse, ConnectionValue } from "../types.ts"
 
 const STANDARD_FETCH_METHODS = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"])
 const FORBIDDEN_FETCH_METHODS = new Set(["CONNECT", "TRACE", "TRACK"])
@@ -28,6 +28,7 @@ export function normalizeFetchMethod(input: string | undefined): string {
 }
 
 export interface StoredToken {
+  address?: ConnectionAddress
   bluesky?: v.InferOutput<typeof blueskyGrantSchema>
   chatgpt?: v.InferOutput<typeof chatgptTokenMetadata>
   client?: { id: string, key: string, secret?: string }
@@ -41,6 +42,7 @@ export interface StoredToken {
 }
 
 export interface OAuthClient {
+  issuer?: string
   account?: ConnectionProvider["account"]
   authorizationEndpoint: string
   authorizationParams?: Readonly<Record<string, string>>
@@ -55,7 +57,22 @@ export interface OAuthClient {
   tokenEndpoint: string
 }
 
+const addressSchema = v.object({
+  clientId: v.optional(v.string()),
+  authorizationOrigin: v.optional(v.string()),
+  issuer: v.optional(v.string()),
+  mcp: v.optional(v.string()),
+  origins: v.array(v.string()),
+  resolvedIssuer: v.optional(v.string()),
+  resolvedTokenEndpoint: v.optional(v.string()),
+  revocationOrigin: v.optional(v.string()),
+  tokenEndpoint: v.optional(v.string()),
+})
+
+export type ConnectionAddress = v.InferOutput<typeof addressSchema>
+
 export const storedTokenSchema = v.object({
+  address: v.optional(addressSchema),
   bluesky: v.optional(blueskyGrantSchema),
   chatgpt: v.optional(chatgptTokenMetadata),
   client: v.optional(v.object({ id: v.string(), key: v.string(), secret: v.optional(v.string()) })),
@@ -104,6 +121,25 @@ export function tokenKey(name: string): string {
   return `connection/${name}`
 }
 
+export function toStoredToken(
+  now: () => number,
+  response: ConnectionTokenResponse,
+  previous?: StoredToken,
+  requestedScopes?: readonly string[],
+): StoredToken {
+  return {
+    chatgpt: previous?.chatgpt ? { ...previous.chatgpt, idToken: response.id_token ?? previous.chatgpt.idToken, earliestRefreshAt: response.earliest_refresh_at === undefined ? undefined : response.earliest_refresh_at * 1000 } : undefined,
+    accountId: previous?.accountId,
+    ...(previous?.client ? { client: previous.client } : {}),
+    grantId: previous?.grantId,
+    accessToken: response.access_token,
+    expiresAt: response.expires_in === undefined ? undefined : now() + response.expires_in * 1000,
+    refreshToken: response.refresh_token ?? previous?.refreshToken,
+    scopes: splitScopes(response.scope) ?? (requestedScopes ? [...requestedScopes] : previous?.scopes ?? []),
+    tokenType: response.token_type ?? "Bearer",
+  }
+}
+
 export function splitScopes(scope: string | undefined): string[] | undefined {
   return scope?.split(/\s+/).filter(Boolean)
 }
@@ -132,6 +168,15 @@ export async function providerMessage(response: Response): Promise<string | unde
   catch {
     return undefined
   }
+}
+
+/** Google refresh tokens stay valid after use, so a refresh without a known outcome can run again. */
+export function keepsRefreshToken(provider: ConnectionDefinition["provider"]): boolean {
+  return "tokenEndpoint" in provider && provider.tokenEndpoint === "https://oauth2.googleapis.com/token"
+}
+
+export function requireRefreshGrant(name: string, definition: ConnectionDefinition, stale: StoredToken, current: StoredToken): void {
+  if (keepsRefreshToken(definition.provider) && stale.grantId !== current.grantId) throw connectionsErrorDiagnostics.CONNECTIONS_UNAVAILABLE({ connection: name })
 }
 
 export function usesKey(definition: ConnectionDefinition): boolean {

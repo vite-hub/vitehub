@@ -35,7 +35,7 @@ export default defineConfig({
       },
       "console:dev": {
         cache: false,
-        command: "vp dev --config playground/console/vite.config.ts",
+        command: "vp run --cache -t vite-hub#build && vp dev --config playground/console/vite.config.ts",
       },
       "console:weight": {
         cache: false,

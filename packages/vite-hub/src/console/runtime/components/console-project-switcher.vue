@@ -495,7 +495,7 @@ const label = computed(() => props.app
   height: 2.5rem;
   margin-top: 0.25rem;
   overflow: hidden;
-  padding: 0 0.1875rem;
+  padding: 0 calc((2.25rem - 1.875rem) / 2);
   text-align: start;
   white-space: nowrap;
   width: 100%;
@@ -507,7 +507,7 @@ button.vitehub-app-tile:hover,
 }
 
 .vitehub-app-tile .vitehub-app-tile__logo {
-  border-radius: 0.4375rem;
+  border-radius: 0.375rem;
   height: 1.875rem;
   width: 1.875rem;
 }
@@ -658,7 +658,7 @@ button.vitehub-app-tile:hover,
 }
 
 .vitehub-switcher__rail .vitehub-switcher__team-logo {
-  border-radius: 0.3125rem;
+  border-radius: 0.25rem;
   font-size: 0.625rem;
   height: 1.25rem;
   width: 1.25rem;
@@ -763,7 +763,7 @@ button.vitehub-app-tile:hover,
   display: flex;
   gap: 0.625rem;
   min-width: 0;
-  padding: 0.3125rem 2rem 0.3125rem 0.5rem;
+  padding: 0.25rem 2rem 0.25rem 0.5rem;
 }
 
 .vitehub-switcher__app[aria-selected="true"] {
@@ -779,7 +779,7 @@ button.vitehub-app-tile:hover,
 }
 
 .vitehub-switcher .vitehub-switcher__app-logo {
-  border-radius: 0.4375rem;
+  border-radius: 0.375rem;
   font-size: 0.75rem;
   height: 2rem;
   width: 2rem;
@@ -823,7 +823,7 @@ button.vitehub-app-tile:hover,
 
 .vitehub-switcher__dot {
   background: currentColor;
-  border-radius: 999px;
+  border-radius: 9999px;
   flex: none;
   height: 0.375rem;
   width: 0.375rem;
@@ -913,7 +913,7 @@ button.vitehub-app-tile:hover,
   font: inherit;
   font-size: 0.6875rem;
   margin-right: 0.25rem;
-  padding: 0 0.3125rem;
+  padding: 0 0.25rem;
 }
 
 @media (max-width: 40rem) {

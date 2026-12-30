@@ -2,7 +2,7 @@
   import "../../core/vitehub.css";
   import "../inline-edit.css";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
-  import RotateCw from "@lucide/svelte/icons/rotate-cw";
+  import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import { shake } from "@vite-hub/ui/motion/core";
   import { onMount, untrack } from "svelte";
   import type { HTMLAttributes } from "svelte/elements";
@@ -154,7 +154,7 @@
       {shown.error}
       {#if shown.status === "error"}
         <button type="button" data-slot="inline-edit-retry" onclick={commit}>
-          <RotateCw aria-hidden="true" />
+          <RefreshCw aria-hidden="true" />
           {retryLabel}
         </button>
       {/if}

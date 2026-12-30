@@ -5,7 +5,6 @@ import { createServer } from "node:http"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { extname, join, resolve } from "node:path"
-import { DatabaseSync } from "node:sqlite"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { pathToFileURL } from "node:url"
@@ -107,18 +106,10 @@ async function halt(child) {
   throw new Error(`${base} still answers after the server stopped`)
 }
 
+const sqlScript = "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.argv[1], { timeout: 10000 }); const text = process.env.SMOKE_SQL; try { process.stdout.write(JSON.stringify(/^\\s*select/i.test(text) ? db.prepare(text).all() : (db.exec(text), []))) } finally { db.close() }"
+
 function sqlite(file) {
-  return (text) => {
-    const db = new DatabaseSync(file, { timeout: 10_000 })
-    try {
-      if (/^\s*select/i.test(text)) return db.prepare(text).all()
-      db.exec(text)
-      return []
-    }
-    finally {
-      db.close()
-    }
-  }
+  return async text => JSON.parse(await exec(process.execPath, ["-e", sqlScript, file], { SMOKE_SQL: text }))
 }
 
 async function ready(child) {
@@ -180,8 +171,7 @@ const hosts = {
         }
       },
       async sql(text) {
-        const script = "const { DatabaseSync } = require('node:sqlite'); const db = new DatabaseSync(process.argv[1], { timeout: 10000 }); const text = process.env.SMOKE_SQL; try { process.stdout.write(JSON.stringify(/^\\s*select/i.test(text) ? db.prepare(text).all() : (db.exec(text), []))) } finally { db.close() }"
-        return JSON.parse(await inside(["node", "-e", script, database], { SMOKE_SQL: text }))
+        return JSON.parse(await inside(["node", "-e", sqlScript, database], { SMOKE_SQL: text }))
       },
       upgradeDataVolume: `${name}-upgrade`,
       async upgradeVolume() {

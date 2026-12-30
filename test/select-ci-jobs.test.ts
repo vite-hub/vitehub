@@ -12,6 +12,11 @@ function selected(files: string[], options: Partial<Parameters<typeof selectJobs
 describe("CI job selection", () => {
   it.each([
     ["docs/content/docs/index.md", []],
+    ["packages/agent/frameworks/package.json", ["agent-frameworks"]],
+    ["packages/agent/src/internal/client.ts", ["agent-frameworks"]],
+    ["packages/auth/test/fixtures/abilities.ts", ["agent-frameworks"]],
+    ["packages/auth/src/AuthPermission.svelte", ["agent-frameworks"]],
+    ["packages/auth/test/other.test.ts", []],
     ["packages/content/src/overlay.ts", []],
     ["packages/content/src/index.ts", ["package-exports"]],
     ["packages/content/src/cli.ts", ["package-exports"]],
@@ -52,12 +57,16 @@ describe("CI job selection", () => {
   })
 
   it("selects every job of the full suite, which has the package exports in its consumer contracts", () => {
-    const suite = ["formal", "registry", "schedule-os", "service-tests", "ui-frameworks", "ui-sdk", "workflow-lint"]
+    const suite = ["agent-frameworks", "formal", "registry", "schedule-os", "service-tests", "ui-frameworks", "ui-sdk", "workflow-lint"]
     expect(selected([], { event: "push", fullSuite: true })).toEqual(suite)
     expect(selected(["packages/ui/src/theme.ts", "packages/kv/package.json", "playground/console/app.vue"], { fullSuite: true })).toEqual(["console-pixels", ...suite])
   })
 
-  it("selects only the workflow lint for a stacked pull request", () => {
+  it("keeps the hook checks on stacked pull requests that touch them", () => {
+    expect(selected(["packages/agent/src/react.ts"], { stacked: true })).toEqual(["agent-frameworks"])
+  })
+
+  it("selects only the workflow lint for an unrelated stacked workflow change", () => {
     expect(selected(["packages/kv/package.json", ".github/workflows/ci.yml"], { formalSpecs: "queue", stacked: true })).toEqual(["workflow-lint"])
   })
 

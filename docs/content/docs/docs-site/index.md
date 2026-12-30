@@ -12,6 +12,42 @@ icon: i-lucide-library
   :landing-demo{name="docs-site"}
 ::
 
+## How it works
+
+::how-it-works
+### [Add a page](/docs/docs-site/configure#organize-the-content)
+
+The folder sets the URL and the section.
+
+```md [content/docs/guide/install.md] {2} fragment
+---
+title: Install Lumen
+description: Install the lumen binary with pnpm.
+---
+```
+
+| URL | Section | Sidebar |
+| --- | --- | --- |
+| `/docs/guide/install` | Guide | Install Lumen |
+
+### [Serve it to agents](/docs/docs-site/configure#agent-resources)
+
+The module adds these routes. They read the same Markdown files.
+
+```ts [nuxt.config.ts] {1} fragment
+modules: ['vite-hub/docs/nuxt'],
+docs: {
+  site: { name: 'Lumen', url: 'https://lumen.example.com' },
+},
+```
+
+| Route | Answer |
+| --- | --- |
+| `/raw/docs/guide/install.md` | Markdown that starts with `# Install Lumen` |
+| `/llms.txt` | Page index that starts with `# Lumen` |
+| `/mcp` | Tools `list-pages` and `get-page` |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,14 +62,6 @@ icon: i-lucide-library
 | --- | --- |
 | [Node](/docs/hosts/node-self-hosted) | Nuxt, with or without `vite-hub` |
 | [Cloudflare](/docs/hosts/cloudflare) | Nuxt, with or without `vite-hub` |
-
-## What you get
-
-- [Nuxt app integration](/docs/docs-site/nuxt-app): serve `content/docs/` at `/docs` inside an existing Nuxt app without losing your pages.
-- [Built-in agent resources](/docs/docs-site/configure#agent-resources): serve `/raw` Markdown copies, `llms.txt`, `sitemap.xml`, and `/mcp` with no extra setup.
-- [Layouts and overrides](/docs/docs-site/configure#layouts): use `article`, `tutorial`, or `landing` layouts and replace shell parts by component name.
-- [Browser search](/docs/docs-site/configure#search): indexes every `h2` and `h3` heading and ranks titles, headings, then body text.
-- [Comments and assistant](/docs/docs-site/assistant): pair with `vite-hub/nuxt` for page comments, CMS edits, or a docs assistant.
 
 ## Limits
 

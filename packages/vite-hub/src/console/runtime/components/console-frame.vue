@@ -225,7 +225,7 @@ const dashboard = provideConsoleDashboard("vitehub-console-v3", "rem");
 }
 
 .vitehub-console__pill-dot {
-  border-radius: 999px;
+  border-radius: 9999px;
   height: 0.375rem;
   width: 0.375rem;
 }
@@ -240,7 +240,7 @@ const dashboard = provideConsoleDashboard("vitehub-console-v3", "rem");
 
 .vitehub-console__collapsed-dot {
   background: var(--ui-warning);
-  border-radius: 999px;
+  border-radius: 9999px;
   height: 0.375rem;
   position: absolute;
   right: 0.375rem;

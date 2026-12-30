@@ -46,6 +46,17 @@ describe("Connections store on D1", () => {
     expect(await store.refreshLeases.claim({ name: "gmail", owner: "other", revision: current!.revision, now: 32000, expiresAt: 62000 })).toBe("expired")
   })
 
+  it("takes over an expired repeatable refresh and refuses its late token", async () => {
+    const key = "connection/google"
+    const { revision } = await store.secrets.replace({ key, value: "token", expectedRevision: null })
+    const claim = (owner: string, now: number) => store.refreshLeases.claim({ name: "google", owner, revision, now, expiresAt: now + 30 })
+    expect(await claim("repeatable:stopped", 0)).toBe("acquired")
+    expect(await claim("early", 20)).toBe("busy")
+    expect(await Promise.all([claim("next-0", 40), claim("next-1", 40)])).not.toContain("expired")
+    await expect(store.secrets.replace({ key, value: "late-token", expectedRevision: revision })).rejects.toMatchObject({ code: "ENV_BRIDGE_CONFLICT" })
+    expect(await store.secrets.read(key)).toMatchObject({ value: "token" })
+  })
+
   it("consumes each pending authorization once through mutation RETURNING", async () => {
     const authorization = { actor: "user:admin", expiresAt: 10000, name: "mail", redirectUri: "https://app.example/callback", state: "state-1", verifier: "verifier-1" }
     await store.authorizations.put(authorization)

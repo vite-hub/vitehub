@@ -19,32 +19,37 @@ import type { StartProviderAttempt } from "./transport.ts"
 import { isApiKeyProvider } from "./api-key.ts"
 import { isBlueskyProvider } from "./bluesky.ts"
 import { federatedGrant, federatedRefusal, isFederatedProvider } from "./federated.ts"
-import { blueskySessionEnded, blueskyTokenResponse, createBlueskySession, credentialExpired, refreshBlueskySession, requireBlueskyBinding } from "./internal/bluesky-session.ts"
+import { blueskySessionEnded, blueskyTokenResponse, createBlueskySession, credentialExpired, refreshBlueskySession } from "./internal/bluesky-session.ts"
+import { belongsTo, canInheritGrant, connectionAddress, grantAddress, matchesPendingClient, requireAddress, sameGrant, sameServer, signInToken, signInVerifier, startedAt, startedWith } from "./internal/address.ts"
+import { forgetAll } from "./internal/forget-all.ts"
 import { isConnectionError, isEnvBridgeError } from "./errors.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { isConnectionDefinition, isConnectionInstances } from "./definition.ts"
 import { codeChallenge, randomToken } from "./internal/oauth-crypto.ts"
+import { FORGOTTEN, isForgotten, wasForgotten } from "./internal/forgotten.ts"
 import { lookupConnectedUse } from "./internal/store-fast-path.ts"
-import { authorizationServerFor, authorizationServerKey, clientRegistrations } from "./internal/oauth-discovery.ts"
+import { authorizationServerFor, clientRegistrations, storedServerKey } from "./internal/oauth-discovery.ts"
 import type { AuthorizationServer } from "./internal/oauth-discovery.ts"
 import {
   apiKeyVerificationSchema,
   approvalInputSchema,
   isConnectionModule,
   isDiscovered,
+  keepsRefreshToken,
   leaseBackoffMs,
   normalizeFetchMethod,
   parseToken,
   providerMessage,
   readResponse,
   rejectsCredential,
+  requireRefreshGrant,
   releaseOwnedLease,
   resolveValue,
   sealedValueSchema,
-  splitScopes,
   storedTokenSchema,
   tokenKey,
   tokenResponseSchema,
+  toStoredToken,
   usesKey,
   verifyMutationRevision,
 } from "./internal/runtime-helpers.ts"
@@ -63,6 +68,7 @@ import type {
   ConnectionApproval,
   ConnectionApprovalPage,
   ConnectionApprovalStatus,
+  ConnectionCallback,
   ConnectionDefinition,
   ConnectionFederatedProvider,
   ConnectionFetchInit,
@@ -73,6 +79,8 @@ import type {
   ConnectionTokenResponse,
   UseConnectionOptions,
 } from "./types.ts"
+
+export type { ConnectionCallback } from "./types.ts"
 
 const REFRESH_WINDOW_MS = 60_000
 const REFRESH_LEASE_MS = 60_000
@@ -119,22 +127,9 @@ export interface ConnectionRuntimeClient {
   fetch: (input: string | URL, init?: ConnectionFetchInit) => Promise<Response>
 }
 
-export interface ConnectionCallback {
-  /**
-   * The manager that started the flow with `authorize()`, such as `user:<id>`. Leave it out only for a flow that the
-   * Console started with `via: "console"`: the signed Console call checked the manager, so the callback completes it as
-   * that manager.
-   */
-  actor?: string
-  code?: string
-  error?: string
-  clientId?: string
-  state: string
-}
-
 /**
  * The Connections runtime. Every method that decides something (`approve`, `deny`, `authorize`,
- * `complete`, `forget`, `revoke`, `setKey`) requires `actor`, such as `user:<id>`, and records it. There is no default actor.
+ * `complete`, `forget`, `forgetAll`, `revoke`, `setKey`) requires `actor`, such as `user:<id>`, and records it. There is no default actor.
  */
 export interface ConnectionsRuntime {
   activity: (input: { before?: string, name: string }) => Promise<readonly EnvActivity[]>
@@ -156,6 +151,8 @@ export interface ConnectionsRuntime {
   deny: (input: { actor: string, id: string }) => Promise<ConnectionApproval>
   /** Remove local credentials and pending requests. Only a confirmed provider revocation returns true. */
   forget: (input: { actor: string, name: string }) => Promise<{ confirmed: boolean }>
+  /** Remove everything stored for this owner when their account ends. Rejects if cleanup is incomplete. */
+  forgetAll: (input: { actor: string }) => Promise<Array<{ confirmed: boolean, name: string }>>
   inspect: (name: string) => Promise<ConnectionInspection>
   list: () => Promise<ConnectionInspection[]>
   /** Count pending approvals for every configured Connection without loading call inputs. */
@@ -198,7 +195,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   const now = options.now ?? Date.now
   const isoNow = (offsetMs = 0) => new Date(now() + offsetMs).toISOString()
   const blueskyContext = { now, request }
-  const refreshing = new Map<string, Promise<StoredToken>>()
+  const refreshing = new Map<string, { expiresAt: number, promise: Promise<StoredToken> }>()
   const tokenMutations = new Map<string, Promise<void>>()
   async function withTokenMutation<T>(name: string, run: () => Promise<T>): Promise<T> {
     const previous = tokenMutations.get(name)
@@ -324,7 +321,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
 
   const registrations = clientRegistrations({ now, request, getStore })
 
-  async function oauthEndpoints(provider: ConnectionProvider, name: string, discover = false): Promise<{ authorizationEndpoint: string, revocationEndpoint?: string, server?: AuthorizationServer, tokenEndpoint: string }> {
+  async function oauthEndpoints(provider: ConnectionProvider, name: string, discover: boolean): Promise<{ authorizationEndpoint: string, revocationEndpoint?: string, server?: AuthorizationServer, tokenEndpoint: string }> {
     const server = provider.mcp && (discover || !provider.authorizationEndpoint || !provider.tokenEndpoint) ? await authorizationServerFor(provider.mcp, request, name, await getStore(), provider.issuer) : undefined
     const revocationEndpoint = provider.revocationEndpoint ?? server?.revocationEndpoint
     return {
@@ -354,6 +351,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const authorizationParams = resource ? { ...declaredParams, resource } : declaredParams
     const base = {
       ...(provider.account ? { account: provider.account } : {}),
+      issuer: endpoints.server?.issuer,
       authorizationEndpoint: endpoints.authorizationEndpoint,
       ...(authorizationParams ? { authorizationParams } : {}),
       id: provider.id,
@@ -427,24 +425,6 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     return token.output
   }
 
-  function toStoredToken(
-    response: ConnectionTokenResponse,
-    previous?: StoredToken,
-    requestedScopes?: readonly string[],
-  ): StoredToken {
-    return {
-      chatgpt: previous?.chatgpt ? { ...previous.chatgpt, idToken: response.id_token ?? previous.chatgpt.idToken, earliestRefreshAt: response.earliest_refresh_at === undefined ? undefined : response.earliest_refresh_at * 1000 } : undefined,
-      accountId: previous?.accountId,
-      ...(previous?.client ? { client: previous.client } : {}),
-      grantId: previous?.grantId,
-      accessToken: response.access_token,
-      expiresAt: response.expires_in === undefined ? undefined : now() + response.expires_in * 1000,
-      refreshToken: response.refresh_token ?? previous?.refreshToken,
-      scopes: splitScopes(response.scope) ?? (requestedScopes ? [...requestedScopes] : previous?.scopes ?? []),
-      tokenType: response.token_type ?? "Bearer",
-    }
-  }
-
   function expiresSoon(token: StoredToken): boolean {
     return token.expiresAt !== undefined && token.expiresAt - now() < (token.chatgpt ? 15 * 60_000 : REFRESH_WINDOW_MS)
       && (token.chatgpt?.earliestRefreshAt === undefined || token.chatgpt.earliestRefreshAt <= now())
@@ -472,9 +452,9 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     })
   }
 
-  async function quarantineOnFailure(connections: ConnectionStore, name: string): Promise<boolean> {
-    return await connections.secrets.inspect(tokenKey(name))
-      .then(current => setStatus(name, { status: "reauth_required" }, current?.revision ?? null))
+  async function quarantineOnFailure(connections: ConnectionStore, name: string, repeatable?: { revision: string, owner: string }): Promise<boolean> {
+    return await connections.secrets.read(tokenKey(name))
+      .then(current => isForgotten(current) || (repeatable !== undefined && current?.revision === repeatable.revision) || setStatus(name, { status: "reauth_required" }, current?.revision ?? null, undefined, repeatable?.owner))
       .catch(() => false)
   }
 
@@ -490,7 +470,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   }
 
   async function requireChatGPT(name: string) {
-    const loaded = await definition(name)
+    const loaded = await currentDefinition(name)
     if (!isChatGPTProvider(loaded.provider)) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_CLIENT()
     return { loaded, provider: loaded.provider }
   }
@@ -510,15 +490,11 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   }
 
   async function refreshToken(
-    name: string,
-    definition: ConnectionDefinition,
-    stale: string,
-    force: boolean,
-    initial?: { revision: string, token: StoredToken },
+    name: string, definition: ConnectionDefinition, stale: StoredToken, force: boolean, initial?: string,
   ): Promise<StoredToken> {
     const connections = await getStore()
     const key = tokenKey(name)
-    const owner = randomToken()
+    const owner = (keepsRefreshToken(definition.provider) ? "repeatable:" : "") + randomToken()
     const deadline = Date.now() + REFRESH_WAIT_MS
     let seeded = initial
     let busyAttempts = 0
@@ -526,8 +502,8 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       let latest: StoredToken
       let revision: string
       if (seeded) {
-        latest = seeded.token
-        revision = seeded.revision
+        latest = stale
+        revision = seeded
         seeded = undefined
       }
       else {
@@ -538,8 +514,9 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         latest = parseToken(stored.value, name)
         revision = stored.revision
       }
-      await requireBlueskyBinding(name, definition.provider, latest.bluesky)
-      if (latest.accessToken !== stale && !expiresSoon(latest)) return latest
+      requireRefreshGrant(name, definition, stale, latest)
+      await requireAddress(name, definition, latest)
+      if (latest.accessToken !== stale.accessToken && !expiresSoon(latest)) return latest
       if (!force && !expiresSoon(latest)) return latest
       if (!latest.refreshToken) {
         if (!await setStatus(name, { status: "reauth_required" }, revision)) return await readCurrentToken(name)
@@ -567,7 +544,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         return await refreshLeasedToken(name, definition, latest, revision, currentState, () => { dispatched = true }, () => { rejected = true })
       }
       catch (error) {
-        if (dispatched && !rejected) releaseLease = await quarantineOnFailure(connections, name)
+        if (dispatched && !rejected) releaseLease = await quarantineOnFailure(connections, name, keepsRefreshToken(definition.provider) ? { revision, owner } : undefined)
         throw error
       }
       finally {
@@ -586,7 +563,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     onRejected: () => void,
   ): Promise<StoredToken> {
     const connections = await getStore()
-    const key = tokenKey(name)
+    let address = latest.address
     let response: ConnectionTokenResponse
     let dispatched = false
     let responded = false
@@ -597,11 +574,13 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       }
       else {
         const client = await oauthClient(definition, name, { chatgptClientId: latest.chatgpt?.clientId, token: latest })
+        if (!sameGrant(address, client)) throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name, problem: "address" })
+        address ??= grantAddress(definition, client)
         response = await tokenRequest(client, { grant_type: "refresh_token", refresh_token: latest.refreshToken! }, AbortSignal.timeout(REFRESH_WAIT_MS), markDispatched, () => { responded = true }, name)
       }
     }
     catch (error) {
-      if (!dispatched) throw error
+      if (!dispatched || !responded && keepsRefreshToken(definition.provider)) throw error
       if (responded && isConnectionError(error, ["CONNECTIONS_PROVIDER_FAILED"])) {
         onRejected()
         throw error
@@ -620,8 +599,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const { verifyChatGPTIdentity } = await import("./internal/chatgpt-identity.ts")
       await verifyChatGPTIdentity({ clientId: latest.chatgpt.clientId, idToken: response.id_token, subject: latest.accountId, request, now: now() })
     }
-    const next = toStoredToken(response, latest)
-    if (latest.bluesky) next.bluesky = latest.bluesky
+    const next: StoredToken = { ...toStoredToken(now, response, latest), address, bluesky: latest.bluesky }
     let revision: string
     try {
       const replacement = await withTokenMutation(name, () => replaceToken(connections, name, "connections", tokenRevision ?? null, next))
@@ -629,28 +607,29 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
     catch (error) {
       if (!isEnvBridgeError(error, "ENV_BRIDGE_CONFLICT")) throw error
-      const current = await connections.secrets.read(key)
+      const current = await connections.secrets.read(tokenKey(name))
       if (!current) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONNECTED({ connection: name })
-      return parseToken(current.value, name)
+      const token = parseToken(current.value, name)
+      requireRefreshGrant(name, definition, latest, token)
+      return token.accessToken === latest.accessToken ? next : token
     }
     if (!await setStatus(name, { ...(next.chatgpt ? { chatgpt: { clientId: next.chatgpt.clientId, expiresAt: next.expiresAt } } : {}), refreshedAt: isoNow(), scopes: next.scopes, status: "connected" }, revision, currentState)) return await readCurrentToken(name)
     return next
   }
 
-  function refresh(
-    name: string,
-    definition: ConnectionDefinition,
-    stale: string,
-    force: boolean,
-    initial?: { revision: string, token: StoredToken },
-  ): Promise<StoredToken> {
-    const key = `${name}\0${stale}`
+  async function refresh(name: string, definition: ConnectionDefinition, stale: StoredToken, force: boolean, initial?: string): Promise<StoredToken> {
+    const key = `${name}\0${stale.grantId ?? ""}\0${stale.accessToken}`
     let pending = refreshing.get(key)
-    if (!pending) {
-      pending = refreshToken(name, definition, stale, force, initial).finally(() => refreshing.delete(key))
+    if (!pending || pending.expiresAt <= now()) {
+      const promise = refreshToken(name, definition, stale, force, initial).finally(() => {
+        if (refreshing.get(key)?.promise === promise) refreshing.delete(key)
+      })
+      pending = { expiresAt: keepsRefreshToken(definition.provider) ? now() + REFRESH_LEASE_MS : Infinity, promise }
       refreshing.set(key, pending)
     }
-    return pending
+    const token = await pending.promise
+    requireRefreshGrant(name, definition, stale, token)
+    return token
   }
 
   async function requireConnected(name: string, apiKey?: boolean): Promise<ConnectionState> {
@@ -689,7 +668,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const leases = connections?.refreshLeases
     const startAttempt: StartProviderAttempt | undefined = connections && leases ? async (start, signal) => {
       signal?.throwIfAborted()
-      const owner = await claimMutationLease(context.name)
+      const { owner } = await claimMutationLease(context.name)
       const release = () => releaseOwnedLease(leases, context.name, owner)
       let pending: Promise<Response>
       try {
@@ -789,9 +768,12 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         }
         let token = parseToken(secretValue, context.name)
         assertApprovedGrant(token)
-        if (expiresSoon(token)) token = await refresh(context.name, context.definition, token.accessToken, false, revision ? { revision, token } : undefined)
+        if (expiresSoon(token)) {
+          await requireAddress(context.name, context.definition, token, providerRequest.url)
+          token = await refresh(context.name, context.definition, token, false, revision)
+        }
         const call = async (current: StoredToken) => {
-          await requireBlueskyBinding(context.name, context.definition.provider, current.bluesky)
+          await requireAddress(context.name, context.definition, current, providerRequest.url)
           assertApprovedGrant(current)
           return await dispatch(context, providerRequest, init, current)
         }
@@ -799,7 +781,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         if (!providerRequest.redirected && await credentialExpired(context.definition, response)) {
           if (providerRequest.write) {
             try {
-              await refresh(context.name, context.definition, token.accessToken, true)
+              await refresh(context.name, context.definition, token, true)
             }
             catch (error) {
               if (context.approvedTool?.tool) return await checkResponse(context, providerRequest, response)
@@ -810,7 +792,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           }
           void response.body?.cancel().catch(() => undefined)
           const rejected = token.accessToken
-          token = await refresh(context.name, context.definition, rejected, true)
+          token = await refresh(context.name, context.definition, token, true)
           response = await call(token)
           if (token.accessToken !== rejected && !providerRequest.redirected && !scheduler.wasRedirected(response) && rejectsCredential(context.definition, providerRequest.url, response)) {
             const message = await providerMessage(response)
@@ -831,7 +813,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
   }
 
-  async function approvalGrant(context: CallContext): Promise<string> {
+  async function approvalGrant(context: CallContext, url: string): Promise<string> {
     const provider = context.definition.provider
     if (isFederatedProvider(provider)) return federatedGrant(provider)
     if (await fallbackFor(context)) return FALLBACK_GRANT
@@ -842,7 +824,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     if (!token?.grantId) {
       throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ apiKey, connection: context.name, problem: "approval" })
     }
-    await requireBlueskyBinding(context.name, context.definition.provider, token.bluesky)
+    await requireAddress(context.name, context.definition, token, url)
     return token.grantId
   }
 
@@ -889,7 +871,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         await recordActivity(context.name, context.actor, providerRequest.action, context.options).catch(() => undefined)
         throw connectionsErrorDiagnostics.CONNECTIONS_DENIED({ action: providerRequest.action, actor: context.actor, connection: context.name, immediate: true })
       }
-      const grantId = await approvalGrant(context)
+      const grantId = await approvalGrant(context, providerRequest.url)
       const approval: ConnectionApproval = {
         action: providerRequest.action,
         actor: context.actor,
@@ -1064,17 +1046,21 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     if (!pending?.url) return
     if (pending.client && (await registrations.usableStored(pending.client.key))?.clientId !== pending.client.id) return
     if (pending.expiresAt <= now()) return
+    const loaded = await currentDefinition(input.name)
+    if (!await startedAt(loaded, pending.verifier)) return
+    if (!await matchesPendingClient(loaded, pending.url, pending.client?.id)) return
     return { expiresAt: new Date(pending.expiresAt).toISOString(), state: pending.state, url: pending.url }
   }
 
   async function authorize(input: { actor: string, name: string, redirectUri: string, via?: "console" }): Promise<{ expiresAt: string, state: string, url: string }> {
     const actor = decisionActor(input.actor)
-    const loaded = await definition(input.name)
+    const loaded = await currentDefinition(input.name)
     if (isFederatedProvider(loaded.provider)) throw federatedRefusal(input.name, loaded.provider)
     const chatgpt = isChatGPTProvider(loaded.provider)
     if (chatgpt && input.via === "console") throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_LOOPBACK()
     const connections = await getStore()
-    const registration = chatgpt ? await connections.state.get(input.name) : undefined
+    const previous = chatgpt ? await connections.state.get(input.name) : undefined
+    const registration = previous?.chatgpt ? previous : undefined
     const redirect = new URL(input.redirectUri)
     if (chatgpt) assertChatGPTCallback(input.redirectUri)
     else if (redirect.protocol !== "https:" && !isLoopbackHostname(redirect.hostname)) {
@@ -1084,12 +1070,13 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const pending = await pendingSignIn(input)
       if (pending) return pending
     }
-    const owner = connections.removal && loaded.provider.mcp ? await claimMutationLease(input.name) : undefined
+    const lease = connections.removal && loaded.provider.mcp ? await claimMutationLease(input.name) : undefined
+    const revision = lease ? lease.revision : (await connections.secrets.inspect(tokenKey(input.name)))?.revision ?? null
     try {
       const provider = await oauthClient(loaded, input.name, { chatgptClientId: registration?.chatgpt?.clientId, redirectUri: redirect.toString() })
       const clientId = provider.clientId
       const state = input.via === "console" ? `${CONSOLE_STATE_PREFIX}${randomToken()}` : randomToken()
-      const verifier = randomToken()
+      const verifier = await signInVerifier(loaded, provider)
       const nonce = chatgpt ? randomToken() : undefined
       const host = chatgpt ? await hostId() : undefined
       const expiresAt = now() + AUTHORIZATION_TTL_MS
@@ -1116,10 +1103,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         redirectUri: redirect.toString(), state, url: url.toString(), verifier,
         ...(nonce ? { chatgpt: { clientId, nonce, subject: registration?.accountId } } : {}),
         ...(provider.registered ? { client: { id: clientId, key: provider.registered } } : {}),
-      })
+      }, revision)
       return { expiresAt: new Date(expiresAt).toISOString(), state, url: url.toString() }
     }
-    finally { if (owner) await releaseOwnedLease(connections.refreshLeases, input.name, owner) }
+    finally { if (lease) await releaseOwnedLease(connections.refreshLeases, input.name, lease.owner) }
   }
 
   async function complete(input: ConnectionCallback): Promise<ConnectionInspection> {
@@ -1128,7 +1115,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const pending = connections.removal ? undefined : await connections.authorizations.take(input.state)
     const name = pending?.name ?? await connections.removal?.authorizationName(input.state)
     if (!name) throw connectionsErrorDiagnostics.CONNECTIONS_AUTHORIZATION_EXPIRED()
-    const owner = await claimMutationLease(name)
+    const { owner, revision } = await claimMutationLease(name)
     let releaseLease = true
     let quarantine = false
     try {
@@ -1138,11 +1125,13 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       if (input.error === "access_denied") throw connectionsErrorDiagnostics.CONNECTIONS_AUTHORIZATION_CANCELLED()
       if (input.error) throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ problem: "token-request" })
       if (!input.code) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ problem: "body" })
-      const loaded = await definition(name)
+      const loaded = await currentDefinition(name)
+      if (!await startedAt(loaded, authorization.verifier)) throw connectionsErrorDiagnostics.CONNECTIONS_AUTHORIZATION_EXPIRED()
       const chatgpt = isChatGPTProvider(loaded.provider)
       if (chatgpt && !authorization.chatgpt) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_REGISTRATION()
       const clientId = authorization.chatgpt ? chatgptCallbackClient(authorization.chatgpt.clientId, input.clientId) : undefined
       const provider = await oauthClient(loaded, name, { chatgptClientId: clientId, ...(authorization.client ? { pending: authorization.client } : {}), redirectUri: authorization.redirectUri })
+      if (!await startedWith(loaded, provider, authorization.verifier)) throw connectionsErrorDiagnostics.CONNECTIONS_AUTHORIZATION_EXPIRED()
       if (chatgpt) {
         const currentRegistration = (await connections.state.get(name))?.chatgpt?.clientId
         if (currentRegistration && currentRegistration !== clientId) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_REGISTRATION()
@@ -1159,24 +1148,22 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         ? await (await import("./internal/chatgpt-identity.ts")).verifyChatGPTIdentity({ clientId, idToken: response.id_token, nonce: authorization.chatgpt.nonce, subject: authorization.chatgpt.subject, request, now: now() })
         : providerAccount(provider, response)
       const current = await connections.secrets.read(tokenKey(name))
+      if (current?.revision !== revision && isForgotten(current)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "authorization" })
       const previous = current ? v.safeParse(storedTokenSchema, JSON.parse(current.value)) : undefined
       const state = await connections.state.get(name)
-      const accountId = previous?.success ? previous.output.accountId ?? state?.accountId : state?.status === "revoked" ? undefined : state?.accountId
+      const moved = previous?.success ? !canInheritGrant(loaded, previous.output, provider) : Boolean(state?.chatgpt) !== chatgpt
+      const accountId = moved ? undefined : previous?.success ? previous.output.accountId ?? state?.accountId : state?.status === "revoked" ? undefined : state?.accountId
       if (accountId && (!account || accountId !== account.id)) {
         throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT(account ? { connection: name, problem: "other-account" } : { problem: "unknown-account", provider: provider.id })
       }
-      const token = toStoredToken(response, previous?.success ? previous.output : undefined, chatgpt ? [] : [
-        ...new Set([...(provider.identityScopes ?? []), ...(loaded.scopes ?? [])]),
-      ])
-      if (provider.registered) token.client = { id: provider.clientId, key: provider.registered, ...(provider.clientSecret ? { secret: provider.clientSecret } : {}) }
-      else delete token.client
+      const token = signInToken(now, loaded, provider, response, previous?.success && !moved ? previous.output : undefined)
       if (chatgpt && clientId && response.id_token) token.chatgpt = {
         clientId, idToken: response.id_token,
         earliestRefreshAt: response.earliest_refresh_at === undefined ? undefined : response.earliest_refresh_at * 1000,
       }
       token.accountId = account?.id
       token.grantId = randomToken()
-      const replacement = await replaceToken(connections, name, authorization.actor, current?.revision ?? null, token)
+      const replacement = await replaceToken(connections, name, authorization.actor, revision, token)
       const timestamp = isoNow()
       await persistConnectedState(connections, {
         ...(token.chatgpt ? { chatgpt: { clientId: token.chatgpt.clientId, expiresAt: token.expiresAt } } : {}),
@@ -1192,6 +1179,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
     catch (error) {
       if (!releaseLease && quarantine) await quarantineOnFailure(connections, name)
+      releaseLease ||= await wasForgotten(connections, name, revision)
       throw error
     }
     finally {
@@ -1201,7 +1189,9 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
 
   const unresolvedMutation = (name: string) => connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name, problem: "mutation" })
 
-  async function claimMutationLease(name: string, prefix = ""): Promise<string> {
+  function claimMutationLease(name: string): Promise<{ owner: string, revision: string | null }>
+  function claimMutationLease(name: string, prefix: string, allowExpired: boolean): Promise<{ owner?: string, revision: string | null }>
+  async function claimMutationLease(name: string, prefix = "", allowExpired = false) {
     const connections = await getStore()
     if (!connections.refreshLeases) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "leases" })
     const owner = prefix + randomToken()
@@ -1210,9 +1200,14 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     while (true) {
       const revision = (await connections.secrets.inspect(tokenKey(name)))?.revision ?? "unconnected"
       const lease = await connections.refreshLeases.claim({ expiresAt: now() + REFRESH_LEASE_MS, name, now: now(), owner, revision })
-      if (lease === "acquired" && (!prefix || await verifyMutationRevision(connections, name, owner, revision))) return owner
+      const credential = revision === "unconnected" ? null : revision
+      if (lease === "acquired") {
+        if (await verifyMutationRevision(connections, name, owner, revision)) return { owner, revision: credential }
+        if (await wasForgotten(connections, name)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "authorization" })
+      }
       if (lease === "expired") {
-        await setStatus(name, { status: "reauth_required" }, revision === "unconnected" ? null : revision)
+        if (allowExpired) return { revision: credential }
+        if (!await wasForgotten(connections, name)) await setStatus(name, { status: "reauth_required" }, credential)
         throw unresolvedMutation(name)
       }
       const remaining = deadline - Date.now()
@@ -1221,26 +1216,29 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
   }
 
-  async function disconnect(input: { actor: string, name: string }, action: "forget" | "revoke"): Promise<boolean> {
+  async function disconnect(input: { actor: string, name: string }, action: "forget" | "revoke", everything?: { definition: ConnectionDefinition | undefined }): Promise<boolean> {
     const actor = decisionActor(input.actor)
-    const { provider } = await definition(input.name)
-    if (isFederatedProvider(provider)) throw federatedRefusal(input.name, provider)
+    const loaded = everything ? everything.definition : await currentDefinition(input.name)
+    const provider = loaded?.provider
+    if (provider && isFederatedProvider(provider)) throw federatedRefusal(input.name, provider)
     const connections = await getStore()
     const key = tokenKey(input.name)
     const removal = action === "forget" ? connections.removal : undefined
     if (action === "forget" && !removal) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "removal" })
     await removal?.recoverRevocation(input.name, now())
-    const owner = await claimMutationLease(input.name, "disconnect:")
+    const { owner, revision: claimed } = await claimMutationLease(input.name, "disconnect:", !!removal?.forgetUnresolved)
+    const emptied = owner ? { revoked: true } : FORGOTTEN
     let releaseLease = true
     let confirmed = false
     let providerFailure: Error | undefined
     let uncertain = false
     let leasedRevision: string | undefined
     async function revokeProvider(token: StoredToken) {
-      if (isApiKeyProvider(provider) || isFederatedProvider(provider)) return
-      const revocationEndpoint = isChatGPTProvider(provider)
-        ? await chatgptRevocationEndpoint(request)
-        : isBlueskyProvider(provider) ? undefined : (await oauthEndpoints(provider, input.name, isDiscovered(provider))).revocationEndpoint
+      if (!loaded || !provider || isApiKeyProvider(provider) || isFederatedProvider(provider) || !belongsTo(loaded, token)) return
+      const endpoints = isChatGPTProvider(provider) || isBlueskyProvider(provider) ? undefined : await oauthEndpoints(provider, input.name, isDiscovered(provider) || !!token.client)
+      if (endpoints && !sameServer(token.address, { ...endpoints, issuer: endpoints.server?.issuer })) return
+      const revocationEndpoint = isChatGPTProvider(provider) ? await chatgptRevocationEndpoint(request) : endpoints?.revocationEndpoint
+      if (token.address && revocationEndpoint && new URL(revocationEndpoint).origin !== token.address.revocationOrigin) return
       let providerRevoked = false
       const service = token.bluesky?.service
       const endpoint = service ? `${service}/xrpc/com.atproto.server.deleteSession` : token.bluesky ? undefined : revocationEndpoint
@@ -1283,23 +1281,22 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
 
     try {
-      const ownership = await removal?.reconcile(input.name, now(), async (name) => {
-        const { provider } = await definition(name)
-        if (isApiKeyProvider(provider) || isFederatedProvider(provider) || isBlueskyProvider(provider) || isChatGPTProvider(provider) || !provider.mcp || !isDiscovered(provider)) return
-        return await authorizationServerKey(provider.mcp, provider.issuer)
-      })
+      const ownership = await removal?.reconcile(input.name, now(), async name => await storedServerKey(name === input.name ? provider : (await currentDefinition(name)).provider))
       const stored = await connections.secrets.inspect(key)
-      const keepRevoked = isApiKeyProvider(provider) && !!provider.fallback
+      if (!owner && (stored?.revision ?? null) !== claimed) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
+      const keepRevoked = !everything && !!provider && isApiKeyProvider(provider) && !!provider.fallback
       async function remove(revision: string | null) {
         if (!removal) return
-        await removal.forget(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true, owner)
+        if (owner) await removal.forget(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true, owner)
+        else await removal.forgetUnresolved?.(input.name, revision, keepRevoked, ownership?.preserveDiscovery ?? true)
         releaseLease = true
       }
       let revision: string | null = null
       if (stored) {
         revision = await connections.bridge.use(envContext(connections, input.name, "use", actor), key, action, async (secret, metadata) => {
           if (!metadata?.revision) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "bridge-revision" })
-          await connections.removal?.assertLease?.(input.name, owner, metadata.revision)
+          if (owner) await connections.removal?.assertLease?.(input.name, owner, metadata.revision)
+          else if (metadata.revision !== claimed) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
           leasedRevision = metadata.revision
           let token: StoredToken | undefined
           try {
@@ -1308,27 +1305,28 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           catch {
             // Unparseable stored token still allows deleting the local connection record.
           }
-          if (token) {
+          if (owner && token) {
             if (token.client) await connections.removal?.retain(input.name, token.client.key)
             try {
               await revokeProvider(token)
+              if (!confirmed && token.tokenType !== "api-key") providerFailure = connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ problem: "revocation-address" })
             }
             catch (error) {
               providerFailure = isConnectionError(error) ? error : connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: "revoke" })
             }
           }
           releaseLease = false
-          const replacement = await replaceToken(connections, input.name, actor, metadata.revision, { revoked: true })
+          const replacement = await replaceToken(connections, input.name, actor, metadata.revision, emptied)
           await remove(replacement.revision)
           return replacement.revision
         })
       }
       if (removal) {
         if (!stored) {
-          await remove(null)
+          await remove(owner ? null : (await replaceToken(connections, input.name, actor, null, emptied)).revision)
           await recordActivity(input.name, actor, "forget", {}, "succeeded")
         }
-        return confirmed
+        return confirmed && !!owner
       }
       if (!await setStatus(input.name, { status: "revoked" }, revision, undefined, stored ? undefined : owner)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "revocation" })
       releaseLease = !uncertain
@@ -1350,8 +1348,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       throw error
     }
     finally {
-      if (releaseLease) await releaseOwnedLease(connections.refreshLeases, input.name, owner)
-      else await connections.removal?.finishRevocation(input.name, owner)
+      if (owner) await (releaseLease || await wasForgotten(connections, input.name) ? releaseOwnedLease(connections.refreshLeases, input.name, owner) : connections.removal?.finishRevocation(input.name, owner))
     }
   }
 
@@ -1388,28 +1385,26 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   async function setKey(input: { actor: string, key: string, name: string }): Promise<ConnectionInspection> {
     const actor = decisionActor(input.actor)
     const name = input.name
-    const loaded = await definition(name)
+    const loaded = await currentDefinition(name)
     if (isFederatedProvider(loaded.provider)) throw federatedRefusal(name, loaded.provider)
     const bluesky = isBlueskyProvider(loaded.provider) ? loaded.provider : undefined
     if (!isApiKeyProvider(loaded.provider) && !bluesky) {
       throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ connection: name, problem: "oauth-key" })
     }
-    if (!API_KEY_PATTERN.test(input.key)) {
-      throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ problem: "api-key-format" })
-    }
-    const session = bluesky ? await createBlueskySession(blueskyContext, bluesky, input.key, AbortSignal.timeout(REFRESH_WAIT_MS)) : undefined
-    const account: ConnectionAccount | undefined = session ? { handle: session.handle, id: session.did } : await verifyKey(name, loaded.provider, input.key)
+    if (!API_KEY_PATTERN.test(input.key)) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ problem: "api-key-format" })
+
     const connections = await getStore()
-    const key = tokenKey(name)
-    const owner = await claimMutationLease(name)
+    const { owner, revision } = await claimMutationLease(name)
     let retainLease = false
     let quarantine = false
     try {
-      const current = await connections.secrets.inspect(key)
+      const session = bluesky ? await createBlueskySession(blueskyContext, bluesky, input.key, AbortSignal.timeout(REFRESH_WAIT_MS)) : undefined
+      const account: ConnectionAccount | undefined = session ? { handle: session.handle, id: session.did } : await verifyKey(name, loaded.provider, input.key)
+      if (await wasForgotten(connections, name, revision)) throw connectionsErrorDiagnostics.CONNECTIONS_STATE_CONFLICT({ problem: "authorization" })
       const token: StoredToken = session
-        ? { ...toStoredToken(await blueskyTokenResponse(session, now()), undefined, []), accountId: session.did, bluesky: { handle: session.handle, password: input.key, service: session.service }, grantId: randomToken() }
-        : { accessToken: input.key, accountId: account?.id, grantId: randomToken(), scopes: [], tokenType: "api-key" }
-      const replacement = await replaceToken(connections, name, actor, current?.revision ?? null, token)
+        ? { ...toStoredToken(now, await blueskyTokenResponse(session, now()), undefined, []), accountId: session.did, bluesky: { handle: session.handle, password: input.key, service: session.service }, grantId: randomToken() }
+        : { accessToken: input.key, address: connectionAddress(loaded), accountId: account?.id, grantId: randomToken(), scopes: [], tokenType: "api-key" }
+      const replacement = await replaceToken(connections, name, actor, revision, token)
       retainLease = true
       quarantine = true
       const timestamp = isoNow()
@@ -1428,6 +1423,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
     catch (error) {
       if (retainLease && quarantine) await quarantineOnFailure(connections, name)
+      retainLease &&= !await wasForgotten(connections, name)
       throw error
     }
     finally {
@@ -1566,7 +1562,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   async function exportChatGPT(input: { actor: string, name: string }): Promise<ChatGPTTransfer> {
     await requireChatGPT(input.name)
     const connections = await getStore()
-    const owner = await claimMutationLease(input.name)
+    const { owner } = await claimMutationLease(input.name)
     try {
       const state = await requireConnected(input.name)
       const current = await connections.secrets.read(tokenKey(input.name))
@@ -1604,23 +1600,22 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const account = await verifyChatGPTIdentity({ clientId: credential.client_id, idToken: credential.id_token, subject: credential.subject, request, now: issuedAt })
     await hostId()
     const connections = await getStore()
-    const owner = await claimMutationLease(input.name)
+    const { owner, revision } = await claimMutationLease(input.name)
     let releaseLease = true
     try {
       const state = await connections.state.get(input.name)
       if (state?.status === "connected" || state?.chatgpt && (state.chatgpt.clientId !== credential.client_id || state.accountId !== account.id)) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_TRANSFER()
-      const current = await connections.secrets.inspect(tokenKey(input.name))
       const response = await tokenRequest(await oauthClient(loaded, input.name, { chatgptClientId: credential.client_id }), {
         grant_type: "refresh_token", refresh_token: credential.refresh_token,
       }, AbortSignal.timeout(REFRESH_WAIT_MS), () => { releaseLease = false }, () => { releaseLease = true }, input.name)
       releaseLease = false
       if (response.id_token) await verifyChatGPTIdentity({ clientId: credential.client_id, idToken: response.id_token, subject: account.id, request, now: now() })
-      const token = toStoredToken(response, {
+      const token = toStoredToken(now, response, {
         accountId: account.id, grantId: randomToken(), accessToken: credential.access_token,
         refreshToken: credential.refresh_token, scopes: credential.scopes, tokenType: "Bearer",
         chatgpt: { clientId: credential.client_id, idToken: credential.id_token },
       })
-      const replacement = await replaceToken(connections, input.name, input.actor, current?.revision ?? null, token)
+      const replacement = await replaceToken(connections, input.name, input.actor, revision, token)
       const timestamp = isoNow()
       await persistConnectedState(connections, {
         name: input.name, accountId: account.id, accountEmail: account.email,
@@ -1630,7 +1625,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       releaseLease = true
       return await inspect(input.name)
     }
-    finally { if (releaseLease) await releaseOwnedLease(connections.refreshLeases, input.name, owner) }
+    finally { if (releaseLease || await wasForgotten(connections, input.name, revision)) await releaseOwnedLease(connections.refreshLeases, input.name, owner) }
   }
 
   async function chatgptModels(input: { actor: string, name: string }): Promise<Array<{ id: string, name: string }>> {
@@ -1639,7 +1634,11 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const connections = await getStore()
     return await useConnectedToken(connections, { actor: input.actor, name: input.name, operation: "models" }, async (secretValue, revision) => {
       let token = parseToken(secretValue, input.name)
-      if (expiresSoon(token)) token = await refresh(input.name, loaded, token.accessToken, false, revision ? { revision, token } : undefined)
+      await requireAddress(input.name, loaded, token)
+      if (expiresSoon(token)) {
+        token = await refresh(input.name, loaded, token, false, revision)
+        await requireAddress(input.name, loaded, token)
+      }
       if (!chatgptScopes.every(scope => token.scopes.includes(scope))) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_PERMISSION()
       const response = await request(`${api}/models`, { headers: { authorization: `Bearer ${token.accessToken}` }, redirect: "error", signal: AbortSignal.timeout(30_000) })
       const catalog = v.safeParse(v.object({ models: v.array(v.object({ slug: v.string(), display_name: v.string(), visibility: v.string() })) }), await response.json().catch(() => undefined))
@@ -1661,7 +1660,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     return await useConnectedToken(connections, { actor, name, operation: "inference", options: input }, async (secretValue, revision) => {
       let token = parseToken(secretValue, name)
       if (!token.chatgpt) throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name })
-      if (expiresSoon(token)) token = await refresh(name, loaded, token.accessToken, false, revision ? { revision, token } : undefined)
+      if (expiresSoon(token)) token = await refresh(name, loaded, token, false, revision)
       if (!chatgptScopes.every(scope => token.scopes.includes(scope))) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_PERMISSION()
       if (!token.expiresAt || token.expiresAt <= now()) throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name })
       input.signal?.throwIfAborted()
@@ -1676,6 +1675,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     inspect, list, pendingCounts, pendingSignIn,
     async forget(input) {
       return { confirmed: await disconnect(input, "forget") }
+    },
+    async forgetAll(input) {
+      const actor = decisionActor(input.actor)
+      return await forgetAll(await getStore(), { definition: currentDefinition, forget: (name, definition) => disconnect({ actor, name }, "forget", { definition }) })
     },
     async revoke(input) {
       await disconnect(input, "revoke")

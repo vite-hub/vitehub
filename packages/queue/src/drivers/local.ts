@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { hostname } from "node:os"
 
 import { join, resolve } from "pathe"
@@ -319,9 +319,17 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
 
   const persist = (job: StoredJob, payload: JobPayload) => writeJsonAtomic(file(job), { ...job, ...payload })
 
-  async function persistClaims(now: number) {
+  async function persistClaims(now: number, additions: [string, { id: string, until: number }][] = []) {
     for (const [key, claim] of claims) if (claim.until <= now) claims.delete(key)
-    await writeJsonAtomic(claimsFile, Object.fromEntries(claims))
+    const next = Object.fromEntries([...claims, ...additions])
+    try {
+      await writeJsonAtomic(claimsFile, next)
+    }
+    catch (error) {
+      const stored = await readFile(claimsFile, "utf8").catch(() => undefined)
+      if (stored !== JSON.stringify(next)) throw error
+    }
+    for (const [key, claim] of additions) claims.set(key, claim)
   }
 
   async function loadClaims() {
@@ -539,7 +547,24 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     await mkdir(base, { recursive: true })
     await loadClaims()
     const recovered: StoredJob[] = []
-    for (const name of await readdir(base)) {
+    const names = await readdir(base)
+    const pending = new Set(names.filter(name => /^batch-[a-f0-9-]{36}\.pending$/.test(name)))
+    const markersToRemove = new Set(pending)
+    async function removeBatchFile(name: string, marker = name) {
+      try {
+        await rm(join(base, name), { force: true })
+      }
+      catch (error) {
+        markersToRemove.delete(marker)
+        console.error(`[vitehub:queue] The local provider cannot delete the unfinished batch file ${join(base, name)}.`, error)
+      }
+    }
+    for (const name of names) {
+      const marker = name.replace(/\.\d+\.json(?:\.tmp)?$/, ".pending")
+      if (marker !== name && pending.has(marker)) {
+        await removeBatchFile(name, marker)
+        continue
+      }
       if (!name.endsWith(".json")) continue
       try {
         const job: unknown = JSON.parse(await readFile(join(base, name), "utf8"))
@@ -562,6 +587,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         console.error(`[vitehub:queue] The local provider skips ${join(base, name)}: it cannot read it.`, error)
       }
     }
+    for (const marker of markersToRemove) await removeBatchFile(marker)
     for (const job of recovered.sort((a, b) => a.enqueuedAt - b.enqueuedAt)) jobs.set(job.key, job)
     for (const queue of new Set(recovered.map(job => job.queue))) await pruneDead(queue)
     schedule()
@@ -625,7 +651,8 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       return await mutate(async () => {
         const now = Date.now()
         const created: StoredJobFile[] = []
-        const batchIds = entries.length > 1 ? new Map<string, string>() : undefined
+        const batch = entries.length > 1 ? `batch-${randomUUID()}` : undefined
+        const batchIds = batch ? new Map<string, string>() : undefined
         const claimed: [string, { id: string, until: number }][] = []
         const ids: string[] = []
         const prepared = entries.map((entry) => {
@@ -658,7 +685,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
             ...(expiresAt === undefined ? {} : { expiresAt }),
             id: entry.id,
             ...(entry.idempotencyKey === undefined ? {} : { idempotencyKey: entry.idempotencyKey }),
-            key: randomUUID(),
+            key: batch ? `${batch}.${created.length}` : randomUUID(),
             ...stored,
             queue,
             state: "pending",
@@ -666,19 +693,34 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
           created.push(job)
           ids.push(job.id)
         }
-        const written = await Promise.allSettled(created.map(job => persist(job, {})))
-        const failed = written.find(result => result.status === "rejected")
-        if (failed) {
-          await Promise.allSettled(created.map(unlink))
-          throw failed.reason
+        const marker = batch && created.length > 1 ? join(base, `${batch}.pending`) : undefined
+        if (marker) {
+          const handle = await open(marker, "wx")
+          await handle.close()
+        }
+        try {
+          const written = await Promise.allSettled(created.map(job => persist(job, {})))
+          const failed = written.find(result => result.status === "rejected")
+          if (failed) throw failed.reason
+          if (marker) await rm(marker)
+        }
+        catch (error) {
+          const removed = await Promise.allSettled(created.map(unlink))
+          if (marker && removed.every(result => result.status === "fulfilled")) await rm(marker, { force: true })
+          throw error
+        }
+        if (claimed.length > 0) {
+          try {
+            await persistClaims(now, claimed)
+          }
+          catch (error) {
+            await Promise.allSettled([...created.map(unlink), rm(`${claimsFile}.tmp`, { force: true })])
+            throw error
+          }
         }
         for (const job of created) {
           delete job.payload
           jobs.set(job.key, job)
-        }
-        if (claimed.length > 0) {
-          for (const [key, claim] of claimed) claims.set(key, claim)
-          await persistClaims(now).catch((error: unknown) => console.error(`[vitehub:queue] The local provider cannot write ${claimsFile}. A restart forgets the keys that dedupeFor holds.`, error))
         }
         scheduleNew(created)
         return ids

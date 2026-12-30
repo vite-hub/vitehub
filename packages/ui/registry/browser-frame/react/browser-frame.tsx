@@ -3,7 +3,7 @@
 import "../../core/vitehub.css";
 import "../browser-frame.css";
 import { TooltipTrigger } from "@ui-sdk/react/tooltip";
-import { ExternalLink, Globe, LoaderCircle, Monitor, RotateCw, Ruler, Smartphone } from "lucide-react";
+import { ExternalLink, Globe, LoaderCircle, Monitor, RefreshCw, Ruler, Smartphone } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ReactProps } from "../../core/react/props.ts";
 import { renderSlot, useModel } from "../../core/react/props.ts";
@@ -71,7 +71,7 @@ export function BrowserFrame({
               {has("reload")
                 ? (
                     <BrowserFrameButton label={reloadLabel} loading={loading} onClick={() => loading || onReload?.()}>
-                      {loading ? <LoaderCircle aria-hidden="true" data-slot="browser-frame-spinner" strokeWidth={1.75} /> : <RotateCw aria-hidden="true" strokeWidth={1.75} />}
+                      {loading ? <LoaderCircle aria-hidden="true" data-slot="browser-frame-spinner" strokeWidth={1.75} /> : <RefreshCw aria-hidden="true" strokeWidth={1.75} />}
                     </BrowserFrameButton>
                   )
                 : null}

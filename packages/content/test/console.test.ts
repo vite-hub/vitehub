@@ -1132,7 +1132,7 @@ describe("Content Console section", () => {
     expect(contentConsoleSection).toMatchObject({ id: "content", view: { kind: "document-editor" }, actions: { module: ownModule(import.meta.url, "runtime/console"), export: "createContentConsoleActions" } })
     expect(contentConsoleSection.pages).toEqual([
       { id: "dashboard", label: "Overview", icon: "i-lucide-layout-dashboard", index: true, view: { kind: "document-dashboard" } },
-      { id: "settings", label: "Settings", icon: "i-lucide-settings-2", group: "Manage", view: { kind: "document-settings" } },
+      { id: "settings", label: "Settings", icon: "i-lucide-settings", group: "Manage", view: { kind: "document-settings" } },
       { id: "trash", label: "Trash", icon: "i-lucide-trash-2", group: "Manage", view: { kind: "document-trash" } },
       { id: "media", label: "Media", icon: "i-lucide-image", group: "Manage", requires: ["blob"], view: { kind: "media-library" } },
     ])

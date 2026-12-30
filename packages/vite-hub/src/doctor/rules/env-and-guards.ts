@@ -173,7 +173,7 @@ function literalSecret(node: unknown): boolean {
   return value !== undefined && value.trim().length > 0
 }
 
-const gatewayPresets = ["alibaba", "anthropic", "cliproxy", "cloudflare", "deepseek", "defineAiGateway", "google", "litellm", "minimax", "moonshot", "ollama", "openai", "openrouter", "typesafe", "vercel", "zai"]
+const gatewayPresets = ["alibaba", "anthropic", "cliproxy", "cloudflare", "deepseek", "defineAiGateway", "google", "litellm", "minimax", "moonshot", "ollama", "openai", "openrouter", "trustedrouter", "typesafe", "vercel", "zai"]
 
 export const noLiteralCredentials: DoctorRule = createRule({
   meta: scriptMeta("vitehub/no-literal-credentials", "Keep credentials out of source and build output", "error", "security"),

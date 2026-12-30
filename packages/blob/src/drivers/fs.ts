@@ -1,7 +1,7 @@
 import type { BigIntStats, Dirent } from "node:fs"
 import { createHash, randomUUID } from "node:crypto"
 import { constants } from "node:fs"
-import { copyFile, lstat, mkdir, open, opendir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { lstat, mkdir, open, opendir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, relative, resolve, sep } from "node:path"
 import { number, object, optional, parse, record, safeParse, string } from "valibot"
 
@@ -10,7 +10,7 @@ import { logFailure } from "@vite-hub/internal/runtime/request-log"
 import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverStreamOptions, BlobListOptions, BlobListResult, BlobMultipartOptions, BlobObject, BlobPutBody, BlobPutOptions, ResolvedFsBlobStoreConfig } from "../types.ts"
 import { fsCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
-import { fileVersion, readBoundedPayload, sha256File, streamPayload } from "../internal/fs-read.ts"
+import { copyPayload, fileVersion, readBoundedPayload, retryCopy, sha256File, streamPayload } from "../internal/fs-read.ts"
 import { bareETag } from "../internal/etag.ts"
 import { collectFoldedFolderBatch, createFolderPresenceCheck, invalidateFolderWitnesses, recordFolderWitnesses } from "../internal/fs-folder-index.ts"
 import isBlob from "../internal/is-blob.ts"
@@ -983,17 +983,16 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       const holds = condition.type === "create" ? !current : current?.contentHash === bareETag(condition.etag)
       return holds ? await put(pathname, body, putOptions) : null
     }),
-    copy: (from, to) => oneWriteAtATime(to, async () => {
+    copy: (from, to) => oneWriteAtATime(to, () => retryCopy(async () => {
       await ready()
       const resolved = await resolvePayload(root, from)
       const source = resolved && await readEntry(root, from, resolved)
       if (!resolved || !source) return null
       return publish(to, async (temporary) => {
         const payload = await resolvePayload(root, from)
-        await copyFile(payload?.path ?? resolved.path, temporary, constants.COPYFILE_EXCL)
-        return sha256File(temporary)
+        return copyPayload(payload?.path ?? resolved.path, temporary, source.contentHash)
       }, source.meta)
-    }),
+    })),
   }
 
   return driver

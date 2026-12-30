@@ -482,7 +482,7 @@ onBeforeUnmount(() => request?.abort());
                           target="_blank"
                           rel="noopener"
                         >
-                          <Icon name="i-lucide-arrow-up-right" data-slot="leadingIcon" />
+                          <Icon name="i-lucide-external-link" data-slot="leadingIcon" />
                         </a>
                       </ConsoleTooltip>
                     </td>
@@ -543,7 +543,7 @@ onBeforeUnmount(() => request?.abort());
             </dl>
             <div v-if="selectedRun" class="grid gap-1" role="status">
               <Status :label="runStatus(selectedRun).label" :tone="runStatus(selectedRun).tone" :pulse="runStatus(selectedRun).pending" />
-              <p v-if="consoleScheduleRunDescription(selectedRun)" class="ps-3.5 text-xs text-muted tabular-nums">{{ consoleScheduleRunDescription(selectedRun) }}</p>
+              <p v-if="consoleScheduleRunDescription(selectedRun)" class="ps-[calc(0.375rem+0.5rem)] text-xs text-muted tabular-nums">{{ consoleScheduleRunDescription(selectedRun) }}</p>
             </div>
           </header>
           <ConsolePropertyList v-if="selectedDefinition.fields.length" title="Configuration" :items="selectedDefinition.fields" />
@@ -570,7 +570,7 @@ onBeforeUnmount(() => request?.abort());
           <div v-if="canRunSelected || selectedRun" class="flex flex-wrap items-start justify-between gap-3">
             <div v-if="selectedRun" class="grid gap-1" role="status">
               <Status :label="runStatus(selectedRun).label" :tone="runStatus(selectedRun).tone" :pulse="runStatus(selectedRun).pending" />
-              <p v-if="consoleScheduleRunDescription(selectedRun)" class="ps-3.5 text-xs text-muted tabular-nums">{{ consoleScheduleRunDescription(selectedRun) }}</p>
+              <p v-if="consoleScheduleRunDescription(selectedRun)" class="ps-[calc(0.375rem+0.5rem)] text-xs text-muted tabular-nums">{{ consoleScheduleRunDescription(selectedRun) }}</p>
             </div>
             <Button
               v-if="canRunSelected"
@@ -597,7 +597,7 @@ onBeforeUnmount(() => request?.abort());
             rel="noopener"
           >
             <span data-slot="label">{{ selectedRecord.link.label }}</span>
-            <Icon name="i-lucide-arrow-up-right" data-slot="trailingIcon" />
+            <Icon name="i-lucide-external-link" data-slot="trailingIcon" />
           </a>
           <ConsoleSection v-if="selectedRecord.activity?.length" :level="3" title="Activity" :count="selectedRecord.activity.length">
             <ol class="grid gap-4">

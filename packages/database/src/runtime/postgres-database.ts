@@ -50,6 +50,7 @@ interface PostgresInstance<TRelations extends AnyRelations> {
 }
 
 interface PostgresConnection {
+  hyperdrive?: boolean
   key: string
   replicas: string[]
   url?: string
@@ -97,7 +98,7 @@ function endSharedClient(client: OpenClient): Promise<void> {
 }
 
 /**
- * Ends every Postgres client that this process opened outside a Cloudflare request: the Default and Named Databases,
+ * Ends every Postgres client that this process opened outside a Worker request: the Default and Named Databases,
  * their read replicas, and clients that a new URL replaced. It opens no client. The Node server calls it when it stops.
  */
 export function closePostgresClients(): Promise<void> {
@@ -124,10 +125,10 @@ export function printPostgresWarning(notice: { message?: string, severity?: stri
  *
  * A Cloudflare Hyperdrive binding takes precedence over `connection.url`. With `connection.replicas`, the database
  * comes from Drizzle's `withReplicas()`, and `db.$replica` reads from one replica. Hyperdrive has one origin, so it
- * skips the replicas, and so does the local database. Then `db.$replica` is the database itself. Inside a Cloudflare
- * request, each request gets its own client because Workers cannot reuse a socket across requests. Cloudflare limits
+ * skips the replicas, and so does the local database. Then `db.$replica` is the database itself. On Cloudflare
+ * Workers, each request gets its own client because Workers cannot reuse a socket across requests. Cloudflare limits
  * concurrent connections per request, so that client opens at most 5, and Hyperdrive pools the origin connections.
- * Outside a Cloudflare request, one client pool serves the process, and `connection.max` limits each of its clients. Without any connection, `local` serves the queries.
+ * Node keeps separate pools for Hyperdrive and the configured connection, and `connection.max` limits each of its clients. Without any connection, `local` serves the queries.
  */
 export function createDriverPostgresDatabase<TSchema extends Record<string, unknown>, TRelations extends AnyRelations>(
   connect: PostgresDriverConnect,
@@ -138,6 +139,7 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
   const bindingName = definition.cloudflare?.binding?.trim() || defaults.binding
   const requestInstances = new WeakMap<object, PostgresInstance<TRelations>>()
   const schemaIdentities = new Map<string, object>()
+  let hyperdriveInstance: PostgresInstance<TRelations> | undefined
   let sharedInstance: PostgresInstance<TRelations> | undefined
   let warnedHyperdriveReplicas = false
   const { relations } = definition
@@ -179,7 +181,7 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
         warnedHyperdriveReplicas = true
         console.warn(`[vitehub] Database "${definition.name}" uses the Hyperdrive binding "${bindingName}", which has one origin, so it ignores \`connection.replicas\`. \`db.$replica\` queries the Hyperdrive origin.`)
       }
-      return { key: hyperdriveUrl, replicas: emptyReplicas, url: hyperdriveUrl }
+      return { hyperdrive: true, key: hyperdriveUrl, replicas: emptyReplicas, url: hyperdriveUrl }
     }
     const replicas = resolveReplicas()
     const url = resolveConfigValue(rawUrl)?.trim()
@@ -201,9 +203,14 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
     return { clients: [primary, ...replicas], db, key: connection.key }
   }
 
+  function workerRequestScope() {
+    const scope = getActiveCloudflareRequestScope()
+    return scope && (globalThis.navigator?.userAgent === "Cloudflare-Workers" || typeof Reflect.get(globalThis, "WebSocketPair") === "function") ? scope : undefined
+  }
+
   function getDb() {
     if (local?.always()) return local.get()
-    const scope = getActiveCloudflareRequestScope()
+    const scope = workerRequestScope()
     if (!scope && sharedInstance && !configuredReplicas?.length && !getActiveCloudflareBinding<unknown>(bindingName)) {
       const url = staticUrl !== undefined ? staticUrl : resolveConfigValue(rawUrl)?.trim()
       if (url) {
@@ -227,18 +234,21 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
       return instance.db
     }
 
-    if (sharedInstance?.key === connection.key) return sharedInstance.db
-    const previous = sharedInstance
-    sharedInstance = createInstance(connection, false)
-    for (const client of sharedInstance.clients) sharedClients.add(client)
+    const previous = connection.hyperdrive ? hyperdriveInstance : sharedInstance
+    if (previous?.key === connection.key) return previous.db
+    const instance = createInstance(connection, false)
+    if (connection.hyperdrive) hyperdriveInstance = instance
+    else sharedInstance = instance
+    for (const client of instance.clients) sharedClients.add(client)
     for (const client of previous?.clients ?? []) void endSharedClient(client)
-    return sharedInstance.db
+    return instance.db
   }
 
   const readConnectionUrl = () => {
     if (local?.always()) throw databaseErrorDiagnostics.DATABASE_CONNECTION_URL_ON_PGLITE({ database: definition.name })
-    const connection = resolveConnection(false)
-    if (!connection) throw missingConnection(false)
+    const requestScoped = Boolean(workerRequestScope())
+    const connection = resolveConnection(requestScoped)
+    if (!connection) throw missingConnection(requestScoped)
     return connection.url
   }
   const runBatch = async (queries: readonly BatchItem<"pg">[]) => await runPostgresBatch(getDb(), queries)
@@ -249,7 +259,7 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
       if (property === postgresConnectionUrl) return readConnectionUrl
       if (property === "then") return
       if (property === databaseCapabilitiesKey) {
-        const onPglite = local && (local.always() || (local.fallback && !resolveConnection(Boolean(getActiveCloudflareRequestScope()))))
+        const onPglite = local && (local.always() || (local.fallback && !resolveConnection(Boolean(workerRequestScope()))))
         return onPglite ? pgliteDatabaseCapabilities : postgresDatabaseCapabilities
       }
       if (property === "batch") return runBatch

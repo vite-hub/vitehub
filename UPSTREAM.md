@@ -23,6 +23,7 @@ The upstream issue or pull request is still open.
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
+| `packages/agent/vitest.config.ts` | `test.execArgv` | [V8 WebAssembly compilation](https://v8.dev/docs/wasm-compilation-pipeline) | Supported Node.js versions can lazily compile and tier up PGlite without the `jit_page.has_value()` crash in the Invocation claim fencing tests. |
 | `packages/queue/vitest.config.ts` | `test.execArgv` | [V8 WebAssembly compilation](https://v8.dev/docs/wasm-compilation-pipeline) | Supported Node.js versions can lazily compile and tier up PGlite without the `jit_page.has_value()` crash in the Cloudflare idempotency tests. |
 
 ### vite-doctor

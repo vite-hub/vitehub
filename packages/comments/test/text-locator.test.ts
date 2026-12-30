@@ -410,6 +410,14 @@ describe("text locator", () => {
     })
   })
 
+  it("does not normalize each occurrence of a repeated character in a long text node", () => {
+    document.body.textContent = "Long text with spaces and 東京. ".repeat(500) + "ﬁnal word"
+    const normalize = vi.spyOn(String.prototype, "normalize")
+    const match = current.locate(document.body, { exact: "final word", prefix: "", suffix: "" }, { rendered: true })
+    expect(match?.range.toString()).toBe("ﬁnal word")
+    expect(normalize.mock.calls.length).toBeLessThan(100)
+  })
+
   it("reads the text of the page once for every quote of a pass, and a search of one quote at a time reads it again", () => {
     const sentences = Array.from({ length: 400 }, (_, index) => `<p>Sentence number ${index} says something about 𝑘 and stock.</p><style>.x{}</style>`)
     document.body.innerHTML = `<main>${sentences.join("")}</main>`

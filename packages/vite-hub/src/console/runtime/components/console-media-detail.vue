@@ -155,7 +155,7 @@ const facts = computed(() => [
           [
             { label: 'Copy URL', icon: 'i-lucide-link', disabled: !absoluteUrl, onSelect: () => copy(absoluteUrl, 'URL') },
             { label: 'Copy pathname', icon: 'i-lucide-copy', onSelect: () => copy(file.pathname, 'Pathname') },
-            ...(url ? [{ label: 'Open original', icon: 'i-lucide-arrow-up-right', to: url, target: '_blank' }] : []),
+            ...(url ? [{ label: 'Open original', icon: 'i-lucide-external-link', to: url, target: '_blank' }] : []),
           ],
           ...(access.manage && !client.isProtected?.(file.pathname) ? [[
             { label: 'Rename or move…', icon: 'i-lucide-pencil', onSelect: () => emit('rename', file) },

@@ -30,7 +30,7 @@ import { Button, Icon } from "@vite-hub/ui";
         <MessageFooter class="gap-2">
           <span class="font-normal text-error">Failed to send</span>
           <Button variant="ghost" size="xs" aria-label="Retry">
-            <template #icon><Icon name="i-lucide-rotate-cw" /></template>
+            <template #icon><Icon name="i-lucide-refresh-cw" /></template>
           </Button>
         </MessageFooter>
       </MessageContent>

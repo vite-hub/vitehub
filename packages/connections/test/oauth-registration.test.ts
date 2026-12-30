@@ -39,7 +39,7 @@ function authorizationServer(options: { challengeOnly?: boolean, separateOrigin?
         ...(options.separateOrigin && { [options.separateOrigin]: "https://login.example.org/oauth2" }),
       })
     }
-    if (url.pathname === "/api/auth/oauth2/register" && method === "POST") {
+    if (url.pathname.replace("//", "/") === "/api/auth/oauth2/register" && method === "POST") {
       registrations.push(JSON.parse(String(init?.body)))
       await new Promise(resolve => setTimeout(resolve, 5))
       const id = `${url.hostname}-client-${++registered}`
@@ -165,6 +165,32 @@ describe("client registration", () => {
     expect(server.tokenRequests.at(-1)?.get("client_secret")).toBe("acme.example.com-client-1-secret")
   })
 
+  it("finishes sign-in with a pinned issuer when the client ID resolver returns no ID", async () => {
+    const issuer = "https://acme.example.com/api/auth"
+    const server = authorizationServer({ issuer })
+    const definition = (pinned: string) => defineConnection({
+      provider: {
+        id: "portal", issuer: pinned, mcp: "https://acme.example.com/mcp", clientId: () => undefined,
+        authorizationEndpoint: `${issuer}/oauth2/authorize`, tokenEndpoint: `${issuer}/oauth2/token`,
+      },
+      scopes: [],
+    })
+    const store = createStore()
+    const runtime = createConnectionsRuntime({ definitions: { portal: definition(issuer) }, fetch: server.fetch, store })
+    await connect(runtime, "portal")
+    expect(server.tokenRequests[0]?.get("client_id")).toBe("acme.example.com-client-1")
+    const input = { actor: "user:owner", name: "portal", redirectUri: REDIRECT, via: "console" } as const
+    const { state } = await runtime.authorize(input)
+    const moved = createConnectionsRuntime({
+      definitions: { portal: definition("https://login.example.org") },
+      fetch: server.fetch, store,
+    })
+    server.log.length = 0
+    expect(await moved.pendingSignIn(input)).toBeUndefined()
+    await expect(moved.complete({ actor: input.actor, state, code: "code" })).rejects.toMatchObject({ code: "CONNECTIONS_AUTHORIZATION_EXPIRED" })
+    expect(server.log).toEqual([])
+  })
+
   it("restores discovery for configured clients without dynamic registrations", async () => {
     const { store, client } = openSqliteStore()
     const definition = defineConnection({ provider: { id: "portal", clientId: "configured", mcp: "https://acme.example.com/mcp" }, scopes: [] })
@@ -221,6 +247,86 @@ describe("client registration", () => {
     await runtime.authorize({ ...input, redirectUri: REDIRECT })
     expect(await runtime.forget(input)).toEqual({ confirmed: false })
     expect((await client.execute("SELECT key FROM vitehub_env_secrets")).rows).toEqual([])
+  })
+
+  it("keeps client registrations separate when an issuer path gains a slash", async () => {
+    const store = createStore()
+    for (const issuer of ["https://acme.example.com/api/auth", "https://acme.example.com/api/auth/"]) {
+      const server = authorizationServer({ issuer })
+      const runtime = createConnectionsRuntime({
+        definitions: { portal: defineConnection({ provider: { id: "portal", issuer, mcp: "https://acme.example.com/mcp" }, scopes: [] }) },
+        fetch: server.fetch,
+        store,
+      })
+      await runtime.authorize({ actor: "user:owner", name: "portal", redirectUri: REDIRECT })
+      expect(server.registrations).toHaveLength(1)
+    }
+  })
+
+  it("discards a pending path issuer before discovery when the root is pinned", async () => {
+    const server = authorizationServer()
+    const store = createStore()
+    const open = (issuer?: string) => createConnectionsRuntime({
+      definitions: { portal: defineConnection({ provider: { id: "portal", issuer, mcp: "https://acme.example.com/mcp" }, scopes: [] }) },
+      fetch: server.fetch, store,
+    })
+    const input = { actor: "user:owner", name: "portal", redirectUri: REDIRECT, via: "console" } as const
+    const { state } = await open().authorize(input)
+    server.log.length = 0
+    const declared = createConnectionsRuntime({
+      definitions: { portal: defineConnection({ provider: { id: "portal", clientId: "portal", authorizationEndpoint: "https://acme.example.com/authorize", tokenEndpoint: "https://acme.example.com/token" }, scopes: [] }) },
+      fetch: server.fetch, store,
+    })
+    expect(await declared.pendingSignIn(input)).toBeUndefined()
+    const pinned = open("https://acme.example.com")
+    expect(await pinned.pendingSignIn(input)).toBeUndefined()
+    await expect(pinned.complete({ actor: input.actor, state, code: "code" })).rejects.toMatchObject({ code: "CONNECTIONS_AUTHORIZATION_EXPIRED" })
+    expect(server.log).toEqual([])
+    const replacement = await open().authorize(input)
+    server.log.length = 0
+    await expect(declared.complete({ actor: input.actor, state: replacement.state, code: "code" })).rejects.toMatchObject({ code: "CONNECTIONS_AUTHORIZATION_EXPIRED" })
+    expect(server.log).toEqual([])
+  })
+
+  it("drops the old refresh token when registration changes", async () => {
+    const server = authorizationServer({ secretTtl: 120 })
+    const now = { value: Date.now() }
+    const store = createStore()
+    const runtime = runtimeOf(server, store, now)
+    await connect(runtime, "portal:acme")
+    now.value += 61_000
+    server.tokenResponses.push({ body: { access_token: "next", token_type: "Bearer" } })
+    await connect(runtime, "portal:acme")
+    expect(server.registrations).toHaveLength(2)
+    const stored = await store.secrets.read("connection/portal:acme")
+    expect(JSON.parse(stored!.value)).not.toHaveProperty("refreshToken")
+  })
+
+  it("does not refresh a discovered path issuer at the origin root", async () => {
+    const server = authorizationServer()
+    const store = createStore()
+    const clock = { value: Date.now() }
+    const open = (issuer?: string) => createConnectionsRuntime({
+      definitions: { portal: defineConnection({ provider: { id: "portal", issuer, mcp: "https://acme.example.com/mcp" }, scopes: [] }) },
+      fetch: server.fetch, now: () => clock.value, store,
+    })
+    await connect(open(), "portal")
+    clock.value += 2 * 3600_000
+    server.log.length = 0
+    await expect(open("https://acme.example.com").client("portal", { actor: "server" }).fetch("https://acme.example.com/mcp")).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+    expect(server.log).toEqual([])
+  })
+
+  it("skips remote revocation when removing an override changes the origin", async () => {
+    const server = authorizationServer()
+    const store = createStore()
+    const open = (revocationEndpoint?: string) => createConnectionsRuntime({
+      definitions: { portal: defineConnection({ provider: { id: "portal", mcp: "https://acme.example.com/mcp", revocationEndpoint }, scopes: [] }) },
+      fetch: server.fetch, store,
+    })
+    await connect(open("https://login.example.org/revoke"), "portal")
+    await expect(open().revoke({ actor: "user:owner", name: "portal" })).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED" })
+    expect(server.revocations).toEqual([])
   })
 
   it("registers on the declared issuer for a resource shared by several routes", async () => {

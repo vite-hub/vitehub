@@ -506,4 +506,8 @@ describe("shared release verifier", () => {
       command: "vp run preflight && vp run knip:catalog && vp run lint && vp run doctor:typescript && vp run typecheck && vp run package:metadata && vp run test",
     })
   })
+
+  it("builds the packages before the Console playground starts, so it runs in a new checkout", () => {
+    expect(viteConfig.run?.tasks?.["console:dev"]?.command).toMatch(/^vp run --cache -t vite-hub#build && vp dev /)
+  })
 })

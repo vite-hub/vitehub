@@ -3,7 +3,6 @@ import type { RuleSpec } from "../types";
 const spec: RuleSpec = {
   "key": "quotas",
   "type": "rule",
-  "label": "Node · Database",
   "summary": "A free user runs a report twice today. The third run gets 429 before any work starts. A pro user has no limit and gets 200.",
   "files": [
     {
@@ -103,25 +102,6 @@ const spec: RuleSpec = {
       "hot": "b1"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker",
-      "Database"
-    ],
-    [
-      "Cloudflare",
-      "D1"
-    ],
-    [
-      "Vercel",
-      "Database"
-    ],
-    [
-      "Netlify",
-      "Database"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

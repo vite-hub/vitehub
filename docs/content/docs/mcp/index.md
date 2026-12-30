@@ -12,6 +12,46 @@ icon: i-lucide-plug-zap
   :landing-demo{name="mcp"}
 ::
 
+## How it works
+
+::how-it-works
+### [Define a tool](/docs/mcp/server-api#define-a-tool)
+
+The file name is the tool name. Bad arguments never reach the handler.
+
+```ts [server/mcp/tools/add.ts] {3} fragment
+export default defineMcpTool({
+  description: 'Add two numbers.',
+  input: z.object({ a: z.number(), b: z.number() }),
+  handler: ({ a, b }) => ({ sum: a + b }),
+})
+```
+
+| The Agent sends | The Agent gets |
+| --- | --- |
+| `{ "a": 2, "b": 40 }` | `{ "sum": 42 }` |
+| `{ "a": "2", "b": 40 }` | `Invalid arguments for add: a: …` |
+
+### [Ask the person](/docs/mcp/server-api#ask-the-person-for-values)
+
+The form opens in the MCP client, such as Claude or Cursor.
+
+```ts [server/mcp/tools/share_drop.ts] {2} fragment
+handler: async ({ drop }, { elicit }) => {
+  const [error, answer] = await elicit(Invite, { message: `Who gets access to ${drop}?` })
+  if (error) return `The answer is not valid: ${error.issues.map(issue => issue.message).join(' ')}`
+  if (answer.action !== 'accept') return `The person did not share ${drop}.`
+  return { drop, email: answer.data.email, role: answer.data.role }
+},
+```
+
+| The person | `action` | The Agent gets |
+| --- | --- | --- |
+| Fills in the form | `accept` | `{ "drop": "plan", "email": "ben@example.com", "role": "editor" }` |
+| Refuses | `decline` | `The person did not share plan.` |
+| Does not answer in 10 minutes | `cancel` | `The person did not share plan.` |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -27,18 +67,10 @@ icon: i-lucide-plug-zap
 
 Runs on all Nitro hosts. [Configure MCP auth](/docs/mcp/configure).
 
-## What you get
-
-- [One file per tool](/docs/mcp/server-api#define-a-tool): add tools, prompts, and resources under `server/mcp/`. Standard Schema validates `input` before handlers run.
-- [MCP OAuth by default](/docs/mcp/configure#sign-in-with-mcp-oauth): set up app `auth` and `mcpOAuth()` unless `mcp.auth` is `false`. Optional sign-in lets anyone call public tools only.
-- [In-call elicitation](/docs/mcp/server-api#ask-the-person-for-values): call `elicit()` during a tool run to ask the user for missing values.
-- [Hooks and API keys](/docs/mcp/server-api#resolve-the-caller-and-log-tool-calls): map callers and log tool calls in `server/mcp.ts`.
-- [Tool evals](/docs/mcp/evals): run scripted cases and track tool list size in CI.
-
 ## Limits
 
 - Speaks Streamable HTTP (`2026-07-28`, `2025-11-25`, `2025-06-18`, and `2025-03-26`) over `POST` only. Browser visits redirect to [`serverInfo.websiteUrl`](/docs/mcp/configure) if set. Other methods return `405` after auth.
-- Stateless with no MCP SDK, resource subscriptions, list notifications, or pagination; unsupported methods return JSON-RPC `-32601`.
+- Stateless with no MCP SDK, resource subscriptions, or list notifications; unsupported methods return JSON-RPC `-32601`.
 - On Cloudflare Workers, Vercel, Netlify, and Deno Deploy, `elicit()` needs `VITEHUB_SECRET` and a client with MCP `2026-07-28`.
 
 See [Limits and errors](/docs/mcp/limits-and-errors).
