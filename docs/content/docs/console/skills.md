@@ -92,7 +92,7 @@ curl https://app.example.com/.well-known/agent-skills/index.json
 
 ## Change the list at runtime
 
-Pass a function instead of a list, and each request calls it, so it can read a setting, such as the signed-in team's skills. These excerpts replace the list and middleware above, with your app's `teamSkillNames()` helper:
+Pass a function instead of a list, and each request calls it, so it can read a setting, such as the signed-in team's skills. Replace the list in `server/skills.ts` and pass `teamSkills` to `serveSkills(event.req, teamSkills)` in `server/middleware/skills.ts`:
 
 ```ts [server/skills.ts] fragment
 import { defineSkills } from 'vite-hub/skills'
@@ -104,10 +104,6 @@ export async function teamSkills() {
   const names = await teamSkillNames()
   return all.filter(skill => names.has(skill.name))
 }
-```
-
-```ts [server/middleware/skills.ts] fragment
-export default defineHandler(event => serveSkills(event.req, teamSkills))
 ```
 
 A left-out skill is missing from every index and from MCP, and its files answer `404` unless an enclosing skill is still on. Digests and archives are computed once per skill object, so filter the same objects instead of creating new ones. Clients can cache answers for the `cacheControl` time, one minute by default.
@@ -142,15 +138,7 @@ export default skillSettings(
 )
 ```
 
-Skills are on until turned off, so a new skill ships on, and the store keeps only the names of those that are off; [KV](/docs/kv) fits as it is. Serve `settings.enabled`, the list function of the skills that are on, and pass it to `skillsMcp()` too, so a skill that is off is missing everywhere:
-
-```ts [server/middleware/skills.ts]
-import { defineHandler } from 'vite-hub/server'
-import { serveSkills } from 'vite-hub/skills'
-import settings from '../skills'
-
-export default defineHandler(event => serveSkills(event.req, settings.enabled))
-```
+Skills are on until turned off, so a new skill ships on, and the store keeps only the names of those that are off; [KV](/docs/kv) fits as it is. Pass `settings.enabled` to `serveSkills(event.req, settings.enabled)` in `server/middleware/skills.ts` and to `skillsMcp()`, so a disabled skill is missing everywhere.
 
 With this file at `server/skills.ts`, the Console's **Served skills** section and the CLI change the same switches:
 
@@ -179,7 +167,17 @@ Your own pages use the same object:
 
 ## Serve skills over MCP
 
-`skillsMcp(skills)` returns MCP Skills extension results (SEP-2640, `io.modelcontextprotocol/skills`) as plain objects for any MCP server library, from the same list or function as `serveSkills()`. This excerpt adds them to an [`h3-mcp`](https://github.com/h3js/mcp) server:
+The [app MCP server](/docs/mcp) serves the skills when `server/mcp.ts` passes `skillsMcp()` as `skills`. It answers `skills/list`, `skills/get` and `resources/directory/read`, adds the skill files to `resources/list` and `resources/read` and the `skill://{+path}` template to `resources/templates/list`, and announces the extension with `directoryRead: true`:
+
+```ts [server/mcp.ts] fragment
+import { defineMcpHooks } from 'vite-hub/mcp'
+import { skillsMcp } from 'vite-hub/skills'
+import { enabledSkills } from './skills'
+
+export default defineMcpHooks({ skills: skillsMcp(enabledSkills) })
+```
+
+For another MCP server library, `skillsMcp(skills)` returns the MCP Skills extension results (SEP-2640, `io.modelcontextprotocol/skills`) as plain objects, from the same list or function as `serveSkills()`. This excerpt adds them to an [`h3-mcp`](https://github.com/h3js/mcp) server:
 
 ```ts [server/mcp/skills.ts] fragment
 import { invalidParamsError, mcpMethod, parseParams, requireParamString, type ExtensionPlugin } from 'h3-mcp'
@@ -210,8 +208,9 @@ export const skillsExtension: ExtensionPlugin = {
 | `get(uri)` | `[error, data]` with the `skills/get` result for `skill://<name>` or `skill://<name>/SKILL.md`. |
 | `resources()` | Every skill file for `resources/list`. The `SKILL.md` of a skill has its `description`. |
 | `read(uri)` | `[error, data]` with the `resources/read` result for `skill://<name>/<path>`: `text` for a text file, base64 `blob` for bytes. |
+| `directory(uri)` | `[error, data]` with the `resources/directory/read` result for `skill://<name>` or a folder inside it: each file with its `size`, each folder with `mimeType: "inode/directory"`. |
 
-`list()`, `get()` and `read()` results carry `resultType: "complete"`, `ttlMs: 0` and `cacheScope: "private"`, so clients always fetch fresh data. Use `mcpSkills.read(uri)` in your `resources/read` handler, and answer `resources/list` with `{ resultType: 'complete', ttlMs: 0, cacheScope: 'private', resources: await mcpSkills.resources() }`. Answer `SKILL_NOT_FOUND` from `get()` or `read()` with the JSON-RPC error `-32602`.
+`list()`, `get()`, `read()` and `directory()` results carry `resultType: "complete"`, `ttlMs: 0` and `cacheScope: "private"`, so clients always fetch fresh data. A server without sign-in that serves the same skills to everyone can pass `skillsMcp(skills, { cache: { ttlMs: 300_000, cacheScope: 'public' } })`, and a skill that a list function turns off then stays in client caches for up to `ttlMs`. In the app MCP server, [`mcp.cache`](/docs/mcp/configure) sets these hints instead, so `skills` in `vitehub()` needs no `cache`. Use `mcpSkills.read(uri)` in your `resources/read` handler, and answer `resources/list` with `{ resultType: 'complete', ttlMs: 0, cacheScope: 'private', resources: await mcpSkills.resources() }`. Answer `SKILL_NOT_FOUND` from `get()`, `read()` or `directory()` with the JSON-RPC error `-32602`.
 
 A nested skill stays part of the enclosing skill, archive and manifest included, and also gets its own entry, such as `skill://release/nested/SKILL.md`. Shared files keep one URI and appear once in `resources/list`.
 
@@ -222,6 +221,7 @@ Each code also has its own page under [diagnostics](/docs/development/diagnostic
 | Code | Cause and fix |
 | --- | --- |
 | `SKILL_FILE_MISSING` | `defineSkill()` got no `SKILL.md`. Add one at the skill root, with `name` and `description` in its frontmatter. |
+| `SKILL_INVALID_CACHE` | `skillsMcp(skills, { cache })` got a `ttlMs` that is not a whole number of 0 or more, or a `cacheScope` other than `"public"` or `"private"`. Pass `{ ttlMs: 300_000, cacheScope: 'public' }`, or leave out `cache`. |
 | `SKILL_INVALID_FRONTMATTER` | `SKILL.md` is not UTF-8, does not start with a `---` YAML block, or has an invalid field, which the error names. `name`: lowercase letters, digits and single hyphens, at most 64 characters, equal to the folder name in `defineSkills()`. `description`: a non-empty string of at most 1024 characters. `compatibility`: a non-empty string of at most 500 characters. `metadata`: strings to strings. `license` and `allowed-tools`: strings. Unknown fields are kept. |
 | `SKILL_INVALID_PATH` | A path is not relative and inside the skill, or does not fit in a skill archive. The part after the last `/` has at most 100 bytes. A longer path needs a `/` with at most 155 bytes before it and 100 bytes after it. Use paths such as `references/api.md`, without `..`, `.`, empty segments, a leading `/` or `\`. |
 | `SKILL_DUPLICATE_NAME` | `defineSkills()` found two skills with one `name`. Give each its own name and folder. A list function that returns two serves the first. |

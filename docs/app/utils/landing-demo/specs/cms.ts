@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "cms",
   "type": "code-result",
-  "label": "Node · dev server",
   "summary": "posts/hello-world is saved as a draft, then published. Editing it with date: soon saves a new draft and reports a field issue. Publishing that draft fails with CONTENT_INVALID and leaves the published post unchanged.",
   "files": [
     {
@@ -96,18 +95,6 @@ const spec: CodeResultSpec = {
       "hot": "blocked"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker"
-    ],
-    [
-      "Cloudflare"
-    ],
-    [
-      "Vercel"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

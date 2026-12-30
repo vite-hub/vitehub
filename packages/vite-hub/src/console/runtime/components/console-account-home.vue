@@ -258,6 +258,7 @@ function name(app: ConsoleAccountProject): string {
         class="py-16"
         icon="i-lucide-search"
         title="No matching apps"
+        data-export-omit
         :description="`No app name or address contains “${filter.trim()}”.`"
         :actions="[{ label: 'Clear filter', color: 'neutral', variant: 'outline', onClick: () => { filter = ''; } }]"
        />
@@ -315,7 +316,7 @@ function name(app: ConsoleAccountProject): string {
   display: flex;
   gap: 0.75rem;
   min-height: 3.25rem;
-  padding: 0.5rem 0.875rem;
+  padding: 0.5rem 1rem;
   width: 100%;
 }
 
@@ -401,7 +402,7 @@ a.vitehub-account-list__row:hover {
 .vitehub-apps__avatar {
   align-items: center;
   background: var(--ui-bg-accented);
-  border-radius: 999px;
+  border-radius: 9999px;
   color: var(--foreground);
   display: inline-flex;
   flex: none;

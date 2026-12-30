@@ -2,35 +2,32 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createCloudflareRuntime, type CloudflareSandboxStub } from "../src/cloudflare.ts";
 import { resolveSandbox } from "../src/internal/resolve.ts";
+import { deferred } from "./support/fs.ts";
+import { cloudflareNamespace, cloudflareStub } from "./support/providers.ts";
 
 function sandboxObject() {
   const kills: Array<string | undefined> = [];
   const object = {
-    async cancelExec() {},
+    ...cloudflareStub(undefined, {
+      async deleteFile() { return { success: true }; },
+      async exists() { return { exists: false }; },
+      async moveFile() { return { success: true }; },
+      async startProcess() {
+        const exited = deferred<number>();
+        return {
+          id: "process",
+          async getLogs() { return { stderr: "", stdout: "" }; },
+          async kill(signal?: string) {
+            kills.push(signal);
+            exited.resolve(143);
+          },
+          async waitForExit() { return { exitCode: await exited.promise }; },
+        };
+      },
+    }),
     async configure() {},
-    async deleteFile() { return { success: true }; },
-    async destroy() {},
-    async exec() { return { exitCode: 0, stderr: "", stdout: "", success: true }; },
-    async exists() { return { exists: false }; },
-    async mkdir() { return { success: true }; },
-    async moveFile() { return { success: true }; },
-    async readFile() { return { content: "", success: false }; },
-    async startProcess() {
-      let exit!: (code: number) => void;
-      const exited = new Promise<number>(resolve => exit = resolve);
-      return {
-        id: "process",
-        async getLogs() { return { stderr: "", stdout: "" }; },
-        async kill(signal?: string) {
-          kills.push(signal);
-          exit(143);
-        },
-        async waitForExit() { return { exitCode: await exited }; },
-      };
-    },
-    async writeFile() { return { success: true }; },
   };
-  return { kills, namespace: { get: () => object, idFromName: (name: string) => name }, object };
+  return { kills, namespace: cloudflareNamespace(object), object };
 }
 
 describe("Cloudflare runtime facts", () => {

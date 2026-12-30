@@ -8,6 +8,10 @@ useSeoMeta({ title: "Setup" })
 const { data, error } = await useFetch("/api/dashboard/setup")
 const keys = computed(() => data.value?.keys ?? [])
 const missing = computed(() => keys.value.filter(key => key.status !== "available").length)
+const errorMessage = computed(() => {
+  const data: unknown = error.value?.data
+  return typeof data === "object" && data !== null && "message" in data && typeof data.message === "string" ? data.message : error.value?.message
+})
 const { locale } = useLocale()
 </script>
 
@@ -15,7 +19,7 @@ const { locale } = useLocale()
   <div class="mx-auto flex w-full max-w-2xl flex-col gap-8">
     <section class="flex flex-col gap-4">
       <p v-if="error" role="alert" class="rounded-lg border border-dashed p-4 text-sm text-vh-text-error" data-testid="setup-error">
-        {{ t`Setup could not load: ${error.data?.message ?? error.message}` }}
+        {{ t`Setup could not load: ${errorMessage}` }}
       </p>
       <div v-else class="flex flex-col gap-1">
         <h2 class="text-base font-semibold">{{ missing ? t`${missing} optional keys are not set` : t`Every key is set` }}</h2>

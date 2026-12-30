@@ -1,5 +1,5 @@
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import * as Y from "yjs"
 
@@ -138,20 +138,16 @@ describe("Realtime refusals on the upgrade request's wide event", () => {
   it("records the response status and diagnostic code for an unsynchronized save", async () => {
     const log = requestLogger()
     const client = new Y.Doc()
-    try {
-      appendParagraph(client, "Unsynchronized edit")
-      const response = await server({ access: "public", editor: createStubEditor().editor })("guides/welcome.md?document=save", {
-        body: Uint8Array.from(Y.encodeStateAsUpdate(client)).buffer,
-        method: "POST",
-        log,
-      })
-      expect(response.status).toBe(409)
-      await expect(response.json()).resolves.toMatchObject({ data: { code: "REALTIME_SYNC_PENDING" } })
-      expect(realtimeFields(log)).toEqual([{ definition: "docs", room: "guides/welcome.md", refused: "error", status: 409, code: "REALTIME_SYNC_PENDING" }])
-    }
-    finally {
-      client.destroy()
-    }
+    onTestFinished(() => client.destroy())
+    appendParagraph(client, "Unsynchronized edit")
+    const response = await server({ access: "public", editor: createStubEditor().editor })("guides/welcome.md?document=save", {
+      body: Uint8Array.from(Y.encodeStateAsUpdate(client)).buffer,
+      method: "POST",
+      log,
+    })
+    expect(response.status).toBe(409)
+    await expect(response.json()).resolves.toMatchObject({ data: { code: "REALTIME_SYNC_PENDING" } })
+    expect(realtimeFields(log)).toEqual([{ definition: "docs", room: "guides/welcome.md", refused: "error", status: 409, code: "REALTIME_SYNC_PENDING" }])
   })
 
   it("uses H3's HTTP status for a legacy statusCode without changing the response", async () => {

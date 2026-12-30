@@ -1,16 +1,11 @@
-import { build } from "esbuild";
-import { Miniflare } from "miniflare";
 import { expect, it } from "vitest";
+import { startMiniflareWorker } from "./support/providers.ts";
 
 it("transfers generated process logs across a Workers Durable Object RPC boundary", async () => {
-  const bundle = await build({
-    bundle: true,
-    external: ["cloudflare:*"],
-    format: "esm",
-    platform: "neutral",
-    stdin: {
-      resolveDir: import.meta.dirname,
-      contents: `
+  const worker = await startMiniflareWorker({
+    miniflare: { durableObjects: { SANDBOX: "Sandbox" } },
+    resolveDir: import.meta.dirname,
+    contents: `
         import { DurableObject } from "cloudflare:workers";
         import { createCloudflareSandboxDurableObject } from "../src/internal/cloudflare-durable-object.ts";
         const Implementation = createCloudflareSandboxDurableObject({
@@ -72,25 +67,13 @@ it("transfers generated process logs across a Workers Durable Object RPC boundar
           },
         };
       `,
-    },
-    write: false,
   });
-  const worker = new Miniflare({
-    compatibilityDate: "2026-07-30",
-    durableObjects: { SANDBOX: "Sandbox" },
-    modules: true,
-    script: bundle.outputFiles![0]!.text,
-  });
-  try {
-    const response = await worker.dispatchFetch("https://example.com/");
-    const events = await response.text();
-    expect(response.status).toBe(200);
-    expect(events).toContain('"data":"output","type":"stdout"');
-    expect(events).toContain('"data":"warning","type":"stderr"');
-    expect(events).toContain('"exitCode":0,"type":"exit"');
-    const exec = await worker.dispatchFetch("https://example.com/exec");
-    expect(await exec.json()).toEqual({ exitCode: 3, stderr: "warning", length: 1024 * 1024 + 1, prefix: "\0A" });
-  } finally {
-    await worker.dispose();
-  }
+  const response = await worker.dispatchFetch("https://example.com/");
+  const events = await response.text();
+  expect(response.status).toBe(200);
+  expect(events).toContain('"data":"output","type":"stdout"');
+  expect(events).toContain('"data":"warning","type":"stderr"');
+  expect(events).toContain('"exitCode":0,"type":"exit"');
+  const exec = await worker.dispatchFetch("https://example.com/exec");
+  expect(await exec.json()).toEqual({ exitCode: 3, stderr: "warning", length: 1024 * 1024 + 1, prefix: "\0A" });
 }, 30_000);

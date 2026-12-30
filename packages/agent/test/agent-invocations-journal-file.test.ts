@@ -1,12 +1,13 @@
-import { chmod, mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { chmod, mkdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { createClient } from "@libsql/client"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { runAgentInvocationsCli } from "../src/internal/agent-invocations-cli.ts"
+import { openAgentInvocationJournalFile } from "../src/internal/agent-invocations-journal-file.ts"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { AgentInvocationStoreCreateInput } from "../src/invocations.ts"
 
@@ -21,16 +22,13 @@ function stream() {
   }
 }
 
-const directories: string[] = []
 afterEach(async () => {
   vi.doUnmock("node:sqlite")
   vi.resetModules()
-  await Promise.all(directories.splice(0).map(directory => rm(directory, { force: true, recursive: true })))
 })
 
 async function temporaryDirectory() {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-invocation-journal-file-"))
-  directories.push(directory)
+  const directory = await tempDir("vitehub-invocation-journal-file-")
   return directory
 }
 
@@ -73,6 +71,31 @@ describe("vitehub agent invocations --database", () => {
 
     const page = await run(["list", "--database", path, "--limit", "1", "--json"])
     expect(JSON.parse(page.stdout)).toMatchObject({ cursor: expect.any(String), invocations: [{ id: "second" }] })
+  })
+
+  it.each([true, false])("pages mixed statuses across an exclusive cursor with a status index: %s", async (indexed) => {
+    const path = await storeJournal()
+    const db = new DatabaseSync(path)
+    try {
+      if (!indexed) db.exec("DROP INDEX vitehub_agent_invocations_status_sequence")
+      db.prepare("INSERT INTO vitehub_agent_invocations (id, status, summary, record) VALUES (?, ?, ?, ?)").run("third", "completed", JSON.stringify(invocation("third", "completed")), "{}")
+    }
+    finally {
+      db.close()
+    }
+
+    const file = await openAgentInvocationJournalFile(path)
+    try {
+      const first = file.list({ limit: 1, status: "completed" })
+      expect(first).toMatchObject({ cursor: "3", invocations: [{ id: "third" }] })
+      expect(file.list({ cursor: first.cursor, limit: 1, status: "completed" })).toMatchObject({ invocations: [{ id: "first" }] })
+      expect(file.list({ cursor: first.cursor, limit: 1 })).toMatchObject({ cursor: "2", invocations: [{ id: "second" }] })
+      expect(file.list({ cursor: "1", limit: 1 })).toEqual({ invocations: [] })
+      expect(file.list({ cursor: "invalid", limit: 1 })).toEqual(file.list({ limit: 1 }))
+    }
+    finally {
+      file.close()
+    }
   })
 
   it("shows a running record with its inline and appended observations", async () => {

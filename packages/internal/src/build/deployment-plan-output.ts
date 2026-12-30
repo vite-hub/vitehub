@@ -3,7 +3,7 @@ import { basename, dirname, relative, resolve } from "node:path"
 
 import type { DeploymentPlan, ViteHubHost } from "../deployment.ts"
 import type { ViteHubProviderOutputEntry } from "../inspect.ts"
-import { internalErrorDiagnostics } from "../error-diagnostics.ts"
+import { buildDiagnostics } from "../build-diagnostics.ts"
 
 /**
  * One set of host variables that the deployed app reads, as `deployment.json` lists it: a Server Env declaration, or
@@ -117,6 +117,7 @@ interface FinalizeDeploymentPlanOutputOptions {
   outputDir?: string
   plan: DeploymentPlan
   rootDir: string
+  serverDir?: string
   services?: object
   writeTargets?: readonly DeploymentWriteTarget[]
 }
@@ -127,9 +128,12 @@ interface ResolvedPlanOutput {
   nitroFunctions?: string
 }
 
-function resolvePlanOutput(plan: DeploymentPlan, rootDir: string, outputDir?: string): ResolvedPlanOutput {
+function resolvePlanOutput(plan: DeploymentPlan, rootDir: string, outputDir?: string, serverDir?: string): ResolvedPlanOutput {
   const nitroOutputRoot = resolve(rootDir, outputDir ?? plan.output.directory)
-  if (plan.host !== "netlify") return { entry: plan.output.entry, root: nitroOutputRoot }
+  if (plan.host !== "netlify") {
+    const entry = serverDir && plan.output.entry ? relative(nitroOutputRoot, resolve(serverDir, basename(plan.output.entry))).replaceAll("\\", "/") : plan.output.entry
+    return { entry, root: nitroOutputRoot }
+  }
   const root = basename(nitroOutputRoot) === "functions" && basename(dirname(nitroOutputRoot)) === "v1" ? dirname(dirname(nitroOutputRoot)) : nitroOutputRoot
   return { entry: plan.output.entry, nitroFunctions: resolve(root, "v1", "functions"), root }
 }
@@ -172,14 +176,14 @@ function deploymentEnvEntry(entry: DeploymentEnvEntry): DeploymentEnvEntry {
 }
 
 export async function finalizeDeploymentPlanOutput(options: FinalizeDeploymentPlanOutputOptions): Promise<void> {
-  const output = resolvePlanOutput(options.plan, options.rootDir, options.outputDir)
+  const output = resolvePlanOutput(options.plan, options.rootDir, options.outputDir, options.serverDir)
   const entry = output.entry ? resolve(output.root, output.entry) : undefined
   if (entry) {
     try {
       await access(entry)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-      throw internalErrorDiagnostics.INTERNAL_B0040({ message: "[vitehub] The " + JSON.stringify(options.plan.host) + " host did not emit its required entry: " + entry + "." })
+      throw buildDiagnostics.INTERNAL_B0040({ message: "[vitehub] The " + JSON.stringify(options.plan.host) + " host did not emit its required entry: " + entry + "." })
     }
   }
   const manifest = {

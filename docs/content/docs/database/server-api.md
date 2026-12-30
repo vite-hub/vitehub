@@ -75,32 +75,7 @@ export default defineEventHandler(() => {
 
 ### Use Named Databases
 
-Use named databases when the app needs more than one separate database. Split for a real data or deployment reason, not to mirror a source folder. This Definition sits beside the Default Database above. Read [Named databases](/docs/database/configure#named-databases) for the file paths, bindings, and migrations of each name.
-
-```ts [server/databases/analytics.ts]
-import { defineDatabase } from 'vite-hub/database'
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
-
-const events = sqliteTable('events', {
-  id: integer('id').primaryKey(),
-  name: text('name').notNull(),
-})
-
-export default defineDatabase({
-  name: 'analytics',
-  schema: { events },
-})
-```
-
-```ts [server/api/events.get.ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { useDatabase } from 'vite-hub/database'
-
-export default defineEventHandler(() => {
-  const { db, schema } = useDatabase('analytics')
-  return db.select().from(schema.events)
-})
-```
+Use named databases when the app needs more than one separate database. Split for a real data or deployment reason, not to mirror a source folder. See [Named databases](/docs/database/configure#named-databases) for the Definition example, `useDatabase('<name>')` call, file paths, bindings, and migrations.
 
 ### Run queries in one batch
 
@@ -168,15 +143,9 @@ It works on Postgres, PGlite, libSQL, and SQLite. Outside an open transaction it
 
 ### Check what the driver can do
 
-`useDatabase(name).capabilities` tells what the active driver supports. Each `false` flag has a reason.
+`useDatabase(name).capabilities` reports the `batch`, `replicas`, and `transaction` flags for the active driver, with a reason for each `false` flag. See [Capabilities](/docs/database/hosts#capabilities) for the per-driver table.
 
-| Flag | `false` on | Reason |
-| --- | --- | --- |
-| `batch` | none | Every driver runs `db.batch()`. |
-| `transaction` | D1, D1 over HTTP | D1 rejects `BEGIN` and `SAVEPOINT`. Use `db.batch()`. |
-| `replicas` | D1 over HTTP, libSQL, local SQLite, PGlite | These drivers query one database, so `db.$replica` is that database. |
-
-On D1, `db.transaction()` rejects with `DATABASE_OPERATION_UNSUPPORTED` and does not run the callback. `error.data` has `driver`, `operation`, and `reason`. The local SQLite stand-in for D1 does the same, so code that works in dev works on Cloudflare.
+On D1 and its local SQLite stand-in, `db.transaction()` rejects with `DATABASE_OPERATION_UNSUPPORTED` without running the callback, with `driver`, `operation`, and `reason` in `error.data`.
 
 ```ts [server/api/database/capabilities.get.ts]
 import { defineEventHandler } from 'vite-hub/server'

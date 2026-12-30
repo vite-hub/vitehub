@@ -3,6 +3,7 @@ import { installedOperationRegistry } from "@vite-hub/internal/operation-registr
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "@vite-hub/agent/server"
 
 import { consoleState, resolveConsoleInvocations } from "../../internal.ts"
+import { loadConsoleRuntimePart } from "./runtime.ts"
 import { resolveDefaultAgentInvocations } from "@vite-hub/agent/invocations/app"
 
 import type { Value } from "@libsql/client"
@@ -50,10 +51,15 @@ export function getConsoleInvocations(): AgentInvocations {
  */
 export async function loadConsoleInvocations(): Promise<AgentInvocations> {
   await installedOperationRegistry()
+  await loadConsoleRuntimePart("agents")
   return getConsoleInvocations()
 }
 
 const emptyJournals = new WeakSet<AgentInvocations>()
+
+export function isEmptyConsoleJournal(journal: AgentInvocations): boolean {
+  return emptyJournals.has(journal)
+}
 
 /**
  * Registers the journal that the Console reads: `configuredInvocations`, else the app-wide Agent journal.

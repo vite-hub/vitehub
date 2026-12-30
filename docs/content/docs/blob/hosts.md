@@ -1,6 +1,6 @@
 ---
 title: Blob hosts
-description: Set up host output, development access, Cloudflare R2, S3-compatible storage, and MinIO.
+description: Set up host output, development access, Cloudflare R2, AWS S3, S3-compatible storage, and MinIO.
 navigation.title: Hosts
 navigation.order: 6
 icon: i-lucide-cloud-cog
@@ -17,8 +17,8 @@ Read `blob.capabilities` before a call that a host may not support. A call that 
 | Capability | fs | Cloudflare | Vercel | Netlify | S3 | MinIO | GCS | Azure |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `cacheControl` | Yes | Yes | No. No cache header on the object. | No. No cache header on the object. | Yes | Yes | Yes | Yes |
-| `createOnly` | Yes | Yes | Yes | Yes | Yes | No. No conditional write. | No. No conditional write. | No. No conditional write. |
-| `ifMatch` | Yes | Yes | Yes | Yes | Yes | No. No conditional write. | No. No conditional write. | No. No conditional write. |
+| `createOnly` | Yes | Yes | Yes | Yes | Yes | No. No conditional write. | Yes | Yes |
+| `ifMatch` | Yes | Yes | Yes | Yes | Yes | No. No conditional write. | Yes | Yes |
 | `metadata` | Yes | Yes | No. No custom metadata. | Yes | Yes | Yes | Yes | Yes |
 | `multipart` | Yes | Yes | Yes | No. Upload with one `put()`. | Yes | Yes | No. A resumable upload takes chunks in order. | Yes |
 | `nativeRange` | No. Reads the object and slices locally. | Yes | No. Reads the object and slices locally. | No. Reads the object and slices locally. | Yes | Yes | Yes | Yes |
@@ -34,36 +34,13 @@ On S3, MinIO, GCS, Azure, and R2 over HTTP, `put()` stores and returns `cacheCon
 
 The Cloudflare column covers R2 bindings. Without a binding, Cloudflare uses the R2 HTTP API (`accountId`, `accessKeyId`, `secretAccessKey`, `bucketName`), where `createOnly`, `ifMatch`, and `nativeRange` are `No` and `multipart` is `Yes`. `S3` refers to AWS; custom S3-compatible `endpoint` stores have no conditional writes (`createOnly` and `ifMatch` are `No`). Run `vitehub inspect capabilities blob` to inspect your store's flags and reasons.
 
-Two reads work on every host:
-
-- `blob.stream(pathname, { range })` works on every host. `blob.capabilities.nativeRange` is `true` when the driver reads only the requested bytes from the provider (R2 binding, S3, MinIO, GCS, and Azure), and `false` when it reads the object and slices the range locally (`fs`, R2 HTTP fallback, Vercel, and Netlify).
-- `blob.url(pathname)` returns the public URL, or `null`. `fs`, Netlify, an R2 binding, and a private Vercel store have none, so when `blob.serve` serves the store, they return the served URL. Otherwise use `blob.sign()`.
+Two reads work on every host: [`blob.stream(pathname, { range })`](/docs/blob/server-api#stream-a-range-and-read-a-public-url) reads only the requested bytes when `nativeRange` is `true`, and slices locally when `false`. [`blob.url(pathname)`](/docs/blob/server-api#stream-a-range-and-read-a-public-url) returns the public URL or `null`; `fs`, Netlify, an R2 binding, and a private Vercel store have none, so they return the served URL when `blob.serve` is enabled, or use `blob.sign()`.
 
 ## Read and write blobs during development
 
 `vite dev` uses a local store unless the store sets `remote: true`, or an explicit `driver` other than `cloudflare`. Read [Use the real store in development](/docs/blob/configure#use-the-real-store-in-development).
 
-`vitehub({ blob })` adds the `vitehub blob` CLI commands. Start the dev server, then run them from another terminal.
-
-```bash [Terminal]
-pnpm vitehub blob list --prefix avatars/
-pnpm vitehub blob head avatars/ada.png --json
-pnpm vitehub blob put avatars/ada.png ./ada.png
-pnpm vitehub blob get avatars/ada.png --output ./copy.png
-pnpm vitehub blob delete avatars/ada.png
-pnpm vitehub blob media avatars/ada.png
-pnpm vitehub blob variants avatars/ada.png
-```
-
-`media` prints the [media record](/docs/blob/media) of a file, and `variants` lists its cached image variants. The commands use the same storage as the running app:
-
-- Pass `--store <name>` for a named store.
-- Write commands print what they changed.
-- `get` writes the bytes unchanged to a file or stdout.
-- `put` sends the file as base64 JSON, so `put` and `get` handle files up to 8 MiB.
-- The commands do not print blob URLs.
-
-Each command runs a `blob.*` operation through the Console RPC, on the dev server or on a deployed app with `--url`. The Console Blob page uses the same operations. Read [CLI](/docs/cli/primitives#read-and-write-blobs) for every option.
+`vitehub({ blob })` adds the `vitehub blob` CLI commands (`list`, `head`, `put`, `get`, `delete`, `media`, and `variants`), which run the same `blob.*` Console RPC operations as the Console Blob page. `put` sends the file as base64 JSON, so `put` and `get` handle files up to 8 MiB, and the commands do not print blob URLs. Read [CLI](/docs/cli/primitives#read-and-write-blobs) for every command and option.
 
 ## Cloudflare R2 bucket
 
@@ -107,43 +84,7 @@ export default defineConfig({
 
 ### Jurisdictional buckets
 
-Set `jurisdiction` to `eu`, `fedramp`, or `us` when the bucket uses a [Cloudflare R2 jurisdiction](https://developers.cloudflare.com/r2/reference/data-location/#jurisdictional-restrictions).
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    blob: {
-      driver: 'cloudflare',
-      bucketName: 'assets',
-      jurisdiction: 'eu',
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      blob: {
-        driver: 'cloudflare',
-        bucketName: 'assets',
-        jurisdiction: 'eu',
-      },
-    }),
-  ],
-})
-```
-:::
-::
+Add `jurisdiction: 'eu'` (or `'fedramp'` or `'us'`) to the Cloudflare `blob` config above when the bucket uses a [Cloudflare R2 jurisdiction](https://developers.cloudflare.com/r2/reference/data-location/#jurisdictional-restrictions).
 
 ViteHub uses it in three places:
 
@@ -170,19 +111,41 @@ R2_BUCKET_NAME=assets
 | `bucketName` | `bucketName` config, or `BLOB_BUCKET_NAME`, `CLOUDFLARE_R2_BUCKET_NAME`, `R2_BUCKET_NAME` read at build time for the generated `r2_buckets`. HTTP fallback can also read them from runtime env. |
 | `jurisdiction` | `jurisdiction` config, or `R2_JURISDICTION`, `CLOUDFLARE_R2_JURISDICTION` read at build time. Runtime env does not change it. |
 
-Install these packages only when you use HTTP fallback.
-
-```bash [Terminal]
-pnpm add @aws-sdk/client-s3 @aws-sdk/lib-storage @aws-sdk/s3-presigned-post @aws-sdk/s3-request-presigner
-```
+For HTTP fallback, install the same `@aws-sdk/*` packages listed under [S3-compatible object storage](#s3-compatible-object-storage).
 
 ## S3-compatible object storage
 
-Use `driver: 's3'` for production S3-compatible storage that has no driver of its own in ViteHub.
+Use `driver: 's3'` for AWS S3 and for S3-compatible providers that have no driver of their own in ViteHub. Install the AWS SDK peer packages unless you use a Cloudflare `binding` or a Vercel `roleArn`. AWS IAM roles still need these packages.
 
-```bash [Terminal]
+```bash pm [commands/install-s3]
 pnpm add @aws-sdk/client-s3 @aws-sdk/lib-storage @aws-sdk/s3-presigned-post @aws-sdk/s3-request-presigner
 ```
+
+### Same route, different store config
+
+Keep the same route when you switch stores. This example writes a text file. Use a test bucket and protect the route before you deploy it.
+
+```ts [server/api/files.post.ts]
+import { defineEventHandler, HTTPError, readRawBody } from 'vite-hub/server'
+import { blob } from 'vite-hub/blob'
+
+export default defineEventHandler(async (event) => {
+  const text = await readRawBody(event)
+  if (!text) {
+    throw new HTTPError({ status: 400, message: 'Send a text body.' })
+  }
+
+  const [error, object] = await blob.put('hello.txt', text, { contentType: 'text/plain' })
+  if (error) throw error
+  return { pathname: object.pathname, size: object.size }
+})
+```
+
+#### AWS S3
+
+Create the bucket first. Set `bucket` and `region`, and leave `endpoint` and `forcePathStyle` out. The AWS SDK can read `region` from `AWS_REGION` or `AWS_DEFAULT_REGION` at runtime. Stores with a `binding` or `roleArn` require an explicit `region`. Add `publicBaseUrl` only when a CDN or custom domain serves the bucket.
+
+Grant only the IAM actions your app uses. For basic reads, writes, and deletes, grant `s3:GetObject`, `s3:PutObject`, and `s3:DeleteObject` on the objects the app uses. To list objects, grant `s3:ListBucket` on the bucket. Without `s3:ListBucket`, S3 returns `403` instead of `404` when you request a missing object.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -193,9 +156,7 @@ export default defineNuxtConfig({
     blob: {
       driver: 's3',
       bucket: 'app-assets',
-      endpoint: process.env.S3_ENDPOINT,
-      region: process.env.S3_REGION,
-      publicBaseUrl: 'https://assets.example.com',
+      region: 'eu-west-1',
     },
   },
 })
@@ -213,9 +174,7 @@ export default defineConfig({
       blob: {
         driver: 's3',
         bucket: 'app-assets',
-        endpoint: process.env.S3_ENDPOINT,
-        region: process.env.S3_REGION,
-        publicBaseUrl: 'https://assets.example.com',
+        region: 'eu-west-1',
       },
     }),
   ],
@@ -224,24 +183,26 @@ export default defineConfig({
 :::
 ::
 
-Keep S3 credentials in Server Env or the S3 SDK credential chain. Put `bucket`, `endpoint`, `region`, and `publicBaseUrl` in config. Without `credentials`, the SDK reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` at runtime. With `credentials` set from `process.env`, ViteHub writes only the variable names into the build output and reads the values at runtime. A literal credential fails the build with `BLOB_C0019`. Read [Credentials](/docs/blob/configure#credentials).
+Conditional writes (`overwrite: false` and `ifMatch`) work with `driver: 's3'` only on AWS S3, where `endpoint` is unset or points to an `amazonaws.com` or `amazonaws.com.cn` host.
 
-With an R2 binding or R2 HTTP credentials, use Cloudflare R2 instead. To test S3 behavior locally or in Docker Compose, use MinIO.
+#### S3-compatible endpoint (local MinIO)
 
-## MinIO object storage
-
-Use MinIO to test real object storage, not a mounted folder, in Docker Compose or local staging.
-
-```bash
-pnpm add @aws-sdk/client-s3 @aws-sdk/lib-storage @aws-sdk/s3-presigned-post @aws-sdk/s3-request-presigner
-```
+To test your AWS configuration locally, create the `vitehub-blob` bucket in MinIO. Keep `driver: 's3'` and set `endpoint`, `region`, and `forcePathStyle: true`. For an app that uses MinIO directly, use `driver: 'minio'`. Set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in the runtime environment to match your MinIO user and password.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
 ```ts [nuxt.config.ts]
 export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
-  vitehub: { blob: { driver: 'minio' } },
+  vitehub: {
+    blob: {
+      driver: 's3',
+      bucket: 'vitehub-blob',
+      endpoint: 'http://localhost:9000',
+      region: 'us-east-1',
+      forcePathStyle: true,
+    },
+  },
 })
 ```
 :::
@@ -252,11 +213,47 @@ import { defineConfig } from 'vite'
 import { vitehub } from 'vite-hub'
 
 export default defineConfig({
-  plugins: [vitehub({ blob: { driver: 'minio' } })],
+  plugins: [
+    vitehub({
+      blob: {
+        driver: 's3',
+        bucket: 'vitehub-blob',
+        endpoint: 'http://localhost:9000',
+        region: 'us-east-1',
+        forcePathStyle: true,
+      },
+    }),
+  ],
 })
 ```
 :::
 ::
+
+For a third-party S3-compatible endpoint, ViteHub sets `blob.capabilities.createOnly` and `blob.capabilities.ifMatch` to `false`, and conditional `put()` calls return `BLOB_OPERATION_UNSUPPORTED`.
+
+#### When to pick native R2 or MinIO instead
+
+| Target | Recommended config | Why |
+| --- | --- | --- |
+| AWS S3 | `driver: 's3'` without `endpoint` | Supports conditional writes. Use the AWS SDK credential chain, a Cloudflare binding, or a Vercel OIDC role. |
+| Other S3-compatible services | `driver: 's3'` with `endpoint` (and `forcePathStyle: true` if required) | Use the same S3 client across services. ViteHub disables conditional writes. |
+| Cloudflare R2 | `driver: 'cloudflare'` | The Worker binding supports conditional writes without S3 keys. Development stays local unless you set `remote: true`. |
+| Local or Docker Compose MinIO | `driver: 'minio'` | Uses MinIO environment variables and path-style requests by default. See [MinIO object storage](#minio-object-storage). |
+
+### S3 credentials and development access
+
+Never put literal keys in config. Leave `credentials` out so the AWS SDK reads runtime credentials from `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, optional `AWS_SESSION_TOKEN` for temporary credentials, shared AWS profiles, or an IAM role.
+
+When you use custom variable names, pass `credentials` from `process.env` (including optional `credentials.sessionToken` for temporary tokens). ViteHub writes only the variable names into the build output and reads the values when the store starts, from the Cloudflare Worker env first and then `process.env`. Top-level keys fail with `BLOB_C0023`. A literal credential fails `vite dev` and the build with `BLOB_C0019`, and a missing runtime variable fails with `BLOB_RUNTIME_ENV_MISSING`. Read [Credentials](/docs/blob/configure#credentials).
+
+For AWS S3 without stored keys on Cloudflare Workers (`binding`) or Vercel (`roleArn`), read [S3 and GCS without a stored key](/docs/blob/configure#s3-and-gcs-without-a-stored-key). These stores can run without the AWS SDK packages.
+
+> [!WARNING]
+> An explicit `driver: 's3'` store connects directly to the configured bucket or endpoint during `vite dev` and `nuxt dev`. Pointing it at a remote AWS bucket in development reads and writes real data. Use a dev bucket, local MinIO, or `fs` locally, or omit `driver` and infer S3 from `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, and `S3_BUCKET` so development stays on local `fs` unless `remote: true` is set.
+
+## MinIO object storage
+
+Use MinIO to test real object storage, not a mounted folder, in Docker Compose or local staging. Install the same `@aws-sdk/*` packages as [S3-compatible object storage](#s3-compatible-object-storage), and set `blob: { driver: 'minio' }` in your ViteHub config.
 
 ```env [.env]
 MINIO_ENDPOINT=http://minio:9000
@@ -278,7 +275,4 @@ For a separate preview Worker, set `BLOB_BUCKET_NAME` in its build and leave `bu
 
 On Vercel, a preview uses the Blob store connected in the Preview environment ([Connecting a store to your projects](https://vercel.com/docs/vercel-blob#connecting-a-store-to-your-projects)). `vitehub provision run --host vercel` connects one store to Production, Preview, and Development, so previews share production files. To separate them, connect a second store to Preview in the Vercel dashboard. Read [Preview deployments share data](/docs/development/provisioning#preview-deployments-share-data).
 
-## Related guides
-
-Read [Cloudflare R2](/docs/blob/cloudflare-r2) or
-[private Vercel Blob storage](/docs/blob/vercel-blob) for setup and upload checks.
+Read [Cloudflare R2](/docs/blob/cloudflare-r2) or [private Vercel Blob storage](/docs/blob/vercel-blob) for setup and upload checks.

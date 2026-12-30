@@ -13,9 +13,10 @@ export function isBabysitterCheckRun(check: unknown): boolean {
   return isRuntimeRecord(check) && check.name === babysitterCheckName;
 }
 
-/** What a check run shows for one state of the status outbox. */
-export function babysitterCheckRunBody(activity: StatusDelivery["activity"]): Record<string, unknown> {
-  const summary = activity.summary.trim();
+/** What a check run shows for one state of the status outbox. A scheduled retry stays queued, so only a pass that failed on the pull request completes as a failure. */
+export function babysitterCheckRunBody(activity: StatusDelivery["activity"], retryAt?: number): Record<string, unknown> {
+  const retrying = activity.status === "failed" && retryAt !== undefined;
+  const summary = retrying ? `${activity.summary.trim()}\n\nThe next attempt starts after ${new Date(retryAt).toISOString()}.` : activity.summary.trim();
   const firstLine = summary.split("\n", 1)[0]!.trim();
   const titled = (label: string) => firstLine ? `${label}: ${firstLine}`.slice(0, 200) : label;
   const state = {
@@ -24,7 +25,8 @@ export function babysitterCheckRunBody(activity: StatusDelivery["activity"]): Re
     waiting: { status: "completed", conclusion: "neutral", title: titled("Waiting") },
     completed: { status: "completed", conclusion: "success", title: titled("Done") },
     failed: { status: "completed", conclusion: "failure", title: titled("Failed") },
-  }[activity.status];
+    retrying: { status: "queued", title: titled("Retrying") },
+  }[retrying ? "retrying" : activity.status];
   const detailsUrl = activity.links[0]?.url;
   return {
     status: state.status,
@@ -70,7 +72,7 @@ export function createBabysitterCheckRuns(options: {
       const repository = pending.repository.toLowerCase();
       if (forbidden.has(repository)) return;
       const key = `${repository}@${pending.head}`;
-      const body = babysitterCheckRunBody(pending.activity);
+      const body = babysitterCheckRunBody(pending.activity, pending.retryAt);
       const completed = body.status === "completed";
       try {
         const provider = await options.forge(pending.repository, signal);

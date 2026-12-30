@@ -1,6 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 
 import { describe, expect, it, vi } from "vitest"
@@ -11,6 +10,7 @@ import {
   liveSmokeStages,
   updateLiveSmokeIssue,
 } from "../.github/scripts/live-smoke-report.mjs"
+import { tempDirSync } from "./utils/temp-dir.ts"
 
 const repoRoot = resolve(import.meta.dirname, "..")
 const scriptPath = resolve(repoRoot, ".github/scripts/live-smoke-report.mjs")
@@ -222,26 +222,21 @@ describe("live smoke stage evidence", () => {
   })
 
   it("aggregates provider fixture files through the real entrypoint", () => {
-    const directory = mkdtempSync(join(tmpdir(), "vitehub-live-smoke-report-"))
-    try {
-      writeFileSync(join(directory, "cloudflare.json"), JSON.stringify(evidence("cloudflare")))
-      writeFileSync(join(directory, "vercel.json"), JSON.stringify(evidence("vercel")))
-      const stdout = execFileSync(process.execPath, [
-        scriptPath,
-        "aggregate",
-        "--directory", directory,
-        "--setup-status", "success",
-        "--attempt-providers", "cloudflare,vercel",
-        "--run-id", run.runId,
-        "--run-attempt", String(run.runAttempt),
-        "--run-url", run.runUrl,
-      ], { encoding: "utf8" })
+    const directory = tempDirSync("vitehub-live-smoke-report-")
+    writeFileSync(join(directory, "cloudflare.json"), JSON.stringify(evidence("cloudflare")))
+    writeFileSync(join(directory, "vercel.json"), JSON.stringify(evidence("vercel")))
+    const stdout = execFileSync(process.execPath, [
+      scriptPath,
+      "aggregate",
+      "--directory", directory,
+      "--setup-status", "success",
+      "--attempt-providers", "cloudflare,vercel",
+      "--run-id", run.runId,
+      "--run-attempt", String(run.runAttempt),
+      "--run-url", run.runUrl,
+    ], { encoding: "utf8" })
 
-      expect(JSON.parse(stdout)).toMatchObject({ conclusion: "success" })
-    }
-    finally {
-      rmSync(directory, { recursive: true })
-    }
+    expect(JSON.parse(stdout)).toMatchObject({ conclusion: "success" })
   })
 
   it("rejects an invalid stage through stderr and status 2", () => {

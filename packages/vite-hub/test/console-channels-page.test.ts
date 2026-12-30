@@ -14,6 +14,8 @@ vi.mock("../src/console/runtime/client/request", async importOriginal => ({
 vi.mock("@vite-hub/ui", async () => {
   const { defineComponent, h } = await import("vue")
   return {
+    agentPrompt: (ask: { task: string }) => ask.task,
+    useCopy: () => ({ copied: false, copy: vi.fn() }),
     ChatMessage: defineComponent({
       props: { message: { required: true, type: Object } },
       setup: (props, { slots }) => () => h("div", { "data-slot": "message" }, [slots.header?.(), (props.message as { parts: Array<{ text: string }> }).parts[0]!.text, slots.actions?.()]),
@@ -142,6 +144,14 @@ describe("Channels page", () => {
     await vi.waitFor(() => expect(host.querySelector("[aria-current='true']")?.textContent).toContain("telegram"))
     expect(host.querySelector("iframe")).toBeNull()
     expect(findButton(host, "Open chat")).toBeNull()
+  })
+
+  it("says once that the app has no Channels", async () => {
+    mocks.request.mockResolvedValue({ channels: [] })
+    const { host } = await mountPage({}, "[data-slot=empty-title]")
+    expect(host.textContent!.split("No Channels yet")).toHaveLength(2)
+    expect(host.querySelector("nav[aria-label='Channels and threads']")).toBeNull()
+    expect(host.querySelector("section[aria-label='Conversation']")?.textContent).toContain("An Agent with a Channel, such as Slack or Teams, shows its threads here.")
   })
 
   it("lists a Channel that runs without an Agent and asks for it by its name alone", async () => {

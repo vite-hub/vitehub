@@ -24,6 +24,7 @@ describe("unknown vitehub() options", () => {
     ["observability.logs", { observability: { logs: false } }, "Rename `observability.logs` to `logs`."],
     ["logs.evlog", { logs: { evlog: { enabled: false } } }, "Rename `logs.evlog` to `observability.evlog`."],
     ["cloudflare.secretsFile", { cloudflare: { vars: true, secretsFile: ".env" } }, "Remove `cloudflare.secretsFile`"],
+    ["analytics.token", { analytics: { token: "phc_1" } }, "Remove `analytics.token`"],
     ["compress.level", { compress: { level: 6 } }, "Remove `compress.level`"],
     ["logs.maxEntry", { logs: { maxEntry: 10 } }, "Remove `logs.maxEntry`"],
   ])("fails on the nested key `%s`", (key, nested, fix) => {
@@ -81,6 +82,7 @@ describe("vitehub() option values", () => {
     ["blob", true],
     ["blob", { driver: "fs" }],
     ["blob", false],
+    ["analytics", { driver: "kv", retention: "30d", pageviews: false, remote: true }],
     ["compress", true],
     ["compress", false],
     ["compress", { mode: "auto", etag: true, encodings: ["zstd", "br", "gzip"], threshold: 2048, exclude: ["/api/stream"], static: true }],

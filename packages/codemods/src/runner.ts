@@ -1,9 +1,10 @@
+import { statSync } from "node:fs"
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 
 import { createTwoFilesPatch } from "diff"
 
-import { codemods } from "./registry.ts"
+import { codemods, resolveCodemod } from "./registry.ts"
 import { codemodError, codemodsErrorDiagnostics } from "./error-diagnostics.ts"
 import { nodeVersionNote } from "./shared/node-version.ts"
 import { planNitro3 } from "./shared/nuxt-version.ts"
@@ -72,12 +73,16 @@ export function findCodemod(name: string): Codemod | undefined {
  * Nuxt version before 4.7 without `nuxtNightly`. On Nuxt 4.7 without `nitro`, it adds `nitro` to package.json.
  */
 export async function runCodemod(name: string, options: RunCodemodOptions = {}): Promise<CodemodRun> {
-  const codemod = findCodemod(name)
-  if (!codemod) {
-    throw codemodsErrorDiagnostics.CODEMODS_UNKNOWN({ available: codemods.map(entry => entry.name), name })
+  const entry = findCodemod(name)
+  if (!entry) {
+    throw codemodsErrorDiagnostics.CODEMODS_UNKNOWN({ available: codemods.map(item => item.name), name })
   }
+  const codemod = await resolveCodemod(entry)
   const cwd = resolve(options.cwd ?? process.cwd())
   const dryRun = options.dryRun ?? false
+  const target = statSync(cwd, { throwIfNoEntry: false })
+  if (!target) throw codemodError(`Cannot find the directory ${cwd}.`)
+  if (!target.isDirectory()) throw codemodError(`${cwd} is not a directory. Pass the app directory.`)
   const planned = await codemod.run({ cwd })
   const nitro3 = planned.requiresNitro3 ? await planNitro3(cwd, [codemod.name], options.nuxtNightly ?? false) : undefined
   const upgraded = nitro3 ? await withNitro3(cwd, planned, nitro3) : planned

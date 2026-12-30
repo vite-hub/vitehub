@@ -4,6 +4,7 @@ import { PgAsyncDatabase } from "drizzle-orm/pg-core/async/db"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { POSTGRES_STATE_DATABASE_NOW as DB_NOW } from "../internal/state-database-clock.ts"
+import { unsettledWebhookIndex } from "../internal/state-webhook-queue.ts"
 import { agentInvocationPostgresClient } from "../invocations/postgres-clients.ts"
 import { ViteHubSqliteAgentStateAdapter } from "./sqlite.ts"
 
@@ -50,9 +51,9 @@ async function migratePostgresTables({ tables, transaction }: Parameters<AgentSt
     const [relation] = await rows(tx, `SELECT to_regclass('${tables.schemaVersion}') IS NOT NULL AS present`)
     if (!relation?.present) await rows(tx, `CREATE TABLE IF NOT EXISTS ${tables.schemaVersion} (version INTEGER PRIMARY KEY)`)
     const [current] = await rows(tx, `SELECT COALESCE(MAX(version), 0) AS version FROM ${tables.schemaVersion}`)
-    if (Number(current?.version ?? 0) >= 5) return
+    if (Number(current?.version ?? 0) >= 8) return
     for (const statement of postgresSchema(tables)) await rows(tx, statement)
-    await rows(tx, `INSERT INTO ${tables.schemaVersion} (version) VALUES (5) ON CONFLICT DO NOTHING`)
+    await rows(tx, `INSERT INTO ${tables.schemaVersion} (version) VALUES (8) ON CONFLICT DO NOTHING`)
   })
 }
 
@@ -84,12 +85,18 @@ function postgresSchema(tables: AgentStateTables): string[] {
       attempts BIGINT NOT NULL DEFAULT 0,
       lease_token TEXT,
       lease_expires_at BIGINT,
+      debounce_key TEXT,
       UNIQUE (scope, delivery_id)
     )`,
+    `ALTER TABLE ${tables.webhookQueue} ADD COLUMN IF NOT EXISTS debounce_key TEXT`,
+    `UPDATE ${tables.webhookQueue} SET debounce_key = (value::jsonb ->> 'debounceKey') WHERE status != 'completed' AND debounce_key IS NULL AND (value::jsonb ->> 'debounceKey') IS NOT NULL`,
     `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_claim ON ${tables.webhookQueue}(scope, status, available_at, id)`,
     `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_group ON ${tables.webhookQueue}(concurrency_group, status, lease_expires_at)`,
     `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_key ON ${tables.webhookQueue}(concurrency_key, status, lease_expires_at) WHERE concurrency_key IS NOT NULL`,
-    `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_active_scope ON ${tables.webhookQueue}(scope) WHERE status != 'completed'`,
+    `DROP INDEX IF EXISTS idx_${tables.webhookQueue}_active_scope`,
+    unsettledWebhookIndex(tables.webhookQueue),
+    `DROP INDEX IF EXISTS idx_${tables.webhookQueue}_debounce`,
+    `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_debounce ON ${tables.webhookQueue}(scope, md5(debounce_key), id) WHERE status != 'completed' AND debounce_key IS NOT NULL`,
   ]
 }
 
@@ -135,9 +142,14 @@ function postgresDriver(client: () => AgentInvocationPostgresClient, tablePrefix
   return {
     connect: () => { client() },
     execute: async (statement, args) => await executor(client()).execute(statement, args),
-    transaction: async run => await client().begin(async (sql) => {
+    transaction: async (run, scope) => await client().begin(async (sql) => {
       await sql.unsafe("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-      await sql.unsafe("SELECT pg_advisory_xact_lock(hashtext($1))", [lockKey])
+      if (scope === undefined) {
+        await sql.unsafe("SELECT pg_advisory_xact_lock(hashtext($1))", [lockKey])
+      }
+      else {
+        await sql.unsafe("SELECT pg_advisory_xact_lock_shared(hashtext($1)), pg_advisory_xact_lock(hashtext($1), hashtext($2))", [lockKey, `${lockKey}:${scope}`])
+      }
       return await run(executor(sql))
     }),
   }

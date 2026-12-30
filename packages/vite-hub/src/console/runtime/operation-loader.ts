@@ -3,7 +3,7 @@ import { installOperationRegistryLoader } from "@vite-hub/internal/operation-reg
 export default function viteHubConsoleOperationLoader(): void {
   installOperationRegistryLoader(async () => {
     await import("#vitehub/console/app")
-    const { loadConsoleRuntime } = await import("./server/runtime.ts")
-    await loadConsoleRuntime()
+    const { loadConsoleOperations } = await import("./server/runtime.ts")
+    await loadConsoleOperations()
   })
 }

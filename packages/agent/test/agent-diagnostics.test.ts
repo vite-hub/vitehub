@@ -8,8 +8,24 @@ import { formatAgentError, toAgentPublicError } from "../src/agent-error.ts"
 import { withAgentToolStepReporting } from "../src/tool-runtime.ts"
 import { agentGeneratedRuntimeError } from "../src/server/internal.ts"
 import { agentDiagnostics, isAgentTypeDiagnostic } from "../src/agent-diagnostics.ts"
+import { agentDiagnostics as runtimeDiagnostics } from "../src/runtime-diagnostics.ts"
 
 describe("Agent diagnostics", () => {
+  it("shares runtime errors with the full catalog", () => {
+    const conflict = runtimeDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT
+    expect(agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT).toBe(conflict)
+    expect(agentDiagnostics.is(conflict())).toBe(true)
+  })
+
+  it("recognizes journal errors and preserves their input classification", () => {
+    const session = agentDiagnostics.AGENT_R1041()
+    const table = agentDiagnostics.AGENT_INVOCATIONS_TABLE_PREFIX_INVALID()
+    expect(agentDiagnostics.is(session)).toBe(true)
+    expect(agentDiagnostics.is(table)).toBe(true)
+    expect(isAgentTypeDiagnostic(session)).toBe(true)
+    expect(isAgentTypeDiagnostic(table)).toBe(false)
+  })
+
   it("recognizes errors from the standalone State catalog", () => {
     const error = agentDiagnostics.AGENT_R0582({ message: "Invalid queue entry" })
     expect(agentDiagnostics.is(error)).toBe(true)

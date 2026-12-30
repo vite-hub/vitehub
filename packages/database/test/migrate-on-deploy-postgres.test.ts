@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import postgres from "postgres"
@@ -7,11 +6,11 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { resolveDBViteConfig } from "../src/config.ts"
 import { installMigrateOnDeploy, migratePostgresOnDeploy } from "../src/internal/migrate-on-deploy.ts"
+import { tempDir, testDir, writeMigrations } from "./support/temp.ts"
 
 import type { DatabaseBuildOptions } from "../src/types.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
-const roots: string[] = []
 
 async function createDatabase(admin: postgres.Sql, name: string) {
   await admin`create database ${admin(name)}`
@@ -20,17 +19,15 @@ async function createDatabase(admin: postgres.Sql, name: string) {
   return target.href
 }
 
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks()
-  for (const root of roots.splice(0)) await rm(root, { force: true, recursive: true })
 })
 
 async function postgresProject(options: DatabaseBuildOptions = { dialect: "postgresql" }) {
-  const rootDir = await mkdtemp(join(import.meta.dirname, ".migrate-on-deploy-"))
-  roots.push(rootDir)
-  const migration = join(rootDir, "server/databases/default/migrations/20260101000000_init")
-  await mkdir(migration, { recursive: true })
-  await writeFile(join(migration, "migration.sql"), "CREATE TABLE \"deploy_notes\" (\"id\" serial PRIMARY KEY, \"title\" text NOT NULL);\n")
+  const rootDir = await tempDir(".migrate-on-deploy-", testDir)
+  await writeMigrations(join(rootDir, "server/databases/default/migrations"), {
+    "20260101000000_init": "CREATE TABLE \"deploy_notes\" (\"id\" serial PRIMARY KEY, \"title\" text NOT NULL);\n",
+  })
   return resolveDBViteConfig(options, rootDir, { implicitDefault: true })!
 }
 
@@ -57,6 +54,13 @@ describe("migrateOnDeploy for Postgres", () => {
     }))
   })
 
+  it("stops before migrating when only a different Postgres server is configured for Supabase", async () => {
+    const config = await postgresProject({ dialect: "postgresql", driver: "supabase" })
+    await expect(migratePostgresOnDeploy(config, { VITEHUB_MIGRATE_ON_DEPLOY: "1", PGHOST: "localhost" })).rejects.toMatchObject({
+      code: "DATABASE_MIGRATE_ON_DEPLOY_URL_MISSING",
+    })
+  })
+
   it("migrates only in a deploy build", async () => {
     const config = await postgresProject()
     await expect(migratePostgresOnDeploy(config, {})).resolves.toBeUndefined()
@@ -74,7 +78,7 @@ describe("migrateOnDeploy for Postgres", () => {
     })
   })
 
-  it.skipIf(!url)("applies the pending migrations once to the URL database, not PGDATABASE", async () => {
+  it.skipIf(!url).each(["connection.url", "supabase"])("applies pending migrations once to the %s database even with PGDATABASE set", async (source) => {
     const admin = postgres(url!, { max: 1, onnotice: () => {} })
     const name = `vitehub_mod_${randomUUID().replaceAll("-", "")}`
     const fallbackName = `${name}_fallback`
@@ -85,8 +89,10 @@ describe("migrateOnDeploy for Postgres", () => {
       const fallbackUrl = await createDatabase(admin, fallbackName)
       sql = postgres(targetUrl, { max: 1, onnotice: () => {} })
       fallback = postgres(fallbackUrl, { max: 1, onnotice: () => {} })
-      const config = await postgresProject({ dialect: "postgresql", connection: { url: targetUrl } })
-      const env = { VITEHUB_MIGRATE_ON_DEPLOY: "1", PGDATABASE: fallbackName }
+      const config = await postgresProject(source === "supabase"
+        ? { dialect: "postgresql", driver: "supabase" }
+        : { dialect: "postgresql", connection: { url: targetUrl } })
+      const env = { VITEHUB_MIGRATE_ON_DEPLOY: "1", PGDATABASE: fallbackName, SUPABASE_DB_URL: source === "supabase" ? targetUrl : fallbackUrl }
       const log = vi.fn()
       await migratePostgresOnDeploy(config, env, log)
       expect(await sql`select count(*)::int as count from deploy_notes`).toEqual([{ count: 0 }])

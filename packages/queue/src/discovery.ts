@@ -1,10 +1,10 @@
 import {
   createDirectoryDefinitionSource,
-  createSuffixDefinitionSource,
   discoverDefinitions,
   resolveDefinitionScanRoots,
   normalizeSuffixDefinitionName,
 } from "@vite-hub/internal/definition-catalog"
+import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
 import { resolve } from "pathe"
 
 import { describeQueueContribution } from "./contributions.ts"
@@ -65,7 +65,7 @@ export function discoverQueueDefinitions(options:
   const serverScanDirs = [...new Set(options.serverDirs?.map(dir => resolve(dir)) ?? (options.serverRootDirs ?? roots).map(root => resolve(root, "server")))]
 
   return mergeContributedQueueDefinitions(discoverDefinitions("queue", [
-    createSuffixDefinitionSource("vite-suffix", roots, queueSuffixPattern, normalizeSuffixQueueName),
+    createModuleSuffixDefinitionSource("vite-suffix", roots, queueSuffixPattern, normalizeSuffixQueueName),
     createDirectoryDefinitionSource("server-queues", serverScanDirs, "queues"),
   ]), options.contributions)
 }

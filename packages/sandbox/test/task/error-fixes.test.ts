@@ -1,40 +1,25 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { expect, it, onTestFinished } from "vitest"
+import { expect, it } from "vitest"
 
 import { extractSandboxTaskDefinitionMetadata } from "../../src/task/definition-options.ts"
 import { sandboxTaskErrorDiagnostics } from "../../src/task/error-diagnostics.ts"
 import { defineSandboxTask } from "../../src/task/runtime/registry.ts"
+import { codeRange, createMessageDiagnostic } from "../support/sandbox.ts"
+import { tempRoot } from "../support/temp-root.ts"
 
-const fixedCodes = [
-  "SANDBOX_TASK_C0001",
-  "SANDBOX_TASK_C0002",
-  "SANDBOX_TASK_C0003",
-  "SANDBOX_TASK_C0004",
-  "SANDBOX_TASK_C0005",
-  "SANDBOX_TASK_C0006",
-  "SANDBOX_TASK_C0007",
-  "SANDBOX_TASK_C0008",
-  "SANDBOX_TASK_C0009",
-  "SANDBOX_TASK_C0010",
-  "SANDBOX_TASK_C0011",
-  "SANDBOX_TASK_C0012",
-  "SANDBOX_TASK_C0013",
-] as const
+const fixedCodes = codeRange("SANDBOX_TASK_C", 1, 13)
 
 async function definitionFile(source: string) {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-sandbox-task-error-fixes-"))
-  onTestFinished(() => rm(directory, { force: true, recursive: true }))
-  const file = join(directory, "task.ts")
+  const file = join(await tempRoot("vitehub-sandbox-task-error-fixes-"), "task.ts")
   await writeFile(file, source)
   return file
 }
 
 it("gives each Sandbox Task definition code a fix and its own docs page", () => {
   for (const code of fixedCodes) {
-    const error = sandboxTaskErrorDiagnostics[code]({ message: "m" })
+    const error = createMessageDiagnostic(sandboxTaskErrorDiagnostics, code)
     expect(error.fix, code).toMatch(/\S/)
     expect(error.docs, code).toBe(`https://vitehub.dev/docs/sandbox/diagnostics/${code.toLowerCase()}`)
   }

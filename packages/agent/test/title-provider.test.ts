@@ -32,7 +32,7 @@ import type { AgentProviderEnvironmentResolver } from "../src/types.ts";
 import { isAgentTypeDiagnostic } from "../src/agent-diagnostics.ts";
 import { title } from "../src/capabilities.ts";
 import { telegram } from "@vite-hub/channels/adapters";
-import { claudeCodeDriver, codexDriver, createMessage, defineAgent } from "../src/index.ts";
+import { claudeCodeDriver, codexDriver, createMessage, defineAgent, geminiDriver } from "../src/index.ts";
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
 
 describe("title provider inheritance", () => {
@@ -132,18 +132,30 @@ describe("title provider inheritance", () => {
     expect(finish.mock.calls[0]![0].extensions.get("title")).toEqual({ title: "Requested model title" })
   })
 
-  it.each([undefined, "claude-title"])("rejects reasoning overrides for inherited Claude with model %s", async (model) => {
+  it("uses a title reasoning effort with an inherited Claude Driver", async () => {
     const agent = defineAgent({
-      capabilities: [title({ model, reasoningEffort: "high" })],
-      driver: claudeCodeDriver({ model: "claude-main" }),
+      capabilities: [title({ model: "claude-title", reasoningEffort: "low" })],
+      driver: claudeCodeDriver({ model: "claude-main", reasoningEffort: "high" }),
+      hooks: { "agent:finish": vi.fn() },
     });
+    await runAgentWithContext(agent, { memo: vi.fn(), runtime: "unknown", waitUntil: vi.fn() }, {
+      messages: [createMessage({ role: "user", text: "Explain model routing" })],
+    });
+    expect(mocks.adapters.find(adapter => adapter.model === "claude-main")).toMatchObject({ reasoningEffort: "high" });
+    expect(mocks.adapters.find(adapter => adapter.model === "claude-title")).toMatchObject({ reasoningEffort: "low" });
+  });
+
+  it.each([
+    [claudeCodeDriver({ model: "main" }), "AGENT_R0927", "must be one of: low, medium, high, xhigh, max"],
+    [geminiDriver({ model: "main", permissions: "allow-all" }), "AGENT_R0924", "requires an inherited Codex or Claude Code provider"],
+  ])("rejects a title reasoning effort that the inherited Driver cannot use %#", async (driver, code, message) => {
+    const agent = defineAgent({ capabilities: [title({ reasoningEffort: "ultra" })], driver });
     await expect(runAgentWithContext(agent, { memo: vi.fn(), runtime: "unknown", waitUntil: vi.fn() }, {
       messages: [createMessage({ role: "user", text: "Explain model routing" })],
     })).rejects.toMatchObject({
-      code: "AGENT_R0924",
-      message: expect.stringContaining("requires an inherited Codex provider"),
+      code,
+      message: expect.stringContaining(message),
     });
-    expect(mocks.adapters.every(adapter => adapter.model === "claude-main")).toBe(true);
   });
 
   it.each([

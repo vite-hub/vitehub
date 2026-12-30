@@ -13,6 +13,13 @@ icon: i-lucide-wifi
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="connection-status"}
+::
+
+### Vue package
+
 Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the parts. In Vue with Vite, import them from `vite-hub/ui`:
 
 ```ts
@@ -21,34 +28,19 @@ import { ConnectionStatus, ConnectionStatusIndicator, ConnectionStatusLabel } fr
 
 ## Usage
 
-```ts
-import { ConnectionStatus } from "vite-hub/ui";
+```vue
+<script setup lang="ts">
 import { useRealtimeTiptap } from "vite-hub/realtime/vue";
 
 const { status } = useRealtimeTiptap("docs", "guides/welcome.md");
-```
+</script>
 
-```vue
 <template>
   <ConnectionStatus :status="status" />
 </template>
 ```
 
-## Composition
-
-```text
-ConnectionStatus
-├── ConnectionStatusIndicator
-└── ConnectionStatusLabel
-```
-
-Without children, `ConnectionStatus` renders both parts.
-
-## Features
-
-- A dropped connection shows `connected` for `delay` ms, so short drops do not flicker. The editor keeps edits meanwhile.
-- Pending states pulse, except with reduced motion.
-- Every part has `data-status` for styling each state.
+Without children, `ConnectionStatus` renders `ConnectionStatusIndicator` and `ConnectionStatusLabel`. Pending states pulse except under reduced motion, and every part sets `data-status`.
 
 ## States
 
@@ -58,7 +50,7 @@ Without children, `ConnectionStatus` renders both parts.
 | `connected`                           | `connected`    |
 | Not `connected` for `delay` ms or more | `reconnecting` |
 
-A retrying provider switches between `disconnected` and `connecting`. The delay counts from when it left `connected`.
+A dropped connection keeps showing `connected` for `delay` ms so short drops do not flicker while the editor keeps edits. A retrying provider switches between `disconnected` and `connecting`, and the delay counts from when it left `connected`.
 
 ## Custom Label
 
@@ -94,6 +86,4 @@ The state as text: "Connecting", "Connected", or "Reconnecting". The default slo
 
 ## Related
 
-- [Sync Status](/docs/ui/sync-status) shows whether edits are saved.
-- [Avatar Stack](/docs/ui/avatar-stack) shows who is in the room.
-- [Collaborative Editor](/docs/ui/blocks/collaborative-editor) combines all collaboration parts with Realtime.
+See [Sync Status](/docs/ui/sync-status), [Avatar Stack](/docs/ui/avatar-stack), and [Collaborative Editor](/docs/ui/blocks/collaborative-editor).

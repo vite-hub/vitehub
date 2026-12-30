@@ -105,7 +105,7 @@ const percent = (value: number) => `${Math.round(value * 100)}%`;
 .vitehub-media-focal__marker {
   --mark: var(--vh-on-media);
   --mark-edge: var(--vh-media-scrim);
-  border-radius: 999px;
+  border-radius: 9999px;
   box-shadow: 0 0 0 1.5px var(--mark), 0 0 0 3px var(--mark-edge), 0 1px 6px var(--mark-edge);
   height: 1.375rem;
   position: absolute;
@@ -115,7 +115,7 @@ const percent = (value: number) => `${Math.round(value * 100)}%`;
 
 .vitehub-media-focal__marker::after {
   background: var(--mark);
-  border-radius: 999px;
+  border-radius: 9999px;
   box-shadow: 0 0 0 1px var(--mark-edge);
   content: "";
   height: 0.25rem;

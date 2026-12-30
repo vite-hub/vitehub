@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "browser",
   "type": "code-result",
-  "label": "Cloudflare · Browser Run",
   "summary": "The page-html Browser renders https://example.com on Cloudflare. The same request fails with BROWSER_UNAVAILABLE on a Node build with Browser turned off.",
   "files": [
     {
@@ -48,7 +47,7 @@ const spec: CodeResultSpec = {
       "id": "node",
       "who": "node",
       "req": "POST /api/page-html",
-      "status": "unavailable",
+      "status": "503",
       "tone": "err",
       "body": "BROWSER_UNAVAILABLE",
       "note": "Build with host: 'node' and browser: false. To run the same code on Node, set browser: true and provide Chromium."
@@ -77,24 +76,6 @@ const spec: CodeResultSpec = {
       "hot": "node"
     }
   ],
-  "hosts": [
-    [
-      "Cloudflare",
-      "Browser Run"
-    ],
-    [
-      "Node, Docker",
-      "local or remote Chromium"
-    ],
-    [
-      "Vercel",
-      "remote Chromium"
-    ]
-  ],
-  "off": [
-    "Netlify",
-    "Deno"
-  ]
 };
 
 export default spec;

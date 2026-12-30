@@ -1,7 +1,10 @@
+import { supportsElicitation } from "h3-mcp-tools"
+import { dispatchMcpTools } from "./mcp-catalog.ts"
 import { internalErrorDiagnostics } from "../error-diagnostics.ts"
 import { isStatelessMcpRequest, mcpStatelessVersion, startQuestionRun, statelessCapabilities, statelessError, statelessRequestProblem, statelessResultFields, statelessServerMeta } from "./mcp-stateless.ts"
 import { applicationRequestOrigin } from "./request-origin.ts"
 
+import type { McpCacheHint } from "./mcp-stateless.ts"
 import type { ViteHubMcpToolResult } from "./mcp-tools.ts"
 
 /**
@@ -242,15 +245,38 @@ export function mcpMethodRpcCode(error: unknown): number | undefined {
  */
 export type McpToolsResolver = (method: "tools/list" | "tools/call") => Promise<readonly McpTool[]>
 
+/** The id that `initialize` and `server/discover` announce under `capabilities.extensions` for {@link McpSkills}. */
+export const mcpSkillsExtension = "io.modelcontextprotocol/skills"
+
+type McpSkillsAnswer<T> = readonly [error: { message: string }, data: undefined] | readonly [error: undefined, data: T]
+
+/** The MCP Skills extension, such as `skillsMcp()` of `vite-hub/skills`. Only `skills`, `skill`, and `contents` of each result are sent. */
+export interface McpSkills {
+  /** The result of `skills/list`. */
+  list(): Promise<{ skills: readonly unknown[] }>
+  /** The result of `skills/get`, or an error for an unknown URI. */
+  get(uri: string): Promise<McpSkillsAnswer<{ skill: unknown }>>
+  /** The skill files, listed after the resources of the server in `resources/list`. */
+  resources(): Promise<readonly McpListedResource[]>
+  /** The contents of a skill file for `resources/read` when no resource of the server has the URI. */
+  read(uri: string): Promise<McpSkillsAnswer<{ contents: readonly McpResourceContents[] }>>
+  /** The children of a skill directory for `resources/directory/read`. With it, the extension announces `directoryRead`. */
+  directory?(uri: string): Promise<McpSkillsAnswer<{ resources: readonly unknown[] }>>
+}
+
 /** What one request may see: the server identity and the tools, prompts, and resources of the caller. */
 export interface McpServer {
   serverInfo: McpServerInfo
   instructions: string
   tools: readonly McpTool[] | McpToolsResolver
+  /** Select request-specific handlers after origin validation and bounded JSON parsing. */
+  resolveCatalog?: (rpc: { method: string, params: Record<string, unknown> }) => Pick<McpServer, "tools" | "prompts" | "resources">
   /** With prompts, `initialize` advertises the `prompts` capability. */
   prompts?: readonly McpPrompt[]
   /** With resources, `initialize` advertises the `resources` capability. */
   resources?: readonly McpResource[]
+  /** With skills, the server answers `skills/list` and `skills/get`, lists the skill files as resources, and announces the extension. */
+  skills?: McpSkills
   /** The scopes of the caller's access token. Without them, as for a session, no scope check applies. */
   scopes?: readonly string[]
   /** The `WWW-Authenticate` value of a `403` for a call that lacks `scopes`, so the client asks for them. */
@@ -260,11 +286,15 @@ export interface McpServer {
    * from the same principal as the `tools/call` that asked.
    */
   principal?: string
+  /** Origins besides the origin of the request that may call the server from a browser, such as `https://app.example.com`. */
+  allowedOrigins?: readonly string[]
   /**
    * Runs once for each answered request that has an id and a method, with the final answer. A `tools/call` that elicits
    * is observed when its last message is produced. An error that it throws is logged and does not change the answer.
    */
   observe?: (request: McpObservedRequest) => void | Promise<void>
+  /** The cache hints of `server/discover`, the lists, and `resources/read` on `2026-07-28`. Defaults to no caching. */
+  cache?: McpCacheHint
 }
 
 type McpJsonRpcResult = McpToolResult | McpPromptResult | Record<string, unknown>
@@ -344,7 +374,7 @@ async function compressPayload(raw: Uint8Array<ArrayBuffer>, encoding: McpCompre
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
-async function readText(body: ReadableStream<Uint8Array>, limit: number): Promise<string | typeof tooLargeBody> {
+async function readText(body: ReadableStream<Uint8Array>, limit: number): Promise<{ bytes: number, text: string } | typeof tooLargeBody> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
   let text = ""
@@ -352,7 +382,7 @@ async function readText(body: ReadableStream<Uint8Array>, limit: number): Promis
   try {
     while (true) {
       const chunk = await reader.read()
-      if (chunk.done) return text + decoder.decode()
+      if (chunk.done) return { bytes, text: text + decoder.decode() }
       bytes += chunk.value.byteLength
       if (bytes > limit) {
         await reader.cancel().catch(() => undefined)
@@ -455,9 +485,28 @@ function stringRecord(value: unknown): Record<string, string> | undefined {
   return entries as Record<string, string>
 }
 
+export function mcpFailureDetails(error: unknown): { name: string, code?: string, stack?: string } {
+  if (!(error instanceof Error)) return { name: "Error" }
+  let name = "Error"
+  try {
+    const className = error.constructor.name
+    if (typeof className === "string" && /^[A-Za-z_$][\w$]{0,63}$/.test(className)) name = className
+    const prefix = Error.prototype.toString.call(error) + "\n"
+    const stack = error.stack
+    if (typeof stack !== "string" || !stack.startsWith(prefix)) return { name }
+    const frames = stack.slice(prefix.length).split("\n").filter(frame => /^\s+at .+:\d+:\d+\)?$/.test(frame))
+    if (!frames.length) return { name }
+    const code = Reflect.get(error, "code")
+    return { name, ...(typeof code === "string" && /^[A-Za-z][A-Za-z0-9_-]{0,47}$/.test(code) ? { code } : {}), stack: frames.join("\n") }
+  }
+  catch {
+    return { name }
+  }
+}
+
 type McpOutcome = { result: object } | { error: { code: number, message: string } }
 
-function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, params: Readonly<Record<string, unknown>>, observe: McpServer["observe"], stateless: boolean) {
+function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, params: Readonly<Record<string, unknown>>, observe: McpServer["observe"], stateless: boolean, serverInfo: McpServerInfo, cache?: McpCacheHint) {
   const started = performance.now()
   async function seen(outcome: McpOutcome): Promise<void> {
     if (!observe) return
@@ -467,11 +516,11 @@ function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, 
       await observe("error" in outcome ? { ...timing, error: outcome.error } : { ...timing, result: outcome.result as Record<string, unknown> })
     }
     catch (error) {
-      console.error(`[vitehub] MCP request observer failed for ${method}:`, error)
+      console.error("[vitehub] MCP request observer failed.", mcpFailureDetails(error))
     }
   }
   async function result(answer: McpJsonRpcResult): Promise<Response> {
-    const value = stateless ? { ...statelessResultFields(method), ...answer } : answer
+    const value = stateless ? { ...statelessResultFields(method, cache), ...answer, _meta: { ...statelessServerMeta(serverInfo), ...record(Reflect.get(answer, "_meta")) } } : answer
     let response: Response
     try {
       response = await reply(id, value, acceptEncoding)
@@ -491,7 +540,7 @@ function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, 
   async function failed(cause: unknown): Promise<Response> {
     const rpcCode = mcpMethodRpcCode(cause)
     if (rpcCode !== undefined && cause instanceof Error) return await error(rpcCode, cause.message, 200, Reflect.get(cause, "data"))
-    console.error("[vitehub] MCP request failed:", cause)
+    console.error("[vitehub] MCP request failed.", mcpFailureDetails(cause))
     return await error(-32603, "The request failed on the server.")
   }
   async function run(work: () => Promise<McpJsonRpcResult>): Promise<Response> {
@@ -526,7 +575,7 @@ function sessionBinding(request: Request, server: McpServer): string {
 }
 
 function sessionData(binding: string, nonce: string): Uint8Array<ArrayBuffer> {
-  return new TextEncoder().encode(`${binding}\n${nonce}`)
+  return textEncoder.encode(`${binding}\n${nonce}`)
 }
 
 async function issueElicitationSession(binding: string): Promise<string> {
@@ -540,11 +589,6 @@ async function verifyElicitationSession(binding: string, session: string): Promi
   if (!nonce || !signature || !sessionKey) return false
   const bytes = Uint8Array.from(atob(signature), char => char.charCodeAt(0))
   return crypto.subtle.verify("HMAC", await sessionKey, bytes, sessionData(binding, nonce))
-}
-
-function declaresFormElicitation(capabilities: unknown): boolean {
-  const elicitation = record(record(capabilities)?.elicitation)
-  return elicitation !== undefined && (Object.keys(elicitation).length === 0 || "form" in elicitation)
 }
 
 const waitingElicitations = new Map<string, { binding: string, session: string, settle: (answer: Record<string, unknown>) => void }>()
@@ -589,13 +633,13 @@ function answerElicitation(request: Request, server: McpServer, id: JsonRpcId, m
   return new Response(null, { headers, status: 202 })
 }
 
-async function callStatelessTool(request: Request, server: McpServer, tool: McpTool, input: Record<string, unknown>, params: Record<string, unknown>): Promise<McpJsonRpcResult> {
+async function callStatelessTool(request: Request, server: McpServer, tool: McpTool, input: Record<string, unknown>, params: Record<string, unknown>) {
   const run = await startQuestionRun(request, JSON.stringify([sessionBinding(request, server), tool.name, input]), params)
   const meta = record(params._meta)
   let result: McpToolResult | undefined
   try {
     result = await tool.handler(input, {
-      canElicit: declaresFormElicitation(statelessCapabilities(params)),
+      canElicit: supportsElicitation(record(statelessCapabilities(params)), "form"),
       stateless: true,
       anyInstance: run.anyInstance,
       inputRequired: run.pending,
@@ -610,7 +654,7 @@ async function callStatelessTool(request: Request, server: McpServer, tool: McpT
   catch (error) {
     if (!run.pending()) throw error
   }
-  return result && !run.pending() ? result : { ...await run.result() }
+  return result && !run.pending() ? result : await run.result()
 }
 
 async function callTool(request: Request, server: McpServer, tool: McpTool, input: Record<string, unknown>, id: JsonRpcId, out: McpAnswerer, meta: McpMeta | undefined): Promise<Response> {
@@ -636,7 +680,6 @@ async function callTool(request: Request, server: McpServer, tool: McpTool, inpu
     if (closeStream) stream?.close()
   }
   const openStream = () => {
-    const encoder = new TextEncoder()
     let controller: ReadableStreamDefaultController<Uint8Array> | undefined
     const body = new ReadableStream<Uint8Array>({
       start(value) {
@@ -650,7 +693,7 @@ async function callTool(request: Request, server: McpServer, tool: McpTool, inpu
     return {
       body,
       send(message: string) {
-        controller?.enqueue(encoder.encode(`event: message\ndata: ${message}\n\n`))
+        controller?.enqueue(textEncoder.encode(`event: message\ndata: ${message}\n\n`))
       },
       close() {
         controller?.close()
@@ -703,7 +746,7 @@ async function callTool(request: Request, server: McpServer, tool: McpTool, inpu
       await sendFinal({ result: await result })
     }
     catch (error) {
-      console.error("[vitehub] MCP request failed:", error)
+      console.error("[vitehub] MCP request failed.", mcpFailureDetails(error))
       await sendFinal({ error: { code: -32603, message: "The request failed on the server." } })
     }
     finally {
@@ -727,16 +770,16 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
     return response
   }
   const origin = request.headers.get("origin")
-  if (origin && origin !== applicationRequestOrigin(request)) return rpcError(null, -32600, `This origin may not call ${server.serverInfo.title}.`, 403)
+  if (origin && origin !== applicationRequestOrigin(request) && !server.allowedOrigins?.includes(origin)) return rpcError(null, -32600, `This origin may not call ${server.serverInfo.title}.`, 403)
   const readLimit = Math.max(maximumBodyBytes, ...(typeof server.tools === "function" ? [] : server.tools).map(tool => tool.maxRequestBytes ?? 0))
   const tooLarge = (limit: number) => rpcError(null, -32600, `The request is larger than ${limit} bytes.`, 413)
   let message: Record<string, unknown> | undefined
   let bytes = 0
   try {
-    const text = request.body ? await readText(request.body, readLimit) : ""
-    if (text === tooLargeBody) return tooLarge(readLimit)
-    bytes = new TextEncoder().encode(text).byteLength
-    message = record(JSON.parse(text))
+    const body = request.body ? await readText(request.body, readLimit) : { bytes: 0, text: "" }
+    if (body === tooLargeBody) return tooLarge(readLimit)
+    bytes = body.bytes
+    message = record(JSON.parse(body.text))
   }
   catch {
     return rpcError(null, -32700, "The body is not one JSON-RPC message.", 400)
@@ -750,7 +793,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
   if (typeof method !== "string" || !method) return rpcError(id, -32600, "A request needs a method, such as tools/list.", 400)
   const params = record(message.params) ?? {}
   const stateless = isStatelessMcpRequest(request, method, params, mcpProtocolVersions)
-  const out = answerer(id, request.headers.get("accept-encoding"), method, params, id === null ? undefined : server.observe, stateless)
+  const out = answerer(id, request.headers.get("accept-encoding"), method, params, id === null ? undefined : server.observe, stateless, server.serverInfo, server.cache)
   const version = request.headers.get("mcp-protocol-version")
   if (stateless && id === null) return new Response(null, { headers, status: 202 })
   if (stateless) {
@@ -770,6 +813,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
     }
     return new Response(null, { headers, status: 202 })
   }
+  if (server.resolveCatalog) server = { ...server, ...server.resolveCatalog({ method, params }) }
   let tools: readonly McpTool[] = []
   if (typeof server.tools !== "function") tools = server.tools
   else if (method === "tools/list" || method === "tools/call") {
@@ -787,6 +831,8 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
   if (names.size !== tools.length) return await out.error(-32603, "Two tools of this server have the same name.", 500)
   const prompts = server.prompts ?? []
   const resources = server.resources ?? []
+  const skills = server.skills
+  const hasResources = resources.length > 0 || skills !== undefined
 
   if (prompts.length && method === "prompts/list") {
     return await out.result({
@@ -805,7 +851,22 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
     if (!input) return out.error(-32602, `Invalid arguments for ${prompt.name}: expected an object of strings.`)
     return await out.run(() => prompt.get(input))
   }
-  if (resources.length && method === "resources/list") {
+  if (skills && method === "skills/list") return await out.run(async () => ({ skills: (await skills.list()).skills }))
+  async function skillAnswer<T>(uri: unknown, read: (uri: string) => Promise<McpSkillsAnswer<T>>, send: (data: T) => McpJsonRpcResult): Promise<Response> {
+    if (typeof uri !== "string" || !uri) return await out.error(-32602, `${method} needs a uri.`)
+    let answer: McpSkillsAnswer<T>
+    try {
+      answer = await read(uri)
+    }
+    catch (cause) {
+      return await out.failed(cause)
+    }
+    const [error, found] = answer
+    return error ? await out.error(-32602, error.message) : await out.result(send(found))
+  }
+  if (skills && method === "skills/get") return await skillAnswer(params.uri, uri => skills.get(uri), found => ({ skill: found.skill }))
+  if (skills?.directory && method === "resources/directory/read") return await skillAnswer(params.uri, skills.directory.bind(skills), found => ({ resources: found.resources }))
+  if (hasResources && method === "resources/list") {
     return await out.run(async () => {
       const listed = await Promise.all(resources.map(async (resource): Promise<McpListedResource[]> => {
         if (resource.uri !== undefined) {
@@ -820,10 +881,10 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
         }
         return await resource.list?.() ?? []
       }))
-      return { resources: listed.flat() }
+      return { resources: [...listed.flat(), ...skills ? await skills.resources() : []] }
     })
   }
-  if (resources.length && method === "resources/templates/list") {
+  if (hasResources && method === "resources/templates/list") {
     return await out.result({
       resourceTemplates: resources.filter(resource => resource.uriTemplate !== undefined).map(resource => ({
         uriTemplate: resource.uriTemplate,
@@ -832,14 +893,14 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
         ...(resource.description ? { description: resource.description } : {}),
         ...(resource.mimeType ? { mimeType: resource.mimeType } : {}),
         ...(resource._meta ? { _meta: resource._meta } : {}),
-      })),
+      })).concat(skills ? [{ uriTemplate: "skill://{+path}", name: mcpSkillsExtension }] : []),
     })
   }
-  if (resources.length && method === "resources/read") {
+  if (hasResources && method === "resources/read") {
     const uri = params.uri
     if (typeof uri !== "string" || !uri) return out.error(-32602, "resources/read needs a uri.")
     return await out.run(async () => {
-      const contents = await readResource(server, uri)
+      const contents = await readResource(server, uri) ?? (skills ? (await skills.read(uri))[1]?.contents : undefined)
       if (!contents) throw Object.assign(internalErrorDiagnostics.INTERNAL_MCP_RESOURCE_NOT_FOUND({ uri }), { data: { uri } })
       return { contents }
     })
@@ -848,17 +909,28 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
   const capabilities = {
     tools: { listChanged: false },
     ...(prompts.length ? { prompts: { listChanged: false } } : {}),
-    ...(resources.length ? { resources: { subscribe: false, listChanged: false } } : {}),
+    ...(hasResources ? { resources: { subscribe: false, listChanged: false } } : {}),
+    ...(skills ? { extensions: { [mcpSkillsExtension]: skills.directory ? { directoryRead: true } : {} } } : {}),
   }
   if (stateless && method === "server/discover") {
     return await out.result({
       supportedVersions: [mcpStatelessVersion, ...mcpProtocolVersions],
       capabilities,
       instructions: server.instructions,
-      _meta: statelessServerMeta(server.serverInfo),
     })
   }
   if (stateless && method === "ping") return out.error(-32601, `${server.serverInfo.title} has no method ping in MCP ${mcpStatelessVersion}.`)
+
+  const dispatch = async (available: readonly McpTool[]) => {
+    try {
+      const answer = await dispatchMcpTools(request, message, server, available, (tool, input) => callStatelessTool(request, server, tool, input, params))
+      if (answer.error) return out.error(answer.error.code, answer.error.message, answer.status, answer.error.data)
+      return out.result(answer.result)
+    }
+    catch (cause) {
+      return out.failed(cause)
+    }
+  }
 
   switch (method) {
     case "initialize": {
@@ -869,14 +941,17 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
         serverInfo: server.serverInfo,
         instructions: server.instructions,
       })
-      if (declaresFormElicitation(params.capabilities)) response.headers.set("mcp-session-id", await issueElicitationSession(sessionBinding(request, server)))
+      if (supportsElicitation(record(params.capabilities), "form")) response.headers.set("mcp-session-id", await issueElicitationSession(sessionBinding(request, server)))
       return response
     }
     case "ping":
       return await out.result({})
-    case "tools/list":
+    case "tools/list": {
+      const visible = server.scopes ? tools.filter(tool => !missingScopes(server, tool).length) : tools
+      if (stateless && visible.length) return dispatch(visible)
+      if (stateless && params.cursor !== undefined) return out.error(-32602, "Invalid cursor.")
       return await out.result({
-        tools: tools.filter(tool => !missingScopes(server, tool).length).map(tool => ({
+        tools: visible.map(tool => ({
           name: tool.name,
           ...(tool.title ? { title: tool.title } : {}),
           description: tool.description,
@@ -887,6 +962,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
           ...(tool.securitySchemes ? { securitySchemes: tool.securitySchemes } : {}),
         })),
       })
+    }
     case "tools/call": {
       const tool = called
       if (!tool) return out.error(-32602, `Unknown tool: ${String(params.name)}. Call tools/list for the tools this user may use.`)
@@ -900,7 +976,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
       if (!input) return out.error(-32602, `Invalid arguments for ${tool.name}: expected an object.`)
       const invalid = await tool.validate?.(input)
       if (invalid) return stateless || version === "2025-11-25" ? await out.result({ content: [{ type: "text", text: invalid }], isError: true }) : out.error(-32602, invalid)
-      if (stateless) return await out.run(() => callStatelessTool(request, server, tool, input, params))
+      if (stateless) return dispatch([tool])
       return await callTool(request, server, tool, input, id, out, record(params._meta))
     }
     default:

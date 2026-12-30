@@ -182,16 +182,7 @@ pnpm vitehub i18n import es es.po
 Saved 3 translations to locales/es. 0 were already saved.
 ```
 
-`locales/es/segments/` now has one JSON record for each translation. Commit the `locales/` folder. You can delete `es.po`. Check the coverage again:
-
-```bash [commands/status-after]
-pnpm vitehub i18n status
-```
-
-```text [output/status-after.txt]
-en           4 messages  source
-es           4 messages  75% translated, 1 missing  locales/es
-```
+`locales/es/segments/` now has one JSON record for each translation. Commit the `locales/` folder. You can delete `es.po`. Run `pnpm vitehub i18n status` again to confirm `es` now reports `75% translated, 1 missing`.
 
 ::
 
@@ -219,18 +210,10 @@ curl -H 'accept-language: es-MX,es;q=0.9,en;q=0.5' 'http://localhost:3000/api/gr
 }
 ```
 
-Because `es-MX` is not configured, the server matches its base language `es`. Now send the same request with a `locale` cookie, which overrides `Accept-Language`:
+Because `es-MX` is not configured, the server matches its base language `es`. Now send the same request with a `locale` cookie, which overrides `Accept-Language` and returns the English message with `"2 items"`:
 
 ```bash [commands/request-cookie]
 curl -H 'accept-language: es' -H 'cookie: locale=en' 'http://localhost:3000/api/greeting?count=2'
-```
-
-```json [output/greeting-en.json]
-{
-  "locale": "en",
-  "message": "Payment received",
-  "items": "2 items"
-}
 ```
 
 ::
@@ -254,12 +237,4 @@ Reload the page. It stays in Spanish. `setLocale()` saved `es` in the `locale` c
 
 ::
 
-## What you built
-
-You wrote English text in a Vue page and in a server route, with no keys. One command collected the messages, and you translated them in one file. The server picked a locale for each request, and the page changed its locale in the browser.
-
-The build changed each message to a short ID. The app code that ships to the browser has no English text, and the Spanish translations are in their own chunk.
-
-- Read [Configure](/docs/i18n/configure) to add more locales, use Nuxt, and write plurals and placeholders.
-- Read [Server API](/docs/i18n/server-api) for `getLocale()`, `setLocale()`, `msg`, and `translate()`.
-- Read [Limits and errors](/docs/i18n/limits-and-errors) before you ship.
+Next, read [Configure](/docs/i18n/configure), [Server API](/docs/i18n/server-api), and [Limits and errors](/docs/i18n/limits-and-errors).

@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "env",
   "type": "code-result",
-  "label": "Node · server env",
   "summary": "github.token prints as hidden text until unseal(). dryRun reads as the boolean true, so publish returns published: false. A value that is not a boolean fails.",
   "files": [
     {
@@ -16,8 +15,8 @@ const spec: CodeResultSpec = {
     }
   ],
   "config": {
-    "nuxt": "import { env } from 'vite-hub/env'\n\nexport default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: {\n    env: {\n      // Safe to show in the browser\n      public: {\n        appName: env({ default: 'Acme' }),\n      },\n      // Only server code can read these\n      server: {\n        github: {\n          token: env({\n            secret: true,\n            source: env.source('GITHUB_TOKEN'),\n          }),\n        },\n        dryRun: env.boolean({ default: true }),\n      },\n    },\n  },\n})",
-    "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\nimport { env } from 'vite-hub/env'\n\nexport default defineConfig({\n  plugins: [vitehub({\n    env: {\n      // Safe to show in the browser\n      public: {\n        appName: env({ default: 'Acme' }),\n      },\n      // Only server code can read these\n      server: {\n        github: {\n          token: env({\n            secret: true,\n            source: env.source('GITHUB_TOKEN'),\n          }),\n        },\n        dryRun: env.boolean({ default: true }),\n      },\n    },\n  })],\n})"
+    "nuxt": "import { env } from 'vite-hub/env'\n\nexport default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: {\n    env: {\n      // Safe to show in the browser\n      public: {\n        appName: env({ default: 'Acme' }),\n      },\n      // Only server code can read these\n      server: {\n        github: {\n          token: env({ secret: true, source: env.source('GITHUB_TOKEN') }),\n        },\n        dryRun: env.boolean({ default: true }),\n      },\n    },\n  },\n})",
+    "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\nimport { env } from 'vite-hub/env'\n\nexport default defineConfig({\n  plugins: [vitehub({\n    env: {\n      // Safe to show in the browser\n      public: {\n        appName: env({ default: 'Acme' }),\n      },\n      // Only server code can read these\n      server: {\n        github: {\n          token: env({ secret: true, source: env.source('GITHUB_TOKEN') }),\n        },\n        dryRun: env.boolean({ default: true }),\n      },\n    },\n  })],\n})"
   },
   "code": [
     {
@@ -92,24 +91,6 @@ const spec: CodeResultSpec = {
       "hot": "bad"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker"
-    ],
-    [
-      "Cloudflare"
-    ],
-    [
-      "Vercel"
-    ],
-    [
-      "Netlify"
-    ],
-    [
-      "Deno"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

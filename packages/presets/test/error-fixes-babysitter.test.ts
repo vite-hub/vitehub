@@ -4,7 +4,7 @@ import { expect, it } from "vitest"
 import { babysitter, resolveBabysitterLifecycleFilter } from "../src/babysitter.ts"
 import { createBabysitterRuntime } from "../src/babysitter/server.ts"
 import { createGitHubHost } from "../src/github/host.ts"
-import { presetsErrorDiagnostics } from "../src/error-diagnostics.ts"
+import { expectDiagnosticFixes } from "./support/diagnostics.ts"
 
 const codes = [
   "PRESETS_BABYSITTER_AGENT_INVALID",
@@ -27,11 +27,7 @@ const codes = [
 ] as const
 
 it("gives each Babysitter code a fix and its own docs page", () => {
-  for (const code of codes) {
-    const error = (presetsErrorDiagnostics[code] as (params: { message: string }) => Error & { fix?: string, docs?: string })({ message: "m" })
-    expect(error.fix, code).toMatch(/\S/)
-    expect(error.docs, code).toBe(`https://vitehub.dev/docs/presets/diagnostics/${code.toLowerCase()}`)
-  }
+  expectDiagnosticFixes(codes)
 })
 
 it("reports an invalid Babysitter option with a code and a fix", () => {

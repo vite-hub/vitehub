@@ -5,7 +5,7 @@ import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { resetWorkspaceRegistry } from "../src/core/registry.ts"
 import { createWorkspace } from "../src/core/workspace.ts"
 import { forwardWorkspaceMetadataView } from "../src/runtime.ts"
-import { listMaterializedWorkspaceEntries, normalizeWorkspaceSourceMetadata, readWorkspaceSourceMaterializationStatus } from "../src/source-metadata.ts"
+import { listMaterializedWorkspaceEntries, listMaterializedWorkspaceSourceEntries, normalizeWorkspaceSourceMetadata, readWorkspaceSourceMaterializationStatus } from "../src/source-metadata.ts"
 import { resolveWorkspaceMetadataTarget } from "../src/storage/metadata-target.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 import { resolveWorkspaceStoreTarget } from "../src/storage/target.ts"
@@ -41,6 +41,25 @@ describe("Workspace metadata target", () => {
     await expect(listMaterializedWorkspaceEntries(readonly)).resolves.toEqual([])
     await expect(writable.fs.writeFile("docs/guide.md", "forged")).rejects.toThrow("read-only")
     await expect(store.stat("docs/guide.md")).resolves.toBeUndefined()
+  })
+
+  it("lists only the files and parent directories of a Source mounted at the root", async () => {
+    const source = custom({
+      materialize: "startup",
+      mount: "",
+      files: [
+        { path: "guides/install/a.md", content: "Install" },
+        { path: "guides/install/b.md", content: "Configure" },
+        { path: "index.md", content: "Home" },
+      ],
+    })
+    const workspace = createWorkspace({ name: "support", sources: { docs: source }, store: createMemoryWorkspaceStore() })
+    await workspace.materializeSources!()
+    await workspace.writeFile("guide/extra.md", "Outside")
+    await workspace.writeFile("guides/install/sibling.md", "Outside")
+
+    const entries = await listMaterializedWorkspaceSourceEntries(workspace, normalizeWorkspaceSourceMetadata("docs", source))
+    expect(entries?.map(entry => entry.path)).toEqual(["guides", "guides/install", "guides/install/a.md", "guides/install/b.md", "index.md"])
   })
 
   it("ignores a global symbol that a caller plants on an object", async () => {

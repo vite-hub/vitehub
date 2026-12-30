@@ -25,6 +25,7 @@ import { normalizeCapabilities } from "../capability-runtime.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { requireAtomicAgentStateQueue } from "../internal/state-queue.ts"
 import { channelWebhookEventTarget } from "../internal/channel-webhook-events.ts"
+import { resolveAgentWebhookRegistrations, type AgentWebhookTriggerMatch } from "../trigger-runtime.ts"
 import { agentWebhookRegistrations, normalizeWebhookPath, routeAgentIdentity, webhookRegistrationPaths } from "./route-runtime.ts"
 import type { AgentWebhookRegistrationMatch, ViteAgentRouteRuntimeConfig, ViteAgentRouteRuntimeContext, AgentChannelWebhookRouteOptions } from "./route-runtime.ts"
 import type { AgentChatStateResolver, AgentCapabilityDefinition, AgentChatOptions, AgentDefinition, AgentInput, AgentWebhookRegistrationDefinition } from "../types.ts"
@@ -73,27 +74,36 @@ export function getChannelChatOptions(agent: unknown, channelId: string | undefi
   )
 }
 
-export function webhookRegistrationPathMatches(request: Request, registration: AgentWebhookRegistrationDefinition): boolean {
-  return webhookRegistrationPaths(registration).includes(normalizeWebhookPath(new URL(request.url).pathname))
+function webhookRegistrationNormalizedPathMatches(normalizedPath: string, registration: AgentWebhookRegistrationDefinition): boolean {
+  return webhookRegistrationPaths(registration).includes(normalizedPath)
 }
 
-export async function findAgentWebhookRegistration(
-  agent: AgentInput<ViteAgentRouteRuntimeContext>,
-  context: ViteAgentRouteRuntimeContext,
+export function webhookRegistrationPathMatches(request: Request, registration: AgentWebhookRegistrationDefinition): boolean {
+  return webhookRegistrationNormalizedPathMatches(normalizeWebhookPath(new URL(request.url).pathname), registration)
+}
+
+function selectWebhookRegistrationMatch<
+  TMatch extends {
+    registration: AgentWebhookRegistrationDefinition<ViteAgentRouteRuntimeConfig>
+    trigger: { definition: unknown }
+  },
+>(
+  registrations: readonly TMatch[],
   request: Request,
   webhook?: string,
-): Promise<AgentWebhookRegistrationMatch | undefined> {
-  const registrations = await agentWebhookRegistrations(agent, context)
-  const select = (matches: AgentWebhookRegistrationMatch[]) => {
+): TMatch | undefined {
+  if (!registrations.length) return undefined
+  const select = (matches: readonly TMatch[]) => {
     if (matches.length === 1) return matches[0]
     const first = matches[0]
     if (!first) return undefined
-    const target = channelWebhookEventTarget(first.trigger.definition)
+    const target = isRuntimeRecord(first.trigger.definition) ? channelWebhookEventTarget(first.trigger.definition) : undefined
     if (!target || !matches.every(match => match.registration.channelId === first.registration.channelId
-      && channelWebhookEventTarget(match.trigger.definition)?.webhook === target.webhook)) return undefined
+      && (isRuntimeRecord(match.trigger.definition) ? channelWebhookEventTarget(match.trigger.definition)?.webhook : undefined) === target.webhook)) return undefined
     return first
   }
-  const pathMatches = registrations.filter((match) => webhookRegistrationPathMatches(request, match.registration))
+  const requestPath = normalizeWebhookPath(new URL(request.url).pathname)
+  const pathMatches = registrations.filter(match => webhookRegistrationNormalizedPathMatches(requestPath, match.registration))
   if (pathMatches.length) return select(pathMatches)
   if (webhook === "") return select(registrations)
   if (!webhook) return undefined
@@ -103,6 +113,25 @@ export async function findAgentWebhookRegistration(
   if (directMatches.length) return select(directMatches)
   const providerMatches = registrations.filter(({ registration }) => registration.provider === webhook)
   return select(providerMatches)
+}
+
+export function findAgentWebhookRegistrationMatch(
+  agent: AgentInput<ViteAgentRouteRuntimeContext>,
+  request: Request,
+  webhook?: string,
+): AgentWebhookTriggerMatch<ViteAgentRouteRuntimeConfig> | undefined {
+  const registrations = resolveAgentWebhookRegistrations(agent)
+  return selectWebhookRegistrationMatch(registrations, request, webhook)
+}
+
+export async function findAgentWebhookRegistration(
+  agent: AgentInput<ViteAgentRouteRuntimeContext>,
+  context: ViteAgentRouteRuntimeContext,
+  request: Request,
+  webhook?: string,
+): Promise<AgentWebhookRegistrationMatch | undefined> {
+  const registrations = await agentWebhookRegistrations(agent, context)
+  return selectWebhookRegistrationMatch(registrations, request, webhook)
 }
 
 export function resolveChatAdapterName(adapters: Record<string, Adapter>, registration: AgentWebhookRegistrationDefinition): string | undefined {
@@ -117,11 +146,16 @@ export function chatRegistrationOrigin(registration: AgentWebhookRegistrationDef
   return registration.channelId || registration.provider
 }
 
+interface ChatStateList {
+  nextExpiry: number
+  items: Array<{ expiresAt: number; value: unknown }>
+}
+
 class ViteHubInMemoryChatStateAdapter implements StateAdapter {
   readonly durable = false
   private cache = new Map<string, { expiresAt?: number; value: unknown }>()
   private connected = false
-  private lists = new Map<string, Array<{ expiresAt?: number; value: unknown }>>()
+  private lists = new Map<string, ChatStateList>()
   private locks = new Map<string, Lock>()
   private queues = new Map<string, QueueEntry[]>()
   private subscriptions = new Set<string>()
@@ -146,14 +180,27 @@ class ViteHubInMemoryChatStateAdapter implements StateAdapter {
     return lock
   }
 
+  private liveList(key: string) {
+    const list: ChatStateList = this.lists.get(key) ?? { nextExpiry: Infinity, items: [] }
+    if (isExpired(list.nextExpiry)) {
+      list.nextExpiry = Infinity
+      list.items = list.items.filter(item => {
+        if (isExpired(item.expiresAt)) return false
+        list.nextExpiry = Math.min(list.nextExpiry, item.expiresAt)
+        return true
+      })
+    }
+    return list
+  }
+
   async appendToList(key: string, value: unknown, options?: { maxLength?: number; ttlMs?: number }): Promise<void> {
     this.ensureConnected()
-    const expiresAt = options?.ttlMs ? Date.now() + options.ttlMs : undefined
-    const list = (this.lists.get(key) || []).filter((item) => !isExpired(item.expiresAt))
-    list.push({ expiresAt, value })
-    if (options?.maxLength && options.maxLength > 0) {
-      this.lists.set(key, list.slice(-options.maxLength))
-      return
+    const expiresAt = options?.ttlMs ? Date.now() + options.ttlMs : Infinity
+    const list = this.liveList(key)
+    list.items.push({ expiresAt, value })
+    list.nextExpiry = Math.min(list.nextExpiry, expiresAt)
+    if (options?.maxLength && options.maxLength > 0 && list.items.length > options.maxLength) {
+      list.items = list.items.slice(-options.maxLength)
     }
     this.lists.set(key, list)
   }
@@ -230,9 +277,7 @@ class ViteHubInMemoryChatStateAdapter implements StateAdapter {
 
   async getList<T = unknown>(key: string, parse?: (value: unknown) => T): Promise<T[]> {
     this.ensureConnected()
-    const list = (this.lists.get(key) || []).filter((item) => !isExpired(item.expiresAt))
-    this.lists.set(key, list)
-    return list.map((item) => {
+    return this.liveList(key).items.map((item) => {
       if (parse) return parse(item.value)
       // SAFETY: MemoryState returns the exact list values previously appended under this key.
       return item.value as T
@@ -340,8 +385,22 @@ function withChatStateScope(state: StateAdapter, channelPrefix: string, agentPre
     Object.assign(scoped, {
       mutateWithLock: (held: Lock, mutations: readonly AgentStateCacheMutation[]) => leaseState.mutateWithLock!.call(state, lock(held), mutations.map(mutation => ({ ...mutation, key: key(mutation.key) }))),
       ...(typeof leaseState.acquireLockWith === "function" ? {
-        acquireLockWith: async (threadId: string, ttlMs: number, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]) => {
-          const result = await leaseState.acquireLockWith!.call(state, key(threadId), ttlMs, mutations.map(mutation => ({ ...mutation, key: key(mutation.key) })), keys.map(key))
+        acquireLockWith: async (
+          threadId: string,
+          ttlMs: number,
+          mutations: readonly AgentStateCacheMutation[],
+          keys: readonly string[],
+          onContentionMutations?: readonly AgentStateCacheMutation[],
+        ) => {
+          const scopedContention = onContentionMutations?.map(mutation => ({ ...mutation, key: key(mutation.key) }))
+          const result = await leaseState.acquireLockWith!.call(
+            state,
+            key(threadId),
+            ttlMs,
+            mutations.map(mutation => ({ ...mutation, key: key(mutation.key) })),
+            keys.map(key),
+            scopedContention,
+          )
           return { ...result, lock: result.lock ? { ...result.lock, threadId } : null }
         },
       } : {}),
@@ -349,10 +408,28 @@ function withChatStateScope(state: StateAdapter, channelPrefix: string, agentPre
         releaseLockWith: (held: Lock, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]) =>
           leaseState.releaseLockWith!.call(state, lock(held), mutations.map(mutation => ({ ...mutation, key: key(mutation.key) })), keys.map(key)),
       } : {}),
+      ...(typeof leaseState.getMany === "function" ? {
+        getMany: (keys: readonly string[]) => leaseState.getMany!.call(state, keys.map(key)),
+      } : {}),
+      ...(typeof leaseState.getLists === "function" ? {
+        getLists: (keys: readonly string[]) => leaseState.getLists!.call(state, keys.map(key)),
+      } : {}),
       ...(typeof leaseState.forCacheLocks === "function" ? {
         forCacheLocks: () => requireAtomicAgentStateLock(withChatStateScope(leaseState.forCacheLocks!.call(state), channelPrefix, agentPrefix)),
       } : {}),
     })
+  }
+  else {
+    if (typeof leaseState.getMany === "function") {
+      Object.assign(scoped, {
+        getMany: (keys: readonly string[]) => leaseState.getMany!.call(state, keys.map(key)),
+      })
+    }
+    if (typeof leaseState.getLists === "function") {
+      Object.assign(scoped, {
+        getLists: (keys: readonly string[]) => leaseState.getLists!.call(state, keys.map(key)),
+      })
+    }
   }
   return scoped
 }

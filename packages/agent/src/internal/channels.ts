@@ -11,7 +11,7 @@ import type {
   AgentRuntimeConfig,
 } from "../types.ts"
 import type { Lock, StateAdapter } from "chat"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 
 export const messageChannelTitleDeliveredContextKey = "channel.delivery.titleDelivered"
 export const messageChannelStateContextKey = "chat.channelState"

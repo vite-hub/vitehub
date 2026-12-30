@@ -46,20 +46,10 @@ The result is `{ exitCode, stdout, stderr }`. A command that exits with `1` is a
 
 Pass `stdin` to `exec()` to give the command its input. Crabbox runs each command over SSH with a closed input, so `capabilities.execStdin` is `false` there and `exec()` returns `SANDBOX_OPERATION_UNSUPPORTED`.
 
-```ts [server/utils/count-lines.ts]
-import { useSandbox } from 'vite-hub/sandbox'
-
-export async function countLines(text: string) {
-  const sandbox = useSandbox()
-  try {
-    const [error, result] = await sandbox.exec('wc', ['-l'], { stdin: text })
-    if (error) throw error
-    return Number(result.stdout.trim())
-  }
-  finally {
-    await sandbox.close()
-  }
-}
+```ts [server/utils/count-lines.ts] fragment
+const [error, result] = await sandbox.exec('wc', ['-l'], { stdin: text })
+if (error) throw error
+return Number(result.stdout.trim())
 ```
 
 ## Stream a process
@@ -102,29 +92,7 @@ On Vercel and Cloudflare, each of `stdout` and `stderr` keeps at most 1 MiB of o
 
 ## Check the state
 
-`status()` reports the state of the handle without a call to the driver:
-
-```ts [server/utils/watch-state.ts]
-import { useSandbox } from 'vite-hub/sandbox'
-
-export async function watchState() {
-  const sandbox = useSandbox()
-  try {
-    const [beforeError, before] = await sandbox.status()
-    if (beforeError) throw beforeError
-    const [error] = await sandbox.exec('node', ['--version'], { timeout: '30s' })
-    if (error) throw error
-    const [afterError, after] = await sandbox.status()
-    if (afterError) throw afterError
-    return [before.state, after.state]
-  }
-  finally {
-    await sandbox.close()
-  }
-}
-```
-
-`state` is `pending` before the first call, `running` while the session is open, and `stopped` after `close()`. The state belongs to the handle. A new handle for the same id starts as `pending`, so `status()` cannot tell whether a Sandbox that another handle opened still runs. `vitehub sandbox status <id>` builds a new handle too, so it reports `pending`.
+`status()` reports the state of the handle without a call to the driver (see [Check the Sandbox](/docs/sandbox/get-started#check-the-sandbox) for an example). `state` is `pending` before the first call, `running` while the session is open, and `stopped` after `close()`. The state belongs to the handle. A new handle for the same id starts as `pending`, so `status()` cannot tell whether a Sandbox that another handle opened still runs. `vitehub sandbox status <id>` builds a new handle too, so it reports `pending`.
 
 ## Add time
 
@@ -134,19 +102,8 @@ export async function watchState() {
 
 `setNetworkPolicy(policy)` changes the outbound network of an open Sandbox. It takes the same values as the [`networkPolicy` option](/docs/sandbox/configure#network-policy). Only Vercel supports it, because Cloudflare destroys the Container on a new policy and the container broker reads the policy when it opens.
 
-```ts [server/utils/lock-network.ts]
-import { useSandbox } from 'vite-hub/sandbox'
-
-export async function lockNetwork(id: string) {
-  const sandbox = useSandbox(id, { driver: 'vercel' })
-  try {
-    const [error] = await sandbox.setNetworkPolicy({ allow: ['registry.npmjs.org'] })
-    if (error?.code === 'SANDBOX_OPERATION_UNSUPPORTED') return false
-    if (error) throw error
-    return true
-  }
-  finally {
-    await sandbox.close()
-  }
-}
+```ts [server/utils/lock-network.ts] fragment
+const [error] = await sandbox.setNetworkPolicy({ allow: ['registry.npmjs.org'] })
+if (error?.code === 'SANDBOX_OPERATION_UNSUPPORTED') return false
+if (error) throw error
 ```

@@ -16,6 +16,7 @@ import { defineAuth } from "../src/definition.ts"
 import authRoute, { AbilityError, can, requireAbility, resetAuth } from "../src/internal/server.ts"
 import abilities from "./fixtures/abilities.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { cookieHeader, memoryTables, signUpRequest } from "./support/http.ts"
 
 const origin = "https://app.example.com"
 const credentials = { email: "author@example.com", name: "Author", password: "correct-horse-battery" }
@@ -33,15 +34,11 @@ function authOptions() {
 }
 
 beforeEach(async () => {
-  db = { account: [], session: [], user: [], verification: [] }
+  db = memoryTables()
   definition.current = defineFixedAuth(authOptions())
-  const signUp = await authRoute.fetch(new Request(`${origin}/api/auth/sign-up/email`, {
-    body: JSON.stringify(credentials),
-    headers: { "content-type": "application/json", origin },
-    method: "POST",
-  }))
+  const signUp = await authRoute.fetch(signUpRequest(origin, credentials))
   expect(signUp.status).toBe(200)
-  cookie = signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+  cookie = cookieHeader(signUp)
   userId = (await signUp.json() as { user: { id: string } }).user.id
 })
 

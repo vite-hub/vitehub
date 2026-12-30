@@ -54,7 +54,7 @@ function select(pos: number): void {
 
 <style>
 .vitehub-outline-item {
-  margin-inline-start: calc(var(--vitehub-outline-depth) * 1.125rem);
+  margin-inline-start: calc(var(--vitehub-outline-depth) * 1rem);
 }
 .vitehub-outline-link {
   border-inline-start: 2px solid var(--ui-border);

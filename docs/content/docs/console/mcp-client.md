@@ -44,10 +44,7 @@ The Console includes the same [is-mcp-ok](https://ismcpok.dev) interface as the 
 
 ## Private MCP servers
 
-The Console refuses private addresses, such as `localhost` and `10.0.0.8`. To use an MCP server that listens only on your computer or network:
-
-- Run a [self-hosted Console](/docs/console/get-started#self-host-the-console) on the same computer or network with `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`. It then also accepts `http:` for private addresses.
-- Or put the server behind an HTTPS tunnel and connect to the tunnel URL.
+The Console refuses private addresses, such as `localhost` and `10.0.0.8`. Use an HTTPS tunnel, or a [self-hosted Console](/docs/console/get-started#self-host-the-console) with `VITEHUB_CONSOLE_ALLOW_PRIVATE=true` (which also accepts `http:` for private addresses).
 
 ::warning
 Every MCP request starts on the Console server. On a self-hosted Console with `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`, any signed-in person can make it send requests to its network. Give accounts only to people you trust with that network.

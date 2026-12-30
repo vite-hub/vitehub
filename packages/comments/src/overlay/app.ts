@@ -1,24 +1,25 @@
 import { viteHubPageToolsQuery } from "@vite-hub/internal/runtime/page-tools-shared"
 import { commentIconPath, CommentLayer, CommentPanel, CommentSelectionBar, CommentTrigger } from "@vite-hub/ui/comments"
 import { useComments } from "@vite-hub/ui/headless"
-import { createMotionList, installMotion, rollNumber } from "@vite-hub/ui/motion"
+import { createMotionList, installMotion } from "@vite-hub/ui/motion"
 import { ViteHubButton } from "@vite-hub/ui/standalone/parts"
 import standaloneCss from "@vite-hub/ui/standalone/styles.css?inline"
 import uiCss from "@vite-hub/ui/styles/comments.css?inline"
 import { computed, createApp, defineComponent, h, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, shallowRef, Teleport, toRaw, watch } from "vue"
 
 import { createAnchor, fieldAttribute, fieldElementOf, selectorOf } from "../anchor.ts"
-import { anchorRange, createCommentsClient } from "../client.ts"
+import { createRangeResolver } from "../client-anchor.ts"
+import { createCommentsClient } from "../client.ts"
 import { commentsApiCan } from "../api-can.ts"
 import { commentsAgentPrompt } from "../agent-prompt.ts"
 import { commentNoticeRoom, commentRoom, commentsApiRoute, commentsNoticeDefinition, commentsRealtimeDefinition, commentsRoute, normalizeCommentPage } from "../page.ts"
 import { readCommentsGuest, saveCommentsGuest } from "../guest.ts"
-import { commentPersonName } from "../thread-text.ts"
 import { api, createOverlayTransport, onOverlayBackendChange, overlayOutboxNamespace } from "./api.ts"
 import { captureContext } from "./context.ts"
 import { createInlineEdit } from "./edit.ts"
 import { usePillClearance } from "./island-top.ts"
-import { captureMarked, markerBox, markerColors, markerTips, startMarker } from "./marker.ts"
+import { captureMarked, markerAvailable, markerBox, markerColors, markerTips, startMarker } from "./marker.ts"
+import { loadRealtime, roomsAvailable } from "./rooms.ts"
 import { overlayStyles, panelStyles } from "./styles.ts"
 
 import type { ViteHubPageAction, ViteHubPageToolContext } from "@vite-hub/internal/runtime/page-tools-loader"
@@ -28,10 +29,11 @@ import type { CommentCan, CommentVisibility } from "@vite-hub/ui/headless"
 import type { MotionList } from "@vite-hub/ui/motion"
 import type { App, VNode } from "vue"
 import type { CommentsClientFiles } from "../client.ts"
-import type { CommentsAgentPromptInput, CommentsAgentPromptThread } from "../agent-prompt.ts"
 import type { CommentAnchor, CommentContext, CommentCreateInput, CommentEvent, CommentStatus, CommentSubject, CommentThread, CommentUser } from "../types.ts"
 import type { CommentsApiError, CommentsSession, PageThreads } from "./api.ts"
 import type { MarkerBox, MarkerColor, MarkerSession, MarkerTip } from "./marker.ts"
+
+declare const __VITEHUB_HOSTED_COMMENTS__: boolean
 
 interface Cursor {
   selector: string
@@ -145,17 +147,6 @@ function others(people: readonly RealtimePerson[], me: string | undefined): { pe
   return [...byId.values()]
 }
 
-const OpenCount = defineComponent({
-  props: { value: { required: true, type: Number } },
-  setup(props) {
-    const element = ref<HTMLElement>()
-    const first = String(props.value)
-    onMounted(() => element.value && rollNumber(element.value, props.value))
-    watch(() => props.value, value => element.value && rollNumber(element.value, value), { flush: "post" })
-    return () => h("span", { class: "count", ref: element }, first)
-  },
-})
-
 function initials(name: string): string {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]!.toUpperCase()).join("") || "?"
 }
@@ -197,6 +188,8 @@ function isTyping(event: KeyboardEvent): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
 }
 
+const appTools = typeof __VITEHUB_HOSTED_COMMENTS__ === "undefined" || !__VITEHUB_HOSTED_COMMENTS__
+
 const highlightPath = "m9 11-6 6v3h9l3-3M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"
 const editPath = "M21.17 6.81a1 1 0 0 0-3.98-3.98L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5zM15 5l4 4"
 const eyeOffPath = "M10.73 5.08A10.43 10.43 0 0 1 12 5c4.97 0 8.9 3.06 9.94 6.65a1 1 0 0 1 0 .7 10.8 10.8 0 0 1-1.44 2.49M14.08 14.16a3 3 0 0 1-4.24-4.24M17.48 17.5a10.75 10.75 0 0 1-15.42-5.15 1 1 0 0 1 0-.7 10.75 10.75 0 0 1 4.45-5.14M2 2l20 20"
@@ -205,13 +198,16 @@ const signOutPath = "m16 17 5-5-5-5M21 12H9M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2
 const copyPath = "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"
 const checkPath = "M20 6 9 17l-5-5"
 
-const highlightIcon = () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: highlightPath }))
+const svgIcon = (children: VNode | VNode[]) => () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, children)
+const pathIcon = (d: string) => svgIcon(h("path", { d }))
+
+const highlightIcon = pathIcon(highlightPath)
 
 const tipIcons: Record<MarkerTip, () => VNode> = {
   marker: highlightIcon,
-  pen: () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" })),
-  arrow: () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M7 17 17 7M7 7h10v10" })),
-  text: () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M4 7V4h16v3M9 20h6M12 4v16" })),
+  pen: pathIcon("M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"),
+  arrow: pathIcon("M7 17 17 7M7 7h10v10"),
+  text: pathIcon("M4 7V4h16v3M9 20h6M12 4v16"),
 }
 
 function tipOfKey(event: KeyboardEvent): MarkerTip | undefined {
@@ -219,11 +215,10 @@ function tipOfKey(event: KeyboardEvent): MarkerTip | undefined {
   return (Object.keys(markerTips) as MarkerTip[]).find(tip => markerTips[tip].key === event.key.toUpperCase())
 }
 
-const undoIcon = () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" }))
-
-const editIcon = () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: editPath }))
-
-const eyeOffIcon = () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: eyeOffPath }))
+const undoIcon = pathIcon("M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11")
+const editIcon = pathIcon(editPath)
+const eyeIcon = pathIcon("M2 12Q12 -2 22 12Q12 26 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0")
+const eyeOffIcon = pathIcon(eyeOffPath)
 
 const visibilityKey = "vitehub-comments-visibility"
 function readVisibility(): CommentVisibility {
@@ -244,8 +239,8 @@ function saveVisibility(value: CommentVisibility) {
   }
 }
 
-const copyIcon = () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, [h("rect", { width: 14, height: 14, x: 8, y: 8, rx: 2 }), h("path", { d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" })])
-const checkIcon = () => h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M20 6 9 17l-5-5" }))
+const copyIcon = svgIcon([h("rect", { width: 14, height: 14, x: 8, y: 8, rx: 2 }), h("path", { d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" })])
+const checkIcon = pathIcon(checkPath)
 
 function areaContainer(box: MarkerBox, slack = 1): Element | undefined {
   const under = document.elementsFromPoint(box.left + box.width / 2, box.top + box.height / 2).find(element => !ignored(element) && element !== document.documentElement)
@@ -350,10 +345,9 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
   const failed = (error: CommentsApiError) => showToast({ text: error.fix ? `${error.why} ${error.fix}` : error.why, kind: "error" })
 
   const account = (): CommentUser | undefined => session?.user ?? undefined
-  const showPresence = session?.presence !== false
+  const showPresence = appTools && session?.presence !== false
   const me = computed<CommentUser | undefined>(() => account() ?? (guest.value ? { id: `guest:${guest.value.id}`, name: guest.value.name, guest: true } : undefined))
   const pageCan = shallowRef(session?.can)
-  const pageAgent = shallowRef(session?.agent)
   const canComment = computed(() => Boolean(pageCan.value?.comment))
   const canAttach = computed(() => canComment.value && session?.attachments !== false)
   const needsName = computed(() => canComment.value && !me.value)
@@ -420,23 +414,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     roomRefresh = setTimeout(refresh, 100)
   }
   const stopBackendChanges = onOverlayBackendChange(refreshFromRoom)
-  const fileUrls = (key: string) => {
-    const url = transport.attachmentUrl(key)
-    return url ? [new URL(url, location.href).href] : []
-  }
-  const promptThread = (thread: CommentThread): CommentsAgentPromptThread => ({
-    id: thread.id,
-    anchor: thread.anchor,
-    messages: thread.messages.map(message => ({ author: commentPersonName(message.author, message.actor), body: message.body })),
-    ...(thread.revision === undefined ? {} : { revision: thread.revision }),
-    files: thread.messages.flatMap(message => message.attachments.flatMap(fileUrls)),
-  })
-  const promptInput = (threads: readonly CommentThread[]): CommentsAgentPromptInput => ({
-    url: new URL(page.value, location.origin).href,
-    threads: threads.map(promptThread),
-    ...(pageAgent.value ? { agent: pageAgent.value } : {}),
-  })
-  const writePrompt = (threads: readonly CommentThread[]) => navigator.clipboard?.writeText(commentsAgentPrompt(promptInput(threads))).then(() => true, () => false)
+  const writePrompt = (threads: readonly CommentThread[]) => navigator.clipboard?.writeText(commentsAgentPrompt({ url: new URL(page.value, location.origin).href, threads })).then(() => true, () => false)
   async function copyThreadPrompt(thread: CommentThread) {
     const copied = await writePrompt([thread])
     showToast(copied ? { text: "Prompt copied. Paste it in your agent.", kind: "info" } : { text: "Could not copy the prompt. Allow clipboard access and try again.", kind: "error" })
@@ -506,33 +484,32 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
 
   let state!: ReturnType<typeof useComments>
 
+  function askName(mode: "comment" | "mark", quote?: Range) {
+    namedMode.value = mode
+    namedQuote = quote
+    naming.value = true
+  }
+
+  function closeInlineEdit() {
+    editing.value = false
+    void edit.finish(true)
+  }
+
   function setMode(next: Mode) {
     if (next !== "mark") stopMarking()
     if (resolving.value) paused.value = next === "comment" && canComment.value
     if (resolving.value && next !== "edit" && next !== "view") return
-    if (next === "mark") {
-      if (!canAttach.value || marking.value) return
-      if (needsName.value) {
-        namedMode.value = next
-        namedQuote = undefined
-        naming.value = true
-        return
-      }
-      void edit.finish(true)
-      editing.value = false
+    if (appTools && next === "mark") {
+      if (!markerAvailable || !canAttach.value || marking.value) return
+      if (needsName.value) return askName(next)
+      closeInlineEdit()
       state.exit()
       startMarking()
     }
     else if (next === "comment") {
       if (!canComment.value) return
-      if (needsName.value) {
-        namedMode.value = next
-        namedQuote = undefined
-        naming.value = true
-        return
-      }
-      void edit.finish(true)
-      editing.value = false
+      if (needsName.value) return askName(next)
+      closeInlineEdit()
       if (panelOpen.value) pageWindow?.hide()
       state.enter()
     }
@@ -546,8 +523,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       naming.value = false
       namedQuote = undefined
       state.exit()
-      editing.value = false
-      void edit.finish(true)
+      closeInlineEdit()
     }
     hover.value = undefined
   }
@@ -615,9 +591,10 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
   }
 
   async function joinRoom(reconnect = false) {
-    if (!session?.realtime || !host.isConnected || context?.signal.aborted || (room && !reconnect)) return
+    if (!roomsAvailable || !session?.realtime || !host.isConnected || context?.signal.aborted || (room && !reconnect)) return
+    if (typeof __VITEHUB_HOSTED_COMMENTS__ !== "undefined" && __VITEHUB_HOSTED_COMMENTS__) return
     const join = ++joins
-    const realtime = await import("@vite-hub/realtime/client").catch(() => undefined)
+    const realtime = await loadRealtime().catch(() => undefined)
     if (!realtime || join !== joins || !host.isConnected || context?.signal.aborted) return
     room?.destroy()
     noticeRoom?.destroy()
@@ -766,9 +743,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     pressingBar = false
     if (!range) return false
     if (needsName.value) {
-      namedMode.value = "comment"
-      namedQuote = range
-      naming.value = true
+      askName("comment", range)
       return true
     }
     void edit.finish(true)
@@ -790,15 +765,15 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     if (!highlights) return
     const groups = { open: [] as Range[], resolved: [] as Range[], active: [] as Range[], draft: [] as Range[] }
     const active = new Set([state.openId.value, state.hoverId.value].filter(Boolean))
-    const threads = state.threads.value.filter(thread => state.isShown(thread.id))
-    for (const thread of threads) {
+    const rangeFor = createRangeResolver()
+    for (const thread of state.threads.value) {
       if (thread.anchor.kind !== "text" || !state.isShown(thread.id)) continue
-      const range = anchorRange(thread.anchor)
+      const range = rangeFor(thread.anchor)
       if (range) groups[active.has(thread.id) ? "active" : thread.status === "resolved" ? "resolved" : "open"].push(range)
     }
     const draft = state.draft.value?.anchor
     if (draft?.kind === "text") {
-      const range = anchorRange(toRaw(draft))
+      const range = rangeFor(toRaw(draft))
       if (range) groups.draft.push(range)
     }
     for (const [group, name] of Object.entries(highlightNames)) CSS.highlights.set(name, new Highlight(...groups[group as keyof typeof groups]))
@@ -855,21 +830,23 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       }, { immediate: true })
       watch(() => state.counts.value.open, () => tick.value++)
       if (context?.actions) watch(computed(collectActions), actions => context.actions(actions), { immediate: true })
-      let cursorList: { element: HTMLElement; motion: MotionList } | undefined
-      const moveCursors = () => {
-        const element = cursorLayer.value
-        if (cursorList && cursorList.element !== element) {
-          cursorList.motion.destroy()
-          cursorList = undefined
+      if (appTools && roomsAvailable) {
+        let cursorList: { element: HTMLElement; motion: MotionList } | undefined
+        const moveCursors = () => {
+          const element = cursorLayer.value
+          if (cursorList && cursorList.element !== element) {
+            cursorList.motion.destroy()
+            cursorList = undefined
+          }
+          if (!element) return
+          if (cursorList) cursorList.motion.play()
+          else cursorList = { element, motion: createMotionList(element) }
+          cursorList.motion.measure()
         }
-        if (!element) return
-        if (cursorList) cursorList.motion.play()
-        else cursorList = { element, motion: createMotionList(element) }
-        cursorList.motion.measure()
+        onMounted(moveCursors)
+        onUpdated(moveCursors)
+        onBeforeUnmount(() => cursorList?.motion.destroy())
       }
-      onMounted(moveCursors)
-      onUpdated(moveCursors)
-      onBeforeUnmount(() => cursorList?.motion.destroy())
       watch(panelStatus, (status) => {
         state.filters.resolved = status === "resolved"
       })
@@ -895,7 +872,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         const nodes: Array<VNode | null> = []
         if (pageCan.value?.read && !resolving.value) {
           nodes.push(h(CommentLayer, { comments: state, readOnly: !me.value, canComment: canComment.value, queueFiles: canAttach.value, attachmentUrl: transport.attachmentUrl, style: clearance.value }, { default: () => [], status: delivery, actions: threadActions("layer") }))
-          nodes.push(h("div", { class: "cursors", ref: cursorLayer }, cursors()))
+          if (appTools && roomsAvailable) nodes.push(h("div", { class: "cursors", ref: cursorLayer }, cursors()))
           nodes.push(h("div", { class: "outlines" }, outlines()))
           nodes.push(options.areas ? h(Teleport, { to: options.areas }, areas()) : h("div", { class: "areas" }, areas()))
           const bar = selected.value
@@ -1005,23 +982,31 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
 
   function commentTrigger() {
     const active = commentOn.value
-    return h(CommentTrigger, {
-      active,
-      count: state.counts.value.open,
-      "aria-keyshortcuts": canComment.value ? "C" : undefined,
-      "aria-expanded": canComment.value ? undefined : panelOpen.value,
-      "aria-description": active ? "Click anywhere on the page" : undefined,
-      "data-action": context?.actions ? `${context.tool.id}.comments` : undefined,
-      "data-motion-press": "",
-      title: commentTitle(),
-      onClick: toggleComments,
-    }, { count: ({ count }: { count: number }) => h(OpenCount, { value: count }) })
+    const hidden = visibility.value === "hidden"
+    const label = hidden ? "Show comments" : "Hide comments"
+    return [
+      active ? h("button", {
+        "aria-keyshortcuts": "Shift+C", "aria-label": label, class: "eye", "aria-pressed": hidden, onClick: toggleVisibility,
+        title: `${label} (Shift+C)`, type: "button",
+      }, hidden ? eyeOffIcon() : eyeIcon()) : null,
+      h(CommentTrigger, {
+        active,
+        count: state.counts.value.open,
+        "aria-keyshortcuts": canComment.value ? "C" : undefined,
+        "aria-expanded": canComment.value ? undefined : panelOpen.value,
+        "aria-description": active ? "Click anywhere on the page" : undefined,
+        "data-action": context?.actions ? `${context.tool.id}.comments` : undefined,
+        "data-motion-press": "",
+        title: commentTitle(),
+        onClick: toggleComments,
+      }, { count: () => h("span", { hidden: true }), ...(active ? { icon: () => h("span", { hidden: true }) } : {}) }),
+    ]
   }
 
   function toolbar(): VNode {
     void tick.value
-    if (marking.value) return markerToolbar()
-    const people = showPresence ? others(room?.people() ?? [], me.value?.id) : []
+    if (appTools && markerAvailable && marking.value) return markerToolbar()
+    const people = roomsAvailable && showPresence ? others(room?.people() ?? [], me.value?.id) : []
     const avatars = people.slice(0, 5).map(({ person, tabs }) =>
       h("span", { class: "avatar", key: person.id, title: tabs > 1 ? `${person.name} · ${tabs} tabs` : person.name, style: { background: person.color } }, person.image ? h("img", { src: person.image, alt: "" }) : initials(person.name)))
     const peopleLabel = `${people.length} other ${people.length === 1 ? "person" : "people"} on this page`
@@ -1031,11 +1016,8 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     ])
     return h("div", { class: "toolbar", role: "group", "aria-label": "Comments" }, [
       commentTrigger(),
-      mode.value === "edit"
+      appTools && mode.value === "edit"
         ? h("button", { "aria-keyshortcuts": "E", "aria-pressed": "true", "data-action": "stop-editing", onClick: () => setMode("view"), title: "Stop editing text (E)", type: "button" }, [editIcon(), "Editing text"])
-        : null,
-      canComment.value && visibility.value === "hidden"
-        ? h("button", { "aria-keyshortcuts": "Shift+C", "aria-label": "Show comments", class: "eye", onClick: toggleVisibility, title: "Comments are hidden. Show comments (Shift+C)", type: "button" }, eyeOffIcon())
         : null,
       canCopyPagePrompt.value
         ? h("button", {
@@ -1054,7 +1036,6 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
 
   function collectActions(): ViteHubPageAction[] {
     if (!pageCan.value?.read || marking.value) return []
-    const open = state.counts.value.open
     const commenting = commentOn.value
     const hidden = visibility.value === "hidden"
     const editingText = mode.value === "edit"
@@ -1064,15 +1045,15 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     const comments: ViteHubPageAction = {
       id: "comments", label: "Comments", group: "Comments", bar: true, named: true,
       icon: { fill: commentIconPath(commenting) }, keys: canComment.value ? "C" : undefined,
-      pressed: canComment.value ? commenting : panelOpen.value, count: open,
+      pressed: canComment.value ? commenting : panelOpen.value,
       slot: commentSlot, title: commentTitle(), press: toggleComments,
     }
     return [
       comments,
       canCopyPagePrompt.value ? { id: "prompt", label: pageCopied.value ? "Copied" : "Copy prompt", icon: pageCopied.value ? checkPath : copyPath, group: "Comments", named: true, title: copyPromptTitle, press: () => void copyPagePrompt() } : undefined,
-      canAttach.value ? { id: "highlight", label: "Highlight", icon: highlightPath, keys: "B", press: () => setMode("mark") } : undefined,
-      session?.content && canComment.value ? { id: "edit", label: "Edit text", icon: editPath, keys: "E", named: true, pressed: editingText, title: editingText ? "Stop editing text (E)" : "Edit text (E)", press: () => setMode(editingText ? "view" : "edit") } : undefined,
-      canComment.value && (hasComments || hidden) ? { id: "visibility", label: "Hide comments", icon: eyeOffPath, keys: "⇧C", pressed: hidden, title: hidden ? "Comments are hidden. Show comments (Shift+C)" : "Hide comments (Shift+C)", press: toggleVisibility } : undefined,
+      appTools && markerAvailable && canAttach.value ? { id: "highlight", label: "Highlight", icon: highlightPath, keys: "B", press: () => setMode("mark") } : undefined,
+      appTools && session?.content && canComment.value ? { id: "edit", label: "Edit text", icon: editPath, keys: "E", named: true, pressed: editingText, title: editingText ? "Stop editing text (E)" : "Edit text (E)", press: () => setMode(editingText ? "view" : "edit") } : undefined,
+      canComment.value && (hasComments || hidden) ? { id: "visibility", label: hidden ? "Show comments" : "Hide comments", icon: eyeOffPath, keys: "Shift+C", title: hidden ? "Comments are hidden. Show comments (Shift+C)" : "Hide comments (Shift+C)", press: toggleVisibility } : undefined,
       canComment.value && hasComments ? { id: "all-comments", label: "All comments", icon: listPath, press: showPanel } : undefined,
       signOutUrl && github ? { id: "sign-out", label: `Sign out @${github.login}`, icon: signOutPath, press: () => void signOut(signOutUrl) } : undefined,
     ].filter(action => action !== undefined)
@@ -1169,7 +1150,6 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       }
       clearRetry()
       pageCan.value = answer.can
-      pageAgent.value = answer.agent
       revision = answer.revision
       const mapped = answer.subject ?? { kind: "page", id: next }
       if (mapped.kind !== subject.value.kind || mapped.id !== subject.value.id) subject.value = mapped
@@ -1262,7 +1242,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         const field = target ? fieldElementOf(target) : undefined
         if (field !== hover.value) hover.value = field
       }
-      if (!room || !target || !showPresence) return
+      if (!roomsAvailable || !room || !target || !showPresence) return
       const box = target.getBoundingClientRect()
       room.setLocal("cursor", {
         selector: selectorOf(target),
@@ -1297,7 +1277,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         return
       }
       if (pillFolded && !modified && /^[a-z]$/i.test(event.key)) return
-      if (marking.value && !(event.key === "b" && markTip.value === "marker")) {
+      if (appTools && markerAvailable && marking.value && !(event.key === "b" && markTip.value === "marker")) {
         const tip = tipOfKey(event)
         if (tip) pickTip(tip)
         else if (event.key === "Escape") setMode("view")
@@ -1312,11 +1292,11 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         keepFromPage(event)
         if (!commentOnSelection()) setMode(commentOn.value ? "view" : "comment")
       }
-      if (event.key === "b" && canAttach.value) {
+      if (appTools && markerAvailable && event.key === "b" && canAttach.value) {
         keepFromPage(event)
         setMode(mode.value === "mark" ? "view" : "mark")
       }
-      if (event.key === "e" && session?.content && canComment.value) {
+      if (appTools && event.key === "e" && session?.content && canComment.value) {
         keepFromPage(event)
         setMode(mode.value === "edit" ? "view" : "edit")
       }

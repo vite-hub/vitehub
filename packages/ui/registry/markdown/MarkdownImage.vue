@@ -2,6 +2,7 @@
 import { ExternalLink, X } from "@lucide/vue";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@ui-sdk/vue/dialog";
 import { computed, ref, watch } from "vue";
+import { isImageUrl } from "./content.ts";
 import type { MarkdownImageProps } from "./types.ts";
 
 defineOptions({ name: "MarkdownImage", inheritAttrs: false });
@@ -13,17 +14,6 @@ const shown = computed(() => isImageUrl(src));
 watch(() => src, () => {
   failed.value = false;
 });
-
-function isImageUrl(value: string): boolean {
-  if (!value) return false;
-  if (/^data:image\/[a-z0-9.+-]+(?:;[^,]*)?,/i.test(value) || value.startsWith("blob:")) return true;
-  try {
-    const url = new URL(value, "https://vitehub.invalid");
-    return url.protocol === "http:" || url.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
 </script>
 
 <template>

@@ -1,19 +1,15 @@
 import { spawnSync } from "node:child_process"
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { rm, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { createServer, type PluginOption } from "vite"
 import { callOperation } from "@vite-hub/internal/operations"
 import { vitehub } from "vite-hub"
+import { tempDir } from "./support/temp-dir.ts"
 
 const packageRoot = fileURLToPath(new URL("..", import.meta.url))
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
 
 function operationModule(name: string, options: { cli?: string, description: string }): string {
   return [
@@ -50,20 +46,12 @@ const pathOperationModule = [
   "",
 ].join("\n")
 
-async function app(name: string, files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(join(packageRoot, "test", `.app-operations-${name}-`))
-  roots.push(root)
-  await symlink(join(packageRoot, "../../node_modules"), join(root, "node_modules"), "dir")
-  const all = {
+function app(name: string, files: Record<string, string>): Promise<string> {
+  return tempDir(`.app-operations-${name}-`, {
     "package.json": JSON.stringify({ name: "reports-app", type: "module" }),
     "server/lib/reports.ts": "export const listReports = (team: string) => [{ team, title: 'Weekly sales' }]\n",
     ...files,
-  }
-  for (const [file, contents] of Object.entries(all)) {
-    await mkdir(dirname(join(root, file)), { recursive: true })
-    await writeFile(join(root, file), contents)
-  }
-  return root
+  }, { nodeModules: true, parent: join(packageRoot, "test") })
 }
 
 async function nitroPlugin(): Promise<PluginOption> {
@@ -106,26 +94,22 @@ describe("operations in server/operations/", () => {
       root,
       server: { hmr: false, host: "127.0.0.1", port: 0 },
     })
-    try {
-      await server.listen()
-      const target = { env: {}, roots: [root], url: server.resolvedUrls!.local[0]! }
-      await expect(callOperation(target, "reports.list", { team: "acme" })).resolves.toMatchObject({ ok: true, output: [{ team: "acme" }] })
-      await expect(callOperation(target, "archive.list", { team: "acme" })).resolves.toMatchObject({ ok: true, output: [{ team: "acme" }] })
+    onTestFinished(() => server.close())
+    await server.listen()
+    const target = { env: {}, roots: [root], url: server.resolvedUrls!.local[0]! }
+    await expect(callOperation(target, "reports.list", { team: "acme" })).resolves.toMatchObject({ ok: true, output: [{ team: "acme" }] })
+    await expect(callOperation(target, "archive.list", { team: "acme" })).resolves.toMatchObject({ ok: true, output: [{ team: "acme" }] })
 
-      await writeFile(join(root, "server/operations/digest.ts"), operationModule("digest.list", { description: "List the digests of a team." }))
-      await vi.waitFor(async () => {
-        await expect(callOperation(target, "digest.list", { team: "acme" })).resolves.toMatchObject({ ok: true, output: [{ team: "acme" }] })
-      }, { interval: 250, timeout: 20_000 })
+    await writeFile(join(root, "server/operations/digest.ts"), operationModule("digest.list", { description: "List the digests of a team." }))
+    await vi.waitFor(async () => {
+      await expect(callOperation(target, "digest.list", { team: "acme" })).resolves.toMatchObject({ ok: true, output: [{ team: "acme" }] })
+    }, { interval: 250, timeout: 20_000 })
 
-      await rm(join(root, "server/operations/reports.ts"))
-      await vi.waitFor(async () => {
-        await expect(callOperation(target, "reports.list", { team: "acme" })).resolves.toMatchObject({ failure: { code: "WHOCALLS_UNKNOWN_OPERATION" }, ok: false })
-      }, { interval: 250, timeout: 20_000 })
-      await expect(callOperation(target, "project.get", {})).resolves.toMatchObject({ ok: true, output: { name: "reports-app" } })
-      await expect(callOperation(target, "digest.list", { team: "acme" })).resolves.toMatchObject({ ok: true })
-    }
-    finally {
-      await server.close()
-    }
+    await rm(join(root, "server/operations/reports.ts"))
+    await vi.waitFor(async () => {
+      await expect(callOperation(target, "reports.list", { team: "acme" })).resolves.toMatchObject({ failure: { code: "WHOCALLS_UNKNOWN_OPERATION" }, ok: false })
+    }, { interval: 250, timeout: 20_000 })
+    await expect(callOperation(target, "project.get", {})).resolves.toMatchObject({ ok: true, output: { name: "reports-app" } })
+    await expect(callOperation(target, "digest.list", { team: "acme" })).resolves.toMatchObject({ ok: true })
   }, 90_000)
 })

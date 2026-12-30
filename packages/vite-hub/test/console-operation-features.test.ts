@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
 import { hubEmail } from "@vite-hub/email/vite"
@@ -13,6 +12,7 @@ import { consoleDocumentEditorSectionIds } from "../src/console/contributions.ts
 import { consoleOperationFeatures, transformConsoleOperationFeatures } from "../src/console/operation-features.ts"
 import { consoleOperationModules } from "../src/console/operation-modules.ts"
 import { consoleVitePlugin } from "../src/console/vite.ts"
+import { runConfigHook, tempDir } from "./support/temp-dir.ts"
 
 const primitiveOperations = /\/(?:agent|auth|blob|content|database|env|logs|workspace)\/console\/operations\.[jt]s$/
 
@@ -21,26 +21,20 @@ it.each([
   { email: true, realtime: false },
   { email: false, realtime: true },
 ])("uses standalone owner plugins in the Vite Console app (Email: $email, Realtime: $realtime)", async ({ email, realtime }) => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-console-capabilities-"))
-  try {
-    await writeFile(join(root, "package.json"), "{}\n")
-    const config = await resolveConfig({
-      root,
-      configFile: false,
-      plugins: [
-        vitehub({ agent: true, console: true, host: "node" }),
-        email && hubEmail({ driver: "log" }),
-        realtime && hubRealtime(),
-      ],
-    }, "build", "production")
-    expect(config.plugins.some(plugin => plugin.name === "@vite-hub/email/optional-peer-resolver")).toBe(true)
-    const app = await readFile(join(root, ".vitehub/nitro/console/app.mjs"), "utf8")
-    expect(app.includes('import("vite-hub/email")')).toBe(email)
-    expect(app.includes('installConsoleAgentRealtime(() => import("vite-hub/realtime/agent"))')).toBe(realtime)
-  }
-  finally {
-    await rm(root, { force: true, recursive: true })
-  }
+  const root = await tempDir("vitehub-console-capabilities-", { "package.json": "{}\n" })
+  const config = await resolveConfig({
+    root,
+    configFile: false,
+    plugins: [
+      vitehub({ agent: true, console: true, host: "node" }),
+      email && hubEmail({ driver: "log" }),
+      realtime && hubRealtime(),
+    ],
+  }, "build", "production")
+  expect(config.plugins.some(plugin => plugin.name === "@vite-hub/email/optional-peer-resolver")).toBe(true)
+  const app = await readFile(join(root, ".vitehub/nitro/console/app.mjs"), "utf8")
+  expect(app.includes('import("vite-hub/email")')).toBe(email)
+  expect(app.includes('installConsoleAgentRealtime(() => import("vite-hub/realtime/agent"))')).toBe(realtime)
 })
 
 it.each([
@@ -142,43 +136,28 @@ it("reads the document editors of the written app module on Nuxt", () => {
 })
 
 it("turns on the document editor code when discovery finds server/content.ts", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-console-documents-"))
-  try {
-    await writeFile(join(root, "package.json"), "{}\n")
-    await mkdir(join(root, "server"), { recursive: true })
-    await writeFile(join(root, "server/content.ts"), `import { defineContent } from "vite-hub/content"\nimport { documents } from "vite-hub/content/collections"\nexport default defineContent({ workspace: "site", collections: { posts: documents({ path: "posts/*.md", fields: {} }) } })\n`)
-    const plugin = consoleVitePlugin({ console: {}, sections: [] })
-    const configHook = plugin.config
-    const configHandler = typeof configHook === "function" ? configHook : configHook?.handler
-    const transformHook = plugin.transform
-    const transform = typeof transformHook === "function" ? transformHook : transformHook?.handler
-    if (!configHandler || !transform) throw new Error("Expected the Console config and transform hooks.")
-    await Reflect.apply(configHandler, {}, [{ root }, { command: "build", mode: "production" }])
-    const app = await readFile(join(root, ".vitehub/nitro/console/app.mjs"), "utf8")
-    expect(app).toContain("documentConsoleOperations")
-    expect(await transform.call({} as never, "import.meta.viteHubConsoleDocuments", "operations.ts", { attributes: {}, moduleType: "ts", rawId: "operations.ts" })).toMatchObject({ code: "true" })
-  }
-  finally {
-    await rm(root, { force: true, recursive: true })
-  }
+  const root = await tempDir("vitehub-console-documents-", {
+    "package.json": "{}\n",
+    "server/content.ts": `import { defineContent } from "vite-hub/content"\nimport { documents } from "vite-hub/content/collections"\nexport default defineContent({ workspace: "site", collections: { posts: documents({ path: "posts/*.md", fields: {} }) } })\n`,
+  })
+  const plugin = consoleVitePlugin({ console: {}, sections: [] })
+  const transformHook = plugin.transform
+  const transform = typeof transformHook === "function" ? transformHook : transformHook?.handler
+  if (!transform) throw new Error("Expected the Console transform hook.")
+  await runConfigHook(plugin, { root })
+  const app = await readFile(join(root, ".vitehub/nitro/console/app.mjs"), "utf8")
+  expect(app).toContain("documentConsoleOperations")
+  expect(await transform.call({} as never, "import.meta.viteHubConsoleDocuments", "operations.ts", { attributes: {}, moduleType: "ts", rawId: "operations.ts" })).toMatchObject({ code: "true" })
 })
 
 it("keeps the document editor code in development, where server/content.ts can appear after the first transform", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-console-documents-dev-"))
-  try {
-    await writeFile(join(root, "package.json"), "{}\n")
-    const plugin = consoleVitePlugin({ console: {}, sections: [] })
-    const configHook = plugin.config
-    const configHandler = typeof configHook === "function" ? configHook : configHook?.handler
-    const transformHook = plugin.transform
-    const transform = typeof transformHook === "function" ? transformHook : transformHook?.handler
-    if (!configHandler || !transform) throw new Error("Expected the Console config and transform hooks.")
-    await Reflect.apply(configHandler, {}, [{ root }, { command: "serve", mode: "development" }])
-    expect(await transform.call({} as never, "import.meta.viteHubConsoleDocuments", "operations.ts", { attributes: {}, moduleType: "ts", rawId: "operations.ts" })).toMatchObject({ code: "true" })
-  }
-  finally {
-    await rm(root, { force: true, recursive: true })
-  }
+  const root = await tempDir("vitehub-console-documents-dev-", { "package.json": "{}\n" })
+  const plugin = consoleVitePlugin({ console: {}, sections: [] })
+  const transformHook = plugin.transform
+  const transform = typeof transformHook === "function" ? transformHook : transformHook?.handler
+  if (!transform) throw new Error("Expected the Console transform hook.")
+  await runConfigHook(plugin, { root }, { command: "serve", mode: "development" })
+  expect(await transform.call({} as never, "import.meta.viteHubConsoleDocuments", "operations.ts", { attributes: {}, moduleType: "ts", rawId: "operations.ts" })).toMatchObject({ code: "true" })
 })
 
 it("registers the media library only with a document editor and Blob", () => {

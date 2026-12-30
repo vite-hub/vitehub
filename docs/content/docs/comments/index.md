@@ -12,6 +12,58 @@ icon: i-lucide-message-square-text
   :landing-demo{name="comments"}
 ::
 
+## How it works
+
+::how-it-works
+### [Decide who can comment](/docs/comments/configure#decide-who-can-comment)
+
+ViteHub asks this function before each read and write that comes from a page.
+
+```ts [server/comments.ts] {2} fragment
+export const comments = defineComments({
+  authorize: ({ user, action }) => action === 'read' || user?.github?.write === true,
+})
+```
+
+| Person on `/pricing` | Read | Comment |
+| --- | --- | --- |
+| Ben, can push to the repository | Yes | Thread #1, "Shorter heading?" |
+| Guest | Yes | `403` `COMMENTS_FORBIDDEN` |
+
+### [Post to the pull request](/docs/comments/configure#post-comments-to-the-pull-request)
+
+Reviewers see each preview thread on GitHub. It needs a GitHub App or a token.
+
+```ts [server/comments.ts] {3} fragment
+export const comments = defineComments({
+  authorize: ({ user, action }) => action === 'read' || user?.github?.write === true,
+  forge: { provider: 'github' },
+})
+```
+
+| On the page | On the pull request |
+| --- | --- |
+| First thread | A summary, and a comment with the text |
+| Reply | A comment of its own |
+| Resolve | The thread's comment is hidden as resolved |
+
+### [Read threads from code](/docs/comments/server-api#runtime-methods)
+
+Server code skips `authorize`, so protect this route yourself.
+
+```ts [server/api/open-threads.get.ts] {1} fragment
+const [error, threads] = await comments.list({ subjectKind: 'page', status: 'open' })
+if (error) throw error
+// A page thread's subject id is the app path
+return threads.map(thread => ({ n: thread.n, page: thread.subject.id }))
+```
+
+| Thread #1 | Answer |
+| --- | --- |
+| Open | `[{ "n": 1, "page": "/pricing" }]` |
+| Resolved | `[]` |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -26,14 +78,6 @@ icon: i-lucide-message-square-text
 ::
 
 [Compare Comments hosts](/docs/comments/hosts).
-
-## What you get
-
-- [Plain Vite](/docs/comments/get-started#turn-on-comments): `comments()` with SQLite, Turso, or D1. [ViteHub](/docs/comments/with-vite-hub#turn-on-comments): `server/comments.ts`.
-- [Access and GitHub sign-in](/docs/comments/configure#decide-who-can-comment): sign in with GitHub, connect ViteHub Auth, or check access in `authorize`.
-- [Pull request sync](/docs/comments/configure#post-comments-to-the-pull-request): post preview threads to GitHub pull requests and sync resolve status.
-- [In-place Content edits](/docs/comments/with-vite-hub#edit-content-text-in-place): mark fields with `contentField()` to edit Content drafts on the page.
-- [Comment operations](/docs/comments/operations/get-started): manage numbered threads on custom subjects from the Console, CLI, and MCP.
 
 ## Limits
 

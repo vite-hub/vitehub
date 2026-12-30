@@ -3,6 +3,15 @@ import { authClientErrorDiagnostics } from "./client-error-diagnostics.ts"
 import type { BetterAuthClientOptions } from "better-auth"
 import type { OnlyKeys } from "./extension.ts"
 
+/**
+ * The options of the app's Auth client, such as Better Auth's client plugins. Export them from `app/auth.client.ts` in
+ * a Nuxt app, or from `auth.client.ts` in the Vite root, and the default client, `useUserSession()`, and the Nuxt page
+ * guard use them.
+ */
+export function defineAuthClient<Option extends BetterAuthClientOptions>(options: Option): Option {
+  return options
+}
+
 /** One file of the resolved source list, with the plugin ids it adds. */
 export interface AuthPluginSource {
   file: string

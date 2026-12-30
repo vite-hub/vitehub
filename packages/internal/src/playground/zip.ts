@@ -1,8 +1,11 @@
 /* Reads ZIP entries as bytes after checking their paths, sizes, and checksums. */
+import { mapWithLimit } from "../concurrency.ts"
 import { internalErrorDiagnostics } from "../error-diagnostics.ts"
 import { isProjectPath } from "./paths.ts"
 
 const invalidZip = (reason: string) => internalErrorDiagnostics.INTERNAL_ZIP_INVALID({ reason })
+const zipUtf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+const zipInflateConcurrency = 16
 
 /** The caps of `readZipFiles`. A zip over a cap is refused. */
 export interface ZipReadLimits {
@@ -26,18 +29,50 @@ function crc32(data: Uint8Array): number {
   return (crc ^ 0xFFFFFFFF) >>> 0
 }
 
-async function inflateRaw(data: Uint8Array<ArrayBuffer>, limit: number): Promise<Uint8Array> {
+function readNodeZlib() {
+  return globalThis.process?.getBuiltinModule?.("node:zlib")
+}
+
+type NodeInflateRaw = NonNullable<NonNullable<ReturnType<typeof readNodeZlib>>["inflateRaw"]>
+
+function inflateRawNode(inflate: NodeInflateRaw, data: Uint8Array, limit: number): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    inflate(data, { maxOutputLength: Math.max(1, limit) }, (error, result) => {
+      if (error) {
+        const code = "code" in error ? error.code : undefined
+        reject(invalidZip(code === "ERR_BUFFER_TOO_LARGE" ? "A file in the zip is too big." : "The zip data is damaged."))
+        return
+      }
+      if (result.byteLength > limit) {
+        reject(invalidZip("A file in the zip is too big."))
+        return
+      }
+      resolve(new Uint8Array(result.buffer, result.byteOffset, result.byteLength))
+    })
+  })
+}
+
+async function inflateRawWeb(data: Uint8Array<ArrayBuffer>, limit: number): Promise<Uint8Array> {
   const reader = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader()
   const chunks: Uint8Array[] = []
   let size = 0
-  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-    size += chunk.value.byteLength
-    if (size > limit) {
-      await reader.cancel()
-      throw invalidZip("A file in the zip is too big.")
+  let tooBig = false
+  try {
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      size += chunk.value.byteLength
+      if (size > limit) {
+        tooBig = true
+        await reader.cancel()
+        throw invalidZip("A file in the zip is too big.")
+      }
+      chunks.push(chunk.value)
     }
-    chunks.push(chunk.value)
   }
+  catch (error) {
+    if (tooBig) throw error
+    throw invalidZip("The zip data is damaged.")
+  }
+  if (chunks.length === 1) return chunks[0]!
   const out = new Uint8Array(size)
   let position = 0
   for (const chunk of chunks) {
@@ -45,6 +80,15 @@ async function inflateRaw(data: Uint8Array<ArrayBuffer>, limit: number): Promise
     position += chunk.length
   }
   return out
+}
+
+interface ParsedZipEntry {
+  checksum: number
+  method: 0 | 8
+  name: string
+  packed: number
+  size: number
+  start: number
 }
 
 /**
@@ -63,8 +107,8 @@ export async function readZipFiles(bytes: Uint8Array, limits: ZipReadLimits = {}
   const count = view.getUint16(end + 10, true)
   if (count > maxFiles) throw invalidZip("The zip has too many files.")
   let position = view.getUint32(end + 16, true)
-  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
-  const result = new Map<string, Uint8Array>()
+  const seen = new Set<string>()
+  const entries: ParsedZipEntry[] = []
   let total = 0
   for (let entry = 0; entry < count; entry++) {
     if (position + 46 > bytes.length || view.getUint32(position, true) !== 0x02014B50) throw invalidZip("The zip directory is damaged.")
@@ -78,23 +122,49 @@ export async function readZipFiles(bytes: Uint8Array, limits: ZipReadLimits = {}
     const commentLength = view.getUint16(position + 32, true)
     const attributes = view.getUint32(position + 38, true)
     const offset = view.getUint32(position + 42, true)
-    const name = decoder.decode(bytes.subarray(position + 46, position + 46 + nameLength))
+    if (position + 46 + nameLength + extraLength + commentLength > bytes.length) throw invalidZip("The zip directory is damaged.")
+    const name = zipUtf8Decoder.decode(bytes.subarray(position + 46, position + 46 + nameLength))
     position += 46 + nameLength + extraLength + commentLength
     const mode = attributes >>> 16
     if ((mode & 0o170000) === 0o120000) throw invalidZip(`The zip has a symlink: ${name}`)
     if (name.endsWith("/")) continue
     if (flags & 1) throw invalidZip(`The zip has an encrypted file: ${name}`)
     if (!isProjectPath(name)) throw invalidZip(`The zip has an unsafe path: ${name}`)
-    if (result.has(name)) throw invalidZip(`The zip has the path twice: ${name}`)
+    if (seen.has(name)) throw invalidZip(`The zip has the path twice: ${name}`)
+    seen.add(name)
     if (method !== 0 && method !== 8) throw invalidZip(`The zip uses an unsupported method for ${name}.`)
     if (size > fileBytes || (total += size) > totalBytes) throw invalidZip("The zip is too big.")
     if (offset + 30 > bytes.length || view.getUint32(offset, true) !== 0x04034B50) throw invalidZip("The zip directory is damaged.")
     const start = offset + 30 + view.getUint16(offset + 26, true) + view.getUint16(offset + 28, true)
     if (start + packed > bytes.length) throw invalidZip("The zip is cut short.")
-    const raw = bytes.slice(start, start + packed)
-    const data = method === 0 ? raw : await inflateRaw(raw, size)
-    if (data.length !== size || crc32(data) !== checksum) throw invalidZip(`The checksum of ${name} is wrong.`)
-    result.set(name, data)
+    entries.push({ checksum, method, name, packed, size, start })
   }
+  const nodeZlib = readNodeZlib()
+  const computeCrc32 = nodeZlib?.crc32 ?? crc32
+  const output: (Uint8Array | undefined)[] = Array.from({ length: entries.length })
+  const deflatedIndices: number[] = []
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index]!
+    if (entry.method === 8) {
+      deflatedIndices.push(index)
+      continue
+    }
+    const data = bytes.slice(entry.start, entry.start + entry.packed)
+    if (data.length !== entry.size || computeCrc32(data) !== entry.checksum) throw invalidZip(`The checksum of ${entry.name} is wrong.`)
+    output[index] = data
+  }
+  if (deflatedIndices.length > 0) {
+    const nodeInflate = nodeZlib?.inflateRaw
+    await mapWithLimit(deflatedIndices, zipInflateConcurrency, async (index) => {
+      const entry = entries[index]!
+      const data = nodeInflate
+        ? await inflateRawNode(nodeInflate, bytes.subarray(entry.start, entry.start + entry.packed), entry.size)
+        : await inflateRawWeb(bytes.slice(entry.start, entry.start + entry.packed), entry.size)
+      if (data.length !== entry.size || computeCrc32(data) !== entry.checksum) throw invalidZip(`The checksum of ${entry.name} is wrong.`)
+      output[index] = data
+    })
+  }
+  const result = new Map<string, Uint8Array>()
+  for (let index = 0; index < entries.length; index++) result.set(entries[index]!.name, output[index]!)
   return Object.fromEntries(result)
 }

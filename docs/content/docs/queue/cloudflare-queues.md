@@ -13,8 +13,6 @@ Set `host: 'cloudflare'` in `vitehub()`, and add one file per queue in `server/q
 
 [Cloudflare Queues](https://developers.cloudflare.com/queues/) is the message queue of Cloudflare Workers, on the Free and Paid plans. A Worker sends messages through a producer binding. A consumer Worker gets them in batches, and Cloudflare retries failed messages.
 
-You write the handler and the send call. ViteHub makes the bindings, queue names, and consumer entry, and the same files run on [Vercel Queues](/docs/queue/vercel-queues) with another host.
-
 ## Set up Cloudflare Queues
 
 ### Enable Queue with the Cloudflare host
@@ -26,68 +24,13 @@ pnpm add vite-hub @vite-hub/queue
 pnpm add -D wrangler
 ```
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { host: 'cloudflare' },
-})
-```
-:::
+Set `host: 'cloudflare'` in your Nuxt or Vite config, as in [Deploy to Cloudflare](/docs/queue/get-started#deploy-to-cloudflare). The `cloudflare` host picks the Cloudflare Queue Provider and Worker output, and `vitehub()` includes the Nitro Vite plugin. Wrangler runs the built Worker locally and reads its logs. See [Queue configuration](/docs/queue/configure).
 
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
+### Define and send a job
 
-export default defineConfig({
-  plugins: [vitehub({ host: 'cloudflare' })],
-})
-```
-:::
-::
+Create `server/queues/welcome-email.ts` and a route that calls `useQueue('welcome-email').send()`, as in [Get started](/docs/queue/get-started#define-the-job). Cloudflare can deliver the same message twice, so make side effects safe to repeat.
 
-The `cloudflare` host picks the Cloudflare Queue Provider and Worker output. `vitehub()` includes the Nitro Vite plugin. Wrangler runs the built Worker locally and reads its logs. See [Queue configuration](/docs/queue/configure).
-
-### Define a queue
-
-```ts [server/queues/welcome-email.ts]
-import { defineQueue } from 'vite-hub/queue'
-
-// The file name is the queue name: welcome-email
-export default defineQueue<{ email: string }>({
-  run: async ({ payload, id, attempts }) => {
-    console.log(`Welcome job ${id} for ${payload.email}, attempt ${attempts}`)
-  },
-})
-```
-
-::warning
-Cloudflare can deliver the same message twice. A handler that sends mail or charges a card must first check that the work is not done yet.
-::
-
-### Send a job from a route
-
-```ts [server/api/signup.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
-import { useQueue } from 'vite-hub/queue'
-
-export default defineEventHandler(async (event) => {
-  const body = await readBody<{ email?: unknown }>(event)
-  if (typeof body?.email !== 'string' || !body.email.trim()) {
-    throw new HTTPError({ status: 400, message: 'Send a non-empty email.' })
-  }
-
-  const [error, result] = await useQueue('welcome-email').send({ email: body.email.trim() }, {
-    delay: '1m',
-  })
-  if (error) throw error
-  return result
-})
-```
-
-`useQueue(name).send()` returns `[error, result]`. When Cloudflare accepts the job, `result` is `{ status: 'queued', messageId }`, not the handler's result. `messageId` is ViteHub's id; Cloudflare never sees it and gives the handler its own id.
+When Cloudflare accepts a job, `useQueue(name).send()` returns `[undefined, { status: 'queued', messageId }]`, not the handler's result. `messageId` is ViteHub's id; Cloudflare never sees it and gives the handler its own id.
 
 Cloudflare accepts `delay`, such as `'1m'`, and `contentType` (`'bytes'`, `'json'`, `'text'`, or `'v8'`). To send many jobs at once, call `sendBatch()` on `useQueue('welcome-email')`. See [Queue server API](/docs/queue/server-api#queue-enqueue-options).
 
@@ -138,17 +81,7 @@ Wrangler does not inherit the top-level `queues` config in named environments. I
 
 ## How to use Cloudflare Queues locally
 
-`pnpm dev` runs jobs in the dev server, with no binding or account. It uses Cloudflare's defaults: 4 attempts, an instant retry, a `delay` of up to 24 hours, and payloads up to 128 KB. It does not run batches or call `onError`. See [Dev delivery](/docs/queue/limits-and-errors#dev-delivery).
-
-```bash [Terminal]
-pnpm dev
-curl -X POST http://localhost:3000/api/signup \
-  -H 'content-type: application/json' \
-  -d '{"email":"dev@example.com"}'
-pnpm vitehub queue jobs list
-```
-
-The handler logs to the dev server output. `vitehub queue jobs list` shows pending, running, and dead jobs. After a fix, `vitehub queue jobs retry <message-id>` reruns a dead job.
+`pnpm dev` runs jobs in the dev server, with no binding or account. It uses Cloudflare's defaults: 4 attempts, an instant retry, a `delay` of up to 24 hours, and payloads up to 128 KB. It does not run batches or call `onError`. See [Run the job in the dev server](/docs/queue/get-started#run-the-job-in-the-dev-server) and [Dev delivery](/docs/queue/limits-and-errors#dev-delivery).
 
 To check the Cloudflare output, build and inspect the found queues and the config:
 
@@ -168,33 +101,7 @@ Wrangler runs them through Miniflare. See Cloudflare's [Queues local development
 
 ## Deploy to Cloudflare
 
-Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. The token must be allowed to create Queues and deploy Workers. Preview, then create the queues:
-
-```bash [Terminal]
-pnpm vitehub provision run --host cloudflare --dry-run
-pnpm vitehub provision run --host cloudflare
-```
-
-Build again and deploy with Nitro:
-
-```bash [Terminal]
-pnpm build
-pnpm exec nitro deploy --prebuilt
-```
-
-Stream the Worker logs in one terminal and send a job from another:
-
-```bash [Terminal]
-pnpm exec wrangler tail --config .output/server/wrangler.json
-```
-
-```bash [Terminal]
-curl -X POST https://your-worker.workers.dev/api/signup \
-  -H 'content-type: application/json' \
-  -d '{"email":"dev@example.com"}'
-```
-
-The response is `{ "status": "queued", "messageId": "..." }`. The handler log shows in the tail when Cloudflare delivers the batch. [Process a welcome job with Queue](/docs/queue/get-started) covers these steps with checks. See [Provisioning](/docs/development/provisioning) and [Cloudflare](/docs/hosts/cloudflare) for host setup.
+Follow [Deploy to Cloudflare](/docs/queue/get-started#deploy-to-cloudflare) to provision queues with `vitehub provision run --host cloudflare`, build, deploy, and tail Worker logs with Wrangler. See [Provisioning](/docs/development/provisioning) and [Cloudflare](/docs/hosts/cloudflare) for host setup.
 
 ## Cloudflare Queues limits
 

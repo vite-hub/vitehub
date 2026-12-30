@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { handleAuthRequest, resetAuth } from "../src/internal/server.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { authRequest, cookieHeader, memoryTables, signUpRequest } from "./support/http.ts"
 
 const origin = "https://app.example.com"
 const secret = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -17,16 +18,11 @@ afterEach(() => {
 })
 
 function definition(options: { advanced?: { disableOriginCheck: boolean } } = {}) {
-  const db: Record<string, unknown[]> = { account: [], session: [], user: [], verification: [] }
-  return defineFixedAuth({ appName: "ViteHub", emailAndPassword: { enabled: true }, database: memoryAdapter(db), secret, ...options })
+  return defineFixedAuth({ appName: "ViteHub", emailAndPassword: { enabled: true }, database: memoryAdapter(memoryTables()), secret, ...options })
 }
 
 function signUp(auth: ReturnType<typeof definition>, from: string, email = "owner@example.com") {
-  return handleAuthRequest(auth, new Request(`${origin}/api/auth/sign-up/email`, {
-    body: JSON.stringify({ email, name: "Owner", password: "passwordpassword" }),
-    headers: { "content-type": "application/json", "origin": from },
-    method: "POST",
-  }))
+  return handleAuthRequest(auth, signUpRequest(origin, { email, name: "Owner" }, { origin: from }))
 }
 
 it("refuses a sign-up from a foreign Origin while TEST is set", async () => {
@@ -42,13 +38,9 @@ it("refuses a sign-up from a foreign Origin while TEST is set", async () => {
 it("refuses a request with the session cookie from a foreign Origin while TEST is set", async () => {
   const auth = definition()
   const created = await signUp(auth, origin)
-  const cookie = created.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+  const cookie = cookieHeader(created)
 
-  const foreign = await handleAuthRequest(auth, new Request(`${origin}/api/auth/update-user`, {
-    body: JSON.stringify({ name: "Evil" }),
-    headers: { "content-type": "application/json", cookie, "origin": "https://evil.example" },
-    method: "POST",
-  }))
+  const foreign = await handleAuthRequest(auth, authRequest(origin, "update-user", { name: "Evil" }, { cookie, origin: "https://evil.example" }))
 
   expect(foreign.status).toBe(403)
 })

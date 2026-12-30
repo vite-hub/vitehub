@@ -1,25 +1,16 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterEach, expect, it, vi } from "vitest"
 
 import { rateLimitErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { hubRateLimit } from "../src/vite.ts"
+import { tempRoot } from "./support/temp.ts"
 
 const fixedCodes = ["RATE_LIMIT_B0001", "RATE_LIMIT_B0002", "RATE_LIMIT_B0003", "RATE_LIMIT_B0004"] as const
-const roots: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
-
-async function createRoot(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-error-fixes-"))
-  roots.push(root)
-  return root
-}
 
 it("gives each Rate Limit build code a fix and its own docs page", () => {
   for (const code of fixedCodes) {
@@ -30,7 +21,7 @@ it("gives each Rate Limit build code a fix and its own docs page", () => {
 })
 
 it("names the namespace option when a Cloudflare build has no Rate Limit namespace", async () => {
-  const root = await createRoot()
+  const root = await tempRoot("vitehub-rate-limit-error-fixes-")
   await writeFile(join(root, "upload.ts"), [
     "import { requireRateLimit } from \"@vite-hub/rate-limit\"",
     "export async function upload(event) {",
@@ -48,7 +39,7 @@ it("names the namespace option when a Cloudflare build has no Rate Limit namespa
 })
 
 it("names the provider option when the production host has no Rate Limit driver", async () => {
-  const root = await createRoot()
+  const root = await tempRoot("vitehub-rate-limit-error-fixes-")
   vi.stubEnv("VITEHUB_HOST", "netlify")
   const plugin = hubRateLimit()
   const configResolved = plugin.configResolved as (config: unknown) => Promise<void>

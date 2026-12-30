@@ -1,6 +1,6 @@
 import type { ChatStatus, UIMessage } from "ai";
 import type { ChatMessageSlots } from "../chat-message/types.ts";
-import type { MessageScrollBehavior, MessageScrollPosition } from "../../src/headless/message-scroller.ts";
+import type { MessageScrollBehavior, MessageScrollPosition } from "../../src/internal/message-scroller-core.ts";
 
 export type { MessageScrollBehavior, MessageScrollPosition };
 

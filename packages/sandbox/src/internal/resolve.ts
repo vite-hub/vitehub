@@ -384,16 +384,27 @@ function isUint8ArrayValue(value: unknown): value is Uint8Array {
 }
 
 function validateFileTargets(files: readonly string[], label: string) {
-  for (let index = 0; index < files.length; index++) {
-    for (let other = index + 1; other < files.length; other++) {
-      if (
-        files[index] === files[other] ||
-        isDescendant(files[index], files[other]) ||
-        isDescendant(files[other], files[index])
-      ) {
-        throw sandboxErrorDiagnostics.SANDBOX_R0050({ message: `[vitehub] Sandbox ${label} targets conflict: ${files[index]} and ${files[other]}` });
+  if (files.length < 2) return;
+  const positions = new Map<string, number>();
+  for (const [index, file] of files.entries()) {
+    if (!positions.has(file)) positions.set(file, index);
+  }
+  let first = files.length;
+  let second = files.length;
+  for (const [index, file] of files.entries()) {
+    for (let end = file.length; end > 0; end = file.lastIndexOf("/", end - 1)) {
+      const target = positions.get(file.slice(0, end));
+      if (target === undefined || target === index) continue;
+      const left = Math.min(index, target);
+      const right = Math.max(index, target);
+      if (left < first || (left === first && right < second)) {
+        first = left;
+        second = right;
       }
     }
+  }
+  if (first < files.length) {
+    throw sandboxErrorDiagnostics.SANDBOX_R0050({ message: `[vitehub] Sandbox ${label} targets conflict: ${files[first]} and ${files[second]}` });
   }
 }
 

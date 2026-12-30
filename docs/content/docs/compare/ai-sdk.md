@@ -21,8 +21,6 @@ You can use both. ViteHub's model Driver takes a compatible AI SDK model. AI SDK
 | Stream a chat interface. | Streaming and UI APIs for several frameworks. | Agent chat contracts and Vue UI components. |
 | Configure server storage and background jobs. | Combine the SDK with your server stack. | KV, Blob, Database, Queue, Workflow, and more. |
 
-AI SDK includes Agent APIs. It is more than a set of model request helpers.
-
 ## Keep an existing AI SDK app when it fits
 
 A chat app that already has routes, auth, storage, and deploys may need only

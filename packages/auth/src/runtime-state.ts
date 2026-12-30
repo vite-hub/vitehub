@@ -1,5 +1,5 @@
 import type { AccessAuthorizationContext, ViteHubContext } from "@vite-hub/runtime"
-import type { AuthDefinition, AuthRequestInput, ViteHubAuth } from "./types.ts"
+import type { AuthDefinition, AuthRequestInput, AuthRuntimeOptions, ViteHubAuth } from "./types.ts"
 
 const authRuntimeStateKey = Symbol.for("vitehub.auth.runtime")
 
@@ -7,7 +7,8 @@ export type AuthRuntimeEnvResolver = (event?: ViteHubContext) => Record<string, 
 export type AuthAccessIdentityResolver = (request: Request, event: AuthRequestInput, hasSession: boolean) => Promise<AccessAuthorizationContext<unknown, false>["user"] | Response | undefined>
 
 interface AuthRequestProviders {
-  ready: Map<string, ViteHubAuth>
+  options: Map<string, AuthRuntimeOptions & Record<string, unknown>>
+  ready: Map<string, { auth: ViteHubAuth, options?: AuthRuntimeOptions & Record<string, unknown> }>
   pending: WeakMap<object, Map<string, ViteHubAuth>>
 }
 

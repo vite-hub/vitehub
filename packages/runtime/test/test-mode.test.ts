@@ -1,12 +1,12 @@
 import { existsSync } from "node:fs"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { writeFile } from "node:fs/promises"
 import { join, relative } from "node:path"
 
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, onTestFinished } from "vitest"
 
 import { getViteHubTestMode } from "../src/internal/test-mode.ts"
 import { enableViteHubTestMode } from "../src/internal/test-mode-setup.ts"
+import { tempDir } from "./support/lifecycle.ts"
 
 const testModeKey = Symbol.for("vitehub.test")
 
@@ -45,37 +45,33 @@ it("keeps a backend until reset, then disposes it and starts again", async () =>
 })
 
 it("keeps temporary folders under each app root in the same process", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-test-roots-"))
+  const root = await tempDir("vitehub-test-roots-")
   const first = enableViteHubTestMode({ root: join(root, "first") })
   const second = enableViteHubTestMode({ root: join(root, "second") })
-  try {
-    const firstDirectory = await first.directory("kv")
-    const secondDirectory = await second.directory("blob")
-    expect(relative(first.root, firstDirectory)).toMatch(/^\.vitehub[/\\]test[/\\]/)
-    expect(relative(second.root, secondDirectory)).toMatch(/^\.vitehub[/\\]test[/\\]/)
-    await first.reset()
-    expect(existsSync(firstDirectory)).toBe(false)
-    expect(existsSync(secondDirectory)).toBe(true)
-  }
-  finally {
+  onTestFinished(async () => {
     await first.reset()
     await second.reset()
-    await rm(root, { recursive: true, force: true })
-  }
+  })
+
+  const firstDirectory = await first.directory("kv")
+  const secondDirectory = await second.directory("blob")
+  expect(relative(first.root, firstDirectory)).toMatch(/^\.vitehub[/\\]test[/\\]/)
+  expect(relative(second.root, secondDirectory)).toMatch(/^\.vitehub[/\\]test[/\\]/)
+  await first.reset()
+  expect(existsSync(firstDirectory)).toBe(false)
+  expect(existsSync(secondDirectory)).toBe(true)
 })
 
 it.each(["kv", "blob"])("keeps %s stores with different punctuation separate", async (primitive) => {
   const mode = enableViteHubTestMode()
-  try {
-    const first = await mode.directory(`${primitive}-foo/bar`)
-    const second = await mode.directory(`${primitive}-foo:bar`)
-    await writeFile(join(first, "value"), "first store")
-
-    expect(existsSync(join(second, "value"))).toBe(false)
-    expect(await mode.directory(`${primitive}-foo/bar`)).toBe(first)
-    expect(await mode.directory(`${primitive}-foo:bar`)).toBe(second)
-  }
-  finally {
+  onTestFinished(async () => {
     await mode.reset()
-  }
+  })
+  const first = await mode.directory(`${primitive}-foo/bar`)
+  const second = await mode.directory(`${primitive}-foo:bar`)
+  await writeFile(join(first, "value"), "first store")
+
+  expect(existsSync(join(second, "value"))).toBe(false)
+  expect(await mode.directory(`${primitive}-foo/bar`)).toBe(first)
+  expect(await mode.directory(`${primitive}-foo:bar`)).toBe(second)
 })

@@ -8,9 +8,9 @@ import { type SandboxFileEntry } from "../src/index.ts";
 import {
   createVercelRuntime,
   type VercelFileStat,
-  type VercelSandboxCommand,
   type VercelSandboxInstance,
 } from "../src/vercel.ts";
+import { cloudflareNamespace, vercelCommand } from "./support/providers.ts";
 
 for (const provider of [cloudflareFixture, vercelFixture]) {
   describe(`${provider.name} Sandbox Adapter`, () => {
@@ -222,7 +222,7 @@ function cloudflareFixture() {
     runtime: createCloudflareRuntime({
       getSandbox: () => stub,
       hostname: "sandbox.example.com",
-      namespace: { get: () => stub, idFromName: (name) => name },
+      namespace: cloudflareNamespace(stub),
     }),
   };
 }
@@ -275,7 +275,7 @@ function vercelFixture() {
       const stdout = options.cmd === "sh" && options.args?.[1] === "background"
         ? "spawned"
         : `${options.cwd}|${options.env?.DECLARED}|${options.env?.INVOCATION}`;
-      return command(stdout);
+      return vercelCommand(stdout);
     },
     async stop() {
       machine.stops++;
@@ -289,26 +289,6 @@ function vercelFixture() {
     name: "vercel",
     ports: [4321],
     runtime: createVercelRuntime({ create: async () => instance, ports: [4321] }),
-  };
-}
-
-function command(stdout: string): VercelSandboxCommand {
-  return {
-    async closeStdin() {},
-    async kill() {},
-    async *logs() {
-      yield { data: stdout, stream: "stdout" as const };
-    },
-    async stderr() {
-      return "";
-    },
-    async stdout() {
-      return stdout;
-    },
-    async wait() {
-      return { exitCode: 0 };
-    },
-    async writeStdin() {},
   };
 }
 
@@ -356,9 +336,9 @@ class VirtualMachine {
     this.files.delete(target);
     this.directories.delete(target);
     if (recursive) {
-      for (const file of [...this.files.keys()])
+      for (const file of this.files.keys())
         if (file.startsWith(`${target}/`)) this.files.delete(file);
-      for (const directory of [...this.directories])
+      for (const directory of this.directories)
         if (directory.startsWith(`${target}/`)) this.directories.delete(directory);
     }
   }

@@ -1,12 +1,16 @@
-import type { Result } from "@vite-hub/runtime"
+import type { Result, ResultError } from "@vite-hub/runtime"
 import type { ConnectionsErrorCode } from "../src/index.ts"
 import { describe, expectTypeOf, it } from "vitest"
 
+import { aws } from "../src/aws.ts"
 import { defineConnection } from "../src/definition.ts"
+import { isConnectionError } from "../src/errors.ts"
+import { googleCloud } from "../src/google-cloud.ts"
 import { google } from "../src/google.ts"
 import { useConnection } from "../src/runtime/state.ts"
 
 import type { GmailClassificationLabelFieldValue, GmailClassificationLabelValue, GmailDraft, GmailLabel, GmailMessagePartBody, GmailMethods } from "../src/google.ts"
+import type { ConnectionsCatalogCode } from "../src/errors.ts"
 import type { ConnectionAccessRule } from "../src/index.ts"
 import type { ConnectionDefinitionName } from "../src/registry-types.ts"
 import type { ConnectionClient, ConnectionDefinition, ConnectionFetchInit, ConnectionInstancesDefinition, ConnectionMethod, ConnectionProvider, ConnectionRequestPolicy, ConnectionStatus } from "../src/types.ts"
@@ -49,6 +53,7 @@ it("types the codes of client calls and fetch", () => {
     | "CONNECTIONS_INVALID_INPUT"
     | "CONNECTIONS_NEEDS_RECONNECT"
     | "CONNECTIONS_NOT_CONNECTED"
+    | "CONNECTIONS_OIDC_EXCHANGE_FAILED"
     | "CONNECTIONS_ORIGIN_NOT_ALLOWED"
     | "CONNECTIONS_PROVIDER_FAILED"
     | "CONNECTIONS_UNAVAILABLE"
@@ -235,6 +240,35 @@ it("needs a client id and endpoints, or an MCP endpoint to discover them from", 
   expectTypeOf<{ id: "crm", authorizationEndpoint: string, tokenEndpoint: string, clientId: string, clientName: string }>().not.toMatchTypeOf<ConnectionProvider>()
 })
 
+describe("host-signed providers", () => {
+  const origins = ["https://sqs.eu-west-1.amazonaws.com"]
+  interface OrdersApi { "orders.get": { method: "GET", body: never, params: { id: string }, response: { id: string } } }
+
+  it("accepts the options of one host", () => {
+    type Aws = Parameters<typeof aws>[0]
+    type Google = Parameters<typeof googleCloud>[0]
+    expectTypeOf<{ binding: string, origins: string[] }>().toExtend<Aws>()
+    expectTypeOf<{ origins: string[], region: string, roleArn: string }>().toExtend<Aws>()
+    expectTypeOf<{ origins: string[], roleArn: string }>().not.toExtend<Aws>()
+    expectTypeOf<{ binding: string, origins: string[], region: string, roleArn: string }>().not.toExtend<Aws>()
+    expectTypeOf<{ binding: string, origins: string[] }>().toExtend<Google>()
+    expectTypeOf<{ origins: string[], scopes: string[], serviceAccount: string, workloadIdentityProvider: string }>().toExtend<Google>()
+    expectTypeOf<{ binding: string, origins: string[], serviceAccount: string }>().not.toExtend<Google>()
+    expectTypeOf<{ origins: string[] }>().not.toExtend<Google>()
+  })
+
+  it("declares no scopes", () => {
+    defineConnection({ provider: aws({ binding: "ORDERS_AWS", origins }) })
+    // @ts-expect-error The role or the binding decides what the Connection may do.
+    defineConnection({ provider: aws({ binding: "ORDERS_AWS", origins }), scopes: ["sqs"] })
+  })
+
+  it("types the methods of a catalog", () => {
+    const orders = defineConnection({ api: { orders: ["orders.get"] }, provider: aws<{ orders: OrdersApi }>({ apis: { orders: { methods: { "orders.get": ["GET", "orders/{id}", false] }, rootUrl: "https://example.execute-api.eu-west-1.amazonaws.com/" } }, binding: "ORDERS_AWS", origins }) })
+    expectTypeOf(orders).toExtend<ConnectionDefinition<{ orders: OrdersApi }>>()
+  })
+})
+
 describe("Connection access rules", () => {
   it("accepts write: false", () => {
     expectTypeOf<{ read: true, write: false }>().toExtend<ConnectionAccessRule>()
@@ -244,5 +278,19 @@ describe("Connection access rules", () => {
       provider: google({ clientId: "id", clientSecret: () => "secret" }),
       scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
     })
+  })
+})
+
+describe("isConnectionError", () => {
+  it("narrows to ResultError in a function that takes the codes", () => {
+    function pick<TCode extends ConnectionsCatalogCode>(error: unknown, codes: readonly TCode[]): ResultError<TCode> | undefined {
+      return isConnectionError(error, codes) ? error : undefined
+    }
+    expectTypeOf(pick(undefined, ["CONNECTIONS_DENIED"])).toEqualTypeOf<ResultError<"CONNECTIONS_DENIED"> | undefined>()
+  })
+
+  it("types the id of the waiting request, which an error from an earlier release does not have", () => {
+    const error: unknown = undefined
+    if (isConnectionError(error, ["CONNECTIONS_APPROVAL_REQUIRED"])) expectTypeOf(error.data?.approval).toEqualTypeOf<string | undefined>()
   })
 })

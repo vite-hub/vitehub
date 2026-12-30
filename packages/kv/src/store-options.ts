@@ -35,6 +35,7 @@ export interface KVResolutionInput {
    */
   dev?: boolean
   prerender?: boolean
+  frameworkPrerender?: boolean
   env?: Record<string, string | undefined>
   hosting?: string
   /**
@@ -122,6 +123,7 @@ function resolveExplicitStore(store: KVStoreConfig, env: Record<string, string |
   }
   const resolved = resolveStoreDriver(store, env, name)
   assertKnownKVStoreKeys(store, store.driver, path)
+  if (input.frameworkPrerender && resolved.driver === "database") return resolveFsLiteStore({}, name)
   return resolveStoreMode(resolved, remote, input)
 }
 

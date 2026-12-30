@@ -1,6 +1,6 @@
-import { internalErrorDiagnostics } from "./error-diagnostics.ts"
+import { buildDiagnostics } from "./build-diagnostics.ts"
 /** The host that ViteHub builds for: the `host` option of `vitehub()` and the value of `VITEHUB_HOST`. */
-export type ViteHubHost = "cloudflare" | "deno" | "netlify" | "node" | "vercel"
+export type ViteHubHost = "aws-lambda" | "cloudflare" | "deno" | "netlify" | "node" | "vercel"
 export type DeploymentRuntime = "deno" | "node" | "workerd"
 export type DeploymentService = "blob" | "browser" | "queue" | "rateLimit" | "realtime" | "sandbox"
 
@@ -34,7 +34,7 @@ export interface DeploymentOutputPlan {
 
 export interface DeploymentPlan {
   host: ViteHubHost
-  nitroPreset: "cloudflare-module" | "deno-deploy" | "netlify" | "node-server" | "vercel"
+  nitroPreset: "aws-lambda" | "cloudflare-module" | "deno-deploy" | "netlify" | "node-server" | "vercel"
   output: DeploymentOutputPlan
   runtime: DeploymentRuntime
   services: DeploymentServices
@@ -43,6 +43,20 @@ export interface DeploymentPlan {
 const unsupported = (reason: string): UnsupportedDeploymentServicePolicy => ({ reason, supported: false })
 
 const plans = {
+  "aws-lambda": {
+    host: "aws-lambda",
+    nitroPreset: "aws-lambda",
+    output: { directory: ".output", entry: "server/index.mjs", packaging: "none" },
+    runtime: "node",
+    services: {
+      blob: unsupported("AWS Lambda has no default bucket and its local storage is temporary."),
+      browser: unsupported("AWS Lambda has no built-in Browser Provider."),
+      queue: unsupported("ViteHub has no AWS Lambda Queue driver."),
+      rateLimit: unsupported("AWS Lambda has no built-in distributed Rate Limit driver."),
+      realtime: unsupported("AWS Lambda has no shared room authority for Realtime."),
+      sandbox: unsupported("AWS Lambda has no built-in isolated Sandbox Provider."),
+    },
+  },
   cloudflare: {
     host: "cloudflare",
     nitroPreset: "cloudflare-module",
@@ -126,7 +140,7 @@ const plans = {
 export function resolveDeploymentPlan(host: ViteHubHost): DeploymentPlan {
   const plan = plans[host]
   if (!plan) {
-    throw internalErrorDiagnostics.INTERNAL_R0001({ message: `Unknown ViteHub host: ${JSON.stringify(host)}.` })
+    throw buildDiagnostics.INTERNAL_R0001({ message: `Unknown ViteHub host: ${JSON.stringify(host)}.` })
   }
   return plan
 }
@@ -162,7 +176,7 @@ export function assertDeploymentService(plan: DeploymentPlan, service: Deploymen
   const hosts = new Intl.ListFormat("en", { type: "disjunction" }).format(hostsProviding(service).map(host => JSON.stringify(host)))
   const stopFix = importSource ? `remove the \`${importSource}\` import` : `set \`${stopOptions[service] ?? `${option}: false`}\``
   const hostFix = `Build for ${hosts}, or ${stopFix}.`
-  throw internalErrorDiagnostics.INTERNAL_R0002({
+  throw buildDiagnostics.INTERNAL_R0002({
     message: `[vitehub] The ${JSON.stringify(plan.host)} host cannot provide \`${option}\`. ${policy.reason}`,
     fix: driverFix ? `${driverFix} Or: ${hostFix}` : hostFix,
   })
@@ -172,6 +186,7 @@ export function assertDeploymentService(plan: DeploymentPlan, service: Deploymen
 export function hostFromNitroPreset(value?: string | null): ViteHubHost | undefined {
   const normalized = value?.trim().toLowerCase().replaceAll("_", "-")
   if (!normalized) return
+  if (normalized === "aws-lambda") return "aws-lambda"
   if (normalized.startsWith("cloudflare")) return "cloudflare"
   if (normalized.startsWith("deno")) return "deno"
   if (normalized.startsWith("netlify")) return "netlify"
@@ -187,12 +202,13 @@ export const providerHosts: ReadonlyArray<readonly [string, ViteHubHost]> = [
   ["VERCEL_ENV", "vercel"],
   ["DENO_DEPLOY", "deno"],
   ["DENO_DEPLOYMENT_ID", "deno"],
+  ["AWS_LAMBDA_FUNCTION_NAME", "aws-lambda"],
 ]
 
 /**
  * Returns the ViteHub host that this process builds or runs on, or `undefined` when no variable names a host.
  * The order is `VITEHUB_HOST`, `NITRO_PRESET`, `SERVER_PRESET`, then the provider variables:
- * `WORKERS_CI` (Cloudflare Workers Builds), `NETLIFY`, `NOW_BUILDER`, `VERCEL` or `VERCEL_ENV`, then `DENO_DEPLOY` or `DENO_DEPLOYMENT_ID`.
+ * `WORKERS_CI` (Cloudflare Workers Builds), `NETLIFY`, `NOW_BUILDER`, `VERCEL` or `VERCEL_ENV`, `DENO_DEPLOY` or `DENO_DEPLOYMENT_ID`, then `AWS_LAMBDA_FUNCTION_NAME`.
  * `vitehub()` uses this result when `host` is omitted, and `"node"` when it is `undefined`.
  */
 export function detectHost(env: Record<string, string | undefined> = process.env): ViteHubHost | undefined {

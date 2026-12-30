@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "database",
   "type": "code-result",
-  "label": "Node · SQLite",
   "summary": "A POST adds note 1, Buy milk, and returns the row. A POST with no title fails validation.",
   "files": [
     {
@@ -85,29 +84,6 @@ const spec: CodeResultSpec = {
       "hot": "bad"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker",
-      "SQLite, libSQL, or Postgres"
-    ],
-    [
-      "Cloudflare",
-      "D1"
-    ],
-    [
-      "Vercel",
-      "libSQL, D1, or Postgres"
-    ],
-    [
-      "Netlify",
-      "libSQL, D1, or Postgres"
-    ],
-    [
-      "Deno",
-      "libSQL, D1, or Postgres"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

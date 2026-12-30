@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises"
+import { mkdir, realpath, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { osScheduleErrors } from "../src/os/errors.ts"
 import { createNodeHost, generatedHeader } from "../src/os/host.ts"
 import { createOsSchedules } from "../src/os/schedules.ts"
@@ -609,6 +610,7 @@ describe("options", () => {
     ["skync", {}, { command }, "pass a Schedule with `cron`"],
     ["skync", { cron: "0 * * * * *" }, { command }, "five-field"],
     ["skync", { cron: "0 * * * *", timeZone: "Mars/Olympus" }, { command }, "IANA"],
+    ["skync", { cron: "0 * * * *" }, { command, "": true }, "is not an option"],
     ["skync", { cron: "0 * * * *" }, { command, every: "hour" }, "`every` is not an option"],
     ["skync", { cron: "0 * * * *" }, { command: ["node", "bin.mjs"] }, "absolute path"],
     ["skync", { cron: "0 * * * *" }, { command: [] }, "list of strings"],
@@ -622,6 +624,14 @@ describe("options", () => {
   ])("rejects %j %j %j", async (name, schedule, options, problem) => {
     const [error] = await install(name, schedule, options)
     expect(osScheduleErrors.SCHEDULE_OS_INVALID_OPTIONS.is(error) && error.data.problem).toContain(problem)
+  })
+
+  it("rejects an empty option name before removing a timer", async () => {
+    const machine = systemd()
+    const options = { scope: "user", "": true } as const
+    const [error] = await createOsSchedules(machine.host).uninstallOsSchedule("skync", options)
+    expect(error?.code).toBe("SCHEDULE_OS_INVALID_OPTIONS")
+    expect(machine.calls).toEqual([])
   })
 
   it("accepts a Windows path on Windows only", async () => {
@@ -757,15 +767,10 @@ describe.skipIf(process.platform === "win32")("node host", () => {
   })
 
   it("resolves symbolic links, also in a path that does not exist yet", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "vitehub-os-host-"))
-    try {
-      await mkdir(join(dir, "real"))
-      await symlink(join(dir, "real"), join(dir, "link"), "dir")
-      const real = join(await realpath(dir), "real", "Library", "skync.plist")
-      expect(await createNodeHost().fs.realpath(join(dir, "link", "Library", "skync.plist"))).toBe(real)
-    }
-    finally {
-      await rm(dir, { recursive: true, force: true })
-    }
+    const dir = await tempRoot("vitehub-os-host-", tmpdir())
+    await mkdir(join(dir, "real"))
+    await symlink(join(dir, "real"), join(dir, "link"), "dir")
+    const real = join(await realpath(dir), "real", "Library", "skync.plist")
+    expect(await createNodeHost().fs.realpath(join(dir, "link", "Library", "skync.plist"))).toBe(real)
   })
 })

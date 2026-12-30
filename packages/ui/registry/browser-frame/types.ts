@@ -1,4 +1,4 @@
-import type { DeviceFrameBreakpoint } from "../device-frame/types.ts";
+import type { DeviceFrameBreakpoint, DeviceFramePage } from "../device-frame/types.ts";
 
 export type BrowserFrameControl = "dots" | "reload" | "address" | "viewport" | "rulers" | "open";
 export type BrowserFrameViewport = "desktop" | "mobile";
@@ -26,8 +26,12 @@ export interface BrowserFrameEmits {
   "update:rulers": [rulers: boolean];
 }
 
+export interface BrowserFramePage extends DeviceFramePage {
+  viewport: BrowserFrameViewport;
+}
+
 export interface BrowserFrameSlots {
-  default?: () => unknown;
+  default?: (scope: BrowserFramePage) => unknown;
   start?: () => unknown;
   actions?: () => unknown;
   end?: () => unknown;

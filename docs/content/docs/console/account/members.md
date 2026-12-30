@@ -42,19 +42,14 @@ Give a member write access to every app with `access: "write"`. This does not ma
 vitehub members update <id> --access write
 ```
 
-A read-only member can open each app, but each change is refused. The Console sends `readOnly: true` in the [signed caller](/docs/console/signed-requests#read-only-callers). The app refuses each write, and the Console hides the write controls, as it does for `<section>:read`. The Console itself also refuses Site access changes, Site visits, Comments changes, and live Content saves for this member. An API key and an MCP grant of this member are read-only too.
+A read-only member can open each app, but the Console sends `readOnly: true` in the [signed caller](/docs/console/signed-requests#read-only-callers) so writes, Site access changes and visits, Comments changes, and live Content saves are refused, including for their API keys and MCP grants.
 
 When the Console updates to this version, each member without a list of apps becomes read-only. A member with a list keeps the list and its limits. A pending invitation without a list also gives read access. Give write access to the members who change data, with **Write all apps** or `--access write`.
 
-A member with a list of apps reaches only those apps of the team: `list_apps`, `check_app`, the operations of an app, Site access, and Hosted Comments. Set the list with `update_member` and `projectIds`, the app ids from `list_apps`:
+A member with a list of apps reaches only those apps of the team: `list_apps`, `check_app`, the operations of an app, Site access, and Hosted Comments. Set `projectIds` with `update_member` or `invite_member` using app IDs from `list_apps`:
 
 ```bash
 vitehub members update <id> --project-ids <docs-app-id> --project-ids <shop-app-id>
-```
-
-You can also set the list in the invitation, with `projectIds` in `invite_member`:
-
-```bash
 vitehub invitations create --email ada@example.com --project-ids <docs-app-id>
 ```
 
@@ -78,19 +73,10 @@ Owners and admins can limit a member to specific Console sections in each app. A
 
 ```bash
 vitehub members update <id> --project-ids <docs-app-id> --project-sections '{"<docs-app-id>":["comments:read","site"]}'
-```
-
-The same limits apply when the person accepts an invitation.
-
-```bash
 vitehub invitations create --email ada@example.com --project-ids <docs-app-id> --project-sections '{"<docs-app-id>":["comments"]}'
 ```
 
-The MCP tools `update_member` and `invite_member` accept the same access fields. This example gives one member read access to Comments in the Console and on the site. It also lets them manage Site access and invite guests to read. Omit `site` if they only need to read.
-
-```json
-{ "id": "<member id>", "projectIds": ["<docs-app-id>"], "projectSections": { "<docs-app-id>": ["comments:read", "site"] } }
-```
+The MCP tools `update_member` and `invite_member` accept the same `projectIds` and `projectSections` fields, and invitations apply the limits on acceptance. Include `site` to let the member manage Site access and invite read-only guests; omit `site` if they only need to read Comments.
 
 - App section limits do not apply to the [MCP client](/docs/console/mcp-client). Each person manages their own connections.
 - Each app in `projectSections` must be in `projectIds`. Pass `projectIds` with the limits when you are not sure of the current list.
@@ -122,9 +108,7 @@ For a new member, select **Choose access** before you create the link. The dialo
 
 A change of role from `member` to admin or owner removes the limits, so the Console asks first. A change back to `member` gives read access to every app.
 
-For **Comments**, the same selection applies to the Console, MCP, and the site toolbar. **Read** lets the member see threads. **Full** allows the actions the app grants. **Off** hides Comments. [Site access](/docs/console/account/access) controls guest invites separately.
-
-Hosted Comments checks changes on each request. On a linked app, reopen the site from the Console for a new token. An existing site cookie keeps its roles for up to 12 hours.
+For **Comments**, **Read**, **Full**, and **Off** apply across the Console, MCP, and the site toolbar, while [Site access](/docs/console/account/access) controls guest invites separately. Hosted Comments checks changes on each request; on a linked app, reopen the site from the Console for a new token (existing site cookies last up to 12 hours).
 
 ## Permission rules
 

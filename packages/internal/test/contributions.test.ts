@@ -60,6 +60,14 @@ describe("collectContributions", () => {
     expect(collected.map(contribution => contribution.plugin)).toEqual(["nested", "promised"])
   })
 
+  it("collects a plugin from a group that includes itself", async () => {
+    const group: unknown[] = []
+    group.push(group, { name: "nested", vitehub: { widgets: [{ definition: { module: "/nested.ts" }, name: "nested" }] } })
+
+    const collected = await collect(group)
+    expect(collected.map(contribution => contribution.plugin)).toEqual(["nested"])
+  })
+
   it("keeps one entry when the same plugin is registered twice", async () => {
     const plugin = () => ({ name: "twice", vitehub: { widgets: [{ definition: { module: "/twice.ts" }, name: "twice" }] } })
 

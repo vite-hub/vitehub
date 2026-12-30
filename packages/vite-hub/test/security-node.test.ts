@@ -1,10 +1,11 @@
-import { request as httpRequest } from "node:http"
+import { request as httpRequest, IncomingMessage, ServerResponse } from "node:http"
+import { Socket } from "node:net"
 import { Readable } from "node:stream"
 import { serve, toFetchHandler } from "srvx/node"
 import { describe, expect, it } from "vitest"
 import { installSecurity } from "../src/_internal/runtime/security.ts"
 
-import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http"
+import type { IncomingHttpHeaders } from "node:http"
 import type { ServerRequest } from "srvx"
 import type { SecurityPolicy } from "../src/_internal/runtime/security.ts"
 
@@ -90,6 +91,56 @@ describe("native Node security", () => {
     })
   })
 
+  it("rejects a GET request whose Content-Length exceeds maxBodySize", async () => {
+    await withServer(readSize, { headers: defaults, maxBodySize: 16 }, async (send) => {
+      const answer = await send("/", { body: "x".repeat(64), length: true })
+      expect(answer.status).toBe(413)
+      expect(answer.headers["x-frame-options"]).toBe("SAMEORIGIN")
+      expect(JSON.parse(answer.body)).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
+    })
+  })
+
+  it("passes the original Node request through untouched for bodyless GET and HEAD requests", async () => {
+    let seenRequest: ServerRequest | undefined
+    let finishBefore = 0
+    const inspect = (request: ServerRequest) => {
+      seenRequest = request
+      const node = request.runtime?.node
+      return Response.json({
+        sameReq: node?.res?.req === node?.req,
+        addedFinishListeners: (node?.res?.listenerCount("finish") ?? 0) - finishBefore,
+      })
+    }
+    const app = { fetch: inspect }
+    installSecurity(app, { headers: defaults, maxBodySize: 16 })
+    const server = serve({
+      fetch: async (request) => {
+        const original = request
+        finishBefore = request.runtime?.node?.res?.listenerCount("finish") ?? 0
+        const response = await app.fetch(request)
+        expect(seenRequest).toBe(original)
+        return response
+      },
+      port: 0,
+      hostname: "127.0.0.1",
+      silent: true,
+    })
+    await server.ready()
+    try {
+      for (const method of ["GET", "HEAD"]) {
+        const res = await fetch(server.url!, { method })
+        expect(res.status).toBe(200)
+        expect(res.headers.get("x-frame-options")).toBe("SAMEORIGIN")
+        if (method === "GET") {
+          expect(await res.json()).toEqual({ sameReq: true, addedFinishListeners: 0 })
+        }
+      }
+    }
+    finally {
+      await server.close(true)
+    }
+  })
+
   it("adds defaults to native responses when only headers are configured", async () => {
     const stream = toFetchHandler((_req: IncomingMessage, res: ServerResponse) => { Readable.from(["o", "k"]).pipe(res) })
     await withServer(stream, { headers: defaults }, async (send) => {
@@ -111,6 +162,158 @@ describe("native Node security", () => {
       expect(answer.headers["x-frame-options"]).toBe("SAMEORIGIN")
       expect(answer.headers["set-cookie"]).toEqual(["a=1", "b=2"])
       expect((await send("/own")).headers["x-frame-options"]).toBe("DENY")
+    })
+  })
+
+  it("streams chunks to a Node handler before the client finishes sending and does not buffer on early 401", async () => {
+    let firstChunkSeen = () => {}
+    const sawFirstChunk = new Promise<void>(resolve => (firstChunkSeen = resolve))
+    const app = {
+      fetch: async (request: ServerRequest) => {
+        const path = new URL(request.url).pathname
+        if (path === "/auth") return new Response("unauthorized", { status: 401 })
+        let total = 0
+        for await (const chunk of request.body!) {
+          total += chunk.byteLength
+          firstChunkSeen()
+        }
+        return Response.json({ total })
+      },
+    }
+    installSecurity(app, { headers: defaults, maxBodySize: 1024 })
+    const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1", silent: true })
+    await server.ready()
+    try {
+      const streamed = await new Promise<Answer>((resolve, reject) => {
+        const req = httpRequest(new URL("/stream", server.url), { method: "POST", headers: { "transfer-encoding": "chunked" } }, (res) => {
+          let text = ""
+          res.on("data", chunk => text += chunk)
+          res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: text }))
+        })
+        req.on("error", reject)
+        req.write("hello-")
+        void sawFirstChunk.then(() => {
+          req.write("world")
+          req.end()
+        })
+      })
+      expect(streamed.status).toBe(200)
+      expect(JSON.parse(streamed.body)).toEqual({ total: 11 })
+
+      const early = await new Promise<Answer>((resolve, reject) => {
+        const req = httpRequest(new URL("/auth", server.url), { method: "POST", headers: { "transfer-encoding": "chunked" } }, (res) => {
+          let text = ""
+          res.on("data", chunk => text += chunk)
+          res.on("end", () => {
+            req.destroy()
+            resolve({ status: res.statusCode, headers: res.headers, body: text })
+          })
+        })
+        req.on("error", (err: NodeJS.ErrnoException) => {
+          if (err.code !== "ECONNRESET") reject(err)
+        })
+        req.write("part-1")
+      })
+      expect(early.status).toBe(401)
+      expect(early.headers["x-frame-options"]).toBe("SAMEORIGIN")
+    }
+    finally {
+      await server.close(true)
+    }
+  })
+
+  it("rejects an oversized chunked POST even when the handler reads the body after an async pause", async () => {
+    const delayed = toFetchHandler(async (req: IncomingMessage, res: ServerResponse) => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+      let size = 0
+      for await (const chunk of req) size += chunk.length
+      res.end(JSON.stringify({ size }))
+    })
+    await withServer(delayed, { headers: defaults, maxBodySize: 16 }, async (send) => {
+      const large = await send("/", { method: "POST", body: "x".repeat(64), length: false })
+      expect(large.status).toBe(413)
+      expect(large.headers["x-frame-options"]).toBe("SAMEORIGIN")
+      expect(JSON.parse(large.body)).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
+    })
+  })
+
+  it("limits active readers even after the native response ends", async () => {
+    const req = new IncomingMessage(new Socket())
+    const res = new ServerResponse(req)
+    const request = new Request("http://localhost/", { method: "POST" })
+    Object.defineProperty(request, "runtime", { value: { node: { req, res } } })
+    let bytes = 0
+    let failure: Error | undefined
+    const app = {
+      fetch: async (_request: Request) => {
+        req.on("data", (chunk: Buffer) => { bytes += chunk.length })
+        req.on("error", error => { failure = error })
+        res.end()
+        return new Response(null, { status: 202 })
+      },
+    }
+    installSecurity(app, { headers: [], maxBodySize: 16 })
+    expect((await app.fetch(request)).status).toBe(202)
+    req.push(Buffer.alloc(64))
+    req.push(null)
+    await new Promise(resolve => setImmediate(resolve))
+    expect(bytes).toBe(0)
+    expect(failure).toMatchObject({ status: 413 })
+  })
+
+  it("answers 413 for native data/end and resume readers with or without an error listener while preserving early responses", async () => {
+    const dataEnd = toFetchHandler(async (req: IncomingMessage, res: ServerResponse) => {
+      if (req.url === "/auth") {
+        await new Promise(resolve => setTimeout(resolve, 20))
+        res.writeHead(401)
+        res.end("unauthorized")
+        return
+      }
+      if (req.url === "/delayed") await new Promise(resolve => setTimeout(resolve, 20))
+      if (req.url === "/staged") {
+        res.setHeader("content-length", "2")
+        res.setHeader("content-encoding", "gzip")
+      }
+      if (req.url === "/alias" || req.url === "/async") {
+        req.on("error", async () => {
+          if (req.url === "/async") await Promise.resolve()
+          Reflect.apply(Reflect.get(res, req.url === "/alias" ? "writeHeader" : "writeHead"), res, [400])
+          res.end("bad request")
+        })
+      }
+      if (req.url === "/respond") {
+        req.on("error", () => {
+          res.writeHead(400)
+          res.end("bad request")
+        })
+      }
+      if (req.url === "/observe") req.on("error", () => {})
+      if (req.url === "/resume") {
+        req.on("end", () => res.end("drained"))
+        req.resume()
+        return
+      }
+      let size = 0
+      req.on("data", (chunk: Buffer) => { size += chunk.length })
+      req.on("end", () => res.end(JSON.stringify({ size })))
+    })
+    await withServer(dataEnd, { headers: defaults, maxBodySize: 16 }, async (send) => {
+      const small = await send("/", { method: "POST", body: "x".repeat(8), length: false })
+      expect(small.status).toBe(200)
+      expect(JSON.parse(small.body)).toEqual({ size: 8 })
+      expect(small.headers["x-frame-options"]).toBe("SAMEORIGIN")
+
+      for (const path of ["/", "/delayed", "/resume", "/observe", "/respond", "/async", "/alias", "/staged"]) {
+        const large = await send(path, { method: "POST", body: "x".repeat(64), length: false })
+        expect(large.status, path).toBe(413)
+        expect(large.headers["x-frame-options"], path).toBe("SAMEORIGIN")
+        expect(JSON.parse(large.body), path).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
+      }
+
+      const auth = await send("/auth", { method: "POST", body: "x".repeat(64), length: false })
+      expect(auth.status).toBe(401)
+      expect(auth.headers["x-frame-options"]).toBe("SAMEORIGIN")
+      expect(auth.body).toBe("unauthorized")
     })
   })
 })
