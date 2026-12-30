@@ -104,6 +104,7 @@ export function applyRead(stored: Snapshot, patch: SnapshotPatch, activityAuthor
     if (!read) continue
     next[kind] = Object.fromEntries(Object.entries(read).map(([key, item]) => {
       const old = Object.hasOwn(stored[kind], key) ? stored[kind][key] : undefined
+      if (kind === 'reviewComments' && patch.hydrated && !stored.hydrated) return [key, item]
       if (old && saysTheSame(old, item)) return [key, sameHead ? withStanding(old, item) : { ...item, ...old.state === undefined ? {} : { state: old.state } }]
       if (stored.hydrated && kind !== 'statuses' && isPerson(item.user ?? item.author, activityAuthors)) next.humanFeedbackGeneration = stored.generation
       return [key, item]

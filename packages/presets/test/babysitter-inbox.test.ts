@@ -386,6 +386,22 @@ test('a read of GitHub keeps the stored wording of a review and moves review com
   assert.ok(await inbox.hydrate(claim, { reviews: { 5: { ...review, state: 'DISMISSED' } } }))
   assert.equal(claim.snapshot.reviews[5]?.state, 'DISMISSED')
 })
+test('a full read moves review comments after a synchronize webhook advances the head', async t => {
+  const inbox = memory(t)
+  const note = { ...comment(6, 'Here.'), path: 'a.ts', line: 1, commit_id: 'a' }
+  await inbox.seed(repository, pr())
+  const claim = (await inbox.claim(1))[0]!
+  await inbox.hydrate(claim, { hydrated: true, reviewComments: { 6: note } })
+  await inbox.finish(claim, { text: 'waiting' })
+  const updated = pr({ head: { sha: 'b', ref: 'fix' }, updated_at: '2026-09-13T11:00:00Z' })
+  await post(inbox, 'head-changed', 'pull_request', { action: 'synchronize', pull_request: updated })
+  const next = (await inbox.claim(1))[0]!
+  assert.equal(next.snapshot.hydrated, false)
+  const moved = { ...note, line: 2, commit_id: 'b' }
+  assert.ok(await inbox.hydrate(next, { pr: updated, hydrated: true, reviewComments: { 6: moved } }))
+  assert.equal(next.snapshot.reviewComments[6]?.line, 2)
+  assert.equal(next.snapshot.reviewComments[6]?.commit_id, 'b')
+})
 test('review deliveries advance PR metadata when the synchronize delivery was missed', async t => {
   const inbox = memory(t)
   await inbox.seed(repository, pr())
