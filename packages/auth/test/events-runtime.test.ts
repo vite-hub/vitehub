@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest"
 import { defineAuth, createDatabaseAuthEventStore } from "../src/index.ts"
-import { createBetterAuthOptions, getAuthConsoleForRequest, getAuthEvents, handleAuthRequest } from "../src/internal/server.ts"
+import { createBetterAuthOptions, handleAuthRequest } from "../src/internal/server.ts"
+import { getAuthConsoleForRequest, getAuthEvents } from "../src/server.ts"
 import type { AuthEventsConfiguration, AuthEventStore } from "../src/events.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
 import { managedEventDatabase, signUpRequest } from "./support/http.ts"

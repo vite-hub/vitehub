@@ -126,7 +126,7 @@ still run on the host, and the native shell keeps its edit sandbox.
 A direct merge request pins the head SHA, so a concurrent push makes GitHub reject it. Direct merges use GitHub's asynchronous API, including native stacks. The inbox
 records the request UUID and waits for GitHub to confirm a merge. Finished owners
 release their queue lease while preserving any unresolved merge attempt. Expired
-GitHub request results re-enter the current head's normal merge gates. An enqueued request retains its fence until the PR closes, merges, or changes head: queue absence and removal timeline commits do not identify the accepted request safely.
+GitHub request results re-enter the current head's normal merge gates. An enqueued request retains its fence until the PR closes, merges, or changes head, because queue absence and removal timeline commits do not identify the accepted request safely. The one exception is a removal by GitHub's queue itself, for failed checks, a conflict, a timeout, or another failed PR of its stack: two hours later, if that is still the last queue event, the head passes the normal merge gates again before a new request. After the third such removal of a head, or a removal by a person, the Babysitter does not request that head again, and its status asks a maintainer to add the PR to the queue or push a commit. Any other removal, including one with a reason the Babysitter does not know, counts as unexplained and gets the same status 30 minutes after the removal. Without a removal on record, the 30 minutes count from the request.
 
 ### Fork PRs, waits, and recovery
 

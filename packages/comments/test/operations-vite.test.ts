@@ -21,7 +21,7 @@ import { commentsTableNames } from "../src/table-names.ts"
 import { commentsDefinitionOf } from "../src/runtime/definition.ts"
 import { hubComments } from "../src/vite.ts"
 
-import type { ResolvedConfig } from "vite"
+import type { Plugin, ResolvedConfig } from "vite"
 
 async function project(withComments: boolean): Promise<string> {
   const root = await tempRoot("vitehub-comments-vite-", tmpdir())
@@ -200,6 +200,20 @@ describe("hubComments", () => {
     const plain = hubComments()
     await configHook(plain)({ root: await project(false) })
     expect(() => (plain.configResolved as unknown as (config: ResolvedConfig) => void)({ plugins: [] } as unknown as ResolvedConfig)).not.toThrow()
+  })
+
+  it("loads a comments module that imports the server Env", async () => {
+    const root = await project(true)
+    await writeFile(join(root, "server/comments.ts"), `import { defineComments } from ${JSON.stringify(new URL("../src/index.ts", import.meta.url).href)}\nimport { useServerEnv } from "#vitehub/env/server"\nexport const comments = defineComments({ authorize: ({ user }) => user?.id === useServerEnv().editor })`)
+    const plugin = hubComments()
+    await configHook(plugin)({ root })
+    const env = {
+      name: "@vite-hub/env/vite",
+      load: (id: string) => id === "\0#vitehub/env/server" ? "export const useServerEnv = () => ({})" : undefined,
+      resolveId: (id: string) => id === "#vitehub/env/server" ? `\0${id}` : undefined,
+    }
+    const resolve = plugin.configResolved as unknown as (config: { plugins: Plugin[] }) => Promise<void>
+    await expect(resolve({ plugins: [{ name: "@vite-hub/database/vite" }, env] })).resolves.toBeUndefined()
   })
 
   const invalidModules = [

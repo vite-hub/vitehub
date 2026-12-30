@@ -1,5 +1,5 @@
 /**
- * The Stripe calls of Payments, over `fetch` with no SDK: one Checkout Session per order attempt, the state of a
+ * The provider `stripe()`, over `fetch` with no SDK: one Checkout Session per order attempt, the state of a
  * session, and the parse of a signed webhook body. The Idempotency-Key has a digest of the order, the attempt, and a
  * digest of the body, so two concurrent calls with one body get the same session from Stripe, and a call with another
  * body never gets the 400 that Stripe answers for a reused key. While the first call still runs, Stripe can answer the
@@ -9,11 +9,13 @@
  * Stripe copies PaymentIntent metadata to the charge, so a `charge.refunded` event that comes before the paid event
  * still names its row. This module stores nothing.
  */
+import { verifyViteHubStripeSignature } from "@vite-hub/internal/secret"
 import * as v from "valibot"
 
 import { paymentsErrors } from "./errors.ts"
+import { requiredEnv } from "./server-env.ts"
 
-import type { StripeCheckoutParams, StripeParam } from "./types.ts"
+import type { PaymentEvent, PaymentProvider, PaymentSessionRequest, PaymentSessionState, StripeParam } from "./types.ts"
 
 export const stripeApi = "https://api.stripe.com/v1"
 
@@ -30,19 +32,6 @@ function appendParam(form: URLSearchParams, key: string, value: StripeParam): vo
   form.set(key, String(value))
 }
 
-export interface StripeSessionRequest {
-  order: string
-  attempt: number
-  amount: number
-  currency: string
-  name: string
-  email: string | null
-  createdAt: number
-  successUrl: string
-  cancelUrl: string
-  params?: StripeCheckoutParams
-}
-
 const orderParams = new Set(["after_expiration", "cancel_url", "client_reference_id", "customer_email", "line_items", "mode", "success_url"])
 const metadataParams = ["metadata", "payment_intent_data[metadata]"]
 
@@ -54,9 +43,9 @@ function reserved(key: string): boolean {
  * The form body of `POST /v1/checkout/sessions`. The app parameters cannot set the fields of the order, in any form, so
  * Stripe charges `amount` once. They also cannot change or clear the `vitehub_` metadata keys.
  */
-export function checkoutSessionForm(input: StripeSessionRequest): URLSearchParams {
+export function checkoutSessionForm(input: PaymentSessionRequest): URLSearchParams {
   const app = new URLSearchParams()
-  for (const [key, value] of Object.entries(input.params ?? {})) appendParam(app, key, value)
+  for (const [key, value] of Object.entries(input.stripe ?? {})) appendParam(app, key, value)
   const form = new URLSearchParams(Array.from(app).filter(([key]) => !reserved(key)))
   form.set("mode", "payment")
   form.set("line_items[0][quantity]", "1")
@@ -107,14 +96,10 @@ function parseStripe<T>(response: Response, body: unknown, schema: v.GenericSche
   throw paymentsErrors.PAYMENTS_CHECKOUT_FAILED({ status: response.status, message: (error.success && error.output.error.message) || "no message" })
 }
 
-async function readStripe<T>(response: Response, schema: v.GenericSchema<unknown, T>): Promise<T> {
-  return parseStripe(response, await readBody(response), schema)
-}
-
 const keyInUseRetries = 3
 const keyInUseDelayMs = 250
 
-export async function createStripeSession(secretKey: string, input: StripeSessionRequest, fetcher: typeof fetch = fetch): Promise<{ id: string, url: string, expiresAt: number | null }> {
+async function createStripeSession(secretKey: string, input: PaymentSessionRequest, fetcher: typeof fetch = fetch) {
   const body = checkoutSessionForm(input).toString()
   const init: RequestInit = {
     method: "POST",
@@ -133,15 +118,29 @@ export async function createStripeSession(secretKey: string, input: StripeSessio
     answer = await readBody(response)
   }
   const { id, url, expires_at } = parseStripe(response, answer, sessionResponse)
-  return { id, url, expiresAt: typeof expires_at === "number" ? expires_at * 1000 : null }
+  return { id, url, qr: null, expiresAt: typeof expires_at === "number" ? expires_at * 1000 : null }
 }
 
-const sessionState = v.object({ status: v.picklist(["open", "complete", "expired"]) })
+const sessionState = v.object({
+  id: v.string(),
+  status: v.picklist(["open", "complete", "expired"]),
+  payment_status: v.string(),
+  payment_intent: v.nullish(v.object({
+    id: v.string(),
+    latest_charge: v.nullish(v.object({ amount_refunded: v.number(), refunded: v.boolean() })),
+  })),
+})
 
-/** The state of a Checkout Session in Stripe: `open`, `complete`, or `expired`. */
-export async function readStripeSessionState(secretKey: string, session: string, fetcher: typeof fetch = fetch): Promise<"complete" | "expired" | "open"> {
-  const response = await callStripe(fetcher, `${stripeApi}/checkout/sessions/${encodeURIComponent(session)}`, { headers: { authorization: `Bearer ${secretKey}` } })
-  return (await readStripe(response, sessionState)).status
+async function readStripeSessionState(secretKey: string, session: string, fetcher: typeof fetch = fetch): Promise<PaymentSessionState> {
+  const response = await callStripe(fetcher, `${stripeApi}/checkout/sessions/${encodeURIComponent(session)}?expand[]=payment_intent.latest_charge`, { headers: { authorization: `Bearer ${secretKey}` } })
+  const body = await readBody(response)
+  const current = parseStripe(response, body, sessionState)
+  if (current.id !== session) throw paymentsErrors.PAYMENTS_PROVIDER_FAILED({ provider: "stripe" })
+  if (current.status !== "complete" || current.payment_status === "unpaid") return current.status
+  const paid = sessionEvent("completed", body)
+  if (paid?.kind !== "paid" || paid.amount === null || !paid.currency) throw paymentsErrors.PAYMENTS_PROVIDER_FAILED({ provider: "stripe" })
+  const latest = current.payment_intent?.latest_charge
+  return { ...paid, refundedAmount: latest?.amount_refunded, fullyRefunded: latest?.refunded }
 }
 
 const checkoutSession = v.object({
@@ -164,20 +163,19 @@ const charge = v.object({
 
 const event = v.object({ type: v.string(), data: v.object({ object: v.unknown() }) })
 
-export type StripeCheckoutSession = v.InferOutput<typeof checkoutSession>
-
-/** The events that Payments reads. Every other event is `ignored`. */
-export type StripeEvent =
-  | { kind: "completed", session: StripeCheckoutSession }
-  | { kind: "succeeded", session: StripeCheckoutSession }
-  | { kind: "failed", session: StripeCheckoutSession }
-  | { kind: "refunded", paymentIntent: string, order: { id: string, createdAt: number } | null, refundedAmount: number, full: boolean | undefined }
-  | { kind: "ignored", type: string }
-
 const idOf = (value: string | { id: string } | null | undefined) => typeof value === "string" ? value : value?.id ?? null
 
+function sessionEvent(kind: "completed" | "failed" | "succeeded", object: unknown): PaymentEvent | undefined {
+  const session = v.safeParse(checkoutSession, object)
+  if (!session.success) return undefined
+  const { id, payment_status, amount_total, currency, payment_intent, customer_details, customer_email } = session.output
+  if (kind === "failed") return { kind, session: id }
+  if (kind === "completed" && payment_status !== "paid" && payment_status !== "no_payment_required") return { kind: "processing", session: id }
+  return { kind: "paid", session: id, amount: amount_total ?? null, currency: currency ?? null, email: customer_details?.email ?? customer_email ?? null, paymentIntent: idOf(payment_intent) }
+}
+
 /** Parses a verified webhook body. Returns `undefined` when the body is not a Stripe event. */
-export function parseStripeEvent(body: string): StripeEvent | undefined {
+export function parseStripeEvent(body: string): PaymentEvent | undefined {
   let json: unknown
   try {
     json = JSON.parse(body)
@@ -195,10 +193,7 @@ export function parseStripeEvent(body: string): StripeEvent | undefined {
     "checkout.session.expired": "failed",
   }
   const kind = Object.hasOwn(kinds, type) ? kinds[type] : undefined
-  if (kind) {
-    const session = v.safeParse(checkoutSession, data.object)
-    return session.success ? { kind, session: session.output } : undefined
-  }
+  if (kind) return sessionEvent(kind, data.object)
   if (type === "charge.refunded") {
     const refunded = v.safeParse(charge, data.object)
     const paymentIntent = refunded.success ? idOf(refunded.output.payment_intent) : null
@@ -211,10 +206,28 @@ export function parseStripeEvent(body: string): StripeEvent | undefined {
   return { kind: "ignored", type }
 }
 
-export function sessionPaymentIntent(session: StripeCheckoutSession): string | null {
-  return idOf(session.payment_intent)
+/** `stripe()` with another `fetch`, for tests. */
+export function createStripeProvider(fetcher?: typeof fetch): PaymentProvider {
+  return {
+    id: "stripe",
+    allowAmountDifference: true,
+    createSession: async request => await createStripeSession(requiredEnv("STRIPE_SECRET_KEY"), request, fetcher),
+    readSession: async session => await readStripeSessionState(requiredEnv("STRIPE_SECRET_KEY"), session, fetcher),
+    async webhook(request) {
+      const secret = requiredEnv("STRIPE_WEBHOOK_SECRET")
+      const body = new Uint8Array(await request.arrayBuffer())
+      if (!await verifyViteHubStripeSignature(secret, request.headers.get("stripe-signature"), body)) return undefined
+      const parsed = parseStripeEvent(new TextDecoder().decode(body))
+      if (parsed?.kind !== "paid" || parsed.session.startsWith("cs_local_")) return parsed
+      return { kind: "sync", session: parsed.session }
+    },
+  }
 }
 
-export function sessionEmail(session: StripeCheckoutSession): string | null {
-  return session.customer_details?.email ?? session.customer_email ?? null
+/**
+ * Stripe Checkout over `fetch`, with no Stripe SDK. It reads `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` from the
+ * server env when a request needs them, so a build needs neither.
+ */
+export function stripe(): PaymentProvider {
+  return createStripeProvider()
 }

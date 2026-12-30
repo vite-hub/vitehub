@@ -103,17 +103,22 @@ function checkDefinition(definition: ChoicesDefinition<ChoiceGroups>, limits: Ch
 }
 
 async function loadGroups(definition: ChoicesDefinition<ChoiceGroups>, limits: ChoicesLimits, context: unknown): Promise<Loaded> {
+  const entries = Object.entries(definition.groups)
+  const settled = await Promise.allSettled(entries.map(async ([, group]) => {
+    if (typeof group.options !== "function") return group.options
+    // SAFETY: `resolve()` checks that `context` satisfies every group's `options` parameter type at the call site.
+    const load = group.options as (context: unknown) => readonly ChoiceOption[] | Promise<readonly ChoiceOption[]>
+    return await load(context)
+  }))
   const loaded: LoadedGroup[] = []
   let total = 0
-  for (const [key, group] of Object.entries(definition.groups)) {
-    let options: readonly ChoiceOption[]
-    try {
-      // SAFETY: An `options` function receives the `context` of the request. `resolve()` types it from the function parameter.
-      options = typeof group.options === "function" ? await group.options(context as never) : group.options
+  for (let index = 0; index < entries.length; index++) {
+    const [key, group] = entries[index]!
+    const result = settled[index]!
+    if (result.status === "rejected") {
+      return { error: choicesDiagnostics.DECISIONS_R0002({ message: `[vitehub] The options of group "${key}" failed to load.`, cause: result.reason }) }
     }
-    catch (cause) {
-      return { error: choicesDiagnostics.DECISIONS_R0002({ message: `[vitehub] The options of group "${key}" failed to load.`, cause }) }
-    }
+    const options = result.value
     if (!Array.isArray(options)) return { error: fail("DECISIONS_R0002", `The options of group "${key}" must be a list.`) }
     if (options.length > limits.options) return { error: fail("DECISIONS_R0002", `Group "${key}" has ${options.length} options. The limit is ${limits.options}. Narrow the options before you ask.`) }
     const multiple = group.multiple !== false

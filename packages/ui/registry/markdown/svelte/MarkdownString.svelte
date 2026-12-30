@@ -1,8 +1,14 @@
+<script module lang="ts">
+  import { markdownPresetOptions } from "@vite-hub/ui/markdown/string-core";
+  import { plugins as presetOf } from "comark-ui/svelte/plugins";
+
+  const preset = presetOf(markdownPresetOptions);
+</script>
+
 <script lang="ts">
   import { MarkdownDocument } from "@comark/svelte";
   import type { MarkdownDocument as ParsedDocument, MarkdownNodeTransform, MarkdownOptions, MarkdownPlugin } from "@vite-hub/ui/markdown/core";
-  import { createMarkdownFeed, markdownParser, markdownPresetOptions } from "@vite-hub/ui/markdown/string-core";
-  import { plugins as presetOf } from "comark-ui/svelte/plugins";
+  import { createMarkdownFeed, markdownParser } from "@vite-hub/ui/markdown/string-core";
   import type { Component } from "svelte";
   import MarkdownMath from "./MarkdownMath.svelte";
 
@@ -17,7 +23,6 @@
     [attribute: string]: unknown;
   } = $props();
 
-  const preset = presetOf(markdownPresetOptions);
   const parse = $derived(markdownParser(preset, options, plugins));
   const withMath = $derived({ math: MarkdownMath, ...components });
 

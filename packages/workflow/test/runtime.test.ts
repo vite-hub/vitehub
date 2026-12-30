@@ -1684,7 +1684,7 @@ describe("workflow runtime", () => {
     expect(openWorkflowMock.definitions.has("welcome")).toBe(true)
     expect(openWorkflowMock.newWorker).toHaveBeenCalledWith({ concurrency: 3 })
     await worker.start()
-    expect(worker.start).toHaveBeenCalled()
+    expect(openWorkflowMock.newWorker.mock.results[0]?.value.start).toHaveBeenCalled()
   })
 
   it("runs 10 runs at once by default", async () => {
@@ -1819,9 +1819,10 @@ describe("workflow runtime", () => {
     const processSignals = interceptProcessSignals()
     const cause = new Error("stop failed")
     const stop = vi.fn(async () => { throw cause })
+    const start = vi.fn(async () => {})
     openWorkflowMock.newWorker.mockReturnValueOnce({
       options: undefined,
-      start: vi.fn(async () => {}),
+      start,
       stop,
     })
 
@@ -1829,7 +1830,7 @@ describe("workflow runtime", () => {
       signal: controller.signal,
     })
 
-    expect(worker.start).toHaveBeenCalledOnce()
+    expect(start).toHaveBeenCalledOnce()
     expect(addEventListener).toHaveBeenCalledWith("abort", expect.any(Function), { once: true })
 
     const firstStop = worker.stop()

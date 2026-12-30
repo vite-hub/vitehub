@@ -1,6 +1,7 @@
 import { setImmediate } from "node:timers/promises"
 
 import { describe, expect, it, vi } from "vitest"
+import { createExecutionBudget } from "@vite-hub/runtime/internal/execution-budget"
 import { InMemoryFs } from "just-bash"
 
 import {
@@ -283,6 +284,32 @@ describe("@vite-hub/shell just-bash runtime", () => {
     expect(stderr.join("")).toBe("1234")
   })
 
+  it("charges both Just Bash streams once before the driver truncates them", async () => {
+    const budget = createExecutionBudget()
+    const workspace = new MemoryWorkspace({ "data.txt": "é😀".repeat(50) })
+    const runtime = createReadonlyRuntime(workspace, { maxOutputLength: 1 })
+
+    await expect(unwrap(runtime.exec("cat data.txt; cat data.txt >&2", { budget }))).resolves.toMatchObject({
+      outputTruncated: true,
+      stdout: "é\n[output truncated to 1 characters]\n",
+      stderr: "é\n[output truncated to 1 characters]\n",
+    })
+    expect(budget.snapshot().usage.outputBytes).toBe(600)
+  })
+
+  it("charges the full UTF-8 output of both streams before truncation", async () => {
+    const budget = createExecutionBudget()
+    const runtime = useShell({
+      policy: { maxOutputLength: 1 },
+      driver: createTestDriver({
+        async exec() { return { ...stoppedProcessObservation("é"), stdout: "a😀", stderr: "\uD800" } },
+      }),
+    })
+
+    await expect(unwrap(runtime.exec("é", { budget }))).resolves.toMatchObject({ outputTruncated: true })
+    expect(budget.snapshot().usage).toMatchObject({ inputBytes: 2, outputBytes: 8 })
+  })
+
   it.each([
     { maxOutputLength: undefined, stderr: "error-message", stdout: "output-message", limit: 100 },
     { maxOutputLength: Number.POSITIVE_INFINITY, stderr: "error-message", stdout: "output-message", limit: 100 },
@@ -456,6 +483,12 @@ describe("@vite-hub/shell just-bash runtime", () => {
       expected: { event: "command_timed_out", exitCode: null, timedOut: true, stdout: "" },
     },
     {
+      name: "with an expired Shell deadline",
+      executionLimits: {},
+      execOptions: { timeout: -1 },
+      expected: { event: "command_timed_out", exitCode: null, timedOut: true, stdout: "" },
+    },
+    {
       name: "with an interpreter byte limit",
       executionLimits: { maxOutputSize: 1 },
       execOptions: {},
@@ -486,7 +519,7 @@ describe("@vite-hub/shell just-bash runtime", () => {
 
       await expect(pending).resolves.toMatchObject(expected)
       expect(executeSourceRequest).toHaveBeenCalledOnce()
-      if (execOptions.timeout === 5 || executionLimits.maxExecutionTimeMs !== undefined) {
+      if (execOptions.timeout === 5 || execOptions.timeout === -1 || executionLimits.maxExecutionTimeMs !== undefined) {
         expect(executeSourceRequest.mock.calls[0]![0].signal?.aborted).toBe(true)
       }
     }
@@ -957,11 +990,83 @@ describe("@vite-hub/shell just-bash runtime", () => {
   it("rebuilds the incremental index after a failed refresh", async () => {
     const workspace = new MemoryWorkspace({ "old.md": "old" })
     const fs = createWritableWorkspaceFs(workspace, { incrementalPathIndex: true })
-    await fs.writeFile("/workspace/first.md", "first")
     vi.spyOn(workspace, "list").mockRejectedValueOnce(new Error("listing failed"))
     await expect(fs.rm("/workspace/old.md")).rejects.toThrow("listing failed")
+    await fs.writeFile("/workspace/first.md", "first")
     await fs.writeFile("/workspace/second.md", "second")
     expect(fs.getAllPaths()).toEqual(["/workspace", "/workspace/first.md", "/workspace/second.md"])
+  })
+
+  it("keeps files recreated during removal when indexing incrementally", async () => {
+    const workspace = new MemoryWorkspace({})
+    const fs = createWritableWorkspaceFs(workspace, { incrementalPathIndex: true })
+    await fs.writeFile("/workspace/file.txt", "old")
+    const remove = workspace.rm.bind(workspace)
+    vi.spyOn(workspace, "rm").mockImplementationOnce(async path => {
+      await remove(path)
+      await fs.writeFile("/workspace/file.txt", "new")
+    })
+    await fs.rm("/workspace/file.txt")
+    expect(fs.getAllPaths()).toContain("/workspace/file.txt")
+    expect(await fs.readFile("/workspace/file.txt")).toBe("new")
+  })
+
+  it("keeps removals during a copy when indexing incrementally", async () => {
+    const workspace = new MemoryWorkspace({ "src/file.txt": "copy" })
+    const fs = createWritableWorkspaceFs(workspace, { incrementalPathIndex: true })
+    await fs.writeFile("/workspace/warm.txt", "warm")
+    const write = workspace.writeFile.bind(workspace)
+    vi.spyOn(workspace, "writeFile").mockImplementationOnce(async (path, content) => {
+      await write(path, content)
+      await fs.rm(`/workspace/${path}`)
+    })
+    await fs.cp("/workspace/src", "/workspace/dest", { recursive: true })
+    expect(fs.getAllPaths()).not.toContain("/workspace/dest/file.txt")
+    expect(fs.getAllPaths()).toContain("/workspace/dest")
+  })
+
+  it("updates the path index incrementally across rm, cp, and mv without full workspace rescans", async () => {
+    const initial: Record<string, string> = {
+      "nested/a/file-1.txt": "one",
+      "nested/a/sub/file-2.txt": "two",
+      "nested-keep/stay.txt": "stay",
+      "ancestor/b/b/file.txt": "overlap",
+    }
+    for (let index = 0; index < 200; index++) {
+      initial[`bulk/dir-${index % 10}/item-${index}.txt`] = `item-${index}`
+    }
+    const workspace = new MemoryWorkspace(initial)
+    const listSpy = vi.spyOn(workspace, "list")
+    const fs = createWritableWorkspaceFs(workspace, { incrementalPathIndex: true })
+
+    await fs.writeFile("/workspace/warm.txt", "warm")
+    listSpy.mockClear()
+
+    await fs.cp("/workspace/nested/a/file-1.txt", "/workspace/copied-single.txt")
+    await fs.mv("/workspace/copied-single.txt", "/workspace/moved/single.txt")
+    await fs.rm("/workspace/moved/single.txt")
+    expect(listSpy).not.toHaveBeenCalled()
+
+    await fs.cp("/workspace/nested", "/workspace/copied-tree", { recursive: true })
+    await fs.mv("/workspace/copied-tree", "/workspace/moved-tree")
+    await fs.rm("/workspace/nested", { recursive: true })
+    await expect(fs.mv("/workspace/ancestor/b", "/workspace/ancestor")).rejects.toThrow("ancestor")
+    expect(await fs.readFile("/workspace/ancestor/b/b/file.txt")).toBe("overlap")
+    expect(fs.getAllPaths()).toContain("/workspace/ancestor/b/b/file.txt")
+    expect(fs.getAllPaths()).not.toContain("/workspace/ancestor/b/file.txt")
+    const fullScans = listSpy.mock.calls.filter(([path, options]) => path === "" && options?.recursive === true)
+    expect(fullScans).toHaveLength(0)
+
+    const expectedEntries = await workspace.list("", { recursive: true })
+    const expectedPaths = [
+      "/workspace",
+      ...expectedEntries.map(entry => `/workspace/${entry.path}`).sort((left, right) => left.localeCompare(right)),
+    ]
+    expect(fs.getAllPaths()).toEqual(expectedPaths)
+    expect(fs.getAllPaths()).toContain("/workspace/nested-keep/stay.txt")
+    expect(fs.getAllPaths()).toContain("/workspace/moved-tree/a/sub/file-2.txt")
+    expect(fs.getAllPaths()).not.toContain("/workspace/nested")
+    expect(fs.getAllPaths()).not.toContain("/workspace/nested/a/file-1.txt")
   })
 
   it("updates the path index incrementally across serial writes and appends without re-listing", async () => {

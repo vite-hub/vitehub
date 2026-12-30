@@ -7,7 +7,7 @@
   [data-slot="prompt-input-group"] {
     background: var(--vh-bg);
     border: 1px solid var(--vh-border);
-    border-radius: calc(var(--vh-radius) * 2);
+    border-radius: calc(var(--vh-radius) * 1.5);
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -27,7 +27,7 @@
     line-height: 1.5rem;
     max-height: 12rem;
     min-height: 3.5rem;
-    padding: 0.75rem 0.875rem 0.25rem;
+    padding: 0.75rem 0.75rem 0.25rem;
     resize: none;
     width: 100%;
   }

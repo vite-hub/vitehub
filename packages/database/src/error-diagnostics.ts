@@ -2,7 +2,7 @@ import { shellArgument, shellQuote } from "@vite-hub/internal/shell-quote"
 import { defineErrors } from "@vite-hub/runtime"
 
 import { createPostgresLedger, insertPostgresLedgerRow, postgresLedgerTable } from "./internal/postgres-ledger.ts"
-import { quoteIdentifier } from "./internal/migration-sql.ts"
+import { quoteIdentifier } from "./internal/sql-identifier.ts"
 
 import type { PostgresLedgerEntry } from "./internal/postgres-ledger.ts"
 
@@ -156,6 +156,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     DATABASE_D1_VALUE_TOO_LARGE: {
       why: ({ bytes, limit }: { bytes: number, limit: number }) => `A bound value is ${bytes} bytes. Cloudflare D1 accepts strings and BLOBs of at most ${limit} bytes.`,
       fix: "Store large files in Blob, and keep the Blob pathname in the row.",
+    },
+    DATABASE_SQLITE_JOURNAL_MODE_FAILED: {
+      why: "SQLite kept a different journal mode when VITEHUB_SQLITE_JOURNAL_MODE requested DELETE.",
+      fix: "Close other connections to the file and check that SQLite can write to its folder. Then open the database again.",
     },
     DATABASE_TRANSACTION_ENDED: {
       why: "The `db.transaction()` callback has already ended, so `tx` cannot add work to its transaction.",

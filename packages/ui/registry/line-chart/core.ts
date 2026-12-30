@@ -20,12 +20,48 @@ export interface LineChartCurrent {
   text: string;
 }
 
+const numberFormat = new Intl.NumberFormat("en");
+
+export function formatChartNumber(value: number): string {
+  return numberFormat.format(value);
+}
+
 export function chartXs(series: readonly LineChartSeries[]): number[] {
-  return [...new Set(series.flatMap(item => item.points.map(point => point.x)))].sort((a, b) => a - b);
+  const unique = new Set<number>();
+  for (const item of series) {
+    for (const point of item.points) unique.add(point.x);
+  }
+  return [...unique].sort((a, b) => a - b);
 }
 
 export function chartSteps(series: readonly LineChartSeries[], max?: number): number[] {
-  return lineChartTicks(max ?? Math.max(0, ...series.flatMap(item => item.points.map(point => point.y ?? 0))));
+  if (max !== undefined) return lineChartTicks(max);
+  let highest = 0;
+  for (const item of series) {
+    for (const point of item.points) {
+      const y = point.y;
+      if (y !== null && y > highest) highest = y;
+    }
+  }
+  return lineChartTicks(highest);
+}
+
+export function chartValuesByX(series: readonly LineChartSeries[]): Map<number, LineChartValue[]> {
+  const byX = new Map<number, LineChartValue[]>();
+  for (const item of series) {
+    const latest = new Map<number, number | null>();
+    for (const point of item.points) latest.set(point.x, point.y);
+    for (const [x, value] of latest) {
+      if (value === null) continue;
+      let list = byX.get(x);
+      if (!list) {
+        list = [];
+        byX.set(x, list);
+      }
+      list.push({ series: item, value });
+    }
+  }
+  return byX;
 }
 
 export function chartLeft(xs: readonly number[], x: number): number {
@@ -82,11 +118,36 @@ export function chartLines(series: readonly LineChartSeries[], xs: readonly numb
 }
 
 export function chartNearest(xs: readonly number[], position: number): number {
-  let best = 0;
-  xs.forEach((x, index) => {
-    if (Math.abs(chartLeft(xs, x) - position) <= Math.abs(chartLeft(xs, xs[best]!) - position)) best = index;
-  });
-  return best;
+  const count = xs.length;
+  if (count <= 1) return 0;
+  const from = xs[0];
+  const last = xs[count - 1];
+  if (from === undefined || last === undefined) return 0;
+  const span = last - from;
+  if (!span) return count - 1;
+  const target = from + position * span / 100;
+  let lo = 0;
+  let hi = count;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const value = xs[mid];
+    if (value !== undefined && value <= target) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo === 0) {
+    let right = 0;
+    while (right + 1 < count && xs[right + 1] === from) right++;
+    return right;
+  }
+  if (lo >= count) return count - 1;
+  const left = lo - 1;
+  let right = lo;
+  const rightBase = xs[lo];
+  while (right + 1 < count && xs[right + 1] === rightBase) right++;
+  const leftValue = xs[left];
+  const rightValue = xs[right];
+  if (leftValue === undefined || rightValue === undefined) return left;
+  return Math.abs(chartLeft(xs, rightValue) - position) <= Math.abs(chartLeft(xs, leftValue) - position) ? right : left;
 }
 
 export function chartRest(series: readonly LineChartSeries[], xs: readonly number[]): number {
@@ -97,12 +158,14 @@ export function chartPointed(xs: readonly number[], clientX: number, bounds: { l
   return chartNearest(xs, (clientX - bounds.left) / bounds.width * 100);
 }
 
-export function chartCurrent(series: readonly LineChartSeries[], xs: readonly number[], index: number, format: (value: number) => string, formatX: (x: number) => string): LineChartCurrent | undefined {
+export function chartCurrent(series: readonly LineChartSeries[], xs: readonly number[], index: number, format: (value: number) => string, formatX: (x: number) => string, valuesByX?: ReadonlyMap<number, LineChartValue[]>): LineChartCurrent | undefined {
   const x = xs[index];
   if (x === undefined) return;
-  const values = series.flatMap((item) => {
-    const value = item.points.findLast(point => point.x === x)?.y ?? null;
-    return value === null ? [] : [{ series: item, value }];
-  });
+  const values = valuesByX
+    ? (valuesByX.get(x) ?? [])
+    : series.flatMap((item) => {
+        const value = item.points.findLast(point => point.x === x)?.y ?? null;
+        return value === null ? [] : [{ series: item, value }];
+      });
   return { x, values, text: [formatX(x), ...values.map(({ series: item, value }) => `${item.label} ${format(value)}`)].join(", ") };
 }

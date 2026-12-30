@@ -83,3 +83,68 @@ it("restores accepted edits, undo entries and buffered edits when a later edit i
   expect(doc.text()).toBe("!")
   expect(doc.stateVector()).toEqual({ a: 4, b: 1 })
 })
+
+it("resolves out-of-order multi-actor causal chains, concurrent offset-0 merges, and chunked splits identically", () => {
+  const chainEdits: Edit[] = [["ready", 1, 1, "0"]]
+  const actors = ["ready", "waiting", "invalid", ...Array.from({ length: 120 }, (_, i) => `actor-${i}`)]
+  for (let i = 1; i < actors.length; i++) {
+    chainEdits.push([actors[i]!, 1, i + 1, "x", [actors[i - 1]!, 1, 1]])
+  }
+  const forward = createDocument("fwd")
+  const reverse = createDocument("rev")
+  forward.apply(bytes(chainEdits))
+  reverse.apply(bytes(chainEdits.toReversed()))
+  expect(reverse.text()).toBe(forward.text())
+  expect(reverse.stateVector()).toEqual(forward.stateVector())
+  expect(reverse.apply(bytes(chainEdits.toReversed()))).toBe(false)
+
+  const a = createDocument("a")
+  const b = createDocument("b")
+  for (let i = 0; i < 200; i++) {
+    a.insert(0, `a${i}`)
+    b.insert(0, `b${i}`)
+  }
+  const ab = createDocument("ab")
+  const ba = createDocument("ba")
+  ab.apply(a.encode())
+  ab.apply(b.encode())
+  ba.apply(b.encode())
+  ba.apply(a.encode())
+  const cold = createDocument("cold")
+  cold.apply(ab.encode())
+  expect(cold.text()).toBe(ab.text())
+  expect(ba.text()).toBe(ab.text())
+
+  const writer = createDocument("writer")
+  const seed = "abcdefghij".repeat(40)
+  writer.insert(0, seed)
+  let expected = seed
+  const pick = picker(99)
+  for (let i = 0; i < 160; i++) {
+    const pos = pick(expected.length + 1)
+    writer.insert(pos, "|")
+    expected = expected.slice(0, pos) + "|" + expected.slice(pos)
+  }
+  expect(writer.text()).toBe(expected)
+  writer.delete(50, 300)
+  expected = expected.slice(0, 50) + expected.slice(350)
+  expect(writer.text()).toBe(expected)
+  const reader = createDocument("reader")
+  reader.apply(writer.encode())
+  expect(reader.text()).toBe(expected)
+  writer.undo()
+  reader.apply(writer.encode(reader.stateVector()))
+  expect(reader.text()).toBe(writer.text())
+})
+
+it("handles malformed batches, duplicate edits, and pending invalidation cleanly", () => {
+  const doc = createDocument("local")
+  expect(doc.apply(bytes([["b", 1, 2, "!", ["a", 1, 1]]]))).toBe(true)
+  expect(doc.apply(bytes([["b", 1, 2, "!", ["a", 1, 1]]]))).toBe(false)
+  expect(() => doc.apply(bytes([["b", 1, 2, "?", ["a", 1, 1]]]))).toThrow(expect.objectContaining({ code: "DOCUMENT_EDIT_CONFLICT" }))
+  expect(doc.apply(bytes([["a", 1, 5, "ok"]]))).toBe(true)
+  expect(doc.text()).toBe("ok")
+  expect(doc.stateVector()).toEqual({ a: 1 })
+  expect(doc.apply(bytes([["b", 1, 6, "!", ["a", 1, 2]]]))).toBe(true)
+  expect(doc.text()).toBe("ok!")
+})

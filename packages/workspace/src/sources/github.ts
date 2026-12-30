@@ -203,14 +203,66 @@ async function resolveGitHubEnvFileToken(rootDir: string): Promise<string | unde
   return readForgeEnv(forgeEnv.github.token, env)
 }
 
+const githubCliTokenTtlMs = 60_000
+const githubCliTokenErrorTtlMs = 10_000
+const githubCliTokenCacheLimit = 8
+
+interface CachedGitHubCliToken {
+  expiresAt: number
+  value: string | undefined
+}
+
+const githubCliTokenCache = new Map<string, CachedGitHubCliToken>()
+const githubCliTokenInFlight = new Map<string, Promise<string | undefined>>()
+
+export function resetGitHubCliTokenCache(): void {
+  githubCliTokenCache.clear()
+  githubCliTokenInFlight.clear()
+}
+
+function githubCliTokenCacheKey(): string {
+  return `${process.env.GH_CONFIG_DIR ?? ""}\0${process.env.PATH ?? ""}`
+}
+
 async function resolveGitHubCliToken(): Promise<string | undefined> {
+  const key = githubCliTokenCacheKey()
+  const now = Date.now()
+  const cached = githubCliTokenCache.get(key)
+  if (cached && cached.expiresAt > now) return cached.value
+  const pending = githubCliTokenInFlight.get(key)
+  if (pending) return await pending
+  const read = readGitHubCliToken().then((value) => {
+    if (githubCliTokenCache.size >= githubCliTokenCacheLimit) {
+      const oldest = githubCliTokenCache.keys().next().value
+      if (oldest !== undefined) githubCliTokenCache.delete(oldest)
+    }
+    githubCliTokenCache.set(key, {
+      expiresAt: Date.now() + (value ? githubCliTokenTtlMs : githubCliTokenErrorTtlMs),
+      value,
+    })
+    return value
+  }).finally(() => {
+    if (githubCliTokenInFlight.get(key) === read) githubCliTokenInFlight.delete(key)
+  })
+  githubCliTokenInFlight.set(key, read)
+  return await read
+}
+
+async function readGitHubCliToken(): Promise<string | undefined> {
   try {
-    const { execFileSync } = await import("node:child_process")
-    return execFileSync("gh", ["auth", "token", "--hostname", "github.com"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 2_000,
-    }).trim() || undefined
+    const { execFile } = await import("node:child_process")
+    return await new Promise<string | undefined>((resolve) => {
+      execFile("gh", ["auth", "token", "--hostname", "github.com"], {
+        encoding: "utf8",
+        timeout: 2_000,
+      }, (error, stdout) => {
+        if (error) {
+          resolve(undefined)
+          return
+        }
+        resolve(stdout.trim() || undefined)
+      })
+    })
   }
   catch {
     return

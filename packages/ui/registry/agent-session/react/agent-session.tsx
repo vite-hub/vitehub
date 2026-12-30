@@ -58,7 +58,6 @@ function SessionLayout({ title, subtitle, provider, surfaces = noSurfaces, stora
   const [detailsOpen, setDetailsOpen] = useState(!defaultDetailsClosed);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [bodyWidth, setBodyWidth] = useState(0);
-  const [restored, setRestored] = useState(false);
   const [detailsCard] = useState(() => createDetailsCard({ body: () => body.current, card: () => card.current, measured: setBodyWidth }));
   const panelOpen = panelOpenProp ?? localPanelOpen;
   const maximized = maximizedProp ?? localMaximized;
@@ -89,6 +88,7 @@ function SessionLayout({ title, subtitle, provider, surfaces = noSurfaces, stora
     closeSurface: id => bench.current?.closeSurface(id),
     togglePanel,
   }));
+  const [restored, setRestored] = useState(false);
   useEffect(() => {
     const stored = readLayout(storageKey);
     setLocalPanelOpen(current => stored.panelOpen ?? current);
@@ -96,8 +96,12 @@ function SessionLayout({ title, subtitle, provider, surfaces = noSurfaces, stora
     setLocalMaximized(current => stored.maximized ?? current);
     setRestored(true);
   }, []);
+  const previous = useRef<{ detailsOpen: boolean; maximized: boolean } | null>(null);
   useEffect(() => {
-    if (restored) writeLayout(storageKey, { detailsOpen, maximized });
+    if (!restored) return;
+    const last = previous.current;
+    previous.current = { detailsOpen, maximized };
+    if (last && (last.detailsOpen !== detailsOpen || last.maximized !== maximized)) writeLayout(storageKey, previous.current);
   }, [restored, storageKey, detailsOpen, maximized]);
   useEffect(() => detailsCard.mount(), [detailsCard]);
   useEffect(() => {

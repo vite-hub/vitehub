@@ -70,7 +70,7 @@ export type {
 export function vitehub(options: ViteHubOptions = {}): PluginOption[] {
   try {
     startPackageChecks()
-    const plugins = [sharedRuntimePlugin(), frameworkEntryPlugin(), ...viteConfigFilePlugins(options, withNitroHostPlugins(options)), includedNitro()]
+    const plugins = [sharedRuntimePlugin(), frameworkEntryPlugin(), ...viteConfigFilePlugins(options, () => withNitroHostPlugins(options)), includedNitro()]
     // SAFETY: `applyWhen` returns each plugin option that it gets.
     return plugins.map(plugin => applyWhen(plugin, config => !isFrameworkChildCompiler(config)) as PluginOption)
   }

@@ -116,7 +116,6 @@ function exitCode(child: ChildProcess): Promise<number | null> {
 
 async function createRuns(queueTable: string) {
   await sql!`create table ${sql!(`${queueTable}_runs`)} (key text not null, worker text not null, attempts int not null, phase text not null)`
-  tables.push(`${queueTable}_runs`)
 }
 
 afterEach(async () => {
@@ -125,9 +124,7 @@ afterEach(async () => {
 })
 
 afterAll(async () => {
-  if (!sql) return
-  for (const name of tables) await sql`drop table if exists ${sql(name)}, ${sql(`${name}_dedupe`)}`
-  await sql.end()
+  await sql?.end()
 })
 
 describe("postgres Queue connection", () => {
@@ -159,6 +156,11 @@ describe("postgres Queue connection", () => {
 })
 
 describe.skipIf(!url)("postgres Queue provider", () => {
+  it("keeps its tables in a schema of this test file", async () => {
+    const [{ schema }] = await sql!<{ schema: string }[]>`select current_schema() as schema`
+    expect(schema).toMatch(/^queue_test_/)
+  })
+
   it("starts with preprovisioned tables and a DML-only role", async () => {
     const admin = sql!
     const name = table()
@@ -176,6 +178,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     })
     await admin`create role ${role}`
     await engine({ connection: { url: connection.href }, table: name }).status()
+    await admin`drop index ${schema}.${admin(`${name}_dedupe_until`)}`
     await admin`grant usage on schema ${schema} to ${role}`
     await admin`grant select, insert, update, delete on all tables in schema ${schema} to ${role}`
     connection.searchParams.set("role", roleName)
@@ -214,20 +217,25 @@ describe.skipIf(!url)("postgres Queue provider", () => {
 
   it("handles an idle control pool connection being closed by Postgres", async () => {
     const connectionUrl = new URL(url!)
-    connectionUrl.searchParams.set("options", "-c idle_session_timeout=1000")
+    connectionUrl.searchParams.set("options", `${connectionUrl.searchParams.get("options")} -c idle_session_timeout=1000`)
     vi.stubEnv("VITEHUB_TEST_QUEUE_DATABASE_URL", connectionUrl.href)
     const definition = defineDatabase({ connection: { url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_QUEUE_DATABASE_URL" } } }, dialect: "postgresql", driver: "node-postgres", schema: {} })
     const db = createNodePostgresDatabase(definition, { binding: "DB" })
-    const consumer = engine({ connection: { client: db.$client }, table: table() })
+    const pool = db.$client
+    if (!isQueryable(pool) || !("totalCount" in pool)) throw new Error("Expected a pg Pool")
+    const consumer = engine({ connection: { client: pool }, table: table() })
     const warn = vi.spyOn(console, "warn")
     onTestFinished(async () => {
       warn.mockRestore()
       await consumer.close()
-      await closeDatabaseClient(db.$client)
+      await closeDatabaseClient(pool)
       vi.unstubAllEnvs()
     })
     await consumer.status()
-    await until(async () => warn.mock.calls, calls => calls.some(([message]) => String(message).includes("idle postgres control connection")), 4000)
+    await Promise.all([
+      until(async () => warn.mock.calls, calls => calls.some(([message]) => String(message).includes("idle postgres control connection")), 4000),
+      until(async () => pool.totalCount, count => count === 0, 4000),
+    ])
     await expect(consumer.status()).resolves.toMatchObject({ durability: "shared" })
   })
 
@@ -560,6 +568,70 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     expect(await producer.jobs()).toEqual([])
   })
 
+  it("sends a batch in the same number of statements at any size, and runs it in the order it was sent", async () => {
+    const name = table()
+    const statements: string[] = []
+    const connection = postgres(url!, { debug: (_connection, query) => { statements.push(query) }, max: 2, onnotice: () => {} })
+    onTestFinished(() => connection.end())
+    const seen: unknown[] = []
+    const consumer = engine({ connection: { client: connection }, definition: { concurrency: 1 }, run: (job) => { seen.push(job.payload) }, table: name })
+    const client = createPostgresQueueClient(consumer, "jobs")
+    const batch = (size: number, key: string) => Array.from({ length: size }, (_, index) => ({
+      payload: index === 1 ? null : index,
+      ...(index % 3 === 0 ? { idempotencyKey: `${key}:${index % 30}` } : {}),
+    }))
+    await client.sendBatch(batch(2, "warm"), { delay: "1h" })
+    statements.length = 0
+    await client.sendBatch(batch(2, "small"), { delay: "1h" })
+    const small = statements.length
+    statements.length = 0
+    const [error, sent] = await client.sendBatch(batch(300, "large"))
+    expect(error).toBeUndefined()
+    expect(statements).toHaveLength(small)
+    expect(statements.filter(text => text.includes(`insert into "${name}"`))).toHaveLength(1)
+
+    const unkeyedOrFirstOfKey = Array.from({ length: 300 }, (_, index) => index).filter(index => index % 3 !== 0 || index < 30)
+    expect(sent!.filter(result => result.status === "queued")).toHaveLength(unkeyedOrFirstOfKey.length)
+    expect(sent![60]).toEqual({ messageId: sent![0]!.messageId, status: "duplicate" })
+    expect(new Set(sent!.map(result => result.messageId)).size).toBe(unkeyedOrFirstOfKey.length)
+    const [ties] = await sql!`select count(*) - count(distinct run_at) as n from ${sql!(name)} where run_at < now() + interval '1 minute'`
+    expect(Number(ties!.n)).toBe(0)
+
+    await consumer.start()
+    await until(async () => seen.length, count => count === unkeyedOrFirstOfKey.length)
+    expect(seen).toEqual(unkeyedOrFirstOfKey.map(index => index === 1 ? null : index))
+  })
+
+  it("gives the jobs of one send the same dedupe result as separate sends", async () => {
+    const name = table()
+    const producer = engine({ table: name })
+    const enqueue = (entries: { dedupeSeconds?: number, idempotencyKey?: string }[]) => producer.enqueue("jobs", entries.map(entry => ({ ...entry, delaySeconds: 60, id: randomUUID(), payload: null })))
+    const [held] = await enqueue([{ dedupeSeconds: 3600, idempotencyKey: "held" }])
+    const [live] = await enqueue([{ idempotencyKey: "live" }])
+    await sql!`delete from ${sql!(name)} where idempotency_key = 'held'`
+
+    const ids = await enqueue([
+      { idempotencyKey: "held" },
+      { dedupeSeconds: 60, idempotencyKey: "held" },
+      { dedupeSeconds: 60, idempotencyKey: "live" },
+      { idempotencyKey: "late-window" },
+      { dedupeSeconds: 60, idempotencyKey: "late-window" },
+      { dedupeSeconds: 60, idempotencyKey: "window" },
+      { dedupeSeconds: 3600, idempotencyKey: "window" },
+      {},
+    ])
+    expect(ids).toEqual([held, held, live, ids[3], ids[3], ids[5], ids[5], ids[7]])
+    expect(new Set(ids).size).toBe(5)
+    expect((await producer.jobs()).map(job => job.id).sort()).toEqual([live, ids[3], ids[5], ids[7]].sort())
+    const holds = await sql!`select idempotency_key as key, message_id as id, until > now() + interval '10 minutes' as long from ${sql!(`${name}_dedupe`)} order by 1`
+    expect(holds.map(row => ({ ...row }))).toEqual([
+      { id: held, key: "held", long: true },
+      { id: ids[3], key: "late-window", long: false },
+      { id: live, key: "live", long: false },
+      { id: ids[5], key: "window", long: false },
+    ])
+  })
+
   it("retries with backoff, keeps a dead job after 4 attempts, and retries it on request", async () => {
     const name = table()
     const attempts: number[] = []
@@ -702,7 +774,6 @@ describe.skipIf(!url)("postgres Queue provider", () => {
 
   it("runs jobs on the connection of a Database whose URL comes from another variable", async () => {
     const saved = { DATABASE_URL: process.env.DATABASE_URL, QUEUE_POSTGRES_URL: process.env.QUEUE_POSTGRES_URL }
-    tables.push("vitehub_queue_jobs")
     process.env.DATABASE_URL = "postgres://nobody:nothing@127.0.0.1:1/unrelated"
     delete process.env.QUEUE_POSTGRES_URL
     process.env.VITEHUB_TEST_QUEUE_DATABASE_URL = url
@@ -734,7 +805,6 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   })
 
   it("runs jobs on the pg Pool of a node-postgres Database when postgres.js is not installed", async () => {
-    tables.push("vitehub_queue_jobs")
     vi.stubEnv("QUEUE_POSTGRES_URL", undefined)
     vi.stubEnv("VITEHUB_TEST_QUEUE_DATABASE_URL", url!)
     vi.doMock("postgres", () => {
@@ -776,7 +846,6 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   })
 
   it.each(["send", "job operation", "worker poll"])("follows Database connection replacement through %s", async (refresh) => {
-    tables.push("vitehub_queue_jobs")
     vi.stubEnv("QUEUE_POSTGRES_URL", undefined)
     vi.stubEnv("VITEHUB_TEST_QUEUE_DATABASE_URL", url!)
     const definition = defineDatabase({ connection: { url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_QUEUE_DATABASE_URL" } } }, dialect: "postgresql", schema: {} })
@@ -819,7 +888,6 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   }, 15_000)
 
   it.each(["standalone", "local app"])("creates a send-only direct Postgres client in a %s", async (mode) => {
-    tables.push("vitehub_queue_jobs")
     vi.stubEnv("QUEUE_POSTGRES_URL", url!)
     const queue = `direct_${randomUUID()}`
     const factory = vi.fn(createLocalQueueRuntimeClient)
@@ -1027,7 +1095,6 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   }, 60_000)
 
   it("sends jobs from a server with QUEUE_WORKERS=false and runs them only on a server with workers", async () => {
-    tables.push("vitehub_queue_jobs")
     const runsTable = table()
     await sql!`create table ${sql!(runsTable)} (key text not null, worker text not null)`
     const queue = `workers_${randomUUID().replaceAll("-", "").slice(0, 12)}`
@@ -1060,6 +1127,7 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
   const otherUrl = () => {
     const other = new URL(url!)
     other.pathname = `/${otherDatabase}`
+    other.searchParams.delete("options")
     return other.href
   }
 
@@ -1073,7 +1141,6 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
   }
 
   async function withRuntime(driver: Parameters<typeof createTestDatabase>[0], run: (db: ReturnType<typeof createTestDatabase>, queue: string, ran: unknown[]) => Promise<void>, workers = true) {
-    tables.push("vitehub_queue_jobs")
     vi.stubEnv("VITEHUB_TEST_QUEUE_DATABASE_URL", url!)
     const db = createTestDatabase(driver)
     const queue = `tx_${randomUUID()}`
@@ -1098,7 +1165,6 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
     vi.stubEnv("QUEUE_POSTGRES_URL", undefined)
     await withRuntime(driver, async (db, queue, ran) => {
       const orders = `orders_${randomUUID().replaceAll("-", "").slice(0, 8)}`
-      tables.push(orders)
       await db.execute(`create table ${orders} (id text primary key)`)
 
       await expect(db.transaction(async (tx) => {
@@ -1176,6 +1242,20 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
     }, false)
   })
 
+  it.each(["postgres-js", "node-postgres"] as const)("rejects a second %s send when a temporary table shadows the jobs table", async (driver) => {
+    await withRuntime(driver, async (db) => {
+      const name = table()
+      const client = createPostgresQueueClient(engine({ table: name }), "jobs")
+      await db.transaction(async (tx) => {
+        expect((await client.send("first", { transaction: tx }))[0]).toBeUndefined()
+        await tx.execute(`create temporary table ${name} (like ${name} including all) on commit drop`)
+        const [error] = await client.send("second", { transaction: tx })
+        expect(error).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH" })
+      })
+      expect(await sql!`select id from ${sql!(name)}`).toHaveLength(1)
+    }, false)
+  })
+
   it.each(["postgres-js", "node-postgres"] as const)("measures delay from the %s send, not the transaction start", async (driver) => {
     await withRuntime(driver, async (db) => {
       const name = table()
@@ -1205,7 +1285,7 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
         await other.end()
       })
       expect(await other`select payload from vitehub_queue_jobs where queue = ${queue}`).toEqual([{ payload: "outside" }])
-      const mainTable = await sql!`select 1 from pg_tables where tablename = 'vitehub_queue_jobs'`
+      const mainTable = await sql!`select 1 from pg_tables where tablename = 'vitehub_queue_jobs' and schemaname = current_schema()`
       expect(mainTable.length ? [...await jobsOf(queue)] : []).toEqual([])
     })
   }, 20_000)

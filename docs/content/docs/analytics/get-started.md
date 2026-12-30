@@ -150,7 +150,7 @@ Read a funnel with `pnpm vitehub analytics funnel --steps pageview --steps order
 ## What happens when you deploy
 
 - With the default `database` driver, [apply your migrations to the deployed database](/docs/database/migrations#migrate-when-you-deploy) before serving traffic, or writes fail with [`ANALYTICS_TABLES_MISSING`](/docs/analytics/diagnostics/analytics_tables_missing).
-- On the first event of each UTC day, the `database` driver deletes events older than `retention` (365 days by default) and rotates the daily visitor salt.
+- On the first event of each UTC day, the `database` driver rotates the visitor salt and excludes expired events from reads. It deletes expired rows in batches as events arrive. The default `retention` is 365 days.
 - To store events in KV or send them to Cloudflare, Plausible, PostHog, or Umami instead, change `driver` in [Configure](/docs/analytics/configure).
 
 ## Next steps

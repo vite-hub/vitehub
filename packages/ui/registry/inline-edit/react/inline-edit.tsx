@@ -2,7 +2,7 @@
 
 import "../../core/vitehub.css";
 import "../inline-edit.css";
-import { shake } from "@vite-hub/ui/motion";
+import { shake } from "@vite-hub/ui/motion/core";
 import { LoaderCircle, RotateCw } from "lucide-react";
 import { useEffect, useId, useImperativeHandle, useReducer, useRef, useState } from "react";
 import type { ChangeEvent, CompositionEvent, HTMLAttributes, KeyboardEvent, Ref } from "react";

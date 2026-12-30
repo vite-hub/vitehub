@@ -93,7 +93,7 @@ Counts events, daily visitors, sessions, or signed-in users across a time range.
 `AnalyticsField` accepts any built-in column or any custom property as `props.<key>`:
 
 - Built-in columns: `'name'`, `'path'`, `'referrer'`, `'country'`, `'device'`, `'browser'`, `'os'`, `'source'`, `'medium'`, `'campaign'`, `'user'`.
-- Custom properties: `'props.<key>'`, such as `'props.plan'` or `'props.total'`. Values in `group` are strings or `null`.
+- Custom properties: `'props.<key>'`, such as `'props.plan'` or `'props.total'`. Values in `group` are strings or `null`. To compare outcomes across a [Flags](/docs/flags) rollout, see [Measure a flag with Analytics](/docs/flags/configure#measure-a-flag-with-analytics).
 
 On `plausible` and `umami`, `browser` and `os` use the platform's own names (such as `Mac` in Plausible or `chrome` in Umami), and some query shapes are unsupported. See [Analytics hosts](/docs/analytics/hosts) for each driver's query limits.
 

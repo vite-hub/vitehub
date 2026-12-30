@@ -24,7 +24,7 @@ import { expandStdioServer, resolveContainedPath } from "@vite-hub/internal/agen
 import { withMcpConnection } from "../capabilities/mcp.ts"
 import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 import { defineMcpToolCapability, withMcpInitializationCompatibility } from "./mcp-tool-capability.ts"
-import { getLoadedPlugins } from "./plugin-loader.ts"
+import { getLoadedPlugins } from "./plugin-state.ts"
 import { createPluginStdioTransport, resolvePluginCommand } from "./plugin-stdio-transport.ts"
 
 export interface PluginMcpServerOptions {

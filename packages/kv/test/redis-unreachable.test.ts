@@ -32,3 +32,34 @@ it("reports a Redis server that is down only through the rejected call", async (
   expect(consoleError).not.toHaveBeenCalled()
   consoleError.mockRestore()
 }, 20_000)
+
+it("retries plain reads and writes but never replays an increment or a consume after losing its reply", async () => {
+  const calls = new Map<string, number>()
+  const server = createServer((socket) => {
+    socket.on("data", (chunk: Buffer) => {
+      for (const match of chunk.toString().matchAll(/^\*\d+\r\n\$\d+\r\n(\w+)\r\n/gm)) {
+        const command = match[1]!.toLowerCase()
+        if (["get", "set", "eval", "getdel"].includes(command)) {
+          const count = (calls.get(command) ?? 0) + 1
+          calls.set(command, count)
+          if (count === 1) return socket.destroy()
+        }
+        socket.write(command === "eval" ? ":2\r\n" : command === "getdel" ? "$-1\r\n" : "+OK\r\n")
+      }
+    })
+  }).listen(0, "127.0.0.1")
+  await once(server, "listening")
+  const { port } = server.address() as AddressInfo
+  const driver = createRedisKVDriver({ driver: "redis", base: "visits", url: `redis://127.0.0.1:${port}` })
+  try {
+    await driver.setItem!("counter", "OK", {})
+    await expect(driver.getItem("counter", {})).resolves.toBe("OK")
+    await expect(driver.incrementItem!("counter", undefined)).rejects.toThrow()
+    await expect(driver.getAndDeleteItem!("counter")).rejects.toThrow()
+    expect(Object.fromEntries(calls)).toEqual({ set: 2, get: 2, eval: 1, getdel: 1 })
+  }
+  finally {
+    await driver.dispose?.()
+    server.close()
+  }
+})

@@ -43,35 +43,36 @@ function isElement(node: Node | undefined): node is ElementNode {
   return Array.isArray(node) && typeof node[0] === "string";
 }
 
-function classesOf(node: ElementNode): string[] {
-  const value = node[1].class ?? node[1].className;
-  return typeof value === "string" ? value.split(/\s+/) : [];
-}
-
 function childrenOf(node: ElementNode): Node[] {
   // SAFETY: Comark serializes an element as [tag, props, ...children], so everything after the first two entries is a node.
   return node.slice(2) as Node[];
 }
 
-function isLine(node: Node | undefined): node is ElementNode {
-  return isElement(node) && node[0] === "span" && classesOf(node).includes("line");
+function lineClassesOfElement(node: ElementNode): string[] | undefined {
+  if (node[0] !== "span") return undefined;
+  const value = node[1].class ?? node[1].className;
+  if (typeof value !== "string" || !value.includes("line")) return undefined;
+  const classes = value.split(/\s+/);
+  return classes.includes("line") ? classes : undefined;
+}
+
+function lineClasses(node: Node | undefined): string[] | undefined {
+  return isElement(node) ? lineClassesOfElement(node) : undefined;
 }
 
 function isFold(node: Node | undefined): node is ElementNode {
   return isElement(node) && node[0] === "details";
 }
 
-function kindOf(line: ElementNode): CodeBlockLineKind | undefined {
-  return codeLineKind(classesOf(line));
-}
-
 function textOf(node: Node): string {
   if (typeof node === "string") return node;
-  if (!isElement(node) || node[0] === "summary" || (isLine(node) && kindOf(node) === "removed")) return "";
+  if (!isElement(node) || node[0] === "summary") return "";
+  const classes = lineClassesOfElement(node);
+  if (classes && codeLineKind(classes) === "removed") return "";
   return childrenOf(node).map(textOf).join("");
 }
 
-function lineOf(line: ElementNode): MarkdownCodeLine {
+function lineOf(line: ElementNode, classes: string[]): MarkdownCodeLine {
   const nodes = childrenOf(line).filter(child => typeof child === "string" || isElement(child));
   const last = nodes.at(-1);
   if (typeof last === "string" && last.endsWith("\n")) {
@@ -79,12 +80,13 @@ function lineOf(line: ElementNode): MarkdownCodeLine {
     nodes.splice(-1, 1, ...(rest ? [rest] : []));
   }
   const number = line[1]["data-line"];
-  return { type: "line", kind: kindOf(line), line: number === undefined ? undefined : String(number), nodes };
+  return { type: "line", kind: codeLineKind(classes), line: number === undefined ? undefined : String(number), nodes };
 }
 
 function firstLine(nodes: readonly Node[]): ElementNode | undefined {
   for (const node of nodes) {
-    if (isLine(node)) return node;
+    if (!isElement(node)) continue;
+    if (lineClassesOfElement(node)) return node;
     if (isFold(node)) {
       const inner = firstLine(childrenOf(node));
       if (inner) return inner;
@@ -93,19 +95,35 @@ function firstLine(nodes: readonly Node[]): ElementNode | undefined {
   return undefined;
 }
 
-function itemsOf(nodes: readonly Node[]): MarkdownCodeView["items"] {
-  if (!nodes.some(node => isLine(node) || isFold(node))) {
-    return nodes.map(textOf).join("").replace(/\n$/, "").split("\n").map((text): MarkdownCodeLine => ({ type: "line", kind: undefined, line: undefined, nodes: [text] }));
+function buildItems(nodes: readonly Node[]): { items: MarkdownCodeView["items"]; plainCopied?: string } {
+  if (!nodes.some(node => Boolean(lineClasses(node)) || isFold(node))) {
+    const plainCopied = nodes.map(textOf).join("").replace(/\n$/, "");
+    return {
+      plainCopied,
+      items: plainCopied.split("\n").map((text): MarkdownCodeLine => ({ type: "line", kind: undefined, line: undefined, nodes: [text] })),
+    };
   }
-  return nodes.flatMap((node): MarkdownCodeView["items"] => {
-    if (isLine(node)) return [lineOf(node)];
-    if (!isElement(node)) return [];
-    if (isFold(node)) {
-      const items = childrenOf(node).filter(isElement).map((inner): MarkdownCodeLine | MarkdownCodeNode => (isLine(inner) ? lineOf(inner) : { type: "node", node: inner }));
-      return [{ type: "fold", props: node[1], items }];
+  const items: MarkdownCodeView["items"] = [];
+  for (const node of nodes) {
+    if (!isElement(node)) continue;
+    const classes = lineClassesOfElement(node);
+    if (classes) {
+      items.push(lineOf(node, classes));
+      continue;
     }
-    return [{ type: "node", node }];
-  });
+    if (isFold(node)) {
+      const foldItems: Array<MarkdownCodeLine | MarkdownCodeNode> = [];
+      for (const inner of childrenOf(node)) {
+        if (!isElement(inner)) continue;
+        const innerClasses = lineClassesOfElement(inner);
+        foldItems.push(innerClasses ? lineOf(inner, innerClasses) : { type: "node", node: inner });
+      }
+      items.push({ type: "fold", props: node[1], items: foldItems });
+      continue;
+    }
+    items.push({ type: "node", node });
+  }
+  return { items };
 }
 
 /** The lines of a fence, from the children of its `pre` node: the `code` element when there is one, or all of them. */
@@ -113,9 +131,13 @@ export function markdownCodeView(children: readonly Node[]): MarkdownCodeView {
   const code = children.find((node): node is ElementNode => isElement(node) && node[0] === "code");
   const nodes = code ? childrenOf(code) : [...children];
   const start = Number(firstLine(nodes)?.[1]["data-line"] ?? 1);
+  const { items, plainCopied } = buildItems(nodes);
+  let copiedText = plainCopied;
   return {
-    items: itemsOf(nodes),
-    copied: nodes.map(textOf).join("").replace(/\n$/, ""),
+    items,
+    get copied() {
+      return (copiedText ??= nodes.map(textOf).join("").replace(/\n$/, ""));
+    },
     start: Number.isFinite(start) ? start : 1,
   };
 }

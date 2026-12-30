@@ -163,7 +163,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   sandbox: { ignoreDependencies: ["@cloudflare/sandbox"] },
   schedule: { ignoreBinaries: ["systemd-analyze"] },
   ui: {
-    entry: ["registry/example-*/*.vue", "registry/hold-to-delete/frame.ts", "registry/chat-app/index.ts", "styles/{chat,comments,core,primitive-rail,review,workspace}.css", "test/trace-run-consumer.vue"],
+    entry: ["registry/example-*/*.vue", "registry/comments/layer-view.ts", "registry/hold-to-delete/frame.ts", "registry/chat-app/index.ts", "styles/{chat,comments,core,primitive-rail,review,workspace}.css", "test/trace-run-consumer.vue"],
     ignore: ["frameworks/**", "registry/*/{react,svelte}/**", "registry/core/contract.ts"],
     ignoreBinaries: ["ffmpeg", "ffprobe"],
     ignoreUnresolved: ["/@uploads-today"],
@@ -275,7 +275,7 @@ const config: KnipConfiguration = {
     "packages/env/examples/schema-lab": { entry: ["src/type-contract.ts"] },
     "packages/flags/examples/nuxt": { entry: [...appEntries("packages/flags/examples/nuxt"), "app/pages/*.vue"] },
     "packages/search/examples/nitro": { entry: appEntries("packages/search/examples/nitro") },
-    "playground/console": { entry: ["icons.ts"] },
+    "playground/console": { entry: ["icons.ts", "console/**/*.vue"] },
     "playground/content": {
       entry: appEntries("playground/content"),
       vite: false,

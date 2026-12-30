@@ -450,4 +450,55 @@ Always cite docs.
     await expect(composeInstructionDocument("::if{:condition=\"data.context.enabled\"}\nEnabled\n::else\nFallback\n::else-if{:condition=\"data.context.admin\"}\nAdmin\n::\n::\n::"))
       .rejects.toThrow("else-if block cannot follow else")
   })
+
+  it("preserves object identity in cached conditions", async () => {
+    const template = ['::if{:value="data.context.a" :eq="data.context.b"}', "Same", "::else", "Different", "::", "::"].join("\n")
+    const shared = {}
+    expect(await composeInstructionDocument(template, { context: { a: {}, b: {} } })).toBe("Different")
+    expect(await composeInstructionDocument(template, { context: { a: shared, b: shared } })).toBe("Same")
+  })
+
+  it("replaces custom instructions after the prepared document leaves the cache", async () => {
+    const template = "Note: {{{ context.customInstructions }}}"
+    await composeInstructionDocument(template, { context: { customInstructions: "First" } })
+    for (let index = 0; index < 64; index++) await composeInstructionDocument(`Other document ${index}`)
+    expect(await composeInstructionDocument(template, { context: { customInstructions: "Second" } })).toBe("Note: Second")
+  })
+
+  it("reuses warm instruction cache across calls while preserving coverage, fresh customInstructions, code fences, and literals", async () => {
+    const template = [
+      "::capability{key=\"openapi\"}",
+      "Use OpenAPI.",
+      "::",
+      "::source{key=\"docs\"}",
+      "Read docs.",
+      "::",
+      "```md",
+      "{{{ context.customInstructions }}}",
+      "```",
+      "{{{ context.customInstructions }}}",
+    ].join("\n")
+
+    const firstCoverage = createInstructionCoverage()
+    const first = await composeInstructionDocument(template, {
+      context: { customInstructions: "First note", requestId: "req-1" },
+      coverage: firstCoverage,
+      literal: "Literal 1",
+    })
+    const secondCoverage = createInstructionCoverage()
+    const second = await composeInstructionDocument(template, {
+      context: { customInstructions: "Second note", requestId: "req-2" },
+      coverage: secondCoverage,
+      literal: "Literal 2",
+    })
+
+    expect(first).toContain("```md\n{{{ context.customInstructions }}}\n```")
+    expect(first).toContain("First note\n\nLiteral 1")
+    expect(second).toContain("```md\n{{{ context.customInstructions }}}\n```")
+    expect(second).toContain("Second note\n\nLiteral 2")
+    expect([...firstCoverage.capabilities]).toEqual(["openapi"])
+    expect([...firstCoverage.sources]).toEqual(["docs"])
+    expect([...secondCoverage.capabilities]).toEqual(["openapi"])
+    expect([...secondCoverage.sources]).toEqual(["docs"])
+  })
 })

@@ -472,6 +472,20 @@ describe("framework generated types", () => {
     await expect(readGenerated(root, "types.d.ts")).resolves.toBe("export {}\n")
   })
 
+  it("refreshes declarations on a watch rebuild with the same config", async () => {
+    const { root, viteRoot } = await createNestedProject()
+    const plugin = viteHubTypesPlugin()
+    await configResolved(plugin)({ root: viteRoot })
+    await buildStart(plugin)()
+    await buildEnd(plugin)()
+    if (typeof plugin.watchChange !== "function") throw new Error("Missing watch hook")
+    Reflect.apply(plugin.watchChange, {}, ["server/index.ts", { event: "update" }])
+    await buildStart(plugin)()
+    await writeFile(join(root, ".vitehub/types/new.d.ts"), "interface NewType {}\n")
+    await buildEnd(plugin)()
+    await expect(readGenerated(root, "types.d.ts")).resolves.toContain("./types/new.d.ts")
+  })
+
   it("refreshes build output and exposes the prepare lifecycle", async () => {
     const { root, viteRoot } = await createNestedProject()
     await mkdir(join(root, "server/collections"), { recursive: true })

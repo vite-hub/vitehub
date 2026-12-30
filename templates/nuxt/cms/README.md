@@ -2,6 +2,8 @@
 
 Start a Nuxt website with an editor on the same development server.
 
+![Northping](./screenshot.png)
+
 ```sh
 pnpm create vitehub@latest my-cms --template cms --yes
 cd my-cms

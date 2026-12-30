@@ -12,6 +12,7 @@ import {
   MessageScroller,
   MessageScrollerViewport,
 } from "../src/headless.ts";
+import { stubAnimationFrames } from "./support/dom.ts";
 
 const Chat = ChatSFC as DefineComponent<ChatProps>;
 
@@ -44,9 +45,11 @@ class MutationObserverStub {
 }
 
 const resizeObservers: ResizeObserverStub[] = [];
+let raf: ReturnType<typeof stubAnimationFrames>;
 
 function triggerResize(index = 0) {
   resizeObservers[index]!.callback([], resizeObservers[index]!);
+  raf.tick();
 }
 
 function mockViewport(
@@ -148,6 +151,7 @@ async function mountScrollableViewport(options: Parameters<typeof mountScroller>
 
 beforeEach(() => {
   resizeObservers.length = 0;
+  raf = stubAnimationFrames();
   vi.stubGlobal("ResizeObserver", ResizeObserverStub);
   vi.stubGlobal("MutationObserver", MutationObserverStub);
   vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false })));

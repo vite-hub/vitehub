@@ -75,7 +75,8 @@ export const mark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 18"
 
 /**
  * A small page of the Console outside the Console app, such as `/oauth` and `/device`: the mark, `body`, and `script`.
- * The script runs with a nonce, and the page sends requests only to the Console origin.
+ * The script runs with a nonce, and the page sends requests only to the Console origin. The `data-vitehub-page-tools`
+ * data block keeps the Console's own page pill off the page, where it would cover the buttons.
  */
 export function renderStandalonePage(input: { title: string, body: string, script: string, styles?: string, images?: string }): Response {
   const nonce = crypto.randomUUID()
@@ -95,6 +96,7 @@ export function renderStandalonePage(input: { title: string, body: string, scrip
 ${input.body}
     </main>
     <script nonce="${nonce}">${input.script}</script>
+    <script type="application/json" data-vitehub-page-tools></script>
   </body>
 </html>`
   return new Response(page, {

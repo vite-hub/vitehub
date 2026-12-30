@@ -15,6 +15,8 @@ An Agent meets UI in three ways. It builds UI as code, sends UI as a spec, or wo
 | [Send UI as a spec](#send-ui-as-a-spec) | The Agent UI catalog in `vite-hub/agent/ui`, paired with forms from `@vite-hub/forms` |
 | [Work the live page](#work-the-live-page) | The `page()` Capability, with `connectPage()` from `vite-hub/agent/page` |
 
+To copy components into a Vue, React or Svelte app, use the [ViteHub UI registry](/docs/ui/installation#install-from-the-registry).
+
 ## Choose a package
 
 | Package | Install it for | Start at |

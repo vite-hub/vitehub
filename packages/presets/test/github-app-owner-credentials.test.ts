@@ -4,14 +4,17 @@ import { testPrivateKey } from "./support/git.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
-it.each(["onmax", "OnMax"])("uses owner-scoped installation IDs configured as %s and discovers other owners once", async configuredOwner => {
+it.each([
+  { configuredOwner: "onmax", appId: 1 },
+  { configuredOwner: "OnMax", appId: 2 },
+])("uses owner-scoped installation IDs configured as $configuredOwner and discovers other owners once", async ({ configuredOwner, appId }) => {
   const privateKey = testPrivateKey();
   const discovered: string[] = [];
   vi.stubGlobal("fetch", async (input: string | URL | Request) => {
     discovered.push(String(input));
     return Response.json({ id: 303 });
   });
-  const app = createGitHubAppCredentials({ appId: 1, privateKey, installationId: 101, owner: "vite-hub", installations: { [configuredOwner]: 202 } });
+  const app = createGitHubAppCredentials({ appId, privateKey, installationId: 101, owner: "vite-hub", installations: { [configuredOwner]: 202 } });
   const credentials = (repository: string) => app.credentials({ repository, signal: new AbortController().signal });
   expect((await credentials("vite-hub/vitehub")).installationId).toBe(101);
   expect((await credentials("onmax/vite-doctor")).installationId).toBe(202);

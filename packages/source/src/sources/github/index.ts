@@ -16,6 +16,20 @@ const historyBatch = 150
 const historyBatchMin = 20
 const historyConcurrency = 4
 
+const fileIndexByList = new WeakMap<readonly GitHubFile<string>[], Map<string, GitHubFile<string>>>()
+
+function indexGitHubFiles(files: readonly GitHubFile<string>[]): Map<string, GitHubFile<string>> {
+  let index = fileIndexByList.get(files)
+  if (!index) {
+    index = new Map<string, GitHubFile<string>>()
+    for (const file of files) {
+      if (!index.has(file.key)) index.set(file.key, file)
+    }
+    fileIndexByList.set(files, index)
+  }
+  return index
+}
+
 async function waitForCachedGitHubResult<TResult>(load: () => Promise<TResult>, signal?: AbortSignal): Promise<TResult> {
   signal?.throwIfAborted()
   const result = load()
@@ -67,10 +81,15 @@ export function github(options: GitHubSourceOptions): GitHubSource {
     return root ? `${root}/${normalized}` : normalized
   }
 
+  let compiledKeyFilter: ((key: string) => boolean) | undefined
+
   function keyFilter() {
-    const include = createPathMatcher(options.include)
-    const ignore = options.ignore ? createPathMatcher(options.ignore) : () => false
-    return (key: string) => include(key) && !ignore(key)
+    if (!compiledKeyFilter) {
+      const include = createPathMatcher(options.include)
+      const ignore = options.ignore ? createPathMatcher(options.ignore) : () => false
+      compiledKeyFilter = (key: string) => include(key) && !ignore(key)
+    }
+    return compiledKeyFilter
   }
 
   function sourceKeys(paths: readonly string[]) {
@@ -131,19 +150,26 @@ export function github(options: GitHubSourceOptions): GitHubSource {
   }
 
   async function loadArchiveFiles(token: string | undefined, ref: string, shouldInclude: (key: string) => boolean) {
-    return parseGitHubArchive(await client.archive(ref, token))
-      .map((entry): GitHubFile<string> | undefined => {
-        const key = keyForRepoPath(entry.path)
-        if (!key || !shouldInclude(key)) return undefined
-        return {
-          ...entry,
-          key,
-          path: key,
-          ref,
-          sha: ref,
-        }
+    const includedKeys = new Map<string, string>()
+    const includeArchivePath = (path: string) => {
+      const key = keyForRepoPath(path)
+      if (!key || !shouldInclude(key)) return false
+      includedKeys.set(path, key)
+      return true
+    }
+    const files: GitHubFile<string>[] = []
+    for (const entry of parseGitHubArchive(await client.archive(ref, token), includeArchivePath)) {
+      const key = includedKeys.get(entry.path)
+      if (!key) continue
+      files.push({
+        ...entry,
+        key,
+        path: key,
+        ref,
+        sha: ref,
       })
-      .filter((file): file is GitHubFile<string> => Boolean(file))
+    }
+    return files
   }
 
   async function loadFiles(token: string | undefined, resolvedRef?: string) {
@@ -204,7 +230,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
       }
       if (shouldResolveMainFallback(error)) {
         const files = await getFiles(token, undefined, ref)
-        return files.find(file => file.key === normalizedKey)
+        return indexGitHubFiles(files).get(normalizedKey)
       }
       throw error
     }
@@ -242,7 +268,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
 
   async function getFile(key: string, ctx: SourceContext | undefined, token: string | undefined) {
     if (ctx?.signal) return await loadFile(key, token, ctx.signal, ctx.revision?.id)
-    const file = (await getFiles(token, undefined, ctx?.revision?.id)).find(file => file.key === key)
+    const file = indexGitHubFiles(await getFiles(token, undefined, ctx?.revision?.id)).get(key)
     if (!file) {
       throw sourceError(`[vitehub] github(${JSON.stringify(options.repo)}) could not find ${JSON.stringify(key)}.`)
     }

@@ -1,11 +1,11 @@
 import { queueCapabilities } from "../internal/capabilities.ts"
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
-import { wrapCloudflareQueueBody } from "../internal/cloudflare-envelope.ts"
+import { unwrapCloudflareQueueBody, wrapCloudflareQueueBody } from "../internal/cloudflare-envelope.ts"
 import { isQueueError, normalizePublicQueueIdentifier, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { getCloudflareQueueDefinitionName } from "../integrations/cloudflare.ts"
-import { isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
+import { createQueueDeliveryErrorReport, emitQueueFailed, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { checkQueueHandlerResponse } from "../internal/handler-response.ts"
 import { normalizeQueueConcurrency, queueRetryPolicy } from "../internal/retries.ts"
 import { QueueRetryLater } from "../internal/retry-later.ts"
@@ -40,11 +40,11 @@ function retryWithDelay(message: CloudflareQueueMessage, retries: QueueRetryPoli
   message.retry({ delaySeconds: retries.delaySeconds(typeof message.attempts === "number" ? Math.max(1, message.attempts) : 1) })
 }
 
-function resolveAction(action: CloudflareQueueBatchErrorAction | void, message: CloudflareQueueMessage, fallback: "ack" | "retry", retries: QueueRetryPolicy) {
+function resolveAction(action: CloudflareQueueBatchErrorAction | void, message: CloudflareQueueMessage, fallback: "ack" | "retry", retries: QueueRetryPolicy): "ack" | "retry" {
   if (action && typeof action === "object" && !Array.isArray(action) && Object.hasOwn(action, "retry")) {
     const delay = action.retry?.delay
     message.retry(delay === undefined ? undefined : { delaySeconds: Math.ceil(parseDelay(delay, { option: "delay" }) / 1000) })
-    return
+    return "retry"
   }
 
   const resolvedAction = action === "ack" || action === "retry" ? action : fallback
@@ -53,6 +53,7 @@ function resolveAction(action: CloudflareQueueBatchErrorAction | void, message: 
   } else {
     retryWithDelay(message, retries)
   }
+  return resolvedAction
 }
 
 export function createCloudflareQueueBatchHandler<TPayload = unknown>(options: CloudflareQueueBatchHandlerOptions<TPayload>) {
@@ -94,16 +95,21 @@ export function createCloudflareQueueBatchHandler<TPayload = unknown>(options: C
               reportQueueDeliveryError(hookError, reportContext)
             }
           }
+          let resolved: "ack" | "retry" = "retry"
           try {
             if (action === undefined && isQueueError(error, ["QUEUE_RETRY_EXHAUSTED"])) {
               message.retry()
             } else {
-              resolveAction(action, message, isNonRetryableQueueError(error) ? "ack" : "retry", retries)
+              resolved = resolveAction(action, message, isNonRetryableQueueError(error) ? "ack" : "retry", retries)
             }
           }
           catch (actionError) {
             reportQueueDeliveryError(actionError, reportContext)
             retryWithDelay(message, retries)
+          }
+          const lastAttempt = typeof message.attempts === "number" && message.attempts > retries.limit
+          if (resolved === "ack" ? action !== "ack" : lastAttempt && options.deadLetter === undefined) {
+            await emitQueueFailed(reportContext.queue, unwrapCloudflareQueueBody(message.body).id ?? message.id, createQueueDeliveryErrorReport(error, reportContext).error)
           }
         }
       }

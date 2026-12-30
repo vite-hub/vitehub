@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { createViteHubConsoleActionError } from "@vite-hub/internal/console"
 import { siteDraftLink } from "@vite-hub/internal/site-token"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
@@ -442,8 +443,8 @@ export function contentConsoleActions(content: ContentRuntime): ViteHubConsoleDo
       const collections: ViteHubConsoleDocumentCollection[] = []
       for (const collection of content.collections()) {
         const id = collection.kind === "singleton" ? collection.id : undefined
-        const [read, write, publish] = await Promise.all((["read-draft", "write", "publish"] as const).map(action =>
-          content.can({ user: context.user, collection: collection.name, action, ...(id === undefined ? {} : { id }) })))
+        const [read, write, publish] = await mapWithLimit(["read-draft", "write", "publish"] as const, 3, action =>
+          content.can({ user: context.user, collection: collection.name, action, ...(id === undefined ? {} : { id }) }))
         if (!read) continue
         if (collection.kind === "singleton" && !await content.can({ user: context.user, collection: collection.name, action: "read-draft", id: collection.id })) continue
         const schema = json(collection.schema)

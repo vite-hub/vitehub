@@ -1,7 +1,12 @@
 import { sql } from "drizzle-orm"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
-import { openD1Store, openSqliteStore, pendingApproval } from "./support/store.ts"
+import { parseToken } from "../src/internal/runtime-helpers.ts"
+import { createDatabaseConnectionStore } from "../src/store.ts"
+import { legacyToolMatcher } from "../src/transport.ts"
+import { mailConnection } from "./helpers.ts"
+import { connectMail, MAIL_MODIFY_URL } from "./support/runtime.ts"
+import { openD1Store, openSqliteStore, pendingApproval, TEST_KEY } from "./support/store.ts"
 
 it("reads safe bigint expiries without rounding out-of-range values", async () => {
   const { db, store } = openSqliteStore({ intMode: "bigint" })
@@ -118,4 +123,87 @@ it.each(["pending", "executed"] as const)("paginates %s approvals without skippi
   expect(last.approvals.map(approval => approval.id)).toEqual(["approval-4", "approval-3", "approval-2", "approval-1", "approval-0"])
   expect(last.nextCursor).toBeUndefined()
   if (status === "pending") expect(await store.approvals.pendingCounts(["mail", "calendar"])).toEqual({ mail: 205, calendar: 1 })
+})
+
+it("removes expired tool requests while keeping pending decisions and running calls", async () => {
+  const { store, client } = openSqliteStore({ activityRetention: false })
+  await store.approvals.create(pendingApproval({ action: "fetch", input: { kind: "fetch", tool: "save" } }))
+  await client.execute("UPDATE vitehub_connection_approvals SET execution_expires_at = NULL")
+  await store.approvals.create(pendingApproval({ id: "ordinary" }))
+  await store.approvals.create(pendingApproval({ id: "running" }))
+  await store.approvals.transition("running", "pending", "approved", { executionExpiresAt: "2026-09-30T00:16:00.000Z" })
+  await store.approvals.recover("2026-09-30T00:14:59.999Z")
+  expect(await store.approvals.get("approval-1")).toBeDefined()
+  await store.approvals.recover("2026-09-30T00:15:00.000Z")
+  expect(await store.approvals.get("approval-1")).toBeUndefined()
+  expect(await store.approvals.get("ordinary")).toMatchObject({ status: "pending" })
+  expect(await store.approvals.get("running")).toMatchObject({ status: "approved" })
+})
+
+it("applies the activity limits to finished decisions per owner", async () => {
+  const { db } = openSqliteStore()
+  const open = (owner: string) => createDatabaseConnectionStore({ activityRetention: { maxAge: "1d", maxRecords: 2 }, db, encryptionKeys: [TEST_KEY], owner })
+  const first = open("first")
+  const second = open("second")
+  for (const store of [first, second]) {
+    for (const status of ["denied", "executed", "failed"] as const) {
+      await store.approvals.create(pendingApproval({ id: status, status }))
+    }
+  }
+  await first.approvals.recover("2026-09-30T00:10:00.000Z")
+  expect(await first.approvals.get("denied")).toBeUndefined()
+  expect(await first.approvals.get("executed")).toBeDefined()
+  expect(await second.approvals.get("denied")).toBeDefined()
+  await first.approvals.recover("2026-10-01T00:10:00.000Z")
+  expect((await first.approvals.list({})).approvals).toHaveLength(0)
+})
+
+it("rejects a tool request at its deadline without listing it first", async () => {
+  const { runtime, store, provider, now } = await connectMail(mailConnection({ server: { write: ["fetch"] } }))
+  const token = await store.secrets.read("connection/mail")
+  const { grantId } = parseToken(token!.value, "mail")
+  const request = pendingApproval({
+    action: "fetch", actor: "server", createdAt: new Date(now.value),
+    input: { grantId, kind: "fetch", method: "POST", tool: "save", url: MAIL_MODIFY_URL },
+  })
+  await store.approvals.create(request)
+  const before = provider.calls.length
+  now.value += 15 * 60_000
+  await expect(runtime.approve({ actor: "user:owner", id: request.id })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_APPROVAL" })
+  expect(provider.calls).toHaveLength(before)
+  expect(await store.approvals.get(request.id)).toBeUndefined()
+})
+
+it("classifies ordinary legacy fetch approvals only once", async () => {
+  const { store } = openSqliteStore()
+  const classify = vi.fn(async () => false)
+  const fetch = pendingApproval({ action: "fetch", input: { kind: "fetch" } })
+  await store.approvals.create(fetch)
+  await store.approvals.create({ ...fetch, id: "new" }, classify)
+  await store.approvals.recover("2026-09-30T00:15:00.000Z", classify)
+  await store.approvals.recover("2026-09-30T00:16:00.000Z", classify)
+  expect(classify).toHaveBeenCalledTimes(1)
+  expect(await store.approvals.pendingCounts(["mail"])).toEqual({ mail: 2 })
+})
+
+it("retries legacy tool classification after a definition load failure", async () => {
+  const { store } = openSqliteStore()
+  const body = JSON.stringify({ jsonrpc: "2.0", method: "tools/call", params: { name: "save" } })
+  await store.approvals.create(pendingApproval({ action: "fetch", input: { kind: "fetch", method: "POST", url: "https://mail.example.com/mcp", body } }))
+  const unavailable = legacyToolMatcher(async () => { throw new Error("unavailable") })
+  await store.approvals.recover("2026-09-30T00:15:00.000Z", unavailable)
+  expect(await store.approvals.get("approval-1")).toBeDefined()
+  await store.approvals.recover("2026-09-30T00:16:00.000Z", async () => true)
+  expect(await store.approvals.get("approval-1")).toBeUndefined()
+})
+
+it("skips unreadable legacy requests while pruning other tools", async () => {
+  const { client, store } = openSqliteStore()
+  const fetch = pendingApproval({ action: "fetch", input: { kind: "fetch" } })
+  await store.approvals.create(fetch)
+  await store.approvals.create({ ...fetch, id: "second" })
+  await client.execute("UPDATE vitehub_connection_approvals SET input = 'invalid' WHERE id = 'approval-1'")
+  await store.approvals.recover("2026-09-30T00:15:00.000Z", async () => true)
+  expect(await store.approvals.get("second")).toBeUndefined()
+  expect(await store.approvals.pendingCounts(["mail"])).toEqual({ mail: 1 })
 })

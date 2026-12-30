@@ -861,13 +861,36 @@ describe("Auth tables in the app Database", () => {
     expect(tables[0]!.tables).toMatchObject({ apikey: "apikey", subscription: "subscription", twoFactor: "two_factor", user: "user" })
     const source = await readFile(module, "utf8")
     expect(source).not.toContain("vite-hub/auth/schema\"")
-    expect(source).toMatch(/^export \* from ".+\/schema\.[jt]s"$/m)
+    expect(source).toMatch(/^export \* from ".+\/schema-sqlite\.[jt]s"$/m)
+    expect(source).not.toContain("schema-postgres")
+    expect(source).not.toContain("authPostgresSchema")
+    expect(source).not.toContain("authPostgresRelations")
+    const sqlitePublicSource = await readGenerated(root, "auth", "public-schema.ts")
+    expect(sqlitePublicSource).toContain('export * from "./schema.ts"')
+    expect(sqlitePublicSource).toContain("export { createAuthPostgresSchema }")
+    expect(sqlitePublicSource).toContain("AuthPostgresSchemaFor, AuthPostgresTable, AuthPostgresTableOf } from")
+    expect(sqlitePublicSource).toContain("export const authPostgresSchema = /* @__PURE__ */ createAuthPostgresSchema(")
     expect(source).toContain("\"plugins\":[\"apiKey\",\"stripe\",\"twoFactor\"]")
     expect(source).toContain("\"login\":{\"type\":\"string\"}")
     expect(source).toContain("export const authSqliteRelations = defineRelationsPart(authSqliteSchema, r => ({")
     expect(source).toContain("    sessions: r.many.session({ from: r.user.id, to: r.session.userId }),")
     expect(source).toContain("    user: r.one.user({ from: r.twoFactor.userId, to: r.user.id }),")
     expect(source).toContain("    oauthClients: r.many.oauthClient({ from: r.oauthClientResource.clientId, to: r.oauthClient.clientId }),")
+
+    const [pgContribution] = await hubAuth().vitehub.databases({ database: { dialect: "postgresql" }, projectRoot: root, root, rootDir: root })
+    expect(pgContribution).toMatchObject({ database: "default", definition: { export: "authPostgresSchema", module }, dialect: "postgresql", relations: "authPostgresRelations" })
+    const pgSource = await readFile(module, "utf8")
+    expect(pgSource).toMatch(/^export \* from ".+\/schema-postgres\.[jt]s"$/m)
+    expect(pgSource).toContain("export const authPostgresSchema = createAuthPostgresSchema(")
+    expect(pgSource).toContain("export const authPostgresRelations = defineRelationsPart(authPostgresSchema, r => ({")
+    expect(pgSource).not.toContain("schema-sqlite")
+    expect(pgSource).not.toContain("authSqliteSchema")
+    expect(pgSource).not.toContain("authSqliteRelations")
+    const publicSource = await readGenerated(root, "auth", "public-schema.ts")
+    expect(publicSource).toContain('export * from "./schema.ts"')
+    expect(publicSource).toContain("export { createAuthSqliteSchema }")
+    expect(publicSource).toContain("AuthSqliteSchemaFor, AuthSqliteTable, AuthSqliteTableOf } from")
+    expect(publicSource).toContain("export const authSqliteSchema = /* @__PURE__ */ createAuthSqliteSchema(")
 
     await writeAuthDatabase(root, "authDatabase()")
     expect((await contributions(root)).tables).toMatchObject([{ definition: { module } }])
@@ -876,13 +899,13 @@ describe("Auth tables in the app Database", () => {
 
   it("resolves the Auth schema specifiers to the tables that Auth adds", async () => {
     const root = await setupAuthDatabase()
-    const module = join(root, ".vitehub", "auth", "schema.ts")
+    const module = join(root, ".vitehub", "auth", "public-schema.ts")
     const resolved = await resolveConfig({ configFile: false, plugins: [hubAuth(undefined, { importBase: "vite-hub/auth" })], root }, "build")
     expect(resolved.resolve.alias).toEqual(expect.arrayContaining([
       { find: "@vite-hub/auth/schema", replacement: module },
       { find: "vite-hub/auth/schema", replacement: module },
     ]))
-    expect(await readGenerated(root, "types", "auth.d.ts")).toContain("schema: typeof import(\"../auth/schema.js\")")
+    expect(await readGenerated(root, "types", "auth.d.ts")).toContain("schema: typeof import(\"../auth/public-schema.js\")")
 
     const other = await createTempProject()
     await writeFile(join(other, "server.auth.ts"), "import { defineAuth } from 'vite-hub/auth'\nexport default defineAuth({ emailAndPassword: { enabled: true } })\n")

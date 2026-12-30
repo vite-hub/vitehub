@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises"
-import { request as httpRequest } from "node:http"
+import { request as httpRequest, type IncomingMessage } from "node:http"
 import { join } from "node:path"
+import { json } from "node:stream/consumers"
 
 import { createBuilder } from "vite"
 import { describe, expect, it } from "vitest"
@@ -83,6 +84,16 @@ async function build(options: ViteHubOptions, files: Record<string, string> = {}
   return root
 }
 
+function postOversizedStream(port: number, path: string): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({ agent: false, host: "127.0.0.1", port, path, method: "POST" }, resolve)
+    req.on("error", reject)
+    req.cork()
+    for (let i = 0; i < 16; i++) req.write("a".repeat(256))
+    req.end()
+  })
+}
+
 function chunks(text: string): ReadableStream<Uint8Array> {
   const bytes = new TextEncoder().encode(text)
   let offset = 0
@@ -108,12 +119,13 @@ describe("security in a built Node server", () => {
 
       const small = await server.fetch("/api/notes", { method: "POST", body: "a".repeat(1024) })
       expect(await small.json()).toEqual({ size: 1024 })
-      const large = await server.fetch("/api/notes", { method: "POST", body: "a".repeat(1025) })
+      const large = await server.fetch("/api/notes", { method: "POST", headers: { connection: "close" }, body: "a".repeat(1025) })
       expect(large.status).toBe(413)
       expect(large.headers.get("x-content-type-options")).toBe("nosniff")
       expect(await large.json()).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
-      const streamed = await server.fetch("/api/notes", { method: "POST", body: chunks("a".repeat(4096)), duplex: "half" } as RequestInit)
-      expect(streamed.status).toBe(413)
+      const streamed = await postOversizedStream(server.port, "/api/notes")
+      expect(streamed.statusCode).toBe(413)
+      expect(await json(streamed)).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
 
       const foreign = await server.fetch("/api/notes", { method: "POST", body: "a", headers: { cookie: "session=1", origin: "https://evil.test" } })
       expect(foreign.status).toBe(403)
@@ -176,12 +188,12 @@ describe("security in a built Node server", () => {
       expect((await server.fetch("/native?own")).headers.get("x-frame-options")).toBe("DENY")
       const small = await server.fetch("/native", { method: "POST", body: chunks("a".repeat(1024)), duplex: "half" } as RequestInit)
       expect(await small.json()).toEqual({ method: "POST", size: 1024 })
-      const large = await server.fetch("/native", { method: "POST", body: "a".repeat(1025) })
+      const large = await server.fetch("/native", { method: "POST", headers: { connection: "close" }, body: "a".repeat(1025) })
       expect(large.status).toBe(413)
-      const streamed = await server.fetch("/native", { method: "POST", body: chunks("a".repeat(4096)), duplex: "half" } as RequestInit)
-      expect(streamed.status).toBe(413)
-      expect(streamed.headers.get("x-frame-options")).toBe("SAMEORIGIN")
-      expect(await streamed.json()).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
+      const streamed = await postOversizedStream(server.port, "/native")
+      expect(streamed.statusCode).toBe(413)
+      expect(streamed.headers["x-frame-options"]).toBe("SAMEORIGIN")
+      expect(await json(streamed)).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
     }
     finally {
       await server.close()

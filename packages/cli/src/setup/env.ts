@@ -12,13 +12,8 @@ import { confirmOnTerminal, interactiveTerminal } from "../interactive.ts"
 import { build, readBuildOutput } from "./build-output.ts"
 import { dotenvLine } from "./console-env.ts"
 import { decryptEnvValues, envKeysFile, isEncryptedEnvValue } from "./env-encrypted.ts"
-import { cloudflareEnv, previewBindings, wranglerVarNames } from "./deploy/cloudflare.ts"
 import { consoleKeyPrefix } from "./deploy/console.ts"
-import { denoEnv } from "./deploy/deno.ts"
-import { githubEnv, isGitHubSecretName, resolveGitHubRepository, resolveGitHubToken } from "./deploy/github.ts"
 import { createDeployRun } from "./deploy/host.ts"
-import { netlifyEnv } from "./deploy/netlify.ts"
-import { vercelEnv, vercelProject } from "./deploy/vercel.ts"
 import { isSetupFailure, setupFailure, setupExitCodes, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { hostRequired, readLinkHostOption, readSetupLinks, selectSetupLink } from "./link.ts"
 import { readSetupProject } from "./project.ts"
@@ -35,11 +30,25 @@ const defaultStage = "production"
 
 const tokenNames = ["CLOUDFLARE_API_TOKEN", "VERCEL_TOKEN", "NETLIFY_AUTH_TOKEN", "DENO_DEPLOY_TOKEN"]
 
+function lazyHostEnv(load: () => Promise<HostEnv>): HostEnv {
+  let instance: Promise<HostEnv> | undefined
+  const get = () => (instance ??= load())
+  return {
+    listSecretNames: async () => await (await get()).listSecretNames(),
+    setSecret: async (name, value, options) => await (await get()).setSecret(name, value, options),
+    setSecrets: async (items) => {
+      const host = await get()
+      if (host.setSecrets) await host.setSecrets(items)
+      else for (const item of items) await host.setSecret(item.name, item.value, { secret: item.secret })
+    },
+  }
+}
+
 export const hostEnvs: Record<DeployHost, (context: HostEnvContext) => HostEnv> = {
-  cloudflare: cloudflareEnv,
-  deno: denoEnv,
-  netlify: netlifyEnv,
-  vercel: vercelEnv,
+  cloudflare: context => lazyHostEnv(() => import("./deploy/cloudflare.ts").then(module => module.cloudflareEnv(context))),
+  deno: context => lazyHostEnv(() => import("./deploy/deno.ts").then(module => module.denoEnv(context))),
+  netlify: context => lazyHostEnv(() => import("./deploy/netlify.ts").then(module => module.netlifyEnv(context))),
+  vercel: context => lazyHostEnv(() => import("./deploy/vercel.ts").then(module => module.vercelEnv(context))),
 }
 
 const noPreview: ReadonlySet<DeployHost> = new Set(["cloudflare", "deno"])
@@ -159,7 +168,9 @@ async function readNames(project: SetupProject, host: DeployHost, context: ViteH
 }
 
 async function configVarNames(host: DeployHost, outputDir: string): Promise<Set<string>> {
-  return new Set(host === "cloudflare" ? await wranglerVarNames(outputDir) : [])
+  if (host !== "cloudflare") return new Set()
+  const { wranglerVarNames } = await import("./deploy/cloudflare.ts")
+  return new Set(await wranglerVarNames(outputDir))
 }
 
 interface EnvTarget {
@@ -199,6 +210,7 @@ async function openTarget(args: EnvArgs, command: string, context: ViteHubCliCon
 }
 
 async function openGitHubTarget(args: EnvArgs, options: NonNullable<EnvArgs["github"]>, project: SetupProject, command: string, context: ViteHubCliContext): Promise<EnvTarget> {
+  const { githubEnv, isGitHubSecretName, resolveGitHubRepository, resolveGitHubToken } = await import("./deploy/github.ts")
   const selected = selectSetupLink(await readSetupLinks(project.root), args.host)
   if ("ambiguous" in selected) throw hostRequired(selected.ambiguous, `${command} --to github`)
   const host = args.host ?? selected.link?.host
@@ -492,7 +504,7 @@ async function decryptPlanned(planned: readonly PlannedValue[], root: string, en
   return planned.map((item) => {
     const value = values.get(item.name)
     if (value === undefined) return item
-    secrets.push(value)
+    addRedaction(value, secrets)
     return { ...item, value }
   })
 }
@@ -502,8 +514,14 @@ function pushRerun(args: EnvArgs): string {
   return ["vitehub env push", ...(args.host ? [`--host ${args.host}`] : []), ...github, ...(args.stage === defaultStage ? [] : [`--stage ${args.stage}`]), ...args.only.map(name => `--only ${name}`), "--yes", ...(args.json ? ["--json"] : [])].join(" ")
 }
 
+function addRedaction(value: string, secrets: string[]): void {
+  secrets.push(value)
+  const escaped = JSON.stringify(value).slice(1, -1)
+  if (escaped !== value) secrets.push(escaped)
+}
+
 function addRedactions(planned: readonly PlannedValue[], secrets: string[]): void {
-  for (const item of planned) if (item.secret || item.value.length >= 4) secrets.push(item.value)
+  for (const item of planned) if (item.secret || item.value.length >= 4) addRedaction(item.value, secrets)
 }
 
 function sourceLabel(source: EnvValueSource): string {
@@ -541,9 +559,17 @@ async function runPush(args: EnvArgs, context: ViteHubCliContext): Promise<numbe
   }
   const remoteName = (name: string) => target.github ? name.toUpperCase() : name
   const onHost = new Set((await target.hostEnv.listSecretNames()).map(remoteName))
-  for (const item of planned) {
-    await target.hostEnv.setSecret(item.name, item.value, { secret: item.secret })
-    output.pushed.push({ name: item.name, replaced: onHost.has(remoteName(item.name)), secret: item.secret, source: item.source, ...(item.encrypted ? { encrypted: true as const } : {}) })
+  if (planned.length > 1 && target.hostEnv.setSecrets) {
+    await target.hostEnv.setSecrets(planned.map(item => ({ name: item.name, secret: item.secret, value: item.value })))
+    for (const item of planned) {
+      output.pushed.push({ name: item.name, replaced: onHost.has(remoteName(item.name)), secret: item.secret, source: item.source, ...(item.encrypted ? { encrypted: true as const } : {}) })
+    }
+  }
+  else {
+    for (const item of planned) {
+      await target.hostEnv.setSecret(item.name, item.value, { secret: item.secret })
+      output.pushed.push({ name: item.name, replaced: onHost.has(remoteName(item.name)), secret: item.secret, source: item.source, ...(item.encrypted ? { encrypted: true as const } : {}) })
+    }
   }
   if (args.json) writeSetupJson(context, output)
   else writePush(output, context)
@@ -656,16 +682,18 @@ export async function checkDeployEnv(options: DeployEnvOptions): Promise<DeployE
 
   const target: HostEnvTarget = options.preview && host !== "cloudflare" ? "preview" : "production"
   const hostContext = link ? { env: context.env, fetch: context.fetch ?? globalThis.fetch, link, root: options.root, run: options.run, secrets: options.secrets, target } : undefined
-  const hostEnv = hostContext ? host === "vercel" ? vercelEnv(hostContext, options.pushEnv) : hostEnvs[host](hostContext) : undefined
-  const uncheckedVercel = host === "vercel" && hostContext && !hostContext.link.project.id ? vercelProject(hostContext) : undefined
+  const vercelModule = host === "vercel" && hostContext ? await import("./deploy/vercel.ts") : undefined
+  const hostEnv = hostContext ? vercelModule ? vercelModule.vercelEnv(hostContext, options.pushEnv) : hostEnvs[host](hostContext) : undefined
+  const uncheckedVercel = vercelModule && hostContext && !hostContext.link.project.id ? vercelModule.vercelProject(hostContext) : undefined
   const newProject = uncheckedVercel && !await uncheckedVercel.exists() ? uncheckedVercel : undefined
   const onHost = new Set(hostEnv && !newProject ? await hostEnv.listSecretNames() : [])
   const values = await readLocalEnvValues(options.root, options.envDir, stage, context.env)
   for (const [name, value] of Object.entries(host === "cloudflare" ? options.consoleKeys ?? {} : {})) {
     if (onHost.has(name) && !values.has(name)) values.set(name, { encrypted: false, files: [], source: "console", value })
   }
-  const previews = options.preview && host === "cloudflare" ? (await previewBindings(options.outputDir, context.env.CLOUDFLARE_ENV)).previews : undefined
-  const configVars = previews ? new Set(await wranglerVarNames(options.outputDir, previews)) : await configVarNames(host, options.outputDir)
+  const cloudflareModule = host === "cloudflare" ? await import("./deploy/cloudflare.ts") : undefined
+  const previews = options.preview && cloudflareModule ? (await cloudflareModule.previewBindings(options.outputDir, context.env.CLOUDFLARE_ENV)).previews : undefined
+  const configVars = previews && cloudflareModule ? new Set(await cloudflareModule.wranglerVarNames(options.outputDir, previews)) : await configVarNames(host, options.outputDir)
   const stored = planPush(entries, values, [], options.pushEnv || host === "cloudflare" ? configVars : onHost).planned
   if (host === "cloudflare") {
     for (const name of onHost) {
@@ -732,7 +760,12 @@ export async function checkDeployEnv(options: DeployEnvOptions): Promise<DeployE
         if (!options.pushEnv) writes = planned.filter(item => !onHost.has(item.name))
         report(writes)
       }
-      for (const item of writes) await hostEnv.setSecret(item.name, item.value, { secret: item.secret })
+      if (writes.length > 1 && hostEnv.setSecrets) {
+        await hostEnv.setSecrets(writes.map(item => ({ name: item.name, secret: item.secret, value: item.value })))
+      }
+      else {
+        for (const item of writes) await hostEnv.setSecret(item.name, item.value, { secret: item.secret })
+      }
     },
     onHost: deployedNames,
     output,

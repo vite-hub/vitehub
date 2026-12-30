@@ -5,7 +5,7 @@
  * Invariants:
  * - The identity token is read again for each exchange and never kept.
  * - A credential is kept until less than five minutes remain, or less than the lifetime that the caller asks for.
- * - Callers that ask at the same time share one exchange.
+ * - Callers that ask at the same time share one exchange, except with `shareExchange: false`.
  * - An error names the host and the HTTP status only. It never holds a token, a key, or a response body.
  */
 
@@ -34,6 +34,8 @@ export interface OidcExchangeOptions {
   fetch?: typeof globalThis.fetch
   /** Clock in milliseconds, for tests. */
   now?: () => number
+  /** Pass `false` on Cloudflare Workers, where a request cannot wait for the I/O of another one. Defaults to `true`. */
+  shareExchange?: boolean
   /** The OIDC identity token. Read for each exchange. */
   token: () => Promise<string>
 }
@@ -67,16 +69,15 @@ export interface EntraClientAssertionOptions extends OidcExchangeOptions {
 const RENEW_MARGIN = 5 * 60
 const CLOUD_PLATFORM = "https://www.googleapis.com/auth/cloud-platform"
 
-function renewing<T extends { expiresAt: number }>(now: () => number, exchange: () => Promise<T>): CredentialSource<T> {
+function renewing<T extends { expiresAt: number }>(now: () => number, { shareExchange = true }: OidcExchangeOptions, exchange: () => Promise<T>): CredentialSource<T> {
   let current: T | undefined
   let pending: Promise<T> | undefined
   return async (minLifetime = 0) => {
     const needed = Math.max(minLifetime, RENEW_MARGIN) * 1000
     if (current && current.expiresAt - now() >= needed) return current
-    pending ||= exchange().then((value) => {
-      current = value
-      return value
-    }).finally(() => {
+    const renew = async () => current = await exchange()
+    if (!shareExchange) return await renew()
+    pending ||= renew().finally(() => {
       pending = undefined
     })
     return await pending
@@ -87,7 +88,7 @@ async function post({ fail, fetch = globalThis.fetch }: OidcExchangeOptions, url
   const { host } = new URL(url)
   let response: Response
   try {
-    response = await fetch(url, { ...init, method: "POST", redirect: "error" })
+    response = await fetch(url, { ...init, method: "POST", redirect: "manual" })
   }
   catch {
     throw fail(`${reason} (${host}).`)
@@ -113,7 +114,7 @@ export function awsWebIdentityCredentials(options: AwsWebIdentityOptions): Crede
   if (options.region !== undefined && !isAwsRegionName(options.region)) throw options.fail("AWS STS requires an AWS region name.")
   const now = options.now ?? Date.now
   const url = options.region ? `https://sts.${options.region}.amazonaws.com/` : "https://sts.amazonaws.com/"
-  return renewing(now, async () => {
+  return renewing(now, options, async () => {
     const body = new URLSearchParams({
       Action: "AssumeRoleWithWebIdentity",
       DurationSeconds: String(options.durationSeconds ?? 3600),
@@ -153,7 +154,7 @@ export function googleWorkloadIdentityToken(options: GoogleWorkloadIdentityOptio
   const now = options.now ?? Date.now
   const scopes = options.scopes ?? [CLOUD_PLATFORM]
   const stsUrl = "https://sts.googleapis.com/v1/token"
-  return renewing(now, async () => {
+  return renewing(now, options, async () => {
     const federated = await readAccessToken(options, await post(options, stsUrl, {
       body: JSON.stringify({
         audience: `//iam.googleapis.com/${options.workloadIdentityProvider}`,
@@ -178,7 +179,7 @@ export function googleWorkloadIdentityToken(options: GoogleWorkloadIdentityOptio
 export function entraClientAssertionToken(options: EntraClientAssertionOptions): CredentialSource<OidcAccessToken> {
   const now = options.now ?? Date.now
   const host = "login.microsoftonline.com"
-  return renewing(now, async () => {
+  return renewing(now, options, async () => {
     const body = new URLSearchParams({
       client_assertion: await options.token(),
       client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",

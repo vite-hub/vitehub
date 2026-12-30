@@ -24,14 +24,20 @@ export function cloudflareNodeDevPlugin(): Plugin {
         nitro = instance
       },
     },
-    resolveId(id) {
-      const runner = nitro?.options.devServer.runner || process.env.NITRO_DEV_RUNNER
-      if (runner !== "miniflare" && Object.hasOwn(cloudflareDevShims, id)) return cloudflareDevShims[id]!.id
+    resolveId: {
+      filter: { id: /^cloudflare:(?:email|workers)$/ },
+      handler(id) {
+        const runner = nitro?.options.devServer.runner || process.env.NITRO_DEV_RUNNER
+        if (runner !== "miniflare" && Object.hasOwn(cloudflareDevShims, id)) return cloudflareDevShims[id]!.id
+      },
     },
-    load(id) {
-      for (const shim of Object.values(cloudflareDevShims)) {
-        if (shim.id === id) return shim.source
-      }
+    load: {
+      filter: { id: /^\0vitehub-dev:cloudflare-(?:email|workers)$/ },
+      handler(id) {
+        for (const shim of Object.values(cloudflareDevShims)) {
+          if (shim.id === id) return shim.source
+        }
+      },
     },
   }
 }

@@ -224,9 +224,9 @@ function resolveDriverImport(driver: string): string {
   return ownEmailFile(`./drivers/${driver}`)
 }
 
-function renderEmailTemplateModule(source: string): string {
+function renderEmailTemplateModule(source: string, markdownImport = ownEmailFile("./markdown")): string {
   return [
-    `import { renderEmailMarkdown } from ${JSON.stringify(ownEmailFile("./markdown"))}`,
+    `import { renderEmailMarkdown } from ${JSON.stringify(markdownImport)}`,
     `const template = ${JSON.stringify(source)}`,
     "export default (data) => renderEmailMarkdown(template, { data })",
     "",
@@ -320,6 +320,10 @@ function renderConfiguredEmailDefinitionModule(
   const remote = dev?.remote === true
   const checkProvider = definition.driver !== "log" && (!outbox || remote)
   const checkOptions = isDriverModulePath(definition.driver) ? "resolveOptions()" : "createProviderDriver()"
+  const reuseDriver = definition.driver === "smtp"
+  const resolvedExpression = cloudflareEmail
+    ? `{ ...${renderResolvedOptions(definition.options, "options")}, binding: vitehubEmailEnv.EMAIL }`
+    : renderResolvedOptions(definition.options, "options")
   const remoteDriver = remote && definition.driver !== "log"
     ? [
         "let remoteNoticeShown = false",
@@ -330,6 +334,43 @@ function renderConfiguredEmailDefinitionModule(
       ]
     : []
   const devDriver = remoteDriver.length ? "createRemoteDriver" : "createProviderDriver"
+  const providerDriverFactory = reuseDriver
+    ? [
+        "let cachedDriver",
+        "let cachedOptions",
+        "const sameOptions = (left, right) => {",
+        "  if (!left || !right) return false",
+        "  const keys = Object.keys(left)",
+        "  if (keys.length !== Object.keys(right).length) return false",
+        "  return keys.every(key => Object.hasOwn(right, key) && Object.is(left[key], right[key]))",
+        "}",
+        "const clearCachedDriver = () => {",
+        "  const current = cachedDriver",
+        "  cachedDriver = undefined",
+        "  cachedOptions = undefined",
+        "  current?.close?.()",
+        "}",
+        "const createProviderDriver = () => {",
+        "  let options",
+        "  try { options = resolveOptions() }",
+        `  catch (cause) { clearCachedDriver(); throw Object.assign(new Error(String(cause?.message ?? cause), { cause }), { code: "NOT_CONFIGURED", driver: ${JSON.stringify(definition.driver)}, name: "EmailProviderError" }) }`,
+        `  const resolved = ${resolvedExpression}`,
+        "  if (cachedDriver && sameOptions(cachedOptions, resolved)) return cachedDriver",
+        "  clearCachedDriver()",
+        "  const next = createDriver(resolved)",
+        "  cachedDriver = next",
+        "  cachedOptions = resolved",
+        "  return next",
+        "}",
+      ]
+    : [
+        "const createProviderDriver = () => {",
+        "  let options",
+        "  try { options = resolveOptions() }",
+        `  catch (cause) { throw Object.assign(new Error(String(cause?.message ?? cause), { cause }), { code: "NOT_CONFIGURED", driver: ${JSON.stringify(definition.driver)}, name: "EmailProviderError" }) }`,
+        `  return createDriver(${resolvedExpression})`,
+        "}",
+      ]
   return [
     `import createDriver from ${JSON.stringify(driverImport)}`,
     `import * as driverModule from ${JSON.stringify(driverImport)}`,
@@ -342,14 +383,7 @@ function renderConfiguredEmailDefinitionModule(
     "",
     `const registry = JSON.parse(${JSON.stringify(JSON.stringify(definition.options))})`,
     `const resolveOptions = () => ${cloudflare ? "runWithCloudflareEnv(vitehubEmailEnv, () => resolveServerEnv(registry))" : "resolveServerEnv(registry)"}`,
-    "const createProviderDriver = () => {",
-    "  let options",
-    "  try { options = resolveOptions() }",
-    `  catch (cause) { throw Object.assign(new Error(String(cause?.message ?? cause), { cause }), { code: "NOT_CONFIGURED", driver: ${JSON.stringify(definition.driver)}, name: "EmailProviderError" }) }`,
-    `  return createDriver(${cloudflareEmail
-      ? `{ ...${renderResolvedOptions(definition.options, "options")}, binding: vitehubEmailEnv.EMAIL }`
-      : renderResolvedOptions(definition.options, "options")})`,
-    "}",
+    ...providerDriverFactory,
     ...remoteDriver,
     `globalThis[Symbol.for(${JSON.stringify(emailCaptureKey)})] = ${dev ? outbox !== undefined : JSON.stringify("build")}`,
     `export const outboxRuntimeId = ${JSON.stringify(outbox?.runtimeId ?? "disabled")}`,
@@ -476,16 +510,14 @@ async function materializeEmailTemplates(templates: EmailTemplate[], outputRoot:
   await mkdir(stagingRoot, { recursive: true })
   const vueTemplates = templates.filter(isVueEmailTemplate)
   const vueSources = await compileEmailVueTemplates(vueTemplates, stagingRoot, rootDir, vue)
-  for (const { file, name } of templates.filter(template => !isVueEmailTemplate(template))) {
-    const target = resolve(stagingRoot, `${emailTemplateFileName(name)}.mjs`)
-    const entry = `${target}.entry.mjs`
-    await writeFileIfChanged(entry, renderEmailTemplateModule(await readFile(file, "utf8")))
-    try {
-      await bundleEsmEntry(entry, target, { format: "esm", platform: "node", rootDir, tsconfig: false })
-    }
-    finally {
-      await rm(entry, { force: true })
-    }
+  const markdownTemplates = templates.filter(template => !isVueEmailTemplate(template))
+  if (markdownTemplates.length) {
+    const markdownChunk = resolve(stagingRoot, "_markdown.mjs")
+    await bundleEsmEntry(ownEmailFile("./markdown"), markdownChunk, { format: "esm", platform: "node", rootDir, tsconfig: false })
+    await Promise.all(markdownTemplates.map(async ({ file, name }) => {
+      const target = resolve(stagingRoot, `${emailTemplateFileName(name)}.mjs`)
+      await writeFileIfChanged(target, renderEmailTemplateModule(await readFile(file, "utf8"), "./_markdown.mjs"))
+    }))
   }
   let replaced = false
   try {

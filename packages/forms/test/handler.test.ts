@@ -484,6 +484,32 @@ describe("handleFormRequest", () => {
     expect((await handleFormRequest("contact", contact, request, all)).status).toBe(201)
     expect((await store.list())[0]?.data).toEqual({ email: "ada@example.com", message: "Hi" })
   })
+
+  it("omits guard check cloning when neither identify nor authorize is configured", async () => {
+    const { all } = services()
+    const plainRequest = post({ email: "ada@example.com", message: "Hi" })
+    const identifiedRequest = post({ email: "ada@example.com", message: "Hi" })
+    const authorizedRequest = post({ email: "ada@example.com", message: "Hi" })
+    const authForm = defineForm({ ...contact.options, authorize: () => true })
+    const OriginalRequest = globalThis.Request
+    const requestSpy = vi.fn(function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+      return new OriginalRequest(input, init)
+    }) as unknown as typeof Request
+    vi.stubGlobal("Request", requestSpy)
+    try {
+      expect((await handleFormRequest("contact", contact, plainRequest, all)).status).toBe(201)
+      expect(requestSpy).not.toHaveBeenCalled()
+
+      expect((await handleFormRequest("contact", contact, identifiedRequest, { ...all, identify: () => null })).status).toBe(201)
+      expect(requestSpy).toHaveBeenCalledTimes(1)
+
+      expect((await handleFormRequest("contact", authForm, authorizedRequest, all)).status).toBe(201)
+      expect(requestSpy).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 describe("defineForm", () => {

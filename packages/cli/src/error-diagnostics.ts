@@ -62,7 +62,9 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CLI_R0001: { ...dynamicError, fix: "Install `nuxt` in the project, such as with `pnpm add nuxt`, then run the command again." },
     CLI_R0002: { ...dynamicError, fix: "Install `@vite-hub/cli` again, such as with `pnpm add -D @vite-hub/cli`." },
     CLI_R0003: {
-      fix: "Run the command with --help to see its input.",
+      fix: ({ current, newer }: { current?: string, newer?: string }) => newer === undefined
+        ? "Run the command with --help to see its input."
+        : `Run the command with --help to see its input. This is ViteHub v${current}, and v${newer} is on npm. If the docs show this input, run that release by its version, such as \`pnpm create vitehub@${newer}\`: pnpm holds a release back for its first day, so \`@latest\` can run the one before.`,
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     CLI_R0005: {

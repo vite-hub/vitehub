@@ -144,4 +144,48 @@ describe("guardRequest", () => {
     expect(multipartStopped).toBeUndefined()
     expect(multipartGuarded?.body).toEqual({ toString: "label" })
   })
+
+  it("skips cloning the Request when no app check is configured and clones when check is provided", async () => {
+    const withoutCheck = post({ body: "Hi" })
+    const withCheck = post({ body: "Hi" })
+    const OriginalRequest = globalThis.Request
+    const requestSpy = vi.fn(function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+      return new OriginalRequest(input, init)
+    }) as unknown as typeof Request
+    vi.stubGlobal("Request", requestSpy)
+    try {
+      const [stoppedA, guardedA] = await guardRequest(withoutCheck, { key: "comments:create" })
+      expect(stoppedA).toBeUndefined()
+      expect(guardedA?.body).toEqual({ body: "Hi" })
+      expect(requestSpy).not.toHaveBeenCalled()
+
+      const check = vi.fn(async (incoming: Request) => {
+        expect(await incoming.json()).toEqual({ body: "Hi" })
+        return undefined
+      })
+      const [stoppedB, guardedB] = await guardRequest(withCheck, { key: "comments:create", check })
+      expect(stoppedB).toBeUndefined()
+      expect(guardedB?.body).toEqual({ body: "Hi" })
+      expect(requestSpy).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("decodes sequential UTF-8 and BOM-prefixed bodies cleanly with the shared TextDecoder", async () => {
+    const bomPayload = new TextEncoder().encode(`\uFEFF${JSON.stringify({ body: "Héllo 🚀" })}`)
+    const bomRequest = new Request(`${origin}/_vitehub/comments/threads`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin },
+      body: bomPayload,
+    })
+    const [stopped1, guarded1] = await guardRequest(bomRequest, { key: "comments:create" })
+    expect(stopped1).toBeUndefined()
+    expect(guarded1?.body).toEqual({ body: "Héllo 🚀" })
+
+    const [stopped2, guarded2] = await guardRequest(post({ body: "café — 日本語" }), { key: "comments:create" })
+    expect(stopped2).toBeUndefined()
+    expect(guarded2?.body).toEqual({ body: "café — 日本語" })
+  })
 })

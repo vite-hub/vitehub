@@ -2,7 +2,7 @@ import { memoryStoreCapabilities } from "../core/capabilities.ts"
 import { assertWorkspaceDigest, workspaceConflictError, workspaceError } from "../core/errors.ts"
 import { copyJsonFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
-import { compareWorkspacePaths, isExcludedWorkspacePath, isWorkspaceBytes, normalizeWorkspacePath, sha256 } from "../core/path.ts"
+import { compareWorkspacePaths, createWorkspaceExclusionMatcher, isWorkspaceBytes, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { provideWorkspaceStoreTarget } from "./target.ts"
 import { replaceStorePath, type WorkspaceReplacement } from "./replacement.ts"
 import { diffSnapshots } from "./utils.ts"
@@ -82,8 +82,9 @@ class MemoryWorkspaceStore implements WorkspaceStore {
 
   async list(prefix = "", options: ListOptions = {}): Promise<WorkspaceEntry[]> {
     const normalizedPrefix = normalizeWorkspacePath(prefix)
+    const isExcluded = createWorkspaceExclusionMatcher(options.exclude)
     return await this.#entries((path) => {
-      if (path === normalizedPrefix || isExcludedWorkspacePath(path, options.exclude)) return false
+      if (path === normalizedPrefix || isExcluded(path)) return false
       if (normalizedPrefix && !path.startsWith(`${normalizedPrefix}/`)) return false
       return options.recursive || !normalizeWorkspacePath(path.slice(normalizedPrefix.length)).includes("/")
     })
@@ -167,6 +168,10 @@ class MemoryWorkspaceStore implements WorkspaceStore {
         if (options.force) return
         throw workspaceError(`[vitehub] Workspace path does not exist: ${path}.`)
       }
+      if (node.type === "file" && !normalized.includes("//")) {
+        this.#nodes.delete(normalized)
+        return
+      }
       if (node.type === "directory" && !options.recursive) {
         for (const key of this.#nodes.keys()) {
           if (key.startsWith(`${normalized}/`)) {
@@ -220,6 +225,25 @@ class MemoryWorkspaceStore implements WorkspaceStore {
       if (json === undefined) this.#meta.delete(key)
       else this.#meta.set(key, JSON.parse(json))
     }
+  }
+
+  seedFile(path: string, file: WorkspaceFile, verified: { digest: string, size: number }): void {
+    const metadata = copyJsonFileMetadata(path, file.metadata)
+    const normalized = normalizeWorkspacePath(path)
+    if (this.#nodes.get(normalized)?.type === "directory") {
+      throw workspaceError(`[vitehub] Cannot write a file over directory: ${normalized}.`)
+    }
+    this.#ensureParents(normalized)
+    this.#nodes.set(normalized, {
+      type: "file",
+      content: isWorkspaceBytes(file.content) ? new Uint8Array(file.content) : file.content,
+      digest: verified.digest,
+      size: verified.size,
+      revision: crypto.randomUUID(),
+      mediaType: file.mediaType,
+      metadata: structuredClone(metadata),
+      mtime: now(),
+    })
   }
 
   #writeFile(path: string, file: WorkspaceFile): void {
@@ -301,4 +325,14 @@ export function createMemoryWorkspaceStore(): WorkspaceStore {
 export function forkMemoryWorkspaceStore(store: WorkspaceStore): WorkspaceStore {
   if (!(store instanceof MemoryWorkspaceStore)) throw workspaceError("[vitehub] Only memory Workspace Stores can be forked.")
   return store.fork()
+}
+
+export function seedMemoryWorkspaceFile(
+  store: WorkspaceStore,
+  path: string,
+  file: WorkspaceFile,
+  verified: { digest: string, size: number },
+): void {
+  if (!(store instanceof MemoryWorkspaceStore)) throw workspaceError("[vitehub] Only memory Workspace Stores can be seeded.")
+  store.seedFile(path, file, verified)
 }

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
+import { createPaymentsStore } from "../src/database.ts"
 import { definePayments, stripe } from "../src/index.ts"
 import { paymentsOperations } from "../src/operations.ts"
 import { installPayments } from "../src/runtime.ts"
@@ -45,6 +46,23 @@ it("lists the payments with and without a status, and gets one order", async () 
   await expect(run("payments.get", { order: "missing" })).rejects.toMatchObject({ code: "PAYMENTS_NOT_FOUND" })
 })
 
+it("reads the latest payments in index order and keeps SQLite ties in insertion order", async () => {
+  const db = await dialects.sqlite()
+  const store = createPaymentsStore(db, "stripe")
+  for (const [id, now] of [["older", 1], ["z", 2], ["a", 2], ["latest", 3]] as const) {
+    await store.open({ ...order(id), user: null }, now)
+  }
+  expect((await store.list({ limit: 2 })).map(row => row.order)).toEqual(["latest", "z"])
+  const plan = await db.all("EXPLAIN QUERY PLAN SELECT * FROM vitehub_payments ORDER BY updated_at DESC LIMIT 100")
+  expect(plan).toMatchObject([{ detail: expect.stringContaining("vitehub_payments_updated") }])
+})
+
+it("can read the latest payments without a sort on Postgres", async () => {
+  const db = await dialects.postgres()
+  const plan = await db.execute("EXPLAIN SELECT * FROM vitehub_payments ORDER BY updated_at DESC LIMIT 1")
+  expect(plan.rows).toContainEqual({ "QUERY PLAN": expect.stringContaining("Index Scan using vitehub_payments_updated") })
+})
+
 it("retries onPaid for a paid order, and refuses an open one", async () => {
   const onPaid = vi.fn().mockRejectedValueOnce(new Error("mail server down")).mockResolvedValue(undefined)
   await install(onPaid)
@@ -74,4 +92,33 @@ it("prints the payments for the CLI", async () => {
     "Last error: mail server down",
     "",
   ].join("\n"))
+})
+
+it("reuses each Stripe currency formatter only within one payment list", () => {
+  using formats = vi.spyOn(Intl, "NumberFormat")
+  const row = { order: "a", status: "paid", provider: "stripe", currency: "isk", amount: 500, paidAmount: 400, updatedAt: 0 }
+  const rows = [
+    row,
+    { ...row, order: "b", currency: "jpy" },
+    { ...row, order: "c", currency: "kwd" },
+    { ...row, order: "d", currency: "ISK", paidAmount: null },
+    { ...row, order: "e", provider: "polar" },
+  ]
+  expect(print("payments.list", rows)).toBe([
+    "ORDER  STATUS  AMOUNT                    PAID                      UPDATED AT",
+    "a      paid    ISK 5.00                  ISK 4.00                  1970-01-01T00:00:00.000Z",
+    "b      paid    ¥500                      ¥400                      1970-01-01T00:00:00.000Z",
+    "c      paid    KWD 0.500                 KWD 0.400                 1970-01-01T00:00:00.000Z",
+    "d      paid    ISK 5.00                  -                         1970-01-01T00:00:00.000Z",
+    "e      paid    ISK 500 (provider units)  ISK 400 (provider units)  1970-01-01T00:00:00.000Z",
+    "",
+  ].join("\n"))
+  expect(formats).toHaveBeenCalledTimes(3)
+  print("payments.list", [row])
+  expect(formats).toHaveBeenCalledTimes(4)
+})
+
+it("rejects an invalid Stripe currency even after formatting a valid one", () => {
+  const row = { order: "a", status: "paid", provider: "stripe", currency: "usd", amount: 500, paidAmount: 500, updatedAt: 0 }
+  expect(() => print("payments.list", [row, { ...row, currency: "invalid" }])).toThrow(RangeError)
 })

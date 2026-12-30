@@ -24,7 +24,7 @@ const inlineHtml: ComarkPlugin = {
 /** Plugins that keep authored HTML blocks raw, as the template renderer expects. */
 export const htmlPlugins: ComarkPlugin[] = [inlineHtml]
 
-const defaultPlugins = [frontmatter, alert, taskList, components, attributes]
+const defaultPluginInstances: readonly ComarkPlugin[] = [frontmatter(), alert(), taskList(), components(), attributes()]
 
 /**
  * Comark's default plugins without linkify, so plain URLs stay text, then `plugins`.
@@ -35,7 +35,7 @@ export function templatePlugins(...plugins: ComarkPlugin[]): ComarkPlugin[] {
   for (const plugin of plugins) {
     if (!extras.has(plugin.name)) extras.set(plugin.name, plugin)
   }
-  const defaults = defaultPlugins.map(plugin => plugin()).filter(plugin => !extras.has(plugin.name))
+  const defaults = defaultPluginInstances.filter(plugin => !extras.has(plugin.name))
   const security = extras.get("security")
   extras.delete("security")
   return [...defaults, ...extras.values(), ...(security ? [security] : [])]

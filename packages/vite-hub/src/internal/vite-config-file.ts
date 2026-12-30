@@ -8,8 +8,10 @@ import { mergeConfig } from "vite"
 import { configFilePlugin, layerViteHubOptions, loadVitehubConfig, withDefaultHost } from "../config-file.ts"
 import { withShortInspect } from "../hook-errors.ts"
 import { nitroConfigRoot, withNitroConfigHost } from "../nitro-config-host.ts"
-import { isNitroOrderPlugin } from "../nitro-order.ts"
+import { isNitroOrderPlugin, nitroOrderPlugins } from "../nitro-order.ts"
+import { assertViteHubOptions } from "../option-checks.ts"
 import { viteHubPlugins } from "../plugins.ts"
+import { isolatePluginConfig } from "./cms-store-features.ts"
 import { guardFrameworkPlugins } from "./framework-entry.ts"
 
 import type { ConfigEnv, Plugin, PluginOption, UserConfig } from "vite"
@@ -58,12 +60,16 @@ export async function resolveApplicationOptions(options: ViteHubOptions, config:
 }
 
 /** Use Vite's normal pipeline when no file exists; otherwise configure the feature set once Vite supplies the root. */
-export function viteConfigFilePlugins(options: ViteHubOptions, defaults: PluginOption[]): PluginOption[] {
+export function viteConfigFilePlugins(options: ViteHubOptions, defaults: PluginOption[] | (() => PluginOption[])): PluginOption[] {
+  assertViteHubOptions(options, "`vitehub()`")
+  const deferred = findViteHubConfigFile(process.cwd()) !== undefined
+  const defaultPlugins = deferred ? nitroOrderPlugins() : typeof defaults === "function" ? defaults() : defaults
   function projectRoot(config: UserConfig & { vitehubCliRoot?: string }): string {
     return resolve(config.vitehubCliRoot ?? process.cwd(), config.root ?? ".")
   }
   const roots = new WeakMap<ConfigEnv, string | undefined>()
-  const hasFile = (config: UserConfig, env: ConfigEnv) => {
+  const useLoader = (config: UserConfig, env: ConfigEnv) => {
+    if (deferred) return true
     if (!roots.has(env)) roots.set(env, findViteHubConfigFile(projectRoot(config)))
     return roots.get(env) !== undefined
   }
@@ -77,7 +83,7 @@ export function viteConfigFilePlugins(options: ViteHubOptions, defaults: PluginO
   const loader: Plugin = {
     name: "vite-hub/config-file-loader",
     enforce: "pre",
-    apply: hasFile,
+    apply: useLoader,
     config: {
       order: "pre",
       async handler(config, env) {
@@ -86,7 +92,7 @@ export function viteConfigFilePlugins(options: ViteHubOptions, defaults: PluginO
           const { layered, resolved } = await resolveApplicationOptions(options, { ...config, root: config.root }, env)
           const plugins = await flattenPlugins(viteHubPlugins(resolved, false))
           selected = ordered(plugins.filter(plugin => !isNitroOrderPlugin(plugin) && applies(plugin, config, env)), plugin => plugin.enforce)
-          selected.push(configFilePlugin(withDefaultHost(layered, resolveBuildHost(resolved.host)), true))
+          selected.push(configFilePlugin(withDefaultHost(layered, resolveBuildHost(resolved.host)), Boolean(layered.file)))
           guardFrameworkPlugins(selected)
           config.plugins = [...config.plugins ?? [], ...selected]
           for (const { config: hook } of withHook(selected, "config")) {
@@ -118,5 +124,5 @@ export function viteConfigFilePlugins(options: ViteHubOptions, defaults: PluginO
       },
     },
   }
-  return [...defaults.map(plugin => configureWithoutFile(plugin, hasFile)), configureWithoutFile(metadata, hasFile), loader]
+  return [...defaultPlugins.map(plugin => configureWithoutFile(plugin, useLoader)), configureWithoutFile(metadata, useLoader), isolatePluginConfig(loader.name, useLoader), loader]
 }

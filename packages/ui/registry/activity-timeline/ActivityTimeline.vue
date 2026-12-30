@@ -6,7 +6,7 @@ import { computed, onMounted, ref } from "vue";
 import { Empty } from "../empty/index.ts";
 import { RelativeTime } from "../relative-time/index.ts";
 import { Skeleton } from "../skeleton/index.ts";
-import { groupActivityByDay, mergeActivity } from "./merge.ts";
+import { activityDayFormatter, groupActivityByDay, mergeActivity } from "./merge.ts";
 import type { ActivityTimelineEmits, ActivityTimelineEvent, ActivityTimelineProps, ActivityTimelineSlots } from "./types.ts";
 
 defineOptions({ name: "ActivityTimeline" });
@@ -31,7 +31,7 @@ onMounted(() => {
 });
 const zone = computed(() => props.timeZone ?? (mounted.value ? undefined : "UTC"));
 const days = computed(() => groupActivityByDay(mergeActivity([props.events], props.order), zone.value));
-const dayLabel = computed(() => new Intl.DateTimeFormat(props.locale, { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }));
+const dayLabel = computed(() => activityDayFormatter(props.locale));
 </script>
 
 <template>

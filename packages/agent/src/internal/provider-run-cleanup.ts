@@ -35,7 +35,7 @@ import { setAgentWorkspaceDiff } from "../agent-workspace-runtime.ts"
 import { traceAgentEvent } from "../trace.ts"
 import type { StreamEvent } from "../messages.ts"
 import type { AgentAdapterRunContext, AgentProviderLaunchCommand } from "../types.ts"
-import { workspaceAutoCommitDisabled, workspaceDefinitionWithAutoCommitRules } from "../workspace-agent.ts"
+import { workspaceAutoCommitDisabled, workspaceDefinitionWithAutoCommitRules } from "../workspace-agent-options.ts"
 import type { startChatGPTTransport } from "./chatgpt-transport.ts"
 import { isAuxiliaryAgentAdapterContext } from "./channels.ts"
 import type { ProviderSandboxRelay, ProviderSandboxSession } from "./provider-sandbox.ts"
@@ -100,6 +100,20 @@ export interface PartitionedProviderSessionStore {
   consume: (messageId?: string) => Promise<ProviderResumeState | undefined>
   restore: () => Promise<void>
   invalidate: () => Promise<void>
+}
+
+export function createProviderRootScavenger(scan: () => Promise<void>): () => Promise<void> {
+  let previous = Promise.resolve()
+  let queued: Promise<void> | undefined
+  return () => {
+    if (queued) return queued
+    queued = previous.then(() => {
+      queued = undefined
+      return scan()
+    })
+    previous = queued.catch(() => undefined)
+    return queued
+  }
 }
 
 export const providerCleanupTimeoutMs = 10_000

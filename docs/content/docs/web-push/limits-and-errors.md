@@ -13,6 +13,7 @@ icon: i-lucide-circle-alert
 | Message | 3,993 bytes | The JSON of `title`, `body`, `url`, `tag`, and `data` together |
 | Answer of a push service | 10 seconds | Then the device counts as `failed` |
 | Browser route | 60 requests per minute per user | Counted in memory in each server process |
+| Requests at a time | 50 in one `send()` | The other devices wait for their turn |
 | Many devices on Cloudflare Workers | About 200 in one `send()` | A Worker opens six connections at a time. Split a longer list with [Queue](/docs/queue) |
 
 `webPush.send()` waits for every push service. To answer a request sooner, send from a [Queue](/docs/queue) job.

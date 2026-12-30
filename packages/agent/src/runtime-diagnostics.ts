@@ -1,5 +1,5 @@
 import { withFix } from "@vite-hub/internal/diagnostics"
-import { defineDiagnostics } from "nostics"
+import { defineDiagnostics } from "./lazy-diagnostics.ts"
 import { agentDiagnosticOptions } from "./agent-diagnostic-options.ts"
 import { formatUnknownAgentMessage } from "./registry-error.ts"
 
@@ -51,8 +51,15 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_R0900: withFix("Raise observations.maxCount in the Agent Invocation journal options, or append fewer observations to this Invocation."),
     AGENT_R0901: withFix("Pass appendObservation(id, event, { id }) an observation id of at most 512 characters."),
     AGENT_R0902: withFix("Make the update() method of the custom Agent Invocation store save appendObservation, then retry the append."),
+    AGENT_R0840: withFix("Set the Channel route to true or to an object of chat route options, or remove route."),
+    AGENT_R0841: withFix("Set route on only one Channel of the Agent, or create one chat route per Channel."),
     AGENT_R0890: withFix("Read error.cause for the error of the Capability telemetry export, and fix the exporter endpoint or credentials of the Capability that the message names. The Agent run result does not change."),
     AGENT_R0891: withFix("Read the HTTP status and the message: send the request body, headers, signature, and route that the Agent HTTP API expects, or for a 5xx status fix the server setting that the message names."),
+    AGENT_R0893: withFix("Set VITEHUB_AGENT_STATE_URL to a durable libSQL URL, or set agent.providers.state in vitehub()."),
+    AGENT_R0894: withFix("Set VITEHUB_AGENT_STATE_URL to a remote libSQL URL, such as a Turso URL. The filesystem of this host is not durable."),
+    AGENT_R0895: withFix("Export the result of defineAgent() as the default export of the Agent file, then build again."),
+    AGENT_R0896: withFix("Check the Discord bot token and the Discord Channel options of the Agent. The listener logs the failure and tries again, so a short Discord outage needs no change."),
+    AGENT_R0897: withFix("Pass --port to the Deno Provider Output as a whole number from 0 to 65535."),
     AGENT_R0004: withFix("Pass the message through a model-backed Agent Driver, or give the attachment an HTTPS URL in place of the Blob."),
     AGENT_R0005: withFix("Pass the message through a model-backed Agent Driver, or give the attachment an HTTPS URL in place of the fetchData() callback."),
     AGENT_R0006: withFix("Set aiSdk({ execution: { attachments: { maxBytes } } }) to a positive number of bytes, or remove maxBytes to use the default."),
@@ -337,7 +344,7 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_R0957: withFix("Remove driver.credentials and driver.credentialProfile, and write the provider credentials with sandbox.home.files or sandbox.env."),
     AGENT_R0958: withFix("Remove the Workspace from an Agent with a sandbox, and use sandbox.checkout or sandbox.cwd for the working tree."),
     AGENT_R0959: withFix("Run an Agent with a sandbox on a Node.js host, not on Workers or Deno."),
-    AGENT_R0932: withFix("Configure Agent Invocations or the Console, or pass force to the replay. Use an Agent Invocation store that has delete() and prune(), such as a ViteHub store."),
+    AGENT_R0932: withFix("Configure Agent Invocations or the Console, or pass force to the replay. Use an Agent Invocation store that has delete(), deleteUser(), and prune(), such as a ViteHub store."),
     AGENT_R0933: withFix("Pass the history trigger when the Channel has more than one trigger, and give the value that the message names a non-empty string of at most 512 characters."),
     AGENT_R0929: withFix("Rename the Channel message method that the message names, because channel, data, and kind are reserved, or pass prune({ olderThanMs }) a non-negative safe integer."),
     AGENT_R0938: withFix("Set defineAgent({ driver: { cwd } }) to the path or resolver of an existing directory. For a Gmail response, check the Gmail API scopes of the OAuth client and run again."),
@@ -571,6 +578,36 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ key }: { key: string }) => `[vitehub] Channel State key "${key}" already has a transaction in this trigger call.`,
       fix: "Use one `channelState.transaction()` per key in a trigger call, and read and write that key inside its callback.",
     },
+    AGENT_CHANNEL_TASK_AGENT_AMBIGUOUS: {
+      why: ({ channel, agents }: { channel: string, agents: string }) => `[vitehub] Channel "${channel}" is served by more than one Agent (${agents}). Give the Channel one Agent.`,
+      fix: "Use the Channel that the message names in one Agent only.",
+    },
+    AGENT_CHANNEL_TASK_DELAY_INVALID: {
+      why: "[vitehub] enqueueChannelTask() delayMs must be a non-negative integer.",
+      fix: "Pass `delayMs` to `enqueueChannelTask()` as a whole number of milliseconds, 0 or more.",
+    },
+    AGENT_CHANNEL_TASK_KEY_INVALID: {
+      why: ({ method }: { method: "cancelChannelTask" | "enqueueChannelTask" }) => method === "enqueueChannelTask"
+        ? "[vitehub] enqueueChannelTask() key must be a non-empty string."
+        : "[vitehub] cancelChannelTask() needs the non-empty key that the task was enqueued with.",
+      fix: "Pass `key` as a non-empty string, and pass `cancelChannelTask()` the key that `enqueueChannelTask()` used.",
+    },
+    AGENT_CHANNEL_TASK_NAME_MISSING: {
+      why: ({ method, target }: { method: "cancelChannelTask" | "enqueueChannelTask" | "sendChannelTrigger", target: "task" | "trigger" }) => `[vitehub] ${method}() needs a non-empty Channel name and ${target} name.`,
+      fix: "Pass a non-empty Channel name and a non-empty task or trigger name to the function that the message names.",
+    },
+    AGENT_CHANNEL_TASK_NOT_BEFORE_INVALID: {
+      why: "[vitehub] enqueueChannelTask() notBefore must be a valid Date or a finite timestamp.",
+      fix: "Pass `notBefore` to `enqueueChannelTask()` as a valid `Date` or a timestamp in milliseconds.",
+    },
+    AGENT_CHANNEL_TASK_QUEUE_MISSING: {
+      why: ({ channel }: { channel: string }) => `[vitehub] Channel "${channel}" has no running webhook queue. Channel tasks need a declared Channel webhook and durable SQLite or libSQL Agent State in the same persistent Node server. Standalone serverless Schedule and API entries are not supported.`,
+      fix: "Declare a webhook for the Channel, give the Agent SQLite or libSQL Agent State, and call the function from the persistent Node server that hosts the webhook.",
+    },
+    AGENT_CHANNEL_TASK_START_CONFLICT: {
+      why: "[vitehub] enqueueChannelTask() takes notBefore or delayMs, not both.",
+      fix: "Pass `notBefore` or `delayMs` to `enqueueChannelTask()`, not both.",
+    },
     AGENT_CODEX_ISOLATION_LAUNCH_ARGS: {
       why: "[vitehub] Codex launch arguments conflict with isolated mode.",
       fix: "Remove plugin configuration overrides, flags that disable selected plugins or turn on isolated features, unclosed quotes, trailing backslashes, or the end-of-options marker from the launch arguments.",
@@ -735,6 +772,10 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "[vitehub] Agent invocations accept `database` only with `store: \"database\"`.",
       fix: "Set `store: \"database\"` next to `database` in the Agent `invocations` option, or remove `database`.",
     },
+    AGENT_INVOCATIONS_POSTGRES_DRIVER_UNSUPPORTED: {
+      why: ({ database }: { database: string }) => `[vitehub] The Postgres Database "${database}" uses a client that the Agent Invocation journal cannot use. The journal runs on postgres.js, a node-postgres Pool, and PGlite.`,
+      fix: "Run the Database on the default postgres.js driver, `driver: \"node-postgres\"`, or `driver: \"pglite\"`, or keep Agent Invocations in another Database.",
+    },
     AGENT_INVOCATION_CLAIM_CONFLICT: {
       why: "Invocation already exists or is claimed.",
       fix: "Another run already holds this Invocation, so this duplicate does not run. Read it with `invocations.get(id)`, or pass `force` to Channel replay to start it again.",
@@ -821,6 +862,18 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ name }: { name: string }) => `[vitehub] Unknown Agent preset "${name}". Import the preset definition and pass it to extends.`,
       fix: "Import the preset Agent Definition and pass it to `defineAgent({ extends })` instead of its name.",
     },
+    AGENT_QUOTAS_METERS_INVALID: {
+      why: "Agent quotas need a runs meter or a tokens meter.",
+      fix: "Use distinct meter names and reserve a positive whole number of tokens.",
+    },
+    AGENT_QUOTAS_SUBJECT_REQUIRED: {
+      why: "Agent quotas need a stable user ID.",
+      fix: "Link the Invoker to an Auth user or pass subject(context) to quotas().",
+    },
+    AGENT_QUOTAS_UNAVAILABLE: {
+      why: "The quotas() Capability could not load @vite-hub/quotas.",
+      fix: "Install @vite-hub/quotas in the app. Read error.cause for the import error.",
+    },
     AGENT_REPLAY_TASK_OTHER_AGENT: {
       why: ({ task }: { task: string | undefined }) => `Task "${task}" runs another Agent. Replay and dispatch() run tasks with run, or tasks of the replaying Agent; send this item through the Channel's webhook queue.`,
       fix: "Send the item through the Channel webhook queue, or make the Channel trigger select a task of the replaying Agent.",
@@ -838,6 +891,10 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_SKILL_NAME_INVALID: {
       why: ({ name }: { name: string }) => `[vitehub] Invalid Skill name "${name}". Use letters, digits, ".", "_", or "-".`,
       fix: "Name each Skill in `agentWithSkills(agent, skills)` with letters, digits, `.`, `_`, or `-`.",
+    },
+    AGENT_STATE_FILE_URL_UNSUPPORTED: {
+      why: ({ url }: { url: string }) => `[vitehub] Agent State cannot open the file: URL ${url} in workerd, which has no file system. Nitro's \`miniflare\` dev runner and Cloudflare Workers run in workerd.`,
+      fix: "Set agent.providers.state.url to a libSQL server URL, such as a Turso URL. If VITEHUB_AGENT_STATE_URL is supplied to the Worker, change or remove that override. To keep using the local file, run `vite dev` on a Node dev runner.",
     },
     AGENT_TASK_AGENT_NAME_MISSING: {
       why: ({ task, triggerId }: { task?: string, triggerId?: string }) => task

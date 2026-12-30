@@ -4,11 +4,11 @@
  * and compresses settled or streamable responses.
  * When `encodings` is empty (`[]`), negotiation, `Vary: Accept-Encoding`, 406, and compression are skipped
  * while weak ETag generation and 304 validation still run (for edge hosts that own compression).
- * Live bodies need a codec that can flush each chunk. If compression cannot start or encode the body,
+ * Live bodies need a codec that can flush when the source pauses. If compression cannot start or encode the body,
  * fall back to identity or return 406 for a negotiated non-HEAD 2xx response when the client refuses identity.
  * Does not import `node:*`.
  */
-import type { Codec, CodecRegistry } from "./codecs.ts"
+import { BODY_TAG, type Codec, type CodecRegistry } from "./codecs.ts"
 import { DEFAULT_ENCODINGS, DEFAULT_MAX_BUFFER, DEFAULT_THRESHOLD } from "./defaults.ts"
 import { bodyTag, matches, weaken } from "./etag.ts"
 import { negotiate } from "./negotiate.ts"
@@ -23,6 +23,10 @@ export interface InternalCompressorOptions extends CompressorOptions {
 }
 
 const DEFAULT_ETAG = true
+const EMPTY: Chunk = new Uint8Array(0)
+const NO_TRANSFORM = /(?:^|,)\s*no-transform\s*(?:,|$)/i
+const NO_STORE = /(?:^|,)\s*no-store\s*(?:,|$)/i
+const DIGITS = /^\d+$/
 
 const MEDIA = new Set([
   "application/json",
@@ -37,6 +41,7 @@ const MEDIA = new Set([
 ])
 
 type Chunk = Uint8Array<ArrayBuffer>
+type ReadResult = Awaited<ReturnType<ReadableStreamDefaultReader<Chunk>["read"]>>
 type ResponseBody = ConstructorParameters<typeof Response>[0]
 
 type SettledBody =
@@ -80,6 +85,7 @@ export function createCompressorInternal(
       ? "identity:off"
       : "identity:host"
   const offered = encodings.filter(encoding => codecs[encoding] !== undefined)
+  const computeBodyTag = codecs[BODY_TAG] ?? bodyTag
 
   async function respondWithDecision(request: Request, response: Response): Promise<CompressResult> {
     const start = performance.now()
@@ -95,25 +101,27 @@ export function createCompressorInternal(
     const typeCompressible = compressible(contentType)
 
     const { status } = response
-    const headers = new Headers(response.headers)
+    let headers: Headers | undefined
+    const mutableHeaders = (): Headers => headers ??= new Headers(response.headers)
     const head = request.method === "HEAD"
 
     const reply = (body: ResponseBody): Response =>
-      new Response(body, { status, statusText: response.statusText, headers })
+      new Response(body, { status, statusText: response.statusText, headers: headers ?? response.headers })
 
     const replyEncoded = (body: ResponseBody): Response => {
       // SAFETY: workerd reads encodeBody: "manual" on ResponseInit so it does not double-encode bodies that already carry Content-Encoding.
-      const init = { status, statusText: response.statusText, headers, encodeBody: "manual" } as ResponseInit
+      const init = { status, statusText: response.statusText, headers: mutableHeaders(), encodeBody: "manual" } as ResponseInit
       return new Response(body, init)
     }
 
+    const cacheControl = response.headers.get("cache-control")
     let encoding: Encoding | undefined
     let identityRefused = false
     let noTransform = false
 
     if (!codingSkipped && typeCompressible) {
-      vary(headers)
-      noTransform = /(?:^|,)\s*no-transform\s*(?:,|$)/i.test(headers.get("cache-control") ?? "")
+      vary(mutableHeaders())
+      noTransform = cacheControl !== null && NO_TRANSFORM.test(cacheControl)
       const accept = clientAcceptEncoding(request)
       const negotiation = negotiate(accept, noTransform ? [] : offered)
       identityRefused = negotiation.identityRefused
@@ -124,7 +132,7 @@ export function createCompressorInternal(
     const notAcceptable = (body: Response["body"]): CompressResult => {
       void body?.cancel().catch(() => {})
       return finish(
-        new Response(null, { status: 406, headers: { vary: headers.get("vary") ?? "" } }),
+        new Response(null, { status: 406, headers: { vary: (headers ?? response.headers).get("vary") ?? "" } }),
         "not-acceptable",
       )
     }
@@ -132,7 +140,7 @@ export function createCompressorInternal(
 
     const validate = (body: Response["body"], coding?: Encoding): CompressResult | undefined => {
       if (!etag) return
-      const cached = notModified(request, status, headers, coding)
+      const cached = notModified(request, status, headers ?? response.headers, coding)
       if (!cached) return
       void body?.cancel().catch(() => {})
       return finish(cached, "not-modified")
@@ -142,8 +150,8 @@ export function createCompressorInternal(
       if (cached) return cached
     }
 
-    const noStore = /(?:^|,)\s*no-store\s*(?:,|$)/i.test(headers.get("cache-control") ?? "")
-    const tagged = etag && request.method === "GET" && status === 200 && !noStore && !headers.has("etag")
+    const noStore = cacheControl !== null && NO_STORE.test(cacheControl)
+    const tagged = etag && request.method === "GET" && status === 200 && !noStore && !response.headers.has("etag")
     const candidateCodec = encoding ? codecs[encoding] : undefined
     const selected = encoding && candidateCodec ? { encoding, codec: candidateCodec } : undefined
 
@@ -156,9 +164,11 @@ export function createCompressorInternal(
             ? "identity:no-transform"
             : "identity:negotiated"
 
-    if (!selected && !tagged) {
-      if (!typeCompressible) return finish(response, "identity:type")
-      if (codingSkipped) return finish(response, skipDecision)
+    if (!selected && (!tagged || (response.body !== null && declaredLength(response.headers) > maxBuffer))) {
+      if (!headers) {
+        if (!typeCompressible) return finish(response, "identity:type")
+        if (codingSkipped) return finish(response, skipDecision)
+      }
       const decision: CompressDecision = head ? "passthrough" : identityDecision()
       return finish(reply(response.body), decision)
     }
@@ -184,21 +194,24 @@ export function createCompressorInternal(
         const cached = validate(settled.stream, selected.encoding)
         if (cached) return cached
       }
-      encoded(headers, selected.encoding)
-      headers.delete("content-length")
+      const outHeaders = mutableHeaders()
+      encoded(outHeaders, selected.encoding)
+      outHeaders.delete("content-length")
       return finish(replyEncoded(settled.stream.pipeThrough(transform)), selected.encoding)
     }
 
     const { bytes } = settled
+    const outHeaders = mutableHeaders()
     if (tagged) {
-      headers.set("etag", await bodyTag(bytes))
+      const tag = computeBodyTag(bytes)
+      outHeaders.set("etag", typeof tag === "string" ? tag : await tag)
       if (!mustEncode) {
         const cached = validate(null)
         if (cached) return cached
       }
     }
-    headers.delete("transfer-encoding")
-    headers.set("content-length", String(bytes.byteLength))
+    outHeaders.delete("transfer-encoding")
+    outHeaders.set("content-length", String(bytes.byteLength))
 
     if (!selected) {
       return finish(reply(bytes), identityDecision())
@@ -223,8 +236,8 @@ export function createCompressorInternal(
     if (!identityRefused && compressed.byteLength >= bytes.byteLength) {
       return finish(reply(bytes), "identity:incompressible")
     }
-    encoded(headers, selected.encoding)
-    headers.set("content-length", String(compressed.byteLength))
+    encoded(outHeaders, selected.encoding)
+    outHeaders.set("content-length", String(compressed.byteLength))
     return finish(replyEncoded(compressed), selected.encoding)
   }
 
@@ -261,7 +274,15 @@ function untransformable(response: Response): boolean {
 }
 
 function mediaType(contentType: string | null): string {
-  return contentType?.split(";")[0]?.trim().toLowerCase() ?? ""
+  if (!contentType) return ""
+  const semi = contentType.indexOf(";")
+  return (semi === -1 ? contentType : contentType.slice(0, semi)).trim().toLowerCase()
+}
+
+function declaredLength(headers: Headers): number {
+  const header = headers.get("content-length")
+  if (!header || !DIGITS.test(header)) return -1
+  return Number(header)
 }
 
 function compressible(type: string): boolean {
@@ -308,29 +329,43 @@ function notModified(
 
 async function settle(response: Response, maxBuffer: number): Promise<SettledBody> {
   const body: ReadableStream<Chunk> | null = response.body
-  if (!body) return { kind: "buffered", bytes: new Uint8Array(0) }
-  const header = response.headers.get("content-length") ?? ""
-  const declared = /^\d+$/.test(header)
-  if (declared && Number(header) > maxBuffer) return { kind: "oversized", stream: body }
+  if (!body) return { kind: "buffered", bytes: EMPTY }
+  if (declaredLength(response.headers) > maxBuffer) return { kind: "oversized", stream: body }
   const reader = body.getReader()
   const chunks: Chunk[] = []
   let size = 0
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), 0)
-  })
+  let timedOut = false
+  let onTimeout: (() => void) | undefined
+  const timer = setTimeout(() => {
+    timedOut = true
+    onTimeout?.()
+  }, 0)
   try {
     for (;;) {
+      if (timedOut) return { kind: "live", stream: replay(chunks, reader) }
       const read = reader.read()
-      const result = await Promise.race([read, late])
+      const result = await new Promise<ReadResult | undefined>((resolve, reject) => {
+        onTimeout = () => resolve(undefined)
+        read.then(
+          (value) => {
+            onTimeout = undefined
+            resolve(value)
+          },
+          (error) => {
+            onTimeout = undefined
+            reject(error)
+          },
+        )
+      })
       if (!result) return { kind: "live", stream: replay(chunks, reader, read) }
       if (result.done) return { kind: "buffered", bytes: concat(chunks, size) }
-      chunks.push(result.value)
+      chunks.push(new Uint8Array(result.value))
       size += result.value.byteLength
       if (size > maxBuffer) return { kind: "oversized", stream: replay(chunks, reader) }
     }
   }
   finally {
+    onTimeout = undefined
     clearTimeout(timer)
   }
 }
@@ -340,9 +375,10 @@ function replay(
   reader: ReadableStreamDefaultReader<Chunk>,
   pending?: ReturnType<typeof reader.read>,
 ): ReadableStream<Chunk> {
+  chunks.reverse()
   return new ReadableStream({
     async pull(controller) {
-      const chunk = chunks.shift()
+      const chunk = chunks.pop()
       if (chunk) {
         controller.enqueue(chunk)
         return
@@ -351,13 +387,16 @@ function replay(
       pending = undefined
       const result = await next
       if (result.done) controller.close()
-      else controller.enqueue(result.value)
+      else controller.enqueue(new Uint8Array(result.value))
     },
     cancel: reason => reader.cancel(reason),
   })
 }
 
 function concat(chunks: Chunk[], size: number): Chunk {
+  if (chunks.length === 0) return EMPTY
+  const [first] = chunks
+  if (chunks.length === 1 && first) return first
   const bytes = new Uint8Array(size)
   let offset = 0
   for (const chunk of chunks) {

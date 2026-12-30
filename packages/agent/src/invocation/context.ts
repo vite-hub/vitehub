@@ -13,21 +13,22 @@ import { type Message, createMessage } from "../messages.ts"
 import type {
   AgentCapabilityRegistries,
   AgentFinishDeliveryReminder,
+  SettleAgentQuota,
   ResolvedAgentFinishExtensionProvider,
   ResolvedAgentOutputExtensionProvider,
 } from "../capability-runtime.ts"
 import { isResponse } from "../internal/response.ts"
-import { isUIMessageStreamResult } from "../stream-output.ts"
+import { isUIMessageStreamResult } from "../internal/stream-result.ts"
 import type { AgentTraceContext } from "../trace.ts"
 import type {
   AgentRuntimeConfig,
+  AgentUsageRecord,
   AgentRuntimeContext,
   AgentInput,
   AgentDefinition,
   AgentRunContext,
   AgentChannels,
   AgentChannelDeliveryEffectIntent,
-  AgentToolStepItem,
   AgentDriverContribution,
   AgentChannelDeliveryFinishEffect,
   AgentErrorHookEvent,
@@ -46,6 +47,7 @@ import type {
 } from "../types.ts"
 import type { ReadonlyWorkspaceFacade, WorkspaceName, WritableWorkspaceFacade, WorkspaceDefinition } from "@vite-hub/workspace"
 import { syntheticWorkspaceRun } from "../definition/base-agent-keys.ts"
+import type { AgentToolResults } from "./stream-results.ts"
 import type { ActiveAgentActivity } from "./activity.ts"
 import type { AgentTelemetryScheduler } from "./telemetry.ts"
 import { hasAgentDefinition } from "./workflow-binding.ts"
@@ -95,13 +97,16 @@ export function deliveryReminderUsageAttributes(result: unknown): Record<string,
 }
 
 type SharedInvocationContext<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPTIONS> = {
+  reserveQuota?: AgentCapabilityRegistries["reserveQuota"]
+  settleQuota?: SettleAgentQuota
   activity?: ActiveAgentActivity
   channels?: AgentChannels<TRuntimeConfig>
   close: () => Promise<void>
-  toolResults: AgentToolStepItem[]
+  toolResults: AgentToolResults
   finalOutputRenderers: AgentCapabilityRegistries["finalOutputRenderers"]
   finishDeliveryEffectProviders: AgentChannelDeliveryFinishEffect[]
   finishDeliveryReminderProviders: AgentFinishDeliveryReminder[]
+  pendingReminderUsage?: AgentUsageRecord
   deliveryReminderRunner?: (result: unknown) => Promise<unknown>
   finishExtensionProviders: ResolvedAgentFinishExtensionProvider[]
   errorHook?: (event: AgentErrorHookEvent<TRuntimeConfig, CALL_OPTIONS>) => MaybePromise<void | AgentChannelDeliveryFinishEffectResult>
@@ -110,6 +115,7 @@ type SharedInvocationContext<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPT
   outputExtensionProviders: ResolvedAgentOutputExtensionProvider[]
   output?: AgentOutputDefinition
   runtimeContext: ResolvedAgentRuntimeContext<TRuntimeConfig>
+  startAfterQuota?: () => Promise<void>
   startTask?: Promise<void>
   telemetry: AgentCapabilityRegistries["telemetry"]
   telemetryAgent: { name?: string, version?: string }

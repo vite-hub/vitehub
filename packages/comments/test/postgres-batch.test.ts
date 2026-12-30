@@ -11,6 +11,8 @@ import { trackPostgresTransactionScopes } from "../../database/src/runtime/postg
 import { defineComments, defineCommentSubject } from "../src/index.ts"
 import { installComments } from "../src/install.ts"
 import { commentsPostgresSchema } from "../src/operations-core/database/postgres.ts"
+import { createCommentsStore } from "../src/operations-core/store.ts"
+import { tenantCommentsStore } from "../src/operations-core/tenant-store.ts"
 import { commentsTables } from "../src/tables.ts"
 import { ada } from "./harness.ts"
 
@@ -108,5 +110,43 @@ describe("comments on the Postgres db.batch()", () => {
     await expect(comments.reply(thread!.id, { body: "Third", author: ada })).rejects.toThrow()
     const [, stored] = await comments.get(thread!.id)
     expect(stored?.messages).toHaveLength(2)
+  })
+
+  it("pushes tenant scope into Postgres SQL for knownUsers, knownUsersByIds, and getByAttachment", async () => {
+    const store = createCommentsStore(pglite as unknown as CommentsDatabase, tables)
+    const key = "comments/pg/shared.png"
+    const owned = await store.createThread({
+      anchor: { kind: "page" },
+      attachments: [key],
+      author: { id: "pg-ada", name: "PG Ada" },
+      body: "Tenant A",
+      id: "pg-msg-a",
+      mentions: [],
+      now: 100,
+      scope: "pg-tenant-a",
+      subject: { kind: "page", id: "/" },
+      threadId: "pg-thread-a",
+    })
+    await store.createThread({
+      anchor: { kind: "page" },
+      attachments: [key],
+      author: { id: "pg-bob", name: "PG Ada Other" },
+      body: "Tenant B",
+      id: "pg-msg-b",
+      mentions: [],
+      now: 200,
+      scope: "pg-tenant-b",
+      subject: { kind: "page", id: "/" },
+      threadId: "pg-thread-b",
+    })
+    const tenantA = tenantCommentsStore(store, { tenant: "pg-tenant-a", scope: "site" })
+    const checked: string[] = []
+    expect(await tenantA.knownUsers("pg ada", 5, async (found) => {
+      checked.push(found.id)
+      return true
+    })).toEqual([{ id: "pg-ada", name: "PG Ada" }])
+    expect(checked).toEqual([owned.id])
+    expect(await tenantA.knownUsersByIds(["pg-ada", "pg-bob"], async () => true)).toEqual([{ id: "pg-ada", name: "PG Ada" }])
+    expect((await tenantA.getByAttachment(key)).threads.map(t => t.id)).toEqual([owned.id])
   })
 })

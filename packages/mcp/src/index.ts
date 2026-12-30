@@ -219,7 +219,7 @@ function createFeedbackInput(): McpFeedbackInput {
   }
 }
 
-const feedbackInput = /*#__PURE__*/ createFeedbackInput()
+let feedbackInput: McpFeedbackInput | undefined
 
 /** Define a feedback tool in server/mcp/tools/report_limitation.ts. The app chooses where to send reports. */
 export function defineMcpFeedbackTool({ handler, description, annotations, ...options }: McpFeedbackToolOptions): McpToolDefinition<McpFeedbackInput, undefined> {
@@ -227,7 +227,7 @@ export function defineMcpFeedbackTool({ handler, description, annotations, ...op
     ...options,
     description: description ?? `Send feedback to the developers. Use missing_capability for a missing tool, filter, or data. Use issue for a slow or failing tool or a misleading result. Describe what you needed and what happened. ${feedbackGuidance}`,
     annotations: { readOnlyHint: false, destructiveHint: false, ...annotations },
-    input: feedbackInput,
+    input: feedbackInput ??= createFeedbackInput(),
     async handler(report, context) {
       return await handler(report, context) ?? "Feedback received."
     },

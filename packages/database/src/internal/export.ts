@@ -15,6 +15,8 @@ import { createD1Query } from "./d1-migrations.ts"
 import { resolvePostgresTarget, withoutCredentials } from "./migration-plan.ts"
 import { quoteIdentifier } from "./migration-sql.ts"
 
+import type { FileHandle } from "node:fs/promises"
+
 import type { ResolvedDrizzleDatabaseConfig } from "../types.ts"
 import type { D1Query } from "./d1-migrations.ts"
 
@@ -155,12 +157,48 @@ async function dumpLibsql(config: { authToken?: string, url: string }, file: str
 }
 
 const pageSize = 500
+const writeBufferChars = 64 * 1024
+
+interface BufferedWriter {
+  flush: () => Promise<void>
+  push: (text: string) => boolean
+  write: (text: string) => Promise<void>
+}
+
+function createBufferedWriter(handle: FileHandle): BufferedWriter {
+  let chunks: string[] = []
+  let bufferedChars = 0
+
+  const flush = async () => {
+    if (chunks.length === 0) return
+    const data = Buffer.from(chunks.join(""), "utf8")
+    chunks = []
+    bufferedChars = 0
+    let written = 0
+    while (written < data.byteLength) {
+      const { bytesWritten } = await handle.write(data, written, data.byteLength - written)
+      written += bytesWritten
+    }
+  }
+
+  const push = (text: string) => {
+    chunks.push(text)
+    bufferedChars += text.length
+    return bufferedChars >= writeBufferChars
+  }
+
+  const write = async (text: string) => {
+    if (push(text)) await flush()
+  }
+
+  return { flush, push, write }
+}
 
 async function writeSqliteDump(query: D1Query, file: string, fail: ExportFailure, inTransaction = false): Promise<void> {
   const handle = await open(file, "wx")
   try {
-    const write = async (text: string) => { await handle.write(text) }
-    await write("PRAGMA defer_foreign_keys=TRUE;\n")
+    const writer = createBufferedWriter(handle)
+    await writer.write("PRAGMA defer_foreign_keys=TRUE;\n")
     const tableList = await query("PRAGMA table_list")
     const kinds = new Map(tableList
       .filter(row => field(row, "schema", 0) === "main")
@@ -173,19 +211,20 @@ async function writeSqliteDump(query: D1Query, file: string, fail: ExportFailure
       if (kinds.get(object.name)?.type === "virtual" && isContentlessFts5(object.sql)) {
         throw fail(`Cannot export contentless FTS5 table ${quoteIdentifier(object.name)} without losing its search index. Use a SQLite backup that preserves FTS shadow tables.`)
       }
-      await write(`${object.sql};\n`)
-      await writeRows(query, object.name, kinds.get(object.name), isFts5(object.sql), write, inTransaction)
+      await writer.write(`${object.sql};\n`)
+      await writeRows(query, object.name, kinds.get(object.name), isFts5(object.sql), writer, inTransaction)
     }
     if (objects.some(object => object.type === "table" && object.name === "sqlite_sequence")) {
-      await write("DELETE FROM sqlite_sequence;\n")
+      await writer.write("DELETE FROM sqlite_sequence;\n")
       for (const row of await query("SELECT quote(name), quote(seq) FROM sqlite_sequence")) {
-        await write(`INSERT INTO "sqlite_sequence" VALUES(${field(row, "quote(name)", 0)},${field(row, "quote(seq)", 1)});\n`)
+        await writer.write(`INSERT INTO "sqlite_sequence" VALUES(${field(row, "quote(name)", 0)},${field(row, "quote(seq)", 1)});\n`)
       }
     }
     for (const object of objects) {
       if (object.type === "table" || skipped(object.table)) continue
-      await write(`${object.sql};\n`)
+      await writer.write(`${object.sql};\n`)
     }
+    await writer.flush()
   }
   finally {
     await handle.close()
@@ -208,7 +247,7 @@ function isContentlessFts5(sql: string): boolean {
   return isFts5(sql) && tokens.some((token, index) => token === "content" && tokens[index + 1] === "=" && tokens[index + 2] === "")
 }
 
-async function writeRows(query: D1Query, table: string, kind: { type: string, withoutRowid: boolean } | undefined, fts5: boolean, write: (text: string) => Promise<void>, inTransaction: boolean) {
+async function writeRows(query: D1Query, table: string, kind: { type: string, withoutRowid: boolean } | undefined, fts5: boolean, writer: BufferedWriter, inTransaction: boolean) {
   const info = await query(`PRAGMA table_xinfo(${quoteIdentifier(table)})`)
   const columns = info.filter(row => Number(field(row, "hidden", 6)) === 0).map(row => String(field(row, "name", 1)))
   if (!columns.length) return
@@ -223,9 +262,33 @@ async function writeRows(query: D1Query, table: string, kind: { type: string, wi
     const name = quoteIdentifier(column)
     return `CASE WHEN typeof(${name}) = 'text' AND instr(${name}, char(0)) > 0 THEN 'CAST(X''' || hex(${name}) || ''' AS TEXT)' WHEN typeof(${name}) = 'real' AND ${name} = 1e999 THEN '1e999' WHEN typeof(${name}) = 'real' AND ${name} = -1e999 THEN '-1e999' ELSE quote(${name}) END AS c${index}`
   }).join(", ")
+  const columnCount = columns.length
+  const columnKeys = columns.map((_, index) => `c${index}`)
   const insert = `INSERT INTO ${quoteIdentifier(table)} (${columns.map(quoteIdentifier).join(",")}) VALUES(`
   const writePage = async (rows: unknown[], offset: number) => {
-    for (const row of rows) await write(`${insert}${columns.map((_, index) => field(row, `c${index}`, index + offset)).join(",")});\n`)
+    for (const row of rows) {
+      let line = insert
+      if (Array.isArray(row)) {
+        for (let index = 0; index < columnCount; index++) {
+          if (index > 0) line += ","
+          const value = row[index + offset]
+          if (value !== null && value !== undefined) line += String(value)
+        }
+      }
+      else if (isRecord(row)) {
+        for (let index = 0; index < columnCount; index++) {
+          if (index > 0) line += ","
+          const key = columnKeys[index]!
+          const value = Object.hasOwn(row, key) ? row[key] : undefined
+          if (value !== null && value !== undefined) line += String(value)
+        }
+      }
+      else {
+        for (let index = 1; index < columnCount; index++) line += ","
+      }
+      line += ");\n"
+      if (writer.push(line)) await writer.flush()
+    }
   }
   const pageRowid = kind?.type === "table" || fts5 ? rowid : undefined
   if (!pageRowid && !inTransaction) {

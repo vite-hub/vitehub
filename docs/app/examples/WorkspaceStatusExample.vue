@@ -10,7 +10,7 @@ const cursor = ref<WorkspaceCursor>({ column: 1, line: 1 });
 <template>
   <div class="mx-auto flex h-48 max-w-md flex-col overflow-hidden rounded-md border border-default">
     <WorkspaceEditor v-model="source" class="min-h-0 flex-1" :path="path" @cursor="cursor = $event" />
-    <div class="flex h-6 flex-none items-center gap-3.5 border-t border-default bg-muted px-3 text-[11.5px] text-muted">
+    <div class="flex h-6 flex-none items-center gap-4 border-t border-default bg-muted px-3 text-[11.5px] text-muted">
       <WorkspaceStatus :cursor="cursor" :path="path" />
     </div>
   </div>

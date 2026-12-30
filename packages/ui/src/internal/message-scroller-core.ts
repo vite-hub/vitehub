@@ -158,8 +158,14 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
     viewport() {
       let resizeObserver: ResizeObserver | undefined;
       let mutationObserver: MutationObserver | undefined;
+      let followFrame = 0;
       let pointerScrolling = false;
       let observed: [HTMLElement | null, HTMLElement | null] = [null, null];
+      const cancelFollow = () => {
+        if (!followFrame) return;
+        cancelAnimationFrame(followFrame);
+        followFrame = 0;
+      };
       const reanchor = (node: HTMLElement) => {
         if (!prependAnchor || node.scrollTop === prependAnchor.scrollTop) return;
         prependAnchor = visibleAnchor(node);
@@ -179,6 +185,19 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
         refresh();
         if (following) scrollToEnd({ behavior: "instant" });
       };
+      const scheduleFollow = () => {
+        if (followFrame) return;
+        followFrame = requestAnimationFrame(() => {
+          followFrame = 0;
+          follow();
+        });
+      };
+      const onResize = () => {
+        if (prependAnchor) {
+          cancelFollow();
+          follow();
+        } else scheduleFollow();
+      };
       const observe = () => {
         const viewport = view.viewport;
         if (observed[0] === viewport && observed[1] === content) return;
@@ -194,12 +213,13 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
       return {
         connect() {
           if (!view.viewport) return () => {};
-          resizeObserver = new ResizeObserver(follow);
-          mutationObserver = new MutationObserver(follow);
+          resizeObserver = new ResizeObserver(onResize);
+          mutationObserver = new MutationObserver(scheduleFollow);
           observed = [null, null];
           observe();
           follow();
           return () => {
+            cancelFollow();
             resizeObserver?.disconnect();
             mutationObserver?.disconnect();
             resizeObserver = undefined;

@@ -480,7 +480,7 @@ export const commentActions = {
     await allow(who, "write", target)
     const query = input.query.trim()
     if (query.length < (options.minimum ?? minimumQuery)) return []
-    return suggest(who.runtime, { console: who.console, gate: who.gate, limit: Math.min(input.limit ?? 5, maximumSuggestions), query, user: who.user, ...target })
+    return suggest(who.runtime, { signal: who.request?.signal, console: who.console, gate: who.gate, limit: Math.min(input.limit ?? 5, maximumSuggestions), query, user: who.user, ...target })
   },
 
   async upload(input: CommentUploadInput, who: CommentsCaller): Promise<CommentAttachment> {

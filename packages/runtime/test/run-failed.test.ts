@@ -1,6 +1,6 @@
 import { expect, it, onTestFinished, vi } from "vitest"
 
-import { emitRunFailed, onRunFailed } from "../src/internal/run-failed.ts"
+import { emitRunFailed, onRunFailed, toRunFailedError } from "../src/internal/run-failed.ts"
 import { silenceConsole } from "./support/lifecycle.ts"
 
 it("notifies other listeners when one throws synchronously", async () => {
@@ -24,4 +24,10 @@ it("notifies other listeners when one throws synchronously", async () => {
   await expect(emitRunFailed(event)).resolves.toBeUndefined()
   expect(listener).toHaveBeenCalledExactlyOnceWith(event)
   expect(log).toHaveBeenCalledExactlyOnceWith(expect.any(String), error)
+})
+
+it("keeps the original code and exactly 2,000 UTF-16 units before the ellipsis", () => {
+  const prefix = "x".repeat(1999)
+  expect(toRunFailedError({ code: "FAILED", message: prefix + "🐈" })).toEqual({ code: "FAILED", message: prefix + "\ud83d…" })
+  expect(toRunFailedError(prefix + "y")).toEqual({ message: prefix + "y" })
 })

@@ -27,7 +27,7 @@ import {
 } from "@vite-hub/internal/build/vite"
 import type { ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 import MagicString from "magic-string"
-import { loadEnv } from "vite"
+import * as vite from "vite"
 
 import { createEnvCliContributor } from "./cli.ts"
 import { formatDiagnostics } from "./core/diagnostics.ts"
@@ -241,7 +241,7 @@ export function hubEnv(options: EnvOptions = {}): EnvVitePlugin {
       }
     }
 
-    const loadedEnv = loadAllEnv(loadEnv, mode, projectRoot)
+    const loadedEnv = loadAllEnv(vite.loadEnv, mode, projectRoot)
     const context = createSourceContext({
       env: { ...loadedEnv, ...process.env },
       mode: "build",
@@ -313,7 +313,7 @@ export function hubEnv(options: EnvOptions = {}): EnvVitePlugin {
       let developmentSecretEnvKey: string | undefined
       if (env.command === "serve") {
         const projectRoot = resolveProjectRoot(config.root || process.cwd())
-        const resolvedSecret = await resolveDevelopmentSecret(projectRoot, loadAllEnv(loadEnv, env.mode, projectRoot))
+        const resolvedSecret = await resolveDevelopmentSecret(projectRoot, loadAllEnv(vite.loadEnv, env.mode, projectRoot))
         developmentSecret = resolvedSecret.secret
         developmentSecretGenerated = resolvedSecret.generated
         developmentSecretEnvKey = resolvedSecret.envKey

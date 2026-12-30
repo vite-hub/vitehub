@@ -6,6 +6,7 @@ import { join, resolve } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { parse } from "yaml"
 
+import { packageTestShards } from "../.github/scripts/select-ci-jobs.mjs"
 import viteConfig from "../vite.config.ts"
 
 interface Step {
@@ -487,11 +488,11 @@ describe("shared release verifier", () => {
     }
   })
 
-  it("gives the source checks the heap of the CI vite-hub shard", () => {
-    const ci: { jobs: { "package-tests": { strategy: { matrix: { shard: { name: string, "node-options"?: string }[] } } } } } = parse(readFileSync(resolve(root, ".github/workflows/ci.yml"), "utf8"))
-    const shard = ci.jobs["package-tests"].strategy.matrix.shard.find(candidate => candidate.name === "vite-hub")
-    expect(shard?.["node-options"]).toBeDefined()
-    expect(verifier.runs.steps.find(candidate => candidate.run === "vp run verify:source")?.env?.NODE_OPTIONS).toBe(shard?.["node-options"])
+  it("gives the source checks the heap of the CI vite-hub shards", () => {
+    const heaps = new Set(packageTestShards(["vite-hub"]).map(shard => shard.nodeOptions))
+    const [heap] = heaps
+    expect([...heaps]).toEqual([expect.any(String)])
+    expect(verifier.runs.steps.find(candidate => candidate.run === "vp run verify:source")?.env?.NODE_OPTIONS).toBe(heap)
   })
 
   it("runs the same source checks as the local verify gate", () => {
@@ -504,5 +505,9 @@ describe("shared release verifier", () => {
       cache: false,
       command: "vp run preflight && vp run knip:catalog && vp run lint && vp run doctor:typescript && vp run typecheck && vp run package:metadata && vp run test",
     })
+  })
+
+  it("builds the packages before the Console playground starts, so it runs in a new checkout", () => {
+    expect(viteConfig.run?.tasks?.["console:dev"]?.command).toMatch(/^vp run --cache -t vite-hub#build && vp dev /)
   })
 })

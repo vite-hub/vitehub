@@ -196,11 +196,17 @@ export function consoleUsageAgentOverview(
     .sort((left, right) => right.invocations - left.invocations || left.agent.localeCompare(right.agent));
 }
 
+let tokenFormat: Intl.NumberFormat | undefined;
+let compactTokenFormat: Intl.NumberFormat | undefined;
+let costFormat: Intl.NumberFormat | undefined;
+let dayFormat: Intl.DateTimeFormat | undefined;
+let hourFormat: Intl.DateTimeFormat | undefined;
+
 export function formatConsoleUsageTokens(value: number): string {
-  return new Intl.NumberFormat("en", {
-    maximumFractionDigits: 1,
-    notation: value >= 10_000 ? "compact" : "standard",
-  }).format(value);
+  const format = value >= 10_000
+    ? (compactTokenFormat ??= new Intl.NumberFormat("en", { maximumFractionDigits: 1, notation: "compact" }))
+    : (tokenFormat ??= new Intl.NumberFormat("en", { maximumFractionDigits: 1 }));
+  return format.format(value);
 }
 
 /** Keeps sub-cent decimal strings exact, so a small recorded cost does not show as $0.00. */
@@ -209,12 +215,13 @@ export function formatConsoleUsageCost(value: string, estimated = false): string
   if (resolved > 0 && resolved < 0.01 && /^0\.\d+$/.test(value)) {
     return `${estimated ? "~" : ""}$${value}`;
   }
-  const display = new Intl.NumberFormat("en", {
+  costFormat ??= new Intl.NumberFormat("en", {
     currency: "USD",
     maximumFractionDigits: 2,
     minimumFractionDigits: 2,
     style: "currency",
-  }).format(resolved);
+  });
+  const display = costFormat.format(resolved);
   return estimated ? `~${display}` : display;
 }
 
@@ -237,12 +244,10 @@ export function formatConsoleUsageCostEvidence(
 
 /** The server groups usage into UTC days and hours, so period labels use UTC as well. */
 export function formatConsoleUsagePeriod(value: string, resolution: "day" | "hour"): string {
-  return new Intl.DateTimeFormat(
-    "en",
-    resolution === "hour"
-      ? { day: "numeric", hour: "numeric", month: "short", timeZone: "UTC" }
-      : { day: "numeric", month: "short", timeZone: "UTC" },
-  ).format(new Date(value));
+  const format = resolution === "hour"
+    ? (hourFormat ??= new Intl.DateTimeFormat("en", { day: "numeric", hour: "numeric", month: "short", timeZone: "UTC" }))
+    : (dayFormat ??= new Intl.DateTimeFormat("en", { day: "numeric", month: "short", timeZone: "UTC" }));
+  return format.format(new Date(value));
 }
 
 /** The selected metric for one totals row, with the same evidence wording. */

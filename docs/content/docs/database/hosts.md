@@ -31,7 +31,7 @@ In one server process, writes and transactions on a local SQLite file take turns
 
 Several server processes can share one local SQLite file, for example with the `node-cluster` preset or PM2. By default, a write waits up to 5 seconds for the lock of another process before it fails with `SQLITE_BUSY`. With native SQLite, this wait blocks the server thread, so keep each write short.
 
-A local SQLite file opens in WAL mode. Readers can keep their snapshot while a writer commits. Writes keep libSQL’s default full synchronization (`synchronous = FULL`), so each commit waits for the disk. WAL keeps the data in a `-wal` file beside the database until a checkpoint. The server requests a checkpoint on clean shutdown. Other readers can delay it, so use `VACUUM INTO` or `vitehub database export` for backups. Copying `sqlite.db` alone can miss committed writes. WAL does not work on a network file system, so keep the file on a local disk. When SQLite refuses the switch, ViteHub leaves the file in its journal mode and logs a warning. `:memory:` databases and remote libSQL URLs are not changed.
+A local SQLite file opens in WAL mode, so readers keep their snapshot while a writer commits. Each commit waits for the disk (`synchronous = FULL`), so a power loss does not drop a write that already returned. SQLite keeps new writes in a `-wal` file beside the database until a checkpoint, so a copy of `sqlite.db` alone can miss some: back up with `VACUUM INTO` or `vitehub database export`. WAL does not work on a network file system. There, set `VITEHUB_SQLITE_JOURNAL_MODE=delete`.
 
 ### Use the real D1 database in development
 

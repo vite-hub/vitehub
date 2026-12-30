@@ -13,6 +13,7 @@ import { array, boolean, type InferOutput, object, optional, parse, record, stri
 import { parse as parseYaml } from "yaml"
 
 import { publicPackageBinContracts, publicPackageExportContracts } from "../public-package-exports"
+import { bundleEntries } from "./bundle-entries"
 import { assertRootDeclarationsAvoidOptionalPeers, packedManifest } from "./packed-app"
 import { skipVersionsYoungerThanADay } from "./release-age"
 import { type DeclarationDiagnostic, type DeclarationProgram, isPackageDeclarationFile } from "./declaration-diagnostics"
@@ -384,7 +385,9 @@ async function importPackageWithoutRootFallback(
         && isNodeImportable(contract)
         && (includeOptionalPeers || contract.optionalRuntimePeers.length === 0))
     const cloudflareContracts = importableContracts.filter(contract => contract.specifier.endsWith("/cloudflare/state"))
+    const bundledEntries = includeOptionalPeers ? [] : await resolveSpecifiers(runnerDir, importableContracts.map(contract => contract.specifier))
     await settled([
+      bundleEntries(runnerDir, bundledEntries.map(url => fileURLToPath(url))),
       importSpecifiers(runnerDir, importableContracts
         .filter(contract => !cloudflareContracts.includes(contract))
         .map(contract => contract.specifier)),
@@ -1078,6 +1081,39 @@ describe("published declaration diagnostics", () => {
     ].join("\n"))}`
 
     await importSpecifiers(tmpdir(), [guardedModule(1), guardedModule(2)])
+  })
+
+  it("fails the bundle of a lazy chunk that imports a name from an optional peer the app does not install", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-bundle-entries-"))
+    const packageRoot = join(root, "node_modules/@vite-hub/example")
+    try {
+      await mkdir(packageRoot, { recursive: true })
+      await Promise.all([
+        writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" })),
+        writeFile(join(packageRoot, "package.json"), JSON.stringify({
+          imports: { "#vitehub/example/config": "./config.js" },
+          name: "@vite-hub/example",
+          peerDependencies: { "example-peer": "*" },
+          peerDependenciesMeta: { "example-peer": { optional: true } },
+          type: "module",
+        })),
+        writeFile(join(packageRoot, "config.js"), "export default {}\n"),
+        writeFile(join(packageRoot, "static.js"), "export const load = () => import(\"./chunk.js\")\n"),
+        writeFile(join(packageRoot, "chunk.js"), "import { connect } from \"example-peer/client.js\"\nexport const client = connect\n"),
+        writeFile(join(packageRoot, "on-use.js"), [
+          "import config from \"#vitehub/example/config\"",
+          "import host from \"#vitehub/example/host\"",
+          "import { DurableObject } from \"cloudflare:workers\"",
+          "export const load = async () => [(await import(\"example-peer/client.js\")).connect, config, host, DurableObject]",
+          "",
+        ].join("\n")),
+      ])
+      await expect(bundleEntries(root, [join(packageRoot, "static.js")])).rejects.toThrow(/"connect" is not exported by .*example-peer/)
+      await bundleEntries(root, [join(packageRoot, "on-use.js")])
+    }
+    finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it("forwards non-Cloudflare imports through the host shim", async () => {

@@ -166,11 +166,11 @@ function configureNitroStorage(nitro: NitroCloudflareKVTarget, kv: KVViteRuntime
   if (Object.keys(mounts).length || nitro.kv) nitro.kv = mounts
 }
 
-function configureNitroCloudflareRequestEnv(nitro: NitroCloudflareKVTarget, kv: KVViteRuntimeConfig["kv"]): void {
+function configureNitroCloudflareRequestEnv(nitro: NitroCloudflareKVTarget, kv: KVViteRuntimeConfig["kv"], dev: boolean): void {
   const handlers: unknown[] = Array.isArray(nitro.handlers)
     ? nitro.handlers.filter(handler => !(isPlainObject(handler) && handler.handler === KV_CLOUDFLARE_REQUEST_ENV_MIDDLEWARE))
     : []
-  if (hasStoreDriver(kv, "cloudflare")) handlers.unshift({ handler: KV_CLOUDFLARE_REQUEST_ENV_MIDDLEWARE, middleware: true, route: "/**" })
+  if (dev && hasStoreDriver(kv, "cloudflare")) handlers.unshift({ handler: KV_CLOUDFLARE_REQUEST_ENV_MIDDLEWARE, middleware: true, route: "/**" })
   if (handlers.length || Array.isArray(nitro.handlers)) nitro.handlers = handlers
 }
 
@@ -326,8 +326,9 @@ function reconcileNitroCloudflareKV(
   kv: KVViteRuntimeConfig["kv"],
   ownedNamespaces: Set<{ binding: string, id?: string }>,
   provisionState: ReturnType<typeof readProvisionStateSync>,
+  dev: boolean,
 ): void {
-  configureNitroCloudflareRequestEnv(target, kv)
+  configureNitroCloudflareRequestEnv(target, kv, dev)
   configureNitroPlugin(target, kv)
   configureNitroStorage(target, kv)
   const namespaces = target.cloudflare?.wrangler?.kv_namespaces
@@ -359,7 +360,7 @@ function configureNitroCloudflareKV(
   ownedNamespaces.clear()
 
   const kv = resolveKVViteConfig(options, input).kv
-  configureNitroCloudflareRequestEnv(target, kv)
+  configureNitroCloudflareRequestEnv(target, kv, Boolean(input.dev))
   configureNitroPlugin(target, kv)
   if (VITEHUB_NITRO_CONFIG_CONTEXT in config && config[VITEHUB_NITRO_CONFIG_CONTEXT] === true) configureNitroStorage(target, kv)
   if (kv) {
@@ -391,7 +392,7 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
   const resolutionInput = (): KVResolutionInput => ({ dev: command === "serve", env: command === "serve" ? viteEnv : undefined, hosting: hosting(), postgresDatabase: postgresDatabase() })
   let nitroOwned = false
   let resolvedNitroPreset: string | undefined
-  let nitroOptions: NitroCloudflareKVTarget | undefined
+  let nitroOptions: (NitroCloudflareKVTarget & { dev?: boolean }) | undefined
   const ownedNitroNamespaces = new Set<{ binding: string, id?: string }>()
   let resolved: ResolvedConfig | undefined
   let providerOutput: ReturnType<typeof useProviderOutputCatalog> | undefined
@@ -420,7 +421,7 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
       throw kvErrorDiagnostics.KV_FS_LITE_UNSUPPORTED()
     }
     const provisionState = readProvisionStateSync(projectRoot)
-    if (nitroOptions) reconcileNitroCloudflareKV(nitroOptions, runtimeConfig.kv, ownedNitroNamespaces, provisionState)
+    if (nitroOptions) reconcileNitroCloudflareKV(nitroOptions, runtimeConfig.kv, ownedNitroNamespaces, provisionState, nitroOptions.dev ?? command === "serve")
     if (hasNitroConfigContext(config) || isPlainObject(getResolvedNitroConfig(config))) {
       nitroOwned = configureNitroCloudflareKV(config, options, resolutionInput(), ownedNitroNamespaces, provisionState)
     }
@@ -448,8 +449,12 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
           resolvedNitroPreset = nitro.options.preset
           runtimeConfig = undefined
         }
-        if (runtimeConfig) reconcileNitroCloudflareKV(nitroOptions, runtimeConfig.kv, ownedNitroNamespaces, readProvisionStateSync(projectRoot))
-        else configureNitroStorage(nitroOptions, resolveKVViteConfig(options, resolutionInput()).kv)
+        if (runtimeConfig) reconcileNitroCloudflareKV(nitroOptions, runtimeConfig.kv, ownedNitroNamespaces, readProvisionStateSync(projectRoot), nitro.options.dev ?? command === "serve")
+        else {
+          const { kv } = resolveKVViteConfig(options, resolutionInput())
+          configureNitroCloudflareRequestEnv(nitroOptions, kv, nitro.options.dev ?? command === "serve")
+          configureNitroStorage(nitroOptions, kv)
+        }
         nitro.hooks?.hook("prerender:config", (config: KVPrerenderConfig) => {
           const prerender = resolveKVViteConfig(options, { hosting: hosting(), prerender: true })
           if (hasStoreDriver(prerender.kv, "deno-kv")) return

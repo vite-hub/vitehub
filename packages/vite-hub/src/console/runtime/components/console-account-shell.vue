@@ -328,7 +328,7 @@ async function retry(): Promise<void> {
 }
 
 .vitehub-account-shell__dot {
-  border-radius: 999px;
+  border-radius: 9999px;
   flex-shrink: 0;
   height: 0.5rem;
   width: 0.5rem;

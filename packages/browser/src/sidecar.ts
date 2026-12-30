@@ -119,7 +119,7 @@ export async function startBrowserSidecar(options: BrowserSidecarOptions = {}): 
 /** `startBrowserSidecar()` with the options of its egress proxy, such as the DNS lookup. Tests use it to fake DNS answers. */
 export async function startBrowserSidecarWithEgress({ host = "0.0.0.0", port = 9222, token, ...browser }: BrowserSidecarOptions, egress: EgressProxyOptions): Promise<BrowserSidecar> {
   if (!token?.trim() && !isLoopback(host)) throw browserErrorDiagnostics.BROWSER_SIDECAR_TOKEN_REQUIRED({ host })
-  const session = await localBrowserWithEgress(browser, egress).open({ network: "public" })
+  const session = await localBrowserWithEgress(browser, egress, { pooled: false }).open({ network: "public" })
   const chromium = new URL(session.connection.endpoint)
   session.connection.onNetworkBlocked?.(block => console.warn(`[vitehub:browser] The sidecar blocked ${block.url}: ${block.reason}`))
   const authorized = authorizes(token)

@@ -52,10 +52,10 @@ describe("Blob failures in logs", () => {
   it("puts a transform cache read failure on the request's wide event, without the pathname", async () => {
     setEvlogBridge(evlogStub())
     const console = vi.spyOn(globalThis.console, "error").mockImplementation(() => {})
-    const get = driver.get.bind(driver)
-    vi.spyOn(driver, "get").mockImplementation(async (path) => {
+    const getStream = driver.getStream!.bind(driver)
+    vi.spyOn(driver, "getStream").mockImplementation(async (path, streamOptions) => {
       if (path.startsWith("_vitehub/derived/")) throw leakyError("ECONNRESET")
-      return get(path)
+      return getStream(path, streamOptions)
     })
     const log = { set: vi.fn(), warn: vi.fn(), error: vi.fn() }
     const request = Object.assign(new Request(`https://photos.example/${pathname}`), { context: { log } })

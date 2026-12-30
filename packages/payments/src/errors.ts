@@ -23,12 +23,12 @@ export const paymentsErrors = /*#__PURE__*/ defineErrors({
     },
     PAYMENTS_INPUT_INVALID: {
       why: ({ message }: { message: string }) => `[vitehub] payments.checkout(): ${message}`,
-      fix: "Pass an order id, a whole `amount` in the smallest currency unit, a three-letter `currency`, a `name`, and absolute `successUrl` and `cancelUrl`.",
+      fix: "Pass an order id, a whole `amount` in the smallest currency unit, a three-letter `currency`, a `name`, and absolute `successUrl` and `cancelUrl`. Pass `stripe` only with the provider `stripe()`.",
       status: 400,
     },
     PAYMENTS_NOT_CONFIGURED: {
       why: ({ variable }: { variable: string }) => `[vitehub] Payments needs ${variable}.`,
-      fix: "Set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` in the server env. A development server without `STRIPE_SECRET_KEY` uses the local pay page.",
+      fix: "Set the variable in the server env. `stripe()` needs `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. A development server without `STRIPE_SECRET_KEY` uses the local pay page.",
       status: 503,
     },
     PAYMENTS_NOT_FOUND: {
@@ -51,9 +51,19 @@ export const paymentsErrors = /*#__PURE__*/ defineErrors({
       status: 409,
     },
     PAYMENTS_PROCESSING: {
-      why: ({ order }: { order: string }) => `[vitehub] The order ${JSON.stringify(order)} waits for Stripe: a bank payment is clearing, or the session is complete and its event did not arrive yet.`,
-      fix: "Wait for the webhook. Stripe sends `checkout.session.completed`, `async_payment_succeeded`, or `async_payment_failed`. When the event does not arrive, resend it from the Stripe Dashboard.",
+      why: ({ order }: { order: string }) => `[vitehub] The order ${JSON.stringify(order)} waits for the payment provider: a payment is clearing, its event did not arrive yet, or Payments holds a payment with another amount or currency.`,
+      fix: "Read `lastError` of `payments.get(order)`. When it is empty, wait for the webhook. When the event does not arrive, send it again from the dashboard of the provider. When it names another amount or currency, refund that payment and make a new order id.",
       status: 409,
+    },
+    PAYMENTS_PROVIDER_CHANGED: {
+      why: ({ order, from, to }: { order: string, from: string, to: string }) => `[vitehub] The order ${JSON.stringify(order)} has a session of the provider ${JSON.stringify(from)}, and the app now uses ${JSON.stringify(to)}.`,
+      fix: "Make a new order id. The payer can still pay the old session, so cancel it at the old provider first.",
+      status: 409,
+    },
+    PAYMENTS_PROVIDER_FAILED: {
+      why: ({ provider }: { provider: string }) => `[vitehub] The payment provider ${JSON.stringify(provider)} threw an error. The order did not change.`,
+      fix: "Read `error.cause` for the error of the provider, then call `payments.checkout()` again.",
+      status: 502,
     },
     PAYMENTS_RETRY_REFUSED: {
       why: ({ order, reason }: { order: string, reason: string }) => `[vitehub] payments.retry() did not run onPaid for the order ${JSON.stringify(order)}: ${reason}.`,
@@ -62,7 +72,7 @@ export const paymentsErrors = /*#__PURE__*/ defineErrors({
     },
     PAYMENTS_STORE_FAILED: {
       why: ({ action }: { action: string }) => `[vitehub] Payments could not ${action}.`,
-      fix: "Read `error.cause`. When it names a missing table, run `vitehub database generate` and `vitehub database migrate`.",
+      fix: "Read `error.cause`. When it names a missing table or column, run `vitehub database generate` and `vitehub database migrate`.",
       status: 503,
     },
     PAYMENTS_STRIPE_UNREACHABLE: {

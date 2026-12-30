@@ -1700,6 +1700,24 @@ describe("defineAgent workspace option", () => {
     expectFallbackPrompt("client.py:7")
   })
 
+  it("keeps the exact JSON prefix of each tool result when a stream aborts", async () => {
+    const outputs = [
+      "x".repeat(3998) + "😀end",
+      "x".repeat(3998) + "\uD800end",
+      "\"\n\\".repeat(2000),
+      { toJSON: () => ({ text: "y".repeat(5000) }) },
+    ]
+    agentStream.mockResolvedValueOnce(fullStreamOf(
+      ...outputs.map((output, index) => ({ output, toolCallId: String(index), type: "tool-output-available" })),
+      { type: "abort" },
+    ))
+
+    await collectStreamEvents(docsModelAgent())
+
+    const expected = outputs.map(output => JSON.stringify(output).slice(0, 4000)).join("\n\n---\n\n")
+    expectFallbackPrompt(`Workspace tool results:\n${expected}`)
+  })
+
   it("synthesizes streamed answers when tool loops finish with tool calls after pre-tool text", async () => {
     agentStream.mockResolvedValueOnce(fullStreamOf(
       { id: "msg-1", text: "I will inspect the workspace first.", type: "text-delta" },
@@ -2294,8 +2312,6 @@ describe("defineAgent workspace option", () => {
     const settings = agentSettings.at(-1)!
     expect(settings).toMatchObject({
       onStepEnd,
-      onToolExecutionEnd,
-      onToolExecutionStart,
       runtimeContext: expect.objectContaining({
         input: expect.objectContaining({ messages: [] }),
         run: { runId: "run_123" },
@@ -2309,8 +2325,8 @@ describe("defineAgent workspace option", () => {
     await (settings.onToolExecutionEnd as (event: unknown) => Promise<void>)({ durationMs: 12, toolName: "shell" })
 
     expect(onStepEnd).toHaveBeenCalledWith({ stepNumber: 1 })
-    expect(onToolExecutionStart).toHaveBeenCalledWith({ toolName: "shell" })
-    expect(onToolExecutionEnd).toHaveBeenCalledWith({ durationMs: 12, toolName: "shell" })
+    expect(onToolExecutionStart).toHaveBeenCalledExactlyOnceWith({ toolName: "shell" })
+    expect(onToolExecutionEnd).toHaveBeenCalledExactlyOnceWith({ durationMs: 12, toolName: "shell" })
     expect((settings.runtimeContext as { run?: unknown }).run).toEqual({ runId: "run_123" })
   })
 
@@ -3723,6 +3739,9 @@ Report unexpected failures and wasted work, then continue the task.
 
   it("marks listed lazy source files as materialized when stored metadata is present", async () => {
     list.mockResolvedValue([
+      { path: "docs/guides/start.md", type: "file" },
+      { path: "docs/guides", type: "directory" },
+      { path: "docs/guides/end.md", type: "file" },
       { mtime: 1710000000000, path: "docs/guides/start.md", size: 128, type: "file" },
     ])
     const agent = withExplicitWorkspaceName(defineAgent({
@@ -3742,6 +3761,9 @@ Report unexpected failures and wasted work, then continue the task.
       files: [{
         children: [{
           children: [{
+            kind: "file",
+            path: "docs/guides/end.md",
+          }, {
             kind: "file",
             materialized: true,
             materializedAt: "2024-03-09T16:00:00.000Z",

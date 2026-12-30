@@ -72,6 +72,10 @@ function netlifyApi(hosts: FakeHosts): { fetch: typeof fetch, requests: { method
     const path = new URL(url).pathname
     const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { headers: { "content-type": "application/json" }, status })
     const key = /\/env\/(\w+)$/u.exec(path)?.[1]
+    if (method === "GET" && path.endsWith("/env")) {
+      const keys = [...new Set(Object.values(state.netlify).flatMap(values => Object.keys(values)))]
+      return json(keys.map(name => ({ key: name, scopes: ["functions"], is_secret: true })))
+    }
     if (method === "GET" && key) {
       const found = Object.values(state.netlify).some(values => key in values)
       return found ? json({ key, scopes: ["functions"], is_secret: true }) : json({ message: "Not Found" }, 404)
@@ -269,7 +273,7 @@ describe("vitehub env push", () => {
     const diff = await envCommand<DiffJson>(["diff"], root, hosts.env)
     expect(diff.exitCode, diff.stdout + diff.stderr).toBe(0)
     expect(diff.json).toMatchObject({ extra: [], missing: { optional: [], required: [] }, ok: true })
-    expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["secret", "list"], ["secret", "put"], ["secret", "put"], ["secret", "list"]])
+    expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["secret", "list"], ["secret", "bulk"], ["secret", "list"]])
   })
 
   it("lists the secrets of a linked Cloudflare Worker that has no deploy yet as empty in `env diff`", async () => {
@@ -306,9 +310,23 @@ describe("vitehub env push", () => {
     expect(result.json.skipped).toEqual([])
     const calls = await hosts.calls()
     const writes = calls.filter(call => call.stdin)
-    expect(writes).toHaveLength(4)
-    if (host === "deno") expect(writes.map(call => call.stdin)).toEqual([`VITEHUB_SECRET='${canary}'\n`, "VITEHUB_GITHUB_TOKEN='gh-from-shell'\n", "SENTRY_DSN='https://sentry.example/1'\n", "VITEHUB_CONSOLE_KEY_CI='console-key-ci'\n"])
-    else expect(writes.map(call => call.stdin)).toEqual([canary, "gh-from-shell", "https://sentry.example/1", "console-key-ci"])
+    if (host === "cloudflare") {
+      expect(writes).toHaveLength(1)
+      expect(JSON.parse(writes[0]!.stdin)).toEqual({
+        VITEHUB_SECRET: canary,
+        VITEHUB_GITHUB_TOKEN: "gh-from-shell",
+        SENTRY_DSN: "https://sentry.example/1",
+        VITEHUB_CONSOLE_KEY_CI: "console-key-ci",
+      })
+    }
+    else if (host === "deno") {
+      expect(writes).toHaveLength(1)
+      expect(writes[0]!.stdin).toBe(`VITEHUB_SECRET='${canary}'\nVITEHUB_GITHUB_TOKEN='gh-from-shell'\nSENTRY_DSN='https://sentry.example/1'\nVITEHUB_CONSOLE_KEY_CI='console-key-ci'\n`)
+    }
+    else {
+      expect(writes).toHaveLength(4)
+      expect(writes.map(call => call.stdin).sort()).toEqual([canary, "gh-from-shell", "https://sentry.example/1", "console-key-ci"].sort())
+    }
     expectNoLeak(calls, result.stdout + result.stderr, [canary, "gh-from-shell", "console-key-ci", ...hostTokens])
     expect(JSON.stringify(result.json)).not.toContain(canary)
   })
@@ -319,7 +337,7 @@ describe("vitehub env push", () => {
     const result = await cliProcess(["env", "push", "--yes", "--json"], root, hosts.env).exited
 
     expect(result.code, result.stderr).toBe(0)
-    expect((await hosts.calls()).filter(call => call.stdin).map(call => call.stdin)).toContain(canary)
+    expect((await hosts.calls()).filter(call => call.stdin).map(call => call.stdin).join("\n")).toContain(canary)
     expectNoLeak(await hosts.calls(), result.stdout + result.stderr, [canary, "gh-from-shell", "console-key-ci", ...hostTokens])
   })
 
@@ -327,9 +345,9 @@ describe("vitehub env push", () => {
     const vercelRoot = await linkedProject(["vercel"], local)
     const vercel = await fakeHosts(hostEnv.vercel)
     await envCommand(["push", "--yes", "--only", "VITEHUB_SECRET", "--only", "SENTRY_DSN"], vercelRoot, vercel.env)
-    expect((await vercel.calls()).filter(call => call.argv[1] === "add").map(call => call.argv)).toEqual([
-      ["env", "add", "VITEHUB_SECRET", "--environment", "production", "--sensitive", "--force", "--yes", "--project", "prj_1", "--scope", "team_1"],
+    expect((await vercel.calls()).filter(call => call.argv[1] === "add").map(call => call.argv).sort((left, right) => left[2]!.localeCompare(right[2]!))).toEqual([
       ["env", "add", "SENTRY_DSN", "--environment", "production", "--no-sensitive", "--force", "--yes", "--project", "prj_1", "--scope", "team_1"],
+      ["env", "add", "VITEHUB_SECRET", "--environment", "production", "--sensitive", "--force", "--yes", "--project", "prj_1", "--scope", "team_1"],
     ])
 
     const denoRoot = await linkedProject(["deno"], local)
@@ -337,7 +355,6 @@ describe("vitehub env push", () => {
     await seedHostState(deno, seeded.deno)
     await envCommand(["push", "--yes", "--only", "VITEHUB_SECRET", "--only", "SENTRY_DSN"], denoRoot, deno.env)
     expect((await deno.calls()).filter(call => call.argv[2] === "load").map(call => call.argv)).toEqual([
-      ["deploy", "env", "load", "/dev/stdin", "--replace", "--json", "--non-interactive", "--org", "acme", "--app", "my-app"],
       ["deploy", "env", "load", "/dev/stdin", "--replace", "--non-secrets", "SENTRY_DSN", "--json", "--non-interactive", "--org", "acme", "--app", "my-app"],
     ])
   })
@@ -420,10 +437,9 @@ describe("vitehub env push", () => {
 
     expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     expect(api.requests.map(request => [request.method, request.url, request.body])).toEqual([
-      ["GET", "https://api.netlify.com/api/v1/accounts/acct-1/env/VITEHUB_SECRET?site_id=site-1", undefined],
-      ["PATCH", "https://api.netlify.com/api/v1/accounts/acct-1/env/VITEHUB_SECRET?site_id=site-1", { context: "production", value: canary }],
-      ["GET", "https://api.netlify.com/api/v1/accounts/acct-1/env/GITHUB_TOKEN?site_id=site-1", undefined],
+      ["GET", "https://api.netlify.com/api/v1/accounts/acct-1/env?site_id=site-1", undefined],
       ["POST", "https://api.netlify.com/api/v1/accounts/acct-1/env?site_id=site-1", [{ is_secret: true, key: "GITHUB_TOKEN", scopes: ["functions"], values: [{ context: "production", value: "gh-from-file" }] }]],
+      ["PATCH", "https://api.netlify.com/api/v1/accounts/acct-1/env/VITEHUB_SECRET?site_id=site-1", { context: "production", value: canary }],
     ])
     expectNoLeak(await hosts.calls(), result.stdout + result.stderr, [canary, "gh-from-file", ...hostTokens])
   })
@@ -492,7 +508,11 @@ SENTRY_DSN=encrypted:BDVAnrfFrkI2lE2NgsxhgRJjKYVTuZ2NR70tJSQ2H95SbqxVLUXNFD3oFwh
         { encrypted: true, name: "SENTRY_DSN", replaced: false, secret: false, source: ".env.production" },
       ])
       const calls = await hosts.calls()
-      expect(calls.filter(call => call.stdin).map(call => call.stdin)).toEqual(plaintext)
+      expect(calls.filter(call => call.stdin).map(call => JSON.parse(call.stdin))).toEqual([{
+        VITEHUB_SECRET: plaintext[0],
+        GITHUB_TOKEN: plaintext[1],
+        SENTRY_DSN: plaintext[2],
+      }])
       expect((await hosts.state()).secrets).toEqual({ GITHUB_TOKEN: "gh-enc-4d2e", SENTRY_DSN: "https://sentry.example/enc", VITEHUB_SECRET: canary })
       expectNoLeak(calls, result.stdout + result.stderr, [...plaintext, privateKey, ...hostTokens])
     })
@@ -574,14 +594,43 @@ SENTRY_DSN=encrypted:BDVAnrfFrkI2lE2NgsxhgRJjKYVTuZ2NR70tJSQ2H95SbqxVLUXNFD3oFwh
   })
 
   it("redacts the values from host CLI error output", async () => {
-    const root = await linkedProject(["cloudflare"], local)
-    const hosts = await fakeHosts({ ...hostEnv.cloudflare, FAKE_HOST_ECHO_STDIN: "1", FAKE_HOST_FAIL: "wrangler secret put" })
+    const escaped = `prefix"\\${canary}`
+    const root = await linkedProject(["cloudflare"], { ...local, ".env.production": local[".env.production"].replace(canary, escaped) })
+    const hosts = await fakeHosts({ ...hostEnv.cloudflare, FAKE_HOST_ECHO_STDIN: "1", FAKE_HOST_FAIL: "wrangler secret bulk" })
     const result = await envCommand<PushJson>(["push", "--yes"], root, hosts.env)
 
     expect(result.exitCode).toBe(1)
     expect(result.json.error).toMatchObject({ code: "SETUP_DEPLOY_FAILED" })
-    expect(result.json.error?.why).toContain("could not read value: <redacted>")
+    expect(result.json.error?.why).toContain("<redacted>")
     expect(result.stdout + result.stderr).not.toContain(canary)
+  })
+
+  it("stops partial bulk push on failure without leaking values", async () => {
+    const root = await linkedProject(["netlify"], local)
+    const hosts = await fakeHosts(hostEnv.netlify)
+    await seedHostState(hosts, { netlify: { production: { VITEHUB_SECRET: "old", GITHUB_TOKEN: "old" } } })
+    let patchCount = 0
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input))
+      const method = init?.method ?? "GET"
+      if (method === "GET" && url.pathname.endsWith("/env")) {
+        return Response.json([
+          { key: "VITEHUB_SECRET", scopes: ["functions"], is_secret: true },
+          { key: "GITHUB_TOKEN", scopes: ["functions"], is_secret: true },
+        ])
+      }
+      if (method === "POST") return Response.json({})
+      if (method === "PATCH") {
+        patchCount++
+        if (url.pathname.endsWith("/GITHUB_TOKEN")) return Response.json({ message: `failed for ${canary}` }, { status: 500 })
+        return Response.json({})
+      }
+      return Response.json({}, { status: 404 })
+    }
+    const result = await envCommand<PushJson>(["push", "--yes"], root, hosts.env, { fetch })
+    expect(result.exitCode).toBe(1)
+    expect(patchCount).toBeGreaterThanOrEqual(1)
+    expect(result.stdout + result.stderr).not.toContain("gh-from-file")
   })
 
   it("needs --yes without a terminal and pushes nothing", async () => {

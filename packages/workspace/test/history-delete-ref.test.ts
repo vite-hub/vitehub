@@ -115,10 +115,16 @@ describe("history.deleteRef() on the Blob + Database Store", () => {
     const onMain = ref === "main"
     const ifHead = onMain ? main.id : run.id
     const head = blob.head.bind(blob)
-    const advance = vi.spyOn(blob, "head").mockImplementationOnce(async (key) => {
-      await store().history.commit({ ref, ifHead, files: files("winner") })
-      return await head(key)
-    })
+    const put = blob.put.bind(blob)
+    const advance = onMain
+      ? vi.spyOn(blob, "head").mockImplementationOnce(async (key) => {
+          await store().history.commit({ ref, ifHead, files: files("winner") })
+          return await head(key)
+        })
+      : vi.spyOn(blob, "put").mockImplementationOnce(async (key, body, options) => {
+          await store().history.commit({ ref, ifHead, files: files("winner") })
+          return await put(key, body, options)
+        })
 
     await expect(writer.history.commit({ ref, ifHead, files: files(onMain ? "run" : "loser") })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT" })
     advance.mockRestore()
@@ -218,6 +224,46 @@ describe("history.deleteRef() on the Blob + Database Store", () => {
     expect(await objectCount(blob)).toBe(1)
     expect(await store().history.deleteRef!({ ref: "old" })).toBe(false)
     expect(await objectCount(blob)).toBe(0)
+  })
+
+  it("batches unused object deletes in chunks of 100 without per-object head probes", async () => {
+    const { blob, database } = await historyDatabase()
+    const store = createBlobDatabaseWorkspaceStore({ blob, database, workspace: "batch-gc" })
+    const files: Record<string, { path: string, content: string }> = {}
+    for (let index = 0; index < 205; index++) {
+      files[`item-${index}.txt`] = { path: `item-${index}.txt`, content: `payload-${index}` }
+    }
+    await store.history.commit({ ref: "run-batch", ifHead: null, files })
+
+    const headSpy = vi.spyOn(blob, "head")
+    const deleteSpy = vi.spyOn(blob, "delete")
+
+    expect(await store.history.deleteRef!({ ref: "run-batch" })).toBe(true)
+    expect(headSpy).not.toHaveBeenCalled()
+    expect(deleteSpy).toHaveBeenCalledTimes(3)
+    expect(deleteSpy.mock.calls.map(([keys]) => Array.isArray(keys) ? keys.length : 1)).toEqual([100, 100, 5])
+    expect(await objectCount(blob)).toBe(0)
+  })
+
+  it("drops marked objects when batched blob.delete returns BLOB_NOT_FOUND", async () => {
+    const { blob, database } = await historyDatabase()
+    const store = createBlobDatabaseWorkspaceStore({ blob, database, workspace: "batch-missing" })
+    await store.history.commit({
+      ref: "run-missing",
+      ifHead: null,
+      files: {
+        "a.txt": { path: "a.txt", content: "alpha" },
+        "b.txt": { path: "b.txt", content: "beta" },
+      },
+    })
+    const deleteSpy = vi.spyOn(blob, "delete").mockResolvedValueOnce([blobError("BLOB_NOT_FOUND", "delete", "gone"), undefined])
+
+    expect(await store.history.deleteRef!({ ref: "run-missing" })).toBe(true)
+    expect(deleteSpy).toHaveBeenCalledTimes(1)
+    deleteSpy.mockRestore()
+    const retryDeleteSpy = vi.spyOn(blob, "delete")
+    expect(await store.history.deleteRef!({ ref: "run-missing" })).toBe(false)
+    expect(retryDeleteSpy).not.toHaveBeenCalled()
   })
 })
 

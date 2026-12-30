@@ -4,27 +4,56 @@
   import type { HTMLAttributes } from "svelte/elements";
   import type { NoEmits } from "../../core/contract.ts";
   import type { SvelteProps } from "../../core/svelte/props.ts";
-  import { chartColor, chartCurrent, chartLeft, chartLines, chartPointed, chartRest, chartSteps, chartTop, chartXs } from "../core.ts";
+  import { chartColor, chartCurrent, chartLeft, chartLines, chartPointed, chartRest, chartSteps, chartTop, chartValuesByX, chartXs, formatChartNumber } from "../core.ts";
   import type { LineChartProps, LineChartSeries, LineChartSlots } from "../types.ts";
 
-  const formatNumber = (value: number) => value.toLocaleString("en");
-
-  let { label, description, series, max, ticks = [], bands = [], markers = [], legend, format = formatNumber, formatX = formatNumber, tooltip, ...rest }: SvelteProps<LineChartProps, NoEmits, LineChartSlots> & Omit<HTMLAttributes<HTMLDivElement>, "children"> = $props();
+  let { label, description, series, max, ticks = [], bands = [], markers = [], legend, format = formatChartNumber, formatX = formatChartNumber, tooltip, ...rest }: SvelteProps<LineChartProps, NoEmits, LineChartSlots> & Omit<HTMLAttributes<HTMLDivElement>, "children"> = $props();
 
   const id = $props.id();
   let active = $state<number>();
   const xs = $derived(chartXs(series));
   const steps = $derived(chartSteps(series, max));
+  const valuesByX = $derived(chartValuesByX(series));
   const left = (x: number) => chartLeft(xs, x);
   const top = (y: number) => chartTop(steps, y);
   const color = (item: LineChartSeries) => chartColor(series, item);
   const lines = $derived(chartLines(series, xs, steps));
   const restIndex = $derived(chartRest(series, xs));
   const index = $derived(Math.min(active ?? restIndex, xs.length - 1));
-  const current = $derived(chartCurrent(series, xs, index, format, formatX));
+  const current = $derived(chartCurrent(series, xs, index, format, formatX, valuesByX));
+
+  let moveFrame = 0;
+  let pendingClientX = 0;
+  let pendingTarget: HTMLElement | undefined;
+
+  function cancelMove() {
+    if (moveFrame) {
+      cancelAnimationFrame(moveFrame);
+      moveFrame = 0;
+    }
+    pendingTarget = undefined;
+  }
+
+  $effect(() => cancelMove);
 
   function point(event: PointerEvent & { currentTarget: HTMLElement }) {
+    cancelMove();
     active = chartPointed(xs, event.clientX, event.currentTarget.getBoundingClientRect());
+  }
+  function move(event: PointerEvent & { currentTarget: HTMLElement }) {
+    pendingClientX = event.clientX;
+    pendingTarget = event.currentTarget;
+    if (moveFrame) return;
+    moveFrame = requestAnimationFrame(() => {
+      moveFrame = 0;
+      const target = pendingTarget;
+      pendingTarget = undefined;
+      if (target) active = chartPointed(xs, pendingClientX, target.getBoundingClientRect());
+    });
+  }
+  function leave() {
+    cancelMove();
+    active = undefined;
   }
 </script>
 
@@ -47,7 +76,7 @@
     {#each steps as value (value)}<span>{format(value)}</span>{/each}
   </div>
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div data-slot="line-chart-plot" onpointerdown={point} onpointermove={point} onpointerleave={() => (active = undefined)}>
+  <div data-slot="line-chart-plot" onpointerdown={point} onpointermove={move} onpointerleave={leave}>
     {#each bands as band, position (position)}
       <span data-slot="line-chart-band" data-tone={band.tone} style:--line-chart-x="{left(band.from)}%" style:--line-chart-end="{left(band.to)}%"></span>
     {/each}

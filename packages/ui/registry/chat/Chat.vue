@@ -19,9 +19,14 @@ const slots = defineSlots<ChatSlots>();
 const own = new Set(["composer", "default", "message", "scroll-button", "scroll-button-icon", "status"]);
 const messageSlots = () => (Object.keys(slots) as (keyof ChatSlots)[])
   .filter((name): name is Exclude<keyof ChatMessageSlots, "default"> => !own.has(name));
+const messageRenderers = () => [slots.message, ...messageSlots().map((name) => slots[name])];
 const busy = computed(() => status === "streaming" || status === "submitted");
 const activity = computed(() => chatActivity(messages, status));
 const ids = computed(() => messages.map((message) => message.id));
+const rows = computed(() => messages.map((message, index) => {
+  const last = index === messages.length - 1;
+  return { message, scrollAnchor: last && message.role === "user" && status !== "submitted", streaming: last && busy.value };
+}));
 </script>
 
 <template>
@@ -31,13 +36,14 @@ const ids = computed(() => messages.map((message) => message.id));
         <MessageScrollerViewport>
           <MessageScrollerContent :aria-busy="busy ? 'true' : undefined" :items="ids">
             <MessageScrollerItem
-              v-for="(message, index) in messages"
+              v-for="({ message, scrollAnchor, streaming }, index) in rows"
               :key="message.id"
+              v-memo="[message, index, scrollAnchor, streaming, ...messageRenderers()]"
               :message-id="message.id"
-              :scroll-anchor="message.role === 'user' && index === messages.length - 1 && status !== 'submitted'"
+              :scroll-anchor="scrollAnchor"
             >
               <slot name="message" :message="message" :index="index">
-                <ChatMessage :message="message" :streaming="index === messages.length - 1 && busy">
+                <ChatMessage :message="message" :streaming="streaming">
                   <template v-for="name in messageSlots()" #[name]="scope"><slot :name="name as never" v-bind="scope" /></template>
                 </ChatMessage>
               </slot>

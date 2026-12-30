@@ -2,8 +2,9 @@
 
 import "../../core/vitehub.css";
 import "../chat.css";
+import type { UIMessage } from "ai";
 import { ChevronDown } from "lucide-react";
-import { Component, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { Component, memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { HTMLAttributes, ReactNode } from "react";
 import { mergeProps } from "@ui-sdk/react/primitive";
 import type { NoEmits } from "../../core/contract.ts";
@@ -149,6 +150,22 @@ export function MessageScrollerButton({ behavior = "smooth", render, children, .
   return <button {...part}>{body()}</button>;
 }
 
+interface ChatRowProps {
+  index: number;
+  message: UIMessage;
+  messageSlot: ChatProps["message"];
+  scrollAnchor: boolean;
+  streaming: boolean;
+}
+
+const ChatRow = memo(function ChatRow({ index, message, messageSlot, scrollAnchor, streaming, ...slots }: ChatRowProps & Messages) {
+  return (
+    <MessageScrollerItem messageId={message.id} scrollAnchor={scrollAnchor}>
+      {messageSlot !== undefined ? renderSlot(messageSlot, { message, index }) : <ChatMessage message={message} streaming={streaming} {...slots} />}
+    </MessageScrollerItem>
+  );
+});
+
 export function Chat({
   messages = [],
   status = "ready",
@@ -187,11 +204,10 @@ export function Chat({
         <div {...props} {...rest} data-slot="chat">
           <MessageScrollerViewport>
             <MessageScrollerContent aria-busy={busy ? "true" : undefined} items={ids}>
-              {messages.map((message, index) => (
-                <MessageScrollerItem key={message.id} messageId={message.id} scrollAnchor={message.role === "user" && index === messages.length - 1 && status !== "submitted"}>
-                  {messageSlot !== undefined ? renderSlot(messageSlot, { message, index }) : <ChatMessage message={message} streaming={index === messages.length - 1 && busy} {...slots} />}
-                </MessageScrollerItem>
-              ))}
+              {messages.map((message, index) => {
+                const last = index === messages.length - 1;
+                return <ChatRow key={message.id} index={index} message={message} messageSlot={messageSlot} scrollAnchor={last && message.role === "user" && status !== "submitted"} streaming={last && busy} {...slots} />;
+              })}
               {activity !== undefined && (statusRow !== undefined ? renderSlot(statusRow, { label: activity }) : (
                 <p data-slot="chat-status" role="status">
                   <span aria-hidden="true" data-slot="chat-status-dot" />

@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "compress",
   "type": "code-result",
-  "label": "Node · brotli",
   "summary": "A GET with Accept-Encoding: br returns a brotli body and a weak ETag. A repeat GET with that ETag returns 304.",
   "files": [
     {
@@ -57,14 +56,6 @@ const spec: CodeResultSpec = {
       "hot": "repeat"
     }
   ],
-  "hosts": [
-    ["Node, Docker", "Server: zstd, brotli, gzip"],
-    ["Cloudflare", "Host edge"],
-    ["Vercel", "Host edge"],
-    ["Netlify", "Host edge"],
-    ["Deno", "Host edge"]
-  ],
-  "off": []
 };
 
 export default spec;

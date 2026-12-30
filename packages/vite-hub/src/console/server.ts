@@ -7,6 +7,7 @@ import {
   getConsoleAgents,
   installConsoleAgentDefinitions,
   installConsoleAgents,
+  loadConsoleAgents,
 } from "./runtime/server/agents.ts"
 import { getConsoleProjectName, getConsoleSections, installConsoleProjectName, installConsoleSections } from "./runtime/server/sections.ts"
 import { getConsoleBlob, installConsoleBlob } from "./runtime/server/blob.ts"
@@ -33,5 +34,6 @@ export {
   installConsoleBlob,
   installConsoleProjectName,
   installConsoleSections,
+  loadConsoleAgents,
   loadConsoleInvocations,
 }

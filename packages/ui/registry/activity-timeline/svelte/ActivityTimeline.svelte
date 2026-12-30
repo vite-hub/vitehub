@@ -13,7 +13,7 @@
   import { Empty } from "../../empty/svelte/index.ts";
   import { RelativeTime } from "../../relative-time/svelte/index.ts";
   import { Skeleton } from "../../skeleton/svelte/index.ts";
-  import { groupActivityByDay, mergeActivity } from "../merge.ts";
+  import { activityDayFormatter, groupActivityByDay, mergeActivity } from "../merge.ts";
   import type { ActivityTimelineEmits, ActivityTimelineEvent, ActivityTimelineProps, ActivityTimelineSlots } from "../types.ts";
 
   let { events, order = "oldest", timeZone, locale = "en", loading, label = "Activity", emptyLabel = "No activity yet", onSelect, icon, empty, ...rest }: SvelteProps<ActivityTimelineProps, ActivityTimelineEmits, ActivityTimelineSlots> & Omit<HTMLAttributes<HTMLElement>, "children" | "onselect"> = $props();
@@ -27,7 +27,7 @@
     mounted = true;
   });
   const days = $derived(groupActivityByDay(mergeActivity([events], order), timeZone ?? (mounted ? undefined : "UTC")).map((group) => ({ ...group, rows: group.events.map((event) => ({ event, Mark: markOf(event.source) })) })));
-  const dayLabel = $derived(new Intl.DateTimeFormat(locale, { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }));
+  const dayLabel = $derived(activityDayFormatter(locale));
 </script>
 
 <section {...rest} data-slot="activity-timeline" data-order={order} aria-label={label} aria-busy={loading ? "true" : undefined}>

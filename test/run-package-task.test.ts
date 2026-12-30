@@ -191,7 +191,7 @@ describe("package task runner", { timeout: 60_000 }, () => {
     expect(result.stdout).toContain("FAIL @fixture/compound")
   })
 
-  it("builds through the Vite+ task cache without concurrent writers", async () => {
+  it("builds through the Vite+ task cache without concurrent writers, and passes the test arguments to each test command", async () => {
     const log = await tempFile("events.log")
     const workspace = join(log, "..")
     const binDir = join(workspace, "node_modules/.bin")
@@ -201,7 +201,7 @@ describe("package task runner", { timeout: 60_000 }, () => {
     for (const [name, manifest] of Object.entries({
       shared: { name: "@fixture/shared", scripts: { build: "vp pack shared" } },
       sibling: { name: "@fixture/sibling", scripts: { build: "vp pack sibling" } },
-      app: { name: "@fixture/app", dependencies: { "@fixture/shared": "workspace:*", "@fixture/sibling": "workspace:*" }, scripts: { build: "vp pack app", test: "vp test" } },
+      app: { name: "@fixture/app", dependencies: { "@fixture/shared": "workspace:*", "@fixture/sibling": "workspace:*" }, scripts: { build: "vp pack app", test: "vp test && vp test --config workerd.config.ts" } },
     })) {
       await mkdir(join(workspace, "packages", name), { recursive: true })
       await writeFile(join(workspace, "packages", name, "package.json"), JSON.stringify(manifest))
@@ -220,7 +220,7 @@ describe("package task runner", { timeout: 60_000 }, () => {
     await chmod(fakeVp, 0o755)
     await writeFile(`${fakeVp}.cmd`, `@node "${fakeVp}" %*`)
 
-    await execFileAsync(process.execPath, [runner, "test", "--cache", "--packages", "@fixture/app", "--workspace", workspace], {
+    await execFileAsync(process.execPath, [runner, "test", "--cache", "--packages", "@fixture/app", "--test-args", "--shard=1/2 --bail=1", "--workspace", workspace], {
       env: { ...process.env, VITEHUB_FIXTURE_LOG: log },
       timeout: 45_000,
     })
@@ -229,7 +229,8 @@ describe("package task runner", { timeout: 60_000 }, () => {
       '["run","--cache","--filter","@fixture/shared","build"]',
       '["run","--cache","--filter","@fixture/sibling","build"]',
       '["run","--cache","--filter","@fixture/app","build"]',
-      '["test"]',
+      '["test","--shard=1/2","--bail=1"]',
+      '["test","--shard=1/2","--bail=1","--config","workerd.config.ts"]',
       "",
     ].join("\n"))
   })

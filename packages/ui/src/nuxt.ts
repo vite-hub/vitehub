@@ -5,10 +5,14 @@ import {
   normalizeModuleTranspilePath,
   runWithNuxtContext,
 } from "@nuxt/kit";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { icons as viteHubIcons } from "@vite-hub/icons";
 import type { ViteHubUIIconOptions, ViteHubUIOptions } from "./config.ts";
 import { componentParts } from "./component-names.ts";
 import { viteHubUIIcons } from "./icons.ts";
+import { katexWoff2Plugin, katexWoff2PluginName } from "./internal/katex-woff2.ts";
 
 export interface ViteHubUINuxtOptions extends Omit<ViteHubUIOptions, "iconComponent" | "icons"> {
   /** Prefix for auto-imported component names, for example `Vh` registers `VhTrace`. Use it when the app has its own `Message` or `Trace`. */
@@ -27,13 +31,79 @@ declare module "@nuxt/schema" {
 }
 
 
+/** The subset of `nuxt.options.vite` that `addViteHubUIRuntime()` configures. */
+export interface ViteHubUIRuntimeVite {
+  build?: {
+    rolldownOptions?: {
+      experimental?: {
+        lazyBarrel?: boolean;
+      };
+    };
+  };
+  optimizeDeps?: { include?: string[] };
+  plugins?: unknown[];
+}
+
 /** The parts of a Nuxt instance that `addViteHubUIRuntime()` uses. */
 export interface ViteHubUIRuntimeNuxt {
   options: {
     build: { transpile: Array<string | RegExp | ((context: never) => unknown)> };
     plugins: Array<string | { src: string }>;
+    vite?: ViteHubUIRuntimeVite;
   };
   hook: (name: "icon:clientBundleIcons", callback: (icons: Set<string>) => void) => unknown;
+}
+
+function hasPluginNamed(plugins: readonly unknown[], name: string): boolean {
+  for (const entry of plugins) {
+    if (Array.isArray(entry)) {
+      if (hasPluginNamed(entry, name)) return true;
+    } else if (entry && typeof entry === "object" && "name" in entry && entry.name === name) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const editorDependencies = [
+  "@tiptap/core",
+  "@tiptap/extension-drag-handle-vue-3",
+  "@tiptap/extension-image",
+  "@tiptap/extension-list",
+  "@tiptap/extension-table",
+  "@tiptap/pm/model",
+  "@tiptap/pm/state",
+  "@tiptap/pm/transform",
+  "@tiptap/pm/view",
+  "@tiptap/starter-kit",
+  "@tiptap/vue-3",
+  "@tiptap/vue-3/menus",
+];
+
+function isOptionalPeerInstalled(id: string): boolean {
+  const packageName = id.split("/").slice(0, 2).join("/");
+  for (let directory = dirname(fileURLToPath(import.meta.url)); ; directory = dirname(directory)) {
+    if (existsSync(join(directory, "node_modules", packageName, "package.json"))) return true;
+    if (dirname(directory) === directory) return false;
+  }
+}
+
+function shareOneProseMirrorWithApp(vite: ViteHubUIRuntimeVite): void {
+  const include = ((vite.optimizeDeps ??= {}).include ??= []);
+  for (const id of editorDependencies) {
+    const entry = `@vite-hub/ui > ${id}`;
+    if (!include.includes(entry) && isOptionalPeerInstalled(id)) include.push(entry);
+  }
+}
+
+function configureViteHubUIVite(vite: ViteHubUIRuntimeVite): void {
+  const build = (vite.build ??= {});
+  const rolldownOptions = (build.rolldownOptions ??= {});
+  const experimental = (rolldownOptions.experimental ??= {});
+  experimental.lazyBarrel ??= true;
+  const plugins = (vite.plugins ??= []);
+  if (!hasPluginNamed(plugins, katexWoff2PluginName)) plugins.push(katexWoff2Plugin());
+  shareOneProseMirrorWithApp(vite);
 }
 
 /**
@@ -48,6 +118,7 @@ export function addViteHubUIRuntime(nuxt: ViteHubUIRuntimeNuxt): void {
   const plugin = resolver.resolve("./runtime/nuxt-plugin.js");
   if (!nuxt.options.plugins.some((entry) => (typeof entry === "string" ? entry : entry.src) === plugin)) nuxt.options.plugins.push(plugin);
   if (!nuxt.options.build.transpile.includes(runtime)) nuxt.options.build.transpile.push(runtime);
+  if (nuxt.options.vite) configureViteHubUIVite(nuxt.options.vite);
   nuxt.hook("icon:clientBundleIcons", (icons) => {
     for (const icon of viteHubUIIcons) icons.add(icon);
   });
@@ -90,6 +161,7 @@ const viteHubUINuxtModule: ViteHubUINuxtModule = defineNuxtModule<ViteHubUINuxtO
     const resolver = createResolver(import.meta.url);
     nuxt.options.css.push(resolver.resolve("./styles.css"));
     nuxt.options.runtimeConfig.public.viteHubUI = options;
+    nuxt.options.vite ??= {};
     addViteHubUIRuntime(nuxt);
     addViteHubUIComponents(nuxt, prefix);
     const { transpile } = nuxt.options.build;

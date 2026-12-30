@@ -443,6 +443,173 @@ function callOptions(call: CallExpression, scope: Scope): ObjectExpression | und
 const chatAdapterCalls = new Set(["discord", "slack", "teams", "telegram"])
 const writeModeCalls = new Set(["blob", "db", "defineCapability", "forge", "kv", "workspaceShell"])
 
+const presetsWithoutDeclaredWebhookPaths = new Map<string, ReadonlySet<string>>([
+  ["@vite-hub/presets/labeller", new Set(["labeller"])],
+  ["vite-hub/presets/labeller", new Set(["labeller"])],
+  ["@vite-hub/presets/babysitter", new Set(["babysitter"])],
+  ["vite-hub/presets/babysitter", new Set(["babysitter"])],
+  ["@vite-hub/presets/workspace", new Set(["workspace", "default"])],
+  ["vite-hub/presets/workspace", new Set(["workspace", "default"])],
+])
+const channelAdapterModules = new Set([
+  "@vite-hub/agent/channels",
+  "vite-hub/agent/channels",
+  "@vite-hub/channels",
+  "vite-hub/channels",
+  "@vite-hub/channels/adapters",
+  "vite-hub/channels/adapters",
+])
+const webhookPathlessChannelAdapters = new Set(["gmail"])
+const webhookOptionChannelAdapters = new Set(["bitbucket", "discord", "gitea", "github", "gitlab", "slack", "teams", "telegram"])
+const directWebhookPathChannelAdapters = new Set(["stripe", "webhook"])
+
+type ImportedBinding = { source: string, imported: string }
+
+function collectValueImports(program: Program): Map<string, ImportedBinding> {
+  const imports = new Map<string, ImportedBinding>()
+  for (const statement of program.body) {
+    if (statement.type !== "ImportDeclaration" || statement.importKind === "type") continue
+    const source = statement.source.value
+    for (const specifier of statement.specifiers) {
+      if (specifier.type === "ImportSpecifier" && specifier.importKind === "type") continue
+      const imported = specifier.type === "ImportSpecifier"
+        ? exportName(specifier.imported)
+        : specifier.type === "ImportDefaultSpecifier" ? "default" : "*"
+      if (imported) imports.set(specifier.local.name, { source, imported })
+    }
+  }
+  return imports
+}
+
+function resolveImportedBinding(expression: Expression, scope: Scope, imports: ReadonlyMap<string, ImportedBinding>): ImportedBinding | undefined {
+  const { node, scope: at } = resolveValue(expression, scope)
+  if (node.type === "Identifier") {
+    const binding = lookupBinding(at, node.name)
+    if (binding && binding.kind === "value") return
+    return imports.get(node.name)
+  }
+  if (node.type === "MemberExpression" && !node.computed && node.property.type === "Identifier" && node.object.type === "Identifier") {
+    const target = resolveImportedBinding(node.object, at, imports)
+    if (target?.imported === "*") return { source: target.source, imported: node.property.name }
+  }
+}
+
+function webhookRegistrationMayDeclarePaths(expression: Expression): boolean {
+  const node = unwrapExpression(expression)
+  if (typeof staticValue(node) === "boolean") return false
+  if (node.type === "ArrayExpression") {
+    return node.elements.some(element => !element || element.type === "SpreadElement" || webhookRegistrationMayDeclarePaths(element))
+  }
+  if (node.type === "ObjectExpression" && literalProperties(node)) {
+    return findProperty(node, "path") !== undefined || findProperty(node, "aliases") !== undefined
+  }
+  return true
+}
+
+function channelMayDeclareWebhookPaths(expression: Expression, scope: Scope, imports: ReadonlyMap<string, ImportedBinding>): boolean {
+  const node = unwrapExpression(expression)
+  if (node.type !== "CallExpression" || node.callee.type === "Super") return true
+  const imported = resolveImportedBinding(node.callee, scope, imports)
+  if (!imported || !channelAdapterModules.has(imported.source)) return true
+  const adapter = imported.imported
+  if (webhookPathlessChannelAdapters.has(adapter)) return false
+  const direct = directWebhookPathChannelAdapters.has(adapter)
+  if (adapter !== "channelAdapter" && !direct && !webhookOptionChannelAdapters.has(adapter)) return true
+  if (node.arguments.length === 0) return false
+  const options = argumentExpression(node.arguments[adapter === "channelAdapter" ? 1 : 0])
+  if (!options || options.type !== "ObjectExpression" || !literalProperties(options)) return true
+  if (findProperty(options, "triggers")) return true
+  if (direct) return webhookRegistrationMayDeclarePaths(options)
+  const webhooks = findProperty(options, "webhooks")?.value
+  return webhooks !== undefined && webhookRegistrationMayDeclarePaths(webhooks)
+}
+
+function isUndefinedExpression(node: Expression, scope: Scope): boolean {
+  return node.type === "Identifier" && node.name === "undefined" && !lookupBinding(scope, "undefined")
+}
+
+function agentOptionsMayDeclareWebhookPaths(options: ObjectExpression, scope: Scope, imports: ReadonlyMap<string, ImportedBinding>): boolean {
+  if (!literalProperties(options) || findProperty(options, "configure")) return true
+  const parent = findProperty(options, "extends")?.value
+  if (parent !== undefined) {
+    const resolvedParent = resolveValue(parent, scope)
+    if (!isUndefinedExpression(resolvedParent.node, resolvedParent.scope)) {
+      const imported = resolveImportedBinding(parent, scope, imports)
+      const knownPathlessPreset = imported ? presetsWithoutDeclaredWebhookPaths.get(imported.source)?.has(imported.imported) === true : false
+      if (!knownPathlessPreset && agentExpressionMayDeclareWebhookPaths(parent, scope, imports)) return true
+    }
+  }
+  const capabilities = findProperty(options, "capabilities")?.value
+  if (capabilities !== undefined) {
+    const empty = isUndefinedExpression(capabilities, scope) || (capabilities.type === "ArrayExpression" && capabilities.elements.length === 0)
+    if (!empty) return true
+  }
+  const triggers = findProperty(options, "triggers")?.value
+  if (triggers !== undefined) {
+    const empty = isUndefinedExpression(triggers, scope) || (triggers.type === "ObjectExpression" && triggers.properties.length === 0)
+    if (!empty) return true
+  }
+  const channels = findProperty(options, "channels")?.value
+  if (channels !== undefined) {
+    if (isUndefinedExpression(channels, scope)) return false
+    if (channels.type === "ArrayExpression") {
+      if (channels.elements.length) return true
+    }
+    else if (channels.type === "ObjectExpression") {
+      if (!literalProperties(channels)) return true
+      for (const property of objectProperties(channels)) {
+        if (!property.value || channelMayDeclareWebhookPaths(property.value, scope, imports)) return true
+      }
+    }
+    else {
+      return true
+    }
+  }
+  return false
+}
+
+function agentExpressionMayDeclareWebhookPaths(expression: Expression, scope: Scope, imports: ReadonlyMap<string, ImportedBinding>): boolean {
+  const node = unwrapExpression(expression)
+  if (node.type === "ConditionalExpression") {
+    return agentExpressionMayDeclareWebhookPaths(node.consequent, scope, imports)
+      || agentExpressionMayDeclareWebhookPaths(node.alternate, scope, imports)
+  }
+  if (node.type === "ObjectExpression") return agentOptionsMayDeclareWebhookPaths(node, scope, imports)
+  if (node.type === "CallExpression" && node.callee.type !== "Super" && isAgentFactory(node.callee, scope)) {
+    const argument = argumentExpression(node.arguments[0])
+    return argument?.type !== "ObjectExpression" || agentOptionsMayDeclareWebhookPaths(argument, scope, imports)
+  }
+  return true
+}
+
+function agentFileMayDeclareWebhookPaths(source: string, file: string): boolean {
+  const agentModule = readAgentModule(source, file)
+  if (agentModule.module.errors.length) return true
+  let exported: Expression | undefined
+  for (const statement of agentModule.module.program.body) {
+    if (statement.type === "ExportDefaultDeclaration") {
+      const declaration = statement.declaration
+      if (declaration.type !== "FunctionDeclaration" && declaration.type !== "ClassDeclaration" && declaration.type !== "TSInterfaceDeclaration") exported = unwrapExpression(declaration)
+    }
+    else if (statement.type === "ExportNamedDeclaration" && !statement.source) {
+      for (const specifier of statement.specifiers) {
+        if (exportName(specifier.exported) === "default" && specifier.local.type === "Identifier") exported = specifier.local
+      }
+    }
+  }
+  if (!exported) return true
+  return agentExpressionMayDeclareWebhookPaths(exported, agentModule.scope, collectValueImports(agentModule.module.program))
+}
+
+/**
+ * Whether any discovered server Agent might declare a custom webhook path or alias at runtime.
+ * Conservative: returns `true` for any dynamic, spread, or unrecognized Agent definition so the global
+ * `declared-webhook-route` middleware is only omitted when every Agent is provably free of custom webhook paths.
+ */
+export function agentsMayDeclareWebhookPaths(definitions: readonly DiscoveredAgentDefinition[]): boolean {
+  return definitions.some(definition => agentFileMayDeclareWebhookPaths(readSourceText(definition.handler), definition.handler))
+}
+
 function resolveProperty(options: ObjectExpression, name: string, scope: Scope): Expression | undefined {
   const value = findProperty(options, name)?.value
   return value && resolveValue(value, scope).node

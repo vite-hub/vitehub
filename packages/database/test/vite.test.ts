@@ -1551,4 +1551,19 @@ describe("hubDatabase", () => {
 
     expect(invalidated).toEqual([`\0${DB_VIRTUAL_SCHEMA_ID}`, `\0${DB_VIRTUAL_DATABASES_ID}`])
   })
+
+  it("skips Nitro request-stats middleware when Nuxt manages the host resource", async () => {
+    const rootDir = await createTempProject()
+    await writeDefinition(rootDir, "server/databases/default.ts")
+    const options = {
+      output: { serverDir: join(rootDir, ".output/server") },
+      preset: "node-server",
+      handlers: [] as Array<{ handler: string, middleware?: boolean, route?: string }>,
+    }
+    const plugin = hubDatabase({ nuxtHostResource: true } as never)
+    plugin.nitro.setup({ hooks: { hook: () => {} }, options })
+    await resolveConfigResolved(plugin)({ root: rootDir })
+
+    expect(options.handlers.some(item => item.handler.endsWith("/.vitehub/nitro/database/request-stats.mjs"))).toBe(false)
+  })
 })

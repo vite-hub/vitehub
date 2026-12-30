@@ -428,6 +428,39 @@ describe("Agent Sandbox relay", () => {
     }
   })
 
+  it("forwards a large output snapshot and the frames that follow it byte for byte", async () => {
+    const root = await temporaryRoot()
+    const snapshot = "🌊".repeat(512 * 1024)
+    const output = (...chunks: string[]) => new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(Buffer.from(chunk))
+        controller.close()
+      },
+    })
+    const child = {
+      kill: async () => {},
+      stderr: output("warning"),
+      stdin: new WritableStream<Uint8Array>(),
+      stdout: output("start", snapshot, "", "end"),
+      wait: async () => ({ code: 7 }),
+    }
+    const relay = await startProviderSandboxRelay({
+      sandbox: { session: { cwd: "/sandbox/work" }, spawn: async () => child } as unknown as ProviderSandboxSession,
+      command: "provider",
+      diagnosticPath: join(root, "diagnostic.json"),
+      environment: () => ({}),
+      launchRoot: root,
+      localRoot: join(root, "local"),
+    })
+    try {
+      const result = await runLauncher(relay.launcher, [], { cwd: root, env: {}, stdin: "" })
+      expect(result).toEqual({ code: 7, stderr: "warning", stdout: `start${snapshot}end` })
+    }
+    finally {
+      await relay.close()
+    }
+  })
+
   it("stops pulling Sandbox output while the runtime consumer is paused", async () => {
     const root = await temporaryRoot()
     const totalChunks = 256
@@ -597,17 +630,19 @@ describe("Agent Sandbox provider execution", () => {
       plusSibling = `${cwd}+archive/config`
       const options = openSession.mock.lastCall?.[0]
       const script = "let input = ''; process.stdin.setEncoding('utf8'); process.stdin.on('data', chunk => input += chunk); process.stdin.on('end', () => process.stdout.write(JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(1), input, readme: require('node:fs').readFileSync('README.md', 'utf8'), mapped: process.env.PROVIDER_PATH, sibling: process.env.PROVIDER_SIBLING, text: process.env.PROVIDER_TEXT, embeddedPrefix: process.env.PROVIDER_EMBEDDED_PREFIX, url: process.env.PROVIDER_URL, command: process.env.PROVIDER_COMMAND, atReference: process.env.PROVIDER_AT_REFERENCE, quotedPath: process.env.PROVIDER_QUOTED_PATH, unicodeSibling: process.env.PROVIDER_UNICODE_SIBLING, plusSibling: process.env.PROVIDER_PLUS_SIBLING })))"
-      launched = await runLauncher(String(options?.settings?.binaryPath), ["-e", script, join(cwd, "notes.txt"), sibling], {
+      const largeArgument = "界".repeat(24 * 1024)
+      const longLine = "🌍".repeat(64 * 1024)
+      launched = await runLauncher(String(options?.settings?.binaryPath), ["-e", script, join(cwd, "notes.txt"), sibling, largeArgument], {
         cwd,
         env: { ...options?.environment, PROVIDER_PATH: join(cwd, "notes.txt"), PROVIDER_SIBLING: sibling, PROVIDER_TEXT: embedded, PROVIDER_EMBEDDED_PREFIX: embeddedPrefix, PROVIDER_URL: url, PROVIDER_COMMAND: command, PROVIDER_AT_REFERENCE: atReference, PROVIDER_QUOTED_PATH: quotedPath, PROVIDER_UNICODE_SIBLING: unicodeSibling, PROVIDER_PLUS_SIBLING: plusSibling },
-        stdin: `${cwd}/notes.txt\n${sibling}\n${unicodeSibling}\n${plusSibling}\n${embeddedPrefix}\n${url}\n${command}\n${atReference}\n${quotedPath}\n`,
+        stdin: `${cwd}/notes.txt\n${sibling}\n${unicodeSibling}\n${plusSibling}\n${embeddedPrefix}\n${url}\n${command}\n${atReference}\n${quotedPath}\n${longLine} ${cwd}/notes.txt\nlast`,
       })
       expect(launched).toMatchObject({ code: 0 })
       const sandboxCwd = openedSandboxSession.current!.cwd
       expect(JSON.parse(launched.stdout)).toMatchObject({
-        argv: [`${sandboxCwd}/notes.txt`, sibling],
+        argv: [`${sandboxCwd}/notes.txt`, sibling, largeArgument],
         cwd: await realpath(sandboxCwd),
-        input: `${sandboxCwd}/notes.txt\n${sibling}\n${unicodeSibling}\n${plusSibling}\n${embeddedPrefix}\nURL=file://${sandboxCwd}#section\nCMD=${sandboxCwd}&pwd\n@${sandboxCwd}/notes.txt\n\`${sandboxCwd}/notes.txt\`\n`,
+        input: `${sandboxCwd}/notes.txt\n${sibling}\n${unicodeSibling}\n${plusSibling}\n${embeddedPrefix}\nURL=file://${sandboxCwd}#section\nCMD=${sandboxCwd}&pwd\n@${sandboxCwd}/notes.txt\n\`${sandboxCwd}/notes.txt\`\n${longLine} ${sandboxCwd}/notes.txt\nlast`,
         mapped: `${sandboxCwd}/notes.txt`,
         readme: "independent checkout\n",
         sibling,
@@ -694,10 +729,11 @@ describe("Agent Sandbox provider execution", () => {
     const root = await temporaryRoot()
     const { first, repository } = await gitRepository(root)
     const threadId = "sandbox-failure"
+    const prefix = "x".repeat(160 * 1024)
     let launched: LauncherResult | undefined
     providerRuntime(threadId, async ({ cwd }) => {
       const options = openSession.mock.lastCall?.[0]
-      launched = await runLauncher(String(options?.settings?.binaryPath), ["-e", "process.stderr.write(process.env.SANDBOX_TOKEN + '\\n'); process.exit(7)"], {
+      launched = await runLauncher(String(options?.settings?.binaryPath), ["-e", "process.stderr.write('x'.repeat(160 * 1024) + process.env.SANDBOX_TOKEN + '\\n', () => process.exit(7))"], {
         cwd,
         env: { ...options?.environment },
         stdin: "",
@@ -711,9 +747,9 @@ describe("Agent Sandbox provider execution", () => {
       providerSettings: { binaryPath: process.execPath },
     }).generate(invocationContext(threadId, { prompt: "review", options: { ref: "refs/heads/first", sha: first, token: "token" } }) as never)).rejects.toMatchObject({
       code: "PROVIDER_LAUNCH_FAILED",
-      details: { exitCode: 7, stderr: "[REDACTED]" },
+      details: { exitCode: 7, stderr: (prefix + "[REDACTED]").slice(-16_384), stderrBytes: prefix.length + 6, stderrTruncated: true },
     })
-    expect(launched).toMatchObject({ code: 7, stderr: "token\n" })
+    expect(launched).toMatchObject({ code: 7, stderr: prefix + "token\n" })
   })
 
   it.each(["contents", "from", "seed"] as const)("omits launch diagnostics containing Sandbox Home %s credentials", async (source) => {

@@ -2,7 +2,7 @@ import { build } from "esbuild"
 import { describe, expect, it } from "vitest"
 import { resolve } from "node:path"
 
-import { normalizeSafeWorkspacePath, normalizeSafeWorkspacePattern, resolveInside } from "../src/core/path.ts"
+import { createWorkspaceExclusionMatcher, normalizeSafeWorkspacePath, normalizeSafeWorkspacePattern, resolveInside } from "../src/core/path.ts"
 
 it("keeps glob matching out of Workspace path utilities", async () => {
   const bundle = await build({
@@ -81,4 +81,12 @@ describe("reserved Workspace metadata namespace", () => {
     expect(normalizeSafeWorkspacePattern("[[:alpha:]]/**/*.md")).toBe("[[:alpha:]]/**/*.md")
     expect(normalizeSafeWorkspacePath("", { allowEmpty: true })).toBe("")
   })
+})
+
+it("matches normalized exclusion roots and their descendants but not similarly named paths", () => {
+  const excluded = createWorkspaceExclusionMatcher(["/docs/", "docs", "src\\hidden", "a[1]"])
+  expect(["docs", "/docs/page", "src\\hidden/file", "a[1]/file", "docs-old", "src/hidden.md", "a1"].filter(excluded))
+    .toEqual(["docs", "/docs/page", "src\\hidden/file", "a[1]/file"])
+  expect(createWorkspaceExclusionMatcher(["docs", "/"])("src/file")).toBe(true)
+  expect(createWorkspaceExclusionMatcher([])("src/file")).toBe(false)
 })

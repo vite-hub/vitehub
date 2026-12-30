@@ -316,3 +316,27 @@ it("rejects malformed grant targets before they can poison durable activity", as
   expect(await bridge.activity(admin, key)).toEqual(before)
   expect((await handler(request({ path, action: "activity" }))).status).toBe(200)
 })
+
+it("queries durable grants only once during HTTP inspect", async () => {
+  const { store, db } = (await import("./support/database.ts")).createTestEnvStore({
+    encryptionKey: new Uint8Array(32).fill(9),
+    previews: true,
+  })
+  const grants = vi.fn((targetKey: string) => store.access.grants(targetKey))
+  const bridge = (await import("../src/bridge.ts")).createEnvBridge({
+    secrets: store.secrets,
+    access: { ...store.access, grants },
+    runtimeActor: { id: "runtime", kind: "service" },
+  })
+  await bridge.replace(admin, { key, value: secret, expectedRevision: null })
+  await bridge.grant(admin, { key, actor: agent.actor, permissions: ["inspect", "preview"] })
+  const handler = createEnvBridgeHandler((requested) =>
+    requested === path ? { key, management: { bridge, authenticate: () => agent } } : undefined,
+  )
+  grants.mockClear()
+  const result = await handler(request({ path, action: "inspect" }))
+  expect(result.status).toBe(200)
+  expect(await result.json()).toMatchObject({ permissions: ["inspect", "preview"], admin: false })
+  expect(grants).toHaveBeenCalledTimes(1)
+  expect(db).toBeDefined()
+})

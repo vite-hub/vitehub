@@ -53,7 +53,7 @@ async function setup(options: Setup = {}, nextToken = "access-2"): Promise<TestR
 }
 
 function post(test: TestRuntime, url: string) {
-  return test.runtime.client("mail", {}).fetch(url, { body: "{}", method: "POST" })
+  return test.runtime.client("mail", {}).fetch(url, { body: JSON.stringify({ jsonrpc: "2.0", method: "ping", id: 1 }), method: "POST" })
 }
 
 describe("a 401 after a forced refresh", () => {

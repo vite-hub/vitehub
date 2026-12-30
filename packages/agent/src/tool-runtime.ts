@@ -188,7 +188,9 @@ function consumeToolApprovalGrant(policy: AgentToolPolicyOwner, toolName: string
 }
 
 export function toJsonCompatibleValue(value: unknown): unknown {
-  if (value === undefined) return null
+  if (value === undefined || value === null) return null
+  if (typeof value === "string" || typeof value === "boolean") return value
+  if (typeof value === "number") return Number.isFinite(value) ? (value === 0 ? 0 : value) : null
   try {
     return JSON.parse(JSON.stringify(value))
   }

@@ -2,7 +2,7 @@
 
 import { markdownCodeView } from "@vite-hub/ui/markdown/core";
 import type { MarkdownCodeView, MarkdownNode } from "@vite-hub/ui/markdown/core";
-import { createElement } from "react";
+import { createElement, useMemo } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockLine, CodeBlockTitle } from "../../code-block/react/index.ts";
 
@@ -15,7 +15,12 @@ export interface MarkdownCodeBlockProps {
   __node?: MarkdownNode;
 }
 
+const MAX_STYLE_CACHE = 512;
+const styleCache = new Map<string, CSSProperties>();
+
 function styleOf(value: string): CSSProperties {
+  const cached = styleCache.get(value);
+  if (cached) return cached;
   const style: Record<string, string> = {};
   for (const declaration of value.split(";")) {
     const at = declaration.indexOf(":");
@@ -24,7 +29,13 @@ function styleOf(value: string): CSSProperties {
     style[name.startsWith("--") ? name : name.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())] = declaration.slice(at + 1).trim();
   }
   // SAFETY: Every key is a custom property or a camelCased CSS name, and every value is a string, which is what CSSProperties holds.
-  return style as CSSProperties;
+  const parsed = style as CSSProperties;
+  if (styleCache.size >= MAX_STYLE_CACHE) {
+    const oldest = styleCache.keys().next().value;
+    if (oldest !== undefined) styleCache.delete(oldest);
+  }
+  styleCache.set(value, parsed);
+  return parsed;
 }
 
 function propsOf(props: Record<string, unknown>, key?: number): Record<string, unknown> {
@@ -48,14 +59,17 @@ function itemsOf(items: MarkdownCodeView["items"]): ReactNode[] {
 }
 
 export default function MarkdownCodeBlock({ language, filename, numbers, wrap = false, frame, __node }: MarkdownCodeBlockProps) {
-  // SAFETY: Comark serializes an element as [tag, props, ...children], so everything after the first two entries is a node.
-  const { items, copied, start } = markdownCodeView(Array.isArray(__node) ? (__node.slice(2) as MarkdownNode[]) : []);
+  const view = useMemo(
+    // SAFETY: Comark serializes an element as [tag, props, ...children], so everything after the first two entries is a node.
+    () => markdownCodeView(Array.isArray(__node) ? (__node.slice(2) as MarkdownNode[]) : []),
+    [__node],
+  );
   const title = filename || (frame === "terminal" ? "" : language) || "";
-  const copy = <CodeBlockCopyButton value={() => copied} copyLabel="Copy code" />;
+  const copy = <CodeBlockCopyButton value={() => view.copied} copyLabel="Copy code" />;
   return (
     <CodeBlock data-language={language || undefined}>
       {title ? <CodeBlockHeader><CodeBlockTitle>{title}</CodeBlockTitle><CodeBlockActions>{copy}</CodeBlockActions></CodeBlockHeader> : <CodeBlockActions>{copy}</CodeBlockActions>}
-      <CodeBlockContent lineNumbers={numbers !== undefined && numbers !== ""} startLine={start} wrap={wrap}>{itemsOf(items)}</CodeBlockContent>
+      <CodeBlockContent lineNumbers={numbers !== undefined && numbers !== ""} startLine={view.start} wrap={wrap}>{itemsOf(view.items)}</CodeBlockContent>
     </CodeBlock>
   );
 }

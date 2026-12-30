@@ -247,6 +247,7 @@ export interface SandboxSession {
   readonly fs: SandboxFiles;
   readonly id: string;
   readonly inspectionConcurrency?: number;
+  readonly materializationConcurrency?: number;
   readonly ports?: SandboxPorts;
   /** Provisioned toolchain, when the Sandbox declares one. */
   readonly toolchain?: SandboxResolvedToolchain;

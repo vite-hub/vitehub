@@ -108,6 +108,8 @@ export interface SearchRebuildCursor {
   after?: string
   /** Set when the rebuild has read all of `rows()`: the last `row` that the removal checked. */
   removedTo?: number
+  /** The `seen` value of the last row that the removal checked. */
+  removedSeen?: number
   added: number
   updated: number
   removed: number

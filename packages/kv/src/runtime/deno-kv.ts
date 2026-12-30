@@ -1,9 +1,10 @@
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { invariant } from "@vite-hub/internal/invariant"
+import type { StorageValue } from "unstorage"
 import type { KVPageOptions, ResolvedDenoKVStoreConfig } from "../types.ts"
 import type { KVRuntimeDriver } from "./driver.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
-import { kvBatchConcurrency } from "./batch.ts"
+import { chunks, kvBatchConcurrency } from "./batch.ts"
 import { createCursorHistory, recordCursor } from "./cursor-history.ts"
 import { ttlMilliseconds } from "./ttl.ts"
 
@@ -24,14 +25,18 @@ interface DenoKVAtomicOperation {
 }
 
 interface DenoKV {
-  atomic: () => DenoKVAtomicOperation
+  atomic?: () => DenoKVAtomicOperation
   close?: () => void
   delete: (key: DenoKVKey) => Promise<void>
   // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- This models Deno KV's caller-typed get contract.
   get: <T = unknown>(key: DenoKVKey) => Promise<DenoKVEntry<T>>
+  getMany?: (keys: readonly DenoKVKey[]) => Promise<DenoKVEntry<StorageValue>[]>
   list: (selector: DenoKVSelector, options?: { cursor?: string; limit?: number }) => AsyncIterable<DenoKVEntry<unknown>> & { cursor?: string }
   set: <T = unknown>(key: DenoKVKey, value: T, options?: { expireIn: number }) => Promise<unknown>
 }
+
+const denoGetManyBatchSize = 10
+const denoAtomicBatchSize = 100
 
 type DenoKVSelector = { prefix: [] } | { prefix: [], start: ViteHubDenoKVKey }
 
@@ -142,6 +147,24 @@ export default function createDenoKVDriver(options: ResolvedDenoKVStoreConfig = 
       const entry = await (await open()).get(toDenoKey(key))
       return entry.versionstamp === null ? null : entry.value
     },
+    async getItems(items) {
+      const kv = await open()
+      const getMany = kv.getMany
+      if (typeof getMany !== "function") {
+        return mapWithLimit(items, kvBatchConcurrency, async (item) => {
+          const entry = await kv.get<StorageValue>(toDenoKey(item.key))
+          return { key: item.key, value: entry.versionstamp === null ? null : entry.value }
+        })
+      }
+      const batches = await mapWithLimit(chunks(items, denoGetManyBatchSize), kvBatchConcurrency, async (batch) => {
+        const entries = await getMany.call(kv, batch.map(item => toDenoKey(item.key)))
+        return batch.map((item, index) => {
+          const entry = entries[index]
+          return { key: item.key, value: !entry || entry.versionstamp === null ? null : entry.value }
+        })
+      })
+      return batches.flat()
+    },
     async getKeys(base = "") {
       return (await matchingKeys(base)).flatMap(key => fromDenoKey(key) ?? []).sort()
     },
@@ -191,13 +214,26 @@ export default function createDenoKVDriver(options: ResolvedDenoKVStoreConfig = 
     async removeItem(key) {
       await (await open()).delete(toDenoKey(key))
     },
+    async removeItems(keys) {
+      const kv = await open()
+      if (typeof kv.atomic !== "function") {
+        await mapWithLimit(keys, kvBatchConcurrency, key => kv.delete(toDenoKey(key)))
+        return
+      }
+      for (const batch of chunks(keys, denoAtomicBatchSize)) {
+        const op = kv.atomic()
+        for (const key of batch) op.delete(toDenoKey(key))
+        const result = await op.commit()
+        if (!result.ok) throw kvErrorDiagnostics.KV_PROVIDER_INVALID_RESPONSE({ problem: "Deno KV atomic delete batch failed." })
+      }
+    },
     async deleteIfEqualsItem(key, expected) {
       const kv = await open()
       const denoKey = toDenoKey(key)
       while (true) {
         const entry = await kv.get(denoKey)
         if (entry.versionstamp === null || entry.value !== expected) return false
-        if ((await kv.atomic().check(entry).delete(denoKey).commit()).ok) return true
+        if ((await kv.atomic!().check(entry).delete(denoKey).commit()).ok) return true
       }
     },
     async getAndDeleteItem(key) {
@@ -206,12 +242,12 @@ export default function createDenoKVDriver(options: ResolvedDenoKVStoreConfig = 
       while (true) {
         const entry = await kv.get<string>(denoKey)
         if (entry.versionstamp === null) return null
-        if ((await kv.atomic().check(entry).delete(denoKey).commit()).ok) return entry.value
+        if ((await kv.atomic!().check(entry).delete(denoKey).commit()).ok) return entry.value
       }
     },
     async setIfAbsentItem(key, value, ttl) {
       const denoKey = toDenoKey(key)
-      const result = await (await open()).atomic()
+      const result = await (await open()).atomic!()
         .check({ key: denoKey, versionstamp: null })
         .set(denoKey, value, toDenoExpireIn(ttl))
         .commit()
@@ -219,6 +255,39 @@ export default function createDenoKVDriver(options: ResolvedDenoKVStoreConfig = 
     },
     async setItem(key, value, writeOptions) {
       await (await open()).set(toDenoKey(key), value, toDenoExpireIn(writeOptions?.ttl))
+    },
+    async setItems(items, commonOptions) {
+      const kv = await open()
+      if (typeof kv.atomic !== "function") {
+        await mapWithLimit(items, kvBatchConcurrency, async (item) => {
+          const itemTtl = item.options && "ttl" in item.options ? item.options.ttl : undefined
+          await kv.set(toDenoKey(item.key), item.value, toDenoExpireIn(itemTtl ?? commonOptions?.ttl))
+        })
+        return
+      }
+      const batches: (typeof items[number])[][] = []
+      let bytes = 0
+      for (const item of items) {
+        const size = MAX_DENO_KEY_BYTES + 128 + 2 * String(item.value).length
+        const batch = batches.at(-1)
+        if (!batch || batch.length >= denoAtomicBatchSize || bytes + size > 800 * 1024) {
+          batches.push([item])
+          bytes = size
+        }
+        else {
+          batch.push(item)
+          bytes += size
+        }
+      }
+      for (const batch of batches) {
+        const op = kv.atomic()
+        for (const item of batch) {
+          const itemTtl = item.options && "ttl" in item.options ? item.options.ttl : undefined
+          op.set(toDenoKey(item.key), item.value, toDenoExpireIn(itemTtl ?? commonOptions?.ttl))
+        }
+        const result = await op.commit()
+        if (!result.ok) throw kvErrorDiagnostics.KV_PROVIDER_INVALID_RESPONSE({ problem: "Deno KV atomic write batch failed." })
+      }
     },
   }
 }

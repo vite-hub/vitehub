@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname } from "node:path"
 
@@ -7,6 +7,7 @@ import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { resolveConfigValue } from "../config-value.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { readStartMigrations } from "../internal/migrate-on-start.ts"
+import { migrationsFolderSignature } from "../internal/migrations-layout.ts"
 import { migratePostgres, toPgliteMigrationClient } from "./migrate-on-start.ts"
 import { runsOnPglite } from "./postgres-env.ts"
 import { addPostgresQuery, trackPostgresTransactionScopes } from "./postgres-transaction.ts"
@@ -14,6 +15,7 @@ import { keepOwnClient, trackPgliteClient } from "./request-stats.ts"
 
 import type { PGlite as PgliteClient } from "@electric-sql/pglite"
 import type { AnyRelations } from "drizzle-orm"
+import type { StartMigration } from "./migrate-on-start.ts"
 import type { LocalPostgresDatabase, PostgresDatabaseDefaults, PostgresDrizzle } from "./postgres-database.ts"
 import type { DatabaseConfigValue, PostgresDatabaseDefinition, RuntimePostgresDatabase } from "../types.ts"
 
@@ -33,6 +35,17 @@ const int8AsBigint = { [int8Oid]: (value: string) => BigInt(value) }
 const folderClientsKey = Symbol.for("vitehub.database.pglite")
 const runtimeGlobal = globalThis as typeof globalThis & Record<symbol, unknown>
 const folderClients = (runtimeGlobal[folderClientsKey] ||= new Map<string, PgliteClient>()) as Map<string, PgliteClient>
+const cachedPgliteTestMigrations = new Map<string, { migrations: StartMigration[], signature: string }>()
+const fsStatOps = { existsSync, readdirSync, statSync }
+
+function readCachedPgliteTestMigrations(migrationsDir: string, database: string): StartMigration[] {
+  const signature = migrationsFolderSignature(migrationsDir, fsStatOps)
+  const cached = cachedPgliteTestMigrations.get(migrationsDir)
+  if (cached && cached.signature === signature) return cached.migrations
+  const migrations = readStartMigrations(migrationsDir, "postgresql", database, { skipDataLoss: true })
+  cachedPgliteTestMigrations.set(migrationsDir, { migrations, signature })
+  return migrations
+}
 
 type PgliteModules =
   | { drizzle: typeof import("drizzle-orm/pglite").drizzle, PGlite: typeof PgliteClient }
@@ -73,7 +86,7 @@ function createPgliteDatabase<TSchema extends Record<string, unknown>, TRelation
     const client = new PGlite("memory://", { parsers })
     const ready = existsSync(options.migrationsDir)
       ? Promise.resolve().then(() => migratePostgres(
-          [{ client: toPgliteMigrationClient(client), createSchema: true, database: { migrations: readStartMigrations(options.migrationsDir, "postgresql", definition.name), migrationsSchema: definition.migrationsSchema, name: definition.name } }],
+          [{ client: toPgliteMigrationClient(client), createSchema: true, database: { migrations: readCachedPgliteTestMigrations(options.migrationsDir, definition.name), migrationsSchema: definition.migrationsSchema, name: definition.name } }],
           { allowDataLoss: true, log: () => {} },
         ))
       : Promise.resolve()

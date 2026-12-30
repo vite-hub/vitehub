@@ -4,7 +4,7 @@
  * each hold, with the amounts as JSON. The `vitehub_quota_holds_when` CHECK makes the `when` statement of a hold fail,
  * because a statement that changes no row does not roll back a D1 batch.
  */
-import { sql } from "drizzle-orm"
+import { desc, sql } from "drizzle-orm"
 import { bigint, check as pgCheck, index as pgIndex, pgTable, primaryKey as pgPrimaryKey, text as pgText, uniqueIndex as pgUniqueIndex } from "drizzle-orm/pg-core"
 import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 
@@ -15,7 +15,10 @@ export const quotaUsage = sqliteTable("vitehub_quota_usage", {
   meter: text("meter").notNull(),
   window: text("window").notNull(),
   used: integer("used").notNull(),
-}, table => [primaryKey({ columns: [table.subject, table.meter, table.window] })])
+}, table => [
+  primaryKey({ columns: [table.subject, table.meter, table.window] }),
+  index("vitehub_quota_usage_meter_window").on(table.meter, table.window, desc(table.used), table.subject),
+])
 
 export const quotaHolds = sqliteTable("vitehub_quota_holds", {
   id: text("id").primaryKey(),
@@ -35,7 +38,10 @@ export const quotaUsagePostgres = pgTable("vitehub_quota_usage", {
   meter: pgText("meter").notNull(),
   window: pgText("window").notNull(),
   used: bigint("used", { mode: "number" }).notNull(),
-}, table => [pgPrimaryKey({ columns: [table.subject, table.meter, table.window] })])
+}, table => [
+  pgPrimaryKey({ columns: [table.subject, table.meter, table.window] }),
+  pgIndex("vitehub_quota_usage_meter_window").on(table.meter, table.window, table.used.desc(), table.subject.asc()),
+])
 
 export const quotaHoldsPostgres = pgTable("vitehub_quota_holds", {
   id: pgText("id").primaryKey(),
@@ -59,6 +65,7 @@ export const quotasPostgresSchema = { quotaUsage: quotaUsagePostgres, quotaHolds
 /** The tables of `quotasSchema` as SQLite statements that are safe to run on every start. */
 export const quotasTables: readonly string[] = [
   "CREATE TABLE IF NOT EXISTS `vitehub_quota_usage` (`subject` text NOT NULL, `meter` text NOT NULL, `window` text NOT NULL, `used` integer NOT NULL, PRIMARY KEY(`subject`, `meter`, `window`))",
+  "CREATE INDEX IF NOT EXISTS `vitehub_quota_usage_meter_window` ON `vitehub_quota_usage` (`meter`,`window`,`used` DESC,`subject` ASC)",
   "CREATE TABLE IF NOT EXISTS `vitehub_quota_holds` (`id` text PRIMARY KEY NOT NULL, `subject` text NOT NULL, `key` text, `amounts` text NOT NULL, `created_at` integer NOT NULL, `expires_at` integer NOT NULL, CONSTRAINT \"vitehub_quota_holds_when\" CHECK(\"expires_at\" >= 0))",
   "CREATE UNIQUE INDEX IF NOT EXISTS `vitehub_quota_holds_key` ON `vitehub_quota_holds` (`subject`,`key`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_quota_holds_subject` ON `vitehub_quota_holds` (`subject`,`expires_at`)",
@@ -67,6 +74,7 @@ export const quotasTables: readonly string[] = [
 /** The tables of `quotasPostgresSchema` as Postgres statements that are safe to run on every start. */
 export const quotasPostgresTables: readonly string[] = [
   "CREATE TABLE IF NOT EXISTS \"vitehub_quota_usage\" (\"subject\" text NOT NULL, \"meter\" text NOT NULL, \"window\" text NOT NULL, \"used\" bigint NOT NULL, PRIMARY KEY(\"subject\", \"meter\", \"window\"))",
+  "CREATE INDEX IF NOT EXISTS \"vitehub_quota_usage_meter_window\" ON \"vitehub_quota_usage\" (\"meter\",\"window\",\"used\" DESC,\"subject\" ASC)",
   "CREATE TABLE IF NOT EXISTS \"vitehub_quota_holds\" (\"id\" text PRIMARY KEY NOT NULL, \"subject\" text NOT NULL, \"key\" text, \"amounts\" text NOT NULL, \"created_at\" bigint NOT NULL, \"expires_at\" bigint NOT NULL, CONSTRAINT \"vitehub_quota_holds_when\" CHECK (\"expires_at\" >= 0))",
   "CREATE UNIQUE INDEX IF NOT EXISTS \"vitehub_quota_holds_key\" ON \"vitehub_quota_holds\" (\"subject\",\"key\")",
   "CREATE INDEX IF NOT EXISTS \"vitehub_quota_holds_subject\" ON \"vitehub_quota_holds\" (\"subject\",\"expires_at\")",

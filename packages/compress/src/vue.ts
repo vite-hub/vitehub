@@ -9,7 +9,8 @@ import { getCurrentInstance, onScopeDispose, ref, toRaw, watch } from "vue"
 import type { Ref } from "vue"
 
 import { compressErrors } from "./errors.ts"
-import { decodeUrlState, encodeUrlState } from "./url.ts"
+import { decodeUrlState } from "./url.ts"
+import { encodeUrlStateJson } from "./url-encode.ts"
 
 export { decodeUrlState, encodeUrlState } from "./url.ts"
 
@@ -302,9 +303,21 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
   async function writeToUrl(rewriteMigration = false): Promise<void> {
     if (disposed) return
     const value = state.value
-    const currentJson = JSON.stringify(value)
+    let currentJson: string | undefined
+    try {
+      currentJson = JSON.stringify(value)
+    }
+    catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      throw compressErrors.COMPRESS_URL_STATE_UNSERIALIZABLE({ reason })
+    }
+    if (!rewriteMigration && currentJson === syncedJson) return
     if (rewriteMigration && currentJson === undefined) return
-    const encoded = !rewriteMigration && currentJson === initialJson ? undefined : encodeUrlState(value)
+    const encoded = !rewriteMigration && currentJson === initialJson
+      ? undefined
+      : currentJson === undefined
+        ? (() => { throw compressErrors.COMPRESS_URL_STATE_UNSERIALIZABLE({ reason: "value is not JSON-serializable" }) })()
+        : encodeUrlStateJson(currentJson)
     const mode = rewriteMigration ? "replace" : historyMode
 
     if (router) {
@@ -383,8 +396,6 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
     () => {
       if (disposed) return
       clearPendingWrite()
-      const currentJson = JSON.stringify(state.value)
-      if (currentJson === syncedJson) return
       const version = writeVersion
       timer = setTimeout(() => {
         timer = undefined
@@ -413,7 +424,7 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
         const path = routePath(router.currentRoute.value)
         if (boundPath === undefined) boundPath = path
         else if (path !== boundPath) return
-        if (timer !== undefined || JSON.stringify(state.value) !== syncedJson) return
+        if (JSON.stringify(state.value) !== syncedJson) return
         syncFromUrl()
       }).catch(() => {})
     }

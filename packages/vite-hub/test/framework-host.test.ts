@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 
 import { createBuilder, type Plugin } from "vite"
 import { describe, expect, it } from "vitest"
@@ -85,6 +86,32 @@ describe("the build half of the framework host", () => {
     expect(await readFile(join(root, ".output/public/report.html"), "utf8")).toBe("static")
     expect(await readdir(join(root, ".output/public"))).not.toContain("report")
     expect(await readFile(join(root, ".output/public/about/index.html"), "utf8")).toBe("<p>about</p>\n")
+  })
+
+  it("resolves the CMS Blob store during framework prerender", { timeout: 240_000 }, async () => {
+    const root = await app()
+    await writeFile(join(root, "server/content.ts"), `
+      import { defineContent } from "vite-hub/content"
+      export default defineContent({ collections: {}, store: { type: "blob-database" } })
+    `)
+    await writeFile(join(root, "framework/entry.ts"), 'export { blob } from "#vitehub/blob/config"')
+    const host = frameworkHost({ host: "node", console: false })
+    try {
+      const phaseOne = await createBuilder({
+        configFile: false, logLevel: "silent", root,
+        plugins: [host.plugins()],
+        environments: { ssr: { build: { outDir: "framework-out", rollupOptions: { input: join(root, "framework/entry.ts") } } } },
+      })
+      await phaseOne.build(phaseOne.environments.ssr!)
+      expect(JSON.parse(process.env.VITEHUB_PRERENDER_BLOB ?? "null")).toMatchObject({ store: { driver: "fs" } })
+      const entry = await import(pathToFileURL(join(root, "framework-out/entry.js")).href)
+      expect(entry.blob).toMatchObject({ store: { driver: expect.any(String) } })
+    }
+    finally {
+      delete process.env.VITEHUB_PRERENDER
+      delete process.env.VITEHUB_PRERENDER_KV
+      delete process.env.VITEHUB_PRERENDER_BLOB
+    }
   })
 
   it("gives the framework's build the discovered Agent names and the KV options of the app", { timeout: 240_000 }, async () => {

@@ -249,7 +249,7 @@ onBeforeUnmount(() => {
   min-height: 1.75rem;
   flex: none;
   align-items: center;
-  gap: 0.4375rem;
+  gap: 0.5rem;
   padding-inline: calc(0.375rem + var(--depth) * 0.75rem) 0.5rem;
   color: var(--ui-text-muted);
   font: inherit;

@@ -40,6 +40,8 @@ describe("canonicalRedirect", () => {
 
   it("adds or removes the trailing slash of page paths only", () => {
     expect(redirect("https://example.com/docs/intro/?x=1", { trailingSlash: "remove" })).toEqual({ status: 301, location: "https://example.com/docs/intro?x=1" })
+    expect(redirect("https://example.com/v1.0/docs/", { trailingSlash: "remove" })).toEqual({ status: 301, location: "https://example.com/v1.0/docs" })
+    expect(redirect("https://example.com/v1.0/file.txt/", { trailingSlash: "remove" })).toBeUndefined()
     expect(redirect("https://example.com/docs/intro", { trailingSlash: "add" })).toEqual({ status: 301, location: "https://example.com/docs/intro/" })
     for (const path of ["/", "/api/notes/", "/_nuxt/entry.js/", "/robots.txt", "/feed.xml/"]) {
       expect(redirect(`https://example.com${path}`, { trailingSlash: "remove" }), path).toBeUndefined()

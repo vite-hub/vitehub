@@ -236,6 +236,7 @@ describe("fs blob driver", () => {
     const driver = createDriver({ base, driver: "fs" })
 
     await expect(driver.get("link/secret.txt")).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
+    await expect(driver.getStream!("link/secret.txt")).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
     await expect(driver.head("link/secret.txt")).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
     await expect(driver.put("link/created.txt", "attacker")).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
     await expect(driver.delete("link/secret.txt")).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
@@ -253,8 +254,28 @@ describe("fs blob driver", () => {
     await link(join(outside, "shared.txt"), join(base, "uploads", "shared.txt"))
 
     const driver = createDriver({ base, driver: "fs" })
+    await expect(driver.getStream!("uploads/shared.txt")).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
     await expect(driver.put("uploads/shared.txt", "attacker")).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
     await expect(readFile(join(outside, "shared.txt"), "utf8")).resolves.toBe("outside")
+  })
+
+  it("streams nested paths with exact bytes, ranges, and etag checks", async () => {
+    const base = await mkdtemp(join(tmpdir(), "vitehub-blob-fs-"))
+    tempDirs.push(base)
+    const driver = createDriver({ base, driver: "fs" })
+    const key = "screenshots/example.com/uuid.jpg"
+    const written = await driver.put(key, "0123456789", { contentType: "image/jpeg" })
+
+    const full = await driver.getStream!(key)
+    expect(full).toBeTruthy()
+    expect(full && full.object).toMatchObject({ contentType: "image/jpeg", etag: written.etag, pathname: key, size: 10 })
+    expect(full && await new Response(full.body).text()).toBe("0123456789")
+
+    const partial = await driver.getStream!(key, { range: { length: 3, offset: 4 } })
+    expect(partial && await new Response(partial.body).text()).toBe("456")
+
+    await expect(driver.getStream!(key, { etag: '"mismatch"' })).resolves.toBe(false)
+    await expect(driver.getStream!("screenshots/example.com/missing.jpg")).resolves.toBeNull()
   })
 
   it("rejects symlinked internal state paths", async () => {

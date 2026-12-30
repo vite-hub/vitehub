@@ -14,6 +14,9 @@
       "@vite-hub/ui/comments": [
         "../ui/src/comments.ts"
       ],
+      "@vite-hub/ui/comments/core": [
+        "../ui/src/comments-core.ts"
+      ],
       "@vite-hub/ui/headless": [
         "../ui/src/headless.ts"
       ],

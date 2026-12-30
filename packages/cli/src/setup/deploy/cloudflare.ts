@@ -368,6 +368,18 @@ export function cloudflareEnv(context: HostEnvContext): HostEnv {
       const result = await run(["secret", "put", name, ...worker], value)
       if (result.exitCode !== 0) throw hostCliFailed(`wrangler secret put ${name}`, result, context.secrets)
     },
+    async setSecrets(items) {
+      if (!items.length) return
+      if (items.length === 1) {
+        const [item] = items
+        const result = await run(["secret", "put", item!.name, ...worker], item!.value)
+        if (result.exitCode !== 0) throw hostCliFailed(`wrangler secret put ${item!.name}`, result, context.secrets)
+        return
+      }
+      const payload = JSON.stringify(Object.fromEntries(items.map(item => [item.name, item.value])))
+      const result = await run(["secret", "bulk", ...worker], payload)
+      if (result.exitCode !== 0) throw hostCliFailed("wrangler secret bulk", result, context.secrets)
+    },
   }
 }
 

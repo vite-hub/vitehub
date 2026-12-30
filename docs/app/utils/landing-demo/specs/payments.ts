@@ -3,7 +3,6 @@ import type { RuleSpec } from "../types";
 const spec: RuleSpec = {
   "key": "payments",
   "type": "rule",
-  "label": "Node · Stripe",
   "summary": "The buyer pays at Stripe Checkout. Stripe sends the same paid event twice, and onPaid runs once. A late expired event leaves the order fulfilled.",
   "files": [
     {
@@ -87,13 +86,6 @@ const spec: RuleSpec = {
       "hot": "late"
     }
   ],
-  "hosts": [
-    ["Node, Docker", "Database"],
-    ["Cloudflare", "Database"],
-    ["Vercel", "Database"],
-    ["Netlify", "Database"]
-  ],
-  "off": []
 };
 
 export default spec;

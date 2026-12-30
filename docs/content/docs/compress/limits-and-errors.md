@@ -19,7 +19,7 @@ The client can refuse uncompressed data with `Accept-Encoding: gzip, identity;q=
 
 When ViteHub checks `Accept-Encoding` for a 2xx response and cannot send an acceptable body, it cancels any remaining stream and returns an empty 406 with `Vary`. This can happen when no encoding matches, the route forbids transformation, or compression fails before the response starts.
 
-For example, a text stream with no `Content-Length` pauses after the first few bytes. Web `CompressionStream` cannot flush each chunk. A request with `Accept-Encoding: gzip` gets the stream uncompressed. With `gzip, identity;q=0`, it gets 406. A [body already known to exceed 1 MiB](/docs/compress/server-api#streams) can still use gzip.
+For example, a text stream with no `Content-Length` pauses after the first few bytes. Web `CompressionStream` cannot flush on demand. A request with `Accept-Encoding: gzip` gets the stream uncompressed. With `gzip, identity;q=0`, it gets 406. A [body already known to exceed 1 MiB](/docs/compress/server-api#streams) can still use gzip.
 
 This rule excludes HEAD requests and preserves non-2xx responses such as 500. It does not apply when the host handles compression or ViteHub skips negotiation, as it does for event streams and already encoded bodies.
 

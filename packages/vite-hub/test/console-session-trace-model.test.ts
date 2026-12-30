@@ -22,6 +22,7 @@ import {
   traceEventId,
   traceSpanEndMs,
   traceStartBoundaryMs,
+  traceToolItem,
 } from "../src/console/runtime/components/console-session-trace-model";
 
 function indexLifecycles<Observation extends Parameters<typeof indexTraceLifecycles>[0][number]>(
@@ -32,6 +33,17 @@ function indexLifecycles<Observation extends Parameters<typeof indexTraceLifecyc
 }
 
 describe("Console session trace model", () => {
+  it("reads flat and wrapped tool payloads without copying their fields", () => {
+    const item = { command: "echo hello", exitCode: 1 };
+    expect(traceToolItem(item)).toBe(item);
+    expect(traceToolItem({ item, exitCode: 0 })).toBe(item);
+    const flat = { ...item, item: [] };
+    expect(traceToolItem(flat)).toBe(flat);
+    expect(traceToolItem([])).toBeUndefined();
+    expect(traceToolItem("output")).toBeUndefined();
+    expect(traceToolItem(null)).toBeUndefined();
+  });
+
   it("indexes lifecycle terminals and correlated observations with linear identity reads", () => {
     let identityReads = 0;
     const observations = Array.from({ length: 100 }, (_, index) => {

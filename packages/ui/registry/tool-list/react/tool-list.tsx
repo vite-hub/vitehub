@@ -1,6 +1,7 @@
 import "../../core/vitehub.css";
 import "../tool-list.css";
 import { ChevronDown } from "lucide-react";
+import { memo, useMemo } from "react";
 import type { HTMLAttributes, MouseEvent } from "react";
 import { renderSlot } from "../../core/react/props.ts";
 import type { ReactProps } from "../../core/react/props.ts";
@@ -9,9 +10,10 @@ import type { ToolListEmits, ToolListProps as ToolListContract, ToolListSchemaPr
 
 export type ToolListProps = ReactProps<ToolListContract, ToolListEmits, ToolListSlots> & Omit<HTMLAttributes<HTMLDivElement>, "children" | "onSelect">;
 
-function ToolListSchema({ label, schema }: ToolListSchemaProps) {
-  if (schema === undefined) return <p data-slot="tool-list-unavailable">{`${label} not recorded.`}</p>;
-  const { fields, text } = readSchema(schema);
+const ToolListSchema = memo(function ToolListSchema({ label, schema }: ToolListSchemaProps) {
+  const parsed = useMemo(() => (schema === undefined ? undefined : readSchema(schema)), [schema]);
+  if (!parsed) return <p data-slot="tool-list-unavailable">{`${label} not recorded.`}</p>;
+  const { fields } = parsed;
   return (
     <section data-slot="tool-list-schema">
       <strong>{label}</strong>
@@ -29,10 +31,10 @@ function ToolListSchema({ label, schema }: ToolListSchemaProps) {
           </tbody>
         </table>
       )}
-      <details open={!fields.length}><summary>JSON schema</summary><pre>{text}</pre></details>
+      <details open={!fields.length}><summary>JSON schema</summary><pre>{parsed.text}</pre></details>
     </section>
   );
-}
+});
 
 export function ToolList({ tools, calls, onSelect, icon, chevron, ...rest }: ToolListProps) {
   function select(event: MouseEvent, tool: ToolListTool) {

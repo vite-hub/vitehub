@@ -1,27 +1,35 @@
+/*
+ * Media records, named crops, folders and variants. Shared hash and crop
+ * references are maintained by indexes.ts.
+ */
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { eventRequest } from "../internal/event-request.ts"
 import { createError } from "nitro/h3"
 
 import { ensureBlob } from "../ensure.ts"
 import { blobError, isBlobResultError } from "../errors.ts"
-import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
+import { blobErrors } from "../error-diagnostics.ts"
 import { readDerivedHeader } from "../internal/derived-header.ts"
 import { isReservedPath } from "../internal/pathname.ts"
 import { averageImageColor } from "./color.ts"
-import { defaultMediaScreens, isMediaScreens, screenVariants } from "./screens.ts"
+import { createMediaIndexes, mediaCropRefsPrefix } from "./indexes.ts"
+import { defaultMediaScreens, screenVariants } from "./screens.ts"
 import { probeImage } from "./probe.ts"
+import { applyCropPatch, assertCropInput, assertFocal, assertUpdate, baseName, invalidMediaArgument as invalid, isFresh, isString, objectRecord, reducedAspect, sanitizeMediaRecord, sha256, toBytes, withEditorialFields } from "./record-fields.ts"
 import { selectImageTransformer } from "./transformers.ts"
-import { isMediaCropName, isMediaFocalPoint, parseAspectRatio, resolveImageGeometry } from "./variant.ts"
+import { isMediaCropName, parseAspectRatio, resolveImageGeometry } from "./variant.ts"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
 import type { ResolvedBlobImages } from "./transformers.ts"
-import type { MediaCrop, MediaCropReplacement, MediaRecord, MediaUpdate, MediaVariantEntry } from "./types.ts"
-import type { BlobImageVariant, MediaFocalPoint } from "./variant.ts"
+import type { BlobImageTransformer, MediaCrop, MediaCropReplacement, MediaRecord, MediaVariantEntry } from "./types.ts"
+import type { BlobImageVariant } from "./variant.ts"
 import type { Result } from "@vite-hub/runtime"
 
 import type {
   BlobDriverAdapter,
   BlobDriverReadOptions,
+  BlobDriverPutCondition,
   BlobErrorCode,
   BlobListResult,
   BlobMedia,
@@ -42,9 +50,20 @@ export const mediaHashesPrefix = "_vitehub/media/hashes/"
 /** Empty object that keeps an otherwise empty folder visible. */
 export const mediaFolderMarker = ".keep"
 
+export { mediaCropRefsPrefix, sanitizeMediaRecord }
+
 const maxMediaListPages = 10
 const transformableTypes = new Set(["image/avif", "image/jpeg", "image/png", "image/webp"])
 const formatExtensions = new Map([["avif", ".avif"], ["gif", ".gif"], ["jpeg", ".jpg"], ["png", ".png"], ["svg", ".svg"], ["webp", ".webp"]])
+
+export interface BlobPrepareDerivedInput {
+  body: Blob
+  fresh?: boolean
+  meta: BlobObject
+  pathname: string
+  sourceHash?: string
+  transform: NonNullable<BlobServeResponseOptions["transform"]>
+}
 
 export interface BlobMediaContext {
   clearDerived(pathname: string): Promise<void>
@@ -52,6 +71,7 @@ export interface BlobMediaContext {
   driver: BlobDriverAdapter<unknown>
   images: ResolvedBlobImages | undefined
   normalizePathname(pathname: string): string
+  prepareDerived(input: BlobPrepareDerivedInput): Promise<void>
   storage: Pick<BlobStorage, "copy" | "delete" | "list" | "put" | "serve">
   store: string
   url?: (pathname: string) => string | undefined | Promise<string | undefined>
@@ -60,181 +80,17 @@ export interface BlobMediaContext {
 /** A planned image variant: the pathname to read and the transform that the derived cache stores. */
 export interface MediaVariantPlan {
   fallbackOnPhotonRejection: boolean
+  /** Metadata of `source` that the plan already read. */
+  object?: BlobObject
+  /** Bytes of `source` that the plan already read when building a missing or stale media record. */
+  sourceBody?: Blob
+  sourceHash?: string
   source: string
   transform?: NonNullable<BlobServeResponseOptions["transform"]>
 }
 
 export interface InternalBlobMedia extends BlobMedia {
   planVariant(pathname: string, variant: BlobImageVariant): Promise<MediaVariantPlan | undefined>
-}
-
-function invalid(message: string): Error {
-  return blobErrorDiagnostics.BLOB_MEDIA_ARGUMENT_INVALID({ message })
-}
-
-function isString(value: unknown): value is string {
-  return typeof value === "string"
-}
-
-function isNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value)
-}
-
-async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", bytes)
-  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")
-}
-
-async function toBytes(body: BlobPutBody): Promise<Uint8Array<ArrayBuffer>> {
-  if (isString(body)) return new TextEncoder().encode(body)
-  if (body instanceof ArrayBuffer) return new Uint8Array(body)
-  if (ArrayBuffer.isView(body)) return new Uint8Array(body.buffer, body.byteOffset, body.byteLength).slice()
-  if (body instanceof Blob) return new Uint8Array(await body.arrayBuffer())
-  // SAFETY: Blob put bodies stream bytes, which is what a Response body reads.
-  return new Uint8Array(await new Response(body as ReadableStream<Uint8Array>).arrayBuffer())
-}
-
-function gcd(left: number, right: number): number {
-  return right ? gcd(right, left % right) : left
-}
-
-function reducedAspect(width: number, height: number): string {
-  const divisor = gcd(width, height)
-  return `${width / divisor}:${height / divisor}`
-}
-
-function baseName(pathname: string): string {
-  return pathname.slice(pathname.lastIndexOf("/") + 1)
-}
-
-function sanitizeFocal(value: unknown): MediaFocalPoint | undefined {
-  return isMediaFocalPoint(value) ? { x: value.x, y: value.y } : undefined
-}
-
-function sanitizeReplacement(value: unknown): MediaCropReplacement | undefined {
-  if (!isRecord(value) || !isString(value.pathname) || !isString(value.contentType) || !isString(value.hash) || !isNumber(value.size)) return undefined
-  const replacement: MediaCropReplacement = { contentType: value.contentType, hash: value.hash, pathname: value.pathname, size: value.size }
-  if (isNumber(value.width)) replacement.width = value.width
-  if (isNumber(value.height)) replacement.height = value.height
-  return replacement
-}
-
-function sanitizeCrops(value: unknown): Record<string, MediaCrop> | undefined {
-  if (!isRecord(value)) return undefined
-  const crops: Record<string, MediaCrop> = {}
-  for (const [name, crop] of Object.entries(value)) {
-    if (!isMediaCropName(name) || !isRecord(crop) || !isString(crop.aspect) || !parseAspectRatio(crop.aspect)) continue
-    const next: MediaCrop = { aspect: crop.aspect }
-    const focal = sanitizeFocal(crop.focal)
-    const replacement = sanitizeReplacement(crop.replacement)
-    if (focal) next.focal = focal
-    if (replacement) next.replacement = replacement
-    crops[name] = next
-  }
-  return Object.keys(crops).length ? crops : undefined
-}
-
-/** Reads a stored record and drops fields that do not have the expected shape. */
-export function sanitizeMediaRecord(value: unknown): MediaRecord | undefined {
-  if (!isRecord(value) || !isString(value.pathname) || !isString(value.contentType) || !isNumber(value.size)) return undefined
-  const now = new Date(0).toISOString()
-  const record: MediaRecord = {
-    contentType: value.contentType,
-    createdAt: isString(value.createdAt) ? value.createdAt : now,
-    pathname: value.pathname,
-    size: value.size,
-    updatedAt: isString(value.updatedAt) ? value.updatedAt : now,
-  }
-  for (const key of ["alt", "caption", "color", "etag", "hash"] as const) {
-    const field = value[key]
-    if (isString(field)) record[key] = field
-  }
-  if (isNumber(value.width)) record.width = value.width
-  if (isNumber(value.height)) record.height = value.height
-  if (isMediaScreens(value.screens)) record.screens = value.screens
-  if (isNumber(value.quality) && Number.isInteger(value.quality) && value.quality >= 1 && value.quality <= 100) record.quality = value.quality
-  const focal = sanitizeFocal(value.focal)
-  const crops = sanitizeCrops(value.crops)
-  if (focal) record.focal = focal
-  if (crops) record.crops = crops
-  return record
-}
-
-function assertFocal(focal: unknown, label: string): void {
-  if (focal !== undefined && focal !== null && !isMediaFocalPoint(focal)) {
-    throw invalid(`${label} must be { x, y } with each value from 0 to 1.`)
-  }
-}
-
-function assertCropInput(name: string, crop: unknown): void {
-  if (!isMediaCropName(name)) throw invalid(`Crop name "${name}" must use letters, digits, "_" or "-", start with a letter or digit, and have at most 64 characters.`)
-  if (crop === null) return
-  if (!isRecord(crop) || !isString(crop.aspect) || !parseAspectRatio(crop.aspect)) {
-    throw invalid(`Crop "${name}" needs an aspect such as "4:5" or "16:9".`)
-  }
-  assertFocal(crop.focal, `Crop "${name}" focal`)
-}
-
-function assertUpdate(patch: MediaUpdate): void {
-  if (!isRecord(patch)) throw invalid("Media update must be an object.")
-  for (const key of ["alt", "caption"] as const) {
-    if (patch[key] !== undefined && patch[key] !== null && !isString(patch[key])) throw invalid(`Media ${key} must be a string or null.`)
-  }
-  if (patch.screens != null && !isMediaScreens(patch.screens)) throw invalid("Use 1 to 8 named screens with distinct widths from 1 to 10000.")
-  if (patch.quality != null && (!isNumber(patch.quality) || !Number.isInteger(patch.quality) || patch.quality < 1 || patch.quality > 100)) throw invalid("Use a quality from 1 to 100.")
-  assertFocal(patch.focal, "Media focal")
-  if (patch.crops !== undefined) {
-    if (!isRecord(patch.crops)) throw invalid("Media crops must be an object of named crops.")
-    for (const [name, crop] of Object.entries(patch.crops)) assertCropInput(name, crop)
-  }
-}
-
-function isFresh(record: MediaRecord, object: BlobObject): boolean {
-  if (record.hash === undefined || record.contentType !== (object.contentType ?? record.contentType)) return false
-  return Boolean(object.etag && record.etag === object.etag)
-}
-
-function editorialFields(record: MediaRecord | undefined): Pick<MediaRecord, "alt" | "caption" | "crops" | "focal" | "screens" | "quality"> {
-  if (!record) return {}
-  return {
-    ...(record.screens ? { screens: record.screens } : {}),
-    ...(record.quality ? { quality: record.quality } : {}),
-    ...(record.alt !== undefined ? { alt: record.alt } : {}),
-    ...(record.caption !== undefined ? { caption: record.caption } : {}),
-    ...(record.crops ? { crops: record.crops } : {}),
-    ...(record.focal ? { focal: record.focal } : {}),
-  }
-}
-
-function objectRecord(object: BlobObject, previous: MediaRecord | undefined): MediaRecord {
-  const createdAt = previous?.createdAt ?? object.uploadedAt.toISOString()
-  return {
-    ...editorialFields(previous),
-    contentType: object.contentType ?? previous?.contentType ?? "application/octet-stream",
-    createdAt,
-    pathname: object.pathname,
-    size: object.size ?? previous?.size ?? 0,
-    updatedAt: previous?.updatedAt ?? createdAt,
-  }
-}
-
-function applyCropPatch(crops: Record<string, MediaCrop> | undefined, patch: NonNullable<MediaUpdate["crops"]>): { crops: Record<string, MediaCrop> | undefined, removed: MediaCropReplacement[] } {
-  const next = { ...crops }
-  const removed: MediaCropReplacement[] = []
-  for (const [name, crop] of Object.entries(patch)) {
-    const existing = next[name]
-    if (crop === null) {
-      if (existing?.replacement) removed.push(existing.replacement)
-      delete next[name]
-      continue
-    }
-    const merged: MediaCrop = { aspect: crop.aspect }
-    const focal = crop.focal === undefined ? existing?.focal : crop.focal ?? undefined
-    if (focal) merged.focal = { x: focal.x, y: focal.y }
-    if (existing?.replacement) merged.replacement = existing.replacement
-    next[name] = merged
-  }
-  return { crops: Object.keys(next).length ? next : undefined, removed }
 }
 
 export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
@@ -319,16 +175,89 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     await writeJson(recordPath(record.pathname), stored)
   }
 
-  async function analyze(bytes: Uint8Array<ArrayBuffer>, contentType: string | undefined) {
+  async function saveAnalysis(record: MediaRecord, mode: "create" | "color" | MediaRecord, backfill = true): Promise<MediaRecord | null> {
+    const path = recordPath(record.pathname)
+    async function indexAnalysis() {
+      if (mode === "color" || !record.hash) return
+      await addHashReference(record.hash, record.pathname, backfill)
+      if (mode !== "create" && mode.hash && mode.hash !== record.hash) await removeHashReference(mode.hash, record.pathname, backfill)
+    }
+    try {
+      let condition: BlobDriverPutCondition
+      if (mode === "create" && driver.putIf && driver.capabilities?.createOnly !== false) {
+        condition = { type: "create" }
+      }
+      else if (mode !== "create") {
+        const head = driver.putIf && driver.capabilities?.ifMatch !== false ? await driver.head(path, { fresh: true }) : undefined
+        const latest = await readRecord(record.pathname, { fresh: true })
+        if (!latest) return mode === "color" ? null : record
+        if (mode === "color") {
+          if (latest.etag !== record.etag || latest.hash !== record.hash) return null
+          if (latest.color || !record.color) return latest
+          record = { ...latest, color: record.color }
+        }
+        else if (JSON.stringify(latest) !== JSON.stringify(mode)) {
+          return latest.etag === record.etag && latest.hash === record.hash ? latest : withEditorialFields(record, latest)
+        }
+        if (!driver.putIf || !head?.etag) {
+          if (mode !== "color") {
+            await writeRecord(record)
+            await indexAnalysis()
+          }
+          return record
+        }
+        condition = { type: "replace", etag: head.etag }
+      }
+      else {
+        const latest = await readRecord(record.pathname, { fresh: true })
+        if (latest) {
+          return latest.etag === record.etag && latest.hash === record.hash ? latest : withEditorialFields(record, latest)
+        }
+        await writeRecord(record)
+        await indexAnalysis()
+        return record
+      }
+      const { url: _url, ...stored } = record
+      const saved = await driver.putIf(path, JSON.stringify(stored, null, 2), { contentType: "application/json" }, condition)
+      if (!saved) {
+        const existing = mode === "create" && driver.capabilities?.ifMatch !== false
+          ? await driver.head(path, { fresh: true })
+          : undefined
+        const winner = await readRecord(record.pathname, { fresh: true })
+        if (winner && winner.etag === record.etag && winner.hash === record.hash) return { ...winner, color: winner.color ?? record.color }
+        if (mode === "color") return null
+        if (winner) return withEditorialFields(record, winner)
+        if (existing?.etag) {
+          const replaced = await driver.putIf(path, JSON.stringify(stored, null, 2), { contentType: "application/json" }, { type: "replace", etag: existing.etag })
+          if (replaced) await indexAnalysis()
+        }
+      }
+      else {
+        await indexAnalysis()
+      }
+    }
+    catch (error) {
+      logFailure({ field: "blob", fields: { op: "media-record-write", store, driver: driver.name }, message: "Blob media record write failed", error }, () => console.error("[vitehub/blob] Media record write failed", error))
+      if (mode === "color") return null
+    }
+    return record
+  }
+
+  async function colorTransformer(input: Pick<MediaRecord, "contentType" | "size" | "width" | "height">) {
+    if (!images || !input.width || !input.height) return undefined
+    const type = input.contentType.split(";")[0]!.trim().toLowerCase()
+    if (!transformableTypes.has(type) && type !== "image/gif") return undefined
+    const transformer = await selectImageTransformer(images, "color").catch(() => undefined)
+    return transformer && transformer.supportsInput?.({ ...input, contentType: type }) !== false ? { transformer, type } : undefined
+  }
+
+  async function analyze(bytes: Uint8Array<ArrayBuffer>, contentType: string | undefined, includeColor = true) {
     const probe = probeImage(bytes)
     const hash = await sha256(bytes)
     let color: string | undefined
-    const type = (contentType || probe?.contentType || "").split(";")[0]!.trim().toLowerCase()
-    if (probe && images && (transformableTypes.has(type) || type === "image/gif")) {
-      const transformer = await selectImageTransformer(images, "color").catch(() => undefined)
-      if (transformer && transformer.supportsInput?.({ ...probe, size: bytes.byteLength }) !== false) {
-        color = await averageImageColor(transformer, new Blob([bytes], { type }))
-      }
+    if (includeColor && probe) {
+      const selected = await colorTransformer({ contentType: contentType || probe.contentType, height: probe.height, size: bytes.byteLength, width: probe.width })
+      if (selected) color = await averageImageColor(selected.transformer, new Blob([bytes], { type: selected.type }))
     }
     return { color, hash, probe }
   }
@@ -348,63 +277,91 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     return next
   }
 
-  /** Returns the record for an object, reading the object again when the stored record is missing or stale. */
-  async function load(pathname: string, options?: BlobDriverReadOptions): Promise<MediaRecord | null> {
-    const object = await driver.head(pathname, options)
+  async function readSource(pathname: string, variant: boolean, options?: BlobDriverReadOptions) {
+    const [head, record] = await Promise.allSettled([driver.head(pathname, options), readRecord(pathname, options)])
+    if (head.status === "rejected") throw head.reason
+    const object = head.value
     if (!object) return null
-    const stored = await readRecord(pathname, options)
-    if (stored && isFresh(stored, object)) return stored
+    if (variant) {
+      const type = object.contentType?.split(";")[0]!.trim().toLowerCase()
+      if (!type || !transformableTypes.has(type)) return null
+    }
+    if (record.status === "rejected") throw record.reason
+    const retry = record.value
+      ? !isFresh(record.value, object)
+      : !driver.putIf || driver.capabilities?.createOnly === false || driver.name === "netlify-blobs" || driver.name === "vercel"
+    const stored = !options?.fresh && retry
+      ? await readRecord(pathname, { ...options, fresh: true })
+      : record.value
+    return { object, stored }
+  }
+
+  /** Returns the record for an object, reading the object again when the stored record is missing or stale. */
+  async function load(pathname: string, options?: BlobDriverReadOptions, retried = false): Promise<MediaRecord | null> {
+    const source = await readSource(pathname, false, options)
+    return source ? (await currentRecord(pathname, source.object, source.stored, options, { retried }))?.record ?? null : null
+  }
+
+  async function currentRecord(
+    pathname: string,
+    object: BlobObject,
+    stored: MediaRecord | undefined,
+    options: BlobDriverReadOptions | undefined,
+    { backfill = true, color: includeColor = true, retried = false }: { backfill?: boolean, color?: boolean, retried?: boolean },
+  ): Promise<{ bytes?: ArrayBuffer, record: MediaRecord } | null> {
+    if (stored && isFresh(stored, object)) {
+      if (!includeColor || stored.color !== undefined) return { record: stored }
+      const selected = await colorTransformer(stored)
+      if (!selected) return { record: stored }
+      const bytes = await driver.getArrayBuffer(pathname, options)
+      if (!bytes) return null
+      if (await sha256(new Uint8Array(bytes)) === stored.hash) {
+        const color = await averageImageColor(selected.transformer, new Blob([bytes], { type: selected.type }))
+        const saved = await saveAnalysis({ ...stored, color }, "color")
+        if (saved) return { record: saved }
+      }
+      if (retried) throw blobError("BLOB_CONFLICT", "media", store, { detail: `Blob ${pathname} changed during color analysis.` })
+      const latest = await load(pathname, { ...options, fresh: true }, true)
+      return latest ? { record: latest } : null
+    }
     const bytes = await driver.getArrayBuffer(pathname, options)
     if (!bytes) return null
-    const record = probed(objectRecord(object, stored), object, await analyze(new Uint8Array(bytes), object.contentType))
-    try {
-      await writeRecord(record)
-    }
-    catch (error) {
-      logFailure({ field: "blob", fields: { op: "media-record-write", store, driver: driver.name }, message: "Blob media record write failed", error }, () => console.error("[vitehub/blob] Media record write failed", error))
-    }
-    return record
+    const eagerColor = includeColor || !driver.putIf || driver.capabilities?.ifMatch === false
+    const record = probed(objectRecord(object, stored), object, await analyze(new Uint8Array(bytes), object.contentType, eagerColor))
+    return { bytes, record: await saveAnalysis(record, stored ?? "create", backfill) ?? record }
   }
 
   async function requireRecord(pathname: string): Promise<MediaRecord> {
-    const record = await load(pathname)
+    const record = await load(pathname, { fresh: true })
     if (!record) throw blobError("BLOB_NOT_FOUND", "media", store, { detail: `Blob ${pathname} was not found in store ${store}.` })
     return record
   }
 
-  async function findByHash(hash: string): Promise<MediaRecord | undefined> {
-    const options = { fresh: true }
-    const entry = await readJson(hashPath(hash), options)
-    if (!isRecord(entry) || !isString(entry.pathname)) return undefined
-    const record = await load(entry.pathname, options)
-    return record?.hash === hash ? record : undefined
-  }
-
-  async function* otherRecords(excluding?: string) {
-    for await (const object of listObjects(mediaRecordsPrefix)) {
-      const record = sanitizeMediaRecord(await readJson(object.pathname))
-      if (record && (!excluding || canonical(record.pathname) !== canonical(excluding))) yield record
-    }
-  }
-
-  async function repairHashIndex(hash: string, excluding: string): Promise<void> {
-    for await (const record of otherRecords(excluding)) {
-      if (record.hash === hash) {
-        await writeJson(hashPath(hash), { pathname: record.pathname })
-        return
-      }
-    }
-    await driver.delete([hashPath(hash)])
-  }
-
-  async function removeReplacement(replacement: MediaCropReplacement, excluding?: string): Promise<void> {
-    const path = canonical(replacement.pathname)
-    for await (const record of otherRecords(excluding)) {
-      if (Object.values(record.crops ?? {}).some(crop => crop.replacement && canonical(crop.replacement.pathname) === path)) return
-    }
-    await driver.delete([replacement.pathname])
-    await context.clearDerived(replacement.pathname)
-  }
+  const {
+    addHashReference,
+    addReplacementReference,
+    findByHash,
+    hasReplacement,
+    recordReplacements,
+    removeHashReference,
+    removeReplacement,
+    replaceHashReference,
+    resetBackfillAfterDelete,
+    uniqueReplacements,
+  } = createMediaIndexes({
+    canonical,
+    clearDerived: context.clearDerived,
+    deleteObjects: pathnames => driver.delete(pathnames),
+    hashPath,
+    listRecordBatch: async (cursor, limit) => unwrap(await context.storage.list({ prefix: mediaRecordsPrefix, cursor, limit })),
+    listRecordPages: () => listPages(mediaRecordsPrefix),
+    loadRecord: load,
+    readJson,
+    recordPath,
+    sanitizeRecord: sanitizeMediaRecord,
+    sha256,
+    writeJson,
+  })
 
   async function cropPath(pathname: string, name: string, hash: string, format: string): Promise<string> {
     const owner = await sha256(new TextEncoder().encode(canonical(pathname)))
@@ -416,16 +373,14 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
   }
 
   async function removeMedia(pathname: string): Promise<void> {
-    const record = await readRecord(pathname)
+    const record = await readRecord(pathname, { fresh: true })
     unwrap(await context.storage.delete(pathname))
-    for (const crop of Object.values(record?.crops ?? {})) {
-      if (crop.replacement) await removeReplacement(crop.replacement, pathname)
+    for (const replacement of recordReplacements(record)) {
+      await removeReplacement(replacement, pathname)
     }
     await driver.delete([recordPath(pathname)])
-    if (record?.hash) {
-      const entry = await readJson(hashPath(record.hash))
-      if (isRecord(entry) && entry.pathname === pathname) await repairHashIndex(record.hash, pathname)
-    }
+    await resetBackfillAfterDelete()
+    if (record?.hash) await removeHashReference(record.hash, pathname)
   }
 
   async function moveMedia(from: string, to: string, overwrite: boolean): Promise<MediaRecord> {
@@ -433,7 +388,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     if (!object) throw blobError("BLOB_NOT_FOUND", "media", store, { detail: `Blob ${from} was not found in store ${store}.` })
     if (canonical(from) === canonical(to)) return await requireRecord(from)
     if (!overwrite && await driver.head(to)) throw blobError("BLOB_CONFLICT", "media", store, { detail: `Blob ${to} already exists in store ${store}.` })
-    const destination = overwrite ? await readRecord(to) : undefined
+    const destination = overwrite ? await readRecord(to, { fresh: true }) : undefined
     const record = await requireRecord(from)
     const moved = await copyObject(from, to)
     let crops: Record<string, MediaCrop> | undefined
@@ -446,7 +401,9 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const path = await cropPath(moved.pathname, name, crop.replacement.hash, probeFormat(crop.replacement.contentType))
       const body = await driver.get(crop.replacement.pathname)
       if (body) {
+        const reused = await driver.head(path, { fresh: true })
         await driver.put(path, body, { contentType: crop.replacement.contentType })
+        await addReplacementReference(path, moved.pathname, Boolean(reused))
         crops[name] = { ...crop, replacement: { ...crop.replacement, pathname: path } }
       }
       else {
@@ -459,19 +416,19 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     if (crops) next.crops = crops
     await context.clearDerived(moved.pathname)
     await writeRecord(next)
-    if (next.hash) await writeJson(hashPath(next.hash), { pathname: next.pathname })
-    if (destination?.hash && destination.hash !== next.hash) {
-      const entry = await readJson(hashPath(destination.hash))
-      if (isRecord(entry) && entry.pathname === to) await driver.delete([hashPath(destination.hash)])
-    }
-    for (const crop of Object.values(destination?.crops ?? {})) {
-      if (crop.replacement) await removeReplacement(crop.replacement)
+    if (next.hash) await replaceHashReference(next.hash, from, next.pathname)
+    if (destination) {
+      if (destination.hash && destination.hash !== next.hash) await removeHashReference(destination.hash, destination.pathname)
+      for (const replacement of recordReplacements(destination)) {
+        if (!hasReplacement(next, replacement.pathname)) await removeReplacement(replacement, destination.pathname)
+      }
     }
     unwrap(await context.storage.delete(from))
-    for (const crop of Object.values(record.crops ?? {})) {
-      if (crop.replacement) await removeReplacement(crop.replacement, from)
+    for (const replacement of recordReplacements(record)) {
+      await removeReplacement(replacement, from)
     }
     await driver.delete([recordPath(from)])
+    await resetBackfillAfterDelete()
     return next
   }
 
@@ -499,13 +456,17 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     return folder
   }
 
-  async function* listObjects(prefix: string): AsyncGenerator<BlobObject> {
+  async function* listPages(prefix: string): AsyncGenerator<BlobObject[]> {
     let cursor: string | null = null
     do {
       const page: BlobListResult = unwrap(await context.storage.list({ prefix, cursor }))
-      yield* page.items
+      if (page.items.length) yield page.items
       cursor = page.cursor
     } while (cursor)
+  }
+
+  async function* listObjects(prefix: string): AsyncGenerator<BlobObject> {
+    for await (const items of listPages(prefix)) yield* items
   }
 
   async function snapshotFolderPaths(folder: string): Promise<string[]> {
@@ -527,7 +488,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     }
     const contentType = putOptions.contentType ?? blobType ?? analysis.probe?.contentType
     const object = unwrap(await context.storage.put(pathname, bytes, { ...putOptions, ...(contentType ? { contentType } : {}) }))
-    const previous = await readRecord(object.pathname)
+    const previous = await readRecord(object.pathname, { fresh: true })
     const now = new Date().toISOString()
     const record = probed({ ...objectRecord(object, previous), updatedAt: now }, object, analysis)
     if (!previous) record.createdAt = now
@@ -538,25 +499,130 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     if (appliedCrops) record.crops = appliedCrops.crops
     if (previous) await context.clearDerived(object.pathname)
     await writeRecord(record)
-    if (dedupe || !await readJson(hashPath(analysis.hash))) await writeJson(hashPath(analysis.hash), { pathname: record.pathname })
-    for (const replacement of appliedCrops?.removed ?? []) await removeReplacement(replacement)
-    if (previous?.hash && previous.hash !== analysis.hash) {
-      const entry = await readJson(hashPath(previous.hash))
-      if (isRecord(entry) && isString(entry.pathname) && canonical(entry.pathname) === canonical(record.pathname)) {
-        await driver.delete([hashPath(previous.hash)])
-      }
+    await addHashReference(analysis.hash, record.pathname, !dedupe)
+    for (const replacement of uniqueReplacements(appliedCrops?.removed ?? [])) {
+      if (!hasReplacement(record, replacement.pathname)) await removeReplacement(replacement, record.pathname)
     }
-    await prepareScreens(record)
+    if (previous?.hash && previous.hash !== analysis.hash) {
+      await removeHashReference(previous.hash, record.pathname)
+    }
+    await prepareScreens(record, { fresh: true, prefetched: { bytes, object } })
     return record
   }
 
-  async function prepareScreens(record: MediaRecord): Promise<void> {
-    if (!images?.onUpload || !record.width || !transformableTypes.has(record.contentType)) return
-    const request = new Request("https://vitehub.invalid/", { method: "HEAD" })
-    try {
-      for (const { variant } of screenVariants(await responsiveRecord(record))) {
-        if (variant?.width) await context.storage.serve(request, record.pathname, { variant })
+  async function buildVariantPlan(
+    pathname: string,
+    record: MediaRecord,
+    variant: BlobImageVariant,
+    transformer: BlobImageTransformer | undefined,
+    prefetched?: { bytes?: ArrayBuffer, object?: BlobObject },
+  ): Promise<MediaVariantPlan | undefined> {
+    const crop = variant.crop ? record.crops?.[variant.crop] : undefined
+    const replacement = crop?.replacement
+    if (replacement && variant.crop && replacement.pathname !== await cropPath(pathname, variant.crop, replacement.hash, probeFormat(replacement.contentType))) return undefined
+    const source = replacement ?? record
+    if (!images || !transformer || ((images.onUpload || replacement) && transformer.supportsInput?.(source) === false)) {
+      return replacement ? { fallbackOnPhotonRejection: false, source: replacement.pathname } : undefined
+    }
+    if (!source.width || !source.height) return undefined
+    const aspect = crop ? parseAspectRatio(crop.aspect) : undefined
+    const geometry = resolveImageGeometry({
+      ...(aspect ? { aspect } : {}),
+      ...(!replacement && (crop?.focal ?? record.focal) ? { focal: crop?.focal ?? record.focal } : {}),
+      sizes: images.sizes,
+      source: { height: source.height, width: source.width },
+      variant: aspect ? { ...variant, fit: "cover" } : variant,
+    })
+    const format = variant.format ?? (transformer.losslessWebp && probeFormat(source.contentType) === "jpeg" ? "jpeg" : "webp")
+    const quality = format === "png" || (format === "webp" && transformer.losslessWebp) ? undefined : variant.quality ?? images.quality
+    const operation = { ...geometry, format, ...(quality === undefined ? {} : { quality }) }
+    const region = geometry.extract ? `region=${geometry.extract.left},${geometry.extract.top},${geometry.extract.width}x${geometry.extract.height};` : ""
+    const origin = crop ? `crop:${variant.crop}${replacement ? `:${replacement.hash.slice(0, 12)}` : ""}` : "original"
+    const key = `image:v1;src=${origin};${region}out=${geometry.width}x${geometry.height};fmt=${format};${quality === undefined ? "" : `q=${quality};`}engine=${transformer.name}`
+    return {
+      fallbackOnPhotonRejection: images.transformer === "auto" && transformer.name === "photon",
+      ...(replacement ? {} : {
+        ...(prefetched?.object ? { object: prefetched.object } : {}),
+        ...(prefetched?.bytes ? { sourceBody: new Blob([prefetched.bytes], { type: prefetched.object?.contentType ?? "" }) } : {}),
+        sourceHash: record.hash,
+      }),
+      source: source.pathname,
+      transform: { key, run: original => transformer.transform(original, operation) },
+    }
+  }
+
+  async function readPreparedSource(sourcePathname: string): Promise<{ body: Blob, meta: BlobObject } | undefined> {
+    if (driver.getStream) {
+      const read = await driver.getStream(sourcePathname)
+      if (!read) return undefined
+      return {
+        body: new Blob([await new Response(read.body).arrayBuffer()], { type: read.object.contentType || "" }),
+        meta: read.object,
       }
+    }
+    const meta = await driver.head(sourcePathname, { fresh: true })
+    if (!meta) return undefined
+    const body = await driver.get(sourcePathname, { fresh: true })
+    return body ? { body, meta } : undefined
+  }
+
+  async function prepareScreens(
+    record: MediaRecord,
+    options?: { fresh?: boolean, prefetched?: { bytes: Uint8Array<ArrayBuffer>, object: BlobObject } },
+  ): Promise<void> {
+    if (!images?.onUpload || !record.width || !transformableTypes.has(record.contentType)) return
+    try {
+      const transformer = await selectImageTransformer(images, "variant")
+      if (!transformer) return
+      const planned: Array<MediaVariantPlan & { transform: NonNullable<BlobServeResponseOptions["transform"]> }> = []
+      const seenKeys = new Set<string>()
+      for (const { variant } of screenVariants(await responsiveRecord(record))) {
+        if (!variant?.width) continue
+        const plan = await buildVariantPlan(record.pathname, record, variant, transformer)
+        if (!plan?.transform) continue
+        const { transform } = plan
+        const dedupeKey = `${canonical(plan.source)}\0${transform.key}`
+        if (seenKeys.has(dedupeKey)) continue
+        seenKeys.add(dedupeKey)
+        planned.push({ ...plan, transform })
+      }
+      if (!planned.length) return
+      const recordKey = canonical(record.pathname)
+      const sources = new Map<string, Promise<{ body: Blob, meta: BlobObject } | undefined>>()
+      if (options?.prefetched) {
+        const { bytes, object } = options.prefetched
+        sources.set(recordKey, Promise.resolve({
+          body: new Blob([bytes], { type: object.contentType ?? record.contentType }),
+          meta: object,
+        }))
+      }
+      const loadSource = (sourcePathname: string) => {
+        const key = canonical(sourcePathname)
+        let pending = sources.get(key)
+        if (!pending) {
+          pending = readPreparedSource(sourcePathname)
+          sources.set(key, pending)
+        }
+        return pending
+      }
+      await mapWithLimit(planned, 4, async (plan) => {
+        const source = await loadSource(plan.source)
+        if (!source) return
+        try {
+          await context.prepareDerived({
+            body: source.body,
+            fresh: Boolean(options?.fresh && canonical(plan.source) === recordKey),
+            meta: source.meta,
+            pathname: plan.source,
+            sourceHash: plan.sourceHash,
+            transform: plan.transform,
+          })
+        }
+        catch (error) {
+          if (plan.fallbackOnPhotonRejection && error instanceof Error && "code" in error && error.code === "BLOB_IMAGE_INPUT_UNSUPPORTED") return
+          throw error
+        }
+      })
     }
     catch (error) {
       logFailure({ field: "blob", fields: { op: "media-prepare", store, driver: driver.name }, message: "Blob image preparation failed", error }, () => console.error("[vitehub/blob] Image preparation failed", error))
@@ -622,10 +688,12 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         next.quality = patch.quality
       }
       await writeRecord(next)
-      for (const replacement of removed) await removeReplacement(replacement)
+      for (const replacement of uniqueReplacements(removed)) {
+        if (!hasReplacement(next, replacement.pathname)) await removeReplacement(replacement, target)
+      }
       if (patch.focal !== undefined || patch.crops !== undefined || patch.screens !== undefined || patch.quality !== undefined) {
         await context.clearDerived(target)
-        await prepareScreens(next)
+        await prepareScreens(next, { fresh: true })
       }
       return withUrl(next)
     }),
@@ -640,7 +708,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         const { replacement, ...crop } = existing
         next.crops![name] = crop
         await writeRecord(next)
-        if (replacement) await removeReplacement(replacement)
+        if (replacement && !hasReplacement(next, replacement.pathname)) await removeReplacement(replacement, target)
         if (Object.hasOwn(next.screens ?? images?.screens ?? defaultMediaScreens, name)) await prepareScreens(next)
         return withUrl(next)
       }
@@ -649,11 +717,17 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       if (!probe || !transformableTypes.has(probe.contentType)) throw invalid(`Crop "${name}" replacement must be a JPEG, PNG, WebP, or AVIF image.`)
       const hash = await sha256(bytes)
       const path = await cropPath(target, name, hash, probe.format)
+      const reused = await driver.head(path, { fresh: true })
       await driver.put(path, bytes, { contentType: probe.contentType })
+      if (!existing?.replacement || canonical(existing.replacement.pathname) !== canonical(path)) {
+        await addReplacementReference(path, target, Boolean(reused))
+      }
       const replacement: MediaCropReplacement = { contentType: probe.contentType, hash, height: probe.height, pathname: path, size: bytes.byteLength, width: probe.width }
       next.crops![name] = { ...existing, aspect: existing?.aspect ?? reducedAspect(probe.width, probe.height), replacement }
       await writeRecord(next)
-      if (existing?.replacement && existing.replacement.pathname !== path) await removeReplacement(existing.replacement)
+      if (existing?.replacement && canonical(existing.replacement.pathname) !== canonical(path) && !hasReplacement(next, existing.replacement.pathname)) {
+        await removeReplacement(existing.replacement, target)
+      }
       if (Object.hasOwn(next.screens ?? images?.screens ?? defaultMediaScreens, name)) await prepareScreens(next)
       return withUrl(next)
     }),
@@ -700,7 +774,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const paths = await snapshotFolderPaths(folder)
       const content = paths.filter(pathname => baseName(pathname) !== mediaFolderMarker)
       if (content.length && !options.force) throw blobError("BLOB_CONFLICT", "media", store, { detail: `Folder ${folder}/ in store ${store} is not empty. Pass { force: true } to remove ${content.length} objects.` })
-      for (const pathname of content) await removeMedia(pathname)
+      await mapWithLimit(content, 8, removeMedia)
       const markers = paths.filter(pathname => baseName(pathname) === mediaFolderMarker)
       if (markers.length) unwrap(await context.storage.delete(markers))
       return { removed: content.length }
@@ -714,86 +788,97 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       for await (const object of listObjects(`${target}/`)) {
         if (baseName(object.pathname) !== mediaFolderMarker) throw blobError("BLOB_CONFLICT", "media", store, { detail: `Folder ${target}/ in store ${store} is not empty.` })
       }
-      let moved = 0
-      for (const pathname of paths) {
-        const destination = `${target}/${pathname.slice(source.length + 1)}`
-        if (baseName(pathname) === mediaFolderMarker) {
-          await copyObject(pathname, destination)
-          unwrap(await context.storage.delete(pathname))
-          continue
-        }
-        await moveMedia(pathname, destination, false)
-        moved++
-      }
-      return { moved }
+      const content = paths.filter(pathname => baseName(pathname) !== mediaFolderMarker)
+      const markers = paths.filter(pathname => baseName(pathname) === mediaFolderMarker)
+      await mapWithLimit(content, 8, pathname => moveMedia(pathname, `${target}/${pathname.slice(source.length + 1)}`, false))
+      await mapWithLimit(markers, 8, pathname => copyObject(pathname, `${target}/${pathname.slice(source.length + 1)}`))
+      if (markers.length) unwrap(await context.storage.delete(markers))
+      return { moved: content.length }
     }),
     variants: pathname => run(async () => {
       const target = normalizeTarget(pathname)
       const record = await readRecord(target)
       const sources = [target, ...Object.values(record?.crops ?? {}).flatMap(crop => crop.replacement ? [crop.replacement.pathname] : [])]
-      const entries: MediaVariantEntry[] = []
+      const candidates: Array<{ object: BlobObject, source: string }> = []
       for (const source of sources) {
         const prefix = await context.derivedPrefix(canonical(source))
-        for await (const object of listObjects(prefix)) {
-          const entry: MediaVariantEntry = { cachePathname: object.pathname, size: object.size ?? 0, source }
-          const body = await driver.get(object.pathname)
-          if (body) {
-            const header = await readDerivedHeader(body)
-            try {
-              if (header) {
-                const metadata: unknown = JSON.parse(header.text)
-                if (isRecord(metadata)) {
-                  if (isString(metadata.key)) entry.key = metadata.key
-                  if (isString(metadata.type)) entry.contentType = metadata.type
-                }
-                entry.size = body.size - header.bodyOffset
+        for await (const object of listObjects(prefix)) candidates.push({ object, source })
+      }
+      const headerReadBytes = 4096
+      const readVariantHeader = async (objectPathname: string): Promise<{ header: { text: string, bodyOffset: number } | undefined, size: number } | undefined> => {
+        if (driver.getStream) {
+          const streamed = await driver.getStream(objectPathname, { range: { offset: 0, length: headerReadBytes } })
+          if (!streamed) return undefined
+          const reader = streamed.body.getReader()
+          const chunks: Uint8Array<ArrayBuffer>[] = []
+          let bytesRead = 0
+          let hasNewline = false
+          try {
+            while (bytesRead < headerReadBytes) {
+              const { done, value } = await reader.read()
+              if (done) break
+              const chunk = ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : undefined
+              if (!chunk || chunk.byteLength === 0) continue
+              const remaining = headerReadBytes - bytesRead
+              const slice = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk
+              const copy = new Uint8Array(slice.byteLength)
+              copy.set(slice)
+              chunks.push(copy)
+              bytesRead += copy.byteLength
+              if (copy.includes(10)) {
+                hasNewline = true
+                break
               }
             }
-            catch {
-              // A damaged cache entry still lists with its stored size.
-            }
           }
-          entries.push(entry)
+          finally {
+            try {
+              await reader.cancel()
+            }
+            catch {
+              // Cleanup errors do not matter after reading the header slice.
+            }
+            reader.releaseLock()
+          }
+          if (hasNewline) return { header: await readDerivedHeader(new Blob(chunks)), size: streamed.object.size }
+          if (streamed.object.size <= bytesRead) return { header: undefined, size: streamed.object.size }
         }
+        const body = await driver.get(objectPathname)
+        if (!body) return undefined
+        return { header: await readDerivedHeader(body), size: body.size }
       }
-      return entries
+      return await mapWithLimit(candidates, 8, async ({ object, source }) => {
+        const entry: MediaVariantEntry = { cachePathname: object.pathname, size: object.size ?? 0, source }
+        const read = await readVariantHeader(object.pathname)
+        if (read?.header) {
+          try {
+            const metadata: unknown = JSON.parse(read.header.text)
+            if (isRecord(metadata)) {
+              if (isString(metadata.key)) entry.key = metadata.key
+              if (isString(metadata.type)) entry.contentType = metadata.type
+            }
+            entry.size = read.size - read.header.bodyOffset
+          }
+          catch {
+            // A damaged cache entry still lists with its stored size.
+          }
+        }
+        return entry
+      })
     }),
     async planVariant(pathname, variant) {
       if (!images && !variant.crop) return undefined
-      const object = await driver.head(pathname)
-      const type = object?.contentType?.split(";")[0]!.trim().toLowerCase()
-      if (!object || !type || !transformableTypes.has(type)) return undefined
       const transformer = images && await selectImageTransformer(images, "variant")
       if (!transformer && !variant.crop) return undefined
-      const record = transformer ? await load(pathname) : await readRecord(pathname)
-      if (!record) return undefined
-      const crop = variant.crop ? record.crops?.[variant.crop] : undefined
-      const replacement = crop?.replacement
-      if (replacement && variant.crop && replacement.pathname !== await cropPath(pathname, variant.crop, replacement.hash, probeFormat(replacement.contentType))) return undefined
-      const source = replacement ?? record
-      if (!images || !transformer || ((images.onUpload || replacement) && transformer.supportsInput?.(source) === false)) {
-        return replacement ? { fallbackOnPhotonRejection: false, source: replacement.pathname } : undefined
-      }
-      if (!source.width || !source.height) return undefined
-      const aspect = crop ? parseAspectRatio(crop.aspect) : undefined
-      const geometry = resolveImageGeometry({
-        ...(aspect ? { aspect } : {}),
-        ...(!replacement && (crop?.focal ?? record.focal) ? { focal: crop?.focal ?? record.focal } : {}),
-        sizes: images.sizes,
-        source: { height: source.height, width: source.width },
-        variant: aspect ? { ...variant, fit: "cover" } : variant,
-      })
-      const format = variant.format ?? "webp"
-      const quality = format === "png" || (format === "webp" && transformer.losslessWebp) ? undefined : variant.quality ?? images.quality
-      const operation = { ...geometry, format, ...(quality === undefined ? {} : { quality }) }
-      const region = geometry.extract ? `region=${geometry.extract.left},${geometry.extract.top},${geometry.extract.width}x${geometry.extract.height};` : ""
-      const origin = crop ? `crop:${variant.crop}${replacement ? `:${replacement.hash.slice(0, 12)}` : ""}` : "original"
-      const key = `image:v1;src=${origin};${region}out=${geometry.width}x${geometry.height};fmt=${format};${quality === undefined ? "" : `q=${quality};`}engine=${transformer.name}`
-      return {
-        fallbackOnPhotonRejection: images.transformer === "auto" && transformer.name === "photon",
-        source: source.pathname,
-        transform: { key, run: original => transformer.transform(original, operation) },
-      }
+      const input = await readSource(pathname, true)
+      if (!input) return undefined
+      const { object, stored } = input
+      const current = transformer
+        ? await currentRecord(pathname, object, stored, undefined, { backfill: false, color: false })
+        : stored ? { record: stored } : null
+      if (!current) return undefined
+      const { bytes, record } = current
+      return buildVariantPlan(pathname, record, variant, transformer, { bytes, object })
     },
   }
   return media

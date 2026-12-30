@@ -406,13 +406,11 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
     ...(providerWake
       ? [
           `import scheduleRegistry from ${JSON.stringify(moduleImportSpecifier(options.pluginFile, options.providerRegistryFile))}`,
-          `import { executeCloudflareStaticSchedules } from ${JSON.stringify(options.runtimeImport ?? scheduleStaticRuntimeModule)}`,
         ]
       : []),
     ...(runDatabase && !processRuntime
       ? [`import { createKVScheduleRunStore, setScheduleRunStore } from ${JSON.stringify(scheduleRuntimeModule)}`]
       : []),
-    ...(options.recordHostRuns ? [`import { executeStaticSchedule as executeRecordedSchedule } from ${JSON.stringify(scheduleRuntimeModule)}`] : []),
     ...(runDatabase ? [`import { useScheduleStorage } from ${JSON.stringify(runDatabase.from)}`] : []),
     ...(processRuntime
       ? [
@@ -455,6 +453,8 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
     ...(providerWake
       ? [
           "  nitroApp.hooks.hook('cloudflare:scheduled', async (event) => {",
+          `    const { executeCloudflareStaticSchedules } = await import(${JSON.stringify(options.runtimeImport ?? scheduleStaticRuntimeModule)})`,
+          ...(options.recordHostRuns ? [`    const { executeStaticSchedule: executeRecordedSchedule } = await import(${JSON.stringify(scheduleRuntimeModule)})`] : []),
           `    await executeCloudflareStaticSchedules(event, { ${[
             options.recordHostRuns ? "run: executeRecordedSchedule, " : "",
             Object.keys(options.cronOverrides).length ? `cronOverrides: ${JSON.stringify(options.cronOverrides)}, ` : "",

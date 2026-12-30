@@ -6,7 +6,7 @@ import { sourceErrorDiagnostics } from "../../error-diagnostics.ts"
 
 import type { GitHubArchiveFile } from "./types.ts"
 
-export function parseGitHubArchive(bytes: Uint8Array) {
+export function parseGitHubArchive(bytes: Uint8Array, shouldInclude?: (path: string) => boolean) {
   const tar = gunzipSync(bytes)
   const files: GitHubArchiveFile[] = []
   let offset = 0
@@ -16,9 +16,7 @@ export function parseGitHubArchive(bytes: Uint8Array) {
     const header = tar.subarray(offset, offset + 512)
     if (header.every(byte => byte === 0)) break
 
-    const name = readTarString(header, 0, 100)
-    const prefix = readTarString(header, 345, 155)
-    const path = paxPath || [prefix, name].filter(Boolean).join("/")
+    const path = paxPath || [readTarString(header, 345, 155), readTarString(header, 0, 100)].filter(Boolean).join("/")
     const sizeField = readTarString(header, 124, 12).trim()
     if (sizeField && !/^[0-7]+$/.test(sizeField)) {
       throw sourceErrorDiagnostics.SOURCE_GITHUB_ARCHIVE_INVALID()
@@ -42,7 +40,7 @@ export function parseGitHubArchive(bytes: Uint8Array) {
     else {
       if (type === "0" || type === "\0") {
         const entryPath = stripArchiveRoot(path)
-        if (entryPath) {
+        if (entryPath && (!shouldInclude || shouldInclude(entryPath))) {
           files.push({
             content: new Uint8Array(content),
             ...(Number.parseInt(readTarString(header, 100, 8), 8) & 0o111 ? { executable: true } : {}),
@@ -62,7 +60,9 @@ export function parseGitHubArchive(bytes: Uint8Array) {
 function readTarString(buffer: Uint8Array, offset: number, length: number) {
   const slice = buffer.subarray(offset, offset + length)
   const end = slice.indexOf(0)
-  return Buffer.from(end === -1 ? slice : slice.subarray(0, end)).toString("utf8")
+  const len = end === -1 ? slice.byteLength : end
+  if (len === 0) return ""
+  return Buffer.from(slice.buffer, slice.byteOffset, len).toString("utf8")
 }
 
 function readPaxPath(content: Uint8Array) {

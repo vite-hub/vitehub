@@ -92,6 +92,15 @@ describe("libSQL in a Cloudflare build", () => {
     expect((await resolveLibsql(root, preset, command)).id).toBeUndefined()
   })
 
+  it("leaves libSQL and SQLite WASM out of a pure-Postgres Node production build", async () => {
+    const root = await createProject("export default defineDatabase({ dialect: 'postgresql', connection: { url: process.env.DATABASE_URL }, schema: {} })")
+    const { id } = await resolveLibsql(root, "node-server", "build")
+
+    expect(id).toMatch(/runtime\/libsql-disabled\.(?:js|ts)$/)
+    const packages = await bundledPackages(id)
+    expect([...packages].filter(name => name.startsWith("@libsql/") || name === "@sqlite.org/sqlite-wasm")).toEqual([])
+  }, 60_000)
+
   it("bundles libSQL when the build keeps it", async () => {
     const packages = await bundledPackages(undefined)
     expect(packages).toContain("@libsql/client")

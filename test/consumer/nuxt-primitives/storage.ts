@@ -9,11 +9,12 @@ const placeholderD1Id = "00000000-0000-0000-0000-000000000000"
 const placeholderKVId = "00000000000000000000000000000000"
 const syncTablesSql = syncTables.map(statement => `${statement};`).join("\n--> statement-breakpoint\n")
 const paymentsTablesSql = [
-  "CREATE TABLE `vitehub_payments` (`order_id` text PRIMARY KEY, `status` text NOT NULL, `amount` integer NOT NULL, `currency` text NOT NULL, `name` text NOT NULL, `email` text, `user_id` text, `checkout_attempt` integer NOT NULL, `session_id` text, `session_url` text, `session_expires_at` integer, `payment_intent` text, `paid_amount` integer, `refunded_amount` integer NOT NULL, `claim_token` text, `claimed_until` integer, `attempts` integer NOT NULL, `last_error` text, `created_at` integer NOT NULL, `updated_at` integer NOT NULL, `paid_at` integer, `fulfilled_at` integer, `forgotten_at` integer);",
+  "CREATE TABLE `vitehub_payments` (`order_id` text PRIMARY KEY, `status` text NOT NULL, `amount` integer NOT NULL, `currency` text NOT NULL, `name` text NOT NULL, `email` text, `user_id` text, `provider` text DEFAULT 'stripe' NOT NULL, `checkout_attempt` integer NOT NULL, `session_id` text, `session_url` text, `session_qr` text, `session_expires_at` integer, `payment_intent` text, `paid_amount` integer, `refunded_amount` integer NOT NULL, `claim_token` text, `claimed_until` integer, `attempts` integer NOT NULL, `last_error` text, `held_reason` text, `created_at` integer NOT NULL, `updated_at` integer NOT NULL, `paid_at` integer, `fulfilled_at` integer, `forgotten_at` integer);",
   "CREATE UNIQUE INDEX `vitehub_payments_session` ON `vitehub_payments` (`session_id`);",
   "CREATE INDEX `vitehub_payments_intent` ON `vitehub_payments` (`payment_intent`);",
   "CREATE INDEX `vitehub_payments_status` ON `vitehub_payments` (`status`,`updated_at`);",
   "CREATE INDEX `vitehub_payments_user` ON `vitehub_payments` (`user_id`);",
+  "CREATE TABLE `vitehub_payment_sessions` (`session_id` text PRIMARY KEY, `order_id` text NOT NULL, `created_at` integer NOT NULL);",
 ].join("\n--> statement-breakpoint\n")
 
 export async function migrateDatabase({ mode, appDir, vitehub, wrangler }: PrepareContext) {

@@ -1,15 +1,19 @@
-import { invariantError } from "@vite-hub/internal/invariant"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { registerChatStreamSql } from "../internal/chat-stream-sql.ts"
 import { agentInvocationsAreInstanceLocal, createMemoryAgentInvocationStore, defineAgentInvocations, markInstanceLocalAgentInvocationStore } from "../invocations.ts"
 import { createDefaultAgentInvocations, defaultAgentInvocationsUrlEnv } from "./default-core.ts"
+import { lazyAgentInvocationStore } from "./lazy-store.ts"
 import { defaultAgentJournalPostgresPrefix } from "./postgres-table-names.ts"
+import { databaseStoreLoaderKey, defaultInvocationsKey, installAgentInvocations } from "./install.ts"
 
 import type { AgentInvocationObservationOptions, AgentInvocations, AgentInvocationsOptions, AgentInvocationStore } from "../invocations.ts"
 import type { ChatStreamSql } from "../internal/chat-stream-sql.ts"
 import type { AgentRetentionPolicy } from "../retention.ts"
 import type { DatabaseAgentInvocationStoreOptions } from "./database.ts"
 import type { DefaultAgentInvocationsD1, DefaultAgentInvocationsLibsql } from "./default-core.ts"
+import type { DatabaseStoreModule, DefaultInvocationsEntry } from "./install.ts"
+
+export { installAgentInvocations }
 
 /** Built-in Invocation journal stores. `database` uses the app's ViteHub Database. `memory` keeps records in the server process. */
 export type AgentInvocationsStoreName = "database" | "memory"
@@ -86,19 +90,14 @@ export interface DefaultAgentJournalLocation {
   stateUrl?: string
 }
 
-type DatabaseStoreModule = {
-  createDatabaseAgentInvocationStore: (options?: DatabaseAgentInvocationStoreOptions) => AgentInvocationStore
-  databaseChatStreamSql?: (database?: string) => ChatStreamSql
-}
+type DeferredDatabaseAgentInvocationStore = Required<Omit<AgentInvocationStore, "open">> & Pick<AgentInvocationStore, "open">
 
 type AgentInvocationsRuntime = {
   [databaseStoreLoaderKey]?: () => Promise<DatabaseStoreModule>
-  [defaultInvocationsKey]?: { invocations: AgentInvocations, key: string }
+  [defaultInvocationsKey]?: DefaultInvocationsEntry
   [overrideInvocationsKey]?: () => AgentInvocations | undefined
 }
 
-const databaseStoreLoaderKey: unique symbol = Symbol.for("vitehub.agent.invocations.database-store")
-const defaultInvocationsKey: unique symbol = Symbol.for("vitehub.agent.invocations.default")
 const overrideInvocationsKey: unique symbol = Symbol.for("vitehub.agent.invocations.override")
 
 /** Marks an Agent Definition that sets `invocations: false`. The Console does not attach a journal to it. */
@@ -120,7 +119,7 @@ async function loadDatabaseModule(): Promise<DatabaseStoreModule> {
   return await load()
 }
 
-async function loadDatabaseStore(options: DatabaseAgentInvocationStoreOptions): Promise<AgentInvocationStore> {
+async function loadDatabaseStore(options: DatabaseAgentInvocationStoreOptions): Promise<DeferredDatabaseAgentInvocationStore> {
   return (await loadDatabaseModule()).createDatabaseAgentInvocationStore(options)
 }
 
@@ -130,37 +129,13 @@ async function databaseChatStreamSql(database: string | undefined): Promise<Chat
   return open(database)
 }
 
-function deferredDatabaseStore(options: DatabaseAgentInvocationStoreOptions): AgentInvocationStore {
-  let pending: Promise<AgentInvocationStore> | undefined
+function deferredDatabaseStore(options: DatabaseAgentInvocationStoreOptions): Required<AgentInvocationStore> {
+  let pending: Promise<DeferredDatabaseAgentInvocationStore> | undefined
   const store = () => pending ??= loadDatabaseStore(options).catch((error: unknown) => {
     pending = undefined
     throw error
   })
-  const deferred: AgentInvocationStore = {
-    claim: async (...args) => await (await store()).claim(...args),
-    create: async input => await (await store()).create(input),
-    delete: async (id) => {
-      const target = await store()
-      if (!target.delete) throw invariantError("createD1AgentInvocationStore() returns a store with delete()")
-      return await target.delete(id)
-    },
-    get: async (...args) => await (await store()).get(...args),
-    getClaimToken: async id => await (await store()).getClaimToken(id),
-    getSteps: async id => await (await store()).getSteps?.(id) ?? [],
-    getSummary: async id => await (await store()).getSummary(id),
-    list: async options => await (await store()).list(options),
-    listAgentNames: async () => await (await store()).listAgentNames?.() ?? [],
-    listCapabilityIds: async agentName => await (await store()).listCapabilityIds?.(agentName) ?? [],
-    listTriggeredBy: async agentName => await (await store()).listTriggeredBy?.(agentName) ?? [],
-    prune: async (options) => {
-      const target = await store()
-      if (!target.prune) throw invariantError("createD1AgentInvocationStore() returns a store with prune()")
-      return await target.prune(options)
-    },
-    putStep: async (...args) => await (await store()).putStep?.(...args) ?? false,
-    release: async (...args) => await (await store()).release(...args),
-    update: async (...args) => await (await store()).update(...args),
-  }
+  const deferred = lazyAgentInvocationStore(() => store())
   registerChatStreamSql(deferred, () => databaseChatStreamSql(options.database))
   return markInstanceLocalAgentInvocationStore(deferred, async () => agentInvocationsAreInstanceLocal(await store()))
 }
@@ -190,43 +165,17 @@ export function resolveAgentInvocationsSetting(setting: AgentInvocationsSetting 
   return defineAgentInvocations(setting as AgentInvocationsOptions)
 }
 
-/** The app-wide journal for Agent Definitions that do not set `invocations`. */
-export function resolveDefaultAgentInvocations(): AgentInvocations | undefined {
-  return runtime()[defaultInvocationsKey]?.invocations
-}
-
-/**
- * Replace the app-wide journal of Agent Definitions that set no journal, while `resolve` returns a journal.
- * The Console uses it for a journal that `installConsoleAgentDefinitions()` receives. Pass `undefined` to remove it.
- */
-export function installAgentInvocationsOverride(resolve: (() => AgentInvocations | undefined) | undefined): void {
-  if (resolve) runtime()[overrideInvocationsKey] = resolve
-  else delete runtime()[overrideInvocationsKey]
-}
-
-/** The journal of an Agent Definition that sets no journal: the override, or else the app-wide journal. */
-export function resolveFallbackAgentInvocations(): AgentInvocations | undefined {
-  const state = runtime()
-  return state[overrideInvocationsKey]?.() ?? state[defaultInvocationsKey]?.invocations
-}
-
 function isDefaultAgentJournal(setting: AgentInvocationsDefault | undefined): setting is AgentInvocationsDefaultJournal | undefined {
   return setting === undefined || (typeof setting === "object" && setting.store === undefined)
 }
 
-/**
- * Generated server code calls this before Agents run, with the Console on or off.
- * `database` loads the Database store. `default` is the app-wide `agent.invocations` value.
- * With `journal`, an omitted `default` installs the default journal. Without `journal`, it installs none.
- */
-export function installAgentInvocations(options: { database?: () => Promise<DatabaseStoreModule>, default?: AgentInvocationsDefault, journal?: DefaultAgentJournalLocation }): void {
-  const state = runtime()
-  if (options.database) state[databaseStoreLoaderKey] = options.database
-  else delete state[databaseStoreLoaderKey]
+function materializeDefaultInvocations(entry: DefaultInvocationsEntry): AgentInvocations | undefined {
+  const options = entry.options
+  if (!options) return entry.invocations
   const setting = options.default
   if (setting === false || (setting === undefined && !options.journal)) {
-    delete state[defaultInvocationsKey]
-    return
+    delete runtime()[defaultInvocationsKey]
+    return undefined
   }
   if (isDefaultAgentJournal(setting)) {
     if (!options.journal) {
@@ -246,14 +195,47 @@ export function installAgentInvocations(options: { database?: () => Promise<Data
       stateUrl,
       runtimeStateUrl: globalThis.process?.env?.VITEHUB_AGENT_STATE_URL?.trim(),
     })
-    if (state[defaultInvocationsKey]?.key === key) return
+    if (entry.key === key && entry.invocations !== undefined) {
+      delete entry.options
+      return entry.invocations
+    }
     const store = database === undefined ? undefined : { name: database, store: (limits: DatabaseAgentInvocationStoreOptions) => deferredDatabaseStore({ ...limits, database, tablePrefix: defaultAgentJournalPostgresPrefix }) }
-    state[defaultInvocationsKey] = { invocations: createDefaultAgentInvocations({ ...setting, d1, database: store, defaultFileInCwd, libsql, projectRoot, stateUrl }), key }
-    return
+    const invocations = createDefaultAgentInvocations({ ...setting, d1, database: store, defaultFileInCwd, libsql, projectRoot, stateUrl })
+    entry.invocations = invocations
+    entry.key = key
+    delete entry.options
+    return invocations
   }
   const key = JSON.stringify(setting)
-  if (state[defaultInvocationsKey]?.key === key) return
-  state[defaultInvocationsKey] = { invocations: journal(setting), key }
+  if (entry.key === key && entry.invocations !== undefined) {
+    delete entry.options
+    return entry.invocations
+  }
+  const invocations = journal(setting)
+  entry.invocations = invocations
+  entry.key = key
+  delete entry.options
+  return invocations
+}
+
+/** The app-wide journal for Agent Definitions that do not set `invocations`. */
+export function resolveDefaultAgentInvocations(): AgentInvocations | undefined {
+  const entry = runtime()[defaultInvocationsKey]
+  return entry ? materializeDefaultInvocations(entry) : undefined
+}
+
+/**
+ * Replace the app-wide journal of Agent Definitions that set no journal, while `resolve` returns a journal.
+ * The Console uses it for a journal that `installConsoleAgentDefinitions()` receives. Pass `undefined` to remove it.
+ */
+export function installAgentInvocationsOverride(resolve: (() => AgentInvocations | undefined) | undefined): void {
+  if (resolve) runtime()[overrideInvocationsKey] = resolve
+  else delete runtime()[overrideInvocationsKey]
+}
+
+/** The journal of an Agent Definition that sets no journal: the override, or else the app-wide journal. */
+export function resolveFallbackAgentInvocations(): AgentInvocations | undefined {
+  return runtime()[overrideInvocationsKey]?.() ?? resolveDefaultAgentInvocations()
 }
 
 /**

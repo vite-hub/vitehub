@@ -3,7 +3,6 @@ import type { PinsSpec } from "../types";
 const spec: PinsSpec = {
   "key": "realtime",
   "type": "pins",
-  "label": "Node · Postgres",
   "summary": "Ada and Ben open welcome.md. Ben types a line and it shows in Ada's editor too. The document saves to the docs Workspace 2 s after typing stops. A guest who is not signed in cannot join.",
   "files": [
     {
@@ -122,26 +121,6 @@ const spec: PinsSpec = {
       ]
     }
   ],
-  "hosts": [
-    [
-      "Cloudflare",
-      "Durable Objects"
-    ],
-    [
-      "Node, Docker",
-      "Postgres or Redis",
-      "needs configuration"
-    ],
-    [
-      "Vercel",
-      "Redis or Postgres",
-      "needs configuration"
-    ]
-  ],
-  "off": [
-    "Netlify",
-    "Deno"
-  ]
 };
 
 export default spec;

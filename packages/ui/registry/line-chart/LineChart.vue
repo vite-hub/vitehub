@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./line-chart.css";
-import { computed, ref, useId } from "vue";
-import { chartColor, chartCurrent, chartLeft, chartLines, chartPointed, chartRest, chartSteps, chartTop, chartXs } from "./core.ts";
+import { computed, onBeforeUnmount, ref, useId } from "vue";
+import { chartColor, chartCurrent, chartLeft, chartLines, chartPointed, chartRest, chartSteps, chartTop, chartValuesByX, chartXs, formatChartNumber } from "./core.ts";
 import type { LineChartProps, LineChartSeries, LineChartSlots } from "./types.ts";
 
 defineOptions({ name: "LineChart" });
@@ -11,14 +11,15 @@ const props = withDefaults(defineProps<LineChartProps>(), {
   ticks: () => [],
   bands: () => [],
   markers: () => [],
-  format: (value: number) => value.toLocaleString("en"),
-  formatX: (x: number) => x.toLocaleString("en"),
+  format: formatChartNumber,
+  formatX: formatChartNumber,
 });
 defineSlots<LineChartSlots>();
 
 const id = useId();
 const xs = computed(() => chartXs(props.series));
 const steps = computed(() => chartSteps(props.series, props.max));
+const valuesByX = computed(() => chartValuesByX(props.series));
 const left = (x: number) => chartLeft(xs.value, x);
 const top = (y: number) => chartTop(steps.value, y);
 const color = (series: LineChartSeries) => chartColor(props.series, series);
@@ -27,10 +28,41 @@ const lines = computed(() => chartLines(props.series, xs.value, steps.value));
 const active = ref<number>();
 const rest = computed(() => chartRest(props.series, xs.value));
 const index = computed(() => Math.min(active.value ?? rest.value, xs.value.length - 1));
-const current = computed(() => chartCurrent(props.series, xs.value, index.value, props.format, props.formatX));
+const current = computed(() => chartCurrent(props.series, xs.value, index.value, props.format, props.formatX, valuesByX.value));
+
+let moveFrame = 0;
+let pendingClientX = 0;
+let pendingTarget: HTMLElement | undefined;
+
+function cancelMove() {
+  if (moveFrame) {
+    cancelAnimationFrame(moveFrame);
+    moveFrame = 0;
+  }
+  pendingTarget = undefined;
+}
+
+onBeforeUnmount(cancelMove);
 
 function point(event: PointerEvent) {
+  cancelMove();
   if (event.currentTarget instanceof HTMLElement) active.value = chartPointed(xs.value, event.clientX, event.currentTarget.getBoundingClientRect());
+}
+function move(event: PointerEvent) {
+  if (!(event.currentTarget instanceof HTMLElement)) return;
+  pendingClientX = event.clientX;
+  pendingTarget = event.currentTarget;
+  if (moveFrame) return;
+  moveFrame = requestAnimationFrame(() => {
+    moveFrame = 0;
+    const target = pendingTarget;
+    pendingTarget = undefined;
+    if (target) active.value = chartPointed(xs.value, pendingClientX, target.getBoundingClientRect());
+  });
+}
+function leave() {
+  cancelMove();
+  active.value = undefined;
 }
 function step(event: Event) {
   if (event.target instanceof HTMLInputElement) active.value = event.target.valueAsNumber;
@@ -56,7 +88,7 @@ function step(event: Event) {
     <div data-slot="line-chart-values" aria-hidden="true">
       <span v-for="value in steps" :key="value">{{ format(value) }}</span>
     </div>
-    <div data-slot="line-chart-plot" @pointerdown="point" @pointermove="point" @pointerleave="active = undefined">
+    <div data-slot="line-chart-plot" @pointerdown="point" @pointermove="move" @pointerleave="leave">
       <span
         v-for="(band, index) in bands"
         :key="`band-${index}`"

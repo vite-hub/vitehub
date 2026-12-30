@@ -230,13 +230,6 @@ describe("Blob Nitro runtime module", () => {
 
   it.each(["private", "public"] as const)("writes and reads a Vercel object with the %s access of its store", async (objectAccess) => {
     const pathname = "images/private.txt"
-    const canonicalUrl = `https://store.${objectAccess}.blob.vercel-storage.com/${pathname}`
-    vercelBlobMock.head.mockResolvedValueOnce({
-      pathname,
-      size: 5,
-      uploadedAt: new Date("2026-01-01T00:00:00.000Z"),
-      url: canonicalUrl,
-    })
     const anonymousFetch = vi.fn(async () => new Response(null, {
       status: 403,
       statusText: "Forbidden",
@@ -251,8 +244,9 @@ describe("Blob Nitro runtime module", () => {
     await driver.put(pathname, "value")
     const value = await driver.getArrayBuffer(pathname)
     expect(new TextDecoder().decode(value || undefined)).toBe("value")
+    expect(vercelBlobMock.head).not.toHaveBeenCalled()
     expect(vercelBlobMock.put).toHaveBeenCalledWith(pathname, "value", expect.objectContaining({ access: objectAccess }))
-    expect(vercelBlobMock.get).toHaveBeenCalledWith(canonicalUrl, expect.objectContaining({
+    expect(vercelBlobMock.get).toHaveBeenCalledWith(pathname, expect.objectContaining({
       access: objectAccess,
       token: "vercel_blob_rw_test",
     }))

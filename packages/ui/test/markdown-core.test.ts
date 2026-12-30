@@ -93,17 +93,49 @@ describe("markdown feed", () => {
   }
   const shown = (documents: unknown[]) => documents.map(document => (document as { nodes: [[string, object, string]] }).nodes[0][2]);
 
-  it("shows the result of each text of a stream that arrives faster than one parse", async () => {
+  it("shows progressive results and coalesces superseded chunks during a fast stream", async () => {
     const documents: unknown[] = [];
+    const parsed: string[] = [];
+    const releases: Array<() => void> = [];
+    const parse: MarkdownParse = text => new Promise((resolve) => {
+      parsed.push(text);
+      releases.push(() => resolve({ nodes: [["p", {}, text]] } as never));
+    });
     const feed = createMarkdownFeed(document => documents.push(document), () => undefined);
     feed.connect();
-    const parse = slowParse(5);
     for (const text of ["a", "ab", "abc", "abcd"]) {
       feed.feed(parse, `${text} `, true);
-      await new Promise(resolve => setTimeout(resolve, 1));
     }
-    await new Promise(resolve => setTimeout(resolve, 40));
-    expect(shown(documents)).toEqual(["a", "ab", "abc", "abcd"]);
+    expect(parsed).toEqual(["a"]);
+    releases.shift()!();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(shown(documents)).toEqual(["a"]);
+    expect(parsed).toEqual(["a", "abcd"]);
+    releases.shift()!();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(shown(documents)).toEqual(["a", "abcd"]);
+  });
+
+  it("coalesces a burst of rapid chunks into at most two parses without dropping the final chunk", async () => {
+    const documents: unknown[] = [];
+    const parsed: string[] = [];
+    const releases: Array<() => void> = [];
+    const parse: MarkdownParse = text => new Promise((resolve) => {
+      parsed.push(text);
+      releases.push(() => resolve({ nodes: [["p", {}, text]] } as never));
+    });
+    const feed = createMarkdownFeed(document => documents.push(document), () => undefined);
+    feed.connect();
+    for (let index = 0; index < 50; index++) {
+      feed.feed(parse, `chunk-${index}`, index < 49);
+    }
+    expect(parsed).toEqual(["chunk-0"]);
+    releases.shift()!();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(parsed).toEqual(["chunk-0", "chunk-49"]);
+    releases.shift()!();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(shown(documents)).toEqual(["chunk-0", "chunk-49"]);
   });
 
   it("drops the result of a parser that a newer one replaced", async () => {
@@ -158,6 +190,18 @@ describe("markdown feed", () => {
     const document = await parse("# Title\n\nA [link](https://example.com).", { streaming: false });
     expect(document.nodes[0]).toEqual(["h1", { id: "title" }, "Title"]);
     expect(document).toMatchObject({ meta: { marked: true } });
+  });
+
+  it("reuses the default plugin list and parser per preset when options and own plugins are empty", () => {
+    const preset = [plugin("badge")];
+    const pluginsA = markdownPlugins(preset, undefined);
+    const pluginsB = markdownPlugins(preset, []);
+    expect(pluginsB).toBe(pluginsA);
+    const parserA = markdownParser(preset, undefined, undefined);
+    const parserB = markdownParser(preset, undefined, []);
+    expect(parserB).toBe(parserA);
+    expect(markdownParser(preset, { autoClose: false }, undefined)).not.toBe(parserA);
+    expect(markdownParser(preset, undefined, [plugin("mention")])).not.toBe(parserA);
   });
 });
 

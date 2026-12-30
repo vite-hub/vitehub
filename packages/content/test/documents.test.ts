@@ -200,7 +200,7 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect(html).toMatch(/<h1\b[^>]*>Rule<\/h1>/)
   })
 
-  it("parses the selected file like a path read and reuses nodes for its digest", async () => {
+  it("parses the selected file like a path read and reuses nodes within each revision and ref", async () => {
     const workspace = await historyWorkspace()
     const post = vi.fn()
     const content = defineContent({
@@ -240,8 +240,11 @@ describe("document collections", { timeout: 30_000 }, () => {
     await posts.save("hello", { ...hello, body: "New draft" })
     const draft = (await posts.get("hello", { ref: "draft" }))!
     expect(await renderContentHtml(draft)).toContain("<p>New draft</p>")
-    expect((await posts.get("hello", { revision: revision.id }))?.nodes).toEqual(path?.nodes)
     expect(post).toHaveBeenCalledTimes(2)
+    const historical = { revision: revision.id }
+    expect((await posts.get("hello", historical))?.nodes).toEqual(path?.nodes)
+    expect((await posts.get("hello", historical))?.nodes).toEqual(path?.nodes)
+    expect(post).toHaveBeenCalledTimes(3)
   })
 
   it("saves validated documents to the draft ref and reads them back", async () => {

@@ -44,6 +44,41 @@ it("has no words for a time that it cannot read", () => {
   expect(relativeTimeView(options("unknown"), now, true)).toEqual({ time: undefined, tip: undefined });
 });
 
+it("skips tooltip formatting before mount and when includeTip is false", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, "format");
+  if (!descriptor?.get) throw new Error("Expected Intl.DateTimeFormat.prototype.format getter");
+  let formatCalls = 0;
+  const originalGet = descriptor.get;
+  Object.defineProperty(Intl.DateTimeFormat.prototype, "format", {
+    ...descriptor,
+    get() {
+      formatCalls++;
+      return originalGet.call(this);
+    },
+  });
+  const formatToPartsSpy = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
+  try {
+    const ssr = relativeTimeView(options(now - 2 * day), now, false);
+    expect(ssr.time).toEqual({ datetime: "2026-11-02T12:00:00Z", label: "2 days ago", mode: "relative", tip: "" });
+    expect(ssr.tip).toBeUndefined();
+    expect(formatCalls).toBe(0);
+    expect(formatToPartsSpy).not.toHaveBeenCalled();
+
+    process.env.TZ = "UTC";
+    const plainMounted = relativeTimeView(options(now - 2 * day, { includeTip: false }), now, true);
+    expect(plainMounted.time).toEqual({ datetime: "2026-11-02T12:00:00Z", label: "2 days ago", mode: "relative", tip: "" });
+    expect(plainMounted.tip).toBeUndefined();
+    expect(formatCalls).toBe(0);
+
+    const withTip = relativeTimeView(options(now - 2 * day), now, true);
+    expect(withTip.tip).toBe("Mon, Nov 2, 2026, 12:00 PM UTC");
+    expect(formatCalls).toBe(1);
+  }
+  finally {
+    Object.defineProperty(Intl.DateTimeFormat.prototype, "format", descriptor);
+  }
+});
+
 it("runs one clock for every watcher, and stops it with the last one", () => {
   vi.useFakeTimers({ now, toFake: ["Date", "setInterval", "clearInterval"] });
   const listen = vi.spyOn(document, "addEventListener");

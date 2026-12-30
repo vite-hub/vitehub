@@ -95,6 +95,71 @@ describe("Resend Email driver", () => {
     expect(init.headers).toMatchObject({ "Idempotency-Key": "send-1" });
   });
 
+  it("dispatches non-batchable Resend messages with bounded concurrency and preserves index order", async () => {
+    let active = 0;
+    let peak = 0;
+    const { driver } = createResend(async (_url, init) => {
+      active++;
+      peak = Math.max(peak, active);
+      const parsed = JSON.parse(String(init?.body)) as { subject: string };
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      active--;
+      if (parsed.subject === "fail-2") return new Response(JSON.stringify({ message: "boom" }), { status: 500 });
+      return new Response(JSON.stringify({ id: `id-${parsed.subject}` }), { status: 200 });
+    });
+
+    const messages: EmailMessage[] = [
+      { ...message, subject: "ok-0" },
+      { ...message, attachments: undefined, delay: "5m", subject: "ok-1" },
+      { ...message, subject: "fail-2" },
+      ...Array.from({ length: 9 }, (_, i) => ({ ...message, subject: `ok-${i + 3}` })),
+    ];
+    const result = await driver.sendBatch!(messages, context);
+
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(5);
+    expect(result.created.map((item) => [item.index, item.result.id])).toEqual([
+      [0, "id-ok-0"],
+      [1, "id-ok-1"],
+      ...Array.from({ length: 9 }, (_, i) => [i + 3, `id-ok-${i + 3}`]),
+    ]);
+    expect(result.errors).toMatchObject([{ index: 2, error: { code: "NETWORK", status: 500 } }]);
+  });
+
+  it("stops dispatching queued non-batchable Resend messages on AbortSignal cancellation", async () => {
+    const controller = new AbortController();
+    let started = 0;
+    const { driver } = createResend(async (_url, init) => {
+      started++;
+      const parsed = JSON.parse(String(init?.body)) as { subject: string };
+      if (parsed.subject === "msg-0") {
+        return new Response(JSON.stringify({ id: "id-0" }), { status: 200 });
+      }
+      return await new Promise<Response>((_resolve, reject) => {
+        if (init?.signal?.aborted) {
+          reject(init.signal.reason ?? new DOMException("aborted", "AbortError"));
+          return;
+        }
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new DOMException("aborted", "AbortError")), { once: true });
+      });
+    });
+
+    const messages = Array.from({ length: 12 }, (_, i) => ({ ...message, subject: `msg-${i}` }));
+    const result = await driver.sendBatch!(messages, {
+      ...context,
+      onSettled: (index) => {
+        if (index === 0) controller.abort();
+      },
+      signal: controller.signal,
+    });
+
+    expect(started).toBeLessThanOrEqual(5);
+    expect(result.created.map((item) => item.index)).toEqual([0]);
+    expect(result.errors).toHaveLength(11);
+    expect(result.errors.every((item) => item.error.code === "CANCELLED" && item.error.retryable === false)).toBe(true);
+    expect(result.errors.map((item) => item.index)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  });
+
   it("classifies AbortErrors from another realm as cancellations", async () => {
     const abortError = runInNewContext("Object.assign(new Error('aborted'), { name: 'AbortError' })");
     const { driver } = createResend(async () => { throw abortError; });

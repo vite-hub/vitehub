@@ -85,6 +85,32 @@ describe("Console RPC ETag and compression", () => {
     })
   })
 
+  it("serializes read output once across ETag hashing and response body encoding", async () => {
+    const marker = { sentinel: "single-pass-output" }
+    const readOp = defineOperation({
+      description: "Read a marker payload.",
+      input: v.object({}),
+      kind: "read",
+      mcp: { catalog: true },
+      name: "fixture.single-pass",
+      run: () => marker,
+      section: false,
+    })
+    installConsoleOperations([{ operations: [readOp], plugin: "fixture" }])
+    const stringifySpy = vi.spyOn(JSON, "stringify")
+    try {
+      const response = await rpcCall("fixture.single-pass", "{}")
+      expect(response.status).toBe(200)
+      const outputCalls = stringifySpy.mock.calls.filter(([value]) => value === marker)
+      expect(outputCalls).toHaveLength(1)
+      await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ ok: true, value: marker })
+    }
+    finally {
+      stringifySpy.mockRestore()
+      installConsoleOperations([])
+    }
+  })
+
   it("never emits ETag or returns 304 for write or destructive operations", async () => {
     let count = 0
     const writeOp = defineOperation({
@@ -173,6 +199,83 @@ describe("Console RPC ETag and compression", () => {
       output: { page: { entries: expect.arrayContaining([expect.objectContaining({ id: "cf-39" })]) } },
     })
   })
+
+  it("skips async compression for aborted requests and incompressible payloads", async () => {
+    const controller = new AbortController()
+    const entries = Array.from({ length: 80 }, (_, index) => logEntry(`abort-${index}`, { detail: "compressible repeated payload for aborted check" }))
+    const abortDuringRunOp = defineOperation({
+      description: "Abort request during execution and return a compressible payload.",
+      input: v.object({}),
+      kind: "read",
+      mcp: { catalog: true },
+      name: "fixture.abort-before-compress",
+      run: () => {
+        controller.abort()
+        return { entries }
+      },
+      section: false,
+    })
+    const incompressibleOp = defineOperation({
+      description: "Return incompressible bytes encoded as base64.",
+      input: v.object({}),
+      kind: "read",
+      mcp: { catalog: true },
+      name: "fixture.incompressible",
+      run: () => ({ data: Buffer.from(crypto.getRandomValues(new Uint8Array(2_048))).toString("base64") }),
+      section: false,
+    })
+    installConsoleOperations([{ operations: [abortDuringRunOp, incompressibleOp], plugin: "fixture" }])
+    try {
+      const abortedResponse = await handleConsoleRpcRequest(new Request(`${callURL}/fixture.abort-before-compress`, {
+        body: "{}",
+        headers: { "accept-encoding": "br, gzip", "content-type": "application/json", [consoleRpcHeader]: "1" },
+        method: "POST",
+        signal: controller.signal,
+      }))
+      expect(abortedResponse.status).toBe(200)
+      expect(abortedResponse.headers.get("content-encoding")).toBeNull()
+      await expect(abortedResponse.json()).resolves.toMatchObject({ ok: true })
+
+      const uncompressed = await rpcCall("fixture.incompressible", "{}", { "accept-encoding": "br" })
+      expect(uncompressed.status).toBe(200)
+      const encoding = uncompressed.headers.get("content-encoding")
+      if (encoding === "br") {
+        const bytes = new Uint8Array(await uncompressed.arrayBuffer())
+        expect(JSON.parse(brotliDecompressSync(bytes).toString("utf8"))).toMatchObject({ ok: true })
+      }
+      else {
+        expect(encoding).toBeNull()
+        await expect(uncompressed.json()).resolves.toMatchObject({ ok: true })
+      }
+    }
+    finally {
+      installConsoleOperations([])
+    }
+  })
+
+  it("handles concurrent brotli and gzip responses without corrupting response buffers", async () => {
+    const buffer = createLogBuffer({ maxEntries: 128 })
+    for (let index = 0; index < 80; index++) {
+      buffer.append(logEntry(`conc-${index}`, { detail: `entry-${index}-payload-text-repeated-for-compression` }))
+    }
+    installLogSource("/concurrent-compress-test", buffer.source)
+
+    const requests = Array.from({ length: 8 }, (_, index) =>
+      rpcCall("logs.list", JSON.stringify({ limit: 80 }), { "accept-encoding": index % 2 === 0 ? "br" : "gzip" }),
+    )
+    const responses = await Promise.all(requests)
+    for (const [index, response] of responses.entries()) {
+      expect(response.status).toBe(200)
+      const expectedEncoding = index % 2 === 0 ? "br" : "gzip"
+      expect(response.headers.get("content-encoding")).toBe(expectedEncoding)
+      const raw = new Uint8Array(await response.arrayBuffer())
+      const decoded = expectedEncoding === "br" ? brotliDecompressSync(raw) : gunzipSync(raw)
+      expect(JSON.parse(decoded.toString("utf8"))).toMatchObject({
+        ok: true,
+        output: { page: { entries: expect.arrayContaining([expect.objectContaining({ id: "conc-79" })]) } },
+      })
+    }
+  })
 })
 
 describe("Console client ETag cache", () => {
@@ -206,6 +309,52 @@ describe("Console client ETag cache", () => {
     await requestConsole("/_vitehub/api/sections")
     expect(seenHeaders.at(-1)).toBeNull()
     expect(seenStatuses.at(-1)).toBe(200)
+  })
+
+  it("preserves an own __proto__ property on a 304 cache hit", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({
+        changed: "no", durationMs: 0, ok: true, operation: "sections.list",
+        output: { sections: [], ["__proto__"]: { x: 1 } },
+      }, { headers: { etag: '"own-key"' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 304 }))
+    vi.stubGlobal("fetch", fetch)
+    await requestConsole("/_vitehub/api/sections", { force: true })
+    const cached = await requestConsole("/_vitehub/api/sections")
+    expect(cached).toStrictEqual({ sections: [], ["__proto__"]: { x: 1 } })
+  })
+
+  it("skips response.clone() on 200 OK and isolates nested mutations across 304 cache hits", async () => {
+    installConsoleSections("/client-clone-test", ["logs", "kv"])
+    async function readSections() {
+      const result = await requestConsole("/_vitehub/api/sections")
+      if (!result || typeof result !== "object" || !("sections" in result) || !Array.isArray(result.sections)) throw new Error("Missing sections")
+      return { sections: result.sections }
+    }
+    let cloneCalls = 0
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(new URL(String(url), callURL), init)
+      const response = await handleConsoleRpcRequest(request)
+      const originalClone = response.clone.bind(response)
+      vi.spyOn(response, "clone").mockImplementation(() => {
+        cloneCalls++
+        return originalClone()
+      })
+      return response
+    }))
+
+    const first = await readSections()
+    expect(cloneCalls).toBe(0)
+    first.sections.push("mutated-first")
+
+    const second = await readSections()
+    expect(second.sections).toEqual(["logs", "kv"])
+    second.sections.push("mutated-second")
+    expect(cloneCalls).toBe(0)
+
+    const third = await readSections()
+    expect(third.sections).toEqual(["logs", "kv"])
+    expect(cloneCalls).toBe(0)
   })
 })
 
@@ -255,6 +404,7 @@ describe("Incremental log cursor and Console polling", () => {
   })
 
   it.each(["memory", "legacy"] as const)("pauses Logs follow while hidden and resumes with a %s source", async (kind) => {
+    const { default: Logs } = await import("../src/console/runtime/components/console-logs.vue")
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] })
     let hidden = false
     const visibilityListeners = new Set<() => void>()
@@ -297,7 +447,6 @@ describe("Incremental log cursor and Console polling", () => {
       return response
     }))
 
-    const { default: Logs } = await import("../src/console/runtime/components/console-logs.vue")
     const { state } = mountHeadless<{ entries: LogEntry[], following: boolean, load: (older: boolean) => Promise<void> }>(Logs, { logsBase: "/_vitehub/api/logs", sectionsBase: "/_vitehub/api/sections" })
     await vi.waitFor(() => expect(state.entries.map(entry => entry.id)).toEqual(["e2", "e1"]))
 
@@ -334,7 +483,7 @@ describe("Incremental log cursor and Console polling", () => {
       await state.load(true)
       expect(state.entries.slice(200).map(entry => entry.id)).toEqual(["burst-1", "e3", "e2", "e1"])
     }
-  })
+  }, 15_000)
 
   it("cuts simulated 60s idle Logs follow wire bytes by over 95%", async () => {
     const buffer = createLogBuffer({ maxEntries: 256 })

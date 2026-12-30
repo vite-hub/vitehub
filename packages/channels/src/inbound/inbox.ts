@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isRecord } from "@vite-hub/internal/object"
 
 import { channelErrors } from "../error-diagnostics.ts"
@@ -11,6 +12,17 @@ const webhookInboxMaxAttempts = 3
 const webhookInboxOwnerTtlMs = 30_000
 const webhookInboxIndexBucketMs = 3_600_000
 const webhookInboxDuplicateWaitMs = 2_000
+const webhookInboxGetManyBatchSize = 100
+
+async function getManyInboxValues(state: WebhookStateAdapter, keys: readonly string[]): Promise<unknown[]> {
+  if (!keys.length) return []
+  if (state.getMany) return await state.getMany(keys)
+  const values: unknown[] = []
+  for (let start = 0; start < keys.length; start += webhookInboxGetManyBatchSize) {
+    values.push(...await Promise.all(keys.slice(start, start + webhookInboxGetManyBatchSize).map(key => state.get(key))))
+  }
+  return values
+}
 
 const deferredWebhookAdmissions = new Set<Promise<void>>()
 const activeWebhookInboxLocks = new Set<string>()
@@ -171,11 +183,21 @@ export async function openWebhookInbox(
   activeWebhookInboxLocks.add(key)
   const ownerKey = `${key}:owner`
   const ownerToken = crypto.randomUUID()
+  let previous: unknown
+  let ownerSet = false
   try {
-    await state.set(ownerKey, { token: ownerToken, heartbeatAt: Date.now() }, webhookInboxOwnerTtlMs)
+    const [ownerResult, previousResult] = await Promise.allSettled([
+      state.set(ownerKey, { token: ownerToken, heartbeatAt: Date.now() }, webhookInboxOwnerTtlMs),
+      state.get(key),
+    ])
+    ownerSet = ownerResult.status === "fulfilled"
+    if (ownerResult.status === "rejected") throw ownerResult.reason
+    if (previousResult.status === "rejected") throw previousResult.reason
+    previous = previousResult.value
   }
   catch (error) {
     activeWebhookInboxLocks.delete(key)
+    if (ownerSet) await state.delete(ownerKey).catch(() => undefined)
     await state.releaseLock(lock).catch(() => undefined)
     throw error
   }
@@ -183,7 +205,6 @@ export async function openWebhookInbox(
     void state.set(ownerKey, { token: ownerToken, heartbeatAt: Date.now() }, webhookInboxOwnerTtlMs).catch(() => undefined)
   }, Math.max(1_000, webhookInboxOwnerTtlMs / 3))
   try {
-    const previous = await state.get(key)
     const previousAttempts = isStoredWebhookInboxEntry(previous) ? previous.attempts : 0
     const attempts = Math.max(previousAttempts, entry.priorAttempts ?? 0) + 1
     await state.appendToList(
@@ -204,13 +225,12 @@ export async function openWebhookInbox(
       },
       async settle() {
         clearInterval(ownerHeartbeat)
-        try {
-          await state.delete(key)
-        }
-        catch (error) {
-          logWebhookInbox("inbox.settle.failed", { deliveryScope: keyPrefix, error: errorMessage(error), inboxId: entry.id })
-        }
-        await state.set(ownerKey, { settled: true }, webhookInboxRetentionMs).catch(() => undefined)
+        await Promise.all([
+          state.delete(key).catch((error: unknown) => {
+            logWebhookInbox("inbox.settle.failed", { deliveryScope: keyPrefix, error: errorMessage(error), inboxId: entry.id })
+          }),
+          state.set(ownerKey, { settled: true }, webhookInboxRetentionMs).catch(() => undefined),
+        ])
         await state.releaseLock(lock).catch(() => undefined)
         activeWebhookInboxLocks.delete(key)
       },
@@ -316,27 +336,64 @@ export async function replayWebhookInbox(
   for (const { keyPrefix, state } of scopes) states.set(keyPrefix, state)
   for (const [keyPrefix, state] of states) {
     const indexedAttempts = new Map<string, number>()
-    const lastBucket = webhookInboxIndexBucket(Date.now()) + 1
-    for (let bucket = webhookInboxIndexBucket(Date.now() - webhookInboxRetentionMs) - 1; bucket <= lastBucket; bucket++) {
-      for (const indexed of await state.getList(webhookInboxIndexKey(keyPrefix, bucket))) {
+    const now = Date.now()
+    const firstBucket = webhookInboxIndexBucket(now - webhookInboxRetentionMs) - 1
+    const lastBucket = webhookInboxIndexBucket(now) + 1
+    const buckets: number[] = []
+    for (let bucket = firstBucket; bucket <= lastBucket; bucket++) buckets.push(bucket)
+    const bucketLists = await Promise.all(buckets.map(bucket => state.getList(webhookInboxIndexKey(keyPrefix, bucket))))
+    for (const list of bucketLists) {
+      for (const indexed of list) {
         if (!isRecord(indexed) || typeof indexed.id !== "string") continue
         indexedAttempts.set(indexed.id, Math.max(indexedAttempts.get(indexed.id) ?? 0, typeof indexed.attempts === "number" ? indexed.attempts : 0))
       }
     }
-    for (const [id, indexed] of indexedAttempts) {
-      const key = webhookInboxKey(keyPrefix, id)
-      const stored = await state.get(key)
+    const entries = [...indexedAttempts.entries()]
+    const keys = entries.map(([id]) => webhookInboxKey(keyPrefix, id))
+    const storedValues = await getManyInboxValues(state, keys)
+    const candidates: { attempts: number, indexed: number, key: string, stored: StoredWebhookInboxEntry }[] = []
+    for (let index = 0; index < entries.length; index++) {
+      const stored = storedValues[index]
       if (!isStoredWebhookInboxEntry(stored)) continue
+      const indexed = entries[index]![1]
       const attempts = Math.max(stored.attempts, indexed)
-      const fields = { attempts, deliveryScope: keyPrefix, inboxId: stored.id }
-      const owner = await state.get(`${key}:owner`)
+      if (attempts < webhookInboxMaxAttempts && !(Date.parse(stored.receivedAt) < before)) continue
+      candidates.push({ attempts, indexed, key: keys[index]!, stored })
+    }
+    if (!candidates.length) continue
+    const ownerValues = await getManyInboxValues(state, candidates.map(candidate => `${candidate.key}:owner`))
+    const dropped: typeof candidates = []
+    const replayable: typeof candidates = []
+    for (let index = 0; index < candidates.length; index++) {
+      const owner = ownerValues[index]
       if (isRecord(owner) && owner.settled === true) continue
-      if (attempts >= webhookInboxMaxAttempts) {
-        logWebhookInbox("inbox.dropped", fields)
+      const candidate = candidates[index]!
+      if (candidate.attempts >= webhookInboxMaxAttempts) dropped.push(candidate)
+      else replayable.push(candidate)
+    }
+    if (dropped.length) {
+      await mapWithLimit(dropped, 16, async ({ attempts, key, stored }) => {
+        logWebhookInbox("inbox.dropped", { attempts, deliveryScope: keyPrefix, inboxId: stored.id })
         await state.delete(key)
-        continue
+      })
+    }
+    let refresh = dropped.length > 0
+    for (const candidate of replayable) {
+      let { attempts, key, stored } = candidate
+      if (refresh) {
+        const [freshStored, freshOwner] = await getManyInboxValues(state, [key, `${key}:owner`])
+        if (!isStoredWebhookInboxEntry(freshStored) || (isRecord(freshOwner) && freshOwner.settled === true)) continue
+        stored = freshStored
+        attempts = Math.max(stored.attempts, candidate.indexed)
+        if (attempts >= webhookInboxMaxAttempts) {
+          logWebhookInbox("inbox.dropped", { attempts, deliveryScope: keyPrefix, inboxId: stored.id })
+          await state.delete(key)
+          continue
+        }
+        if (!(Date.parse(stored.receivedAt) < before)) continue
       }
-      if (!(Date.parse(stored.receivedAt) < before)) continue
+      refresh = true
+      const fields = { attempts, deliveryScope: keyPrefix, inboxId: stored.id }
       logWebhookInbox("inbox.replaying", { ...fields, receivedAt: stored.receivedAt })
       try {
         const makeRequest = () => new Request(stored.request.url, {

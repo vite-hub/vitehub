@@ -30,10 +30,10 @@ it.each([
   ["https://fcm.googleapis.com.example.com/a", false],
   ["https://evilpush.apple.com/a", false],
   ["https://127.0.0.1/a", false],
-])("takes %s: %s", (endpoint, valid) => {
-  expect(isPushSubscription({ endpoint, ...browser })).toBe(valid)
+])("takes %s: %s", async (endpoint, valid) => {
+  expect(await isPushSubscription({ endpoint, ...browser })).toBe(valid)
 })
 
-it("refuses keys of the wrong length", () => {
-  expect(isPushSubscription({ endpoint: "https://web.push.apple.com/a", ...browser, auth: "AA" })).toBe(false)
+it("refuses keys of the wrong length", async () => {
+  expect(await isPushSubscription({ endpoint: "https://web.push.apple.com/a", ...browser, auth: "AA" })).toBe(false)
 })

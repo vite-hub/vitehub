@@ -29,6 +29,7 @@
     "test/console-dialog.test.ts",
     "test/console-rail-shortcuts.test.ts",
     "test/console-double-rail.test.ts",
+    "test/console-project-switcher.test.ts",
     "test/console-sidebar-drawer.test.ts",
     "test/console-operation-detail.test.ts",
     "test/console-app-pages.test.ts",

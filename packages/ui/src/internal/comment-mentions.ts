@@ -51,29 +51,60 @@ export interface MentionName {
   name: string;
 }
 
+interface MentionMatcher {
+  byLowerName: Map<string, MentionName>;
+  pattern: RegExp;
+}
+
+interface CachedMentionMatcher {
+  length: number;
+  matcher: MentionMatcher | undefined;
+}
+
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 function mentionPattern(known: readonly MentionName[]) {
   return new RegExp(`@(${known.map((person) => escape(person.name)).join("|")})(?![\\p{L}\\p{N}\\p{M}_-]|\\.[\\p{L}\\p{N}_])`, "iuy");
 }
 
+function createMentionMatcher(known: readonly MentionName[]): MentionMatcher | undefined {
+  if (known.length === 0) return undefined;
+  const byLowerName = new Map<string, MentionName>();
+  for (const person of known) {
+    const key = person.name.toLowerCase();
+    if (!byLowerName.has(key)) byLowerName.set(key, person);
+  }
+  return { byLowerName, pattern: mentionPattern(known) };
+}
+
 const pluginPeople = new WeakMap<object, readonly MentionName[]>();
+const mentionMatchers = new WeakMap<readonly MentionName[], CachedMentionMatcher>();
+
+function matcherFor(people: readonly MentionName[]): MentionMatcher | undefined {
+  const cached = mentionMatchers.get(people);
+  if (cached && cached.length === people.length) return cached.matcher;
+  const known = [...people].filter((person) => person.name).sort((a, b) => b.name.length - a.name.length);
+  const matcher = createMentionMatcher(known);
+  mentionMatchers.set(people, { length: people.length, matcher });
+  return matcher;
+}
 
 /**
  * Splits text at the `@Name` of each person, with the rule of `mentionPlugin()`: the `@` follows a space, an opening
  * mark, or the start, the name ends before a letter or a digit, and longer names win.
  */
 export function splitMentions(text: string, people: readonly MentionName[]): Array<string | MentionName> {
-  const known = [...people].filter((person) => person.name).sort((a, b) => b.name.length - a.name.length);
-  if (known.length === 0) return [text];
-  const pattern = mentionPattern(known);
+  if (people.length === 0 || !text.includes("@")) return [text];
+  const matcher = matcherFor(people);
+  if (!matcher) return [text];
+  const { byLowerName, pattern } = matcher;
   const parts: Array<string | MentionName> = [];
   let start = 0;
   for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
     if (at > 0 && !mentionLead.test(text[at - 1]!)) continue;
     pattern.lastIndex = at;
     const match = pattern.exec(text);
-    const person = match && known.find((entry) => entry.name.toLowerCase() === match[1]!.toLowerCase());
+    const person = match && byLowerName.get(match[1]!.toLowerCase());
     if (!match || !person) continue;
     if (at > start) parts.push(text.slice(start, at));
     parts.push(person);
@@ -97,21 +128,19 @@ export function mentionNamesOf(plugin: object): readonly MentionName[] | undefin
 export function mentionPlugin(people: readonly MentionName[]): ComarkPlugin {
   const known = [...new Map(people.filter((person) => person.name).map((person) => [person.name, person])).values()]
     .sort((a, b) => b.name.length - a.name.length);
-  const pattern = known.length > 0
-    ? mentionPattern(known)
-    : undefined;
+  const matcher = createMentionMatcher(known);
+  mentionMatchers.set(known, { length: known.length, matcher });
   const plugin: ComarkPlugin = {
     name: "vitehub-comment-mentions",
     markdownItPlugins: [(md: MarkdownIt) => {
       md.inline.ruler.before("text", "vitehub_comment_mention", (state, silent) => {
-        if (!pattern || state.src[state.pos] !== "@") return false;
+        if (!matcher || state.src[state.pos] !== "@") return false;
         const lead = state.src[state.pos - 1];
         if (lead !== undefined && !mentionLead.test(lead)) return false;
-        pattern.lastIndex = state.pos;
-        const match = pattern.exec(state.src);
+        matcher.pattern.lastIndex = state.pos;
+        const match = matcher.pattern.exec(state.src);
         if (!match) return false;
-        const typed = match[1]!.toLowerCase();
-        const person = known.find((entry) => entry.name.toLowerCase() === typed);
+        const person = matcher.byLowerName.get(match[1]!.toLowerCase());
         if (!person) return false;
         if (!silent) {
           const token = state.push("mdc_inline_component", mentionTag, 0);

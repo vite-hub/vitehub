@@ -224,11 +224,18 @@ export async function rebuildSearch(name: string, cursor?: SearchRebuildCursor):
         next.after = entries.at(-1)!.id
         continue
       }
-      const stale = await statements.unseen(name, next.mark, next.removedTo, next.upTo, removalSize)
-      if (stale.length) await db.batch(statements.removeRows(stale))
+      const after = next.removedSeen !== undefined
+        ? { seen: next.removedSeen, row: next.removedTo }
+        : next.removedTo > 0
+          ? { seen: 0, row: next.removedTo }
+          : undefined
+      const stale = await statements.unseen(name, next.mark, after, next.upTo, removalSize)
+      if (stale.length) await db.batch(statements.removeRows(stale.map(entry => entry.row)))
       next.removed += stale.length
       if (stale.length < removalSize) return { index: name, added: next.added, updated: next.updated, removed: next.removed, rows: next.rows }
-      next.removedTo = stale.at(-1)!
+      const last = stale.at(-1)!
+      next.removedSeen = last.seen
+      next.removedTo = last.row
     }
     return { index: name, added: next.added, updated: next.updated, removed: next.removed, rows: next.rows, next }
   })
