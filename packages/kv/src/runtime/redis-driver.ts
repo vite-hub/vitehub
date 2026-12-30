@@ -41,7 +41,7 @@ export default function createRedisKVDriver(options: ResolvedRedisKVStoreConfig)
     if (activeClient) return Promise.resolve(activeClient)
     if (!clientPromise) {
       clientPromise = import("ioredis").then(({ Redis: RedisClient }) => {
-        const created = new RedisClient(url, { lazyConnect: true, maxRetriesPerRequest: 3 })
+        const created = new RedisClient(url, { autoResendUnfulfilledCommands: false, lazyConnect: true, maxRetriesPerRequest: 3 })
         created.on("error", (error: NodeJS.ErrnoException) => { connectionError = error })
         created.on("ready", () => { connectionError = undefined })
         activeClient = created
@@ -54,7 +54,7 @@ export default function createRedisKVDriver(options: ResolvedRedisKVStoreConfig)
     return clientPromise
   }
   /** Runs a command. When ioredis gives up on the connection, the error names the server and why it did not answer. */
-  const run = async <T>(command: (client: Redis) => Promise<T>): Promise<T> => {
+  const runOnce = async <T>(command: (client: Redis) => Promise<T>): Promise<T> => {
     const client = await getClient()
     try {
       return await command(client)
@@ -63,6 +63,15 @@ export default function createRedisKVDriver(options: ResolvedRedisKVStoreConfig)
       if (!connectionError || !(error instanceof Error) || error.name !== "MaxRetriesPerRequestError") throw error
       const { host, path, port } = client.options
       throw kvErrorDiagnostics.KV_REDIS_UNREACHABLE({ cause: connectionError, reason: connectionError.message || connectionError.code || "no answer", server: path ?? `${host}:${port}` })
+    }
+  }
+  const run = async <T>(command: (client: Redis) => Promise<T>): Promise<T> => {
+    try {
+      return await runOnce(command)
+    }
+    catch (error) {
+      if (!(error instanceof Error) || error.name !== "AbortError") throw error
+      return runOnce(command)
     }
   }
   const prefixed = (key: string) => `${base}:${key}`
@@ -129,15 +138,15 @@ export default function createRedisKVDriver(options: ResolvedRedisKVStoreConfig)
       }
     },
     async setIfAbsentItem(key, value, ttl) {
-      const result = await run(client => ttl === undefined
+      const result = await runOnce(client => ttl === undefined
         ? client.set(prefixed(key), value, "NX")
         : client.set(prefixed(key), value, "PX", requireTtlMilliseconds(ttl), "NX"))
       return result === "OK"
     },
     expiryItem: async key => redisExpiry(await run(client => client.pttl(prefixed(key)))),
-    getAndDeleteItem: async key => await run(client => client.getdel(prefixed(key))),
-    incrementItem: async (key, ttl, by = 1) => redisIncrementResult(await run(client => client.eval(redisIncrementScript, 1, prefixed(key), String(by), ttl === undefined ? "" : String(redisTTLSeconds(ttl))))),
-    deleteIfEqualsItem: async (key, expected) => Number(await run(client => client.eval(redisDeleteIfEqualsScript, 1, prefixed(key), expected))) === 1,
+    getAndDeleteItem: async key => await runOnce(client => client.getdel(prefixed(key))),
+    incrementItem: async (key, ttl, by = 1) => redisIncrementResult(await runOnce(client => client.eval(redisIncrementScript, 1, prefixed(key), String(by), ttl === undefined ? "" : String(redisTTLSeconds(ttl))))),
+    deleteIfEqualsItem: async (key, expected) => Number(await runOnce(client => client.eval(redisDeleteIfEqualsScript, 1, prefixed(key), expected))) === 1,
     listKeys,
     async dispose() {
       if (activeClient) {
