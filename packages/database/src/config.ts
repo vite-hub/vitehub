@@ -846,13 +846,17 @@ function createContributedDatabaseDefinition(
 }
 
 export function discoverDatabaseDefinitions(rootDir: string, options: DatabaseDiscoveryOptions = {}): DiscoveredDatabaseDefinition[] {
+  return databaseDefinitions(rootDir, options, true)
+}
+
+function databaseDefinitions(rootDir: string, options: DatabaseDiscoveryOptions, materialize: boolean): DiscoveredDatabaseDefinition[] {
   const definitions = discoverAppDatabaseDefinitions(rootDir, options)
   if (definitions.length) return definitions
   const postgres = options.options && options.options.dialect === "postgresql" ? { ...options.options, dialect: options.options.dialect } : undefined
   const implicit = postgres || options.implicitDefault || implicitDefaultDatabaseContributions(options.contributions).length > 0
   if (!implicit) return []
   const contributed = resolveImplicitDefaultDialect(options.contributions)
-  return [implicitDefaultDatabase(postgres ? "postgresql" : contributed, options.generatedRoot ?? resolve(rootDir, ".vitehub"), postgres)]
+  return [implicitDefaultDatabase(postgres ? "postgresql" : contributed, options.generatedRoot ?? resolve(rootDir, ".vitehub"), materialize ? postgres : undefined)]
 }
 
 export interface AppDatabaseDiscoveryOptions extends Omit<DatabaseDiscoveryOptions, "options"> {
@@ -862,7 +866,7 @@ export interface AppDatabaseDiscoveryOptions extends Omit<DatabaseDiscoveryOptio
 export type AppDatabase = DiscoveredDatabaseDefinition & { dialect: DatabaseDialect }
 
 export function discoverAppDatabases(rootDir: string, { database, ...discovery }: AppDatabaseDiscoveryOptions): Map<string, AppDatabase> {
-  const definitions = discoverDatabaseDefinitions(rootDir, { ...discovery, options: database })
+  const definitions = databaseDefinitions(rootDir, { ...discovery, options: database }, false)
   return new Map(definitions.map(definition => [definition.name, { ...definition, dialect: readDatabaseDefinitionDialect(definition.handler) }]))
 }
 

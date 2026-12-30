@@ -24,6 +24,10 @@ async function copyAppFixture() {
 it("runs the app against the test backends without replacing the dev server's files", async () => {
   const root = await copyAppFixture()
   const development = 'export const store = "private"\n'
+  const connections = join(root, ".vitehub/types/connections.d.ts")
+  const declarations = "declare global {\n  interface ViteHubConnectionDefinitionModules {\n  }\n}\n\nexport {}\n"
+  await mkdir(dirname(connections), { recursive: true })
+  await writeFile(connections, declarations)
   const files = [
     "auth/access-middleware.ts",
     "auth/route.ts",
@@ -73,6 +77,7 @@ it("runs the app against the test backends without replacing the dev server's fi
     cwd: root,
     env: { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST"))), CI: "1", NO_COLOR: "1" },
   })
+  await expect(readFile(connections, "utf8")).resolves.toBe(declarations)
   expect(stdout).toContain("signup saves the user, counts it, sends the welcome email, queues the follow-up, and starts the onboarding")
   expect(stdout).toContain("Tests  8 passed (8)")
   for (const file of files) {
