@@ -17,7 +17,7 @@ import { matchesBabysitterPullRequestFilter } from '../pull-request-filter.ts'
 import { hasRepository } from '../repositories.ts'
 import { maintainerApproval } from '../approval.ts'
 import { parsePullRequest, parseEvidence, parseThread, parseDelivery, type Snapshot, type SnapshotPatch, type GitHubDelivery, type GitHubEvidence, type GitHubReviewThread, type GitHubPullRequestRecord } from './types.ts'
-import { abortReason, executeIngestBatch, maxIngestBatchSize, type IngestBatchOutcome, type IngestDelivery, type IngestMarks, type PendingIngest } from './ingest.ts'
+import { abortReason, applyRead, executeIngestBatch, maxIngestBatchSize, type IngestBatchOutcome, type IngestDelivery, type IngestMarks, type PendingIngest } from './ingest.ts'
 import { presetsErrorDiagnostics } from '../../error-diagnostics.ts'
 
 export type { Snapshot, SnapshotPatch } from './types.ts'
@@ -371,6 +371,7 @@ export class PullRequestInbox {
     this.cleanReviewComments(snapshot)
     return snapshot
   }
+  applyRead(stored: Snapshot, patch: SnapshotPatch): Snapshot { return applyRead(stored, patch, this.activityAuthors, snapshot => this.cleanSnapshot(snapshot)) }
   private async getIn(tx: PullRequestInboxExecutor, repository: string, number: number): Promise<Snapshot | undefined> {
     const row = await readSnapshotRow(tx, this.tables.pullRequests, this.scope, repository, number)
     return row && this.decodeSnapshot(row)
@@ -1221,11 +1222,10 @@ export class PullRequestInbox {
         patch = { ...patch, pr }
       }
       const before = s.pr
-      Object.assign(s, patch)
-      this.cleanSnapshot(s)
+      Object.assign(s, this.applyRead(s, patch))
       if (patch.pr && before && before.head?.sha === s.pr?.head?.sha && conflicted(s.pr) && !conflicted(before)) this.grantProgress(s, 'conflict')
       if (s.pr && !this.eligible(s.repository, s.pr, s)) s.status = 'terminal'
-      await this.put(tx, s); Object.assign(claim.snapshot, patch, { comments: s.comments, reviewComments: s.reviewComments, threads: s.threads, ownedReviewCommentIds: s.ownedReviewCommentIds, status: s.status, progressBudget: s.progressBudget }); return true
+      await this.put(tx, s); Object.assign(claim.snapshot, patch, { comments: s.comments, reviews: s.reviews, reviewComments: s.reviewComments, checks: s.checks, statuses: s.statuses, threads: s.threads, humanFeedbackGeneration: s.humanFeedbackGeneration, ownedReviewCommentIds: s.ownedReviewCommentIds, status: s.status, progressBudget: s.progressBudget }); return true
     })
   }
   async refreshThreads(observed: Snapshot, threads: GitHubReviewThread[], signal?: AbortSignal): Promise<boolean> {

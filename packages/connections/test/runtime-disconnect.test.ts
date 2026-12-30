@@ -1,26 +1,15 @@
-import { createRequire } from "node:module"
-
-import { PgDialect } from "drizzle-orm/pg-core"
 import { expect, it, onTestFinished } from "vitest"
 import { apiKey } from "../src/api-key.ts"
 import { defineConnection } from "../src/definition.ts"
 import { createDatabaseConnectionStore } from "../src/store.ts"
 import { createTestRuntime, type TestRuntime } from "./helpers.ts"
 import { apiKeyRuntime, AUTH_REVOKE_URL, connectMail, connectWith, MAIL_REDIRECT_URI, runtimeWith } from "./support/runtime.ts"
-import { openSqliteStore, TEST_KEY } from "./support/store.ts"
+import { openPostgresStore, openSqliteStore, TEST_KEY } from "./support/store.ts"
 
 import type { ConnectionStore } from "../src/store.ts"
 import type { ConnectionDefinition } from "../src/types.ts"
 
 const FORGOTTEN = JSON.stringify({ forgotten: true })
-
-interface Database {
-  close(): Promise<void>
-  query(sql: string, params: unknown[]): Promise<unknown>
-}
-
-const requireFromDatabase = createRequire(new URL("../../database/package.json", import.meta.url))
-const { PGlite } = requireFromDatabase("@electric-sql/pglite") as { PGlite: new () => Database }
 
 it.each(["offline", "unavailable"])("disconnects locally while the provider is %s", async (reason) => {
   const test = await connectMail()
@@ -75,19 +64,6 @@ it("keeps an unresolved token exchange fenced", async () => {
   await expect(runtime.revoke({ actor: "user:owner", name: "mail" })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
   expect(await store.secrets.read("connection/mail")).toEqual(token)
 })
-
-function openPostgresStore() {
-  const pg = new PGlite()
-  onTestFinished(() => pg.close())
-  const dialect = new PgDialect()
-  return createDatabaseConnectionStore({
-    db: { execute(query) {
-      const built = dialect.sqlToQuery(query)
-      return pg.query(built.sql, built.params)
-    } },
-    encryptionKeys: [TEST_KEY],
-  })
-}
 
 const stores = { Postgres: openPostgresStore, SQLite: () => openSqliteStore().store }
 
