@@ -2,7 +2,7 @@ import { existsSync } from "node:fs"
 import { rm } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path"
 
-import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { resolveViteHubProjectRoot, viteHubGeneratedOwner, viteHubNitroCodeDir, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
@@ -93,6 +93,7 @@ interface QuotasDatabaseContext {
  */
 export function hubQuotas(options: HubQuotasOptions = {}): Plugin & { vitehub: { databaseTablesOnly: true, databases: (context: QuotasDatabaseContext) => Promise<unknown[]>, operations: OperationContributions } } {
   const imports: QuotasImports = { ...defaultImports, ...options.imports }
+  let vitest = false
   let projectRoot: string | undefined
   let serverDirs: readonly string[] | undefined
   return {
@@ -110,7 +111,7 @@ export function hubQuotas(options: HubQuotasOptions = {}): Plugin & { vitehub: {
         const { resolveDefaultDialect } = await import("@vite-hub/database/vite")
         const dialect = await resolveDefaultDialect(context, root, serverDirs)
         const typesFile = resolve(root, ".vitehub/quotas.d.ts")
-        await writeFileIfChanged(typesFile, renderQuotasTypes(typesFile, file, dialect, imports.types))
+        if (!vitest && viteHubGeneratedOwner(context) !== "vitest") await writeFileIfChanged(typesFile, renderQuotasTypes(typesFile, file, dialect, imports.types))
         return [{
           definition: { export: dialect === "postgresql" ? "quotasPostgresSchema" : "quotasSchema", module: imports.database },
           dialect,
@@ -122,15 +123,16 @@ export function hubQuotas(options: HubQuotasOptions = {}): Plugin & { vitehub: {
     },
     config: {
       async handler(config: UserConfig, env) {
+        vitest = viteHubGeneratedOwner(config) === "vitest"
         const configuredRoot: unknown = Reflect.get(config, VITEHUB_PROJECT_ROOT)
         projectRoot = typeof configuredRoot === "string" ? resolve(configuredRoot) : resolveViteHubProjectRoot(resolve(config.root ?? process.cwd()))
         const dirs: unknown = Reflect.get(config, VITEHUB_SERVER_DIRS)
         serverDirs = Array.isArray(dirs) ? dirs.filter((dir): dir is string => typeof dir === "string") : undefined
-        const directory = resolve(projectRoot, ".vitehub/nitro/quotas")
+        const directory = resolve(projectRoot, viteHubNitroCodeDir(config), "nitro/quotas")
         const file = findQuotasFile(projectRoot, serverDirs)
         if (!file) {
           await rm(directory, { force: true, recursive: true })
-          await rm(resolve(projectRoot, ".vitehub/quotas.d.ts"), { force: true })
+          if (!vitest) await rm(resolve(projectRoot, ".vitehub/quotas.d.ts"), { force: true })
           return
         }
         if (!options.database) throw quotasErrors.QUOTAS_DATABASE_MISSING()

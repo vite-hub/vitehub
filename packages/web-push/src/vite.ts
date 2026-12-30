@@ -2,7 +2,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
 import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
-import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { resolveViteHubProjectRoot, viteHubNitroCodeDir, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 
 import { webPushTableNames } from "./table-names.ts"
@@ -97,7 +97,7 @@ export function hubWebPush(options: HubWebPushOptions = {}): HubWebPushPlugin {
         projectRoot = typeof configuredRoot === "string" ? resolve(configuredRoot) : resolveViteHubProjectRoot(resolve(config.root ?? process.cwd()))
         const dirs: unknown = Reflect.get(config, VITEHUB_SERVER_DIRS)
         serverDirs = Array.isArray(dirs) ? dirs.filter((dir): dir is string => typeof dir === "string") : undefined
-        const directory = resolve(projectRoot, ".vitehub/nitro/web-push")
+        const directory = resolve(projectRoot, viteHubNitroCodeDir(config), "nitro/web-push")
         await rm(directory, { force: true, recursive: true })
         await mkdir(directory, { recursive: true })
         const plugin = join(directory, "plugin.mjs")

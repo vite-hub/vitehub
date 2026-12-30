@@ -2,7 +2,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
 import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
-import { contributeServerEnv, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { contributeServerEnv, resolveViteHubProjectRoot, viteHubNitroCodeDir, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
 import { parseDuration } from "@vite-hub/runtime"
@@ -221,7 +221,7 @@ export function hubAnalytics(options: HubAnalyticsOptions = {}): HubAnalyticsPlu
         const dirs: unknown = Reflect.get(config, VITEHUB_SERVER_DIRS)
         serverDirs = Array.isArray(dirs) ? dirs.filter((dir): dir is string => typeof dir === "string") : undefined
         const local = env?.command === "serve" && !remote && serverEnv.has(driver)
-        const directory = resolve(projectRoot, ".vitehub/nitro/analytics")
+        const directory = resolve(projectRoot, viteHubNitroCodeDir(config), "nitro/analytics")
         await rm(directory, { force: true, recursive: true })
         await mkdir(directory, { recursive: true })
         const handler = join(directory, "handler.mjs")

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join, relative, resolve } from "node:path"
 
-import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { resolveViteHubProjectRoot, viteHubNitroCodeDir, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { findDefaultExportCall, objectProperties, scanModule, staticValue } from "@vite-hub/internal/build/scan-module"
 import { listFlatDefinitions } from "@vite-hub/internal/definition-catalog"
@@ -195,7 +195,7 @@ export function hubForms(options: HubFormsOptions = {}): Plugin & { vitehub: { d
         projectRoot = typeof configuredRoot === "string" ? resolve(configuredRoot) : resolveViteHubProjectRoot(resolve(config.root ?? process.cwd()))
         const dirs: unknown = Reflect.get(config, VITEHUB_SERVER_DIRS)
         serverDirs = Array.isArray(dirs) ? dirs.filter((dir): dir is string => typeof dir === "string") : undefined
-        const directory = resolve(projectRoot, ".vitehub/nitro/forms")
+        const directory = resolve(projectRoot, viteHubNitroCodeDir(config), "nitro/forms")
         const forms = discoverForms(projectRoot, serverDirs)
         if (!forms.length) {
           await rm(directory, { force: true, recursive: true })

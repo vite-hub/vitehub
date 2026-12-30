@@ -10,6 +10,9 @@ export default defineConfig(({ mode }) => ({
     name: "app-mode",
     resolveId: id => id === "#app-mode" ? "\0app-mode" : undefined,
   }, vitehub({
+    analytics: true,
+    daemon: true,
+    webPush: true,
     auth: true,
     blob: true,
     browser: true,

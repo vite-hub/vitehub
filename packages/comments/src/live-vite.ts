@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { addViteHubPageToolRoutes, addViteHubRouteBaseModule, viteHubPageToolsBase, viteHubPageToolsIndexHtml } from "@vite-hub/internal/build/page-tools"
 import { argumentExpression, objectProperties, scanModule, staticValue, unwrapExpression } from "@vite-hub/internal/build/scan-module"
-import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, workerdDependencyConfig } from "@vite-hub/internal/build/vite"
+import { resolveViteHubProjectRoot, viteHubNitroCodeDir, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, workerdDependencyConfig } from "@vite-hub/internal/build/vite"
 import { reportViteHubHint, startViteHubHints } from "@vite-hub/internal/hints"
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 import { includedNitro } from "@vite-hub/internal/build/included-nitro"
@@ -461,10 +461,6 @@ function pillSegmentLines(segments: readonly CommentsPillSegment[]): { imports: 
   }
 }
 
-function generatedDirectory(projectRoot: string): string {
-  return resolve(projectRoot, ".vitehub/nitro/comments")
-}
-
 async function writeDefaultDefinition(directory: string, imports: CommentsImports): Promise<string> {
   const file = join(directory, "definition.mjs")
   const index = imports.runtime.replace(/\/runtime$/, "")
@@ -550,6 +546,8 @@ export function hubComments(options: CommentsVitePluginOptions = {}): CommentsVi
   let resolvedComponents: readonly CommentsComponent[] = []
   let componentsFile: string | undefined
   let route = commentsRoute
+  let codeDir = ".vitehub"
+  const generatedDirectory = (root: string) => resolve(root, codeDir, "nitro/comments")
   let appBase = ""
   let development = false
   const discover = () => findCommentsEntry(projectRoot ?? process.cwd(), serverDirs)
@@ -658,6 +656,7 @@ export function hubComments(options: CommentsVitePluginOptions = {}): CommentsVi
     enforce: "pre",
     config: {
       async handler(config, env) {
+        codeDir = viteHubNitroCodeDir(config)
         development = env.command === "serve" && !env.isPreview
         // SAFETY: Vite passes its user config with ViteHub's shared keys attached.
         const viteConfig = config as UserConfig & { [VITEHUB_PROJECT_ROOT]?: string, [VITEHUB_SERVER_DIRS]?: string[] }

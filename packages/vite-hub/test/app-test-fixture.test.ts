@@ -29,6 +29,18 @@ it("runs the app against the test backends without replacing the dev server's fi
   await mkdir(dirname(connections), { recursive: true })
   await writeFile(connections, declarations)
   const files = [
+    "nitro/analytics/plugin.mjs",
+    "nitro/web-push/plugin.mjs",
+    "nitro/daemon/plugin.mjs",
+    "nitro/comments/plugin.mjs",
+    "nitro/forms/plugin.mjs",
+    "nitro/search/plugin.mjs",
+    "nitro/quotas/plugin.mjs",
+    "search.d.ts",
+    "quotas.d.ts",
+    "nitro/health.mjs",
+    "nitro/logs/plugin.mjs",
+    "nitro/agent/invocations.mjs",
     "agent/registry.mjs",
     "content/workspace.mjs",
     "nitro/mcp/handler.ts",
@@ -92,7 +104,7 @@ it("runs the app against the test backends without replacing the dev server's fi
   for (const file of files) {
     expect(await readFile(join(root, ".vitehub", file), "utf8"), file).toBe(development)
   }
-  for (const file of ["nitro/mcp/handler.ts", "nitro/observability/plugin.mjs", "nitro/sandbox/plugin.ts", "nitro/i18n/plugin.mjs", "i18n/messages.mjs"]) {
+  for (const file of ["nitro/analytics/plugin.mjs", "nitro/web-push/plugin.mjs", "nitro/mcp/handler.ts", "nitro/observability/plugin.mjs", "nitro/sandbox/plugin.ts", "nitro/i18n/plugin.mjs", "i18n/messages.mjs"]) {
     expect(existsSync(join(root, ".vitehub/vitest", file)), file).toBe(true)
   }
   expect(await readFile(join(root, ".vitehub/vitest/nitro/blob/runtime.mjs"), "utf8")).not.toContain('"private"')
