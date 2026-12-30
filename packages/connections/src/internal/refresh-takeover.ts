@@ -1,11 +1,14 @@
-import { sql, type SQL, type SQLWrapper } from "drizzle-orm"
+/** Handles competing lease claims and fences late writes from expired repeatable refreshes. */
+import * as drizzle from "drizzle-orm"
 import * as v from "valibot"
 
 import { isEnvBridgeError } from "../errors.ts"
 
 import type { EnvSecretStore } from "@vite-hub/env/bridge"
 import type { EnvSqlRunner } from "@vite-hub/env/database"
+import type { SQL, SQLWrapper } from "drizzle-orm"
 
+const sql = drizzle.sql
 const REPEATABLE = "repeatable:"
 const leaseSchema = v.object({ expires_at: v.pipe(v.union([v.number(), v.bigint(), v.string()]), v.transform(Number), v.safeInteger()), owner: v.string() })
 
