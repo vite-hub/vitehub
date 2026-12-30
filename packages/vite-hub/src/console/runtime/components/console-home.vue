@@ -149,7 +149,7 @@ watchEffect((onCleanup) => {
 async function loadRecentSessions(): Promise<void> {
   sessionsLoadedAt.value = Date.now();
   await recentSessions.refresh();
-  sessionsLoaded.value = true;
+  if (!recentSessions.error.value) sessionsLoaded.value = true;
 }
 
 const signedOut = computed(() => !loading.value && !availableSections.value.length && isConsoleSignInRequired(error.value));
@@ -335,7 +335,7 @@ onBeforeUnmount(() => {
               </section>
 
               <div class="vitehub-overview__side">
-                <section v-if="activityShown" class="vitehub-overview__widget min-h-0 flex-1" aria-labelledby="console-home-activity">
+                <section v-if="activityShown" class="vitehub-overview__widget lg:flex-1" aria-labelledby="console-home-activity">
                   <header class="vitehub-overview__widget-header">
                     <h2 id="console-home-activity" class="text-sm font-semibold text-highlighted">Recent activity</h2>
                     <Button v-if="sessionItems.length" class="ms-auto" data-variant="ghost" data-size="xs" @click="openSection(consoleSectionDetails.agents.routeName)"><span data-slot="label">View all</span></Button>
@@ -417,7 +417,6 @@ onBeforeUnmount(() => {
   gap: 1rem;
   margin-inline: auto;
   max-width: 72rem;
-  min-height: 0;
   padding: 1.25rem 1rem 1.5rem;
   width: 100%;
 }
@@ -441,7 +440,7 @@ onBeforeUnmount(() => {
   display: grid;
   flex: none;
   gap: 0.75rem;
-  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
 }
 
 .vitehub-overview__kpi {
@@ -474,23 +473,15 @@ onBeforeUnmount(() => {
 
 .vitehub-overview__grid {
   display: grid;
-  flex: 1;
   gap: 1rem;
   grid-template-columns: minmax(0, 1fr);
-  min-height: 0;
-}
-
-@media (min-width: 64rem) {
-  .vitehub-overview__grid {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 24rem);
-  }
 }
 
 .vitehub-overview__side {
   display: flex;
   flex-direction: column;
   gap: 1rem;
-  min-height: 0;
+  min-width: 0;
 }
 
 .vitehub-overview__widget {
@@ -498,7 +489,6 @@ onBeforeUnmount(() => {
   border-radius: 0.5rem;
   display: flex;
   flex-direction: column;
-  min-height: 0;
   min-width: 0;
 }
 
@@ -516,8 +506,6 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 0.5rem;
   grid-template-columns: repeat(auto-fill, minmax(min(12rem, 100%), 1fr));
-  min-height: 0;
-  overflow-y: auto;
   padding: 0.75rem;
 }
 
@@ -536,9 +524,7 @@ onBeforeUnmount(() => {
 .vitehub-overview__activity {
   display: flex;
   flex-direction: column;
-  min-height: 0;
   min-width: 0;
-  overflow-y: auto;
   padding: 0.25rem;
 }
 
@@ -546,6 +532,26 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 0.5rem;
   padding: 0.75rem 1rem;
+}
+
+@media (min-width: 64rem) {
+  .vitehub-overview__grid {
+    flex: 1;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 24rem);
+  }
+
+  .vitehub-overview__grid,
+  .vitehub-overview__side,
+  .vitehub-overview__widget,
+  .vitehub-overview__tiles,
+  .vitehub-overview__activity {
+    min-height: 0;
+  }
+
+  .vitehub-overview__tiles,
+  .vitehub-overview__activity {
+    overflow-y: auto;
+  }
 }
 
 @media (hover: hover) and (pointer: fine) {

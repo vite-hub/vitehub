@@ -3,9 +3,9 @@ import { Window } from "happy-dom"
 import { createApp, defineComponent, h, ref, type Component } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-const mocks = vi.hoisted(() => ({ requestConsole: vi.fn(), refresh: vi.fn() }))
+const mocks = vi.hoisted(() => ({ collection: undefined as object | undefined, requestConsole: vi.fn(), refresh: vi.fn() }))
 vi.mock("vite-hub/source/client", () => ({
-  useCollection: () => ({ error: ref(), items: ref([]), pending: ref(false), refresh: mocks.refresh }),
+  useCollection: () => mocks.collection ?? { error: ref(), items: ref([]), pending: ref(false), refresh: mocks.refresh },
 }))
 vi.mock("vue-router", () => ({
   useRoute: () => ({ name: "vitehub-console", params: {} }),
@@ -94,6 +94,38 @@ it("refreshes session counts when the overview becomes visible again", async () 
   }
   finally {
     app.unmount()
+  }
+})
+
+it("shows no session counts until a session request succeeds", async () => {
+  const error = ref<Error>()
+  const pending = ref(false)
+  let finish = (_failure?: Error) => {}
+  mocks.collection = { error, items: ref([]), pending, refresh: async () => {
+    error.value = undefined
+    pending.value = true
+    error.value = await new Promise<Error | undefined>((done) => { finish = done })
+    pending.value = false
+  } }
+  mocks.requestConsole.mockResolvedValue({ sections: ["agents"] })
+  const { app, root } = mount(ConsoleHome, {
+    agentsBase: "/agents", definitionsBase: "/definitions", kvBase: "/kv", searchBase: "/search", sectionsBase: "/counts/sections",
+  })
+  const summary = () => root.querySelector("[aria-label=Summary]")?.textContent
+  try {
+    await vi.waitFor(() => expect(summary()).toContain("Primitives"))
+    finish(new Error("The app is offline."))
+    await vi.waitFor(() => expect(root.textContent).toContain("Could not load recent sessions."))
+    const retry = [...root.querySelectorAll("button")].find(button => button.textContent?.includes("Try again"))
+    retry?.click()
+    await vi.waitFor(() => expect(root.textContent).not.toContain("Could not load recent sessions."))
+    expect(summary()).not.toContain("Sessions running")
+    finish()
+    await vi.waitFor(() => expect(summary()).toContain("Sessions running"))
+  }
+  finally {
+    app.unmount()
+    mocks.collection = undefined
   }
 })
 
