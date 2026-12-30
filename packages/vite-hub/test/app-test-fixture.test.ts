@@ -24,7 +24,7 @@ async function copyAppFixture() {
 it("runs the app against the test backends without replacing the dev server's files", async () => {
   const root = await copyAppFixture()
   const development = 'export const store = "private"\n'
-  const files = ["nitro/blob/runtime.mjs", "types/blob.d.ts", "nitro/console/app-dev.mjs", "nitro/result-error-handler.mjs", "nitro/queue/plugin.ts"]
+  const files = ["nitro/blob/runtime.mjs", "types/blob.d.ts", "nitro/console/app-dev.mjs", "nitro/result-error-handler.mjs", "nitro/queue/plugin.ts", "nitro/schedule/plugin.ts", "nitro/schedule/static-registry.js"]
   for (const file of files) {
     const path = join(root, ".vitehub", file)
     await mkdir(dirname(path), { recursive: true })
