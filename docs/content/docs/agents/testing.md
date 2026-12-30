@@ -160,7 +160,8 @@ it('calls the weather tool and answers from its result', async () => {
   environment, so `emulateModels()` rejects overlapping scopes in one worker.
 
 Use `MockLanguageModelV3` from `ai/test` when you only need a fast in-memory
-mock for logic in your own code. Use an [Eval](/docs/agents/evals) for model
+mock for logic in your own code. Use `emulateModels()` for the HTTP request, the
+gateway, and the tool loop. Use an [Eval](/docs/agents/evals) for model
 quality; an Eval on the emulator scores your rules, not a model.
 
 ## Score model behavior with an Eval
@@ -227,6 +228,7 @@ The dev server accepts unsigned calls when `console` is unset or
 [signed requests](/docs/console/signed-requests) (`--url` and
 `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`). See
 [Provider status](/docs/agents/provider-status) for response fields and caching.
+
 After readiness passes, run a short real provider smoke test with tight
 permissions. Status can be `unknown` when the provider shows no quota evidence,
 which does not prove a turn will fail.

@@ -46,7 +46,31 @@ Each Invocation opens a new Sandbox session. It creates a private Home, installs
 
 ## Cage the provider in a container
 
-Set `runtime.kind` to `'container'` to run the provider in an isolated Docker container with `networkPolicy` and brokered `credentials`. See [Caged containers](/docs/sandbox/providers#caged-containers-with-the-container-runtime) for the container runtime configuration, Docker Engine 28+ requirements on native Linux, and limits (including no Capability tools).
+Set `runtime.kind` to `'container'` to run the provider in an isolated Docker container. It reaches only the hosts in `networkPolicy` and the hosts of each credential, and sees placeholders instead of real credential values:
+
+```ts [server/agents/review/agent.ts]
+import { codexDriver, defineAgent } from 'vite-hub/agent'
+
+export default defineAgent({
+  sandbox: {
+    runtime: {
+      kind: 'container',
+      image: 'node:24-bookworm',
+      networkPolicy: { allow: ['registry.npmjs.org', 'api.openai.com', 'chatgpt.com'] },
+      credentials: {
+        GH_TOKEN: {
+          hosts: ['api.github.com', 'github.com', 'codeload.github.com'],
+          value: () => process.env.GITHUB_BOT_TOKEN!,
+        },
+      },
+    },
+    toolchain: 'project',
+  },
+  driver: codexDriver(),
+})
+```
+
+See [Caged containers](/docs/sandbox/providers#caged-containers-with-the-container-runtime) for the container runtime configuration, Docker Engine 28+ requirements on native Linux, and limits (including no Capability tools).
 
 Git sends a token with Basic authentication, and the broker swaps placeholders there too. Give Git the placeholder through a credential helper in a Home file:
 

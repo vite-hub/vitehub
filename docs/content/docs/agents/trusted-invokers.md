@@ -41,7 +41,7 @@ const [error, result] = await runAgent(support, {
 
 ViteHub trusts this server value. Never copy unchecked request fields into
 `context.invoker`. Without a host lifetime API, finish tracked background work in
-`finally` with `runtime.flushWaitUntil()`. See
+`finally` with `await runtime.flushWaitUntil()` on the same Runtime Context. See
 [Runtime Context](/docs/reference/context#background-work-and-cleanup).
 
 Without an Invoker, ViteHub uses an anonymous Invoker with the id

@@ -415,6 +415,8 @@ Call `agentInvocationId(runId, agentName)` from `vite-hub/agent/server` to compu
 
 ## Errors
 
+To troubleshoot, first run `vitehub agent get` to inspect the resolved Driver, tools, and Workspace without calling a model. Then [test a live call](/docs/agents/testing#run-a-local-smoke-test) with `vitehub agent dev`.
+
 `runAgent()` returns failures as `[error, undefined]`. For `streamAgent()`, this tuple covers startup only. Handle [later failures while reading the stream](#stream-an-agent). `JSON.stringify(error)` outputs only `name`, `code`, `why`, `fix`, and `docs` because `cause` can hold private details. Log `error.cause` only on the server.
 
 ### AGENT_RUN_FAILED
