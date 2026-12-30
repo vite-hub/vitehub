@@ -168,10 +168,14 @@ export const CommentImageInk = defineComponent({
         else editLabel({ tip: "text", color: inkColor(), width: props.size, points: [[at[0] - Math.round(props.size * 0.45), at[1]]], text: "" });
         return;
       }
+      finishStroke(event.type === "pointercancel");
+    }
+
+    function finishStroke(cancelled: boolean) {
       const stroke = current;
       current = undefined;
       if (!stroke) return;
-      if (event.type === "pointercancel" || ink.shortArrow(stroke)) return stroke.element.remove();
+      if (cancelled || ink.shortArrow(stroke)) return stroke.element.remove();
       strokes.push(stroke);
       changed();
     }
@@ -180,6 +184,9 @@ export const CommentImageInk = defineComponent({
 
     async function bake(type: string): Promise<Blob | undefined> {
       commitLabel();
+      pointer = undefined;
+      press = undefined;
+      finishStroke(false);
       const image = picture.value;
       if (!image || strokes.length === 0) return undefined;
       const canvas = document.createElement("canvas");

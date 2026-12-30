@@ -89,6 +89,10 @@ export const CommentImageEditor = defineComponent({
         const original = props.image.file;
         const blob = await stage.value?.bake(savedTypes.includes(original.type) ? original.type : "image/png");
         if (started !== session) return;
+        if (props.busy && (blob || kind === "send")) {
+          note.value = "Wait for the current send to finish, then try again.";
+          return;
+        }
         const file = blob ? savedFile(blob, original) : undefined;
         if (file && !matchesAccept(file, props.accept)) {
           note.value = "This comment box doesn't take the picture with a drawing on it. Cancel to keep the original.";

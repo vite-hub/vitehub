@@ -195,6 +195,31 @@ describe("CommentImageEditor while drawing and saving", () => {
     expect(wrapper.find("[data-slot=comment-image-editor-ink] path").exists()).toBe(false);
   });
 
+  it("saves the visible stroke when Escape comes before pointerup", async () => {
+    const wrapper = editor();
+    const layer = wrapper.get("[data-slot=comment-image-editor-ink]");
+    for (const [type, x] of [["pointerdown", 100], ["pointermove", 300]] as const) {
+      layer.element.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX: x, clientY: 100, pointerId: 1 }));
+    }
+    await wrapper.get("[data-slot=comment-image-editor]").trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(wrapper.emitted("close")?.[0]?.[0]).toBeInstanceOf(File);
+  });
+
+  it("keeps the drawing when the composer becomes busy during encoding", async () => {
+    let save: (() => void) | undefined;
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) => (save = () => done(new Blob(["inked"], { type: "image/png" }))));
+    const wrapper = editor();
+    await draw(wrapper.element);
+    await wrapper.get("[data-slot=comment-image-editor-done]").trigger("click");
+    await wrapper.setProps({ busy: true });
+    save!();
+    await flushPromises();
+    expect(wrapper.emitted("close")).toBeUndefined();
+    expect(wrapper.get("[role=alert]").text()).toContain("try again");
+    expect(wrapper.find("[data-slot=comment-image-editor-ink] path").exists()).toBe(true);
+  });
+
   it("blocks Cancel, Remove and Undo until the drawing is saved", async () => {
     let save: (() => void) | undefined;
     vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) => (save = () => done(new Blob(["inked"], { type: "image/png" }))));
