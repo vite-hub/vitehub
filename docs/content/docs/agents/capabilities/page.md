@@ -117,7 +117,7 @@ The Realtime room of a page belongs to the person who opened it. ViteHub keys th
 
 A tab joins its room when it loads. A tab that signs in without a reload stays in the anonymous scope until it reloads. The Capability metadata says `binding: "user"`, so `inspectAgentTools()` shows it.
 
-To stop the Agent, press Stop in chat (`chat.stop()`), call `page.close()`, or close the tab; later page calls return `REALTIME_ROOM_EMPTY`.
+Press Stop in chat (`chat.stop()`) to cancel the run and its pending page call. The page stays connected. To leave the room, call `page.close()` or close the tab. The run can continue, but later page calls return `REALTIME_ROOM_EMPTY`.
 
 ## Every change, and undo
 
