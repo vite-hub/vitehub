@@ -35,6 +35,7 @@ import {
   approvalInputSchema,
   isConnectionModule,
   isDiscovered,
+  keepsRefreshToken,
   leaseBackoffMs,
   normalizeFetchMethod,
   parseToken,
@@ -496,7 +497,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   ): Promise<StoredToken> {
     const connections = await getStore()
     const key = tokenKey(name)
-    const owner = randomToken()
+    const owner = (keepsRefreshToken(definition.provider) ? "repeatable:" : "") + randomToken()
     const deadline = Date.now() + REFRESH_WAIT_MS
     let seeded = initial
     let busyAttempts = 0
@@ -545,7 +546,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         return await refreshLeasedToken(name, definition, latest, revision, currentState, () => { dispatched = true }, () => { rejected = true })
       }
       catch (error) {
-        if (dispatched && !rejected) releaseLease = await quarantineOnFailure(connections, name)
+        if (dispatched && !rejected && !keepsRefreshToken(definition.provider)) releaseLease = await quarantineOnFailure(connections, name)
         throw error
       }
       finally {
@@ -564,7 +565,6 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     onRejected: () => void,
   ): Promise<StoredToken> {
     const connections = await getStore()
-    const key = tokenKey(name)
     let address = latest.address
     let response: ConnectionTokenResponse
     let dispatched = false
@@ -582,7 +582,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       }
     }
     catch (error) {
-      if (!dispatched) throw error
+      if (!dispatched || !responded && keepsRefreshToken(definition.provider)) throw error
       if (responded && isConnectionError(error, ["CONNECTIONS_PROVIDER_FAILED"])) {
         onRejected()
         throw error
@@ -609,9 +609,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
     catch (error) {
       if (!isEnvBridgeError(error, "ENV_BRIDGE_CONFLICT")) throw error
-      const current = await connections.secrets.read(key)
+      const current = await connections.secrets.read(tokenKey(name))
       if (!current) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONNECTED({ connection: name })
-      return parseToken(current.value, name)
+      const token = parseToken(current.value, name)
+      return token.accessToken === latest.accessToken ? next : token
     }
     if (!await setStatus(name, { ...(next.chatgpt ? { chatgpt: { clientId: next.chatgpt.clientId, expiresAt: next.expiresAt } } : {}), refreshedAt: isoNow(), scopes: next.scopes, status: "connected" }, revision, currentState)) return await readCurrentToken(name)
     return next

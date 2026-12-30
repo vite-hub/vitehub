@@ -170,6 +170,11 @@ export async function providerMessage(response: Response): Promise<string | unde
   }
 }
 
+/** Google refresh tokens stay valid after use, so a refresh without a known outcome can run again. */
+export function keepsRefreshToken(provider: ConnectionDefinition["provider"]): boolean {
+  return "tokenEndpoint" in provider && provider.tokenEndpoint === "https://oauth2.googleapis.com/token"
+}
+
 export function usesKey(definition: ConnectionDefinition): boolean {
   return isApiKeyProvider(definition.provider) || isBlueskyProvider(definition.provider)
 }

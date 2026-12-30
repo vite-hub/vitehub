@@ -110,6 +110,19 @@ describe.skipIf(!url)("Connection store on Postgres", { timeout: 60_000 }, () =>
     expect(await store.refreshLeases.claim({ ...lease, owner: "c" })).toBe("acquired")
   })
 
+  it("tells one of two concurrent claims to wait while the other takes over a repeatable refresh", async () => {
+    const [first, second] = [create(), create()]
+    let { revision } = await first.secrets.replace({ expectedRevision: null, key: "connection/mail", value: "token" })
+    await second.secrets.read("connection/mail")
+    for (let round = 0; round < 200; round++) {
+      expect(await first.refreshLeases.claim({ expiresAt: 10, name: "mail", now: 0, owner: "repeatable:stopped", revision })).toBe("acquired")
+      const claims = [first, second].map((store, index) => store.refreshLeases.claim({ expiresAt: 30, name: "mail", now: 20, owner: `next-${index}`, revision }))
+      expect(await Promise.all(claims)).not.toContain("expired")
+      revision = (await first.secrets.read("connection/mail"))!.revision!
+      for (const owner of ["next-0", "next-1"]) await first.refreshLeases.release("mail", owner)
+    }
+  })
+
   it("runs the approval life cycle with cursors, counts, and leases", async () => {
     const store = create()
     for (const id of ["a", "b", "c"]) await store.approvals.create(approval(id, id === "c" ? "files" : "mail"))
