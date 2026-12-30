@@ -1,7 +1,7 @@
 import { resolve } from "node:path"
 
 import { ownModule } from "@vite-hub/internal/build/paths"
-import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
+import { resolveViteHubProjectRoot, viteHubNitroCodeDir } from "@vite-hub/internal/build/vite"
 import { writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 
@@ -16,7 +16,6 @@ export interface SandboxOptions {
   driver?: SandboxConfigDriver
 }
 
-const generatedPlugin = ".vitehub/nitro/sandbox/plugin.ts"
 const stateModule = ownModule(import.meta.url, "internal/state")
 
 function secretOf(driver: SandboxConfigDriver | undefined): string | undefined {
@@ -37,7 +36,7 @@ export function hubSandbox(options: SandboxOptions = {}): Plugin {
     config(config) {
       const secret = secretOf(options.driver)
       if (secret) throw sandboxErrorDiagnostics.SANDBOX_CONFIG_SECRET({ option: secret })
-      const file = resolve(resolveViteHubProjectRoot(config.root ?? process.cwd()), generatedPlugin)
+      const file = resolve(resolveViteHubProjectRoot(config.root ?? process.cwd()), viteHubNitroCodeDir(config), "nitro/sandbox/plugin.ts")
       writeFileIfChangedSync(file, [
         "import { definePlugin } from 'nitro'",
         `import { setSandboxDriver } from ${JSON.stringify(stateModule)}`,

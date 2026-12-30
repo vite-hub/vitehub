@@ -24,7 +24,31 @@ async function copyAppFixture() {
 it("runs the app against the test backends without replacing the dev server's files", async () => {
   const root = await copyAppFixture()
   const development = 'export const store = "private"\n'
-  const files = ["nitro/blob/runtime.mjs", "types/blob.d.ts", "nitro/console/app-dev.mjs", "nitro/result-error-handler.mjs", "nitro/queue/plugin.ts", "nitro/schedule/plugin.ts", "nitro/schedule/static-registry.js", "schedule.d.ts", "workflow.d.ts", "types/env.d.ts", "types/env-accessors.d.ts", "env/public.d.ts", "env/server.d.ts", "nitro/observability/plugin.mjs"]
+  const files = [
+    "env/public.d.ts",
+    "env/server.d.ts",
+    "i18n/messages.mjs",
+    "nitro/blob/runtime.mjs",
+    "nitro/console/app-dev.mjs",
+    "nitro/i18n/plugin.mjs",
+    "nitro/observability/plugin.mjs",
+    "nitro/queue/plugin.ts",
+    "nitro/result-error-handler.mjs",
+    "nitro/sandbox/plugin.ts",
+    "nitro/schedule/plugin.ts",
+    "nitro/schedule/static-registry.js",
+    "queue.d.ts",
+    "schedule.d.ts",
+    "types/auth-server.d.ts",
+    "types/auth.d.ts",
+    "types/blob.d.ts",
+    "types/browser.d.ts",
+    "types/email-templates.d.ts",
+    "types/email.d.ts",
+    "types/env-accessors.d.ts",
+    "types/env.d.ts",
+    "workflow.d.ts",
+  ]
   for (const file of files) {
     const path = join(root, ".vitehub", file)
     await mkdir(dirname(path), { recursive: true })
@@ -40,7 +64,9 @@ it("runs the app against the test backends without replacing the dev server's fi
   for (const file of files) {
     expect(await readFile(join(root, ".vitehub", file), "utf8"), file).toBe(development)
   }
-  expect(existsSync(join(root, ".vitehub/vitest/nitro/observability/plugin.mjs"))).toBe(true)
+  for (const file of ["nitro/observability/plugin.mjs", "nitro/sandbox/plugin.ts", "nitro/i18n/plugin.mjs", "i18n/messages.mjs"]) {
+    expect(existsSync(join(root, ".vitehub/vitest", file)), file).toBe(true)
+  }
   expect(await readFile(join(root, ".vitehub/vitest/nitro/blob/runtime.mjs"), "utf8")).not.toContain('"private"')
 }, 120_000)
 

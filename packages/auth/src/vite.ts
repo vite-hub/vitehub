@@ -1,6 +1,6 @@
 import { dirname, relative, resolve } from "node:path"
 
-import { createNoExternalAddition, generatedViteHubWatchIgnoredAddition, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_APP_BASE_URL, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, type resolveNuxtAuthDiscovery } from "@vite-hub/internal/build/vite"
+import { createNoExternalAddition, generatedViteHubWatchIgnoredAddition, isServerEnvironment, resolveViteHubProjectRoot, viteHubGeneratedOwner, VITEHUB_APP_BASE_URL, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, type resolveNuxtAuthDiscovery } from "@vite-hub/internal/build/vite"
 import { createImportPath, ownModule } from "@vite-hub/internal/build/paths"
 import { viteHubNitroBase } from "@vite-hub/internal/build/page-tools"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
@@ -368,11 +368,11 @@ function renderAuthServerTypes(importBase: string = authPackageName): string {
   ].join("\n")
 }
 
-async function refreshAuthGeneratedFiles(root: string, config?: ResolvedAuthViteConfig, options: { client?: string, clientExtensions?: readonly AuthSourceSummary[], importBase?: string, serverEnv?: boolean } = {}): Promise<void> {
+async function refreshAuthGeneratedFiles(root: string, writeTypes: boolean, config?: ResolvedAuthViteConfig, options: { client?: string, clientExtensions?: readonly AuthSourceSummary[], importBase?: string, serverEnv?: boolean } = {}): Promise<void> {
   const typeImport = (file: string) => typeImportSpecifier(dirname(authAmbientTypesPath(root)), file)
   await Promise.all([
     writeFileIfChanged(resolve(root, generatedAuthAccessMiddlewareHandler), renderAuthAccessMiddlewareHandler(config, options.importBase)),
-    writeFileIfChanged(authAmbientTypesPath(root), renderAuthAmbientTypes({
+    writeTypes && writeFileIfChanged(authAmbientTypesPath(root), renderAuthAmbientTypes({
       abilities: config?.abilities && typeImport(config.abilities),
       client: options.client && typeImport(options.client),
       clientExtensions: options.clientExtensions?.map(extension => typeImport(extension.file)),
@@ -382,7 +382,7 @@ async function refreshAuthGeneratedFiles(root: string, config?: ResolvedAuthVite
       schema: config?.tables ? typeImportSpecifier(dirname(authAmbientTypesPath(root)), authSchemaModule(config)) : undefined,
       serverEnv: Boolean(options.serverEnv),
     })),
-    writeFileIfChanged(authServerTypesPath(root), renderAuthServerTypes(options.importBase)),
+    writeTypes && writeFileIfChanged(authServerTypesPath(root), renderAuthServerTypes(options.importBase)),
     writeFileIfChanged(resolve(root, generatedAuthRouteHandler), renderAuthRouteHandler()),
   ])
 }
@@ -494,7 +494,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
     }
   }
   const refreshGenerated = (projectRoot: string, config: ResolvedAuthViteConfig | undefined) =>
-    refreshAuthGeneratedFiles(projectRoot, config, { client: clientFile, clientExtensions: clientExtensions(), importBase, serverEnv })
+    refreshAuthGeneratedFiles(projectRoot, !resolved || viteHubGeneratedOwner(resolved) !== "vitest", config, { client: clientFile, clientExtensions: clientExtensions(), importBase, serverEnv })
 
   function refreshRuntimeConfig(): ResolvedAuthViteConfig | undefined {
     if (!resolved) return

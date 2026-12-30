@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
-import { createNoExternalAddition, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_GENERATED_ROOT } from "@vite-hub/internal/build/vite"
+import { createNoExternalAddition, isServerEnvironment, resolveViteHubProjectRoot, viteHubNitroCodeDir, VITEHUB_GENERATED_ROOT } from "@vite-hub/internal/build/vite"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { isRecord } from "@vite-hub/internal/object"
@@ -37,10 +37,10 @@ const buildMessagesModule = "virtual:vite-hub/i18n/build-messages"
 const resolvedBuildMessagesModule = `\0${buildMessagesModule}`
 const clientIdsMarker = "__VITEHUB_I18N_CLIENT_IDS__"
 const sourcesMarker = "__VITEHUB_I18N_SOURCES__"
-const generatedPlugin = ".vitehub/nitro/i18n/plugin.mjs"
-const generatedRoute = ".vitehub/nitro/i18n/catalog.mjs"
+const generatedPlugin = "nitro/i18n/plugin.mjs"
+const generatedRoute = "nitro/i18n/catalog.mjs"
 const liveRoute = "/_vitehub/i18n"
-const generatedMessages = ".vitehub/i18n/messages.mjs"
+const generatedMessages = "i18n/messages.mjs"
 const mergeNoExternal = createNoExternalAddition(packageName)
 
 const sourceRe = /\.(?:vue|[cm]?[jt]sx?)(?:\?.*)?$/
@@ -183,6 +183,7 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
   const importBase = (options as InternalOptions).importBase ?? packageName
   let configured: I18nVitePluginOptions = options
   let projectRoot: string | undefined
+  let codeDir = ".vitehub"
   let vueInventoryFile: string | undefined
   let locale: I18nLocaleConfig | undefined
   let lingui: LinguiConfigNormalized | undefined
@@ -217,6 +218,7 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
   }
 
   const setup = (config: ViteHubConfig): void => {
+    codeDir = viteHubNitroCodeDir(config)
     configured = { ...options, ...config.i18n }
     projectRoot = resolveViteHubProjectRoot(config.root || process.cwd(), { projectRoot: configured.projectRoot })
     const generatedRoot = config[VITEHUB_GENERATED_ROOT]
@@ -257,7 +259,7 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
   const writeServerFiles = (): Promise<void> => {
     serverWrite = serverWrite.catch(() => {}).then(async () => {
       if (!projectRoot || !locale || !lingui) return
-      const messagesFile = resolve(projectRoot, generatedMessages)
+      const messagesFile = resolve(projectRoot, codeDir, generatedMessages)
       const records = isBuild ? await getBuildRecords() : await readAllRecords()
       const messages = Object.fromEntries(locale.locales.map(entry => [entry, compileMessages(records[entry] ?? {})]))
       await writeFileIfChanged(messagesFile, [
@@ -265,8 +267,8 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
         `export const messages = ${JSON.stringify(messages)}`,
         "",
       ].join("\n"))
-      await writeFileIfChanged(resolve(projectRoot, generatedPlugin), renderNitroPlugin(importBase, messagesFile, configured.workspace))
-      if (configured.workspace) await writeFileIfChanged(resolve(projectRoot, generatedRoute), renderCatalogRoute(importBase))
+      await writeFileIfChanged(resolve(projectRoot, codeDir, generatedPlugin), renderNitroPlugin(importBase, messagesFile, configured.workspace))
+      if (configured.workspace) await writeFileIfChanged(resolve(projectRoot, codeDir, generatedRoute), renderCatalogRoute(importBase))
     })
     return serverWrite
   }
@@ -332,7 +334,7 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
           {
             description: "Compiled translations that the server loads",
             owner: "i18n",
-            path: resolve(inspectionRoot(), generatedMessages),
+            path: resolve(inspectionRoot(), codeDir, generatedMessages),
           },
           {
             description: "Source messages of the last build, by environment",
@@ -354,8 +356,8 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
         setup(viteHubConfig)
         await writeServerFiles()
         const kit = createNitroServerKit(viteHubConfig.nitro)
-        kit.addPlugin(resolve(projectRoot!, generatedPlugin), "start")
-        if (configured.workspace) kit.addHandler({ route: `${liveRoute}/:file`, method: "GET", handler: resolve(projectRoot!, generatedRoute) })
+        kit.addPlugin(resolve(projectRoot!, codeDir, generatedPlugin), "start")
+        if (configured.workspace) kit.addHandler({ route: `${liveRoute}/:file`, method: "GET", handler: resolve(projectRoot!, codeDir, generatedRoute) })
         const nitro = kit.config as Record<string, unknown> & { experimental?: Record<string, unknown> }
         nitro.experimental = { ...nitro.experimental, asyncContext: true }
         const modules = Array.isArray(nitro.modules) ? nitro.modules : []
@@ -506,7 +508,7 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
       server.watcher.on("all", async (_event, file) => {
         if (!recordRe.test(file)) return
         await writeServerFiles()
-        const messagesFile = resolve(projectRoot!, generatedMessages)
+        const messagesFile = resolve(projectRoot!, codeDir, generatedMessages)
         for (const environment of Object.values(server.environments)) {
           const graph = environment.moduleGraph
           const modules = [

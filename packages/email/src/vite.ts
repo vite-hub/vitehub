@@ -15,7 +15,7 @@ import { bundleEsmEntry } from "@vite-hub/internal/build/rolldown"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { mergeNitroExternal } from "@vite-hub/internal/nitro-kit"
 import { assertNoBindingsInCode, inferMarkdownTemplateDataType } from "@vite-hub/markdown-template/internal/vite"
-import { contributeServerEnv, createNoExternalAddition, hasNitroConfigContext, isServerEnvironment, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { contributeServerEnv, createNoExternalAddition, hasNitroConfigContext, isServerEnvironment, resolveViteHubGeneratedRoot, resolveViteHubProjectRoot, viteHubGeneratedOwner, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { resolveHost } from "@vite-hub/internal/hosting"
 import { isRecord } from "@vite-hub/internal/object"
 import { isPathInside } from "@vite-hub/internal/paths"
@@ -136,7 +136,7 @@ export function hubEmailOptionalPeerResolver(): Plugin & { api: { prepareTypes: 
     name: "@vite-hub/email/optional-peer-resolver",
     api: { prepareTypes },
     async configResolved(config) {
-      if (config.plugins.some(plugin => plugin.name === EMAIL_VITE_PLUGIN_NAME)) return
+      if (viteHubGeneratedOwner(config) === "vitest" || config.plugins.some(plugin => plugin.name === EMAIL_VITE_PLUGIN_NAME)) return
       const projectRoot = resolveViteHubProjectRoot(config.root)
       await prepareTypes(projectRoot)
     },
@@ -570,6 +570,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
   let hasVueTemplates = false
   let nuxtVue: EmailVueBuildOptions | undefined
   let viteVue: EmailVueBuildOptions | undefined
+  let vitest = false
   let nuxtReplay = false
   let providerImportAliases: Promise<Record<string, string>> | undefined
   let watchFiles = new Set<string>()
@@ -608,11 +609,13 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
         source: await readFile(template.file, "utf8"),
       }))),
     }
-    const types = await renderEmailTemplateTypes(preview.templates, importBase)
-    await writeFileIfChanged(resolve(options.projectRoot, ".vitehub", "types", "email.d.ts"), types.modules)
-    const registryTypes = resolve(options.projectRoot, ".vitehub", "types", "email-templates.d.ts")
-    if (types.registry) await writeFileIfChanged(registryTypes, types.registry)
-    else await rm(registryTypes, { force: true })
+    if (!vitest) {
+      const types = await renderEmailTemplateTypes(preview.templates, importBase)
+      await writeFileIfChanged(resolve(options.projectRoot, ".vitehub", "types", "email.d.ts"), types.modules)
+      const registryTypes = resolve(options.projectRoot, ".vitehub", "types", "email-templates.d.ts")
+      if (types.registry) await writeFileIfChanged(registryTypes, types.registry)
+      else await rm(registryTypes, { force: true })
+    }
     const nextWatchFiles = new Set([...watchFiles, ...files])
     watchFiles = nextWatchFiles
     if (options.materialize === "vue" ? hasVueTemplates || materialized : (options.materialize ?? (hasVueTemplates && !materialized))) {
@@ -682,6 +685,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
     },
     async config(config, env) {
       command = env.command
+      vitest = viteHubGeneratedOwner(config) === "vitest"
       nuxtReplay = Reflect.get(config, VITEHUB_NITRO_CONFIG_CONTEXT) === true
       await installStandaloneOperationRpc(config, env.command, operationsModule)
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
@@ -729,6 +733,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
     },
     async configResolved(config) {
       updateTemplateRoots(resolveEmailProjectRoot(config))
+      vitest = viteHubGeneratedOwner(config) === "vitest"
       nuxtReplay = Reflect.get(config, VITEHUB_NITRO_CONFIG_CONTEXT) === true
       if (!nuxtReplay) viteVue = { alias: config.resolve?.alias, pluginOptions: hostVuePluginOptions(config.plugins ?? []) }
       const discovery = Reflect.get(config, "vitehubCliDiscovery") === true && Reflect.get(config, "vitehubNodeTest") !== true
