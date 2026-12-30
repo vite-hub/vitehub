@@ -1,4 +1,5 @@
 import { test } from 'vitest'
+import { maintainerApproval } from '../src/babysitter/approval.ts'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -366,6 +367,41 @@ test('operation snapshots preserve author association and all durable filter fie
 })
 
 
+test('a read of GitHub keeps the stored wording of a review and moves review comments to a new head', async t => {
+  const inbox = memory(t)
+  const review = { id: 5, body: 'Please rename it.', user: comment().user, state: 'commented', commit_id: 'a' }
+  const note = { ...comment(6, 'Here.'), path: 'a.ts', line: 1, commit_id: 'a' }
+  await post(inbox, 'pr', 'pull_request', { action: 'opened', pull_request: pr() })
+  await post(inbox, 'review', 'pull_request_review', { action: 'submitted', pull_request: pr(), review })
+  await post(inbox, 'note', 'pull_request_review_comment', { action: 'created', pull_request: pr(), comment: note })
+  const [claim] = await inbox.claim(1)
+  assert.ok(claim)
+  const reviews = { 5: { ...review, state: 'COMMENTED' } }
+  assert.ok(await inbox.hydrate(claim, { reviews, reviewComments: { 6: { ...note, line: 2 } } }))
+  assert.equal(claim.snapshot.reviews[5]?.state, 'commented')
+  assert.equal(claim.snapshot.reviewComments[6]?.line, 1)
+  assert.ok(await inbox.hydrate(claim, { pr: pr({ head: { sha: 'b', ref: 'fix' } }), reviews, reviewComments: { 6: { ...note, line: 2, commit_id: 'b' } } }))
+  assert.equal(claim.snapshot.reviews[5]?.state, 'commented')
+  assert.equal(claim.snapshot.reviewComments[6]?.line, 2)
+  assert.ok(await inbox.hydrate(claim, { reviews: { 5: { ...review, state: 'DISMISSED' } } }))
+  assert.equal(claim.snapshot.reviews[5]?.state, 'DISMISSED')
+})
+test('a full read moves review comments after a synchronize webhook advances the head', async t => {
+  const inbox = memory(t)
+  const note = { ...comment(6, 'Here.'), path: 'a.ts', line: 1, commit_id: 'a' }
+  await inbox.seed(repository, pr())
+  const claim = (await inbox.claim(1))[0]!
+  await inbox.hydrate(claim, { hydrated: true, reviewComments: { 6: note } })
+  await inbox.finish(claim, { text: 'waiting' })
+  const updated = pr({ head: { sha: 'b', ref: 'fix' }, updated_at: '2026-09-13T11:00:00Z' })
+  await post(inbox, 'head-changed', 'pull_request', { action: 'synchronize', pull_request: updated })
+  const next = (await inbox.claim(1))[0]!
+  assert.equal(next.snapshot.hydrated, false)
+  const moved = { ...note, line: 2, commit_id: 'b' }
+  assert.ok(await inbox.hydrate(next, { pr: updated, hydrated: true, reviewComments: { 6: moved } }))
+  assert.equal(next.snapshot.reviewComments[6]?.line, 2)
+  assert.equal(next.snapshot.reviewComments[6]?.commit_id, 'b')
+})
 test('review deliveries advance PR metadata when the synchronize delivery was missed', async t => {
   const inbox = memory(t)
   await inbox.seed(repository, pr())
@@ -394,6 +430,45 @@ test('timestamp-only PR evidence prevents stale hydration and late head regressi
   await inbox.release(claim)
   const fresh = (await inbox.claim(1))[0]!
   assert.equal(await inbox.hydrate(fresh, {pr: pr()}), false)
+})
+
+test('a review read again in upper case after its lower-case webhook is not new feedback', async t => {
+  const inbox = memory(t)
+  const review = { id: 5, body: 'Please rename it.', user: comment().user, state: 'commented', commit_id: 'a' }
+  await post(inbox, 'review', 'pull_request_review', { action: 'submitted', pull_request: pr(), review })
+  const before = await inbox.get(repository, 7)
+  await post(inbox, 'read', 'pull_request_review', { action: 'submitted', pull_request: pr(), review: { ...review, state: 'COMMENTED' } })
+  const after = await inbox.get(repository, 7)
+  assert.ok(before)
+  assert.equal(after?.generation, before.generation)
+  assert.equal(after?.reviews[5]?.state, 'commented')
+})
+
+test.each(['read', 'webhook'])('a %s of a review that says the same updates who it counts for', async (source) => {
+  const inbox = new PullRequestInbox({ path: ':memory:', repositories: [repository], activityAuthors: ['vitehub-bot[bot]'] })
+  try {
+    const review = { id: 5, body: '', user: { login: 'before', type: 'User' }, state: 'approved', commit_id: 'old', author_association: 'NONE', submitted_at: '2026-09-13T10:00:00Z' }
+    const fresh = { ...review, user: { login: 'after', type: 'User' }, state: 'APPROVED', commit_id: 'a', author_association: 'COLLABORATOR', submitted_at: '2026-09-13T11:00:00Z' }
+    await post(inbox, 'review', 'pull_request_review', { action: 'submitted', pull_request: pr(), review })
+    if (source === 'webhook') await post(inbox, 'again', 'pull_request_review', { action: 'edited', pull_request: pr(), review: fresh })
+    const [claim] = await inbox.claim(1)
+    assert.ok(claim)
+    if (source === 'read') assert.ok(await inbox.hydrate(claim, { reviews: { 5: fresh } }))
+    const snapshot = await inbox.get(repository, 7)
+    assert.ok(snapshot)
+    assert.deepEqual(snapshot.reviews[5], { ...fresh, state: 'approved' })
+    assert.deepEqual(maintainerApproval(snapshot, 'a'), { approved: true, changesRequested: [] })
+  } finally { await inbox.close() }
+})
+
+test('a commit status that fails again on a new head is new evidence', async t => {
+  const inbox = memory(t)
+  const status = { context: 'test', state: 'failure' }
+  await inbox.seed(repository, pr())
+  await post(inbox, 'first', 'status', { ...status, sha: 'a' })
+  await post(inbox, 'push', 'pull_request', { action: 'synchronize', pull_request: pr({ head: { sha: 'b', ref: 'fix' }, updated_at: '2026-09-13T11:00:00Z' }) })
+  await post(inbox, 'second', 'status', { ...status, sha: 'b' })
+  assert.equal((await inbox.get(repository, 7))?.statuses.test?.sha, 'b')
 })
 
 test('timestamp-only comment evidence also invalidates hydration without another repair generation', async t => {
