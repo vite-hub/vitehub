@@ -697,6 +697,96 @@ exit $status`,
     });
   }, 30_000);
 
+  it("finishes stale lock recovery before exiting on TERM", async () => {
+    const root = await temporaryRoot();
+    const workspace = join(root, "workspace");
+    const stateRoot = join(root, "remote-state");
+    const bin = join(root, "bin");
+    await Promise.all([mkdir(workspace), mkdir(bin), mkdir(stateRoot, { mode: 0o755 })]);
+    await fakeCrabbox(bin);
+
+    const key = "portable-sandbox-test/term-during-recovery";
+    const lock = join(stateRoot, `${createHash("sha256").update(key).digest("hex")}.lock`);
+    const deadPid = (await execFileAsync("sh", ["-c", "true & echo $!; wait"])).stdout.trim();
+    await writeFile(lock, `${deadPid}\ntoken-dead\n`);
+    const holder = join(root, "state-holder.pid");
+    const realLn = (await execFileAsync("sh", ["-c", "command -v ln"])).stdout.trim();
+    await executable(
+      bin,
+      "ln",
+      `"${realLn}" "$@" || exit 1
+if [ "$3" = "${lock}.stale-token-dead" ]; then kill -TERM "$(cat "${holder}")" "$$"; fi`,
+    );
+
+    await withEnvironment({ CRABBOX_TEST_STATE_HOLDER: holder, PATH: `${bin}:${process.env.PATH || ""}` }, async () => {
+      const sandbox = await resolveSandbox(
+        {
+          cwd: workspace,
+          home: { state: { ".acme": { key } } },
+          runtime: createCrabboxRuntime({ profile: "babysitter", stateRoot }),
+        },
+        {},
+      );
+      const provider = sandboxProvider(sandbox);
+      await expect(provider.createSession()).rejects.toBeInstanceOf(Error);
+      await access(`${lock}.stale-token-dead`);
+      await expect(access(lock)).rejects.toMatchObject({ code: "ENOENT" });
+      const session = await provider.createSession();
+      await session.destroy?.();
+    });
+  }, 30_000);
+
+  it("exits a lock wait when the shell receives TERM", async () => {
+    const root = await temporaryRoot();
+    const workspace = join(root, "workspace");
+    const stateRoot = join(root, "remote-state");
+    const holder = join(root, "state-holder.pid");
+    const bin = join(root, "bin");
+    await Promise.all([mkdir(workspace), mkdir(bin), mkdir(stateRoot, { mode: 0o755 })]);
+    await fakeCrabbox(bin);
+
+    const key = "portable-sandbox-test/term-during-lock-wait";
+    const owner = join(root, "owner");
+    await writeFile(owner, `${process.pid}\ntoken-live\n`);
+    await execFileAsync("ln", [owner, join(stateRoot, `${createHash("sha256").update(key).digest("hex")}.lock`)]);
+
+    await withEnvironment({ CRABBOX_TEST_STATE_HOLDER: holder, PATH: `${bin}:${process.env.PATH || ""}` }, async () => {
+      const sandbox = await resolveSandbox(
+        {
+          cwd: workspace,
+          home: { state: { ".acme": { key } } },
+          runtime: createCrabboxRuntime({ profile: "babysitter", stateRoot }),
+        },
+        {},
+      );
+      const creating = sandboxProvider(sandbox).createSession().catch((error: unknown) => error);
+      let holderPid = 0;
+      for (let attempt = 0; attempt < 500 && !holderPid; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        holderPid = Number(await readFile(holder, "utf8").catch(() => 0));
+      }
+      expect(holderPid).toBeGreaterThan(0);
+      const ownerWritten = async () => (await readdir(stateRoot)).some((name) => name.startsWith(".vitehub-owner-"));
+      for (let attempt = 0; attempt < 500 && !(await ownerWritten()); attempt++) await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      const alive = () => {
+        try {
+          process.kill(holderPid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      process.kill(holderPid, "SIGTERM");
+      for (let attempt = 0; attempt < 200 && alive(); attempt++) await new Promise((resolve) => setTimeout(resolve, 10));
+      const stillAlive = alive();
+      if (stillAlive) process.kill(holderPid, "SIGKILL");
+      expect(stillAlive).toBe(false);
+      await expect(creating).resolves.toBeInstanceOf(Error);
+    });
+  }, 30_000);
+
   it("canonicalizes symlinked workspace roots", async () => {
     const root = await temporaryRoot()
     const workspace = join(root, "workspace")
