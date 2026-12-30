@@ -242,8 +242,16 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
       showPeersAfterReconnect(nextProvider)
     }
     nextProvider.awareness.setLocalStateField("user", currentPerson(nextDocument.clientID))
-    nextProvider.awareness.on("change", () => {
-      if (provider.value === nextProvider) updatePeople(nextProvider)
+    nextProvider.awareness.on("change", ({ added, removed, updated }: { added: number[], removed: number[], updated: number[] }) => {
+      if (provider.value !== nextProvider) return
+      if (!added.length && !removed.length && updated.length === 1) {
+        const client = updated[0]!
+        const person = people.value.find(person => person.clientId === client)
+        const user = nextProvider.awareness.getStates().get(client)?.user
+        if (person && isRecord(user) && person.id === user.id && person.name === user.name
+          && person.color === user.color && person.image === user.image) return
+      }
+      updatePeople(nextProvider)
     })
     updatePeople(nextProvider)
     const statusMap = nextDocument.getMap(realtimeDocumentLayout.status)

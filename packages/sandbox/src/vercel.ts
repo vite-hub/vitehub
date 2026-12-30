@@ -474,15 +474,15 @@ function createVercelSession(
       : undefined),
     async listFiles({ abortSignal, exclude, path, recursive }) {
       abortSignal?.throwIfAborted();
-      const excluded = normalizeExcludedSandboxPaths(exclude);
-      if (isExcludedSandboxPath(path, excluded)) return [];
       if (!fs?.readdir) {
         return await listCommandFiles(
           run,
-          { abortSignal, exclude: excluded, path, recursive },
+          { abortSignal, exclude, path, recursive },
           result => sandboxErrorDiagnostics.SANDBOX_R0145({ message: result.stderr }),
         );
       }
+      const excluded = normalizeExcludedSandboxPaths(exclude);
+      if (isExcludedSandboxPath(path, excluded)) return [];
       const listConcurrency = 16;
       const entries: SandboxFileEntry[] = [];
       let frontier = [path];

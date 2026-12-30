@@ -33,6 +33,7 @@ import {
   traceEventId,
   traceSpanEndMs,
   traceStartBoundaryMs,
+  traceToolItem,
   traceTotals,
   traceTree,
 } from "./console-session-trace-model";
@@ -461,8 +462,7 @@ function spanStatus(
   )
     return "cancelled";
   if (!finish) return "running";
-  const rawOutput = record(attributes["tool.output"]);
-  const output = record(rawOutput?.item) ?? rawOutput;
+  const output = traceToolItem(attributes["tool.output"]);
   const exitCode = numeric(output?.exitCode);
   return (exitCode !== undefined && exitCode !== 0) ||
     typeof attributes["error.message"] === "string"
@@ -471,8 +471,7 @@ function spanStatus(
 }
 
 function spanDescription(attributes: Record<string, unknown>) {
-  const rawInput = record(attributes["tool.input"]);
-  const input = record(rawInput?.item) ?? rawInput;
+  const input = traceToolItem(attributes["tool.input"]);
   const command = input?.command;
   if (typeof command === "string") return compact(command, 90);
   const path = attributes["tool.path"];
@@ -525,12 +524,6 @@ function spanSearchText(span: TraceSpan) {
     spanSearchCache.set(span, cached);
   }
   return cached;
-}
-
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value instanceof Object && !Array.isArray(value)
-    ? Object.fromEntries(Object.entries(value))
-    : undefined;
 }
 
 function stringValue(value: unknown) {

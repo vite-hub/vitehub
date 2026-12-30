@@ -8,7 +8,8 @@ import { isMcpEndpoint } from "../transport.ts"
 import { blueskyGrantSchema } from "./bluesky-session.ts"
 import { chatgptTokenMetadata } from "./chatgpt-flow.ts"
 
-import type { ConnectionDefinition, ConnectionInstancesDefinition, ConnectionProvider, ConnectionValue } from "../types.ts"
+import type { ConnectionStore } from "../store.ts"
+import type { ConnectionDefinition, ConnectionInstancesDefinition, ConnectionProvider, ConnectionTokenResponse, ConnectionValue } from "../types.ts"
 
 const STANDARD_FETCH_METHODS = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"])
 const FORBIDDEN_FETCH_METHODS = new Set(["CONNECT", "TRACE", "TRACK"])
@@ -27,6 +28,7 @@ export function normalizeFetchMethod(input: string | undefined): string {
 }
 
 export interface StoredToken {
+  address?: ConnectionAddress
   bluesky?: v.InferOutput<typeof blueskyGrantSchema>
   chatgpt?: v.InferOutput<typeof chatgptTokenMetadata>
   client?: { id: string, key: string, secret?: string }
@@ -40,6 +42,7 @@ export interface StoredToken {
 }
 
 export interface OAuthClient {
+  issuer?: string
   account?: ConnectionProvider["account"]
   authorizationEndpoint: string
   authorizationParams?: Readonly<Record<string, string>>
@@ -54,7 +57,22 @@ export interface OAuthClient {
   tokenEndpoint: string
 }
 
+const addressSchema = v.object({
+  clientId: v.optional(v.string()),
+  authorizationOrigin: v.optional(v.string()),
+  issuer: v.optional(v.string()),
+  mcp: v.optional(v.string()),
+  origins: v.array(v.string()),
+  resolvedIssuer: v.optional(v.string()),
+  resolvedTokenEndpoint: v.optional(v.string()),
+  revocationOrigin: v.optional(v.string()),
+  tokenEndpoint: v.optional(v.string()),
+})
+
+export type ConnectionAddress = v.InferOutput<typeof addressSchema>
+
 export const storedTokenSchema = v.object({
+  address: v.optional(addressSchema),
   bluesky: v.optional(blueskyGrantSchema),
   chatgpt: v.optional(chatgptTokenMetadata),
   client: v.optional(v.object({ id: v.string(), key: v.string(), secret: v.optional(v.string()) })),
@@ -88,7 +106,7 @@ const inheritedActorsSchema = v.optional(v.array(v.pipe(v.string(), v.startsWith
 
 export const approvalInputSchema = v.variant("kind", [
   v.object({ grantId: v.optional(v.string()), inherited: inheritedActorsSchema, input: v.unknown(), kind: v.literal("method") }),
-  v.object({ grantId: v.optional(v.string()), inherited: inheritedActorsSchema, body: v.optional(v.string()), headers: v.optional(v.record(v.string(), v.string())), kind: v.literal("fetch"), method: v.string(), redirect: v.optional(v.picklist(["error", "follow", "manual"])), url: v.string() }),
+  v.object({ grantId: v.optional(v.string()), inherited: inheritedActorsSchema, body: v.optional(v.string()), headers: v.optional(v.record(v.string(), v.string())), kind: v.literal("fetch"), tool: v.optional(v.string()), schemaHash: v.optional(v.string()), method: v.string(), redirect: v.optional(v.picklist(["error", "follow", "manual"])), url: v.string() }),
 ])
 
 export function isDiscovered(provider: ConnectionProvider): boolean {
@@ -101,6 +119,25 @@ export async function resolveValue(value: ConnectionValue | undefined): Promise<
 
 export function tokenKey(name: string): string {
   return `connection/${name}`
+}
+
+export function toStoredToken(
+  now: () => number,
+  response: ConnectionTokenResponse,
+  previous?: StoredToken,
+  requestedScopes?: readonly string[],
+): StoredToken {
+  return {
+    chatgpt: previous?.chatgpt ? { ...previous.chatgpt, idToken: response.id_token ?? previous.chatgpt.idToken, earliestRefreshAt: response.earliest_refresh_at === undefined ? undefined : response.earliest_refresh_at * 1000 } : undefined,
+    accountId: previous?.accountId,
+    ...(previous?.client ? { client: previous.client } : {}),
+    grantId: previous?.grantId,
+    accessToken: response.access_token,
+    expiresAt: response.expires_in === undefined ? undefined : now() + response.expires_in * 1000,
+    refreshToken: response.refresh_token ?? previous?.refreshToken,
+    scopes: splitScopes(response.scope) ?? (requestedScopes ? [...requestedScopes] : previous?.scopes ?? []),
+    tokenType: response.token_type ?? "Bearer",
+  }
 }
 
 export function splitScopes(scope: string | undefined): string[] | undefined {
@@ -133,6 +170,15 @@ export async function providerMessage(response: Response): Promise<string | unde
   }
 }
 
+/** Google refresh tokens stay valid after use, so a refresh without a known outcome can run again. */
+export function keepsRefreshToken(provider: ConnectionDefinition["provider"]): boolean {
+  return "tokenEndpoint" in provider && provider.tokenEndpoint === "https://oauth2.googleapis.com/token"
+}
+
+export function requireRefreshGrant(name: string, definition: ConnectionDefinition, stale: StoredToken, current: StoredToken): void {
+  if (keepsRefreshToken(definition.provider) && stale.grantId !== current.grantId) throw connectionsErrorDiagnostics.CONNECTIONS_UNAVAILABLE({ connection: name })
+}
+
 export function usesKey(definition: ConnectionDefinition): boolean {
   return isApiKeyProvider(definition.provider) || isBlueskyProvider(definition.provider)
 }
@@ -162,6 +208,28 @@ export function isConnectionModule(value: unknown): value is ConnectionModule {
 
 const LEASE_BACKOFF_INITIAL_MS = 50
 const LEASE_BACKOFF_MAX_MS = 500
+
+const RELEASE_ATTEMPTS = 3
+
+export async function releaseOwnedLease(leases: ConnectionStore["refreshLeases"], name: string, owner: string): Promise<void> {
+  for (let attempt = 0; attempt < RELEASE_ATTEMPTS; attempt++) {
+    try { return await leases.release(name, owner) }
+    catch {
+      // A settled operation retries, so one failed delete cannot leave a lease that later quarantines a healthy Connection.
+    }
+  }
+}
+
+export async function verifyMutationRevision(store: ConnectionStore, name: string, owner: string, revision: string): Promise<boolean> {
+  let current = false
+  try {
+    current = ((await store.secrets.inspect(tokenKey(name)))?.revision ?? "unconnected") === revision
+    return current
+  }
+  finally {
+    if (!current) await releaseOwnedLease(store.refreshLeases, name, owner)
+  }
+}
 
 export function leaseBackoffMs(attempt: number, remainingMs: number): number {
   const base = Math.min(LEASE_BACKOFF_MAX_MS, LEASE_BACKOFF_INITIAL_MS * 2 ** Math.min(attempt, 4))

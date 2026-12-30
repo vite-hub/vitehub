@@ -76,12 +76,15 @@ it("reads only the rows of a prefix without a trailing colon on SQLite", async (
   }
 }, 30_000)
 
-it("reads only the rows of a prefix on Postgres, and adds the index to a table from an earlier version", async () => {
+it.each([
+  { collation: "", index: "vitehub_kv_pkey" },
+  { collation: 'collate "POSIX"', index: "vitehub_kv_key_bytes" },
+])("uses $index for Postgres prefix ranges on an earlier table", async ({ collation, index }) => {
   const pglite = new PGlite()
   onTestFinished(() => pglite.close())
   const client: KVSqlClient = { dialect: "postgresql", query: async (sql, params) => (await pglite.query<Record<string, unknown>>(sql, params)).rows }
   await pglite.exec(`
-    create table vitehub_kv (namespace text not null, "key" text not null, value text not null, expires_at bigint, metadata text, primary key (namespace, "key"));
+    create table vitehub_kv (namespace text not null, "key" text ${collation} not null, value text not null, expires_at bigint, metadata text, primary key (namespace, "key"));
     create index vitehub_kv_expires_at on vitehub_kv (expires_at);
     insert into vitehub_kv (namespace, "key", value) select 'default', 'item:' || i, '1' from generate_series(1, ${rows}) i;
   `)
@@ -89,17 +92,27 @@ it("reads only the rows of a prefix on Postgres, and adds the index to a table f
   const first = open(client)
   await first.driver.hasItem("ready", {})
   expect(first.statements).toHaveLength(4)
-  expect(await client.query("select indexdef from pg_indexes where indexname = 'vitehub_kv_key_bytes'", [])).toEqual([
+  const indexes = await client.query("select indexdef from pg_indexes where indexname = 'vitehub_kv_key_bytes'", [])
+  expect(indexes).toEqual(collation ? [
     { indexdef: `CREATE INDEX vitehub_kv_key_bytes ON public.vitehub_kv USING btree (namespace, key COLLATE "C")` },
-  ])
+  ] : [])
   const second = open(client)
   await second.driver.hasItem("ready", {})
   expect(second.statements).toHaveLength(3)
 
+  const keys = ["é:Z", "é:a", "é:\uD7FF", "é:\uE000", "é:😀", "é:\u{10FFFF}"]
+  await second.driver.setItems!([...keys, "é;", "ê:"].map(key => ({ key, value: "1" })), {})
+  const page = await second.driver.listKeys({ prefix: "é:", limit: 3 })
+  expect(page.keys).toEqual(keys.slice(0, 3))
+  expect((await second.driver.listKeys({ prefix: "é:", limit: 3, cursor: page.cursor })).keys).toEqual(keys.slice(3))
+  await second.driver.clear!("é:", {})
+  expect(await second.driver.getKeys("é", {})).toEqual(["é;"])
+
   await pglite.exec("analyze vitehub_kv")
   for (const { sql, params } of await prefixStatements(client)) {
     const plan = (await client.query(`explain (analyze, timing off, summary off) ${sql}`, params)).map(row => String(row["QUERY PLAN"])).join("\n")
-    expect(plan).toContain("vitehub_kv_key_bytes")
+    expect(plan).toContain(index)
+    expect(plan).toMatch(/Index Cond: .*>= .*< /)
     expect(plan).not.toContain("Rows Removed by Filter")
   }
 }, 30_000)

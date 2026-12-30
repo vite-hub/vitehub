@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { createBabysitterRuntime } from "./server.ts";
 import { budgetParks } from "./inbox/store.ts";
 import { presetsErrorDiagnostics } from "../error-diagnostics.ts";
-import { babysitterRepositories } from "./repositories.ts";
+import { babysitterRepositories, hasRepository } from "./repositories.ts";
 import { createWebhookIntake, createWebhookMonitor } from "./webhooks.ts";
 import { createWebhookRedelivery } from "./webhook-redelivery.ts";
 import { createBabysitterAdmission, resolveBabysitterAdmissionLimits, type BabysitterAdmissionOptions } from "./admission.ts";
@@ -194,7 +194,7 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
   });
   const swept = await sweepBabysitterWorkspaces();
   const workspaceStatus = async (repository: string, number: number): Promise<PullRequestWorkspaceStatus> => {
-    if (!repositories.known().includes(repository.toLowerCase())) return "unknown";
+    if (!hasRepository(repositories.known(), repository.toLowerCase())) return "unknown";
     const claim = await inbox.claimState(repository, number);
     return !claim ? "unknown" : claim.status === "terminal" ? "terminal" : "open";
   };

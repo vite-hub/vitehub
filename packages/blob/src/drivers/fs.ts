@@ -1,7 +1,7 @@
 import type { BigIntStats, Dirent } from "node:fs"
 import { createHash, randomUUID } from "node:crypto"
 import { constants } from "node:fs"
-import { copyFile, lstat, mkdir, open, opendir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { lstat, mkdir, open, opendir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, relative, resolve, sep } from "node:path"
 import { number, object, optional, parse, record, safeParse, string } from "valibot"
 
@@ -10,7 +10,7 @@ import { logFailure } from "@vite-hub/internal/runtime/request-log"
 import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverStreamOptions, BlobListOptions, BlobListResult, BlobMultipartOptions, BlobObject, BlobPutBody, BlobPutOptions, ResolvedFsBlobStoreConfig } from "../types.ts"
 import { fsCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
-import { fileVersion, readBoundedPayload, sha256File, streamPayload } from "../internal/fs-read.ts"
+import { copyPayload, fileVersion, readBoundedPayload, retryCopy, sha256File, streamPayload } from "../internal/fs-read.ts"
 import { bareETag } from "../internal/etag.ts"
 import { collectFoldedFolderBatch, createFolderPresenceCheck, invalidateFolderWitnesses, recordFolderWitnesses } from "../internal/fs-folder-index.ts"
 import isBlob from "../internal/is-blob.ts"
@@ -540,10 +540,17 @@ async function readEntry(root: string, pathname: string, resolvedPayload?: { pat
   }
 }
 
-async function readDirectory(root: string, dir: string): Promise<Dirent[]> {
+async function readDirectory(root: string, dir: string, folder?: string): Promise<Dirent[]> {
   try {
     await assertNoSymlinkPath(root, dir)
-    return await readdir(dir, { withFileTypes: true })
+    const missing = folder && /^[\w-]+$/.test(folder) && await lstat(resolve(dir, folder)).then(() => false, isNotFound)
+    if (missing) {
+      const parent = await opendir(dir)
+      await parent.close()
+      return []
+    }
+    const entries = await readdir(dir, { withFileTypes: true })
+    return folder === undefined ? entries : entries.filter(entry => entry.name === folder)
   }
   catch (error) {
     if (dir !== root && (isNotFound(error) || isDirectoryError(error))) {
@@ -594,9 +601,10 @@ interface ListItem {
   key: string
 }
 
-// global key order. Only directories on the prefix path, after the cursor,
 async function* walkKeys(root: string, scope: ListScope, dir = root, dirKey = ""): AsyncGenerator<ListItem> {
-  const children = (await readDirectory(root, dir)).flatMap((entry) => {
+  const slash = scope.prefix.indexOf("/", dirKey.length)
+  const folder = slash < 0 ? undefined : scope.prefix.slice(dirKey.length, slash)
+  const children = (await readDirectory(root, dir, folder)).flatMap((entry) => {
     if (dirKey === "" && entry.name === ".vitehub") return []
     if (entry.isDirectory()) {
       return [
@@ -975,17 +983,16 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       const holds = condition.type === "create" ? !current : current?.contentHash === bareETag(condition.etag)
       return holds ? await put(pathname, body, putOptions) : null
     }),
-    copy: (from, to) => oneWriteAtATime(to, async () => {
+    copy: (from, to) => oneWriteAtATime(to, () => retryCopy(async () => {
       await ready()
       const resolved = await resolvePayload(root, from)
       const source = resolved && await readEntry(root, from, resolved)
       if (!resolved || !source) return null
       return publish(to, async (temporary) => {
         const payload = await resolvePayload(root, from)
-        await copyFile(payload?.path ?? resolved.path, temporary, constants.COPYFILE_EXCL)
-        return sha256File(temporary)
+        return copyPayload(payload?.path ?? resolved.path, temporary, source.contentHash)
       }, source.meta)
-    }),
+    })),
   }
 
   return driver

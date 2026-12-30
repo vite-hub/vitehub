@@ -1,11 +1,20 @@
 import { Buffer as NodeBuffer } from "node:buffer";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { encodeCloudflareMimeMessage } from "../src/drivers/cloudflare-mime.ts";
 import { bytesToBase64, stringToBase64 } from "../src/drivers/shared.ts";
 import { stubGlobal } from "./support/env.ts";
 
 describe("Email Base64 without Buffer", () => {
+  it("uses the native encoder on the attachment view when available", () => {
+    const value = new Uint8Array([0, 251, 255, 0]).subarray(1, 3);
+    const toBase64 = vi.fn(() => NodeBuffer.from(value).toString("base64"));
+    Object.defineProperty(value, "toBase64", { value: toBase64 });
+    stubGlobal("Buffer", undefined);
+    expect(bytesToBase64(value)).toBe("+/8=");
+    expect(toBase64).toHaveBeenCalledOnce();
+  });
+
   it.each([0, 1, 2, 3, 12_287, 12_288, 12_289, 65_536])("preserves bytes and padding for a %i-byte subarray", (length) => {
     const source = Uint8Array.from({ length: length + 13 }, (_, index) => index % 256);
     const value = source.subarray(7, 7 + length);

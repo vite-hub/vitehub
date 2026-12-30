@@ -18,6 +18,7 @@ import {
   type SelectedLineRange,
   type UnresolvedFileOptions,
 } from "@pierre/diffs";
+import { isRecord } from "@vite-hub/internal/object";
 import { copyShallow, createLatestFunctions, sameContent, sameShallow } from "./shallow.ts";
 
 export interface PierreDiffInput {
@@ -214,22 +215,107 @@ function sameViewOptions(left: ViewOptions, right: ViewOptions) {
 }
 
 function watchContent() {
+  let hasSeen = false;
   let seen: unknown;
+  let lastRef: unknown;
+  let frozen = false;
   return (value: unknown) => {
-    const changed = !sameShallow(seen, value);
+    if (hasSeen && frozen && Object.is(lastRef, value)) return false;
+    if (hasSeen && sameShallow(seen, value)) return false;
+    hasSeen = true;
+    lastRef = value;
+    frozen = typeof value !== "object" || value === null || Object.isFrozen(value);
     seen = copyShallow(value);
-    return changed;
+    return true;
   };
 }
 
+interface ItemSnapshot {
+  kind: "primitive" | "object";
+  plain: boolean;
+  value: unknown;
+  keys?: string[];
+  vals?: unknown[];
+}
+
+function hasPlainProto(value: object): boolean {
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  return a === b ? (a !== 0 || 1 / Number(a) === 1 / Number(b)) : (a !== a && b !== b);
+}
+
+function snapshotItem(value: unknown): ItemSnapshot {
+  if (!isRecord(value)) {
+    return { kind: "primitive", plain: false, value: copyShallow(value) };
+  }
+  const keys = Object.keys(value);
+  const vals: unknown[] = [];
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]!;
+    if (Object.hasOwn(value, k)) vals.push(value[k]);
+  }
+  return { kind: "object", plain: hasPlainProto(value), value, keys, vals };
+}
+
+function sameSnapshot(snap: ItemSnapshot, value: unknown): boolean {
+  if (snap.kind === "primitive") return sameShallow(snap.value, value);
+  if (!isRecord(value)) return false;
+  const keys = snap.keys!;
+  const vals = snap.vals!;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]!;
+    if (!Object.hasOwn(value, k)) return false;
+    if (!sameValue(value[k], vals[i])) return false;
+  }
+  let count = 0;
+  if (snap.plain && hasPlainProto(value)) {
+    for (const _ in value) count++;
+  }
+  else {
+    for (const k in value) {
+      if (Object.hasOwn(value, k)) count++;
+    }
+  }
+  return count === keys.length;
+}
+
 function watchItems() {
-  let seen: unknown[] | undefined;
+  let seen: ItemSnapshot[] | undefined;
+  let lastRef: readonly unknown[] | undefined;
+  let frozen = false;
   return (values: readonly unknown[] | undefined) => {
-    const changed =
-      seen?.length !== values?.length ||
-      !!values?.some((value, index) => !sameShallow(seen![index], value));
-    seen = values?.map(copyShallow);
-    return changed;
+    if (frozen && Object.is(lastRef, values)) return false;
+    if (values === undefined) {
+      if (seen === undefined) return false;
+      seen = undefined;
+      lastRef = undefined;
+      frozen = false;
+      return true;
+    }
+    let changed = seen === undefined || seen.length !== values.length;
+    if (!changed) {
+      for (let i = 0; i < values.length; i++) {
+        if (!sameSnapshot(seen![i]!, values[i])) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) return false;
+    lastRef = values;
+    let allFrozen = Object.isFrozen(values);
+    const next: ItemSnapshot[] = [];
+    for (let i = 0; i < values.length; i++) {
+      const item = values[i];
+      if (allFrozen && typeof item === "object" && item !== null && !Object.isFrozen(item)) allFrozen = false;
+      next.push(snapshotItem(item));
+    }
+    seen = next;
+    frozen = allFrozen;
+    return true;
   };
 }
 
@@ -540,15 +626,13 @@ export function createPierreCodeView(): PierreView<
     render(host, input) {
       if (!host) return;
       const options = accessibleOptions(withLatestHandlers(input.options), input.selectedLines);
-      const changed = [
-        itemsChanged(input.items),
-        selectionChanged(input.selectedLines),
-        rangeChanged(input.selectedLines?.range),
-        scrolls !== !!input.scrollToSelectedLines,
-        !instance || !sameViewOptions(instance.options, options),
-      ].includes(true);
+      const didItemsChange = itemsChanged(input.items);
+      const didSelectionChange = selectionChanged(input.selectedLines);
+      const didRangeChange = rangeChanged(input.selectedLines?.range);
+      const didScrollChange = scrolls !== !!input.scrollToSelectedLines;
+      const didOptionsChange = !instance || !sameViewOptions(instance.options, options);
       scrolls = !!input.scrollToSelectedLines;
-      if (!changed) return;
+      if (!didItemsChange && !didSelectionChange && !didRangeChange && !didScrollChange && !didOptionsChange) return;
       if (!instance) {
         instance = new PierreCodeViewModel(options, undefined, true);
         instance.setup(host);

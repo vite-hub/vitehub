@@ -1,3 +1,10 @@
+import { isRecord } from "@vite-hub/internal/object";
+
+export function traceToolItem(value: unknown) {
+  if (!isRecord(value)) return;
+  return isRecord(value.item) ? value.item : value;
+}
+
 export type TraceObservationIdentity = {
   attributes?: Record<string, unknown>;
   name: string;

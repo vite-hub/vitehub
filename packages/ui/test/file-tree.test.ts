@@ -203,6 +203,26 @@ describe("FileTree", () => {
     expect(model.getSelectedPaths()).toEqual(["deleted.ts"]);
   });
 
+  it("checks paths once without listing array keys when the selection changes", () => {
+    const view = createPierreFileTree(() => {});
+    onTestFinished(() => view.destroy());
+    const host = document.createElement("file-tree-container");
+    const keys = vi.fn(Reflect.ownKeys);
+    const first = vi.fn(() => "a.ts");
+    const paths = new Proxy<string[]>(["a.ts", "b.ts"], {
+      ownKeys: keys,
+      get: (target, key, receiver) => key === "0" ? first() : Reflect.get(target, key, receiver),
+    });
+    const input = { paths, label: "Files", searchLabel: "Search", selectedPath: "a.ts" };
+    view.render(host, input);
+    keys.mockClear();
+    first.mockClear();
+    view.render(host, { ...input, selectedPath: "b.ts" });
+    expect(keys).not.toHaveBeenCalled();
+    expect(first).toHaveBeenCalledOnce();
+    expect(view.model(input).getSelectedPaths()).toEqual(["b.ts"]);
+  });
+
   it("syncs appended and replaced paths without remounting", () => {
     const view = createPierreFileTree(() => {});
     onTestFinished(() => view.destroy());

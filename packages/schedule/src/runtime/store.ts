@@ -1,3 +1,4 @@
+import { randomId } from "@vite-hub/internal/runtime/random"
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 import { parseDuration } from "@vite-hub/runtime"
 
@@ -43,6 +44,7 @@ export const DEFAULT_SCHEDULE_RETENTION = "30 days"
 type StoredScheduleRunRecord = Omit<ScheduleRunRecord, "completedAt" | "createdAt" | "scheduledAt" | "startedAt" | "updatedAt"> & {
   completedAt?: string
   createdAt: string
+  creationId?: string
   expiresAt?: number
   oneShot?: boolean
   scheduledAt: string
@@ -153,8 +155,8 @@ function attemptStatus(status: ScheduleRunAttemptStatus): ScheduleRunAttemptStat
   return String(status) === "succeeded" ? "completed" : status
 }
 
-function cloneScheduleRun(stored: (ScheduleRunRecord | StoredScheduleRunRecord) & { expiresAt?: number, oneShot?: boolean }): ScheduleRunRecord {
-  const { expiresAt: _expiresAt, oneShot: _oneShot, ...record } = stored
+function cloneScheduleRun(stored: (ScheduleRunRecord | StoredScheduleRunRecord) & { creationId?: string, expiresAt?: number, oneShot?: boolean }): ScheduleRunRecord {
+  const { creationId: _creationId, expiresAt: _expiresAt, oneShot: _oneShot, ...record } = stored
   return {
     ...record,
     completedAt: record.completedAt ? new Date(record.completedAt) : undefined,
@@ -426,6 +428,17 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
     throw error
   }
 
+  async function reserveRun(key: string, run: StoredScheduleRunRecord, creationId: string, ttl?: ScheduleKVSetOptions) {
+    try {
+      return await store.setIfAbsent!(key, { ...run, creationId }, ttl)
+    }
+    catch (error) {
+      const saved = await get<StoredScheduleRunRecord>(key)
+      if (saved?.creationId !== creationId) throw error
+      return true
+    }
+  }
+
   async function publishRun(writes: KVWrite[], retirement: KVWrite[], checkpoint?: KVWrite) {
     if (atomicSetMany) {
       const entries = [...writes, ...retirement]
@@ -657,7 +670,7 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
         writes.push([attKey, storedAttempt], [attemptsIdxKey, [attempt.id]])
         const commit = async (extraWrites: KVWrite[]): ReturnType<ScheduleRunStoreBatch["startRun"]> => {
           if (store.setIfAbsent) {
-            if (!await store.setIfAbsent(key, storedRun)) {
+            if (!await reserveRun(key, storedRun, attempt.id)) {
               const winner = await get<StoredScheduleRunRecord>(key)
               if (winner) return { created: false, run: cloneScheduleRun(winner) }
               throw scheduleErrorDiagnostics.SCHEDULE_R0033({ message: `Schedule Run already exists: ${run.id}` })
@@ -798,7 +811,7 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
         if (!store.setIfAbsent) writes.push([key, stored, ttl])
         const commit = async (extraWrites: KVWrite[]) => {
           if (store.setIfAbsent) {
-            if (!await store.setIfAbsent(key, stored, ttl)) {
+            if (!await reserveRun(key, stored, randomId(), ttl)) {
               throw scheduleErrorDiagnostics.SCHEDULE_R0033({ message: `Schedule Run already exists: ${run.id}` })
             }
           }

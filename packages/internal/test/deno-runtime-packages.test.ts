@@ -1512,4 +1512,48 @@ process.exit(0)
     await execFile("deno", ["run", "-A", join(output, "server/index.mjs")], { cwd: output })
     await execFile("deno", ["run", "-A", join(output, "server/index.ts")], { cwd: output })
   }, 30_000)
+
+  it("masks nested template literals and comments accurately when validating relocated imports", () => {
+    expect(() => assertSupportedRelocatedImports(
+      'const safe = `outer ${/* import(x) */ "require(y)" + `inner ${"import(z)"}`}\nline2`\nimport "./schedule/deno-cron.mjs"\n',
+      "application entrypoint",
+      ["./schedule/deno-cron.mjs"],
+    )).not.toThrow()
+
+    expect(() => assertSupportedRelocatedImports(
+      'const nested = `outer ${`inner ${await import(dynamicTarget)}`}`\n',
+      "application entrypoint",
+    )).toThrow("unsupported computed import")
+
+    expect(() => assertSupportedRelocatedImports(
+      'import { createRequire } from "node:module"\nconst customReq = createRequire(import.meta.url)\nconst msg = `a\n${customReq(target)}`\n',
+      "application entrypoint",
+    )).toThrow("unsupported computed require")
+  })
+
+  it("validates non-trivial Deno relocated dynamic imports and rejects guarded ones in a single analysis pass", async () => {
+    const root = await temporaryProject("vitehub-deno-relocated-dynamic-")
+    await writeNodeTypesFixture(root)
+    await mkdir(join(root, ".vitehub/schedule"), { recursive: true })
+    await mkdir(join(root, ".output/server"), { recursive: true })
+    await writeFile(join(root, ".vitehub/schedule/deno-cron.mjs"), "export const scheduled = true\n", "utf8")
+    await writeFile(join(root, ".output/server/index.mjs"), "export default {}\n", "utf8")
+    await writeFile(join(root, "main.ts"), [
+      '/* fake import(bad) inside comment */',
+      'const banner = `prefix ${"import(nope)"}\nline2`',
+      'await import(new URL("./schedule/deno-cron.mjs", import.meta.url).href)',
+      'await import(`./server/index.mjs`)',
+      'export { banner }',
+    ].join("\n"), "utf8")
+
+    await finalize({ rootDir: root })
+    expect(existsSync(join(root, ".output/main.ts"))).toBe(true)
+
+    await writeFile(join(root, "main.ts"), [
+      'const enabled = Boolean(globalThis.Deno)',
+      'if (enabled) await import(new URL("./schedule/deno-cron.mjs", import.meta.url).href)',
+      'import "./server/index.mjs"',
+    ].join("\n"), "utf8")
+    await expect(finalize({ rootDir: root })).rejects.toThrow('./schedule/deno-cron.mjs')
+  })
 })

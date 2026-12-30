@@ -128,6 +128,87 @@ describe("text locator", () => {
       expect([match?.range.endContainer.nodeValue, match?.range.endOffset]).toEqual(["cd", 1])
     })
 
+    it.each([false, true])("requires the only saved side to identify a local quote (rendered %s)", (rendered) => {
+      document.body.innerHTML = "<p>Available tomorrow.</p>"
+      const paragraph = document.body.firstElementChild
+      const options = { rendered, fallback: document.body }
+      const anchor = { exact: "Available", prefix: "", suffix: " in Madrid." }
+      expect(current.locate(paragraph, anchor, options)).toBeUndefined()
+      expect(current.locate(paragraph, { ...anchor, suffix: " to" }, options)?.range.toString()).toBe(anchor.exact)
+    })
+
+    it("keeps the only local literal when rendered matches share a short prefix fragment", () => {
+      document.body.innerHTML = "<p>First: New York.</p><p>Last: New  York.</p>"
+      const anchor = { exact: "New York", prefix: "Next: ", suffix: "" }
+      const options = { rendered: true, fallback: document.body }
+      expect(current.locate(document.body.firstElementChild, anchor, options)?.range.toString()).toBe(anchor.exact)
+      expect(current.locate(document.body.lastElementChild, anchor, options)).toBeUndefined()
+    })
+
+    it("does not break a rendered tie with no shared context", () => {
+      document.body.innerHTML = "<p>Visit New York</p><p>Explore New  York</p>"
+      const anchor = { exact: "New York", prefix: "Next: ", suffix: "" }
+      expect(current.locate(document.body.firstElementChild, anchor, { rendered: true, fallback: document.body })).toBeUndefined()
+    })
+
+    it.each([false, true])("prefers an intact one-sided passage over a duplicate run (rendered %s)", (rendered) => {
+      for (const [prefix, suffix] of [["", " easy."], ["This is ", ""]] as const) {
+        const anchor = { exact: "very", prefix, suffix }
+        const match = resolve(`<p>${prefix}very very${suffix}</p><p>${prefix}very${suffix}</p>`, anchor, { rendered })
+        expect(match?.ambiguous).toBe(false)
+        expect(match?.range.startContainer.parentElement).toBe(document.body.lastElementChild)
+      }
+    })
+
+    it.each([false, true])("detaches when a weak moved match outranks the local occurrence (rendered %s)", (rendered) => {
+      document.body.innerHTML = "<p>Available tomorrow.</p><p>Available in Paris.</p>"
+      const anchor = { exact: "Available", prefix: "", suffix: " in Madrid." }
+      expect(current.locate(document.body.firstElementChild, anchor, { rendered, fallback: document.body })).toBeUndefined()
+    })
+
+    it.each([false, true])("detaches weak one-sided ties even at the saved position (rendered %s)", (rendered) => {
+      document.body.innerHTML = "<p>Available now.</p><p>Available tomorrow.</p>"
+      const anchor = { exact: "Available", prefix: "", suffix: " in Madrid." }
+      expect(current.locate(document.body.firstElementChild, anchor, { rendered, fallback: document.body })).toBeUndefined()
+    })
+
+    it.each([false, true])("prefers an intact passage over a duplicated word (rendered %s)", (rendered) => {
+      const anchor = { exact: "very", prefix: "This is ", suffix: " easy." }
+      const match = resolve("<p>This is very very easy.</p><p>This is very easy.</p>", anchor, { rendered })
+      expect(match?.ambiguous).toBe(false)
+      expect(match?.range.startContainer).toBe(document.querySelectorAll("p")[1]!.firstChild)
+    })
+
+    it("detaches when two moved occurrences tie above the local score on punctuation", () => {
+      document.body.innerHTML = "<p>Available tomorrow.</p><p>Available: Paris.</p><p>Available: Bilbao.</p>"
+      const anchor = { exact: "Available", prefix: "", suffix: ": Madrid." }
+      expect(current.locate(document.body.firstElementChild, anchor, { rendered: true, fallback: document.body })).toBeUndefined()
+    })
+
+    it.each([false, true])("limits duplicate runs to one paragraph (rendered %s)", (rendered) => {
+      const anchor = { exact: "very", prefix: "", suffix: " easy." }
+      document.body.innerHTML = "<p>very</p><p>very easy.</p>"
+      const match = current.locate(document.body.lastElementChild, anchor, { rendered, fallback: document.body })
+      expect(match?.ambiguous).toBe(false)
+      expect(match?.range.startContainer.parentElement).toBe(document.body.lastElementChild)
+      expect(resolve("<p><em>very</em> <strong>very</strong> easy.</p>", anchor, { rendered })?.ambiguous).toBe(true)
+    })
+
+    it.each([false, true])("ignores word fragments in duplicate runs (rendered %s)", (rendered) => {
+      const match = resolve("Put the button on the table.", { exact: "on", prefix: "", suffix: " the table." }, { rendered })
+      expect(match?.ambiguous).toBe(false)
+      expect(match?.range.startOffset).toBe(15)
+    })
+
+    it.each([false, true])("reports duplicated words as ambiguous (rendered %s)", (rendered) => {
+      for (const exact of ["very", "really"]) {
+        for (const [prefix, suffix] of [["This is ", " easy."], ["This is ", "."], ["A ", " easy."], ["", " easy."], ["This is ", ""]] as const) {
+          const anchor = { exact, prefix, suffix }
+          expect(resolve(`${prefix}${exact} ${exact}${suffix}`, anchor, { rendered })?.ambiguous).toBe(true)
+        }
+      }
+    })
+
     it("reports a quote that fits twice as ambiguous, and picks by context", () => {
       const html = "<p>go on</p><p>go off</p>"
       expect(resolve(html, { exact: "go", suffix: " o" })?.ambiguous).toBe(true)
@@ -143,6 +224,198 @@ describe("text locator", () => {
       const moved = current.locator()(main, { exact: "beta", prefix: "", suffix: "" }, { skip: "style", fallback: document.body })
       expect(moved?.range.startContainer.parentElement?.tagName.toLowerCase()).toBe("aside")
     })
+
+    it("uses the full context to move a quote and leaves it detached if only another passage repeats it", () => {
+      document.body.innerHTML = "<p>Other chapter: <strong>the same</strong> <em>words</em> end here.</p>"
+      const first = document.querySelector("p")!
+      const anchor = { exact: "the same words", prefix: "First chapter: ", suffix: " starts here." }
+      const options = { rendered: true, fallback: document.body }
+
+      expect(current.locate(first, anchor, options)).toBeUndefined()
+
+      document.body.insertAdjacentHTML("beforeend", "<p>First chapter: <strong>the same</strong> <em>words</em> starts here.</p>")
+      const moved = current.locate(first, anchor, options)
+      expect(moved?.ambiguous).toBe(false)
+      expect(moved?.range.startContainer.parentElement?.closest("p")).toBe(document.body.lastElementChild)
+    })
+
+    it.each([false, true])("prefers an edit with both saved sides over a local exact match (rendered %s)", (rendered) => {
+      const anchor = { exact: "blue button", prefix: "Please select the ", suffix: " today. Also select the blue but" }
+      const match = resolve("Please select the blue baton today. Also select the blue button tomorrow.", anchor, { rendered })
+      expect(match?.ambiguous).toBe(false)
+      expect(match?.range.toString()).toBe("blue baton")
+    })
+
+    it.each([false, true])("keeps adjacent insertions outside an unchanged quote (rendered %s)", (rendered) => {
+      const anchor = { exact: "blue button", prefix: "Please select the ", suffix: " today." }
+      for (const phrase of ["big blue button", "blue button now", "a blue button!"]) {
+        const text = `Please select the ${phrase} today.`
+        expect(resolve(text, anchor, { rendered })?.range.toString()).toBe(anchor.exact)
+        document.body.innerHTML = `<p>${text}</p>`
+        const match = current.locate(document.body.firstElementChild, anchor, { rendered, fallback: document.body })
+        expect(match?.ambiguous).toBe(false)
+        expect(match?.range.toString()).toBe(anchor.exact)
+      }
+    })
+
+    it.each([false, true])("rejects a tie on the only saved side even when one occurrence is local (rendered %s)", (rendered) => {
+      document.body.innerHTML = "<p>Available in Paris.</p><p>Available in Bilbao.</p>"
+      const anchor = { exact: "Available", prefix: "", suffix: " in Madrid." }
+      expect(current.locate(document.body.firstElementChild, anchor, { rendered, fallback: document.body })).toBeUndefined()
+    })
+
+    it.each([false, true])("prefers stronger one-sided context after a paragraph moves (rendered %s)", (rendered) => {
+      document.body.innerHTML = "<p>Available tomorrow.</p><p>Available in Malaga.</p>"
+      const anchor = { exact: "Available", prefix: "", suffix: " in Madrid." }
+      for (const element of [document.body.firstElementChild, null]) {
+        const match = current.locate(element, anchor, { rendered, fallback: document.body })
+        expect(match?.range.startContainer.parentElement).toBe(document.body.lastElementChild)
+      }
+    })
+
+    it.each([false, true])("uses short context only in the original paragraph (rendered %s)", (rendered) => {
+      document.body.innerHTML = "<p>Introduction</p><p>A blue button!</p>"
+      const anchor = { exact: "blue button", prefix: "A ", suffix: "." }
+      const options = { rendered, fallback: document.body }
+      expect(current.locate(document.body.lastElementChild, anchor, options)?.range.toString()).toBe(anchor.exact)
+      expect(current.locate(document.body.firstElementChild, anchor, options)).toBeUndefined()
+      document.body.lastElementChild!.textContent = "A blue button."
+      expect(current.locate(document.body.firstElementChild, anchor, options)).toBeUndefined()
+      expect(current.locate(document.body.lastElementChild, anchor, options)?.range.toString()).toBe(anchor.exact)
+    })
+
+    it.each([false, true])("ranks an intact passage above an edited one across elements (rendered %s)", (rendered) => {
+      document.body.innerHTML = "<p>Please select the blue button today.</p><p>Please select the blue baton today.</p>"
+      const anchor = { exact: "blue button", prefix: "Please select the ", suffix: " today." }
+      const intact = current.locate(document.body.firstElementChild, anchor, { rendered })
+      const edited = current.locate(document.body.lastElementChild, anchor, { rendered })
+      expect(intact!.score).toBeGreaterThan(edited!.score)
+    })
+
+    it.each([false, true])("keeps edited quotes with short context in their original paragraph (rendered %s)", (rendered) => {
+      document.body.innerHTML = "<p>Introduction</p><p>The blue baton now</p>"
+      const anchor = { exact: "blue button", prefix: "The ", suffix: " now" }
+      const options = { fallback: document.body, rendered }
+      expect(current.locate(document.body.firstElementChild, anchor, options)).toBeUndefined()
+      expect(current.locate(document.body.lastElementChild, anchor, options)?.range.toString()).toBe("blue baton")
+    })
+
+    it.each([false, true])("keeps a unique local quote with one short side intact (rendered %s)", (rendered) => {
+      document.body.innerHTML = "<p>The blue button later</p>"
+      const anchor = { exact: "blue button", prefix: "The ", suffix: " now" }
+      const match = current.locate(document.body.firstElementChild, anchor, { rendered, fallback: document.body })
+      expect(match?.range.toString()).toBe(anchor.exact)
+    })
+
+    it.each([false, true])("keeps a duplicate tied with a separate typo ambiguous (rendered %s)", (rendered) => {
+      const anchor = { exact: "really", prefix: "This is ", suffix: " easy." }
+      expect(resolve("This is really really easy. This is realy easy.", anchor, { rendered })?.ambiguous).toBe(true)
+    })
+
+    it.each([false, true])("prefers an unchanged quote over a shorter edit at an internal suffix (rendered %s)", (rendered) => {
+      const anchor = { exact: "red, orange, yellow, green, purple and blue", prefix: "Pick ", suffix: " and " }
+      expect(resolve(`Pick ${anchor.exact} or black`, anchor, { rendered })?.range.toString()).toBe(anchor.exact)
+      const match = resolve(`Pick ${anchor.exact}! and black`, anchor, { rendered })
+      expect(match?.ambiguous).toBe(false)
+      expect(match?.range.toString()).toBe(anchor.exact)
+    })
+
+    it("uses the same rendered edit context with or without spaces", () => {
+      const anchor = { exact: "blue button", prefix: "The", suffix: "now" }
+      expect(resolve("The blue baton now", anchor, { rendered: true })?.range.toString()).toBe("blue baton")
+    })
+
+    it("counts a single range once when the saved suffix repeats", () => {
+      const anchor = { exact: "very bright shiny blue button", prefix: "Please select the ", suffix: " now!" }
+      const match = resolve("Please select the very bright shiny blue button! now! now!", anchor, { rendered: true })
+      expect(match?.range.toString()).toBe(anchor.exact)
+      expect(match?.ambiguous).toBe(false)
+    })
+
+    it("recovers a small edit when both sides still identify the passage", () => {
+      document.body.innerHTML = "<p>Other chapter: the same phrase ends here.</p><p>First chapter: <strong>the same</strong> <em>sentence</em> starts here.</p>"
+      const first = document.querySelector("p")!
+      const anchor = { exact: "the same phrase", prefix: "First chapter: ", suffix: " starts here." }
+      const locate = () => current.locate(first, anchor, { rendered: true, fallback: document.body })
+
+      expect(locate()?.range.toString()).toBe("the same sentence")
+
+      document.body.insertAdjacentHTML("beforeend", "<p>First chapter: the same section starts here.</p>")
+      expect(locate()?.ambiguous).toBe(true)
+
+      document.body.innerHTML = "<p>First chapter: a brand new line starts here.</p>"
+      expect(current.locate(null, anchor, { rendered: true, fallback: document.body })).toBeUndefined()
+    })
+
+    it.each([
+      ["The second chapter: ", " starts here and goes on."],
+      ["Frist chapter: ", " starts here and goes on."],
+      ["First chapter: ", " begin here and goes on."],
+      ["Second chapter: ", " starts here and then stops."],
+    ])("keeps an exact quote with the surrounding text %s … %s", (prefix, suffix) => {
+      const anchor = { exact: "the same words", prefix: "First chapter: ", suffix: " starts here and goes on." }
+      for (const other of ["", "<p>Somewhere else: the same words finish there.</p>"]) {
+        document.body.innerHTML = `<p>${prefix}<b>the same</b> words${suffix}</p>${other}`
+        const paragraph = document.querySelector("p")!
+        const match = current.locate(paragraph, anchor, { rendered: true, fallback: document.body })
+        expect(match?.ambiguous).toBe(false)
+        expect(match?.range.toString()).toBe(anchor.exact)
+        expect(match?.range.startContainer.parentElement?.closest("p")).toBe(paragraph)
+      }
+    })
+
+    it("leaves a quote detached when neither surrounding phrase identifies its block", () => {
+      document.body.innerHTML = "<p>Unrelated introduction: the same words close the document.</p>"
+      const paragraph = document.querySelector("p")!
+      const anchor = { exact: "the same words", prefix: "First chapter: ", suffix: " starts here and goes on." }
+
+      expect(current.locate(paragraph, anchor, { rendered: true, fallback: document.body })).toBeUndefined()
+    })
+
+    it.each([
+      ["Second chapter: ", " starts here and goes on."],
+      ["First chapter: ", " begins here and goes on."],
+    ])("finds the original paragraph after an insertion and a context edit %s … %s", (prefix, suffix) => {
+      document.body.innerHTML = "<p>First chapter: <strong>the same words</strong> starts here and goes on.</p>"
+      const paragraph = document.querySelector("p")!
+      const selection = document.createRange()
+      selection.selectNodeContents(paragraph.querySelector("strong")!)
+      const quote = current.capture(paragraph, selection)
+
+      paragraph.innerHTML = `${prefix}<strong>the same words</strong>${suffix}`
+      paragraph.insertAdjacentHTML("beforebegin", "<p>Somewhere else: the same words finish there.</p>")
+      const previousPosition = document.querySelector("p")!
+      const match = current.locate(previousPosition, quote, { rendered: true, fallback: document.body })
+
+      expect(match?.ambiguous).toBe(false)
+      expect(match?.range.toString()).toBe(quote.exact)
+      expect(match?.range.startContainer.parentElement?.closest("p")).toBe(paragraph)
+    })
+
+    it("leaves competing old contexts detached when both passages retain the same evidence", () => {
+      document.body.innerHTML = "<p>Second chapter: the same words start here.</p><p>Third chapter: the same words start here.</p>"
+      const paragraph = document.querySelector("p")!
+      const anchor = { exact: "the same words", prefix: "First chapter: ", suffix: " start here." }
+
+      expect(current.locate(paragraph, anchor, { rendered: true, fallback: document.body })).toBeUndefined()
+    })
+
+    it("flags indistinguishable quotes even if one sits at the original position", () => {
+      document.body.innerHTML = "<p>Alpha says yes.</p><p>Alpha says yes.</p>"
+      const anchor = { exact: "says", prefix: "Alpha ", suffix: " yes." }
+      const first = document.querySelector("p")
+      const options = { fallback: document.body }
+      expect(current.locate(first, anchor, options)?.ambiguous).toBe(true)
+      expect(current.locate(first, { exact: "Alpha says yes.", prefix: "", suffix: "" }, options)).toBeUndefined()
+    })
+  })
+
+  it("does not normalize each occurrence of a repeated character in a long text node", () => {
+    document.body.textContent = "Long text with spaces and 東京. ".repeat(500) + "ﬁnal word"
+    const normalize = vi.spyOn(String.prototype, "normalize")
+    const match = current.locate(document.body, { exact: "final word", prefix: "", suffix: "" }, { rendered: true })
+    expect(match?.range.toString()).toBe("ﬁnal word")
+    expect(normalize.mock.calls.length).toBeLessThan(100)
   })
 
   it("reads the text of the page once for every quote of a pass, and a search of one quote at a time reads it again", () => {

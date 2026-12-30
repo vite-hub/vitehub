@@ -31,14 +31,15 @@ export function EditorToolbar({ editor, handlers, items }: { editor: Editor; han
           {items.flatMap((group, groupIndex) => [
             <ToolbarGroup key={`group-${groupIndex}`}>
               {group.map((item, index) => {
-                const { icon, label } = itemContent(handlers, editor, item);
+                const pressed = isItemActive(handlers, editor, item);
+                const { icon, label } = pressed && item.items?.length ? itemContent(handlers, editor, item) : item;
                 return (
                   <Toggle
                     key={index}
                     data-size="sm"
                     aria-label={itemName(item)}
                     disabled={isItemDisabled(handlers, editor, item)}
-                    pressed={isItemActive(handlers, editor, item)}
+                    pressed={pressed}
                     onPressedChange={(_pressed, details) => runItem(handlers, editor, item, details.event ?? new Event("click"))}
                   >
                     {icon ? <ToggleIcon><EditorIcon name={icon} /></ToggleIcon> : null}

@@ -43,6 +43,20 @@ async function runHook(nuxt: ReturnType<typeof createNuxt>, name: string, input:
 }
 
 describe("Auth Nuxt integration", () => {
+  it("uses the Nuxt application base for server replacements before the Nitro environment default", async ({ onTestFinished }) => {
+    vi.stubEnv("NITRO_APP_BASE_URL", "/env/")
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const nuxt = createNuxt()
+    nuxt.options.rootDir = await tempDir("vitehub-auth-nuxt-base-")
+    writeAuthSourceSync(nuxt.options.rootDir, 'export default defineAuth({ database: "memory" })')
+    Object.assign(nuxt.options, { app: { baseURL: "/app/" } })
+    hubAuthNuxt({ env: false }, nuxt)
+
+    const nitro = {}
+    await runHook(nuxt, "nitro:config", nitro)
+    expect(nitro).toMatchObject({ replace: { __VITEHUB_AUTH_APP_BASE_URL__: JSON.stringify("/app") } })
+  })
+
   it("installs the Vue context bridge before existing Nuxt plugins", () => {
     const nuxt = createNuxt()
     nuxt.options.plugins = ["/tmp/user-plugin.mjs"]

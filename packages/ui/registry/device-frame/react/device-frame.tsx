@@ -40,19 +40,28 @@ export function DeviceFrame({ value, defaultValue, storageKey, presets = DEVICE_
   const [held, setHeld] = useState<number | null>(null);
   const stage = useRef<HTMLDivElement>(null);
   const start = useRef<DeviceFrameGrab>(undefined);
+  const dragFrame = useRef(0);
+  const pendingDrag = useRef<{ event: PointerEvent; edges: DeviceFrameEdges } | undefined>(undefined);
+  const dragDirty = useRef(false);
+  const dragging = useRef(false);
+  const latestLocal = useRef(local);
+  latestLocal.current = local;
   const size = value ?? local;
   const on = !disabled && size.on;
   const scale = frameScale(held, size, room);
   const ruled = ruledSize(on, size, scale, room);
   const rulerBreakpoints = breakpoints.filter((band) => band.width <= ruled.width);
+  const latest = useRef({ size, scale, presets, value, storageKey, onValueChange });
+  latest.current = { size, scale, presets, value, storageKey, onValueChange };
 
-  function update(next: Partial<DeviceFrameSize>) {
-    const merged = { ...size, ...next };
-    if (value === undefined) {
+  function update(next: Partial<DeviceFrameSize>, persist = true) {
+    const merged = { ...latest.current.size, ...next };
+    if (latest.current.value === undefined) {
+      latestLocal.current = merged;
       setLocal(merged);
-      writeStoredSize(storageKey, merged);
+      if (persist) writeStoredSize(latest.current.storageKey, merged);
     }
-    onValueChange?.(merged);
+    latest.current.onValueChange?.(merged);
   }
   const setSize = (width: number, height: number) => update(sized(presets, width, height));
   const rotate = () => update({ width: size.height, height: size.width });
@@ -65,12 +74,46 @@ export function DeviceFrame({ value, defaultValue, storageKey, presets = DEVICE_
     setLocal(initialSize(first, readStoredSize(storageKey) ?? defaultValue));
   }, [storageKey]);
   useEffect(() => (stage.current ? observeRoom(stage.current, setRoom) : undefined), []);
+  useEffect(() => () => {
+    cancelAnimationFrame(dragFrame.current);
+    dragFrame.current = 0;
+    pendingDrag.current = undefined;
+  }, []);
   useImperativeHandle(ref, () => ({ rotate, fit: () => update({ zoom: null }) }));
 
+  function applyDrag(event: PointerEvent, edges: DeviceFrameEdges) {
+    if (!start.current) return;
+    const { size: currentSize, scale: currentScale, presets: currentPresets } = latest.current;
+    const next = draggedSize(start.current, event, edges, currentScale, currentSize);
+    if (next.width === currentSize.width && next.height === currentSize.height) return;
+    dragDirty.current = true;
+    update(sized(currentPresets, next.width, next.height), false);
+  }
   function drag(event: React.PointerEvent, edges: DeviceFrameEdges) {
     if (!start.current) return;
-    const next = draggedSize(start.current, event.nativeEvent, edges, scale, size);
-    setSize(next.width, next.height);
+    pendingDrag.current = { event: event.nativeEvent, edges };
+    dragFrame.current ||= requestAnimationFrame(() => {
+      dragFrame.current = 0;
+      const pending = pendingDrag.current;
+      pendingDrag.current = undefined;
+      if (pending) applyDrag(pending.event, pending.edges);
+    });
+  }
+  function release() {
+    if (!dragging.current) return;
+    dragging.current = false;
+    if (dragFrame.current) {
+      cancelAnimationFrame(dragFrame.current);
+      dragFrame.current = 0;
+    }
+    const pending = pendingDrag.current;
+    pendingDrag.current = undefined;
+    if (pending) applyDrag(pending.event, pending.edges);
+    const shouldPersist = dragDirty.current;
+    dragDirty.current = false;
+    start.current = undefined;
+    setHeld(null);
+    if (shouldPersist && latest.current.value === undefined) writeStoredSize(latest.current.storageKey, latestLocal.current);
   }
   function nudge(event: React.KeyboardEvent, edges: DeviceFrameEdges) {
     const next = nudgedSize(event.nativeEvent, edges, size);
@@ -116,16 +159,17 @@ export function DeviceFrame({ value, defaultValue, storageKey, presets = DEVICE_
                     role="separator"
                     tabIndex={0}
                     onKeyDown={(event) => nudge(event, handle.edges)}
-                    onLostPointerCapture={() => {
-                      start.current = undefined;
-                      setHeld(null);
-                    }}
+                    onLostPointerCapture={release}
+                    onPointerCancel={release}
                     onPointerDown={(event) => {
                       event.currentTarget.setPointerCapture(event.pointerId);
                       start.current = { x: event.clientX, y: event.clientY, width: size.width, height: size.height };
+                      dragging.current = true;
+                      dragDirty.current = false;
                       setHeld(scale);
                     }}
                     onPointerMove={(event) => drag(event, handle.edges)}
+                    onPointerUp={release}
                   >
                     {handle.edge === "xy" ? null : <span data-slot="device-frame-grip" />}
                   </div>
@@ -140,16 +184,18 @@ export function DeviceFrame({ value, defaultValue, storageKey, presets = DEVICE_
 
 function NumberField({ value, onCommit, ...rest }: Omit<ComponentProps<"input">, "value"> & { value: number; onCommit: (value: number) => void }) {
   const input = useRef<HTMLInputElement>(null);
+  const commitRef = useRef(onCommit);
+  commitRef.current = onCommit;
   useEffect(() => {
     if (input.current) input.current.value = String(value);
   }, [value]);
   useEffect(() => {
     const element = input.current;
     if (!element) return;
-    const commit = () => onCommit(element.valueAsNumber);
+    const commit = () => commitRef.current(element.valueAsNumber);
     element.addEventListener("change", commit);
     return () => element.removeEventListener("change", commit);
-  });
+  }, []);
   return <input {...rest} ref={input} data-focus-frame="" data-slot="device-frame-number" inputMode="numeric" type="number" defaultValue={value} />;
 }
 

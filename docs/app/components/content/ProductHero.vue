@@ -94,7 +94,7 @@ const serverApi = computed(() => section.value?.pages.find(candidate => candidat
 .vh-hero-tagline :deep(code) {
   border-radius: 4px;
   background: var(--ui-bg-elevated);
-  padding: 0.0625rem 0.3125rem;
+  padding: 0.0625rem 0.25rem;
   color: var(--ui-text-highlighted);
   font-family: var(--font-mono);
   font-size: 0.875em;
@@ -110,7 +110,7 @@ const serverApi = computed(() => section.value?.pages.find(candidate => candidat
   border: 1px solid var(--ui-border);
   border-radius: calc(var(--ui-radius) * 1.5);
   background: var(--ui-bg-muted);
-  padding: 0.25rem 0.25rem 0.25rem 0.875rem;
+  padding: 0.25rem 0.25rem 0.25rem 1rem;
 }
 
 .vh-hero-install-command {

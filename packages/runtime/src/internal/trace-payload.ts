@@ -114,6 +114,7 @@ function containsSharedArrayBuffer(value: unknown, seen?: Set<object>): boolean 
   const plain = isPlainTraceObject(value)
   const array = !plain && Array.isArray(value)
   if (!plain && !array) {
+    if (isBareDate(value)) return false
     if (isSharedArrayBuffer(value)) return true
     const WebAssemblyMemory = webAssembly()?.Memory
     if (WebAssemblyMemory && value instanceof WebAssemblyMemory) {
@@ -228,7 +229,10 @@ function containsUnsafeStructuredCloneState(value: unknown, seen?: Set<object>):
   if (visited.has(value)) return false
   const plain = isPlainTraceObject(value)
   const array = !plain && Array.isArray(value)
-  if (!plain && !array && (isCryptoKey(value) || isWebAssemblyModule(value))) return true
+  if (!plain && !array) {
+    if (isBareDate(value)) return false
+    if (isCryptoKey(value) || isWebAssemblyModule(value)) return true
+  }
   visited.add(value)
   for (const key of Reflect.ownKeys(value)) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key)
@@ -267,6 +271,12 @@ function reflectedDateTime(value: unknown): number | undefined {
   catch {
     return undefined
   }
+}
+
+function isBareDate(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false
+  // doctor-disable-next-line typescript/boundaries/no-cross-realm-prototype-identity -- Only local Dates take this shortcut. Other realms use the full clone checks.
+  return Object.getPrototypeOf(value) === Date.prototype && reflectedDateTime(value) !== undefined && Reflect.ownKeys(value).length === 0
 }
 
 const domExceptionNameGetter = /* @__PURE__ */ Object.getOwnPropertyDescriptor(globalThis.DOMException?.prototype ?? {}, "name")?.get
@@ -313,6 +323,7 @@ function preservesEnumerableFields(source: unknown, snapshot: unknown, seen?: Ma
     if (sourceDateTime !== undefined) {
       const snapshotDateTime = reflectedDateTime(snapshot)
       if (snapshotDateTime === undefined || !Object.is(sourceDateTime, snapshotDateTime)) return false
+      if (isBareDate(source)) return true
     }
     const sourceRegExp = reflectedRegExpState(source)
     if (sourceRegExp) {

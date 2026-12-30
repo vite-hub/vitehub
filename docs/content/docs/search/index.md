@@ -8,8 +8,48 @@ navigation.order: 1
 icon: i-lucide-search
 ---
 
-::product-hero{install="vitehub add search" headline="Find your own rows by their words." tagline="Define an index in one file. Write it with the row. Join `match()` in your query."}
+::product-hero{install="vitehub add search" headline="Search that obeys your where clause." tagline="Find rows by their words inside your own Database query, so your access rule always applies."}
   :landing-demo{name="search"}
+::
+
+## How it works
+
+::how-it-works
+### [Save the words too](/docs/search/configure#write-the-text-with-the-row)
+
+One batch saves the post and its words, or neither.
+
+```ts [server/api/posts.post.ts] {3} fragment
+await db.batch([
+  db.insert(schema.posts).values(post),
+  ...useSearch('posts').put({ id: post.id, title: post.title, body: post.body }),
+])
+```
+
+| Word in the index | Post ids |
+| --- | --- |
+| `block` | `p1`, `p2`, `p3` |
+| `editor` | `p1`, `p2`, `p3` |
+| `cafe` | `p4` |
+
+### [Search in your query](/docs/search/configure#search-in-your-query)
+
+`match()` finds the ids. Your `where` decides which rows come back.
+
+```ts [server/api/search.get.ts] {5} fragment
+const match = useSearch('posts').match(String(getQuery(event).q ?? ''))
+return await db.select({ title: schema.posts.title, snippet: match.snippet })
+  .from(schema.posts)
+  .innerJoin(match, eq(match.id, schema.posts.id))
+  .where(eq(schema.posts.published, true))
+```
+
+| Post | Matches `block edi` | Published | Returned |
+| --- | --- | --- | --- |
+| `p1` Block editor | Yes | Yes | Yes |
+| `p2` Block editor 2.0 | Yes | No | No |
+| `p3` Release notes | Yes | Yes | Yes |
+| `p4` Café menu | No | Yes | No |
 ::
 
 ## Use it when
@@ -25,14 +65,6 @@ icon: i-lucide-search
 
 ::support-matrix{rows="search,database"}
 ::
-
-## What you get
-
-- [One file per index](/docs/search/configure#define-an-index): `server/search/<name>.ts` names the fields and how to read the rows again.
-- [Writes in your batch](/docs/search/configure#write-the-text-with-the-row): `put()` and `remove()` join the row's `db.batch()`, so a failed batch leaves no index entry.
-- [Your access rule](/docs/search/configure#search-in-your-query): join the `match()` subquery to your table and keep your own `where`.
-- [Words, not characters](/docs/search/configure#how-words-match): a query finds the start of words, with no case and no Latin accents.
-- [Rebuild with no downtime](/docs/search/configure#rebuild-an-index): `vitehub search-index rebuild` adds missing rows and replaces changed text while the app writes.
 
 ## Limits
 

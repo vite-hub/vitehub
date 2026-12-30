@@ -677,6 +677,21 @@ async function createLabel(client: GmailClient, name: string, settings: GmailLab
   }
 }
 
+const resolvedLabels = new WeakMap<GmailApiLabel[], Map<string, GmailApiLabel>>()
+
+function findLabel(labels: GmailApiLabel[], name: string) {
+  let matches = resolvedLabels.get(labels)
+  if (!matches) {
+    matches = new Map<string, GmailApiLabel>()
+    resolvedLabels.set(labels, matches)
+  }
+  const cached = matches.get(name)
+  if (cached) return cached
+  const label = labels.find(label => label.name === name) ?? labels.find(label => label.id === name)
+  if (label) matches.set(name, label)
+  return label
+}
+
 async function gmailLabelIds(client: GmailClient, names: readonly string[], declared: Record<string, GmailLabelSettings>, skipMissing = false): Promise<string[]> {
   const ids: string[] = []
   let refreshed = false
@@ -685,11 +700,10 @@ async function gmailLabelIds(client: GmailClient, names: readonly string[], decl
       ids.push(name)
       continue
     }
-    const find = (labels: GmailApiLabel[]) => labels.find(label => label.name === name) ?? labels.find(label => label.id === name)
-    let label = find(await listLabels(client))
+    let label = findLabel(await listLabels(client), name)
     if (!label && !refreshed) {
       refreshed = true
-      label = find(await listLabels(client, true))
+      label = findLabel(await listLabels(client, true), name)
     }
     if (!label && skipMissing) continue
     if (!label && Object.hasOwn(declared, name)) label = await createLabel(client, name, declared[name])

@@ -5,7 +5,7 @@ import { drizzle as drizzleNative } from "drizzle-orm/postgres"
 import { createPool } from "drizzle-orm/postgres/client/node"
 import { drizzle } from "drizzle-orm/postgres-js"
 import postgres from "postgres"
-import { afterAll, beforeEach, describe, expect, it, onTestFinished } from "vitest"
+import { afterAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createDatabaseConnectionStore } from "../src/store.ts"
 import { defineDatabase } from "../../database/src/definition.ts"
@@ -15,7 +15,7 @@ import { activityEvent, pendingApproval } from "./support/store.ts"
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
 const encryptionKeys = [new Uint8Array(32).fill(4)]
 const day = 24 * 60 * 60 * 1000
-const tables = ["vitehub_connection_state", "vitehub_connection_authorizations", "vitehub_connection_approvals", "vitehub_connection_refresh_leases", "vitehub_env_secrets", "vitehub_env_activity", "vitehub_env_grants"]
+const tables = ["vitehub_connection_state", "vitehub_connection_authorizations", "vitehub_connection_approvals", "vitehub_connection_refresh_leases", "vitehub_env_secrets", "vitehub_env_activity", "vitehub_env_grants", "vitehub_owned_connection_state", "vitehub_owned_connection_authorizations", "vitehub_owned_connection_approvals", "vitehub_owned_connection_refresh_leases", "vitehub_connection_oauth_refs"]
 
 const client = url ? postgres(url, { max: 4, onnotice: () => {} }) : undefined
 const db = client ? drizzle({ client }) : undefined
@@ -34,6 +34,8 @@ describe.skipIf(!url)("Connection store on Postgres", { timeout: 60_000 }, () =>
   const create = (activityRetention?: Parameters<typeof createDatabaseConnectionStore>[0]["activityRetention"]) => createDatabaseConnectionStore({ activityRetention, db: db!, encryptionKeys })
 
   it("reads native Postgres integers through a cached store across requests", async () => {
+    vi.stubGlobal("WebSocketPair", class {})
+    onTestFinished(() => { vi.unstubAllGlobals() })
     const pools: ReturnType<typeof createPool>[] = []
     onTestFinished(async () => { await Promise.all(pools.map(pool => pool.end())) })
     const binding = "HYPERDRIVE"
@@ -108,6 +110,19 @@ describe.skipIf(!url)("Connection store on Postgres", { timeout: 60_000 }, () =>
     expect(await store.refreshLeases.claim({ ...lease, owner: "c" })).toBe("acquired")
   })
 
+  it("tells one of two concurrent claims to wait while the other takes over a repeatable refresh", async () => {
+    const [first, second] = [create(), create()]
+    let { revision } = await first.secrets.replace({ expectedRevision: null, key: "connection/mail", value: "token" })
+    await second.secrets.read("connection/mail")
+    for (let round = 0; round < 200; round++) {
+      expect(await first.refreshLeases.claim({ expiresAt: 10, name: "mail", now: 0, owner: "repeatable:stopped", revision })).toBe("acquired")
+      const claims = [first, second].map((store, index) => store.refreshLeases.claim({ expiresAt: 30, name: "mail", now: 20, owner: `next-${index}`, revision }))
+      expect(await Promise.all(claims)).not.toContain("expired")
+      revision = (await first.secrets.read("connection/mail"))!.revision!
+      for (const owner of ["next-0", "next-1"]) await first.refreshLeases.release("mail", owner)
+    }
+  })
+
   it("runs the approval life cycle with cursors, counts, and leases", async () => {
     const store = create()
     for (const id of ["a", "b", "c"]) await store.approvals.create(approval(id, id === "c" ? "files" : "mail"))
@@ -129,6 +144,17 @@ describe.skipIf(!url)("Connection store on Postgres", { timeout: 60_000 }, () =>
     const page = await store.approvals.list({})
     expect(page.approvals).toHaveLength(100)
     expect(page.nextCursor).toBe("id-1")
+  })
+
+  it("limits the requests of one actor that wait for approval", async () => {
+    const store = create()
+    await store.approvals.create(approval("first"))
+    await db!.execute(sql`INSERT INTO vitehub_connection_approvals (id, name, actor, action, input, status, created_at) SELECT 'waiting-' || n, name, actor, action, input, status, created_at FROM vitehub_connection_approvals, generate_series(2, 500) AS n`)
+    await expect(store.approvals.create(approval("over"))).rejects.toMatchObject({ code: "CONNECTIONS_DENIED" })
+    await store.approvals.create(approval("other", "calendar"))
+    expect(await store.approvals.pendingCounts(["mail", "calendar"])).toEqual({ calendar: 1, mail: 500 })
+    await store.approvals.transition("first", "pending", "denied")
+    await store.approvals.create(approval("next"))
   })
 
   it("prunes activity by age and count and keeps other namespaces", async () => {
@@ -160,6 +186,20 @@ describe.skipIf(!url)("Connection store on Postgres", { timeout: 60_000 }, () =>
     expect(await store.access.grants("connection/mail")).toEqual([grant])
     await store.access.revokeGrant(grant.actor, "connection/mail")
     expect(await store.access.grants("connection/mail")).toEqual([])
+  })
+
+  it("names every stored Connection and clears the rest of one owner", async () => {
+    const open = (owner: string) => createDatabaseConnectionStore({ db: db!, encryptionKeys, owner })
+    const first = open("one")
+    const second = open("two")
+    for (const store of [first, second]) {
+      await store.approvals.create(approval("waiting", "notes"))
+      await store.secrets.replace({ key: "connection/mail", value: "token", expectedRevision: null })
+      await store.access.append(activityEvent())
+    }
+    expect(await first.removal!.names!()).toEqual([{ emptied: false, name: "mail" }, { emptied: false, name: "notes" }])
+    await first.removal!.clear!()
+    expect(await db!.execute(sql`SELECT namespace FROM vitehub_env_activity`)).toEqual([{ namespace: "connections:two" }])
   })
 
   it("creates its tables once when two stores start together", async () => {

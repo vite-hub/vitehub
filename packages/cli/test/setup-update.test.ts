@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { chmod } from "node:fs/promises"
+import { chmod, symlink } from "node:fs/promises"
 import { join } from "node:path"
 
 import { describe, expect, it, vi } from "vitest"
@@ -201,6 +201,35 @@ minimumReleaseAgeExclude:
     expect(result.json.root).toBe(root)
     expect(result.json.changes.map(change => change.path)).toEqual(["package.json", "apps/admin/package.json", "apps/site/package.json"])
     expect(spawn).toHaveBeenCalledWith("npm", ["install"], expect.objectContaining({ cwd: root }))
+  })
+
+  it("applies recursive and literal exclusions while keeping explicitly included hidden packages", async () => {
+    const manifest = JSON.stringify({ dependencies: { "vite-hub": "^0.0.4" } })
+    const root = await createProject({
+      "package-lock.json": "{}",
+      "package.json": JSON.stringify({ workspaces: ["{apps,tools}/*", "apps/.hidden", "apps/web/test/*", "!**/test/**", "!tools/old/"] }),
+      "apps/.hidden/package.json": manifest,
+      "apps/web/package.json": manifest,
+      "apps/web/test/fixture/package.json": manifest,
+      "tools/old/package.json": manifest,
+    })
+    const result = await runSetup<SetupUpdatePlan>(["update", "--dry-run", "--json"], join(root, "apps/web"), {}, registry(released))
+
+    expect(result.exitCode, result.stderr).toBe(0)
+    expect(result.json.changes.map(change => change.path)).toEqual(["apps/.hidden/package.json", "apps/web/package.json"])
+  })
+
+  it("keeps a preview package reached through a directory link that the recursive exclusion skips", async () => {
+    const root = await createProject({
+      "package-lock.json": "{}",
+      "package.json": JSON.stringify({ workspaces: ["linked/*", "apps/*", "!**/web"] }),
+      "apps/web/package.json": JSON.stringify({ dependencies: { "vite-hub": "^0.0.4" } }),
+    })
+    await symlink(join(root, "apps"), join(root, "linked"), "junction")
+    const result = await runSetup<SetupUpdatePlan>(["update", "--preview", sha, "--dry-run", "--json"], root, {}, registry(released))
+
+    expect(result.exitCode, result.stderr).toBe(0)
+    expect(result.json.changes.map(change => change.path)).toEqual(["linked/web/package.json"])
   })
 
   it("keeps a nested project that its parent does not list as a workspace on its own", async () => {

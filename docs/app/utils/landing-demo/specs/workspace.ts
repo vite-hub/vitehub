@@ -3,7 +3,6 @@ import type { RuleSpec } from "../types";
 const spec: RuleSpec = {
   "key": "workspace",
   "type": "rule",
-  "label": "Node · local files",
   "summary": "The Workspace lists docs/intro.md from your docs folder. A draft write to drafts/hello.md is allowed. A write to docs/intro.md is denied. diff() shows the one new file.",
   "files": [
     {
@@ -91,21 +90,6 @@ const spec: RuleSpec = {
       "hot": "diff"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker",
-      "local files"
-    ],
-    [
-      "Cloudflare",
-      "Artifacts or GitHub"
-    ],
-    [
-      "Vercel",
-      "Blob or GitHub"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

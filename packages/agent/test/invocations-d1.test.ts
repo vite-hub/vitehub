@@ -576,7 +576,7 @@ describe("D1 Agent Invocation store", () => {
       INSERT INTO ${table} (id, status, agent_name, search, summary, updated_at, record)
       SELECT 'active-' || i, CASE WHEN i % 2 = 0 THEN 'running' ELSE 'pending' END, 'seed', '', '{}', ?, '{}' FROM n`).bind(timestamp).run()
     const journal = store({ database: measured })
-    const invocations = defineAgentInvocations({ store: journal })
+    const invocations = defineAgentInvocations({ store: journal, storeTimeoutMs: 30_000 })
     const random = vi.spyOn(Math, "random")
     try {
       random.mockReturnValue(0.99)

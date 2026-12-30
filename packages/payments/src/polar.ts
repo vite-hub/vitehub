@@ -1,4 +1,4 @@
-import { isViteHubSecretEqual, viteHubHmacSha256 } from "@vite-hub/internal/secret"
+import { decodeViteHubBase64Key, isViteHubSecretEqual, viteHubHmacSha256 } from "@vite-hub/internal/secret"
 import * as v from "valibot"
 
 import { paymentsErrors } from "./errors.ts"
@@ -46,9 +46,13 @@ async function verified(request: Request) {
   if (!candidates.length) return
   const body = await request.text()
   const secret = requiredEnv("POLAR_WEBHOOK_SECRET")
-  const expected = btoa(String.fromCharCode(...await viteHubHmacSha256(secret, `${id}.${time}.${body}`)))
+  const standardKey = secret.startsWith("whsec_") ? decodeViteHubBase64Key(secret.slice(6)) : undefined
+  const message = `${id}.${time}.${body}`
   let matched = false
-  for (const candidate of candidates) matched = isViteHubSecretEqual(candidate, expected) || matched
+  for (const signingKey of standardKey ? [standardKey, secret] : [secret]) {
+    const expected = btoa(String.fromCharCode(...await viteHubHmacSha256(signingKey, message)))
+    for (const candidate of candidates) matched = isViteHubSecretEqual(candidate, expected) || matched
+  }
   if (!matched) return
   const parsed = v.safeParse(notificationJson, body)
   return parsed.success ? parsed.output : undefined

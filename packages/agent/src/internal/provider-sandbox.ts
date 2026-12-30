@@ -513,6 +513,8 @@ function relaySource(socketPath: string, token: string) {
 const socket = connect(${JSON.stringify(socketPath)})
 let exitCode = 1
 let buffered = Buffer.alloc(0)
+let remaining = 0
+const fragments = []
 let forwarding = Promise.resolve()
 socket.on("connect", () => {
   socket.write(JSON.stringify({ token: ${JSON.stringify(token)}, args: process.argv.slice(2), env: process.env }) + "\\n")
@@ -520,13 +522,30 @@ socket.on("connect", () => {
 })
 socket.on("data", (chunk) => {
   socket.pause()
-  buffered = Buffer.concat([buffered, chunk])
+  // Hold a fragmented frame until it is complete. A declared length alone never allocates a payload.
+  if (remaining > chunk.length) {
+    fragments.push(chunk)
+    remaining -= chunk.length
+    socket.resume()
+    return
+  }
+  if (fragments.length) {
+    fragments.push(chunk)
+    buffered = Buffer.concat(fragments)
+    fragments.length = 0
+    remaining = 0
+  }
+  else buffered = buffered.length ? Buffer.concat([buffered, chunk]) : chunk
   forwarding = consumeFrames().then(() => socket.resume(), () => socket.destroy())
 })
 async function consumeFrames() {
   while (buffered.length >= 5) {
     const length = buffered.readUInt32BE(1)
-    if (buffered.length < 5 + length) break
+    if (buffered.length < 5 + length) {
+      remaining = 5 + length - buffered.length
+      fragments.push(buffered)
+      break
+    }
     const type = buffered[0]
     const payload = buffered.subarray(5, 5 + length)
     buffered = buffered.subarray(5 + length)

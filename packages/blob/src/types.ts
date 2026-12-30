@@ -490,7 +490,10 @@ export interface BlobStorage {
   copy(from: string, to: string, options?: BlobCopyOptions): Promise<Result<BlobObject, BlobErrorCode>>
   /** Start a multipart upload, when `capabilities.multipart` is `true`. */
   createMultipartUpload(pathname: string, options?: BlobMultipartOptions): Promise<Result<BlobMultipartUpload, BlobErrorCode>>
-  /** Delete one or more objects. A missing object is not an error. */
+  /**
+   * Delete one or more objects. A missing object is not an error. Deletes are unconditional and can remove a concurrent
+   * rewrite. A batch is not atomic. If one request fails, other requests can still delete objects after the call returns.
+   */
   delete(pathnames: string | string[]): Promise<Result<void, BlobErrorCode>>
   /**
    * Delete every object under `prefix`, page by page, on every driver. Returns how many objects it deleted. Objects under

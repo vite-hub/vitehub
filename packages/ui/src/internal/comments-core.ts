@@ -642,6 +642,7 @@ export function createCommentsCore(host: CommentsCoreHost) {
     stops.push(client.onChange(() => {
       view.status = client.status;
       view.threads = client.threads;
+      if (view.hoverId !== null && !view.threads.some(thread => thread.id === view.hoverId)) view.hoverId = null;
       view.outboxEntries = client.outbox?.entries ?? [];
     }));
     view.status = client.status;

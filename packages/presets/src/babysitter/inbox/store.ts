@@ -1,24 +1,23 @@
 import { invariant, invariantError } from '@vite-hub/internal/invariant'
 import { parseProviderBudget, parseProgressBudget, parseReviewPushBudget, nextReviewPushBudget, parseDailyPassBudget, nextDailyPassBudget, validateBudgets, requireEvidence, progressCooldownMs, type InboxBudgets, type ProgressBudget, type ProgressGrant, type ProgressOutcome, type ProviderBudget, type ProviderAttempt, type ProviderAttemptOutcome, type ReviewPushBudget, type DailyPassBudget, nextMinorReviewRound, type AutomatedReviewClass } from './budgets.ts'
-
 import { failed } from './ci-evidence.ts'
-import { ciRecoveryFilter, dueWaitFilter, parseSummary, isWorkerBlocker, workerBlockerKey, workerBlockerFilter } from './summary.ts'
+import { ciRecoveryFilter, dueWaitFilter, parseSummary, isWorkerBlocker, workerBlockerKey, externalWaitFilter, workerBlockerFilter } from './summary.ts'
 import { parseWait, type PullRequestWait } from './wait-state.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import * as v from 'valibot'
 import { isRuntimeNumber, isRuntimeRecord, isRuntimeString } from '../../internal/runtime-type.ts'
-import { createNodeSqliteInboxStorage, initPullRequestInboxSchema, readClaimState, readSnapshotRow, readSnapshotRows, snapshotBatchSize, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage, type PullRequestInboxTables } from './storage.ts'
+import { ciEvidenceAtPrefix, ciEvidencePrefix, writeMetaRows, createNodeSqliteInboxStorage, initPullRequestInboxSchema, readClaimState, readSnapshotRow, readSnapshotRows, snapshotBatchSize, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage, type PullRequestInboxTables } from './storage.ts'
 import type { AgentRunActivity } from '@vite-hub/agent'
 import { nonDefaultBase } from '../stack.ts'
 import { isBabysitterCheckRun } from '../check-run.ts'
 import type { ClaimState } from './claim-state.ts'
 import { isStatusDeliveryCurrent, statusContentKey, statusProjectionText, statusAcknowledgementSchema, statusDeliverySchema, statusOutboxPrefix, statusSentPrefix, statusWriterPrefix, statusTargetKey, workerBlockerPrefix, type StatusDelivery } from './status-delivery.ts'
-
 import type { GitHubPullRequestFilter, GitHubPullRequestFilterContext } from '@vite-hub/agent/channels'
 import { matchesBabysitterPullRequestFilter } from '../pull-request-filter.ts'
+import { hasRepository } from '../repositories.ts'
 import { maintainerApproval } from '../approval.ts'
 import { parsePullRequest, parseEvidence, parseThread, parseDelivery, type Snapshot, type SnapshotPatch, type GitHubDelivery, type GitHubEvidence, type GitHubReviewThread, type GitHubPullRequestRecord } from './types.ts'
-import { abortReason, executeIngestBatch, maxIngestBatchSize, type IngestBatchOutcome, type IngestDelivery, type IngestMarks, type PendingIngest } from './ingest.ts'
+import { abortReason, applyRead, executeIngestBatch, maxIngestBatchSize, type IngestBatchOutcome, type IngestDelivery, type IngestMarks, type PendingIngest } from './ingest.ts'
 import { presetsErrorDiagnostics } from '../../error-diagnostics.ts'
 
 export type { Snapshot, SnapshotPatch } from './types.ts'
@@ -153,8 +152,6 @@ export function pullRequestFilterContext(repository: string, pr: GitHubPullReque
 const stringValue = (value: unknown): string => isRuntimeString(value) ? value : String(value)
 const databaseNow = "CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS INTEGER)"
 const clockSampleIntervalMs = 30_000
-const ciEvidencePrefix = 'ci-evidence:v1:'
-const ciEvidenceAtPrefix = 'ci-evidence-at:v1:'
 const passing = new Set(['success', 'neutral', 'skipped'])
 
 /**
@@ -374,6 +371,7 @@ export class PullRequestInbox {
     this.cleanReviewComments(snapshot)
     return snapshot
   }
+  applyRead(stored: Snapshot, patch: SnapshotPatch): Snapshot { return applyRead(stored, patch, this.activityAuthors, snapshot => this.cleanSnapshot(snapshot)) }
   private async getIn(tx: PullRequestInboxExecutor, repository: string, number: number): Promise<Snapshot | undefined> {
     const row = await readSnapshotRow(tx, this.tables.pullRequests, this.scope, repository, number)
     return row && this.decodeSnapshot(row)
@@ -484,11 +482,7 @@ export class PullRequestInbox {
     return row ? JSON.parse(stringValue(row.value)) : undefined
   }
   private async setMetaIn(tx: PullRequestInboxExecutor, key: string, value: unknown): Promise<void> {
-    const upsert = `INSERT INTO ${this.tables.meta} (scope, key, value) VALUES (?,?,?)
-      ON CONFLICT(scope, key) DO UPDATE SET value=excluded.value WHERE value IS NOT excluded.value`
-    await tx.execute(upsert, [this.scope, key, JSON.stringify(value)])
-    if (key.startsWith(ciEvidencePrefix) && isRuntimeRecord(value) && isRuntimeNumber(value.fetchedAt))
-      await tx.execute(upsert, [this.scope, ciEvidenceAtPrefix + key.slice(ciEvidencePrefix.length), JSON.stringify(value.fetchedAt)])
+    await writeMetaRows(tx, this.tables.meta, this.scope, [[key, value]])
   }
   async meta(key: string): Promise<unknown> {
     await this.init()
@@ -528,8 +522,8 @@ export class PullRequestInbox {
     await this.transaction(async tx => { await tx.execute(`DELETE FROM ${this.tables.meta} WHERE scope=? AND key=?`, [this.scope, key]) }, signal)
   }
   async setMeta(key: string, value: unknown, signal?: AbortSignal): Promise<void> { await this.transaction(tx => this.setMetaIn(tx, key, value), signal) }
-  async setMetaMany(entries: readonly (readonly [string, unknown])[], signal?: AbortSignal): Promise<void> { if (entries.length) await this.transaction(async tx => { for (const [key, value] of entries) await this.setMetaIn(tx, key, value) }, signal) }
-  private async enqueueStatusResult(tx: PullRequestInboxExecutor, snapshot: Snapshot, claim?: Claim, resultHead?: string): Promise<void> {
+  async setMetaMany(entries: readonly (readonly [string, unknown])[], signal?: AbortSignal): Promise<void> { if (entries.length) await this.transaction(tx => writeMetaRows(tx, this.tables.meta, this.scope, entries, signal), signal) }
+  private async enqueueStatusResult(tx: PullRequestInboxExecutor, snapshot: Snapshot, claim?: Claim, resultHead?: string, retryAt?: number): Promise<void> {
     if (!this.activityAuthors.size || !snapshot.lastResult?.trim()) return
     const head = resultHead ?? snapshot.pr?.head?.sha
     if (!head || claim && !resultHead && claim.snapshot.pr?.head?.sha !== head) return
@@ -544,7 +538,7 @@ export class PullRequestInbox {
     const now = this.clock()
     const delivery: StatusDelivery = {
       version: randomUUID(), contentKey, repository: snapshot.repository, number: snapshot.number,
-      head, generation: snapshot.generation, text: snapshot.lastResult, attempts: 0, nextAt: now,
+      head, generation: snapshot.generation, text: snapshot.lastResult, attempts: 0, nextAt: now, ...retryAt === undefined ? {} : { retryAt },
       activity: {
         runId: statusRunId,
         status: snapshot.status === 'waiting' ? 'waiting' : snapshot.status === 'ready' ? 'failed' : 'completed',
@@ -618,7 +612,7 @@ export class PullRequestInbox {
     const now = this.clock()
     return (await this.metaEntries(statusOutboxPrefix)).flatMap(([, value]) => {
       const parsed = v.safeParse(statusDeliverySchema, value)
-      return parsed.success && parsed.output.nextAt <= now && (parsed.output.leaseUntil ?? 0) <= now && this.repositories.includes(parsed.output.repository) ? [parsed.output] : []
+      return parsed.success && parsed.output.nextAt <= now && (parsed.output.leaseUntil ?? 0) <= now && hasRepository(this.repositories, parsed.output.repository) ? [parsed.output] : []
     }).sort((a, b) => a.nextAt - b.nextAt).slice(0, limit)
   }
   /** Claim due, eligible deliveries atomically across hosts. Deferred heads yield the batch. */
@@ -629,7 +623,7 @@ export class PullRequestInbox {
       const rows = await tx.execute(...this.metaRangeQuery(statusOutboxPrefix))
       const candidates = rows.flatMap(row => {
         const parsed = v.safeParse(statusDeliverySchema, JSON.parse(stringValue(row.value)))
-        return parsed.success && parsed.output.nextAt <= now && (parsed.output.leaseUntil ?? 0) <= now && this.repositories.includes(parsed.output.repository) ? [parsed.output] : []
+        return parsed.success && parsed.output.nextAt <= now && (parsed.output.leaseUntil ?? 0) <= now && hasRepository(this.repositories, parsed.output.repository) ? [parsed.output] : []
       }).sort((a, b) => a.nextAt - b.nextAt || a.repository.localeCompare(b.repository) || a.number - b.number)
       const claimed: StatusDelivery[] = []
       for (const pending of candidates) {
@@ -691,7 +685,7 @@ export class PullRequestInbox {
           await this.reconcileStatusWriterIn(tx, observed)
           return false
         }
-        await this.setMetaIn(tx, `${statusSentPrefix}${statusTargetKey(observed)}`, { contentKey: observed.contentKey, generation: observed.generation, runId: observed.activity.runId, status: observed.activity.status, head: observed.head, deliveredAt: this.clock() })
+        await this.setMetaIn(tx, `${statusSentPrefix}${statusTargetKey(observed)}`, { contentKey: observed.contentKey, generation: observed.generation, runId: observed.activity.runId, status: observed.activity.status, head: observed.head, deliveredAt: this.clock(), ...released.retryAt === undefined ? {} : { retryAt: released.retryAt } })
       }
       if (writers.length) {
         if (outcome === 'discarded') await this.reconcileStatusWriterIn(tx, observed)
@@ -758,7 +752,7 @@ export class PullRequestInbox {
       return true
     }
     await tx.execute(`DELETE FROM ${this.tables.meta} WHERE scope=? AND key=?`, [this.scope, `${statusSentPrefix}${target}`])
-    await this.enqueueStatusResult(tx, current, undefined, current.wait?.headSha)
+    await this.enqueueStatusResult(tx, current, undefined, current.wait?.headSha, current.status === 'ready' && sent.success && sent.output.generation === current.generation && sent.output.contentKey === contentKey ? sent.output.retryAt : undefined)
     const pending = v.safeParse(statusDeliverySchema, await this.metaIn(tx, key))
     if (!pending.success) return false
     await this.setMetaIn(tx, key, { ...pending.output, activity: {
@@ -1014,7 +1008,7 @@ export class PullRequestInbox {
     return approval.approved && !approval.changesRequested.length
   }
   private assertSeedRepository(repository: string) {
-    invariant(this.repositories.includes(repository), 'the runtime seeds only repositories that its repository source lists')
+    invariant(hasRepository(this.repositories, repository), 'the runtime seeds only repositories that its repository source lists')
   }
   async seed(repository: string, value: unknown, signal?: AbortSignal): Promise<Snapshot> {
     repository = repository.toLowerCase()
@@ -1190,14 +1184,20 @@ export class PullRequestInbox {
           (SELECT COUNT(*) FROM ${t.pullRequests} c WHERE c.scope=p.scope AND c.repository=p.repository AND c.state='open' AND c.base_ref=p.head_ref) DESC,
           ${this.queueAge.sql}, p.number, p.repository`, [this.scope, ...repositories.args, now, now,
         ...mainRepair === undefined ? [] : [mainRepair.length, mainRepair], ...this.priorityLabels, ...this.queueAge.args])
+      const parents = new Map<string, PullRequestInboxRow[]>()
       for (const candidate of candidates) {
         options.signal?.throwIfAborted()
         if (claims.length >= limit) break
         const repository = stringValue(candidate.repository), number = Number(candidate.number)
         if (options.skipCandidate?.({ repository, number, generation: Number(candidate.generation), revision: Number(candidate.revision) })) continue
-        if (!this.claimStackChildren && candidate.base_ref !== null && candidate.base_ref !== undefined && (await tx.execute(`SELECT 1 FROM ${t.pullRequests}
-          WHERE scope=? AND repository=? AND number<>? AND state='open' AND head_ref=?
-            AND head_repo = ? COLLATE NOCASE LIMIT 1`, [this.scope, repository, number, candidate.base_ref, candidate.base_repository])).length) continue
+        if (!this.claimStackChildren && candidate.base_ref != null) {
+          const key = JSON.stringify([repository, candidate.base_ref, candidate.base_repository])
+          const matches = parents.get(key) ?? await tx.execute(`SELECT number FROM ${t.pullRequests}
+            WHERE scope=? AND repository=? AND state='open' AND head_ref=?
+              AND head_repo = ? COLLATE NOCASE LIMIT 2`, [this.scope, repository, candidate.base_ref, candidate.base_repository])
+          parents.set(key, matches)
+          if (matches.some(parent => Number(parent.number) !== number)) continue
+        }
         const s = await this.getRowIn(tx, candidate)
         options.signal?.throwIfAborted()
         if (!s) continue
@@ -1222,11 +1222,10 @@ export class PullRequestInbox {
         patch = { ...patch, pr }
       }
       const before = s.pr
-      Object.assign(s, patch)
-      this.cleanSnapshot(s)
+      Object.assign(s, this.applyRead(s, patch))
       if (patch.pr && before && before.head?.sha === s.pr?.head?.sha && conflicted(s.pr) && !conflicted(before)) this.grantProgress(s, 'conflict')
       if (s.pr && !this.eligible(s.repository, s.pr, s)) s.status = 'terminal'
-      await this.put(tx, s); Object.assign(claim.snapshot, patch, { comments: s.comments, reviewComments: s.reviewComments, threads: s.threads, ownedReviewCommentIds: s.ownedReviewCommentIds, status: s.status, progressBudget: s.progressBudget }); return true
+      await this.put(tx, s); Object.assign(claim.snapshot, patch, { comments: s.comments, reviews: s.reviews, reviewComments: s.reviewComments, checks: s.checks, statuses: s.statuses, threads: s.threads, humanFeedbackGeneration: s.humanFeedbackGeneration, ownedReviewCommentIds: s.ownedReviewCommentIds, status: s.status, progressBudget: s.progressBudget }); return true
     })
   }
   async refreshThreads(observed: Snapshot, threads: GitHubReviewThread[], signal?: AbortSignal): Promise<boolean> {
@@ -1474,7 +1473,7 @@ export class PullRequestInbox {
         if (s.wait) s.wait.retryAt = Math.min(s.wait.retryAt ?? due, due)
       }
       await this.put(tx, s)
-      if (s.generation === claim.generation) await this.enqueueStatusResult(tx, s, claim)
+      if (s.generation === claim.generation) await this.enqueueStatusResult(tx, s, claim, undefined, result.retry && !result.progress && s.status === 'ready' ? s.nextAt : undefined)
       return true
     })
   }
@@ -1533,7 +1532,8 @@ export class PullRequestInbox {
   async dueWaits(now: number): Promise<Snapshot[]> {
     return await this.waitingSnapshots(dueWaitFilter, [now])
   }
-  async workerBlockerCandidates(revision: string): Promise<Snapshot[]> {
+  async workerBlockerCandidates(revision?: string): Promise<Snapshot[]> {
+    if (revision === undefined) return await this.waitingSnapshots(externalWaitFilter)
     return await this.waitingSnapshots(workerBlockerFilter(this.tables.meta), [workerBlockerPrefix, revision])
   }
   private async waitingSnapshots(condition: string, args: (string | number)[] = []): Promise<Snapshot[]> {
@@ -1624,7 +1624,7 @@ export class PullRequestInbox {
     })
   }
   async trackedNumbers(repository: string, numbers: number[]): Promise<Set<number>> {
-    if (!this.repositories.includes(repository)) return new Set()
+    if (!hasRepository(this.repositories, repository)) return new Set()
     const rows = await this.read(`SELECT number FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number IN (SELECT value FROM json_each(?))`, [this.scope, repository, JSON.stringify(numbers)])
     return new Set(rows.map(row => Number(row.number)))
   }

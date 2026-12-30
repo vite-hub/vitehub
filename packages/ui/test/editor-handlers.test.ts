@@ -73,3 +73,29 @@ it.each(["text", "block"])("keeps inline images when a %s selection turns into a
   heading!.onSelect!();
   expect(editor.getHTML()).toBe('<h2>Before <img src="/image.png"> after</h2>');
 });
+
+it("detects images inside nested blocks only when the selection spans them", () => {
+  openEditor('<blockquote><p>Before <img src="/nested.png"> after</p></blockquote>');
+  let imagePos = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (node.type.name === "image") imagePos = pos;
+  });
+  expect(imagePos).toBeGreaterThan(0);
+
+  editor.commands.setTextSelection(3);
+  const collapsed = mapEditorItems(editor, [{ kind: "mark", mark: "bold" }, { kind: "horizontalRule" }]);
+  expect(collapsed[0]!.disabled).toBe(false);
+  expect(collapsed[1]!.disabled).toBe(false);
+
+  editor.commands.setTextSelection({ from: 2, to: imagePos + 3 });
+  const spanning = mapEditorItems(editor, [{ kind: "mark", mark: "bold" }, { kind: "horizontalRule" }, { kind: "heading", level: 2 }]);
+  expect(spanning[0]!.disabled).toBe(true);
+  expect(spanning[1]!.disabled).toBe(true);
+  expect(spanning[2]!.disabled).toBe(false);
+
+  editor.commands.setNodeSelection(imagePos);
+  const nodeSel = mapEditorItems(editor, [{ kind: "mark", mark: "bold" }, { kind: "horizontalRule" }, { kind: "heading", level: 2 }]);
+  expect(nodeSel[0]!.disabled).toBe(true);
+  expect(nodeSel[1]!.disabled).toBe(true);
+  expect(nodeSel[2]!.disabled).toBe(true);
+});

@@ -428,6 +428,39 @@ describe("Agent Sandbox relay", () => {
     }
   })
 
+  it("forwards a large output snapshot and the frames that follow it byte for byte", async () => {
+    const root = await temporaryRoot()
+    const snapshot = "🌊".repeat(512 * 1024)
+    const output = (...chunks: string[]) => new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(Buffer.from(chunk))
+        controller.close()
+      },
+    })
+    const child = {
+      kill: async () => {},
+      stderr: output("warning"),
+      stdin: new WritableStream<Uint8Array>(),
+      stdout: output("start", snapshot, "", "end"),
+      wait: async () => ({ code: 7 }),
+    }
+    const relay = await startProviderSandboxRelay({
+      sandbox: { session: { cwd: "/sandbox/work" }, spawn: async () => child } as unknown as ProviderSandboxSession,
+      command: "provider",
+      diagnosticPath: join(root, "diagnostic.json"),
+      environment: () => ({}),
+      launchRoot: root,
+      localRoot: join(root, "local"),
+    })
+    try {
+      const result = await runLauncher(relay.launcher, [], { cwd: root, env: {}, stdin: "" })
+      expect(result).toEqual({ code: 7, stderr: "warning", stdout: `start${snapshot}end` })
+    }
+    finally {
+      await relay.close()
+    }
+  })
+
   it("stops pulling Sandbox output while the runtime consumer is paused", async () => {
     const root = await temporaryRoot()
     const totalChunks = 256

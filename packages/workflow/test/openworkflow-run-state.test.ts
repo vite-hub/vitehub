@@ -1,18 +1,20 @@
-import { afterEach, beforeEach, expect, it } from "vitest"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import * as v from "valibot"
 
 import { defineWorkflow, useWorkflow } from "../src/index.ts"
-import { resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
+import { getOpenWorkflowRuntime, resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
 import { createOpenWorkflowWorker } from "../src/runtime/openworkflow-worker.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { unwrap } from "./unwrap.ts"
+
+const config = { driver: "openworkflow", sqlite: { path: ":memory:" } } as const
 
 let failCreateUser = false
 
 beforeEach(() => {
   resetWorkflowRuntime()
   failCreateUser = false
-  setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
+  setWorkflowRuntimeConfig(config)
   setWorkflowRuntimeRegistry({
     "transformed": async () => ({ default: defineWorkflow({
       schema: v.pipe(v.string(), v.transform(Number)),
@@ -54,6 +56,22 @@ it("keeps stored schema input out of public run views and uses it on restart", a
   expect(await unwrap(handle.restart(started.id))).toMatchObject({ id: started.id, status: "queued" })
   await runWorker()
   expect(await unwrap(handle.get(started.id))).toMatchObject({ result: 42, status: "completed" })
+})
+
+it("keeps the public id when the database retires the old key but loses the reply", async () => {
+  const handle = useWorkflow("transformed")
+  const { id } = await unwrap(handle.start("42", { id: "order-42" }))
+  await runWorker()
+  const runtime = await getOpenWorkflowRuntime(config)
+  const retire = runtime.retireRunKey
+  vi.spyOn(runtime, "retireRunKey").mockImplementationOnce(async (...args) => {
+    await retire(...args)
+    throw new Error("Connection closed")
+  })
+
+  expect(await unwrap(handle.restart(id))).toMatchObject({ id, status: "queued" })
+  await runWorker()
+  expect(await unwrap(handle.get(id))).toMatchObject({ id, result: 42, status: "completed" })
 })
 
 it("reads serialized Dates in a completed run's result", async () => {

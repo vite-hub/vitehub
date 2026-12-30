@@ -326,7 +326,7 @@ function sharedCacheMayStore(request: Request, response: Response): boolean {
   })
 }
 
-function acceptsHtml(request: Request): boolean {
+export function acceptsHtml(request: Request): boolean {
   return request.headers.get("accept")?.split(",").some((range) => {
     const [type, ...parameters] = range.split(";").map(part => part.trim())
     if (type?.toLowerCase() !== "text/html") return false

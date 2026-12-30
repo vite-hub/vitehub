@@ -8,7 +8,9 @@ pnpm exec vp run console:dev
 
 Open <http://localhost:5173/_vitehub/>. Console components, `@vite-hub/ui`, and
 the browser modules of Auth, Content, and Realtime load directly from source, so
-the playground needs no build and UI edits use Vite hot module replacement.
+UI edits use Vite hot module replacement. The fixtures and the Vite config read
+the built packages, so `console:dev` builds them first. Vite+ replays the builds
+it already has.
 
 The `Review image attachments` session covers persisted input and output images with landscape and portrait fixtures. `mock-rpc.ts` connects the Console's RPC calls to the synthetic HTTP responses.
 

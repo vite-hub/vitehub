@@ -22,8 +22,8 @@ const connectPostgresJs: PostgresDriverConnect = ({ max, relations, supabase, ur
  * Creates the Drizzle client for a Postgres Database Definition with postgres.js, the default driver.
  *
  * A Cloudflare Hyperdrive binding takes precedence over `connection.url`. With `connection.replicas`, `db.$replica`
- * reads from one replica. Inside a Cloudflare request, each request gets its own client because Workers cannot reuse
- * a socket across requests. Outside a Cloudflare request, one client pool serves the process. Without any connection,
+ * reads from one replica. On Cloudflare Workers, each request gets its own client because Workers cannot reuse
+ * a socket across requests. Node shares pools across requests and keeps Hyperdrive separate from the configured connection. Without any connection,
  * `local` serves the queries.
  */
 export function createPostgresDatabase<TSchema extends Record<string, unknown>, TRelations extends AnyRelations>(

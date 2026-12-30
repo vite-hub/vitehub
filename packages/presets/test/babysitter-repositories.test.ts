@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { babysitterRepositories } from "../src/babysitter/repositories.ts";
+import { babysitterRepositories, hasRepository } from "../src/babysitter/repositories.ts";
 import { deferred } from "./fixtures/deferred.ts";
 import { createTestBabysitterRuntime, openInbox } from "./support/inbox.ts";
 
@@ -37,6 +37,8 @@ describe("Babysitter repositories", () => {
     expect(repositories.source).toBe("allow");
     await expect(repositories.current()).resolves.toEqual(["acme/app"]);
     expect(repositories.observe("pull_request", { repository: { full_name: "acme/other" }, installation: { id: 1 } })).toBe(false);
+    expect(hasRepository(repositories.known(), "acme/app")).toBe(true);
+    expect(hasRepository(repositories.known(), "acme/other")).toBe(false);
     expect(read).not.toHaveBeenCalled();
     expect(() => babysitterRepositories({ repository: { allow: ["not a repository"] } }, read)).toThrow(expect.objectContaining({ code: "PRESETS_BABYSITTER_REPOSITORIES_INVALID" }));
   });
@@ -46,6 +48,8 @@ describe("Babysitter repositories", () => {
     const repositories = babysitterRepositories({ repository: { deny: ["Acme/Private"] } }, read);
     expect(repositories.source).toBe("installations");
     await expect(repositories.current()).resolves.toEqual(["acme/app", "acme/docs"]);
+    expect(hasRepository(repositories.known(), "acme/private")).toBe(false);
+    expect(hasRepository(repositories.known(), "acme/old")).toBe(false);
   });
 
   it("replaces an aborted refresh and ignores its late result", async () => {
@@ -116,5 +120,17 @@ describe("Babysitter repositories", () => {
     repositories.observe("pull_request", delivery);
     await expect(inbox.ingest("after", "pull_request", delivery)).resolves.toMatchObject({ queued: [7] });
     expect((await inbox.all()).map(snapshot => `${snapshot.repository}#${snapshot.number}`)).toEqual(["acme/app#7"]);
+    repositories.observe("installation_repositories", { repositories_added: [{ full_name: "acme/docs" }], repositories_removed: [delivery.repository] });
+    await expect(inbox.ingest("removed", "pull_request", delivery)).resolves.toMatchObject({ ignored: true, reason: "repository not configured" });
+    await expect(inbox.all()).resolves.toEqual([]);
+  });
+
+  it("reads in-place changes from custom repository sources", async () => {
+    const names = ["acme/app"];
+    const inbox = openInbox({ repositories: () => names });
+    const delivery = { repository: { full_name: "acme/app" }, issue: { number: 7 }, comment: { body: "test" } };
+    await expect(inbox.ingest("initial", "issue_comment", delivery)).resolves.not.toMatchObject({ reason: "repository not configured" });
+    names[0] = "acme/docs";
+    await expect(inbox.ingest("removed", "issue_comment", delivery)).resolves.toMatchObject({ reason: "repository not configured" });
   });
 });

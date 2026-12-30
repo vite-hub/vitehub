@@ -123,6 +123,24 @@ describe.each([
     expect(source.calls).toBe(4)
   })
 
+  it("returns every byte of a stale binary value without extending its lifetime", async () => {
+    const bytes = Uint8Array.from({ length: 65_537 }, (_, index) => index % 256)
+    let down = false
+    const download = defineCachedFunction(async () => {
+      if (down) throw new Error("offline")
+      return bytes
+    }, { maxAge: 60, onError, staleIfError: 120, swr: false, waitUntil })
+
+    await download()
+    await settle()
+    down = true
+    advance(61)
+    expect(await download()).toEqual(bytes)
+    await settle()
+    advance(120)
+    await expect(download()).rejects.toThrow("offline")
+  })
+
   it("returns the error after staleIfError ends", async () => {
     const { fetchRates, source } = ratesSource()
     const getRates = defineCachedFunction(fetchRates, { getKey: base => base, maxAge: 60, onError, staleIfError: 600, waitUntil })

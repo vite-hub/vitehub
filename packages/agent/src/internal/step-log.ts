@@ -73,6 +73,7 @@ function encodeStep(value: unknown): string {
 }
 
 function decodeStep(text: string): unknown {
+  if (!text.includes("$vitehub.") && !text.includes("\\u")) return JSON.parse(text)
   return JSON.parse(text, (_key, item: unknown) => {
     if (!item || typeof item !== "object") return item
     const date: unknown = Reflect.get(item, dateTag)

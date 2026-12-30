@@ -93,6 +93,23 @@ describe("maskLiterals", () => {
     expect(masked.split("\n")).toHaveLength(source.split("\n").length)
     expect(masked).not.toContain("}")
   })
+
+  it("handles overlapping comment spans inside template literals, adjacent literals, and Unicode line terminators", () => {
+    const source = "const t = `line1\r\n${/* } */ \"inner\" + `nested ${/* ] */ x}\u2028y`}\u2029z`\nconst adj = \"a\"+\"b\"\nconst re = /foo/g/*bar*/\n"
+    const masked = maskLiterals(scanModule(source))
+    expect(masked).toHaveLength(source.length)
+    for (let index = 0; index < source.length; index++) {
+      const char = source[index]!
+      if (char === "\n" || char === "\r" || char === "\u2028" || char === "\u2029") expect(masked[index]).toBe(char)
+    }
+    expect(masked).not.toContain("}")
+    expect(masked).not.toContain("]")
+    expect(masked).not.toContain("inner")
+    expect(masked).not.toContain("bar")
+    expect(masked).toContain("const t = ")
+    expect(masked).toContain("+")
+    expect(maskLiterals(scanModule("const plain = 1 + 2"))).toBe("const plain = 1 + 2")
+  })
 })
 
 describe("moduleTokens", () => {

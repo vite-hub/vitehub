@@ -377,7 +377,7 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
         options.webhook ? eq(t.webhook, options.webhook) : undefined,
         options.owner !== undefined ? eq(t.owner, options.owner) : undefined,
         options.state ? eq(t.state, options.state) : undefined,
-        before ? or(lt(t.createdAt, before.createdAt), and(eq(t.createdAt, before.createdAt), lt(t.id, before.id))) : undefined,
+        before ? sql`(${t.createdAt}, ${t.id}) < (${before.createdAt}, ${before.id})` : undefined,
       )
       const rows = await db().select().from(t).where(where).orderBy(desc(t.createdAt), desc(t.id)).limit(clampLimit(options.limit, 100))
       return rows.map(toDelivery)

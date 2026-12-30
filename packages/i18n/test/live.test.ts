@@ -48,7 +48,8 @@ async function settle<T>(run: () => Promise<T>): Promise<Result<T>> {
   }
 }
 
-function memoryWorkspace() {
+function memoryWorkspace(withDigests = false) {
+  const fileReads: string[] = []
   const revisions = new Map<string, Record<string, string>>()
   const heads = new Map<string, string>()
   let failing = false
@@ -64,8 +65,11 @@ function memoryWorkspace() {
       async open(id) {
         const files = revisions.get(id)!
         return {
-          list: async (folder, options) => Object.keys(files).filter(path => path.startsWith(`${folder}/`) && (options?.recursive || !path.slice(folder.length + 1).includes("/"))).map(path => ({ path, type: "file" })),
-          readFile: async path => files[path]!,
+          list: async (folder, options) => Object.keys(files).filter(path => path.startsWith(`${folder}/`) && (options?.recursive || !path.slice(folder.length + 1).includes("/"))).map(path => ({ path, type: "file", digest: withDigests ? files[path] : undefined })),
+          readFile: async (path) => {
+            fileReads.push(path)
+            return files[path]!
+          },
         }
       },
       async commit({ ref, ifHead, onHeadConflict, changes }) {
@@ -97,7 +101,7 @@ function memoryWorkspace() {
       commit: options => settle(() => raw.history.commit(options)),
     },
   }
-  return { workspace, raw, heads, fail: (value: boolean) => { failing = value }, reads: () => reads }
+  return { workspace, raw, heads, fileReads, fail: (value: boolean) => { failing = value }, reads: () => reads }
 }
 
 const config = { ...resolveI18nLocaleConfig({ locales: ["en", "es"] }), catalogs: {} }
@@ -265,6 +269,43 @@ describe("Workspace records", () => {
     const [error, page] = await useTranslations().missing("es")
     expect(error).toBeUndefined()
     expect(page).toMatchObject({ items: [], total: 0 })
+  })
+
+  it("returns empty catalogs for inherited locale names before and after refresh", async () => {
+    const store = memoryWorkspace()
+    const live = createLive(store, { clientIds: null })
+    expect(live.messages("constructor")).toEqual({})
+    expect(live.clientMessages("toString")).toEqual({})
+
+    await publishRecords(store, translationPut("Primera"))
+    await live.refresh()
+    expect(live.messages("constructor")).toEqual({})
+    expect(live.clientMessages("toString")).toEqual({})
+  })
+
+  it.each([true, false])("reuses records only with matching digests and drops deleted messages (digests: %s)", async (withDigests) => {
+    const store = memoryWorkspace(withDigests)
+    const deployPath = recordPath("es", deploy.hash)
+    const notePath = recordPath("es", note.hash)
+    const first = await publishRecords(store, {
+      ...translationPut("Primera"),
+      [notePath]: JSON.stringify(record(note.message, "Nota")),
+    })
+    const snapshot = { [deploy.id]: compileMessage("Original") }
+    const live = createLive(store, { snapshot: { es: snapshot } })
+    await live.refresh()
+    store.fileReads.length = 0
+
+    const second = await publishRecords(store, translationPut("Segunda"), first.id)
+    await Promise.all([live.refresh(), live.refresh()])
+    expect(store.fileReads).toEqual(withDigests ? [deployPath] : [deployPath, notePath])
+    expect(live.messages("es")).toEqual({ [deploy.id]: compileMessage("Segunda"), [note.id]: compileMessage("Nota") })
+    expect(live.clientMessages("es")).toEqual({ [deploy.id]: compileMessage("Segunda") })
+
+    await store.raw.history.commit({ ref: "published", ifHead: second.id, changes: { delete: [deployPath] } })
+    await live.refresh()
+    expect(live.messages("es")).toEqual({ ...snapshot, [note.id]: compileMessage("Nota") })
+    expect(live.clientMessages("es")).toEqual({})
   })
 
   it("skips invalid ICU without blocking valid translations in later revisions", async () => {
@@ -707,7 +748,7 @@ describe("translations in a Workspace", () => {
   })
 
   it.each(["list", "readFile"] as const)("keeps every catalog and the revision when a revision %s fails", async (method) => {
-    const store = memoryWorkspace()
+    const store = memoryWorkspace(true)
     const first = await publishRecords(store, translationPut("Primera", ["es", "fr"]))
     const onError = vi.fn()
     const live = createLive(store, { locales: ["en", "es", "fr"], onError })

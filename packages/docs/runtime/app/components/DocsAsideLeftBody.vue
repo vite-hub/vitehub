@@ -329,7 +329,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
   gap: 0.5rem;
   margin: 0 -0.5rem;
   border-radius: calc(var(--ui-radius) * 1.5);
-  padding: 0.3rem 0.5rem;
+  padding: 0.25rem 0.5rem;
   color: var(--ui-text-muted);
   line-height: 1.25rem;
   transition:
@@ -343,7 +343,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
 .vh-docs-sidebar-section-title > .iconify {
   width: 0.875rem;
   height: 0.875rem;
-  margin-top: 0.1875rem;
+  margin-top: calc((1.25rem - 0.875rem) / 2);
   color: var(--ui-text-dimmed);
   transition: color 150ms ease;
 }
@@ -370,7 +370,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
 :deep(.vh-docs-sidebar-link.is-grouped) {
   margin-left: 0.25rem;
   border-radius: 0 calc(var(--ui-radius) * 1.5) calc(var(--ui-radius) * 1.5) 0;
-  padding-left: 0.875rem;
+  padding-left: 0.75rem;
   box-shadow: inset 1px 0 0 var(--ui-border);
 }
 
@@ -423,7 +423,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
   align-items: flex-start;
   gap: 0.5rem;
   margin: 0;
-  padding: 0.3rem 0;
+  padding: 0.25rem 0;
   color: var(--ui-text-highlighted);
   font-size: 0.8125rem;
   font-weight: 500;

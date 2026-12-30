@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { describeViteHubConsoleSection, readViteHubConsoleSection } from "@vite-hub/internal/console"
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { collectOperationContributions, createOperationRegistry } from "@vite-hub/internal/operations"
@@ -145,50 +146,140 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
   sections: readonly ConsoleSectionId[]
 }): Promise<ConsoleBuildCatalog> {
   const { projectRoot, sections, serverDirs } = options
+  const plugins = await flattenPluginOptions(options.plugins)
+  const resolvedOptions = { ...options, plugins }
   const agents = sections.includes("agents")
     ? requireOptionalOwner(ownerModules.agentVite, "agent").discoverAgentDefinitionEntries(options.discoveryRoot, serverDirs)
     : []
-  const content: Record<ConsoleSectionId, ConsoleSectionContent> = {}
-  if (sections.includes("databases")) {
-    content.databases = {
-      definitions: await consoleDatabaseDefinitions(options),
-      kind: "definition-catalog",
-    }
-  }
+  const contributedReadSections: ConsoleSectionId[] = []
   for (const section of sections) {
     const contributed = consoleContributedSections.get(section)
-    if (contributed && !contributed.documents) content[section] = await contributed.read(options)
+    if (contributed && !contributed.documents) contributedReadSections.push(section)
   }
   const scheduleVite = sections.includes("schedules") ? requireOptionalOwner(ownerModules.scheduleVite, "schedule") : undefined
-  const schedules = scheduleVite
-    ? scheduleVite.discoverScheduleDefinitions({
-        contributions: await scheduleVite.collectScheduleContributions(options.plugins, {
+  const serverContext = { projectRoot, ...(serverDirs ? { serverDirs } : {}) }
+  const commentsVite = ownerModules.commentsVite
+  const hasComments = Boolean(commentsVite && (sections.includes("comments") || commentsVite.findCommentsEntry({ projectRoot, serverDirs })))
+  const connectionsVite = ownerModules.connectionsVite
+  const hasConnections = Boolean(connectionsVite && sections.includes("connections"))
+  const flagsVite = ownerModules.flagsVite
+  const hasFlags = Boolean(flagsVite?.usesFlags(serverContext))
+  const formsVite = ownerModules.formsVite
+  const hasForms = Boolean(formsVite?.usesForms(serverContext))
+  const paymentsVite = ownerModules.paymentsVite
+  const hasPayments = Boolean(paymentsVite?.usesPayments(serverContext))
+  const quotasVite = ownerModules.quotasVite
+  const hasQuotas = Boolean(quotasVite?.findQuotasFile(projectRoot, serverDirs ?? ["server"]))
+  const searchVite = ownerModules.searchVite
+  const hasSearch = Boolean(searchVite?.usesSearch(serverContext))
+  const webhooksVite = ownerModules.webhooksVite
+  const hasDirectWebhooks = Boolean(webhooksVite?.usesWebhooks(serverContext))
+  const analyticsVite = ownerModules.analyticsVite
+  const hasAnalytics = Boolean(analyticsVite && plugins.some(plugin => "name" in plugin && plugin.name === analyticsVite.ANALYTICS_VITE_PLUGIN_NAME))
+  const hasServedSkills = Boolean(findServedSkillsEntry(serverContext))
+
+  const [
+    databaseDefinitions,
+    contributedContents,
+    schedules,
+    entries,
+    webhooksPluginUses,
+    contributed,
+    pluginSections,
+    commentsContent,
+    connectionsContent,
+    flagsContent,
+    formsContent,
+    paymentsContent,
+    quotasContent,
+    searchContent,
+    analyticsContent,
+    servedSkillsContent,
+  ] = await Promise.all([
+    sections.includes("databases") ? consoleDatabaseDefinitions(resolvedOptions) : Promise.resolve(undefined),
+    mapWithLimit(contributedReadSections, 8, section => consoleContributedSections.get(section)!.read(resolvedOptions)),
+    scheduleVite
+      ? scheduleVite.collectScheduleContributions(plugins, {
           projectRoot: options.scheduleDiscoveryRoot ?? projectRoot,
           root: options.discoveryRoot,
           serverDirs,
-        }),
-        rootDir: options.discoveryRoot,
-        serverDirs,
-        serverRootDir: options.scheduleDiscoveryRoot ?? projectRoot,
-      })
-    : undefined
-  const documents: Record<ConsoleSectionId, string> = {}
-  for (const section of consoleDocumentEditorSectionIds) {
-    const registered = consoleContributedSections.get(section)
-    const entry = await registered?.documents?.entry(options)
-    if (!registered || !entry) continue
-    documents[section] = entry
-    const read = await registered.read(options)
-    const setup = await registered.documents?.inspect?.({ ...options, scheduleDefinitions: schedules?.map(definition => definition.handler) }, entry)
-    content[section] = read.kind === "document-editor" && setup && Object.keys(setup).length ? { ...read, setup } : read
+        }).then(contributions => scheduleVite.discoverScheduleDefinitions({
+          contributions,
+          rootDir: options.discoveryRoot,
+          serverDirs,
+          serverRootDir: options.scheduleDiscoveryRoot ?? projectRoot,
+        }))
+      : Promise.resolve(undefined),
+    discoverConsoleEntrySections(resolvedOptions),
+    webhooksVite && !hasDirectWebhooks
+      ? webhooksVite.collectWebhooksUses(plugins, { ...serverContext, root: projectRoot })
+      : Promise.resolve([]),
+    collectOperationContributions(plugins),
+    collectOperationConsoleSections(plugins, isReservedConsoleSectionId),
+    hasComments ? readViteHubConsoleSection(commentsVite!.commentsOperationsConsoleSection, undefined) : Promise.resolve(undefined),
+    hasConnections ? readViteHubConsoleSection(connectionsVite!.connectionsConsoleSection, undefined) : Promise.resolve(undefined),
+    hasFlags ? readViteHubConsoleSection(flagsVite!.flagsConsoleSection, undefined) : Promise.resolve(undefined),
+    hasForms ? readViteHubConsoleSection(formsVite!.formsConsoleSection, undefined) : Promise.resolve(undefined),
+    hasPayments ? readViteHubConsoleSection(paymentsVite!.paymentsConsoleSection, undefined) : Promise.resolve(undefined),
+    hasQuotas ? readViteHubConsoleSection(quotasVite!.quotasConsoleSection, undefined) : Promise.resolve(undefined),
+    hasSearch ? readViteHubConsoleSection(searchVite!.searchConsoleSection, undefined) : Promise.resolve(undefined),
+    hasAnalytics ? readViteHubConsoleSection(analyticsVite!.analyticsConsoleSection, undefined) : Promise.resolve(undefined),
+    hasServedSkills ? readViteHubConsoleSection(servedSkillsConsoleSection, undefined) : Promise.resolve(undefined),
+  ])
+
+  const hasWebhooks = Boolean(webhooksVite && (hasDirectWebhooks || webhooksPluginUses.length > 0))
+  const scheduleDefinitions = schedules?.map(definition => definition.handler)
+  const [documentEditorResults, entryContents, webhooksContent, loadedOperations] = await Promise.all([
+    mapWithLimit(consoleDocumentEditorSectionIds, 8, async (section) => {
+      const registered = consoleContributedSections.get(section)
+      const entry = await registered?.documents?.entry(resolvedOptions)
+      if (!registered || !entry) return undefined
+      const [read, setup] = await Promise.all([
+        registered.read(resolvedOptions),
+        registered.documents?.inspect?.({ ...resolvedOptions, scheduleDefinitions }, entry),
+      ])
+      return {
+        content: read.kind === "document-editor" && setup && Object.keys(setup).length ? { ...read, setup } : read,
+        entry,
+        section,
+      }
+    }),
+    mapWithLimit(entries, 8, section => consoleContributedSections.get(section)!.read(resolvedOptions)),
+    hasWebhooks ? readViteHubConsoleSection(webhooksVite!.webhooksConsoleSection, undefined) : Promise.resolve(undefined),
+    contributed.length || pluginSections.length
+      ? loadOperationSources(contributed, pluginSections.length ? options.operationResolution : undefined)
+      : Promise.resolve(undefined),
+  ])
+
+  let namespacesByIndex: Map<number, readonly string[]> | undefined
+  if (loadedOperations) {
+    namespacesByIndex = loadedOperations.namespacesByIndex
+    assertConsoleSectionOperations(pluginSections, loadedOperations.sources, loadedOperations.unresolved)
   }
-  const entries = await discoverConsoleEntrySections(options)
-  for (const section of entries) content[section] = await consoleContributedSections.get(section)!.read(options)
-  const commentsVite = ownerModules.commentsVite
+
+  const content: Record<ConsoleSectionId, ConsoleSectionContent> = {}
+  if (databaseDefinitions) {
+    content.databases = {
+      definitions: databaseDefinitions,
+      kind: "definition-catalog",
+    }
+  }
+  for (let index = 0; index < contributedReadSections.length; index++) {
+    content[contributedReadSections[index]!] = contributedContents[index]!
+  }
+  const documents: Record<ConsoleSectionId, string> = {}
+  for (const result of documentEditorResults) {
+    if (!result) continue
+    documents[result.section] = result.entry
+    content[result.section] = result.content
+  }
+  for (let index = 0; index < entries.length; index++) {
+    content[entries[index]!] = entryContents[index]!
+  }
   const sectionOverrides: NonNullable<ConsoleBuildCatalog["sectionOverrides"]> = {}
-  if (commentsVite && (sections.includes("comments") || commentsVite.findCommentsEntry({ projectRoot, serverDirs }))) {
-    content.comments = await readViteHubConsoleSection(commentsVite.commentsOperationsConsoleSection, undefined)
-    sectionOverrides.comments = describeViteHubConsoleSection(commentsVite.commentsOperationsConsoleSection)
+  if (hasComments && commentsContent) {
+    content.comments = commentsContent
+    sectionOverrides.comments = describeViteHubConsoleSection(commentsVite!.commentsOperationsConsoleSection)
   }
   const workspaceVite = ownerModules.workspaceVite
   if (workspaceVite && sections.includes("workspaces")) {
@@ -198,85 +289,71 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
       view: { kind: "workspace-browser", notice: "Files, refs, and revisions come from the Workspace Store when you open them. Without retained history, the browser shows the mounted files." },
     }
   }
-  const connectionsVite = ownerModules.connectionsVite
-  if (connectionsVite && sections.includes("connections")) {
-    content.connections = await readViteHubConsoleSection(connectionsVite.connectionsConsoleSection, undefined)
-    sectionOverrides.connections = describeViteHubConsoleSection(connectionsVite.connectionsConsoleSection)
+  if (hasConnections && connectionsContent) {
+    content.connections = connectionsContent
+    sectionOverrides.connections = describeViteHubConsoleSection(connectionsVite!.connectionsConsoleSection)
   }
-  const flagsVite = ownerModules.flagsVite
-  if (flagsVite?.usesFlags({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
-    content.flags = await readViteHubConsoleSection(flagsVite.flagsConsoleSection, undefined)
-    sectionOverrides.flags = describeViteHubConsoleSection(flagsVite.flagsConsoleSection)
+  if (hasFlags && flagsContent) {
+    content.flags = flagsContent
+    sectionOverrides.flags = describeViteHubConsoleSection(flagsVite!.flagsConsoleSection)
     if (!entries.includes("flags")) entries.push("flags")
   }
-  const formsVite = ownerModules.formsVite
-  if (formsVite?.usesForms({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
-    content.forms = await readViteHubConsoleSection(formsVite.formsConsoleSection, undefined)
-    sectionOverrides.forms = describeViteHubConsoleSection(formsVite.formsConsoleSection)
+  if (hasForms && formsContent) {
+    content.forms = formsContent
+    sectionOverrides.forms = describeViteHubConsoleSection(formsVite!.formsConsoleSection)
     if (!entries.includes("forms")) entries.push("forms")
   }
-  const paymentsVite = ownerModules.paymentsVite
-  if (paymentsVite?.usesPayments({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
-    content.payments = await readViteHubConsoleSection(paymentsVite.paymentsConsoleSection, undefined)
-    sectionOverrides.payments = describeViteHubConsoleSection(paymentsVite.paymentsConsoleSection)
+  if (hasPayments && paymentsContent) {
+    content.payments = paymentsContent
+    sectionOverrides.payments = describeViteHubConsoleSection(paymentsVite!.paymentsConsoleSection)
     if (!entries.includes("payments")) entries.push("payments")
   }
-  const quotasVite = ownerModules.quotasVite
-  if (quotasVite?.findQuotasFile(projectRoot, serverDirs ?? ["server"])) {
-    content.quotas = await readViteHubConsoleSection(quotasVite.quotasConsoleSection, undefined)
-    sectionOverrides.quotas = describeViteHubConsoleSection(quotasVite.quotasConsoleSection)
+  if (hasQuotas && quotasContent) {
+    content.quotas = quotasContent
+    sectionOverrides.quotas = describeViteHubConsoleSection(quotasVite!.quotasConsoleSection)
     if (!entries.includes("quotas")) entries.push("quotas")
   }
-  const searchVite = ownerModules.searchVite
-  if (searchVite?.usesSearch({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
-    content["search-index"] = await readViteHubConsoleSection(searchVite.searchConsoleSection, undefined)
-    sectionOverrides["search-index"] = describeViteHubConsoleSection(searchVite.searchConsoleSection)
+  if (hasSearch && searchContent) {
+    content["search-index"] = searchContent
+    sectionOverrides["search-index"] = describeViteHubConsoleSection(searchVite!.searchConsoleSection)
     if (!entries.includes("search-index")) entries.push("search-index")
   }
-  const webhooksVite = ownerModules.webhooksVite
-  const webhooksContext = { projectRoot, ...(serverDirs ? { serverDirs } : {}) }
-  if (webhooksVite && (webhooksVite.usesWebhooks(webhooksContext) || (await webhooksVite.collectWebhooksUses(options.plugins, { ...webhooksContext, root: projectRoot })).length > 0)) {
-    content.webhooks = await readViteHubConsoleSection(webhooksVite.webhooksConsoleSection, undefined)
-    sectionOverrides.webhooks = describeViteHubConsoleSection(webhooksVite.webhooksConsoleSection)
+  if (hasWebhooks && webhooksContent) {
+    content.webhooks = webhooksContent
+    sectionOverrides.webhooks = describeViteHubConsoleSection(webhooksVite!.webhooksConsoleSection)
     if (!entries.includes("webhooks")) entries.push("webhooks")
   }
-  const plugins = await flattenPluginOptions(options.plugins)
-  const analyticsVite = ownerModules.analyticsVite
-  if (analyticsVite && plugins.some(plugin => "name" in plugin && plugin.name === analyticsVite.ANALYTICS_VITE_PLUGIN_NAME)) {
-    content.analytics = await readViteHubConsoleSection(analyticsVite.analyticsConsoleSection, undefined)
-    sectionOverrides.analytics = describeViteHubConsoleSection(analyticsVite.analyticsConsoleSection)
+  if (hasAnalytics && analyticsContent) {
+    content.analytics = analyticsContent
+    sectionOverrides.analytics = describeViteHubConsoleSection(analyticsVite!.analyticsConsoleSection)
     if (!entries.includes("analytics")) entries.push("analytics")
   }
-  if (findServedSkillsEntry({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
-    content["served-skills"] = await readViteHubConsoleSection(servedSkillsConsoleSection, undefined)
+  if (hasServedSkills && servedSkillsContent) {
+    content["served-skills"] = servedSkillsContent
     sectionOverrides["served-skills"] = describeViteHubConsoleSection(servedSkillsConsoleSection)
     if (!entries.includes("served-skills")) entries.push("served-skills")
   }
   const manualSchedules = (schedules ?? [])
     .filter(definition => definition.manual !== false)
     .map(definition => ({ handler: definition.handler, name: definition.name }))
-  const contributed = await collectOperationContributions(plugins)
-  const pluginSections = await collectOperationConsoleSections(plugins, isReservedConsoleSectionId)
-  let namespacesByIndex: Map<number, readonly string[]> | undefined
-  if (contributed.length || pluginSections.length) {
-    const { namespacesByIndex: discoveredNamespaces, sources, unresolved } = await loadOperationSources(contributed, pluginSections.length ? options.operationResolution : undefined)
-    namespacesByIndex = discoveredNamespaces
-    assertConsoleSectionOperations(pluginSections, sources, unresolved)
-  }
-  const viewers = []
+  const viewerSections = pluginSections.flatMap(({ section }) =>
+    section.view.component ? [{ component: section.view.component, id: section.id }] : [],
+  )
   for (const { section } of pluginSections) {
-    if (section.view.component) viewers.push(await buildConsoleViewer(projectRoot, section.id, section.view.component))
     content[section.id] = { kind: "operation-view" }
     sectionOverrides[section.id] = section
     if (!entries.includes(section.id)) entries.push(section.id)
   }
-  const apps = await buildConsoleApps(projectRoot, Object.keys(sectionOverrides))
+  const [pluginViewers, apps] = await Promise.all([
+    mapWithLimit(viewerSections, 4, ({ component, id }) => buildConsoleViewer(projectRoot, id, component)),
+    buildConsoleApps(projectRoot, Object.keys(sectionOverrides)),
+  ])
+  const viewers = [...pluginViewers, ...apps.viewers]
   for (const section of apps.sections) {
     content[section.id] = { kind: "console-app" }
     sectionOverrides[section.id] = section
     entries.push(section.id)
   }
-  viewers.push(...apps.viewers)
   pruneConsoleViewers(projectRoot, viewers)
   const operations = contributed.flatMap((contribution, index) => {
     if (contribution.runtime === false) return []

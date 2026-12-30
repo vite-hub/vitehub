@@ -101,15 +101,24 @@ export function followCommentCard(element: HTMLElement, input: () => { kind: Com
     size: { width: 0, height: element.offsetHeight },
     viewport: { width: window.innerWidth, height: window.innerHeight },
   }));
+  let frame = 0;
+  const schedule = () => {
+    frame ||= requestAnimationFrame(() => {
+      frame = 0;
+      place();
+    });
+  };
   place();
   const observer = new ResizeObserver(place);
   observer.observe(element, { box: "border-box" });
-  window.addEventListener("scroll", place, true);
-  window.addEventListener("resize", place);
+  window.addEventListener("scroll", schedule, { capture: true, passive: true });
+  window.addEventListener("resize", schedule, { passive: true });
   return Object.assign(() => {
+    cancelAnimationFrame(frame);
+    frame = 0;
     observer.disconnect();
-    window.removeEventListener("scroll", place, true);
-    window.removeEventListener("resize", place);
+    window.removeEventListener("scroll", schedule, true);
+    window.removeEventListener("resize", schedule);
   }, { place });
 }
 

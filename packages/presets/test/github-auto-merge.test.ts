@@ -189,6 +189,15 @@ describe("native auto-merge", () => {
     expect(f.comments()).toEqual([body, `@stefina\n\n${body}`])
   })
 
+  it("distinguishes email from a live mention next to long pasted output", async () => {
+    const f = await fixture({ restrictCommentMentions: true })
+    const body = `Result ${"abcdABCD".repeat(2000)} from foo+@bar.example`
+    await expect(f.operations.comment(`${body} for @other-user`)).rejects.toThrow(/guarded mention capability/)
+    expect(f.forge).not.toHaveBeenCalled()
+    await f.operations.comment(body)
+    expect(f.comments()).toEqual([body])
+  })
+
   it.each([
     "foo+@bar_baz.example",
     "foo+@bar.example_test",

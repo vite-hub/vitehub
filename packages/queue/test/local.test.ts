@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setImmediate } from "node:timers/promises"
@@ -24,7 +24,7 @@ import type { QueueDefinition, QueueJob } from "../src/types.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>()
-  return { ...actual, readFile: vi.fn(actual.readFile), rm: vi.fn(actual.rm), writeFile: vi.fn(actual.writeFile) }
+  return { ...actual, rename: vi.fn(actual.rename), readFile: vi.fn(actual.readFile), rm: vi.fn(actual.rm), writeFile: vi.fn(actual.writeFile) }
 })
 
 let base: string
@@ -184,6 +184,30 @@ describe("local queue delivery", () => {
     expect(handler).not.toHaveBeenCalled()
     await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce())
     expect(Date.now() - started).toBeGreaterThanOrEqual(290)
+  })
+
+  it("keeps the delayed queue timer across other deliveries and an early retry", async () => {
+    const delivered: string[] = []
+    const run = async ({ id }: QueueJob) => { delivered.push(id) }
+    const engine = engineFor({ mail: { run }, reports: { run } })
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    try {
+      await engine.enqueue("reports", [
+        { delaySeconds: 30, id: "later", payload: null },
+        { delaySeconds: 60, id: "retry", payload: null },
+      ])
+      await engine.enqueue("mail", [{ id: "now", payload: null }])
+      await vi.waitFor(async () => expect(await engine.job("now")).toBeUndefined())
+      await engine.retry("retry")
+      await vi.waitFor(async () => expect(await engine.job("retry")).toBeUndefined())
+      expect(delivered).toEqual(["now", "retry"])
+      await vi.advanceTimersByTimeAsync(30_000)
+      await vi.waitFor(async () => expect(await engine.job("later")).toBeUndefined())
+      expect(delivered).toEqual(["now", "retry", "later"])
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   it("runs a job again after the job.retry delay, counts the attempt, and logs no error", async () => {
@@ -431,6 +455,25 @@ describe("local queue durability", () => {
 
 describe("local queue client", () => {
   describe("dedupeFor", () => {
+    it("rejects a send when its window cannot be saved and lets the caller retry", async () => {
+      const first = engineFor({})
+      const client = createLocalQueueClient(first, "welcome")
+      const key = { dedupeFor: "1h", delay: "1m", idempotencyKey: "once" } as const
+      const { writeFile: write } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
+      vi.mocked(writeFile).mockImplementationOnce(write).mockRejectedValueOnce(Object.assign(new Error("Disk full"), { code: "ENOSPC" }))
+
+      expect((await client.send({}, key))[0]).toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
+      expect(await first.jobs()).toEqual([])
+      expect(await storedJobs()).toEqual([])
+      const [, retry] = await client.send({}, key)
+      expect(retry?.status).toBe("queued")
+      first.close()
+
+      const second = engineFor({})
+      expect(await second.jobs()).toHaveLength(1)
+      expect((await createLocalQueueClient(second, "welcome").send({}, key))[1]).toEqual({ ...retry, status: "duplicate" })
+    })
+
     it("holds the accepted ID when a live job gains a dedupe window", async () => {
       const engine = engineFor({ welcome: { run: () => {} } })
       const client = createLocalQueueClient(engine, "welcome")
@@ -717,6 +760,71 @@ describe("local queue review regressions", () => {
     expect(failures).toBe(defaultMaxAttempts + 1)
     await vi.waitFor(async () => expect(await storedJobs()).toEqual([]))
     engine.close()
+  })
+
+  it("does not recover half a batch after a stop between job renames", async () => {
+    const engine = engineFor({})
+    const client = createLocalQueueClient(engine, "welcome")
+    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
+    const snapshot = join(base, "snapshot")
+    await actual.mkdir(snapshot)
+    const copied = gate()
+    vi.mocked(rename).mockImplementationOnce(async (from, to) => {
+      try {
+        await actual.rename(from, to)
+        for (const name of await readdir(base)) {
+          if (name !== "snapshot") await actual.copyFile(join(base, name), join(snapshot, name))
+        }
+      }
+      finally {
+        copied.release()
+      }
+    }).mockImplementationOnce(async (from, to) => {
+      await copied.promise
+      return actual.rename(from, to)
+    })
+    const [error] = await client.sendBatch([{ payload: 1, delay: "1m" }, { payload: 2, delay: "1m" }])
+    expect(error).toBeUndefined()
+    engine.close()
+    expect(await engineFor({}).jobs()).toHaveLength(2)
+
+    const recovered = createLocalQueueEngine({ base: snapshot, load: async () => undefined, missing: missingQueueDefinitionError })
+    expect(await recovered.jobs()).toEqual([])
+    expect(await readdir(snapshot)).toEqual([])
+  })
+
+  it.each(["job", "marker"])("delivers healthy jobs when an unfinished batch %s cannot be deleted", async (blocked) => {
+    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
+    const batch = "batch-00000000-0000-4000-8000-000000000000"
+    const marker = `${batch}.pending`
+    const stuck = blocked === "job" ? `${batch}.0.json` : marker
+    await actual.writeFile(join(base, marker), "")
+    for (const key of [`${batch}.0`, `${batch}.1`, "healthy"]) {
+      await actual.writeFile(join(base, `${key}.json`), JSON.stringify({ attempts: 0, availableAt: 0, enqueuedAt: 0, id: key, key, payload: key, queue: "welcome", state: "pending" }))
+    }
+    const error = Object.assign(new Error("File busy"), { code: "EBUSY" })
+    vi.mocked(rm).mockImplementation(async (path, options) => {
+      if (path === join(base, stuck)) throw error
+      return actual.rm(path, options)
+    })
+    const handler = vi.fn(async () => {})
+    const first = engineFor({ welcome: { run: handler } })
+    try {
+      await first.start()
+      const remaining = blocked === "job" ? [stuck, marker] : [marker]
+      await vi.waitFor(async () => expect((await readdir(base)).sort()).toEqual(remaining))
+      expect(await first.jobs()).toEqual([])
+      expect(handler).toHaveBeenCalledWith(expect.objectContaining({ id: "healthy" }))
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining(stuck), error)
+    }
+    finally {
+      first.close()
+      vi.mocked(rm).mockImplementation(actual.rm)
+    }
+    const second = engineFor({ welcome: { run: handler } })
+    await second.start()
+    expect(await readdir(base)).toEqual([])
+    expect(handler).toHaveBeenCalledOnce()
   })
 
   it("stores no job of a batch when one file cannot be written", async () => {

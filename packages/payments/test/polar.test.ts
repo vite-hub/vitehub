@@ -56,6 +56,22 @@ it("waits for confirmation and only releases the order after a terminal failure"
   expect(onPaid).not.toHaveBeenCalled()
 })
 
+const standardSecret = `whsec_${btoa("polar_secret")}`
+const legacySecret = "whsec_ovyN6cPrTv56AApvzCaJno08SSmGJmgbWilb33N2JuK"
+
+it.each([
+  ["standard", standardSecret, "polar_secret"],
+  ["legacy with a base64 suffix", standardSecret, standardSecret],
+  ["legacy without canonical base64", legacySecret, legacySecret],
+] as const)("verifies %s Polar webhooks", async (_, secret, signingKey) => {
+  const { runtime, current, onPaid } = await shop()
+  vi.stubEnv("POLAR_WEBHOOK_SECRET", secret)
+  expect((await runtime.fetch(notification("order.paid", 0, "wrong"))).status).toBe(400)
+  current(paid)
+  expect((await runtime.fetch(notification("order.paid", 0, signingKey))).status).toBe(200)
+  expect(onPaid).toHaveBeenCalledOnce()
+})
+
 it("rejects stale and forged notifications before fetching the Polar order", async () => {
   const { runtime, fetcher } = await shop()
   expect((await runtime.fetch(notification("order.paid", 301))).status).toBe(400)

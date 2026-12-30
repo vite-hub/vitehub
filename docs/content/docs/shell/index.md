@@ -12,6 +12,48 @@ icon: i-lucide-terminal
   :landing-demo{name="shell"}
 ::
 
+## How it works
+
+::how-it-works
+### [List the commands](/docs/shell/configure#shell-options)
+
+The shell sees one Workspace. `rm` is not in the list, so it fails.
+
+```ts [server/utils/docs-shell.ts] {5} fragment
+export function docsShell(policy = {}) {
+  return useShell({
+    workspace: useWorkspace('docs'),
+    // The only commands it can run
+    commands: ['ls', 'cat', 'rg'],
+    policy: { timeout: '10s', maxOutputLength: 5_000, ...policy },
+  })
+}
+```
+
+| Command | Exit code | Output |
+| --- | --- | --- |
+| `ls` | `0` | `README.md intro.md` |
+| `rm README.md` | `127` | `bash: rm: command not found` |
+
+### [Run a command](/docs/shell/server-api#shell-observation-shape)
+
+A command that fails is still a result. `error` means the shell itself failed.
+
+```ts [server/api/search.get.ts] {1} fragment
+const [error, result] = await docsShell().exec('rg auth .')
+if (error) throw error
+return {
+  exitCode: result.exitCode,
+  output: result.stdout,
+}
+```
+
+| Search | `error` | `exitCode` | `output` |
+| --- | --- | --- | --- |
+| Finds a match | `undefined` | `0` | `README.md:1:# ViteHub auth` |
+| Finds nothing | `undefined` | `1` | Empty |
+::
+
 ## Use it when
 
 | You need | Use |
@@ -28,14 +70,6 @@ icon: i-lucide-terminal
 | Sandbox | Depends on the [Sandbox provider](/docs/sandbox/hosts). |
 
 [Compare Shell drivers](/docs/shell/hosts).
-
-## What you get
-
-- [Command allowlists](/docs/shell/configure#drivers): Just Bash uses `commands` to select programs. Only an explicit Just Bash driver can take `networkGrants` to enable network access.
-- [Workspace mounts](/docs/shell/server-api#workspace-filesystem): mount a Workspace at `/workspace`, read-only by default or writable with `mode: 'write'`.
-- [Shared budgets](/docs/shell/server-api#share-limits-across-commands): cap `maxShellCalls`, `timeout`, and `maxOutputLength`, and pass an `AbortSignal` to cancel.
-- [Static analysis](/docs/shell/server-api#analyze-commands): `analyzeShellCommand()` lists programs, pipelines, and redirects before execution.
-- [Sandbox driver](/docs/shell/configure#drivers): wrap `useSandbox()` with `sandboxShell()` to run commands in a Sandbox.
 
 ## Limits
 

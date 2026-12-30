@@ -5,6 +5,8 @@ const OTLP_MAX_BODY_BYTES = 4 * 1024 * 1024
 const OTLP_MAX_SPANS = 512
 const OTLP_MAX_ATTRIBUTES = 64
 const OTLP_MAX_STRING_LENGTH = 64 * 1024
+const utf8Decoder = new TextDecoder()
+const utf8Encoder = new TextEncoder()
 
 export interface OtlpSpan {
   attributes: Record<string, unknown>
@@ -103,8 +105,17 @@ export function parseOtlpTraces(payload: unknown, options: { maxSpans?: number }
   const maxSpans = Math.min(options.maxSpans ?? OTLP_MAX_SPANS, OTLP_MAX_SPANS)
   let body = payload
   if (typeof payload === "string" || isUint8ArrayValue(payload)) {
-    const text = typeof payload === "string" ? payload : new TextDecoder().decode(payload)
-    if (new TextEncoder().encode(text).byteLength > OTLP_MAX_BODY_BYTES) return failure("payload-too-large", "The OTLP body is larger than 4 MiB.")
+    let text: string
+    if (typeof payload === "string") {
+      if (payload.length > OTLP_MAX_BODY_BYTES || (payload.length * 3 > OTLP_MAX_BODY_BYTES && utf8Encoder.encode(payload).byteLength > OTLP_MAX_BODY_BYTES)) {
+        return failure("payload-too-large", "The OTLP body is larger than 4 MiB.")
+      }
+      text = payload
+    }
+    else {
+      if (payload.byteLength > OTLP_MAX_BODY_BYTES) return failure("payload-too-large", "The OTLP body is larger than 4 MiB.")
+      text = utf8Decoder.decode(payload)
+    }
     try {
       body = JSON.parse(text)
     }

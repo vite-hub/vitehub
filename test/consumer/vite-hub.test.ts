@@ -145,6 +145,20 @@ async function assertOneWorkspaceCopy(appDir: string) {
 }
 
 describe.skipIf(process.env.VITEHUB_CONSUMER_CONTRACT !== "1")("published vite-hub consumer contract", () => {
+  it("keeps the release age check for registry dependencies while resolving packed peers", () => {
+    const specs = { "vite-hub": "file:hub.tgz", "@vite-hub/gateways": "file:gateways.tgz" }
+    const config = parseAllDocuments(workspaceConfig(specs, { vite: "8.3.8" }))[0]!.toJS() as {
+      minimumReleaseAge: number
+      minimumReleaseAgeExclude: string[]
+      overrides: Record<string, string>
+    }
+    expect(config.minimumReleaseAge).toBe(1440)
+    const exclusions = config.minimumReleaseAgeExclude
+    expect(exclusions).toEqual(expect.arrayContaining(Object.keys(specs)))
+    expect(exclusions).not.toContain("vite")
+    expect(config.overrides).toMatchObject(specs)
+  })
+
   it("runs a standalone Agent Eval from packed packages without hoisting", async () => {
     const { appDir, packDir } = await consumerDirs("vite-hub-agent-eval-consumer-")
     const packages = ["vite-hub", "@vite-hub/agent", "@vite-hub/gateways", "@vite-hub/workspace"]
