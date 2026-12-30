@@ -175,10 +175,22 @@ function statusOf(stored: StoredSchedule, now: number): ContentScheduleStatus {
   return Date.parse(stored.at) + contentScheduleOverdueMs < now ? "overdue" : "pending"
 }
 
+function claimTime(claim: string): number {
+  return Number(claim.slice(0, claim.indexOf(":")))
+}
+
+function claimId(claim: string): string {
+  return claim.slice(claim.indexOf(":") + 1)
+}
+
 function claimIsActive(stored: StoredSchedule, now: number): boolean {
   if (!stored.running) return false
-  const started = Number(stored.running.slice(0, stored.running.indexOf(":")))
+  const started = claimTime(stored.running)
   return Number.isFinite(started) && started > 0 ? now - started < contentScheduleClaimLeaseMs : true
+}
+
+function sameClaim(running: string | undefined, claim: string): boolean {
+  return running !== undefined && claimId(running) === claimId(claim)
 }
 
 function withStatus(stored: StoredSchedule, now: number): ContentSchedule {
@@ -350,7 +362,7 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
     await commit(({ entries }) => {
       const entry = entries.get(id)
       if (!entry) return
-      if (entry.stored.running && (claimIsActive(entry.stored, Date.now()) || activeClaims.has(entry.stored.running))) throw invalid(`Schedule ${JSON.stringify(id)} is currently publishing; try again after it finishes.`)
+      if (entry.stored.running && (claimIsActive(entry.stored, Date.now()) || activeClaims.has(claimId(entry.stored.running)))) throw invalid(`Schedule ${JSON.stringify(id)} is currently publishing; try again after it finishes.`)
       found = true
       return {
         delete: [entry.path],
@@ -376,29 +388,22 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
       .sort((left, right) => left.stored.at.localeCompare(right.stored.at))
     const result: ContentPublishDueResult = { published: [], failed: [] }
     for (const { path, digest, stored } of due) {
-      let claim = `${Date.now()}:${globalThis.crypto.randomUUID()}`
+      const claim = `${Date.now()}:${globalThis.crypto.randomUUID()}`
       const claimed = await commit(({ entries }) => {
         const entry = entries.get(stored.id)
         if (!entry || entry.digest !== digest || claimIsActive(entry.stored, Date.now()) || entry.stored.failure) return
         return { put: { [path]: render({ ...entry.stored, running: claim }) }, message: `Claim schedule ${stored.id}`, metadata: { content: { action: "schedule-claimed", schedule: stored.id } } }
       })
       if (!claimed) continue
-      activeClaims.add(claim)
+      activeClaims.add(claimId(claim))
       let publishing = true
       const heartbeat = setInterval(() => {
         if (!publishing) return
-        const previous = claim
-        const renewed = `${Date.now()}:${previous.slice(previous.indexOf(":") + 1)}`
+        const renewed = `${Date.now()}:${claimId(claim)}`
         void commit(({ entries }) => {
           const current = entries.get(stored.id)
-          if (!current || current.stored.running !== previous) return
+          if (!current?.stored.running || !sameClaim(current.stored.running, claim) || claimTime(current.stored.running) >= claimTime(renewed)) return
           return { put: { [path]: render({ ...current.stored, running: renewed }) }, message: `Renew schedule ${stored.id}`, metadata: { content: { action: "schedule-heartbeat", schedule: stored.id } } }
-        }).then((ok) => {
-          if (ok && publishing) {
-            activeClaims.delete(previous)
-            activeClaims.add(renewed)
-            claim = renewed
-          }
         }).catch(() => {})
       }, Math.max(1_000, Math.floor(contentScheduleClaimLeaseMs / 3)))
       let published: ContentPublishResult | undefined
@@ -407,7 +412,7 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
         try {
           published = await host.publish(stored, async () => {
             const current = (await read()).entries.get(stored.id)?.stored
-            return current?.running === claim
+            return sameClaim(current?.running, claim)
           })
         }
         catch (error) {
@@ -417,7 +422,7 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
             errors.push(error)
             await commit(({ entries }) => {
               const current = entries.get(stored.id)
-              if (!current || current.stored.running !== claim) return
+              if (!current || !sameClaim(current.stored.running, claim)) return
               const { running: _running, ...unclaimed } = current.stored
               return { put: { [path]: render(unclaimed) }, message: `Release schedule ${stored.id}`, metadata: { content: { action: "schedule-released", schedule: stored.id } } }
             })
@@ -427,7 +432,7 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
         const failed: StoredSchedule | undefined = failure ? (({ running: _running, ...publicSchedule }) => ({ ...publicSchedule, failure }))(stored) : undefined
         const settled = await commit(({ entries }) => {
           const current = entries.get(stored.id)
-          if (!current || current.stored.running !== claim) return
+          if (!current || !sameClaim(current.stored.running, claim)) return
           const documents = stored.expect.map(({ collection, id }) => ({ collection, id }))
           return failed
             ? { put: { [path]: render(failed) }, message: `Schedule ${stored.id} failed: ${failed.failure!.code}`, metadata: { content: { action: "schedule-failed", schedule: stored.id, documents } } }
@@ -440,7 +445,7 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
       finally {
         publishing = false
         clearInterval(heartbeat)
-        activeClaims.delete(claim)
+        activeClaims.delete(claimId(claim))
       }
     }
     if (errors.length === 1) throw errors[0]
