@@ -17,7 +17,7 @@
   .vh-comment-image-editor {
     background: var(--vh-bg);
     border: 0;
-    border-radius: 0.875rem;
+    border-radius: 0.75rem;
     box-shadow: 0 0 0 1px var(--vh-border), 0 24px 64px -12px rgb(0 0 0 / 40%);
     display: flex;
     gap: 0;
@@ -46,7 +46,7 @@
     display: grid;
     flex: 1;
     min-width: 0;
-    padding: 1.25rem 1.25rem 4.75rem;
+    padding: 1.25rem 1.25rem 5rem;
     place-items: center;
     position: relative;
   }
@@ -167,7 +167,7 @@
     background: rgb(255 255 255 / 12%);
     flex: none;
     height: 16px;
-    margin: 0 3px;
+    margin: 0 4px;
     width: 1px;
   }
 
@@ -255,7 +255,7 @@
 
   @media (max-width: 640px) {
     .vh-comment-image-editor {
-      border-radius: 1rem 1rem 0 0;
+      border-radius: 0.75rem 0.75rem 0 0;
       height: 93dvh;
       inset: auto 0 0;
       margin: 0;
