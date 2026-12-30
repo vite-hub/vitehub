@@ -77,35 +77,22 @@ String templates use `@vite-hub/markdown-template` with `data.userText`, `data.e
 
 Function templates get the snapshot fields, `input`, `messages`, `elapsedText`, `activeToolsText`, and `completedToolsText`. Keep sensitive content out of them.
 
-## Requirements
-
-- The primary Driver returns a compatible async or UI message stream.
-- A generator: `driver`, `model`, or `execute`, else the Agent's model, which only model-backed Agents have. Without one, no summaries appear.
-- A progress `driver` returns text. `driver.ask` is not supported.
-- A provider `driver` needs a Node.js host. Cloudflare Worker builds fail with `AGENT_B0019`.
-
 ## Security and approval
 
-There is no model tool and no `policy` option. The default prompt sends only the fields listed above, never raw reasoning or tool input and output.
+There is no `policy` option. An independent provider `driver` uses its own configuration, credentials, and permissions, not the primary Driver's.
 
 > [!WARNING]
 > `execute` and function templates get the full Agent Run Input and messages. Your code decides what they send.
 
-An independent provider `driver` uses its own configuration, credentials, and permissions, not the primary Driver's.
-
 ## Driver support
+
+The primary Driver must return a compatible async or UI message stream. Without `driver`, `model`, `execute`, or an Agent model, no summaries appear. A progress `driver` must return text (`driver.ask` is not supported), and a provider `driver` needs a Node.js host (Cloudflare Worker builds fail with `AGENT_B0019`).
 
 | Agent Driver | Support |
 | --- | --- |
 | Model-backed | Uses `driver`, `model`, `execute`, or the Agent model. |
 | Provider-backed | Requires `driver`, `model`, or `execute`. An independent provider Driver uses its own settings. |
 | Custom-run-backed | Requires `driver`, `model`, or `execute`. The output must be a compatible stream. |
-
-## Verify progress summaries
-
-1. Run the Agent. The primary stream continues at once while a first `data-progress-summary` arrives.
-2. Past `intervalMs`, a changed summary arrives with a higher `revision`.
-3. Stopped before the next interval, no more parts appear.
 
 ## Options
 
@@ -121,11 +108,4 @@ An independent provider `driver` uses its own configuration, credentials, and pe
 | `template` | `string \| function` | generated | Markdown prompt template. |
 | `variables` | `Record<string, value \| function>` | none | Extra Markdown template variables. |
 
-## Related pages
-
-- [title()](/docs/agents/capabilities/title)
-- [Agent Drivers](/docs/agents/agent-drivers)
-- [Channels](/docs/channels/agent-channels)
-- [Markdown templates](/docs/markdown-template)
-- [Markdown pages](/docs/getting-started/markdown-pages)
-- [Official Capabilities](/docs/agents/capabilities/official)
+See [`title()`](/docs/agents/capabilities/title), [Agent Drivers](/docs/agents/agent-drivers), [Channels](/docs/channels/agent-channels), [Markdown templates](/docs/markdown-template), [Markdown pages](/docs/getting-started/markdown-pages), and [Official Capabilities](/docs/agents/capabilities/official).
