@@ -18,7 +18,9 @@ function page(items: unknown[], extra: Record<string, unknown> = {}) {
 }
 
 describe("Console Blob media client", () => {
-  beforeEach(() => mocks.request.mockReset())
+  beforeEach(() => {
+    mocks.request.mockReset()
+  })
 
   it("lists a folder with a folded listing and keeps the raw metadata", async () => {
     mocks.request.mockResolvedValueOnce(page([object("covers/a.png", { contentType: "image/png", etag: "\"1\"", size: 2048 }), object("covers/")], { folders: ["covers/large"], cursor: "next" }))
@@ -54,11 +56,111 @@ describe("Console Blob media client", () => {
     await expect(client.get("missing.txt")).rejects.toThrow("No object missing.txt in store default.")
   })
 
-  it("deletes each object through blob.delete and reports the ones that failed", async () => {
-    mocks.request.mockResolvedValueOnce({ deleted: true }).mockRejectedValueOnce(new Error("Object is locked."))
+  it("deletes a single object through blob.delete and batches multiple objects up to 100 per request", async () => {
+    mocks.request.mockResolvedValueOnce({ deleted: true })
+    const client = createConsoleBlobMediaClient("/blob", { store: "media" })
+    await expect(client.remove(["solo.png"])).resolves.toEqual({ failed: [], removed: ["solo.png"] })
+    expect(mocks.request).toHaveBeenNthCalledWith(1, "/blob", { body: { action: "delete", pathname: "solo.png", store: "media" }, method: "POST" })
+
+    mocks.request.mockReset()
+    mocks.request.mockResolvedValue({ deleted: 100 })
+    const paths = Array.from({ length: 150 }, (_, index) => `img-${index}.png`)
+    const result = await client.remove(["_vitehub/keep.json", ...paths])
+    expect(result.removed).toEqual(paths)
+    expect(result.failed).toEqual([{ message: "ViteHub keeps this file for itself, so it cannot be deleted here.", pathname: "_vitehub/keep.json" }])
+    expect(mocks.request).toHaveBeenCalledTimes(2)
+    expect(mocks.request).toHaveBeenNthCalledWith(1, "/blob", { body: { action: "delete", pathnames: paths.slice(0, 100), store: "media" }, method: "POST" })
+    expect(mocks.request).toHaveBeenNthCalledWith(2, "/blob", { body: { action: "delete", pathnames: paths.slice(100), store: "media" }, method: "POST" })
+  })
+
+  it("falls back to per-object deletes after path validation fails and reports only the failed objects", async () => {
+    mocks.request
+      .mockRejectedValueOnce(new ConsoleRequestError(403, "Reserved path", { code: "BLOB_RESERVED_PATH" }))
+      .mockResolvedValueOnce({ deleted: true })
+      .mockRejectedValueOnce(new Error("Object is locked."))
     const client = createConsoleBlobMediaClient("/blob", { store: "media" })
     await expect(client.remove(["a.png", "b.png"])).resolves.toEqual({ failed: [{ message: "Object is locked.", pathname: "b.png" }], removed: ["a.png"] })
-    expect(mocks.request).toHaveBeenNthCalledWith(1, "/blob", { body: { action: "delete", pathname: "a.png", store: "media" }, method: "POST" })
+    expect(mocks.request).toHaveBeenNthCalledWith(1, "/blob", { body: { action: "delete", pathnames: ["a.png", "b.png"], store: "media" }, method: "POST" })
+    expect(mocks.request).toHaveBeenNthCalledWith(2, "/blob", { body: { action: "delete", pathname: "a.png", store: "media" }, method: "POST" })
+    expect(mocks.request).toHaveBeenNthCalledWith(3, "/blob", { body: { action: "delete", pathname: "b.png", store: "media" }, method: "POST" })
+  })
+
+  it("falls back to bounded concurrency of 8 on older servers and stops probing batch delete", async () => {
+    let inFlight = 0
+    let maxInFlight = 0
+    mocks.request.mockImplementation(async (_url, options) => {
+      const body = options?.body as { pathname?: string, pathnames?: string[] }
+      if (body.pathnames) {
+        throw new ConsoleRequestError(400, "Invalid input", { code: "WHOCALLS_INVALID_INPUT" })
+      }
+      inFlight++
+      if (inFlight > maxInFlight) maxInFlight = inFlight
+      await new Promise(resolve => setTimeout(resolve, 10))
+      inFlight--
+      return { deleted: true }
+    })
+    const client = createConsoleBlobMediaClient("/blob", { store: "media" })
+    const first = Array.from({ length: 20 }, (_, index) => `old-${index}.png`)
+    await expect(client.remove(first)).resolves.toEqual({ failed: [], removed: first })
+    expect(maxInFlight).toBeGreaterThan(1)
+    expect(maxInFlight).toBeLessThanOrEqual(8)
+    expect(mocks.request).toHaveBeenCalledTimes(21)
+
+    mocks.request.mockClear()
+    await expect(client.remove(["next-1.png", "next-2.png"])).resolves.toEqual({ failed: [], removed: ["next-1.png", "next-2.png"] })
+    expect(mocks.request).toHaveBeenCalledTimes(2)
+    expect(mocks.request.mock.calls.every(([, options]) => !("pathnames" in (options?.body ?? {})))).toBe(true)
+  })
+
+  it.each([
+    new ConsoleRequestError(401, "Sign in required."),
+    new ConsoleRequestError(403, "Origin rejected.", { code: "CONSOLE_ORIGIN_REJECTED" }),
+  ])("stops scheduling deletes after a fallback worker loses access with $status", async (error) => {
+    mocks.request
+      .mockRejectedValueOnce(new ConsoleRequestError(400, "Invalid input", { code: "WHOCALLS_INVALID_INPUT" }))
+      .mockRejectedValue(error)
+    const client = createConsoleBlobMediaClient("/blob", { store: "media" })
+    const paths = Array.from({ length: 102 }, (_, index) => `${index}.png`)
+    await expect(client.remove(paths)).resolves.toEqual({
+      failed: paths.map(pathname => ({ message: error.message, pathname })),
+      removed: [],
+    })
+    expect(mocks.request).toHaveBeenCalledTimes(9)
+  })
+
+  it("deletes valid objects when storage rejects a dot segment before deletion", async () => {
+    const invalid = new ConsoleRequestError(400, "Invalid path", { code: "BLOB_PATHNAME_INVALID" })
+    mocks.request.mockRejectedValueOnce(invalid).mockRejectedValueOnce(invalid).mockResolvedValueOnce({ deleted: true })
+    const client = createConsoleBlobMediaClient("/blob", { store: "media" })
+    await expect(client.remove(["a/../b.png", "ok.png"])).resolves.toEqual({
+      failed: [{ message: invalid.message, pathname: "a/../b.png" }],
+      removed: ["ok.png"],
+    })
+  })
+
+  it("keeps batching after a Blob input error", async () => {
+    const invalid = new ConsoleRequestError(400, "Invalid pathname", { code: "BLOB_INVALID_INPUT" })
+    mocks.request.mockRejectedValueOnce(invalid).mockRejectedValueOnce(invalid).mockResolvedValue({ deleted: true })
+    const client = createConsoleBlobMediaClient("/blob", { store: "media" })
+    await client.remove(["x".repeat(1025), "a.png"])
+    await client.remove(["b.png", "c.png"])
+    expect(mocks.request).toHaveBeenLastCalledWith("/blob", { body: { action: "delete", pathnames: ["b.png", "c.png"], store: "media" }, method: "POST" })
+  })
+
+  it.each([
+    new Error("Response lost."),
+    new ConsoleRequestError(502, "Partial delete.", { code: "BLOB_OPERATION_FAILED" }),
+    new ConsoleRequestError(401, "Sign in required."),
+    new ConsoleRequestError(403, "Local only.", { code: "CONSOLE_LOOPBACK_ONLY" }),
+  ])("does not repeat a delete after $message", async (error) => {
+    mocks.request.mockRejectedValueOnce(error)
+    const client = createConsoleBlobMediaClient("/blob", { store: "media" })
+    const paths = Array.from({ length: 101 }, (_, index) => `${index}.png`)
+    await expect(client.remove(paths)).resolves.toEqual({
+      failed: paths.map(pathname => ({ message: error.message, pathname })),
+      removed: [],
+    })
+    expect(mocks.request).toHaveBeenCalledTimes(1)
   })
 
   it("uploads a file as base64 through blob.put", async () => {

@@ -18,7 +18,7 @@ import { insertConsoleSection, type ConsoleSectionId } from "./runtime/sections.
 import { consoleDatabaseDefinitions, discoverConsoleBuildCatalog, hasEventsDatabase } from "./build.ts"
 import { consoleAppModuleHasDocumentEditors, consoleRuntimeRoot, resolveConsoleRuntimeCapabilityImports, writeConsoleAppModule, type ConsoleAccessBuild, type ConsoleAppModuleOptions } from "./app-module.ts"
 import { loadConsoleOperations } from "./operation-modules.ts"
-import { serializeConsoleRefresh } from "./refresh.ts"
+import { serializeConsoleRefresh, shouldRefreshConsoleForPath } from "./refresh.ts"
 import { addConsoleRpcHandler } from "./nitro.ts"
 import { resolveConsoleHostedComments, resolveConsoleSiteAccess, type ConsoleSiteComments } from "./site-access.ts"
 import { consoleOperationFeaturesFilter, transformConsoleOperationFeatures } from "./operation-features.ts"
@@ -215,6 +215,7 @@ export function assertConsoleAccess(configured: ConsoleOptions, options: { auth?
 export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
   let sections = options.sections ?? []
   let blobStores = options.blobStores ?? []
+  let devServer: ViteDevServer | undefined
   let generatedApp: string | undefined
   let databaseDiscoveryRoot: string | undefined
   let projectRoot: string | undefined
@@ -259,12 +260,42 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
   }
 
   let rateLimitConfig: ResolvedConfig | undefined
+  let startupDiscoveryKey: string | undefined
+
+  function computeStartupDiscoveryKey(activeSections: readonly ConsoleSectionId[], plugins?: readonly Plugin[]): string | undefined {
+    if (activeSections.includes("rate-limits")) return undefined
+    if (plugins?.some(candidate => (candidate !== plugin && "vitehub" in candidate) || candidate.name === "@vite-hub/analytics/vite" || candidate.name === "@vite-hub/database/vite")) return undefined
+    return JSON.stringify({
+      access: consoleAccess(),
+      blobStores,
+      contentImportBase: options.contentImportBase,
+      databaseDiscoveryRoot,
+      development,
+      generatedApp,
+      invoke,
+      name: options.name,
+      projectRoot,
+      rateLimitDiscoveryRoot,
+      rateLimitScanDirs,
+      rateLimitServerDirs,
+      root,
+      runtimeCapabilityImports: resolveConsoleRuntimeCapabilityImports(options.runtimeCapabilityImports, plugins),
+      scheduleDiscoveryRoot,
+      sections: activeSections,
+      serverDirs,
+      site: Boolean(options.console && siteAccess()),
+      workspaceDiscoveryRoot,
+    })
+  }
+
   const refreshConsoleCatalog = serializeConsoleRefresh(async () => {
     if (!generatedApp || !projectRoot || !root) return false
     const operationResolution = rateLimitConfig && { alias: rateLimitConfig.resolve?.alias, root: rateLimitConfig.root, tsconfigPaths: rateLimitConfig.resolve?.tsconfigPaths }
     const catalog = await discoverConsoleBuildCatalog({ contentImportBase: options.contentImportBase, databaseDiscoveryRoot, databaseImplicitDefault: true, discoveryRoot: root, operationResolution, plugins: resolvedPlugins, projectRoot, rateLimitConfig, rateLimitDiscoveryRoot, rateLimitScanDirs, rateLimitServerDirs, sandboxTaskDiscoveryRoot: root, scheduleDiscoveryRoot, sections, serverDirs, workspaceDiscoveryRoot })
     consoleBuildCatalogs.set(projectRoot, catalog)
-    return await writeConsoleAppModule({ ...consoleAppModuleOptions(), catalog, file: generatedApp, projectRoot })
+    const changed = await writeConsoleAppModule({ ...consoleAppModuleOptions(), catalog, file: generatedApp, projectRoot })
+    if (changed && devServer) reloadGeneratedServerModule(devServer, generatedApp)
+    return changed
   })
 
   function resolveKVRegistration(kv: unknown, plugins?: readonly Plugin[]): void {
@@ -381,6 +412,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
         const catalog = await discoverConsoleBuildCatalog({ contentImportBase: options.contentImportBase, databaseDiscoveryRoot, databaseImplicitDefault: true, discoveryRoot: root, projectRoot, rateLimitDiscoveryRoot, rateLimitScanDirs, rateLimitServerDirs, sandboxTaskDiscoveryRoot: root, scheduleDiscoveryRoot, sections: initialSections, serverDirs, workspaceDiscoveryRoot })
         consoleBuildCatalogs.set(projectRoot, catalog)
         await writeConsoleAppModule({ ...consoleAppModuleOptions(), catalog, file: generatedApp, projectRoot })
+        startupDiscoveryKey = initialSections.length === sections.length ? computeStartupDiscoveryKey(initialSections) : undefined
       }
       // SAFETY: Nitro extends Vite's user config with this documented top-level configuration object.
       const consoleConfig = viteConfig as typeof viteConfig & { nitro?: ConsoleNitroConfig }
@@ -437,7 +469,9 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       // SAFETY: VITEHUB_SERVER_DIRS is ViteHub-owned config state populated with string paths.
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
       viteConfig.nitro = { ...configureConsoleNitroRoutes(viteConfig.nitro ??= {}, config, pill(), generatedApp).config }
-      if (!cliDiscovery) await refreshConsoleCatalog()
+      const resolvedKey = computeStartupDiscoveryKey(sections, resolvedPlugins)
+      if (!cliDiscovery && (resolvedKey === undefined || resolvedKey !== startupDiscoveryKey)) await refreshConsoleCatalog()
+      startupDiscoveryKey = undefined
     },
     async buildStart() {
       if (!cliDiscovery && rateLimitConfig?.command === "build" && sections.includes("rate-limits")) await refreshConsoleCatalog()
@@ -458,9 +492,17 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
           if (notice) server.config.logger.warn(notice)
         })
       }
-      const refresh = async () => {
+      devServer = server
+      const refresh = async (file?: string) => {
+        if (!shouldRefreshConsoleForPath(file, {
+          discoveryRoot: root,
+          extraRoots: [databaseDiscoveryRoot, rateLimitDiscoveryRoot, scheduleDiscoveryRoot, workspaceDiscoveryRoot],
+          projectRoot,
+          rateLimit: sections.includes("rate-limits") ? { root: rateLimitDiscoveryRoot, scanDirs: rateLimitScanDirs, serverDirs: rateLimitServerDirs } : undefined,
+          serverDirs,
+        })) return
         try {
-          if (await refreshConsoleCatalog() && generatedApp) reloadGeneratedServerModule(server, generatedApp)
+          await refreshConsoleCatalog()
         }
         catch (error) {
           server.config.logger.error(

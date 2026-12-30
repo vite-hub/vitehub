@@ -26,6 +26,13 @@ afterEach(() => {
 })
 
 describe("@vite-hub/source GitHub source", () => {
+  it("propagates invalid ignore patterns for metadata and item reads", async () => {
+    const docs = github({ repo: "acme/app", ignore: [""] })
+    const ctx = { rootDir: process.cwd(), signal: new AbortController().signal }
+    await expect(docs.getMeta?.("README.md", ctx)).rejects.toThrow("Expected pattern to be a non-empty string")
+    await expect(docs.getItem("README.md", ctx)).rejects.toThrow("Expected pattern to be a non-empty string")
+  })
+
   it.each([
     {
       action: async (source: ReturnType<typeof github>) => await source.getKeys({ rootDir: process.cwd() }),
@@ -390,18 +397,6 @@ describe("@vite-hub/source GitHub source", () => {
       ["https://api.github.com/repos/acme/app/tarball/main", "Bearer limited-token"],
       ["https://codeload.github.com/acme/app/tar.gz/main", undefined],
     ])
-  })
-
-  it("uses GitHub archives for source snapshots", async () => {
-    stubGitHubSource({
-      "dbt/models/marts/orders.sql": "select 1\n",
-      "docs/README.md": "# Docs\n",
-    }, { treeTruncated: true })
-
-    registerSources({ dbt: github({ repo: "acme/app", root: "dbt" }) })
-
-    await expect(useSource("dbt").keys()).resolves.toEqual([undefined, ["models/marts/orders.sql"]])
-    await expect(useSource("dbt").read("models/marts/orders.sql")).resolves.toEqual([undefined, "select 1\n"])
   })
 
   it("reads a single GitHub file through the contents API without downloading the archive", async () => {
@@ -796,26 +791,12 @@ describe("@vite-hub/source GitHub source", () => {
     expect(tokens).toEqual(["second-token"])
   })
 
-  it("reads GitHub bytes from archive snapshots", async () => {
-    vi.stubGlobal("fetch", vi.fn())
-    vi.mocked(fetch).mockImplementation(async (url: string | URL | Request, init?: RequestInit) => {
-      const requestUrl = String(url)
-      if (requestUrl === "https://api.github.com/repos/acme/app") {
-        return jsonResponse(repositoryResponse(requestUrl))
-      }
-      if (requestUrl.endsWith("/commits/main")) {
-        return jsonResponse({ sha: "latest-commit-sha" })
-      }
-      if (isArchiveRequest(requestUrl)) {
-        expect(requestAuthorization(init)).toBe("Bearer token")
-        return new Response(createTarGz({ "metadata.xml": "<metadata />\n" }))
-      }
-      throw new Error(`Unexpected GitHub request: ${requestUrl}`)
-    })
-
-    registerSources({ github: github({ auth: () => "token", repo: "acme/app" }) })
-
-    await expect(useSource("github").read("metadata.xml")).resolves.toEqual([undefined, "<metadata />\n"])
+  it("reports gitMode only for executable GitHub archive entries", async () => {
+    stubGitHubSource({ "metadata.xml": "<metadata />\n", "bin/server": "#!/bin/sh\n" }, { executable: ["bin/server"] })
+    const source = github({ repo: "acme/app" })
+    const items = await source.getItems?.({ rootDir: process.cwd() })
+    expect(items?.find(item => item.key === "bin/server")?.metadata?.gitMode).toBe("100755")
+    expect(items?.find(item => item.key === "metadata.xml")?.metadata?.gitMode).toBeUndefined()
   })
 
   it("dedupes cached GitHub archive reads", async () => {
@@ -939,5 +920,44 @@ describe("@vite-hub/source GitHub source", () => {
     const docs = github({ ref: "main", repo: "acme/app", root: "docs", include: "**/*.md", ignore: "drafts/**" })
 
     expect(await docs.pullChanges(7)).toEqual(["a.md", "b.md"])
+  })
+
+  it("treats an empty configured ref like an omitted ref when resolving revisions and rate-limit fallbacks", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => {
+      const requestUrl = String(url)
+      if (requestUrl === "https://api.github.com/repos/acme/app") return jsonResponse(repositoryResponse(requestUrl, "trunk"))
+      if (requestUrl === "https://api.github.com/repos/acme/app/commits/trunk") return jsonResponse({ sha: "trunk-sha" })
+      throw new Error(`Unexpected GitHub request: ${requestUrl}`)
+    }))
+
+    const docs = github({ ref: "", repo: "acme/app" })
+    await expect(docs.resolveRevision?.({ rootDir: process.cwd() })).resolves.toEqual({ id: "trunk-sha", immutable: true, ref: "trunk" })
+
+    for (const status of [403, 429]) {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response("rate limited", { status })))
+      await expect(docs.resolveRevision?.({ rootDir: process.cwd() })).resolves.toEqual({ id: "main", immutable: false, ref: "main" })
+    }
+  })
+
+  it("indexes cached archive files by key with first-match parity for getItem and rate-limited getMeta", async () => {
+    const first = new TextEncoder().encode("first")
+    const second = new TextEncoder().encode("second")
+    const other = new TextEncoder().encode("other")
+    loadGitArchiveFiles.mockResolvedValue([
+      { content: first, key: "docs/dup.md", path: "docs/dup.md", ref: "main", sha: "sha-1" },
+      { content: second, key: "docs/dup.md", path: "docs/dup.md", ref: "main", sha: "sha-2" },
+      { content: other, key: "docs/other.md", path: "docs/other.md", ref: "main", sha: "sha-3" },
+    ])
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("rate limited", { status: 403 })))
+
+    const docs = github({ cache: { maxAge: 3600 }, include: ["docs/**"], ref: "main", repo: "acme/app" })
+    const ctx = { rootDir: process.cwd() }
+
+    await expect(docs.getItem("docs/dup.md", ctx)).resolves.toMatchObject({ content: first, metadata: { sha: "sha-1" } })
+    await expect(docs.getItem("docs/other.md", ctx)).resolves.toMatchObject({ content: other, metadata: { sha: "sha-3" } })
+    await expect(docs.getItem("docs/missing.md", ctx)).rejects.toThrow("could not find")
+    await expect(docs.getMeta?.("docs/dup.md", ctx)).resolves.toEqual({ ref: "main", sha: "sha-1" })
+    await expect(docs.getMeta?.("docs/other.md", ctx)).resolves.toEqual({ ref: "main", sha: "sha-3" })
+    expect(loadGitArchiveFiles).toHaveBeenCalledTimes(1)
   })
 })

@@ -1,5 +1,5 @@
 import { withFix } from "@vite-hub/internal/diagnostics"
-import { defineDiagnostics } from "nostics"
+import { defineDiagnostics } from "./lazy-diagnostics.ts"
 import { agentDocsBase } from "./agent-diagnostic-options.ts"
 
 const incompatibleClient = withFix("Set useAgentInvocations({ baseURL }) to the Agent Invocations route of a ViteHub app that uses the same vite-hub version as the page, and reload the page after a deploy.")

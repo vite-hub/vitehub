@@ -31,6 +31,7 @@ Each harness Driver uses one route. Codex uses `codex` (OpenAI Responses), Claud
 | --- | --- | --- | --- |
 | `cliproxy()`, `litellm()`, `ollama()` | `<url>/v1` | `<url>` | `<url>/v1` |
 | `openrouter()` | `https://openrouter.ai/api/v1` | `https://openrouter.ai/api` | `https://openrouter.ai/api/v1` |
+| `trustedrouter()` | `https://api.trustedrouter.com/v1` | `https://api.trustedrouter.com` | `https://api.trustedrouter.com/v1` |
 | `vercel()` | `https://ai-gateway.vercel.sh/codex/v1` | `https://ai-gateway.vercel.sh/claude-code` | `https://ai-gateway.vercel.sh/v1` |
 | `openai()` | `https://api.openai.com/v1` | | `https://api.openai.com/v1` |
 | `chatgpt()` | The ChatGPT plan of a [Connection](/docs/connections/chatgpt) | | |
@@ -50,9 +51,9 @@ Each harness Driver uses one route. Codex uses `codex` (OpenAI Responses), Claud
 
 ### Model IDs for each provider
 
-The model ID depends on the preset. A model provider preset takes the provider's own ID, and `openrouter()` takes `<vendor>/<model>`. These IDs were current on 27 November 2026, and each one supports tool calls:
+The model ID depends on the preset. A model provider preset takes the provider's own ID, and `openrouter()` and `trustedrouter()` take `<vendor>/<model>`. These examples use models that support tool calls:
 
-| Models | Model provider preset | `openrouter()` |
+| Models | Model provider preset | `openrouter()` and `trustedrouter()` |
 | --- | --- | --- |
 | Kimi | `moonshot()`: `kimi-k3.1-pro` | `moonshotai/kimi-k3.1-pro` |
 | GLM | `zai()`: `glm-5.3` | `z-ai/glm-5.3` |
@@ -70,14 +71,7 @@ export default defineAgent({
 })
 ```
 
-```ts [server/agents/review/agent.ts]
-import { defineAgent, opencodeDriver } from 'vite-hub/agent'
-import { openrouter } from 'vite-hub/gateways'
-
-export default defineAgent({
-  driver: opencodeDriver({ model: 'qwen/qwen3.7-plus', gateway: openrouter(), permissions: 'allow-all' }),
-})
-```
+With `openrouter()`, pass the vendor-prefixed ID, such as `opencodeDriver({ model: 'qwen/qwen3.7-plus', gateway: openrouter(), permissions: 'allow-all' })`.
 
 ## Give a model Driver a gateway model
 

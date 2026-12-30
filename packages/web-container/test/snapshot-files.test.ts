@@ -1,14 +1,15 @@
 import { execFile } from "node:child_process"
-import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, relative, sep } from "node:path"
 import { promisify } from "node:util"
+import { encode } from "@msgpack/msgpack"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { restoreLinksScript, snapshotLinksFile } from "../src/links.ts"
+import { linkStaysInside, restoreLinksScript, snapshotLinksFile } from "../src/links.ts"
 import { lockedAliases, withoutTarballIntegrity } from "../src/lockfile.ts"
 import { createNodeModulesSnapshot } from "../src/snapshot.ts"
-import { readTree } from "../src/tree.ts"
+import { readTree, type SnapshotTree } from "../src/tree.ts"
 
 const run = promisify(execFile)
 const exists = (path: string) => lstat(path).then(() => true, () => false)
@@ -105,6 +106,50 @@ describe("reading the snapshot tree", () => {
     const tree = await readTree(project, join(project, "node_modules"), links)
     expect(links).toEqual({ links: [["node_modules/.bin/a", "../a/cli.js"]], executables: ["node_modules/a/cli.js"] })
     expect(Object.keys(tree)).toEqual([".bin", "a"])
+  })
+
+  it("produces byte-identical msgpack output and link order compared to a serial traversal and propagates errors", async () => {
+    await mkdir(join(project, "node_modules/b/sub"), { recursive: true })
+    await mkdir(join(project, "node_modules/c"), { recursive: true })
+    await writeFile(join(project, "node_modules/b/index.js"), "export const b = 1\n")
+    await writeFile(join(project, "node_modules/b/index.js.map"), "{\"version\":3}")
+    await writeFile(join(project, "node_modules/b/sub/bin.sh"), "#!/bin/sh\n")
+    await chmod(join(project, "node_modules/b/sub/bin.sh"), 0o755)
+    await writeFile(join(project, "node_modules/c/data.json"), "{\"ok\":true}")
+    await chmod(join(project, "node_modules/a/cli.js"), 0o755)
+    await symlink("../a/cli.js", join(project, "node_modules/.bin/a"))
+    await symlink("../b/sub/bin.sh", join(project, "node_modules/.bin/b"))
+
+    async function serialReadTree(root: string, dir: string, out: { links: [string, string][], executables: string[] }): Promise<SnapshotTree> {
+      const tree: SnapshotTree = {}
+      for (const entry of (await readdir(dir)).sort()) {
+        const path = join(dir, entry)
+        const stats = await lstat(path)
+        if (stats.isSymbolicLink()) {
+          const link = relative(root, path).split(sep).join("/")
+          const target = await readlink(path)
+          const exists = await stat(path).then(() => true, () => false)
+          if (exists && linkStaysInside(link, target.split(sep).join("/"))) out.links.push([link, target])
+        }
+        else if (stats.isDirectory()) tree[entry] = { d: await serialReadTree(root, path, out) }
+        else if (stats.isFile() && !entry.endsWith(".map")) {
+          if (stats.mode & 0o111) out.executables.push(relative(root, path).split(sep).join("/"))
+          tree[entry] = { f: { c: await readFile(path) } }
+        }
+      }
+      return tree
+    }
+
+    const expectedLinks = { links: [] as [string, string][], executables: [] as string[] }
+    const actualLinks = { links: [] as [string, string][], executables: [] as string[] }
+    const expectedTree = await serialReadTree(project, join(project, "node_modules"), expectedLinks)
+    const actualTree = await readTree(project, join(project, "node_modules"), actualLinks)
+    expectedTree[snapshotLinksFile] = { f: { c: new TextEncoder().encode(JSON.stringify(expectedLinks)) } }
+    actualTree[snapshotLinksFile] = { f: { c: new TextEncoder().encode(JSON.stringify(actualLinks)) } }
+
+    expect(actualLinks).toEqual(expectedLinks)
+    expect(encode({ d: { node_modules: { d: actualTree } } })).toEqual(encode({ d: { node_modules: { d: expectedTree } } }))
+    await expect(readTree(project, join(project, "node_modules/missing-dir"), { links: [], executables: [] })).rejects.toThrow(/ENOENT/)
   })
 })
 

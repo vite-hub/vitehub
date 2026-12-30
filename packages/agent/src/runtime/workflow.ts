@@ -2,6 +2,10 @@ import { setWorkflowJournalName } from "../internal/workflow-journal-name.ts"
 import { getActiveCloudflareEnv, getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { createExecutionContext, getViteHubErrorShape } from "@vite-hub/runtime"
 
+import { loadAgentHost } from "#vitehub/agent/registry"
+import { channelsConsoleHost } from "../channels-console-host.ts"
+import { agentDefinitionEnvIdentity } from "../internal/agent-definition-identity.ts"
+import { agentHostCapabilities } from "../internal/host-capabilities.ts"
 import { createAgentRuntimeContext } from "./context.ts"
 import { workspaceAgentWithSourceRoot } from "../workspace-agent.ts"
 import { decodeColocatedAgentSkills, withColocatedAgentSkills } from "../internal/colocated-agent-skills.ts"
@@ -10,11 +14,11 @@ import { agentInvocationRunId, agentInvocationWorkflowBinding } from "../invocat
 import { markAgentInvocationCallerAbortSignal } from "../internal/invocation-input.ts"
 import { agentInvocationRecoveryTasks } from "../internal/invocation-recovery.ts"
 import { bindAgentInvocations, inheritedAgentInvocationClaim } from "../invocations.ts"
-import { bytesToBase64 } from "../internal/base64.ts"
+import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { cloneWorkflowJsonValue } from "../internal/workflow-portability.ts"
-import { agentInvokerInputReplayProvenance, restoreResolvedAgentInvokerInput } from "../invoker.ts"
+import { restoreResolvedAgentInvokerInput } from "../invoker.ts"
 import { hasParsedAgentMessageMeta, restoreParsedAgentMessageMeta } from "../internal/message-meta.ts"
-import type { ParsedAgentMessageMetaState } from "../internal/message-meta.ts"
+import type { AgentWorkflowPayloadFields } from "../invocation/workflow-binding.ts"
 import { toAgentRunResult } from "../agent-output.ts"
 import { readAgentErrorProperty, toAgentPublicError } from "../agent-error.ts"
 import {
@@ -34,7 +38,6 @@ import type {
   AgentHostIdentity,
   AgentInput,
   AgentRunInput,
-  AgentRunMetadata,
   AgentRunResult,
   AgentRuntimeConfig,
   AgentRuntimeContext,
@@ -44,37 +47,20 @@ import type {
 
 import type { WorkflowDuration, WorkflowDriver, WorkflowStep } from "@vite-hub/workflow"
 import { invariant } from "@vite-hub/internal/invariant"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 export { workspaceAgentWithSourceRoot }
 
 export function agentWithColocatedSkills<Agent>(agent: Agent, sources: Parameters<typeof decodeColocatedAgentSkills>[0]): Agent {
   return withColocatedAgentSkills(agent, decodeColocatedAgentSkills(sources))
 }
 
-export interface AgentWorkflowInvocationPayload<CALL_OPTIONS = unknown> {
-  journalAgentName?: string
-  invocationClaimToken?: string
+export interface AgentWorkflowInvocationPayload<CALL_OPTIONS = unknown> extends AgentWorkflowPayloadFields<CALL_OPTIONS> {
+  replayCapabilities?: "host" | "gmail"
   agentIdentity?: AgentHostIdentity
-  capabilities?: Record<string, boolean>
-  input?: AgentRunInput<CALL_OPTIONS>
-  /** Whether the caller passed an abortSignal. A recovery payload leaves it out. */
-  callerAbortSignal?: boolean
-  invocationRecovery?: {
-    agentName?: string
-    runId: string
-    sourceRunId: string
-    workflowName: string
-  }
-  requestUrl?: string
-  parsedInputData?: boolean
-  parsedMessageMeta?: ParsedAgentMessageMetaState
-  /** Set when the input had a resolved Invoker. */
-  resolvedInvokerReplay?: ReturnType<typeof agentInvokerInputReplayProvenance>
-  run?: Partial<AgentRunMetadata>
-  trace?: AgentRuntimeContext["trace"]
   runtime?: AgentRuntimeName
-  runtimeConfig?: AgentRuntimeConfig
 }
+
+type AgentWorkflowDriver = WorkflowDriver | "netlify"
 
 /** One Agent turn as its Workflow runs it: the fields of the run event, and the `step` of `run(event, step)`. */
 export interface AgentWorkflowTurn<CALL_OPTIONS = unknown> {
@@ -82,7 +68,7 @@ export interface AgentWorkflowTurn<CALL_OPTIONS = unknown> {
   name: string
   payload: AgentWorkflowInvocationPayload<CALL_OPTIONS> | undefined
   /** The driver of the run. Defaults to the configured driver. */
-  driver?: WorkflowDriver | "netlify"
+  driver?: AgentWorkflowDriver
   /** No attempt follows this one, so an interrupted turn must end here. */
   lastAttempt?: boolean
   /** Invocation recovery needs it to check the run and to sleep between checks. */
@@ -139,7 +125,7 @@ export type AgentWorkflowRunner<TRuntimeConfig extends AgentRuntimeConfig = Agen
   input: AgentRunInput<CALL_OPTIONS>,
 ) => Promise<Response | AgentRunResult | unknown>
 
-function agentRuntimeFromWorkflowProvider(provider: WorkflowDriver | "netlify"): AgentRuntimeName {
+function agentRuntimeFromWorkflowProvider(provider: AgentWorkflowDriver): AgentRuntimeName {
   if (provider === "cloudflare") return "cloudflare-agents"
   if (provider === "vercel") return "vercel"
   return "unknown"
@@ -326,7 +312,21 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
   const { getWorkflowRuntimeConfig, getWorkflowRuntimeEvent } = await loadAgentWorkflowRuntimeStateModule()
   const config = getWorkflowRuntimeConfig()
   const context = { ...turn, driver: turn.driver ?? (config ? config.driver : "vercel") }
-  const cloudflareEnv = context.driver === "cloudflare" ? getActiveCloudflareEnv() || getCloudflareEnv(getWorkflowRuntimeEvent()) : undefined
+  const run = () => executeWorkflowTurn(agent, context, runAgentInline, getWorkflowRuntimeEvent())
+  if (context.driver === "cloudflare" && context.step && !payload.invocationRecovery) {
+    return await context.step.do("run agent turn", { timeout: "29 minutes" }, run)
+  }
+  return await run()
+}
+
+async function executeWorkflowTurn<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPTIONS>(
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
+  context: AgentWorkflowTurn<CALL_OPTIONS> & { driver: AgentWorkflowDriver },
+  runAgentInline: AgentWorkflowRunner<TRuntimeConfig, CALL_OPTIONS>,
+  event: unknown,
+) {
+  const payload = context.payload || {}
+  const cloudflareEnv = context.driver === "cloudflare" ? getActiveCloudflareEnv() || getCloudflareEnv(event) : undefined
   const channelDeliveryBinding = payload.input?.context?.[agentChannelDeliveryWorkflowContextKey]
   const runId = isAgentChannelDeliveryWorkflowBinding(channelDeliveryBinding) ? payload.run?.runId || context.id : context.id || payload.run?.runId
   const backgroundTasks: Promise<unknown>[] = []
@@ -341,7 +341,13 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
     },
   }
   if (payload.agentIdentity) runtimeInput.agentIdentity = payload.agentIdentity
-  const capabilities = await loadConfiguredAgentWorkflowCapabilities(payload.capabilities)
+  let capabilities = await loadConfiguredAgentWorkflowCapabilities(payload.capabilities)
+  if (payload.replayCapabilities) {
+    await loadAgentHost()
+    const identity = payload.replayCapabilities === "gmail" && agentDefinitionEnvIdentity(agent, payload.agentIdentity)
+    const channelCapabilities = identity ? channelsConsoleHost()?.options(identity.name, cloudflareEnv).capabilities : undefined
+    capabilities = { ...agentHostCapabilities(), ...channelCapabilities, ...capabilities }
+  }
   if (Object.keys(capabilities).length) runtimeInput.capabilities = capabilities
   if (cloudflareEnv) runtimeInput.cloudflare = { env: cloudflareEnv }
   if (payload.requestUrl) runtimeInput.request = new Request(payload.requestUrl)
@@ -369,7 +375,7 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
     enumerable: true,
     value: true,
   })
-  if (turn.lastAttempt) Object.defineProperty(runtimeContext, agentWorkflowLastAttemptContextKey, { enumerable: true, value: true })
+  if (context.lastAttempt) Object.defineProperty(runtimeContext, agentWorkflowLastAttemptContextKey, { enumerable: true, value: true })
   Object.defineProperty(runtimeContext, agentWorkflowRetryRegistrar, {
     enumerable: false,
     value(promise: Promise<unknown>) {

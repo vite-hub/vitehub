@@ -1,5 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { Chat, Message } from "chat"
@@ -8,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { installChannelsConsoleHost } from "../src/channels-console-host.ts"
 import { access } from "../src/capabilities/access.ts"
 import { mcp } from "../src/capabilities/mcp.ts"
+import { agentPlugins } from "../src/capabilities/plugins.ts"
 import { transcribe } from "../src/capabilities/transcribe.ts"
 import { webChat } from "../src/channels.ts"
 import { telegram } from "@vite-hub/channels/adapters"
@@ -24,6 +23,7 @@ import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 import { createFakeCloudflareStateNamespace } from "./support/cloudflare-state-namespace.ts"
 
 import { createOperationRegistry } from "@vite-hub/internal/operations"
+import { tempDir } from "./support/temp.ts"
 
 import type { AgentCapabilityDefinition, AgentChatOptions } from "../src/types.ts"
 import type { OperationApp } from "@vite-hub/internal/operations"
@@ -112,7 +112,6 @@ function telegramAdapter(options: { cache?: boolean, name?: string, window?: num
   })
 }
 
-
 interface Fixture {
   adapter: ReturnType<typeof telegramAdapter>
   invocationStore: ReturnType<typeof createMemoryAgentInvocationStore>
@@ -122,10 +121,8 @@ interface Fixture {
   say: (id: number, text: string, extra?: Partial<TelegramMessage>, chat?: number, webhook?: string) => Promise<void>
 }
 
-const cleanups: Array<() => Promise<void>> = []
-afterEach(async () => {
+afterEach(() => {
   vi.useRealTimers()
-  for (const cleanup of cleanups.splice(0)) await cleanup()
 })
 
 let memoryFixtures = 0
@@ -156,8 +153,7 @@ interface FixtureOptions {
 async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   vi.useFakeTimers({ toFake: ["Date"] })
   const idOffset = (options.state === "memory" ? ++memoryFixtures : 0) * 10_000
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-conversation-"))
-  cleanups.push(() => rm(directory, { force: true, recursive: true }))
+  const directory = await tempDir("vitehub-conversation-")
   const kind = options.state ?? "libsql"
   const libsql = createLibsqlAgentState({ url: `file:${join(directory, "state.sqlite")}` })
   const state = kind === "cloudflare" ? createCloudflareAgentState({ namespace: createFakeCloudflareStateNamespace() }) : kind === "libsql" ? libsql : undefined
@@ -332,6 +328,25 @@ describe("Channel conversation operations", () => {
     expect(await answered.invocationStore.get(delivery!.invocationId!)).toMatchObject({ status: "completed" })
     await expect(operation("channels.deliveries", { conversations: "participant" }, "agent")({ agent: "support", channel: "telegram" }))
       .rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN" })
+  })
+
+  it("refuses Chat before discovering Connection-backed plugin servers without access({ chat })", async () => {
+    const source = await tempDir("vitehub-chat-plugin-")
+    const mcpOptions = { issues: { connection: "github" } }
+    const capability = agentPlugins({ plugins: { tracker: { source, mcp: mcpOptions } } })
+    const resolve = vi.spyOn(capability, "resolve")
+    const run = vi.fn(async () => ({ text: "owner data" }))
+    const chat = await fixture({ baseCapabilities: [capability], run })
+    await chat.say(1, "list private issues")
+    expect(resolve).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
+    const { deliveries } = await operation("channels.deliveries")({ agent: "support", channel: "telegram" })
+    expect(deliveries).toEqual([expect.objectContaining({ reason: "no-chat-access", status: "rejected" })])
+  })
+
+  it("leaves skills-only plugins and disabled MCP servers without Connection requirements", () => {
+    const tracker = { source: ".", components: { mcp: false }, mcp: { issues: { connection: "github" } } }
+    expect(agentPlugins({ plugins: { skills: ".", tracker } }).requires).toBeUndefined()
   })
 
   it.each(["connection", "write", "workspace-write"] as const)("refuses Channel authors when the Agent holds a %s Capability and declares no access({ chat })", async (authority) => {
@@ -598,6 +613,41 @@ describe("Channel conversation operations", () => {
     await expect(operation("channels.list")({})).resolves.toMatchObject({ channels: [{ retention: { durable: true, mode: "durable-transcripts" } }] })
     const read = await conversation()
     expect(lines(read.messages)).toEqual(["user: first question", "assistant: reply 1", "user: second question", "assistant: reply 2"])
+  })
+
+  it("passes the conversation filter from page 1 for short and single-conversation journals", async () => {
+    const chat = await fixture({ cache: false, content: true, transcripts: false, window: 0 })
+    await chat.say(1, "first")
+    await chat.say(2, "second")
+    const store = chat.invocationStore
+    const list = store.list.bind(store)
+    const calls = vi.spyOn(store, "list")
+    const expected = ["user: first", "assistant: reply 1", "user: second", "assistant: reply 2"]
+    expect(lines((await conversation()).messages)).toEqual(expected)
+    expect(calls).toHaveBeenCalledTimes(1)
+    expect(calls.mock.calls[0]?.[0]?.conversation).toEqual({ origin: "telegram", threadId: "telegram:456" })
+    calls.mockClear().mockImplementation(options => list({ ...options, limit: 1 }))
+    expect(lines((await conversation()).messages)).toEqual(expected)
+    expect(calls).toHaveBeenCalledTimes(2)
+    expect(calls.mock.calls.every(([options]) => options?.conversation?.threadId === "telegram:456")).toBe(true)
+  })
+
+  it("checks each journal page even when a custom store ignores the conversation filter", async () => {
+    const chat = await fixture({ cache: false, content: true, transcripts: false, window: 0 })
+    await chat.say(1, "question")
+    const store = chat.invocationStore
+    const timestamp = new Date().toISOString()
+    await store.create({
+      id: "other", agentName: "support", origin: "telegram", threadId: "telegram:other",
+      status: "completed", traceId: "other", createdAt: timestamp, updatedAt: timestamp, observations: [],
+    })
+    const list = store.list.bind(store)
+    const calls = vi.spyOn(store, "list").mockImplementation(options => list({ agentName: options?.agentName, cursor: options?.cursor, limit: 1 }))
+    const get = vi.spyOn(store, "get")
+    expect(lines((await conversation()).messages)).toEqual(["user: question", "assistant: reply 1"])
+    expect(calls).toHaveBeenCalledWith(expect.objectContaining({ conversation: { origin: "telegram", threadId: "telegram:456" } }))
+    expect(calls.mock.calls.length).toBeGreaterThan(1)
+    expect(get.mock.calls.map(([id]) => id)).not.toContain("other")
   })
 
   it("keeps an answer that only an Invocation remembers", async () => {
@@ -1079,5 +1129,102 @@ describe("Channel addresses", () => {
     install({ sales: defineAgent({ channels: { slack: telegram() }, driver: { run: () => "unused" }, name: "sales", runtime: false }) })
     await expect(operation("channels.deliveries")({ channel: "slack" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_AGENT_REQUIRED", fix: expect.stringContaining("<agent> <channel>"), status: 400 })
     await expect(operation("channels.deliveries")({ agent: "sales", channel: "slack" })).resolves.toMatchObject({ agent: "sales" })
+  })
+
+  it("sorts, cursor-filters, bounds concurrency, and stops early for participant channels.threads", async () => {
+    const baseTime = Date.parse("2026-12-01T00:00:00.000Z")
+    const unsortedThreads = Array.from({ length: 60 }, (_, index) => ({
+      invokerIds: index === 59 ? ["user:alice"] : ["user:other"],
+      invocationCount: 1,
+      labels: ["User"],
+      lastActivity: new Date(baseTime + index * 60_000).toISOString(),
+      thread: `telegram:${String(index).padStart(3, "0")}`,
+    })).sort(() => 0.5 - Math.random())
+
+    let inFlight = 0
+    let maxInFlight = 0
+    const checked: string[] = []
+    let failThreadId: string | undefined
+    const handler = {
+      channelIds: async () => ["telegram"],
+      channels: async () => [{
+        conversations: true,
+        id: "telegram",
+        origin: "telegram",
+        provider: "telegram",
+        retention: { durable: true, maxMessages: 100, transcripts: true, ttlMs: 604_800_000 },
+        simulated: false,
+      }],
+      threads: async () => unsortedThreads,
+      conversation: async (_req: Request, input: { threadId: string }) => {
+        checked.push(input.threadId)
+        inFlight += 1
+        maxInFlight = Math.max(maxInFlight, inFlight)
+        await new Promise(resolve => setTimeout(resolve, 2))
+        try {
+          if (input.threadId === failThreadId) throw new Error(`provider error for ${input.threadId}`)
+          const num = Number(input.threadId.split(":")[1])
+          return {
+            agent: "support",
+            channel: "telegram",
+            messages: [],
+            participants: num % 2 === 0 ? ["user:alice", "user:other"] : ["user:other"],
+            provider: "telegram",
+            retention: { durable: true, maxMessages: 100, transcripts: true, ttlMs: 604_800_000 },
+            simulated: false,
+            threadId: input.threadId,
+            truncated: false,
+          }
+        }
+        finally {
+          inFlight -= 1
+        }
+      },
+    }
+    installChannelsConsoleHost({
+      agents: { support: defineAgent({ driver: { run: () => "unused" }, name: "support", runtime: false }) },
+      handlers: { support: handler as never },
+      options: () => ({}),
+    })
+    const participant = { actor: { id: "user:alice" }, conversations: "participant" as const, user: null }
+
+    const page1 = await operation("channels.threads", participant, "agent")({ agent: "support", channel: "telegram", limit: 5 })
+    expect(page1.threads.map(entry => entry.thread)).toEqual([
+      "telegram:059",
+      "telegram:058",
+      "telegram:056",
+      "telegram:054",
+      "telegram:052",
+    ])
+    expect(page1.nextCursor).toBeDefined()
+    expect(checked).not.toContain("telegram:059")
+    expect(checked.length).toBeLessThan(20)
+    expect(maxInFlight).toBeLessThanOrEqual(8)
+
+    checked.length = 0
+    const page2 = await operation("channels.threads", participant, "agent")({ agent: "support", channel: "telegram", cursor: page1.nextCursor, limit: 5 })
+    expect(page2.threads.map(entry => entry.thread)).toEqual([
+      "telegram:050",
+      "telegram:048",
+      "telegram:046",
+      "telegram:044",
+      "telegram:042",
+    ])
+    expect(page2.nextCursor).toBeDefined()
+    expect(checked.every(id => Number(id.split(":")[1]) < 52)).toBe(true)
+    expect(checked.length).toBeLessThan(20)
+
+    const pageFrom = (i: string) => operation("channels.threads", participant, "agent")({
+      agent: "support",
+      channel: "telegram",
+      cursor: btoa(JSON.stringify({ i, t: baseTime + 60 * 60_000 })),
+      limit: 5,
+    })
+    expect(await pageFrom("telegram:057")).toEqual(await pageFrom("telegram:missing"))
+
+    failThreadId = "telegram:050"
+    await expect(
+      operation("channels.threads", participant, "agent")({ agent: "support", channel: "telegram", cursor: page1.nextCursor, limit: 5 }),
+    ).rejects.toMatchObject({ code: "AGENT_CHANNELS_PROVIDER_FAILED", message: expect.stringContaining("telegram:050"), status: 502 })
   })
 })

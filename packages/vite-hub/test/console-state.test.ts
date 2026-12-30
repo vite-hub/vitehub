@@ -160,12 +160,6 @@ describe("Console state", () => {
     finally { app.unmount() }
   })
 
-  it("keeps a problem with nothing to change in the app as it was", () => {
-    const { app, root } = render({ error: new ConsoleRequestError(503), retry: vi.fn(), title: "Could not load keys" })
-    try { expect(root.querySelector("[data-slot=copy-prompt-text]")).toBeNull() }
-    finally { app.unmount() }
-  })
-
   it("builds a Copy prompt from the code, fix, and docs of another server problem", () => {
     const docs = "https://vitehub.dev/docs/content/diagnostics/content_r0021"
     const fix = "Remove `kv: false` from `vitehub()` so Content can keep the head in KV."

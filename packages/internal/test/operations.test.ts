@@ -185,6 +185,11 @@ describe("operations", () => {
     expect(operationListed(app(media).access, write, write)).toBe(true)
     expect(operationListed(app(mediaRead).access, write, write)).toBe(false)
     expect(operationListed(app(mediaRead).access, read, read)).toBe(true)
+    const stores = Array.from({ length: 1_000 }, (_, i) => `demo:store-${i}:read`)
+    expect(operationListed(app(stores).access, write, write)).toBe(false)
+    expect(operationListed(app([...stores, "other:media"]).access, write, write)).toBe(false)
+    expect(operationListed(app([...stores, "demo:media"]).access, write, write)).toBe(true)
+    expect(operationListed(app(stores).access, write, { kind: "write", readOnly: true })).toBe(true)
     expect(operationListed(app(["other:media"]).access, read, read)).toBe(false)
     expect(operationListed(app(media).access, greet, greet)).toBe(false)
   })
@@ -248,6 +253,13 @@ describe("operations", () => {
       failure: { code: "INTERNAL_R0024", status: 403, why: expect.stringContaining("did not answer as a ViteHub app (HTTP 403)") },
       ok: false,
     })
+  })
+
+  it("keeps the HTTP failure when diagnostic fields cannot convert to text", () => {
+    const error = Object.assign(new Error("The store is full."), {
+      code: { toString: false }, docs: Object.create(null), fix: "Delete a row.", status: 409,
+    })
+    expect(toOperationFailure(error)).toEqual({ code: "OPERATION_REJECTED", fix: "Delete a row.", status: 409, why: "The store is full." })
   })
 
   it("drops the details of a server error", () => {
@@ -343,6 +355,29 @@ describe("operations", () => {
     const input = v.object({ timeout: v.string() }) as never
     expect(defineOperation({ ...greet, exclude: { cli: "Agents call it." }, input })).toMatchObject({ exclude: { cli: "Agents call it." } })
     expect(() => defineOperation({ ...greet, cli: { positional: ["timeout"] }, input })).toThrowError(/input key "timeout" is a CLI flag/)
+  })
+
+  it("checks reserved CLI flags directly on Valibot object schemas without running JSON Schema conversion", () => {
+    expect(() => defineOperation({ ...greet, input: v.strictObject({ timeout: v.string() }) as never })).toThrowError(/input key "timeout" is a CLI flag/)
+    expect(() => defineOperation({ ...greet, input: v.looseObject({ readOnly: v.boolean() }) as never })).toThrowError(/input key "readOnly" is a CLI flag/)
+    expect(() => defineOperation({ ...greet, input: v.objectWithRest({ json: v.boolean() }, v.string()) as never })).toThrowError(/input key "json" is a CLI flag/)
+    const customSchema = {
+      "~standard": {
+        jsonSchema: {
+          input: () => ({ properties: { json: { type: "boolean" } }, type: "object" }),
+          output: () => ({ properties: { json: { type: "boolean" } }, type: "object" }),
+        },
+        validate: (value: unknown) => ({ value }),
+        vendor: "custom",
+        version: 1 as const,
+      },
+    }
+    expect(() => defineOperation({ ...greet, input: customSchema as never })).toThrowError(/input key "json" is a CLI flag/)
+    const spy = vi.fn(() => ({ properties: { name: { type: "string" } }, type: "object" }))
+    const base = v.object({ name: v.string() })
+    const instrumented = { ...base, "~standard": { ...base["~standard"], jsonSchema: { input: spy, output: spy } } }
+    defineOperation({ ...greet, input: instrumented as never })
+    expect(spy).not.toHaveBeenCalled()
   })
 
   it("hashes a project root the same with or without a trailing slash", () => {

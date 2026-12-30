@@ -1,14 +1,13 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createClient } from "@libsql/client"
 import { expect, it } from "vitest"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const timestamp = "2026-01-01T00:00:00.000Z"
 
 async function withStore(run: (store: ReturnType<typeof createLibsqlAgentInvocationStore>, url: string) => Promise<void>) {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-invocation-batch-"))
+  const directory = await tempDir("vitehub-invocation-batch-")
   const url = `file:${join(directory, "invocations.sqlite")}`
   const client = createClient({ url })
   try {
@@ -16,7 +15,6 @@ async function withStore(run: (store: ReturnType<typeof createLibsqlAgentInvocat
   }
   finally {
     client.close()
-    await rm(directory, { recursive: true, force: true })
   }
 }
 

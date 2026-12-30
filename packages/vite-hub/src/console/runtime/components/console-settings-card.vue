@@ -21,7 +21,7 @@ const id = props.headingId ?? generated;
       </div>
       <h2 v-else :id="id" tabindex="-1" class="text-base font-semibold text-highlighted outline-none">{{ title }}</h2>
       <p v-if="description" class="mt-1.5 max-w-150 text-sm text-pretty text-muted">{{ description }}</p>
-      <div v-if="$slots.default" class="mt-3.5">
+      <div v-if="$slots.default" class="mt-4">
         <slot />
       </div>
     </div>

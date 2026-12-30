@@ -1,39 +1,36 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { describe, expect, it } from "vitest"
 
-import { afterAll, describe, expect, it } from "vitest"
-
-import { runCodemod, runMigration } from "../src/index.ts"
+import { runMigration } from "../src/index.ts"
 import { viteHubServer } from "../src/vite-hub-server/index.ts"
+import { dryRun } from "./support/codemod.ts"
+import { createApp as makeApp } from "./support/temp.ts"
 
-const scratch = fileURLToPath(new URL("../.tmp/vite-hub-server-test/", import.meta.url))
 const manifest = JSON.stringify({ dependencies: { "vite-hub": "^0.9.0", h3: "^2.0.8" } })
 const serverExport = {
   "node_modules/vite-hub/package.json": JSON.stringify({ name: "vite-hub", version: "0.9.0", exports: { "./server": { import: "./server.js" } } }),
   "node_modules/vite-hub/server.js": "export {}\n",
 }
 
-afterAll(() => rm(scratch, { recursive: true, force: true }))
-
-async function createApp(files: Record<string, string>) {
-  await mkdir(scratch, { recursive: true })
-  const cwd = await mkdtemp(join(scratch, "app-"))
-  for (const [file, code] of Object.entries({ "package.json": manifest, ...serverExport, ...files })) {
-    const path = join(cwd, file)
-    await mkdir(dirname(path), { recursive: true })
-    await writeFile(path, code)
-  }
-  return cwd
+function createApp(files: Record<string, string>) {
+  return makeApp({ "package.json": manifest, ...serverExport, ...files })
 }
 
 async function migrate(files: Record<string, string>) {
-  const cwd = await createApp(files)
-  const run = await runCodemod("vite-hub-server", { cwd, dryRun: true })
-  return { cwd, run, after: (path: string) => run.result.edits.find(edit => edit.path === path)?.after }
+  return dryRun("vite-hub-server", await createApp(files))
 }
 
 describe("vite-hub-server", () => {
+  it("keeps nested public and static routes in scratch migrations", async () => {
+    const routes = ["server/api/public/ping.ts", "server/api/static/ping.ts"]
+    const cwd = await createApp({
+      ...Object.fromEntries(routes.map(path => [path, "export { readBody } from 'nitro/h3'\n"])),
+      "server/caller.ts": 'import { requireCaller } from "vite-hub/auth/server"\nexport async function read(event: Event, checkCaller: unknown) { const [error] = await requireCaller(event); return [error, checkCaller] }\n',
+    })
+    const migration = await runMigration({ cwd, dryRun: true })
+    expect(migration.steps.length).toBeGreaterThan(1)
+    expect(migration.edits.map(edit => edit.path)).toEqual(expect.arrayContaining(routes))
+  })
+
   it("moves h3 and nitro/h3 sources and keeps the specifiers and quotes", async () => {
     const { run, after } = await migrate({
       "server/api/a.get.ts": "import { defineEventHandler, HTTPError } from \"h3\"\nimport type { H3Event } from 'nitro/h3'\n\nexport default defineEventHandler(() => new HTTPError({ status: 404 }))\n",

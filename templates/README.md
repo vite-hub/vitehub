@@ -5,12 +5,12 @@ Starter apps that developers copy. Templates cover both Vite + Nitro 3 and Nuxt 
 | Template | Path | App |
 | --- | --- | --- |
 | Starter | `templates/vite/starter` | A minimal Vite + Nitro app with KV storage and API routes. |
-| CMS | [`templates/nuxt/cms`](nuxt/cms/README.md) | A journal with posts, pages, and an editor in the local Console. |
+| CMS | [`templates/nuxt/cms`](nuxt/cms/README.md) | A website with a home page, pricing, a changelog, and an editor in the local Console. |
 | Dashboard | `templates/nuxt/dashboard` | A SaaS app with a landing page, a blog, and a signed-in dashboard. |
 | Agent | `templates/nuxt/agent` | A chat assistant with tools, memory, and channels. |
 | Jobs | `templates/nuxt/jobs` | A nightly repository reviewer that runs on a schedule. |
 
-Start an app from a template with `pnpm create vitehub@latest <dir> --template <name>`. The CLI downloads the template from the release tag of its own version and needs `README.md` and `package.json` in the folder. `packages/cli/test/setup-init-template.test.ts` keeps the CLI's list in sync with `template.json`.
+Start an app from a template with `pnpm create vitehub@latest <dir> --template <name>`. The same flag takes `calories`, `email-labeller`, and `my-pull-requests`, which have their own repository in `vite-hub`. [vitehub.dev/templates](https://vitehub.dev/templates) lists all of them, and `docs/test/examples.test.ts` keeps that page and the CLI's list the same. The CLI downloads the template from the release tag of its own version and needs `README.md` and `package.json` in the folder. `packages/cli/test/setup-init-template.test.ts` keeps the CLI's list in sync with `template.json`.
 
 `template.json` in each template lists the primitives that it claims, with the package ids of this repository (`rate-limit`, `markdown-template`).
 

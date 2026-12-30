@@ -2,13 +2,13 @@
 import { argumentExpression, defaultExportExpression, objectProperties, scanModuleText, scanSourceFile, staticString, unwrapExpression } from "@vite-hub/internal/build/scan-module"
 import { readSourceText } from "@vite-hub/internal/source-files"
 import {
-  createSuffixDefinitionSource,
   discoverDefinitions,
   discoverServerChannelModules,
   mergeDefinitions,
   normalizeSuffixDefinitionName,
   resolveDefinitionScanRoots,
 } from "@vite-hub/internal/definition-catalog"
+import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
 import { resolve } from "pathe"
 
 import type { CallExpression, Node } from "@vite-hub/internal/build/scan-module"
@@ -179,7 +179,7 @@ export function discoverChannelDefinitions(options:
   const serverScanDirs = options.serverDirs ?? [...new Set(options.serverRootDirs || roots)].map(root => resolve(root, "server"))
   const channelDirectories = serverScanDirs.map(directory => `${resolve(directory, "channels").replace(/\\/g, "/")}/`)
   const suffixDefinitions = discoverDefinitions("channel", [
-    createSuffixDefinitionSource("vite-suffix", roots, channelSuffixPattern, normalizeSuffixChannelName, {
+    createModuleSuffixDefinitionSource("vite-suffix", roots, channelSuffixPattern, normalizeSuffixChannelName, {
       createDefinition: createDiscoveredChannelDefinition("vite-suffix"),
     }),
   ]).filter((definition) => {

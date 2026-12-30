@@ -28,6 +28,52 @@ function fakeKV(): RateLimitKVStorage {
 }
 
 describe("driver edges", () => {
+  it("reclaims only the sliding windows due after a renewal and a refund", async () => {
+    let clock = 1_000
+    const driver = memoryRateLimitDriver({ maxEntries: 3, now: () => clock })
+    const first = input({ algorithm: "sliding-window", key: "first" })
+    const second = { ...first, key: "second" }
+    const third = { ...first, key: "third" }
+    await driver.consume(first)
+    clock = 2_000
+    await driver.consume(second)
+    clock = 3_000
+    await driver.consume(third)
+    clock = 4_000
+    await driver.consume(first)
+    const [, latest] = await driver.consume(second)
+    await driver.refund({ ...second, token: latest!.refundToken! })
+
+    clock = 61_000
+    expect(() => driver.consume({ ...first, key: "new" })).toThrow(/maxEntries/)
+    clock = 62_000
+    expect(await driver.consume({ ...first, key: "new" })).toMatchObject([undefined, { used: 1 }])
+    expect(await driver.peek(second)).toEqual([undefined, { used: 0 }])
+    expect(await driver.peek(first)).toMatchObject([undefined, { resetAt: 64_000, used: 1 }])
+    clock = 63_000
+    await driver.peek(first)
+    expect(driver.size()).toBe(2)
+  })
+
+  it("keeps replacement counters when old deadlines pass after reset and clear", async () => {
+    let clock = 1_000
+    const driver = memoryRateLimitDriver({ now: () => clock })
+    const request = input({ algorithm: "sliding-window" })
+    await driver.consume(request)
+    await driver.consume(input({ key: "fixed" }))
+    await driver.reset(request)
+    clock = 2_000
+    await driver.consume(request)
+    clock = 61_000
+    expect(await driver.peek(request)).toMatchObject([undefined, { used: 1 }])
+    expect(driver.size()).toBe(1)
+    driver.clear()
+    await driver.consume(request)
+    clock = 62_000
+    expect(await driver.peek(request)).toMatchObject([undefined, { used: 1 }])
+    expect(driver.size()).toBe(1)
+  })
+
   it("peeks an empty sliding window after the last refund", async () => {
     const driver = memoryRateLimitDriver({ now: () => 1_000 })
     const request = input({ algorithm: "sliding-window" })
@@ -49,6 +95,7 @@ describe("driver edges", () => {
     expect(await driver.consume({ ...request, cost: 7 })).toMatchObject([undefined, { allowed: false, retryAfter: 60, used: 8 }])
     clock = 61_000
     expect(await driver.peek(request)).toEqual([undefined, { remaining: 6, resetAt: 63_000, used: 4 }])
+    expect(await driver.consume({ ...request, cost: 7 })).toMatchObject([undefined, { allowed: false, resetAt: 63_000, retryAfter: 2, used: 4 }])
     expect(await driver.consume(request)).toMatchObject([undefined, { allowed: true, remaining: 2, used: 8 }])
     clock = 63_000
     expect(await driver.consume(request)).toMatchObject([undefined, { allowed: true, resetAt: 121_000, used: 8 }])
@@ -105,5 +152,20 @@ describe("driver edges", () => {
     await driver.consume({ ...request, cost: 4 })
     await driver.consume({ ...request, cost: 2 })
     expect(await driver.peek(request)).toMatchObject([undefined, { remaining: 1 }])
+  })
+
+  it("keeps sliding-window counts exact across compaction and distinct name/key splits", async () => {
+    let clock = 10_000
+    const driver = memoryRateLimitDriver({ now: () => clock })
+    const request = input({ algorithm: "sliding-window", limit: 100, windowMs: 1_000 })
+    for (let i = 0; i < 200; i++) {
+      clock += 10
+      const [, result] = await driver.consume(request)
+      expect(result?.allowed).toBe(true)
+    }
+    expect(await driver.peek(request)).toMatchObject([undefined, { used: 100, remaining: 0 }])
+    await driver.consume(input({ name: "a:b", key: "c", limit: 1 }))
+    const [, distinct] = await driver.consume(input({ name: "a", key: "b:c", limit: 1 }))
+    expect(distinct?.allowed).toBe(true)
   })
 })

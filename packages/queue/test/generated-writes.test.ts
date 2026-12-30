@@ -1,26 +1,19 @@
-import { mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readdir, stat, utimes, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
 
 import { queueGeneratedPaths, writeQueueNitroIntegration } from "../src/internal/vite-build.ts"
+import { tempDir } from "./support/temp.ts"
 
 const paths = queueGeneratedPaths()
-
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
 
 async function modifiedTimes(files: string[]): Promise<number[]> {
   return Promise.all(files.map(async file => (await stat(file)).mtimeMs))
 }
 
 it("keeps generated Queue files untouched when their contents do not change", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-queue-generated-writes-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-queue-generated-writes-")
   const handler = join(root, "welcome.queue.ts")
   await writeFile(handler, "export default { run: async () => undefined }\n")
   const definitions = [{ handler, name: "welcome" }]

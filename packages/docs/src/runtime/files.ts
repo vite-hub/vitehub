@@ -27,6 +27,11 @@ export function hasDocsFile(store: string, file: string): boolean {
   return "read" in files ? files.has(store, file) : packedFileRange(files.index, store, file) !== undefined
 }
 
+export async function docsFileExists(store: string, file: string): Promise<boolean> {
+  if (!("read" in files)) return packedFileRange(files.index, store, file) !== undefined
+  return typeof files.has === "function" ? files.has(store, file) : await files.read(store, file) !== null
+}
+
 /**
  * A Markdown file of a docs store: a content folder (`docs`, `docs-1`, ...) or the raw copies (`docs-raw`), or null.
  * A production build packs every file into one module. Nitro server assets would add one module per file, and

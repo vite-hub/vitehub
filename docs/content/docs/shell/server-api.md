@@ -69,8 +69,6 @@ const analysis = await analyzeShellCommand('rg TODO src')
 
 `analyzeShellCommand(command, options?)` uses `sh-syntax`. It returns `ok`, `parser`, `commands`, an optional `error`, and flags for pipelines, redirects, heredocs, and command substitution. `ShellAnalyzeOptions` accepts `maxInputBytes` and `timeout`. `timeout` (default `"100ms"`) limits the parse. It does not include the first call's load of the WebAssembly parser.
 
-Analysis does not enforce anything. The driver and your policy control what the command can do.
-
 ## Shell observation shape
 
 | Field | Type | Description |
@@ -86,8 +84,6 @@ Analysis does not enforce anything. The driver and your policy control what the 
 | `outputTruncated` | `boolean` | Whether `maxOutputLength` cut the output. |
 | `timedOut` | `boolean` | Whether the timeout ended the command. |
 | `workspaceGuardrail` | `object` | Workspace inspection feedback: `broad_search`, `missing_path`, `no_match`, or `timeout`. |
-
-Pass `signal` to `shell.exec()` to cancel driver work. Controlled `curl` passes it to its Source Request executor.
 
 ## Workspace filesystem
 

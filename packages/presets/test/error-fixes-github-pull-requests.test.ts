@@ -1,8 +1,8 @@
 import { expect, it } from "vitest"
 
-import { presetsErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { createGitHubPullRequestOperations } from "../src/github/auto-merge.ts"
 import { commitGitHubPullRequestWorkspace } from "../src/github/repair.ts"
+import { expectDiagnosticFixes } from "./support/diagnostics.ts"
 
 const codes = [
   "PRESETS_AUTO_MERGE_HEAD_UNCONFIRMED",
@@ -47,11 +47,7 @@ function operations(options: { mentionAllowlist?: string[], restrictCommentMenti
 }
 
 it("gives each GitHub pull request operation code a fix and its own docs page", () => {
-  for (const code of codes) {
-    const error = (presetsErrorDiagnostics[code] as (params: { message: string }) => Error & { fix?: string, docs?: string })({ message: "m" })
-    expect(error.fix, code).toMatch(/\S/)
-    expect(error.docs, code).toBe(`https://vitehub.dev/docs/presets/diagnostics/${code.toLowerCase()}`)
-  }
+  expectDiagnosticFixes(codes)
 })
 
 it("reports a mention outside the allowlist with a code and a fix", async () => {

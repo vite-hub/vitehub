@@ -1,6 +1,6 @@
 import type { DrainContext } from "evlog";
 import * as v from "valibot";
-import { logCursorExpiredError, logEntrySchema, parseLogQuery } from "./source.ts";
+import { logCursorExpiredError, logEntrySchema, logTimestampSchema, parseLogQuery } from "./source.ts";
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts";
 import type { LogEntry, LogSource } from "./source.ts";
 
@@ -13,6 +13,15 @@ export interface LogBuffer {
   clear(): void;
 }
 
+const validLogLevels = new Set<string>(["debug", "info", "warn", "error"]);
+
+interface StoredLogEntry {
+  readonly id: string;
+  readonly level: LogEntry["level"];
+  readonly service: string;
+  readonly serialized: string;
+}
+
 export function createLogBuffer(
   options: { id?: string; label?: string; maxEntries?: number; maxEntryBytes?: number } = {},
 ): LogBuffer {
@@ -22,34 +31,48 @@ export function createLogBuffer(
     throw viteHubErrorDiagnostics.VITE_HUB_LOGS_MAX_ENTRIES_INVALID();
   if (!Number.isSafeInteger(maxEntryBytes) || maxEntryBytes < 256 || maxEntryBytes > 262_144)
     throw viteHubErrorDiagnostics.VITE_HUB_LOGS_MAX_ENTRY_BYTES_INVALID();
-  const entries: Array<LogEntry | undefined> = [];
+  const entries: Array<StoredLogEntry | undefined> = [];
   const retainedIndex = new Map<string, number>();
   let nextSequence = 0;
   let size = 0;
   let dropped = 0;
   const encoder = new TextEncoder();
-  function append(entry: LogEntry): void {
+  function store(record: StoredLogEntry): void {
+    if (retainedIndex.has(record.id)) return;
+    const slot = nextSequence % maxEntries;
+    if (size === maxEntries) {
+      retainedIndex.delete(entries[slot]!.id);
+      dropped++;
+    } else {
+      size++;
+    }
+    entries[slot] = record;
+    retainedIndex.set(record.id, nextSequence);
+    nextSequence++;
+  }
+  function push(entry: LogEntry, trusted: boolean): void {
     try {
       const serialized = JSON.stringify(entry);
-      if (encoder.encode(serialized).byteLength > maxEntryBytes) {
+      if (typeof serialized !== "string") {
         dropped++;
         return;
       }
-      const snapshot = v.parse(logEntrySchema, JSON.parse(serialized));
-      if (retainedIndex.has(snapshot.id)) return;
-      const slot = nextSequence % maxEntries;
-      if (size === maxEntries) {
-        retainedIndex.delete(entries[slot]!.id);
+      if (serialized.length * 3 > maxEntryBytes && encoder.encode(serialized).byteLength > maxEntryBytes) {
         dropped++;
-      } else {
-        size++;
+        return;
       }
-      entries[slot] = snapshot;
-      retainedIndex.set(snapshot.id, nextSequence);
-      nextSequence++;
+      if (trusted) {
+        store({ id: entry.id, level: entry.level, service: entry.service, serialized });
+        return;
+      }
+      const snapshot = v.parse(logEntrySchema, JSON.parse(serialized));
+      store({ id: snapshot.id, level: snapshot.level, service: snapshot.service, serialized: JSON.stringify(snapshot) });
     } catch {
       dropped++;
     }
+  }
+  function append(entry: LogEntry): void {
+    push(entry, false);
   }
   const source: LogSource = {
     info: {
@@ -78,30 +101,41 @@ export function createLogBuffer(
         const entry = entries[seq % maxEntries]!;
         if (query.level && entry.level !== query.level) continue;
         if (query.service && entry.service !== query.service) continue;
-        if (text && !JSON.stringify(entry).toLowerCase().includes(text)) continue;
+        if (text && !entry.serialized.toLowerCase().includes(text)) continue;
         if (page.length === query.limit) {
-          return structuredClone({ entries: page, cursor: page[page.length - 1]!.id, dropped });
+          return { entries: page, cursor: page[page.length - 1]!.id, dropped };
         }
-        page.push(entry);
+        page.push(v.parse(logEntrySchema, JSON.parse(entry.serialized)));
       }
-      return structuredClone({ entries: page, dropped });
+      return { entries: page, dropped };
     },
   };
   return {
     source,
     append,
     drain({ event }) {
-      const message = [event.message, event.event, event.path].find(
-        (value) => typeof value === "string",
-      );
-      append({
+      const level = event.level === "trace" ? "debug" : event.level === "fatal" ? "error" : event.level;
+      const message = typeof event.message === "string"
+        ? event.message
+        : typeof event.event === "string"
+          ? event.event
+          : typeof event.path === "string"
+            ? event.path
+            : "Event";
+      const trusted = event !== null
+        && typeof event === "object"
+        && !Array.isArray(event)
+        && v.is(logTimestampSchema, event.timestamp)
+        && validLogLevels.has(level)
+        && typeof event.service === "string";
+      push({
         id: crypto.randomUUID(),
         timestamp: event.timestamp,
-        level: event.level === "trace" ? "debug" : event.level === "fatal" ? "error" : event.level,
+        level,
         service: event.service,
-        message: typeof message === "string" ? message : "Event",
+        message,
         data: event,
-      });
+      }, trusted);
     },
     clear() {
       entries.length = 0;

@@ -57,15 +57,10 @@ function isExternalRequest(request: Request): boolean {
 
 function requestPathname(url: string): string | undefined {
   try {
-    return new URL(url).pathname
+    return new URL(url, "http://localhost").pathname
   }
   catch {
-    try {
-      return new URL(url, "http://localhost").pathname
-    }
-    catch {
-      return undefined
-    }
+    return undefined
   }
 }
 
@@ -126,21 +121,10 @@ export function installCompressWithCodecs(
   function resolveCompressors(): { compressor: Compressor, devFallback: Compressor | undefined } {
     if (!compressor) {
       const registry = typeof codecs === "function" ? codecs() : codecs
-      compressor = createCompressorInternal(registry, {
-        compressor: options.compressor,
-        dev,
-        encodings: activeEncodings,
-        etag: options.etag,
-        threshold: options.threshold,
-      })
+      const shared = { compressor: options.compressor, dev, etag: options.etag, threshold: options.threshold }
+      compressor = createCompressorInternal(registry, { ...shared, encodings: activeEncodings })
       devFallback = dev && activeEncodings.length > 0
-        ? createCompressorInternal(registry, {
-            compressor: options.compressor,
-            dev: true,
-            encodings: [],
-            etag: options.etag,
-            threshold: options.threshold,
-          })
+        ? createCompressorInternal(registry, { ...shared, dev: true, encodings: [] })
         : undefined
     }
     return { compressor, devFallback }

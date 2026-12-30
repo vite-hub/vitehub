@@ -203,7 +203,7 @@ onBeforeUnmount(() => {
           aria-labelledby="console-home-signed-out"
         >
           <span class="vitehub-console__overview-mark grid size-10 place-items-center rounded-full border border-default" aria-hidden="true">
-            <ConsoleMark class="size-[1.125rem]" />
+            <ConsoleMark class="size-4.5" />
           </span>
           <h1 id="console-home-signed-out" class="mt-4 text-base font-semibold text-balance text-highlighted">The app refused this Console</h1>
           <p class="mt-1.5 max-w-sm text-sm text-pretty text-muted">
@@ -326,7 +326,7 @@ onBeforeUnmount(() => {
                       class="vitehub-console__overview-row"
                       data-focus-inset
                     >
-                      <ConsoleSectionIcon :icon="section.icon" class="vitehub-console__overview-icon" />
+                      <ConsoleSectionIcon :icon="section.icon" :letter="section.letter" class="vitehub-console__overview-icon" />
                       <span class="truncate font-medium text-highlighted">{{ section.label }}</span>
                       <span v-if="section.metric" class="shrink-0 text-xs tabular-nums text-muted">{{ section.metric }}</span>
                     </RouterLink>

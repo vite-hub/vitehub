@@ -13,9 +13,10 @@ import { planBlobStores } from "./blob-stores.ts"
 import { planRequireCaller } from "./require-caller.ts"
 import { findOption, importedFunction, propertyKey } from "./syntax.ts"
 import type { Planned } from "./syntax.ts"
-import { readDependencies } from "../shared/detect.ts"
+import { readCachedFile, readDependencies } from "../shared/detect.ts"
 import { listSources } from "../shared/source-files.ts"
 
+import type { File } from "@babel/types"
 import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from "../types.ts"
 
 function importedModules(program: ReturnType<typeof parseProgram>): Set<string> {
@@ -159,10 +160,10 @@ function handleFieldRow(path: NodePath, owner: Node | null | undefined, field: s
   return present.find((row): row is HandleFieldRow => row.kind === "renamed-handle-field" && row.from === field && handleReceiver(path, owner, row) === row.receiver)
 }
 
-export function planRenames(file: string, code: string, rows: readonly RenameRow[]): Planned | undefined {
+export function planRenames(file: string, code: string, rows: readonly RenameRow[], parse?: () => File): Planned | undefined {
   const errorCodes = new Map(rows.flatMap(row => row.kind === "renamed-error-code" && code.includes(row.from) ? [[row.from, row] as const] : []))
   if (!/vite-hub[/"']/.test(code) && !errorCodes.size) return undefined
-  const program = parseProgram(code, { jsx: file.endsWith("x"), typescript: /\.[cm]?tsx?$/.test(file) })
+  const program = parse ? parse() : parseProgram(code, { jsx: file.endsWith("x"), typescript: /\.[cm]?tsx?$/.test(file) })
   const modules = importedModules(program)
   const present = rows.filter(row => row.kind !== "renamed-error-code" && modules.has(row.module))
   if (!present.length && !errorCodes.size) return undefined
@@ -341,8 +342,19 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
 export function planPrimitives(file: string, code: string): Planned | undefined {
   let current = code
   let after: string | undefined
+  let cached: { code: string, program: File } | undefined
+  const parse = () => {
+    if (cached?.code === current) return cached.program
+    const program = parseProgram(current, { jsx: file.endsWith("x"), typescript: /\.[cm]?tsx?$/.test(file) })
+    cached = { code: current, program }
+    return program
+  }
   const followUps: Planned["followUps"] = []
-  for (const step of [(text: string) => planRenames(file, text, renames), (text: string) => planRequireCaller(file, text), (text: string) => planBlobStores(file, text)]) {
+  for (const step of [
+    (text: string) => planRenames(file, text, renames, parse),
+    (text: string) => planRequireCaller(file, text, parse),
+    (text: string) => planBlobStores(file, text, parse),
+  ]) {
     const planned = step(current)
     if (!planned) continue
     if (planned.after !== undefined) after = current = planned.after
@@ -394,7 +406,7 @@ export const primitives: Codemod = {
     if (!(await hasViteHub(cwd))) return undefined
     for (const file of await listSources(cwd)) {
       try {
-        const result = planPrimitives(file, await readFile(join(cwd, file), "utf8"))
+        const result = planPrimitives(file, await readCachedFile(join(cwd, file)))
         if (result?.after !== undefined || result?.followUps.length) return { reason: `${file} uses a primitive API that needs migration` }
       }
       catch {

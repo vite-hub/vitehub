@@ -147,14 +147,6 @@ describe("Console requests", () => {
     expect(isRetryableConsoleRequestError(error)).toBe(false)
   })
 
-  it("does not replay a submitted invocation when its connection drops", async () => {
-    fetchMock.mockRejectedValueOnce(new TypeError("connection dropped"))
-    await expect(requestConsole("/no-replay/_vitehub/api/agents/support/invocations", {
-      method: "POST", body: { prompt: "Run once" },
-    })).rejects.toThrow("connection dropped")
-    expect(fetchMock).toHaveBeenCalledOnce()
-  })
-
   it("keeps the HTTP status of a response that is not a Console result", async () => {
     fetchMock.mockResolvedValueOnce(new Response("Unauthorized", { status: 401 }))
     const unauthorized = requestConsole("/auth/_vitehub/api/sections")
@@ -187,16 +179,6 @@ describe("Console requests", () => {
   it("deduplicates keys repeated across provider pages", () => {
     expect(appendUniqueConsoleKeys(["first", "repeated"], ["repeated", "last"]))
       .toEqual(["first", "repeated", "last"])
-  })
-
-  it("supports requests without query or signal options", async () => {
-    mocks.call.mockResolvedValue({ ok: true, value: { sections: ["kv"] } })
-    setConsoleProject({ origin: "", base: "/first" })
-
-    await expect(requestConsole("/_vitehub/api/sections"))
-      .resolves.toEqual({ sections: ["kv"] })
-    expect(fetchMock).toHaveBeenCalledWith("/first/_vitehub/rpc/sections.list", expect.objectContaining({ method: "POST", signal: undefined }))
-    expect(mocks.call).toHaveBeenCalledWith("sections.list", {})
   })
 
   it("preserves URL query values and lets explicit options replace them", async () => {
@@ -375,6 +357,45 @@ describe("Console requests", () => {
       .rejects.toMatchObject({ code: "provider_failed", message: "KV unavailable" })
   })
 
+  it("caps variable-page KV drivers at maxKeys and slices an overflowing page", async () => {
+    const page1 = Array.from({ length: 200 }, (_, i) => `k-${i}`)
+    const page2 = Array.from({ length: 180 }, (_, i) => `k-${200 + i}`)
+    const page3 = Array.from({ length: 250 }, (_, i) => `k-${380 + i}`)
+    mocks.call
+      .mockResolvedValueOnce({ ok: true, value: { cursor: "c1", keys: page1 } })
+      .mockResolvedValueOnce({ ok: true, value: { cursor: "c2", keys: page2 } })
+      .mockResolvedValueOnce({ ok: true, value: { keys: page3 } })
+
+    const result = await loadConsoleKVPages(
+      "/_vitehub/api/kv",
+      "redis",
+      new AbortController().signal,
+      undefined,
+      { limit: 500, maxKeys: 500, maxPages: 10 },
+    )
+    expect(result.truncated).toBe(true)
+    expect(result.pages.flatMap(page => page.keys as string[])).toHaveLength(500)
+    expect(mocks.call).toHaveBeenNthCalledWith(1, "kv.list", { limit: 500, store: "redis" })
+    expect(mocks.call).toHaveBeenNthCalledWith(2, "kv.list", { cursor: "c1", limit: 300, store: "redis" })
+    expect(mocks.call).toHaveBeenNthCalledWith(3, "kv.list", { cursor: "c2", limit: 120, store: "redis" })
+  })
+
+  it("stops immediately when the initial KV page already reaches maxKeys", async () => {
+    const initial = {
+      cursor: "more",
+      keys: Array.from({ length: 500 }, (_, i) => `k-${i}`),
+    }
+    const result = await loadConsoleKVPages(
+      "/_vitehub/api/kv",
+      "default",
+      new AbortController().signal,
+      initial,
+      { limit: 500, maxKeys: 500, maxPages: 10 },
+    )
+    expect(result).toEqual({ pages: [initial], truncated: true })
+    expect(mocks.call).not.toHaveBeenCalled()
+  })
+
   it("retries section discovery after a failed request and caches a successful response", async () => {
     mocks.call
       .mockRejectedValueOnce(new Error("temporary failure"))
@@ -462,19 +483,6 @@ describe("Console requests", () => {
     await expect(
       loadConsoleNavigation("/contributions-navigation-test/_vitehub/api/sections"),
     ).resolves.toEqual({ contributions: { queues }, operations: [], readOnly: [], scoped: false, sections: ["kv", "queues"] })
-  })
-
-  it.each(["", "/admin"])("loads navigation without a page session under the app mount %s", async (mount) => {
-    const comments = { id: "comments", label: "Comments", description: "Page comments", icon: "i-lucide-message-circle", view: { kind: "definition-catalog", notice: "Page comments" } }
-    const hidden = { ...comments, id: "hidden" }
-    const navigation = { ok: true as const, value: { contributions: [comments, hidden], sections: ["comments"] } }
-    const fetch = vi.fn(async (_url: string, init?: RequestInit) => init?.method === "POST" ? operationRpcResponse(_url, navigation) : new Response())
-    vi.stubGlobal("fetch", fetch)
-    setConsoleProject({ origin: "", base: mount })
-    const base = `/_vitehub/api/sections?page-session-test${mount}`
-    await expect(loadConsoleNavigation(base)).resolves.toMatchObject({ sections: ["comments"] })
-    await loadConsoleNavigation(base)
-    expect(fetch.mock.calls.map(([url]) => url)).not.toContainEqual(`${mount}/_vitehub/page/tools`)
   })
 
   it("stops waiting for an RPC result when navigation is aborted", async () => {

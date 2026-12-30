@@ -3,7 +3,6 @@ import type { ChatSpec } from "../types";
 const spec: ChatSpec = {
   "key": "agents",
   "type": "chat",
-  "label": "Node · GitHub App",
   "summary": "A GitHub App delivery starts the Agent when pull request #48 opens. The demo shows a sample reply in the pull request conversation.",
   "files": [
     {
@@ -63,14 +62,6 @@ const spec: ChatSpec = {
       "hot": "reply"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker",
-      "Codex Driver example",
-      "needs configuration"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

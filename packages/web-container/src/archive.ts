@@ -7,9 +7,9 @@ import type { WebContainerFiles, WebContainerSymlink } from "./index.ts"
 const gzipMagic = [0x1F, 0x8B]
 
 async function readBytes(data: Response | ArrayBuffer | Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
-  if (data instanceof Response && !data.ok) throw webContainerErrorDiagnostics.WEB_CONTAINER_ARCHIVE_FAILED({ status: data.status, url: data.url })
-  const response = data instanceof Response ? data : new Response(data instanceof Uint8Array ? new Uint8Array(data) : data)
-  return new Uint8Array(await response.arrayBuffer())
+  if (!(data instanceof Response)) return ArrayBuffer.isView(data) ? new Uint8Array(data) : new Uint8Array(data.slice(0))
+  if (!data.ok) throw webContainerErrorDiagnostics.WEB_CONTAINER_ARCHIVE_FAILED({ status: data.status, url: data.url })
+  return new Uint8Array(await data.arrayBuffer())
 }
 
 async function inflate(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {

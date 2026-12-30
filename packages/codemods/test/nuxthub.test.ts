@@ -1,31 +1,18 @@
-import { cp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, readFile, symlink } from "node:fs/promises"
 import { join } from "node:path"
-import { fileURLToPath } from "node:url"
 
 import { parse } from "@babel/parser"
 import { subset } from "semver"
 import { glob } from "tinyglobby"
-import { afterAll, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
-import { formatMigrationReport, formatReport, runCodemod, runMigration } from "../src/index.ts"
-import { codemodsRange, withVersionPlaceholder } from "./fixture-version.ts"
+import { formatMigrationReport, runCodemod, runMigration } from "../src/index.ts"
+import { codemodsRange } from "./fixture-version.ts"
+import { editAfter, expectFixtureSnapshot } from "./support/codemod.ts"
+import { copyFixture, createApp, fixturesDir, packageRoot, readText } from "./support/temp.ts"
 
-const packageRoot = fileURLToPath(new URL("..", import.meta.url))
 const databasePackage = JSON.parse(await readFile(join(packageRoot, "../database/package.json"), "utf8"))
-const fixtures = join(packageRoot, "test/fixtures")
-const scratch = join(packageRoot, ".tmp/nuxthub-test")
-
-afterAll(() => rm(scratch, { recursive: true, force: true }))
-
-async function app(name: string, files: Record<string, string>): Promise<string> {
-  const directory = join(scratch, name)
-  await rm(directory, { recursive: true, force: true })
-  for (const [path, content] of Object.entries(files)) {
-    await mkdir(join(directory, path, ".."), { recursive: true })
-    await writeFile(join(directory, path), content)
-  }
-  return directory
-}
+const app = (_name: string, files: Record<string, string>) => createApp(files)
 
 describe.each([
   ["nuxthub-starter", "nuxt-hub/starter: database, KV, Blob, and cache with a Wrangler config"],
@@ -34,16 +21,9 @@ describe.each([
   ["nuxthub-layer", "a Nuxt layer with @nuxthub/core as a peer dependency and no hub key: no edits"],
 ])("nuxthub with %s", (name, label) => {
   it(`migrates ${label}`, async () => {
-    const input = join(fixtures, name, "input")
-    const output = join(fixtures, name, "output")
-    const run = await runCodemod("nuxthub", { cwd: input, dryRun: true })
-    for (const edit of run.result.edits) {
-      if (edit.before !== undefined) expect(edit.before).toBe(await readFile(join(input, edit.path), "utf8"))
-      if (edit.after !== null) await expect(withVersionPlaceholder(edit.after)).toMatchFileSnapshot(join(output, edit.path))
-    }
+    const run = await expectFixtureSnapshot("nuxthub", name)
     const written = run.result.edits.filter(edit => edit.after !== null).map(edit => edit.path)
-    expect((await glob(["**/*"], { cwd: output, dot: true })).filter(file => file !== "report.txt").sort()).toEqual(written.sort())
-    await expect(formatReport(run)).toMatchFileSnapshot(join(output, "report.txt"))
+    expect((await glob(["**/*"], { cwd: join(fixturesDir, name, "output"), dot: true })).filter(file => file !== "report.txt").sort()).toEqual(written.sort())
   })
 })
 
@@ -179,9 +159,7 @@ describe("nuxthub", () => {
   })
 
   it("runs through the migration and deletes the moved schema", async () => {
-    const directory = join(scratch, "wizard")
-    await rm(directory, { recursive: true, force: true })
-    await cp(join(fixtures, "nuxthub-starter/input"), directory, { recursive: true })
+    const directory = await copyFixture("nuxthub-starter")
     const migration = await runMigration({ cwd: directory })
     expect(migration.steps.map(step => [step.codemod.name, step.detection.reason, step.error])).toEqual([
       ["nuxthub", "nuxt.config.ts lists @nuxthub/core in modules", undefined],
@@ -191,12 +169,10 @@ describe("nuxthub", () => {
   })
 
   it("leaves kv.keys() unchanged and names kv.list({ prefix }) in a follow-up", async () => {
-    const directory = join(scratch, "keys")
-    await rm(directory, { recursive: true, force: true })
-    await cp(join(fixtures, "nuxthub-atinotes/input"), directory, { recursive: true })
+    const directory = await copyFixture("nuxthub-atinotes")
     const migration = await runMigration({ cwd: directory })
     expect(migration.steps.map(step => [step.codemod.name, step.error])).toEqual([["nuxthub", undefined]])
-    expect(await readFile(join(directory, "server/api/pages.ts"), "utf8")).toContain("return kv.keys()")
+    expect(await readText(directory, "server/api/pages.ts")).toContain("return kv.keys()")
     expect(migration.steps[0]?.result?.followUps.map(followUp => followUp.message)).toContain("ViteHub KV has no keys method. Rewrite this call as kv.list({ prefix }). It resolves to an [error, { keys }] tuple. See https://vitehub.dev/docs/kv/server-api.")
   })
 
@@ -518,7 +494,7 @@ describe("nuxthub", () => {
       "package.json": `${JSON.stringify({ dependencies: { "@nuxthub/core": "^0.10.0", "drizzle-orm": "^0.44.0" } }, null, 2)}\n`,
     })
     const run = await runCodemod("nuxthub", { cwd: directory, dryRun: true })
-    const after = (path: string) => run.result.edits.find(edit => edit.path === path)?.after
+    const after = (path: string) => editAfter(run, path)
     expect(after("nuxt.config.ts")).toMatchInlineSnapshot(`
       "export default defineNuxtConfig({
         modules: ['vite-hub/nuxt'],

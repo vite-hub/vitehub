@@ -1,4 +1,4 @@
-import type { CopyValue } from "./use-copy.ts";
+import type { CopyValue } from "./core.ts";
 
 export type CopyButtonVariant = "ghost" | "outline" | "solid";
 export type CopyButtonSize = "xs" | "sm" | "md";

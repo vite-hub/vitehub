@@ -1,0 +1,5 @@
+title: Analytics
+icon: i-vitehub-analytics
+order: 955
+category: Develop and deploy
+related: [database, kv]

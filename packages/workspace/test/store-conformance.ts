@@ -38,7 +38,7 @@ export function defineStoreConformance({ capabilities, create, skip = false, tit
     for (const { name, run } of capabilityCases({
       primitive: "WORKSPACE",
       capabilities,
-      facts: ["persistent", "conditionalWrites", "gitAuthor"],
+      facts: ["persistent", "conditionalWrites", "gitAuthor", "partitions"],
       operations: {
         retainedHistory: async () => await workspace.history.head(),
         deleteRef: async () => await workspace.history.deleteRef({ ref: "draft" }),

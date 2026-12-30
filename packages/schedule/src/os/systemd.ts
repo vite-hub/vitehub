@@ -3,7 +3,7 @@ import { systemdAssignment, systemdExecArgument, systemdValue } from "@vite-hub/
 
 import { isDayRestricted, isWeekdayRestricted } from "./cron.ts"
 import { osScheduleErrors } from "./errors.ts"
-import { commandOutput, generatedHeader, pathsFor } from "./host.ts"
+import { commandOutput, generatedHeader, pad2, pathsFor, removeFiles } from "./host.ts"
 
 import type { Result } from "@vite-hub/runtime"
 import type { CronFields } from "./cron.ts"
@@ -17,11 +17,7 @@ function lineBreak(): never {
   throw invariantError("a systemd value has a line break after validation")
 }
 
-function pad(value: number): string {
-  return String(value).padStart(2, "0")
-}
-
-function calendarList(values: readonly number[], size: number, format: (value: number) => string = pad): string {
+function calendarList(values: readonly number[], size: number, format: (value: number) => string = pad2): string {
   if (values.length === size) return "*"
   const parts: string[] = []
   for (let start = 0; start < values.length;) {
@@ -288,10 +284,7 @@ export function createSystemdDriver(host: OsHost, scope: OsScheduleScope): OsDri
         if (result.code !== 0 && !notLoaded.test(commandOutput(result))) return failed(args, result)
       }
       await systemctl("clean", "--what=state", `${name}.timer`)
-      const removed: string[] = []
-      for (const file of [files.timer, files.service, ...(logFile ? [logFile] : [])]) {
-        if (await host.fs.rm(file)) removed.push(file)
-      }
+      const removed = await removeFiles(host, [files.timer, files.service, logFile])
       const [reloadError] = await run("daemon-reload")
       if (reloadError) return [reloadError, undefined]
       await systemctl("reset-failed", `${name}.service`, `${name}.timer`)

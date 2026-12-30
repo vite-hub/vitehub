@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 
 import type { ChatStatus, FileUIPart } from "ai";
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type DefineComponent, h } from "vue";
 import * as attachments from "../registry/prompt-input/files.ts";
 import { PromptInput as PromptInputSFC, PromptInputAttach, PromptInputSubmit, PromptInputTextarea } from "../src/components/prompt-input.ts";
 import type { PromptInputProps } from "../registry/prompt-input/types.ts";
+import { mountTest, selectInputFiles, stubMatchMedia } from "./support/dom.ts";
 
 const PromptInput = PromptInputSFC as DefineComponent<PromptInputProps>;
 
@@ -18,7 +19,7 @@ const filePart: FileUIPart = {
 };
 
 async function renderPrompt(status: ChatStatus = "ready") {
-  const wrapper = mount(PromptInput, {
+  const wrapper = mountTest(PromptInput, {
     global: { stubs: { ViteHubIcon: true } },
     props: { modelValue: "Read these notes", status },
   });
@@ -27,19 +28,15 @@ async function renderPrompt(status: ChatStatus = "ready") {
 }
 
 async function pickFile(wrapper: Awaited<ReturnType<typeof renderPrompt>>) {
-  const input = wrapper.get('input[type="file"]');
-  Object.defineProperty(input.element, "files", {
-    configurable: true,
-    value: [new File(["notes"], "notes.txt", { type: "text/plain" })],
-  });
-  await input.trigger("change");
+  selectInputFiles(wrapper.get<HTMLInputElement>('input[type="file"]').element, [new File(["notes"], "notes.txt", { type: "text/plain" })]);
+  await flushPromises();
 }
 
 afterEach(() => vi.restoreAllMocks());
 
 describe("PromptInput submission with Nuxt UI", () => {
   it("blocks custom submit buttons and form submission while read-only, then resumes", async () => {
-    const wrapper = mount(PromptInput, {
+    const wrapper = mountTest(PromptInput, {
       attachTo: document.body,
       props: { modelValue: "Sending", readonly: true },
       slots: {
@@ -58,11 +55,10 @@ describe("PromptInput submission with Nuxt UI", () => {
     expect(wrapper.get("button").element.disabled).toBe(false);
     await wrapper.get("button").trigger("click");
     expect(wrapper.emitted("submit")).toEqual([[{ text: "Sending", files: [] }]]);
-    wrapper.unmount();
   });
 
   it("takes no input while disabled, and keeps Stop pressable", async () => {
-    const wrapper = mount(PromptInput, {
+    const wrapper = mountTest(PromptInput, {
       global: { stubs: { ViteHubIcon: true } },
       props: { disabled: true, files: [filePart], modelValue: "Read these notes" },
     });
@@ -88,7 +84,6 @@ describe("PromptInput submission with Nuxt UI", () => {
     expect(wrapper.get("textarea").element.disabled).toBe(false);
     await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
     expect(wrapper.emitted("submit")).toEqual([[{ text: "Read these notes", files: [filePart] }]]);
-    wrapper.unmount();
   });
 
   it.each(["submitted", "streaming", "error"] satisfies ChatStatus[])(
@@ -108,7 +103,6 @@ describe("PromptInput submission with Nuxt UI", () => {
       await wrapper.setProps({ status: "ready" });
       await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
       expect(wrapper.emitted("submit")).toEqual([[{ text: "Read these notes", files: [] }]]);
-      wrapper.unmount();
     },
   );
 
@@ -117,33 +111,28 @@ describe("PromptInput submission with Nuxt UI", () => {
     await wrapper.get("textarea").trigger("keydown", { key: "Enter", isComposing: true });
     await wrapper.get("textarea").trigger("keydown", { key: "Enter", shiftKey: true });
     expect(wrapper.emitted("submit")).toBeUndefined();
-    wrapper.unmount();
   });
 
   it.each([
     ["(pointer: fine)", "send"],
     ["(pointer: coarse)", "enter"],
   ])("labels the on-screen Enter key for %s as %s", async (primary, hint) => {
-    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === primary }));
+    stubMatchMedia((query) => query === primary);
     const wrapper = await renderPrompt();
     expect(wrapper.get("textarea").attributes("enterkeyhint")).toBe(hint);
-    wrapper.unmount();
-    vi.unstubAllGlobals();
   });
 
   it.each([
     ["sends on a device with a fine pointer", "(pointer: fine)", true],
     ["adds a line on a touch-only device", "(pointer: coarse)", false],
   ])("Enter %s", async (_label, primary, sends) => {
-    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === primary }));
+    stubMatchMedia((query) => query === primary);
     const wrapper = await renderPrompt();
     const event = new KeyboardEvent("keydown", { key: "Enter", cancelable: true });
     wrapper.get("textarea").element.dispatchEvent(event);
     await flushPromises();
     expect(event.defaultPrevented).toBe(sends);
     expect(wrapper.emitted("submit") !== undefined).toBe(sends);
-    wrapper.unmount();
-    vi.unstubAllGlobals();
   });
 
   it.each([
@@ -154,7 +143,6 @@ describe("PromptInput submission with Nuxt UI", () => {
     const wrapper = await renderPrompt();
     await wrapper.get("textarea").trigger("keydown", { key: "Enter", ...modifiers });
     expect(wrapper.emitted("submit")).toBeUndefined();
-    wrapper.unmount();
   });
 
   it("supports attachment-only submission through the real Nuxt UI guard", async () => {
@@ -167,7 +155,6 @@ describe("PromptInput submission with Nuxt UI", () => {
       [{ text: "", files: [filePart] }],
       [{ text: "", files: [filePart] }],
     ]);
-    wrapper.unmount();
   });
 
   it("waits for all concurrent attachment batches before allowing submission", async () => {
@@ -196,7 +183,6 @@ describe("PromptInput submission with Nuxt UI", () => {
     expect(wrapper.get('button[aria-label="Send prompt"]').attributes("disabled")).toBeUndefined();
     await wrapper.get("form").trigger("submit");
     expect(wrapper.emitted("submit")).toEqual([[{ text: "Read these notes", files }]]);
-    wrapper.unmount();
   });
 
   it("restores submission after a read fails and preserves the draft and existing files", async () => {
@@ -214,13 +200,12 @@ describe("PromptInput submission with Nuxt UI", () => {
     expect(wrapper.get('button[aria-label="Send prompt"]').attributes("disabled")).toBeUndefined();
     await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
     expect(wrapper.emitted("submit")).toEqual([[{ text: "Read these notes", files: [filePart] }]]);
-    wrapper.unmount();
   });
 
   it("keeps the custom submit icon mounted while a file is preparing", async () => {
     const pending = Promise.withResolvers<FileUIPart>();
     vi.spyOn(attachments, "fileToUIPart").mockReturnValue(pending.promise);
-    const wrapper = mount(PromptInput, {
+    const wrapper = mountTest(PromptInput, {
       props: { modelValue: "Read these notes" },
       slots: {
         default: () => [
@@ -240,7 +225,6 @@ describe("PromptInput submission with Nuxt UI", () => {
     await flushPromises();
     expect(button.text()).toBe("Send");
     expect(button.element).toHaveProperty("disabled", false);
-    wrapper.unmount();
   });
 
   it.each(["streaming", "error"] satisfies ChatStatus[])(
@@ -257,7 +241,6 @@ describe("PromptInput submission with Nuxt UI", () => {
       expect(wrapper.emitted(status === "error" ? "retry" : "stop")).toHaveLength(1);
       pending.resolve(filePart);
       await flushPromises();
-      wrapper.unmount();
     },
   );
 

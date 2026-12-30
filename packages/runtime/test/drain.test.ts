@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { createServer } from "node:http"
 
 import { describe, expect, it } from "vitest"
 
 import { runDrain } from "../src/internal/drain.ts"
+import { startHttpServer } from "./support/lifecycle.ts"
 
 function output() {
   const streams = { stderr: "", stdout: "" }
@@ -35,7 +35,7 @@ describe("vitehub drain", () => {
     let requests = 0
     let errorBodyClosed = false
     let closedBeforeRetry = false
-    const server = createServer((_request, response) => {
+    const { url } = await startHttpServer((_request, response) => {
       requests += 1
       if (requests === 1) {
         response.once("close", () => { errorBodyClosed = true })
@@ -47,23 +47,13 @@ describe("vitehub drain", () => {
       response.setHeader("content-type", "application/json")
       response.end(JSON.stringify({ status: "drained" }))
     })
-    server.listen(0, "127.0.0.1")
-    await once(server, "listening")
-    try {
-      const address = server.address()
-      if (!address || typeof address === "string") throw new Error("Expected a listening TCP server")
-      const io = output()
-      const code = await runDrain([String(process.pid), `http://127.0.0.1:${address.port}`], io)
+    const io = output()
+    const code = await runDrain([String(process.pid), url], io)
 
-      expect(code).toBe(0)
-      expect(io.streams).toEqual({ stderr: "", stdout: "" })
-      expect(requests).toBe(2)
-      expect(closedBeforeRetry).toBe(true)
-    }
-    finally {
-      server.closeAllConnections()
-      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
-    }
+    expect(code).toBe(0)
+    expect(io.streams).toEqual({ stderr: "", stdout: "" })
+    expect(requests).toBe(2)
+    expect(closedBeforeRetry).toBe(true)
   })
 
   it.each(["-h", "--help"])("prints help for %s", async (argument) => {

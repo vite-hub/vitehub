@@ -1,3 +1,4 @@
+import { emitRunFailed } from "@vite-hub/runtime/internal/run-failed"
 import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -77,6 +78,24 @@ async function subscribe(owner = "user_ana") {
   return endpoint
 }
 
+async function subscribeMany(count: number) {
+  const ids: string[] = []
+  configureMemberSubscriptions({
+    trustedHosts: [host],
+    authorize: (request) => {
+      checks.push(request)
+      return answer(request)
+    },
+    events: { matches: name => name === "review.approved", endpoints: () => ids },
+  })
+  for (let index = 0; index < count; index++) {
+    const [error, endpoint] = await createMemberEndpoint({ owner: `user_${index}`, name: "Thread", kind: "url", url: `https://${host}/hooks/${index}`, secret: memberSecret, hosts: [host] })
+    if (error) throw error
+    ids.push(endpoint.id)
+  }
+  return ids
+}
+
 beforeEach(async () => {
   wakes = []
   posts = []
@@ -108,11 +127,26 @@ afterEach(() => {
 
 describe("events to a webhook of the app", () => {
   it("takes listed events in a code-only app and leaves failed runs to onRunFailed", async () => {
-    install(["forms.submit", "workflow.failed"])
+    install(["forms.submit", "workflow.failed", "@payment.failed", "@queue.failed"])
+    expect(hubEventListener("@webhooks")?.matches("payment.failed")).toBe(false)
+    expect(hubEventListener("@webhooks")?.matches("queue.failed")).toBe(false)
     const listener = hubEventListener("@webhooks")
     expect(listener?.matches("forms.submit")).toBe(true)
     expect(listener?.matches("comments.comment")).toBe(false)
     expect(listener?.matches("workflow.failed")).toBe(false)
+  })
+
+  it.each(["payment.failed", "queue.failed"])("still delivers an app event named %s", async (name) => {
+    install([name])
+    const failure = { error: { message: "failed" }, failedAt: "2026-11-18T03:00:00.000Z" }
+    await emitRunFailed({ ...failure, event: "payment.failed", order: "order-1" })
+    await emitRunFailed({ ...failure, event: "queue.failed", queue: "mail", jobId: "job-1" })
+    expect(wakes).toHaveLength(0)
+    expect(hubEventListener("@webhooks")?.matches(name)).toBe(true)
+    await emit(event({ name }))
+    for (const wake of wakes.slice()) await deliverWebhookWake(wake)
+    expect(posts).toHaveLength(1)
+    expect(JSON.parse(posts[0]!.body)).toMatchObject({ event: name, id: "evt_1", data: { submission: "s-1" } })
   })
 
   it("sends one signed post per event id, even when the fan-out runs twice", async () => {
@@ -311,6 +345,57 @@ describe("member subscriptions", () => {
     expect(await store.list({ webhook: `@${endpoint.id}` })).toMatchObject([{ state: "cancelled" }])
     expect(await store.list({ webhook: "invoices" })).toMatchObject([{ state: "dead" }])
     expect(posts).toHaveLength(0)
+  })
+
+  it("posts one event to six member endpoints at a time, once each", async () => {
+    install()
+    const ids = await subscribeMany(12)
+    let open = 0
+    let most = 0
+    let release = () => {}
+    let full = new Promise<void>(resolve => (release = resolve))
+    vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit) => {
+      const request = new Request(input, init)
+      posts.push({ url: request.url, headers: request.headers, body: await request.text() })
+      most = Math.max(most, ++open)
+      const round = full
+      if (open === 6) {
+        release()
+        full = new Promise<void>(resolve => (release = resolve))
+      }
+      await Promise.race([round, new Promise(resolve => setTimeout(resolve, 200))])
+      open--
+      return new Response("ok", { status: 202 })
+    })
+    await emit(event({ name: "review.approved" }))
+    await emit(event({ name: "review.approved" }))
+    expect(most).toBe(6)
+    expect(posts.map(post => new URL(post.url).pathname).toSorted()).toEqual(ids.map((_, index) => `/hooks/${index}`).toSorted())
+    for (const post of posts) expect(await verified(post, memberSecret)).toBe(true)
+    expect(checks.filter(check => check.phase === "send").map(check => check.endpoint.id).toSorted()).toEqual(ids.toSorted())
+    const [, deliveries] = await listWebhookDeliveries()
+    expect(deliveries!.map(delivery => [delivery.webhook, delivery.state]).toSorted()).toEqual(ids.map(id => [`@${id}`, "sent"]).toSorted())
+  })
+
+  it("posts to the other member endpoints while one receiver does not answer", async () => {
+    install()
+    const ids = await subscribeMany(12)
+    let answerDead = (_response: Response) => {}
+    vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit) => {
+      const request = new Request(input, init)
+      posts.push({ url: request.url, headers: request.headers, body: await request.text() })
+      if (new URL(request.url).pathname !== "/hooks/0") return new Response("ok", { status: 202 })
+      return await new Promise<Response>(resolve => (answerDead = resolve))
+    })
+    const sent = emit(event({ name: "review.approved" }))
+    await vi.waitFor(() => expect(posts).toHaveLength(12))
+    answerDead(new Response("down", { status: 503 }))
+    await sent
+    await emit(event({ name: "review.approved" }))
+    expect(posts).toHaveLength(12)
+    const [, deliveries] = await listWebhookDeliveries()
+    expect(deliveries!.map(delivery => [delivery.webhook, delivery.state, delivery.attempts]).toSorted())
+      .toEqual(ids.map((id, index) => [`@${id}`, index === 0 ? "pending" : "sent", 1]).toSorted())
   })
 
   it("checks the effective host after the policy replaces a retired destination", async () => {

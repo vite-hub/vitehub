@@ -28,7 +28,7 @@ export { aiGatewayEnv } from "./env.ts"
 export type { AiGatewayEnvField } from "./env.ts"
 export { aiGatewayHarnessRoute, aiGatewayHarnessRoutes } from "./harnesses.ts"
 export type { AiGatewayHarness, AiGatewayHarnessRoute, AiGatewayHarnessRoutes } from "./harnesses.ts"
-export { alibaba, anthropic, cliproxy, cloudflare, cloudflareAccess, deepseek, defineAiGateway, emulate, google, litellm, minimax, moonshot, ollama, openai, openrouter, typesafe, vercel, zai } from "./presets.ts"
+export { alibaba, anthropic, cliproxy, cloudflare, cloudflareAccess, deepseek, defineAiGateway, emulate, google, litellm, minimax, moonshot, ollama, openai, openrouter, trustedrouter, typesafe, vercel, zai } from "./presets.ts"
 export type {
   AiAskGatewayOptions,
   AiGatewayPresetOptions,

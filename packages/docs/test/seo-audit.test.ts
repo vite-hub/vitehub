@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest"
 
-import { docsSeoHints, docsSeoProblems, docsSitemapPaths, readDocsSeoPage } from "../src/seo-audit.ts"
+import { checkDocsLinks } from "../src/check-links.ts"
+import { docsSeoHints, docsSeoProblems, docsSitemapPaths, readDocsSeoAndLinks, readDocsSeoPage } from "../src/seo-audit.ts"
+import { tempDirSync } from "./support/temp.ts"
+import { join } from "node:path"
 
 const origin = "https://acme.dev"
 const words = (count: number) => Array.from({ length: count }, (_, index) => `word${index}`).join(" ")
@@ -166,5 +169,23 @@ describe("docsSeoProblems", () => {
       "/docs/plain has no og:url tag, so share previews and site audits call its Open Graph tags incomplete. Pages from `useDocsSeo()` set them; an app page that writes its own head needs them too.",
     ])
     expect(noImage.twitterCard).toBeNull()
+  })
+
+  it("produces identical SEO and link-check results from a single HTML parse via readDocsSeoAndLinks", () => {
+    const doc = html({
+      title: "KV &amp; Blob · Acme",
+      canonical: "https://acme.dev/docs/kv",
+      body: `<h1 id="top">KV</h1><h2>Guide</h2><div class="docs-example-preview"><h1>Demo</h1><h4>Nested</h4></div>`
+        + `<p>${words(160)}</p><a href="/docs/kv#top">Top</a><a href="/missing">Missing</a>`,
+    })
+    const expectedSeo = readDocsSeoPage("/docs/kv", doc, origin)
+    const combined = readDocsSeoAndLinks("/docs/kv", doc, origin)
+    expect(combined.seo).toEqual(expectedSeo)
+    expect(combined.links.ids.has("top")).toBe(true)
+    expect(combined.links.links).toEqual(["https://acme.dev/docs/kv", "/docs/kv#top", "/missing"])
+
+    const dir = tempDirSync("docs-shared-audit-", { "docs/kv.html": doc })
+    const parsed = new Map([[join(dir, "docs/kv.html"), combined.links]])
+    expect(() => checkDocsLinks({ dir, siteUrl: origin, parsed })).toThrow(/links to \/missing, which has no page or file/)
   })
 })

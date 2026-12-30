@@ -6,16 +6,7 @@ import { createRuntimeRegistry } from "../src/core/resolve.ts"
 import { resolveServerEnv } from "../src/server.ts"
 import { env, hubEnv } from "../src/vite.ts"
 import { cloudflareRequest } from "./cloudflare-request.ts"
-
-function declarationError(run: () => unknown): unknown {
-  try {
-    run()
-  }
-  catch (error) {
-    return error
-  }
-  throw new Error("Expected the declarations to fail.")
-}
+import { captureError as declarationError } from "./support/env.ts"
 
 describe("Env canonical name clashes", () => {
   it("names the app key, the variable, and the ViteHub declaration that it repeats", () => {

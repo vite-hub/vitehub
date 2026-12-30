@@ -3,7 +3,6 @@ import type { CodeResultSpec } from "../types";
 const spec: CodeResultSpec = {
   "key": "webhooks",
   "type": "code-result",
-  "label": "Node · local Queue",
   "summary": "Each comment updates the pending t3 delivery and restarts the 30-minute wait. The first attempt is 30 minutes after the last comment. The receiver answers 500, and the retry sends the same delivery id and gets 200.",
   "files": [
     {
@@ -96,27 +95,6 @@ const spec: CodeResultSpec = {
       "hot": "delivery"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker",
-      "local Queue",
-      "needs configuration"
-    ],
-    [
-      "Cloudflare",
-      "Queues",
-      "needs configuration"
-    ],
-    [
-      "Vercel",
-      "Vercel Queues",
-      "needs configuration"
-    ]
-  ],
-  "off": [
-    "Netlify",
-    "Deno"
-  ]
 };
 
 export default spec;

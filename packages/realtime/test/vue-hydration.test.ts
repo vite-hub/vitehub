@@ -2,7 +2,7 @@
 import { Editor } from "@tiptap/core"
 import { createApp, createSSRApp, defineComponent, h, nextTick, onMounted, onScopeDispose, ref } from "vue"
 import { renderToString } from "vue/server-renderer"
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, expect, it, onTestFinished, vi } from "vitest"
 
 import { useRealtimeTiptap } from "../src/vue.ts"
 import { FakeSocket } from "./client-socket.ts"
@@ -72,11 +72,7 @@ it("constructs an editor from extensions captured during component setup", () =>
     },
   })
   const app = createApp(App)
-  try {
-    app.mount(document.createElement("div"))
-    expect(editor?.schema.topNodeType.name).toBe("doc")
-  }
-  finally {
-    app.unmount()
-  }
+  onTestFinished(() => app.unmount())
+  app.mount(document.createElement("div"))
+  expect(editor?.schema.topNodeType.name).toBe("doc")
 })

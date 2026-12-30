@@ -1,6 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { readFile } from "node:fs/promises"
 import { pathToFileURL } from "node:url"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -11,34 +9,27 @@ import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setu
 import { createEmail } from "../src/client.ts"
 import logEmailDriver from "../src/drivers/log.ts"
 import { hubEmail } from "../src/vite.ts"
+import { clearOutboxGlobals, createTempProject } from "./support/env.ts"
+import { configureEmailPlugin } from "./support/vite.ts"
 
 import type { TestEmailClient } from "../src/test.ts"
 import type { EmailDefinition, EmailMessage } from "../src/types.ts"
 
-type ConfigHook = (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
-type ConfigResolvedHook = (config: { root: string }) => Promise<void>
-
-const tempDirs: string[] = []
 const message: EmailMessage = { from: "team@example.com", subject: "Join the team", text: "https://example.com/invite/1", to: ["ada@example.com", { email: "bob@example.com", name: "Bob" }] }
 
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
   vi.resetModules()
   Reflect.deleteProperty(globalThis, viteHubTestModeKey)
-  Reflect.deleteProperty(globalThis, Symbol.for("vitehub.email.outbox"))
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.email.definition"))
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
+  clearOutboxGlobals()
 })
 
 async function generatedDefinition(options: Parameters<typeof hubEmail>[0], command: "build" | "serve", hosting = "node"): Promise<{ code: string, definition?: EmailDefinition & { canSend?: boolean } }> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-email-log-"))
-  tempDirs.push(root)
-  await writeFile(join(root, "package.json"), JSON.stringify({ private: true }))
+  const root = await createTempProject("vitehub-email-log-")
   const plugin = hubEmail({ ...options, hosting } as Parameters<typeof hubEmail>[0])
-  await (plugin.config as ConfigHook)({ root }, { command, mode: command === "serve" ? "development" : "production" })
-  await (plugin.configResolved as ConfigResolvedHook)({ root })
-  const handler = plugin.api.getDefinition()!.handler
+  const { definition: handler } = await configureEmailPlugin(plugin, root, command)
   const code = await readFile(handler, "utf8")
   if (hosting === "cloudflare") return { code }
   const module: { definition: EmailDefinition & { canSend?: boolean } } = await import(`${pathToFileURL(handler).href}?${command}`)

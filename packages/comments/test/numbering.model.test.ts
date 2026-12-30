@@ -6,7 +6,7 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
 import fc from "fast-check"
 import postgres from "postgres"
-import { afterAll, describe, expect, it, vi } from "vitest"
+import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { connectDatabase } from "../../database/src/connect/node.ts"
 import { trackPostgresTransactionScopes } from "../../database/src/runtime/postgres-transaction.ts"
@@ -290,22 +290,20 @@ describe.each(drivers)("thread numbers on $name", (driver) => {
 describe.skipIf(!postgresUrl)("first thread of a scope on Postgres at REPEATABLE READ", () => {
   it("creates both threads when two creates start a new scope at the same time", async () => {
     const client = postgres(postgresUrl!, { connection: { default_transaction_isolation: "repeatable read" }, max: 4, onnotice: () => {} })
-    try {
-      const database = drizzlePostgres({ client })
-      for (const statement of postgresTables) await database.execute(sql.raw(statement))
-      trackPostgresTransactionScopes(database)
-      const comments = install({ database: database as unknown as CommentsDatabase, postgres: true })
-      const doc = `rr-${randomUUID().slice(0, 8)}`
-      await database.execute(sql.raw(`create or replace function vitehub_overlap_counter_inserts() returns trigger language plpgsql as $$ begin perform pg_sleep(0.5); return new; end $$`))
-      await database.execute(sql.raw(`drop trigger if exists vitehub_overlap_counter_inserts on vitehub_comment_counters`))
-      await database.execute(sql.raw(`create trigger vitehub_overlap_counter_inserts before insert on vitehub_comment_counters for each row when (new.scope = 'doc:${doc}') execute function vitehub_overlap_counter_inserts()`))
-      const results = await Promise.all([ada, grace].map(author => comments.create({ subject: { kind: "doc", id: `${doc}@1` }, body: "A comment", author })))
-      expect(results.map(([error]) => error)).toEqual([undefined, undefined])
-      expect(results.map(([, thread]) => thread?.n).sort()).toEqual([1, 2])
-    }
-    finally {
+    onTestFinished(async () => {
       await client.unsafe("drop trigger if exists vitehub_overlap_counter_inserts on vitehub_comment_counters")
       await client.end()
-    }
+    })
+    const database = drizzlePostgres({ client })
+    for (const statement of postgresTables) await database.execute(sql.raw(statement))
+    trackPostgresTransactionScopes(database)
+    const comments = install({ database: database as unknown as CommentsDatabase, postgres: true })
+    const doc = `rr-${randomUUID().slice(0, 8)}`
+    await database.execute(sql.raw(`create or replace function vitehub_overlap_counter_inserts() returns trigger language plpgsql as $$ begin perform pg_sleep(0.5); return new; end $$`))
+    await database.execute(sql.raw(`drop trigger if exists vitehub_overlap_counter_inserts on vitehub_comment_counters`))
+    await database.execute(sql.raw(`create trigger vitehub_overlap_counter_inserts before insert on vitehub_comment_counters for each row when (new.scope = 'doc:${doc}') execute function vitehub_overlap_counter_inserts()`))
+    const results = await Promise.all([ada, grace].map(author => comments.create({ subject: { kind: "doc", id: `${doc}@1` }, body: "A comment", author })))
+    expect(results.map(([error]) => error)).toEqual([undefined, undefined])
+    expect(results.map(([, thread]) => thread?.n).sort()).toEqual([1, 2])
   })
 })

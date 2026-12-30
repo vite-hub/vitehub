@@ -7,19 +7,19 @@ export function hasAuthMembers(context: Pick<AuthContext, "options">): boolean {
   return Boolean(findAccessPolicyPlugin(context.options.plugins)?.members)
 }
 
+export { browserSession } from "./browser-session.ts"
+export { getAuthConsoleForRequest } from "./internal/console-request.ts"
+export { aggregateAuthEvents, getAuthEvents, listAuthEvents } from "./internal/events-read.ts"
+export type { AuthEventReadErrorCode } from "./internal/events-read.ts"
 export {
   AbilityError,
-  aggregateAuthEvents,
   authMiddleware,
   can,
   checkAuthMember,
   checkCaller,
   createAuthHandler,
   default,
-  getAuthConsoleForRequest,
-  getAuthEvents,
   handleAuth,
-  listAuthEvents,
   requireAbility,
   requireAuth,
   requireAuthorization,
@@ -30,7 +30,7 @@ export {
   withAuth,
   withAuthorization,
 } from "./internal/server.ts"
-export type { AbilityErrorData, AuthEventReadErrorCode } from "./internal/server.ts"
+export type { AbilityErrorData } from "./internal/server.ts"
 export type { AuthCaller, AuthCallerError, AuthCallerErrorCode, AuthCallerResult, AuthCallerUser } from "./caller.ts"
 export type { AuthMemberErrorCode } from "./members.ts"
 export type { McpTokenInvalidData, McpTokenInvalidError, McpTokenInvalidReason } from "./mcp-token.ts"

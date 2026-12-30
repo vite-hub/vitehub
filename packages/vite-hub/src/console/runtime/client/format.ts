@@ -17,9 +17,13 @@ export function consoleBytes(bytes: number): string {
   return `${value >= 10 ? Math.round(value) : Math.round(value * 10) / 10} ${units[unit]}`
 }
 
+let numberFormat: Intl.NumberFormat | undefined
+let secondsFormat: Intl.NumberFormat | undefined
+
 /** A count such as `1,234`. */
 export function consoleNumber(value: number): string {
-  return new Intl.NumberFormat("en").format(value)
+  numberFormat ??= new Intl.NumberFormat("en")
+  return numberFormat.format(value)
 }
 
 /**
@@ -33,7 +37,9 @@ export function consoleDuration(ms: number, options: { wholeSeconds?: boolean } 
   if (ms < 1_000) return `${Math.round(ms)}ms`
   const seconds = Math.round(ms / 1_000)
   if (options.wholeSeconds ? seconds < 60 : ms < 60_000) {
-    return options.wholeSeconds ? `${seconds}s` : `${new Intl.NumberFormat("en", { maximumFractionDigits: 1 }).format(ms / 1_000)}s`
+    if (options.wholeSeconds) return `${seconds}s`
+    secondsFormat ??= new Intl.NumberFormat("en", { maximumFractionDigits: 1 })
+    return `${secondsFormat.format(ms / 1_000)}s`
   }
   const minutes = Math.floor(seconds / 60)
   if (minutes < 60) return `${minutes}m ${seconds % 60}s`
@@ -134,6 +140,15 @@ export function consoleStatusValue(value: string): ConsoleStatusValue | undefine
   return { ...status, label: `${word[0]!.toUpperCase()}${word.slice(1)}` }
 }
 
+let relativeFormat: Intl.RelativeTimeFormat | undefined
+let utcDateFormat: Intl.DateTimeFormat | undefined
+let utcDateTimeFormat: Intl.DateTimeFormat | undefined
+
+function shortUtcDate(time: number): string {
+  utcDateFormat ??= new Intl.DateTimeFormat("en", { day: "numeric", month: "short", timeZone: "UTC" })
+  return utcDateFormat.format(time)
+}
+
 function relativeDuration(elapsed: number): string {
   if (elapsed < 60_000) return `${Math.floor(elapsed / 1_000)}s`
   if (elapsed < 3_600_000) return `${Math.floor(elapsed / 60_000)}m`
@@ -152,7 +167,7 @@ export function recentTimestamp(value: string, now: number, options: { seconds?:
   if (options.seconds && elapsed >= 5_000 && elapsed < 60_000) return `${relativeDuration(elapsed)} ago`
   if (elapsed < 60_000) return "now"
   if (elapsed < 86_400_000) return `${relativeDuration(elapsed)} ago`
-  return new Intl.DateTimeFormat("en", { day: "numeric", month: "short", timeZone: "UTC" }).format(time)
+  return shortUtcDate(time)
 }
 
 /**
@@ -161,19 +176,18 @@ export function recentTimestamp(value: string, now: number, options: { seconds?:
  */
 export function consoleRelativeTime(value: string | undefined, now: number | undefined): { label: string, short: string } | undefined {
   if (!value || now === undefined) return undefined
-  const elapsed = now - Date.parse(value)
+  const date = Date.parse(value)
+  const elapsed = now - date
   if (!Number.isFinite(elapsed) || elapsed < 0) return undefined
   if (elapsed < 60_000) return { label: "now", short: "now" }
   if (elapsed < 86_400_000) {
     const hours = elapsed >= 3_600_000
     const amount = Math.floor(elapsed / (hours ? 3_600_000 : 60_000))
-    return { label: new Intl.RelativeTimeFormat("en").format(-amount, hours ? "hour" : "minute"), short: relativeDuration(elapsed) }
+    relativeFormat ??= new Intl.RelativeTimeFormat("en")
+    return { label: relativeFormat.format(-amount, hours ? "hour" : "minute"), short: relativeDuration(elapsed) }
   }
-  const date = Date.parse(value)
-  return {
-    label: new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(date),
-    short: new Intl.DateTimeFormat("en", { day: "numeric", month: "short", timeZone: "UTC" }).format(date),
-  }
+  utcDateTimeFormat ??= new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" })
+  return { label: utcDateTimeFormat.format(date), short: shortUtcDate(date) }
 }
 
 function dayKey(time: number, timeZone?: string): string {

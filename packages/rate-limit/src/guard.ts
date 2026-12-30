@@ -1,22 +1,23 @@
+import { installedAnalyticsKey, recordPrimitiveEvent } from "@vite-hub/internal/runtime/primitive-analytics"
 import { requestLog } from "@vite-hub/internal/runtime/request-log"
 import { isObject } from "@vite-hub/internal/object"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { createError } from "nitro/h3"
 
-import { ambientRateLimitScope, createRateLimitHandle, declaredRateLimitPolicyOf, resolveRateLimitCounter, setupError } from "./handle.ts"
+import { ambientRateLimitScope, checkRateLimitWithPolicy, createRateLimitHandle, declaredRateLimitPolicyOf, resolveRateLimitCounter, setupError } from "./handle.ts"
 import { normalizeRateLimitPolicy, rateLimitPolicyKeys } from "./policy.ts"
 import { rateLimitErrorDiagnostics } from "./error-diagnostics.ts"
 import { isRateLimitPrerender } from "./runtime/state.ts"
 
 import type { ViteHubContext } from "@vite-hub/runtime"
 import type { RateLimitRequestScope } from "./handle.ts"
-import type { CheckRateLimitOptions, RateLimitDecision, RateLimitHandle, RateLimitPolicy, RateLimitRequestEvent, RateLimitResult, RequireRateLimitOptions } from "./types.ts"
+import type { CheckRateLimitOptions, RateLimitDecision, RateLimitHandle, RateLimitLimitedData, RateLimitPolicy, RateLimitRequestEvent, RateLimitResult, RequireRateLimitOptions } from "./types.ts"
 
 const guardOptionKeys = {
   useRateLimit: new Set(rateLimitPolicyKeys),
-  checkRateLimit: new Set([...rateLimitPolicyKeys, "cost", "key"]),
-  requireRateLimit: new Set([...rateLimitPolicyKeys, "code", "cost", "key", "message"]),
+  checkRateLimit: new Set([...rateLimitPolicyKeys, "cost", "key", "keyLimit"]),
+  requireRateLimit: new Set([...rateLimitPolicyKeys, "code", "cost", "key", "keyLimit", "message"]),
 }
 
 function isWebRequest(value: unknown): value is Request {
@@ -73,17 +74,46 @@ function validateRateLimitCall(
   guard: keyof typeof guardOptionKeys,
 ) {
   const id = validateRateLimitId(name, guard)
-  const unknownKey = options && typeof options === "object" && !Array.isArray(options)
-    ? Object.keys(options).find(key => !guardOptionKeys[guard].has(key))
-    : undefined
-  if (unknownKey) {
-    throw rateLimitErrorDiagnostics.RATE_LIMIT_R0011({ message: `\`${guard}()\` does not support the "${unknownKey}" option.` })
+  if (options && typeof options === "object" && !Array.isArray(options)) {
+    const allowed = guardOptionKeys[guard]
+    for (const key in options) {
+      if (Object.hasOwn(options, key) && !allowed.has(key)) {
+        throw rateLimitErrorDiagnostics.RATE_LIMIT_R0011({ message: `\`${guard}()\` does not support the "${key}" option.` })
+      }
+    }
   }
   if ("key" in options && options.key !== undefined && (typeof options.key !== "string" || options.key.length === 0)) {
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0012({ message: `\`${guard}()\` key must be a non-empty string.` })
   }
 
   return { id, policy: normalizeRateLimitPolicy(options) }
+}
+
+const maxReportsPerMinute = 120
+const maxReportedClients = 10_000
+const reportedUntil = new Map<string, number>()
+let reports = { minute: 0, count: 0 }
+
+function reportLimited(event: RateLimitRequestEvent, name: string, key: string, counts: RateLimitLimitedData): void {
+  if (!Reflect.has(globalThis, installedAnalyticsKey)) return
+  const now = Date.now()
+  const minute = Math.floor(now / 60_000)
+  if (reports.minute !== minute) reports = { minute, count: 0 }
+  const client = JSON.stringify([name, key])
+  if ((reportedUntil.get(client) ?? 0) > now || reports.count >= maxReportsPerMinute) return
+  reports.count++
+  reportedUntil.delete(client)
+  reportedUntil.set(client, counts.resetAt?.getTime() ?? now + counts.windowMs)
+  if (reportedUntil.size > maxReportedClients) reportedUntil.delete(reportedUntil.keys().next().value ?? client)
+  if (isRequestEvent(event)) {
+    const standard = getStandardContext(event)
+    const context = !standard.waitUntil && Reflect.get(event, "req") === standard.req
+      ? event
+      : { req: standard.req, waitUntil: standard.waitUntil?.bind(standard) }
+    recordPrimitiveEvent("rate_limited", { name }, context)
+  } else {
+    recordPrimitiveEvent("rate_limited", { name }, isWebRequest(event) ? event : undefined)
+  }
 }
 
 async function consumeRateLimit(
@@ -94,19 +124,20 @@ async function consumeRateLimit(
 ): Promise<RateLimitResult> {
   const { id, policy } = validateRateLimitCall(name, options, guard)
   const scope = getRequestScope(event)
-  const handle = createRateLimitHandle(id, () => policy, () => scope)
-  if (isRateLimitPrerender()) return await handle.check("prerender", { cost: options.cost })
+  const checkOptions = { cost: options.cost, limit: options.keyLimit }
+  if (isRateLimitPrerender()) return await checkRateLimitWithPolicy(id, policy, scope, "prerender", checkOptions)
   const key = options.key ?? getRequestKey(scope) ?? (getViteHubTestMode() ? "test-client" : undefined)
   if (!key) {
     return [setupError(policy, `\`${guard}()\` could not determine a request key, because the request has no client address.`, "Pass `key`, such as the user or tenant ID, to `requireRateLimit()` or `checkRateLimit()` when the request has no client address."), undefined]
   }
-  const result = await handle.check(key, { cost: options.cost })
+  const result = await checkRateLimitWithPolicy(id, policy, scope, key, checkOptions)
   const [refused, decision] = result
+  if (refused?.code === "RATE_LIMIT_LIMITED") reportLimited(event, id, key, refused.data)
   if (refused || decision.cause !== undefined) {
     const retryAfter = refused?.code === "RATE_LIMIT_LIMITED" ? refused.data.retryAfter : undefined
     requestLog(event)?.set({ rateLimit: [{
       name: id,
-      limit: policy.limit,
+      limit: options.keyLimit ?? policy.limit,
       window: policy.window,
       driver: await resolveRateLimitCounter(policy),
       keySource: options.key === undefined ? "client-address" : "option",

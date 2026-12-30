@@ -1,29 +1,17 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { createProvisionNamespace } from "../../cli/src/provision.ts"
 import { getProvisionStatePath, mergeProvisionState, readProvisionedId, readProvisionState, readProvisionStateSync, writeProvisionState } from "../src/provision-state.ts"
+import { tempDir, writeText } from "./support/temp.ts"
 
-const directories: string[] = []
-
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
-
-async function createTempDir() {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-provision-state-"))
-  directories.push(rootDir)
-  return rootDir
-}
+const createTempDir = () => tempDir("vitehub-provision-state-")
 
 async function createStateFile(raw: string) {
   const rootDir = await createTempDir()
-  const path = getProvisionStatePath(rootDir)
-  await mkdir(join(rootDir, ".vitehub"))
-  await writeFile(path, raw)
+  const path = await writeText(getProvisionStatePath(rootDir), raw)
   return { path, rootDir }
 }
 
@@ -148,9 +136,7 @@ describe("provision state", () => {
   })
 
   it("preserves provision categories and identifiers named __proto__", async () => {
-    const rootDir = await createTempDir()
-    await mkdir(join(rootDir, ".vitehub"), { recursive: true })
-    await writeFile(join(rootDir, ".vitehub", "provision.json"), '{"cloudflare":{"__proto__":{"__proto__":"id-prototype"}}}')
+    const { rootDir } = await createStateFile('{"cloudflare":{"__proto__":{"__proto__":"id-prototype"}}}')
 
     const state = await readProvisionState(rootDir)
     expect(readProvisionedId(state, "cloudflare", "__proto__", "__proto__")).toBe("id-prototype")

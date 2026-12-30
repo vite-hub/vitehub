@@ -9,6 +9,7 @@ import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { getItemsOneByOne, setItemsOneByOne } from "./batch.ts"
 
 export type KVRuntimeDriver = Driver & Record<string, unknown> & {
+  removeItems?: (keys: readonly string[], options?: TransactionOptions) => Promise<void>
   validateBatch?: (items: Parameters<NonNullable<Driver["setItems"]>>[0], removals: string[], options?: TransactionOptions) => void | Promise<void>
   /** Deletes the key when it holds the serialized `expected` value. Resolves `true` when this call deleted it. */
   deleteIfEqualsItem?: (key: string, expected: string) => Promise<boolean>
@@ -33,7 +34,11 @@ const atomicDriverMethods = {
 
 const otherOptionalDriverMethods: Partial<Record<KVDriver, readonly string[]>> = {
   "cloudflare": ["validateBatch"],
+  "database": ["removeItems"],
+  "deno-kv": ["removeItems"],
   "fs-lite": ["getItemRaw", "getMeta", "setItemRaw"],
+  "redis": ["removeItems"],
+  "upstash": ["removeItems"],
 }
 
 function optionalDriverMethods(driver: KVDriver): Set<PropertyKey> {
@@ -121,6 +126,7 @@ export function createLazyKVRuntimeDriver(config: ResolvedKVModuleOptions, loadD
     hasItem: async (key, options) => (await resolve()).hasItem(key, options),
     listKeys: async options => (await resolve()).listKeys(options),
     removeItem: async (key, options) => (await resolve()).removeItem?.(key, options),
+    removeItems: optionalMethods.has("removeItems") ? async (keys, options) => (await resolve()).removeItems!(keys, options) : undefined,
     setItem: async (key, value, options) => (await resolve()).setItem?.(key, value, options),
     setItems: async (items, options) => {
       const resolved = await resolve()

@@ -30,6 +30,13 @@ describe("useRateLimit()", () => {
     expect((await upload.peek("user-1"))[1]).toMatchObject({ used: 0 })
   })
 
+  it("counts a key with the limit of the call", async () => {
+    const hooks = useRateLimit("handle-key-limit", policy)
+
+    expect((await hooks.check("hook-1", { limit: 5 }))[1]).toMatchObject({ limit: 5, remaining: 4 })
+    expect((await hooks.check("hook-2"))[1]).toMatchObject({ limit: 3, remaining: 2 })
+  })
+
   it("spends the cost and returns the limited error with seconds in retryAfter", async () => {
     const upload = useRateLimit("handle-cost", policy)
 

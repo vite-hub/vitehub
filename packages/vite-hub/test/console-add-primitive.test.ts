@@ -20,9 +20,9 @@ describe("Add a primitive", () => {
   it("groups the primitives in sidebar order and drops empty groups", () => {
     const groups = groupConsolePrimitives(consoleAddablePrimitives([]))
     expect(groups.map(group => group.label)).toEqual(["Site", "Data", "Users", "AI", "Runtime"])
-    expect(groups.find(group => group.id === "site")?.primitives.map(entry => entry.id)).toEqual(["content", "comments"])
+    expect(groups.find(group => group.id === "site")?.primitives.map(entry => entry.id)).toEqual(["analytics", "content", "comments"])
 
-    const data = groupConsolePrimitives(consoleAddablePrimitives(["content", "comments"]))
+    const data = groupConsolePrimitives(consoleAddablePrimitives(["analytics", "content", "comments"]))
     expect(data[0]?.label).toBe("Data")
   })
 

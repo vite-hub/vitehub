@@ -1,5 +1,6 @@
 /** The dev Setup endpoints of the Vite dev server, as the Setup section calls them. */
 
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import * as v from "valibot"
 
 import { resolveProjectUrl } from "./project"
@@ -291,6 +292,5 @@ export async function waitForSetupRestart(route: string, serverId: string, timeo
 
 /** `vitehub add` or `vitehub remove` with the request, as the page shows it before a plan exists. */
 export function setupCommand(request: SetupPlanRequest): string {
-  const quote = (value: string) => /^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`
-  return ["vitehub", request.action, ...request.features, ...(request.name ? [`--name=${request.name}`] : []), ...(request.options ?? []).map(option => `--option=${option}`), "--yes"].map(quote).join(" ")
+  return ["vitehub", request.action, ...request.features, ...(request.name ? [`--name=${request.name}`] : []), ...(request.options ?? []).map(option => `--option=${option}`), "--yes"].map(shellArgument).join(" ")
 }

@@ -1,12 +1,15 @@
+import { join } from "node:path"
+import { tempDir } from "./support/temp-dir.ts"
+import { PgDialect } from "drizzle-orm/pg-core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createDatabaseAuthEventStore, defaultAuthEventRetention } from "../src/events.ts"
 import { authEventDevice } from "../src/event-plugin.ts"
-import { eventDatabase } from "./event-helpers.ts"
+import { managedEventDatabase as database } from "./support/http.ts"
+import type { SQL } from "drizzle-orm"
+import type { EnvPostgresDatabase } from "@vite-hub/env/database"
 import type { AuthEvent } from "../src/events.ts"
 
-const databases: ReturnType<typeof eventDatabase>[] = []
-function database() { const db = eventDatabase(); databases.push(db); return db }
-afterEach(() => { databases.splice(0).forEach(db => db.sqlite.close()); vi.restoreAllMocks(); vi.useRealTimers() })
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 function event(id: string, time = "2026-10-20T10:00:00.000Z", userId = "u1"): AuthEvent {
   return { id, type: "user.signed_in", time, actor: `user:${userId}`, userId, metadata: { method: "email-password" } }
 }
@@ -107,7 +110,323 @@ describe("auth event SQLite store", () => {
     await expect(store.aggregate({ from: window.to, to: window.from })).rejects.toThrow()
     expect(() => createDatabaseAuthEventStore({ db, retention: { maxRecords: 0 } })).toThrow()
   })
+  it("keeps the default of a retention limit set to undefined", async () => {
+    vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-21T10:00:00Z"))
+    const { db } = database()
+    const store = createDatabaseAuthEventStore({ db, retention: { maxAgeMs: undefined, maxRecords: 1 } })
+    await store.append(event("a")); await store.append(event("b", "2026-10-20T11:00:00.000Z"))
+    expect((await store.list()).events.map(item => item.id)).toEqual(["b"])
+  })
   it("reduces user agents to a coarse device", () => {
     expect(["Mozilla iPhone Mobile", "Mozilla iPad", "Android tablet", "Mozilla Macintosh", "Googlebot", "opaque", null].map(authEventDevice)).toEqual(["mobile", "tablet", "tablet", "desktop", "bot", "unknown", "unknown"])
+  })
+  it("throttles maxAge pruning independently of maxRecords, re-runs on clock rewind, and retries after failure", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-10-21T10:00:00.000Z"))
+    vi.spyOn(Math, "random").mockReturnValue(0.99)
+    const { db, queries } = database()
+    const store = createDatabaseAuthEventStore({ db, retention: { maxAgeMs: 86400_000, maxRecords: 200 } })
+
+    const deleteQueries = () => queries.filter(query => /^\s*DELETE\b/i.test(query))
+    await store.append(event("a", "2026-10-21T10:00:00.000Z"))
+    expect(deleteQueries()).toHaveLength(1)
+    expect(deleteQueries()[0]).toContain("WHERE time <")
+    expect(deleteQueries()[0]).not.toContain(" OR ")
+    expect(deleteQueries()[0]).not.toContain("OFFSET")
+
+    queries.length = 0
+    vi.advanceTimersByTime(59_999)
+    await store.append(event("b", new Date().toISOString()))
+    expect(deleteQueries()).toHaveLength(0)
+
+    vi.advanceTimersByTime(1)
+    await store.append(event("c", new Date().toISOString()))
+    expect(deleteQueries()).toHaveLength(1)
+
+    queries.length = 0
+    vi.setSystemTime(new Date("2026-10-21T10:00:30.000Z"))
+    await store.append(event("d", new Date().toISOString()))
+    expect(deleteQueries()).toHaveLength(1)
+
+    vi.advanceTimersByTime(60_000)
+    let failNextDelete = true
+    const run = db.run.bind(db)
+    const failingStore = createDatabaseAuthEventStore({
+      db: {
+        all: query => db.all(query),
+        run(query) {
+          const before = queries.length
+          if (failNextDelete && before > 0) {
+            const original = db.run(query)
+            if (/^\s*DELETE\b/i.test(queries.at(-1) ?? "")) {
+              failNextDelete = false
+              throw new Error("prune failed")
+            }
+            return original
+          }
+          return run(query)
+        },
+      },
+      retention: { maxAgeMs: 5_000, maxRecords: 200 },
+    })
+    queries.length = 0
+    await expect(failingStore.append(event("e", new Date().toISOString()))).rejects.toThrow("prune failed")
+    expect(deleteQueries()).toHaveLength(1)
+
+    queries.length = 0
+    await failingStore.append(event("f", new Date().toISOString()))
+    expect(deleteQueries()).toHaveLength(1)
+
+    queries.length = 0
+    vi.advanceTimersByTime(4_999)
+    await failingStore.append(event("g", new Date().toISOString()))
+    expect(deleteQueries()).toHaveLength(0)
+
+    vi.advanceTimersByTime(1)
+    await failingStore.append(event("h", new Date().toISOString()))
+    expect(deleteQueries()).toHaveLength(1)
+  })
+  it("shares age cleanup across concurrent appends", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.99)
+    const { db, queries } = database()
+    const store = createDatabaseAuthEventStore({ db })
+    await Promise.all(["a", "b", "c"].map(id => store.append(event(id))))
+    expect(queries.filter(query => query.includes("WHERE time <"))).toHaveLength(1)
+  })
+  it("retries a failed count delete on the next append before resuming sampling", async () => {
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.99)
+    const { db, queries } = database()
+    let attempts = 0
+    const store = createDatabaseAuthEventStore({
+      db: {
+        all: query => db.all(query),
+        run(query) {
+          const result = db.run(query)
+          if (queries.at(-1)?.includes("OFFSET") && ++attempts === 1) throw new Error("count prune failed")
+          return result
+        },
+      },
+    })
+    random.mockReturnValueOnce(0)
+    await expect(store.append(event("a"))).rejects.toThrow("count prune failed")
+    await store.append(event("b"))
+    expect(attempts).toBe(2)
+    await store.append(event("c"))
+    expect(attempts).toBe(2)
+  })
+  it("checks maxRecords on every append when <= 100 and samples at 1 in min(ceil(maxRecords/100), 250) when larger", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-10-21T10:00:00.000Z"))
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.9999)
+    const { db, queries } = database()
+    const smallCap = createDatabaseAuthEventStore({ db, retention: { maxAgeMs: 86400_000, maxRecords: 100 } })
+    await smallCap.append(event("s1", new Date().toISOString()))
+    queries.length = 0
+    await smallCap.append(event("s2", new Date().toISOString()))
+    expect(queries.filter(query => /OFFSET/i.test(query))).toHaveLength(1)
+
+    const largeCap = createDatabaseAuthEventStore({ db, retention: { maxAgeMs: 86400_000, maxRecords: 100_000 } })
+    await largeCap.append(event("l1", new Date().toISOString()))
+    queries.length = 0
+    random.mockReturnValue(1 / 250)
+    await largeCap.append(event("l2", new Date().toISOString()))
+    expect(queries.filter(query => /OFFSET/i.test(query))).toHaveLength(0)
+
+    random.mockReturnValue(0.99 / 250)
+    await largeCap.append(event("l3", new Date().toISOString()))
+    expect(queries.filter(query => /OFFSET/i.test(query))).toHaveLength(1)
+  })
+  it("bounds both maxAge and maxRecords deletes to 500 rows per append and uses indexes without MULTI-INDEX OR", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-10-22T10:00:00.000Z"))
+    const { db, sqlite, queries } = database()
+    const store = createDatabaseAuthEventStore({ db, retention: { maxAgeMs: 86400_000, maxRecords: 50 } })
+    await store.append(event("init", "2026-10-22T10:00:00.000Z"))
+
+    sqlite.exec("BEGIN")
+    const insert = sqlite.prepare("INSERT INTO vitehub_auth_events (id, type, time, actor, user_id, method, payload) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    const oldBase = Date.parse("2026-10-20T00:00:00.000Z")
+    for (let i = 0; i < 650; i++) {
+      const ev = event(`old-${String(i).padStart(4, "0")}`, new Date(oldBase + i * 1000).toISOString())
+      insert.run(ev.id, ev.type, ev.time, ev.actor, ev.userId, ev.metadata.method ?? null, JSON.stringify(ev))
+    }
+    sqlite.exec("COMMIT")
+
+    const ageStore = createDatabaseAuthEventStore({ db, retention: { maxAgeMs: 86400_000, maxRecords: 10_000 } })
+    vi.spyOn(Math, "random").mockReturnValue(0.99)
+    queries.length = 0
+    await ageStore.append(event("fresh-1", "2026-10-22T10:00:01.000Z"))
+    const ageDeleteSql = queries.find(query => /^\s*DELETE\b/i.test(query))!
+    expect(ageDeleteSql).toBeDefined()
+    expect((sqlite.prepare("SELECT COUNT(*) AS count FROM vitehub_auth_events WHERE time < '2026-10-21T10:00:00.000Z'").get() as { count: number }).count).toBe(150)
+    expect((sqlite.prepare("SELECT id FROM vitehub_auth_events ORDER BY time ASC, id ASC LIMIT 1").get() as { id: string }).id).toBe("old-0500")
+
+    const agePlan = sqlite.prepare(`EXPLAIN QUERY PLAN ${ageDeleteSql}`).all("2026-10-21T10:00:00.000Z", 500) as Array<{ detail: string }>
+    const ageDetails = agePlan.map(row => row.detail).join("\n")
+    expect(ageDetails).toContain("vitehub_auth_events_time")
+    expect(ageDetails).not.toContain("MULTI-INDEX OR")
+    expect(ageDetails).not.toContain("TEMP B-TREE")
+
+    vi.advanceTimersByTime(60_000)
+    await ageStore.append(event("fresh-2", "2026-10-22T10:01:01.000Z"))
+    expect((sqlite.prepare("SELECT COUNT(*) AS count FROM vitehub_auth_events WHERE time < '2026-10-21T10:01:00.000Z'").get() as { count: number }).count).toBe(0)
+
+    sqlite.exec("BEGIN")
+    const freshBase = Date.parse("2026-10-22T09:00:00.000Z")
+    for (let i = 0; i < 650; i++) {
+      const ev = event(`cap-${String(i).padStart(4, "0")}`, new Date(freshBase + i * 1000).toISOString())
+      insert.run(ev.id, ev.type, ev.time, ev.actor, ev.userId, ev.metadata.method ?? null, JSON.stringify(ev))
+    }
+    sqlite.exec("COMMIT")
+
+    queries.length = 0
+    await store.append(event("cap-new-1", "2026-10-22T10:02:00.000Z"))
+    const countDeleteSql = queries.find(query => /OFFSET/i.test(query))!
+    expect(countDeleteSql).toBeDefined()
+    expect((sqlite.prepare("SELECT COUNT(*) AS count FROM vitehub_auth_events").get() as { count: number }).count).toBe(154)
+    expect((sqlite.prepare("SELECT id FROM vitehub_auth_events ORDER BY time ASC, id ASC LIMIT 1").get() as { id: string }).id).toBe("cap-0500")
+    expect((await store.list({ limit: 200 })).events).toHaveLength(50)
+    expect((await store.aggregate({ from: "2026-10-22T00:00:00.000Z", to: "2026-10-23T00:00:00.000Z" })).totals.signIns).toBe(50)
+
+    const countPlan = sqlite.prepare(`EXPLAIN QUERY PLAN ${countDeleteSql}`).all(50, 500) as Array<{ detail: string }>
+    const countDetails = countPlan.map(row => row.detail).join("\n")
+    expect(countDetails).toContain("vitehub_auth_events_time")
+    expect(countDetails).not.toContain("MULTI-INDEX OR")
+    expect(countDetails).not.toContain("TEMP B-TREE")
+
+    await store.append(event("cap-new-2", "2026-10-22T10:02:01.000Z"))
+    expect((sqlite.prepare("SELECT COUNT(*) AS count FROM vitehub_auth_events").get() as { count: number }).count).toBe(50)
+  })
+  it("enforces the global maxRecords cap on list() and aggregate() even when sampled physical cleanup is skipped", async () => {
+    vi.useFakeTimers()
+    const baseMs = Date.parse("2026-10-21T10:00:00.000Z")
+    vi.setSystemTime(baseMs + 102 * 1000)
+    vi.spyOn(Math, "random").mockReturnValue(0.99)
+    const { db, queries } = database()
+    const store = createDatabaseAuthEventStore({ db, retention: { maxAgeMs: 86400_000, maxRecords: 101 } })
+
+    for (let i = 0; i < 102; i++) {
+      const userId = i === 0 ? "oldest-user" : "other-user"
+      await store.append(event(`e-${String(i).padStart(3, "0")}`, new Date(baseMs + i * 1000).toISOString(), userId))
+    }
+
+    queries.length = 0
+    const all = await store.list({ limit: 200 })
+    expect(all.events).toHaveLength(101)
+    expect(all.events.map(item => item.id)).not.toContain("e-000")
+    expect(queries).toHaveLength(1)
+
+    queries.length = 0
+    const byOldestUser = await store.list({ userId: "oldest-user" })
+    expect(byOldestUser.events).toEqual([])
+    expect(queries).toHaveLength(1)
+
+    queries.length = 0
+    const metrics = await store.aggregate({ from: "2026-10-21T00:00:00.000Z", to: "2026-10-22T00:00:00.000Z" })
+    expect(metrics.totals).toEqual({ signUps: 0, signIns: 101, activeUsers: 1, methods: { "email-password": 101 } })
+    expect(queries).toHaveLength(1)
+  })
+  it("emits portable bounded deletes on Postgres without OR predicates", async () => {
+    const dialect = new PgDialect()
+    const executed: string[] = []
+    const pgDb: EnvPostgresDatabase = {
+      async execute(query: SQL) {
+        executed.push(dialect.sqlToQuery(query).sql)
+        return { rows: [] }
+      },
+    }
+    const store = createDatabaseAuthEventStore({ db: pgDb, retention: { maxAgeMs: 86400_000, maxRecords: 50 } })
+    await store.append(event("pg-1", new Date().toISOString()))
+    const deletes = executed.filter(query => /^\s*DELETE\b/i.test(query))
+    expect(deletes).toHaveLength(2)
+    expect(deletes[0]).toContain("WHERE id IN (SELECT id FROM vitehub_auth_events WHERE time <")
+    expect(deletes[0]).not.toContain(" OR ")
+    expect(deletes[1]).toContain("WHERE id IN (SELECT id FROM vitehub_auth_events WHERE (time, id) <=")
+    expect(deletes[1]).not.toContain(" OR ")
+  })
+  it("uses SQLite order for filtered pages with equal timestamps", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-10-21"))
+    const { db } = database()
+    const store = createDatabaseAuthEventStore({ db })
+    await store.append(event("😀"))
+    await store.append(event("\uE000"))
+    const first = await store.list({ userId: "u1", limit: 1 })
+    expect(first.events).toEqual([event("😀")])
+    expect(first.nextCursor).toBeDefined()
+    const second = await store.list({ userId: "u1", limit: 1, cursor: first.nextCursor })
+    expect(second.events).toEqual([event("\uE000")])
+  })
+  it("applies count retention to pages, filters and totals after another connection writes", async () => {
+    vi.useFakeTimers()
+    const baseMs = Date.parse("2026-10-21T10:00:00.000Z")
+    vi.setSystemTime(baseMs + 200 * 1000)
+    vi.spyOn(Math, "random").mockReturnValue(0.99)
+    const path = join(await tempDir(), "events.sqlite")
+    const { db, queries } = database(path)
+    const store = createDatabaseAuthEventStore({ db, retention: { maxAgeMs: 86400_000, maxRecords: 105 } })
+    const peer = createDatabaseAuthEventStore({ db: database(path).db, retention: { maxAgeMs: 86400_000, maxRecords: 105 } })
+
+    for (let i = 0; i < 105; i++) {
+      const userId = i < 3 ? "oldest-user" : i < 10 ? "mid-user" : "other-user"
+      const type = i % 5 === 0 ? "user.signed_up" as const : "user.signed_in" as const
+      await store.append({ ...event(`e-${String(i).padStart(3, "0")}`, new Date(baseMs + i * 1000).toISOString(), userId), type })
+    }
+
+    expect((await store.list({ userId: "oldest-user" })).events).toHaveLength(3)
+    expect((await store.aggregate({ from: "2026-10-21T00:00:00.000Z", to: "2026-10-22T00:00:00.000Z" })).totals.signUps).toBe(21)
+
+    for (let i = 105; i < 108; i++) {
+      await peer.append({ ...event(`e-${String(i).padStart(3, "0")}`, new Date(baseMs + i * 1000).toISOString(), "other-user"), type: "user.signed_in" })
+    }
+
+    queries.length = 0
+    expect((await store.list({ userId: "oldest-user" })).events).toEqual([])
+    expect(queries).toHaveLength(1)
+
+    queries.length = 0
+    const mid = await store.list({ userId: "mid-user" })
+    expect(mid.events).toHaveLength(7)
+    expect(queries).toHaveLength(1)
+
+    queries.length = 0
+    const agg = await store.aggregate({ from: "2026-10-21T00:00:00.000Z", to: "2026-10-22T00:00:00.000Z" })
+    expect(queries).toHaveLength(1)
+    expect(agg.totals.signUps).toBe(20)
+    expect(agg.totals.signIns).toBe(85)
+    expect(agg.totals.signUps + agg.totals.signIns).toBe(105)
+    expect(agg.days.reduce((sum, day) => sum + day.signUps, 0)).toBe(agg.totals.signUps)
+    expect(agg.days.reduce((sum, day) => sum + day.signIns, 0)).toBe(agg.totals.signIns)
+
+    const seen: string[] = []
+    let cursor: string | undefined
+    for (let pageIndex = 0; pageIndex < 5; pageIndex++) {
+      const page = await store.list({ limit: 50, ...(cursor ? { cursor } : {}) })
+      seen.push(...page.events.map(item => item.id))
+      cursor = page.nextCursor
+      if (!cursor) break
+    }
+    expect(cursor).toBeUndefined()
+    expect(seen).toHaveLength(105)
+    expect(seen[0]).toBe("e-107")
+    expect(seen.at(-1)).toBe("e-003")
+    expect(seen).not.toContain("e-000")
+    expect(seen).not.toContain("e-001")
+    expect(seen).not.toContain("e-002")
+
+    const smallCap = createDatabaseAuthEventStore({ db, retention: { maxAgeMs: 86400_000, maxRecords: 3 } })
+    await smallCap.list()
+    queries.length = 0
+    const exact = await smallCap.list({ limit: 3 })
+    expect(queries).toHaveLength(1)
+    expect(queries[0]).not.toContain("OFFSET")
+    expect(exact.events.map(item => item.id)).toEqual(["e-107", "e-106", "e-105"])
+    expect(exact.nextCursor).toBeUndefined()
+    const page1 = await smallCap.list({ limit: 2 })
+    expect(page1.events.map(item => item.id)).toEqual(["e-107", "e-106"])
+    expect(page1.nextCursor).toBeDefined()
+    const page2 = await smallCap.list({ limit: 2, cursor: page1.nextCursor })
+    expect(page2.events.map(item => item.id)).toEqual(["e-105"])
+    expect(page2.nextCursor).toBeUndefined()
   })
 })

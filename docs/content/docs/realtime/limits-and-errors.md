@@ -49,10 +49,15 @@ Room errors happen after the WebSocket opens, so the server closes the connectio
 
 ## Limits
 
-- One WebSocket message is at most 1 MiB.
-- Document state and awareness state (who is here, and their cursors) are each at most 8 MiB per room.
-- One peer can own at most 1,024 awareness clients.
-- One process keeps at most 128 active rooms, also when Node instances share rooms.
+| Boundary | Limit |
+| --- | --- |
+| WebSocket message | 1 MiB |
+| Document updates per client | Bursts of 40, refilled at 20 per second. A client that keeps sending faster is disconnected. |
+| Document state per room | 8 MiB |
+| Awareness state per room | 8 MiB (who is here, and their cursors) |
+| Awareness clients per peer | 1,024 |
+| Active rooms per Node instance | 128, with inactive saved rooms reclaimed first (also when Node instances share rooms) |
+| Save lock on Redis | Renewed every 10 seconds while the save runs. It expires 30 seconds after an instance stops. An instance waits at most 30 seconds for it. |
 
 ## See refusals and failures in logs
 

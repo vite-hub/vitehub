@@ -1,6 +1,5 @@
 import { once } from "node:events"
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { cp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { Worker } from "node:worker_threads"
@@ -8,6 +7,7 @@ import { build } from "esbuild"
 import { resolveConfig } from "vite"
 import { expect, it, vi } from "vitest"
 import { agentRuntimeModule, hubAgent } from "../src/vite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 vi.mock(import("@vite-hub/internal/build/deployment-output"), async (importOriginal) => {
   const original = await importOriginal()
@@ -40,7 +40,7 @@ vi.mock(import("@vite-hub/internal/build/deployment-output"), async (importOrigi
 })
 
 it.each(["deno", "netlify"] as const)("serves listed Channel registration paths in %s output", async (hosting) => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-named-channel-host-"))
+  const root = await tempDir("vitehub-named-channel-host-")
   const packageRoot = resolve(import.meta.dirname, "..")
   try {
     if (hosting === "netlify") vi.stubEnv("VITEHUB_HOST", "netlify")
@@ -149,6 +149,5 @@ it.each(["deno", "netlify"] as const)("serves listed Channel registration paths 
   }
   finally {
     vi.unstubAllEnvs()
-    await rm(root, { recursive: true, force: true })
   }
 }, 60_000)

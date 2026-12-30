@@ -1,7 +1,3 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { H3, H3Event } from "h3"
 import { addRoute, createRouter } from "rou3"
 import { compileRouter } from "rou3/compiler"
@@ -10,6 +6,7 @@ import { describe, expect, it, vi } from "vitest"
 import { resolveAuthViteConfig } from "../src/config.ts"
 import { defineAuth } from "../src/index.ts"
 import { createAuthAccessRouteMatcher, createLazyAuthAccessHandler } from "../src/runtime/server.ts"
+import { tempDir, writeAuthFile } from "./support/temp-dir.ts"
 
 const access = [{ route: "/api/billing" }, { route: "/api/admin/**" }, { route: "/café" }]
 
@@ -105,15 +102,9 @@ describe("Auth access route paths", () => {
       expect(() => defineAuth({ access: { routes: [route] } })).toThrow(expect.objectContaining({ code: "AUTH_C0068" }))
       expect(() => defineAuth({ access: { routes: [{ route }] } })).toThrow(expect.objectContaining({ code: "AUTH_C0068" }))
 
-      const rootDir = await mkdtemp(join(tmpdir(), "vitehub-auth-route-"))
-      try {
-        await mkdir(join(rootDir, "server"), { recursive: true })
-        await writeFile(join(rootDir, "server/auth.ts"), `import { defineAuth } from '@vite-hub/auth'\nexport default defineAuth({ access: { routes: [${JSON.stringify(route)}] } })\n`)
-        expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code: "AUTH_C0068" }))
-      }
-      finally {
-        await rm(rootDir, { force: true, recursive: true })
-      }
+      const rootDir = await tempDir("vitehub-auth-route-")
+      await writeAuthFile(rootDir, [`  access: { routes: [${JSON.stringify(route)}] },`])
+      expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code: "AUTH_C0068" }))
     },
   )
 
@@ -131,16 +122,10 @@ describe("Auth access route paths", () => {
       expect(() => defineAuth({ access: { routes: [route] } })).toThrow(expect.objectContaining({ code: "AUTH_C0068" }))
       expect(() => defineAuth({ access: { routes: [{ route }] } })).toThrow(expect.objectContaining({ code: "AUTH_C0068" }))
 
-      const rootDir = await mkdtemp(join(tmpdir(), "vitehub-auth-route-"))
-      try {
-        await mkdir(join(rootDir, "server"), { recursive: true })
-        for (const entry of [JSON.stringify(route), `{ route: ${JSON.stringify(route)} }`]) {
-          await writeFile(join(rootDir, "server/auth.ts"), `import { defineAuth } from '@vite-hub/auth'\nexport default defineAuth({ access: { routes: [${entry}] } })\n`)
-          expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code: "AUTH_C0068" }))
-        }
-      }
-      finally {
-        await rm(rootDir, { force: true, recursive: true })
+      const rootDir = await tempDir("vitehub-auth-route-")
+      for (const entry of [JSON.stringify(route), `{ route: ${JSON.stringify(route)} }`]) {
+        await writeAuthFile(rootDir, [`  access: { routes: [${entry}] },`])
+        expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code: "AUTH_C0068" }))
       }
     },
   )

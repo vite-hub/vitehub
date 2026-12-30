@@ -1,7 +1,6 @@
 import { appearEffect, createSpring, installMotion, pressEffect, springs, writeMotionStyle } from "@vite-hub/ui/motion/core"
 
 import { invariant } from "../invariant.ts"
-import { viteHubPageExitMenu } from "./page-account.ts"
 import { mountViteHubPageActions } from "./page-actions.ts"
 import { closeViteHubPagePill, dragViteHubPageDock, mountViteHubPagePill, noteViteHubPagePill, storedViteHubPageDock, viteHubPageHexagonSize, viteHubPageMarkPath, viteHubPagePillStyles, viteHubPageSvgIcon, viteHubPillMotion, watchViteHubPageTone } from "./page-pill.ts"
 import { readViteHubPageSession, viteHubPageToolsQuery, viteHubPillAttribute, viteHubPillButtonStyles } from "./page-tools-shared.ts"
@@ -86,24 +85,34 @@ function pageControlAtPillPlace(): boolean {
     const box = element.getBoundingClientRect()
     return box.width * box.height < innerWidth * innerHeight / 2
   }
-  const points = Array.from({ length: 36 }, (_, index) => [
-    Math.min(innerWidth - 1, Math.max(0, innerWidth / 2 - 140 + (index % 18) * 16 + 8)),
-    innerHeight - (index < 18 ? 24 : 44),
+  const points = Array.from({ length: 18 }, (_, index) => [
+    Math.min(innerWidth - 1, Math.max(0, innerWidth / 2 - 128 + (index % 9) * 32)),
+    innerHeight - (index < 9 ? 24 : 44),
   ] as const)
   const walked = new Set<Element>()
+  const fixedAncestor = new Map<Element, Element | null>()
   for (const [x, y] of points) {
     for (const element of document.elementsFromPoint(x, y)) {
       if (walked.has(element)) continue
       walked.add(element)
+      const chain: Element[] = []
+      let found: Element | null = null
       for (let node: Element | null = element; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
         if (node.localName.startsWith("vitehub-")) break
+        if (fixedAncestor.has(node)) {
+          found = fixedAncestor.get(node) ?? null
+          break
+        }
+        chain.push(node)
         const style = getComputedStyle(node)
         if (style.position === "fixed" || (style.position === "sticky" && style.bottom !== "auto")) {
-          if (small(node) || (node !== element && small(element))) return true
+          found = node
           break
         }
         if (/auto|scroll/.test(style.overflowY) && node.scrollHeight > node.clientHeight) break
       }
+      for (const ancestor of chain) fixedAncestor.set(ancestor, found)
+      if (found && (small(found) || (found !== element && small(element)))) return true
     }
   }
   return false
@@ -116,16 +125,20 @@ function asideOf(dock: ViteHubPageToolsDock): ViteHubPageToolsDock {
 function watchPageAsk(change: () => void, signal: AbortSignal): void {
   let asked = pageAsksForMark()
   let seen = storedDockText()
+  const crowdedController = new AbortController()
+  const stopCrowdedWatchers = () => crowdedController.abort()
+  signal.addEventListener("abort", stopCrowdedWatchers, { once: true })
   const check = () => {
     docked ||= storedDockText() !== seen
     const was = crowded
-    crowded = pageControlAtPillPlace()
+    crowded = document.visibilityState === "hidden" ? crowded : pageControlAtPillPlace()
     if (was && !crowded && docked && document.querySelector("vitehub-pill")?.hasAttribute("collapsed")) {
       try { localStorage.setItem(collapsedKey, "1") }
       catch {
-    // Storage access can fail in private browsing or restricted iframes.
-  }
+        // Storage access can fail in private browsing or restricted iframes.
+      }
     }
+    if (docked) stopCrowdedWatchers()
     if (pageAsksForMark() === asked) return
     asked = !asked
     change()
@@ -134,25 +147,35 @@ function watchPageAsk(change: () => void, signal: AbortSignal): void {
   observer.observe(document.documentElement, { attributes: true, attributeFilter: [viteHubPillAttribute] })
   let timer: ReturnType<typeof setTimeout> | undefined
   const later = () => {
-    timer ??= setTimeout(() => {
+    if (docked) return
+    clearTimeout(timer)
+    timer = setTimeout(() => {
       timer = undefined
       check()
     }, 200)
   }
-  const added = new MutationObserver((records) => {
-    if (records.some(record => !(record.target instanceof Element && record.target.localName.startsWith("vitehub-")))) later()
-  })
-  added.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "class", "style"] })
-  addEventListener("scroll", later, { capture: true, passive: true, signal })
-  addEventListener("resize", later, { signal })
+  let added: MutationObserver | undefined
+  if (!docked) {
+    added = new MutationObserver((records) => {
+      if (records.some(record => !(record.target instanceof Element && record.target.localName.startsWith("vitehub-")))) later()
+    })
+    added.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "class", "style"] })
+    addEventListener("scroll", later, { capture: true, passive: true, signal: crowdedController.signal })
+    addEventListener("resize", later, { signal: crowdedController.signal })
+    document.addEventListener("pointerup", later, { signal: crowdedController.signal })
+    crowdedController.signal.addEventListener("abort", () => {
+      added?.disconnect()
+      clearTimeout(timer)
+      timer = undefined
+    }, { once: true })
+  }
   addEventListener("storage", (event) => {
     if (event.key === null || event.key === dockKey) seen = storedDockText()
     later()
   }, { signal })
-  document.addEventListener("pointerup", later, { signal })
   signal.addEventListener("abort", () => {
     observer.disconnect()
-    added.disconnect()
+    added?.disconnect()
     clearTimeout(timer)
   }, { once: true })
 }
@@ -313,7 +336,6 @@ export async function mountViteHubPageTools(input: MountViteHubPageToolsInput): 
       }, keyboard, folded && !matchMedia("(prefers-reduced-motion: reduce)").matches ? folded : undefined)
     })
   }
-  const account = session.account
   const pill = mountViteHubPagePill({
     name: controls.name,
     label: controls.label,
@@ -321,11 +343,6 @@ export async function mountViteHubPageTools(input: MountViteHubPageToolsInput): 
     slots: [actionsSlot, ...session.tools.map(tool => tool.id), accountSlot],
     storage: { collapsed: controls.collapsed, dock: controls.dock },
     ...(controls.initialDock ? { initial: { dock: controls.initialDock } } : {}),
-    exit: {
-      label: `Turn off ${controls.label}`,
-      press: exit,
-      ...(account && !account.guest ? { menu: (button: HTMLButtonElement) => viteHubPageExitMenu({ account, button, turnOff: { label: `Turn off ${controls.label}`, press: exit }, canExit, signal: pillController.signal }) } : {}),
-    },
     onPlace: dockViteHubPageWindows,
     windows: { shown: viteHubPageWindowShown, hide: hideViteHubPageWindows, watch: watchViteHubPageWindows },
     ...(isDefaultPill ? { markOnly: { active: pageAsksForMark, watch: watchPageAsk, opened: turnedOn } } : {}),
@@ -339,6 +356,7 @@ export async function mountViteHubPageTools(input: MountViteHubPageToolsInput): 
   menuBar.slot = accountSlot
   pill.append(actionsBar, menuBar)
   const menu = mountViteHubPageActions({
+    turnOff: { label: `Turn off ${controls.label}`, press: exit, canExit },
     ...(session.account ? { account: session.account } : {}),
     bar: actionsBar,
     menu: menuBar,

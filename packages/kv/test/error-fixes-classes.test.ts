@@ -1,13 +1,9 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
-import { afterAll, beforeAll, expect, it, vi } from "vitest"
+import { expect, it, vi } from "vitest"
 
 import { kvErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { kvResult } from "../src/errors.ts"
-import { createHostedKVStorage } from "../src/runtime/hosted-storage.ts"
 import { runKVOperation } from "../src/runtime/operations.ts"
+import { createTestStore, fsLiteStore } from "./fixtures/setup.ts"
 
 const codes = {
   KV_INVALID_INPUT: kvErrorDiagnostics.KV_INVALID_INPUT({ problem: "value" }),
@@ -15,16 +11,6 @@ const codes = {
   KV_RESERVED_KEY: kvErrorDiagnostics.KV_RESERVED_KEY({ key: "vitehub:a", operation: "set" }),
   KV_VALUE_UNSUPPORTED: kvErrorDiagnostics.KV_VALUE_UNSUPPORTED(),
 }
-
-let base: string
-
-beforeAll(async () => {
-  base = await mkdtemp(join(tmpdir(), "vitehub-kv-error-classes-"))
-})
-
-afterAll(async () => {
-  await rm(base, { force: true, recursive: true })
-})
 
 it("gives each code that replaced a plain error a fix and its own docs page", () => {
   for (const [code, error] of Object.entries(codes)) {
@@ -36,10 +22,9 @@ it("gives each code that replaced a plain error a fix and its own docs page", ()
 })
 
 it("returns KV_INVALID_VALUE from setIfAbsent() for an undefined value", async () => {
-  const storage = createHostedKVStorage({ store: { base, driver: "fs-lite" } })
+  const { storage } = await fsLiteStore("vitehub-kv-error-classes-")
   const [error] = await kvResult("setIfAbsent", "default", () => storage.setIfAbsentItem!("ticket", undefined), ["KV_INVALID_VALUE"])
   expect(error).toMatchObject({ code: "KV_INVALID_VALUE", fix: expect.stringContaining("kv.delete()"), message: "kv.setIfAbsent() needs a value. Use kv.delete() to remove a key." })
-  await storage.dispose()
 })
 
 it("gives each operation failure its code, fix, and HTTP status", async () => {
@@ -64,12 +49,11 @@ for (const operation of ["setIfAbsent", "deleteIfEquals"] as const) {
     circular.self = circular
     const value = kind === "nested bigint" ? { nested: 1n } : kind === "bigint array" ? [1n] : circular
     const loadDatabases = vi.fn(async () => ({}))
-    const storage = createHostedKVStorage({ store: { driver: "database", database: "default", namespace: "invalid-values" } }, "default", loadDatabases)
+    const storage = createTestStore({ store: { driver: "database", database: "default", namespace: "invalid-values" } }, "default", loadDatabases)
     const [error] = await kvResult(operation, "default", () => operation === "setIfAbsent"
       ? storage.setIfAbsentItem!("ticket", value)
       : storage.deleteIfEqualsItem!("ticket", value), ["KV_INVALID_VALUE"])
     expect(error).toMatchObject({ code: "KV_INVALID_VALUE", fix: expect.any(String) })
     expect(loadDatabases).not.toHaveBeenCalled()
-    await storage.dispose()
   })
 }

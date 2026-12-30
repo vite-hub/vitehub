@@ -1,11 +1,10 @@
 import { expect, it, vi } from "vitest"
 
-import { createConnectionsRuntime } from "../src/runtime.ts"
-import { ACCESS_TOKEN, connect, createTestRuntime, mailConnection } from "./helpers.ts"
+import { ACCESS_TOKEN } from "./helpers.ts"
+import { connectMail, runtimeWith } from "./support/runtime.ts"
 
 it.each(["retry", "cancel-fails", "cancel-pending", "refresh-fails"] as const)("starts releasing the discarded OAuth response before refreshing (%s)", async (scenario) => {
-  const test = createTestRuntime()
-  await connect(test)
+  const test = await connectMail()
   const events: string[] = []
   const cancel = vi.fn(() => {
     events.push("cancel")
@@ -13,15 +12,12 @@ it.each(["retry", "cancel-fails", "cancel-pending", "refresh-fails"] as const)("
     if (scenario === "cancel-pending") return new Promise<void>(() => {})
   })
   const unauthorized = new Response(new ReadableStream({ cancel }), { status: 401 })
-  const runtime = createConnectionsRuntime({
-    definitions: { mail: mailConnection() },
+  const runtime = runtimeWith(test, {
     fetch: async (input, init) => {
       if (new Headers(init?.headers).get("authorization") === `Bearer ${ACCESS_TOKEN}`) return unauthorized
       if (String(init?.body).includes("grant_type=refresh_token")) events.push("refresh")
       return await test.provider.fetch(input, init)
     },
-    now: () => test.now.value,
-    store: test.store,
   })
   test.provider.valid = new Set(["access-2"])
   test.provider.tokenResponses.push(scenario === "refresh-fails"

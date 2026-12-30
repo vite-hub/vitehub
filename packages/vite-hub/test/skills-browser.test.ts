@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { build } from "vite"
 import { expect, it } from "vitest"
 
-it("bundles skill definitions for the browser without Node built-ins", async () => {
+it.each(["vite-hub/skills", "vite-hub/agent-plugins"])("bundles %s for the browser and Workers without Node built-ins", async (entry) => {
   const builtins = new Set<string>()
   await build({
     configFile: false,
@@ -16,7 +16,7 @@ it("bundles skill definitions for the browser without Node built-ins", async () 
         if (isBuiltin(id)) builtins.add(id)
       },
     }],
-    build: { write: false, lib: { entry: fileURLToPath(import.meta.resolve("vite-hub/skills")), formats: ["es"] } },
+    build: { write: false, lib: { entry: fileURLToPath(import.meta.resolve(entry)), formats: ["es"] } },
   })
   expect([...builtins]).toEqual([])
 })

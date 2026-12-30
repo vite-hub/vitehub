@@ -1,265 +1,105 @@
-import { existsSync } from "node:fs"
-import { createRequire } from "node:module"
-import { join } from "node:path"
-import { pathToFileURL } from "node:url"
-import { parseArgs } from "node:util"
+/**
+ * Lightweight setup command registry. Each entry carries only its CLI metadata and lazily imports
+ * its implementation module on `run()`, keeping CLI cold start free of Babel, Valibot, host SDKs,
+ * and deployment adapters until a specific command executes.
+ */
+import type { ViteHubCliCommand } from "@vite-hub/internal/cli"
 
-import { cliErrorDiagnostics } from "../error-diagnostics.ts"
-import { addCommand } from "./add.ts"
-import { setupCatalog } from "./catalog.ts"
-import { loginCommand, logoutCommand } from "./console-auth.ts"
-import { consoleCommands } from "./console-operations.ts"
-import { deployCommand } from "./deploy.ts"
-import { deploymentsCommand, liveLabel, readSetupLive, STATUS_HOST_TIMEOUT_MS } from "./deployments.ts"
-import { readSetupArgs, setupExitCodes, table, writeSetupError, writeSetupJson } from "./envelope.ts"
-import { initCommandDefinition, setupStack } from "./init.ts"
-import { linkSetupProject, readLinkHostOption, readSetupLinkState, SETUP_LINK_FILE, unlinkSetupProject } from "./link.ts"
-import { readSetupProject } from "./project.ts"
-import { removeCommand } from "./remove.ts"
-import { setupStackLabels } from "./stack.ts"
-import { setupStatus } from "./status.ts"
-import { updateCommand } from "./update.ts"
-
-import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
-import type { SetupLiveStatus } from "./deployments.ts"
-import type { SetupLinkResult, SetupLinkStatus } from "./link.ts"
-import type { SetupStack } from "./stack.ts"
-import type { SetupFeatureStatus, SetupStatus } from "./status.ts"
-
-function supportLabel(support: SetupFeatureStatus["support"]): string {
-  if (support.level === "unknown") return "unknown"
-  if (support.level === "unsupported") return "-"
-  return support.level === "explicit" ? `${support.display} (set ${support.option})` : support.display
-}
-
-function writeHelp(command: ViteHubCliCommand, context: ViteHubCliContext): number {
-  context.stdout.write(`Usage: ${command.usage}\n\n${command.description}\n`)
-  return setupExitCodes.done
-}
-
-async function runSetupCommand(command: ViteHubCliCommand, args: string[], context: ViteHubCliContext, body: (json: boolean) => Promise<number>): Promise<number> {
-  const json = args.includes("--json")
-  try {
-    const parsed = readSetupArgs(args, command.usage)
-    if (parsed.help) return writeHelp(command, context)
-    return await body(parsed.json)
-  }
-  catch (error: unknown) {
-    return writeSetupError(context, json, error)
+function lazyCommand(meta: Omit<ViteHubCliCommand, "run">, load: () => Promise<ViteHubCliCommand>): ViteHubCliCommand {
+  return {
+    ...meta,
+    run: async (args, context) => await (await load()).run(args, context),
   }
 }
 
-const catalogCommand: ViteHubCliCommand = {
-  description: "List every ViteHub feature and how each host supports it. Needs no project.",
-  name: "catalog",
-  run: (args, context) => runSetupCommand(catalogCommand, args, context, async (json) => {
-    const catalog = setupCatalog()
-    if (json) {
-      writeSetupJson(context, catalog)
-      return setupExitCodes.done
-    }
-    context.stdout.write(`${table([
-      ["feature", ...catalog.hosts],
-      ...catalog.features.map(feature => [feature.id, ...catalog.hosts.map(host => supportLabel(feature.hosts[host]))]),
-    ])}\n\n"-" is unsupported. Run \`vitehub catalog --json\` for packages, docs, and details.\n`)
-    return setupExitCodes.done
-  }),
-  usage: "vitehub catalog [--json]",
-}
-
-function configLabel(config: SetupStatus["config"]): string {
-  if ("form" in config) return `${config.file} (${config.form})${config.vitehubConfig ? ` + ${config.vitehubConfig}` : ""}`
-  const at = config.file ? `${config.file}${config.line === undefined ? "" : `:${config.line}`}: ` : ""
-  return `${at}manual (${config.manual})`
-}
-
-function linkLabel(status: SetupLinkStatus): string {
-  if (!status.targets.length) return "none (run `vitehub link`)"
-  return status.targets.map((link) => {
-    const account = link.account ? ` in ${link.account.name ?? link.account.id}` : ""
-    const notes = [...(status.targets.length > 1 && link.host === status.default ? ["default"] : []), ...(link.verified ? [] : ["not verified"])]
-    return `${link.project.name} on ${link.host}${account}${notes.length ? ` (${notes.join(", ")})` : ""}`
-  }).join("; ")
-}
-
-function credentialsLabel(credentials: SetupLinkStatus["credentials"]): string {
-  if (!credentials) return "not needed"
-  if (credentials.ok && credentials.host === "vercel" && credentials.source === "host-cli") return "vercel (vercel login; deploy uses it. Set VERCEL_TOKEN for link checks, provision, and live status)"
-  if (credentials.ok) return `${credentials.host} (${credentials.source})`
-  return "unknown" in credentials ? `unknown: ${credentials.fix}` : `missing: ${credentials.fix}`
-}
-
-function writeStatus(status: SetupStatus & SetupLinkStatus & SetupLiveStatus & { stack: SetupStack | null }, context: ViteHubCliContext): void {
-  const shown = status.features.filter(feature => feature.enabled !== "off")
-  const off = status.features.length - shown.length
-  const stack = status.stack ? setupStackLabels(status.stack) : undefined
-  context.stdout.write(`${table([
-    ["root", status.root],
-    ["framework", status.framework],
-    ["config", configLabel(status.config)],
-    ["host", `${status.host.name} (${status.host.source})`],
-    ["packages", status.packageManager],
-    ["link", linkLabel(status)],
-    ["credentials", credentialsLabel(status.credentials)],
-    ["live", liveLabel(status)],
-    ...(stack ? [["stack", stack.command]] : []),
-    ...(stack?.omissions ? [["stack omissions", stack.omissions]] : []),
-  ])}\n\n`)
-  if (shown.length) {
-    context.stdout.write(`${table([
-      ["feature", "state", "support", "fix"],
-      ...shown.map(feature => [feature.id, feature.reason === "config" ? feature.enabled : `${feature.enabled} (${feature.reason})`, supportLabel(feature.support), feature.fix ?? ""]),
-    ])}\n\n`)
+function lazyConsoleCommand(name: string, description: string): ViteHubCliCommand {
+  return {
+    description,
+    group: "console",
+    name,
+    run: async (args, context) => await (await import("./console-operations.ts")).runConsoleCommand(name, args, context),
+    usage: `vitehub ${name} <command> [flags]`,
   }
-  context.stdout.write(`${off} features are off. Run \`vitehub catalog\` to list them.\n`)
-}
-
-interface CheckoutStatusModule {
-  formatWorkspaceStatus: (status: unknown) => string
-  localCheckoutStatus: (rootDir: string) => Promise<unknown[] | undefined>
-}
-
-function isCheckoutStatusModule(value: unknown): value is CheckoutStatusModule {
-  return Object(value) === value && typeof Reflect.get(Object(value), "formatWorkspaceStatus") === "function" && typeof Reflect.get(Object(value), "localCheckoutStatus") === "function"
-}
-
-async function readCheckouts(root: string): Promise<{ statuses: unknown[], text: string } | { error: string } | undefined> {
-  if (!existsSync(join(root, "vitehub.lock"))) return undefined
-  const require = createRequire(join(root, "package.json"))
-  for (const specifier of ["@vite-hub/workspace/checkout", "vite-hub/workspace/checkout"]) {
-    let module: unknown
-    try {
-      module = await import(pathToFileURL(require.resolve(specifier)).href)
-    }
-    catch {
-      continue
-    }
-    if (!isCheckoutStatusModule(module)) continue
-    try {
-      const statuses = await module.localCheckoutStatus(root) ?? []
-      return { statuses, text: statuses.map(status => module.formatWorkspaceStatus(status)).join("") }
-    }
-    catch (error) {
-      return { error: error instanceof Error ? error.message : String(error) }
-    }
-  }
-  return { error: "vitehub.lock lists checkout folders, but the project does not install vite-hub or @vite-hub/workspace to read them." }
-}
-
-const statusCommand: ViteHubCliCommand = {
-  description: "Show the host, the enabled features, what each one still needs, the live deployment, and the checkout folders of vitehub.lock. Reads the config without running it. --offline skips the host request.",
-  name: "status",
-  run: (args, context) => {
-    const offline = args.includes("--offline")
-    return runSetupCommand(statusCommand, args.filter(arg => arg !== "--offline"), context, async (json) => {
-      const project = await readSetupProject(context.rootDir, context.env)
-      const features = setupStatus(project, context.env)
-      const signal = offline ? undefined : AbortSignal.timeout(STATUS_HOST_TIMEOUT_MS)
-      const state = await readSetupLinkState(project, features.host.name, context, { offline, signal })
-      const status = {
-        ...features,
-        ...state.status,
-        ...await readSetupLive(project.root, state.link, state.credentials, context, { offline, signal }),
-        stack: "manual" in features.config && features.config.manual === "no-vitehub" ? null : await setupStack(project, features),
-      }
-      const checkouts = await readCheckouts(status.root)
-      if (json) {
-        writeSetupJson(context, checkouts === undefined ? status : { ...status, checkouts: "error" in checkouts ? { error: checkouts.error } : checkouts.statuses })
-        return setupExitCodes.done
-      }
-      writeStatus(status, context)
-      if (checkouts) context.stdout.write(`\nCheckouts (vitehub.lock):\n${"error" in checkouts ? `${checkouts.error}\n` : checkouts.text}`)
-      return setupExitCodes.done
-    })
-  },
-  usage: "vitehub status [--offline] [--json]",
-}
-
-const linkUsage = "vitehub link [--host <host>] [--project <name>] [--account <id>] [--create] [--default] [--json]"
-
-function readLinkArgs(args: string[]) {
-  try {
-    return parseArgs({
-      args,
-      options: {
-        account: { type: "string" },
-        create: { type: "boolean", default: false },
-        default: { type: "boolean", default: false },
-        help: { short: "h", type: "boolean", default: false },
-        host: { type: "string" },
-        json: { type: "boolean", default: false },
-        project: { type: "string" },
-      },
-      strict: true,
-    }).values
-  }
-  catch (error: unknown) {
-    throw cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] ${error instanceof Error ? error.message : String(error)} Usage: ${linkUsage}` })
-  }
-}
-
-function writeLinked(result: SetupLinkResult, context: ViteHubCliContext): void {
-  const { link } = result
-  const account = link.account ? ` in account ${link.account.name ?? link.account.id}` : ""
-  context.stdout.write(`${result.created ? "Created and linked" : "Linked"} ${link.project.name} on ${link.host}${account}.\n`)
-  if (!link.verified) context.stdout.write(`The ${link.host} API was not asked, so the project is not verified.\n`)
-  if (result.hosts.length > 1) context.stdout.write(`Linked hosts: ${result.hosts.join(", ")}. ${result.default ? `\`vitehub deploy\` uses ${result.default} without --host.` : "None is the default, so `vitehub deploy` needs --host."}\n`)
-  context.stdout.write(`Wrote ${result.file}. It holds no secret.\n`)
-  if (result.gitignore === "added") context.stdout.write("Added .vitehub to .gitignore.\n")
-  if (result.gitignore === "no-gitignore") context.stderr.write("[vitehub] The project has no .gitignore. Do not commit the .vitehub folder.\n")
-}
-
-const linkCommand: ViteHubCliCommand = {
-  description: "Link this project to a project on a host. Each host is one target in .vitehub/link.json, which holds no secret. Linking another host keeps the others. The first host is the default, and --default makes this one the default.",
-  name: "link",
-  run: async (args, context) => {
-    const json = args.includes("--json")
-    try {
-      const values = readLinkArgs(args)
-      if (values.help) return writeHelp(linkCommand, context)
-      const project = await readSetupProject(context.rootDir, context.env)
-      const result = await linkSetupProject(project, { account: values.account, create: values.create, default: values.default, host: values.host, project: values.project }, context)
-      if (json) writeSetupJson(context, result)
-      else writeLinked(result, context)
-      return setupExitCodes.done
-    }
-    catch (error: unknown) {
-      return writeSetupError(context, json, error)
-    }
-  },
-  usage: linkUsage,
-}
-
-const unlinkUsage = "vitehub unlink [--host <host>] [--json]"
-
-const unlinkCommand: ViteHubCliCommand = {
-  description: "Remove the link to the host project, or only the target of --host. The project on the host does not change.",
-  name: "unlink",
-  run: async (args, context) => {
-    const json = args.includes("--json")
-    try {
-      let values
-      try {
-        values = parseArgs({ args, options: { help: { short: "h", type: "boolean", default: false }, host: { type: "string" }, json: { type: "boolean", default: false } }, strict: true }).values
-      }
-      catch (error: unknown) {
-        throw cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] ${error instanceof Error ? error.message : String(error)} Usage: ${unlinkUsage}` })
-      }
-      if (values.help) return writeHelp(unlinkCommand, context)
-      const host = readLinkHostOption(values.host)
-      const project = await readSetupProject(context.rootDir, context.env)
-      const removed = await unlinkSetupProject(project.root, host)
-      if (json) writeSetupJson(context, { file: SETUP_LINK_FILE, ...(host ? { host } : {}), removed })
-      else if (host) context.stdout.write(removed ? `Removed the ${host} target from ${SETUP_LINK_FILE}.\n` : `The project has no ${host} target.\n`)
-      else context.stdout.write(removed ? `Removed ${SETUP_LINK_FILE}.\n` : "The project is not linked.\n")
-      return setupExitCodes.done
-    }
-    catch (error: unknown) {
-      return writeSetupError(context, json, error)
-    }
-  },
-  usage: unlinkUsage,
 }
 
 /** The setup commands. They run before the CLI loads the project config. */
-export const setupCommands: readonly ViteHubCliCommand[] = [initCommandDefinition, addCommand, removeCommand, updateCommand, catalogCommand, statusCommand, linkCommand, unlinkCommand, deployCommand, deploymentsCommand, loginCommand, logoutCommand, ...consoleCommands]
+export const setupCommands: readonly ViteHubCliCommand[] = [
+  lazyCommand({
+    description: "Create a ViteHub app in a folder, or set up an existing Vite or Nuxt app. Pick a host and features. --template starts a new app from a ViteHub template. --from starts from a browser demo URL or a .zip.",
+    name: "init",
+    usage: "vitehub init <dir> --host <host> --features <id,id,...> [--option <feature.key=value>]... [--framework vite|nuxt] [--nuxt-nightly] [--pm pnpm|npm|yarn|bun] [--no-install] [--dry-run] --yes [--json]\n       vitehub init <dir> --template starter|cms|dashboard|agent|jobs|calories|email-labeller|my-pull-requests [--pm pnpm|npm|yarn|bun] [--no-install] [--dry-run] --yes [--json]\n       vitehub init <dir> --from <url|file.zip> [--pm pnpm|npm|yarn|bun] [--no-install] [--dry-run] --yes [--json]",
+  }, () => import("./init.ts").then(module => module.initCommandDefinition)),
+  lazyCommand({
+    description: "Turn on features. It edits vitehub() options, installs packages, and creates starter Definitions. Reads the config without running it.",
+    name: "add",
+    usage: "vitehub add <feature...> [--name <definition>] [--option <key=value>]... [--dry-run] [--yes] [--no-install] [--json]",
+  }, () => import("./add.ts").then(module => module.addCommand)),
+  lazyCommand({
+    description: "Turn off features. It edits vitehub() options, deletes unchanged starter Definitions, and uninstalls unused packages. Reads the config without running it.",
+    name: "remove",
+    usage: "vitehub remove <feature...> [--dry-run] [--yes] [--keep-files] [--force] [--no-uninstall] [--json]",
+  }, () => import("./remove.ts").then(module => module.removeCommand)),
+  lazyCommand({
+    description: "Update vite-hub and every @vite-hub/* package to the latest npm release. --preview <commit> picks one pkg.pr.new build instead. Reports known breaking changes without editing source or loading the project config. Updates dependencies, overrides, and catalogs in every package of the workspace, then installs.",
+    name: "update",
+    usage: "vitehub update [--preview <commit>] [--dry-run] [--no-install] [--json]",
+  }, () => import("./update.ts").then(module => module.updateCommand)),
+  lazyCommand({
+    description: "List every ViteHub feature and how each host supports it. Needs no project.",
+    name: "catalog",
+    usage: "vitehub catalog [--json]",
+  }, () => import("./catalog.ts").then(module => module.catalogCommand)),
+  lazyCommand({
+    description: "Show the host, the features, and the live deployment of this project. It also shows what each enabled feature still needs, and the checkout folders of vitehub.lock. Reads the config without running it. --offline skips the host request.",
+    name: "status",
+    usage: "vitehub status [--offline] [--json]",
+  }, () => import("./basic-commands.ts").then(module => module.statusCommand)),
+  lazyCommand({
+    description: "Link this project to a project on a host. Each host is one target in .vitehub/link.json, which holds no secret. Linking another host keeps the others. The first host is the default, and --default makes this one the default.",
+    name: "link",
+    usage: "vitehub link [--host <host>] [--project <name>] [--account <id>] [--create] [--default] [--json]",
+  }, () => import("./basic-commands.ts").then(module => module.linkCommand)),
+  lazyCommand({
+    description: "Remove the link to the host project, or only the target of --host. The project on the host does not change.",
+    name: "unlink",
+    usage: "vitehub unlink [--host <host>] [--json]",
+  }, () => import("./basic-commands.ts").then(module => module.unlinkCommand)),
+  lazyCommand({
+    description: "Deploy the app to a linked host with your local login. It first creates the missing host resources, builds the app, and checks its env. --host picks the host. Pushes the checkout folders of vitehub.lock.",
+    name: "deploy",
+    usage: "vitehub deploy [--host <host>] [--preview [--allow-shared <resource>]] [--push-env] [--no-build] [--no-provision] [--no-push] [--no-check] [--no-index-now] [--no-console] [--temporary] [--yes] [--json]",
+  }, () => import("./deploy.ts").then(module => module.deployCommand)),
+  lazyCommand({
+    description: "List the deployments of the linked project, read from the host each time. Marks the one that receives production traffic. --host picks a linked host other than the default.",
+    name: "deployments",
+    usage: "vitehub deployments [--host <host>] [--limit <n>] [--json]",
+  }, () => import("./deployments.ts").then(module => module.deploymentsCommand)),
+  lazyCommand({
+    description: "Emit or validate an Agent Plugins package. `emit` writes the package served by `servePlugin()` to a directory. `validate` checks a directory, `.tar.gz`, or URL against Agent Plugins 1.0.0 and 1.1.0. Exits with 1 when the package is not valid. Does not load the project config.",
+    name: "plugin",
+    usage: "vitehub plugin emit --from <url> --out <dir> [--json]\n       vitehub plugin validate <dir|file.tar.gz|url> [--json]",
+  }, () => import("./plugin.ts").then(module => module.pluginCommand)),
+  lazyCommand({
+    description: "Sign in to a ViteHub Console and save an API key for this machine. It uses the device flow. The default Console is https://console.vitehub.dev; --console, VITEHUB_CONSOLE_URL, or console.url in the app config names another.",
+    group: "console",
+    name: "login",
+    usage: "vitehub login [--console <url>] [--no-open] [--json]",
+  }, () => import("./console-auth.ts").then(module => module.loginCommand)),
+  lazyCommand({
+    description: "Revoke the API key of `vitehub login` and remove it from this machine. The Console stops accepting the key.",
+    group: "console",
+    name: "logout",
+    usage: "vitehub logout [--console <url>] [--json]",
+  }, () => import("./console-auth.ts").then(module => module.logoutCommand)),
+  lazyConsoleCommand("whoami", "Show the person, the key, and the team that Console calls act as. The key is VITEHUB_CONSOLE_TOKEN, else the key of `vitehub login`. A key from `vitehub login` is account-wide: it acts on any team that you are in, the default team of the key unless --team or VITEHUB_CONSOLE_TEAM names one."),
+  lazyConsoleCommand("account", "Manage your account in the ViteHub Console. Each command matches a tool of the Console MCP. Needs `vitehub login`."),
+  lazyConsoleCommand("apps", "Manage the apps of your team in the ViteHub Console. You can list, link, check, rename, move, and archive them. Each command matches a tool of the Console MCP. Needs `vitehub login`."),
+  lazyConsoleCommand("teams", "List, create, update, archive, and leave your teams in the ViteHub Console. Each command matches a tool of the Console MCP. Needs `vitehub login`."),
+  lazyConsoleCommand("trash", "List and restore the apps and teams in the Trash of the ViteHub Console. Each command matches a tool of the Console MCP. Only a person who is signed in to the Console deletes an item forever. Needs `vitehub login`."),
+  lazyConsoleCommand("members", "Manage the members of a team in the ViteHub Console. You can list them, change their role, apps, and Console sections, and remove them. Needs `vitehub login`."),
+  lazyConsoleCommand("invitations", "Manage the invitations of a team in the ViteHub Console. You can list, create, resend, cancel, and accept them. The Console sends no email: give the invited person the link. Needs `vitehub login`."),
+  lazyConsoleCommand("keys", "List, create, and revoke the API keys of your account in the ViteHub Console. Each command matches a tool of the Console MCP. Needs `vitehub login`."),
+  lazyConsoleCommand("mcp-connections", "List and revoke the MCP connections of your account in the ViteHub Console. Each command matches a tool of the Console MCP. Needs `vitehub login`."),
+  lazyConsoleCommand("app-env", "Manage the env values that the ViteHub Console keeps for an app. You can list, set, reveal, and delete them. `vitehub app-env reveal` prints secret values, so only the CLI and the Console have it, not the MCP. `vitehub env` diffs, pushes, and pulls the env of a project. Needs `vitehub login`."),
+  lazyConsoleCommand("access", "Manage who can open a site and who can comment on it in the ViteHub Console. The phone link is not available in MCP. Needs `vitehub login`."),
+]

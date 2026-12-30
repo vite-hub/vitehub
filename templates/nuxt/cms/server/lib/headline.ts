@@ -10,10 +10,10 @@ const save = z.union([failure, z.object({ ok: z.literal(true) })])
 
 export async function draftHeadline(id: string, title: string) {
   const agent = defineAgent({
-    capabilities: [content({ collections: ["posts"], operations: ["read", "write"] })],
+    capabilities: [content({ collections: ["pages"], operations: ["read", "write"] })],
     driver: {
       async run({ tools }) {
-        const target = { collection: "posts", id }
+        const target = { collection: "pages", id }
         const current = read.parse(await tools!.content_get_document!.execute!({ ...target, ref: "draft" }))
         if (!current.ok) throw new Error(current.error.message)
         const { data, body, digest } = current.document
@@ -25,7 +25,7 @@ export async function draftHeadline(id: string, title: string) {
       },
     },
   })
-  const invoker = { kind: "editor", id: "headline", meta: { postId: id } }
+  const invoker = { kind: "editor", id: "headline", meta: { pageId: id } }
   const [error] = await runAgent(agent, { prompt: title, context: { invoker } }, {
     runtimeContext: { capabilities: { content: publication } },
   })
