@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 
 import { viteHubNitroBase } from "@vite-hub/internal/build/page-tools"
-import { createNoExternalAddition, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { createNoExternalAddition, isServerEnvironment, resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { normalizeNitroPreset } from "@vite-hub/internal/deployment"
 import { createDirectoryDefinitionSource, createSuffixDefinitionSource, discoverDefinitions, writeFileIfChanged, writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { mcpPublicRouteNeedsSignedAuth } from "@vite-hub/internal/feature-inputs"
@@ -50,7 +50,7 @@ export type McpVitePlugin = Plugin & {
 
 export const MCP_VITE_PLUGIN_NAME = "@vite-hub/mcp/vite"
 
-const generatedDir = ".vitehub/nitro/mcp"
+const generatedDir = "nitro/mcp"
 const handlerModuleId = "#vitehub/mcp/handler"
 const mergeNoExternal = createNoExternalAddition("@vite-hub/mcp")
 const toolName = /^[\w.-]{1,128}$/
@@ -254,13 +254,15 @@ export function hubMcp(options: McpVitePluginOptions = {}): McpVitePlugin {
     throw mcpErrorDiagnostics.MCP_B0003({ message: `[vitehub] mcp.publicRoute needs auth: true. With mcp: { auth: ${JSON.stringify(auth)} }, the tools with access: "public" are public on ${JSON.stringify(route)} already.` })
   }
   const imports = { authMcp: options.imports?.authMcp ?? "@vite-hub/auth/mcp", runtime: options.imports?.runtime ?? "@vite-hub/mcp/runtime" }
+  let vitest = false
   let projectRoot = process.cwd()
+  const codeRoot = () => viteHubGeneratedCodeRoot(projectRoot, vitest ? "vitest" : "app")
   let serverDirs: string[] = []
   let base = ""
   let unsupportedHost: string | undefined
 
-  const handlerFile = () => resolve(projectRoot, generatedDir, "handler.ts")
-  const publicHandlerFile = () => resolve(projectRoot, generatedDir, "public.ts")
+  const handlerFile = () => resolve(codeRoot(), generatedDir, "handler.ts")
+  const publicHandlerFile = () => resolve(codeRoot(), generatedDir, "public.ts")
   const typesFile = () => resolve(projectRoot, ".vitehub/types/mcp.d.ts")
   const name = () => options.name ?? packageName(projectRoot) ?? "app"
   const server = () => ({ allowedOrigins: options.allowedOrigins, cache: options.cache, instructions: options.instructions, serverInfo: options.serverInfo, elicitationUnsupportedHost: unsupportedHost })
@@ -268,7 +270,7 @@ export function hubMcp(options: McpVitePluginOptions = {}): McpVitePlugin {
     const files = discoverAll({ rootDir: projectRoot, serverDirs })
     const publicPath = publicRoute ? `${base}${publicRoute}` : undefined
     const written = [writer(handlerFile(), renderHandler(files, { rootDir: projectRoot, auth, ...imports, ...server(), publicRoute: publicPath, name: name(), route: `${base}${route}` }))]
-    written.push(writer(typesFile(), renderTypes(typesFile(), files.hooks)))
+    if (!vitest) written.push(writer(typesFile(), renderTypes(typesFile(), files.hooks)))
     if (publicRoute) written.push(writer(publicHandlerFile(), renderHandler(files, { rootDir: projectRoot, auth: false, ...imports, ...server(), publicRoute: publicPath, name: name(), only: "public", route: `${base}${publicRoute}` })))
     return written
   }
@@ -323,6 +325,7 @@ export function hubMcp(options: McpVitePluginOptions = {}): McpVitePlugin {
       },
     },
     config(config) {
+      vitest = viteHubGeneratedOwner(config) === "vitest"
       projectRoot = resolveViteHubProjectRoot(resolve(config.root ?? process.cwd()))
       // SAFETY: ViteHub writes this string-array metadata through its shared Vite config contract.
       const configured = (config as UserConfig & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
@@ -333,7 +336,7 @@ export function hubMcp(options: McpVitePluginOptions = {}): McpVitePlugin {
       kit.addHandler({ handler: handlerFile(), ...auth === true ? { meta: { ...ownAccessRouteMeta } } : {}, route })
       if (publicRoute) kit.addHandler({ handler: publicHandlerFile(), meta: { ...ownAccessRouteMeta }, route: publicRoute })
       if (auth) {
-        const discoveryFile = resolve(projectRoot, generatedDir, "discovery.ts")
+        const discoveryFile = resolve(codeRoot(), generatedDir, "discovery.ts")
         writeFileIfChangedSync(discoveryFile, renderDiscovery(imports))
         kit.addHandler({ handler: discoveryFile, middleware: true, route: "/**" }, "start")
       }

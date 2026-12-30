@@ -23,6 +23,7 @@ export default defineConfig(({ mode }) => ({
     kv: true,
     host: "node",
     i18n: { locales: ["en", "es"] },
+    mcp: { auth: false },
     sandbox: { driver: "vercel" },
     observability: { service: "app-test" },
     queue: true,

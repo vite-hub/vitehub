@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path"
 
 import { env } from "@vite-hub/env/vite"
-import { resolveViteHubProjectRoot, VITEHUB_ENV_SERVER, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner, VITEHUB_ENV_SERVER, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { dynamic, findDefaultExportCall, objectProperties, scanModule, staticString, staticValue } from "@vite-hub/internal/build/scan-module"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
@@ -205,8 +205,8 @@ export interface HubWebhooksOptions {
 }
 
 /** The files that `hubWebhooks()` writes in `<projectRoot>/.vitehub`. */
-export function webhooksGeneratedFiles(projectRoot: string): { directory: string, registry: string, queue: string, plugin: string, types: string } {
-  const directory = resolve(projectRoot, ".vitehub/nitro/webhooks")
+export function webhooksGeneratedFiles(projectRoot: string, vitest = false): { directory: string, registry: string, queue: string, plugin: string, types: string } {
+  const directory = resolve(viteHubGeneratedCodeRoot(projectRoot, vitest ? "vitest" : "app"), "nitro/webhooks")
   return {
     directory,
     registry: join(directory, "registry.mjs"),
@@ -286,18 +286,18 @@ export function renderWebhooksTypes(file: string, webhooks: readonly DiscoveredW
   ].join("\n")
 }
 
-function writeWebhooksFiles(projectRoot: string, webhooks: readonly DiscoveredWebhook[], imports: WebhooksImports, features: WebhooksRegistryFeatures): ReturnType<typeof webhooksGeneratedFiles> {
-  const files = webhooksGeneratedFiles(projectRoot)
+function writeWebhooksFiles(projectRoot: string, vitest: boolean, webhooks: readonly DiscoveredWebhook[], imports: WebhooksImports, features: WebhooksRegistryFeatures): ReturnType<typeof webhooksGeneratedFiles> {
+  const files = webhooksGeneratedFiles(projectRoot, vitest)
   if (!webhooks.length && !features.memberEndpoints) {
     rmSync(files.directory, { force: true, recursive: true })
-    rmSync(files.types, { force: true })
+    if (!vitest) rmSync(files.types, { force: true })
     return files
   }
   writeFileIfChangedSync(files.registry, renderWebhooksRegistry(webhooks, imports, features))
   if (features.queue) writeFileIfChangedSync(files.queue, renderWebhooksQueue(imports))
   else rmSync(files.queue, { force: true })
   writeFileIfChangedSync(files.plugin, "import \"./registry.mjs\"\n\nexport default () => {}\n")
-  writeFileIfChangedSync(files.types, renderWebhooksTypes(files.types, webhooks, imports.types))
+  if (!vitest) writeFileIfChangedSync(files.types, renderWebhooksTypes(files.types, webhooks, imports.types))
   return files
 }
 
@@ -352,6 +352,7 @@ export function hubWebhooks(options: HubWebhooksOptions = {}): Plugin & {
 } {
   const imports: WebhooksImports = { ...defaultImports, ...options.imports }
   resolveWebhooksRetention(options.retention)
+  let vitest = false
   let projectRoot: string | undefined
   let serverDirs: readonly string[] | undefined
   let memberEndpointsOn = false
@@ -408,13 +409,14 @@ export function hubWebhooks(options: HubWebhooksOptions = {}): Plugin & {
       async queues(context) {
         const { root, webhooks, features } = await usage(context)
         if ((!webhooks.length && !features.memberEndpoints) || !features.queue) return []
-        const files = webhooksGeneratedFiles(root)
+        const files = webhooksGeneratedFiles(root, vitest)
         writeFileIfChangedSync(files.queue, renderWebhooksQueue(imports))
         return [{ name: webhooksQueueName, definition: { module: files.queue }, reason: "Delivers the webhooks of `server/webhooks/` and retries member deliveries." }]
       },
     },
     config: {
       async handler(config: UserConfig, env: ConfigEnv) {
+        vitest = viteHubGeneratedOwner(config) === "vitest"
         const configuredRoot: unknown = Reflect.get(config, VITEHUB_PROJECT_ROOT)
         projectRoot = typeof configuredRoot === "string" ? resolve(configuredRoot) : resolveViteHubProjectRoot(resolve(config.root ?? process.cwd()))
         const dirs: unknown = Reflect.get(config, VITEHUB_SERVER_DIRS)
@@ -428,7 +430,7 @@ export function hubWebhooks(options: HubWebhooksOptions = {}): Plugin & {
         const developmentKeyFile = features.memberEndpoints && env.command === "serve"
           ? await ensureDevelopmentKey(root, config.envDir === false ? false : resolve(config.root ?? root, config.envDir ?? "."), env.mode)
           : undefined
-        const files = writeWebhooksFiles(root, webhooks, imports, { ...features, developmentKeyFile, retention: options.retention })
+        const files = writeWebhooksFiles(root, vitest, webhooks, imports, { ...features, developmentKeyFile, retention: options.retention })
         const serverEnv = webhooksServerEnv(webhooks)
         if (serverEnv) {
           const contributed: unknown = Reflect.get(config, VITEHUB_ENV_SERVER)

@@ -381,6 +381,16 @@ describe("hubCms()", () => {
     }))
   })
 
+  it("checks a cached CMS plan without replacing the implicit PostgreSQL definition", async () => {
+    const root = await project(storeContent, {})
+    const file = await writeProjectFile(root, ".vitehub/database/definition/default.ts", "export default {}")
+    const plugin = hubCms()
+    const context = { database: { dialect: "postgresql", driver: "node-postgres" }, projectRoot: root, root, rootDir: root } as const
+    const tables = await plugin.vitehub.databases(context)
+    expect(await plugin.vitehub.databases(context)).toEqual(tables)
+    await expect(readFile(file, "utf8")).resolves.toBe("export default {}")
+  })
+
   it("updates the implicit database dialect when a plugin contributes a use", async () => {
     const root = await project(storeContent, {})
     const plugin = hubCms()

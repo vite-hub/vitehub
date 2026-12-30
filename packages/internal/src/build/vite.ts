@@ -515,6 +515,7 @@ export function resolveViteHubGeneratedRoot(config: {
   [VITEHUB_GENERATED_ROOT]?: string
   root?: string
 }): string {
+  if (viteHubGeneratedOwner(config) === "vitest") return viteHubGeneratedCodeRoot(resolveViteHubProjectRoot(config.root ?? process.cwd()), "vitest")
   return config[VITEHUB_GENERATED_ROOT]
     ? resolve(config[VITEHUB_GENERATED_ROOT])
     : resolve(resolveViteHubProjectRoot(config.root ?? process.cwd()), ".vitehub")
