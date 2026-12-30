@@ -2,19 +2,24 @@
 import { ArrowUp, LoaderCircle, RefreshCw, Square } from "@lucide/vue";
 import { computed, useAttrs } from "vue";
 import { usePromptInput } from "./context.ts";
-import type { PromptInputSubmitSlots } from "./types.ts";
+import { submitView } from "./core.ts";
+import type { PromptInputSubmitProps, PromptInputSubmitSlots } from "./types.ts";
 
 defineOptions({ inheritAttrs: false });
+const { disabled = false } = defineProps<PromptInputSubmitProps>();
 defineSlots<PromptInputSubmitSlots>();
 const attrs = useAttrs();
 const context = usePromptInput();
 
-const labels = { error: "Retry prompt", ready: "Send prompt", streaming: "Stop response", submitted: "Stop response" } as const;
 const status = computed(() => context?.status.value ?? "ready");
-const label = computed(() => (status.value === "ready" && context?.submitLabel.value) || labels[status.value]);
-const loading = computed(() => status.value === "ready" && Boolean(context?.preparing.value || context?.readonly.value));
-const inactive = computed(() => (status.value === "ready" && !context?.canSubmit.value) || (status.value === "error" && Boolean(context?.disabled.value)));
-const variant = computed(() => (status.value === "ready" && !context?.canSubmit.value ? "soft" : "solid"));
+const view = computed(() => submitView({
+  status: status.value,
+  canSubmit: context?.canSubmit.value ?? false,
+  preparing: context?.preparing.value ?? false,
+  readonly: context?.readonly.value ?? false,
+  disabled: context?.disabled.value ?? false,
+  submitLabel: context?.submitLabel.value,
+}));
 const scope = computed(() => ({ canSubmit: context?.canSubmit.value ?? false, preparing: context?.preparing.value ?? false, status: status.value }));
 </script>
 
@@ -26,14 +31,14 @@ const scope = computed(() => ({ canSubmit: context?.canSubmit.value ?? false, pr
       type="button"
       data-slot="prompt-input-submit"
       :data-status="status"
-      :data-variant="variant"
-      :data-loading="loading ? '' : undefined"
-      :aria-label="label"
-      :disabled="inactive || loading"
+      :data-variant="view.variant"
+      :data-loading="view.loading ? '' : undefined"
+      :aria-label="view.label"
+      :disabled="disabled || view.inactive || view.loading"
       @click="context.press()"
     >
       <slot v-bind="scope">
-        <LoaderCircle v-if="loading" class="vh-prompt-input-spinner" data-slot="prompt-input-submit-icon" aria-hidden="true" />
+        <LoaderCircle v-if="view.loading" class="vh-prompt-input-spinner" data-slot="prompt-input-submit-icon" aria-hidden="true" />
         <ArrowUp v-else-if="status === 'ready'" data-slot="prompt-input-submit-icon" aria-hidden="true" />
         <RefreshCw v-else-if="status === 'error'" data-slot="prompt-input-submit-icon" aria-hidden="true" />
         <Square v-else data-slot="prompt-input-submit-icon" aria-hidden="true" />

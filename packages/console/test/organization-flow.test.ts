@@ -1,63 +1,32 @@
-import { createHash, randomBytes } from "node:crypto"
-import { resolve } from "node:path"
-
-import { createClient } from "@libsql/client"
-import { betterAuth } from "better-auth"
-import { drizzleAdapter } from "better-auth/adapters/drizzle"
-import { organization } from "better-auth/plugins"
-import { drizzle } from "drizzle-orm/libsql"
-import { migrate } from "drizzle-orm/libsql/migrator"
-import { beforeAll, describe, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { authSqliteSchema } from "vite-hub/auth/schema"
-import { mcpOAuth, verifyMcpRequest } from "vite-hub/auth/mcp"
+import { verifyMcpRequest } from "vite-hub/auth/mcp"
 import { createMcpHandler } from "@vite-hub/mcp/runtime"
 import { consoleOAuthScopes } from "@vite-hub/internal/console-operations"
-import { readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
+import { verifyConsoleSignature } from "@vite-hub/internal/console-signature"
 
-import { consoleSchema } from "../src/projects.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { publicKeysFor } from "./support/auth.ts"
+import { consoleExampleOrigin, consoleTestSecret, openConsoleDatabase } from "./support/database.ts"
+import { callMcpJsonRpc, createMcpOAuthHarness, loadConsoleMcpTools } from "./support/mcp.ts"
 
-import type { McpOAuthAuth } from "vite-hub/auth/mcp"
-import type { McpToolDefinition } from "vite-hub/mcp"
-import type { H3Event } from "h3"
+import type { Client } from "@libsql/client"
+import type { McpTestAuth } from "./support/mcp.ts"
 
 const state = vi.hoisted(() => ({ db: undefined as unknown }))
 vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: state.db }) }))
 
-const origin = "https://console.example.com"
+const origin = consoleExampleOrigin
 const resource = `${origin}/mcp/account`
-const redirect = "http://127.0.0.1:53682/callback"
 const docsUrl = "https://docs.example.com"
 const shopUrl = "https://shop.example.com"
-const tools = Object.fromEntries(Object.entries(import.meta.glob<McpToolDefinition>("../server/mcp/tools/*.ts", { eager: true, import: "default" }))
-  .map(([file, tool]) => [file.replace(/^.*\/(.*)\.ts$/, "$1"), tool]))
+const tools = loadConsoleMcpTools()
 
-let auth: McpOAuthAuth & { handler: (request: Request) => Promise<Response> }
+let auth: McpTestAuth
+let client: Client
+let signInAgent: (email: string) => Promise<string>
 const appKeys = new Map<string, string>()
 const appCalls: string[] = []
-
-const post = (path: string, body: unknown, headers: Record<string, string> = {}) => auth.handler(new Request(`${origin}/api/auth${path}`, { body: JSON.stringify(body), headers: { "content-type": "application/json", origin, ...headers }, method: "POST" }))
-
-async function signInAgent(email: string): Promise<string> {
-  const registration = await post("/oauth2/register", { client_name: "Claude Code", redirect_uris: [redirect], token_endpoint_auth_method: "none" })
-  const { client_id } = await registration.json() as { client_id: string }
-  const verifier = randomBytes(32).toString("base64url")
-  const challenge = createHash("sha256").update(verifier).digest("base64url")
-  const query = new URLSearchParams({ client_id, code_challenge: challenge, code_challenge_method: "S256", redirect_uri: redirect, resource, response_type: "code", scope: "openid profile email offline_access", state: "s" })
-  const login = new URL((await auth.handler(new Request(`${origin}/api/auth/oauth2/authorize?${query}`))).headers.get("location") ?? "", origin)
-  const signedIn = await post("/sign-in/email", { email, oauth_query: login.search.slice(1), password: "test-password-123" })
-  const consent = new URL((await signedIn.json() as { url: string }).url, origin)
-  const cookie = signedIn.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
-  const answer = await post("/oauth2/consent", { accept: true, oauth_query: consent.search.slice(1) }, { cookie })
-  const code = new URL((await answer.json() as { url: string }).url).searchParams.get("code") ?? ""
-  const token = await auth.handler(new Request(`${origin}/api/auth/oauth2/token`, {
-    body: new URLSearchParams({ client_id, code, code_verifier: verifier, grant_type: "authorization_code", redirect_uri: redirect, resource }),
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    method: "POST",
-  }))
-  expect(token.status).toBe(200)
-  return (await token.json() as { access_token: string }).access_token
-}
 
 const server = createMcpHandler({
   name: "ViteHub",
@@ -73,14 +42,9 @@ const server = createMcpHandler({
 interface ToolAnswer { content: Array<{ text: string }>, isError: boolean, structuredContent?: Record<string, unknown> }
 
 async function call(name: string, args: Record<string, unknown>, token: string): Promise<ToolAnswer> {
-  const req = new Request(resource, {
-    body: JSON.stringify({ id: 1, jsonrpc: "2.0", method: "tools/call", params: { arguments: args, name } }),
-    headers: { "accept": "application/json, text/event-stream", "authorization": `Bearer ${token}`, "content-type": "application/json", "mcp-protocol-version": "2025-11-25" },
-    method: "POST",
-  })
-  const response = await server({ req, url: new URL(req.url) } as unknown as H3Event)
+  const { response, body } = await callMcpJsonRpc<{ result: ToolAnswer }>(server, resource, "tools/call", { arguments: args, name }, token)
   expect(response.status, name).toBe(200)
-  return (await response.json() as { result: ToolAnswer }).result
+  return body!.result
 }
 
 async function value<T>(name: string, args: Record<string, unknown>, token: string): Promise<T> {
@@ -90,22 +54,15 @@ async function value<T>(name: string, args: Record<string, unknown>, token: stri
 }
 
 beforeAll(async () => {
-  process.env.VITEHUB_CONSOLE_SECRET = "s".repeat(64)
-  const db = drizzle({ client: createClient({ url: ":memory:" }) })
-  await migrate(db, { migrationsFolder: resolve(import.meta.dirname, "../server/databases/default/migrations") })
+  process.env.VITEHUB_CONSOLE_SECRET = consoleTestSecret
+  const database = await openConsoleDatabase({ closeOnFinish: false, foreignKeys: false })
+  client = database.client
+  const db = database.db
   state.db = db
-  auth = betterAuth({
-    baseURL: origin,
-    database: drizzleAdapter(db, { provider: "sqlite", schema: { ...authSqliteSchema, ...consoleSchema } }),
-    emailAndPassword: { enabled: true },
-    plugins: [organization({ creatorRole: "owner" }), ...mcpOAuth({ loginPage: "/oauth", resource })],
-    secret: "test-secret-at-least-32-bytes-long",
-  }) as unknown as typeof auth
-  const ids: Record<string, string> = {}
-  for (const name of ["ada", "grace"]) {
-    const response = await post("/sign-up/email", { email: `${name}@example.com`, name, password: "test-password-123" })
-    ids[name] = (await response.json() as { user: { id: string } }).user.id
-  }
+  const oauth = createMcpOAuthHarness(db, origin, resource)
+  auth = oauth.auth
+  signInAgent = oauth.signInAgent
+  const ids = await oauth.signUp(["ada", "grace"])
   await db.update(authSqliteSchema.user).set({ emailVerified: true })
   await db.insert(authSqliteSchema.organization).values({ createdAt: new Date(), id: "team-ada", name: "Ada", slug: "ada" })
   await db.insert(authSqliteSchema.member).values({ createdAt: new Date(), id: "m-ada", organizationId: "team-ada", role: "owner", userId: ids.ada! })
@@ -116,15 +73,20 @@ beforeAll(async () => {
     if (!variable) throw new Error(`Unexpected request to ${url.href}`)
     const body = init?.body instanceof ArrayBuffer ? new TextDecoder().decode(init.body) : String(init?.body ?? "")
     const [name, publicKey] = variable.split("=")
-    const keys = readConsolePublicKeys({ [name!]: publicKey })
+    const keys = publicKeysFor({ [name!]: publicKey })
     const headers = new Headers(init?.headers)
-    const verified = keys instanceof Map ? await verifyConsoleSignature({ headers, keys, method: "POST", origin: url.origin, url: url.href }) : keys
+    const verified = await verifyConsoleSignature({ headers, keys, method: "POST", origin: url.origin, url: url.href })
     if (!("caller" in verified)) return Response.json({ code: verified.code, message: verified.message, ok: false, status: 401 }, { status: 401 })
     const { operation } = operationRpcRequest(target, body)
     appCalls.push(`${url.origin} ${operation}`)
     if (operation === "project.get") return operationRpcResponse(target, { ok: true, output: { name: "probe", operations: ["kv.list"], protocol: 1, sections: ["kv"], vitehub: "0.0.1" } })
     return operationRpcResponse(target, { ok: true, output: { keys: [] } })
   }))
+})
+
+afterAll(() => {
+  vi.unstubAllGlobals()
+  client?.close()
 })
 
 describe("an organization with per-member app access, from the account MCP only", () => {

@@ -6,9 +6,10 @@ import { defineComments } from "@vite-hub/comments"
 import { defineContent } from "@vite-hub/content"
 import { documents } from "@vite-hub/content/collections"
 
-import { cmsAccess, cmsCan, cmsCommentsAuthorize, cmsConsoleAuthorize, cmsContentAuthorize } from "../src/access.ts"
+import { cmsAccess, cmsCan, cmsCommentsAuthorize, cmsConsoleAuthorize, cmsContentAuthorize, cmsTenantAuthorize } from "../src/access.ts"
 
 import type { InferAdminRolesFromOption } from "better-auth/plugins"
+import type { ContentAuthorize } from "@vite-hub/content"
 import type { CmsRoleName } from "../src/access.ts"
 
 describe("CMS access types", () => {
@@ -30,5 +31,14 @@ describe("CMS access types", () => {
     cmsCan(null, { content: ["delete"] })
     // @ts-expect-error `posts` is not a CMS resource.
     cmsCan(null, { posts: ["read"] })
+  })
+
+  it("takes the role of a user in a tenant", () => {
+    const authorize = cmsTenantAuthorize({ role: async ({ user, tenant }) => user.id === tenant ? "editor" : null })
+    expectTypeOf(authorize).toEqualTypeOf<ContentAuthorize>()
+    defineContent({ store: {}, tenants: { resolve: () => "a" }, collections: { posts: documents({ path: "posts/*.md", fields: {} }) }, authorize })
+    cmsTenantAuthorize({ role: ({ tenant }) => tenant === "a" ? "publisher" : undefined })
+    // @ts-expect-error `owner` is not a CMS role.
+    cmsTenantAuthorize({ role: () => "owner" })
   })
 })

@@ -1,19 +1,18 @@
 import type { IconEnter, IconExit } from "@vite-hub/ui/motion";
-import type { VNode } from "vue";
 
 export type { IconEnter, IconExit };
 
-export interface MotionRenderProps {
+export interface MotionRenderProps<Children = unknown> {
   props: Record<string, unknown>;
-  children: VNode;
+  children: Children;
 }
 
 export interface MorphTextProps {
   text: string;
 }
 
-export interface MorphTextSlots {
-  render?: (props: MotionRenderProps) => unknown;
+export interface MorphTextSlots<Children = unknown> {
+  render?: (props: MotionRenderProps<Children>) => unknown;
 }
 
 export interface RollNumberProps {
@@ -22,8 +21,8 @@ export interface RollNumberProps {
   text?: string;
 }
 
-export interface RollNumberSlots {
-  render?: (props: MotionRenderProps) => unknown;
+export interface RollNumberSlots<Children = unknown> {
+  render?: (props: MotionRenderProps<Children>) => unknown;
 }
 
 export interface SwapIconProps {
@@ -42,7 +41,7 @@ export interface MotionListProps {
   target?: () => Element | null | undefined;
 }
 
-export interface MotionListSlots {
+export interface MotionListSlots<Children = unknown> {
   default?: () => unknown;
-  render?: (props: MotionRenderProps) => unknown;
+  render?: (props: MotionRenderProps<Children>) => unknown;
 }

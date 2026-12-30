@@ -1,4 +1,4 @@
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 
 /** A failed Discord Gateway listener starts again after this many milliseconds. */
 export const discordGatewayRetryMs = 5_000

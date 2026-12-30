@@ -1,6 +1,6 @@
 import { invariant } from "@vite-hub/internal/invariant"
 import { isPortableAgentWorkflowCapability } from "./final-channel-output.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 
 export function portableWorkflowCapabilityMask(capabilities: Record<string, unknown> | undefined): Record<string, boolean> {
   return Object.fromEntries(

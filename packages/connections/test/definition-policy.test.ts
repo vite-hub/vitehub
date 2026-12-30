@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { defineConnection } from "../src/definition.ts"
 import { connectionActions } from "../src/catalog.ts"
@@ -8,7 +8,7 @@ import { createStore, testProvider } from "./helpers.ts"
 const invalidPolicies = [
   { access: null }, { access: false }, { access: "" }, { access: [] },
   { access: { server: null } }, { access: { server: [] } }, { access: { server: { read: "true" } } },
- { access: { server: { write: [null] } } },
+  { access: { server: { write: [null] } } },
   { access: { server: { approve: null } } },
   { api: null }, { api: false }, { api: "" }, { api: [] },
   { api: { mail: null } }, { api: { mail: "*" } }, { api: { mail: [null] } },
@@ -53,17 +53,13 @@ describe("Connection policy validation", () => {
 
   it("lists the other Connections and warns when a Connection Definition fails to load", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-    try {
-      const runtime = createConnectionsRuntime({
-        definitions: { broken: async () => { throw new Error("syntax error") }, mail: async () => ({ default: { provider: testProvider(), scopes: ["mail.read"] } }) },
-        store: createStore(),
-      })
-      expect((await runtime.list()).map(item => item.name)).toEqual(["mail"])
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("\"broken\""), expect.objectContaining({ message: "syntax error" }))
-    }
-    finally {
-      warn.mockRestore()
-    }
+    onTestFinished(() => warn.mockRestore())
+    const runtime = createConnectionsRuntime({
+      definitions: { broken: async () => { throw new Error("syntax error") }, mail: async () => ({ default: { provider: testProvider(), scopes: ["mail.read"] } }) },
+      store: createStore(),
+    })
+    expect((await runtime.list()).map(item => item.name)).toEqual(["mail"])
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("\"broken\""), expect.objectContaining({ message: "syntax error" }))
   })
 
   it.each([{}, { access: {}, api: {} }, { access: { server: { write: false } } }, { access: { server: {} }, api: { mail: undefined } }])("preserves valid omitted and restrictive policies: %j", policy => {

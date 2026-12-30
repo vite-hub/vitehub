@@ -348,6 +348,13 @@ describe("migration data loss", () => {
       )).toEqual(['drops table "public.notes"'])
     })
 
+    it("keeps the warning when a prepared PostgreSQL query can copy older rows", () => {
+      expect(runPostgresLosses(
+        ["PREPARE previous AS SELECT * FROM legacy;", "CREATE TABLE notes AS EXECUTE previous;"],
+        ["DROP TABLE notes;"],
+      )).toEqual(['drops table "notes"'])
+    })
+
     it("retains a qualified PostgreSQL copy when its unqualified source can resolve elsewhere", () => {
       expect(runPostgresLosses(
         ["CREATE TABLE public.notes (id integer);", "CREATE TABLE public.copy AS TABLE notes;"],

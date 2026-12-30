@@ -1,4 +1,5 @@
-import { isRuntimeRecord } from "./internal/runtime-type.ts"
+import { fromBase64 } from "./internal/base64.ts"
+import { isRuntimeRecord, isUnbrandedValue } from "./internal/runtime-type.ts"
 import type { AgentUsageRecord } from "./types.ts"
 import { messageDiagnostics } from "./message-diagnostics.ts"
 
@@ -49,8 +50,9 @@ const typedArrayByteLengthGetter = /* @__PURE__ */ (() => Object.getOwnPropertyD
 
 /** Brand checks that work for values created in another JavaScript realm. */
 export function isBlobValue(value: unknown): value is Blob {
-  if (!blobSizeGetter) return false
+  if (!blobSizeGetter || isUnbrandedValue(value) || ArrayBuffer.isView(value)) return false
   try {
+    if (Array.isArray(value)) return false
     Reflect.apply(blobSizeGetter, value, [])
     return true
   } catch {
@@ -59,8 +61,10 @@ export function isBlobValue(value: unknown): value is Blob {
 }
 
 export function isArrayBufferValue(value: unknown): value is ArrayBuffer {
-  if (!arrayBufferByteLengthGetter) return false
+  if (!arrayBufferByteLengthGetter || isUnbrandedValue(value) || ArrayBuffer.isView(value)) return false
   try {
+    if (Array.isArray(value)) return false
+    if (typeof globalThis.Blob === "function" && value instanceof globalThis.Blob) return false
     Reflect.apply(arrayBufferByteLengthGetter, value, [])
     return true
   } catch {
@@ -74,7 +78,7 @@ export function arrayBufferByteLength(value: ArrayBuffer): number {
 }
 
 export function isUint8ArrayValue(value: unknown): value is Uint8Array {
-  if (!typedArrayTagGetter || !typedArrayByteLengthGetter) return false
+  if (!typedArrayTagGetter || !typedArrayByteLengthGetter || !ArrayBuffer.isView(value)) return false
   try {
     return Reflect.apply(typedArrayTagGetter, value, []) === "Uint8Array"
       && Reflect.apply(typedArrayByteLengthGetter, value, []) >= 0
@@ -188,13 +192,11 @@ export type MessagePart =
 export const isAttachmentBlob: (value: unknown) => value is Blob = isBlobValue
 
 export function isAttachmentData(value: unknown): value is AttachmentData {
-  return typeof value === "string"
-    ? value.length > 0
-    : isArrayBufferValue(value)
-      ? value.byteLength > 0
-      : isAttachmentBlob(value)
-        ? true
-        : isUint8ArrayValue(value) && value.byteLength > 0
+  if (typeof value === "string") return value.length > 0
+  if (isUnbrandedValue(value)) return false
+  if (ArrayBuffer.isView(value)) return isUint8ArrayValue(value) && uint8ArrayByteLength(value) > 0
+  if (isArrayBufferValue(value)) return arrayBufferByteLength(value) > 0
+  return isAttachmentBlob(value)
 }
 
 export function isAttachmentPart(value: unknown): value is AttachmentPart {
@@ -207,7 +209,7 @@ export function isAttachmentPart(value: unknown): value is AttachmentPart {
 export function currentInputAttachments(messages: Message[], messageId?: string): AttachmentPart[] {
   const current = messageId
     ? messages.find(message => message.id === messageId)
-    : [...messages].reverse().find(message => message.role === "user")
+    : messages.findLast(message => message.role === "user")
   return current?.parts.filter(isAttachmentPart) ?? []
 }
 
@@ -297,17 +299,13 @@ export function attachmentStringBytes(value: string, mediaType: string): Uint8Ar
 
 export function attachmentStringByteLength(value: string, mediaType: string): number {
   const dataUrl = /^data:([^,]*?),(.*)$/is.exec(value)
-  if (!dataUrl) {
-    if (isTextAttachmentMediaType(mediaType)) return utf8ByteLength(value)
-    return base64ByteLength(value)
-  }
-  const encoded = dataUrl[2]!
-  if (dataUrl[1]!.split(";").some(parameter => parameter.toLowerCase() === "base64")) {
-    return base64ByteLength(encoded)
-  }
+  const encoded = dataUrl?.[2] ?? value
+  const base64 = dataUrl ? dataUrl[1]!.split(";").some(parameter => parameter.toLowerCase() === "base64") : !isTextAttachmentMediaType(mediaType)
+  if (base64) return base64ByteLength(encoded)
+  if (!dataUrl && !/[\u0080-\uFFFF]/.test(encoded)) return encoded.length
   let byteLength = 0
   for (let index = 0; index < encoded.length;) {
-    if (encoded.charCodeAt(index) === 37) {
+    if (dataUrl && encoded.charCodeAt(index) === 37) {
       const encodedByte = encoded.slice(index + 1, index + 3)
       if (!/^[\da-f]{2}$/i.test(encodedByte)) throw new URIError("URI malformed")
       byteLength++
@@ -322,6 +320,10 @@ export function attachmentStringByteLength(value: string, mediaType: string): nu
 }
 
 function base64ByteLength(value: string): number {
+  if (!/[\s\uD800-\uDBFF]/.test(value)) {
+    const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0
+    return Math.floor(value.length * 3 / 4) - padding
+  }
   let normalizedLength = 0
   let previous = ""
   let last = ""
@@ -335,19 +337,10 @@ function base64ByteLength(value: string): number {
   return Math.floor(normalizedLength * 3 / 4) - padding
 }
 
-function utf8ByteLength(value: string): number {
-  let byteLength = 0
-  for (const character of value) {
-    const codePoint = character.codePointAt(0)!
-    byteLength += codePoint <= 0x7F ? 1 : codePoint <= 0x7FF ? 2 : codePoint <= 0xFFFF ? 3 : 4
-  }
-  return byteLength
-}
-
 function base64Bytes(value: string): Uint8Array {
   const normalized = value.replaceAll(/\s/g, "").replaceAll("-", "+").replaceAll("_", "/")
   const padded = normalized.padEnd(normalized.length + (4 - normalized.length % 4) % 4, "=")
-  return Uint8Array.from(atob(padded), character => character.charCodeAt(0))
+  return fromBase64(padded)
 }
 
 export function isTextAttachmentMediaType(mediaType: string): boolean {
@@ -403,7 +396,9 @@ function createId(prefix: string): string {
 }
 
 function isDateValue(value: unknown): value is Date {
+  if (isUnbrandedValue(value) || ArrayBuffer.isView(value)) return false
   try {
+    if (Array.isArray(value)) return false
     Date.prototype.getTime.call(value)
     return true
   }
@@ -426,10 +421,6 @@ function normalizePart(part: MessagePart | string, index: number): MessagePart {
     return { id: `text-${index}`, text: part, type: "text" }
   }
   return part
-}
-
-function omitUndefined<T extends Record<string, unknown>>(value: T): T {
-  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T
 }
 
 export function createMessage<Role extends Message["role"]>(options: CreateMessageOptions & { role: Role }): Message & { role: Role } {
@@ -532,15 +523,19 @@ function assertSerializable(value: unknown, field: string): void {
   if (!value || typeof value !== "object") {
     return
   }
-  if (isDateValue(value)) {
-    throw messageDiagnostics.AGENT_R0651({ message: `[vitehub:messages] ${field} must be serialized before storing.` })
-  }
   if (Array.isArray(value)) {
     value.forEach((item, index) => assertSerializable(item, `${field}[${index}]`))
     return
   }
-  for (const [key, item] of Object.entries(value)) {
-    assertSerializable(item, `${field}.${key}`)
+  if (isDateValue(value)) {
+    throw messageDiagnostics.AGENT_R0651({ message: `[vitehub:messages] ${field} must be serialized before storing.` })
+  }
+  if (isRuntimeRecord(value)) {
+    for (const key of Object.keys(value)) {
+      const item = value[key]
+      if (item === null || typeof item === "string" || typeof item === "boolean" || (typeof item === "number" && Number.isFinite(item))) continue
+      assertSerializable(item, `${field}.${key}`)
+    }
   }
 }
 
@@ -559,6 +554,12 @@ export function validateMessage(message: Message): void {
   }
   if (!Array.isArray(message.parts)) {
     throw messageDiagnostics.AGENT_R0653({ message: "[vitehub:messages] message.parts must be an array." })
+  }
+
+  const first = message.parts[0]
+  if (message.parts.length === 1 && first?.type === "text" && typeof first.text === "string") {
+    assertSerializable(first, "message.parts[0]")
+    return
   }
 
   const openToolCalls = new Map<string, ToolCallPart | ApprovalRequestPart>()
@@ -635,19 +636,8 @@ export function validateMessage(message: Message): void {
   }
 }
 
-function findOrCreateMessage(messages: Message[], event: StreamEvent): Message {
-  const fallback = messages.at(-1)
-  const id = event.messageId || (fallback?.role === "assistant" ? fallback.id : createId("msg"))
-  let message = messages.find(item => item.id === id)
-  if (!message) {
-    message = createMessage({ id, parts: [], role: "assistant" })
-    messages.push(message)
-  }
-  return message
-}
-
 export function applyStreamEvent(messages: Message[], event: StreamEvent): Message[] {
-  const next = messages.map(message => ({ ...message, parts: [...message.parts] }))
+  const next = messages.slice()
   if (event.type === "finish" || event.type === "usage" || event.type === "reasoning-delta") {
     return next
   }
@@ -655,41 +645,97 @@ export function applyStreamEvent(messages: Message[], event: StreamEvent): Messa
     return next
   }
 
-  const message = findOrCreateMessage(next, event)
+  const fallback = next.at(-1)
+  const id = event.messageId || (fallback?.role === "assistant" ? fallback.id : createId("msg"))
+  const targetIndex = fallback?.id === id ? next.length - 1 : next.findIndex(item => item.id === id)
+  let message: Message
+  if (targetIndex === -1) {
+    message = createMessage({ id, parts: [], role: "assistant" })
+    next.push(message)
+  }
+  else {
+    const existing = next[targetIndex]!
+    message = { ...existing, parts: existing.parts.slice() }
+    next[targetIndex] = message
+  }
+
   if ("role" in event && event.role) message.role = event.role
 
   if (event.type === "text-delta") {
+    if (typeof event.text !== "string") throw messageDiagnostics.AGENT_R0654({ message: "[vitehub:messages] text part requires text." })
     const last = message.parts.at(-1)
     if (last?.type === "text" && (!event.id || last.id === event.id)) {
-      last.text += event.text
+      if (typeof last.text !== "string") throw messageDiagnostics.AGENT_R0654({ message: "[vitehub:messages] text part requires text." })
+      message.parts[message.parts.length - 1] = { ...last, text: last.text + event.text }
     }
     else {
-      message.parts.push(omitUndefined({ id: event.id, text: event.text, type: "text" }) as TextPart)
+      const part: TextPart = { ...(event.id !== undefined ? { id: event.id } : {}), text: event.text, type: "text" }
+      message.parts.push(part)
     }
   }
   else if ("data" in event && (event.type === "data" || event.type.startsWith("data-"))) {
-    message.parts.push({ ...omitUndefined({ id: event.id, type: event.type }), data: event.data } as DataPart)
+    const part: DataPart = { ...(event.id !== undefined ? { id: event.id } : {}), data: event.data, type: event.type }
+    message.parts.push(part)
   }
   else if (event.type === "tool-input-start") {
-    message.parts.push(omitUndefined({ id: event.id, input: event.input, name: event.name, state: "running", type: "tool-call" }) as ToolCallPart)
+    const part: ToolCallPart = { id: event.id, ...(event.input !== undefined ? { input: event.input } : {}), name: event.name, state: "running", type: "tool-call" }
+    message.parts.push(part)
   }
   else if (event.type === "tool-call") {
-    const existing = message.parts.find((part): part is ToolCallPart => part.type === "tool-call" && part.id === event.id)
-    if (existing && event.input !== undefined) existing.input = event.input
-    else if (!existing) message.parts.push(omitUndefined({ id: event.id, input: event.input, name: event.name, state: "proposed", type: "tool-call" }) as ToolCallPart)
+    const existingIndex = message.parts.findIndex(part => part.type === "tool-call" && part.id === event.id)
+    const existingPart = existingIndex !== -1 ? message.parts[existingIndex] : undefined
+    if (existingPart?.type === "tool-call") {
+      if (event.input !== undefined) {
+        const updated: ToolCallPart = { ...existingPart, input: event.input }
+        message.parts[existingIndex] = updated
+      }
+    }
+    else {
+      const part: ToolCallPart = { id: event.id, ...(event.input !== undefined ? { input: event.input } : {}), name: event.name, state: "proposed", type: "tool-call" }
+      message.parts.push(part)
+    }
   }
   else if (event.type === "tool-result") {
-    message.parts.push(omitUndefined({ error: event.error, id: event.id, name: event.name, output: event.output, state: event.error ? "failed" : "completed", type: "tool-result" }) as ToolResultPart)
+    const part: ToolResultPart = {
+      ...(event.error !== undefined ? { error: event.error } : {}),
+      id: event.id,
+      name: event.name,
+      ...(event.output !== undefined ? { output: event.output } : {}),
+      state: event.error ? "failed" : "completed",
+      type: "tool-result",
+    }
+    message.parts.push(part)
   }
   else if (event.type === "approval-request") {
-    message.parts.push(omitUndefined({ id: event.id, input: event.input, name: event.name, reason: event.reason, toolCallId: event.toolCallId, type: "approval-request" }) as ApprovalRequestPart)
+    const part: ApprovalRequestPart = {
+      id: event.id,
+      ...(event.input !== undefined ? { input: event.input } : {}),
+      name: event.name,
+      ...(event.reason !== undefined ? { reason: event.reason } : {}),
+      ...(event.toolCallId !== undefined ? { toolCallId: event.toolCallId } : {}),
+      type: "approval-request",
+    }
+    message.parts.push(part)
   }
   else if (event.type === "approval-decision") {
     const decidedAt = normalizeCreatedAt(event.decidedAt)
-    message.parts.push(omitUndefined({ approved: event.approved, decidedAt, id: event.id, reason: event.reason, type: "approval-decision" }) as ApprovalDecisionPart)
+    const part: ApprovalDecisionPart = {
+      approved: event.approved,
+      ...(decidedAt !== undefined ? { decidedAt } : {}),
+      id: event.id,
+      ...(event.reason !== undefined ? { reason: event.reason } : {}),
+      type: "approval-decision",
+    }
+    message.parts.push(part)
   }
   else if (event.type === "error") {
-    message.parts.push(omitUndefined({ error: event.error, id: event.id, recoverable: event.recoverable, type: "error" }) as ErrorPart)
+    const part: ErrorPart = {
+      error: event.error,
+      ...(event.id !== undefined ? { id: event.id } : {}),
+      ...(event.recoverable !== undefined ? { recoverable: event.recoverable } : {}),
+      type: "error",
+    }
+    message.parts.push(part)
   }
 
   validateMessage(message)

@@ -5,7 +5,7 @@ import type { ConsoleApp } from "../console-apps.ts"
 import type { ConsoleFormatters, ConsoleNamespaceDescriptions } from "./formatter.ts"
 
 export const descriptions: ConsoleNamespaceDescriptions = {
-  apps: "List, link, check, rename, move, and archive the apps of your team in the ViteHub Console. Each command matches a tool of the Console MCP. Needs `vitehub login`.",
+  apps: "Manage the apps of your team in the ViteHub Console. You can list, link, check, rename, move, and archive them. Each command matches a tool of the Console MCP. Needs `vitehub login`.",
 }
 
 function appName(app: ConsoleApp): string {

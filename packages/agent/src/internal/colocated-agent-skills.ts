@@ -1,5 +1,6 @@
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { agentDefinitionSourceSymbol } from "./agent-definition-source.ts"
+import { fromBase64 } from "./base64.ts"
 import { isRuntimeRecord } from "./runtime-type.ts"
 import type { WorkspaceSourceInput } from "@vite-hub/workspace"
 
@@ -22,10 +23,11 @@ export function decodeColocatedAgentSkills(
   if (!sources) return
   // SAFETY: The internal owner establishes the exact asserted Agent runtime contract.
   return Object.fromEntries(Object.entries(sources).map(([key, source]) => {
-    const { content, encoding: _encoding, ...options } = source
+    const { content, encoding, ...options } = source
+    if (encoding !== "base64") return [key, source]
     return [key, {
       ...options,
-      content: Uint8Array.from(atob(content), byte => byte.charCodeAt(0)),
+      content: fromBase64(content),
     }]
   })) as ColocatedAgentSkills
 }

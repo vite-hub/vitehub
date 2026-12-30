@@ -385,8 +385,8 @@ function describe(cell: SupportMatrixCell) {
 
 
 .support-matrix tr[data-row] > * {
-  border-top: 1px solid color-mix(in oklab, var(--ui-border) 60%, transparent);
-  padding-block: 0.3rem;
+  border-top: 1px solid var(--ui-border-muted);
+  padding-block: 0.25rem;
 }
 
 .support-matrix tr[data-row] > th {

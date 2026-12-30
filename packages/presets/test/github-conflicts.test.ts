@@ -1,32 +1,20 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { resolveGitHubMergeConflicts } from "../src/github/conflicts.ts";
 import { commitGitHubPullRequestWorkspace, prepareGitHubRepairBase } from "../src/github/repair.ts";
+import { git, gitCommit as commit, tempDir, writeFiles as write } from "./support/git.ts";
 
 vi.setConfig({ testTimeout: 30_000 });
 const exec = promisify(execFile);
-const roots: string[] = [];
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
-const git = async (cwd: string, ...args: string[]) => (await exec("git", args, { cwd })).stdout.trim();
-const commit = async (cwd: string, message: string) => {
-  await git(cwd, "add", "-A");
-  await git(cwd, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", message);
-  return await git(cwd, "rev-parse", "HEAD");
-};
 const json = (value: unknown, indent: string | number = 2) => `${JSON.stringify(value, null, indent)}\n`;
 type Files = Record<string, string>;
-const write = async (root: string, files: Files) => {
-  for (const [path, content] of Object.entries(files)) {
-    await mkdir(dirname(join(root, path)), { recursive: true });
-    await writeFile(join(root, path), content);
-  }
-};
 
 async function conflict(base: Files, pr: Files, main: Files, setup?: (root: string) => Promise<void>) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-host-conflicts-")); roots.push(root);
+  const root = await tempDir("vitehub-host-conflicts-");
   await git(root, "init", "-q", "-b", "repair");
   await write(root, base);
   await setup?.(root);
@@ -100,11 +88,22 @@ it("keeps both sides of Markdown docs where both only added lines, base text fir
 
 it.each([
   ["near-duplicate sentences", "> [!NOTE]\n> The live editor was removed. The hosted Console edits with the edit lease.\n", "> [!NOTE]\n> The live editor was removed. The Console edits with the edit lease.\n"],
+  ["80% overlap with Unicode case changes", "Å É 東京 Αθήνα München six seven eight nine ten\n", "å é 東京 Αθήνα München six seven eight\n"],
   ["the same heading", "## Seed\n\nRun the PR seed.\n", "## Seed\n\nRun the base seed.\n"],
 ])("leaves Markdown additions that compete as %s for the model", async (_, pr, main) => {
   const doc = "# Guide\n\nIntro.\n";
   const { root, expectedHead, base } = await conflict({ "docs/guide.md": doc }, { "docs/guide.md": `${doc}\n${pr}` }, { "docs/guide.md": `${doc}\n${main}` });
   expect((await prepareGitHubRepairBase(root, { expectedHead, base, conflicts: noLockfile }))?.remaining).toEqual(["docs/guide.md"]);
+});
+
+it("keeps identical prose and short lines in otherwise distinct Markdown additions", async () => {
+  const doc = "# Guide\n";
+  const pr = "One two three four\nThis sentence has five words.\nEnd of PR.\n";
+  const main = "ONE TWO THREE FOUR\nThis sentence has five words.\nEnd of main.\n";
+  const { root, expectedHead, base } = await conflict({ "docs/guide.md": doc }, { "docs/guide.md": doc + pr }, { "docs/guide.md": doc + main });
+  const result = await prepareGitHubRepairBase(root, { expectedHead, base, conflicts: noLockfile });
+  expect(result?.remaining).toEqual([]);
+  expect(await readFile(join(root, "docs/guide.md"), "utf8")).toBe(doc + main + pr);
 });
 
 it.each([
@@ -267,14 +266,11 @@ it.runIf(pnpm)("regenerates a conflicted pnpm lockfile through the protected ins
     { "packages/a/package.json": pkg("a", { dependencies: { d: "workspace:*" }, license: "MIT", devDependencies: { c: "workspace:*" } }) },
     lock,
   );
-  const bin = await mkdtemp(join(tmpdir(), "vitehub-host-conflicts-bin-")); roots.push(bin);
+  const bin = await tempDir("vitehub-host-conflicts-bin-");
   await writeFile(join(bin, "corepack"), `#!/bin/sh\nprintf '%s\\n' "$@" > "${bin}/args.txt"\nshift\nCOREPACK_HOME="${process.env.COREPACK_HOME ?? join(homedir(), ".cache/node/corepack")}" exec "${pnpm}" "$@"\n`, { mode: 0o755 });
-  const previousPath = process.env.PATH;
-  let result;
-  try {
-    process.env.PATH = `${bin}:${previousPath}`;
-    result = await prepareGitHubRepairBase(root, { expectedHead, base });
-  } finally { process.env.PATH = previousPath; }
+  vi.stubEnv("PATH", `${bin}:${process.env.PATH ?? ""}`);
+  onTestFinished(() => { vi.unstubAllEnvs(); });
+  const result = await prepareGitHubRepairBase(root, { expectedHead, base });
   expect(result).toEqual({ conflicted: ["pnpm-lock.yaml"], resolved: [{ path: "pnpm-lock.yaml", rule: "pnpm-lockfile" }], remaining: [] });
   expect((await readFile(join(bin, "args.txt"), "utf8")).split("\n")).toEqual(expect.arrayContaining(["install", "--lockfile-only", "--ignore-scripts", "--ignore-pnpmfile", "--config.manage-package-manager-versions=false"]));
   const lockText = await readFile(join(root, "pnpm-lock.yaml"), "utf8");
@@ -285,3 +281,49 @@ it.runIf(pnpm)("regenerates a conflicted pnpm lockfile through the protected ins
   const head = await commitGitHubPullRequestWorkspace(root, { message: "merge main", paths: ["pnpm-lock.yaml"] }, { expectedHead });
   expect(await git(root, "rev-parse", `${head}^2`)).toBe(base);
 }, 60_000);
+
+const stages = (path: string) => [1, 2, 3].map(stage => `100644 ${String(stage).repeat(40)} ${stage}\t${path}\0`).join("");
+
+it("reads at most 16 conflicts together and preserves staging order across mixed paths", async () => {
+  const root = await tempDir("vitehub-batch-");
+  const paths = Array.from({ length: 17 }, (_, index) => `p${index}/package.json`);
+  await write(root, Object.fromEntries(paths.map(path => [path, "unresolved"])));
+  const index = stages("untouched.ts") + paths.map(stages).join("") + stages("deleted/package.json").split("\0")[0] + "\0";
+  const staged: string[] = [];
+  const read = async (command: string, ...args: string[]) => {
+    if (command === "ls-files") return index;
+    if (command !== "add") throw new Error("unexpected individual read");
+    staged.push(args[1]!);
+    return "";
+  };
+  const batch = vi.fn(async (ids: string[]) => Buffer.from(ids.map(id => {
+    const body = json({ name: "café", a: Number(id.startsWith("2")), b: Number(id.startsWith("3")) });
+    return `${id} blob ${Buffer.byteLength(body)}\n${body}\n`;
+  }).join("")));
+  const result = await resolveGitHubMergeConflicts(root, Object.assign(read, { batch }));
+  expect(batch.mock.calls.map(([ids]) => ids.length)).toEqual([48, 3]);
+  expect(staged).toEqual(paths);
+  expect(result?.remaining).toEqual(["deleted/package.json", "untouched.ts"]);
+  expect(await readFile(join(root, paths[16]!), "utf8")).toBe(json({ name: "café", a: 1, b: 1 }));
+});
+
+it("keeps individual Git errors on missing, mismatched, truncated or over-limit batch output", async () => {
+  const ids = ["1", "2", "3"].map(digit => digit.repeat(40));
+  const read = async (command: string) => {
+    if (command === "ls-files") return stages("package.json");
+    throw new Error("individual blob unavailable");
+  };
+  for (const body of [undefined, ids.map(id => `${id} missing\n`).join(""), ids.toReversed().map(id => `${id} blob 0\n\n`).join(""), `${ids[0]} blob 999999999\nshort\n`]) {
+    const batch = vi.fn(async () => body === undefined ? undefined : Buffer.from(body));
+    await expect(resolveGitHubMergeConflicts(".", Object.assign(read, { batch }))).rejects.toThrow("individual blob unavailable");
+    expect(batch).toHaveBeenCalledOnce();
+  }
+});
+
+it("stops before individual reads when a conflict batch is cancelled", async () => {
+  const controller = new AbortController();
+  const read = vi.fn(async () => stages("package.json"));
+  const batch = async () => { controller.abort(new Error("cancelled")); return undefined; };
+  await expect(resolveGitHubMergeConflicts(".", Object.assign(read, { batch }), { signal: controller.signal })).rejects.toThrow("cancelled");
+  expect(read).toHaveBeenCalledOnce();
+});

@@ -13,17 +13,20 @@ icon: i-lucide-smartphone
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="device-frame"}
+::
+
+### Vue package
+
 Install `@vite-hub/ui` as described in [Installation](/docs/ui/installation). `vite-hub/nuxt` auto-imports the parts. In Vue with Vite, import them from `vite-hub/ui`:
 
 ```ts
 import { DeviceFrame, DeviceFrameToolbar } from "vite-hub/ui";
 ```
 
-To own the source, add the item with shadcn-vue. It installs to `components/vitehub/device-frame/`:
-
-```bash
-npx shadcn-vue@latest add https://vitehub.dev/r/device-frame.json
-```
+To own the source, run `npx shadcn-vue@latest add https://vitehub.dev/r/device-frame.json`. It installs to `components/vitehub/device-frame/`.
 
 ## Usage
 
@@ -103,7 +106,7 @@ Renders a `div` with `data-slot="device-frame"`, and `data-on` while device mode
 
 | Slot | Description |
 | --- | --- |
-| `default` | The page. |
+| `default` | The page. Receives `{ width, height, scale }`: its size in CSS pixels and the scale that fits it. |
 | `toolbar` | The bar while device mode is on. The default is `DeviceFrameToolbar`. Leave it empty to hide the bar. |
 
 ### DeviceFrameToolbar
@@ -128,5 +131,4 @@ Renders a `div` with `role="toolbar"` and `data-slot="device-frame-toolbar"`. Us
 
 ## Related
 
-- [Code view](/docs/ui/code-view) shows the files the page is built from.
-- [File tree](/docs/ui/file-tree) lists them.
+See [Code view](/docs/ui/code-view) and [File tree](/docs/ui/file-tree).

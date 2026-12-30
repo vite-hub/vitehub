@@ -6,7 +6,7 @@ import { createServer } from "vite"
 
 import { overlayAliases, standaloneUI } from "../../overlay.aliases.ts"
 
-const port = Number(process.env.COMMENTS_PRESENCE_BROWSER_PORT ?? 4798)
+const port = Number(process.env.COMMENTS_PRESENCE_BROWSER_PORT ?? 4796)
 const image = `data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'><rect width='1' height='1' fill='#c08457'/></svg>")}`
 const maxi = { id: "u1", name: "Maxi", image, color: "#fbbf24" }
 const ada = { id: "u2", name: "Ada", color: "#60a5fa" }
@@ -42,14 +42,17 @@ test("each person shows once in the pill", { timeout: 120_000 }, async (t) => {
 
   async function faces({ github, room }) {
     const page = await browser.newPage({ viewport: { width: 1024, height: 720 } })
+    const errors = []
+    page.on("pageerror", error => errors.push(error.message))
     try {
       await page.route("**/_vitehub/comments/**", route => route.fulfill({
         json: new URL(route.request().url()).pathname.endsWith("/session") ? { data: session(github), people: [] } : { data: [], people: [] },
       }))
-      await page.goto(`http://127.0.0.1:${port}/`)
+      await page.goto(`http://127.0.0.1:${port}/`, { timeout: 90_000 })
       await page.waitForFunction(() => window.vitehubTestRoomJoined, undefined, { timeout: 15_000 })
       await page.evaluate(people => window.vitehubTestPresence(people), room)
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      assert.deepEqual(errors, [])
       return await page.evaluate(() => {
         const bar = document.querySelector("vitehub-tool").shadowRoot
         return {
@@ -72,7 +75,8 @@ test("each person shows once in the pill", { timeout: 120_000 }, async (t) => {
     assert.deepEqual(await faces({ github: true, room: [...maxiTabs, { ...ada, clientId: 3 }] }), { presence: ["Ada"], label: "1 other person on this page", bar: 0 })
   })
 
-  await t.test("signed in with the site's account, presence shows Maxi once", async () => {
-    assert.deepEqual(await faces({ github: false, room: [...maxiTabs, { ...ada, clientId: 3 }] }), { presence: ["Maxi", "Ada"], label: "2 people on this page", bar: 0 })
+  await t.test("signed in with the site's account, two tabs for Ada show one face and Maxi stays hidden", async () => {
+    const room = [...maxiTabs, { ...ada, clientId: 3 }, { ...ada, clientId: 4 }, { id: "u3", name: "Ben", color: "#abc", clientId: 5 }]
+    assert.deepEqual(await faces({ github: false, room }), { presence: ["Ada · 2 tabs", "Ben"], label: "2 other people on this page", bar: 0 })
   })
 })

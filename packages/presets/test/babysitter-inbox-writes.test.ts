@@ -58,16 +58,7 @@ it('still writes every column and runs side effects when the snapshot changes', 
   await inbox.close()
 })
 
-it('persists a fresh snapshot that was never read', async () => {
-  const { storage, pullRequestWrites } = counted()
-  const inbox = new PullRequestInbox({ storage, repositories: [repository] })
-  await inbox.seed(repository, pr)
-  expect(pullRequestWrites()).toBe(1)
-  expect((await storage.execute(`SELECT number FROM ${storage.tablePrefix}pull_requests`)).length).toBe(1)
-  await inbox.close()
-})
-
-it('stores no payload for an ignored delivery but keeps its reason and deduplication', async () => {
+it('keeps results and deduplicates ignored and accepted deliveries without storing payloads', async () => {
   const { storage } = counted()
   const inbox = new PullRequestInbox({ storage, repositories: [repository] })
   const ignored = await post(inbox, 'ignored', 'ping', {})
@@ -77,8 +68,31 @@ it('stores no payload for an ignored delivery but keeps its reason and deduplica
   expect(JSON.parse(String(row!.result))).toMatchObject({ ignored: true, reason: 'irrelevant event' })
   expect(await post(inbox, 'ignored', 'ping', {})).toMatchObject({ duplicate: true })
   await inbox.seed(repository, pr)
-  await post(inbox, 'kept', 'issue_comment', human('Please repair this'))
-  const [kept] = await storage.execute(`SELECT payload FROM ${storage.tablePrefix}deliveries WHERE id='kept'`)
-  expect(kept!.payload).not.toBeNull()
+  const comment = human('Please repair this')
+  await post(inbox, 'accepted', 'issue_comment', comment)
+  const [accepted] = await storage.execute(`SELECT payload, result FROM ${storage.tablePrefix}deliveries WHERE id='accepted'`)
+  expect(accepted!.payload).toBeNull()
+  expect(JSON.parse(String(accepted!.result))).toMatchObject({ accepted: true, updated: [pr.number] })
+  expect(await post(inbox, 'accepted', 'issue_comment', comment)).toMatchObject({ duplicate: true })
   await inbox.close()
+})
+
+it('writes only changed metadata and keeps the CI evidence expiry time current', async () => {
+  const storage = createNodeSqliteInboxStorage(':memory:')
+  const inbox = new PullRequestInbox({ storage, repositories: [repository] })
+  const changes = async () => (await storage.execute('SELECT total_changes() AS count'))[0]!.count
+  const key = 'ci-evidence:v1:job-log:7'
+  try {
+    await inbox.setMeta(key, { fetchedAt: 1, log: 'first' })
+    const before = Number(await changes())
+    await inbox.setMeta(key, { fetchedAt: 1, log: 'first' })
+    expect(await changes()).toBe(before)
+    await inbox.setMeta(key, { fetchedAt: 1, log: 'second' })
+    expect(await changes()).toBe(before + 1)
+    expect(await inbox.meta(key)).toEqual({ fetchedAt: 1, log: 'second' })
+    await inbox.setMeta(key, { fetchedAt: 2, log: 'second' })
+    expect(await inbox.meta('ci-evidence-at:v1:job-log:7')).toBe(2)
+  } finally {
+    await storage.close?.()
+  }
 })

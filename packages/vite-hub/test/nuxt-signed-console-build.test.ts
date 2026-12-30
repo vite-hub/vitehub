@@ -8,37 +8,28 @@ import viteHubNuxt from "vite-hub/nuxt"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
 import { buildNitro, createNuxt, nuxtFixture } from "./support/nuxt-nitro-build.ts"
 import { operationRpcResponseResult } from "./support/operation-rpc.ts"
+import { tempNuxtFixture } from "./support/slice-b/temp-dir.ts"
 
 const ci = await consoleTestKey("CI")
 const publicUrl = "http://app.example.com"
 
 describe("Signed Console calls in Nuxt with a separate Nitro build", () => {
   it("gives the Nitro config the configured public URL in development", async () => {
-    const { app, root } = await nuxtFixture()
-    try {
-      const { nitroConfig, nuxt } = createNuxt(app, true)
-      await viteHubNuxt({ console: true, env: false, host: "node", publicUrl }, nuxt)
-      const config = await nitroConfig()
-      expect(config.replace).toMatchObject({ __VITEHUB_PUBLIC_URL__: JSON.stringify({ url: publicUrl }) })
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const { app } = await tempNuxtFixture()
+    const { nitroConfig, nuxt } = createNuxt(app, true)
+    await viteHubNuxt({ console: true, env: false, host: "node", publicUrl }, nuxt)
+    const config = await nitroConfig()
+    expect(config.replace).toMatchObject({ __VITEHUB_PUBLIC_URL__: JSON.stringify({ url: publicUrl }) })
   })
 
   it("gives project.get the name option in development", async () => {
-    const { app, root } = await nuxtFixture()
-    try {
-      const { nitroConfig, nuxt } = createNuxt(app, true)
-      await viteHubNuxt({ console: true, env: false, host: "node", name: "glosa", publicUrl }, nuxt)
-      const config = await nitroConfig()
-      const appModule = (config.alias as Record<string, string>)["#vitehub/console/app"]
-      if (!appModule) throw new TypeError("Expected the generated Console app module.")
-      expect(await readFile(appModule, "utf8")).toContain(`installConsoleProjectName(${JSON.stringify(app)}, "glosa")`)
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const { app } = await tempNuxtFixture()
+    const { nitroConfig, nuxt } = createNuxt(app, true)
+    await viteHubNuxt({ console: true, env: false, host: "node", name: "glosa", publicUrl }, nuxt)
+    const config = await nitroConfig()
+    const appModule = (config.alias as Record<string, string>)["#vitehub/console/app"]
+    if (!appModule) throw new TypeError("Expected the generated Console app module.")
+    expect(await readFile(appModule, "utf8")).toContain(`installConsoleProjectName(${JSON.stringify(app)}, "glosa")`)
   })
 
   it("lists static Schedules over signed RPC on the built Node server without a Process Runtime", { timeout: 240_000 }, async () => {

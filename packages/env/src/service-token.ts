@@ -3,7 +3,7 @@ import { defineErrors } from "@vite-hub/runtime"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { HTTPError } from "nitro/h3"
 
-import { runtimeEnv, standardSource } from "./internal/runtime-env.ts"
+import { readRuntimeEnvValue, standardSource } from "./internal/runtime-env.ts"
 
 import type { Result } from "@vite-hub/runtime"
 import type { RequestEvent } from "./internal/runtime-env.ts"
@@ -56,7 +56,7 @@ function readTokens(value: unknown): string[] {
  */
 export function checkServiceToken(event: ServiceTokenEvent, name: string): Result<void, ServiceTokenErrorCode> {
   const source = standardSource(event)
-  const tokens = readTokens(runtimeEnv(source)[name])
+  const tokens = readTokens(readRuntimeEnvValue(name, source))
   if (!tokens.length) return [serviceTokenErrors.ENV_SERVICE_TOKEN_UNSET({ name }), undefined]
   const authorization = getStandardContext(source).req.headers.get("authorization")
   let valid = false

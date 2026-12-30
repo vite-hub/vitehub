@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency";
 import type { GitHubAppRepository } from "@vite-hub/forge";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 import { presetsErrorDiagnostics } from "../error-diagnostics.ts";
@@ -6,6 +7,13 @@ import { sharedBabysitterRead } from "./shared-read.ts";
 const installationRepositoriesTtlMs = 10 * 60_000;
 
 const repositoryName = /^[\w.-]+\/[\w.-]+$/;
+
+const repositoryIndexes = new WeakMap<readonly string[], ReadonlySet<string>>();
+
+/** Only snapshots owned by Babysitter are indexed. Custom sources can mutate their lists in place. */
+export function hasRepository(repositories: readonly string[], name: string): boolean {
+  return repositoryIndexes.get(repositories)?.has(name) ?? repositories.includes(name);
+}
 
 /** The repositories that one Babysitter serves, as lowercase `owner/name`. */
 export interface BabysitterRepositories {
@@ -21,6 +29,14 @@ export interface BabysitterRepositories {
    * Returns whether the list changed.
    */
   observe(event: string, payload: unknown): boolean;
+}
+
+export function mainRepairWatchFilter(source: BabysitterRepositories, repositories?: readonly string[]): (repository: string) => boolean {
+  const watched = repositories && new Set(repositories.map(repository => repository.toLowerCase()));
+  return (repository) => {
+    const name = repository.toLowerCase();
+    return (!watched || watched.has(name)) && hasRepository(source.known(), name);
+  };
 }
 
 function lowercaseNames(values: unknown): string[] {
@@ -41,6 +57,7 @@ export function babysitterRepositories(
   if (allow.length) {
     const repositories = allow.filter((value): value is string => hasRuntimeType(value, "string") && repositoryName.test(value)).map(value => value.toLowerCase());
     if (!repositories.length) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_REPOSITORIES_INVALID();
+    repositoryIndexes.set(Object.freeze(repositories), new Set(repositories));
     return { source: "allow", known: () => repositories, current: async () => repositories, observe: () => false };
   }
   const deny = new Set(lowercaseNames(rules?.deny));
@@ -49,7 +66,9 @@ export function babysitterRepositories(
   let loadedAt: number | undefined;
   let installationEvents = 0;
   const set = (next: Iterable<string>) => {
-    const sorted = [...new Set(next)].sort();
+    const index = new Set(next);
+    const sorted = [...index].sort();
+    repositoryIndexes.set(Object.freeze(sorted), index);
     const changed = sorted.length !== repositories.length || sorted.some((repository, index) => repository !== repositories[index]);
     repositories = sorted;
     return changed;
@@ -83,8 +102,23 @@ export function babysitterRepositories(
       }
       const repository = isRuntimeRecord(payload.repository) ? payload.repository : undefined;
       const name = hasRuntimeType(repository?.full_name, "string") ? repository.full_name.toLowerCase() : undefined;
-      if (!name || !isRuntimeRecord(payload.installation) || repository?.archived === true || !accepted(name) || repositories.includes(name)) return false;
+      if (!name || !isRuntimeRecord(payload.installation) || repository?.archived === true || !accepted(name) || hasRepository(repositories, name)) return false;
       return set([...repositories, name]);
     },
   };
+}
+
+export async function bootstrapRepositoriesWithLimit(repositories: readonly string[], step: (name: string, subject?: string) => void, run: (repository: string) => Promise<void>): Promise<void> {
+  const active = new Set<string>();
+  const report = () => step("bootstrap", active.size === 1 ? active.values().next().value : undefined);
+  await mapWithLimit(repositories, 8, async repository => {
+    active.add(repository);
+    report();
+    try {
+      await run(repository);
+    } finally {
+      active.delete(repository);
+      report();
+    }
+  });
 }

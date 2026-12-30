@@ -9,8 +9,7 @@ icon: i-lucide-book-open
 ## Command
 
 ```bash [Terminal]
-npx @vite-hub/codemods [dir] [--dry-run] [--nuxt-nightly]
-npx @vite-hub/codemods <codemod> [dir] [--dry-run] [--nuxt-nightly]
+npx @vite-hub/codemods [<codemod>] [dir] [--dry-run] [--nuxt-nightly]
 ```
 
 The package installs the binary `vitehub-codemods`. It requires Node.js 22.12 or newer. When the shell runs a Node.js version before 24.15, the report adds a note, because `vite-hub` requires Node.js 24.15 or newer.
@@ -37,17 +36,14 @@ When a codemod adds `vite-hub/nuxt`, the command reads the `nuxt` range in `pack
 | Nuxt range | What the command does |
 | --- | --- |
 | Allows only Nuxt 5, such as `npm:nuxt-nightly@5x` or `^5.0.0` | Nothing more. |
-| Allows Nuxt 4.7 and no earlier version, such as `^4.7.0` or `>=4.7.0 <6` | Makes sure that `package.json` lists `nitro` at `^3.0.261103-rc`, the range that Nuxt 4.7 builds the server with. It adds `nitro` to `dependencies` when no section lists it. It replaces a `nitro` range outside `^3.0.261103-rc` and `^3.0.261211-rc`, such as `2.2.28` or `3.0.261102-rc`, also one that a pnpm `catalog:` sets. The report notes each change. |
+| Allows Nuxt 4.7 and no earlier version, such as `^4.7.0` or `>=4.7.0 <6` | Makes sure that `package.json` lists `nitro` at `^3.0.261103-rc`, the range that Nuxt 4.7 builds the server with. It adds `nitro` to `dependencies` when no section lists it. It replaces a `nitro` range outside `^3.0.261103-rc`, `^3.0.261211-rc`, and `^3.0.261221-rc`, such as `2.2.28` or `3.0.261102-rc`, also one that a pnpm `catalog:` sets. The report notes each change. |
 | Allows a version before 4.7, such as `^4.2.0` or `>=4.6.0` | Stops before it writes anything, also with `--dry-run` (`CODEMODS_NUXT_UNSUPPORTED`). With `--nuxt-nightly`, it sets `nuxt` to `npm:nuxt-nightly@5x` in `package.json` first, and the report notes the change. |
 
 The command never changes the Nuxt version without `--nuxt-nightly`.
 
 If a codemod would edit a symbolic link or a file inside a linked directory, it stops without its edits. This applies with or without a codemod name, and also with `--dry-run`. Replace the link with a local file or directory before you retry.
 
-Without a codemod name, the command copies the app into a scratch directory named `.vitehub-migrate-<random>` inside the app, so packages and the lockfile resolve as they do from the app. It does not copy `.git`, `.nuxt`, `.output`, `.data`, `.vercel`, `.netlify`, `.wrangler`, or `node_modules`. The codemods run one after another on the copy. Then the command writes the combined edits to the app, unless `--dry-run` is set.
-
-- A codemod that cannot migrate changes nothing, and the report says why. The others still run.
-- Existing `.vitehub-migrate` directories stay.
+Without a codemod name, the command copies the app into a scratch directory named `.vitehub-migrate-<random>` inside the app, so packages and the lockfile resolve as they do from the app. It does not copy `.git`, `.nuxt`, `.output`, `.data`, `.vercel`, `.netlify`, `.wrangler`, or `node_modules`. Existing `.vitehub-migrate` directories stay. The codemods run one after another on the copy (a failing codemod changes nothing while the others run), then the command writes the combined edits to the app unless `--dry-run` is set.
 
 ## Node API
 

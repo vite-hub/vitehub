@@ -72,15 +72,10 @@ export default defineEventHandler(() => {
 ::tutorial-step{title="Check the headers"}
 ## Check the headers
 
-In dev, `mode: "auto"` leaves compression off. Build the app and start the output on Node, then send a request that accepts brotli.
+In dev, `mode: "auto"` leaves compression off. Build the app and start the output on Node, then send a request that accepts brotli. The reply includes `Content-Encoding: br`, `Vary: Accept-Encoding`, and a weak `ETag`; send that ETag back in `If-None-Match` to get a 304 reply with no body:
 
 ```bash
 curl -sD - -o /dev/null -H "Accept-Encoding: br" http://localhost:3000/api/report
-```
-
-The reply has `Content-Encoding: br`, `Vary: Accept-Encoding`, and a weak `ETag`. Send that ETag back to get a 304 reply with no body.
-
-```bash
 curl -sD - -o /dev/null -H "Accept-Encoding: br" -H 'If-None-Match: W/"<the ETag>"' http://localhost:3000/api/report
 ```
 
@@ -89,7 +84,4 @@ curl -sD - -o /dev/null -H "Accept-Encoding: br" -H 'If-None-Match: W/"<the ETag
 
 ::
 
-## Next
-
-- [Configure Compress](/docs/compress/configure)
-- [Read the server API](/docs/compress/server-api)
+Next, read [Configure Compress](/docs/compress/configure) and the [Server API](/docs/compress/server-api).

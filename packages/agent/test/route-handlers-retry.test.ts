@@ -2,18 +2,18 @@ import { describe, expect, it, vi } from "vitest"
 
 import { createTelegramPollingRouteHandler } from "../src/server/route-handlers.ts"
 
-const routes = vi.hoisted(() => ({ failures: 1 }))
+const chatRoutes = vi.hoisted(() => ({ failures: 1 }))
 
-vi.mock("../src/server/routes.ts", () => {
-  if (routes.failures > 0) {
-    routes.failures--
-    throw new Error("transient routes import failure")
+vi.mock("../src/server/chat-routes.ts", () => {
+  if (chatRoutes.failures > 0) {
+    chatRoutes.failures--
+    throw new Error("transient chat routes import failure")
   }
   return { createTelegramPollingRouteHandler: () => async () => new Response("ok") }
 })
 
 describe("Agent route handlers", () => {
-  it("loads the routes module again on the next request after a failed load", async () => {
+  it("loads the chat routes module again on the next request after a failed load", async () => {
     const handler = createTelegramPollingRouteHandler({} as never)
     const request = new Request("https://example.com/telegram")
 

@@ -1,11 +1,13 @@
 import { readEnv, trimmed } from "@vite-hub/internal/env"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import { cloudflareCapabilities } from "../capabilities.ts"
 import { isMaskedBlobRuntimeValue, readBlobSecretEnv } from "../config.ts"
+import { downloadDisposition } from "../internal/active-content.ts"
 import { cloudflareUnsignedCapabilities } from "../internal/capability-variants.ts"
 import { blobRuntimeEnv, getActiveCloudflareEnv } from "../runtime/state.ts"
 
-import type { CloudflareR2Jurisdiction, ResolvedCloudflareR2BlobStoreConfig } from "../types.ts"
+import type { BlobDriverSignOptions, CloudflareR2Jurisdiction, ResolvedCloudflareR2BlobStoreConfig } from "../types.ts"
 
 export function runtimeValue(value: string | undefined, ...envNames: string[]): string | undefined {
   const current = trimmed(value)
@@ -19,12 +21,20 @@ const R2_CREDENTIAL_ENV = {
   secretAccessKey: ["R2_SECRET_ACCESS_KEY", "CLOUDFLARE_R2_SECRET_ACCESS_KEY"],
 } as const
 
+export function r2AccountId(options: ResolvedCloudflareR2BlobStoreConfig): string | undefined {
+  return runtimeValue(options.accountId, "R2_ACCOUNT_ID", "CLOUDFLARE_R2_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID")
+}
+
+export function r2BucketName(options: ResolvedCloudflareR2BlobStoreConfig): string | undefined {
+  return runtimeValue(options.bucketName, "BLOB_BUCKET_NAME", "CLOUDFLARE_R2_BUCKET_NAME", "R2_BUCKET_NAME")
+}
+
 export function cloudflareBindingCapabilities(options: ResolvedCloudflareR2BlobStoreConfig) {
   const configured = (option: keyof typeof R2_CREDENTIAL_ENV) => options.secretEnv?.[option] || runtimeValue(options[option], ...R2_CREDENTIAL_ENV[option])
   const named = options.secretEnv?.accessKeyId && options.secretEnv.secretAccessKey
-  const signs = named || (runtimeValue(options.accountId, "R2_ACCOUNT_ID", "CLOUDFLARE_R2_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID")
+  const signs = named || (r2AccountId(options)
     && configured("accessKeyId") && configured("secretAccessKey")
-    && runtimeValue(options.bucketName, "BLOB_BUCKET_NAME", "CLOUDFLARE_R2_BUCKET_NAME", "R2_BUCKET_NAME"))
+    && r2BucketName(options))
   return signs ? cloudflareCapabilities : cloudflareUnsignedCapabilities
 }
 
@@ -42,4 +52,21 @@ export function r2S3Endpoint(accountId: string, jurisdiction: CloudflareR2Jurisd
   return jurisdiction
     ? `https://${accountId}.${jurisdiction}.r2.cloudflarestorage.com`
     : `https://${accountId}.r2.cloudflarestorage.com`
+}
+
+export function r2SignContext(options: ResolvedCloudflareR2BlobStoreConfig, pathname: string, signOptions: BlobDriverSignOptions) {
+  const accountId = r2AccountId(options)
+  const accessKeyId = r2Credential(options, "accessKeyId")
+  const secretAccessKey = r2Credential(options, "secretAccessKey")
+  const bucket = r2BucketName(options)
+  if (!accountId || !accessKeyId || !secretAccessKey || !bucket) {
+    throw unsupportedOperation("BLOB", cloudflareCapabilities, signOptions.method === "GET" ? "signGet" : "signPut")
+  }
+  const headers: Record<string, string> = {}
+  if (signOptions.method === "PUT") {
+    if (signOptions.contentType) headers["Content-Type"] = signOptions.contentType
+    if (signOptions.createOnly) headers["If-None-Match"] = "*"
+  }
+  const disposition = signOptions.method === "GET" ? downloadDisposition(pathname, signOptions.download) : undefined
+  return { accessKeyId, bucket, disposition, endpoint: r2S3Endpoint(accountId, options.jurisdiction), headers, secretAccessKey }
 }

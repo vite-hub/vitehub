@@ -1,45 +1,25 @@
-import { spawn as spawnProcess } from "node:child_process"
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, symlink } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { createClient } from "@libsql/client"
 import { resolveNuxtServerDirs } from "@vite-hub/internal/build/vite"
-import { afterEach, expect, it, vi } from "vitest"
+import { expect, it, onTestFinished, vi } from "vitest"
 
 import { createDbCliContributor } from "../src/cli.ts"
 import { resolveDBViteConfig } from "../src/config.ts"
 import { collectDatabaseContributions } from "../src/contributions.ts"
 import { inspectDatabaseDefinitions } from "../src/inspect.ts"
 import { writeGeneratedDatabaseArtifacts } from "../src/internal/generated.ts"
+import { spawnCli } from "./support/cli.ts"
+import { packageRoot, tempDir, testDir, writeProjectFile } from "./support/temp.ts"
 
-const packageRoot = join(import.meta.dirname, "..")
 const nuxtPackage = createRequire(new URL("../../../docs/package.json", import.meta.url)).resolve("nuxt/package.json")
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
-
-async function write(file: string, lines: string[]) {
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, [...lines, ""].join("\n"))
-}
-
-function spawn(command: string, args: string[], options: { cwd?: string, env?: NodeJS.ProcessEnv } = {}) {
-  return new Promise<{ exitCode: number | null }>((resolve, reject) => {
-    const child = spawnProcess(command, args, { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "pipe"] })
-    child.stdout.resume()
-    child.stderr.resume()
-    child.on("error", reject)
-    child.on("close", exitCode => resolve({ exitCode }))
-  })
-}
+const write = writeProjectFile
 
 async function createApp() {
-  const root = await mkdtemp(join(packageRoot, "test/.nuxt-contributed-migrations-"))
-  tempDirs.push(root)
+  const root = await tempDir(".nuxt-contributed-migrations-", testDir)
   await mkdir(join(root, "node_modules"), { recursive: true })
   await symlink(dirname(nuxtPackage), join(root, "node_modules/nuxt"), "dir")
   await write(join(root, "package.json"), ['{ "private": true, "type": "module" }'])
@@ -115,7 +95,7 @@ it("adds the contributed tables and SQL migrations of a Nuxt module to the defau
   const stderr = { write: vi.fn() }
   const command = (feature: string) => createDbCliContributor(undefined, async () => config)!.namespaces[0]!.features.find(candidate => candidate.name === feature)!
   const env = { ...process.env, NODE_ENV: "development" }
-  expect(await command("generate").run([], { env, rootDir: root, spawn, stderr, stdout })).toBe(0)
+  expect(await command("generate").run([], { env, rootDir: root, spawn: spawnCli, stderr, stdout })).toBe(0)
 
   const migrationsDir = join(root, "server/databases/default/migrations")
   const folders = (await readdir(migrationsDir)).sort()
@@ -131,18 +111,14 @@ it("adds the contributed tables and SQL migrations of a Nuxt module to the defau
   ].join("\n"))
   expect(stdout.write).toHaveBeenCalledWith(expect.stringContaining(`added the migration server/databases/default/migrations/${folders[1]} from 0001_votes.sql`))
 
-  expect(await command("generate").run([], { env, rootDir: root, spawn, stderr, stdout })).toBe(0)
+  expect(await command("generate").run([], { env, rootDir: root, spawn: spawnCli, stderr, stdout })).toBe(0)
   expect((await readdir(migrationsDir)).sort()).toEqual(folders)
 
-  expect(await command("migrate").run([], { env, rootDir: root, spawn, stderr, stdout })).toBe(0)
+  expect(await command("migrate").run([], { env, rootDir: root, spawn: spawnCli, stderr, stdout })).toBe(0)
   const client = createClient({ url: `file:${join(root, ".vitehub/data/database/sqlite.db")}` })
-  try {
-    const { rows } = await client.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '__drizzle%' ORDER BY name")
-    expect(rows.map(row => row.name)).toEqual(["feedback", "users", "votes", "votes_feedback_id"])
-  }
-  finally {
-    client.close()
-  }
+  onTestFinished(() => client.close())
+  const { rows } = await client.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '__drizzle%' ORDER BY name")
+  expect(rows.map(row => row.name)).toEqual(["feedback", "users", "votes", "votes_feedback_id"])
 
   const [definition] = await inspectDatabaseDefinitions({ plugins, projectRoot: root, rootDir: root, serverDirs })
   expect(definition!.fields).toEqual(expect.arrayContaining([

@@ -1,14 +1,16 @@
-import { resolve } from "pathe"
+import { join, resolve } from "pathe"
 
-import { readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 
 import { readDatabaseDefinitionConnectionIsStatic } from "../config.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { resolveCloudflareD1BindingName } from "./cloudflare-config.ts"
 import { listD1Migrations, recordD1MigrationNames } from "./d1-migrations.ts"
-import { readMigrations, readPendingMigration } from "./migration-journal.ts"
+import { readMigrationsWithSql, readPendingMigration } from "./migration-journal.ts"
+import { readOldMigrationsLayout } from "./migrations-layout.ts"
 
-import type { DataLossApproval, MigrationBackup, ShippedMigrations, StartD1Migrations, StartMigration } from "../runtime/migrate-on-start.ts"
+import type { MigrationEntry, PendingMigrationReadContext } from "./migration-journal.ts"
+import type { DataLossApproval, MigrationBackup, ShippedDatabaseMigrations, StartMigration } from "../runtime/migrate-on-start.ts"
 import type { DatabaseDialect, DatabaseIntegrationOptions, MigrationBackupOptions, ResolvedDBViteConfig } from "../types.ts"
 
 /** The Nitro plugin that applies migrations at boot, relative to the Database project root. */
@@ -109,18 +111,18 @@ interface RenderMigrateOnStartOptions {
  * migrations are read now, so the server output does not need the migrations folder. A folder that cannot be read
  * fails only the call that needs it, so a build that never migrates in the server does not fail. `unsupported` marks a
  * build that cannot apply migrations in the server, such as one for a hosted provider. That build still ships the
- * migrations for the migration status, without the D1 SQL text that only applying needs.
+ * ledger entries and the statements needed to check pending migrations for data loss.
  */
 export function renderShippedMigrationsModule(config: ResolvedDBViteConfig | undefined, settings: Pick<MigrateOnStartSettings, "allowDataLoss" | "backup"> | undefined, unsupported?: string, wranglerTables?: ReadonlyMap<string, string>): string {
-  const databases: ShippedMigrations["databases"] = {}
+  const databases: Record<string, ShippedDatabaseMigrations | { fix?: string, problem: string }> = {}
+  const statusOnly = Boolean(unsupported)
   for (const name of config?.databaseNames ?? []) {
-    const database = readShippedDatabaseMigrations(config!, name, false)
+    const database = readShippedDatabaseMigrations(config!, name, false, statusOnly)
     if (!database) continue
-    if (unsupported && !("problem" in database)) {
+    if (statusOnly && !("problem" in database)) {
       const binding = config!.databases[name]?.cloudflare?.binding ?? config!.definitionDefaults.cloudflareProjections[name]?.binding
       const table = database.sqliteHistory?.table ?? wranglerTables?.get(resolveCloudflareD1BindingName(name, binding))
       if (database.sqliteHistory && table !== undefined) database.sqliteHistory.table = table
-      if (database.d1) database.d1.files = database.d1.files.map(file => ({ ...file, sql: "" }))
     }
     databases[name] = database
   }
@@ -133,8 +135,8 @@ export function renderShippedMigrationsModule(config: ResolvedDBViteConfig | und
  * when no database has migrations.
  */
 export function renderMigrateOnStartPlugin(config: ResolvedDBViteConfig, options: RenderMigrateOnStartOptions): string | undefined {
-  const databases = options.databases.filter(name => readShippedDatabaseMigrations(config, name, !options.dev))
-  const localDatabases = options.dev ? [] : (options.localDatabases ?? []).filter(name => !databases.includes(name) && readShippedDatabaseMigrations(config, name, false))
+  const databases = options.databases.filter(name => hasMigrations(config, name, !options.dev))
+  const localDatabases = options.dev ? [] : (options.localDatabases ?? []).filter(name => !databases.includes(name) && hasMigrations(config, name, false))
   if (!databases.length && !localDatabases.length) return
   if (options.dev) {
     return [
@@ -185,21 +187,70 @@ function assertMigrationBackupSupported(config: ResolvedDBViteConfig | undefined
 }
 
 /** Reads the migration folders with the name, hash and timestamp that Drizzle's ledger stores. */
-export function readStartMigrations(migrationsDir: string, dialect: DatabaseDialect, database?: string): StartMigration[] {
-  const entries = readMigrations(migrationsDir, database)
-  return startMigrationsFromEntries(migrationsDir, entries, dialect)
+export function readStartMigrations(
+  migrationsDir: string,
+  dialect: DatabaseDialect,
+  database?: string,
+  options: { skipDataLoss?: boolean } = {},
+): StartMigration[] {
+  const { entries, sqlByTag } = readMigrationsWithSql(migrationsDir, database)
+  return startMigrationsFromEntries(migrationsDir, entries, dialect, {
+    entryIndex: new Map(entries.map((entry, index) => [entry.tag, index])),
+    skipDataLoss: options.skipDataLoss,
+    snapshots: new Map(),
+    sqlByTag,
+  })
 }
 
-function startMigrationsFromEntries(migrationsDir: string, entries: ReturnType<typeof readMigrations>, dialect: DatabaseDialect): StartMigration[] {
+function startMigrationsFromEntries(
+  migrationsDir: string,
+  entries: readonly MigrationEntry[],
+  dialect: DatabaseDialect,
+  context?: PendingMigrationReadContext,
+): StartMigration[] {
   return entries.map((entry) => {
-    const { dataLoss, noTransaction, statements } = readPendingMigration(migrationsDir, entry.tag, entries, dialect)
+    const { dataLoss, noTransaction, statements } = readPendingMigration(migrationsDir, entry.tag, entries, dialect, context)
     return { dataLoss, hash: entry.hash, name: entry.tag, ...noTransaction && { noTransaction }, statements, when: entry.when }
   })
 }
 
-function readShippedDatabaseMigrations(config: ResolvedDBViteConfig, name: string, strict: boolean): ShippedMigrations["databases"][string] | undefined {
+function hasDatabaseMigrations(config: ResolvedDBViteConfig, name: string): boolean {
+  const database = config.databases[name]!
+  const migrationsDir = resolve(config.rootDir, database.migrationsDir)
+  if (!existsSync(migrationsDir)) return false
+  const flat = Boolean(database.cloudflare?.http)
+  const layout = readOldMigrationsLayout(migrationsDir, { existsSync, readdirSync })
+  if (layout && !(layout === "flat" && flat)) throw databaseErrorDiagnostics.DATABASE_MIGRATIONS_OLD_LAYOUT({ database: name, dir: migrationsDir, layout })
+  const mayUseD1 = database.dialect === "sqlite" && Boolean(database.cloudflare || config.definitionDefaults?.cloudflareProjections[name]?.resource === "opaque")
+  const dirEntries = readdirSync(migrationsDir, { withFileTypes: true })
+  let hasFolders = false
+  for (const entry of dirEntries) {
+    if (!entry.isDirectory()) continue
+    const sqlFile = join(migrationsDir, entry.name, "migration.sql")
+    if (existsSync(sqlFile)) {
+      hasFolders = true
+    }
+    else if (/^\d{14}_/.test(entry.name)) {
+      readFileSync(sqlFile, "utf8")
+    }
+  }
+  if (mayUseD1) return hasFolders || listD1Migrations(migrationsDir).length > 0
+  return hasFolders
+}
+
+function hasMigrations(config: ResolvedDBViteConfig, name: string, strict: boolean): boolean {
   try {
-    return readDatabaseMigrations(config, name)
+    return hasDatabaseMigrations(config, name)
+  }
+  catch (error) {
+    if (strict) throw error
+    return true
+  }
+}
+
+function readShippedDatabaseMigrations(config: ResolvedDBViteConfig, name: string, strict: boolean, statusOnly = false): ShippedDatabaseMigrations | { fix?: string, problem: string } | undefined {
+  try {
+    return readDatabaseMigrations(config, name, statusOnly)
   }
   catch (error) {
     if (strict) throw error
@@ -208,22 +259,48 @@ function readShippedDatabaseMigrations(config: ResolvedDBViteConfig, name: strin
   }
 }
 
-function readDatabaseMigrations(config: ResolvedDBViteConfig, name: string) {
+function statusEntries<T extends Pick<StartMigration, "dataLoss" | "statements">, U>(entries: T[], identity: (entry: T) => U) {
+  const lastRisk = entries.findLastIndex(entry => entry.dataLoss.length > 0)
+  return entries.map((entry, index) => {
+    const metadata = identity(entry)
+    return index > lastRisk ? metadata : { ...metadata, dataLoss: entry.dataLoss, statements: entry.statements }
+  })
+}
+
+function readDatabaseMigrations(config: ResolvedDBViteConfig, name: string, statusOnly = false): ShippedDatabaseMigrations | undefined {
   const database = config.databases[name]!
   const migrationsDir = resolve(config.rootDir, database.migrationsDir)
   const mayUseD1 = database.dialect === "sqlite" && (database.cloudflare || config.definitionDefaults?.cloudflareProjections[name]?.resource === "opaque")
-  const entries = readMigrations(migrationsDir, name, { flat: Boolean(database.cloudflare?.http) })
-  const migrations = startMigrationsFromEntries(migrationsDir, entries, database.dialect)
-  const d1: StartD1Migrations | undefined = mayUseD1 ? {
-    files: recordD1MigrationNames(migrationsDir).map((file) => {
-      const { dataLoss, statements } = readPendingMigration(migrationsDir, file.tag, entries, "sqlite")
-      return { dataLoss, name: file.name, sql: readFileSync(file.source, "utf8"), statements, tag: file.tag }
-    }),
-  } : undefined
+  const { entries, sqlByTag } = readMigrationsWithSql(migrationsDir, name, { flat: Boolean(database.cloudflare?.http) })
+  const context: PendingMigrationReadContext = {
+    entryIndex: new Map(entries.map((entry, index) => [entry.tag, index])),
+    snapshots: new Map(),
+    sqlByTag,
+  }
+  const fullMigrations = statusOnly && mayUseD1 ? undefined : startMigrationsFromEntries(migrationsDir, entries, database.dialect, context)
+  const migrations = fullMigrations
+    ? (statusOnly ? statusEntries(fullMigrations, ({ hash, name: tag, when }) => ({ hash, name: tag, when })) : fullMigrations)
+    : entries.map(({ hash, tag, when }) => ({ hash, name: tag, when }))
+  const computedByTag = fullMigrations ? new Map(fullMigrations.map(migration => [migration.name, migration])) : undefined
+  const files = mayUseD1 ? recordD1MigrationNames(migrationsDir).map((file) => {
+    const folder = file.source === join(migrationsDir, file.tag, "migration.sql")
+    const sql = (folder ? sqlByTag.get(file.tag) : undefined) ?? readFileSync(file.source, "utf8")
+    const { dataLoss, statements } = folder
+      ? computedByTag?.get(file.tag) ?? readPendingMigration(migrationsDir, file.tag, entries, "sqlite", context)
+      : readPendingMigration(migrationsDir, file.tag, [], "sqlite", { sqlByTag: new Map([[file.tag, sql]]) })
+    return {
+      dataLoss,
+      name: file.name,
+      ...!statusOnly && { sql },
+      statements,
+      tag: file.tag,
+    }
+  }) : undefined
+  const d1 = files && { files: statusOnly ? statusEntries(files, ({ name: fileName, tag }) => ({ name: fileName, tag })) : files }
   if (!migrations.length && !d1?.files.length) return
   const sqliteHistory = database.dialect === "sqlite" && !database.cloudflare?.http ? {
-    files: listD1Migrations(migrationsDir).map(({ name, tag }) => ({ name, tag })),
+    files: listD1Migrations(migrationsDir).map(({ name: fileName, tag }) => ({ name: fileName, tag })),
     table: database.cloudflare?.migrationsTable,
   } : undefined
-  return { ...d1 && { d1 }, dialect: database.dialect, migrations, ...database.migrationsSchema !== undefined && { migrationsSchema: database.migrationsSchema }, ...sqliteHistory && { sqliteHistory } }
+  return { ...d1 && { d1 }, dialect: database.dialect, migrations, ...database.migrationsSchema !== undefined && { migrationsSchema: database.migrationsSchema }, ...sqliteHistory && { sqliteHistory }, ...database.driver === "supabase" && { supabase: true } }
 }

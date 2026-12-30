@@ -30,17 +30,7 @@ teams({
 
 ## Ignore other bots
 
-Built-in chat Channels ignore bot messages, also mentions and direct messages, so two bots cannot answer each other forever. The Chat SDK already skips the messages of the Agent itself. To accept other bots, set `messages.allowBots: true`:
-
-```ts
-import { teams } from 'vite-hub/channels/adapters'
-
-teams({
-  messages: {
-    allowBots: true,
-  },
-})
-```
+Built-in chat Channels ignore bot messages, also mentions and direct messages, so two bots cannot answer each other forever. The Chat SDK already skips the messages of the Agent itself. To accept other bots, set `messages.allowBots: true` on the Channel or Agent.
 
 ViteHub records an ignored bot message as a `rejected` delivery with the reason `bot-author`. It never reaches `messages.filter`.
 
@@ -89,7 +79,7 @@ teams({
 
 ## Control admission and delivery
 
-Direct conversations need no mention. Groups, channels, and shared chats need a mention on every message, unless `messages.replyToSubscribedThreads` lets a subscribed thread accept unmentioned human replies. Unmentioned messages from bots or from unsubscribed threads stay ignored. The same rules apply to queued messages and to steering.
+The mention, direct-message, and bot admission rules above also apply to queued messages and steering.
 
 `messages.filter` adds your own rules before an Invocation. When it returns `false`, the Agent never starts, so ViteHub posts no loading message and no fallback error. Accepted deliveries have the `deliveryKind` `'direct'`, `'mention'`, or `'subscribed'`. A `'subscribed'` delivery is an unmentioned human reply that `messages.replyToSubscribedThreads` accepted.
 
@@ -173,22 +163,4 @@ To read the records:
 - JSON logs use the `vitehub.channel.delivery` and `vitehub.channel.listener` scopes.
 - Host integrations read records with `handler.deliveries(request, webhookId, options)` on the webhook handler, through the scoped State Adapter of the Channel.
 
-## Next steps
-
-::card-group
-:::card{title="Agent Channels" icon="i-lucide-radio" to="/docs/channels/agent-channels"}
-Add a Channel and connect an adapter platform.
-:::
-
-:::card{title="Conversations" icon="i-lucide-scroll-text" to="/docs/channels/conversations"}
-See, export, and keep Channel conversations.
-:::
-
-:::card{title="Hooks and dispatch" icon="i-lucide-workflow" to="/docs/channels/hooks"}
-Act on the Channel message in hooks.
-:::
-
-:::card{title="Attachments and forms" icon="i-lucide-paperclip" to="/docs/channels/attachments-and-forms"}
-Files, images, and forms.
-:::
-::
+See [Agent Channels](/docs/channels/agent-channels), [Conversations](/docs/channels/conversations), [Hooks and dispatch](/docs/channels/hooks), and [Attachments and forms](/docs/channels/attachments-and-forms).

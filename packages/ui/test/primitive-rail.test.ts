@@ -35,3 +35,11 @@ describe("PrimitiveRailLayout", () => {
     expect(html).toContain("<main>Page</main>");
   });
 });
+
+it("keeps a pinned rail expanded for its slots and its root", async () => {
+  const html = await renderToString(h(PrimitiveRail, { label: "Sections", pinned: true }, {
+    header: ({ expanded }: PrimitiveRailSlotProps) => expanded ? "Expanded" : "Collapsed",
+  }));
+  expect(html).toContain("Expanded");
+  expect(html).toMatch(/<nav[^>]*data-expanded[^>]*data-pinned/);
+});

@@ -1,15 +1,30 @@
 import { runInNewContext } from "node:vm"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { MockLanguageModelV3 } from "ai/test"
 import { createTraceEventLog } from "@vite-hub/runtime"
 import { defineAgent, defineCapability, type AgentTelemetry, type AgentTelemetryExportContext } from "../src/index.ts"
 import { runAgentWithContext, streamAgentInline } from "../src/internal/agent-run.ts"
+import { cloudflareTracing } from "../src/cloudflare/tracing.ts"
 import { otlp } from "../src/capabilities.ts"
 import { otlpHttpJson } from "../src/telemetry.ts"
 import { agentTelemetryConfigurationFingerprint, getAgentTelemetryConfiguration, setAgentTelemetryConfiguration, updateAgentTelemetryConfiguration } from "../src/internal/agent-telemetry.ts"
 
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
+import { agentTelemetryConfigurationForContent } from "../src/invocation/telemetry.ts"
 import type { AgentRuntimeContextInput } from "../src/types.ts"
+
+function otlpText(stringValue: string) {
+  return { stringValue }
+}
+
+function otlpKvlist(entries: Record<string, unknown>) {
+  return { kvlistValue: { values: Object.entries(entries).map(([key, value]) => ({ key, value })) } }
+}
+
+function otlpTyped(type: string, entries: Record<string, unknown> = {}) {
+  return otlpKvlist({ type: otlpText(type), ...entries })
+}
 
 function telemetryCapability(exporter: AgentTelemetry) {
   return defineCapability({ id: "test-telemetry", telemetry: { exporter } })
@@ -31,6 +46,12 @@ function otlpRuntime(): AgentTelemetryExportContext["runtime"] {
 
 function exportLogs(records: Extract<AgentTelemetryExportContext, { signal: "logs" }>["records"], agent = {}) {
   return otlpHttpJson({ endpoint: "https://telemetry.example/otlp" })({ agent, records, runtime: otlpRuntime(), signal: "logs" })
+}
+
+function mutedConsoleError() {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {})
+  onTestFinished(() => { error.mockRestore() })
+  return error
 }
 
 function stubFetch() {
@@ -68,6 +89,25 @@ function blockedDriver() {
   }
 }
 
+function appendRunEvent(context: { traceLog?: { append(event: { attributes: Record<string, unknown>, name: string, type: "run" }): unknown } }, name: string, attributes: Record<string, unknown>) {
+  return context.traceLog?.append({ attributes, name, type: "run" })
+}
+
+function mockModel(text: string, outputTokens: number, options: { modelId?: string, provider?: string } = {}) {
+  return new MockLanguageModelV3({
+    doGenerate: {
+      content: [{ text, type: "text" }],
+      finishReason: { raw: "stop", unified: "stop" },
+      usage: {
+        inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 },
+        outputTokens: { reasoning: 0, text: outputTokens, total: outputTokens },
+      },
+      warnings: [],
+    },
+    ...options,
+  })
+}
+
 function hostRuntime() {
   const tasks: Promise<unknown>[] = []
   return {
@@ -88,6 +128,168 @@ afterEach(() => {
 })
 
 describe("Agent telemetry", () => {
+  it.each([false, true])("filters driver GenAI content with content=%j", async (content) => {
+    const host = hostRuntime()
+    const ingest = vi.fn(async (_payload: unknown) => new Response(null))
+    const agent = defineAgent({
+      capabilities: [cloudflareTracing({ content })],
+      driver: {
+        async run(context) {
+          await appendRunEvent(context, "application.content", {
+            "gen_ai.system_instructions": "private instructions",
+            "gen_ai.tool.definitions": "private definitions",
+            "gen_ai.tool.call.arguments": "private arguments",
+            "gen_ai.tool.call.result": "private result",
+            "gen_ai.input.messages": "private input",
+            "gen_ai.output.messages": "private output",
+          })
+          return "ok"
+        },
+      },
+    })
+    await runAgentWithContext(agent, host.context({ cloudflare: { env: { OTLP: { ingest } } }, run: { runId: "run-metadata" } }), {})
+    await host.settle()
+    expect(ingest).toHaveBeenCalledOnce()
+    for (const field of ["instructions", "definitions", "arguments", "result", "input", "output"]) {
+      expect(JSON.stringify(ingest.mock.calls).includes(`private ${field}`)).toBe(content)
+    }
+  })
+
+  it.each([false, true])("filters nested driver messages in custom traces and live logs (live=%s)", async (live) => {
+    const host = hostRuntime()
+    const exporter = vi.fn()
+    const metadata = vi.fn()
+    const messagesOnly = vi.fn()
+    const messages = [
+      { role: "system", content: "private rules" },
+      { role: "assistant", parts: [
+        { type: "text", content: "visible reply" },
+        { type: "tool_call", arguments: "private input" },
+        { type: "tool-result", state: "failed", error: "private failure", output: "private output" },
+        { type: "tool-result", error: "private failure", output: "private output without state" },
+        { type: "tool-result", errorText: "private failure", result: "private output with errorText" },
+      ] },
+    ]
+    const agent = defineAgent({
+      capabilities: [
+        defineCapability({ id: "selected", telemetry: { live, content: { messages: true, toolCalls: true }, exporter } }),
+        defineCapability({ id: "metadata", telemetry: { live, exporter: metadata } }),
+        defineCapability({ id: "messages-only", telemetry: { live, content: { messages: true }, exporter: messagesOnly } }),
+      ],
+      driver: {
+        async run(context) {
+          await appendRunEvent(context, "application.content", {
+            "gen_ai.input.messages": messages,
+            "gen_ai.output.messages": JSON.stringify(messages),
+            "gen_ai.prompt": messages,
+            "gen_ai.completion": JSON.stringify(messages),
+          })
+          return "ok"
+        },
+      },
+    })
+    await runAgentWithContext(agent, host.context({ run: { runId: "run-nested" } }), {})
+    await host.settle()
+    const payload = JSON.stringify(exporter.mock.calls.filter(([event]) => event.signal === (live ? "logs" : "traces")))
+    expect(payload).toContain("visible reply")
+    expect(payload).toContain("private input")
+    expect(payload).not.toContain("private rules")
+    expect(payload).not.toContain("private failure")
+    expect(payload).not.toContain("private output")
+    expect(JSON.stringify(metadata.mock.calls)).not.toContain("private")
+    expect(JSON.stringify(messagesOnly.mock.calls)).toContain("visible reply")
+    expect(JSON.stringify(messagesOnly.mock.calls)).not.toContain("private")
+  })
+
+  it.each(["stream", "content", "steps", "stream-aggregate"])("excludes user text from the streamed assistant result with %s", async (kind) => {
+    const { withStreamedResult } = await import("../src/invocation/stream-results.ts")
+    const source = (async function* () {
+      yield { type: "text-delta", role: "user", text: "private question" }
+      yield { type: "text-delta", role: "assistant", text: "answer" }
+    })()
+    const content = [
+      { type: "text", role: "user", text: "private question" },
+      { type: "text", role: "assistant", text: "answer" },
+    ]
+    const result = kind === "stream-aggregate" ? { fullStream: source, text: "private question answer" } : kind === "stream" ? source : kind === "steps" ? { steps: [{ content }] } : { content }
+    const streamed = withStreamedResult(source, result)
+    for await (const _event of streamed.stream) {}
+    expect(await streamed.finishResult()).toMatchObject({ text: "answer" })
+  })
+
+  it.each(["content", "steps", "stream", "aggregate", "step-text", "stream-text", "stream-aggregate"])("omits user-only %s from output telemetry", async (kind) => {
+    const host = hostRuntime()
+    const exporter = vi.fn()
+    const content = [{ type: "text", role: "user", text: "private question" }]
+    const agent = defineAgent({
+      capabilities: [defineCapability({ id: "output", telemetry: { content: { outputs: true }, exporter } })],
+      driver: { run: async () => {
+        const text = "private question"
+        if (kind === "aggregate") return { content, text }
+        if (kind === "step-text") return { steps: [{ content, text }] }
+        if (kind.startsWith("stream")) return { ...(kind === "stream-aggregate" ? { text } : { content }), ...(kind === "stream-text" ? { text } : {}), fullStream: (async function* () {
+          yield { type: "text-delta", role: "user", text: "private question" }
+          yield { type: "finish" }
+        })() }
+        return kind === "content" ? { content } : { steps: [{ content }] }
+      } },
+    })
+    const context = host.context({ run: { runId: "output" } })
+    if (kind.startsWith("stream")) {
+      const stream = await streamAgentInline(agent, context, {})
+      for await (const _event of stream as AsyncIterable<unknown>) {}
+    }
+    else await runAgentWithContext(agent, context, {})
+    await host.settle()
+    expect(exporter).toHaveBeenCalled()
+    expect(JSON.stringify(exporter.mock.calls)).not.toContain("private question")
+  })
+
+  it("excludes user text from UI stream output telemetry", async () => {
+    const host = hostRuntime()
+    const exporter = vi.fn()
+    const agent = defineAgent({
+      capabilities: [defineCapability({ id: "ui-output", telemetry: { content: { outputs: true }, exporter } })],
+      driver: { run: () => (async function* () {
+        yield { type: "text-delta", role: "user", text: "private question" }
+        yield { type: "text-delta", role: "assistant", text: "public reply" }
+        yield { type: "finish" }
+      })() },
+    })
+    const stream = await streamAgentInline(agent, host.context({ run: { runId: "ui-output" } }), {}, { output: "ui-message-stream" })
+    const chunks = []
+    for await (const chunk of stream as AsyncIterable<unknown>) chunks.push(chunk)
+    await host.settle()
+    for (const payload of [chunks, exporter.mock.calls]) {
+      expect(JSON.stringify(payload)).toContain("public reply")
+      expect(JSON.stringify(payload)).not.toContain("private question")
+    }
+  })
+
+  it("exports the non-streaming model answer to Cloudflare", async () => {
+    const host = hostRuntime()
+    const ingest = vi.fn(async (_payload: unknown) => new Response(null))
+    const agent = defineAgent({
+      capabilities: [cloudflareTracing({ content: { outputs: true } })],
+      driver: { model: mockModel("assistant answer", 2) },
+    })
+    await runAgentWithContext(agent, host.context({ cloudflare: { env: { OTLP: { ingest } } }, run: { runId: "run-cloudflare" } }), { prompt: "private input" })
+    await host.settle()
+
+    expect(ingest).toHaveBeenCalledWith(expect.objectContaining({
+      resourceSpans: [{ resource: expect.anything(), scopeSpans: [expect.objectContaining({
+        spans: expect.arrayContaining([expect.objectContaining({
+          name: expect.stringMatching(/^chat/),
+          attributes: expect.arrayContaining([{
+            key: "gen_ai.output.messages",
+            value: { stringValue: JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: "assistant answer" }] }]) },
+          }]),
+        })]),
+      })] }],
+    }))
+    expect(JSON.stringify(ingest.mock.calls)).not.toContain("private input")
+  })
+
   it("preserves capability ownership when a provider refreshes tool contracts", async () => {
     const context = createAgentInvocationContextStore()
     await setAgentTelemetryConfiguration(context, {
@@ -105,14 +307,14 @@ describe("Agent telemetry", () => {
   })
 
   it.each([
-    [`Object(false)`, { kvlistValue: { values: [{ key: "type", value: { stringValue: "Boolean" } }, { key: "value", value: { boolValue: false } }] } }],
-    [`Object(5)`, { kvlistValue: { values: [{ key: "type", value: { stringValue: "Number" } }, { key: "value", value: { intValue: "5" } }] } }],
-    [`Object("one")`, { kvlistValue: { values: [{ key: "type", value: { stringValue: "String" } }, { key: "value", value: { stringValue: "one" } }] } }],
-    [`Object(9n)`, { kvlistValue: { values: [{ key: "type", value: { stringValue: "BigInt" } }, { key: "value", value: { intValue: "9" } }] } }],
-    [`Object(2n ** 63n)`, { kvlistValue: { values: [{ key: "type", value: { stringValue: "BigInt" } }, { key: "value", value: { stringValue: "9223372036854775808" } }] } }],
-    [`Object(NaN)`, { kvlistValue: { values: [{ key: "type", value: { stringValue: "Number" } }, { key: "value", value: { stringValue: "NaN" } }] } }],
-    [`Object(Infinity)`, { kvlistValue: { values: [{ key: "type", value: { stringValue: "Number" } }, { key: "value", value: { stringValue: "Infinity" } }] } }],
-    [`Object(-0)`, { kvlistValue: { values: [{ key: "type", value: { stringValue: "Number" } }, { key: "value", value: { stringValue: "-0" } }] } }],
+    [`Object(false)`, otlpTyped("Boolean", { value: { boolValue: false } })],
+    [`Object(5)`, otlpTyped("Number", { value: { intValue: "5" } })],
+    [`Object("one")`, otlpTyped("String", { value: { stringValue: "one" } })],
+    [`Object(9n)`, otlpTyped("BigInt", { value: { intValue: "9" } })],
+    [`Object(2n ** 63n)`, otlpTyped("BigInt", { value: { stringValue: "9223372036854775808" } })],
+    [`Object(NaN)`, otlpTyped("Number", { value: { stringValue: "NaN" } })],
+    [`Object(Infinity)`, otlpTyped("Number", { value: { stringValue: "Infinity" } })],
+    [`Object(-0)`, otlpTyped("Number", { value: { stringValue: "-0" } })],
     [`new Proxy(Object(false), {})`, { stringValue: "[object Object]" }],
     [`new Proxy(Object(5), {})`, { stringValue: "[object Object]" }],
     [`new Proxy(Object("one"), {})`, { stringValue: "[object Object]" }],
@@ -133,6 +335,24 @@ describe("Agent telemetry", () => {
       key: "vitehub.payload.value", value: expected,
     })
     expect(valueOf).not.toHaveBeenCalled()
+  })
+
+  it("distinguishes validation errors from foreign aggregate errors in OTLP", async () => {
+    const fetch = stubFetch()
+    const aggregate: Error = runInNewContext('new AggregateError(["missing"], "invalid")')
+    const validation = Object.assign(new Error("invalid"), { errors: ["missing"] })
+    await exportLogs([logRecord({ aggregate, validation })])
+    const attributes = postedBody(fetch).resourceLogs[0].scopeLogs[0].logRecords[0].attributes
+    expect(attributes).toContainEqual({
+      key: "validation",
+      value: otlpTyped("Error", { name: otlpText("Error"), message: otlpText("invalid") }),
+    })
+    expect(attributes).toContainEqual({
+      key: "aggregate",
+      value: otlpTyped("AggregateError", {
+        name: otlpText("AggregateError"), message: otlpText("invalid"), errors: { arrayValue: { values: [otlpText("missing")] } },
+      }),
+    })
   })
 
   it("fingerprints semantic Agent configuration independently of object key order", async () => {
@@ -173,16 +393,12 @@ describe("Agent telemetry", () => {
       tools: [],
     }
 
-    try {
-      localeCompare.mockReturnValue(-1)
-      const first = await agentTelemetryConfigurationFingerprint(configuration)
-      localeCompare.mockReturnValue(1)
+    onTestFinished(() => { localeCompare.mockRestore() })
+    localeCompare.mockReturnValue(-1)
+    const first = await agentTelemetryConfigurationFingerprint(configuration)
+    localeCompare.mockReturnValue(1)
 
-      await expect(agentTelemetryConfigurationFingerprint(configuration)).resolves.toBe(first)
-    }
-    finally {
-      localeCompare.mockRestore()
-    }
+    await expect(agentTelemetryConfigurationFingerprint(configuration)).resolves.toBe(first)
   })
 
   it("sends completed spans as OTLP/HTTP JSON", async () => {
@@ -336,119 +552,52 @@ describe("Agent telemetry", () => {
     const body = postedBody(fetch)
     const payload = body.resourceLogs[0].scopeLogs[0].logRecords[0].attributes
       .find((attribute: { key: string }) => attribute.key === "vitehub.payload.value").value
-    expect(payload).toMatchObject({
-      kvlistValue: {
-        values: [
-          { key: "arrayBuffer", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "ArrayBuffer" } },
-            { key: "bytes", value: { bytesValue: "AQI=" } },
-          ] } } },
-          { key: "boxedBigInt", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "BigInt" } },
-            { key: "value", value: { intValue: "9" } },
-          ] } } },
-          { key: "boxedBoolean", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "Boolean" } },
-            { key: "value", value: { boolValue: false } },
-          ] } } },
-          { key: "boxedNumber", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "Number" } },
-            { key: "value", value: { intValue: "5" } },
-          ] } } },
-          { key: "boxedString", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "String" } },
-            { key: "value", value: { stringValue: "one" } },
-          ] } } },
-          { key: "blob", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "application/octet-stream" } },
-            { key: "size", value: { intValue: "2" } },
-            { key: "bytes", value: { bytesValue: "AQI=" } },
-          ] } } },
-          { key: "cyclic", value: { kvlistValue: { values: [{ key: "self", value: { stringValue: "[Circular]" } }] } } },
-          { key: "date", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "Date" } },
-            { key: "value", value: { stringValue: "2026-01-01T00:00:00.000Z" } },
-          ] } } },
-          {
-            key: "domException",
-            value: { kvlistValue: { values: [
-              { key: "type", value: { stringValue: "DOMException" } },
-              { key: "name", value: { stringValue: "AbortError" } },
-              { key: "message", value: { stringValue: "stopped" } },
-              { key: "code", value: { intValue: "20" } },
-            ] } },
-          },
-          {
-            key: "error",
-            value: { kvlistValue: { values: [
-              { key: "type", value: { stringValue: "Error" } },
-              { key: "name", value: { stringValue: "Error" } },
-              { key: "message", value: { stringValue: "outer" } },
-              { key: "cause", value: { kvlistValue: { values: [{ key: "code", value: { stringValue: "inner" } }] } } },
-            ] } },
-          },
-          { key: "file", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "File" } },
-            { key: "name", value: { stringValue: "report.txt" } },
-            { key: "lastModified", value: { intValue: "1768435200000" } },
-            { key: "mediaType", value: { stringValue: "text/plain" } },
-            { key: "size", value: { intValue: "2" } },
-            { key: "bytes", value: { bytesValue: "AwQ=" } },
-          ] } } },
-          { key: "fractionalFile", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "File" } },
-            { key: "name", value: { stringValue: "fractional.txt" } },
-            { key: "lastModified", value: { doubleValue: 1.5 } },
-            { key: "mediaType", value: { stringValue: "" } },
-            { key: "size", value: { intValue: "0" } },
-            { key: "bytes", value: { bytesValue: "" } },
-          ] } } },
-          { key: "invalidDate", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "Date" } },
-            { key: "value", value: { stringValue: "Invalid Date" } },
-          ] } } },
-          {
-            key: "map",
-            value: {
-              kvlistValue: {
-                values: [
-                  { key: "type", value: { stringValue: "Map" } },
-                  { key: "entries", value: { arrayValue: { values: [
-                    { kvlistValue: { values: [{ key: "key", value: { intValue: "1" } }, { key: "value", value: { stringValue: "number" } }] } },
-                    { kvlistValue: { values: [{ key: "key", value: { stringValue: "1" } }, { key: "value", value: { stringValue: "string" } }] } },
-                  ] } } },
-                ],
-              },
-            },
-          },
-          { key: "negativeZero", value: { stringValue: "-0" } },
-          { key: "nonFiniteFile", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "File" } },
-            { key: "name", value: { stringValue: "non-finite.txt" } },
-            { key: "lastModified", value: { stringValue: "Infinity" } },
-            { key: "mediaType", value: { stringValue: "" } },
-            { key: "size", value: { intValue: "0" } },
-            { key: "bytes", value: { bytesValue: "" } },
-          ] } } },
-          { key: "pattern", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "RegExp" } },
-            { key: "source", value: { stringValue: "token" } },
-            { key: "flags", value: { stringValue: "gi" } },
-            { key: "lastIndex", value: { intValue: "4" } },
-          ] } } },
-          { key: "set", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "Set" } },
-            { key: "values", value: { arrayValue: { values: [{ stringValue: "first" }, { stringValue: "second" }] } } },
-          ] } } },
-          { key: "spoofedBigInt", value: { kvlistValue: { values: [{ key: "label", value: { stringValue: "spoofed" } }] } } },
-          { key: "uint8Array", value: { kvlistValue: { values: [
-            { key: "type", value: { stringValue: "Uint8Array" } },
-            { key: "bytes", value: { bytesValue: "AQI=" } },
-          ] } } },
-          { key: "undefined", value: { stringValue: "undefined" } },
-        ],
-      },
-    })
+    expect(payload).toMatchObject(otlpKvlist({
+      arrayBuffer: otlpTyped("ArrayBuffer", { bytes: { bytesValue: "AQI=" } }),
+      boxedBigInt: otlpTyped("BigInt", { value: { intValue: "9" } }),
+      boxedBoolean: otlpTyped("Boolean", { value: { boolValue: false } }),
+      boxedNumber: otlpTyped("Number", { value: { intValue: "5" } }),
+      boxedString: otlpTyped("String", { value: otlpText("one") }),
+      blob: otlpTyped("application/octet-stream", { size: { intValue: "2" }, bytes: { bytesValue: "AQI=" } }),
+      cyclic: otlpKvlist({ self: otlpText("[Circular]") }),
+      date: otlpTyped("Date", { value: otlpText("2026-01-01T00:00:00.000Z") }),
+      domException: otlpTyped("DOMException", { name: otlpText("AbortError"), message: otlpText("stopped"), code: { intValue: "20" } }),
+      error: otlpTyped("Error", { name: otlpText("Error"), message: otlpText("outer"), cause: otlpKvlist({ code: otlpText("inner") }) }),
+      file: otlpTyped("File", {
+        name: otlpText("report.txt"),
+        lastModified: { intValue: "1768435200000" },
+        mediaType: otlpText("text/plain"),
+        size: { intValue: "2" },
+        bytes: { bytesValue: "AwQ=" },
+      }),
+      fractionalFile: otlpTyped("File", {
+        name: otlpText("fractional.txt"),
+        lastModified: { doubleValue: 1.5 },
+        mediaType: otlpText(""),
+        size: { intValue: "0" },
+        bytes: { bytesValue: "" },
+      }),
+      invalidDate: otlpTyped("Date", { value: otlpText("Invalid Date") }),
+      map: otlpTyped("Map", {
+        entries: { arrayValue: { values: [
+          otlpKvlist({ key: { intValue: "1" }, value: otlpText("number") }),
+          otlpKvlist({ key: otlpText("1"), value: otlpText("string") }),
+        ] } },
+      }),
+      negativeZero: otlpText("-0"),
+      nonFiniteFile: otlpTyped("File", {
+        name: otlpText("non-finite.txt"),
+        lastModified: otlpText("Infinity"),
+        mediaType: otlpText(""),
+        size: { intValue: "0" },
+        bytes: { bytesValue: "" },
+      }),
+      pattern: otlpTyped("RegExp", { source: otlpText("token"), flags: otlpText("gi"), lastIndex: { intValue: "4" } }),
+      set: otlpTyped("Set", { values: { arrayValue: { values: [otlpText("first"), otlpText("second")] } } }),
+      spoofedBigInt: otlpKvlist({ label: otlpText("spoofed") }),
+      uint8Array: otlpTyped("Uint8Array", { bytes: { bytesValue: "AQI=" } }),
+      undefined: otlpText("undefined"),
+    }))
   })
 
   it("preserves undefined public payload values in OTLP/HTTP JSON", async () => {
@@ -491,17 +640,66 @@ describe("Agent telemetry", () => {
     const inherited = "prototype secret"
     Object.defineProperty(Array.prototype, 0, { configurable: true, value: inherited, writable: true })
 
-    try {
-      await exportLogs([logRecord({ "vitehub.payload.value": Array(1) })])
-    }
-    finally {
-      delete Array.prototype[0]
-    }
+    onTestFinished(() => { delete Array.prototype[0] })
+    await exportLogs([logRecord({ "vitehub.payload.value": Array(1) })])
 
     const body = String(fetch.mock.calls[0]![1]?.body)
     expect(body).not.toContain(inherited)
     expect(JSON.parse(body).resourceLogs[0].scopeLogs[0].logRecords[0].attributes[0].value)
       .toEqual({ arrayValue: { values: [{ stringValue: "[Array hole]" }] } })
+  })
+
+  it("encodes sliced binary views, Blobs, and shared non-circular references accurately in OTLP/HTTP JSON", async () => {
+    const fetch = stubFetch()
+    const raw = new Uint8Array(4096)
+    for (let index = 0; index < raw.length; index++) raw[index] = (index * 37 + 11) & 0xff
+    const sliced = raw.subarray(13, 4013)
+    const blob = new Blob([sliced], { type: "application/octet-stream" })
+    const file = new File([sliced], "slice.bin", { lastModified: 1_768_435_200_000, type: "application/octet-stream" })
+    const expectedBase64 = Buffer.from(sliced).toString("base64")
+    const shared = { nested: { ok: true } }
+    const cyclic: Record<string, unknown> = { label: "root" }
+    cyclic.self = cyclic
+
+    await exportLogs([logRecord({
+      "vitehub.payload.value": {
+        arrayShared: [shared, shared],
+        blob,
+        cyclic,
+        file,
+        mapShared: new Map([["first", shared], ["second", shared]]),
+        objectShared: { a: shared, b: shared },
+        sliced,
+      },
+    })])
+
+    const body = postedBody(fetch)
+    const payload = body.resourceLogs[0].scopeLogs[0].logRecords[0].attributes[0].value
+    const sharedEncoded = otlpKvlist({ nested: otlpKvlist({ ok: { boolValue: true } }) })
+    expect(payload).toEqual(otlpKvlist({
+      arrayShared: { arrayValue: { values: [sharedEncoded, sharedEncoded] } },
+      blob: otlpTyped("application/octet-stream", { size: { intValue: String(sliced.byteLength) }, bytes: { bytesValue: expectedBase64 } }),
+      cyclic: otlpKvlist({ label: otlpText("root"), self: otlpText("[Circular]") }),
+      file: otlpTyped("File", {
+        name: otlpText("slice.bin"),
+        lastModified: { intValue: "1768435200000" },
+        mediaType: otlpText("application/octet-stream"),
+        size: { intValue: String(sliced.byteLength) },
+        bytes: { bytesValue: expectedBase64 },
+      }),
+      mapShared: otlpTyped("Map", {
+        entries: {
+          arrayValue: {
+            values: [
+              otlpKvlist({ key: otlpText("first"), value: sharedEncoded }),
+              otlpKvlist({ key: otlpText("second"), value: sharedEncoded }),
+            ],
+          },
+        },
+      }),
+      objectShared: otlpKvlist({ a: sharedEncoded, b: sharedEncoded }),
+      sliced: otlpTyped("Uint8Array", { bytes: { bytesValue: expectedBase64 } }),
+    }))
   })
 
   it("distinguishes sparse holes from explicit undefined array entries", async () => {
@@ -630,7 +828,7 @@ describe("Agent telemetry", () => {
     await host.settle()
 
     const events = telemetry.mock.calls[0]![0].spans
-      .filter((span: { name: string }) => span.name === "agent.tool")
+      .filter((span: { name: string }) => span.name.startsWith("execute_tool "))
       .flatMap((span: { events?: Array<{ attributes: Record<string, unknown>, name: string }> }) => span.events || [])
     expect(events.map((event: { attributes: Record<string, unknown>, name: string }) => ({
       capabilityId: event.attributes["capability.id"],
@@ -648,8 +846,257 @@ describe("Agent telemetry", () => {
     expect(JSON.stringify(events)).not.toContain('"capability.id":"unused"')
   })
 
-  it("opts into input and output trace content independently", async () => {
+  it.each([true, false])("exports native tool stacks only with errors=%s", async (errors) => {
     const { MockLanguageModelV3 } = await import("ai/test")
+    const host = hostRuntime()
+    const ingest = vi.fn(async (_payload: unknown) => new Response(null))
+    const failure = new Error("lookup failed")
+    failure.stack = "private lookup stack"
+    const usage = {
+      inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 },
+      outputTokens: { reasoning: 0, text: 1, total: 1 },
+    }
+    const agent = defineAgent({
+      capabilities: [
+        cloudflareTracing({ content: { errors } }),
+        defineCapability({
+          id: "lookup",
+          tools: { lookup: { name: "lookup", execute() { throw failure } } },
+        }),
+      ],
+      driver: {
+        model: new MockLanguageModelV3({
+          doGenerate: [
+            {
+              content: [{ input: "{}", toolCallId: "call-1", toolName: "lookup", type: "tool-call" }],
+              finishReason: { raw: "tool_use", unified: "tool-calls" },
+              usage,
+              warnings: [],
+            },
+            {
+              content: [{ text: "unavailable", type: "text" }],
+              finishReason: { raw: "end_turn", unified: "stop" },
+              usage,
+              warnings: [],
+            },
+          ],
+        }),
+      },
+    })
+    await runAgentWithContext(agent, host.context({ cloudflare: { env: { OTLP: { ingest } } } }), { prompt: "look up" })
+    await host.settle()
+    const payload = JSON.stringify(ingest.mock.calls)
+    expect(payload).toContain("execute_tool lookup")
+    expect(payload.includes("private lookup stack")).toBe(errors)
+  })
+
+  it("exports chat spans with call tokens and nests a subagent under the tool span that started it", async () => {
+    const { MockLanguageModelV3 } = await import("ai/test")
+    const fetch = stubFetch()
+    const host = hostRuntime()
+    const exporter = otlpHttpJson({ endpoint: "https://telemetry.example/otlp" })
+    const usage = (total: number, output: number, cacheRead: number) => ({
+      inputTokens: { cacheRead, cacheWrite: 1, noCache: total - cacheRead - 1, total },
+      outputTokens: { reasoning: 0, text: output, total: output },
+    })
+    const child = defineAgent({ capabilities: [telemetryCapability(exporter)], driver: { run: () => "child done" }, name: "researcher" })
+    const ingest = vi.fn(async (_payload: unknown) => new Response(null))
+    const parent = defineAgent({
+      capabilities: [
+        telemetryCapability(exporter),
+        cloudflareTracing({ content: { toolCalls: true } }),
+        defineCapability({
+          id: "delegation",
+          tools: {
+            delegate: {
+              description: "Ask the researcher.",
+              execute: async () => await runAgentWithContext(child, host.context(), { prompt: "look it up" }),
+              name: "delegate",
+            },
+          },
+        }),
+      ],
+      driver: {
+        model: new MockLanguageModelV3({
+          doGenerate: [
+            {
+              content: [{ input: "{}", toolCallId: "call-1", toolName: "delegate", type: "tool-call" }],
+              finishReason: { raw: "tool_use", unified: "tool-calls" },
+              usage: usage(10, 4, 6),
+              warnings: [],
+            },
+            {
+              content: [{ text: "all done", type: "text" }],
+              finishReason: { raw: "end_turn", unified: "stop" },
+              usage: usage(20, 7, 12),
+              warnings: [],
+            },
+          ],
+          modelId: "test-model",
+          provider: "test-provider",
+        }),
+      },
+      name: "lead",
+    })
+
+    await runAgentWithContext(parent, host.context({ cloudflare: { env: { OTLP: { ingest } } }, run: { runId: "run-lead" } }), { prompt: "research it" })
+    await host.settle()
+
+    const payload = JSON.stringify(ingest.mock.calls)
+    expect(payload).toContain("gen_ai.tool.call.arguments")
+    expect(payload).toContain("gen_ai.tool.call.result")
+    expect(payload).toContain("child done")
+    expect(JSON.stringify(fetch.mock.calls)).not.toContain("child done")
+
+    type Span = { attributes: Array<{ key: string, value: Record<string, string> }>, name: string, parentSpanId?: string, spanId: string }
+    const spans: Span[] = fetch.mock.calls.flatMap((_call, index) => postedBody(fetch, index).resourceSpans[0].scopeSpans[0].spans)
+    const tree = (parentSpanId?: string): unknown[] => spans.filter(span => span.parentSpanId === parentSpanId)
+      .map(span => ({ children: tree(span.spanId), name: span.name }))
+    expect(tree(undefined)).toEqual([{
+      children: [
+        { children: [], name: "chat test-model" },
+        { children: [{ children: [], name: "vitehub.run" }], name: "execute_tool delegate" },
+        { children: [], name: "chat test-model" },
+      ],
+      name: "vitehub.run",
+    }])
+    const chats = spans.filter(span => span.name === "chat test-model")
+    expect(chats.map(span => Object.fromEntries(span.attributes
+      .filter(item => item.key.startsWith("gen_ai."))
+      .map(item => [item.key, Object.values(item.value)[0]])))).toMatchObject([
+      {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.provider.name": "test-provider",
+        "gen_ai.request.model": "test-model",
+        "gen_ai.response.model": "test-model",
+        "gen_ai.usage.cache_creation.input_tokens": "1",
+        "gen_ai.usage.cache_read.input_tokens": "6",
+        "gen_ai.usage.input_tokens": "10",
+        "gen_ai.usage.output_tokens": "4",
+      },
+      {
+        "gen_ai.usage.cache_read.input_tokens": "12",
+        "gen_ai.usage.input_tokens": "20",
+        "gen_ai.usage.output_tokens": "7",
+      },
+    ])
+    expect(chats.map(span => span.attributes.find(item => item.key === "gen_ai.response.finish_reasons")?.value))
+      .toEqual([
+        { arrayValue: { values: [{ stringValue: "tool-calls" }] } },
+        { arrayValue: { values: [{ stringValue: "stop" }] } },
+      ])
+  })
+
+  it("keeps legacy capability metadata permissions directional", () => {
+    const metadata = { userPrompt: "private input", result: "private output", body: "shared" }
+    const configuration = {
+      capabilities: [{ id: "search", metadata }],
+      driver: { kind: "model" as const },
+      runtime: { name: "node" },
+    }
+    const project = (options: { inputs?: boolean, outputs?: boolean, content?: boolean }) =>
+      agentTelemetryConfigurationForContent(configuration, options).capabilities?.[0]?.metadata
+    expect(project({})).toEqual({})
+    expect(project({ inputs: true })).toEqual({ userPrompt: metadata.userPrompt })
+    expect(project({ outputs: true })).toEqual({ result: metadata.result })
+    expect(project({ inputs: true, outputs: true })).toEqual(metadata)
+    expect(project({ content: true })).toEqual(metadata)
+    expect(project({ content: false, inputs: true, outputs: true })).toEqual({})
+  })
+
+  it("exports each trace content category on its own", async () => {
+    const host = hostRuntime()
+    const categories = ["content", "errors", "messages", "systemInstructions", "toolCalls", "tools"] as const
+    const exporters = Object.fromEntries(categories.map(category => [category, vi.fn()]))
+    const everything = vi.fn()
+    const agent = defineAgent({
+      capabilities: [
+        defineCapability({ id: "content-traces", telemetry: { content: { content: true }, exporter: exporters.content! } }),
+        defineCapability({ id: "errors-traces", telemetry: { content: { errors: true }, exporter: exporters.errors! } }),
+        defineCapability({ id: "messages-traces", telemetry: { content: { messages: true }, exporter: exporters.messages! } }),
+        defineCapability({ id: "systemInstructions-traces", telemetry: { content: { systemInstructions: true }, exporter: exporters.systemInstructions! } }),
+        defineCapability({ id: "toolCalls-traces", telemetry: { content: { toolCalls: true }, exporter: exporters.toolCalls! } }),
+        defineCapability({ id: "tools-traces", telemetry: { content: { tools: true }, exporter: exporters.tools! } }),
+        defineCapability({ id: "everything-traces", telemetry: { content: true, exporter: everything } }),
+        defineCapability({ id: "lookup", tools: { lookup: { description: "Find private account records.", execute: () => "unused", name: "lookup" } } }),
+      ],
+      driver: {
+        run: () => (async function* () {
+          yield { id: "lookup-1", input: { query: "tool secret" }, name: "lookup", type: "tool-call" }
+          yield { id: "lookup-1", name: "lookup", output: "tool answer", type: "tool-result" }
+          yield { id: "lookup-2", input: { query: "failing" }, name: "lookup", type: "tool-call" }
+          yield { error: `${"e".repeat(600)}\n    at secretFrame (/srv/app.ts:1:1)`, id: "lookup-2", name: "lookup", output: "private failure output", type: "tool-result" }
+          yield { type: "finish" }
+        })(),
+      },
+    })
+
+    const stream = await streamAgentInline(agent, host.context({ run: { runId: "run-categories" } }), { prompt: "user prompt" })
+    for await (const _event of stream as AsyncIterable<unknown>) {}
+    await host.settle()
+
+    const exported = (exporter: ReturnType<typeof vi.fn>) => JSON.stringify(exporter.mock.calls[0]![0].spans)
+    const errorMessage = (exporter: ReturnType<typeof vi.fn>) => exporter.mock.calls[0]![0].spans
+      .flatMap((span: { events?: Array<{ attributes: Record<string, unknown> }> }) => span.events || [])
+      .map((event: { attributes: Record<string, unknown> }) => event.attributes["tool.error"])
+      .find((message: unknown): message is string => typeof message === "string")!
+    expect(exported(exporters.messages!)).toContain("user prompt")
+    expect(exported(exporters.messages!)).not.toContain("tool secret")
+    expect(exported(exporters.toolCalls!)).toContain("tool secret")
+    expect(exported(exporters.toolCalls!)).toContain("tool answer")
+    expect(exported(exporters.toolCalls!)).not.toContain("private failure output")
+    expect(exported(everything)).toContain("private failure output")
+    expect(exported(exporters.toolCalls!)).not.toContain("user prompt")
+    expect(exported(exporters.tools!)).toContain("Find private account records.")
+    expect(exported(exporters.messages!)).not.toContain("Find private account records.")
+    for (const category of ["content", "messages", "systemInstructions", "toolCalls", "tools"]) {
+      expect(errorMessage(exporters[category]!)).toHaveLength(500)
+      expect(exported(exporters[category]!)).not.toContain("secretFrame")
+    }
+    expect(errorMessage(exporters.errors!)).toContain("secretFrame")
+    expect(exported(exporters.errors!)).not.toContain("user prompt")
+    expect(exported(exporters.content!)).not.toContain("user prompt")
+    for (const text of ["user prompt", "tool secret", "tool answer", "Find private account records.", "secretFrame"]) {
+      expect(exported(everything)).toContain(text)
+    }
+  })
+
+  it("exports Agent instructions only with the systemInstructions category", async () => {
+    const { MockLanguageModelV3 } = await import("ai/test")
+    const host = hostRuntime()
+    const systemInstructions = vi.fn()
+    const messages = vi.fn()
+    const agent = defineAgent({
+      capabilities: [
+        defineCapability({ id: "instruction-traces", telemetry: { content: { systemInstructions: true }, exporter: systemInstructions } }),
+        defineCapability({ id: "message-traces", telemetry: { content: { messages: true }, exporter: messages } }),
+      ],
+      driver: {
+        instructions: "system instructions",
+        model: new MockLanguageModelV3({
+          doGenerate: {
+            content: [{ text: "assistant answer", type: "text" }],
+            finishReason: { raw: "stop", unified: "stop" },
+            usage: {
+              inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 },
+              outputTokens: { reasoning: 0, text: 2, total: 2 },
+            },
+            warnings: [],
+          },
+        }),
+      },
+    })
+
+    await runAgentWithContext(agent, host.context({ run: { runId: "run-instructions" } }), { prompt: "user prompt" })
+    await host.settle()
+
+    expect(JSON.stringify(systemInstructions.mock.calls[0]![0].spans)).toContain("system instructions")
+    expect(JSON.stringify(systemInstructions.mock.calls[0]![0].spans)).not.toContain("user prompt")
+    expect(JSON.stringify(messages.mock.calls[0]![0].spans)).toContain("user prompt")
+    expect(JSON.stringify(messages.mock.calls[0]![0].spans)).not.toContain("system instructions")
+  })
+
+  it("opts into input and output trace content independently", async () => {
     const inputs = vi.fn()
     const instructions = vi.fn()
     const outputs = vi.fn()
@@ -672,17 +1119,7 @@ describe("Agent telemetry", () => {
       ],
       driver: {
         instructions: "system instructions",
-        model: new MockLanguageModelV3({
-          doGenerate: {
-            content: [{ text: "assistant answer", type: "text" }],
-            finishReason: { raw: "stop", unified: "stop" },
-            usage: {
-              inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 },
-              outputTokens: { reasoning: 0, text: 2, total: 2 },
-            },
-            warnings: [],
-          },
-        }),
+        model: mockModel("assistant answer", 2),
       },
     })
 
@@ -710,6 +1147,29 @@ describe("Agent telemetry", () => {
     expect(configuration(inputs).fingerprint).toBe(configuration(instructions).fingerprint)
     expect(inputs.mock.calls[0]![0].spans[0].events[0].attributes["vitehub.agent.configuration.fingerprint"])
       .toBe(configuration(inputs).fingerprint)
+  })
+
+  it.each([false, true])("filters tool payloads in invocation history and trigger messages (live=%s)", async (live) => {
+    const exporter = vi.fn()
+    const host = hostRuntime()
+    const agent = defineAgent({
+      capabilities: [defineCapability({ id: "history", telemetry: { live, content: { messages: true }, exporter } })],
+      driver: { run: () => "reply" },
+    })
+    await runAgentWithContext(agent, host.context({ run: { messageId: "previous", runId: "history" } }), { messages: [
+      { id: "previous", role: "assistant", parts: [
+        { type: "text", text: "previous reply" },
+        { type: "tool-call", name: "lookup", id: "one", state: "running", input: "private input" },
+        { type: "tool-result", name: "lookup", id: "one", state: "failed", error: "private failure", output: "private output" },
+      ] },
+      { id: "next", role: "user", parts: [{ type: "text", text: "next turn" }] },
+    ] })
+    await host.settle()
+    const payload = JSON.stringify(exporter.mock.calls.filter(([event]) => event.signal === (live ? "logs" : "traces")))
+    expect(payload).toContain("input.trigger.message")
+    expect(payload).toContain("previous reply")
+    expect(payload).toContain("next turn")
+    expect(payload).not.toContain("private")
   })
 
   it.each(["system", "assistant"] as const)("requires the role's content opt-in for a %s trigger message", async (role) => {
@@ -748,26 +1208,10 @@ describe("Agent telemetry", () => {
       ],
       driver: {
         async run(context) {
-          await context.traceLog?.append({
-            attributes: { "message.content": "private steering input", "message.role": "user" },
-            name: "agent.input.message",
-            type: "run",
-          })
-          await context.traceLog?.append({
-            attributes: { "message.content": "public assistant response", "message.role": "assistant" },
-            name: "agent.message.delta",
-            type: "run",
-          })
-          await context.traceLog?.append({
-            attributes: { "message.content": "application output without a role" },
-            name: "application.output",
-            type: "run",
-          })
-          await context.traceLog?.append({
-            attributes: { "message.content": "private system instruction", "message.role": "system" },
-            name: "agent.input.message",
-            type: "run",
-          })
+          await appendRunEvent(context, "agent.input.message", { "message.content": "private steering input", "message.role": "user" })
+          await appendRunEvent(context, "agent.message.delta", { "message.content": "public assistant response", "message.role": "assistant" })
+          await appendRunEvent(context, "application.output", { "message.content": "application output without a role" })
+          await appendRunEvent(context, "agent.input.message", { "message.content": "private system instruction", "message.role": "system" })
           return "ok"
         },
       },
@@ -799,11 +1243,7 @@ describe("Agent telemetry", () => {
       })],
       driver: {
         async run(context) {
-          await context.traceLog?.append({
-            attributes: { "agent.invocation.id": "caller-value", output: "application answer" },
-            name: "application.output",
-            type: "run",
-          })
+          await appendRunEvent(context, "application.output", { "agent.invocation.id": "caller-value", output: "application answer" })
           return "ok"
         },
       },
@@ -861,11 +1301,7 @@ describe("Agent telemetry", () => {
       version: "1.0.0",
       driver: {
         async run(context) {
-          await context.traceLog?.append({
-            attributes: { "agent.invocation.id": "caller-value", "agent.run.id": "caller-run", prompt: "secret prompt", source: "custom" },
-            name: "application.content",
-            type: "run",
-          })
+          await appendRunEvent(context, "application.content", { "agent.invocation.id": "caller-value", "agent.run.id": "caller-run", prompt: "secret prompt", source: "custom" })
           return "ok"
         },
       },
@@ -948,22 +1384,9 @@ describe("Agent telemetry", () => {
 
   it("exports the final configuration after setup crosses the live batch boundary", async () => {
     vi.useFakeTimers()
-    const { MockLanguageModelV3 } = await import("ai/test")
     const modelGate = deferred()
     const started = deferred()
-    const model = new MockLanguageModelV3({
-      doGenerate: {
-        content: [{ text: "ok", type: "text" }],
-        finishReason: { raw: "stop", unified: "stop" },
-        usage: {
-          inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 },
-          outputTokens: { reasoning: 0, text: 1, total: 1 },
-        },
-        warnings: [],
-      },
-      modelId: "late-model",
-      provider: "late-provider",
-    })
+    const model = mockModel("ok", 1, { modelId: "late-model", provider: "late-provider" })
     const telemetry = vi.fn()
     const host = hostRuntime()
     const agent = defineAgent({
@@ -1017,11 +1440,7 @@ describe("Agent telemetry", () => {
       ],
       driver: {
         async run(context) {
-          await context.traceLog?.append({
-            attributes: { "input.prompt": "private input", "result.text": "private output" },
-            name: "application.content",
-            type: "run",
-          })
+          await appendRunEvent(context, "application.content", { "input.prompt": "private input", "result.text": "private output" })
           return "ok"
         },
       },
@@ -1091,7 +1510,7 @@ describe("Agent telemetry", () => {
   it("retains span events when live log delivery fails", async () => {
     const traces: unknown[] = []
     const host = hostRuntime()
-    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    const error = mutedConsoleError()
     const agent = defineAgent({
       capabilities: [defineCapability({
         id: "live-fallback",
@@ -1120,70 +1539,63 @@ describe("Agent telemetry", () => {
       event: "agent.telemetry.export.failed",
       phase: "terminal",
     }))
-    error.mockRestore()
   })
 
   it("bounds content retained after a live log failure", async () => {
     vi.useFakeTimers()
-    const error = vi.spyOn(console, "error").mockImplementation(() => {})
-    try {
-      const gated = blockedDriver()
-      const exportGate = deferred()
-      const accepted: Parameters<AgentTelemetry>[0][] = []
-      const host = hostRuntime()
-      let failed = false
-      const telemetry = vi.fn(async (context: Parameters<AgentTelemetry>[0]) => {
-        if (context.signal === "logs" && !failed) {
-          await exportGate.promise
-          failed = true
-          throw new Error("logs unavailable")
-        }
-        accepted.push(context)
-      })
-      const agent = defineAgent({
-        capabilities: [defineCapability({
-          id: "live-content-fallback",
-          telemetry: { content: { outputs: true }, exporter: telemetry, live: true },
-        })],
-        driver: { run: gated.run },
-      })
-
-      const active = runAgentWithContext(agent, host.context(), {})
-      await vi.waitFor(() => expect(gated.traceLog).toBeDefined())
-      await gated.append("application.progress.0")
-      await vi.advanceTimersByTimeAsync(5_000)
-      await vi.waitFor(() => expect(telemetry).toHaveBeenCalledTimes(1))
-      for (let index = 1; index < 1_200; index += 1) {
-        await gated.append(`application.progress.${index}`)
+    mutedConsoleError()
+    const gated = blockedDriver()
+    const exportGate = deferred()
+    const accepted: Parameters<AgentTelemetry>[0][] = []
+    const host = hostRuntime()
+    let failed = false
+    const telemetry = vi.fn(async (context: Parameters<AgentTelemetry>[0]) => {
+      if (context.signal === "logs" && !failed) {
+        await exportGate.promise
+        failed = true
+        throw new Error("logs unavailable")
       }
+      accepted.push(context)
+    })
+    const agent = defineAgent({
+      capabilities: [defineCapability({
+        id: "live-content-fallback",
+        telemetry: { content: { outputs: true }, exporter: telemetry, live: true },
+      })],
+      driver: { run: gated.run },
+    })
 
-      gated.release()
-      await active
-      exportGate.resolve()
-      await vi.runAllTimersAsync()
-      await host.settle()
+    const active = runAgentWithContext(agent, host.context(), {})
+    await vi.waitFor(() => expect(gated.traceLog).toBeDefined())
+    await gated.append("application.progress.0")
+    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.waitFor(() => expect(telemetry).toHaveBeenCalledTimes(1))
+    for (let index = 1; index < 1_200; index += 1) {
+      await gated.append(`application.progress.${index}`)
+    }
 
-      const progress = accepted.flatMap(exported => exported.signal === "logs" ? exported.records : [])
-        .map(record => record.eventName)
-        .filter(name => name.startsWith("application.progress"))
-      expect(progress.length).toBeLessThanOrEqual(1_024)
-      expect(progress).toContain("application.progress.0")
-      expect(progress).toContain("application.progress.1199")
-      expect(progress).not.toContain("application.progress.600")
-      expect(accepted.at(-1)).toMatchObject({
-        signal: "traces",
-        spans: [expect.objectContaining({
-          events: expect.arrayContaining([
-            expect.objectContaining({ name: "application.progress.0" }),
-            expect.objectContaining({ name: "application.progress.1199" }),
-          ]),
-        })],
-      })
-    }
-    finally {
-      error.mockRestore()
-      vi.useRealTimers()
-    }
+    gated.release()
+    await active
+    exportGate.resolve()
+    await vi.runAllTimersAsync()
+    await host.settle()
+
+    const progress = accepted.flatMap(exported => exported.signal === "logs" ? exported.records : [])
+      .map(record => record.eventName)
+      .filter(name => name.startsWith("application.progress"))
+    expect(progress.length).toBeLessThanOrEqual(1_024)
+    expect(progress).toContain("application.progress.0")
+    expect(progress).toContain("application.progress.1199")
+    expect(progress).not.toContain("application.progress.600")
+    expect(accepted.at(-1)).toMatchObject({
+      signal: "traces",
+      spans: [expect.objectContaining({
+        events: expect.arrayContaining([
+          expect.objectContaining({ name: "application.progress.0" }),
+          expect.objectContaining({ name: "application.progress.1199" }),
+        ]),
+      })],
+    })
   })
 
   it("retains span events when an OTLP receiver partially accepts live logs", async () => {
@@ -1197,7 +1609,7 @@ describe("Agent telemetry", () => {
     })
     vi.stubGlobal("fetch", fetch)
     const host = hostRuntime()
-    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    const error = mutedConsoleError()
     const agent = defineAgent({
       capabilities: [otlp({ endpoint: "https://telemetry.example/otlp", live: true })],
       driver: {
@@ -1217,7 +1629,6 @@ describe("Agent telemetry", () => {
       capability_id: "otlp",
       event: "agent.telemetry.export.failed",
     }))
-    error.mockRestore()
   })
 
   it("exports live logs and a completed trace for streamed Agent output", async () => {
@@ -1272,91 +1683,81 @@ describe("Agent telemetry", () => {
 
   it("coalesces live changes behind one blocked export and sends terminal telemetry next", async () => {
     vi.useFakeTimers()
-    try {
-      const gated = blockedDriver()
-      const exportGate = deferred()
-      const host = hostRuntime()
-      const telemetry = vi.fn(async (_context: unknown) => {
-        if (telemetry.mock.calls.length === 1) await exportGate.promise
-      })
-      const agent = defineAgent({
-        capabilities: [liveCapability(telemetry)],
-        driver: { run: gated.run },
-      })
+    const gated = blockedDriver()
+    const exportGate = deferred()
+    const host = hostRuntime()
+    const telemetry = vi.fn(async (_context: unknown) => {
+      if (telemetry.mock.calls.length === 1) await exportGate.promise
+    })
+    const agent = defineAgent({
+      capabilities: [liveCapability(telemetry)],
+      driver: { run: gated.run },
+    })
 
-      const active = runAgentWithContext(agent, host.context({ run: { runId: "run-coalesced-live" } }), {})
-      await vi.waitFor(() => expect(gated.traceLog).toBeDefined())
-      for (let index = 0; index < 6; index += 1) {
-        await gated.append(`application.progress.${index}`)
-        await vi.advanceTimersByTimeAsync(1_000)
-      }
-      await vi.advanceTimersByTimeAsync(5_000)
-      expect(telemetry).toHaveBeenCalledTimes(1)
-      expect(host.tasks).toHaveLength(1)
-
-      gated.release()
-      await active
-      exportGate.resolve()
-      await vi.runAllTimersAsync()
-      await host.settle()
-
-      expect(telemetry).toHaveBeenCalledTimes(3)
-      expect(telemetry.mock.calls[1]![0]).toMatchObject({ signal: "logs" })
-      expect((telemetry.mock.calls[2]![0] as { spans: Array<{ status: unknown }> }).spans[0]!.status).toEqual({ code: "OK" })
+    const active = runAgentWithContext(agent, host.context({ run: { runId: "run-coalesced-live" } }), {})
+    await vi.waitFor(() => expect(gated.traceLog).toBeDefined())
+    for (let index = 0; index < 6; index += 1) {
+      await gated.append(`application.progress.${index}`)
+      await vi.advanceTimersByTimeAsync(1_000)
     }
-    finally {
-      vi.useRealTimers()
-    }
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(telemetry).toHaveBeenCalledTimes(1)
+    expect(host.tasks).toHaveLength(1)
+
+    gated.release()
+    await active
+    exportGate.resolve()
+    await vi.runAllTimersAsync()
+    await host.settle()
+
+    expect(telemetry).toHaveBeenCalledTimes(3)
+    expect(telemetry.mock.calls[1]![0]).toMatchObject({ signal: "logs" })
+    expect((telemetry.mock.calls[2]![0] as { spans: Array<{ status: unknown }> }).spans[0]!.status).toEqual({ code: "OK" })
   })
 
   it("caps coalesced catch-up exports while one live export is blocked", async () => {
     vi.useFakeTimers()
-    try {
-      const gated = blockedDriver()
-      const exportGate = deferred()
-      const host = hostRuntime()
-      const telemetry = vi.fn(async (_context: Parameters<AgentTelemetry>[0]) => {
-        if (telemetry.mock.calls.length === 1) await exportGate.promise
-      })
-      const agent = defineAgent({
-        capabilities: [liveCapability(telemetry, { content: { outputs: true } })],
-        driver: { run: gated.run },
-      })
+    const gated = blockedDriver()
+    const exportGate = deferred()
+    const host = hostRuntime()
+    const telemetry = vi.fn(async (_context: Parameters<AgentTelemetry>[0]) => {
+      if (telemetry.mock.calls.length === 1) await exportGate.promise
+    })
+    const agent = defineAgent({
+      capabilities: [liveCapability(telemetry, { content: { outputs: true } })],
+      driver: { run: gated.run },
+    })
 
-      const active = runAgentWithContext(agent, host.context({ run: { runId: "run-bounded-live" } }), {})
-      await vi.waitFor(() => expect(gated.traceLog).toBeDefined())
-      await gated.append("application.progress.initial")
-      await vi.advanceTimersByTimeAsync(5_000)
-      await vi.waitFor(() => expect(telemetry).toHaveBeenCalledTimes(1))
+    const active = runAgentWithContext(agent, host.context({ run: { runId: "run-bounded-live" } }), {})
+    await vi.waitFor(() => expect(gated.traceLog).toBeDefined())
+    await gated.append("application.progress.initial")
+    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.waitFor(() => expect(telemetry).toHaveBeenCalledTimes(1))
 
-      for (let index = 0; index < 1_200; index += 1) {
-        await gated.append(`application.progress.${index}`)
-      }
-      expect(host.tasks).toHaveLength(1)
-
-      gated.release()
-      await active
-      exportGate.resolve()
-      await vi.runAllTimersAsync()
-      await host.settle()
-
-      const logs = telemetry.mock.calls.map(call => call[0])
-        .flatMap(exported => exported.signal === "logs" ? [exported] : [])
-      expect(logs.length).toBeGreaterThan(2)
-      expect(logs.slice(1).map(exported => exported.records.length)).toEqual([512, 512, 178])
-      expect(logs.every(exported => exported.records.length <= 512)).toBe(true)
-      const progress = logs.flatMap(exported => exported.records)
-        .map(record => record.eventName)
-        .filter(name => name.startsWith("application.progress"))
-      expect(progress).toHaveLength(1_201)
-      expect(new Set(progress).size).toBe(progress.length)
-      expect(logs.flatMap(exported => exported.records)
-        .filter(record => record.eventName === "vitehub.agent.configured")).toHaveLength(1)
-      expect(telemetry.mock.calls.at(-1)?.[0]).toMatchObject({ signal: "traces" })
+    for (let index = 0; index < 1_200; index += 1) {
+      await gated.append(`application.progress.${index}`)
     }
-    finally {
-      vi.useRealTimers()
-    }
+    expect(host.tasks).toHaveLength(1)
+
+    gated.release()
+    await active
+    exportGate.resolve()
+    await vi.runAllTimersAsync()
+    await host.settle()
+
+    const logs = telemetry.mock.calls.map(call => call[0])
+      .flatMap(exported => exported.signal === "logs" ? [exported] : [])
+    expect(logs.length).toBeGreaterThan(2)
+    expect(logs.slice(1).map(exported => exported.records.length)).toEqual([512, 512, 178])
+    expect(logs.every(exported => exported.records.length <= 512)).toBe(true)
+    const progress = logs.flatMap(exported => exported.records)
+      .map(record => record.eventName)
+      .filter(name => name.startsWith("application.progress"))
+    expect(progress).toHaveLength(1_201)
+    expect(new Set(progress).size).toBe(progress.length)
+    expect(logs.flatMap(exported => exported.records)
+      .filter(record => record.eventName === "vitehub.agent.configured")).toHaveLength(1)
+    expect(telemetry.mock.calls.at(-1)?.[0]).toMatchObject({ signal: "traces" })
   })
 
   it("exports final configuration after the terminal event starts a live flush", async () => {
@@ -1397,98 +1798,87 @@ describe("Agent telemetry", () => {
   })
 
   it("keeps final configuration in the terminal trace when its live retry fails", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
-    try {
-      const exportGate = deferred()
-      const exportStarted = deferred()
-      const accepted: Parameters<AgentTelemetry>[0][] = []
-      const host = hostRuntime()
-      const telemetry = vi.fn(async (context: Parameters<AgentTelemetry>[0]) => {
-        const liveCalls = telemetry.mock.calls.filter(call => call[0].signal === "logs")
-        if (context.signal === "logs" && liveCalls.length === 1) {
-          exportStarted.resolve()
-          await exportGate.promise
-        }
-        if (context.signal === "logs" && liveCalls.length === 2) throw new Error("configuration export failed")
-        accepted.push(context)
-      })
-      const agent = defineAgent({
-        capabilities: [liveCapability(telemetry)],
-        driver: {
-          async run(context) {
-            for (let index = 0; index < 510; index += 1) {
-              await context.traceLog?.append({ name: `application.progress.${index}`, type: "run" })
-            }
-            return "ok"
-          },
+    const consoleError = mutedConsoleError()
+    const exportGate = deferred()
+    const exportStarted = deferred()
+    const accepted: Parameters<AgentTelemetry>[0][] = []
+    const host = hostRuntime()
+    const telemetry = vi.fn(async (context: Parameters<AgentTelemetry>[0]) => {
+      const liveCalls = telemetry.mock.calls.filter(call => call[0].signal === "logs")
+      if (context.signal === "logs" && liveCalls.length === 1) {
+        exportStarted.resolve()
+        await exportGate.promise
+      }
+      if (context.signal === "logs" && liveCalls.length === 2) throw new Error("configuration export failed")
+      accepted.push(context)
+    })
+    const agent = defineAgent({
+      capabilities: [liveCapability(telemetry)],
+      driver: {
+        async run(context) {
+          for (let index = 0; index < 510; index += 1) {
+            await context.traceLog?.append({ name: `application.progress.${index}`, type: "run" })
+          }
+          return "ok"
         },
-      })
+      },
+    })
 
-      const active = runAgentWithContext(agent, host.context({ run: { runId: "run-terminal-configuration-fallback" } }), {})
-      await exportStarted.promise
-      await active
-      exportGate.resolve()
-      await host.settle()
+    const active = runAgentWithContext(agent, host.context({ run: { runId: "run-terminal-configuration-fallback" } }), {})
+    await exportStarted.promise
+    await active
+    exportGate.resolve()
+    await host.settle()
 
-      expect(accepted.filter(exported => exported.signal === "logs")
-        .map(exported => exported.records.length)).toEqual([512])
-      const traceEvents = accepted.filter(exported => exported.signal === "traces")
-        .flatMap(exported => exported.spans)
-        .flatMap(span => span.events || [])
-      expect(traceEvents).toEqual([expect.objectContaining({ name: "vitehub.agent.configured" })])
-      expect(consoleError).toHaveBeenCalledWith(expect.objectContaining({ phase: "terminal" }))
-    }
-    finally {
-      consoleError.mockRestore()
-    }
+    expect(accepted.filter(exported => exported.signal === "logs")
+      .map(exported => exported.records.length)).toEqual([512])
+    const traceEvents = accepted.filter(exported => exported.signal === "traces")
+      .flatMap(exported => exported.spans)
+      .flatMap(span => span.events || [])
+    expect(traceEvents).toEqual([expect.objectContaining({ name: "vitehub.agent.configured" })])
+    expect(consoleError).toHaveBeenCalledWith(expect.objectContaining({ phase: "terminal" }))
   })
 
   it("waits for every live exporter to settle before starting the terminal export", async () => {
     vi.useFakeTimers()
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
-    try {
-      const gated = blockedDriver()
-      const exportGate = deferred()
-      const host = hostRuntime()
-      const failing = vi.fn(async () => { throw new Error("receiver failed") })
-      const blocked = vi.fn(async () => {
-        if (blocked.mock.calls.length === 1) {
-          await exportGate.promise
-          throw new Error("slow receiver failed")
-        }
-        throw new Error("receiver failed")
-      })
-      const agent = defineAgent({
-        capabilities: [
-          defineCapability({ id: "failing", telemetry: { exporter: failing, live: true } }),
-          defineCapability({ id: "blocked", telemetry: { exporter: blocked, live: true } }),
-        ],
-        driver: { run: gated.run },
-      })
+    const consoleError = mutedConsoleError()
+    const gated = blockedDriver()
+    const exportGate = deferred()
+    const host = hostRuntime()
+    const failing = vi.fn(async () => { throw new Error("receiver failed") })
+    const blocked = vi.fn(async () => {
+      if (blocked.mock.calls.length === 1) {
+        await exportGate.promise
+        throw new Error("slow receiver failed")
+      }
+      throw new Error("receiver failed")
+    })
+    const agent = defineAgent({
+      capabilities: [
+        defineCapability({ id: "failing", telemetry: { exporter: failing, live: true } }),
+        defineCapability({ id: "blocked", telemetry: { exporter: blocked, live: true } }),
+      ],
+      driver: { run: gated.run },
+    })
 
-      const active = runAgentWithContext(agent, host.context({ run: { runId: "run-multiple-exporters" } }), {})
-      await vi.waitFor(() => expect(gated.traceLog).toBeDefined())
-      await gated.append("application.progress")
-      await vi.advanceTimersByTimeAsync(5_000)
-      await vi.waitFor(() => expect(blocked).toHaveBeenCalledTimes(1))
+    const active = runAgentWithContext(agent, host.context({ run: { runId: "run-multiple-exporters" } }), {})
+    await vi.waitFor(() => expect(gated.traceLog).toBeDefined())
+    await gated.append("application.progress")
+    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.waitFor(() => expect(blocked).toHaveBeenCalledTimes(1))
 
-      gated.release()
-      await active
-      await vi.advanceTimersByTimeAsync(10_000)
-      expect(failing).toHaveBeenCalledTimes(1)
-      expect(blocked).toHaveBeenCalledTimes(1)
+    gated.release()
+    await active
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(failing).toHaveBeenCalledTimes(1)
+    expect(blocked).toHaveBeenCalledTimes(1)
 
-      exportGate.resolve()
-      await vi.waitFor(() => expect(blocked).toHaveBeenCalledTimes(3))
-      await host.settle()
-      expect(failing).toHaveBeenCalledTimes(3)
-      expect(consoleError).toHaveBeenCalledWith(expect.objectContaining({ capability_ids: expect.arrayContaining(["blocked"]), phase: "live" }))
-      expect(consoleError).toHaveBeenCalledWith(expect.objectContaining({ capability_ids: expect.arrayContaining(["blocked"]), phase: "terminal" }))
-    }
-    finally {
-      consoleError.mockRestore()
-      vi.useRealTimers()
-    }
+    exportGate.resolve()
+    await vi.waitFor(() => expect(blocked).toHaveBeenCalledTimes(3))
+    await host.settle()
+    expect(failing).toHaveBeenCalledTimes(3)
+    expect(consoleError).toHaveBeenCalledWith(expect.objectContaining({ capability_ids: expect.arrayContaining(["blocked"]), phase: "live" }))
+    expect(consoleError).toHaveBeenCalledWith(expect.objectContaining({ capability_ids: expect.arrayContaining(["blocked"]), phase: "terminal" }))
   })
 
   it("exports separate spans when invocations reuse a host trace and log", async () => {
@@ -1599,7 +1989,7 @@ describe("Agent telemetry", () => {
 
   it("does not let telemetry failures change Agent output", async () => {
     const host = hostRuntime()
-    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    const error = mutedConsoleError()
     const agent = defineAgent({
       capabilities: [telemetryCapability(() => { throw new Error("Console unavailable") })],
       driver: { run: () => "ok" },
@@ -1621,12 +2011,11 @@ describe("Agent telemetry", () => {
       run_id: "run-export-failure",
       runtime: "unknown",
     }))
-    error.mockRestore()
   })
 
   it("does not let cyclic telemetry preparation change Agent output", async () => {
     const host = hostRuntime()
-    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    const error = mutedConsoleError()
     const cyclic: Record<string, unknown> = {}
     cyclic.self = cyclic
     const traceLog = createTraceEventLog({ content: "content" })
@@ -1643,7 +2032,6 @@ describe("Agent telemetry", () => {
     await expect(runAgentWithContext(agent, host.context({ run: { runId: "run-cyclic-trace" }, traceLog }), {})).resolves.toBe("ok")
     await host.settle()
     expect(error).not.toHaveBeenCalled()
-    error.mockRestore()
   })
 
   it("does not let waitUntil registration failures change Agent output", async () => {

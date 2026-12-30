@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 
 import { bundleReportDir, readBundleReportRoot, readEnvironmentReportFolder } from "./files.ts"
-import { createBundleReport } from "./report.ts"
+import { createBundleReport } from "./report-core.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
 import type { BundleComparison, BundleGroup, BundleGroupChange, BundleGroupSize, BundleReport, BundleSide, BundleSideComparison, BundleTotals } from "./types.ts"

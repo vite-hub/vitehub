@@ -1,15 +1,11 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { telegram } from "@vite-hub/channels/adapters"
 import { agentChatChannel } from "../src/channels.ts"
 import { channelSimulationEnv } from "../src/internal/channel-simulation.ts"
 import { hubAgent } from "../src/vite.ts"
+import { tempDir } from "./support/temp.ts"
 
-const roots: string[] = []
 const closers: Array<() => Promise<void>> = []
 const previous = process.env[channelSimulationEnv]
 
@@ -19,14 +15,12 @@ beforeEach(() => {
 
 afterEach(async () => {
   for (const close of closers.splice(0)) await close()
-  for (const root of roots.splice(0)) await rm(root, { force: true, recursive: true })
   if (previous === undefined) delete process.env[channelSimulationEnv]
   else process.env[channelSimulationEnv] = previous
 })
 
 async function pluginFixture(simulate: boolean) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-channel-simulation-vite-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-channel-simulation-vite-")
   const plugin = hubAgent({ channels: { simulate } })
   const configResolved = plugin.configResolved as (config: unknown) => Promise<void>
   const closeBundle = plugin.closeBundle as { handler: () => Promise<void> }

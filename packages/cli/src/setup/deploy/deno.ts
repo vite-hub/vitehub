@@ -55,6 +55,12 @@ export function denoEnv(context: HostEnvContext): HostEnv {
   const run = (args: readonly string[], stdin?: string) =>
     context.run(deno[0], [...deno.slice(1), "deploy", "env", ...args, "--json", "--non-interactive", ...app], { cwd: context.root, env: context.env, ...(stdin === undefined ? {} : { stdin, stdinAsFile: true }) })
 
+  const validateSecret = (name: string, value: string, secret: boolean): string => {
+    if (process.platform === "win32") throw setupFailure(cliErrorDiagnostics.SETUP_ENV_VALUE_UNSUPPORTED({ host: "deno", name, reason: "Windows has no /dev/stdin for `deno deploy env load`." }), setupExitCodes.conflict)
+    if (secret && (!/_(?:KEY|SECRET|TOKEN|PASSWORD|PRIVATE|CREDENTIALS|AUTH)$/u.test(name) || /^(?:PUBLIC|VITE|NEXT_PUBLIC|NUXT_PUBLIC|REACT_APP|EXPO_PUBLIC|GATSBY)_/u.test(name))) throw setupFailure(cliErrorDiagnostics.SETUP_ENV_VALUE_UNSUPPORTED({ host: "deno", name, reason: "The Deno CLI cannot enforce secret storage for this name. Set it as a secret in Deno Deploy before continuing." }), setupExitCodes.conflict)
+    return dotenvLine(name, value)
+  }
+
   return {
     async listSecretNames() {
       const result = await run(["list"])
@@ -70,10 +76,16 @@ export function denoEnv(context: HostEnvContext): HostEnv {
       return Array.isArray(value) ? value.flatMap(item => isRecord(item) && typeof item.key === "string" ? [item.key] : []) : []
     },
     async setSecret(name, value, { secret }) {
-      if (process.platform === "win32") throw setupFailure(cliErrorDiagnostics.SETUP_ENV_VALUE_UNSUPPORTED({ host: "deno", name, reason: "Windows has no /dev/stdin for `deno deploy env load`." }), setupExitCodes.conflict)
-      if (secret && (!/_(?:KEY|SECRET|TOKEN|PASSWORD|PRIVATE|CREDENTIALS|AUTH)$/u.test(name) || /^(?:PUBLIC|VITE|NEXT_PUBLIC|NUXT_PUBLIC|REACT_APP|EXPO_PUBLIC|GATSBY)_/u.test(name))) throw setupFailure(cliErrorDiagnostics.SETUP_ENV_VALUE_UNSUPPORTED({ host: "deno", name, reason: "The Deno CLI cannot enforce secret storage for this name. Set it as a secret in Deno Deploy before continuing." }), setupExitCodes.conflict)
-      const result = await run(["load", "/dev/stdin", "--replace", ...(secret ? [] : ["--non-secrets", name])], dotenvLine(name, value))
+      const line = validateSecret(name, value, secret)
+      const result = await run(["load", "/dev/stdin", "--replace", ...(secret ? [] : ["--non-secrets", name])], line)
       if (result.exitCode !== 0) throw hostCliFailed(`deno deploy env load (${name})`, result, context.secrets)
+    },
+    async setSecrets(items) {
+      if (!items.length) return
+      const payload = items.map(item => validateSecret(item.name, item.value, item.secret)).join("")
+      const nonSecrets = items.filter(item => !item.secret).map(item => item.name)
+      const result = await run(["load", "/dev/stdin", "--replace", ...(nonSecrets.length ? ["--non-secrets", ...nonSecrets] : [])], payload)
+      if (result.exitCode !== 0) throw hostCliFailed(`deno deploy env load (${items.map(item => item.name).join(", ")})`, result, context.secrets)
     },
   }
 }

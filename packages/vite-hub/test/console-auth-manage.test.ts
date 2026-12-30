@@ -14,9 +14,8 @@ import { handleConsoleRpcRequest } from "./support/console-rpc.ts";
 import { operationRpcFetch, operationRpcRequest, operationRpcResponse, operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const state = vi.hoisted(() => ({ inspect: undefined as unknown, signed: undefined as ((host: AuthConsoleHostOptions) => unknown) | undefined }));
-vi.mock("@vite-hub/auth/server", () => import("../../auth/src/server.ts"));
-vi.mock("../../auth/src/internal/server.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../auth/src/internal/server.ts")>()),
+vi.mock("@vite-hub/auth/server", async () => ({
+  ...(await import("../../auth/src/server.ts")),
   getAuthConsoleForRequest: (_request: Request, _event: unknown, host: AuthConsoleHostOptions) => state.signed?.(host) ?? state.inspect,
 }));
 afterEach(() => {

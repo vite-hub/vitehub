@@ -1,7 +1,15 @@
+<script lang="ts">
+import { defineAsyncComponent } from "vue";
+
+const MarkdownRenderer = defineAsyncComponent(() => import("@vite-hub/ui/markdown").then(module => module.MarkdownRenderer));
+const MarkdownCodeBlock = defineAsyncComponent(() => import("./MarkdownCodeBlock.vue"));
+const MarkdownImage = defineAsyncComponent(() => import("./MarkdownImage.vue"));
+</script>
+
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./markdown.css";
-import { computed, defineAsyncComponent, getCurrentInstance, type Component, type PropType } from "vue";
+import { computed, getCurrentInstance, type Component, type PropType } from "vue";
 import type { MarkdownOptions, MarkdownPlugins, MarkdownValue } from "./types.ts";
 
 defineOptions({ name: "Markdown", inheritAttrs: false });
@@ -13,9 +21,6 @@ const props = defineProps({
   streaming: Boolean,
 });
 
-const MarkdownRenderer = defineAsyncComponent(() => import("@vite-hub/ui/markdown").then(module => module.MarkdownRenderer));
-const MarkdownCodeBlock = defineAsyncComponent(() => import("./MarkdownCodeBlock.vue"));
-const MarkdownImage = defineAsyncComponent(() => import("./MarkdownImage.vue"));
 const instance = getCurrentInstance();
 const hasParentSuspense = Boolean(instance && "suspense" in instance && instance.suspense);
 const parts = computed<Record<string, Component>>(() => ({ pre: MarkdownCodeBlock, img: MarkdownImage, ...props.components }));

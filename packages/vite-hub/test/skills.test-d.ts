@@ -10,7 +10,7 @@ it("types the MCP results with the SKILL_NOT_FOUND code", async () => {
   const mcp = skillsMcp([])
   const listed = await mcp.list()
   expectTypeOf(listed.resultType).toEqualTypeOf<"complete">()
-  expectTypeOf(listed.cacheScope).toEqualTypeOf<"private">()
+  expectTypeOf(listed.cacheScope).toEqualTypeOf<"public" | "private">()
   expectTypeOf(listed.ttlMs).toEqualTypeOf<number>()
   const [error] = await mcp.get("skill://release")
   if (error) expectTypeOf(error.code).toEqualTypeOf<"SKILL_NOT_FOUND">()

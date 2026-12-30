@@ -122,6 +122,17 @@ async function createLifecycleProbe(
   }
 }
 
+async function consumeRawStream(raw: unknown) {
+  const finish = vi.fn()
+  const agent = defineAgent({
+    driver: { run: () => raw },
+    hooks: { "agent:finish": finish },
+  })
+  const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
+  for await (const _event of stream) {}
+  return finish
+}
+
 afterEach(() => {
   modelGenerate.mockReset()
   modelStream.mockReset()
@@ -309,20 +320,13 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("finishes immutable raw streams with their consumed text and usage", async () => {
-    const finish = vi.fn()
     const raw = (async function* () {
       yield { text: "Final ", type: "text-delta" }
       yield { text: "answer.", type: "text-delta" }
       yield { type: "usage", usageRecord: { usage: { totalTokens: 3 } } }
     })()
     Object.preventExtensions(raw)
-    const agent = defineAgent({
-      driver: { run: () => raw },
-      hooks: { "agent:finish": finish },
-    })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish).toHaveBeenCalledOnce()
     expect(finish.mock.calls[0]![0]).toMatchObject({
@@ -383,7 +387,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("wraps raw streams when their text property cannot be replaced", async () => {
-    const finish = vi.fn()
     const raw = (async function* () {
       yield { text: "Final answer.", type: "text-delta" }
     })()
@@ -392,13 +395,7 @@ describe("Agent Invocation Interface lifecycle", () => {
       enumerable: true,
       value: "",
     })
-    const agent = defineAgent({
-      driver: { run: () => raw },
-      hooks: { "agent:finish": finish },
-    })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0]).toMatchObject({
       result: { raw, text: "Final answer." },
@@ -408,18 +405,11 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("finishes usage-only immutable raw streams without mutating them", async () => {
-    const finish = vi.fn()
     const raw = (async function* () {
       yield { type: "usage", usageRecord: { usage: { totalTokens: 3 } } }
     })()
     Object.preventExtensions(raw)
-    const agent = defineAgent({
-      driver: { run: () => raw },
-      hooks: { "agent:finish": finish },
-    })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish).toHaveBeenCalledOnce()
     expect(finish.mock.calls[0]![0]).toMatchObject({
@@ -436,20 +426,13 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves existing usage on immutable raw streams", async () => {
-    const finish = vi.fn()
     const usage = { inputTokens: 2, outputTokens: 3, totalTokens: 5 }
     const usageRecord = { cost: { total: 0.01 }, usage }
     const raw = Object.assign((async function* () {
       yield { type: "usage", usageRecord: { model: "provider/model" } }
     })(), { usage, usageRecord })
     Object.preventExtensions(raw)
-    const agent = defineAgent({
-      driver: { run: () => raw },
-      hooks: { "agent:finish": finish },
-    })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0]).toMatchObject({
       result: {
@@ -461,19 +444,12 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("records top-level usage when finalizing raw streams", async () => {
-    const finish = vi.fn()
     const providerUsage = { completionTokens: 3, promptTokens: 2, providerMetadata: "private" }
     const usage = { inputTokens: 2, outputTokens: 3, totalTokens: 5 }
     const raw = Object.assign((async function* () {
       yield { text: "answer", type: "text-delta" }
     })(), { usage: providerUsage })
-    const agent = defineAgent({
-      driver: { run: () => raw },
-      hooks: { "agent:finish": finish },
-    })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish).toHaveBeenCalledOnce()
     expect(finish.mock.calls[0]![0]).toMatchObject({
@@ -484,18 +460,11 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("records promise-backed totalUsage when finalizing raw streams", async () => {
-    const finish = vi.fn()
     const usage = { inputTokens: 2, outputTokens: 3, totalTokens: 5 }
     const raw = Object.assign((async function* () {
       yield { text: "answer", type: "text-delta" }
     })(), { totalUsage: Promise.resolve({ completionTokens: 3, promptTokens: 2 }) })
-    const agent = defineAgent({
-      driver: { run: () => raw },
-      hooks: { "agent:finish": finish },
-    })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish).toHaveBeenCalledWith(expect.objectContaining({
       result: expect.objectContaining({ raw, text: "answer", usage, usageRecord: { usage } }),
@@ -504,12 +473,8 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves details-only top-level usage when finalizing raw streams", async () => {
-    const finish = vi.fn()
     const raw = Object.assign((async function* () {})(), { usage: { details: { provider: 7 } } })
-    const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0]).toMatchObject({
       result: { usage: { details: { provider: 7 } } },
@@ -518,32 +483,21 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves completed provider text when raw streams also emit text", async () => {
-    const finish = vi.fn()
     const raw = Object.assign((async function* () {
       yield { text: "partial", type: "text-delta" }
     })(), { text: "provider answer" })
-    const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0]).toMatchObject({ result: { raw, text: "provider answer" } })
   })
 
   it("recomputes promise-backed total usage after streamed counters advance", async () => {
-    const finish = vi.fn()
     const usage = Promise.resolve({ inputTokens: 2, totalTokens: 2 })
     const raw = Object.assign((async function* () {
       yield { text: "answer", type: "text-delta" }
       yield { type: "usage", usageRecord: { model: "provider/model", usage: { outputTokens: 3 } } }
     })(), { usage })
-    const agent = defineAgent({
-      driver: { run: () => raw },
-      hooks: { "agent:finish": finish },
-    })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0]).toMatchObject({
       result: {
@@ -556,14 +510,10 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("clears promise-backed total usage when a newer streamed counter remains incomplete", async () => {
-    const finish = vi.fn()
     const raw = Object.assign((async function* () {
       yield { type: "usage", usageRecord: { usage: { inputTokens: 3 } } }
     })(), { usage: Promise.resolve({ totalTokens: 2 }) })
-    const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0]).toMatchObject({
       result: { raw, usage: { inputTokens: 3 }, usageRecord: { usage: { inputTokens: 3 } } },
@@ -576,14 +526,10 @@ describe("Agent Invocation Interface lifecycle", () => {
     { providerUsage: () => Promise.reject(new Error("usage unavailable")), scenario: "rejects" },
     { providerUsage: () => Promise.resolve("unusable"), scenario: "resolves to a non-object" },
   ])("falls back to streamed usage when provider usage $scenario", async ({ providerUsage }) => {
-    const finish = vi.fn()
     const raw = Object.assign((async function* () {
       yield { type: "usage", usageRecord: { usage: { totalTokens: 2 } } }
     })(), { usage: providerUsage() })
-    const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0]).toMatchObject({
       result: { raw, usage: { totalTokens: 2 }, usageRecord: { usage: { totalTokens: 2 } } },
@@ -591,7 +537,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("skips throwing metadata getters on streamed usage events", async () => {
-    const finish = vi.fn()
     const usageRecord = Object.defineProperties({ usage: { totalTokens: 2 } }, {
       response: {
         get() {
@@ -602,10 +547,7 @@ describe("Agent Invocation Interface lifecycle", () => {
     const raw = (async function* () {
       yield { type: "usage", usageRecord }
     })()
-    const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0]).toMatchObject({
       result: { raw, usage: { totalTokens: 2 }, usageRecord: { usage: { totalTokens: 2 } } },
@@ -613,7 +555,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("merges nested usage on immutable raw streams", async () => {
-    const finish = vi.fn()
     const raw = Object.assign((async function* () {
       yield {
         type: "usage",
@@ -641,13 +582,7 @@ describe("Agent Invocation Interface lifecycle", () => {
       },
     })
     Object.preventExtensions(raw)
-    const agent = defineAgent({
-      driver: { run: () => raw },
-      hooks: { "agent:finish": finish },
-    })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     const usage = {
       details: { existing: 1, streamed: 4 },
@@ -671,7 +606,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves accessor-backed nested usage on raw streams", async () => {
-    const finish = vi.fn()
     class InputTokenDetails {
       get cachedTokens() {
         return 2
@@ -692,10 +626,7 @@ describe("Agent Invocation Interface lifecycle", () => {
         usage: { inputTokenDetails: new InputTokenDetails() },
       },
     })
-    const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0]).toMatchObject({
       result: {
@@ -709,7 +640,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("normalizes accessor-backed provider usage aliases on raw streams", async () => {
-    const finish = vi.fn()
     class Usage {
       get promptTokens() {
         return 2
@@ -720,10 +650,7 @@ describe("Agent Invocation Interface lifecycle", () => {
       }
     }
     const raw = Object.assign((async function* () {})(), { usage: new Usage() })
-    const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0]).toMatchObject({
       result: { usage: { inputTokens: 2, outputTokens: 3, totalTokens: 5 } },
@@ -731,17 +658,13 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves provider metadata with top-level raw usage", async () => {
-    const finish = vi.fn()
     const raw = Object.assign((async function* () {})(), {
       modelId: "provider/model",
       provider: "gateway",
       response: { id: "response-1" },
       usage: { totalTokens: 3 },
     })
-    const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0]).toMatchObject({
       result: {
@@ -756,7 +679,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves accessor-backed token details from top-level raw usage", async () => {
-    const finish = vi.fn()
     class InputTokenDetails {
       get cachedTokens() {
         return 2
@@ -765,10 +687,7 @@ describe("Agent Invocation Interface lifecycle", () => {
     const raw = Object.assign((async function* () {})(), {
       usage: { inputTokenDetails: new InputTokenDetails() },
     })
-    const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0]).toMatchObject({
       result: { usage: { inputTokenDetails: { cachedTokens: 2 } } },
@@ -776,7 +695,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("filters invalid token details from top-level raw usage", async () => {
-    const finish = vi.fn()
     const raw = Object.assign((async function* () {})(), {
       usage: {
         inputTokenDetails: { cachedTokens: "invalid", cacheWriteTokens: 1 },
@@ -785,10 +703,7 @@ describe("Agent Invocation Interface lifecycle", () => {
         outputTokens: 3,
       },
     })
-    const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0].result.usage).toEqual({
       inputTokenDetails: { cacheWriteTokens: 1 },
@@ -800,7 +715,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("merges raw stream run annotations", async () => {
-    const finish = vi.fn()
     class ExistingAnnotations {
       get existing() {
         return "kept"
@@ -810,10 +724,7 @@ describe("Agent Invocation Interface lifecycle", () => {
     const raw = Object.assign((async function* () {
       yield { type: "usage", usageRecord: { run: { annotations: streamedAnnotations } } }
     })(), { usageRecord: { run: { annotations: new ExistingAnnotations() } } })
-    const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0]).toMatchObject({
       result: { usageRecord: { run: { annotations: { existing: "kept", streamed: "new" } } } },
@@ -821,7 +732,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("skips unreadable run metadata while finalizing raw streams", async () => {
-    const finish = vi.fn()
     const annotations = Object.defineProperties({ readable: "kept", source: "provider" }, {
       unreadable: {
         enumerable: true,
@@ -854,10 +764,7 @@ describe("Agent Invocation Interface lifecycle", () => {
     const raw = (async function* () {
       yield chunk
     })()
-    const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0]).toMatchObject({
       result: {
@@ -870,7 +777,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("normalizes inherited usage and ignores undefined existing counters", async () => {
-    const finish = vi.fn()
     class Usage {
       get inputTokens() {
         return undefined
@@ -883,13 +789,7 @@ describe("Agent Invocation Interface lifecycle", () => {
     const raw = Object.assign((async function* () {
       yield { type: "usage", usageRecord: { usage: { inputTokens: 2, totalTokens: 5 } } }
     })(), { usage: new Usage() })
-    const agent = defineAgent({
-      driver: { run: () => raw },
-      hooks: { "agent:finish": finish },
-    })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0]).toMatchObject({
       result: {
@@ -900,7 +800,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("skips throwing usage getters while finalizing raw streams", async () => {
-    const finish = vi.fn()
     const usage = Object.defineProperties({ totalTokens: 2 }, {
       // eslint-disable-next-line unicorn/no-thenable -- verifies unreadable promise metadata does not block finalization
       then: {
@@ -916,10 +815,7 @@ describe("Agent Invocation Interface lifecycle", () => {
       },
     })
     const raw = Object.assign((async function* () {})(), { usage })
-    const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     const result = finish.mock.calls[0]![0].result as { raw?: unknown, usage?: unknown }
     expect(result.raw).toBe(raw)
@@ -998,7 +894,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("skips throwing usage detail enumeration while finalizing raw streams", async () => {
-    const finish = vi.fn()
     const details = new Proxy({}, {
       ownKeys() {
         throw new Error("unreadable usage descriptors")
@@ -1012,17 +907,13 @@ describe("Agent Invocation Interface lifecycle", () => {
         totalTokens: 2,
       },
     })
-    const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish).toHaveBeenCalledOnce()
     expect(finish.mock.calls[0]![0]).toMatchObject({ result: { usage: { totalTokens: 2 } } })
   })
 
   it("preserves readable usage details around hostile accessors and prototypes", async () => {
-    const finish = vi.fn()
     const details = new Proxy(Object.defineProperties({}, {
       cachedTokens: { enumerable: true, value: 2 },
       unreadable: {
@@ -1039,10 +930,7 @@ describe("Agent Invocation Interface lifecycle", () => {
     const raw = Object.assign((async function* () {})(), {
       usage: { inputTokenDetails: details, totalTokens: 2 },
     })
-    const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish).toHaveBeenCalledOnce()
     expect(finish.mock.calls[0]![0]).toMatchObject({
@@ -1051,7 +939,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves inherited usage-record metadata on raw streams", async () => {
-    const finish = vi.fn()
     class ResponseMetadata {
       get id() {
         return "response-1"
@@ -1092,10 +979,7 @@ describe("Agent Invocation Interface lifecycle", () => {
     const raw = Object.assign((async function* () {
       yield { type: "usage", usageRecord: { response: { finishReason: "stop" } } }
     })(), { usageRecord })
-    const agent = defineAgent({ driver: { run: () => raw }, hooks: { "agent:finish": finish } })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0]).toMatchObject({
       result: {
@@ -1116,7 +1000,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves immutable plain raw streams in the finish result", async () => {
-    const finish = vi.fn()
     const raw = Object.freeze({
       artifacts: [{ path: "artifacts/answer.txt", url: "https://example.com/answer.txt" }],
       finishReason: "stop",
@@ -1126,13 +1009,7 @@ describe("Agent Invocation Interface lifecycle", () => {
         yield { type: "usage", usageRecord: { usage: { totalTokens: 2 } } }
       },
     })
-    const agent = defineAgent({
-      driver: { run: () => raw },
-      hooks: { "agent:finish": finish },
-    })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0]).toMatchObject({
       result: {
@@ -1147,7 +1024,6 @@ describe("Agent Invocation Interface lifecycle", () => {
   })
 
   it("preserves inherited metadata on immutable raw streams", async () => {
-    const finish = vi.fn()
     class RawStream {
       get finishReason() {
         return "stop"
@@ -1166,13 +1042,7 @@ describe("Agent Invocation Interface lifecycle", () => {
       }
     }
     const raw = Object.preventExtensions(new RawStream())
-    const agent = defineAgent({
-      driver: { run: () => raw },
-      hooks: { "agent:finish": finish },
-    })
-
-    const stream = await runAgentWithContext(agent, createInvocationRuntime(), { prompt: "hello" }) as AsyncIterable<unknown>
-    for await (const _event of stream) {}
+    const finish = await consumeRawStream(raw)
 
     expect(finish.mock.calls[0]![0]).toMatchObject({
       result: {

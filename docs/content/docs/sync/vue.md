@@ -115,40 +115,11 @@ const comments = useSync('comments', { where: () => ({ issueId: props.issueId })
 
 - Each subset is its own store, with its own rows and queue in IndexedDB. When the issue changes, `useSync()` moves to the store of the new issue. The old store stops when no component uses it.
 - A subset that the browser saw before shows at once, before its pull. Going back to an issue is local.
-- `insert()` adds the subset values, so the new comment has `issueId` at once.
-- The server adds the subset to `where` of the definition. A subset can only narrow what the caller may see. A subset outside `where` gets `SYNC_OUT_OF_SCOPE`.
-- Each value of a subset is one value of a column: a string, a number, a boolean, or `null`. An `undefined` value is left out.
+- Each value of a subset is one value of a column: a string, a number, a boolean, or `null`. An `undefined` value is left out. See [Subsets on the server](/docs/sync/server-api#subsets) for `insert()` scope filling and `SYNC_OUT_OF_SCOPE`.
 
 ## Actions
 
-An action is a named write with server logic, such as `complete` or `rate`. Define it in the Sync definition. Annotate `args`, so the browser call has the type:
-
-```ts [server/sync/todos.ts] fragment
-export default defineSync({
-  table: todos,
-  where: ({ user }) => user ? { ownerId: user.id } : false,
-  actions: {
-    complete: async ({ get, update, refuse }, { id }: { id: string }) => {
-      const todo = await get(id)
-      if (!todo) refuse('This todo is gone.')
-      update(id, { done: true })
-      return { done: true }
-    },
-  },
-})
-```
-
-The [Server API](/docs/sync/server-api) tells what an action gets and how its writes apply.
-
-Call it in the browser. It waits in the same queue as row writes, in order with them, and survives offline time and a reload. Await it for the value that the server action returned:
-
-```ts [app/components/TodoRow.vue] fragment
-const todos = useSync('todos')
-
-const result = await todos.actions.complete({ id })
-```
-
-Without more, the rows change when the server answers, since the answer has the rows that the action wrote. To show the change at once, give an optimistic function. It changes a local copy as the server action will:
+Define server actions in `defineSync({ actions })`; see [Server actions](/docs/sync/server-api#actions). Browser action calls wait in the same queue as row writes, survive offline time and reloads, and resolve to the server return value. Without an optimistic function, `rows` update when the server answers; pass `actions` to `useSync()` to update a local copy immediately:
 
 ```ts [app/components/TodoRow.vue] fragment
 const todos = useSync('todos', {
@@ -156,6 +127,8 @@ const todos = useSync('todos', {
     complete: (local, { id }) => local.update(id, { done: true }),
   },
 })
+
+const result = await todos.actions.complete({ id })
 ```
 
 - `local` exposes `get`, `insert`, `update`, and `delete` over rows with pending writes applied, plus `sync(name)` for other stores.
@@ -186,14 +159,11 @@ const issues = useSync('issues', {
 
 ## Live changes
 
-The rows of other people show within about a second. Each tab that shows and is online keeps one live stream open for all its synced tables and subsets, so many `useSync()` calls use one connection. A table or subset that two tabs show streams in one of them, and the other tab gets its changes from that tab. You do not have to turn anything on.
+Each visible online tab keeps one live stream open for all its synced tables and subsets, and shares changes across tabs showing the same store (see [Live pulls](/docs/sync/server-api#live-pulls) and [Limits](/docs/sync/limits-and-errors#limits)).
 
-- `live` is `true` in the tab that streams the table or subset. When that tab hides, another tab that shows takes over.
-- When a component opens or closes a table or subset, the tab opens its stream again after a short pause, once for all the changes of that pause.
-- While the stream is open, the interval pull runs every 5 minutes at most. The client still pulls when the page shows again and when the network comes back.
-- The server ends a stream after about 25 seconds, and the client opens a new one at once. After a failure, it waits 1 second, doubling to 30 seconds.
-- A stream belongs to the account, scope and table version of the rows when it opens. When they change, such as after a sign-in or after the person left a team, the client ends the stream, drops its changes, and opens a new one.
-- A definition with `live: false` has no stream. The client then pulls as before: on start, when the page shows, every `interval`, and after each write.
+- `live` is `true` in the tab that streams the table or subset. When that tab hides, another visible tab takes over.
+- When a component opens or closes a table or subset, the tab reopens its stream after a short pause, once for all changes in that pause.
+- A stream belongs to the account, scope, and table version when it opens. When any of these change (such as after sign-in or a team change), the client ends the stream, drops its changes, and opens a new one.
 
 ## Accounts and sign-out
 
@@ -210,20 +180,9 @@ import { clearSync } from 'vite-hub/sync/client'
 onSignOut(() => clearSync())
 ```
 
-With another sign-in, call `clearSync()` after the sign-out request ended. Active stores stay paused after `clearSync()`. After signing in again, call `refresh()` to resume syncing, or create a new store after destroying the old one:
+With another sign-in, call `clearSync()` after the sign-out request ends (omitting `keepWrites: true` drops all queued writes too). Active stores stay paused after `clearSync()`; after signing in again, call `refresh()` or create a new store after destroying the old one. Without `clearSync()`, old rows remain visible until the next pull, though old writes are never sent with the new session.
 
-```ts [app/composables/sign-out.ts] fragment
-import { clearSync } from 'vite-hub/sync/client'
-
-export async function signOutEverywhere() {
-  await $fetch('/api/logout', { method: 'POST' })
-  await clearSync()
-}
-```
-
-If the app does not clear Sync, the next person still never gets the old rows from the server, and old writes are never sent with their session. But the old rows show until the first pull.
-
-To clear the rows and keep queued writes that belong to an account, such as changes that a person made offline, pass `keepWrites: true`. These writes stay in IndexedDB, hidden from the next person, and go out when their owner signs in again. Their promises stay pending until then. A write made before the first pull belongs to the user that `setSyncUser()` named, with the id that `user.id` has on the server. If no user was set, the write has no account, so `clearSync({ keepWrites: true })` drops it and it rejects with `SYNC_CLEARED`:
+To clear cached rows while keeping queued writes for an account, pass `{ keepWrites: true }` and name the signed-in user with `setSyncUser(user.id)` (matching `user.id` on the server). Writes made before the first pull without a named user have no account, so `clearSync({ keepWrites: true })` drops them with `SYNC_CLEARED`:
 
 ```ts [app/composables/sign-out.ts] fragment
 import { clearSync, setSyncUser } from 'vite-hub/sync/client'

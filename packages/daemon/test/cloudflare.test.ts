@@ -194,4 +194,84 @@ describe("the ViteHubDaemon Durable Object", () => {
       await second.dispose()
     }
   }, 60_000)
+
+  it("preserves a legacy checkpoint across a heartbeat and eviction", async () => {
+    const checkpoint = JSON.stringify({ offset: 42 })
+    const kv = new Map<string, unknown>([["record", { state: checkpoint, status: "running", restarts: 0 }]])
+    let metaWrites = 0
+    const state = {
+      id: { toString: () => "legacy" },
+      storage: {
+        async get(key: string) { return kv.get(key) },
+        async put(key: string, value: unknown) {
+          if (key === "meta") metaWrites++
+          kv.set(key, structuredClone(value))
+        },
+        async getAlarm() { return null },
+        async setAlarm() {},
+      },
+    }
+    const options = {
+      daemons: { worker: { async run() { await new Promise<void>(() => {}) } } },
+      timing: { heartbeatMs: 5 },
+    }
+    await createDaemonObject(state, options).ensure("worker")
+    await vi.waitFor(() => expect(metaWrites).toBeGreaterThan(1))
+    expect(await createDaemonObject(state, options).read()).toMatchObject({ state: checkpoint })
+  })
+
+  it("caches meta and name in memory so heartbeats do zero storage.get calls and never rewrite state", async () => {
+    const kv = new Map<string, unknown>()
+    let gets = 0
+    let statePuts = 0
+    let metaPuts = 0
+    let nameGets = 0
+    const storage = {
+      async get(key: string) {
+        gets++
+        if (key === "name") nameGets++
+        return kv.get(key)
+      },
+      async put(key: string, value: unknown) {
+        if (key === "state") statePuts++
+        if (key === "meta") metaPuts++
+        kv.set(key, structuredClone(value))
+      },
+      async getAlarm() { return null },
+      async setAlarm() {},
+    }
+    const bigState = { payload: "x".repeat(60_000) }
+    let ready!: () => void
+    const started = new Promise<void>(resolve => { ready = resolve })
+    const object = createDaemonObject(
+      { id: { toString: () => "cached-do" }, storage },
+      {
+        daemons: {
+          worker: {
+            async run({ signal, state }) {
+              await state.set(bigState)
+              ready()
+              await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }))
+            },
+          },
+        },
+        timing: { heartbeatMs: 5, leaseIntervalMs: 60_000, leaseTtlMs: 120_000 },
+      },
+    )
+    await object.ensure("worker")
+    await started
+    gets = 0
+    statePuts = 0
+    metaPuts = 0
+    nameGets = 0
+
+    await vi.waitFor(() => expect(metaPuts).toBeGreaterThanOrEqual(5))
+    expect(gets).toBe(0)
+    expect(statePuts).toBe(0)
+    await object.alarm()
+    expect(nameGets).toBe(0)
+    expect(await object.readMetadata?.()).toMatchObject({ status: "running", restarts: 0 })
+    expect(await object.read()).toMatchObject({ status: "running", state: JSON.stringify(bigState) })
+    expect(gets).toBe(0)
+  })
 })

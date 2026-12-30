@@ -15,6 +15,7 @@ import { configureI18n, resolveRequestLocale, setI18nScope } from "./runtime.ts"
 import type { ReviewTransition } from "@diglot/core"
 import type { I18n, Messages } from "@lingui/core"
 import type { Result, ResultError } from "@vite-hub/runtime"
+import type { PreviousTranslation } from "./lineage.ts"
 import type { LiveCatalogStatus, LiveTranslations, TranslationsWorkspace, WritableTranslationsWorkspace } from "./live.ts"
 import type { SourceMessages } from "./manifest.ts"
 import type { TranslationRecord, TranslationRecords } from "./record-format.ts"
@@ -61,17 +62,29 @@ export interface I18nServerOptions {
   workspace?: I18nServerWorkspaceOptions
 }
 
-interface CachedCatalog {
-  revision: string
+interface Catalog {
   body: string
   etag: string
+}
+
+interface CachedCatalog {
+  revision: string
+  value: Catalog | Promise<Catalog>
+}
+
+interface CachedMissing {
+  missingIds: string[]
+  previous: Map<string, PreviousTranslation>
 }
 
 interface ServerState {
   options: I18nServerOptions
   live?: LiveTranslations
   catalogs: Map<string, CachedCatalog>
+  missingCache: Map<string, CachedMissing>
 }
+
+const MAX_MISSING_CACHE_ENTRIES = 64
 
 interface RequestI18nState {
   context?: Record<string, unknown>
@@ -105,6 +118,14 @@ function resolveRequestI18n(state: RequestI18nState): I18n {
     if (state.context) state.context[eventKey] = state.instance
   }
   return state.instance
+}
+
+function lookupRequestI18n(target: unknown, markUsed = false): I18n | undefined {
+  if (!target || typeof target !== "object") return undefined
+  const state = requestStates.get(target)
+  if (!state) return readContextI18n(target)
+  if (markUsed) state.used = true
+  return resolveRequestI18n(state)
 }
 
 function serverState(): ServerState | undefined {
@@ -175,8 +196,11 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
         onError: error => console.error(`[vitehub] i18n could not read the Workspace ${JSON.stringify(workspace.name)}. The server keeps its translations.`, error),
       })
     : undefined
-  ;(globalThis as typeof globalThis & { [stateKey]?: ServerState })[stateKey] = { options, live, catalogs: new Map() }
-  const messagesOf = (locale: string): Messages => live ? live.messages(locale) : options.messages[locale] ?? {}
+  Reflect.set(globalThis, stateKey, { options, live, catalogs: new Map(), missingCache: new Map() } satisfies ServerState)
+  const messagesOf = (locale: string): Messages => {
+    if (live) return { ...live.messages(locale) }
+    return Object.hasOwn(options.messages, locale) ? { ...options.messages[locale] } : {}
+  }
 
   const catalogs = Object.fromEntries(options.config.locales.map(locale => [locale, async () => ({ messages: messagesOf(locale) })]))
   configureI18n({ ...options.config, catalogs })
@@ -218,24 +242,12 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
     }
   }
 
-  setI18nScope(() => {
-    const current = options.current()
-    if (!current || typeof current !== "object") return undefined
-    const state = requestStates.get(current)
-    if (state) {
-      state.used = true
-      return resolveRequestI18n(state)
-    }
-    return readContextI18n(current)
-  })
+  setI18nScope(() => lookupRequestI18n(options.current(), true))
 }
 
 /** The i18n instance that the server created for a request event. */
 export function getRequestI18n(event: unknown): I18n | undefined {
-  if (!event || typeof event !== "object") return undefined
-  const state = requestStates.get(event)
-  if (state) return resolveRequestI18n(state)
-  return readContextI18n(event)
+  return lookupRequestI18n(event)
 }
 
 /**
@@ -258,10 +270,23 @@ function canonicalMessages(messages: Messages): Messages {
   return Object.fromEntries(Object.entries(messages).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
 }
 
-async function catalogEntry(state: ServerState, live: LiveTranslations, locale: string): Promise<CachedCatalog> {
+async function catalogEntry(state: ServerState, live: LiveTranslations, locale: string): Promise<Catalog> {
   const revision = live.revision
   const cached = state.catalogs.get(locale)
-  if (cached && cached.revision === revision) return cached
+  if (cached?.revision === revision) return cached.value
+  const entry: CachedCatalog = { revision, value: buildCatalog(state, live, locale, revision) }
+  state.catalogs.set(locale, entry)
+  try {
+    entry.value = await entry.value
+    return entry.value
+  }
+  catch (error) {
+    if (state.catalogs.get(locale) === entry) state.catalogs.delete(locale)
+    throw error
+  }
+}
+
+async function buildCatalog(state: ServerState, live: LiveTranslations, locale: string, revision: string): Promise<Catalog> {
   const messages = canonicalMessages(live.clientMessages(locale))
   const body = JSON.stringify({ revision, messages })
   const digest = await globalThis.crypto.subtle.digest(
@@ -269,9 +294,7 @@ async function catalogEntry(state: ServerState, live: LiveTranslations, locale: 
     utf8Encoder.encode(`${clientIdsKey(state.options.workspace?.clientIds)}\n${body}`),
   )
   const hash = Array.from(new Uint8Array(digest).subarray(0, 16), byte => byte.toString(16).padStart(2, "0")).join("")
-  const entry: CachedCatalog = { revision, body, etag: `"${revision}-${hash}"` }
-  state.catalogs.set(locale, entry)
-  return entry
+  return { body, etag: `"${revision}-${hash}"` }
 }
 
 function ifNoneMatchNames(header: string | null, etag: string): boolean {
@@ -355,9 +378,12 @@ function writable(state: ServerState): WritableTranslationsWorkspace {
   return workspace.open("write") as WritableTranslationsWorkspace
 }
 
-async function recordsAt(workspace: TranslationsWorkspace, ref: string, locales: readonly string[]): Promise<Record<string, TranslationRecords>> {
-  const head = workspaceData(await workspace.history.head({ ref }))
+async function recordsAtHead(workspace: TranslationsWorkspace, head: { id: string } | null, locales: readonly string[]): Promise<Record<string, TranslationRecords>> {
   return head ? await readRevisionRecords(workspaceData(await workspace.history.open(head.id)), locales) : {}
+}
+
+async function recordsAt(workspace: TranslationsWorkspace, ref: string, locales: readonly string[]): Promise<Record<string, TranslationRecords>> {
+  return recordsAtHead(workspace, workspaceData(await workspace.history.head({ ref })), locales)
 }
 
 function applyReview(current: TranslationRecord | undefined, transition: ReviewTransition): TranslationRecord | ResultError<"I18N_INVALID_TRANSLATION"> {
@@ -395,8 +421,13 @@ export function useTranslations(): Translations {
   if (!state?.options.workspace) throw i18nErrorDiagnostics.I18N_NO_WORKSPACE()
   const { config } = state.options
   const translated = config.locales.filter(locale => locale !== config.sourceLocale)
-  const match = (locale: string) => translated.find(entry => entry.toLowerCase() === locale.toLowerCase())
-  const unknown = (locale: string) => i18nErrorDiagnostics.I18N_UNKNOWN_LOCALE({ locale, locales: translated })
+  async function withLocale<TResult>(
+    locale: string,
+    run: (entry: string) => Promise<TResult>,
+  ): Promise<TResult | [ResultError<"I18N_UNKNOWN_LOCALE">, undefined]> {
+    const entry = translated.find(candidate => candidate.toLowerCase() === locale.toLowerCase())
+    return entry ? run(entry) : [i18nErrorDiagnostics.I18N_UNKNOWN_LOCALE({ locale, locales: translated }), undefined]
+  }
 
   const sources = state.options.workspace.sources ?? {}
   const drafts = async (locales: readonly string[]) => {
@@ -423,13 +454,30 @@ export function useTranslations(): Translations {
         return { locale, messages: ids.length, published: done.length, drafted: drafted.length, missing: ids.length - covered.size }
       })
     },
-    async missing(locale, options) {
-      const entry = match(locale)
-      if (!entry) return [unknown(locale), undefined]
-      const { published, draft } = await drafts([entry])
-      const records = { ...published[entry], ...draft[entry] }
-      const previous = findPreviousTranslations(sources, records)
-      const ids = Object.keys(sources).filter(id => !(id in records)).sort()
+    missing: (locale, options) => withLocale(locale, async (entry) => {
+      const workspace = writable(state)
+      const [publishedHead, draftHead] = await Promise.all([
+        workspace.history.head({ ref: publishedRef }).then(workspaceData),
+        workspace.history.head({ ref: draftRef }).then(workspaceData),
+      ])
+      const cacheKey = `${publishedHead?.id ?? ""}\0${draftHead?.id ?? ""}\0${entry}`
+      let cached = state.missingCache.get(cacheKey)
+      if (!cached) {
+        const [published, draft] = await Promise.all([
+          recordsAtHead(workspace, publishedHead, [entry]),
+          recordsAtHead(workspace, draftHead, [entry]),
+        ])
+        const visible = (records: TranslationRecords | undefined): TranslationRecords => records
+          ? Object.fromEntries(Object.entries(records).filter(([, record]) => isVisible(record)))
+          : {}
+        const records = { ...visible(published[entry]), ...visible(draft[entry]) }
+        const previous = findPreviousTranslations(sources, records)
+        const missingIds = Object.keys(sources).filter(id => !Object.hasOwn(records, id)).sort()
+        cached = { missingIds, previous }
+        if (state.missingCache.size >= MAX_MISSING_CACHE_ENTRIES) state.missingCache.clear()
+        state.missingCache.set(cacheKey, cached)
+      }
+      const { missingIds: ids, previous } = cached
       const cursor = options?.cursor
       const after = cursor === undefined ? 0 : ids.findIndex(id => id > cursor)
       const start = after === -1 ? ids.length : after
@@ -447,19 +495,15 @@ export function useTranslations(): Translations {
         }
       })
       return [undefined, { items, total: ids.length, cursor: start + limit < ids.length ? page.at(-1)! : null }]
-    },
-    async list(locale, options) {
-      const entry = match(locale)
-      if (!entry) return [unknown(locale), undefined]
+    }),
+    list: (locale, options) => withLocale(locale, async (entry) => {
       const workspace = writable(state)
       const published = await recordsAt(workspace, publishedRef, [entry])
       if (options?.ref !== "draft") return [undefined, published[entry] ?? {}]
       const draft = await recordsAt(workspace, draftRef, [entry])
       return [undefined, { ...published[entry], ...draft[entry] }]
-    },
-    async save(input) {
-      const entry = match(input.locale)
-      if (!entry) return [unknown(input.locale), undefined]
+    }),
+    save: input => withLocale(input.locale, async (entry) => {
       const problem = input.translation === "" ? undefined : translationProblem(input.source, input.translation)
       if (problem) return [i18nErrorDiagnostics.I18N_INVALID_TRANSLATION({ problem }), undefined]
       const workspace = writable(state)
@@ -485,14 +529,14 @@ export function useTranslations(): Translations {
         return [i18nErrorDiagnostics.I18N_SAVE_CONFLICT({ cause: commitError, id, locale: entry }), undefined]
       }
       return [undefined, { id, revision: revision.id }]
-    },
+    }),
     async publish(options) {
       const workspace = writable(state)
       const [draft, publishedHead] = await Promise.all([
         recordsAt(workspace, draftRef, translated),
         workspace.history.head({ ref: publishedRef }).then(workspaceData),
       ])
-      const published = publishedHead ? await readRevisionRecords(workspaceData(await workspace.history.open(publishedHead.id)), translated) : {}
+      const published = await recordsAtHead(workspace, publishedHead, translated)
       const put = recordChanges(draft, published)
       const count = Object.keys(put).length
       if (!count) return { revision: publishedHead?.id ?? null, published: 0 }

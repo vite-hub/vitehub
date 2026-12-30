@@ -1,11 +1,6 @@
-import { fileURLToPath } from "node:url"
-
-import { createClient } from "@libsql/client"
-import { drizzle } from "drizzle-orm/libsql"
-import { migrate } from "drizzle-orm/libsql/migrator"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { ConsoleDatabase } from "../src/projects.ts"
+import { consoleOrigin, consoleTestSecret, openConsoleDatabase } from "./support/database.ts"
 
 const state = vi.hoisted(() => ({ db: undefined as unknown }))
 
@@ -21,12 +16,10 @@ const { createConsoleProjectStore } = await import("../src/projects.ts")
 const { checkProject, consoleTeamCaller } = await import("../server/utils/console.ts")
 const { default: forward } = await import("../server/routes/p/[id]/_vitehub/[...path].ts")
 
-const consoleSecret = "c".repeat(64)
-const clients: ReturnType<typeof createClient>[] = []
 const sent: string[] = []
 
 beforeEach(() => {
-  vi.stubEnv("VITEHUB_CONSOLE_SECRET", consoleSecret)
+  vi.stubEnv("VITEHUB_CONSOLE_SECRET", consoleTestSecret)
   sent.length = 0
   vi.stubGlobal("fetch", async (url: URL) => {
     sent.push(url.host)
@@ -36,27 +29,26 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
-  clients.splice(0).forEach(client => client.close())
 })
 
 async function setup() {
-  const client = createClient({ url: ":memory:" })
-  clients.push(client)
-  const db = drizzle({ client })
-  await migrate(db, { migrationsFolder: fileURLToPath(new URL("../server/databases/default/migrations/", import.meta.url)) })
+  const { client, db } = await openConsoleDatabase({
+    foreignKeys: false,
+    seed: {
+      users: [["u-ada", "Ada"]],
+      teams: [["t-ada", "Ada's team", "t-ada"]],
+      members: [["m1", "t-ada", "u-ada", "owner"]],
+    },
+  })
   state.db = db
-  const now = Date.now()
-  await client.execute({ sql: "insert into user (id, name, email, email_verified, created_at, updated_at) values ('u-ada', 'Ada', 'ada@example.com', 0, ?, ?)", args: [now, now] })
-  await client.execute({ sql: "insert into organization (id, name, slug, created_at) values ('t-ada', 'Ada''s team', 't-ada', ?)", args: [now] })
-  await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values ('m1', 't-ada', 'u-ada', 'owner', ?)", args: [now] })
-  const projects = createConsoleProjectStore(db as ConsoleDatabase, consoleSecret, "t-ada")
+  const projects = createConsoleProjectStore(db, consoleTestSecret, "t-ada")
   const app = (await projects.create({ createdBy: "u-ada", url: "https://app.example.com" }))!
   const other = (await projects.create({ createdBy: "u-ada", url: "https://other.example.com" }))!
-  return { app, client, db: db as ConsoleDatabase, other }
+  return { app, client, db, other }
 }
 
 function call(projectId: string): Promise<Response> {
-  return forward.fetch(new Request(`https://console.test/p/${projectId}/_vitehub/rpc/project.get`, { body: "{}", headers: { "content-type": "application/json" }, method: "POST" }))
+  return forward.fetch(new Request(`${consoleOrigin}/p/${projectId}/_vitehub/rpc/project.get`, { body: "{}", headers: { "content-type": "application/json" }, method: "POST" }))
 }
 
 describe("Console forward budget", () => {

@@ -3,7 +3,6 @@ import type { RuleSpec } from "../types";
 const spec: RuleSpec = {
   "key": "auth",
   "type": "rule",
-  "label": "Node · Better Auth",
   "summary": "A signed-out request to /api/profile gets 401. Ada signs in with email and password. The same request returns her id and email.",
   "files": [
     {
@@ -84,29 +83,6 @@ const spec: RuleSpec = {
       "hot": "me"
     }
   ],
-  "hosts": [
-    [
-      "Node, Docker",
-      "Better Auth"
-    ],
-    [
-      "Cloudflare",
-      "Better Auth"
-    ],
-    [
-      "Vercel",
-      "Better Auth"
-    ],
-    [
-      "Netlify",
-      "Better Auth"
-    ],
-    [
-      "Deno",
-      "Better Auth"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

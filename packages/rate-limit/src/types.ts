@@ -31,6 +31,12 @@ export interface CheckRateLimitOptions extends RateLimitPolicy {
   /** How many requests this call uses, a positive integer. Defaults to `1`. A call with a cost above `limit` is always refused. */
   cost?: number
   key?: string
+  /**
+   * The limit of this key for this call, a positive integer, such as a quota that each tenant sets. Defaults to the
+   * static `limit`. Calls with another limit share the counter of the key. A driver whose provider config holds
+   * the limit, such as the Cloudflare Rate Limiting binding, throws `RATE_LIMIT_KEY_LIMIT_UNSUPPORTED`.
+   */
+  keyLimit?: number
 }
 
 export interface RequireRateLimitOptions extends CheckRateLimitOptions {
@@ -64,6 +70,12 @@ export interface RateLimitConsumeInput {
   /** How many requests this call uses, a positive integer. Defaults to `1`. */
   cost?: number
   key: string
+  /**
+   * The limit of this key for this call, a positive integer, such as a quota that each tenant sets. Defaults to the
+   * `limit` of the policy. Calls with another limit share the counter of the key. A driver whose provider config holds
+   * the limit, such as the Cloudflare Rate Limiting binding, throws `RATE_LIMIT_KEY_LIMIT_UNSUPPORTED`.
+   */
+  limit?: number
 }
 
 export interface RateLimitDriverInput {
@@ -146,6 +158,8 @@ export interface RateLimitDriverCapabilities {
   /** The algorithms that the driver counts with. Defaults to `["fixed-window"]`. */
   readonly algorithms?: readonly RateLimitAlgorithm[]
   readonly enforcement: RateLimitEnforcement
+  /** Whether a call can set its own `limit`. Defaults to `true`. Set it to `false` when the provider config holds the limit. */
+  readonly keyLimit?: boolean
   readonly rejectedAttempts: RateLimitRejectedAttemptBehavior
   readonly scope: RateLimitCounterScope
   readonly windows?: readonly number[]
@@ -212,6 +226,8 @@ export interface RateLimiterCapabilities extends RateLimitDriverCapabilities {
   readonly algorithms: readonly RateLimitAlgorithm[]
   /** Whether the driver guarantees that a call with a cost never passes the limit. */
   readonly exactCost: boolean
+  /** Whether `consume({ limit })` can set the limit of a call. */
+  readonly keyLimit: boolean
   readonly peek: boolean
   readonly refund: boolean
   readonly reset: boolean
@@ -230,6 +246,12 @@ export interface RateLimiter {
 export interface RateLimitCheckOptions {
   /** How many requests this call uses, a positive integer. Defaults to `1`. A call with a cost above `limit` is always refused. */
   cost?: number
+  /**
+   * The limit of this key for this call, a positive integer, such as a quota that each tenant sets. Defaults to the
+   * `limit` of the policy. Calls with another limit share the counter of the key. A driver whose provider config holds
+   * the limit, such as the Cloudflare Rate Limiting binding, throws `RATE_LIMIT_KEY_LIMIT_UNSUPPORTED`.
+   */
+  limit?: number
 }
 
 /**

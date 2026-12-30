@@ -1,6 +1,6 @@
 import { defineErrors, type Result, type ResultError } from "@vite-hub/runtime";
 
-const errors = defineErrors({
+const errors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/auth/diagnostics",
   codes: {
     AUTH_CONSOLE_INVALID_REQUEST: {

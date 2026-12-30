@@ -1,7 +1,5 @@
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -14,22 +12,17 @@ import {
 } from "../src/build/deployment-output.ts"
 import { createProviderOutputCatalog } from "../src/build/provider-output-catalog.ts"
 import { removeProviderOutputArtifactDir } from "../src/build/provider-output-sources.ts"
+import { tempDir, writeText } from "./support/temp.ts"
 
-const roots: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 async function generation() {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-failed-build-"))
-  roots.push(rootDir)
+  const rootDir = await tempDir("vitehub-failed-build-")
   const artifactDir = join(rootDir, ".vitehub/schedule-generations", randomUUID())
-  const tsconfig = join(artifactDir, "sources/.nuxt/tsconfig.app.json")
-  await mkdir(join(artifactDir, "sources/.nuxt"), { recursive: true })
-  await writeFile(tsconfig, "{}")
+  const tsconfig = await writeText(join(artifactDir, "sources/.nuxt/tsconfig.app.json"), "{}")
   return { artifactDir, rootDir, tsconfig }
 }
 

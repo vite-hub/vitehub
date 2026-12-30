@@ -1,15 +1,23 @@
-import type { Component } from "vue";
-
-export interface WorkbenchSurface {
+export interface WorkbenchSurface<Icon = unknown> {
   id: string;
   label: string;
-  icon: Component;
+  icon: Icon;
   shortcut?: string;
   pinned?: boolean;
+  mainOnly?: boolean;
 }
 
-export interface WorkbenchProps {
-  surfaces?: WorkbenchSurface[];
+export type WorkbenchPlace
+  = | { kind: "column"; column?: number; index?: number }
+    | { kind: "split"; column?: number; before?: boolean }
+    | { kind: "panel"; index?: number }
+    | { kind: "window"; x?: number; y?: number };
+
+export type WorkbenchLocation = { kind: "column"; column: number } | { kind: "panel" } | { kind: "window" } | null;
+
+export interface WorkbenchProps<Icon = unknown> {
+  surfaces?: WorkbenchSurface<Icon>[];
+  home?: string;
   storageKey?: string;
   surface?: string | null;
   defaultSurface?: string | null;
@@ -29,16 +37,18 @@ export interface WorkbenchEmits {
   "update:panelOpen": [open: boolean];
 }
 
-export interface WorkbenchSlots {
+export interface WorkbenchSlots<Icon = unknown> {
   default?: () => unknown;
-  surface?: (props: { surface: WorkbenchSurface }) => unknown;
+  surface?: (props: { surface: WorkbenchSurface<Icon> }) => unknown;
   launcher?: () => unknown;
   "panel-controls"?: () => unknown;
-  [slot: `surface-${string}`]: ((props: { surface: WorkbenchSurface }) => unknown) | undefined;
+  [slot: `surface-${string}`]: ((props: { surface: WorkbenchSurface<Icon> }) => unknown) | undefined;
 }
 
 export interface WorkbenchExposed {
   openSurface: (id: string) => void;
+  putSurface: (id: string, place: WorkbenchPlace) => boolean;
+  locateSurface: (id: string) => WorkbenchLocation;
   closeSurface: (id: string) => void;
   togglePanel: () => void;
   floatSurface: (id: string) => void;

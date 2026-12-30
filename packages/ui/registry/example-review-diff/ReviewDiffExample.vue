@@ -48,7 +48,7 @@ const annotations = {
 
 <template>
   <div data-slot="example-review-diff">
-    <ReviewDiff :files :groups :annotations>
+    <ReviewDiff :files :groups :annotations :default-selected-lines="{}">
       <template #annotation="{ annotation }">
         <span>{{ annotation.metadata }}</span>
       </template>

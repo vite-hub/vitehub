@@ -7,9 +7,10 @@ import { glob } from "tinyglobby"
 import packageJson from "../../package.json" with { type: "json" }
 import { envExpression, publicEnvRequirement } from "../nuxt-safe-runtime-config/config-edit.ts"
 import { addViteHubOptions, bindingFree, ConfigEditor, createLineResolver, useViteHubModule } from "../shared/config-editor.ts"
-import { readDependencies } from "../shared/detect.ts"
+import { readCachedFile, readDependencies } from "../shared/detect.ts"
 import { readNuxtConfig } from "../shared/nuxt-config.ts"
 import { editPackageJson } from "../shared/package-json.ts"
+import { listSources } from "../shared/source-files.ts"
 import { codemodError } from "../error-diagnostics.ts"
 import { classify, importsFile, localSpecifiersNaming, rewriteT3CallSites } from "./call-sites.ts"
 import { loadT3EnvOptions } from "./load.ts"
@@ -25,10 +26,10 @@ const sourceGlobs = ["**/*.{ts,mts,cts,js,mjs,cjs,tsx,jsx}"]
 const ignored = ["**/node_modules/**", "**/.nuxt/**", "**/.output/**", "**/dist/**"]
 
 async function findEnvModules(cwd: string): Promise<string[]> {
-  const files = await glob(sourceGlobs, { cwd, ignore: ignored })
+  const files = await listSources(cwd)
   const found: string[] = []
-  for (const file of files.sort()) {
-    const source = await readFile(join(cwd, file), "utf8")
+  for (const file of files) {
+    const source = await readCachedFile(join(cwd, file))
     if (/from\s+["']@t3-oss\/env-nuxt["']/.test(source)) found.push(file)
   }
   return found

@@ -1,5 +1,6 @@
 import { toResponse } from "@vite-hub/runtime"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { useFakeTimersForTest } from "./support/fake-timers.ts"
 
 import { browserHandle, readBrowserContent } from "../src/actions.ts"
 import { isBrowserAvailable } from "../src/availability.ts"
@@ -290,106 +291,81 @@ describe("Browser Run actions", () => {
   })
 
   it.each([false, true])("clears the action timer after a provider result, rejected: %s", async (reject) => {
-    vi.useFakeTimers()
-    try {
-      runtime.__env__ = { BROWSER: { quickAction: async () => {
-        if (reject) throw new Error("provider failed")
-        return new Response("complete")
-      } } }
+    useFakeTimersForTest()
+    runtime.__env__ = { BROWSER: { quickAction: async () => {
+      if (reject) throw new Error("provider failed")
+      return new Response("complete")
+    } } }
 
-      const [error] = await browserHandle.content("https://example.com")
+    const [error] = await browserHandle.content("https://example.com")
 
-      expect(error?.code).toBe(reject ? "BROWSER_CONTENT_FAILED" : undefined)
-      expect(vi.getTimerCount()).toBe(0)
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    expect(error?.code).toBe(reject ? "BROWSER_CONTENT_FAILED" : undefined)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it("bounds stalled Browser Run actions", async () => {
-    vi.useFakeTimers()
-    try {
-      runtime.__env__ = { BROWSER: { quickAction: async () => await new Promise(() => {}) } }
+    useFakeTimersForTest()
+    runtime.__env__ = { BROWSER: { quickAction: async () => await new Promise(() => {}) } }
 
-      const action = browserHandle.content("https://example.com")
-      await vi.advanceTimersByTimeAsync(30_000)
+    const action = browserHandle.content("https://example.com")
+    await vi.advanceTimersByTimeAsync(30_000)
 
-      await expect(action).resolves.toMatchObject([{ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_PROVIDER_ERROR" } }, undefined])
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await expect(action).resolves.toMatchObject([{ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_PROVIDER_ERROR" } }, undefined])
   })
 
   it.each(["complete", "reject", "stall"])("cancels late action responses when cleanup will %s", async (cleanup) => {
-    vi.useFakeTimers()
-    try {
-      const cancel = vi.fn(() => {
-        if (cleanup === "reject") return Promise.reject(new Error("cancel failed"))
-        if (cleanup === "stall") return new Promise<void>(() => {})
-      })
-      const response = new Response(new ReadableStream({ cancel }))
-      let resolveResponse!: (response: Response) => void
-      const provider = new Promise<Response>((resolve) => { resolveResponse = resolve })
-      runtime.__env__ = { BROWSER: { quickAction: () => provider } }
+    useFakeTimersForTest()
+    const cancel = vi.fn(() => {
+      if (cleanup === "reject") return Promise.reject(new Error("cancel failed"))
+      if (cleanup === "stall") return new Promise<void>(() => {})
+    })
+    const response = new Response(new ReadableStream({ cancel }))
+    let resolveResponse!: (response: Response) => void
+    const provider = new Promise<Response>((resolve) => { resolveResponse = resolve })
+    runtime.__env__ = { BROWSER: { quickAction: () => provider } }
 
-      const action = browserHandle.content("https://example.com")
-      await vi.advanceTimersByTimeAsync(30_000)
-      await expect(action).resolves.toMatchObject([{ code: "BROWSER_CONTENT_FAILED" }, undefined])
-      expect(cancel).not.toHaveBeenCalled()
+    const action = browserHandle.content("https://example.com")
+    await vi.advanceTimersByTimeAsync(30_000)
+    await expect(action).resolves.toMatchObject([{ code: "BROWSER_CONTENT_FAILED" }, undefined])
+    expect(cancel).not.toHaveBeenCalled()
 
-      resolveResponse(response)
-      await vi.advanceTimersByTimeAsync(0)
+    resolveResponse(response)
+    await vi.advanceTimersByTimeAsync(0)
 
-      expect(cancel).toHaveBeenCalledOnce()
-      expect(vi.getTimerCount()).toBe(0)
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it("bounds stalled Browser Run response bodies", async () => {
-    vi.useFakeTimers()
-    try {
-      const cancel = vi.fn()
-      const response = new Response(new ReadableStream({ cancel, start() {} }))
-      runtime.__env__ = { BROWSER: { quickAction: async () => response } }
+    useFakeTimersForTest()
+    const cancel = vi.fn()
+    const response = new Response(new ReadableStream({ cancel, start() {} }))
+    runtime.__env__ = { BROWSER: { quickAction: async () => response } }
 
-      const content = readBrowserContent("https://example.com")
-      await vi.advanceTimersByTimeAsync(30_000)
+    const content = readBrowserContent("https://example.com")
+    await vi.advanceTimersByTimeAsync(30_000)
 
-      expect((await content)[0]).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_PROVIDER_ERROR" } })
-      expect(cancel).toHaveBeenCalledOnce()
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    expect((await content)[0]).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_PROVIDER_ERROR" } })
+    expect(cancel).toHaveBeenCalledOnce()
   })
 
   it("does not wait for or leak rejecting response cancellation", async () => {
-    vi.useFakeTimers()
-    try {
-      const cancel = vi.fn(async () => {
-        throw new Error("cancel failed")
-      })
-      const response = new Response(new ReadableStream({
-        cancel,
-        start() {},
-      }))
-      runtime.__env__ = { BROWSER: { quickAction: async () => response } }
+    useFakeTimersForTest()
+    const cancel = vi.fn(async () => {
+      throw new Error("cancel failed")
+    })
+    const response = new Response(new ReadableStream({
+      cancel,
+      start() {},
+    }))
+    runtime.__env__ = { BROWSER: { quickAction: async () => response } }
 
-      const content = readBrowserContent("https://example.com")
-      await vi.advanceTimersByTimeAsync(30_000)
+    const content = readBrowserContent("https://example.com")
+    await vi.advanceTimersByTimeAsync(30_000)
 
-      expect((await content)[0]).toMatchObject({ code: "BROWSER_CONTENT_FAILED" })
-      expect(cancel).toHaveBeenCalledOnce()
-      await vi.runAllTimersAsync()
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    expect((await content)[0]).toMatchObject({ code: "BROWSER_CONTENT_FAILED" })
+    expect(cancel).toHaveBeenCalledOnce()
+    await vi.runAllTimersAsync()
   })
 
   it("does not wait for hanging response cancellation", async () => {
@@ -402,57 +378,42 @@ describe("Browser Run actions", () => {
   })
 
   it("allows provider-supported actions to run longer than the default bound", async () => {
-    vi.useFakeTimers()
-    try {
-      runtime.__env__ = { BROWSER: { quickAction: async () => {
-        await new Promise(resolve => setTimeout(resolve, 31_000))
-        return new Response("complete")
-      } } }
+    useFakeTimersForTest()
+    runtime.__env__ = { BROWSER: { quickAction: async () => {
+      await new Promise(resolve => setTimeout(resolve, 31_000))
+      return new Response("complete")
+    } } }
 
-      const action = readBrowserContent({ actionTimeout: 60_000, url: "https://example.com" })
-      await vi.advanceTimersByTimeAsync(31_000)
+    const action = readBrowserContent({ actionTimeout: 60_000, url: "https://example.com" })
+    await vi.advanceTimersByTimeAsync(31_000)
 
-      await expect(action).resolves.toEqual([undefined, "complete"])
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await expect(action).resolves.toEqual([undefined, "complete"])
   })
 
   it("allows cumulative provider navigation and action timeout phases", async () => {
-    vi.useFakeTimers()
-    try {
-      runtime.__env__ = { BROWSER: { quickAction: async () => {
-        await new Promise(resolve => setTimeout(resolve, 331_000))
-        return new Response("complete")
-      } } }
+    useFakeTimersForTest()
+    runtime.__env__ = { BROWSER: { quickAction: async () => {
+      await new Promise(resolve => setTimeout(resolve, 331_000))
+      return new Response("complete")
+    } } }
 
-      const action = readBrowserContent({ actionTimeout: 300_000, goToOptions: { timeout: 60_000 }, url: "https://example.com" })
-      await vi.advanceTimersByTimeAsync(331_000)
+    const action = readBrowserContent({ actionTimeout: 300_000, goToOptions: { timeout: 60_000 }, url: "https://example.com" })
+    await vi.advanceTimersByTimeAsync(331_000)
 
-      await expect(action).resolves.toEqual([undefined, "complete"])
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await expect(action).resolves.toEqual([undefined, "complete"])
   })
 
   it("preserves timeout accumulation for shared nested options", async () => {
-    vi.useFakeTimers()
-    try {
-      runtime.__env__ = { BROWSER: { quickAction: async () => {
-        await new Promise(resolve => setTimeout(resolve, 45_000))
-        return new Response("complete")
-      } } }
-      const shared = { timeout: 20_000 }
+    useFakeTimersForTest()
+    runtime.__env__ = { BROWSER: { quickAction: async () => {
+      await new Promise(resolve => setTimeout(resolve, 45_000))
+      return new Response("complete")
+    } } }
+    const shared = { timeout: 20_000 }
 
-      const action = readBrowserContent({ firstOptions: shared, secondOptions: shared, url: "https://example.com" })
-      await vi.advanceTimersByTimeAsync(45_000)
+    const action = readBrowserContent({ firstOptions: shared, secondOptions: shared, url: "https://example.com" })
+    await vi.advanceTimersByTimeAsync(45_000)
 
-      await expect(action).resolves.toEqual([undefined, "complete"])
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await expect(action).resolves.toEqual([undefined, "complete"])
   })
 })

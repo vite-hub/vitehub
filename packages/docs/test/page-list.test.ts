@@ -1,21 +1,15 @@
-import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { runInNewContext } from "node:vm"
 
-import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
 import { describe, expect, it } from "vitest"
 import * as vue from "vue"
-import { compileScript, parse } from "vue/compiler-sfc"
 import { renderToString } from "vue/server-renderer"
 
 import { createDocsManifest } from "../src/manifest.ts"
 import * as navigation from "../src/navigation.ts"
 import { docsPageIcon, type DocsIcons } from "../src/navigation.ts"
+import { compileRuntimeSfc, evalCjs, NuxtLinkStub } from "./support/vue-vm.ts"
 
-const filename = resolve(import.meta.dirname, "../runtime/app/components/content/PageList.vue")
-const { descriptor } = parse(readFileSync(filename, "utf8"), { filename })
-const script = compileScript(descriptor, { id: "page-list", inlineTemplate: true }).content
-const { outputText } = transpileModule(script, { compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext } })
+const outputText = compileRuntimeSfc("components/content/PageList.vue", { id: "page-list" })
 const manifest = await createDocsManifest({ dir: resolve(import.meta.dirname, "fixtures/content"), base: "/docs" })
 const section = manifest.sections.find(candidate => candidate.id === "kv")!
 const page = section.pages.find(candidate => candidate.id === "api")!
@@ -33,31 +27,23 @@ const icons: DocsIcons = {
 type Section = typeof section
 
 async function render(current: Section, options: { page?: Section["pages"][number], props?: Record<string, unknown> } = {}): Promise<string> {
-  const exports: { default?: vue.Component } = {}
-  runInNewContext(outputText, {
-    ...vue,
-    exports,
-    require: (name: string) => {
-      if (name === "vue") return vue
-      if (name === "@vite-hub/ui") return {
-        Icon: vue.defineComponent({
-          props: ["name"],
-          setup: props => () => vue.h("span", { "data-icon": props.name }),
-        }),
-      }
-      if (name === "#docs/navigation") return navigation
-      throw new Error(`Unexpected component import: ${name}`)
+  const component = evalCjs<{ default: vue.Component }>(outputText, {
+    vue,
+    "@vite-hub/ui": {
+      Icon: vue.defineComponent({
+        props: ["name"],
+        setup: props => () => vue.h("span", { "data-icon": props.name }),
+      }),
     },
+    "#docs/navigation": navigation,
+  }, {
+    ...vue,
     useDocsManifest: () => ({ ...manifest, sections: [current] }),
     useDocsSection: () => vue.ref(current),
     useDocsPage: () => vue.ref(options.page ? { page: options.page, section: current } : null),
     useDocsIcons: () => ({ page: (item: typeof page) => docsPageIcon(icons, item) }),
-  })
-  const app = vue.createSSRApp(exports.default!, options.props)
-  app.component("NuxtLink", vue.defineComponent({
-    props: ["to"],
-    setup: (props, { slots }) => () => vue.h("a", { href: props.to }, slots.default?.()),
-  }))
+  }).default
+  const app = vue.createSSRApp(component, options.props).component("NuxtLink", NuxtLinkStub)
   return await renderToString(app)
 }
 
@@ -85,6 +71,7 @@ describe("PageList", () => {
     expect(html).not.toContain("data-icon")
     expect(html).not.toContain("Runtime errors")
   })
+
   it("lists a panel's Overview but not the pages inside the panel", async () => {
     const html = await render({ ...section, pages: [
       { ...page, id: "diagnostics", path: "/docs/kv/diagnostics", panel: true },

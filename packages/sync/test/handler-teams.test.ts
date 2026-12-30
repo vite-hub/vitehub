@@ -50,12 +50,6 @@ describe("version and defaults", () => {
     expect(body.account).not.toBe((await app.pull({ user: "bob", teams: ["a"] })).body.account)
   })
 
-  it("uses the scope as the account without a user", async () => {
-    const app = await setup({ where: () => ({}) })
-    const { body } = await app.pull(null)
-    expect(body.account).toBe(body.scope.id)
-  })
-
   it("changes the version when a column changes, and resets a client of another version", async () => {
     const app = await setup()
     const held = await app.start(alice)

@@ -4,7 +4,7 @@ import "./prompt-input.css";
 import type { FileUIPart } from "ai";
 import { computed, onBeforeUnmount, provide, ref, shallowRef, useAttrs, useTemplateRef } from "vue";
 import { promptInputKey } from "./context.ts";
-import { fileToUIPart, nextPromptFiles } from "./files.ts";
+import { canSubmitPrompt, createPromptFiles, pressAction, promptLabel } from "./core.ts";
 import PromptInputAttach from "./PromptInputAttach.vue";
 import PromptInputAttachments from "./PromptInputAttachments.vue";
 import PromptInputSubmit from "./PromptInputSubmit.vue";
@@ -47,11 +47,9 @@ function setFiles(next: readonly FileUIPart[]) {
   emit("update:files", next);
 }
 
-const pending = ref(0);
-const preparing = computed(() => pending.value > 0);
-const canSubmit = computed(() =>
-  status === "ready" && !disabled && !readonly && !preparing.value && (text.value.trim().length > 0 || currentFiles.value.length > 0),
-);
+const busy = ref(false);
+const preparing = computed(() => busy.value);
+const canSubmit = computed(() => canSubmitPrompt({ status, disabled, readonly, preparing: preparing.value, text: text.value, files: currentFiles.value }));
 
 const attaches = shallowRef<ReadonlyArray<() => boolean>>([]);
 const takesFiles = computed(() => !disabled && attaches.value.some((isDisabled) => !isDisabled()));
@@ -62,36 +60,18 @@ function addAttach(isDisabled: () => boolean) {
   };
 }
 
-let disposed = false;
-let nextBatch = 0;
-const read = new Map<number, readonly FileUIPart[]>();
-onBeforeUnmount(() => {
-  disposed = true;
+const reader = createPromptFiles({
+  disabled: () => disabled,
+  single: () => single,
+  files: () => currentFiles.value,
+  filterFiles: () => filterFiles,
+  setPreparing: (value) => {
+    busy.value = value;
+  },
+  setFiles,
+  error: (event) => emit("error", event),
 });
-async function addFiles(input: FileList | Iterable<File>, onAccepted?: () => void) {
-  if (disabled) return;
-  const batch = nextBatch++;
-  pending.value++;
-  try {
-    const picked = Array.from(input);
-    const accepted = filterFiles?.(picked) ?? picked;
-    if (accepted.length === 0) return;
-    onAccepted?.();
-    const parts = await Promise.all(Array.from(accepted, fileToUIPart));
-    if (!disposed) read.set(batch, parts);
-  }
-  catch (error) {
-    if (!disposed) emit("error", { error });
-  }
-  finally {
-    pending.value--;
-    if (!disposed && pending.value === 0 && read.size > 0) {
-      const parts = [...read].sort(([first], [second]) => first - second).flatMap(([, batchParts]) => batchParts);
-      read.clear();
-      setFiles(nextPromptFiles(currentFiles.value, parts, single));
-    }
-  }
-}
+onBeforeUnmount(reader.connect());
 
 function onSubmit(event: Event) {
   event.preventDefault();
@@ -108,20 +88,21 @@ provide(promptInputKey, {
   accept: computed(() => accept),
   single: computed(() => single),
   submitLabel: computed(() => submitLabel),
-  label: computed(() => (typeof attrs["aria-label"] === "string" ? attrs["aria-label"] : "Message")),
+  label: computed(() => promptLabel(attrs["aria-label"])),
   canSubmit,
   preparing,
   takesFiles,
   addAttach,
-  addFiles,
+  addFiles: reader.add,
   removeFile: (index) => {
     if (!disabled) setFiles(currentFiles.value.filter((_, current) => current !== index));
   },
   requestSubmit: () => form.value?.requestSubmit(),
   press: () => {
-    if (status === "streaming" || status === "submitted") emit("stop");
-    else if (status === "error") emit("retry");
-    else form.value?.requestSubmit();
+    const action = pressAction(status);
+    if (action === "submit") form.value?.requestSubmit();
+    else if (action === "stop") emit("stop");
+    else emit("retry");
   },
 });
 </script>

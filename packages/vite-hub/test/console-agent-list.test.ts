@@ -6,16 +6,9 @@ import {
   resolveConsoleAgentCatalog,
   resolveConsoleAgentRows,
 } from "../src/console/runtime/components/console-agent-list.ts"
+import { memoryStorage } from "./support/console-harness.ts"
 
 const names = ["a", "b", "c", "d", "e", "f", "g"]
-
-function memoryStorage() {
-  const values = new Map<string, string>()
-  return {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => void values.set(key, value),
-  }
-}
 
 describe("console Agent list", () => {
   it("shows every Agent up to the limit", () => {

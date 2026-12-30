@@ -1,5 +1,4 @@
-import { mkdtemp, readdir, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { setImmediate as flush } from "node:timers/promises"
 
@@ -12,6 +11,7 @@ import { createLocalQueueEngine } from "../src/drivers/local.ts"
 import { defaultQueueRetries } from "../src/internal/retries.ts"
 
 import { checkRetryDead, finish, jobKey, keys, type Key, type Result } from "./fixtures/queue-model.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { LocalQueueEngine } from "../src/drivers/local.ts"
 import type { QueueDefinition, QueueJob } from "../src/types.ts"
@@ -251,20 +251,17 @@ const retryDeadOfOneKeyTwice: Command[] = [
   { kind: "retryDead" },
 ]
 
-let base: string
-
-beforeEach(async () => {
-  base = await mkdtemp(join(tmpdir(), "vitehub-queue-model-"))
+beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {})
 })
 
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks()
-  await rm(base, { force: true, recursive: true })
 })
 
 describe("the local Queue provider conforms to QueueJobs.tla", () => {
   it("loses no job, runs no dead job, keeps one live job per key, and runs a job at most retries.limit + 1 times", async () => {
+    const base = await tempDir("vitehub-queue-model-")
     let run = 0
     await fc.assert(fc.asyncProperty(fc.constantFrom(0, 1, 2, undefined), fc.array(command, { minLength: 1, maxLength: 30 }), async (retries, commands) => {
       const process: Process = { base: join(base, String(run++)), generation: 0, handlers: [], limit: retries ?? defaultQueueRetries.limit, retries }

@@ -77,6 +77,18 @@ describe("room.request()", () => {
     await expect(pending).resolves.toEqual([undefined, "joined"])
   })
 
+  it("wakes an event waiter immediately when a crowded room drops to one browser", async () => {
+    const server = createTestServer(pages)
+    const first = await server.connect("crowded-wait")
+    const second = await server.connect("crowded-wait")
+    await settle()
+    const pending = useRealtime("docs").room("crowded-wait").request({ op: "ping" }, { wait: "2000ms" })
+    second.close()
+    await expect.poll(() => first.requests.length).toBe(1)
+    answer(first, { ok: true, body: "sole" })
+    await expect(pending).resolves.toEqual([undefined, "sole"])
+  })
+
   it("takes the answer only from the browser it asked", async () => {
     const server = createTestServer(pages)
     const page = await server.connect("page-1")
@@ -149,6 +161,28 @@ describe("room.request()", () => {
     const request = page.requests.at(-1)!
     restored.crossws!.message(page.peer, { uint8Array: () => encodeRealtimeRequestFrame({ kind: "answer", id: request.id, ok: true, body: "after hibernation" }) })
     await expect(pending).resolves.toEqual([undefined, "after hibernation"])
+  })
+
+  it("settles only the outstanding requests of a restored socket when it closes", async () => {
+    const server = createTestServer(pages, { durable: new FakeSql() })
+    const page = await server.connect("page-1")
+    const other = await server.connect("page-2")
+    await settle()
+    const room = useRealtime("docs").room("page-1")
+    const first = room.request("first")
+    const second = room.request("second")
+    const third = room.request("third")
+    const unrelated = useRealtime("docs").room("page-2").request("other")
+    await settle()
+    expect(page.requests).toMatchObject([{ body: "first" }, { body: "second" }, { body: "third" }])
+    answer(page, { ok: true, body: "early" })
+    const restored = await server.handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page-1")) as Response & { crossws: { close(peer: object): void } }
+    restored.crossws.close(page.peer)
+    answer(other, { ok: true, body: "late" })
+    expect((await first)[0]?.code).toBe("REALTIME_ROOM_EMPTY")
+    expect((await second)[0]?.code).toBe("REALTIME_ROOM_EMPTY")
+    await expect(third).resolves.toEqual([undefined, "early"])
+    await expect(unrelated).resolves.toEqual([undefined, "late"])
   })
 
   it("lists no person for a socket that outlived hibernation until the browser reconnects", async () => {

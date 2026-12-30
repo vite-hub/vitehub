@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 const store = vi.hoisted(() => ({
   delete: vi.fn(),
@@ -356,16 +356,14 @@ describe("Netlify Blobs driver", () => {
       .mockResolvedValueOnce(new Response(null, { status: 500 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ blobs: [], directories: [] }), { status: 200 })))
 
-    try {
-      const listing = createDriver(options).list()
-      await vi.advanceTimersByTimeAsync(5_000)
-      await listing
-      expect(fetch).toHaveBeenCalledTimes(2)
-    }
-    finally {
+    onTestFinished(() => {
       vi.unstubAllGlobals()
       vi.useRealTimers()
-    }
+    })
+    const listing = createDriver(options).list()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await listing
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it("does not read protected Deno environment variables with explicit credentials", async () => {
@@ -588,6 +586,38 @@ describe("Netlify Blobs driver", () => {
     expect(second.folders).toEqual([])
     expect(third.folders).toEqual([])
     expect(third.items.map(blob => blob.pathname)).toEqual(["three.txt"])
+  })
+
+  it("resumes a flat list at a page boundary without fetching the next page twice", async () => {
+    const blobs = Array.from({ length: 80 }, (_, index) => ({ etag: String(index), key: `${index}.txt` }))
+    mockListPages({
+      first: { blobs: blobs.slice(0, 40), directories: [], next_cursor: "page-2" },
+      "page-2": { blobs: blobs.slice(40), directories: [] },
+    })
+
+    const driver = createDriver(options)
+    const first = await driver.list({ limit: 40 })
+    const firstReads = vi.mocked(fetch).mock.calls.length
+    const second = await driver.list({ cursor: first.cursor, limit: 40 })
+
+    expect(first.items).toHaveLength(40)
+    expect([...first.items, ...second.items].map(blob => blob.pathname)).toEqual(blobs.map(blob => blob.key))
+    expect(second.cursor).toBeNull()
+    expect(store.getMetadata).not.toHaveBeenCalled()
+    expect([firstReads, vi.mocked(fetch).mock.calls.length]).toEqual([1, 2])
+  })
+
+  it("skips empty pages and rejects a repeated cursor at a flat list boundary", async () => {
+    mockListPages({
+      first: { blobs: [{ etag: "one", key: "one.txt" }], directories: [], next_cursor: "empty" },
+      empty: { blobs: [], directories: [], next_cursor: "last" },
+      last: { blobs: [{ etag: "two", key: "two.txt" }], directories: [], next_cursor: "last" },
+    })
+
+    const driver = createDriver(options)
+    const first = await driver.list({ limit: 1 })
+    await expect(driver.list({ cursor: first.cursor, limit: 1 })).rejects.toThrow("Netlify Blobs listing returned a repeated pagination cursor.")
+    expect(fetch).toHaveBeenCalledTimes(3)
   })
 
   it("makes one request for each list page and none for each blob", async () => {

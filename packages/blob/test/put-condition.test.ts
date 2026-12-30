@@ -1,8 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 const vercel = vi.hoisted(() => ({ put: vi.fn() }))
 const netlify = vi.hoisted(() => ({ set: vi.fn() }))
@@ -22,30 +18,25 @@ import { BlobError, BlobPreconditionFailedError } from "@vercel/blob"
 import { blobDocument } from "../../realtime/src/blob-document.ts"
 import { createDriver as createCloudflareDriver } from "../src/drivers/cloudflare-native.ts"
 import { createFilesSdkDriver } from "../src/drivers/files-sdk.ts"
-import { createDriver as createFsDriver } from "../src/drivers/fs.ts"
 import { createDriver as createNetlifyDriver } from "../src/drivers/netlify-blobs.ts"
 import { createDriver as createVercelDriver } from "../src/drivers/vercel-bundled.ts"
 import { blob } from "../src/runtime/storage.ts"
 import { clearActiveCloudflareEnv, setActiveCloudflareEnv, setBlobRuntimeConfig } from "../src/runtime/state.ts"
 import { createBlobStorage } from "../src/storage.ts"
+import { createGate, fsStorage as createFsStorage, stubDriver } from "./support/storage.ts"
 
-import type { BlobDriverAdapter, BlobObject } from "../src/types.ts"
+import type { BlobObject, BlobStorage } from "../src/types.ts"
 
-const tempDirs: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllGlobals()
   vi.clearAllMocks()
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
 async function fsStorage() {
-  const base = await mkdtemp(join(tmpdir(), "vitehub-blob-put-condition-"))
-  tempDirs.push(base)
-  return createBlobStorage(createFsDriver({ base, driver: "fs" }), "default", { images: false })
+  return (await createFsStorage("vitehub-blob-put-condition-")).storage
 }
 
-async function text(storage: Awaited<ReturnType<typeof fsStorage>>, pathname: string) {
+async function text(storage: BlobStorage, pathname: string) {
   const [, file] = await storage.get(pathname)
   return await file?.text()
 }
@@ -90,20 +81,17 @@ describe("put() with a condition on fs", () => {
     await storage.put("source.txt", "copied")
     const [, upload] = await storage.createMultipartUpload("target.txt")
     const [, part] = await upload!.uploadPart(1, "multipart")
-    let release!: () => void
-    let started!: () => void
-    const gate = new Promise<void>((resolve) => { release = resolve })
-    const pulling = new Promise<void>((resolve) => { started = resolve })
+    const gate = createGate()
     const stream = new ReadableStream<Uint8Array>({
       async pull(controller) {
-        started()
-        await gate
+        gate.reached()
+        await gate.paused
         controller.enqueue(new TextEncoder().encode("conditional"))
         controller.close()
       },
     }, { highWaterMark: 0 })
     const writing = storage.put("target.txt", stream, { ifMatch: original!.etag })
-    await pulling
+    await gate.started
     let completed = false
     const changing = (mutation === "copy"
       ? storage.copy("source.txt", "target.txt", { overwrite: true })
@@ -114,7 +102,7 @@ describe("put() with a condition on fs", () => {
       expect(completed).toBe(false)
     }
     finally {
-      release()
+      gate.release()
       await Promise.all([writing, changing])
     }
     expect(await text(storage, "target.txt")).toBe(mutation === "copy" ? "copied" : mutation === "multipart" ? "multipart" : undefined)
@@ -142,16 +130,7 @@ describe("put() with a condition on fs", () => {
 
 describe("put() condition checks", () => {
   it("returns BLOB_OPERATION_UNSUPPORTED for a driver without putIf", async () => {
-    const driver: BlobDriverAdapter<object> = {
-      name: "custom",
-      options: {},
-      async delete() {},
-      get: async () => null,
-      getArrayBuffer: async () => null,
-      head: async () => null,
-      list: async () => ({ cursor: null, folders: [], items: [] }),
-      put: vi.fn(),
-    }
+    const driver = stubDriver({ put: vi.fn() })
     const custom = createBlobStorage(driver, "default", { images: false })
     expect((await custom.put("a.txt", "a", { overwrite: false }))[0]).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { driver: "custom", operation: "createOnly" } })
     expect(driver.put).not.toHaveBeenCalled()
@@ -191,36 +170,32 @@ describe("put() with a condition through the runtime blob export on Cloudflare",
     const put = vi.fn(async (key: string) => key === "taken.txt" ? null : { httpEtag: "\"new\"", key, size: 1 })
     setBlobRuntimeConfig({ store: { binding: "BLOB", bucketName: "assets", driver: "cloudflare" } })
     setActiveCloudflareEnv({ BLOB: { put } })
-    try {
-      expect((await blob.put("new.txt", "a", { overwrite: false }))[0]).toBeUndefined()
-      expect(put).toHaveBeenLastCalledWith("new.txt", "a", expect.objectContaining({ onlyIf: { etagDoesNotMatch: "*" } }))
-      expect((await blob.put("taken.txt", "a", { overwrite: false }))[0]?.code).toBe("BLOB_CONFLICT")
-      expect((await blob.put("a".repeat(1025), "a", { overwrite: false }))[0]?.code).toBe("BLOB_PATHNAME_TOO_LONG")
-    }
-    finally {
+    onTestFinished(() => {
       clearActiveCloudflareEnv()
       setBlobRuntimeConfig(undefined)
-    }
+    })
+    expect((await blob.put("new.txt", "a", { overwrite: false }))[0]).toBeUndefined()
+    expect(put).toHaveBeenLastCalledWith("new.txt", "a", expect.objectContaining({ onlyIf: { etagDoesNotMatch: "*" } }))
+    expect((await blob.put("taken.txt", "a", { overwrite: false }))[0]?.code).toBe("BLOB_CONFLICT")
+    expect((await blob.put("a".repeat(1025), "a", { overwrite: false }))[0]?.code).toBe("BLOB_PATHNAME_TOO_LONG")
   })
 })
 
 it("creates and resumes multipart uploads through the runtime R2 HTTP adapter", async () => {
   const send = vi.spyOn(S3Client.prototype, "send").mockImplementation(async () => ({ UploadId: "http-upload" }))
   setBlobRuntimeConfig({ store: { accessKeyId: "test-key", accountId: "test-account", binding: "BLOB", bucketName: "assets", driver: "cloudflare", remote: true, secretAccessKey: "test-secret" } })
-  try {
-    expect(blob.capabilities.multipart).toBe(true)
-    const [createError, upload] = await blob.createMultipartUpload("a.txt")
-    expect(createError).toBeUndefined()
-    expect(upload?.uploadId).toBe("http-upload")
-    const [resumeError, resumed] = await blob.resumeMultipartUpload("a.txt", "http-upload")
-    expect(resumeError).toBeUndefined()
-    expect(await resumed?.abort()).toEqual([undefined, undefined])
-    expect(send.mock.calls.map(([command]) => command.constructor)).toEqual([CreateMultipartUploadCommand, AbortMultipartUploadCommand])
-  }
-  finally {
+  onTestFinished(() => {
     send.mockRestore()
     setBlobRuntimeConfig(undefined)
-  }
+  })
+  expect(blob.capabilities.multipart).toBe(true)
+  const [createError, upload] = await blob.createMultipartUpload("a.txt")
+  expect(createError).toBeUndefined()
+  expect(upload?.uploadId).toBe("http-upload")
+  const [resumeError, resumed] = await blob.resumeMultipartUpload("a.txt", "http-upload")
+  expect(resumeError).toBeUndefined()
+  expect(await resumed?.abort()).toEqual([undefined, undefined])
+  expect(send.mock.calls.map(([command]) => command.constructor)).toEqual([CreateMultipartUploadCommand, AbortMultipartUploadCommand])
 })
 
 describe("put() with a condition through files-sdk", () => {

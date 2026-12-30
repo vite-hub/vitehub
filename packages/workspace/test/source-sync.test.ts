@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -11,23 +10,15 @@ import { createLocalWorkspaceStore } from "../src/storage/local.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 import { createWorkspaceSourceResolutionFacade } from "../src/sources/resolution.ts"
 import { readWorkspaceSourceSyncState, sourceSyncMetaKey } from "../src/sources/sync-state.ts"
+import { tempDir } from "./support/store.ts"
 import type { WritableWorkspaceFacade } from "../src/core/use.ts"
 import { registerWorkspace } from "../src/test.ts"
 
 import type { WorkspaceStore } from "../src/index.ts"
 
-const tempDirs: string[] = []
+const createRoot = () => tempDir("vitehub-workspace-source-sync-")
 
-async function createRoot() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-source-sync-"))
-  tempDirs.push(root)
-  return root
-}
-
-afterEach(async () => {
-  resetWorkspaceRegistry()
-  await Promise.all(tempDirs.splice(0).map(path => rm(path, { recursive: true, force: true })))
-})
+afterEach(resetWorkspaceRegistry)
 
 describe("Workspace Source Sync", () => {
   it.each(["memory", "local"].flatMap(provider => [1, 2, 3].map(depth => ({ provider, depth }))))("preserves Source ownership through $depth resolved writable facades: $provider", async ({ provider, depth }) => {

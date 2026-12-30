@@ -3,7 +3,6 @@ import type { ChatSpec } from "../types";
 const spec: ChatSpec = {
   "key": "mcp",
   "type": "chat",
-  "label": "Claude Code · my-app",
   "summary": "Claude Code calls the add tool with the text \"2\" and the input check rejects it before the handler runs. The second call sends numbers and gets { sum: 42 }.",
   "files": [
     {
@@ -37,7 +36,7 @@ const spec: ChatSpec = {
       "input": "{ \"a\": \"2\", \"b\": 40 }",
       "status": "rejected",
       "tone": "err",
-      "output": "a: expected number · handler did not run"
+      "output": "Invalid arguments for add: a: … · handler did not run"
     },
     {
       "id": "good",
@@ -79,12 +78,6 @@ const spec: ChatSpec = {
       "hot": "reply"
     }
   ],
-  "hosts": [
-    [
-      "Nitro"
-    ]
-  ],
-  "off": []
 };
 
 export default spec;

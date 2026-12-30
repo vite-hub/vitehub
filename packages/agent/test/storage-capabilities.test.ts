@@ -52,7 +52,7 @@ describe("storage capabilities", () => {
     expect(store.delete).not.toHaveBeenCalled()
     expect(await storage.getItem("support")).toBe("parent")
     const nested = await resolveTools([kv({ mode: "write", prefix: "support::nested:" })], { kv: store })
-    await nested.kv_edit!.execute?.({ key: "support/nested/item?ignored", operation: "put", value: "inside" })
+    await nested.kv_edit!.execute?.({ key: "support/nested/item", operation: "put", value: "inside" })
     await expect(nested.kv_read!.execute?.({ key: "support:nested:item" })).resolves.toBe("inside")
   })
 

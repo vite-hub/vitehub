@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { ownModule } from "@vite-hub/internal/build/paths"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -8,8 +8,9 @@ import { pathToFileURL } from "node:url"
 import { discoverDatabaseDefinitions, readDatabaseDefinitionDialect } from "@vite-hub/database/config"
 import { collectDatabaseContributions, resolveDatabaseContributionTargets } from "@vite-hub/database/vite"
 import { getTableColumns, getTableName } from "drizzle-orm"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { commentsSchema } from "../src/operations-core/database.ts"
 import { commentsPostgresSchema } from "../src/operations-core/database/postgres.ts"
 import { builtinCommentSubjects, defineCommentSubject } from "../src/operations-core/define.ts"
@@ -20,17 +21,10 @@ import { commentsTableNames } from "../src/table-names.ts"
 import { commentsDefinitionOf } from "../src/runtime/definition.ts"
 import { hubComments } from "../src/vite.ts"
 
-import type { ResolvedConfig } from "vite"
-
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
+import type { Plugin, ResolvedConfig } from "vite"
 
 async function project(withComments: boolean): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-comments-vite-"))
-  roots.push(root)
+  const root = await tempRoot("vitehub-comments-vite-", tmpdir())
   await writeFile(join(root, "package.json"), "{}")
   await mkdir(join(root, "server"))
   if (withComments) await writeFile(join(root, "server", "comments.ts"), `import { defineComments } from ${JSON.stringify(new URL("../src/index.ts", import.meta.url).href)}\nexport default defineComments()\n`)
@@ -206,6 +200,20 @@ describe("hubComments", () => {
     const plain = hubComments()
     await configHook(plain)({ root: await project(false) })
     expect(() => (plain.configResolved as unknown as (config: ResolvedConfig) => void)({ plugins: [] } as unknown as ResolvedConfig)).not.toThrow()
+  })
+
+  it("loads a comments module that imports the server Env", async () => {
+    const root = await project(true)
+    await writeFile(join(root, "server/comments.ts"), `import { defineComments } from ${JSON.stringify(new URL("../src/index.ts", import.meta.url).href)}\nimport { useServerEnv } from "#vitehub/env/server"\nexport const comments = defineComments({ authorize: ({ user }) => user?.id === useServerEnv().editor })`)
+    const plugin = hubComments()
+    await configHook(plugin)({ root })
+    const env = {
+      name: "@vite-hub/env/vite",
+      load: (id: string) => id === "\0#vitehub/env/server" ? "export const useServerEnv = () => ({})" : undefined,
+      resolveId: (id: string) => id === "#vitehub/env/server" ? `\0${id}` : undefined,
+    }
+    const resolve = plugin.configResolved as unknown as (config: { plugins: Plugin[] }) => Promise<void>
+    await expect(resolve({ plugins: [{ name: "@vite-hub/database/vite" }, env] })).resolves.toBeUndefined()
   })
 
   const invalidModules = [

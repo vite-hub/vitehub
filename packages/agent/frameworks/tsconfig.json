@@ -1,0 +1,33 @@
+{
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "jsx": "react-jsx",
+    "lib": ["ES2023"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "paths": {
+      "#vitehub/auth/abilities": ["../../auth/test/fixtures/abilities.ts"],
+      "#vitehub/auth/client": ["../../auth/src/runtime/empty-client.ts"],
+      "#vitehub/agent/provider-agent": ["../src/provider-agent.ts"],
+      "#vitehub/agent/registry": ["../src/runtime/registry.ts"],
+      "better-auth": ["../../auth/node_modules/better-auth/dist/index.d.mts"],
+      "better-auth/client/plugins": ["../../auth/node_modules/better-auth/dist/client/plugins/index.d.mts"],
+      "@ai-sdk/react": ["./node_modules/@ai-sdk/react"],
+      "@ai-sdk/svelte": ["./node_modules/@ai-sdk/svelte"],
+      "@ai-sdk/vue": ["./node_modules/@ai-sdk/vue"],
+      "ai": ["./node_modules/ai"],
+      "react": ["./node_modules/@types/react"],
+      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime.d.ts"],
+      "react-dom/*": ["./node_modules/@types/react-dom/*"],
+      "svelte": ["./node_modules/svelte"],
+      "vue": ["./node_modules/vue"]
+    },
+    "skipLibCheck": true,
+    "strict": true,
+    "target": "ESNext",
+    "types": ["node", "svelte"],
+    "verbatimModuleSyntax": true
+  },
+  "include": ["*.ts", "*.tsx", "../src/react.ts", "../src/svelte.svelte.ts", "../src/vue.ts", "../../auth/src/react.ts", "../../auth/src/svelte.svelte.ts", "../../auth/src/AuthPermission.svelte.d.ts"]
+}

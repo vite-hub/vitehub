@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { defineWorkflow } from "../src/definition.ts"
 import { getCloudflareWorkflowBindingName } from "../src/integrations/cloudflare.ts"
@@ -60,17 +60,15 @@ describe("inline runs", () => {
     const { remind, seen } = inlineWorkflow()
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     vi.stubEnv("NODE_ENV", "production")
-    try {
-      await unwrap(remind.start({ to: "a" }, { delay: "50ms", id: "later-a" }))
-      await unwrap(remind.start({ to: "b" }, { delay: "50ms", id: "later-b" }))
-      expect(warn).toHaveBeenCalledOnce()
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("The Workflow \"remind\" starts later in an inline run. A timer in this process holds the run, so a restart loses it."))
-      await waitFor(async () => seen.length === 2)
-    }
-    finally {
+    onTestFinished(() => {
       vi.unstubAllEnvs()
       warn.mockRestore()
-    }
+    })
+    await unwrap(remind.start({ to: "a" }, { delay: "50ms", id: "later-a" }))
+    await unwrap(remind.start({ to: "b" }, { delay: "50ms", id: "later-b" }))
+    expect(warn).toHaveBeenCalledOnce()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("The Workflow \"remind\" starts later in an inline run. A timer in this process holds the run, so a restart loses it."))
+    await waitFor(async () => seen.length === 2)
   })
 
   it("accepts a duration string and a future Date", async () => {

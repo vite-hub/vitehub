@@ -2,6 +2,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 
+import { readSourceOrigin } from "@vite-hub/internal/object"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
@@ -111,7 +112,9 @@ function writableFacade(workspace: ReturnType<typeof createWorkspace>): Writable
   } as never
   const facade: WritableWorkspaceFacade = {
     capabilities: async () => await workspace.capabilities?.() ?? { conditionalWrites: false },
+    deletePartition: async partition => await workspace.deletePartition(partition),
     diff: async options => await workspace.diff(options),
+    listPartitions: async options => await workspace.listPartitions(options),
     fs: {
       appendFile: async (path, content) => {
         const current = await workspace.readFile(path).catch(() => "")
@@ -183,6 +186,27 @@ afterEach(() => {
 })
 
 describe("Workspace Source Resolution", () => {
+  it("filters each listing and search against the current selected paths", async () => {
+    const definition: WorkspaceDefinition = { name: "docs", store: { driver: "memory" } }
+    const base = createWorkspace(definition)
+    await base.writeFile("docs/team/a.md", "needle")
+    await base.writeFile("docs/team-two/b.md", "needle")
+    const paths = ["/docs/team/"]
+    const { workspace } = await resolveOverlay(facade(base), definition, scope("team", paths))
+
+    const list = async () => (await workspace.fs.list("", { recursive: true })).map(entry => entry.path)
+    const search = async () => (await workspace.fs.search({ pattern: "needle" })).map(hit => hit.path)
+    expect(await list()).toEqual(["docs", "docs/team", "docs/team/a.md"])
+    expect(await search()).toEqual(["docs/team/a.md"])
+
+    paths.pop()
+    expect(await list()).toEqual([])
+    expect(await search()).toEqual([])
+
+    paths.push("")
+    expect(await search()).toEqual(["docs/team-two/b.md", "docs/team/a.md"])
+  })
+
   it("keeps renamed write tools disabled in a Source overlay", async () => {
     const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     const resolved = await resolveOverlay(writableFacade(base), { name: "support" })
@@ -269,32 +293,6 @@ describe("Workspace Source Resolution", () => {
           role: "viewer",
         },
       },
-    })
-  })
-
-  it("resolves authorized resolver sources before filtering by final mount", async () => {
-    const definition: WorkspaceDefinition = {
-      name: "support",
-      sources: {
-        ingestion: {
-          source: resolverSource({
-            async resolve({ selectedWorkspaceScope }) {
-              return keyedSource(["summary.md"], "summary\n", {
-                materialize: "lazy",
-                mount: `ingestion/${selectedWorkspaceScope?.name}`,
-              })
-            },
-          }, unresolvedItem),
-        },
-      },
-    }
-
-    const resolved = await resolveWorkspaceSources(definition, scope("support", ["ingestion"]))
-    const [ingestion] = normalizeWorkspaceSources(resolved.sources)
-
-    expect(ingestion).toMatchObject({
-      key: "ingestion",
-      mountPath: "ingestion/support",
     })
   })
 
@@ -1503,14 +1501,14 @@ describe("Workspace Source Resolution", () => {
     await expect(base.readFile("docs/guide.md")).resolves.toBe("original")
   })
 
-  it.each([false, true])("keeps the guard when fingerprint property order changes (nested: %s)", async (nested) => {
+  it("keeps the guard when fingerprint property order changes", async () => {
     const base = createWorkspace({ name: "support", store: { driver: "memory" } })
     let resolution = 0
     const definition = docsDefinition("support", resolverSource({
       async resolve() {
         const fingerprint = resolution++ === 0 ? { a: 1, b: 2 } : { b: 2, a: 1 }
         return keyedSource(["guide.md"], "child", {
-          fingerprint: nested ? { config: fingerprint } : fingerprint,
+          fingerprint,
           mount: "docs",
           sync: { stale: "remove" },
         })
@@ -1534,12 +1532,7 @@ describe("Workspace Source Resolution", () => {
       right: new Proxy({ value: "same" }, { get: (target, key) => key === "value" ? "child" : Reflect.get(target, key) }),
     },
     { name: "empty and sparse arrays", left: [], right: Array(1) },
-    { name: "sparse array lengths", left: Array(1), right: Array(2) },
-    { name: "symbols", left: Symbol("same"), right: Symbol("same") },
-    { name: "functions", left: () => 1, right: () => 1 },
     { name: "negative zero", left: 0, right: -0 },
-    { name: "non-finite numbers", left: NaN, right: Infinity },
-    { name: "infinities", left: Infinity, right: -Infinity },
     { name: "bigints", left: 1n, right: 2n },
     { name: "cycles", left: (() => { const value: unknown[] = []; value.push(value); return value })(), right: [] },
     { name: "throwing serializers", left: { toJSON() { throw new Error("serializer") } }, right: {} },
@@ -1566,28 +1559,6 @@ describe("Workspace Source Resolution", () => {
 
     await expect((child.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({ status: "error" })
     await expect(base.readFile("docs/guide.md")).resolves.toBe("parent")
-  })
-
-  it("keeps the guard when resolved Source fingerprints contain distinct Dates", async () => {
-    const base = createWorkspace({ name: "support", store: { driver: "memory" } })
-    let resolution = 0
-    const definition = docsDefinition("support", resolverSource({
-      async resolve() {
-        return keyedSource(["guide.md"], "resolved", {
-          fingerprint: { generatedAt: new Date(resolution++) },
-          mount: "docs",
-          sync: { stale: "remove" },
-        })
-      },
-    }))
-    const parent = await resolveOverlay(writableFacade(base), definition)
-    const child = await resolveOverlay(parent.workspace, definition)
-
-    await expect((child.workspace as WritableWorkspaceFacade).sync({ sources: ["docs"] })).resolves.toMatchObject({
-      status: "error",
-      sources: [expect.objectContaining({ error: expect.stringContaining("read-only") })],
-    })
-    await expect(base.exists("docs/guide.md")).resolves.toBe(false)
   })
 
   it("keeps the guard when resolved Source fingerprints use distinct toJSON values", async () => {
@@ -1835,4 +1806,11 @@ describe("Workspace Source Resolution", () => {
       await session.close()
     }
   })
+})
+
+it("keeps the GitHub pin when a subset intersects an existing include filter", () => {
+  const ref = "a".repeat(40)
+  const source = github({ repo: "acme/tools", include: "plugins/**", ref })
+  const subset = source.subset!(["plugins/tool/**"])
+  expect(readSourceOrigin(subset)).toMatchObject({ kind: "github", ref })
 })

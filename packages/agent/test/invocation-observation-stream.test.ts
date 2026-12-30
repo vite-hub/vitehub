@@ -46,6 +46,58 @@ describe("Invocation observation stream", () => {
     expect(JSON.stringify(entries)).not.toMatch(/alice|hunter2|final-secret/)
   })
 
+  it("retains multiline authorization values across flushes", () => {
+    const prefix = "Authorization:\n "
+    for (const token of ["Custom-Auth sensitive-value", "ghp_sensitive"]) {
+      for (let split = 1; split < token.length; split++) {
+        const entries: TraceEventLogEntry[] = []
+        const stream = createInvocationObservationStream({ emit: entry => entries.push(entry), maxMessageDeltaCharacters: 128, maxMessageDeltaKeys: 8 })
+        stream.append(delta("answer", prefix + token.slice(0, split)))
+        stream.flush()
+        stream.append(delta("answer", token.slice(split)))
+        stream.append(observation("agent.invocation.finish"))
+        expect(contentFor(entries, "answer")).toBe(prefix + "[REDACTED]")
+      }
+    }
+  })
+
+  it("retains YAML sequence keys after empty authorization fields across flushes", () => {
+    for (const key of ["password", '"password"', "'password'"]) {
+      const prefix = `Authorization:\n  - ${key}`
+      for (let split = 1; split <= prefix.length; split++) {
+        const entries: TraceEventLogEntry[] = []
+        const stream = createInvocationObservationStream({ emit: entry => entries.push(entry), maxMessageDeltaCharacters: 128, maxMessageDeltaKeys: 8 })
+        stream.append(delta("answer", prefix.slice(0, split)))
+        stream.flush()
+        stream.append(delta("answer", prefix.slice(split) + ": |\n      sensitive-value"))
+        stream.append(observation("agent.invocation.finish"))
+        expect(contentFor(entries, "answer")).toBe(prefix + ": [REDACTED]")
+      }
+    }
+  })
+
+  it("retains a partial YAML key when earlier text fills the buffer", () => {
+    const entries: TraceEventLogEntry[] = []
+    const stream = createInvocationObservationStream({ emit: entry => entries.push(entry), maxMessageDeltaCharacters: 128, maxMessageDeltaKeys: 8 })
+    const prefix = "x".repeat(500) + "\nAuthorization:\n  - p"
+    stream.append(delta("answer", prefix))
+    stream.append(delta("answer", "assword: |\n      sensitive-value"))
+    stream.append(observation("agent.invocation.finish"))
+    expect(contentFor(entries, "answer")).toBe(prefix + "assword: [REDACTED]")
+  })
+
+  it("redacts a YAML block when a flush splits its key from the colon after an empty authorization field", () => {
+    const entries: TraceEventLogEntry[] = []
+    const stream = createInvocationObservationStream({ emit: entry => entries.push(entry), maxMessageDeltaCharacters: 128, maxMessageDeltaKeys: 8 })
+    stream.append(delta("answer", '"Authorization":\n"password"'))
+    stream.flush()
+    stream.append(delta("answer", ": |\n  sensitive-value"))
+    stream.append(observation("agent.invocation.finish"))
+
+    expect(contentFor(entries, "answer")).toContain("[REDACTED]")
+    expect(JSON.stringify(entries)).not.toContain("sensitive-value")
+  })
+
   it("keeps stream admission stable and reports truncation on the outcome", () => {
     const entries: TraceEventLogEntry[] = []
     const stream = createInvocationObservationStream({ emit: entry => entries.push(entry), maxMessageDeltaCharacters: 128, maxMessageDeltaKeys: 1 })

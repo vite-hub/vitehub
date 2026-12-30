@@ -27,3 +27,16 @@ it("writes, appends, and reads UTF-16LE content", async () => {
   expect(Buffer.from(await fs.readFileBuffer("/workspace/utf16.bin")).equals(Buffer.from("ñ😀", "utf16le"))).toBe(true)
   expect(await fs.readFile("/workspace/utf16.bin", { encoding: "ucs2" })).toBe("ñ😀")
 })
+
+it("preserves every byte in large Base64 writes and appends", async () => {
+  const bytes = Buffer.alloc(131_073)
+  for (let index = 0; index < bytes.length; index++) bytes[index] = index % 256
+  const encoded = bytes.toString("base64")
+  const fs = createWritableWorkspaceFs(new MemoryWorkspace({}))
+
+  await fs.writeFile("/workspace/data.bin", encoded, "base64")
+  expect(Buffer.from(await fs.readFileBuffer("/workspace/data.bin")).equals(bytes)).toBe(true)
+
+  await fs.appendFile("/workspace/data.bin", encoded, { encoding: "base64" })
+  expect(Buffer.from(await fs.readFileBuffer("/workspace/data.bin")).equals(Buffer.concat([bytes, bytes]))).toBe(true)
+})

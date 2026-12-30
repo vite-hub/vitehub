@@ -2,6 +2,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { parseAllDocuments } from "yaml";
 import { isRuntimeRecord } from "../internal/runtime-type.ts";
+import { blobBatchSize, readBlobBatch } from "./blob-batch.ts";
+import { rewriteMatcher } from "./rewrite-matcher.ts";
 import { regenerateGitHubPnpmLockfile } from "./install.ts";
 import type { GitHubInstallSlots } from "./install.ts";
 import { isRecord } from "@vite-hub/internal/object";
@@ -19,7 +21,7 @@ export interface GitHubConflictResolution {
 }
 
 /** Runs Git in the checkout and returns raw stdout. */
-export type GitHubConflictGit = (...args: string[]) => Promise<string>;
+export type GitHubConflictGit = ((...args: string[]) => Promise<string>) & { batch?: (specs: string[]) => Promise<Buffer | undefined> };
 
 export interface GitHubConflictOptions {
   signal?: AbortSignal;
@@ -52,18 +54,30 @@ export async function resolveGitHubMergeConflicts(target: string, git: GitHubCon
     await git("add", "--", path);
     resolved.push({ path, rule });
   };
-  const textStages = async (entry: Stages) => {
-    if (entry.mode !== "100644" && entry.mode !== "100755" || !entry.blobs[1] || !entry.blobs[2] || !entry.blobs[3]) return undefined;
-    return await Promise.all([entry.blobs[1], entry.blobs[2], entry.blobs[3]].map(blob => git("cat-file", "blob", blob))) as [string, string, string];
+  const stageIds = ({ mode, blobs }: Stages) => {
+    if (mode !== "100644" && mode !== "100755" || !blobs[1] || !blobs[2] || !blobs[3]) return;
+    return [blobs[1], blobs[2], blobs[3]] as const;
   };
-
-  for (const [path, entry] of entries) {
-    options.signal?.throwIfAborted();
+  const readStages = (ids: readonly [string, string, string]) => Promise.all([
+    git("cat-file", "blob", ids[0]), git("cat-file", "blob", ids[1]), git("cat-file", "blob", ids[2]),
+  ]);
+  options.signal?.throwIfAborted();
+  const files = [...entries].flatMap(([path, entry]) => {
     const rule = basename(path) === "package.json" ? "package-json" : unionDocument(path) ? "markdown-union" : undefined;
-    const sides = rule && await textStages(entry);
-    if (!sides) continue;
-    const merged = rule === "package-json" ? mergePackageJson(...sides) : await unionAdditions(git, entry, sides);
-    if (merged !== undefined) await stage(path, merged, rule);
+    const ids = rule && stageIds(entry);
+    return rule && ids ? [{ path, entry, rule, ids } as const] : [];
+  });
+  for (let offset = 0; offset < files.length; offset += blobBatchSize) {
+    options.signal?.throwIfAborted();
+    const group = files.slice(offset, offset + blobBatchSize);
+    const blobs = await readBlobBatch(git, group.flatMap(file => file.ids));
+    for (const [index, { path, entry, rule, ids }] of group.entries()) {
+      options.signal?.throwIfAborted();
+      const start = index * 3;
+      const sides = blobs ? [blobs[start]!, blobs[start + 1]!, blobs[start + 2]!] as const : await readStages(ids);
+      const merged = rule === "package-json" ? mergePackageJson(...sides) : await unionAdditions(git, entry, sides);
+      if (merged !== undefined) await stage(path, merged, rule);
+    }
   }
 
   let lockfile: string | undefined;
@@ -71,7 +85,8 @@ export async function resolveGitHubMergeConflicts(target: string, git: GitHubCon
   if (lockEntry) {
     const done = new Set(resolved.map(item => item.path));
     const blocking = conflicted.filter(path => !done.has(path) && path !== "pnpm-lock.yaml" && dependencyInput(path));
-    const sides = await textStages(lockEntry);
+    const ids = stageIds(lockEntry);
+    const sides = ids && await readStages(ids);
     if (blocking.length) lockfile = `dependency inputs remain conflicted: ${blocking.join(", ")}`;
     else if (!sides) lockfile = "the lockfile was added or deleted on one side";
     else if (options.regenerateLockfile === false) lockfile = "the host does not run a package manager";
@@ -189,18 +204,12 @@ function nextBlock(block: Block, line: string, first: boolean): Block {
 function competing(ours: string[], theirs: string[]): boolean {
   const headings = new Set(ours.filter(line => /^#{1,6}\s/.test(line)));
   if (theirs.some(line => headings.has(line))) return true;
-  const words = (line: string) => new Set(line.toLowerCase().match(/[\p{L}\p{N}`'-]+/gu));
-  for (const left of ours) {
-    const a = words(left);
-    if (a.size < 5) continue;
-    for (const right of theirs) {
-      const b = words(right);
-      if (right === left || b.size < 5) continue;
-      const shared = [...a].filter(word => b.has(word)).length;
-      if (shared / (a.size + b.size - shared) >= 0.8) return true;
-    }
-  }
-  return false;
+  const [indexed, probes] = ours.length < theirs.length ? [ours, theirs] : [theirs, ours];
+  const matches = rewriteMatcher(indexed, line => {
+    const words = new Set(line.toLowerCase().match(/[\p{L}\p{N}`'-]+/gu));
+    return words.size >= 5 ? words : undefined;
+  }, 0.8);
+  return probes.some(matches);
 }
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };

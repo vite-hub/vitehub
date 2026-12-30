@@ -8,7 +8,7 @@ import { createRuntimeContext } from "@vite-hub/runtime"
 import { isAsyncIterable, streamAgentOutputToEvents } from "../agent-output.ts"
 import { copyAgentInvocationCallerAbortSignal } from "../internal/invocation-input.ts"
 import type { StreamEvent } from "../messages.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { isResponse } from "../internal/response.ts"
 import { createAgentUIMessageStreamResponse } from "../stream-output.ts"
 import type {

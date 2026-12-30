@@ -1,19 +1,16 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { readFile } from "node:fs/promises"
+import { resolve } from "node:path"
+
+import { describe, expect, it } from "vitest"
 import * as v from "valibot"
 
 import { chatgptIssuer, chatgptResource, verifyChatGPTIdentity } from "../src/internal/chatgpt-identity.ts"
 import { codeChallenge, randomToken } from "../src/internal/oauth-crypto.ts"
-import { createChatGPTFake } from "./chatgpt-fake.ts"
-
-const fakes: Awaited<ReturnType<typeof createChatGPTFake>>[] = []
-afterEach(async () => {
-  await Promise.all(fakes.splice(0).map(fake => fake.close()))
-})
+import { openChatGPTFake } from "./support/runtime.ts"
 
 async function identityAttempt(claims: Record<string, unknown> = {}, wrongKey = false) {
   const now = Date.now()
-  const fake = await createChatGPTFake(() => now)
-  fakes.push(fake)
+  const fake = await openChatGPTFake(() => now)
   fake.state.idClaims = claims
   fake.state.signWithWrongKey = wrongKey
   const nonce = randomToken()
@@ -68,5 +65,18 @@ describe("ChatGPT identity validation", () => {
     const input = await identityAttempt()
     await expect(verifyChatGPTIdentity({ ...input, idToken: undefined })).rejects.toMatchObject({ code: "CONNECTIONS_CHATGPT_IDENTITY" })
     await expect(verifyChatGPTIdentity({ ...input, nonce: "" })).rejects.toMatchObject({ code: "CONNECTIONS_CHATGPT_IDENTITY" })
+  })
+
+  it("keeps jose and chatgpt-identity out of runtime static imports", async () => {
+    const src = resolve(import.meta.dirname, "../src")
+    const runtimeSource = await readFile(resolve(src, "runtime.ts"), "utf8")
+    const blueskySource = await readFile(resolve(src, "internal/bluesky-session.ts"), "utf8")
+    const identitySource = await readFile(resolve(src, "internal/chatgpt-identity.ts"), "utf8")
+    const staticJose = /^\s*import\s+(?!type\b)[^;\n]*from\s+["']jose["']/m
+
+    expect(runtimeSource).not.toMatch(staticJose)
+    expect(runtimeSource).not.toMatch(/^\s*import\s+(?!type\b)[^;\n]*from\s+["']\.\/internal\/chatgpt-identity\.ts["']/m)
+    expect(blueskySource).not.toMatch(staticJose)
+    expect(identitySource).not.toMatch(staticJose)
   })
 })
